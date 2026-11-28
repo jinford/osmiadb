@@ -138,7 +138,10 @@ EMIT INTO order_events
 * 同じ順序キーのイベントは、Consumer ごとに、一件ずつ、見えるようになった順に配信する。前のイベントが決着する（`ACK` されるか、DLQ に移る）まで、次のイベントは配信しない。
 * 違う順序キーのイベントは、並行して配信する。`max_inflight_per_tenant` と、テナントの間の公平な配信は、そのまま適用する。テナントの中では、順序キーに止められていないイベントのうち、最も古いものから配信する。
 * `NAK` されたイベントは、再配信されて決着するまで、その順序キーを止める。止まるのは、その順序キーだけである。
-* イベントが DLQ に移ったら、その順序キーの後続のイベントの配信を再開する。後続を止めたい場合は、ワーカーが後続のイベントを `NAK` で待たせる。
+* イベントが DLQ に移ったら、その順序キーの後続のイベントの配信を再開する。後続を止める設定は持たない。一件を飛ばすと後続を正しく処理できない場合は、ワーカーが次のように処理する。
+  1. 受け取ったイベントと同じ順序キーのイベントが、`dead_letters()` にあるかを確かめる。
+  2. あれば、受け取ったイベントも `TERM` で DLQ に移す。DLQ には、元の順番のまま溜まる。
+  3. 原因を直したら、`REDRIVE ... WHERE ordering_key = ?` で、その順序キーのイベントをまとめて戻す。同じ文で戻したイベントは `seq` の順に並ぶので、元の順番で処理し直される。
 * 時刻を指定したイベントは、見えるようになった時点で、その順序キーの待ち行列に並ぶ。
 * 再投入したイベントは、その順序キーの待ち行列の最後に並ぶ（[再投入](#再投入)）。
 * `SEEK` すると、巻き戻した範囲のイベントを、順序キーごとに、もう一度順番に配信する。
@@ -205,12 +208,15 @@ CANCEL payment_timers NAMED 'order:123:expire';
 ```sql
 ACK ?;
 NAK ? DELAY '10 minutes';
+NAK ? REASON 'payment API timeout';
 TERM ? REASON 'invalid order';
 ```
 
 * 受け取ったイベントの決着を、業務テーブルの更新や `EMIT` と同じトランザクションで確定できる。構造化フィールド（`Settlement`）でも同じことができる。
 * `NAK` の `DELAY` を省略すると、Consumer の `retry_delay_min` から倍々に延ばした時間だけ待つ（[`CREATE CONSUMER`](#create-consumer)）。遅延はコミットした時点から数える。
-* `TERM` したイベントは、理由を記録して DLQ に移す。
+* `NAK` と `TERM` には、`REASON` で理由を付けられる。理由は任意である。理由の長さの上限は、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)に従う。
+* 理由は、イベントが DLQ に移ったときに `last_error` として残る（[DLQ のイベントの列](#dlq-のイベントの列)）。
+* `TERM` したイベントは、DLQ に移す。
 * 決着は、コミットしたときにだけ効く。トランザクションがアボートした場合、イベントは処理中のまま残り、`ack_wait` を過ぎると再配信される。
 * コミットのときに `receipt` が有効であることを確かめる。リースが切れていたり、`epoch` が古かったりした場合は、トランザクション全体をアボートする（`RECEIPT_INVALID`）。
 * 1つのトランザクションに同じ `receipt` を2回書いた場合はエラーとする。
@@ -219,7 +225,7 @@ TERM ? REASON 'invalid order';
 ## DLQ
 
 * Consumer を作ると、その Consumer 専用の DLQ が自動で用意される。DLQ を別に定義する必要はない。
-* 配信の回数が `max_deliver` を超えたイベントと、`TERM(reason)` されたイベントは、その Consumer の DLQ へ移す。`TERM` の理由は記録する。
+* 配信の回数が `max_deliver` を超えたイベントと、`TERM` されたイベントは、その Consumer の DLQ へ移す。
 * DLQ に移したイベントは、元のイベントのテナント ID を引き継ぐ。
 * DLQ は `dead_letter_max_age` の期間だけ保持する。容量の上限に達した場合は、古いイベントから削除する。DLQ が詰まって、本来の配信が止まることはない。
 * DLQ は SQL の `dead_letters(<consumer>)` で読める（[DLQ のイベントの列](#dlq-のイベントの列)）。
@@ -237,7 +243,7 @@ DLQ に移したイベントには、次の値を、`_` で始まる予約され
 | `origin_seq` | `UINT64` | 元のイベントの `seq` |
 | `dead_lettered_at` | `TIMESTAMP` | DLQ に移った時刻 |
 | `dead_letter_reason` | `STRING` | DLQ に移った理由。`'MAX_DELIVER'`（配信の回数が `max_deliver` を超えた）か `'TERM'` |
-| `last_error` | `Nullable(STRING)` | `TERM` の理由。`'MAX_DELIVER'` の場合は `NULL` |
+| `last_error` | `Nullable(STRING)` | 最後に `NAK` か `TERM` で付けた理由。理由が一度も付いていなければ `NULL` |
 | `deliver_count` | `UINT32` | DLQ に移るまでに配信した回数 |
 | `redrive_count` | `UINT32` | これまでに再投入した回数 |
 

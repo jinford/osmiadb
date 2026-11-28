@@ -158,8 +158,8 @@ message Settlement {
   string receipt = 1;
   oneof action {
     Ack ack = 2;
-    Nak nak = 3;                 // delay を省略すると retry_delay_min からの指数バックオフ
-    Term term = 4;               // reason は DLQ に記録する
+    Nak nak = 3;                 // delay を省略すると retry_delay_min からの指数バックオフ。reason は任意
+    Term term = 4;               // reason は任意
   }
 }
 
