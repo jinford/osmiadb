@@ -6,14 +6,14 @@ The documents here are the design specification. Each file is the specification 
 
 ## Language of the documents
 
-* For now, the design documents are written only in Japanese. A Japanese version is a file with `.ja` before the file extension, such as `overview.ja.md`. The Japanese versions are the specification.
-* When implementation starts, each document will get an English version next to its Japanese version, with a name such as `overview.md`. From then on, the English versions are the specification, and the Japanese versions stay as their translations. Translations follow the rules in [AGENTS.md](../AGENTS.md).
+* For now, the design documents are written only in Japanese. A Japanese version is a file with `.ja` before the file extension, such as `guarantees.ja.md`. The Japanese versions are the specification.
+* When implementation starts, each document will get an English version next to its Japanese version, with a name such as `guarantees.md`. From then on, the English versions are the specification, and the Japanese versions stay as their translations. Translations follow the rules in [AGENTS.md](../AGENTS.md).
 
 ## Read first
 
 | Document | Contents |
 | --- | --- |
-| [Overview](overview.ja.md) | The problems OsmiaDB solves, its core model, and the guarantees to users |
+| [Guarantees](guarantees.ja.md) | What OsmiaDB guarantees, and the boundary with the application |
 | [Design principles](principles.ja.md) | The principles for making decisions on the specification and changes |
 | [Non-goals](non-goals.ja.md) | The areas OsmiaDB intentionally keeps out of scope |
 | [Glossary](glossary.ja.md) | The terms in the specification, and their English names |
@@ -42,6 +42,6 @@ The documents here are the design specification. Each file is the specification 
 
 ## Reading order by reader
 
-* **If you want to use OsmiaDB:** Overview → Data model → Transactions → Tenants → Streams and consumers
-* **If you want to operate OsmiaDB:** Overview → Operations → Authentication and authorization → Limits and naming rules
-* **If you implement OsmiaDB:** Overview → Design principles → Internal architecture → each design document
+* **If you want to use OsmiaDB:** Guarantees → Data model → Transactions → Tenants → Streams and consumers
+* **If you want to operate OsmiaDB:** Guarantees → Operations → Authentication and authorization → Limits and naming rules
+* **If you implement OsmiaDB:** Guarantees → Design principles → Internal architecture → each design document
