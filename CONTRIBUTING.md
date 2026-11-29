@@ -30,39 +30,40 @@ In this file, "milestone" means a milestone of the [roadmap](docs/roadmap.ja.md)
 
 ## Issues
 
-There are four kinds of issues.
+There are six kinds of issues. Each kind has one label.
 
-| Kind | Use | GitHub milestone or label |
-| --- | --- | --- |
-| Build | Planned work in the current milestone | The current milestone |
-| Problem | A problem that you find during work | The current milestone, or the milestone of the broken condition |
-| Deferred | Work that belongs to a later milestone | The `deferred` label |
-| Feedback | A question or feedback on the design | None |
+| Kind | Use | GitHub milestone | Label |
+| --- | --- | --- | --- |
+| Task | Planned work in the current milestone | The current milestone | `task` |
+| Spec | A contradiction or a gap in the specification | The current milestone | `spec` |
+| Bug | Code that does not agree with the specification | The current milestone | `bug` |
+| Regression | A completion condition of an earlier milestone stops passing | The milestone of that condition | `regression` |
+| Deferred | Work that belongs to a later milestone | None | `deferred` |
+| Feedback | A question or feedback on the design | None | `feedback` |
+
+Spec, bug, and regression issues are problem issues. A problem issue is a problem that you find during work.
 
 ### All issues
 
 * Close each issue by one fact that anyone can check. Write that fact in one sentence in the issue. This sentence is the closing condition.
 * Do not copy text from the specification. Link to it.
 * Track each fact in one issue only. If two issues track the same fact, close one of them and link to the other.
-* Give each build, problem, and deferred issue either one GitHub milestone or the `deferred` label. Do not give it both.
+* Give each issue the label of its kind.
+* Give each task issue and each problem issue one GitHub milestone. Do not give a GitHub milestone to a deferred issue.
 
-### Build issues
+### Task issues
 
-* The unit of a build issue is one section that the "作るもの" list of the milestone links to. It can also be one part of that section.
+* The unit of a task issue is one section that the "作るもの" list of the milestone links to. It can also be one part of that section.
 * Make it small enough to close with one to a few pull requests. If it is larger, split the section into parts.
 * Give it the GitHub milestone of the current milestone.
 
 ### Problem issues
 
-Create one problem issue for each problem that you find during work.
-
-| Kind of problem | GitHub milestone |
-| --- | --- |
-| A contradiction or a gap in the specification | The current milestone |
-| Code that does not agree with the specification | The current milestone |
-| A regression: a completion condition of an earlier milestone stops passing | The milestone of that condition |
+Create one problem issue for each problem that you find during work. The [table of the kinds](#issues) gives its label and its GitHub milestone.
 
 * For a contradiction, a gap, or a disagreement, only report it in the issue. Do not change the code or the specification until a maintainer approves the change.
+* Give each spec issue and each bug issue the `needs-decision` label. This label means that the issue waits for the approval of a maintainer.
+* When a maintainer approves the change, remove the `needs-decision` label.
 * If the approved change belongs to a later milestone, make the issue a deferred issue.
 * Fix a regression before other work in the current milestone. The completion conditions of earlier milestones must keep passing.
 
@@ -71,17 +72,17 @@ Create one problem issue for each problem that you find during work.
 * When you find work that belongs to a later milestone, create a deferred issue. Give it the `deferred` label. Do not give it a GitHub milestone.
 * In the issue, write the precondition of the work. The precondition is a link to the section of the specification that must be built first.
 * Do not write a milestone number in the issue. The number can change, and the precondition does not.
-* If you cannot name the precondition, create a problem issue for a gap in the specification instead.
+* If you cannot name the precondition, create a spec issue for a gap in the specification instead.
 
 ### Feedback issues
 
 * Anyone can create a feedback issue.
-* A maintainer turns a feedback issue into a build, problem, or deferred issue, or closes it.
+* A maintainer turns a feedback issue into an issue of another kind, or closes it.
 
 ### At the start of a milestone
 
 * Review every open deferred issue.
-* If the precondition of a deferred issue is in the scope of the current milestone, take the issue into the milestone. Remove the `deferred` label, and give it the GitHub milestone.
+* If the precondition of a deferred issue is in the scope of the current milestone, take the issue into the milestone. Remove the `deferred` label. Give it the label of its new kind and the GitHub milestone.
 * Leave the other deferred issues as they are.
 * Before you close the GitHub milestone of [Milestone 28](docs/roadmap.ja.md#milestone-28全体の検証), close or take in every deferred issue. No deferred issue is open after that.
 

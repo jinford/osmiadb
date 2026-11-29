@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Do not give this issue a GitHub milestone. Do not write a milestone number. If you cannot name the precondition, create a problem issue for a gap in the specification instead.
+        Do not give this issue a GitHub milestone. Do not write a milestone number. If you cannot name the precondition, create a spec issue for a gap in the specification instead.
   - type: textarea
     id: work
     attributes:

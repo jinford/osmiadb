@@ -1,5 +1,6 @@
-name: Build
+name: Task
 description: Planned work in the current milestone.
+labels: ["task"]
 body:
   - type: markdown
     attributes:

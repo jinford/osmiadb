@@ -1,0 +1,29 @@
+name: Bug
+description: Code that does not agree with the specification.
+labels: ["bug", "needs-decision"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Only report it. Do not change the code or the specification until a maintainer approves the change. Give this issue the GitHub milestone of the current milestone.
+  - type: textarea
+    id: where
+    attributes:
+      label: Where
+      description: Links to the sections of the specification, and to the code or the failing condition.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What does not agree, or what is missing.
+    validations:
+      required: true
+  - type: input
+    id: closing-condition
+    attributes:
+      label: Closing condition
+      description: One fact that anyone can check, in one sentence.
+    validations:
+      required: true
