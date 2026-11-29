@@ -26,13 +26,13 @@ type state struct {
 
 func newState(d Deps) *state { return &state{d: d} }
 
-// serving records that the server accepts requests.
-func (s *state) serving(ctx context.Context) {
+// serving records that the server accepts requests on the address addr.
+func (s *state) serving(ctx context.Context, addr string) {
 	s.phase.Store(int32(phaseServing))
 	if s.d.Config.InMemory {
 		s.d.Logger.Log(ctx, events.InMemoryMode())
 	}
-	s.d.Logger.Log(ctx, events.ServerStarted(version.String(), s.d.Config.Settings()))
+	s.d.Logger.Log(ctx, events.ServerStarted(version.String(), addr, s.d.Config.Settings()))
 }
 
 // stopping records that the server began to stop.

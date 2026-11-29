@@ -51,7 +51,7 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 
 // Log writes the line of the record r.
 func (l *Logger) Log(ctx context.Context, r events.Record) {
-	l.write(ctx, r.Level(), "", append([]slog.Attr{slog.String("event", r.Event())}, r.Fields()...))
+	l.write(ctx, r.Level(), r.Message(), append([]slog.Attr{slog.String("event", r.Event())}, r.Fields()...))
 }
 
 // Debug writes a line at the level debug. A line at this level has no event.

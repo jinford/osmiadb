@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -111,6 +112,11 @@ func TestServerAnswersAndStopsOnSIGTERM(t *testing.T) {
 				t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
 			}
 			lines := s.p.logLines()
+			if !slices.ContainsFunc(lines, func(l outputLine) bool {
+				return l.fields["event"] == "server_started" && l.fields["address"] == s.addr
+			}) {
+				t.Errorf("no log line of server_started with the address %s: %q", s.addr, lines)
+			}
 			if len(lines) == 0 || lines[len(lines)-1].fields["event"] != "server_stopped" {
 				t.Errorf("the last log line is not server_stopped: %q", lines)
 			}

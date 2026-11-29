@@ -25,7 +25,7 @@ func TestLogWritesOneJSONLine(t *testing.T) {
 	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"time": "2026-11-30T01:00:00.000005Z", "level": "info", "event": "server_stopping"}
+	want := map[string]any{"time": "2026-11-30T01:00:00.000005Z", "level": "info", "event": "server_stopping", "message": "server stopping"}
 	if len(got) != len(want) {
 		t.Errorf("line = %v, want %v", got, want)
 	}

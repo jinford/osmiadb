@@ -63,7 +63,7 @@ func Run(ctx context.Context, d Deps) error {
 	hs := &http.Server{Handler: mux, Protocols: &protocols}
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
-	st.serving(ctx)
+	st.serving(ctx, ln.Addr().String())
 
 	select {
 	case err := <-served:
