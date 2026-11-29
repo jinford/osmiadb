@@ -1,6 +1,6 @@
 # SQL
 
-この文書は、OsmiaDB の SQL の構文の記法、字句規則、書ける文の全体像と送り方、標準 SQL のスコープ、実行規則、文の結果と `assert`、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
+この文書は、OsmiaDB の SQL の構文の記法、字句規則、書ける文の全体像と送り方、標準 SQL のスコープ、実行規則、`EXPLAIN`、文の結果と `assert`、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
 
 ## 構文の記法
 
@@ -40,7 +40,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 
 | 区分 | 主な文 | トランザクションでの扱い | 仕様の正本 |
 | --- | --- | --- | --- |
-| **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | トランザクションに書ける。トランザクションの外でも実行できる | [SQL のスコープ](#sql-のスコープ)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
+| **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | トランザクションに書ける。トランザクションの外でも実行できる | [SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
 | **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`（`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む）、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクションに書ける | [`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`DELETE FROM dead_letters()`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上 | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)） | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
@@ -79,7 +79,7 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 | `WITH`（共通テーブル式） | 再帰しないものだけを採用。木構造は、経路を列に持つ（materialized path）などの設計で表す |
 | `UNION` / `UNION ALL`、`INSERT ... SELECT`、`RETURNING`（`INSERT`、`UPDATE`、`DELETE`） | 採用 |
 | upsert（`INSERT ... ON CONFLICT`） | 採用（下記） |
-| `EXPLAIN` | 採用。使う索引に加えて、競合の判定に含まれる、読んだ範囲も表示する（[競合の条件](transactions.ja.md#競合の条件)） |
+| `EXPLAIN` | 採用（[`EXPLAIN`](#explain)） |
 | ウィンドウ関数、再帰する `WITH`、`MERGE` | 持たない |
 | `UPDATE ... FROM`、`DELETE ... USING` | 持たない。サブクエリで書く |
 | `SELECT ... FOR UPDATE` / `SKIP LOCKED` | 持たない。Serializable なのでロックは要らず、キューは Stream で作る |
@@ -93,6 +93,39 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 * パラメータは `?` で位置指定する。
 * 1 つの `SqlStep` には 1 つの文だけを書ける。1 つの文字列に複数の文は書けない。
 * 句に書く値は式であり、型の規則に従う。文字列リテラルは、句が期待する型のリテラルとして扱う（[定数リテラルの型](types.ja.md#定数リテラルの型)）。
+
+## `EXPLAIN`
+
+```sql
+EXPLAIN <文>;
+```
+
+```sql
+EXPLAIN SELECT * FROM invoices WHERE status = ? ORDER BY id DESC;
+EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
+```
+
+`EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使う索引と、競合の判定に入る、読む範囲が分かる（[競合の条件](transactions.ja.md#競合の条件)）。
+
+* クエリ、テーブル DML、Stream / Consumer 操作の文に付けられる（[文の一覧](#文の一覧)）。DDL、認証・権限の文、運用制御の文には、付けられない。
+* 文は、実行しない。そのため、どの文に付けても、クエリとして扱う。`Query` でも送れる（[文の送り方](#文の送り方)）。
+* パラメータは、元の文と同じように渡す。必要な権限は、元の文と同じである。
+* 文が読むテーブルと Stream ごとに、1 行を返す。行は、対象が文に現れる順に並ぶ。サブクエリと `WITH` が読む対象も、含める。
+* 行にするのは、テーブルと、`FROM <stream>` の読み取りである。それ以外の読み取りは、行にしない。`dead_letters()`、`scheduled_events()`、システムビュー、`unnest` が、これに当たる。
+* 走査しない読み取りも、行にしない。`INSERT` が、キーがまだないことを読んだとみなす場合などである。
+* 行にする読み取りがない文では、0 行を返す。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `object_type` | `STRING` | `'TABLE'` または `'STREAM'` |
+| `schema_name` | `STRING` | 対象の名前空間 |
+| `object_name` | `STRING` | 対象の名前 |
+| `index_name` | `Nullable(STRING)` | 読むのに使う索引の名前。主キーで読む場合と、Stream では `NULL` |
+| `range_columns` | `Array(STRING)` | 読む範囲を狭めている列の並び。空の配列は、条件によって範囲が狭まっていないことを表す |
+
+* テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`index_name` の索引か、主キーである。
+* Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。
+* トランザクションのテナント ID による絞り込みは、`range_columns` に含めない。その絞り込みは、常に働く（[競合の条件](transactions.ja.md#競合の条件)）。
 
 ## 文の結果
 

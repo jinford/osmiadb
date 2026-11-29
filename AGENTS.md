@@ -28,6 +28,7 @@ The behavior of errors and logs is in `docs/design/errors-and-logs.ja.md`. The r
 * Do not ignore a failure. Handle it, return it to the caller, or stop the process. A log line does not handle a failure.
 * Test the failure paths in the same way as the success paths.
 * Every `reason` has a test that causes it.
+* `INTERNAL`, `internal_error`, and `bug_detected` report a defect in the DB. A test causes them with a test-only build that has a deliberate defect. Do not release that build.
 * When a feature depends on something outside the DB (disk, network, object storage, clock), write what happens when that thing fails. Write it in the same specification.
 * Before you add an error, check these points in order.
   1. Can an existing `reason` express it?

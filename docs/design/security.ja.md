@@ -64,7 +64,10 @@ CREATE TOKEN ISSUER company_auth (
 * `exp` には、許容幅を設けない。`exp` の時刻になった JWT は、受け付けない。
 * `nbf` には、60 秒の許容幅を設ける。`nbf` の 60 秒前から、受け付ける。発行元の時計が進んでいると、発行した直後の JWT が使えなくなるためである。許容幅は、設定項目にしない。
 * `audience` は必須とする。JWT の `aud` に、`audience` と完全に一致する値がなければ、受け付けない。`aud` は、文字列でも、文字列の配列でもよい。`aud` のない JWT は、受け付けない。
-* 公開鍵（JWKS）は、定期的に取り直す。知らない鍵 ID（`kid`）が来たときにも取り直す。取り直しに失敗している間は、手元にある鍵で検証を続ける。
+* 公開鍵（JWKS）は、10 分ごとに取り直す。この間隔は、発行元が外した鍵を、DB が受け付け続ける最長の時間になる。
+* 知らない鍵 ID（`kid`）が来たときにも取り直す。ただし、同じ発行元については、前の取得から 10 秒たつまで、取り直さない。知らない `kid` を送り続けられても、発行元への問い合わせが増えないようにするためである。
+* 取り直しに失敗している間は、手元にある鍵で検証を続ける。
+* 取り直す間隔は、設定項目にしない。
 * ロールは、トークンの中の指定した項目から決める。項目の値が配列の場合は、複数のロールの権限を合わせたものになる。
 * `role_claim` の項目の値は、文字列か、文字列の配列とする。項目がない場合、空の配列の場合、それ以外の型の場合は、認証のエラー（`UNAUTHENTICATED`）とする。
 * 値にあるロールの名前のうち、DB にないものは無視する。DB にあるロールが 1 つもない場合は、認証のエラー（`UNAUTHENTICATED`）とする。
@@ -131,7 +134,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | 対象 | 権限 |
 | --- | --- |
 | インスタンス | `CREATE SCHEMA`（名前空間を作る）、`PURGE TENANT`（テナントに関するすべてを消す） |
-| 名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限） |
+| 名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する。索引の作成と削除を含む）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限） |
 | テーブル | `SELECT`、`INSERT`、`UPDATE`、`DELETE`、`TRUNCATE` |
 | Stream | `EMIT`（イベントの `EMIT` と予約イベントの `CANCEL`）、`CONSUME`（その Stream に Consumer を作れる。名前空間の `CREATE` も必要）、`SELECT`（`FROM <stream>`、`scheduled_events()` で読む）、`TRUNCATE` |
 | Consumer | `CONSUME`（購読し、`ACK` / `NAK` / `TERM` / `EXTEND` を行う。トランザクションの中での `ACK` などもこの権限で判断する）、`SEEK`、`SELECT`（`dead_letters()` で DLQ を読む）、`REDRIVE`（`REDRIVE` で DLQ のイベントを再投入する。`WHERE` で戻す対象を選ぶために DLQ を読むことも、この権限で判断する）、`DELETE`（`DELETE FROM dead_letters()` で DLQ のイベントを消す。`WHERE` で消す対象を選ぶために DLQ を読むことも、この権限で判断する）、`PAUSE`（`PAUSE CONSUMER` と `RESUME CONSUMER` で、配信を止め、再開する） |

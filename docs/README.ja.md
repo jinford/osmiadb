@@ -27,7 +27,7 @@
 | [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、イベントの状態と `receipt`、配信と順序、`ACK` / `NAK` / `TERM`、DLQ、再投入と削除、`SEEK`、一時停止 |
 | [型](design/types.ja.md) | 型の体系、`NULL`、リテラル、`CAST`、各型の規則 |
 | [式と関数](design/expressions.ja.md) | 演算子、条件式、評価の順、組み込みのスカラー関数・集計関数・テーブル値関数 |
-| [SQL](design/sql.ja.md) | 構文の記法、字句規則、SQL 文の一覧（独自拡張を含む）と送り方、SQL のスコープ、実行規則、文の結果と `assert`、upsert |
+| [SQL](design/sql.ja.md) | 構文の記法、字句規則、SQL 文の一覧（独自拡張を含む）と送り方、SQL のスコープ、実行規則、`EXPLAIN`、文の結果と `assert`、upsert |
 | [トランザクション](design/transactions.ja.md) | Serializable、一括と対話型、競合、結果、トランザクションの時刻、冪等キー |
 | [テナント](design/tenants.ja.md) | テナントキーとテナント ID、テナントなしのデータ、トランザクションおよび認証情報との関係、`TRUNCATE` と `PURGE` |
 | [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、列の値の変換、削除 |

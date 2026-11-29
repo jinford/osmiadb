@@ -27,7 +27,7 @@ The documents here are the design specification. Each file is the specification 
 | [Consumers](design/consumers.ja.md) | `CREATE CONSUMER`, filters, event states and `receipt`, delivery and ordering, `ACK` / `NAK` / `TERM`, the DLQ, `REDRIVE` and deletion, `SEEK`, and pausing |
 | [Types](design/types.ja.md) | The type system, `NULL`, literals, `CAST`, and rules for each type |
 | [Expressions and functions](design/expressions.ja.md) | Operators, conditional expressions, evaluation order, and built-in scalar, aggregate, and table-valued functions |
-| [SQL](design/sql.ja.md) | Syntax notation, lexical rules, list of SQL statements (including extensions) and how to send them, SQL scope, execution rules, statement results and `assert`, and upsert |
+| [SQL](design/sql.ja.md) | Syntax notation, lexical rules, list of SQL statements (including extensions) and how to send them, SQL scope, execution rules, `EXPLAIN`, statement results and `assert`, and upsert |
 | [Transactions](design/transactions.ja.md) | Serializable isolation, the two ways to send a transaction, conflicts, results, transaction time, and idempotency keys |
 | [Tenants](design/tenants.ja.md) | Tenant keys and tenant IDs, data with no tenant, rules for transactions and credentials, and `TRUNCATE` and `PURGE` |
 | [Schema changes](design/schema-changes.ja.md) | DDL and transactions, online changes, converting column values, and drops |
