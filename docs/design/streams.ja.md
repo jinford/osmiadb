@@ -43,12 +43,12 @@ CREATE STREAM async_jobs (
 
 ```sql
 CREATE CONSUMER email_worker ON async_jobs (
-  filter                     = 'email.send.*',
-  fairness_mode              = 'ROUND_ROBIN',  -- 将来的に 'DRR'（重み付き公平化）へ拡張
+  filter                  = 'email.send.*',
   max_inflight_per_tenant = 4,
-  ack_wait                   = '30 seconds',
-  max_deliver                = 5,
-  dead_letter_max_age        = '30 days'
+  ack_wait                = '30 seconds',
+  max_deliver             = 5,
+  dead_letter_max_age     = '30 days',
+  dead_letter_max_size    = '1 GiB'
 );
 ```
 
@@ -56,14 +56,15 @@ CREATE CONSUMER email_worker ON async_jobs (
 | --- | --- | --- |
 | `filter` | `'#'`（すべての `TYPE`） | 受け取る `TYPE` のパターン |
 | `start_at` | `'LATEST'` | どこから受け取り始めるか。`'EARLIEST'` は保持されている最初から、`'LATEST'` は作成後のイベントから、時刻を書けばその時刻以降から。`LIMITS` の Stream でだけ意味を持つ |
-| `fairness_mode` | `'ROUND_ROBIN'` | テナントの間で、どう公平に配るか |
-| `max_inflight_per_tenant` | 上限なし | 1つのテナントについて、同時に処理中にできるイベントの数 |
+| `max_inflight_per_tenant` | `16` | 1つのテナントについて、同時に処理中にできるイベントの数。上限を設けたくない場合は `'UNLIMITED'` を指定する |
 | `ack_wait` | `'30 seconds'` | 配信してから ACK を待つ時間。過ぎたら再配信する。公式 SDK は `ack_wait` の 1/3 ごとに `EXTEND` を送るので、過ぎるのはワーカーが死んだ場合だけである |
 | `max_deliver` | `20` | 配信の最大回数。超えたら DLQ へ移す |
 | `retry_delay_min` | `'1 second'` | 遅延を指定しない `NAK` の後、最初に再配信するまでの待ち時間 |
 | `retry_delay_max` | `'5 minutes'` | 遅延を指定しない `NAK` の後の待ち時間の上限 |
 | `dead_letter_max_age` | `'14 days'` | DLQ に移したイベントを保持する期間 |
+| `dead_letter_max_size` | `'1 GiB'` | DLQ に保持する容量の上限。超えたら古いイベントから削除する |
 
+* テナントの間では、ラウンドロビンで公平に配る。将来、重み付き公平化（DRR）を導入するときは、既定値 `'ROUND_ROBIN'` の設定項目として追加する。
 * 1つの Consumer には、何本の `Consume` ストリームでもつなげる。つないだワーカーたちは、1つの Consumer として配信を分け合う。配信は、各ワーカーが出したクレジットに応じて振り分ける。
 * 一時的な Consumer は持たない。その場で中身を見るときは、`SELECT ... FROM <stream>` で読む（[Stream を読む](#stream-を読む)）。
 * `NAK` されて再配信を待っているイベントも、処理中のイベントとして `max_inflight_per_tenant` に数える。
@@ -71,13 +72,15 @@ CREATE CONSUMER email_worker ON async_jobs (
 * 共有データのイベントには、`max_inflight_per_tenant` を適用しない。
 * 遅延を指定しない `NAK` の後は、`retry_delay_min` から倍々に待ち時間を延ばし、`retry_delay_max` で頭打ちにする。待ち時間にはゆらぎを加える。`NAK(delay)` は、指定した時間だけ待つ。`ack_wait` を過ぎた場合は、すぐに再配信する。
 * 既定値の根拠は次のとおりとする。
+  * `max_inflight_per_tenant`：1つのテナントの大量または低速なイベントがワーカーの全クレジットを占有して他のテナントの配信を止めるのを防ぎつつ、単一テナントでも十分な並列度を保てる値にする。
   * `ack_wait`：誤った再配信は DB の外の副作用を二重に起こすので、数十秒の通信の途切れには耐え、ワーカーが死んだ場合は1分以内に回復できる値にする。
   * `retry_delay_min` / `retry_delay_max`：瞬間的な失敗からはすぐに回復させ、依存先が回復してから処理が再開するまでの遅れは、障害の長さに比べて小さく抑える。
   * `max_deliver`：既定の待ち時間では、20回の配信で約1時間やり直し続ける（1 + 2 + … + 256 秒の約8.5分に、5分 × 10回を足す）。呼び出しを受けた当番が対応を始めて（15〜30分程度）、短い障害を直すまで、イベントを DLQ に移さずに済む。回復の見込みのない失敗は、ワーカーが `TERM` で明示的に DLQ に送る。
   * `dead_letter_max_age`：長期休暇（年末年始やゴールデンウィークは最長で9〜10日）をまたいでも、調べる前に消えないようにする。
+  * `dead_letter_max_size`：障害で大量のイベントが DLQ に移ってもディスクを圧迫せず、本来の配信を止めないための上限とする。
   * `start_at`：既存の Stream に後から Consumer を作ったときに、過去のイベントが新しいサービスに一気に押し寄せないようにする。
 * `WORKQUEUE` の Stream では、フィルタが重なる Consumer を作れない。重なりの判定にはワイルドカードも含める。
-* `ALTER CONSUMER` で変更できるのは、`ack_wait`、`max_deliver`、`retry_delay_min`、`retry_delay_max`、`max_inflight_per_tenant`、`dead_letter_max_age` とする。`filter` を変更したい場合は、Consumer を作り直す。`start_at` は作成時にだけ意味を持つ。
+* `ALTER CONSUMER` で変更できるのは、`ack_wait`、`max_deliver`、`retry_delay_min`、`retry_delay_max`、`max_inflight_per_tenant`、`dead_letter_max_age`、`dead_letter_max_size` とする。`filter` を変更したい場合は、Consumer を作り直す。`start_at` は作成時にだけ意味を持つ。
 
 ## `EMIT`
 
@@ -99,7 +102,7 @@ EMIT INTO <stream>
 | `TENANT` | 任意 | テナント ID。テナント ID を指定したトランザクションでは、省略するとその値が使われる。書いた場合は、トランザクションの値と一致しなければエラーとする。値を指定していないトランザクションで省略すると、イベントは共有データに属する |
 | `ORDERING KEY` | 任意 | 順序キー。同じ順序キーのイベントは、一件ずつ順番に処理される（[順序キー](#順序キー)） |
 | `HEADERS` | 任意 | ヘッダ。名前は文字列リテラルで書き、値は `STRING` の式で書く |
-| `PAYLOAD` | 必須 | イベントの本体。バイト列か文字列 |
+| `PAYLOAD` | 必須 | イベントの本体。`BYTES` の式。`STRING` や `JSON` を渡す場合は `CAST(... AS BYTES)` で明示的に変換する |
 | `VISIBLE AT` | 任意 | イベントが見えるようになる時刻 |
 | `NAMED` | 任意 | イベントの名前。`VISIBLE AT` の中にだけ書ける |
 | `ON CONFLICT` | 任意 | 同じ名前のイベントがすでにある場合の挙動。`NAMED` があるときだけ書ける。既定値は `REJECT` |
@@ -116,7 +119,7 @@ EMIT INTO <stream>
 EMIT INTO domain_events
   TYPE 'invoice.overdue'
   TENANT tenant_id
-  PAYLOAD json_object('invoice_id', id, 'amount', amount)
+  PAYLOAD CAST(json_object('invoice_id', id, 'amount', amount) AS BYTES)
   FROM invoices
   WHERE due_date < NOW() AND status = 'UNPAID'
   ORDER BY due_date;
@@ -138,7 +141,7 @@ EMIT INTO order_events
 * 同じ順序キーのイベントは、Consumer ごとに、一件ずつ、見えるようになった順に配信する。前のイベントが決着する（`ACK` されるか、DLQ に移る）まで、次のイベントは配信しない。
 * 違う順序キーのイベントは、並行して配信する。`max_inflight_per_tenant` と、テナントの間の公平な配信は、そのまま適用する。テナントの中では、順序キーに止められていないイベントのうち、最も古いものから配信する。
 * `NAK` されたイベントは、再配信されて決着するまで、その順序キーを止める。止まるのは、その順序キーだけである。
-* イベントが DLQ に移ったら、その順序キーの後続のイベントの配信を再開する。後続を止める設定は持たない。一件を飛ばすと後続を正しく処理できない場合は、ワーカーが次のように処理する。
+* イベントが DLQ に移ったら、その順序キーの後続のイベントの配信を再開する。1件の不正なイベントでその順序キーの配信全体が止まり続けるのを防ぐためであり、後続を止める設定は持たない。一件を飛ばすと後続を正しく処理できない場合は、ワーカーが業務の更新および決着（`ACK` / `TERM`）と同じトランザクションの中で、次のように処理する。
   1. 受け取ったイベントと同じ順序キーのイベントが、`dead_letters()` にあるかを確かめる。
   2. あれば、受け取ったイベントも `TERM` で DLQ に移す。DLQ には、元の順番のまま溜まる。
   3. 原因を直したら、`REDRIVE ... WHERE ordering_key = ?` で、その順序キーのイベントをまとめて戻す。同じ文で戻したイベントは `seq` の順に並ぶので、元の順番で処理し直される。
@@ -227,7 +230,7 @@ TERM ? REASON 'invalid order';
 * Consumer を作ると、その Consumer 専用の DLQ が自動で用意される。DLQ を別に定義する必要はない。
 * 配信の回数が `max_deliver` を超えたイベントと、`TERM` されたイベントは、その Consumer の DLQ へ移す。
 * DLQ に移したイベントは、元のイベントのテナント ID を引き継ぐ。
-* DLQ は `dead_letter_max_age` の期間だけ保持する。容量の上限に達した場合は、古いイベントから削除する。DLQ が詰まって、本来の配信が止まることはない。
+* DLQ は `dead_letter_max_age` の期間と `dead_letter_max_size` の容量の範囲で保持する。期限や容量の上限に達した場合は、古いイベントから削除する。既定ではデータを失わない原則（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）の例外とする。DLQ が詰まって本来の配信が止まるのを防ぐためである。
 * DLQ は SQL の `dead_letters(<consumer>)` で読める（[DLQ のイベントの列](#dlq-のイベントの列)）。
 * DLQ のイベントは、`REDRIVE` で Consumer に戻せる（[再投入](#再投入)）。
 * Consumer を削除すると、その DLQ も削除する。
@@ -244,8 +247,8 @@ DLQ に移したイベントには、次の値を、`_` で始まる予約され
 | `dead_lettered_at` | `TIMESTAMP` | DLQ に移った時刻 |
 | `dead_letter_reason` | `STRING` | DLQ に移った理由。`'MAX_DELIVER'`（配信の回数が `max_deliver` を超えた）か `'TERM'` |
 | `last_error` | `Nullable(STRING)` | 最後に `NAK` か `TERM` で付けた理由。理由が一度も付いていなければ `NULL` |
-| `deliver_count` | `UINT32` | DLQ に移るまでに配信した回数 |
-| `redrive_count` | `UINT32` | これまでに再投入した回数 |
+| `deliver_count` | `UINT64` | DLQ に移るまでに配信した回数 |
+| `redrive_count` | `UINT64` | これまでに再投入した回数 |
 
 * DLQ に移したイベントは、元のイベントのテナント ID を引き継ぐ。`dead_letters(email_worker)` を業務テーブルと直接 `JOIN` して、テナント別・エラー別に原因を調査できる。
 
@@ -342,7 +345,7 @@ osmia dlq redrive email_worker --where "dead_letter_reason = 'MAX_DELIVER'"
 SEEK CONSUMER billing_projector TO EARLIEST;
 SEEK CONSUMER billing_projector TO LATEST;
 SEEK CONSUMER billing_projector TO TIMESTAMP NOW() - INTERVAL '2 hours';
-SEEK CONSUMER billing_projector TO SEQ 12345;
+SEEK CONSUMER billing_projector TENANT 'tenant_42' TO SEQ 12345;
 SEEK CONSUMER sales_projector TENANT 'tenant_42' TO EARLIEST;
 ```
 
@@ -351,10 +354,11 @@ SEEK CONSUMER sales_projector TENANT 'tenant_42' TO EARLIEST;
 | `TO EARLIEST` | 保持されている最初のイベントから受け取り直す |
 | `TO LATEST` | 今あるイベントを飛ばし、これから来るイベントだけを受け取る |
 | `TO TIMESTAMP` | その時刻以降のイベントから受け取り直す |
-| `TO SEQ` | 各テナントで、`seq` がその値以上のイベントから受け取り直す |
+| `TO SEQ` | 指定したテナントで、`seq` がその値以上のイベントから受け取り直す |
 
 * `TENANT` 句を指定すると、そのテナントのイベントだけを巻き戻す。他のテナントの配信には影響しない。
 * テナント ID を指定したトランザクションでは、`TENANT` 句を省略するとトランザクションの値が使われる。別の値を書いた場合はエラーとする。
+* `TO SEQ` を使う場合は、テナント ID の指定（`TENANT` 句、またはテナント ID を指定したトランザクション）を必須とする。テナント ID を指定していない場合はエラーとする。異なるテナントの間では `seq` の大小がコミット順を表さないためである。全テナントをまとめて巻き戻す場合は、`TO EARLIEST`、`TO LATEST`、`TO TIMESTAMP` を使う。
 * Seek を実行すると、巻き戻した範囲の古い `receipt` は無効になる。世代番号（`epoch`）は、Consumer とテナントの組ごとに持つ。
 * `WORKQUEUE` の Stream の Consumer に対する Seek はエラーとする。
 
@@ -397,7 +401,6 @@ ORDER BY e.seq;
 | --- | --- | --- |
 | `event_id` | `UUID` | |
 | `seq` | `UINT64` | |
-| `commit_lsn` | `UINT64` | |
 | `emitted_at` | `TIMESTAMP` | |
 | `visible_at` | `TIMESTAMP` | 見えるようになる時刻。時刻を指定していなければコミットの時刻 |
 | `type` | `STRING` | |

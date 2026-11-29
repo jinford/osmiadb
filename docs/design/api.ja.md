@@ -6,8 +6,8 @@ Google Cloud Spanner（SQL＋構造化Mutationの併用）と libSQL Hrana（1�
 
 1. **トランザクションのモデルは一つとし、送り方を2つ用意する（[トランザクション](transactions.ja.md)）:**
 一括トランザクション（`ExecuteTx`）は、1回のRPC内に「テナント ID・事前条件・複数SQL文・複数Streamへの構造化 `Emit`・`Transactional ACK`・`idempotency_key`」を束ねて送信する。競合してもサーバーがやり直すので利用者には競合が見えず、HTTP/JSONとも完全に親和する。対話型トランザクションは gRPC 双方向ストリームで提供する。対話型でも、読み取りはスナップショットから行い、書き込みはコミットまで溜めるため、ネットワーク待ちのあいだロックを握らない。公式 SDK は、対話型トランザクションを関数として受け取り、競合したら関数ごとやり直す API（例：`db.Transaction(ctx, func(tx) error)`）を主な入り口とする。
-2. **SQLパーサ改造の最小化:**
-`EMIT` や `ACK` はSQL文としてだけでなく、Protobuf の構造化フィールドとしても渡せるようにする。バイナリペイロード・`headers`・テナント ID・`receipt` を、エスケープ不要かつ型安全に扱う。構造化 `Emit` は、`EMIT` 文の `FROM` 句以外の句と一対一で対応する。
+2. **SQL 文と構造化フィールドの併用:**
+`EMIT` や `ACK` / `NAK` / `TERM` は、SQL 文としてだけでなく、一括トランザクション（`ExecuteTx`）の Protobuf 構造化フィールドとしても渡せるようにする。同じ目的の手段を2つ持つことは、[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)の例外とする。SQL では `EMIT ... FROM` や対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers` やバイナリペイロードをエスケープ不要かつ型安全に扱えるためである。構造化 `Emit` は、`EMIT` 文の `FROM` 句以外の句と一対一で対応する。両方を併用した場合は、`statements` を記述順に実行したあと、`emits`（記述順）、`settlements` の順に処理する。
 3. **消費（Consumer）は同一gRPC上の専用ストリームRPC:**
 HTTP/2多重化により、1本のTCP接続で複数Consumerを捌く。Pull / クレジット制フロー制御、薄い公式SDKによる自動リース延長（`EXTEND` ハートビート）および Graceful Shutdown を標準提供する。
 
@@ -35,7 +35,7 @@ service DatabaseService {
   // Consumer 購読（クレジット制 Pull / バックプレッシャー付き配信）
   rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse);
 
-  // DB外副作用ワーカー向けの単発 Ack / Nak / Term / Extend
+  // トランザクション外の決着（1件または複数件の Ack / Nak / Term / Extend）
   rpc Settle(SettleRequest) returns (SettleResponse);
 
   // サーバーのバージョンと、使える機能のレベル（operations.ja.md の「アップグレード」）
@@ -112,10 +112,9 @@ message Assertion {
 }
 
 message ExecuteTxResponse {
-  uint64 commit_lsn = 1;
-  repeated StepResult results = 2;   // statements と同じ順に1つずつ
-  repeated EmitResult emits = 3;     // emits と同じ順に1つずつ
-  bool replayed = 4;                 // idempotency_key により、最初の応答を返した
+  repeated StepResult results = 1;   // statements と同じ順に1つずつ
+  repeated EmitResult emits = 2;     // emits と同じ順に1つずつ
+  bool replayed = 3;                 // idempotency_key により、最初の応答を返した
 }
 
 message StepResult {
@@ -163,11 +162,33 @@ message Settlement {
   }
 }
 
+message SettleAction {
+  string receipt = 1;
+  oneof action {
+    Ack ack = 2;
+    Nak nak = 3;
+    Term term = 4;
+    Extend extend = 5;           // 処理期限（ack_wait）を延長する
+  }
+}
+
+message SettleRequest {
+  repeated SettleAction actions = 1;
+}
+
+message SettleResponse {
+  repeated SettleResult results = 1;   // actions と同じ順に1つずつ
+}
+
+message SettleResult {
+  string receipt = 1;
+  string error_reason = 2;             // 成功なら空。失敗時は RECEIPT_INVALID 等
+}
+
 message ConsumeRequest {
   oneof action {
     SubscribeInit init = 1;      // consumer_name 指定
     PullCredit credit = 2;       // 追加で受け取り可能な件数（バックプレッシャー）
-    SettleBatch settle = 3;      // 処理結果の非同期返却
   }
 }
 
@@ -175,14 +196,13 @@ message DeliveredMessage {
   string receipt = 1;            // epoch・consumer・テナント・seq を内包するフェンシングトークン
   string event_id = 2;
   uint64 seq = 3;
-  uint64 commit_lsn = 4;
-  google.protobuf.Timestamp emitted_at = 5;
-  string type = 6;
-  string tenant = 7;
-  uint32 deliver_count = 8;
-  map<string, string> headers = 9;
-  bytes payload = 10;
-  string ordering_key = 11;      // 順序キー。付けていなければ空
+  google.protobuf.Timestamp emitted_at = 4;
+  string type = 5;
+  string tenant = 6;
+  uint64 deliver_count = 7;
+  map<string, string> headers = 8;
+  bytes payload = 9;
+  string ordering_key = 10;      // 順序キー。付けていなければ空
 }
 ```
 
@@ -193,14 +213,16 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | gRPC コード | `reason` の例 | 内容 | 公式 SDK のやり直し |
 | --- | --- | --- | --- |
 | `ABORTED` | `TX_CONFLICT` | 対話型トランザクションの競合。または、実行時間の長い一括トランザクションが競合し続けた（[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)） | 自動でやり直す |
-| `UNAVAILABLE` | `LEADER_UNAVAILABLE` | 実行されていないことが確実（起動中、停止中、リーダー不在など） | 自動でやり直す |
+| `UNAVAILABLE` | `LEADER_UNAVAILABLE`、`NOT_LEADER` | 実行されていないことが確実（起動中、停止中、リーダー不在、フォロワーへの到達など）。`NOT_LEADER` の場合は `metadata` にリーダーのアドレスを含める | 自動でやり直す |
 | `UNKNOWN` | `COMMIT_RESULT_UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す |
 | `DEADLINE_EXCEEDED` | — | クライアントの期限切れ。結果は分からない | 同上 |
+| `CANCELLED` | `QUERY_CANCELLED` | クライアントまたは `CANCEL QUERY` により中断された | やり直さない |
 | `FAILED_PRECONDITION` | `ASSERTION_FAILED`、`RECEIPT_INVALID`、`EVENT_ALREADY_VISIBLE`、`IDEMPOTENCY_KEY_REUSED` | 前提条件を満たしていない | やり直さない |
 | `ALREADY_EXISTS` | `UNIQUE_VIOLATION`、`NAMED_EVENT_EXISTS` | 一意性の違反 | やり直さない |
-| `NOT_FOUND` | `TABLE_NOT_FOUND`、`STREAM_NOT_FOUND` | オブジェクトが存在しない | やり直さない |
+| `NOT_FOUND` | `TABLE_NOT_FOUND`、`COLUMN_NOT_FOUND`、`STREAM_NOT_FOUND` | オブジェクトが存在しない | やり直さない |
 | `INVALID_ARGUMENT` | `SQL_SYNTAX`、`TYPE_MISMATCH`、`TENANT_MISMATCH` | 書き方の誤り | やり直さない |
-| `RESOURCE_EXHAUSTED` | `STREAM_FULL`、`TENANT_QUOTA_EXCEEDED`、`TX_TOO_LARGE` | 上限に達した | やり直さない |
+| `OUT_OF_RANGE` | `NUMERIC_OVERFLOW` | 数値の演算範囲を超えた | やり直さない |
+| `RESOURCE_EXHAUSTED` | `STREAM_FULL`、`TENANT_QUOTA_EXCEEDED`、`TX_TOO_LARGE`、`DISK_FULL` | 上限に達した | やり直さない |
 | `PERMISSION_DENIED`、`UNAUTHENTICATED` | — | 権限がない、認証に失敗した | やり直さない |
 | `INTERNAL` | — | DB の不具合 | やり直さない |
 
