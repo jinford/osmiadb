@@ -55,6 +55,62 @@
 * `/metrics` はオブジェクト名や稼働量を含むため、認証有効時は `monitor` または `admin` ロールのトークンを必須とする（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）。
 * `/metrics` は全体集計の指標だけを出力し、テナント ID をラベルに含めない（テナント数が増えたときのカーディナリティ爆発を防ぐため）。テナント別の監視指標は `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants` で参照する（[システムビュー](system-views.ja.md)）。
 
+## 監視指標
+
+`/metrics` は、次の指標を Prometheus の形式で返す。この表にない指標は、約束しない（[互換性](#互換性)）。
+
+* 名前は、Prometheus の命名の慣習に従う。`osmia_` で始める。単位は秒とバイトを使い、名前の末尾に書く。増え続ける値（カウンタ）は、`_total` で終える。
+* システムビューにある量は、システムビューと同じ言葉で名付ける。ラベルの名前は、システムビューの列の名前と同じにする。
+* テナント ID は、ラベルに含めない（[エンドポイントと認証](#エンドポイントと認証)）。
+* システムビューで `NULL` になる値（上限なし、該当するイベントなし）は、その系列を出さない。
+* カウンタは、そのノードが数え始めてからの数である。再起動やリーダーの交代で、0 に戻る。
+* ヒストグラムの区切りの値は、約束しない。
+* 高可用性構成では、各ノードが自分の指標を返す。「返すノード」が「リーダー」の指標は、リーダーだけが返す。すべてのノードが返すと、合計が重複するためである。
+
+| 指標 | 種類 | ラベル | 内容 | 返すノード |
+| --- | --- | --- | --- | --- |
+| `osmia_build_info` | ゲージ | `version` | 常に 1 | すべて |
+| `osmia_disk_free_bytes` | ゲージ | — | データディレクトリの空き | すべて |
+| `osmia_disk_write_stop_bytes` | ゲージ | — | 書き込みを断る閾値 | すべて |
+| `osmia_backup_pending_wal_bytes` | ゲージ | — | バックアップ未送信の WAL の量 | リーダー |
+| `osmia_backup_lag_seconds` | ゲージ | — | 最後に送信が完了してからの遅れ | リーダー |
+| `osmia_cluster_leader` | ゲージ | — | このノードがリーダーなら 1、そうでなければ 0 | すべて |
+| `osmia_cluster_node_healthy` | ゲージ | `node_id` | 直近の応答があれば 1、なければ 0 | リーダー |
+| `osmia_cluster_log_lag_entries` | ゲージ | `node_id` | リーダーのログからの遅れ | リーダー |
+| `osmia_rpc_requests_total` | カウンタ | `method`、`grpc_code`、`reason` | 終わった RPC の数。`reason` がなければ、空の文字列 | すべて |
+| `osmia_rpc_request_duration_seconds` | ヒストグラム | `method` | RPC にかかった時間。`Transaction` と `Consume` は含めない | すべて |
+| `osmia_tx_commits_total` | カウンタ | `kind` | コミットしたトランザクションの数 | リーダー |
+| `osmia_tx_conflicts_total` | カウンタ | `kind` | 競合を検出した回数。サーバーがやり直した一括の競合も数える | リーダー |
+| `osmia_tx_commit_duration_seconds` | ヒストグラム | — | コミットを求めてから確定するまでの時間 | リーダー |
+| `osmia_queries_active` | ゲージ | `kind` | 実行中の `Query` とトランザクションの数 | リーダー |
+| `osmia_jobs_active` | ゲージ | `state` | 終わっていないジョブの数（`RUNNING`、`PAUSED`） | リーダー |
+| `osmia_table_rows` | ゲージ | `schema_name`、`table_name` | 行数（概算） | リーダー |
+| `osmia_table_size_bytes` | ゲージ | 同上 | テーブルと索引の容量 | リーダー |
+| `osmia_stream_events` | ゲージ | `schema_name`、`stream_name` | 保持しているイベントの数 | リーダー |
+| `osmia_stream_size_bytes` | ゲージ | 同上 | 保持している容量 | リーダー |
+| `osmia_stream_max_size_bytes` | ゲージ | 同上 | `max_size` の設定値 | リーダー |
+| `osmia_stream_unmatched_events` | ゲージ | 同上 | どの Consumer にも一致していないイベントの数 | リーダー |
+| `osmia_stream_oldest_unmatched_age_seconds` | ゲージ | 同上 | そのうち最も古いイベントの経過時間 | リーダー |
+| `osmia_stream_emitted_events_total` | カウンタ | 同上 | コミットで確定した `EMIT` のイベントの数 | リーダー |
+| `osmia_consumer_workers` | ゲージ | `schema_name`、`consumer_name` | 接続している `Consume` ストリームの数 | リーダー |
+| `osmia_consumer_lag_events` | ゲージ | 同上 | 未処理のイベントの数 | リーダー |
+| `osmia_consumer_inflight_events` | ゲージ | 同上 | 処理中のイベントの数 | リーダー |
+| `osmia_consumer_oldest_pending_age_seconds` | ゲージ | 同上 | 最古の未処理イベントの滞留時間 | リーダー |
+| `osmia_consumer_blocked_ordering_keys` | ゲージ | 同上 | 決着を待って止まっている順序キーの数 | リーダー |
+| `osmia_consumer_delivered_events_total` | カウンタ | 同上 | 配信した回数。再配信を含む | リーダー |
+| `osmia_consumer_settled_events_total` | カウンタ | 同上と `action` | 決着の数。`action` は `ACK`、`NAK`、`TERM` | リーダー |
+| `osmia_consumer_expired_deliveries_total` | カウンタ | 同上 | `ack_wait` を過ぎた配信の数 | リーダー |
+| `osmia_consumer_dropped_unconsumed_events_total` | カウンタ | 同上 | 未消費のまま削除したイベントの数 | リーダー |
+| `osmia_consumer_dead_letter_events` | ゲージ | 同上 | DLQ にあるイベントの数 | リーダー |
+| `osmia_consumer_dead_letter_size_bytes` | ゲージ | 同上 | DLQ の容量 | リーダー |
+| `osmia_consumer_dead_lettered_events_total` | カウンタ | 同上と `dead_letter_reason` | DLQ に移したイベントの数 | リーダー |
+| `osmia_consumer_dead_letter_dropped_events_total` | カウンタ | 同上 | DLQ から自動で削除したイベントの数 | リーダー |
+| `osmia_consumer_redriven_events_total` | カウンタ | 同上 | 再投入したイベントの数 | リーダー |
+
+* `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-cancel-query) の `kind` と同じである。
+* `method` の値は、RPC の名前である（`ExecuteTx` など）。
+* `state`、`action`、`dead_letter_reason` の値は、システムビューと SQL での書き方と同じである。
+
 ## ログ
 
 * サーバーのログは、すべて標準エラー出力（`stderr`）へ構造化 JSON（JSON Lines、1 行 1 JSON）で出力する。ログ形式の切り替え設定や、DB 内部でのファイルローテーションは持たない。
@@ -114,8 +170,25 @@
 ### 互換性
 
 * 安定版を宣言したリリースから次の約束を適用する。それより前は変わることがある。ただし、ディスク上のデータの自動移行は最初のリリースから守る。
-* gRPC API は `v1` の中では追加だけを行う。古い SDK は新しいサーバーでもそのまま動く。破壊的変更が必要になった場合は `v2` パッケージを新しく作り、`v1` も残す。
-* SQL の方言と振る舞いは原則として壊さない。振る舞いを変えたい場合は既存のものを残し、新しい構文や関数を追加する。
+* 約束するのは、プログラムや運用の仕組みが読み書きするものである。人が読むためだけのものは、約束しない。
+* 約束の対象は、次の表のとおりである。表にないものは、変わることがある。
+
+| 対象 | 約束するもの | 約束しないもの |
+| --- | --- | --- |
+| gRPC API と HTTP/JSON | `v1` の中では、追加だけを行う。古い SDK は、新しいサーバーでもそのまま動く。破壊的変更が必要になった場合は `v2` パッケージを新しく作り、`v1` も残す | — |
+| エラー | `reason`、gRPC コードとの対応、`metadata` の項目（[エラー](api.ja.md#エラー)） | `message` の文面 |
+| SQL | 文法と振る舞い。設定項目の名前と既定値を含む。振る舞いを変えたい場合は、既存のものを残し、新しい構文や関数を足す | — |
+| システムビュー | ビューの名前、列の名前、型、意味 | 列の並び順。概算と書いた値の精度 |
+| CLI | サブコマンド、フラグ、環境変数、終了コード、`--format json` の出力 | `--format table` の出力。確認と進み具合の表示 |
+| サーバーの設定 | フラグ、環境変数、設定ファイルの項目の、名前、意味、既定値 | — |
+| HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz` のパスと、ステータスコードの意味 | — |
+| 監視指標 | 指標の名前、種類、単位、ラベル（[監視指標](#監視指標)） | — |
+| ログ | 行の形式、`event` の名前、`info` 以上の行のフィールド（[互換性](errors-and-logs.ja.md#互換性)） | `message` の文面。`debug` の行 |
+| バックアップ | 過去のリリースが作ったバックアップは、新しいリリースで復元できる | 送り先の中の、ファイルの構成 |
+| ディスク上のデータ | 過去のすべてのリリースから、起動時に自動で移行する（[アップグレード](#アップグレード)） | データディレクトリの中の、ファイルの構成 |
+
+* 「追加だけを行う」とは、意味の変更、名前の変更、削除をしないことである。足すことがあるのは、メッセージの項目、`reason`、文、関数、ビュー、列、列が取る値、フラグ、指標、ログの `event` とフィールドである。
+* 利用者のプログラムは、知らない項目と値を受け取っても動くように書く。公式 SDK は、そのように作る。
 * やむを得ず互換性を保てない場合（直接アップグレードできず途中のリリースを経由する必要がある場合を含む）は、リリースノートとアップグレードガイドに影響と移行手順を明記する。
 
 ## 開発とテスト

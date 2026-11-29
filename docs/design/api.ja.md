@@ -32,7 +32,7 @@ service DatabaseService {
   // 読み取り専用クエリ（スナップショット読み取り）
   rpc Query(QueryRequest) returns (stream QueryResponse);   // 結果は分割して返す
 
-  // 一括トランザクション（SQL + EMIT + Transactional ACK を単一WALで確定）
+  // 一括トランザクション（SQL + EMIT + Transactional ACK を原子的に確定）
   rpc ExecuteTx(ExecuteTxRequest) returns (ExecuteTxResponse);
 
   // 対話型トランザクション（スナップショット読み取り＋コミット時の競合検証）
@@ -121,7 +121,7 @@ message TransactionResponse {
 message BeginTxResult {}
 
 message CommitTxResult {
-  repeated EmitResult emits = 1; // コミット時に確定した seq を含む EMIT の結果
+  repeated EmitResult emits = 1; // このトランザクションで出したイベント。出した順（transactions.ja.md の「対話型トランザクションの結果」）
   bool replayed = 2;             // idempotency_key により最初の応答を返した
 }
 
@@ -145,28 +145,28 @@ message ExecuteTxRequest {
 message SqlStep {
   string sql = 1;
   repeated Value params = 2;
-  // 満たさなければ Tx 全体をアボートする（楽観ロック / CAS / CANCEL の確認用途）
+  // 文の件数が条件を満たさなければ Tx 全体をアボートする（sql.ja.md の「assert」）
   Assertion assert = 3;
 }
 
-// 「行」は、DML・EMIT・CANCEL では影響した件数、SELECT では返した行数を指す
+// 文の件数に付ける条件（sql.ja.md の「assert」）
 message Assertion {
   oneof condition {
-    uint64 rows_eq = 1;          // ちょうど n 行
-    uint64 rows_min = 2;         // n 行以上
-    uint64 rows_max = 3;         // n 行以下
+    uint64 count_eq = 1;         // ちょうど n
+    uint64 count_min = 2;        // n 以上
+    uint64 count_max = 3;        // n 以下
   }
 }
 
 message ExecuteTxResponse {
   repeated StepResult results = 1;   // statements と同じ順に1つずつ
-  repeated EmitResult emits = 2;     // emits と同じ順に1つずつ
+  repeated EmitResult emits = 2;     // emits と同じ順に1つずつ。出さなかった要素は ignored を付ける
   bool replayed = 3;                 // idempotency_key により、最初の応答を返した
 }
 
 message StepResult {
-  uint64 affected_rows = 1;      // DML は変更した行数、EMIT は出した件数、CANCEL は取り消した件数
-  ResultSet rows = 2;            // SELECT または RETURNING の結果。なければ空
+  uint64 count = 1;              // 文の件数（sql.ja.md の「文の結果」）
+  ResultSet rows = 2;            // 文が返した行。なければ空
 }
 
 message ResultSet {
@@ -186,6 +186,9 @@ message Row {
 message EmitResult {
   string event_id = 1;
   uint64 seq = 2;
+  google.protobuf.Timestamp emitted_at = 3;
+  google.protobuf.Timestamp visible_at = 4;
+  bool ignored = 5;              // ON_CONFLICT_IGNORE により出さなかった。他の項目は空
 }
 
 message EmitMutation {
@@ -285,6 +288,7 @@ message DeliveredMessage {
   bytes payload = 9;
   string ordering_key = 10;      // 順序キー。付けていなければ空
   uint64 redrive_count = 11;     // これまでに再投入した回数
+  google.protobuf.Duration ack_wait = 12;  // この配信の、処理の期限までの長さ
 }
 ```
 
@@ -346,9 +350,8 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `LEADER_UNAVAILABLE` | `UNAVAILABLE` | 起動中、停止中、またはリーダーがいない | 自動でやり直す |
 | `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す |
 | `QUERY_CANCELLED` | `CANCELLED` | [`CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query) により中断された | やり直さない |
-| `ASSERTION_FAILED` | `FAILED_PRECONDITION` | `assert` を満たさなかった | やり直さない |
+| `ASSERTION_FAILED` | `FAILED_PRECONDITION` | 文の件数が `assert` の条件を満たさなかった（[`assert`](sql.ja.md#assert)） | やり直さない |
 | `RECEIPT_INVALID` | `FAILED_PRECONDITION` | `receipt` が無効である（[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)） | やり直さない |
-| `EVENT_ALREADY_VISIBLE` | `FAILED_PRECONDITION` | `CANCEL` したイベントが、コミットまでに見えるようになった（[`CANCEL`](streams.ja.md#cancel)） | やり直さない |
 | `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | 記録済みの冪等キーで、中身の違うリクエストが届いた（[冪等キー](transactions.ja.md#冪等キーidempotency_key)） | やり直さない |
 | `CHECK_VIOLATION` | `FAILED_PRECONDITION` | `CHECK` 制約に違反した | やり直さない |
 | `NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | `NULL` を許さない列に `NULL` を入れようとした | やり直さない |

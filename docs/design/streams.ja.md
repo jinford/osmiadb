@@ -37,6 +37,7 @@ CREATE STREAM async_jobs (
 | `max_size_per_tenant` | `NULL`（上限なし） | テナントごとの容量の上限 |
 | `on_full` | `'REJECT'` | 上限に達したときの挙動。`'REJECT'` はその `EMIT` を含むトランザクションをアボートする（`STREAM_FULL`。テナントごとの上限では `TENANT_QUOTA_EXCEEDED`）。`'DROP_OLDEST'` は古いイベントから削除する |
 
+* 値の範囲は、[設定値の範囲](limits.ja.md#設定値の範囲)にある。
 * 保持方式（`retention`）と、期間・容量の上限（`max_age`、`max_size`、`max_size_per_tenant`）は独立に働く。`'WORKQUEUE'` でも `on_full = 'DROP_OLDEST'` を選べる。
 * `on_full` の既定値は `'REJECT'` とする。コミットしたイベントを既定で失わないためである（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）。古いイベントが消えてもよい Stream では、利用者が明示的に `'DROP_OLDEST'` を選ぶ。
 * 1 つのテナントが `max_size_per_tenant` に達した場合は、そのテナントの `EMIT` だけが `on_full` の対象になる。
@@ -51,7 +52,7 @@ CREATE STREAM async_jobs (
 ### 識別子
 
 * `event_id` はリーダーが生成する UUIDv7 で、インスタンス全体で一意である。
-* `seq` は Stream の中で一意である。同じテナントのイベントの中では、コミット順に増える。
+* `seq` は Stream の中で一意である。同じテナントのイベントの中では、コミット順に増える。テナントなしのイベントの中でも、コミット順に増える。
 * `seq` が連番であることは保証しない。異なるテナントのイベントの間で、`seq` の大小がコミット順を表すことも保証しない。
 * DLQ に移したイベントや再投入したイベントでも、`event_id` と `seq` は変わらない。
 
@@ -88,7 +89,7 @@ EMIT INTO order_events
 
 * 順序キーは、テナントの中で順番に処理したいイベントをまとめるための値である。たとえば、同じ注文のイベントは順番に処理し、別の注文のイベントは並行して処理したい場合に使う。
 * 順序キーの指定は任意である。順序キーのないイベントは、他のイベントを待たずに配信する。
-* 順序キーの範囲は、Stream とテナントの組の中とする。別のテナントの同じ値は、別の順序キーとして扱う。共有データのイベントにも付けられる。
+* 順序キーの範囲は、Stream とテナントの組の中とする。別のテナントの同じ値は、別の順序キーとして扱う。テナントなしのイベントにも付けられる。
 * 配信時の規則は[順序キーによる直列配信](consumers.ja.md#順序キーによる直列配信)にある。
 
 ## `EMIT`
@@ -108,7 +109,7 @@ EMIT INTO <stream>
 | 句 | 必須か | 内容 |
 | --- | --- | --- |
 | `TYPE` | 必須 | 出来事の種類 |
-| `TENANT` | 任意 | テナント ID。テナント ID を指定したトランザクションでは、省略するとその値が使われ、別の値を書くとエラー（`TENANT_MISMATCH`）とする。指定していないトランザクションで省略すると、イベントは共有データに属する |
+| `TENANT` | 任意 | テナント ID。テナント ID を指定したトランザクションでは、省略するとその値が使われ、別の値を書くとエラー（`TENANT_MISMATCH`）とする。指定していないトランザクションで省略すると、イベントはテナントなしになる |
 | `ORDERING KEY` | 任意 | 順序キー |
 | `HEADERS` | 任意 | ヘッダ。名前は文字列リテラルで書き、値は `STRING` の式で書く |
 | `PAYLOAD` | 必須 | イベントの本体。`BYTES` の式。`STRING` や `JSON` を渡す場合は `CAST(... AS BYTES)` で明示的に変換する |
@@ -116,11 +117,13 @@ EMIT INTO <stream>
 | `NAMED` | 任意 | イベントの名前。`VISIBLE AT` と一緒にだけ書ける |
 | `ON CONFLICT` | 任意 | 同じ名前の未可視イベントがすでにある場合の挙動。`NAMED` があるときだけ書ける。`REJECT` はエラー（`NAMED_EVENT_EXISTS`）とし、`IGNORE` はそのイベントを出さない。既定値は `REJECT` |
 | `FROM` | 任意 | 指定すると、結果の行ごとに 1 件のイベントを出す |
-| `RETURNING` | 任意 | `event_id` や `seq` など、DB が付けた値を返す |
+| `RETURNING` | 任意 | 出したイベントの列を返す（下記） |
 
 * 句の値はすべて式であり、パラメータも関数も使える。
 * 必須句（`TYPE`、`PAYLOAD`）および `HEADERS` の値、`VISIBLE AT`、`NAMED` に `NULL` が渡った場合はエラー（`INVALID_VALUE`）とする。任意句の `TENANT` と `ORDERING KEY` に `NULL` が渡った場合は、指定なしとして扱う。
-* `EMIT` は実際に出したイベントの件数を返す。`ON CONFLICT IGNORE` で無視したものは数えない。
+* `EMIT` は、出したイベントの件数を返す（[文の結果](sql.ja.md#文の結果)）。
+* `RETURNING` には、[Stream を読む](#stream-を読む)の表にある列を書ける。出したイベントごとに 1 行を返す。`ON CONFLICT IGNORE` で出さなかったイベントの行は返さない。
+* `seq`、`emitted_at`、`visible_at` は、コミットのときに決まる。一括トランザクションでは、`RETURNING` はコミットのときの値を返す。対話型トランザクションでは、この 3 つの列を `RETURNING` に書けない。値はコミットの応答で返す（[対話型トランザクションの結果](transactions.ja.md#対話型トランザクションの結果)）。
 * `FROM` で複数のイベントを出す場合の順序は `ORDER BY` で決める。`ORDER BY` がなければ順序は不定とする。
 
 ```sql
@@ -162,11 +165,12 @@ CANCEL FROM payment_timers FOR TENANT 'tenant_42' NAMED 'order:123:expire';
 
 * `CANCEL` は、名前を指定して、まだ見えていないイベントを取り消す DML である。
 * 取り消せるのは、`VISIBLE AT` と `NAMED` を指定して `EMIT` し、まだ見えていないイベントだけである。
+* `FOR TENANT` の値が `NULL` の場合は、エラー（`INVALID_VALUE`）とする。句を省略した場合と同じには扱わない。
 * テナント ID を指定したトランザクションでは、`FOR TENANT` 句を省略するとトランザクションの値が使われ、別の値を書くとエラー（`TENANT_MISMATCH`）とする。テナント ID を指定していないトランザクションで `FOR TENANT` 句を指定するには、`CROSS TENANT` の権限が必要である（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。
-* 取り消した件数を返す。件数を条件にアボートしたい場合は `assert` を使う。
-* 取り消しと、イベントが見えるようになることの前後関係は、ログの順序で決まる。
+* 取り消した件数を返す（[文の結果](sql.ja.md#文の結果)）。件数を条件にアボートしたい場合は [`assert`](sql.ja.md#assert) を使う。
+* 取り消せるのは、イベントの `visible_at` が、`CANCEL` したトランザクションのコミット時刻より後の場合である。`visible_at` がコミット時刻以前の場合は、イベントはすでに見えており、取り消せない。
 * 時刻の変更は、同じトランザクションで `CANCEL` と `EMIT` を行うことで表す。
-* 対話型トランザクションでは、`CANCEL` したイベントがコミットまでに見える時刻を迎えた場合、`assert` の有無にかかわらずトランザクション全体をアボートする（`EVENT_ALREADY_VISIBLE`）。
+* `CANCEL` したイベントが、コミットまでに見えるようになった場合は、競合として扱う（[競合の条件](transactions.ja.md#競合の条件)）。一括トランザクションは、サーバーがやり直す。対話型トランザクションは、`TX_CONFLICT` を返す。やり直すと、`CANCEL` は 0 件を返す。
 
 ## Stream を読む
 
@@ -192,7 +196,7 @@ ORDER BY e.seq;
 | `emitted_at` | `TIMESTAMP` | `EMIT` したトランザクションのコミット時刻（[トランザクションの時刻](transactions.ja.md#トランザクションの時刻)） |
 | `visible_at` | `TIMESTAMP` | 見えるようになる時刻。`VISIBLE AT` の時刻とコミット時刻の、遅いほう。`VISIBLE AT` がなければコミット時刻 |
 | `type` | `STRING` | [`TYPE`](#type) |
-| `tenant` | `Nullable(STRING)` | 共有データなら `NULL` |
+| `tenant` | `Nullable(STRING)` | テナントなしのイベントなら `NULL` |
 | `ordering_key` | `Nullable(STRING)` | 順序キー。付けていなければ `NULL` |
 | `name` | `Nullable(STRING)` | `NAMED` で付けた名前 |
 | `headers` | `JSON` | [ヘッダ](#ヘッダ) |
@@ -205,9 +209,8 @@ ORDER BY e.seq;
 * `dead_letters()` は上の列に加えて DLQ 固有の列を返す（[DLQ のイベントの列](consumers.ja.md#dlq-のイベントの列)）。
 * テナント ID を指定したトランザクションでは、そのテナントのイベントだけが見える。指定していない場合は、すべてのイベントが見える（`CROSS TENANT SELECT` の権限が必要。[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。
 * 並び順は保証しない。順番に読むときは `ORDER BY seq` を書く。
-* `seq`、`emitted_at`、`tenant` の範囲で絞り込むと、ストレージで直接絞り込む。それ以外の条件では全件を走査する。
+* `seq`、`emitted_at`、`tenant` の範囲を条件に書くと、読む範囲が、その範囲に狭まる。それ以外の条件だけでは、Stream の全体が読む範囲になる。読む範囲は、競合の判定にも使う（[競合の条件](transactions.ja.md#競合の条件)）。
 * `'WORKQUEUE'` の Stream では、まだ消費されていないイベントだけが見える。
-* 過去のイベントを大量に読む場合は、業務テーブルのキャッシュを守る仕組み（[ストレージ投影の2系統](architecture.ja.md#ストレージ投影の2系統)）を適用する。
 
 ## Stream のデータを消す
 

@@ -34,6 +34,26 @@
 * 行、リクエスト、応答、イベントが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みが上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。
 * 入力の構造や形式の上限を超えた場合（SQL の文、主キーと索引のキー、ヘッダ、理由、JSON の入れ子、名前の長さと文字）は、`INVALID_VALUE` を返す。
 
+## 設定値の範囲
+
+Stream と Consumer の設定項目と、時間を指定する句が取れる値の範囲は、次のとおりとする。範囲の外の値は、エラー（`INVALID_VALUE`）とする。
+
+| 対象 | 範囲 | 導き方 |
+| --- | --- | --- |
+| `max_age`、`dead_letter_max_age` | 1 秒以上、または `NULL` | 上限が守るものがないので、上限は設けない |
+| `max_size`、`max_size_per_tenant`、`dead_letter_max_size` | 1 MiB 以上、または `NULL` | 上限いっぱいの大きさのイベント 1 件が入ること |
+| `max_inflight_per_tenant` | 1 以上 | 上限が守るものがないので、上限は設けない |
+| `ack_wait` | 1 秒以上、1 時間以下 | 下限は、期限の延長（`EXTEND`）が、通信の往復に対して間に合うこと。上限は、ワーカーが止まったときに、再配信まで待つ最長の時間である。長い処理は、`EXTEND` で期限を延ばす |
+| `max_deliver` | 1 以上、1000 以下 | 既定の待ち時間の上限（5 分）で 1000 回配信すると、約 3.5 日になる。週末をまたぐ障害の間も、DLQ に移さずに回復を待てる |
+| `retry_delay_min` | 1 ミリ秒以上、`retry_delay_max` 以下 | 0 を許すと、失敗し続けるイベントを、待たずに配信し続ける |
+| `retry_delay_max` | `retry_delay_min` 以上、24 時間以下 | 再配信待ちのイベントは、`max_inflight_per_tenant` の枠と、順序キーを占め続ける。「翌日にやり直す」までを収める。それより先に延ばす処理は、時刻指定のイベントで書く |
+| `NAK` の `DELAY` | 0 以上、24 時間以下 | 0 は、すぐに再配信することを表す。上限は、`retry_delay_max` と同じ理由による |
+| `VISIBLE AT` | 制限なし | 過去の時刻は、コミットと同時に見える。未来の時刻は、`TIMESTAMP` で表せればよい |
+
+* `retry_delay_min` と `retry_delay_max` の大小は、`CREATE` または `ALTER` を適用した後の値で確かめる。
+* 構造化 `Emit` の `visible_after` が負の場合は、過去の時刻を指定した場合と同じに扱う。
+* 設定項目の意味は、[`CREATE STREAM`](streams.ja.md#create-stream)と[`CREATE CONSUMER`](consumers.ja.md#create-consumer)にある。
+
 ## 型の上限
 
 * `STRING`、`BYTES`、`JSON` には、型ごとの長さの上限を設けず、`VARCHAR(255)` のような長さの指定も持たない。値は行の上限に収まればよい。

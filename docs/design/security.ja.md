@@ -48,14 +48,28 @@ CREATE TOKEN ISSUER company_auth (
 ```
 
 * `issuer` は必須であり、JWT の `iss` クレームと完全一致する文字列とする。`issuer` の値はインスタンスの中で一意でなければならない。
-* DB は JWT の `iss` から対応する発行元を特定し、その `jwks_url` の公開鍵で署名を検証する。あわせて `exp`、`nbf`、`aud` を検証する。
+* DB は JWT の `iss` から対応する発行元を特定し、その `jwks_url` の公開鍵で署名を検証する。あわせて `exp`、`nbf`、`aud` を検証する。検証に通らない JWT は受け付けず、認証のエラー（`UNAUTHENTICATED`）とする。
+* 受け付ける署名アルゴリズムは、`RS256`、`RS384`、`RS512`、`PS256`、`PS384`、`PS512`、`ES256`、`ES384`、`ES512` とする。設定項目にはしない。
+* 共通鍵のアルゴリズム（`HS256` など）と `none` は、受け付けない。
+* JWT のヘッダの `alg` が、検証に使う鍵の種類と合わない場合は、受け付けない。鍵（JWK）に `alg` がある場合は、JWT の `alg` と同じでなければならない。
+* RSA の鍵は、2048 ビット以上でなければならない。
+* `exp` は必須とする。`exp` のない JWT は、受け付けない。`nbf` は任意である。
+* `exp` と `nbf` は、リーダーの時刻と比べる。
+* `exp` には、許容幅を設けない。`exp` の時刻になった JWT は、受け付けない。
+* `nbf` には、60 秒の許容幅を設ける。`nbf` の 60 秒前から、受け付ける。発行元の時計が進んでいると、発行した直後の JWT が使えなくなるためである。許容幅は、設定項目にしない。
+* `audience` は必須とする。JWT の `aud` に、`audience` と完全に一致する値がなければ、受け付けない。`aud` は、文字列でも、文字列の配列でもよい。`aud` のない JWT は、受け付けない。
 * 公開鍵（JWKS）は、定期的に取り直す。知らない鍵 ID（`kid`）が来たときにも取り直す。取り直しに失敗している間は、手元にある鍵で検証を続ける。
 * ロールは、トークンの中の指定した項目から決める。項目の値が配列の場合は、複数のロールの権限を合わせたものになる。
+* `role_claim` の項目の値は、文字列か、文字列の配列とする。項目がない場合、空の配列の場合、それ以外の型の場合は、認証のエラー（`UNAUTHENTICATED`）とする。
+* 値にあるロールの名前のうち、DB にないものは無視する。DB にあるロールが 1 つもない場合は、認証のエラー（`UNAUTHENTICATED`）とする。
+* ロールを作成または削除すると、次の文から反映する。
 * テナント ID をトークンの中の項目から決めた場合、そのトークンでは、その値のトランザクションしか実行できない。ロールが `ANY TENANT` などの権限を持っていても、トークンの値に縛られる。
 * テナント ID の項目の値が、テナント ID の規則（[名前の規則](limits.ja.md#名前の規則)）を満たさない場合は、認証のエラー（`UNAUTHENTICATED`）とする。
 * テナント ID の項目がないトークンは、テナント ID に縛られず、ロールの権限だけで判断する。
 * 項目の名前の既定値は、`role_claim = 'role'`、`tenant_claim = 'tenant_id'` とする。
-* 発行元の設定は `ALTER TOKEN ISSUER` で変更でき、`DROP TOKEN ISSUER` で削除できる。削除した発行元の JWT で張られている接続は、すぐに切る。一覧は [`system.token_issuers`](system-views.ja.md#systemtoken_issuers) で見られる。
+* `ALTER TOKEN ISSUER` で変更できるのは、`jwks_url`、`audience`、`role_claim`、`tenant_claim` とする。`issuer` は変更できない。発行元を替える場合は、作り直す。
+* 設定を変更すると、その発行元の JWT で張られている接続を、すぐに切る。クライアントは、新しい設定の下で認証し直す。
+* 発行元は `DROP TOKEN ISSUER` で削除できる。削除した発行元の JWT で張られている接続は、すぐに切る。一覧は [`system.token_issuers`](system-views.ja.md#systemtoken_issuers) で見られる。
 
 ### 最初の管理者
 
@@ -101,6 +115,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 * `ON` のない `GRANT <権限>` には、インスタンスに対する権限と、テナントに対する権限を書く。
 * オブジェクトの所有者という概念は持たない。作った人かどうかに関係なく、権限だけで判断する。
 * 新しく作ったロールは、何の権限も持たない。全員に自動で与えられる既定の権限は持たない。
+* 与えた権限は [`system.grants`](system-views.ja.md#systemgrants) で、ロールの入れ子は [`system.roles`](system-views.ja.md#systemroles) で見られる。
 
 | 対象 | 権限 |
 | --- | --- |
@@ -108,7 +123,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | 名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限） |
 | テーブル | `SELECT`、`INSERT`、`UPDATE`、`DELETE`、`TRUNCATE` |
 | Stream | `EMIT`（イベントの `EMIT` と予約イベントの `CANCEL`）、`CONSUME`（その Stream に Consumer を作れる。名前空間の `CREATE` も必要）、`SELECT`（`FROM <stream>`、`scheduled_events()` で読む）、`TRUNCATE` |
-| Consumer | `CONSUME`（購読し、`ACK` / `NAK` / `TERM` / `EXTEND` を行う。トランザクションの中での `ACK` などもこの権限で判断する）、`SEEK`、`SELECT`（`dead_letters()` で DLQ を読む）、`REDRIVE`（`REDRIVE` で DLQ のイベントを再投入する。`WHERE` で戻す対象を選ぶために DLQ を読むことも、この権限で判断する） |
+| Consumer | `CONSUME`（購読し、`ACK` / `NAK` / `TERM` / `EXTEND` を行う。トランザクションの中での `ACK` などもこの権限で判断する）、`SEEK`、`SELECT`（`dead_letters()` で DLQ を読む）、`REDRIVE`（`REDRIVE` で DLQ のイベントを再投入する。`WHERE` で戻す対象を選ぶために DLQ を読むことも、この権限で判断する）、`DELETE`（`DELETE FROM dead_letters()` で DLQ のイベントを消す。`WHERE` で消す対象を選ぶために DLQ を読むことも、この権限で判断する） |
 
 | テナントに対する権限 | 意味 |
 | --- | --- |
@@ -116,7 +131,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | `CROSS TENANT SELECT` | テナント ID を指定せずに、テナントを横断して読める |
 | `CROSS TENANT` | テナント ID を指定せずに、テナントを横断して読み書きできる |
 
-* テナントに対する権限を持たない利用者は、JWT によって特定のテナント ID に結び付けられている場合にだけ、その値のトランザクションを実行できる。どちらでもない場合は、共有データのテーブルと Stream だけを使える。
+* テナントに対する権限を持たない利用者は、JWT によって特定のテナント ID に結び付けられている場合にだけ、その値のトランザクションを実行できる。どちらでもない場合は、`TENANT BY` を宣言していないテーブルと、テナントなしのイベントだけを使える。
 
 ### ロールの入れ子
 
@@ -135,7 +150,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | --- | --- |
 | `REVOKE` | 次の文から効く。実行中のトランザクションは、コミットのときにもう一度確かめ、権限がなくなっていればアボートする（`PERMISSION_DENIED`） |
 | Consumer の `CONSUME` の `REVOKE` | その Consumer を購読している `Consume` ストリームを切る |
-| `DROP TOKEN` / `DROP TOKEN ISSUER` | 該当するトークンで張られている接続を、すぐに切る |
+| `DROP TOKEN` / `DROP TOKEN ISSUER` / `ALTER TOKEN ISSUER` | 該当するトークンで張られている接続を、すぐに切る |
 | トークンの有効期限切れ（`EXPIRES AT` / JWT の `exp`） | 期限を迎えた時点で既存のストリーム（`Transaction`・`Consume`）を `UNAUTHENTICATED` で切断し、次の操作も拒否する |
 
 ## 組み込みのロール
@@ -155,10 +170,10 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 
 | ビューの分類 | 対象ビュー | 閲覧できる範囲 |
 | --- | --- | --- |
-| 全体集計・スキーマ定義 | `system.server`、`system.cluster`、`system.tables`、`system.columns`、`system.indexes`、`system.constraints`、`system.streams`、`system.consumers` | 認証済みであれば追加権限なしで閲覧できる |
+| 全体集計・スキーマ定義 | `system.server`、`system.cluster`、`system.schemas`、`system.tables`、`system.columns`、`system.indexes`、`system.constraints`、`system.streams`、`system.consumers` | 認証済みであれば追加権限なしで閲覧できる |
 | テナント別 | `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants`、`system.inflight` | テナント ID に縛られた JWT は自分のテナントの行だけ。`monitor`、`read_all`、または `CROSS TENANT SELECT` を持つロールは全テナントの行。それ以外は 0 行（見えない） |
 | ジョブ・実行中クエリ | `system.jobs`、`system.queries` | 自分が登録・実行した行だけが見えて操作できる。`admin` はすべてを見て操作でき、`monitor` はすべてを閲覧だけできる |
-| 認証・権限 | `system.tokens`、`system.token_issuers`、`system.roles` | `admin` と `monitor` のみ閲覧できる |
+| 認証・権限 | `system.tokens`、`system.token_issuers`、`system.roles`、`system.grants` | `admin` と `monitor` のみ閲覧できる |
 
 * テナント別の行にはテナント ID が含まれるため、テナントに渡したトークンで他のテナントの存在や規模が分からないようにする。
 

@@ -42,7 +42,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 | --- | --- | --- | --- |
 | **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | `Query` RPC・トランザクションの両方で実行可 | [SQL のスコープ](#sql-のスコープ)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
 | **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクション内で他の DML と混在可 | [`upsert`](#upsert)、[テナント](tenants.ja.md#truncate-と-purge) |
-| **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上（DDL ではないためテーブル更新と原子的に確定可） | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
+| **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`DELETE FROM dead_letters()`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上（DDL ではないためテーブル更新と原子的に確定可） | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` を含む）、`CREATE / DROP INDEX`、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER`（`IN BACKGROUND` を含む） | DML と同一トランザクション不可 | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
 | **認証・権限** | `CREATE / DROP ROLE`、`GRANT`、`REVOKE`、`CREATE / DROP TOKEN`、`CREATE / ALTER / DROP TOKEN ISSUER` | DDL と同じく DML と同一トランザクション不可 | [認証と権限](security.ja.md) |
 | **運用制御** | `PAUSE / RESUME / CANCEL JOB`、`CANCEL QUERY`、`ALTER CLUSTER` | 単独実行（トランザクション外） | [ジョブ](schema-changes.ja.md#ジョブ)、[`system.queries` と `CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
@@ -79,6 +79,32 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 * 1 つの `SqlStep` には 1 つの文だけを書ける。1 つの文字列に複数の文は書けない。
 * 句に書く値は式であり、型の規則に従う。文字列リテラルは、句が期待する型のリテラルとして扱う（[定数リテラルの型](types.ja.md#定数リテラルの型)）。
 
+## 文の結果
+
+* 各文は、件数を 1 つ返す。行を返す文は、行も返す。
+* トランザクションでは、件数を `StepResult` の `count` で返し、行を `rows` で返す（[API](api.ja.md#grpc-サービス定義)）。`Query` RPC は、行だけを返す。
+
+| 文 | 件数 | 行 |
+| --- | --- | --- |
+| `SELECT`、`EXPLAIN` | 返した行の数 | 結果の行 |
+| `INSERT` | 挿入した行と、更新した行の合計。`DO NOTHING` で無視した行は数えない（[upsert](#upsert)） | `RETURNING` の行 |
+| `UPDATE` | `WHERE` に一致した行の数。値が変わらなかった行も数える | `RETURNING` の行 |
+| `DELETE` | 消した行の数。`dead_letters()` では、消したイベントの数 | `RETURNING` の行 |
+| `EMIT` | 出したイベントの数。`ON CONFLICT IGNORE` で出さなかったものは数えない | `RETURNING` の行 |
+| `CANCEL` | 取り消したイベントの数（0 または 1） | なし |
+| `REDRIVE CONSUMER` | DLQ から戻したイベントの数 | なし |
+| 上記以外（`ACK` / `NAK` / `TERM`、`SEEK`、`TRUNCATE`、`PURGE TENANT`、DDL、認証・権限、運用制御） | 持たない。0 を返す | なし。ただし、`IN BACKGROUND` を付けた DDL は、`job_id`（`UUID`）の列を持つ行を 1 つ返す（[ジョブ](schema-changes.ja.md#ジョブ)） |
+
+* `UPDATE` では、値が変わらなかった行も数える。`WHERE version = ?` のような条件で更新できたかどうかを、件数で確かめられるようにするためである。
+
+### `assert`
+
+* `assert` は、文の件数に付ける条件である。条件は `count_eq`（ちょうど n）、`count_min`（n 以上）、`count_max`（n 以下）のどれか 1 つとする。
+* `assert` は、文を実行した時点の件数で判定する。
+* 件数が条件を満たさなければ、トランザクション全体をアボートする（`ASSERTION_FAILED`）。
+* 件数を持たない文に `assert` を付けた場合は、エラー（`INVALID_REQUEST`）とする。
+* `assert` は、一括トランザクションでも対話型トランザクションでも使える。構造化 `EmitMutation` と `Settlement` には付けられない。
+
 ## upsert
 
 ```sql
@@ -91,4 +117,4 @@ RETURNING value;
 * `TENANT BY` を宣言したテーブルでは、`ON CONFLICT (<列>)` にテナントキーの列は含めず、主キーやユニーク制約で宣言した列を書く。
 * 衝突を判定する列は、`DO NOTHING` のときだけ省略できる。省略すると、どのユニーク制約で衝突しても無視する。
 * 1 つの `INSERT` 文の中で同じキーの行を複数回更新しようとした場合は、エラー（`INVALID_REQUEST`）とする。
-* 返す件数は、挿入した行と更新した行の合計とする。`DO NOTHING` で無視した行は数えない。
+* 返す件数は、[文の結果](#文の結果)にある。

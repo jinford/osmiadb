@@ -4,6 +4,7 @@
 
 * `docs/README.md` is the map of all documents. Start there.
 * The documents in `docs/` are the specification.
+* Parts of `docs/design/architecture.ja.md` are marked as reference. They are not normative.
 
 ## Rules for the specification
 

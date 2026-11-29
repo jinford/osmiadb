@@ -87,9 +87,26 @@
 | `BYTES` | `STRING` | 正しい UTF-8 であれば変換する。不正なバイト列はエラー（`INVALID_VALUE`） |
 | `STRING` / `BYTES` | `JSON` | 正しい JSON 文書（`BYTES` は UTF-8）であれば変換する。不正ならエラー（`INVALID_VALUE`） |
 | `JSON` | `STRING` / `BYTES` | [`JSON`](#json) に定めた形の文字列（またはその UTF-8 バイト列）に変換する。JSON 文字列の値自体を取り出すには `json_value` / `->>` を使う |
-| `JSON` | `Array(T)` | JSON 配列であり、かつすべての要素が `T` に変換できる場合だけ成功する。それ以外はエラー（`INVALID_VALUE`） |
+| `JSON` | `Array(T)` | JSON 配列の要素を、1 つずつ `T` に変換する（下記）。JSON 配列でなければエラー（`INVALID_VALUE`） |
 | `TIMESTAMP` | `DATE` | `TIMESTAMP('<tz>')` のタイムゾーン（引数なしは UTC）における暦の日付を返す |
 | `DATE` | `TIMESTAMP` / `TIMESTAMP('<tz>')` | 指定されたタイムゾーン（引数なしは UTC）で、その日が始まる瞬間を返す。その日に `00:00:00` がない場合も、エラーにしない |
+
+`JSON` から `Array(T)` への変換では、JSON 配列の要素を、次の表のとおりに `T` に変換する。
+
+| `T` | 受け付ける要素 | 変換 |
+| --- | --- | --- |
+| `BOOL` | `true`、`false` | そのまま |
+| `INT64`、`UINT64`、`DECIMAL(p, s)` | 数値 | 数値の表す値が `T` で正確に表せれば、その値にする。表せなければエラー（`VALUE_OUT_OF_RANGE`） |
+| `FLOAT64` | 数値 | IEEE 754 の最寄りの値にする。範囲外はエラー（`VALUE_OUT_OF_RANGE`） |
+| `STRING` | 文字列 | 文字列の中身 |
+| `UUID`、`TIMESTAMP`、`DATE`、`INTERVAL` | 文字列 | 文字列の中身を、[文字列との変換](#文字列との変換)の「文字列から読むとき」の規則で読む |
+| `BYTES` | 文字列 | Base64 として読む（RFC 4648 の標準の文字と、`=` の詰め物） |
+
+* 要素の種類が表と違う場合は、エラー（`INVALID_VALUE`）とする。数値を `STRING` にすることも、文字列を数値にすることもしない。
+* 要素が JSON の `null`、オブジェクト、配列の場合も、エラー（`INVALID_VALUE`）とする。
+* 空の JSON 配列は、空の配列になる。
+* `1.0` と `1e2` は、`INT64` に変換できる。`1.5` は変換できない。
+* この対応は、`json_array` が SQL の値を JSON にするときの対応（[JSON](expressions.ja.md#json)）の逆である。
 
 ### 文字列との変換
 

@@ -1,6 +1,6 @@
 # システムビュー
 
-システムビューは、予約された読み取り専用の名前空間 `system` に配置する仮想テーブルである。標準の `SELECT` クエリで参照でき、主要な監視指標は `/metrics`（Prometheus 形式）からも取得できる（[エンドポイントと認証](operations.ja.md#エンドポイントと認証)）。
+システムビューは、予約された読み取り専用の名前空間 `system` に配置する仮想テーブルである。標準の `SELECT` クエリで参照でき、主要な監視指標は `/metrics`（Prometheus 形式）からも取得できる（[監視指標](operations.ja.md#監視指標)）。
 
 * `system` 名前空間はシステムが予約しており、オブジェクトの作成・変更・削除や `DROP SCHEMA system` はできない（[オブジェクトと名前空間](objects.ja.md#インスタンスと名前空間)）。
 * 全体集計のビューとテナント別のビューを分けることで、`SUM()` による二重計上を防ぐ。
@@ -42,6 +42,15 @@
 
 ## テーブル・スキーマ
 
+### `system.schemas`
+
+名前空間ごとに 1 行を返す。`public` と `system` も含む。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `schema_name` | `STRING` | 名前空間 |
+| `built_in` | `BOOL` | 組み込みの名前空間（`public`、`system`）か |
+
 ### `system.tables`
 
 テーブルごとに 1 行を返す。
@@ -50,7 +59,7 @@
 | --- | --- | --- |
 | `schema_name` | `STRING` | 名前空間 |
 | `table_name` | `STRING` | テーブル名 |
-| `tenant_column` | `Nullable(STRING)` | `TENANT BY` で宣言した列名。共有テーブルなら `NULL` |
+| `tenant_column` | `Nullable(STRING)` | `TENANT BY` で宣言した列名。`TENANT BY` を宣言していないテーブルなら `NULL` |
 | `row_count` | `UINT64` | 行数（概算） |
 | `size_bytes` | `UINT64` | テーブルと索引の合計容量（バイト） |
 
@@ -116,6 +125,10 @@ Stream ごとに 1 行を返す。
 | `schema_name` | `STRING` | 名前空間 |
 | `stream_name` | `STRING` | Stream 名 |
 | `retention` | `STRING` | `'LIMITS'` または `'WORKQUEUE'` |
+| `max_age` | `Nullable(INTERVAL)` | `max_age` の設定値。上限なしなら `NULL` |
+| `max_size_bytes` | `Nullable(UINT64)` | `max_size` の設定値（バイト）。上限なしなら `NULL` |
+| `max_size_per_tenant_bytes` | `Nullable(UINT64)` | `max_size_per_tenant` の設定値（バイト）。上限なしなら `NULL` |
+| `on_full` | `STRING` | `'REJECT'` または `'DROP_OLDEST'` |
 | `event_count` | `UINT64` | 保持しているイベント数 |
 | `size_bytes` | `UINT64` | 保持している容量（バイト） |
 | `utilization_pct` | `Nullable(FLOAT64)` | `max_size` に対する使用率（0〜100）。上限なしなら `NULL` |
@@ -124,16 +137,16 @@ Stream ごとに 1 行を返す。
 
 ### `system.stream_tenants`
 
-Stream とテナントの組ごとに 1 行を返す。共有データは `tenant IS NULL` となる。
+Stream とテナントの組ごとに 1 行を返す。テナントなしのイベントは `tenant IS NULL` となる。
 
 | 列 | 型 | 内容 |
 | --- | --- | --- |
 | `schema_name` | `STRING` | 名前空間 |
 | `stream_name` | `STRING` | Stream 名 |
-| `tenant` | `Nullable(STRING)` | テナント ID。共有データなら `NULL` |
+| `tenant` | `Nullable(STRING)` | テナント ID。テナントなしのイベントなら `NULL` |
 | `event_count` | `UINT64` | 保持しているイベント数 |
 | `size_bytes` | `UINT64` | 保持している容量（バイト） |
-| `utilization_pct` | `Nullable(FLOAT64)` | `max_size_per_tenant` に対する使用率。共有データまたは上限なしなら `NULL` |
+| `utilization_pct` | `Nullable(FLOAT64)` | `max_size_per_tenant` に対する使用率。テナントなしのイベントの行と、上限なしの場合は `NULL` |
 | `unmatched_count` | `UINT64` | `'WORKQUEUE'` で未一致のイベント件数 |
 | `oldest_unmatched_age` | `Nullable(INTERVAL)` | 上記のうち最も古いイベントの経過時間 |
 
@@ -147,6 +160,15 @@ Consumer ごとに 1 行を返す。
 | `consumer_name` | `STRING` | Consumer 名 |
 | `stream_schema` | `STRING` | 購読する Stream の名前空間 |
 | `stream_name` | `STRING` | 購読する Stream 名 |
+| `filter` | `STRING` | `filter` の設定値 |
+| `max_inflight_per_tenant` | `UINT64` | `max_inflight_per_tenant` の設定値 |
+| `ack_wait` | `INTERVAL` | `ack_wait` の設定値 |
+| `max_deliver` | `UINT64` | `max_deliver` の設定値 |
+| `retry_delay_min` | `INTERVAL` | `retry_delay_min` の設定値 |
+| `retry_delay_max` | `INTERVAL` | `retry_delay_max` の設定値 |
+| `dead_letter_max_age` | `Nullable(INTERVAL)` | `dead_letter_max_age` の設定値。上限なしなら `NULL` |
+| `dead_letter_max_size_bytes` | `Nullable(UINT64)` | `dead_letter_max_size` の設定値（バイト）。上限なしなら `NULL` |
+| `worker_count` | `UINT64` | 接続している `Consume` ストリームの数 |
 | `lag_count` | `UINT64` | 未処理イベントの件数 |
 | `inflight_count` | `UINT64` | 処理中のイベント件数 |
 | `oldest_pending_age` | `Nullable(INTERVAL)` | 最古の未処理イベントの滞留時間。未処理がなければ `NULL` |
@@ -156,15 +178,17 @@ Consumer ごとに 1 行を返す。
 | `dead_letter_size_bytes` | `UINT64` | 現在の DLQ の容量（バイト） |
 | `dead_letter_dropped_count` | `UINT64` | `dead_letter_max_age` や `dead_letter_max_size` により DLQ から自動削除された累計件数 |
 
+* 設定項目の意味は、[`CREATE CONSUMER`](consumers.ja.md#create-consumer)にある。`start_at` は、作成のときにだけ働くので、列を持たない。
+
 ### `system.consumer_tenants`
 
-Consumer とテナントの組ごとに 1 行を返す。共有データは `tenant IS NULL` となる。
+Consumer とテナントの組ごとに 1 行を返す。テナントなしのイベントは `tenant IS NULL` となる。
 
 | 列 | 型 | 内容 |
 | --- | --- | --- |
 | `schema_name` | `STRING` | 名前空間 |
 | `consumer_name` | `STRING` | Consumer 名 |
-| `tenant` | `Nullable(STRING)` | テナント ID。共有データなら `NULL` |
+| `tenant` | `Nullable(STRING)` | テナント ID。テナントなしのイベントなら `NULL` |
 | `lag_count` | `UINT64` | 未処理イベントの件数 |
 | `inflight_count` | `UINT64` | 処理中のイベント件数 |
 | `oldest_pending_age` | `Nullable(INTERVAL)` | 最古の未処理イベントの滞留時間 |
@@ -182,7 +206,7 @@ Consumer とテナントの組ごとに 1 行を返す。共有データは `ten
 | `consumer_name` | `STRING` | Consumer 名 |
 | `event_id` | `UUID` | イベント ID |
 | `seq` | `UINT64` | Stream 内の `seq` |
-| `tenant` | `Nullable(STRING)` | テナント ID。共有データなら `NULL` |
+| `tenant` | `Nullable(STRING)` | テナント ID。テナントなしのイベントなら `NULL` |
 | `ordering_key` | `Nullable(STRING)` | 順序キー |
 | `deliver_count` | `UINT64` | これまでの配信回数 |
 | `delivered_at` | `TIMESTAMP` | 直近に配信した時刻 |
@@ -270,4 +294,22 @@ DB が発行したトークンごとに 1 行を返す（[DB が発行するト�
 | --- | --- | --- |
 | `name` | `STRING` | ロール名 |
 | `built_in` | `BOOL` | 組み込みロールか |
-| `member_of` | `Array(STRING)` | このロールに権限を含めている親ロールの並び |
+| `member_of` | `Array(STRING)` | `GRANT <ロール> TO <このロール>` で、このロールに含めたロールの並び。このロールは、並びにあるロールの権限も持つ |
+| `inherited_roles` | `Array(STRING)` | `member_of` をたどって届く、すべてのロールの並び |
+
+### `system.grants`
+
+`GRANT` で与えた権限ごとに 1 行を返す（[権限](security.ja.md#権限)）。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `role_name` | `STRING` | 権限を与えられたロール |
+| `privilege` | `STRING` | 権限。`GRANT` に書く形で表す（例：`'SELECT'`、`'CREATE SCHEMA'`、`'CROSS TENANT SELECT'`） |
+| `object_type` | `Nullable(STRING)` | `'SCHEMA'`、`'TABLE'`、`'STREAM'`、`'CONSUMER'` のどれか。`ON` のない権限なら `NULL` |
+| `schema_name` | `Nullable(STRING)` | 対象の名前空間。`ON` のない権限なら `NULL` |
+| `object_name` | `Nullable(STRING)` | 対象のテーブル、Stream、Consumer の名前。`object_type` が `'SCHEMA'` の場合と、`ON` のない権限の場合は `NULL` |
+
+* 1 つの `GRANT` に複数の権限を書いた場合は、権限ごとに 1 行になる。
+* 組み込みのロールが持つ権限は、このビューに現れない。内容は[組み込みのロール](security.ja.md#組み込みのロール)にある。
+* ロールに含めた別のロール（`GRANT <ロール> TO <ロール>`）は、このビューに現れない。[`system.roles`](#systemroles) に現れる。
+* ロールが実際に使える権限は、そのロールの行と、`system.roles` の `inherited_roles` にあるロールの行を、合わせたものである。

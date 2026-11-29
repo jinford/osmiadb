@@ -24,21 +24,21 @@ The documents here are the design specification. Each file is the specification 
 | [Objects and namespaces](design/objects.ja.md) | Instances, namespaces and tenants, Table, Stream, and Consumer, and name uniqueness |
 | [Tables](design/tables.ja.md) | `CREATE TABLE`, primary keys, constraints, indexes, generated columns, and auto-increment |
 | [Streams](design/streams.ja.md) | `CREATE STREAM`, event structure, `EMIT`, scheduled events, `CANCEL`, and reading streams |
-| [Consumers](design/consumers.ja.md) | `CREATE CONSUMER`, filters, event states and `receipt`, delivery and ordering, `ACK` / `NAK` / `TERM`, the DLQ and `REDRIVE`, and `SEEK` |
+| [Consumers](design/consumers.ja.md) | `CREATE CONSUMER`, filters, event states and `receipt`, delivery and ordering, `ACK` / `NAK` / `TERM`, the DLQ, `REDRIVE` and deletion, and `SEEK` |
 | [Types](design/types.ja.md) | The type system, `NULL`, literals, `CAST`, and rules for each type |
 | [Expressions and functions](design/expressions.ja.md) | Operators, conditional expressions, built-in scalar, aggregate, and table-valued functions |
-| [SQL](design/sql.ja.md) | Syntax notation, lexical rules, list of SQL statements (including extensions), SQL scope, execution rules, and upsert |
+| [SQL](design/sql.ja.md) | Syntax notation, lexical rules, list of SQL statements (including extensions), SQL scope, execution rules, statement results and `assert`, and upsert |
 | [Transactions](design/transactions.ja.md) | Serializable isolation, the two ways to send a transaction, conflicts, results, transaction time, and idempotency keys |
-| [Tenants](design/tenants.ja.md) | Tenant keys and tenant IDs, shared data, rules for transactions, and `TRUNCATE` and `PURGE` |
+| [Tenants](design/tenants.ja.md) | Tenant keys and tenant IDs, data with no tenant, rules for transactions, and `TRUNCATE` and `PURGE` |
 | [Schema changes](design/schema-changes.ja.md) | DDL and transactions, online changes, drops, and jobs |
 | [API](design/api.ja.md) | The design of the gRPC API, the service definition, Protobuf type representations, and errors |
 | [Official SDK contract](design/sdk.ja.md) | Connection and leader routing, automatic retries, transaction APIs, the consumer runtime, and test helpers |
 | [Authentication and authorization](design/security.ja.md) | Tokens and JWTs, privileges, built-in roles, system view visibility, and auditing |
-| [Operations](design/operations.ja.md) | Startup and configuration, endpoints, logging, disks, backups, upgrades, and testing |
+| [Operations](design/operations.ja.md) | Startup and configuration, endpoints, metrics, logging, disks, backups, upgrades, and testing |
 | [CLI](design/cli.ja.md) | Subcommands, shared options and environment variables, `osmia sql`, and safety rules |
 | [System views](design/system-views.ja.md) | Read-only views in the `system` namespace and `CANCEL QUERY` |
 | [High availability](design/high-availability.ja.md) | Fault tolerance, Raft cluster setup, client routing, leader changes, read consistency, membership changes, and recovery |
-| [Limits and naming rules](design/limits.ja.md) | Size and time limits, error codes, type limits, and the characters allowed in names |
+| [Limits and naming rules](design/limits.ja.md) | Size and time limits, error codes, ranges of setting values, type limits, and the characters allowed in names |
 | [Internal architecture](design/architecture.ja.md) | Layers, storage, the delivery scheduler, snapshots, and invariants |
 
 ## Plans

@@ -14,6 +14,7 @@
 | `osmia jobs` | バックグラウンド DDL ジョブの一覧表示 | [ジョブ](schema-changes.ja.md#ジョブ) |
 | `osmia jobs wait <id>` | ジョブの進み具合を表示しながら完了を待つ | [ジョブ](schema-changes.ja.md#ジョブ) |
 | `osmia dlq redrive <consumer>` | DLQ のイベントを対象確認のうえ分割して再投入する | [再投入](consumers.ja.md#再投入) |
+| `osmia dlq delete <consumer>` | DLQ のイベントを対象確認のうえ分割して消す | [削除](consumers.ja.md#削除) |
 | `osmia cluster add <node-id> <raft-address>` | 高可用性クラスタへノードを追加する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | `osmia cluster remove <node-id>` | 高可用性クラスタからノードを削除する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | `osmia cluster transfer-leader <node-id>` | リーダー権限を指定ノードへ移譲する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
@@ -73,8 +74,8 @@ osmia sql -f schema.sql
 
 ## 安全規則と終了コード
 
-* 影響が大きい対人操作（`osmia dlq redrive`、`osmia finalize`、`osmia cluster force-single`）は、対象や影響内容を表示して確認プロンプトを求める。
-* `--dry-run` に対応するコマンド（`osmia dlq redrive` など）は、対象件数と内訳を表示するだけで実行せずに終了する。
+* 影響が大きい対人操作（`osmia dlq redrive`、`osmia dlq delete`、`osmia finalize`、`osmia cluster force-single`）は、対象や影響内容を表示して確認プロンプトを求める。
+* `--dry-run` に対応するコマンド（`osmia dlq redrive`、`osmia dlq delete`）は、対象件数と内訳を表示するだけで実行せずに終了する。
 * 非対話環境（スクリプトや CI）では確認プロンプトを自動で承認せずエラー終了する。確認を省略する場合は `--yes` を明示する。
 * 終了コードは次のとおりとする。
 

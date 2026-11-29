@@ -97,7 +97,7 @@ CREATE TABLE orders (
   id       UUID DEFAULT uuidv7(),
   body     JSON,
   customer STRING AS (body->>'customer_id') STORED,
-  tags     Array(STRING) AS (CAST(body->'tags' AS Array(STRING))) STORED,
+  tags     Array(STRING) AS (COALESCE(CAST(body->'tags' AS Array(STRING)), ARRAY[])) STORED,
   PRIMARY KEY (id)
 );
 CREATE INDEX orders_by_customer ON orders (customer);
@@ -129,7 +129,10 @@ CREATE TABLE users (
 * `TENANT BY` を宣言したテーブルでは、テナントごとに 1 から採番する。宣言していないテーブルでは、テーブル全体で採番する。
 * 値を明示して `INSERT` できる。明示された値が現在のカウンタ以上であれば、カウンタをその値へ進める（次の自動採番と衝突しないようにする）。
 * 欠番が生じることがある。番号に穴が空かないことは保証しない。
-* 採番はトランザクションの実行時にリーダーが行い、その結果をログに記録する。
+* 番号は、`INSERT` を実行した時点で決まる。コミットのときではない。そのため、同じトランザクションの後の文から、その番号を使える。
+* 番号は、採番した順に大きくなる。コミットした順とは、一致しないことがある。番号の大きい行が、番号の小さい行より先にコミットされることがある。
+* そのため、「前回読んだ番号より大きい行を読む」という方法で行を追いかけると、行を読み落とすことがある。追加された行を、もれなく順に処理する場合は、同じトランザクションで `EMIT` し、Consumer で受け取る（[Stream](streams.ja.md)）。
+* 一括トランザクションをサーバーがやり直した場合は、やり直すたびに採番し直す。前の試行の番号は、欠番になる。
 * 同じトランザクションの中で直前に挿入した値を取得するには、[`last_insert_value()`](expressions.ja.md#直前の挿入値の取得)を使う。
 
 ## テーブルのデータを消す
