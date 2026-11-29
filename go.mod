@@ -102,6 +102,7 @@ tool (
 )
 
 require (
+	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/yuin/goldmark v1.8.7
 	google.golang.org/protobuf v1.36.12
 )
