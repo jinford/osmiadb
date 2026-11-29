@@ -4,8 +4,6 @@ go 1.27
 
 toolchain go1.27.4
 
-require google.golang.org/protobuf v1.36.12
-
 require (
 	buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go v1.36.12-20261002170247-538130002972.2 // indirect
 	buf.build/gen/go/bufbuild/protodescriptor/protocolbuffers/go v1.36.12-20250109164928-1da0de137947.2 // indirect
@@ -101,4 +99,9 @@ tool (
 	connectrpc.com/connect/v2/cmd/protoc-gen-connect-go
 	github.com/bufbuild/buf/cmd/buf
 	google.golang.org/protobuf/cmd/protoc-gen-go
+)
+
+require (
+	github.com/yuin/goldmark v1.8.7
+	google.golang.org/protobuf v1.36.12
 )
