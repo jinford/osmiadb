@@ -118,18 +118,23 @@ func supported[V comparable](all, declared []V) []V {
 // subtest with the name of the combination. It does not run, and does not
 // report, the combinations that the scenario does not support. When no axis
 // applies, it runs the scenario once in t. It fails t when the scenario has
-// no combination to run.
+// no combination to run. It also fails t when two combinations that differ
+// only in the entry point give different outcomes.
 func runScenario(t *testing.T, s scenario) {
 	t.Helper()
 	cs := s.combinations()
 	if len(cs) == 0 {
 		t.Fatal("the scenario supports no combination that can run")
 	}
+	ec := compareEntryPoints(t)
 	for _, c := range cs {
 		if c.name() == "" {
 			s.run(t, c)
 			continue
 		}
-		t.Run(c.name(), func(t *testing.T) { s.run(t, c) })
+		t.Run(c.name(), func(t *testing.T) {
+			ec.track(t, c)
+			s.run(t, c)
+		})
 	}
 }
