@@ -8,7 +8,6 @@
 
 | 日本語 | 英語 | 意味 |
 | --- | --- | --- |
-| 主DB | primary database | アプリの業務データを持つ、正本となるデータベース（[概要](overview.ja.md#プロダクトの立ち位置)） |
 | テーブル | table | 業務の現在の状態を持つ、可変のオブジェクト（[データモデル](design/data-model.ja.md#table-と-stream)） |
 | Stream | stream | 不変のイベントのログ（[データモデル](design/data-model.ja.md#table-と-stream)） |
 | 名前空間 | namespace | 名前をまとめる単位。SQL のキーワードは `SCHEMA`（[インスタンスと名前空間](design/data-model.ja.md#インスタンスと名前空間)） |
