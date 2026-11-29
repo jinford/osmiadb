@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// ServerExitCodeList is the list of the exit codes of the server.
+message ServerExitCodeList {
+  repeated ServerExitCode exit_codes = 1;
+}
+
+// ServerExitCode is one exit code of the server.
+message ServerExitCode {
+  // The exit code, as a decimal number.
+  string name = 1;
+  // When the server exits with this code.
+  string meaning = 2;
+}

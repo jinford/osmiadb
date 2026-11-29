@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// ServerFlagList is the list of the flags of the server.
+message ServerFlagList {
+  repeated ServerFlag flags = 1;
+}
+
+// ServerFlag is one flag of the server.
+message ServerFlag {
+  // The name of the flag, with the leading "--".
+  string name = 1;
+  // The default value of the flag, as text for a person to read.
+  string default_value = 2;
+  // What the flag sets.
+  string description = 3;
+}

@@ -137,9 +137,10 @@ func (l *list) rows(body []string) ([]string, error) {
 	for _, item := range l.items {
 		row := make([]string, len(item))
 		for j, v := range item {
-			v = strings.ReplaceAll(v, "|", `\|`)
 			if j == 0 {
-				v = "`" + v + "`"
+				v = "`" + strings.ReplaceAll(v, "|", `\|`) + "`"
+			} else {
+				v = markdownEscaper.Replace(v)
 			}
 			row[j] = v
 		}
@@ -147,6 +148,13 @@ func (l *list) rows(body []string) ([]string, error) {
 	}
 	return out, nil
 }
+
+// markdownEscaper escapes the characters that Markdown would read as markup
+// in a cell of a table. The text of a definition file is plain text, because
+// programs print it too. A "|" would end the cell.
+var markdownEscaper = strings.NewReplacer(
+	`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`, "<", `\<`, ">", `\>`, "|", `\|`,
+)
 
 // countCells returns the number of cells in a table row. An escaped "|" does
 // not separate cells.

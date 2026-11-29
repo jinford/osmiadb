@@ -22,24 +22,29 @@
 * 設定ファイルは `--config <パス>` で指定したときだけ読み込む。形式は TOML とし、フラグと同じ項目を同じ名前で書く。知らない項目はエラーとする（暗黙の型変換を起こす形式は使わない）。
 * Stream や Consumer などの設定はすべて DDL で行う。サーバーの設定項目は次のものに限る。
 
+<!-- defgen begin: defs/serverflags.txtpb -->
 | フラグ | 既定値 | 内容 |
 | --- | --- | --- |
-| `--config` | なし | TOML 設定ファイルのパス |
-| `--data-dir` | `./osmia-data` | データディレクトリ |
-| `--listen` | `127.0.0.1:7600` | クライアントからの接続を待ち受けるアドレス |
-| `--tls-cert`、`--tls-key` | なし | TLS の証明書と鍵 |
-| `--insecure` | `false` | TLS なしで `localhost` 以外で待ち受ける（HA 構成のノード間通信も平文にする） |
-| `--auth` | `false` | `localhost` で待ち受ける場合にも、認証を有効にする（[既定の状態](security.ja.md#既定の状態)） |
-| `--admin-token` | なし | 最初の `admin` のトークンの値（[最初の管理者](security.ja.md#最初の管理者)） |
-| `--log-level` | `info` | ログの最小レベル（`debug`、`info`、`warn`、`error`）。監査イベントは、この設定に関係なく出す（[監査](errors-and-logs.ja.md#監査)） |
-| `--backup-url` | なし | バックアップの送り先 URL |
-| `--backup-retention` | `14 days` | バックアップを残す期間 |
-| `--node-id` | なし | 高可用性構成でノードを識別する一意な ID |
-| `--raft-listen` | なし | 高可用性構成でノード間通信を待ち受けるアドレス（例：`10.0.0.11:7601`） |
-| `--raft-advertise` | `--raft-listen` と同じ | 高可用性構成で他ノードへ通知するアドレス |
-| `--raft-peers` | なし | 初回クラスタ形成時のメンバー一覧（`<node-id>=<アドレス>` のカンマ区切り） |
-| `--raft-ca` | なし | 高可用性構成のノード間 mTLS で検証する CA 証明書 |
-| `--in-memory` | `false` | メモリだけで動かす（永続化しない） |
+| `--config` | none | The path of the TOML configuration file |
+| `--data-dir` | ./osmia-data | The data directory |
+| `--listen` | 127.0.0.1:7600 | The address on which the server listens for connections from clients |
+| `--tls-cert` | none | The TLS certificate |
+| `--tls-key` | none | The TLS key |
+| `--insecure` | false | Listen without TLS on an address other than localhost (the communication between the nodes of a high availability configuration is also plain text) |
+| `--auth` | false | Enable authentication also when the server listens on localhost |
+| `--admin-token` | none | The value of the token of the first admin |
+| `--log-level` | info | The minimum level of the logs (debug, info, warn, error). The server writes audit events regardless of this setting |
+| `--backup-url` | none | The URL of the destination of the backups |
+| `--backup-retention` | 14 days | The period for which the backups are kept |
+| `--node-id` | none | The unique ID that identifies the node in a high availability configuration |
+| `--raft-listen` | none | The address on which the node listens for the communication between nodes in a high availability configuration (example: 10.0.0.11:7601) |
+| `--raft-advertise` | the same as --raft-listen | The address that the node announces to the other nodes in a high availability configuration |
+| `--raft-peers` | none | The members for the first formation of the cluster (a comma-separated list of \<node-id\>=\<address\>) |
+| `--raft-ca` | none | The CA certificate that verifies the node-to-node mTLS in a high availability configuration |
+| `--in-memory` | false | Run only in memory (do not persist the data) |
+<!-- defgen end: defs/serverflags.txtpb -->
+
+* 表のフラグに関わる規則は、次の節にもある。`--auth` は[既定の状態](security.ja.md#既定の状態)、`--admin-token` は[最初の管理者](security.ja.md#最初の管理者)、`--log-level` と監査イベントは[監査](errors-and-logs.ja.md#監査)にある。
 
 * `--backup-retention` の値は、`14 days` のように、`INTERVAL` のリテラルと同じ書式で書く（[`INTERVAL`](types.ja.md#interval)）。1 秒以上でなければならない。上限は設けない。範囲の外の値と、書式に合わない値では、起動しない。
 * `SIGTERM` を受けたら、新しいリクエストを断り、実行中のトランザクションを最大 25 秒待ち（一般的なコンテナ環境の停止猶予 30 秒に対して 5 秒の余裕を残す）、`Consume` ストリームを閉じてワーカーにつなぎ直させ、WAL を書き切ってから終了する。高可用性構成のリーダーは、可能ならフォロワーへリーダー権限を移譲してから終了する。

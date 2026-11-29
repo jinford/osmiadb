@@ -22,6 +22,7 @@ func (i Item) Description() string { return i.f.Description }
 
 // The items of the list, in the order of the list.
 var (
-	Red       = Item{f: fields{Name: "red", Description: "The color of a ripe tomato | or of a fire truck"}}
-	LightBlue = Item{f: fields{Name: "light_blue", Description: "The color of a clear sky"}}
+	Red            = Item{f: fields{Name: "red", Description: "The color of a ripe tomato | or of a fire truck"}}
+	LightBlue      = Item{f: fields{Name: "light_blue", Description: "The color of a clear sky"}}
+	Color8bitGreen = Item{f: fields{Name: "8bit_green", Description: "A *green* <b>_with_</b> [8] bits \\ `code`"}}
 )

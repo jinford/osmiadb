@@ -408,8 +408,55 @@ func TestRejectsABrokenSource(t *testing.T) {
 		},
 		{
 			name: "a list with a name that is not valid",
-			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "1st"`) },
-			want: `defs/colors.txtpb: item 1: the name "1st" must be letters and digits`,
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "red-"`) },
+			want: `defs/colors.txtpb: item 1: the name "red-" must be letters and digits`,
+		},
+		{
+			name: "a list with a name that begins with one dash",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "-red"`) },
+			want: `defs/colors.txtpb: item 1: the name "-red" must be letters and digits`,
+		},
+		{
+			name: "a server flag with no leading dashes",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--config"`, `name: "config"`)
+			},
+			want: `defs/serverflags.txtpb: item 1: the flag "config" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server flag with an uppercase letter",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--data-dir"`, `name: "--data-Dir"`)
+			},
+			want: `defs/serverflags.txtpb: item 2: the flag "--data-Dir" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server flag with an underscore",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--data-dir"`, `name: "--data_dir"`)
+			},
+			want: `defs/serverflags.txtpb: item 2: the flag "--data_dir" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server exit code that is not a number",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", `name: "2"`, `name: "x"`)
+			},
+			want: `defs/serverexitcodes.txtpb: item 3: the exit code "x" must be a decimal number from 0 to 255 with no leading zero`,
+		},
+		{
+			name: "a server exit code with a leading zero",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", `name: "2"`, `name: "02"`)
+			},
+			want: `defs/serverexitcodes.txtpb: item 3: the exit code "02" must be a decimal number from 0 to 255 with no leading zero`,
+		},
+		{
+			name: "a server exit code that is too large",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", `name: "2"`, `name: "256"`)
+			},
+			want: `defs/serverexitcodes.txtpb: item 3: the exit code "256" must be a decimal number from 0 to 255 with no leading zero`,
 		},
 		{
 			name: "a list with a name that is not unique",
@@ -491,5 +538,18 @@ func TestRejectsAnUnknownArgument(t *testing.T) {
 	}
 	if !maps.Equal(before, snapshot(t, dir)) {
 		t.Error("defgen changed the tree")
+	}
+}
+
+func TestAcceptsTheLargestExitCode(t *testing.T) {
+	t.Parallel()
+	dir := newTree(t)
+	replace(t, dir, "defs/serverexitcodes.txtpb", `name: "2"`, `name: "255"`)
+	if code, out := runDefgen(t, dir); code != 0 {
+		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	}
+	src := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "serverexitcodes", "zz_generated.go"))
+	if !strings.Contains(src, `ServerExitCode255 = Item{f: fields{Name: "255", `) {
+		t.Errorf("the generated Go code has no item for the exit code 255:\n%s", src)
 	}
 }

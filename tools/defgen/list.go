@@ -29,6 +29,7 @@ const listGoDir = "internal/gen/defs"
 // list is a list that defgen has read and checked.
 type list struct {
 	path   string     // the slash-separated path of the .txtpb file from the root
+	item   string     // the name of the message of an item, without the package
 	fields []string   // the names of the fields of an item, in the order of the schema; the first is "name"
 	items  [][]string // the values of the fields of each item, in the order of the file
 }
@@ -38,8 +39,9 @@ var (
 	// Go package.
 	listNameRE = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 	// itemNameRE matches the name of an item. Each part between the
-	// separators becomes one word of a Go identifier.
-	itemNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$`)
+	// separators becomes one word of a Go identifier. A name can begin with
+	// "--", as the name of a flag does.
+	itemNameRE = regexp.MustCompile(`^(--)?[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$`)
 )
 
 // readLists reads and checks every list in defsDir. It compiles the schemas
@@ -105,7 +107,7 @@ func readList(p string, files *protoregistry.Files) (*list, error) {
 	}
 
 	itemFields := itemsField.Message().Fields()
-	l := &list{path: p}
+	l := &list{path: p, item: string(itemsField.Message().Name())}
 	for i := range itemFields.Len() {
 		l.fields = append(l.fields, string(itemFields.Get(i).Name()))
 	}
@@ -124,6 +126,11 @@ func readList(p string, files *protoregistry.Files) (*list, error) {
 	}
 	if err := l.checkNames(); err != nil {
 		return nil, err
+	}
+	if rule, ok := listRules[p]; ok {
+		if err := rule(l); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
 	}
 	return l, nil
 }
@@ -185,13 +192,13 @@ func (l *list) checkNames() error {
 	for i, item := range l.items {
 		name := item[0]
 		if !itemNameRE.MatchString(name) {
-			return fmt.Errorf("%s: item %d: the name %q must be letters and digits, with one \"_\", \"-\", or \".\" between them", l.path, i+1, name)
+			return fmt.Errorf("%s: item %d: the name %q must be letters and digits, with one \"_\", \"-\", or \".\" between them, and it can begin with \"--\"", l.path, i+1, name)
 		}
 		if names[name] {
 			return fmt.Errorf("%s: item %d: the name %q is not unique", l.path, i+1, name)
 		}
 		names[name] = true
-		id := goName(name)
+		id := l.itemIdent(name)
 		if other, ok := idents[id]; ok {
 			return fmt.Errorf("%s: item %d: the name %q gives the Go identifier %s, which %s also gives", l.path, i+1, name, id, other)
 		}
@@ -209,6 +216,17 @@ func goName(name string) string {
 		b.WriteString(strings.ToUpper(lower[:1]) + lower[1:])
 	}
 	return b.String()
+}
+
+// itemIdent returns the Go identifier of the item with the name. A name that
+// begins with a digit, such as an exit code, does not give a Go identifier by
+// itself, so the identifier begins with the name of the message of an item.
+func (l *list) itemIdent(name string) string {
+	id := goName(name)
+	if id[0] >= '0' && id[0] <= '9' {
+		return l.item + id
+	}
+	return id
 }
 
 // goFile returns the path and the content of the Go package for the list.
@@ -234,7 +252,7 @@ func (l *list) goFile() (string, []byte, error) {
 	}
 	b.WriteString("\n// The items of the list, in the order of the list.\nvar (\n")
 	for _, item := range l.items {
-		fmt.Fprintf(&b, "\t%s = Item{f: fields{", goName(item[0]))
+		fmt.Fprintf(&b, "\t%s = Item{f: fields{", l.itemIdent(item[0]))
 		for j, v := range item {
 			fmt.Fprintf(&b, "%s: %s, ", goName(l.fields[j]), strconv.Quote(v))
 		}

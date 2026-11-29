@@ -1,0 +1,17 @@
+# proto-file: osmia/defs/v1/serverexitcodes.proto
+# proto-message: osmia.defs.v1.ServerExitCodeList
+
+exit_codes {
+  name: "0"
+  meaning: "The server stopped because it was told to stop (SIGTERM)"
+}
+
+exit_codes {
+  name: "1"
+  meaning: "The server stopped itself because it found a failure that it cannot recover from"
+}
+
+exit_codes {
+  name: "2"
+  meaning: "The server did not start, because of an error in the settings or in a condition for starting"
+}

@@ -9,3 +9,8 @@ colors {
   name: "light_blue"
   description: "The color of a clear sky"
 }
+
+colors {
+  name: "8bit_green"
+  description: "A *green* <b>_with_</b> [8] bits \\ `code`"
+}

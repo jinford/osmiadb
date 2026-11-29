@@ -259,11 +259,21 @@ func TestCheckLaterMilestone(t *testing.T) {
 	}
 }
 
-// copyDocs copies the documents of the repository to a new root.
+// copyDocs copies the documents of the repository, and the definition files
+// and their schemas that some lists come from, to a new root.
 func copyDocs(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	err := filepath.WalkDir(filepath.Join(repoRoot, "docs"), func(p string, d fs.DirEntry, err error) error {
+	for _, dir := range []string{"docs", "defs", "proto"} {
+		copyDir(t, root, dir)
+	}
+	return root
+}
+
+// copyDir copies the directory dir of the repository to root.
+func copyDir(t *testing.T, root, dir string) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Join(repoRoot, dir), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -281,7 +291,6 @@ func copyDocs(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return root
 }
 
 func TestCheckRejectsUnknownInvariant(t *testing.T) {

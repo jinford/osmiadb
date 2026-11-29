@@ -109,6 +109,7 @@ func TestKnownItems(t *testing.T) {
 		{"privilege", "CROSS TENANT SELECT", nil},
 		{"builtin_role", "monitor", nil},
 		{"server_flag", "--in-memory", map[string]string{"default": "false"}},
+		{"server_flag", "--raft-advertise", map[string]string{"default": "the same as --raft-listen"}},
 		{"server_exit_code", "2", nil},
 		{"cli_command", "osmia dlq redrive", map[string]string{"usage": "osmia dlq redrive <consumer>"}},
 		{"cli_flag", "--from", map[string]string{"command": "osmia restore"}},
@@ -143,6 +144,74 @@ func TestKnownItems(t *testing.T) {
 	count, _ := find(all, "function", "count")
 	if got := attr(count, "signature"); !slices.Equal(got, []string{"count(*)", "count([DISTINCT] x)"}) {
 		t.Errorf("count signatures = %q", got)
+	}
+}
+
+func TestMovedListsComeFromTheDefinitionFiles(t *testing.T) {
+	all := extractRepo(t)
+	cases := []struct{ kind, name, file string }{
+		{"server_flag", "--config", "defs/serverflags.txtpb"},
+		{"server_flag", "--tls-key", "defs/serverflags.txtpb"},
+		{"server_exit_code", "0", "defs/serverexitcodes.txtpb"},
+	}
+	for _, c := range cases {
+		it, ok := find(all, c.kind, c.name)
+		if !ok {
+			t.Errorf("no item %s %q", c.kind, c.name)
+			continue
+		}
+		if it.File != c.file || it.Line == 0 {
+			t.Errorf("%s %q is at %s:%d, want a line of %s", c.kind, c.name, it.File, it.Line, c.file)
+		}
+	}
+}
+
+func TestReadDef(t *testing.T) {
+	root := fixture(t, map[string]string{
+		"proto/osmia/defs/v1/x.proto": defSchemaSrc,
+		"defs/x.txtpb":                defHeader + "items {\n  name: \"a\"\n  note: \"one\"\n}\n\nitems {\n  note: \"two\"\n  name: \"b\\\"c\"\n}\n",
+	})
+	got, err := readDef(root, "defs/x.txtpb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].name() != "a" || got[0].fields["note"] != "one" || got[0].line != 5 ||
+		got[1].name() != `b"c` || got[1].fields["note"] != "two" || got[1].line != 11 {
+		t.Errorf("readDef = %+v", got)
+	}
+}
+
+const (
+	defSchemaSrc = "syntax = \"proto3\";\npackage osmia.defs.v1;\nmessage XList {\n  repeated X items = 1;\n}\nmessage X {\n  string name = 1;\n  string note = 2;\n}\n"
+	defHeader    = "# proto-file: osmia/defs/v1/x.proto\n# proto-message: osmia.defs.v1.XList\n\n"
+)
+
+func TestReadDefFailures(t *testing.T) {
+	cases := []struct {
+		name, schema, data, want string
+	}{
+		{"no definition file", defSchemaSrc, "", "open "},
+		{"no header comments", defSchemaSrc, "items {\n  name: \"a\"\n}\n", `defs/x.txtpb: the file must begin with the comments "# proto-file: <file>" and "# proto-message: <message>"`},
+		{"a schema that does not compile", "message X {", defHeader, "defs/x.txtpb: compile the schema osmia/defs/v1/x.proto:"},
+		{"a missing message", defSchemaSrc, strings.Replace(defHeader, "XList", "YList", 1), "defs/x.txtpb: the schema file osmia/defs/v1/x.proto has no message osmia.defs.v1.YList"},
+		{"a list message with two fields", strings.Replace(defSchemaSrc, "items = 1;", "items = 1;\n  string title = 2;", 1), defHeader, "defs/x.txtpb: the message osmia.defs.v1.XList must have exactly one field"},
+		{"an item that does not begin with the name", strings.Replace(defSchemaSrc, "string name = 1;\n  string note = 2;", "string note = 2;\n  string name = 1;", 1), defHeader, `defs/x.txtpb: the first field of the message osmia.defs.v1.X must be "string name"`},
+		{"a field that is not a string", strings.Replace(defSchemaSrc, "string note", "int32 note", 1), defHeader + "items {\n  name: \"a\"\n}\n", "defs/x.txtpb: the field osmia.defs.v1.X.note must be a string"},
+		{"an unknown field", defSchemaSrc, defHeader + "items {\n  name: \"a\"\n  shade: \"dark\"\n}\n", "unknown field: shade"},
+		{"an empty name", defSchemaSrc, defHeader + "items {\n  note: \"a\"\n}\n", "defs/x.txtpb: item 1 has an empty name"},
+		{"a name that is not on its own line", defSchemaSrc, defHeader + "items { name: \"a\" }\n", `defs/x.txtpb: item 1: the name "a" is not on a line of its own`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{"proto/osmia/defs/v1/x.proto": c.schema}
+			if c.data != "" {
+				files["defs/x.txtpb"] = c.data
+			}
+			_, err := readDef(fixture(t, files), "defs/x.txtpb")
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("readDef error = %v, want %q", err, c.want)
+			}
+		})
 	}
 }
 

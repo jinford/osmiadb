@@ -64,12 +64,15 @@
 
 ### 終了コード
 
+<!-- defgen begin: defs/serverexitcodes.txtpb -->
 | 終了コード | 意味 |
 | --- | --- |
-| `0` | 止めるよう指示されて、止まった（`SIGTERM`） |
-| `1` | 上の表の理由で、止まった |
-| `2` | 設定または起動の条件の誤りで、起動しなかった |
+| `0` | The server stopped because it was told to stop (SIGTERM) |
+| `1` | The server stopped itself because it found a failure that it cannot recover from |
+| `2` | The server did not start, because of an error in the settings or in a condition for starting |
+<!-- defgen end: defs/serverexitcodes.txtpb -->
 
+* 終了コード `1` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
 * 起動しなかった場合も、理由を `error` のログに 1 行出す。
 
 ### 止まり続けるときの復旧

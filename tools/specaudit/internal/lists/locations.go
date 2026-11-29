@@ -19,14 +19,19 @@ type location struct {
 	// least one item.
 	kinds []string
 	run   func(x *extraction)
+	// def is the path of the definition file that holds the items, when the
+	// list has moved to one. The place then holds the table that defgen
+	// generates from the file, and run reads the items of the file.
+	def string
 }
 
 // The flags of the CLI are written in several places. A flag at one of them
 // that has no command is a flag of the CLI only when it is not a flag of the
-// server, or when the CLI also takes it. These two places hold the tables of
-// those flags.
+// server, or when the CLI also takes it. The definition file of the server
+// flags and the table of the CLI flags hold those flags.
 const (
 	serverFlagsLink = "design/operations.ja.md#起動と設定"
+	serverFlagsDef  = "defs/serverflags.txtpb"
 	cliLink         = "design/cli.ja.md"
 )
 
@@ -34,30 +39,30 @@ const (
 // from list to list: a table, a paragraph of code spans, a list item, or a
 // code block.
 var locations = []location{
-	{"design/api.ja.md#エラー", []string{"reason", "grpc_code", "metadata", "metadata_value"}, errorList},
-	{"design/errors-and-logs.ja.md#event-の一覧", []string{"event"}, eventList},
-	{"design/operations.ja.md#監視指標", []string{"metric"}, metricList},
-	{"design/operations.ja.md#エンドポイントと認証", []string{"endpoint"}, firstColumn("endpoint", "エンドポイント")},
-	{"design/system-views.ja.md", []string{"view", "column"}, viewList},
-	{"design/sql.ja.md#文の一覧", []string{"statement"}, statementList},
-	{"design/sql.ja.md#予約語", []string{"reserved_word"}, reservedWordList},
-	{"design/types.ja.md", []string{"type"}, typeList},
-	{"design/expressions.ja.md", []string{"operator", "conditional", "function"}, expressionList},
-	{"design/streams.ja.md#create-stream", []string{"stream_setting"}, settingTable("stream_setting")},
-	{"design/consumers.ja.md#create-consumer", []string{"consumer_setting"}, settingTable("consumer_setting")},
-	{"design/security.ja.md#外部の認証基盤が発行する-jwt", []string{"token_issuer_setting"}, tokenIssuerSettings},
-	{"design/limits.ja.md", []string{"limit", "setting_range", "type_limit", "name_rule"}, limitList},
-	{"design/security.ja.md#権限", []string{"privilege"}, privilegeList},
-	{"design/security.ja.md#組み込みのロール", []string{"builtin_role"}, firstColumn("builtin_role", "ロール")},
-	{serverFlagsLink, []string{"server_flag"}, serverFlagList},
-	{"design/errors-and-logs.ja.md#終了コード", []string{"server_exit_code"}, firstColumn("server_exit_code", "終了コード")},
-	{cliLink, []string{"cli_command", "cli_flag", "cli_exit_code"}, cliList},
-	{"design/migrations.ja.md", []string{"cli_flag", "cli_json_field"}, migrationCLIList},
-	{"design/operations.ja.md#バックアップと復元", []string{"cli_flag"}, cliFlags},
-	{"design/consumers.ja.md#再投入", []string{"cli_flag"}, cliFlags},
-	{"design/consumers.ja.md#削除", []string{"cli_flag"}, cliFlags},
-	{"design/api.ja.md#grpc-サービス定義", []string{"service", "rpc", "message", "field", "enum", "enum_value"}, protoList},
-	{"design/architecture.ja.md#不変条件", []string{"invariant"}, firstColumn("invariant", "番号")},
+	{"design/api.ja.md#エラー", []string{"reason", "grpc_code", "metadata", "metadata_value"}, errorList, ""},
+	{"design/errors-and-logs.ja.md#event-の一覧", []string{"event"}, eventList, ""},
+	{"design/operations.ja.md#監視指標", []string{"metric"}, metricList, ""},
+	{"design/operations.ja.md#エンドポイントと認証", []string{"endpoint"}, firstColumn("endpoint", "エンドポイント"), ""},
+	{"design/system-views.ja.md", []string{"view", "column"}, viewList, ""},
+	{"design/sql.ja.md#文の一覧", []string{"statement"}, statementList, ""},
+	{"design/sql.ja.md#予約語", []string{"reserved_word"}, reservedWordList, ""},
+	{"design/types.ja.md", []string{"type"}, typeList, ""},
+	{"design/expressions.ja.md", []string{"operator", "conditional", "function"}, expressionList, ""},
+	{"design/streams.ja.md#create-stream", []string{"stream_setting"}, settingTable("stream_setting"), ""},
+	{"design/consumers.ja.md#create-consumer", []string{"consumer_setting"}, settingTable("consumer_setting"), ""},
+	{"design/security.ja.md#外部の認証基盤が発行する-jwt", []string{"token_issuer_setting"}, tokenIssuerSettings, ""},
+	{"design/limits.ja.md", []string{"limit", "setting_range", "type_limit", "name_rule"}, limitList, ""},
+	{"design/security.ja.md#権限", []string{"privilege"}, privilegeList, ""},
+	{"design/security.ja.md#組み込みのロール", []string{"builtin_role"}, firstColumn("builtin_role", "ロール"), ""},
+	{serverFlagsLink, []string{"server_flag"}, serverFlagList, serverFlagsDef},
+	{"design/errors-and-logs.ja.md#終了コード", []string{"server_exit_code"}, defNames("server_exit_code"), "defs/serverexitcodes.txtpb"},
+	{cliLink, []string{"cli_command", "cli_flag", "cli_exit_code"}, cliList, ""},
+	{"design/migrations.ja.md", []string{"cli_flag", "cli_json_field"}, migrationCLIList, ""},
+	{"design/operations.ja.md#バックアップと復元", []string{"cli_flag"}, cliFlags, ""},
+	{"design/consumers.ja.md#再投入", []string{"cli_flag"}, cliFlags, ""},
+	{"design/consumers.ja.md#削除", []string{"cli_flag"}, cliFlags, ""},
+	{"design/api.ja.md#grpc-サービス定義", []string{"service", "rpc", "message", "field", "enum", "enum_value"}, protoList, ""},
+	{"design/architecture.ja.md#不変条件", []string{"invariant"}, firstColumn("invariant", "番号"), ""},
 }
 
 func (l location) extract(docs *docSet, link string) ([]Item, error) {
@@ -66,6 +71,12 @@ func (l location) extract(docs *docSet, link string) ([]Item, error) {
 		return nil, err
 	}
 	x := &extraction{docs: docs, doc: doc, blocks: blocks}
+	if l.def != "" {
+		if x.defs, err = readDef(docs.root, l.def); err != nil {
+			return nil, err
+		}
+		x.def = l.def
+	}
 	l.run(x)
 	if x.err != nil {
 		return nil, x.err
@@ -90,6 +101,10 @@ type extraction struct {
 	blocks []mdoc.Block
 	items  []Item
 	err    error
+	// def and defs are the path and the items of the definition file of the
+	// list, when the list has moved to one.
+	def  string
+	defs []defItem
 }
 
 func (x *extraction) add(line int, kind, name string, attrs ...Attr) {
@@ -104,6 +119,22 @@ func (x *extraction) add(line int, kind, name string, attrs ...Attr) {
 		}
 	}
 	x.items = append(x.items, Item{Kind: kind, Name: name, Attrs: kept, File: x.doc.Path, Line: line})
+}
+
+// addDef adds an item of the definition file of the list.
+func (x *extraction) addDef(it defItem, kind string, attrs ...Attr) {
+	kept := slices.DeleteFunc(slices.Clone(attrs), func(a Attr) bool { return a.Value == "" })
+	x.items = append(x.items, Item{Kind: kind, Name: it.name(), Attrs: kept, File: x.def, Line: it.line})
+}
+
+// defNames returns an extractor that adds the name of each item of the
+// definition file of the list.
+func defNames(kind string) func(x *extraction) {
+	return func(x *extraction) {
+		for _, it := range x.defs {
+			x.addDef(it, kind)
+		}
+	}
 }
 
 func (x *extraction) fail(err error) {
@@ -553,8 +584,8 @@ func privilegeList(x *extraction) {
 }
 
 func serverFlagList(x *extraction) {
-	for _, f := range flagTable(x.blocks) {
-		x.add(f.line, "server_flag", f.name, Attr{"default", f.cell(1)})
+	for _, it := range x.defs {
+		x.addDef(it, "server_flag", Attr{"default", it.fields["default_value"]})
 	}
 }
 
@@ -657,7 +688,7 @@ var (
 // flag. A flag that the server takes, written with no command, is a flag of
 // the server and not of the CLI.
 func cliFlags(x *extraction) {
-	server, err := x.flagNames(serverFlagsLink)
+	server, err := x.serverFlagNames()
 	if err != nil {
 		x.fail(err)
 		return
@@ -701,6 +732,19 @@ func cliFlags(x *extraction) {
 			}
 		}
 	}
+}
+
+// serverFlagNames returns the names of the flags of the server.
+func (x *extraction) serverFlagNames() (map[string]bool, error) {
+	items, err := readDef(x.docs.root, serverFlagsDef)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, it := range items {
+		names[it.name()] = true
+	}
+	return names, nil
 }
 
 // flagNames returns the names of the flags in the tables of flags at a place.
