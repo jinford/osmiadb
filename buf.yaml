@@ -1,4 +1,7 @@
 version: v2
+
+deps:
+  - buf.build/googleapis/googleapis
 modules:
   - path: proto
     lint:
@@ -9,11 +12,3 @@ modules:
         # which is the default behavior. The API keeps this name.
         ENUM_ZERO_VALUE_SUFFIX:
           - proto/osmia/v1/database_service.proto
-  # google/type/date.proto, copied without change from
-  # github.com/googleapis/googleapis at commit
-  # 208f19890d8e0a4a5bc772584246c973ff57f6c1. A copy in the repository lets buf
-  # build without network access. It is not our code, so lint ignores it.
-  - path: third_party/googleapis
-    lint:
-      ignore:
-        - third_party/googleapis/google
