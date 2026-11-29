@@ -1,16 +1,28 @@
 // Package coverage checks the list items against the implementation and the
-// conformance tests.
+// tests.
 //
 // An item is in the implementation when non-generated, non-test Go code
-// under cmd/ or internal/ uses the generated identifier of the item. An RPC
-// is in the implementation when a type of that code implements the handler
-// interface of its service with its own method, and not with the method of
-// the embedded Unimplemented handler. An endpoint that is a path is in the
-// implementation when a string constant of that code is the path, or ends
-// with a space and the path, as a pattern of http.ServeMux does.
+// under cmd/ or internal/ uses the generated identifier of the item. The code
+// also uses an item when it calls a generated function that reaches that
+// item and no other one, such as the function that registers one metric.
+//   - An RPC is in the implementation when a type of that code implements the
+//     handler interface of its service with its own method, and not with the
+//     method of the embedded Unimplemented handler.
+//   - A service is in the implementation when the code registers its handler.
+//   - A message or a field is in the implementation when it belongs to the
+//     request or the response of an implemented RPC, or when the code sets or
+//     reads it.
+//   - An endpoint that is a path is in the implementation when a string
+//     constant of that code is the path, or ends with a space and the path, as
+//     a pattern of http.ServeMux does.
+//   - A bound, such as a limit, and an invariant have no identifier in the
+//     code. A passing test of a value beyond the bound shows that the code
+//     enforces the bound. A passing check of an invariant shows that the code
+//     keeps it.
 //
-// An item is in a conformance test when a conformance test that passed wrote
-// the log line "covers <kind> <name>" in the output of "go test -json".
+// An item is in a test when a test that passed wrote a log line that covers
+// the item in the output of "go test -json". The comment of coversPrefix
+// gives the lines.
 //
 // The scope says from which milestone each item is checked. The check also
 // looks in the other direction: for code that can return a reason, a log
@@ -19,6 +31,8 @@ package coverage
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
 )
@@ -64,6 +78,21 @@ func (in Input) Judge() []string {
 			continue
 		}
 		at := fmt.Sprintf("%s:%d: %s", it.File, it.Line, k)
+		switch {
+		case k.Kind == "invariant":
+			if !in.covered(k) {
+				out = append(out, fmt.Sprintf("%s: no test that passed wrote the log line %q", at, coversPrefix+k.Kind+" "+k.Name))
+			}
+			continue
+		case slices.Contains(boundKinds, k.Kind):
+			if !in.bound(k, overBound) {
+				out = append(out, fmt.Sprintf("%s: is not in the implementation: no conformance test that passed wrote the log line %q, which shows that a value beyond the bound fails", at, coversPrefix+k.Kind+"/"+overBound+" "+k.Name))
+			}
+			if !in.bound(k, atBound) {
+				out = append(out, fmt.Sprintf("%s: no conformance test that passed wrote the log line %q, which shows that a value at the bound passes", at, coversPrefix+k.Kind+"/"+atBound+" "+k.Name))
+			}
+			continue
+		}
 		if !in.Impl.supported[k.Kind] {
 			out = append(out, fmt.Sprintf("%s: the check cannot find an item of the kind %q in the implementation", at, k.Kind))
 			continue
@@ -74,7 +103,7 @@ func (in Input) Judge() []string {
 		if !in.Impl.used[k] {
 			out = append(out, fmt.Sprintf("%s: is not in the implementation: no non-generated code under cmd/ or internal/ uses it", at))
 		}
-		if in.Results == nil || !in.Results.covered[k] {
+		if !in.covered(k) {
 			out = append(out, fmt.Sprintf("%s: no conformance test that passed wrote the log line %q", at, coversPrefix+k.Kind+" "+k.Name))
 		}
 	}
@@ -86,4 +115,57 @@ func (in Input) Judge() []string {
 		}
 	}
 	return append(out, in.Impl.Reverse...)
+}
+
+// covered tells whether a passing test covers the item. A test covers a
+// service also when it covers one of its RPCs. It covers a message also when
+// it covers an RPC whose request or response is the message, or a field of
+// the message.
+func (in Input) covered(k Key) bool {
+	if in.Results == nil {
+		return false
+	}
+	if in.Results.covered[k] {
+		return true
+	}
+	switch k.Kind {
+	case "service", "message":
+		for c := range in.Results.covered {
+			if in.partOf(c, k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// partOf tells whether covering the item c also covers the service or the
+// message k.
+func (in Input) partOf(c, k Key) bool {
+	switch {
+	case k.Kind == "service" && c.Kind == "rpc":
+		service, _, _ := strings.Cut(c.Name, ".")
+		return service == k.Name
+	case k.Kind == "message" && c.Kind == "field":
+		msg, _, _ := cutLast(c.Name)
+		return msg == k.Name
+	case k.Kind == "message" && c.Kind == "rpc":
+		for _, it := range in.Items {
+			if it.Kind != "rpc" || it.Name != c.Name {
+				continue
+			}
+			for _, at := range it.Attrs {
+				if (at.Key == "request" || at.Key == "response") && strings.TrimPrefix(at.Value, "stream ") == k.Name {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// bound tells whether a passing conformance test covers the boundary value b
+// of the bound k.
+func (in Input) bound(k Key, b string) bool {
+	return in.Results != nil && in.Results.bounds[k][b]
 }

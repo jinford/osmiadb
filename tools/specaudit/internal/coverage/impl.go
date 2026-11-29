@@ -93,6 +93,7 @@ func Load(root string, items []lists.Item) (*Implementation, error) {
 		byPath:  map[string]*packages.Package{},
 		usedObj: map[types.Object]bool{},
 		targets: map[Key][]types.Object{},
+		genKeys: map[string]map[string][]Key{},
 	}
 	for _, p := range pkgs {
 		a.byPath[p.PkgPath] = p
@@ -100,13 +101,11 @@ func Load(root string, items []lists.Item) (*Implementation, error) {
 	}
 	a.collect(pkgs)
 	a.resolve(items)
+	a.throughGenerated()
 	a.judgeUses(items)
 	a.reverseFields(items)
 	return a.impl, nil
 }
-
-// ConformancePackage returns the import path of the conformance tests.
-func (i *Implementation) ConformancePackage() string { return i.Module + conformanceDir }
 
 // modulePath reads the module path from the go.mod file of the root.
 func modulePath(root string) (string, error) {
@@ -136,6 +135,9 @@ type analysis struct {
 	// targets maps an item to the generated objects that implement it. The
 	// code uses the item when it uses one of them.
 	targets map[Key][]types.Object
+	// genKeys maps a generated package to the items that it holds, by the
+	// name of each item.
+	genKeys map[string]map[string][]Key
 }
 
 // isOwn tells whether a package is under cmd/ or internal/ of the module.
@@ -302,13 +304,38 @@ func (a *analysis) resolve(items []lists.Item) {
 	}
 }
 
-// judgeUses marks the items whose generated objects the code uses.
+// judgeUses marks the items whose generated objects the code uses. A message
+// or a field is also used when it belongs to the request or the response of
+// an implemented RPC, so the RPCs are judged first.
 func (a *analysis) judgeUses(items []lists.Item) {
+	rpcMessages := map[string]bool{}
+	for _, it := range items {
+		if it.Kind != "rpc" {
+			continue
+		}
+		k := Key{it.Kind, it.Name}
+		a.impl.used[k] = a.rpcImplemented(it)
+		if !a.impl.used[k] {
+			continue
+		}
+		for _, at := range it.Attrs {
+			if at.Key == "request" || at.Key == "response" {
+				rpcMessages[strings.TrimPrefix(at.Value, "stream ")] = true
+			}
+		}
+	}
+	usesTarget := func(k Key) bool {
+		return slices.ContainsFunc(a.targets[k], func(o types.Object) bool { return a.usedObj[o] })
+	}
 	for _, it := range items {
 		k := Key{it.Kind, it.Name}
 		switch it.Kind {
 		case "rpc":
-			a.impl.used[k] = a.rpcImplemented(it)
+		case "message":
+			a.impl.used[k] = rpcMessages[it.Name] || usesTarget(k)
+		case "field":
+			msg, _, _ := cutLast(it.Name)
+			a.impl.used[k] = rpcMessages[msg] || usesTarget(k)
 		case "endpoint":
 			if strings.HasPrefix(it.Name, "/") {
 				a.impl.used[k] = slices.ContainsFunc(a.literals, func(s string) bool {
@@ -316,9 +343,91 @@ func (a *analysis) judgeUses(items []lists.Item) {
 				})
 				continue
 			}
-			fallthrough
+			a.impl.used[k] = usesTarget(k)
 		default:
-			a.impl.used[k] = slices.ContainsFunc(a.targets[k], func(o types.Object) bool { return a.usedObj[o] })
+			a.impl.used[k] = usesTarget(k)
+		}
+	}
+}
+
+// throughGenerated adds to the objects of an item each generated function
+// of the generated packages of the lists that reaches that item and no
+// other one. A function reaches an item when its body uses an object of the
+// item, has a string constant that is the name of the item, or calls a
+// generated function of the same package that reaches the item. Code that
+// calls such a function, such as the function that registers one metric,
+// uses the item through generated code. A function that reaches several
+// items, such as one that returns every item of a list, does not use any of
+// them.
+func (a *analysis) throughGenerated() {
+	owner := map[types.Object][]Key{}
+	for k, objs := range a.targets {
+		for _, o := range objs {
+			owner[o] = append(owner[o], k)
+		}
+	}
+	reach := map[*types.Func]map[Key]bool{}
+	calls := map[*types.Func][]*types.Func{}
+	for path, names := range a.genKeys {
+		p := a.byPath[path]
+		for _, f := range p.Syntax {
+			if !ast.IsGenerated(f) {
+				continue
+			}
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				fn, ok := p.TypesInfo.Defs[fd.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				r := map[Key]bool{}
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.Ident:
+						obj := p.TypesInfo.Uses[n]
+						for _, k := range owner[obj] {
+							r[k] = true
+						}
+						if g, ok := obj.(*types.Func); ok && g.Pkg() == p.Types {
+							calls[fn] = append(calls[fn], g)
+						}
+					case *ast.BasicLit:
+						if v, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil {
+							for _, k := range names[v] {
+								r[k] = true
+							}
+						}
+					}
+					return true
+				})
+				reach[fn] = r
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for fn, callees := range calls {
+			for _, g := range callees {
+				for k := range reach[g] {
+					if !reach[fn][k] {
+						reach[fn][k] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	for fn, r := range reach {
+		if len(r) != 1 {
+			continue
+		}
+		for k := range r {
+			if !slices.Contains(a.targets[k], types.Object(fn)) {
+				a.targets[k] = append(a.targets[k], fn)
+			}
 		}
 	}
 }
@@ -336,6 +445,37 @@ var resolvers = map[string]func(*analysis, lists.Item) ([]types.Object, error){
 	"field":            resolveField,
 	"enum_value":       resolveEnumValue,
 	"endpoint":         resolveEndpoint,
+	"service":          resolveService,
+	"message":          resolveMessage,
+}
+
+// resolveService resolves a service to the generated function that registers
+// its handler.
+func resolveService(a *analysis, it lists.Item) ([]types.Object, error) {
+	obj, err := a.lookup(a.impl.Module+connectDir, "Register"+it.Name+"Handler")
+	if err != nil {
+		return nil, err
+	}
+	return []types.Object{obj}, nil
+}
+
+// resolveMessage resolves a message to its Go type, and the Go fields and the
+// getters of its fields.
+func resolveMessage(a *analysis, it lists.Item) ([]types.Object, error) {
+	fields, err := a.messageFields(it.Name)
+	if err != nil {
+		return nil, err
+	}
+	objs := []types.Object{a.byPath[a.impl.Module+protoDir].Types.Scope().Lookup(strings.ReplaceAll(it.Name, ".", "_"))}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		objs = append(objs, fields[name]...)
+	}
+	return objs, nil
 }
 
 // genVar resolves an item to the object that ident names in the generated
@@ -347,6 +487,10 @@ func genVar(pkg string, ident func(string) string) func(*analysis, lists.Item) (
 		if err != nil {
 			return nil, err
 		}
+		if a.genKeys[path] == nil {
+			a.genKeys[path] = map[string][]Key{}
+		}
+		a.genKeys[path][it.Name] = append(a.genKeys[path][it.Name], Key{it.Kind, it.Name})
 		return []types.Object{obj}, nil
 	}
 }

@@ -37,28 +37,35 @@ var fixtureItems = []struct {
 	used bool
 }{
 	{item("reason", "INVALID_REQUEST"), true},
-	{item("reason", "TX_CONFLICT"), false},           // only a generated file uses it
-	{item("grpc_code", "INTERNAL"), false},           // nothing uses it
-	{item("metadata", "objectName"), false},          // nothing uses it
-	{item("event", "server_started"), true},          // a call
-	{item("event", "server_stopped"), false},         // only a test uses it
-	{item("metric", "osmia_build_info"), false},      // nothing uses it
-	{item("server_flag", "--in-memory"), true},       // a value
-	{item("server_flag", "--data-dir"), false},       // only a generated file uses it
-	{item("server_exit_code", "0"), true},            // used under cmd/
-	{item("server_exit_code", "2"), false},           // only a test uses it
-	{item("endpoint", "/metrics"), true},             // a pattern of http.ServeMux
-	{item("endpoint", "/healthz"), false},            // only a generated file has it
-	{item("endpoint", "gRPC / HTTP/JSON RPC"), true}, // the handler is registered
-	{item("rpc", "DatabaseService.GetServerInfo", lists.Attr{Key: "response", Value: "GetServerInfoResponse"}), true},
+	{item("reason", "TX_CONFLICT"), false},             // only a generated file uses it
+	{item("grpc_code", "INTERNAL"), false},             // nothing uses it
+	{item("metadata", "objectName"), false},            // nothing uses it
+	{item("event", "server_started"), true},            // a call
+	{item("event", "server_stopped"), false},           // only a test uses it
+	{item("metric", "osmia_build_info"), true},         // through the generated function that registers it
+	{item("metric", "osmia_rpc_requests_total"), true}, // through a generated function that calls another one
+	{item("metric", "osmia_tx_commits_total"), false},  // only through a generated function that reaches every metric
+	{item("server_flag", "--in-memory"), true},         // a value
+	{item("server_flag", "--data-dir"), false},         // only a generated file uses it
+	{item("server_exit_code", "0"), true},              // used under cmd/
+	{item("server_exit_code", "2"), false},             // only a test uses it
+	{item("endpoint", "/metrics"), true},               // a pattern of http.ServeMux
+	{item("endpoint", "/healthz"), false},              // only a generated file has it
+	{item("endpoint", "gRPC / HTTP/JSON RPC"), true},   // the handler is registered
+	{item("rpc", "DatabaseService.GetServerInfo", lists.Attr{Key: "request", Value: "GetServerInfoRequest"}, lists.Attr{Key: "response", Value: "GetServerInfoResponse"}), true},
 	{item("rpc", "DatabaseService.Query", lists.Attr{Key: "response", Value: "stream QueryResponse"}), false}, // from the Unimplemented handler
 	{item("field", "GetServerInfoResponse.version"), true},                                                    // a key of a composite literal
-	{item("field", "GetServerInfoResponse.extra"), false},
-	{item("field", "GetServerInfoResponse.value"), false},
+	{item("field", "GetServerInfoResponse.extra"), true},                                                      // the response of an implemented RPC
+	{item("field", "GetServerInfoResponse.value"), true},
 	{item("field", "QueryResponse.rows"), false},
 	{item("field", "Value.null", lists.Attr{Key: "oneof", Value: "kind"}), false},
 	{item("enum_value", "EmitMutation.OnConflict.ON_CONFLICT_IGNORE", lists.Attr{Key: "number", Value: "1"}), false},
-	{item("statement", "SELECT"), false}, // a kind that the check does not find in the code
+	{item("service", "DatabaseService"), true},       // the handler is registered
+	{item("message", "GetServerInfoRequest"), true},  // the request of an implemented RPC
+	{item("message", "GetServerInfoResponse"), true}, // the response of an implemented RPC
+	{item("message", "Value"), true},                 // the code makes one
+	{item("message", "QueryResponse"), false},        // the response of an RPC that is not implemented
+	{item("statement", "SELECT"), false},             // a kind that the check does not find in the code
 }
 
 func allFixtureItems() []lists.Item {
@@ -89,8 +96,8 @@ func TestLoadFindsTheItemsThatTheCodeUses(t *testing.T) {
 	if impl.supported["statement"] || !impl.supported["rpc"] {
 		t.Errorf("supported = %v, want rpc and not statement", impl.supported)
 	}
-	if got, want := impl.ConformancePackage(), "example.com/fx/test/conformance"; got != want {
-		t.Errorf("ConformancePackage() = %q, want %q", got, want)
+	if impl.Module != "example.com/fx" {
+		t.Errorf("Module = %q, want example.com/fx", impl.Module)
 	}
 }
 
@@ -150,6 +157,8 @@ func TestLoadReportsAnItemWithoutGeneratedIdentifier(t *testing.T) {
 		{item("server_exit_code", "9"), "has no identifier Code9"},
 		{item("rpc", "DatabaseService.NoSuch"), "has no method NoSuch"},
 		{item("rpc", "NoService"), "has no service"},
+		{item("service", "NoSuchService"), "has no identifier RegisterNoSuchServiceHandler"},
+		{item("message", "NoSuchMessage"), "has no Go type for the message NoSuchMessage"},
 		{item("rpc", "NoSuchService.Query"), "has no identifier NoSuchServiceHandler"},
 		{item("field", "GetServerInfoResponse.no_such"), "has no field with the Protobuf name no_such"},
 		{item("field", "NoSuchMessage.version"), "has no Go type for the message NoSuchMessage"},

@@ -8,6 +8,7 @@ import (
 	v1 "example.com/fx/api/go/osmia/v1"
 	"example.com/fx/api/go/osmia/v1/osmiav1connect"
 	"example.com/fx/internal/gen/defs/events"
+	"example.com/fx/internal/gen/defs/metrics"
 	"example.com/fx/internal/gen/defs/reasons"
 	"example.com/fx/internal/gen/defs/serverflags"
 )
@@ -27,6 +28,11 @@ var Patterns = []string{"GET /metrics"}
 func Run(e reasons.Error) (string, error) {
 	osmiav1connect.RegisterDatabaseServiceHandler(&service{})
 	_ = serverflags.InMemory
+	var reg metrics.Registry
+	reg.RegisterOsmiaBuildInfo()
+	reg.RegisterOsmiaRpcRequestsTotal()
+	_ = metrics.Items()
+	_ = &v1.Value{}
 	_ = events.ServerStarted()
 	info := &errdetails.ErrorInfo{Reason: e.Reason(), Domain: "fx"}
 	info.Reason = e.Reason()
