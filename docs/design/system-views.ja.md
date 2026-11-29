@@ -129,6 +129,12 @@ Stream ごとに 1 行を返す。
 | `max_size_bytes` | `Nullable(UINT64)` | `max_size` の設定値（バイト）。上限なしなら `NULL` |
 | `max_size_per_tenant_bytes` | `Nullable(UINT64)` | `max_size_per_tenant` の設定値（バイト）。上限なしなら `NULL` |
 | `on_full` | `STRING` | `'REJECT'` または `'DROP_OLDEST'` |
+| `cron` | `Nullable(STRING)` | `cron` の設定値。設定していなければ `NULL` |
+| `cron_time_zone` | `STRING` | `cron_time_zone` の設定値 |
+| `cron_next_at` | `Nullable(TIMESTAMP)` | 次に合図を出す予定の時刻。過去の時刻であれば、出せずに待っている。`cron` を設定していなければ `NULL` |
+| `cron_blocked_reason` | `Nullable(STRING)` | 合図を出せずに待っている理由。`'STREAM_FULL'` または `'DISK_FULL'`。待っていなければ `NULL` |
+| `cron_last_scheduled_at` | `Nullable(TIMESTAMP)` | 最後に出した合図の、予定の時刻。まだ出していなければ `NULL` |
+| `cron_skipped_count` | `UINT64` | 出さなかった回の累計（[出す規則](streams.ja.md#出す規則)） |
 | `event_count` | `UINT64` | 保持しているイベント数 |
 | `size_bytes` | `UINT64` | 保持している容量（バイト） |
 | `utilization_pct` | `Nullable(FLOAT64)` | `max_size` に対する使用率（0〜100）。上限なしなら `NULL` |
@@ -177,6 +183,8 @@ Consumer ごとに 1 行を返す。
 | `dead_letter_count` | `UINT64` | 現在の DLQ のイベント件数 |
 | `dead_letter_size_bytes` | `UINT64` | 現在の DLQ の容量（バイト） |
 | `dead_letter_dropped_count` | `UINT64` | `dead_letter_max_age` や `dead_letter_max_size` により DLQ から自動削除された累計件数 |
+| `state` | `STRING` | `'ACTIVE'`（配信している）または `'PAUSED'`（一時停止している。[一時停止](consumers.ja.md#一時停止)） |
+| `paused_at` | `Nullable(TIMESTAMP)` | 一時停止した時刻。止まっていなければ `NULL` |
 
 * 設定項目の意味は、[`CREATE CONSUMER`](consumers.ja.md#create-consumer)にある。`start_at` は、作成のときにだけ働くので、列を持たない。
 

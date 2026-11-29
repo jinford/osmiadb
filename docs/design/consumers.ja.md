@@ -254,3 +254,28 @@ SEEK CONSUMER billing_projector FOR NO TENANT TO SEQ 12345;
 DELETE FROM hourly_sales;
 SEEK CONSUMER billing_projector TO TIMESTAMP NOW() - INTERVAL '2 hours';
 ```
+
+## 一時停止
+
+```sql
+{ PAUSE | RESUME } CONSUMER <consumer>;
+```
+
+```sql
+PAUSE CONSUMER email_worker;
+RESUME CONSUMER email_worker;
+```
+
+Consumer の配信を、一時的に止める。依存先の障害の間に処理を止める場合などに使う。
+
+* これらの文は、運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。必要な権限は、[権限](security.ja.md#権限)にある。
+* `PAUSE CONSUMER` が成功を返した後、`RESUME CONSUMER` まで、その Consumer は配信しない。待機のイベントも、再配信待ちのイベントも、配信しない。
+* 配信中のイベントは、止めた後も、決着と `EXTEND` を受け付ける。
+* `ack_wait` の期限と `NAK` の遅延は、止めている間も進む。期限が切れたイベントは、再配信待ちになる。
+* 止めている間も、フィルタに一致するイベントは待機になる。保持の上限による削除も働く。
+* `RESUME CONSUMER` の後は、溜まったイベントを、通常の順で配信する。処理しない場合は、再開の前に `SEEK ... TO LATEST` を実行する（[`SEEK`](#seek)）。
+* `Consume` ストリームは、切らない。
+* `SEEK`、`REDRIVE`、`DELETE FROM dead_letters()` は、止めている間も実行できる。
+* 止めた状態は、再起動、リーダーの交代、復元の後も変わらない。
+* 止まっている Consumer への `PAUSE CONSUMER` と、止まっていない Consumer への `RESUME CONSUMER` は、エラー（`INVALID_STATE`）とする。
+* 状態は、[`system.consumers`](system-views.ja.md#systemconsumers) で見られる。

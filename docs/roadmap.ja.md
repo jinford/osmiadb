@@ -15,6 +15,7 @@
 
 * Radix Tree ルーティング、gRPC `Consume`（Pull / クレジット制）、テナントごとの公平配信と `max_inflight_per_tenant`、`Transactional ACK`（`ACK` / `NAK` / `TERM`）、`receipt` の検証、DLQ退避と `REDRIVE`、`DELETE FROM dead_letters()`、順不同の `ACK` に対応したセグメントの回収とブロック単位コンパクション。
 * 時刻指定の `EMIT`（`VISIBLE AT` / `NAMED`）と `CANCEL`、`scheduled_events()`。
+* cron による合図（`cron` / `cron_time_zone`）と、Consumer の一時停止（`PAUSE CONSUMER` / `RESUME CONSUMER`）。
 * `SEEK`、`TRUNCATE ... FOR TENANT`、`PURGE TENANT`。
 * システムビュー＋最小CLI、認証と権限。
 

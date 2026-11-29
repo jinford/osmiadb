@@ -95,7 +95,9 @@
 | `osmia_stream_max_size_bytes` | ゲージ | 同上 | `max_size` の設定値 | リーダー |
 | `osmia_stream_unmatched_events` | ゲージ | 同上 | どの Consumer にも一致していないイベントの数 | リーダー |
 | `osmia_stream_oldest_unmatched_age_seconds` | ゲージ | 同上 | そのうち最も古いイベントの経過時間 | リーダー |
-| `osmia_stream_emitted_events_total` | カウンタ | 同上 | コミットで確定した `EMIT` のイベントの数 | リーダー |
+| `osmia_stream_emitted_events_total` | カウンタ | 同上 | コミットで確定した `EMIT` のイベントの数。合図も数える | リーダー |
+| `osmia_stream_cron_overdue_seconds` | ゲージ | 同上 | 合図を出せずに待っている場合の、予定の時刻からの経過時間。待っていなければ 0 | リーダー |
+| `osmia_stream_cron_skipped_total` | カウンタ | 同上 | 出さなかった回の数（[出す規則](streams.ja.md#出す規則)） | リーダー |
 | `osmia_consumer_workers` | ゲージ | `schema_name`、`consumer_name` | 接続している `Consume` ストリームの数 | リーダー |
 | `osmia_consumer_lag_events` | ゲージ | 同上 | 未処理のイベントの数 | リーダー |
 | `osmia_consumer_inflight_events` | ゲージ | 同上 | 処理中のイベントの数 | リーダー |
@@ -110,6 +112,7 @@
 | `osmia_consumer_dead_lettered_events_total` | カウンタ | 同上と `dead_letter_reason` | DLQ に移したイベントの数 | リーダー |
 | `osmia_consumer_dead_letter_dropped_events_total` | カウンタ | 同上 | DLQ から自動で削除したイベントの数 | リーダー |
 | `osmia_consumer_redriven_events_total` | カウンタ | 同上 | 再投入したイベントの数 | リーダー |
+| `osmia_consumer_paused` | ゲージ | `schema_name`、`consumer_name` | 一時停止していれば 1、そうでなければ 0 | リーダー |
 
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。
 * `method` の値は、RPC の名前である（`ExecuteTx` など）。
