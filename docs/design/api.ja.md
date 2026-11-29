@@ -20,6 +20,7 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
 
 ## gRPC サービス定義
 
+<!-- defgen begin: proto/osmia/v1/database_service.proto -->
 ```protobuf
 syntax = "proto3";
 package osmia.v1;
@@ -30,38 +31,38 @@ import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 
 service DatabaseService {
-  // 読み取り専用クエリ（スナップショット読み取り）
-  rpc Query(QueryRequest) returns (stream QueryResponse);   // 結果は分割して返す
+  // Read-only query. It reads a snapshot.
+  rpc Query(QueryRequest) returns (stream QueryResponse);   // The result comes back in parts.
 
-  // 一括トランザクション（SQL + EMIT + Transactional ACK を原子的に確定）
+  // Batch transaction. It commits SQL, EMIT, and transactional ACK atomically.
   rpc ExecuteTx(ExecuteTxRequest) returns (ExecuteTxResponse);
 
-  // 対話型トランザクション（スナップショット読み取り＋コミット時の競合検証）
+  // Interactive transaction. It reads a snapshot and checks for conflicts at commit.
   rpc Transaction(stream TransactionRequest) returns (stream TransactionResponse);
 
-  // Consumer 購読（クレジット制 Pull / バックプレッシャー付き配信）
+  // Consumer subscription. Delivery is a pull with credits, and it has backpressure.
   rpc Consume(stream ConsumeRequest) returns (stream ConsumeResponse);
 
-  // トランザクション外の決着（1件または複数件の Ack / Nak / Term / Extend）
+  // Settlement outside a transaction. It sends one or more Ack, Nak, Term, or Extend actions.
   rpc Settle(SettleRequest) returns (SettleResponse);
 
-  // 運用制御の文（トランザクションではない。1 つの文だけを送る）
+  // Statement for operational control. It is not a transaction. It sends exactly one statement.
   rpc Control(ControlRequest) returns (ControlResponse);
 
-  // サーバーのバージョンと、使える機能のレベル（operations.ja.md の「アップグレード」）
+  // The version of the server, and the level of the features that clients can use.
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
 }
 
 message GetServerInfoRequest {}
 
 message GetServerInfoResponse {
-  string version = 1;            // 例: "26.2"
-  uint32 feature_level = 2;      // finalize 済みの機能のレベル。互換モードの間は古いレベルのまま
+  string version = 1;            // For example, "26.2".
+  uint32 feature_level = 2;      // The level of the finalized features. In compatibility mode, it stays at the old level.
 }
 
 message Value {
   oneof kind {
-    google.protobuf.NullValue null = 1;  // 型を付けずに、どの Nullable の列にも渡せる
+    google.protobuf.NullValue null = 1;  // It has no type, so it can go to any Nullable column.
     bool bool_value = 2;
     int64 int64_value = 3;
     uint64 uint64_value = 4;
@@ -69,7 +70,7 @@ message Value {
     string decimal_value = 6;
     string string_value = 7;
     bytes bytes_value = 8;
-    string uuid_value = 9;               // 小文字でハイフン付きの標準形式
+    string uuid_value = 9;               // The standard form, in lowercase with hyphens.
     google.protobuf.Timestamp timestamp_value = 10;
     google.type.Date date_value = 11;
     google.protobuf.Duration interval_value = 12;
@@ -82,34 +83,35 @@ message ArrayValue {
   repeated Value values = 1;
 }
 
-// パラメータは型と値の組で渡す。型が列や式と合わなければエラー（TYPE_MISMATCH）とする（暗黙の型変換はしない）
+// A parameter is a pair of a type and a value. If the type does not match the column or the
+// expression, the request fails with TYPE_MISMATCH. There is no implicit type conversion.
 
 message QueryRequest {
   string sql = 1;
   repeated Value params = 2;
-  string tenant = 3;          // 省略すると、テナント ID を指定しない読み取りになる
-  string tag = 4;             // 任意。処理を見分ける名前（「tag」の節）
+  string tenant = 3;          // If omitted, the read does not specify a tenant ID.
+  string tag = 4;             // Optional. A name that identifies the operation.
 }
 
 message QueryResponse {
-  repeated Column columns = 1; // 最初の応答フレームにのみ含める
+  repeated Column columns = 1; // Only the first response frame has it.
   repeated Row rows = 2;
 }
 
 message TransactionRequest {
   oneof action {
-    BeginTx begin = 1;         // ストリームの最初に 1 回だけ送る
-    SqlStep execute = 2;       // SQL 文（EMIT・ACK・CANCEL 等を含む）
+    BeginTx begin = 1;         // Send it once, at the start of the stream.
+    SqlStep execute = 2;       // An SQL statement. It can be EMIT, ACK, CANCEL, or another statement.
     CommitTx commit = 3;
     RollbackTx rollback = 4;
   }
 }
 
 message BeginTx {
-  string tenant = 1;           // 省略すると、テナント ID を指定しないトランザクションになる
-  string idempotency_key = 2;  // 記録済みなら、begun の代わりに committed（replayed 付き）を返して終える
-  google.protobuf.Duration idempotency_ttl = 3;   // 省略すると 1 時間。上限は 7 日
-  string tag = 4;              // 任意。処理を見分ける名前（「tag」の節）
+  string tenant = 1;           // If omitted, the transaction does not specify a tenant ID.
+  string idempotency_key = 2;  // If the key is recorded, the stream ends with committed (with replayed set) instead of begun.
+  google.protobuf.Duration idempotency_ttl = 3;   // If omitted, 1 hour. The maximum is 7 days.
+  string tag = 4;              // Optional. A name that identifies the operation.
 }
 
 message CommitTx {}
@@ -127,65 +129,66 @@ message TransactionResponse {
 message BeginTxResult {}
 
 message CommitTxResult {
-  repeated EmitResult emits = 1; // このトランザクションで出したイベント。出した順（transactions.ja.md の「対話型トランザクションの結果」）
-  bool replayed = 2;             // idempotency_key により最初の応答を返した
+  repeated EmitResult emits = 1; // The events that this transaction emitted, in the order they were emitted.
+  bool replayed = 2;             // The server returned the first response because of idempotency_key.
 }
 
 message ExecuteTxRequest {
   string idempotency_key = 1;
-  google.protobuf.Duration idempotency_ttl = 2;   // 省略すると1時間。上限は7日
+  google.protobuf.Duration idempotency_ttl = 2;   // If omitted, 1 hour. The maximum is 7 days.
 
-  // 順次実行する SQL ステップ（条件ガード付き）
+  // SQL steps that run in order. Each step can have a conditional guard.
   repeated SqlStep statements = 3;
 
-  // 構造化 EMIT（SQL更新と完全にアトミックに確定）
+  // Structured EMIT. It commits atomically with the SQL updates.
   repeated EmitMutation emits = 4;
 
-  // Transactional ACK / NAK / TERM（DB更新と同時に確定。receipt が無効ならTx全体をアボート）
+  // Transactional ACK, NAK, and TERM. They commit with the database updates.
+  // If a receipt is not valid, the whole transaction aborts.
   repeated Settlement settlements = 5;
 
-  // テナント ID。省略すると、テナント ID を指定しないトランザクションになる
+  // The tenant ID. If omitted, the transaction does not specify a tenant ID.
   string tenant = 6;
 
-  // 任意。処理を見分ける名前（「tag」の節）
+  // Optional. A name that identifies the operation.
   string tag = 7;
 }
 
 message SqlStep {
   string sql = 1;
   repeated Value params = 2;
-  // 文の件数が条件を満たさなければ Tx 全体をアボートする（sql.ja.md の「assert」）
+  // If the count of the statement does not meet the condition, the whole transaction aborts.
   Assertion assert = 3;
 }
 
-// 文の件数に付ける条件（sql.ja.md の「assert」）
+// A condition on the count of a statement.
 message Assertion {
   oneof condition {
-    uint64 count_eq = 1;         // ちょうど n
-    uint64 count_min = 2;        // n 以上
-    uint64 count_max = 3;        // n 以下
+    uint64 count_eq = 1;         // Exactly n.
+    uint64 count_min = 2;        // n or more.
+    uint64 count_max = 3;        // n or less.
   }
 }
 
 message ExecuteTxResponse {
-  repeated StepResult results = 1;   // statements と同じ順に1つずつ
-  repeated EmitResult emits = 2;     // emits と同じ順に1つずつ。出さなかった要素は ignored を付ける
-  bool replayed = 3;                 // idempotency_key により、最初の応答を返した
+  repeated StepResult results = 1;   // One for each element of statements, in the same order.
+  repeated EmitResult emits = 2;     // One for each element of emits, in the same order. An element that was not emitted has ignored set.
+  bool replayed = 3;                 // The server returned the first response because of idempotency_key.
 }
 
 message StepResult {
-  uint64 count = 1;              // 文の件数（sql.ja.md の「文の結果」）
-  ResultSet rows = 2;            // 文が返した行。なければ空
+  uint64 count = 1;              // The count of the statement.
+  ResultSet rows = 2;            // The rows that the statement returned. Empty if there are none.
 }
 
 message ResultSet {
-  repeated Column columns = 1;   // 列の名前と型
+  repeated Column columns = 1;   // The names and types of the columns.
   repeated Row rows = 2;
 }
 
 message Column {
   string name = 1;
-  string type = 2;               // SQL の型名（例: "INT64", "Nullable(STRING)"）
+  string type = 2;               // The name of the SQL type. For example, "INT64" or "Nullable(STRING)".
 }
 
 message Row {
@@ -197,39 +200,39 @@ message EmitResult {
   uint64 seq = 2;
   google.protobuf.Timestamp emitted_at = 3;
   google.protobuf.Timestamp visible_at = 4;
-  bool ignored = 5;              // ON_CONFLICT_IGNORE により出さなかった。他の項目は空
+  bool ignored = 5;              // The event was not emitted because of ON_CONFLICT_IGNORE. The other fields are empty.
 }
 
 message EmitMutation {
   enum OnConflict {
-    ON_CONFLICT_REJECT = 0;      // 既定値
+    ON_CONFLICT_REJECT = 0;      // The default.
     ON_CONFLICT_IGNORE = 1;
   }
 
   string stream = 1;
   string type = 2;
-  string tenant = 3;             // 例: "tenant_42"
+  string tenant = 3;             // For example, "tenant_42".
   map<string, string> headers = 4;
-  bytes payload = 5;             // 不透明バイト列（DBはパースしない）
+  bytes payload = 5;             // Opaque bytes. The database does not parse them.
 
-  oneof visibility {             // 任意：見えるようになる時刻
+  oneof visibility {             // Optional. The time when the event becomes visible.
     google.protobuf.Timestamp visible_at = 6;
     google.protobuf.Duration visible_after = 7;
   }
-  string name = 8;               // visibility を指定したときだけ指定できる
-  OnConflict on_conflict = 9;    // name を指定したときだけ意味を持つ
-  string ordering_key = 10;      // 任意：順序キー
+  string name = 8;               // Allowed only when visibility is set.
+  OnConflict on_conflict = 9;    // It has an effect only when name is set.
+  string ordering_key = 10;      // Optional. The ordering key.
 }
 
 message Ack {}
 
 message Nak {
-  google.protobuf.Duration delay = 1;  // 省略すると retry_delay_min からの指数バックオフ
-  string reason = 2;                   // 任意
+  google.protobuf.Duration delay = 1;  // If omitted, an exponential backoff that starts from retry_delay_min.
+  string reason = 2;                   // Optional.
 }
 
 message Term {
-  string reason = 1;                   // 任意
+  string reason = 1;                   // Optional.
 }
 
 message Extend {}
@@ -249,7 +252,7 @@ message SettleAction {
     Ack ack = 2;
     Nak nak = 3;
     Term term = 4;
-    Extend extend = 5;           // 処理期限（ack_wait）を延長する
+    Extend extend = 5;           // Extends the processing deadline (ack_wait).
   }
 }
 
@@ -258,12 +261,12 @@ message SettleRequest {
 }
 
 message SettleResponse {
-  repeated SettleResult results = 1;   // actions と同じ順に1つずつ
+  repeated SettleResult results = 1;   // One for each element of actions, in the same order.
 }
 
 message SettleResult {
   string receipt = 1;
-  string error_reason = 2;             // 成功なら空。失敗時は RECEIPT_INVALID 等
+  string error_reason = 2;             // Empty on success. On failure, a reason such as RECEIPT_INVALID.
 }
 
 message ControlRequest {
@@ -275,13 +278,13 @@ message ControlResponse {}
 
 message ConsumeRequest {
   oneof action {
-    SubscribeInit init = 1;      // ストリームの最初に 1 回だけ送る
-    PullCredit credit = 2;       // 追加で受け取り可能な件数（バックプレッシャー）
+    SubscribeInit init = 1;      // Send it once, at the start of the stream.
+    PullCredit credit = 2;       // The number of additional messages that the client can receive (backpressure).
   }
 }
 
 message SubscribeInit {
-  string consumer = 1;           // 名前空間付き、または既定の名前空間の Consumer 名
+  string consumer = 1;           // The name of the Consumer, with a namespace or in the default namespace.
 }
 
 message PullCredit {
@@ -293,7 +296,7 @@ message ConsumeResponse {
 }
 
 message DeliveredMessage {
-  string receipt = 1;            // 1 回の配信を表す不透明な文字列
+  string receipt = 1;            // An opaque string that identifies one delivery.
   string event_id = 2;
   uint64 seq = 3;
   google.protobuf.Timestamp emitted_at = 4;
@@ -302,11 +305,12 @@ message DeliveredMessage {
   uint64 deliver_count = 7;
   map<string, string> headers = 8;
   bytes payload = 9;
-  string ordering_key = 10;      // 順序キー。付けていなければ空
-  uint64 redrive_count = 11;     // これまでに再投入した回数
-  google.protobuf.Duration ack_wait = 12;  // この配信の、処理の期限までの長さ
+  string ordering_key = 10;      // The ordering key. Empty if the event has none.
+  uint64 redrive_count = 11;     // The number of times the event was redriven.
+  google.protobuf.Duration ack_wait = 12;  // The time until the processing deadline of this delivery.
 }
 ```
+<!-- defgen end: proto/osmia/v1/database_service.proto -->
 
 ## `tag`
 
@@ -323,20 +327,28 @@ message DeliveredMessage {
 
 `--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（[開発とテスト](operations.ja.md#開発とテスト)）。通常起動のサーバーでは拒否する（`INVALID_STATE`）。
 
+<!-- defgen begin: proto/osmia/v1/test_service.proto -->
 ```protobuf
+syntax = "proto3";
+package osmia.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
 service TestService {
-  // 仮想時計を指定時間だけ進める
+  // Advances the virtual clock by the given duration.
   rpc AdvanceClock(AdvanceClockRequest) returns (AdvanceClockResponse);
 }
 
 message AdvanceClockRequest {
-  google.protobuf.Duration delta = 1; // 正の期間を指定する
+  google.protobuf.Duration delta = 1; // A positive duration.
 }
 
 message AdvanceClockResponse {
-  google.protobuf.Timestamp now = 1;  // 進めた後の仮想時刻
+  google.protobuf.Timestamp now = 1;  // The virtual time after the clock advanced.
 }
 ```
+<!-- defgen end: proto/osmia/v1/test_service.proto -->
 
 * `delta` が 0 以下の場合は、エラー（`INVALID_VALUE`）とする。
 
