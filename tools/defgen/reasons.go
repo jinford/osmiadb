@@ -38,7 +38,7 @@ const noReason = "—"
 
 // reasonsIdents are the identifiers that the Go code of the list of errors
 // declares for itself. No item can give one of them.
-var reasonsIdents = []string{"Error", "MetadataField", "Retry", "Lookup"}
+var reasonsIdents = []string{"Error", "MetadataField", "Retry", "Lookup", "RetryOf"}
 
 // reasons is the list of errors that defgen has read and checked.
 type reasons struct {
@@ -46,6 +46,10 @@ type reasons struct {
 	errors  []errorDef
 	fields  []fieldDef
 	retries []retryDef // the values of the enum Retry, without the zero value
+	// fallbacks give the retry of a gRPC code whose pair with a reason is not
+	// in the list. A code that they do not name has fallbackOther.
+	fallbacks     []fallbackDef
+	fallbackOther *retryDef
 }
 
 // errorDef is one error that the server returns.
@@ -78,6 +82,28 @@ type retryDef struct {
 	ident  string
 }
 
+// fallbackDef is the retry of a gRPC code alone.
+type fallbackDef struct {
+	code    string
+	codeNum int32
+	retry   *retryDef
+}
+
+// codeFallbacks give the retry that the official SDK uses when the pair of a
+// gRPC code and a reason is not in the list: the SDK decides by the gRPC code
+// alone. The keys name values of google.rpc.Code, and the values name values
+// of the enum Retry.
+var codeFallbacks = []struct{ code, retry string }{
+	{"ABORTED", "RETRY_ALWAYS"},
+	{"UNAVAILABLE", "RETRY_ALWAYS"},
+	{"UNKNOWN", "RETRY_IF_IDEMPOTENCY_KEY"},
+	{"DEADLINE_EXCEEDED", "RETRY_IF_IDEMPOTENCY_KEY"},
+}
+
+// otherCodeFallback is the retry for a gRPC code that codeFallbacks does not
+// name.
+const otherCodeFallback = "RETRY_NEVER"
+
 // readReasons reads and checks the list of errors in the .txtpb file at p.
 func readReasons(p string, files *protoregistry.Files) (*reasons, error) {
 	data, md, err := readSource(p, files)
@@ -88,12 +114,15 @@ func readReasons(p string, files *protoregistry.Files) (*reasons, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
-	msg := dynamicpb.NewMessage(md)
-	if err := (prototext.UnmarshalOptions{}).Unmarshal(data, msg); err != nil {
-		return nil, fmt.Errorf("%s: %w", p, err)
-	}
 	r := &reasons{path: p}
 	if err := r.readRetries(s.retry.Enum()); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if err := r.readFallbacks(s.code.Enum()); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	msg := dynamicpb.NewMessage(md)
+	if err := (prototext.UnmarshalOptions{}).Unmarshal(data, msg); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 
@@ -217,6 +246,35 @@ func (r *reasons) readRetries(ed protoreflect.EnumDescriptor) error {
 			return fmt.Errorf("the value %s must have a leading comment of one line, because the comment is the text of the table", v.FullName())
 		}
 		r.retries = append(r.retries, retryDef{name: string(v.Name()), number: int32(v.Number()), text: text, ident: goName(string(v.Name()))})
+	}
+	return nil
+}
+
+// readFallbacks resolves codeFallbacks and otherCodeFallback against the
+// enums of the schema.
+func (r *reasons) readFallbacks(codes protoreflect.EnumDescriptor) error {
+	retry := func(name string) (*retryDef, error) {
+		for i := range r.retries {
+			if r.retries[i].name == name {
+				return &r.retries[i], nil
+			}
+		}
+		return nil, fmt.Errorf("the retry %s for a gRPC code alone is not a value of the enum Retry other than the zero value", name)
+	}
+	var err error
+	if r.fallbackOther, err = retry(otherCodeFallback); err != nil {
+		return err
+	}
+	for _, f := range codeFallbacks {
+		v := codes.Values().ByName(protoreflect.Name(f.code))
+		if v == nil {
+			return fmt.Errorf("the gRPC code %s of a retry for a gRPC code alone is not a value of %s", f.code, codes.FullName())
+		}
+		rd, err := retry(f.retry)
+		if err != nil {
+			return err
+		}
+		r.fallbacks = append(r.fallbacks, fallbackDef{code: f.code, codeNum: int32(v.Number()), retry: rd})
 	}
 	return nil
 }
@@ -490,6 +548,20 @@ func (r *reasons) goSource(sdk bool) []byte {
 		p("\tfor i := 1; i < len(errorTable); i++ {\n")
 		p("\t\tif errorTable[i].code == code && errorTable[i].reason == reason {\n")
 		p("\t\t\treturn Error{i}, true\n\t\t}\n\t}\n\treturn Error{}, false\n}\n\n")
+		p("// RetryOf returns when the official SDK sends the request again after an\n")
+		p("// error with the gRPC code and the reason. reason is \"\" for an error with no\n")
+		p("// reason. When the list has no error with the pair, RetryOf decides by the\n")
+		p("// gRPC code alone.\n")
+		p("func RetryOf(code connect.Code, reason string) Retry {\n")
+		p("\tif e, ok := Lookup(code, reason); ok {\n\t\treturn e.Retry()\n\t}\n")
+		p("\tif r, ok := codeRetries[code]; ok {\n\t\treturn r\n\t}\n")
+		p("\treturn %s\n}\n\n", r.fallbackOther.ident)
+		p("// codeRetries holds the retry for a gRPC code alone. Every other gRPC code\n// has %s.\n", r.fallbackOther.ident)
+		p("var codeRetries = map[connect.Code]Retry{\n")
+		for _, f := range r.fallbacks {
+			p("\t%d: %s, // %s\n", f.codeNum, f.retry.ident, f.code)
+		}
+		p("}\n\n")
 	}
 
 	p("// The errors of the list, in the order of the list.\nvar (\n")

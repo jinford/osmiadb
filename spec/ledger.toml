@@ -417,6 +417,13 @@ text = '`UNAUTHENTICATED` のやり直し：接続・認証・機能レベル'
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'paragraph'
+hash = '7a75870bc760'
+text = '表にない gRPC コードと `reason` の組を、公式 SDK がやり直すかどうかは、自動やり直しと冪等性にある。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'paragraph'
 hash = 'aee4ac1a7caa'
 text = '`metadata` の項目は次のとおりである。値はすべて文字列で、番号は 10 進数で書く。当てはまらない項目は付けない。'
 
@@ -9967,6 +9974,13 @@ section = ['公式 SDK の契約', '自動やり直しと冪等性']
 kind = 'list_item'
 hash = 'e218a40ac281'
 text = 'エラーごとのやり直し要否はエラーの表に従う（`ABORTED` と `UNAVAILABLE`、および `idempotency_key` が付いているときの `UNKNOWN` と `DEADLINE_EXCEEDED`）。'
+
+[[item]]
+file = 'docs/design/sdk.ja.md'
+section = ['公式 SDK の契約', '自動やり直しと冪等性']
+kind = 'list_item'
+hash = '3059532abe9b'
+text = 'gRPC コードと `reason` の組がエラーの表にない場合は、gRPC コードだけでやり直しを決める。`ABORTED` と `UNAVAILABLE` は、やり直す。`UNKNOWN` と `DEADLINE_EXCEEDED` は、`idempotency_key` が付いているときだけやり直す。他のコードは、やり直さない。例は、`ErrorInfo` のないエラー、SDK が知らない `reason`、表と違う gRPC コードで届いた `reason` である。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'

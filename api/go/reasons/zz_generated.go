@@ -74,6 +74,29 @@ func Lookup(code connect.Code, reason string) (Error, bool) {
 	return Error{}, false
 }
 
+// RetryOf returns when the official SDK sends the request again after an
+// error with the gRPC code and the reason. reason is "" for an error with no
+// reason. When the list has no error with the pair, RetryOf decides by the
+// gRPC code alone.
+func RetryOf(code connect.Code, reason string) Retry {
+	if e, ok := Lookup(code, reason); ok {
+		return e.Retry()
+	}
+	if r, ok := codeRetries[code]; ok {
+		return r
+	}
+	return RetryNever
+}
+
+// codeRetries holds the retry for a gRPC code alone. Every other gRPC code
+// has RetryNever.
+var codeRetries = map[connect.Code]Retry{
+	10: RetryAlways,           // ABORTED
+	14: RetryAlways,           // UNAVAILABLE
+	2:  RetryIfIdempotencyKey, // UNKNOWN
+	4:  RetryIfIdempotencyKey, // DEADLINE_EXCEEDED
+}
+
 // The errors of the list, in the order of the list.
 var (
 	TxConflict           = Error{1}  // TX_CONFLICT

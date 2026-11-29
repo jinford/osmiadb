@@ -78,3 +78,39 @@ func TestMetadata(t *testing.T) {
 		t.Errorf("MetadataStepIndex has name %q, values %q", MetadataStepIndex.Name(), MetadataStepIndex.Values())
 	}
 }
+
+func TestRetryOf(t *testing.T) {
+	tests := []struct {
+		name   string
+		code   connect.Code
+		reason string
+		want   Retry
+	}{
+		{"a reason in the list", connect.CodeAborted, "TX_CONFLICT", RetryAlways},
+		{"a code with no reason in the list", connect.CodeUnauthenticated, "", RetryWithNewToken},
+		{"a reason that does not retry", connect.CodeFailedPrecondition, "CHECK_VIOLATION", RetryNever},
+
+		// A gRPC code with no ErrorInfo, which the list does not have.
+		{"no ErrorInfo, ABORTED", connect.CodeAborted, "", RetryAlways},
+		{"no ErrorInfo, UNAVAILABLE", connect.CodeUnavailable, "", RetryAlways},
+		{"no ErrorInfo, UNKNOWN", connect.CodeUnknown, "", RetryIfIdempotencyKey},
+		{"no ErrorInfo, RESOURCE_EXHAUSTED", connect.CodeResourceExhausted, "", RetryNever},
+		{"no ErrorInfo, UNIMPLEMENTED", connect.CodeUnimplemented, "", RetryNever},
+
+		// A reason that the list does not have.
+		{"an unknown reason, UNAVAILABLE", connect.CodeUnavailable, "NEW_REASON", RetryAlways},
+		{"an unknown reason, DEADLINE_EXCEEDED", connect.CodeDeadlineExceeded, "NEW_REASON", RetryIfIdempotencyKey},
+		{"an unknown reason, UNAUTHENTICATED", connect.CodeUnauthenticated, "NEW_REASON", RetryNever},
+		{"an unknown reason, INVALID_ARGUMENT", connect.CodeInvalidArgument, "NEW_REASON", RetryNever},
+
+		// A reason of the list with another gRPC code.
+		{"a known reason with another code, ABORTED", connect.CodeAborted, "CHECK_VIOLATION", RetryAlways},
+		{"a known reason with another code, UNKNOWN", connect.CodeUnknown, "QUERY_KILLED", RetryIfIdempotencyKey},
+		{"a known reason with another code, INTERNAL", connect.CodeInternal, "TX_CONFLICT", RetryNever},
+	}
+	for _, tt := range tests {
+		if got := RetryOf(tt.code, tt.reason); got != tt.want {
+			t.Errorf("%s: RetryOf(%v, %q) = %v, want %v", tt.name, tt.code, tt.reason, got, tt.want)
+		}
+	}
+}

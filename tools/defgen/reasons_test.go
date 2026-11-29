@@ -189,6 +189,16 @@ func TestRejectsABrokenListOfErrors(t *testing.T) {
 			want: "defs/reasons.txtpb: the value osmia.defs.v1.RETRY_NEVER must have a leading comment of one line",
 		},
 		{
+			name: "a schema without a value of Retry that the retry for a gRPC code alone uses",
+			edit: edit(reasonsSchemaFile, "RETRY_IF_IDEMPOTENCY_KEY = 2;", "RETRY_IF_KEY = 2;"),
+			want: "defs/reasons.txtpb: the retry RETRY_IF_IDEMPOTENCY_KEY for a gRPC code alone is not a value of the enum Retry other than the zero value",
+		},
+		{
+			name: "a schema without the value of Retry for the other gRPC codes",
+			edit: edit(reasonsSchemaFile, "RETRY_NEVER = 4;", "RETRY_NO = 4;"),
+			want: "defs/reasons.txtpb: the retry RETRY_NEVER for a gRPC code alone is not a value of the enum Retry other than the zero value",
+		},
+		{
 			name: "a schema with no field for the situation",
 			edit: edit(reasonsSchemaFile, "string situation = 3;", "string when = 3;"),
 			want: "defs/reasons.txtpb: the message osmia.defs.v1.Reason must have the field situation, a string",
