@@ -378,7 +378,7 @@ HTTP/JSON の補助口では、Protobuf の標準の JSON 変換規則に従う�
 
 gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて返す（Google AIP-193 の方式）。
 
-* サーバーが返すエラーは、下の表にある `reason` のどれかを持つ。`reason` が「—」の行は、gRPC コードだけで見分ける。
+* サーバーが返すエラーは、下の表にある `reason` のどれかを持つ。`reason` が「—」の行は、gRPC コードだけで見分ける。その行のエラーには、`google.rpc.ErrorInfo` を添えない。
 * 1 つの `reason` は、常に同じ gRPC コードで返す。対応はこの表だけに書く。他の仕様書は、エラーを `reason` で示す。
 * `reason` は、呼び出し側の対処が変わる単位で分ける。プログラムを直すしかない誤り（書き方、型、定義）は少数の `reason` にまとめ、細目は `message` と `metadata` で伝える。
 * `reason` と `metadata` の項目は、利用者がプログラムで分岐に使える。追加はするが、意味の変更、削除、分割はしない（[互換性](operations.ja.md#互換性)）。`message` は人が読むための文であり、変わることがある。
@@ -423,6 +423,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | — | `CANCELLED` | The client canceled the request | Does not retry |
 | — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
 | — | `UNAUTHENTICATED` | The authentication failed | Retries with a new token when the application gives a callback that gets a token |
+| — | `UNIMPLEMENTED` | The request uses a feature that this version does not build | Does not retry |
 | — | `INTERNAL` | A defect in the DB | Does not retry |
 <!-- defgen end: defs/reasons.txtpb#errors -->
 
@@ -442,6 +443,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * `DISK_FULL`：[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)
 * `TX_TOO_LARGE`、`SNAPSHOT_EXPIRED`、`SIZE_LIMIT_EXCEEDED`：[大きさと時間の上限](limits.ja.md#大きさと時間の上限)
 * `UNAUTHENTICATED` のやり直し：[接続・認証・機能レベル](sdk.ja.md#接続認証機能レベル)
+* `UNIMPLEMENTED`：[途中の版の規則](../roadmap.ja.md#途中の版の規則)
 
 表にない gRPC コードと `reason` の組を、公式 SDK がやり直すかどうかは、[自動やり直しと冪等性](sdk.ja.md#自動やり直しと冪等性)にある。
 

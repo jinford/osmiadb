@@ -1,15 +1,16 @@
 // Command specaudit checks that the design documents, the implementation,
 // and the tests agree. It extracts the items of the lists that the documents
-// keep, and it keeps the rule ledger: one item for each paragraph, list item,
-// and table row of the design documents, with a mark that says how the item
-// is checked.
+// keep, and it keeps two files. The rule ledger has one item for each
+// paragraph, list item, and table row of the design documents, with a mark
+// that says how the item is checked. The scope file has one entry for each
+// list item, with the milestone from which the item is checked.
 //
 // Usage:
 //
 //	go run ./tools/specaudit lists [-root DIR]
 //	go run ./tools/specaudit write [-root DIR]
 //	go run ./tools/specaudit check -milestone N [-test-results FILE] [-root DIR]
-//	go run ./tools/specaudit coverage -milestone N [-scope FILE] [-test-results FILE] [-root DIR]
+//	go run ./tools/specaudit coverage -milestone N [-test-results FILE] [-root DIR]
 //
 // lists prints the items of every list, and fails when a list yields no
 // items. It does not compare the items with the implementation and the
@@ -17,19 +18,21 @@
 //
 // write writes the ledger from the documents. It keeps the mark of each item
 // whose file, headings, and text did not change, and prints the marks that it
-// drops.
+// drops. It also writes the scope file from the lists. It keeps the milestone
+// of each entry whose kind and name did not change, and prints the milestones
+// that it drops.
 //
-// check fails, and writes nothing, when the ledger differs from what write
-// would write. Then it judges the marks for milestone N. For milestone 0, no
+// check fails, and writes nothing, when the ledger or the scope file differs
+// from what write would write. Then it judges the marks for milestone N. For milestone 0, no
 // item may have a mark. For a later milestone, every item in the sections
 // that the milestone builds has a mark, every later mark names a later
 // milestone, every invariant mark names a defined invariant, and every test
 // that a test mark names passed in FILE, the output of "go test -json".
 //
 // coverage checks the list items against the implementation and the
-// conformance tests. FILE of -scope gives the milestone from which each item
+// conformance tests. The scope file gives the milestone from which each item
 // is checked, and FILE of -test-results is the output of "go test -json" of
-// the conformance tests. Both are needed for a milestone after 0, which can
+// the conformance tests. FILE is needed for a milestone after 0, which can
 // have items in its scope. Each item in the scope of milestone N must be in
 // the implementation, and a conformance test that passed must cover it. For
 // every milestone, every item must have its generated identifier, and the
@@ -66,7 +69,7 @@ const usage = `usage:
   specaudit lists [-root DIR]
   specaudit write [-root DIR]
   specaudit check -milestone N [-test-results FILE] [-root DIR]
-  specaudit coverage -milestone N [-scope FILE] [-test-results FILE] [-root DIR]`
+  specaudit coverage -milestone N [-test-results FILE] [-root DIR]`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -127,7 +130,6 @@ func dispatch(args []string, stdout, stderr *printer) error {
 		return runCheck(*root, *milestone, *results, stdout, stderr)
 	case "coverage":
 		milestone := fs.Int("milestone", -1, "the milestone to judge")
-		scope := fs.String("scope", "", "the file that gives the milestone of each list item")
 		results := fs.String("test-results", "", "the output of go test -json of the conformance tests")
 		if err := parse(fs, args[1:]); err != nil {
 			return err
@@ -135,12 +137,10 @@ func dispatch(args []string, stdout, stderr *printer) error {
 		switch {
 		case *milestone < 0:
 			return fmt.Errorf("%w: coverage needs -milestone with a number of 0 or more", errUsage)
-		case *milestone > 0 && *scope == "":
-			return fmt.Errorf("%w: coverage of milestone %d needs -scope", errUsage, *milestone)
 		case *milestone > 0 && *results == "":
 			return fmt.Errorf("%w: coverage of milestone %d needs -test-results", errUsage, *milestone)
 		}
-		return runCoverage(*root, *milestone, *scope, *results, stdout, stderr)
+		return runCoverage(*root, *milestone, scopePath(*root), *results, stdout, stderr)
 	}
 	return fmt.Errorf("%w: unknown command %q", errUsage, args[0])
 }
@@ -167,8 +167,12 @@ func (p *printer) printf(format string, args ...any) {
 	}
 }
 
+// extract extracts the items of every list. Tests replace it to give a root
+// without the table of lists.
+var extract = lists.Extract
+
 func runLists(root string, stdout *printer) error {
-	all, err := lists.Extract(root)
+	all, err := extract(root)
 	if err != nil {
 		return fmt.Errorf("extract the lists: %w", err)
 	}
@@ -225,6 +229,49 @@ func ledgerPath(root string) string {
 	return filepath.Join(root, filepath.FromSlash(ledger.Path))
 }
 
+func scopePath(root string) string {
+	return filepath.Join(root, filepath.FromSlash(coverage.ScopePath))
+}
+
+// scopeState is the scope file as it is, and as write would write it.
+type scopeState struct {
+	old, merged *coverage.Scope
+	dropped     []coverage.ScopeEntry
+	// have is the scope file. It is nil when the file does not exist.
+	have, want []byte
+}
+
+// regenerateScope builds the scope from the lists and carries the
+// milestones of the scope file over to it.
+func regenerateScope(root string) (*scopeState, error) {
+	st := &scopeState{}
+	var err error
+	st.have, err = os.ReadFile(scopePath(root))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		st.have = nil
+	case err != nil:
+		return nil, fmt.Errorf("read the scope file: %w", err)
+	default:
+		if st.old, err = coverage.ReadScope(bytes.NewReader(st.have)); err != nil {
+			return nil, fmt.Errorf("read %s: %w", coverage.ScopePath, err)
+		}
+	}
+	all, err := extract(root)
+	if err != nil {
+		return nil, fmt.Errorf("extract the lists: %w", err)
+	}
+	var items []lists.Item
+	for _, l := range all {
+		items = append(items, l.Items...)
+	}
+	st.merged, st.dropped = coverage.BuildScope(items, st.old)
+	if st.want, err = st.merged.Encode(); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
 func runWrite(root string, stdout, stderr *printer) error {
 	old, _, err := readLedger(root, true)
 	if err != nil {
@@ -234,14 +281,24 @@ func runWrite(root string, stdout, stderr *printer) error {
 	if err != nil {
 		return err
 	}
+	scope, err := regenerateScope(root)
+	if err != nil {
+		return err
+	}
 	for _, it := range dropped {
 		stderr.printf("specaudit: dropped the mark %q of %s: %q, because no item has that file, those headings, and that text now\n", it.Mark.String(), it.Where(), it.Excerpt())
+	}
+	for _, e := range scope.dropped {
+		stderr.printf("specaudit: dropped the milestone %d of %s, because no list has that item now\n", e.Milestone, e.Key)
 	}
 	if err := os.MkdirAll(filepath.Dir(ledgerPath(root)), 0o755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(ledgerPath(root), data, 0o644); err != nil {
 		return fmt.Errorf("write the ledger: %w", err)
+	}
+	if err := os.WriteFile(scopePath(root), scope.want, 0o644); err != nil {
+		return fmt.Errorf("write the scope file: %w", err)
 	}
 	marked := 0
 	for _, it := range merged {
@@ -250,6 +307,13 @@ func runWrite(root string, stdout, stderr *printer) error {
 		}
 	}
 	stdout.printf("wrote %s: %d items, %d with a mark, %d marks dropped\n", ledger.Path, len(merged), marked, len(dropped))
+	withMilestone := 0
+	for _, e := range scope.merged.Entries() {
+		if e.Milestone > 0 {
+			withMilestone++
+		}
+	}
+	stdout.printf("wrote %s: %d items, %d with a milestone, %d milestones dropped\n", coverage.ScopePath, len(scope.merged.Entries()), withMilestone, len(scope.dropped))
 	return stderr.err
 }
 
@@ -268,6 +332,9 @@ func runCheck(root string, milestone int, resultsFile string, stdout, stderr *pr
 			return stderr.err
 		}
 		return fmt.Errorf("%s differs from the design documents; run \"go run ./tools/specaudit write\" and review the marks it drops", ledger.Path)
+	}
+	if err := checkScope(root, stderr); err != nil {
+		return err
 	}
 	j := ledger.Judgement{Milestone: milestone}
 	if milestone > 0 {
@@ -318,7 +385,7 @@ func invariants(root string, items []ledger.Item) (map[string]bool, error) {
 	if !needed {
 		return nil, nil
 	}
-	all, err := lists.Extract(root)
+	all, err := extract(root)
 	if err != nil {
 		return nil, fmt.Errorf("extract the lists to read the invariants: %w", err)
 	}
@@ -331,6 +398,43 @@ func invariants(root string, items []ledger.Item) (map[string]bool, error) {
 		}
 	}
 	return out, nil
+}
+
+// checkScope fails when the scope file differs from what write would write.
+func checkScope(root string, stderr *printer) error {
+	st, err := regenerateScope(root)
+	if err != nil {
+		return err
+	}
+	if st.have == nil {
+		return fmt.Errorf("%s does not exist; run \"go run ./tools/specaudit write\"", coverage.ScopePath)
+	}
+	if bytes.Equal(st.have, st.want) {
+		return nil
+	}
+	inOld := map[coverage.Key]bool{}
+	for _, e := range st.old.Entries() {
+		inOld[e.Key] = true
+	}
+	inNew := map[coverage.Key]bool{}
+	for _, e := range st.merged.Entries() {
+		inNew[e.Key] = true
+		if !inOld[e.Key] {
+			stderr.printf("specaudit: %s: is in the lists and not in %s\n", e.Key, coverage.ScopePath)
+		}
+	}
+	for _, e := range st.old.Entries() {
+		if !inNew[e.Key] {
+			stderr.printf("specaudit: %s: is in %s and not in the lists\n", e.Key, coverage.ScopePath)
+		}
+	}
+	for _, e := range st.dropped {
+		stderr.printf("specaudit: write would drop the milestone %d of %s\n", e.Milestone, e.Key)
+	}
+	if stderr.err != nil {
+		return stderr.err
+	}
+	return fmt.Errorf("%s differs from the lists; run \"go run ./tools/specaudit write\" and review the milestones it drops", coverage.ScopePath)
 }
 
 // reportStale prints the items that the ledger file and the documents do not
@@ -375,7 +479,7 @@ func id(it ledger.Item) string {
 }
 
 func runCoverage(root string, milestone int, scopeFile, resultsFile string, stdout, stderr *printer) error {
-	all, err := lists.Extract(root)
+	all, err := extract(root)
 	if err != nil {
 		return fmt.Errorf("extract the lists: %w", err)
 	}
@@ -383,10 +487,8 @@ func runCoverage(root string, milestone int, scopeFile, resultsFile string, stdo
 	for _, l := range all {
 		in.Items = append(in.Items, l.Items...)
 	}
-	if scopeFile != "" {
-		if in.Scope, err = readFileWith(scopeFile, "the scope", coverage.ReadScope); err != nil {
-			return err
-		}
+	if in.Scope, err = readFileWith(scopeFile, "the scope file", coverage.ReadScope); err != nil {
+		return err
 	}
 	if in.Impl, err = coverage.Load(root, in.Items); err != nil {
 		return err

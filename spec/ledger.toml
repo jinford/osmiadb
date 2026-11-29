@@ -265,8 +265,8 @@ text = 'gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を�
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
-hash = '4dce98dc5a49'
-text = 'サーバーが返すエラーは、下の表にある `reason` のどれかを持つ。`reason` が「—」の行は、gRPC コードだけで見分ける。'
+hash = 'bcb5625c8243'
+text = 'サーバーが返すエラーは、下の表にある `reason` のどれかを持つ。`reason` が「—」の行は、gRPC コードだけで見分ける。その行のエラーには、`google.rpc.ErrorInfo` を添えない。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -414,6 +414,13 @@ section = ['API', 'エラー']
 kind = 'list_item'
 hash = '185e14a346cb'
 text = '`UNAUTHENTICATED` のやり直し：接続・認証・機能レベル'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
+hash = '5b1dd6da5e63'
+text = '`UNIMPLEMENTED`：途中の版の規則'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -8142,6 +8149,55 @@ section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'f7135f5cdf24'
 text = '`bool` のフラグの環境変数は、`true` か `false` だけを受け付ける。それ以外の値は、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '26157664e5ec'
+text = 'コマンドラインのフラグは、`--` で始める。`-name` のように `-` 1 つで始まる引数は、フラグではない。フラグでない引数は、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = 'f84ad65f0afd'
+text = '`bool` 以外のフラグの値は、`--name value` と `--name=value` のどちらの形でも書ける。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '3e68538b104b'
+text = '`bool` のフラグは、`--name`、`--name=true`、`--name=false` のどれかで書く。`--name` だけのときは、`true` とする。それ以外の書き方は、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '411efa37128f'
+text = '同じフラグを 2 回以上渡すと、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '5a69933c706c'
+text = 'コマンドラインの書き方の誤りでは、起動しない。終了コードは `2` である（終了コード）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '4469d05f9ec0'
+text = '値は、すべての出所のものを確かめる。優先順位の高い出所が上書きした値も、確かめる。有効でない値が 1 つでもあれば、起動しない（例：`--in-memory` と、`OSMIA_IN_MEMORY=yes`）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = 'b0a74823bbbd'
+text = '`--listen` のホストは、IP アドレスで書く。`localhost` のような名前は、エラーとする。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'

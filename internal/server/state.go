@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 
 	"github.com/jinford/osmiadb/internal/gen/defs/events"
+	"github.com/jinford/osmiadb/internal/testport"
 	"github.com/jinford/osmiadb/internal/version"
 )
 
@@ -18,21 +20,73 @@ const (
 	phaseStopping
 )
 
+func (p phase) String() string {
+	switch p {
+	case phaseStarting:
+		return "starting"
+	case phaseServing:
+		return "serving"
+	case phaseStopping:
+		return "stopping"
+	}
+	return fmt.Sprintf("phase(%d)", int32(p))
+}
+
+// defectServeTwice is the defect switch that makes the server begin to serve
+// a second time after it began to serve. The check of the phase finds it.
+const defectServeTwice = "serve_twice"
+
 // state is the phase of the server. It writes the log line of each change.
 type state struct {
 	d     Deps
 	phase atomic.Int32
+	// bugs receives the first defect that a check found while the server
+	// serves. Run stops the server when it receives one.
+	bugs chan error
 }
 
-func newState(d Deps) *state { return &state{d: d} }
+func newState(d Deps) *state { return &state{d: d, bugs: make(chan error, 1)} }
+
+// move changes the phase from to the phase to. It fails, and leaves the phase
+// as it is, when the phase is not from.
+func (s *state) move(from, to phase) error {
+	if s.phase.CompareAndSwap(int32(from), int32(to)) {
+		return nil
+	}
+	return fmt.Errorf("the server cannot move to the phase %s from the phase %s; it moves to %s only from %s", to, phase(s.phase.Load()), to, from)
+}
 
 // serving records that the server accepts requests on the address addr.
 func (s *state) serving(ctx context.Context, addr string) {
-	s.phase.Store(int32(phaseServing))
+	if err := s.move(phaseStarting, phaseServing); err != nil {
+		s.found(ctx, err)
+		return
+	}
 	if s.d.Config.InMemory {
 		s.d.Logger.Log(ctx, events.InMemoryMode())
 	}
 	s.d.Logger.Log(ctx, events.ServerStarted(version.String(), addr, s.d.Config.Settings()))
+	if testport.Enabled && testport.Defect(defectServeTwice) {
+		s.serving(ctx, addr)
+	}
+}
+
+// found records the defect err that a check found while the server serves,
+// and makes Run stop the server. Only the first defect stops the server; the
+// line of each later one is written too.
+func (s *state) found(ctx context.Context, err error) {
+	err = s.bug(ctx, err)
+	select {
+	case s.bugs <- err:
+	default:
+	}
+}
+
+// bug writes the line of the defect err, and returns the error with which Run
+// stops the server.
+func (s *state) bug(ctx context.Context, err error) error {
+	s.d.Logger.Log(ctx, events.BugDetected(err.Error()))
+	return fmt.Errorf("defect in the database detected: %w", err)
 }
 
 // stopping records that the server began to stop.

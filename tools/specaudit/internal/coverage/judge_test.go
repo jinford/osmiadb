@@ -27,7 +27,14 @@ milestone = 1
 kind = "reason"
 name = "TX_CONFLICT"
 milestone = 3
+
+[[item]]
+kind = "reason"
+name = "INVALID_REQUEST"
 `)
+	if got := len(s.keys()); got != 3 {
+		t.Errorf("the scope names %d items, want 3", got)
+	}
 	if got := s.upTo(2); len(got) != 1 || got[0] != (Key{"rpc", "DatabaseService.GetServerInfo"}) {
 		t.Errorf("upTo(2) = %v, want only the RPC", got)
 	}
@@ -43,12 +50,38 @@ milestone = 3
 	}
 }
 
+func TestBuildScope(t *testing.T) {
+	old := readScope(t, "[[item]]\nkind = \"reason\"\nname = \"A\"\nmilestone = 2\n\n[[item]]\nkind = \"reason\"\nname = \"GONE\"\nmilestone = 1\n\n[[item]]\nkind = \"reason\"\nname = \"UNSET\"\n")
+	items := []lists.Item{{Kind: "reason", Name: "B"}, {Kind: "reason", Name: "A"}, {Kind: "reason", Name: "B"}}
+	merged, dropped := BuildScope(items, old)
+	want := []ScopeEntry{{Key{"reason", "B"}, 0}, {Key{"reason", "A"}, 2}}
+	if got := merged.Entries(); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("merged = %v, want %v", got, want)
+	}
+	if len(dropped) != 1 || dropped[0] != (ScopeEntry{Key{"reason", "GONE"}, 1}) {
+		t.Errorf("dropped = %v, want only reason GONE", dropped)
+	}
+	data, err := merged.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := ReadScope(strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Entries(); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("the encoded scope reads as %v, want %v", got, want)
+	}
+	if fresh, none := BuildScope(items[:1], nil); len(fresh.Entries()) != 1 || none != nil {
+		t.Errorf("BuildScope without an old scope = %v, %v", fresh.Entries(), none)
+	}
+}
+
 func TestReadScopeFailures(t *testing.T) {
 	for want, s := range map[string]string{
 		"unknown key":                            "[[item]]\nkind = \"rpc\"\nname = \"A.B\"\nmilestone = 1\nnote = \"x\"\n",
 		"item 1 has no kind":                     "[[item]]\nname = \"A.B\"\nmilestone = 1\n",
 		"item 1 (rpc) has no name":               "[[item]]\nkind = \"rpc\"\nmilestone = 1\n",
-		"item 1 (rpc A.B) has no milestone":      "[[item]]\nkind = \"rpc\"\nname = \"A.B\"\n",
 		"has the milestone 0":                    "[[item]]\nkind = \"rpc\"\nname = \"A.B\"\nmilestone = 0\n",
 		"item 2 names rpc A.B, which an earlier": "[[item]]\nkind = \"rpc\"\nname = \"A.B\"\nmilestone = 1\n[[item]]\nkind = \"rpc\"\nname = \"A.B\"\nmilestone = 2\n",
 		"toml":                                   "[[item]\n",

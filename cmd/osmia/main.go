@@ -43,10 +43,14 @@ func run() serverexitcodes.Item {
 		return startupFailed(ctx, logging.New(logOutput, slog.LevelInfo), err)
 	}
 	logger := logging.New(logOutput, cfg.LogLevel)
+	// A failed write of a log line does not change the exit code. The server
+	// keeps running when it cannot write a log line, and the logger records
+	// the failure.
 	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}})
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
 	} else if err != nil {
+		// The server stopped itself, and has written the line of the reason.
 		return serverexitcodes.Code1
 	}
 	return serverexitcodes.Code0
