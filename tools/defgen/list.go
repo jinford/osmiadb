@@ -48,6 +48,7 @@ type listReader func(p string, files *protoregistry.Files) (source, error)
 // other list.
 var listReaders = map[string]listReader{
 	"events":          readEvents,
+	"reasons":         func(p string, files *protoregistry.Files) (source, error) { return readReasons(p, files) },
 	"serverexitcodes": readExitCodes,
 	"serverflags":     readServerFlags,
 }

@@ -178,11 +178,7 @@ func (l *list) cell(j int, v value) string {
 		if len(v.strs) == 0 {
 			return "—"
 		}
-		spans := make([]string, len(v.strs))
-		for i, s := range v.strs {
-			spans[i] = codeSpan(s)
-		}
-		return strings.Join(spans, ", ")
+		return codeSpans(v.strs)
 	case stringField:
 	}
 	if j == 0 {

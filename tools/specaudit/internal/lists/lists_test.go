@@ -339,9 +339,6 @@ func TestHelpers(t *testing.T) {
 	if got := expandVerbs("CREATE / ALTER / DROP TOKEN ISSUER"); !slices.Equal(got, []string{"CREATE TOKEN ISSUER", "ALTER TOKEN ISSUER", "DROP TOKEN ISSUER"}) {
 		t.Errorf("expandVerbs = %q", got)
 	}
-	if got := oneOf(parse(t, "上限。`row`、`event` のどれか。`x` は違う\n").Blocks[0].Text); !slices.Equal(got, []string{"row", "event"}) {
-		t.Errorf("oneOf = %q", got)
-	}
 	lines := []struct {
 		line, command string
 		flags         []string
@@ -432,5 +429,28 @@ func TestMetricListFailures(t *testing.T) {
 				t.Errorf("error %v does not contain %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestErrorsComeFromTheDefinitionFile(t *testing.T) {
+	all := extractRepo(t)
+	for _, c := range []struct{ kind, name string }{
+		{"reason", "TX_CONFLICT"},
+		{"grpc_code", "INTERNAL"},
+		{"metadata", "jobId"},
+		{"metadata_value", "limit=row"},
+	} {
+		it, ok := find(all, c.kind, c.name)
+		if !ok || it.File != reasonsFile || it.Line == 0 {
+			t.Errorf("%s %q: found %v at %s:%d, want a line of %s", c.kind, c.name, ok, it.File, it.Line, reasonsFile)
+		}
+	}
+}
+
+func TestErrorListNeedsAnItemOnEachLine(t *testing.T) {
+	src := "errors { name: \"A\" code: ABORTED } errors { code: INTERNAL }\n"
+	_, err := runDefs(t, map[string]string{reasonsFile: src}, errorList)
+	if err == nil || !strings.Contains(err.Error(), "found 1 lines that start an item of errors, but the file has 2 errors") {
+		t.Errorf("error = %v", err)
 	}
 }

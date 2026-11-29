@@ -104,6 +104,57 @@ func exitCodeList(x *extraction) {
 	}
 }
 
+// reasonsFile is the definition file of the errors that the server returns,
+// from the root.
+const reasonsFile = "defs/reasons.txtpb"
+
+// errorList adds the errors and the fields of their metadata from the
+// definition file. An error with no reason is a gRPC code that identifies an
+// error by itself, so the place of an error is the line that starts it.
+func errorList(x *extraction) {
+	var list defsv1.ReasonList
+	lines, ok := x.readDefs(reasonsFile, &list)
+	if !ok {
+		return
+	}
+	starts := itemStarts(lines, "errors")
+	if len(starts) != len(list.GetErrors()) {
+		x.fail(fmt.Errorf("%s: found %d lines that start an item of errors, but the file has %d errors; start each item on its own line, at the top level", reasonsFile, len(starts), len(list.GetErrors())))
+		return
+	}
+	for i, e := range list.GetErrors() {
+		code := e.GetCode().String()
+		if e.GetName() == "" {
+			x.addAt(reasonsFile, starts[i], "grpc_code", code)
+			continue
+		}
+		x.addAt(reasonsFile, starts[i], "reason", e.GetName(), Attr{"code", code})
+	}
+	for _, f := range list.GetMetadataFields() {
+		reasons := f.GetReasons()
+		if len(reasons) == 0 {
+			reasons = []string{f.GetErrorsWithField()}
+		}
+		x.addDef(reasonsFile, lines, "metadata", f.GetName(), Attr{"reasons", join(reasons)})
+		for _, v := range f.GetValues() {
+			x.addDefAt(reasonsFile, lines, "name: "+strconv.Quote(f.GetName()), "metadata_value", f.GetName()+"="+v)
+		}
+	}
+}
+
+// itemStarts returns the lines that start an item of the repeated field at
+// the top level of a definition file: the lines that begin with the name of
+// the field and "{".
+func itemStarts(lines []string, field string) []int {
+	var out []int
+	for i, l := range lines {
+		if rest, ok := strings.CutPrefix(l, field); ok && strings.HasPrefix(strings.TrimSpace(rest), "{") {
+			out = append(out, i+1)
+		}
+	}
+	return out
+}
+
 // readDefs reads the definition file at p, a path from the root, into msg.
 // It returns the lines of the file.
 func (x *extraction) readDefs(p string, msg proto.Message) ([]string, bool) {
@@ -138,9 +189,5 @@ func (x *extraction) addDefAt(p string, lines []string, want, kind, name string,
 		x.fail(fmt.Errorf("%s: found no line %q for the item %q", p, want, name))
 		return
 	}
-	n := len(x.items)
-	x.add(line, kind, name, attrs...)
-	if len(x.items) > n {
-		x.items[n].File = p
-	}
+	x.addAt(p, line, kind, name, attrs...)
 }

@@ -1,0 +1,58 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+import "google/rpc/code.proto";
+
+// ReasonList is the list of the errors that the server returns, and of the
+// fields of their metadata.
+message ReasonList {
+  // The errors. Each error has a reason, or only a gRPC code.
+  repeated Reason errors = 1;
+  // The fields of the metadata of google.rpc.ErrorInfo.
+  repeated MetadataField metadata_fields = 2;
+}
+
+// Reason is one error that the server returns.
+message Reason {
+  // The reason of the error. It is empty when only the gRPC code identifies
+  // the error.
+  string name = 1;
+  // The gRPC code. One reason always has the same gRPC code.
+  google.rpc.Code code = 2;
+  // When the server returns the error.
+  string situation = 3;
+  // When the official SDK sends the request again.
+  Retry retry = 4;
+}
+
+// Retry tells when the official SDK sends a request again after an error.
+// The comment on each value is the text of the table in the documents.
+enum Retry {
+  RETRY_UNSPECIFIED = 0;
+  // Retries automatically
+  RETRY_ALWAYS = 1;
+  // Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application
+  RETRY_IF_IDEMPOTENCY_KEY = 2;
+  // Retries with a new token when the application gives a callback that gets a token
+  RETRY_WITH_NEW_TOKEN = 3;
+  // Does not retry
+  RETRY_NEVER = 4;
+}
+
+// MetadataField is one field of the metadata of google.rpc.ErrorInfo.
+message MetadataField {
+  // The key of the field in the metadata.
+  string name = 1;
+  // What the value of the field is.
+  string description = 2;
+  // The reasons of the errors that have the field. It is empty when
+  // errors_with_field names the errors in words.
+  repeated string reasons = 3;
+  // The errors that have the field, in words, when no list of reasons can
+  // name them. It is empty when reasons names the errors.
+  string errors_with_field = 4;
+  // The values that the field can have. It is empty when the field can have
+  // any value.
+  repeated string values = 5;
+}
