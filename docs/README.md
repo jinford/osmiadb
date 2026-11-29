@@ -7,7 +7,7 @@ The documents here are the design specification. Each file is the specification 
 ## Language of the documents
 
 * For now, the design documents are written only in Japanese. A Japanese version is a file with `.ja` before the file extension, such as `guarantees.ja.md`. The Japanese versions are the specification.
-* When implementation starts, each document will get an English version next to its Japanese version, with a name such as `guarantees.md`. From then on, the English versions are the specification, and the Japanese versions stay as their translations. Translations follow the rules in [AGENTS.md](../AGENTS.md).
+* In the last milestone of the [roadmap](roadmap.ja.md), each document will get an English version next to its Japanese version, with a name such as `guarantees.md`. From then on, the English versions are the specification, and the Japanese versions stay as their translations. Translations follow the rules in [AGENTS.md](../AGENTS.md).
 
 ## Read first
 
@@ -48,7 +48,7 @@ The documents here are the design specification. Each file is the specification 
 
 | Document | Contents |
 | --- | --- |
-| [Roadmap](roadmap.ja.md) | The order of implementation |
+| [Roadmap](roadmap.ja.md) | The order of implementation, the conditions for completing each milestone, and the means of verification |
 
 ## Reading order by reader
 
