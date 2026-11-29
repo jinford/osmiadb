@@ -28,6 +28,13 @@ linters:
               desc: the state machine must be deterministic
             - pkg: crypto/rand
               desc: the state machine must be deterministic
+        metrics:
+          files:
+            - "$all"
+            - "!**/internal/gen/defs/metrics/**"
+          deny:
+            - pkg: github.com/prometheus/client_golang
+              desc: register and serve metrics only through the generated package internal/gen/defs/metrics
     forbidigo:
       analyze-types: true
       forbid:
