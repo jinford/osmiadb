@@ -38,13 +38,3 @@ func TestParseTestResultsFailsOnALineThatIsNotAnEvent(t *testing.T) {
 		t.Error("parseTestResults of the text output = nil, want an error")
 	}
 }
-
-func TestEveryReplacedStepIsReplacedByALaterMilestone(t *testing.T) {
-	for m, ss := range steps {
-		for _, s := range ss {
-			if s.replacedFrom != 0 && (s.replacedFrom <= m || s.replacedFrom >= len(steps)) {
-				t.Errorf("milestone %d step %q is replaced from milestone %d, want a later milestone that has steps", m, s.name, s.replacedFrom)
-			}
-		}
-	}
-}

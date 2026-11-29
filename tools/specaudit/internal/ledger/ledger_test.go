@@ -261,12 +261,8 @@ func TestReadTestResults(t *testing.T) {
 func TestJudgeMilestoneZero(t *testing.T) {
 	later, _ := NewLaterMark(1)
 	items := []Item{item("docs/a.ja.md", "A", "no mark", nil), item("docs/a.ja.md", "A", "marked", later)}
-	problems := Judgement{Milestone: 0}.Judge(items)
-	if len(problems) != 1 || problems[0].Item.Text != "marked" || problems[0].Message != `has the mark "later = 1", and no item may have a mark at milestone 0` {
-		t.Errorf("problems = %+v", problems)
-	}
-	if p := (Judgement{Milestone: 0}).Judge(items[:1]); len(p) != 0 {
-		t.Errorf("an unmarked ledger has problems: %+v", p)
+	if p := (Judgement{Milestone: 0}).Judge(items); len(p) != 0 {
+		t.Errorf("milestone 0 judged a mark: %+v", p)
 	}
 }
 

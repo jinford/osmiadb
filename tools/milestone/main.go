@@ -32,9 +32,6 @@ type step struct {
 	// results. A later step reads the file through resultsArg or check.
 	results bool
 	check   func(*testResults) error
-	// replacedFrom is the milestone from which a step of that milestone
-	// replaces this step, or 0 when no step replaces it.
-	replacedFrom int
 }
 
 // resultsArg stands in argv for the path of the file of the results of the
@@ -42,8 +39,7 @@ type step struct {
 const resultsArg = "{test-results}"
 
 // steps holds the completion conditions that each milestone adds. A milestone
-// also runs the conditions of every milestone before it, except a condition
-// that a later step replaces.
+// also runs the conditions of every milestone before it.
 var steps = [][]step{
 	0: {
 		{name: "build the osmia binary", argv: []string{"go", "build", "-trimpath", "-o", "bin/osmia", "./cmd/osmia"}},
@@ -53,10 +49,7 @@ var steps = [][]step{
 		{name: "check the generated outputs", argv: []string{"go", "run", "./tools/defgen", "-check"}},
 		{name: "check the links of the documents", argv: []string{"go", "run", "./tools/doccheck"}},
 		{name: "extract the items of every list", argv: []string{"go", "run", "./tools/specaudit", "lists"}},
-		// At milestone 0, no item of the ledger has a mark. From milestone 1,
-		// items have marks, so the ledger check of milestone 1 replaces this
-		// one.
-		{name: "check the rule ledger", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}, replacedFrom: 1},
+		{name: "check the rule ledger", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}},
 		{name: "check the list items against the implementation", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "0"}},
 		{name: "run the tests", argv: []string{"go", "test", "./...", "./api/go/...", "./sdk/go/..."}},
 	},
@@ -109,9 +102,6 @@ func run(args []string) (err error) {
 	results := filepath.Join(dir, "conformance.json")
 	for m := 0; m <= n; m++ {
 		for _, s := range steps[m] {
-			if s.replacedFrom != 0 && n >= s.replacedFrom {
-				continue
-			}
 			if err := runStep(m, s, results); err != nil {
 				return err
 			}

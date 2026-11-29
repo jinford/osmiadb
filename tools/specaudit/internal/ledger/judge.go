@@ -71,8 +71,8 @@ type Judgement struct {
 }
 
 // Judge returns the problems that keep the items from completing the
-// milestone. For milestone 0, no item may have a mark. For a later
-// milestone:
+// milestone. Milestone 0 judges no mark, because later milestones add marks.
+// For a later milestone:
 //   - every item in the scope has a mark,
 //   - every later mark names a milestone after this one,
 //   - every test that a test mark names passed in the results, and
@@ -80,12 +80,7 @@ type Judgement struct {
 func (j Judgement) Judge(items []Item) []Problem {
 	var out []Problem
 	if j.Milestone == 0 {
-		for _, it := range items {
-			if it.Mark != nil {
-				out = append(out, Problem{it, fmt.Sprintf("has the mark %q, and no item may have a mark at milestone 0", it.Mark.String())})
-			}
-		}
-		return out
+		return nil
 	}
 	for _, it := range items {
 		switch m := it.Mark.(type) {
