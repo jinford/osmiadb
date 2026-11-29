@@ -9,7 +9,7 @@
 | 分類 | 演算子 | 対象型と規則 |
 | --- | --- | --- |
 | 算術 | `+`、`-`、`*`、`/`、単項 `-` | `INT64`、`UINT64`、`DECIMAL`、`FLOAT64`（単項 `-` は `UINT64` 不可）。日時・期間の演算を含む規則は[型](types.ja.md#各型の詳細仕様)にある |
-| 剰余 | `%` | `INT64`、`UINT64`。符号は左辺と同じ。0 除算はエラー |
+| 剰余 | `%` | `INT64`、`UINT64`。符号は左辺と同じ。0 除算はエラー（`DIVISION_BY_ZERO`） |
 | 等価比較 | `=`、`!=`（`<>`） | すべての型（`JSON`・`Array(T)` を含む） |
 | 大小比較 | `<`、`<=`、`>`、`>=` | `JSON`・`Array(T)` を除くすべての型 |
 | `NULL` 判定 | `IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | すべての型（[NULL](types.ja.md#null)） |
@@ -36,8 +36,28 @@
 ### 配列の添字
 
 * `arr[i]` で `Array(T)` の `i` 番目の要素を取り出す。添字 `i` は `INT64` で、1 から数える。
-* `i < 1` または `i > length(arr)` の場合は、エラー（`OUT_OF_RANGE`）とする。
+* `i < 1` または `i > length(arr)` の場合は、エラー（`VALUE_OUT_OF_RANGE`）とする。
 * `i` が `NULL` の場合は、`NULL` を返す。
+
+### 優先順位
+
+演算子は、次の表の上にあるものほど強く結び付く。同じ行の演算子は、結合の向きの順に適用する。
+
+| 演算子 | 結合の向き |
+| --- | --- |
+| `arr[i]`、`->`、`->>` | 左 |
+| 単項 `-` | 右 |
+| `*`、`/`、`%` | 左 |
+| `+`、`-` | 左 |
+| `\|\|` | 左 |
+| `[NOT] BETWEEN`、`[NOT] IN`、`[NOT] LIKE` | 結合しない |
+| `=`、`!=`（`<>`）、`<`、`<=`、`>`、`>=` | 結合しない |
+| `IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | 結合しない |
+| `NOT` | 右 |
+| `AND` | 左 |
+| `OR` | 左 |
+
+* 「結合しない」演算子は、かっこなしで続けて書けない。`a < b < c` はエラー（`SQL_SYNTAX`）とする。
 
 ## 条件式
 
@@ -56,18 +76,18 @@
 
 | 関数 | 引数 | 戻り値 | 内容 |
 | --- | --- | --- | --- |
-| `lower(s)` | `STRING` | `STRING` | Unicode の規則に従って小文字に変換する |
-| `upper(s)` | `STRING` | `STRING` | Unicode の規則に従って大文字に変換する |
+| `lower(s)` | `STRING` | `STRING` | Unicode の単純な対応に従って、1 文字ずつ小文字に変換する。言語ごとの特別な規則は使わない（[組み込みのデータ](operations.ja.md#組み込みのデータ)） |
+| `upper(s)` | `STRING` | `STRING` | Unicode の単純な対応に従って、1 文字ずつ大文字に変換する。言語ごとの特別な規則は使わない（[組み込みのデータ](operations.ja.md#組み込みのデータ)） |
 | `char_length(s)` | `STRING` | `INT64` | 文字数（Unicode のコードポイント数）を返す |
 | `byte_length(x)` | `STRING` または `BYTES` | `INT64` | バイト数を返す |
 | `trim(s [, chars])` | `STRING` [, `STRING`] | `STRING` | 前後から指定した文字（省略時は ASCII の空白文字）を除く |
-| `substring(s, start [, len])` | `STRING`, `INT64` [, `INT64`] | `STRING` | `start` 文字目（1 から数える）から `len` 文字（省略時は末尾まで）を取り出す。`start < 1` または `len < 0` はエラー（`INVALID_ARGUMENT`）。`start > char_length(s)` のときは空文字列 `''` を返す |
+| `substring(s, start [, len])` | `STRING`, `INT64` [, `INT64`] | `STRING` | `start` 文字目（1 から数える）から `len` 文字（省略時は末尾まで）を取り出す。`start < 1` または `len < 0` はエラー（`INVALID_VALUE`）。`start > char_length(s)` のときは空文字列 `''` を返す |
 
 ### 数値
 
 | 関数 | 引数 | 戻り値 | 内容 |
 | --- | --- | --- | --- |
-| `abs(x)` | `INT64` / `DECIMAL(p, s)` / `FLOAT64` | 引数と同じ型 | 絶対値を返す。`INT64` の最小値（`-2⁶³`）はエラー（`OUT_OF_RANGE`） |
+| `abs(x)` | `INT64` / `DECIMAL(p, s)` / `FLOAT64` | 引数と同じ型 | 絶対値を返す。`INT64` の最小値（`-2⁶³`）はエラー（`VALUE_OUT_OF_RANGE`） |
 | `round(x, s)` | `DECIMAL(p, s0)`, `INT64` | `DECIMAL(p, s)` | 小数点以下 `s` 桁に四捨五入する（`0 <= s <= p`） |
 | `round_half_even(x, s)` | `DECIMAL(p, s0)`, `INT64` | `DECIMAL(p, s)` | 小数点以下 `s` 桁に偶数への丸め（銀行丸め）を行う（`0 <= s <= p`） |
 
@@ -89,13 +109,13 @@
 | `json_value(doc, path)` | `Nullable(STRING)` | パスが指すスカラー値を `STRING` として取り出す。数値として扱う場合は `CAST` で変換する。一致しない場合、または対象がオブジェクト・配列の場合は `NULL` |
 | `json_query(doc, path)` | `Nullable(JSON)` | パスが指す部分文書（オブジェクト・配列・スカラー）を `JSON` として取り出す。一致しない場合は `NULL` |
 | `json_exists(doc, path)` | `BOOL` | パスに一致する値が存在するかを返す |
-| `json_object(k1, v1, ...)` | `JSON` | キー（`STRING`）と値の組から JSON オブジェクトを組み立てる。キーが `NULL` または重複した場合はエラー |
+| `json_object(k1, v1, ...)` | `JSON` | キー（`STRING`）と値の組から JSON オブジェクトを組み立てる。キーが `NULL` または重複した場合はエラー（`INVALID_VALUE`） |
 | `json_array(v1, ...)` | `JSON` | 値の並びから JSON 配列を組み立てる |
 | `json_contains(doc, candidate)` | `BOOL` | `doc` が `candidate`（`JSON`）を包含するかを返す |
 | `json_set(doc, path, value)` | `JSON` | `path` の位置を `value` で書き換えた新しい `JSON` を返す。存在しない親パスや配列の範囲外を指定した場合は変更せず元の `JSON` を返す |
 
 * `json_object` の値、`json_array` の要素、`json_set` の `value` に渡した SQL の `NULL` は、JSON の `null` として格納する（式全体を `NULL` にはしない）。
-* これらの値引数にはすべての型を渡せる。`BOOL` は真偽値、数値型は JSON 数値、`STRING` は文字列、`UUID`・`TIMESTAMP`・`DATE`・`INTERVAL` は標準の文字列表現、`BYTES` は Base64 文字列、`JSON` はそのまま、`Array(T)` は JSON 配列として格納する。
+* これらの値引数にはすべての型を渡せる。`BOOL` は真偽値、数値型は JSON 数値、`STRING` は文字列、`UUID`・`TIMESTAMP`・`DATE`・`INTERVAL` は[文字列との変換](types.ja.md#文字列との変換)の形の文字列、`BYTES` は Base64 の文字列（RFC 4648 の標準の文字と、`=` の詰め物を使う）、`JSON` はそのまま、`Array(T)` は JSON 配列として格納する。
 
 ### 配列
 
@@ -132,7 +152,7 @@ INSERT INTO invoice_lines (invoice_id, item) VALUES (last_insert_value(invoices.
 
 * `last_insert_value(<テーブル>.<列>)` は、そのトランザクションの中で、その時点までに指定したテーブルへ最後に追加した行の、指定した列の値を返す。`AUTO_INCREMENT` の列に限らず、`DEFAULT uuidv7()` など任意の列に使える。
 * 引数にはテーブルと列を直接書く。
-* そのトランザクションで、まだそのテーブルに行を追加していなければエラーとする。
+* そのトランザクションで、まだそのテーブルに行を追加していなければエラー（`INVALID_REQUEST`）とする。
 * 1 つの文で複数の行を追加した場合は、最後の行の値を返す。
 
 ## 集計関数
@@ -141,7 +161,7 @@ INSERT INTO invoice_lines (invoice_id, item) VALUES (last_insert_value(invoices.
 | --- | --- | --- | --- | --- |
 | `count(*)` | — | `INT64` | `0` | すべての行を数える |
 | `count([DISTINCT] x)` | すべての型 | `INT64` | `0` | `NULL` でない値を数える |
-| `sum([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `INT64` / `UINT64` / `DECIMAL(38, s)` / `FLOAT64` | `NULL` | `NULL` を無視する。範囲超過はエラー（`OUT_OF_RANGE`） |
+| `sum([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `INT64` / `UINT64` / `DECIMAL(38, s)` / `FLOAT64` | `NULL` | `NULL` を無視する。範囲超過はエラー（`VALUE_OUT_OF_RANGE`） |
 | `avg([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `DECIMAL(38, max(s, 9))`（整数は `s = 0`）、`FLOAT64` は `FLOAT64` | `NULL` | `NULL` を無視する。`DECIMAL` の収まらない桁は四捨五入する |
 | `min(x)`、`max(x)` | 大小比較できる型 | 引数と同じ型（`Nullable`） | `NULL` | `NULL` を無視する |
 

@@ -6,14 +6,16 @@ OsmiaDB の公式 SDK（パッケージ名 `osmiadb`）は、対応するすべ�
 
 * サーバーとの通信には正規プロトコルの gRPC（Protobuf）を用いる。
 * 接続時に `GetServerInfo` を呼び出してサーバーのバージョンと機能レベルを取得する。サーバーが対応していない機能が呼ばれた場合は、リクエストを送信する前に分かりやすいエラーを返す（[アップグレード](operations.ja.md#アップグレード)）。
-* フォロワーから `UNAVAILABLE`（`NOT_LEADER`、`metadata` にリーダーのアドレス）を受け取った場合は、自動で接続先をリーダーへ切り替えてやり直す（[クライアントからの接続](high-availability.ja.md#クライアントからの接続)）。
+* フォロワーから `NOT_LEADER`（`metadata` にリーダーのアドレス）を受け取った場合は、自動で接続先をリーダーへ切り替えてやり直す（[クライアントからの接続](high-availability.ja.md#クライアントからの接続)）。
 * 認証トークンには静的トークンのほか、トークンを動的に取得するコールバック（短命 JWT の更新用）を渡せるようにする。`UNAUTHENTICATED` を受けた場合、コールバックが設定されていれば新しいトークンを取得して再接続・再試行する。
 
 ## 自動やり直しと冪等性
 
-* 利用者が `idempotency_key` を指定していない書き込みトランザクション（`ExecuteTx`、および `Transaction` のコミット）には、SDK が自動で一意な `idempotency_key` を付与する（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。
+* 利用者が `idempotency_key` を指定していない書き込みトランザクション（`ExecuteTx` と `Transaction`）には、SDK が自動で一意な `idempotency_key` を付与する（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。
 * エラーごとのやり直し要否は[エラー](api.ja.md#エラー)の表に従う（`ABORTED` と `UNAVAILABLE`、および `idempotency_key` が付いているときの `UNKNOWN` と `DEADLINE_EXCEEDED`）。
 * やり直しにはゆらぎ付きの指数バックオフを用い、呼び出し元のコンテキストやタイムアウト期限を尊重して打ち切る。
+* 対話型トランザクションでコミットの結果が分からない場合（`UNKNOWN`、`DEADLINE_EXCEEDED`）は、同じキーで開始し直す。記録済みと返ってきた場合は、コールバックをやり直さずに、成功として返す。記録済みでなければ、コールバックをやり直す。
+* 利用者が指定したキーが、呼び出しの時点で記録済みだった場合は、コールバックを実行せずに、`replayed` を付けて返す。
 
 ## トランザクション API
 

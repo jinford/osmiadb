@@ -13,7 +13,7 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
 3. **Consumer の購読専用ストリーム：**
    Consumer の購読は同一 gRPC サービス上の双方向ストリーム `Consume` で提供する。HTTP/2 の多重化により 1 本の TCP 接続で複数の Consumer を並列に処理でき、クライアントが送るクレジットで配信量を制御する。公式 SDK は処理中の自動リース延長（`EXTEND`）と Graceful Shutdown を標準提供する。
 4. **読み取り専用 RPC、HTTP/JSON の対応範囲、認証：**
-   * `Query` RPC で実行できるのは読み取り専用文（`SELECT` と `EXPLAIN`）のみとする。書き込みや DDL を渡した場合はエラーとする。
+   * `Query` RPC で実行できるのは読み取り専用文（`SELECT` と `EXPLAIN`）のみとする。書き込みや DDL を渡した場合はエラー（`INVALID_REQUEST`）とする。
    * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
    * 認証トークンは gRPC メタデータまたは HTTP ヘッダの `Authorization: Bearer <token>` で渡す（[認証の方式](security.ja.md#認証の方式)）。
 
@@ -78,7 +78,7 @@ message ArrayValue {
   repeated Value values = 1;
 }
 
-// パラメータは型と値の組で渡す。型が列や式と合わなければエラーとする（暗黙の型変換はしない）
+// パラメータは型と値の組で渡す。型が列や式と合わなければエラー（TYPE_MISMATCH）とする（暗黙の型変換はしない）
 
 message QueryRequest {
   string sql = 1;
@@ -102,12 +102,11 @@ message TransactionRequest {
 
 message BeginTx {
   string tenant = 1;           // 省略すると、テナント ID を指定しないトランザクションになる
+  string idempotency_key = 2;  // 記録済みなら、begun の代わりに committed（replayed 付き）を返して終える
+  google.protobuf.Duration idempotency_ttl = 3;   // 省略すると 1 時間。上限は 7 日
 }
 
-message CommitTx {
-  string idempotency_key = 1;
-  google.protobuf.Duration idempotency_ttl = 2;   // 省略すると 1 時間。上限は 7 日
-}
+message CommitTx {}
 
 message RollbackTx {}
 
@@ -275,7 +274,7 @@ message ConsumeResponse {
 }
 
 message DeliveredMessage {
-  string receipt = 1;            // epoch・consumer・テナント・seq を内包するフェンシングトークン
+  string receipt = 1;            // 1 回の配信を表す不透明な文字列
   string event_id = 2;
   uint64 seq = 3;
   google.protobuf.Timestamp emitted_at = 4;
@@ -285,12 +284,13 @@ message DeliveredMessage {
   map<string, string> headers = 8;
   bytes payload = 9;
   string ordering_key = 10;      // 順序キー。付けていなければ空
+  uint64 redrive_count = 11;     // これまでに再投入した回数
 }
 ```
 
 ## テスト用サービス
 
-`--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（[開発とテスト](operations.ja.md#開発とテスト)）。通常起動のサーバーでは拒否する（`FAILED_PRECONDITION`）。
+`--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（[開発とテスト](operations.ja.md#開発とテスト)）。通常起動のサーバーでは拒否する（`INVALID_STATE`）。
 
 ```protobuf
 service TestService {
@@ -331,24 +331,72 @@ HTTP/JSON の補助口では、Protobuf の標準の JSON 変換規則に従う�
 
 ## エラー
 
-gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて返す（Google AIP-193 の方式）。`reason` は、利用者がプログラムで分岐に使える、変わらない文字列とする。`metadata` には、失敗した文の番号（`step_index`）、構造化 `Emit` の番号、`receipt` の番号、制約の名前などを入れる。
+gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて返す（Google AIP-193 の方式）。
 
-| gRPC コード | `reason` の例 | 内容 | 公式 SDK のやり直し |
+* サーバーが返すエラーは、下の表にある `reason` のどれかを持つ。`reason` が「—」の行は、gRPC コードだけで見分ける。
+* 1 つの `reason` は、常に同じ gRPC コードで返す。対応はこの表だけに書く。他の仕様書は、エラーを `reason` で示す。
+* `reason` は、呼び出し側の対処が変わる単位で分ける。プログラムを直すしかない誤り（書き方、型、定義）は少数の `reason` にまとめ、細目は `message` と `metadata` で伝える。
+* `reason` と `metadata` の項目は、利用者がプログラムで分岐に使える。追加はするが、意味の変更、削除、分割はしない（[互換性](operations.ja.md#互換性)）。`message` は人が読むための文であり、変わることがある。
+* 各仕様書が「できない」「使えない」「書けない」と定めたことを、文やリクエストに書いた場合は、`INVALID_REQUEST` を返す。別の `reason` を返す場合は、その場所に書く。
+
+| `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し |
 | --- | --- | --- | --- |
-| `ABORTED` | `TX_CONFLICT` | 対話型トランザクションの競合。または、実行時間の長い一括トランザクションが競合し続けた（[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)） | 自動でやり直す |
-| `UNAVAILABLE` | `LEADER_UNAVAILABLE`、`NOT_LEADER` | 実行されていないことが確実（起動中、停止中、リーダー不在、フォロワーへの到達など）。`NOT_LEADER` の場合は `metadata` にリーダーのアドレスを含める | 自動でやり直す |
-| `UNKNOWN` | `COMMIT_RESULT_UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す |
-| `DEADLINE_EXCEEDED` | — | クライアントの期限切れ。結果は分からない | 同上 |
-| `CANCELLED` | `QUERY_CANCELLED` | クライアントまたは [`CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query) により中断された | やり直さない |
-| `FAILED_PRECONDITION` | `ASSERTION_FAILED`、`RECEIPT_INVALID`、`EVENT_ALREADY_VISIBLE`、`IDEMPOTENCY_KEY_REUSED` | 前提条件を満たしていない | やり直さない |
-| `ALREADY_EXISTS` | `UNIQUE_VIOLATION`、`NAMED_EVENT_EXISTS` | 一意性の違反 | やり直さない |
-| `NOT_FOUND` | `TABLE_NOT_FOUND`、`COLUMN_NOT_FOUND`、`STREAM_NOT_FOUND` | オブジェクトが存在しない | やり直さない |
-| `INVALID_ARGUMENT` | `SQL_SYNTAX`、`TYPE_MISMATCH`、`TENANT_MISMATCH` | 書き方の誤り | やり直さない |
-| `OUT_OF_RANGE` | `NUMERIC_OVERFLOW` | 数値の演算範囲を超えた | やり直さない |
-| `RESOURCE_EXHAUSTED` | `STREAM_FULL`、`TENANT_QUOTA_EXCEEDED`、`TX_TOO_LARGE`、`DISK_FULL` | 上限に達した | やり直さない |
-| `PERMISSION_DENIED`、`UNAUTHENTICATED` | — | 権限がない、認証に失敗した | やり直さない |
-| `INTERNAL` | — | DB の不具合 | やり直さない |
+| `TX_CONFLICT` | `ABORTED` | 対話型トランザクションが競合した。または、実行時間の長い一括トランザクションが競合し続けた（[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)） | 自動でやり直す |
+| `NOT_LEADER` | `UNAVAILABLE` | フォロワーにリクエストが届いた。`metadata` にリーダーのアドレスを含める | 自動でやり直す |
+| `LEADER_UNAVAILABLE` | `UNAVAILABLE` | 起動中、停止中、またはリーダーがいない | 自動でやり直す |
+| `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す |
+| `QUERY_CANCELLED` | `CANCELLED` | [`CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query) により中断された | やり直さない |
+| `ASSERTION_FAILED` | `FAILED_PRECONDITION` | `assert` を満たさなかった | やり直さない |
+| `RECEIPT_INVALID` | `FAILED_PRECONDITION` | `receipt` が無効である（[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)） | やり直さない |
+| `EVENT_ALREADY_VISIBLE` | `FAILED_PRECONDITION` | `CANCEL` したイベントが、コミットまでに見えるようになった（[`CANCEL`](streams.ja.md#cancel)） | やり直さない |
+| `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | 記録済みの冪等キーで、中身の違うリクエストが届いた（[冪等キー](transactions.ja.md#冪等キーidempotency_key)） | やり直さない |
+| `CHECK_VIOLATION` | `FAILED_PRECONDITION` | `CHECK` 制約に違反した | やり直さない |
+| `NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | `NULL` を許さない列に `NULL` を入れようとした | やり直さない |
+| `DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | 依存するオブジェクトが残っている（[削除](schema-changes.ja.md#削除)） | やり直さない |
+| `JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | 同じテーブルでバックグラウンドジョブが進行中である（[変更できるもの](schema-changes.ja.md#変更できるもの)） | やり直さない |
+| `INVALID_STATE` | `FAILED_PRECONDITION` | 今の状態では実行できない。例：finalize 前の機能の利用、`admin` を持つ認証情報がなくなる操作、過半数を割るノードの削除 | やり直さない |
+| `UNIQUE_VIOLATION` | `ALREADY_EXISTS` | 主キーまたはユニーク制約に違反した | やり直さない |
+| `NAMED_EVENT_EXISTS` | `ALREADY_EXISTS` | 同じ名前の、まだ見えていないイベントがすでにある（[時刻指定のイベント](streams.ja.md#時刻指定のイベント)） | やり直さない |
+| `OBJECT_ALREADY_EXISTS` | `ALREADY_EXISTS` | 同じ名前のオブジェクトがすでにある | やり直さない |
+| `OBJECT_NOT_FOUND` | `NOT_FOUND` | 指定したオブジェクトが存在しない | やり直さない |
+| `SQL_SYNTAX` | `INVALID_ARGUMENT` | SQL が文法に合わない | やり直さない |
+| `TYPE_MISMATCH` | `INVALID_ARGUMENT` | 型が合わない（[暗黙の型変換の禁止](types.ja.md#暗黙の型変換の禁止)） | やり直さない |
+| `TENANT_MISMATCH` | `INVALID_ARGUMENT` | テナント ID が、トランザクションに指定した値と食い違う（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)） | やり直さない |
+| `INVALID_REQUEST` | `INVALID_ARGUMENT` | 文やリクエストの組み立てが規則に反する。例：主キーのないテーブルの定義、知らない設定項目、`Query` に渡した書き込みの文 | やり直さない |
+| `INVALID_VALUE` | `INVALID_ARGUMENT` | 値が、型の書式、名前の規則、形式の上限に合わない。例：`UUID` の書式の誤り、不正な JSON、存在しない日付、長すぎる名前 | やり直さない |
+| `VALUE_OUT_OF_RANGE` | `OUT_OF_RANGE` | 演算や変換の結果が、型の範囲や桁に収まらない | やり直さない |
+| `DIVISION_BY_ZERO` | `OUT_OF_RANGE` | 0 で割った | やり直さない |
+| `STREAM_FULL` | `RESOURCE_EXHAUSTED` | Stream が `max_size` に達した（[`CREATE STREAM`](streams.ja.md#create-stream)） | やり直さない |
+| `TENANT_QUOTA_EXCEEDED` | `RESOURCE_EXHAUSTED` | テナントが `max_size_per_tenant` に達した（[`CREATE STREAM`](streams.ja.md#create-stream)） | やり直さない |
+| `DISK_FULL` | `RESOURCE_EXHAUSTED` | ディスクの空きが足りない（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | やり直さない |
+| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | トランザクションの書き込みが上限を超えた（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)） | やり直さない |
+| `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | スナップショットを保持できる時間を超えた（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)） | やり直さない |
+| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | 行、リクエスト、応答、またはイベントが、大きさの上限を超えた（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)） | やり直さない |
+| — | `DEADLINE_EXCEEDED` | クライアントの期限切れ。結果は分からない | `idempotency_key` があればやり直す。なければアプリに返す |
+| — | `CANCELLED` | クライアントが中断した | やり直さない |
+| — | `PERMISSION_DENIED` | 権限がない | やり直さない |
+| — | `UNAUTHENTICATED` | 認証に失敗した | トークンを取得するコールバックがあれば、新しいトークンでやり直す（[接続・認証・機能レベル](sdk.ja.md#接続認証機能レベル)） |
+| — | `INTERNAL` | DB の不具合 | やり直さない |
 
+`metadata` の項目は次のとおりである。値はすべて文字列で、番号は 10 進数で書く。当てはまらない項目は付けない。
+
+| 項目 | 内容 | 付く `reason` |
+| --- | --- | --- |
+| `stepIndex` | 失敗した文の番号。`ExecuteTx` の `statements` の中の位置で、0 から数える | 文の実行で起きたエラー |
+| `emitIndex` | 失敗した構造化 `Emit` の番号。`emits` の中の位置で、0 から数える | 構造化 `Emit` で起きたエラー |
+| `settlementIndex` | 失敗した決着の番号。`settlements` の中の位置で、0 から数える | 決着で起きたエラー |
+| `objectType` | オブジェクトの種類 | `OBJECT_NOT_FOUND`、`OBJECT_ALREADY_EXISTS`、`DEPENDENTS_EXIST` |
+| `objectName` | オブジェクトの名前。名前空間を付ける | 同上 |
+| `table` | テーブルの名前。名前空間を付ける | `UNIQUE_VIOLATION`、`CHECK_VIOLATION`、`NOT_NULL_VIOLATION` |
+| `constraint` | 制約の名前 | `UNIQUE_VIOLATION`、`CHECK_VIOLATION` |
+| `column` | 列の名前 | `NOT_NULL_VIOLATION` |
+| `leaderAddress` | リーダーの、クライアント向けのアドレス | `NOT_LEADER` |
+| `limit` | 超えた上限。`row`、`request`、`response`、`event` のどれか | `SIZE_LIMIT_EXCEEDED` |
+| `jobId` | 進行中のジョブの ID | `JOB_IN_PROGRESS` |
+
+* `objectType` の値は、`schema`、`table`、`column`、`index`、`constraint`、`stream`、`consumer`、`role`、`token`、`token_issuer`、`job`、`query`、`node` のどれかである。
+* 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。
+* `ErrorInfo` の `domain` は、常に `osmiadb` とする。
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
 * 公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。
 * HTTP/JSON の補助口では、Connect の標準の対応表に従って HTTP のステータスに変換する。

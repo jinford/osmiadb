@@ -24,10 +24,10 @@
 | [オブジェクトと名前空間](design/objects.ja.md) | インスタンス、名前空間とテナント、Table・Stream・Consumer、名前の一意性 |
 | [テーブル](design/tables.ja.md) | `CREATE TABLE`、主キー、制約、索引、生成列、自動採番 |
 | [Stream](design/streams.ja.md) | `CREATE STREAM`、イベントの構造、`EMIT`、時刻指定イベント、`CANCEL`、Stream を読む |
-| [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、配信と順序、`ACK` / `NAK` / `TERM`、DLQ と再投入、`SEEK` |
+| [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、イベントの状態と `receipt`、配信と順序、`ACK` / `NAK` / `TERM`、DLQ と再投入、`SEEK` |
 | [型](design/types.ja.md) | 型の体系、`NULL`、リテラル、`CAST`、各型の規則 |
 | [式と関数](design/expressions.ja.md) | 演算子、条件式、組み込みのスカラー関数・集計関数・テーブル値関数 |
-| [SQL](design/sql.ja.md) | SQL 文の一覧（独自拡張を含む）、SQL のスコープ、実行規則、upsert |
+| [SQL](design/sql.ja.md) | 構文の記法、字句規則、SQL 文の一覧（独自拡張を含む）、SQL のスコープ、実行規則、upsert |
 | [トランザクション](design/transactions.ja.md) | Serializable、一括と対話型、競合、結果、トランザクションの時刻、冪等キー |
 | [テナント](design/tenants.ja.md) | テナントキーとテナント ID、共有データ、トランザクションとの関係、`TRUNCATE` と `PURGE` |
 | [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、削除、ジョブ |
@@ -37,7 +37,7 @@
 | [運用](design/operations.ja.md) | 起動と設定、エンドポイント、ログ、ディスク、バックアップ、アップグレード、テスト |
 | [CLI](design/cli.ja.md) | サブコマンド一覧、共通オプションと環境変数、`osmia sql`、安全規則 |
 | [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビューと `CANCEL QUERY` |
-| [高可用性構成](design/high-availability.ja.md) | Raft クラスタの起動、クライアント接続、メンバー変更、復旧 |
+| [高可用性構成](design/high-availability.ja.md) | 耐えられる障害、Raft クラスタの起動、クライアント接続、リーダーの交代、読み取りの一貫性、メンバー変更、復旧 |
 | [上限と名前の規則](design/limits.ja.md) | 大きさと時間の上限、エラーコード、型の上限、名前に使える文字 |
 | [内部アーキテクチャ](design/architecture.ja.md) | レイヤ分離、ストレージ、配信のスケジューラ、スナップショット、不変条件 |
 

@@ -12,6 +12,10 @@ OsmiaDB では、名前空間の中に Table、Stream、Consumer を配置する
 * 名前空間はトランザクションの境界ではない。権限があれば、名前空間をまたぐトランザクションを実行できる。
 
 ```sql
+CREATE SCHEMA [IF NOT EXISTS] <名前空間>;
+```
+
+```sql
 CREATE SCHEMA billing;
 CREATE TABLE billing.invoices ( ... );
 CREATE STREAM billing.domain_events ( ... );
@@ -31,7 +35,7 @@ Table（可変ステート）と Stream（不変イベントログ）は、そ�
 | --- | --- | --- |
 | **役割** | 業務の現在状態（正規化スキーマ） | 状態遷移に伴う事実通知・非同期ジョブ |
 | **定義** | `CREATE TABLE` | `CREATE STREAM` / `CREATE CONSUMER` |
-| **書き込み** | `INSERT` / `UPDATE` / `DELETE` | `EMIT INTO <stream>`（存在しない Stream はエラー）、`CANCEL` |
+| **書き込み** | `INSERT` / `UPDATE` / `DELETE` | `EMIT INTO <stream>`（存在しない Stream は `OBJECT_NOT_FOUND`）、`CANCEL` |
 | **読み出し** | `SELECT`（`WHERE` 句 / 索引） | 配信は Consumer。調査や `JOIN` には `SELECT ... FROM <stream>` |
 | **スキーマ方針** | 厳格な型付き列・制約 | ペイロードは不透明なバイト列（スキーマ検証はアプリ責務） |
 | **テナント隔離** | `TENANT BY <列>` で宣言する | 各イベントが属性としてテナント ID を持つ |
@@ -48,7 +52,7 @@ Stream はイベントを保持する不変のログであり、Consumer はそ�
 * **ワーカー：** アプリのプロセスが gRPC の `Consume` で Consumer に接続したものである。1 つの Consumer に複数のワーカーをつなぐと、配信を分け合って並行に処理する。
 * **DLQ（Dead Letter Queue）：** Consumer ごとに自動で用意される退避先である。再配信の上限を超えたイベントや `TERM` されたイベントが移される。
 
-イベントは、`EMIT` で Stream に入り、Consumer からワーカーへ配信され、`ACK` で完了するか、再配信（`NAK` または期限切れ）を経て DLQ へ移ることで決着する。
+イベントは、`EMIT` で Stream に入り、Consumer からワーカーへ配信され、`ACK` で完了するか、再配信（`NAK` または期限切れ）を経て DLQ へ移ることで、処理を終える。
 
 ## 名前の一意性
 

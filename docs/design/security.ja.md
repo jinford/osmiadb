@@ -11,11 +11,17 @@
 ### DB が発行するトークン
 
 ```sql
+CREATE TOKEN [IF NOT EXISTS] <トークン> FOR ROLE <ロール> [EXPIRES AT <式>];
+DROP TOKEN [IF EXISTS] <トークン>;
+```
+
+```sql
 CREATE TOKEN app_key FOR ROLE app_server;
 CREATE TOKEN ci_key  FOR ROLE app_server EXPIRES AT '2027-03-31T00:00:00+09:00';
 DROP TOKEN app_key;
 ```
 
+* `EXPIRES AT` には、有効期限を `TIMESTAMP` の式で書く。
 * 認証トークンの送信形式は[API](api.ja.md#設計方針)にある。
 * トークンの値は、作成したときに一度だけ返す。DB にはハッシュだけを保存する。
 * トークンはロールに直接結び付ける。ユーザーという別のオブジェクトは設けない。
@@ -24,6 +30,12 @@ DROP TOKEN app_key;
 * トークンを入れ替える専用の機能は持たない。新しいトークンを作り、アプリを切り替えてから、古いトークンを `DROP` する。最後に使われた日時を見れば、古いトークンを消してよいかを判断できる。
 
 ### 外部の認証基盤が発行する JWT
+
+```sql
+CREATE TOKEN ISSUER [IF NOT EXISTS] <発行元> (<項目> = <値>, ...);
+ALTER TOKEN ISSUER <発行元> SET (<項目> = <値>, ...);
+DROP TOKEN ISSUER [IF EXISTS] <発行元>;
+```
 
 ```sql
 CREATE TOKEN ISSUER company_auth (
@@ -40,7 +52,7 @@ CREATE TOKEN ISSUER company_auth (
 * 公開鍵（JWKS）は、定期的に取り直す。知らない鍵 ID（`kid`）が来たときにも取り直す。取り直しに失敗している間は、手元にある鍵で検証を続ける。
 * ロールは、トークンの中の指定した項目から決める。項目の値が配列の場合は、複数のロールの権限を合わせたものになる。
 * テナント ID をトークンの中の項目から決めた場合、そのトークンでは、その値のトランザクションしか実行できない。ロールが `ANY TENANT` などの権限を持っていても、トークンの値に縛られる。
-* テナント ID の項目の値が、テナント ID の規則（[名前の規則](limits.ja.md#名前の規則)）を満たさない場合は、認証のエラーとする。
+* テナント ID の項目の値が、テナント ID の規則（[名前の規則](limits.ja.md#名前の規則)）を満たさない場合は、認証のエラー（`UNAUTHENTICATED`）とする。
 * テナント ID の項目がないトークンは、テナント ID に縛られず、ロールの権限だけで判断する。
 * 項目の名前の既定値は、`role_claim = 'role'`、`tenant_claim = 'tenant_id'` とする。
 * 発行元の設定は `ALTER TOKEN ISSUER` で変更でき、`DROP TOKEN ISSUER` で削除できる。削除した発行元の JWT で張られている接続は、すぐに切る。一覧は [`system.token_issuers`](system-views.ja.md#systemtoken_issuers) で見られる。
@@ -52,6 +64,15 @@ CREATE TOKEN ISSUER company_auth (
 * `admin` のトークンを紛失した場合は、サーバーを停止した状態で `osmia create-admin-token --data-dir <ディレクトリ>` を実行して、新しい `admin` トークンを発行できる。
 
 ## 権限
+
+```sql
+CREATE ROLE [IF NOT EXISTS] <ロール>;
+DROP ROLE [IF EXISTS] <ロール>;
+
+GRANT <権限>, ... ON { SCHEMA | TABLE | STREAM | CONSUMER } <名前> TO <ロール>;
+GRANT <権限>, ... TO <ロール>;
+GRANT <ロール> TO <ロール>;
+```
 
 ```sql
 CREATE ROLE billing_module;
@@ -66,6 +87,9 @@ GRANT CONSUME ON STREAM billing.domain_events TO shipping_module;
 GRANT CONSUME, SEEK ON CONSUMER shipping.billing_listener TO shipping_worker;
 GRANT SELECT, REDRIVE ON CONSUMER shipping.billing_listener TO shipping_oncall;
 
+GRANT CREATE SCHEMA TO billing_admin;
+GRANT PURGE TENANT TO tenant_ops;
+
 GRANT ANY TENANT TO app_server;
 GRANT CROSS TENANT SELECT TO analyst;
 GRANT CROSS TENANT TO admin_tools;
@@ -73,6 +97,8 @@ GRANT CROSS TENANT TO admin_tools;
 REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 ```
 
+* `REVOKE` は、`GRANT` と同じ形で、`TO` の代わりに `FROM` と書く。
+* `ON` のない `GRANT <権限>` には、インスタンスに対する権限と、テナントに対する権限を書く。
 * オブジェクトの所有者という概念は持たない。作った人かどうかに関係なく、権限だけで判断する。
 * 新しく作ったロールは、何の権限も持たない。全員に自動で与えられる既定の権限は持たない。
 
@@ -95,19 +121,19 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 ### ロールの入れ子
 
 * `GRANT <ロール> TO <ロール>` で、ロールに別のロールの権限を含められる。権限は合わせたものになる。
-* 循環する入れ子はエラーとする。
+* 循環する入れ子はエラー（`INVALID_REQUEST`）とする。
 * `SET ROLE` のような、ロールの切り替えは持たない。1つの認証情報が持つ権限は、常に同じである。
 
 ### 認証情報の管理
 
 * ロール、トークン、トークンの発行元の作成・変更・削除、`GRANT`、`REVOKE` を実行できるのは、`admin` のロールを持つ認証情報だけとする。権限を管理できる人は自分に任意の権限を与えられるので、別の権限に分けても安全にならないためである。
-* `DROP ROLE` で削除しようとしたロールに、紐づくトークンや他のロールへの `GRANT` が残っている場合はエラーとする。先にトークンの削除や `REVOKE` を行う。
+* `DROP ROLE` で削除しようとしたロールに、紐づくトークンや他のロールへの `GRANT` が残っている場合はエラー（`DEPENDENTS_EXIST`）とする。先にトークンの削除や `REVOKE` を行う。
 
 ### 権限の変更・失効が効くタイミング
 
 | 変更・失効 | 効くタイミング |
 | --- | --- |
-| `REVOKE` | 次の文から効く。実行中のトランザクションは、コミットのときにもう一度確かめ、権限がなくなっていればアボートする |
+| `REVOKE` | 次の文から効く。実行中のトランザクションは、コミットのときにもう一度確かめ、権限がなくなっていればアボートする（`PERMISSION_DENIED`） |
 | Consumer の `CONSUME` の `REVOKE` | その Consumer を購読している `Consume` ストリームを切る |
 | `DROP TOKEN` / `DROP TOKEN ISSUER` | 該当するトークンで張られている接続を、すぐに切る |
 | トークンの有効期限切れ（`EXPIRES AT` / JWT の `exp`） | 期限を迎えた時点で既存のストリーム（`Transaction`・`Consume`）を `UNAUTHENTICATED` で切断し、次の操作も拒否する |
@@ -121,7 +147,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | `monitor` | 全システムビューの読み取りと `/metrics` の取得 |
 
 * 組み込みのロールは、削除も、権限の変更もできない。
-* `admin` のロールを持つ認証情報が一つもなくなる操作は、エラーとする。
+* `admin` のロールを持つ認証情報が一つもなくなる操作は、エラー（`INVALID_STATE`）とする。
 
 ## システムビューの閲覧範囲
 

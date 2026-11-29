@@ -14,9 +14,10 @@
 | `osmia jobs` | バックグラウンド DDL ジョブの一覧表示 | [ジョブ](schema-changes.ja.md#ジョブ) |
 | `osmia jobs wait <id>` | ジョブの進み具合を表示しながら完了を待つ | [ジョブ](schema-changes.ja.md#ジョブ) |
 | `osmia dlq redrive <consumer>` | DLQ のイベントを対象確認のうえ分割して再投入する | [再投入](consumers.ja.md#再投入) |
-| `osmia cluster add <node-id> <raft-addr>` | 高可用性クラスタへノードを追加する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| `osmia cluster add <node-id> <raft-address>` | 高可用性クラスタへノードを追加する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | `osmia cluster remove <node-id>` | 高可用性クラスタからノードを削除する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | `osmia cluster transfer-leader <node-id>` | リーダー権限を指定ノードへ移譲する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| `osmia finalize` | 互換モードから新しいディスクフォーマットへ切り替える | [アップグレード](operations.ja.md#アップグレード) |
 
 ### ローカル操作コマンド
 
@@ -26,7 +27,6 @@
 | --- | --- | --- | --- |
 | `osmia status` | 稼働中・停止中どちらも可 | ディスクフォーマット、finalize 状態、戻せるリリースを表示する | [アップグレード](operations.ja.md#アップグレード) |
 | `osmia upgrade-check` | 停止中（またはコピー先） | データを変えずに新しいバイナリへの移行可否を検証する | [アップグレード](operations.ja.md#アップグレード) |
-| `osmia finalize` | 稼働中または停止中 | 互換モードから新しいディスクフォーマットへ切り替える | [アップグレード](operations.ja.md#アップグレード) |
 | `osmia restore` | 新規ディレクトリへ復元 | バックアップから任意の時点へ復元する | [バックアップと復元](operations.ja.md#バックアップと復元) |
 | `osmia create-admin-token` | 停止必須 | 紛失時に新しい `admin` トークンを発行する | [最初の管理者](security.ja.md#最初の管理者) |
 | `osmia cluster force-single` | 停止必須 | 過半数喪失時に生き残ったノードを単一ノードへ切り戻す | [過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧) |

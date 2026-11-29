@@ -19,6 +19,8 @@
 | `feature_level` | `UINT64` | finalize 済みの機能レベル |
 | `finalized` | `BOOL` | 現在のバイナリのフォーマットへ切り替え済みか |
 | `min_downgrade_version` | `STRING` | 戻せる最も古いリリース番号 |
+| `tzdata_version` | `STRING` | タイムゾーンの規則の版（例：`'2026a'`）（[組み込みのデータ](operations.ja.md#組み込みのデータ)） |
+| `unicode_version` | `STRING` | Unicode のデータの版（例：`'16.0'`） |
 | `disk_free_bytes` | `UINT64` | データディレクトリの空き容量（バイト） |
 | `disk_write_stop_bytes` | `UINT64` | 書き込みを断る閾値（バイト） |
 | `backup_pending_wal_bytes` | `UINT64` | バックアップ未送信の WAL の量（バイト） |
@@ -146,7 +148,7 @@ Consumer ごとに 1 行を返す。
 | `stream_schema` | `STRING` | 購読する Stream の名前空間 |
 | `stream_name` | `STRING` | 購読する Stream 名 |
 | `lag_count` | `UINT64` | 未処理イベントの件数 |
-| `inflight_count` | `UINT64` | 処理中（`NAK` 待ちを含む）のイベント件数 |
+| `inflight_count` | `UINT64` | 処理中のイベント件数 |
 | `oldest_pending_age` | `Nullable(INTERVAL)` | 最古の未処理イベントの滞留時間。未処理がなければ `NULL` |
 | `blocked_ordering_keys` | `UINT64` | 前のイベントの決着を待って止まっている順序キーの数 |
 | `dropped_unconsumed_count` | `UINT64` | `max_age` や `DROP_OLDEST` により未消費のまま削除された累計件数 |
@@ -164,7 +166,7 @@ Consumer とテナントの組ごとに 1 行を返す。共有データは `ten
 | `consumer_name` | `STRING` | Consumer 名 |
 | `tenant` | `Nullable(STRING)` | テナント ID。共有データなら `NULL` |
 | `lag_count` | `UINT64` | 未処理イベントの件数 |
-| `inflight_count` | `UINT64` | 処理中（`NAK` 待ちを含む）のイベント件数 |
+| `inflight_count` | `UINT64` | 処理中のイベント件数 |
 | `oldest_pending_age` | `Nullable(INTERVAL)` | 最古の未処理イベントの滞留時間 |
 | `blocked_ordering_keys` | `UINT64` | 決着待ちで止まっている順序キーの数 |
 | `dead_letter_count` | `UINT64` | 現在の DLQ のイベント件数 |
@@ -172,7 +174,7 @@ Consumer とテナントの組ごとに 1 行を返す。共有データは `ten
 
 ### `system.inflight`
 
-現在処理中または `NAK` 再配信待ちのイベントごとに 1 行を返す。
+処理中のイベントごとに 1 行を返す（[イベントの状態](consumers.ja.md#イベントの状態)）。
 
 | 列 | 型 | 内容 |
 | --- | --- | --- |
@@ -184,8 +186,8 @@ Consumer とテナントの組ごとに 1 行を返す。共有データは `ten
 | `ordering_key` | `Nullable(STRING)` | 順序キー |
 | `deliver_count` | `UINT64` | これまでの配信回数 |
 | `delivered_at` | `TIMESTAMP` | 直近に配信した時刻 |
-| `ack_deadline_at` | `TIMESTAMP` | 処理期限（`NAK` 待ち中は再配信予定時刻） |
-| `state` | `STRING` | `'INFLIGHT'` または `'NAK_WAITING'` |
+| `ack_deadline_at` | `TIMESTAMP` | 処理期限。再配信待ちの間は、再配信の予定時刻 |
+| `state` | `STRING` | `'INFLIGHT'`（配信中）または `'RETRY_WAITING'`（再配信待ち） |
 
 ## ジョブ・実行中クエリ
 
@@ -219,11 +221,16 @@ Consumer とテナントの組ごとに 1 行を返す。共有データは `ten
 | `sql` | `STRING` | 実行中の SQL 文（一括の場合は先頭の文） |
 
 ```sql
+CANCEL QUERY <式>;
+```
+
+```sql
 SELECT * FROM system.queries;
 CANCEL QUERY ?;
 ```
 
-* `CANCEL QUERY <id>` で、実行中の `Query` またはトランザクションを強制終了できる。終了されたクライアントには `CANCELLED`（`QUERY_CANCELLED`）を返し、トランザクションはアボートする。
+* `<式>` は、実行 ID を表す `UUID` の式である。
+* `CANCEL QUERY` で、実行中の `Query` またはトランザクションを強制終了できる。終了されたクライアントには `QUERY_CANCELLED` を返し、トランザクションはアボートする。
 * 自分が開始したものだけが見えて強制終了できる。`admin` はすべてを見て強制終了でき、`monitor` はすべてを閲覧できる。
 
 ## 認証・権限

@@ -1,6 +1,38 @@
 # SQL
 
-この文書は、OsmiaDB の SQL で書ける文の全体像、標準 SQL のスコープ、実行規則、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
+この文書は、OsmiaDB の SQL の構文の記法、字句規則、書ける文の全体像、標準 SQL のスコープ、実行規則、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
+
+## 構文の記法
+
+各仕様書は、文の構文を次の記法で書く。
+
+| 記法 | 意味 |
+| --- | --- |
+| 大文字の語 | キーワード。そのまま書く |
+| `<名前>` | 利用者が置き換える部分 |
+| `[ ]` | 省略できる部分 |
+| `{ A \| B }` | どれか 1 つを選ぶ |
+| `, ...` | 直前の要素を、`,` で区切って繰り返せる |
+
+* 構文の後に示す SQL の例は、説明のためのものである。構文と例が食い違う場合は、構文に従う。
+
+## 字句規則
+
+字句規則は標準 SQL に従う。異なる点と、標準が決めていない点は次のとおりである。
+
+* オブジェクトの名前は、小文字で書く。大文字を小文字に読み替えることはしない（[名前の規則](limits.ja.md#名前の規則)）。
+* 組み込み関数の名前と型の名前は、キーワードと同じく、大文字と小文字を区別しない。
+* 文の終わりの `;` は、あってもなくてもよい。
+
+### 予約語
+
+次の語は予約語であり、引用符で囲まなければ名前に使えない。
+
+`ALL`、`AND`、`ARRAY`、`AS`、`ASC`、`CASE`、`CAST`、`CHECK`、`CONSTRAINT`、`CREATE`、`CROSS`、`DEFAULT`、`DESC`、`DISTINCT`、`DO`、`ELSE`、`END`、`FALSE`、`FOR`、`FROM`、`GRANT`、`GROUP`、`HAVING`、`IN`、`INNER`、`INTO`、`IS`、`JOIN`、`LEFT`、`LIKE`、`LIMIT`、`NOT`、`NULL`、`OFFSET`、`ON`、`OR`、`ORDER`、`PRIMARY`、`RETURNING`、`SELECT`、`TABLE`、`THEN`、`TO`、`TRUE`、`UNION`、`UNIQUE`、`WHEN`、`WHERE`、`WITH`
+
+* 上にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。
+* 引用符で囲んだ名前は、キーワードとして扱わない。
+* 予約語を増やすことは、互換性を壊す変更として扱う（[互換性](operations.ja.md#互換性)）。
 
 ## 文の一覧
 
@@ -13,8 +45,8 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 | **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上（DDL ではないためテーブル更新と原子的に確定可） | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` を含む）、`CREATE / DROP INDEX`、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER`（`IN BACKGROUND` を含む） | DML と同一トランザクション不可 | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
 | **認証・権限** | `CREATE / DROP ROLE`、`GRANT`、`REVOKE`、`CREATE / DROP TOKEN`、`CREATE / ALTER / DROP TOKEN ISSUER` | DDL と同じく DML と同一トランザクション不可 | [認証と権限](security.ja.md) |
-| **運用制御** | `PAUSE / RESUME / CANCEL JOB`、`CANCEL QUERY` | 単独実行（トランザクション外） | [ジョブ](schema-changes.ja.md#ジョブ)、[`system.queries` と `CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query) |
-| **トランザクション制御** | `BEGIN [FOR TENANT ...]`、`COMMIT`、`ROLLBACK` | CLI 等での対話型トランザクション制御用（`ExecuteTx` の `SqlStep` には書けない） | [テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md) |
+| **運用制御** | `PAUSE / RESUME / CANCEL JOB`、`CANCEL QUERY`、`ALTER CLUSTER` | 単独実行（トランザクション外） | [ジョブ](schema-changes.ja.md#ジョブ)、[`system.queries` と `CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| **トランザクション制御** | `BEGIN [FOR TENANT ...]`、`COMMIT`、`ROLLBACK` | `osmia sql` が解釈する。サーバーに送る文には書けない | [テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md) |
 
 ## SQL のスコープ
 
@@ -45,6 +77,7 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 * `JOIN` は書いた順に結合する。コストに基づいて結合順を並べ替えるオプティマイザは持たず、索引は自動で選ぶ。実行計画を予測できるようにするためである。結合するテーブルの数に上限は設けない。
 * パラメータは `?` で位置指定する。
 * 1 つの `SqlStep` には 1 つの文だけを書ける。1 つの文字列に複数の文は書けない。
+* 句に書く値は式であり、型の規則に従う。文字列リテラルは、句が期待する型のリテラルとして扱う（[定数リテラルの型](types.ja.md#定数リテラルの型)）。
 
 ## upsert
 
@@ -57,5 +90,5 @@ RETURNING value;
 * 構文は `ON CONFLICT (<列>) DO NOTHING` および `ON CONFLICT (<列>) DO UPDATE SET ... [WHERE ...]` とする。挿入しようとした値は `excluded.<列>` で参照する。
 * `TENANT BY` を宣言したテーブルでは、`ON CONFLICT (<列>)` にテナントキーの列は含めず、主キーやユニーク制約で宣言した列を書く。
 * 衝突を判定する列は、`DO NOTHING` のときだけ省略できる。省略すると、どのユニーク制約で衝突しても無視する。
-* 1 つの `INSERT` 文の中で同じキーの行を複数回更新しようとした場合は、エラーとする。
+* 1 つの `INSERT` 文の中で同じキーの行を複数回更新しようとした場合は、エラー（`INVALID_REQUEST`）とする。
 * 返す件数は、挿入した行と更新した行の合計とする。`DO NOTHING` で無視した行は数えない。

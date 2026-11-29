@@ -5,6 +5,17 @@ Table と Stream の関係および名前空間の規則は、[オブジェク�
 ## `CREATE TABLE`
 
 ```sql
+CREATE TABLE [IF NOT EXISTS] <テーブル> (
+  { <列の定義> | <制約の定義> }, ...
+) [TENANT BY <列>];
+```
+
+| 要素 | 構文 |
+| --- | --- |
+| `<列の定義>` | `<列> <型> [ DEFAULT <式> \| AUTO_INCREMENT \| AS (<式>) STORED ]` |
+| `<制約の定義>` | `[CONSTRAINT <名前>] { PRIMARY KEY (<列>, ...) \| UNIQUE (<列>, ...) \| CHECK (<条件>) }` |
+
+```sql
 CREATE TABLE invoices (
   tenant_id  STRING,
   id         UUID DEFAULT uuidv7(),
@@ -36,6 +47,11 @@ CREATE TABLE invoices (
 
 制約には `CONSTRAINT <名前>` で名前を付けられる。省略した場合は DB が自動で名前を付ける。
 
+* 制約は、文ごとに検証する。文が終わった時点の状態が制約を満たしていなければ、その文はエラーになる。文の途中の状態は検証しない。
+  * 例：ユニーク制約のある列に対する `UPDATE t SET n = n + 1` は、途中で値が重なっても成功する。
+* コミットまで検証を遅らせる仕組み（遅延制約）は持たない。2 つの行の値を入れ替える場合は、1 つの `UPDATE` 文で書く。
+* 1 つの文が複数の制約に違反する場合に、どの違反を返すかは定めない。
+
 ### ユニーク制約
 
 * `UNIQUE (<列>, ...)` で、列または列の組が一意であることを強制する。
@@ -43,13 +59,13 @@ CREATE TABLE invoices (
 * ユニーク制約に使える型は、[型の一覧と能力](types.ja.md#型の一覧と能力)に従う。
 * `Nullable` の列を含む場合、複数の `NULL` は互いに異なるとみなし、重複として扱わない（[NULL](types.ja.md#null)）。
 * `TENANT BY` を宣言したテーブルでは、ユニーク制約はテナントごとに一意となる。
-* 違反した場合はエラー（`ALREADY_EXISTS` / `UNIQUE_VIOLATION`）とする。
+* 違反した場合はエラー（`UNIQUE_VIOLATION`）とする。
 
 ### `CHECK` 制約
 
 * `CHECK (<条件>)` で、行が満たすべき条件を強制する。
 * 条件に書けるのは、同じ行の列と決定論的な式だけとする。`NOW()`、`uuidv7()`、`uuidv4()` やサブクエリは使えない。
-* 条件の評価結果が `FALSE` の場合に違反とする。`NULL` により評価結果が `UNKNOWN` となった場合は違反としない。
+* 条件の評価結果が `FALSE` の場合に違反とする。`NULL` により評価結果が `UNKNOWN` となった場合は違反としない。違反した場合はエラー（`CHECK_VIOLATION`）とする。
 * `STRING` などの業務上の長さの上限は、`CHECK (char_length(name) <= 255)` のように書く（[型の上限](limits.ja.md#型の上限)）。
 
 ### 外部キー
@@ -57,6 +73,10 @@ CREATE TABLE invoices (
 * 外部キーは持たない（[SQL のスコープ](sql.ja.md#sql-のスコープ)）。参照の整合性が必要な場合は、Serializable トランザクションの中で検証する。テナントをまたいだ参照の事故は、[テナント](tenants.ja.md)の仕組みで防ぐ。
 
 ## 索引
+
+```sql
+CREATE INDEX [IF NOT EXISTS] <索引> ON <テーブル> (<列> [ASC | DESC], ...) [IN BACKGROUND];
+```
 
 ```sql
 CREATE INDEX invoices_by_status ON invoices (status, id DESC);
