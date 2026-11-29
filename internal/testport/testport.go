@@ -1,0 +1,44 @@
+// Package testport holds the ports of the test-only build of osmia. The
+// test-only build is the build with the osmiatest build tag. It has three
+// ports:
+//
+//   - fault injection, which makes the disk, the clock, or the network fail at
+//     a named point,
+//   - scene counters, which count how many times a named scene happened,
+//   - defect switches, which turn on a named defect on purpose.
+//
+// The release build has none of them. In the release build, each function of
+// this package does nothing and returns the zero value. The compiler inlines
+// these functions and removes them, so the release binary contains no code and
+// no data of this package. The ports are not public RPCs.
+//
+// A test outside the process drives the ports through a control connection.
+// The test listens on a Unix domain socket and puts its path in the
+// environment variable that ControlEnv names. At start, the test-only build
+// connects to that socket and waits until the test sends the resume request.
+// So the test can set faults and defects before the process does anything
+// else. The release build ignores the variable.
+//
+// The control connection carries one JSON object on each line. Each request
+// gets one response line. A request has the member "op". A response has the
+// member "error" when the request failed.
+//
+//	{"op":"ports"}                                   {"ports":["fault","scene","defect"],"fault_kinds":["disk","clock","network"]}
+//	{"op":"fault","kind":"disk","name":"n","on":true} {}
+//	{"op":"defect","name":"n","on":true}             {}
+//	{"op":"scene","name":"n"}                        {"count":0}
+//	{"op":"resume"}                                  {}
+package testport
+
+// ControlEnv names the environment variable that holds the path of the Unix
+// domain socket of the control connection.
+const ControlEnv = "OSMIA_TEST_CONTROL"
+
+// FaultKind is the kind of thing outside the process that a fault makes fail.
+type FaultKind string
+
+const (
+	Disk    FaultKind = "disk"
+	Clock   FaultKind = "clock"
+	Network FaultKind = "network"
+)
