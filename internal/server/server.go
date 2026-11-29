@@ -39,6 +39,10 @@ func (e *StartupError) Unwrap() error { return e.err }
 // and returns nil. It returns a *StartupError when the server does not start.
 // It returns another error when the server stops itself.
 func Run(ctx context.Context, d Deps) error {
+	d, err := withInMemory(d)
+	if err != nil {
+		return &StartupError{err}
+	}
 	if !d.Config.InMemory {
 		return &StartupError{errors.New("the server stores data only in memory, and needs --in-memory")}
 	}
