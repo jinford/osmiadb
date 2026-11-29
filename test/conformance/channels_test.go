@@ -148,7 +148,9 @@ func TestChannelsServerEventsAreLogLinesWithNoPeriodicLine(t *testing.T) {
 			<-idle.Done()
 			cancel()
 			res, err := cl.test.AdvanceClock(t.Context(), &osmiav1.AdvanceClockRequest{Delta: durationpb.New(idleHours * time.Hour)})
-			if a := record(t, "AdvanceClock", res, err); a.code != 0 && a.code != connect.CodeUnimplemented {
+			// The time in the response depends on when the call ran, so the runner
+			// does not compare it over the entry points.
+			if a := outcomeOf(t, "AdvanceClock", res, err); a.code != 0 && a.code != connect.CodeUnimplemented {
 				t.Errorf("AdvanceClock = %v, want a response or UNIMPLEMENTED", a)
 			}
 			for range scaleRequests {
@@ -246,7 +248,9 @@ func TestChannelsSuccessHasNoWarning(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			calls := []outcome{cl.getServerInfo(t)}
 			res, err := cl.test.AdvanceClock(t.Context(), &osmiav1.AdvanceClockRequest{Delta: durationpb.New(time.Hour)})
-			if a := record(t, "AdvanceClock", res, err); a.code != connect.CodeUnimplemented {
+			// The time in the response depends on when the call ran, so the runner
+			// does not compare it over the entry points.
+			if a := outcomeOf(t, "AdvanceClock", res, err); a.code != connect.CodeUnimplemented {
 				calls = append(calls, a)
 			}
 			want := map[string][]string{"GetServerInfo": {"version"}, "AdvanceClock": {"now"}}
