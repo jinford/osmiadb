@@ -84,6 +84,7 @@ message QueryRequest {
   string sql = 1;
   repeated Value params = 2;
   string tenant = 3;          // 省略すると、テナント ID を指定しない読み取りになる
+  string tag = 4;             // 任意。処理を見分ける名前（「tag」の節）
 }
 
 message QueryResponse {
@@ -104,6 +105,7 @@ message BeginTx {
   string tenant = 1;           // 省略すると、テナント ID を指定しないトランザクションになる
   string idempotency_key = 2;  // 記録済みなら、begun の代わりに committed（replayed 付き）を返して終える
   google.protobuf.Duration idempotency_ttl = 3;   // 省略すると 1 時間。上限は 7 日
+  string tag = 4;              // 任意。処理を見分ける名前（「tag」の節）
 }
 
 message CommitTx {}
@@ -140,6 +142,9 @@ message ExecuteTxRequest {
 
   // テナント ID。省略すると、テナント ID を指定しないトランザクションになる
   string tenant = 6;
+
+  // 任意。処理を見分ける名前（「tag」の節）
+  string tag = 7;
 }
 
 message SqlStep {
@@ -292,6 +297,17 @@ message DeliveredMessage {
 }
 ```
 
+## `tag`
+
+`tag` は、アプリのどの処理が送ったリクエストかを表す名前である（例：`checkout.create_order`）。文の統計と、実行中のクエリの一覧で、絞り込みと集計に使う（[文の統計](system-views.ja.md#文の統計)）。
+
+* `Query`、一括トランザクション、対話型トランザクションに、1 つずつ付けられる。省略できる。
+* トランザクションの中の文は、そのトランザクションの `tag` を引き継ぐ。文ごとには付けられない。文は、文の形で見分けられるためである。
+* `tag` は、リクエストの項目として渡す。SQL のコメントには書かない。コメントに意味を持たせると、コメントを消したときに統計のまとまり方が変わるためである（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)）。
+* 書式は、[名前の規則](limits.ja.md#名前の規則)にある。合わない場合は、エラー（`INVALID_VALUE`）とする。切り詰めたり、文字を置き換えたりはしない。
+* `tag` には、処理の種類を表す名前を入れる。利用者の ID やリクエストの ID のように、リクエストごとに変わる値は入れない。種類が増えすぎた分は、文の統計で「その他」にまとまる（[区切りと上限](system-views.ja.md#区切りと上限)）。
+* `tag` は、実行の結果を変えない。冪等キーで比べるリクエストの中身にも含めない（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。
+
 ## テスト用サービス
 
 `--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（[開発とテスト](operations.ja.md#開発とテスト)）。通常起動のサーバーでは拒否する（`INVALID_STATE`）。
@@ -355,9 +371,9 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | 記録済みの冪等キーで、中身の違うリクエストが届いた（[冪等キー](transactions.ja.md#冪等キーidempotency_key)） | やり直さない |
 | `CHECK_VIOLATION` | `FAILED_PRECONDITION` | `CHECK` 制約に違反した | やり直さない |
 | `NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | `NULL` を許さない列に `NULL` を入れようとした | やり直さない |
-| `DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | 依存するオブジェクトが残っている（[削除](schema-changes.ja.md#削除)） | やり直さない |
-| `JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | 同じテーブルでバックグラウンドジョブが進行中である（[変更できるもの](schema-changes.ja.md#変更できるもの)） | やり直さない |
-| `INVALID_STATE` | `FAILED_PRECONDITION` | 今の状態では実行できない。例：finalize 前の機能の利用、`admin` を持つ認証情報がなくなる操作、過半数を割るノードの削除 | やり直さない |
+| `DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | 依存するものが残っている（[削除](schema-changes.ja.md#削除)、[参照されている列](schema-changes.ja.md#参照されている列)、[認証情報の管理](security.ja.md#認証情報の管理)） | やり直さない |
+| `JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | ジョブの枠が埋まっている（[枠](jobs.ja.md#枠)） | やり直さない |
+| `INVALID_STATE` | `FAILED_PRECONDITION` | 今の状態では実行できない。例：finalize 前の機能の利用、`admin` を持つ認証情報がなくなる操作、過半数を割るノードの削除、今の状態ではできないジョブの操作 | やり直さない |
 | `UNIQUE_VIOLATION` | `ALREADY_EXISTS` | 主キーまたはユニーク制約に違反した | やり直さない |
 | `NAMED_EVENT_EXISTS` | `ALREADY_EXISTS` | 同じ名前の、まだ見えていないイベントがすでにある（[時刻指定のイベント](streams.ja.md#時刻指定のイベント)） | やり直さない |
 | `OBJECT_ALREADY_EXISTS` | `ALREADY_EXISTS` | 同じ名前のオブジェクトがすでにある | やり直さない |
@@ -395,7 +411,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `column` | 列の名前 | `NOT_NULL_VIOLATION` |
 | `leaderAddress` | リーダーの、クライアント向けのアドレス | `NOT_LEADER` |
 | `limit` | 超えた上限。`row`、`request`、`response`、`event` のどれか | `SIZE_LIMIT_EXCEEDED` |
-| `jobId` | 進行中のジョブの ID | `JOB_IN_PROGRESS` |
+| `jobId` | 枠を埋めているジョブの ID | `JOB_IN_PROGRESS` |
 
 * `objectType` の値は、`schema`、`table`、`column`、`index`、`constraint`、`stream`、`consumer`、`role`、`token`、`token_issuer`、`job`、`query`、`node` のどれかである。
 * 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。

@@ -8,12 +8,12 @@
 
 ## Milestone 2：リレーショナルState（KV投影）＋ 最小SQL ＋ Stream追記セグメント
 
-* OSS SQLパーサの拡張、型の体系、PK・複合セカンダリ索引・ユニーク制約・`CHECK` 制約、オンラインのスキーマ変更とジョブ、upsert、名前空間、`TENANT BY`、自動採番・`last_insert_value`・ID生成関数。
-* `CREATE STREAM` / `CONSUMER`、`EMIT` 文、gRPC `ExecuteTx`（一括トランザクション＋構造化 `EMIT`＋冪等キー＋テナントキーの指定）。
+* OSS SQLパーサの拡張、型の体系、PK・複合セカンダリ索引・ユニーク制約・`CHECK` 制約、オンラインのスキーマ変更（トランザクションの中の DDL を含む）とジョブ（DML のジョブを含む）、upsert、名前空間、`TENANT BY`、自動採番・`last_insert_value`・ID生成関数。
+* `CREATE STREAM` / `CONSUMER`、`EMIT` 文、gRPC `ExecuteTx`（一括トランザクション＋構造化 `EMIT`＋冪等キー＋テナント ID の指定）。
 
 ## Milestone 3：Consumerランタイム・公平スケジューラ・運用基盤
 
-* Radix Tree ルーティング、gRPC `Consume`（Pull / クレジット制）、テナントごとの公平配信と `max_inflight_per_tenant`、`Transactional ACK`（`ACK` / `NAK` / `TERM`）、`epoch` フェンシング、DLQ退避と `REDRIVE`、順不同の `ACK` に対応したセグメントの回収とブロック単位コンパクション。
+* Radix Tree ルーティング、gRPC `Consume`（Pull / クレジット制）、テナントごとの公平配信と `max_inflight_per_tenant`、`Transactional ACK`（`ACK` / `NAK` / `TERM`）、`receipt` の検証、DLQ退避と `REDRIVE`、`DELETE FROM dead_letters()`、順不同の `ACK` に対応したセグメントの回収とブロック単位コンパクション。
 * 時刻指定の `EMIT`（`VISIBLE AT` / `NAMED`）と `CANCEL`、`scheduled_events()`。
 * `SEEK`、`TRUNCATE ... FOR TENANT`、`PURGE TENANT`。
 * システムビュー＋最小CLI、認証と権限。
@@ -25,7 +25,7 @@
 
 ## Milestone 5：対話型トランザクション
 
-* 対話型gRPCストリームトランザクション（`BEGIN FOR TENANT`）、公式 SDK の `db.Transaction` と自動やり直し、公式ドライバ整備（Go `database/sql` ラッパー等）。
+* 対話型gRPCストリームトランザクション（`Transaction` RPC）、公式 SDK の `db.Transaction` と自動やり直し、公式ドライバ整備（Go `database/sql` ラッパー等）、`osmia migrate`。
 * MVCC とコミット時の競合検証は、一括トランザクションのために Milestone 2 で作るので、ここで新しく作るのは主に対話型の RPC と SDK である。
 
 ## Milestone 6：バックアップと運用の道具
@@ -34,7 +34,7 @@
 
 ## Milestone 7：高可用性
 
-* Log Layer の分散Raft化（3〜5ノードHA、自動フェイルオーバー、`InstallSnapshot` 統合、1台ずつのアップグレード）。
+* Log Layer の分散Raft化（3 台または 5 台のHA、自動フェイルオーバー、`InstallSnapshot` 統合、1台ずつのアップグレード）。
 
 ## 将来の検討事項
 

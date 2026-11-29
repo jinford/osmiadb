@@ -30,15 +30,17 @@
 | [SQL](design/sql.ja.md) | 構文の記法、字句規則、SQL 文の一覧（独自拡張を含む）、SQL のスコープ、実行規則、文の結果と `assert`、upsert |
 | [トランザクション](design/transactions.ja.md) | Serializable、一括と対話型、競合、結果、トランザクションの時刻、冪等キー |
 | [テナント](design/tenants.ja.md) | テナントキーとテナント ID、テナントなしのデータ、トランザクションとの関係、`TRUNCATE` と `PURGE` |
-| [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、削除、ジョブ |
-| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、型の Protobuf 表現、エラー |
+| [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、列の値の変換、削除 |
+| [ジョブ](design/jobs.ja.md) | ジョブの種類、登録、バックグラウンドの `UPDATE` と `DELETE`、状態と操作 |
+| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、`tag`、型の Protobuf 表現、エラー |
 | [公式 SDK の契約](design/sdk.ja.md) | 接続とリーダー追従、自動やり直し、トランザクション API、Consumer ランタイム、テスト支援 |
 | [認証と権限](design/security.ja.md) | トークンと JWT、権限、組み込みのロール、システムビューの閲覧範囲、監査 |
 | [運用](design/operations.ja.md) | 起動と設定、エンドポイント、監視指標、ログ、ディスク、バックアップ、アップグレード、テスト |
-| [CLI](design/cli.ja.md) | サブコマンド一覧、共通オプションと環境変数、`osmia sql`、安全規則 |
-| [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビューと `CANCEL QUERY` |
+| [CLI](design/cli.ja.md) | サブコマンド一覧、共通オプションと環境変数、`osmia sql`、`osmia migrate`、安全規則 |
+| [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビュー、`CANCEL QUERY`、文の統計 |
 | [高可用性構成](design/high-availability.ja.md) | 耐えられる障害、Raft クラスタの起動、クライアント接続、リーダーの交代、読み取りの一貫性、メンバー変更、復旧 |
 | [上限と名前の規則](design/limits.ja.md) | 大きさと時間の上限、エラーコード、設定値の範囲、型の上限、名前に使える文字 |
+| [エラーとログ](design/errors-and-logs.ja.md) | 伝える手段、失敗の分け方、プロセスを止める条件、エラーとログの規則、書かないもの、検証 |
 | [内部アーキテクチャ](design/architecture.ja.md) | レイヤ分離、ストレージ、配信のスケジューラ、スナップショット、不変条件 |
 
 ## 計画

@@ -217,14 +217,16 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 
 ### `system.jobs`
 
-バックグラウンド DDL ジョブごとに 1 行を返す（[ジョブ](schema-changes.ja.md#ジョブ)）。
+ジョブごとに 1 行を返す（[ジョブ](jobs.ja.md)）。
 
 | 列 | 型 | 内容 |
 | --- | --- | --- |
 | `id` | `UUID` | ジョブ ID |
-| `statement` | `STRING` | 実行した DDL 文 |
+| `kind` | `STRING` | `'DDL'` または `'DML'` |
+| `tenant` | `Nullable(STRING)` | 登録したトランザクションのテナント ID。指定していなければ `NULL` |
+| `statement` | `STRING` | 登録した文。DML のジョブでは、リテラルを `?` に置き換えた形にする（[文の形](#文の形)）。パラメータの値は、含めない |
 | `state` | `STRING` | `'RUNNING'`、`'PAUSED'`、`'SUCCEEDED'`、`'FAILED'`、`'CANCELLED'` |
-| `processed_rows` | `UINT64` | 処理済みの行数 |
+| `processed_rows` | `UINT64` | 処理済みの行数。DML のジョブでは、確定した塊が更新または削除した行の数 |
 | `started_at` | `TIMESTAMP` | 開始日時 |
 | `finished_at` | `Nullable(TIMESTAMP)` | 終了日時 |
 | `error` | `Nullable(STRING)` | 失敗時のエラー内容 |
@@ -239,6 +241,7 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 | `id` | `UUID` | 実行 ID |
 | `kind` | `STRING` | `'QUERY'`、`'BATCH_TX'`、`'INTERACTIVE_TX'` |
 | `tenant` | `Nullable(STRING)` | トランザクションまたはクエリのテナント ID |
+| `tag` | `Nullable(STRING)` | リクエストに付けた `tag`（[`tag`](api.ja.md#tag)）。付けていなければ `NULL` |
 | `role_name` | `STRING` | 実行しているロール |
 | `token_name` | `Nullable(STRING)` | DB 発行トークン名。JWT や認証なしなら `NULL` |
 | `started_at` | `TIMESTAMP` | 開始日時 |
@@ -256,6 +259,80 @@ CANCEL QUERY ?;
 * `<式>` は、実行 ID を表す `UUID` の式である。
 * `CANCEL QUERY` で、実行中の `Query` またはトランザクションを強制終了できる。終了されたクライアントには `QUERY_CANCELLED` を返し、トランザクションはアボートする。
 * 自分が開始したものだけが見えて強制終了できる。`admin` はすべてを見て強制終了でき、`monitor` はすべてを閲覧できる。
+
+## 文の統計
+
+### `system.statement_stats`
+
+実行した SQL 文を集計して返す。`tag`、文の形、10 分の区切り、結果の組ごとに 1 行を返す。問い合わせの記録をログに出さない理由は、[伝える手段](errors-and-logs.ja.md#伝える手段)にある。
+
+このビューは、`admin` と `monitor` ロールだけが閲覧できる（[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)）。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `period_start` | `TIMESTAMP` | 区切りの開始時刻 |
+| `tag` | `Nullable(STRING)` | リクエストに付けた `tag`（[`tag`](api.ja.md#tag)）。付けていなければ `NULL` |
+| `fingerprint` | `Nullable(STRING)` | 文の形を表す ID |
+| `statement` | `Nullable(STRING)` | 正規化した文 |
+| `statement_truncated` | `BOOL` | `statement` を切り詰めたか |
+| `reason` | `Nullable(STRING)` | 失敗の `reason`（[エラー](api.ja.md#エラー)）。成功した実行の行は `NULL` |
+| `execution_count` | `UINT64` | 実行した回数 |
+| `total_time_us` | `UINT64` | 実行時間の合計（マイクロ秒） |
+| `max_time_us` | `UINT64` | 実行時間の最大（マイクロ秒） |
+| `max_time_trace_id` | `STRING` | 最も時間のかかった実行の trace ID（[エラーとログの突き合わせ](errors-and-logs.ja.md#エラーとログの突き合わせ)） |
+| `total_count` | `UINT64` | 文の件数の合計（[文の結果](sql.ja.md#文の結果)） |
+
+```sql
+-- 直近 1 時間で、実行時間の合計が大きい文
+SELECT tag, statement, sum(execution_count), sum(total_time_us)
+FROM system.statement_stats
+WHERE period_start >= NOW() - INTERVAL '1 hour'
+GROUP BY tag, fingerprint, statement
+ORDER BY sum(total_time_us) DESC
+LIMIT 20;
+
+-- 1 つの処理が実行した文と、その失敗
+SELECT statement, reason, sum(execution_count)
+FROM system.statement_stats
+WHERE tag = 'checkout.create_order' AND period_start >= NOW() - INTERVAL '1 day'
+GROUP BY fingerprint, statement, reason;
+```
+
+### 数え方
+
+* 対象は、`Query`、一括トランザクション、対話型トランザクションで実行した SQL 文である。構造化 `EmitMutation` と `Settlement` は、文ではないので数えない。
+* 一括トランザクションをサーバーが自動でやり直した場合は、やり直した実行も数える（[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)）。競合の多い文が、回数と時間に表れるようにするためである。
+* 実行時間は、サーバーが文の実行を始めてから終えるまでの時間である。コミットの時間は含まない。`Query` では、結果を返し終えるまでを含む。
+* 失敗として数えるのは、文の実行で起きた失敗だけである。コミットのときの失敗（`TX_CONFLICT` など）は、1 つの文に結び付かないので数えない。
+* `reason` のない失敗は、gRPC コードの名前を `reason` の列に入れる。
+
+### 文の形
+
+文の形は、文を次のように正規化したものである。
+
+* リテラルを `?` に置き換える。型付きリテラル（`DATE '...'` など）は、全体を `?` に置き換える。`TRUE`、`FALSE`、`NULL` は置き換えない。
+* 要素がリテラルとパラメータだけのリスト（`IN (...)`、`ARRAY[...]`）は、要素の数にかかわらず `?, ...` と書く。`VALUES` に同じ形の行が続く場合は、2 行目からを `...` と書く。
+* キーワード、組み込み関数の名前、型の名前を、大文字にそろえる。
+* コメントと、文の終わりの `;` を除く。字句の間の空白を 1 つにする。
+
+正規化した文は、次のように列に入れる。
+
+* `fingerprint` は、正規化した文のハッシュである。
+* `statement` には、正規化した文の先頭 4 KiB までを入れる。切り詰めた場合は、`statement_truncated` を `TRUE` にする。
+
+### 区切りと上限
+
+* 区切りは 10 分で、UTC の時刻に合わせる。進行中の区切りも返す。
+* 1 つの区切りで記録する `tag` と文の形の組は、5,000 個までとする。それを超えてから初めて現れた組の実行は、「その他」の行にまとめる。黙って捨てない（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)）。
+* 「その他」の行は、`tag`、`fingerprint`、`statement` が `NULL` である。
+* 14 日ぶんを保持する。合計が 1 GiB を超えた場合は、14 日に満たなくても、古い区切りから消す。DLQ の既定値と同じ考え方である（[`CREATE CONSUMER`](consumers.ja.md#create-consumer)）。
+* これらの値は固定とし、設定項目にしない（[上限の決め方](limits.ja.md#上限の決め方)）。
+
+### 保存
+
+* 集計は、リーダーが 1 分ごとに確定エントリとして保存する（[レイヤ分離](architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）。再起動のあとも、リーダーが替わったあとも残る。
+* リーダーのプロセスが突然止まった場合は、保存していない最大 1 分ぶんが失われる。
+* `DISK_FULL` で書き込みを断っている間は、保存しない（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)）。その間に終わった区切りは残らない。進行中の区切りは、ビューで見える。
 
 ## 認証・権限
 

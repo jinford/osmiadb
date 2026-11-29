@@ -204,7 +204,7 @@ ORDER BY e.seq;
 
 * `SELECT` は読むだけで、配信や ACK の状態には影響しない。
 * トランザクションの中の `FROM <stream>`、`dead_letters()`、`scheduled_events()` は、スナップショットの時点の状態を読む。スナップショットの後に見えるようになったイベントは、`FROM <stream>` には現れない。
-* Stream と Consumer への操作（`EMIT`、`CANCEL`、決着、`REDRIVE`、`SEEK`、`TRUNCATE STREAM`）の結果は、コミットのときに効く。同じトランザクションの中の読み取りには現れない。イベントの `seq`、`emitted_at`、`visible_at` が、コミットのときに決まるためである。
+* Stream と Consumer への操作（`EMIT`、`CANCEL`、決着、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`PURGE TENANT`）の結果は、コミットのときに効く。同じトランザクションの中の読み取りには現れない。イベントの `seq`、`emitted_at`、`visible_at` が、コミットのときに決まるためである。
 * ただし、`NAMED` の衝突の判定と `CANCEL` の対象には、同じトランザクションで `EMIT` したイベントを含める。
 * `dead_letters()` は上の列に加えて DLQ 固有の列を返す（[DLQ のイベントの列](consumers.ja.md#dlq-のイベントの列)）。
 * テナント ID を指定したトランザクションでは、そのテナントのイベントだけが見える。指定していない場合は、すべてのイベントが見える（`CROSS TENANT SELECT` の権限が必要。[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。

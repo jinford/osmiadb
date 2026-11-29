@@ -15,7 +15,7 @@
 
 * 引数なしで実行すると、サーバーとして起動する。CLI の操作は、`osmia sql` や `osmia restore` のようにサブコマンドで行う。
 * サーバーと CLI は 1 つのバイナリ `osmia` にまとめる。データディレクトリを直接操作するサブコマンド（`restore`、`status`、`upgrade-check`、`create-admin-token`、`cluster force-single`）はストレージエンジンを必要とし、バイナリを分けると利用者が使い分けを覚える負担が増えるためである。
-* リモートサーバーを操作するサブコマンド（`sql`、`jobs`、`dlq`、`cluster`、`finalize`）は、公開している gRPC API だけを使い、内部専用の口を持たない。
+* リモートサーバーを操作するサブコマンド（`sql`、`migrate`、`jobs`、`dlq`、`cluster`、`finalize`）は、公開している gRPC API だけを使い、内部専用の口を持たない。
 * データディレクトリの既定値はカレントディレクトリの `./osmia-data` とし、OS の一時ディレクトリは使わない。
 * 設定は、コマンドラインのフラグ、環境変数、設定ファイルで渡せる。優先順位はフラグ、環境変数、設定ファイルの順とする。
 * 設定ファイルは `--config <パス>` で指定したときだけ読み込む。形式は TOML とし、フラグと同じ項目を同じ名前で書く。知らない項目はエラーとする（暗黙の型変換を起こす形式は使わない）。
@@ -83,7 +83,7 @@
 | `osmia_tx_conflicts_total` | カウンタ | `kind` | 競合を検出した回数。サーバーがやり直した一括の競合も数える | リーダー |
 | `osmia_tx_commit_duration_seconds` | ヒストグラム | — | コミットを求めてから確定するまでの時間 | リーダー |
 | `osmia_queries_active` | ゲージ | `kind` | 実行中の `Query` とトランザクションの数 | リーダー |
-| `osmia_jobs_active` | ゲージ | `state` | 終わっていないジョブの数（`RUNNING`、`PAUSED`） | リーダー |
+| `osmia_jobs_active` | ゲージ | `state` | 未完了のジョブの数（`RUNNING`、`PAUSED`、DML のジョブの `FAILED`） | リーダー |
 | `osmia_table_rows` | ゲージ | `schema_name`、`table_name` | 行数（概算） | リーダー |
 | `osmia_table_size_bytes` | ゲージ | 同上 | テーブルと索引の容量 | リーダー |
 | `osmia_stream_events` | ゲージ | `schema_name`、`stream_name` | 保持しているイベントの数 | リーダー |
@@ -107,7 +107,7 @@
 | `osmia_consumer_dead_letter_dropped_events_total` | カウンタ | 同上 | DLQ から自動で削除したイベントの数 | リーダー |
 | `osmia_consumer_redriven_events_total` | カウンタ | 同上 | 再投入したイベントの数 | リーダー |
 
-* `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-cancel-query) の `kind` と同じである。
+* `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-cancel-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。
 * `method` の値は、RPC の名前である（`ExecuteTx` など）。
 * `state`、`action`、`dead_letter_reason` の値は、システムビューと SQL での書き方と同じである。
 
@@ -135,6 +135,7 @@
 * 既定で 14 日分を残す（`--backup-retention`）。この期間の中の任意の時点に戻せる。
 * 復元は `osmia restore --from <URL> [--to-time <時刻>] --data-dir <新しいディレクトリ>` で行う。時刻を省略すると最新の状態に戻す。新しいディレクトリに復元するため、既存のデータは壊さない。
 * 元の構成が高可用性構成であっても、`osmia restore` は古い Raft メンバー構成を引き継がず**単一ノード構成として復元する**（復元ノードが本番クラスタへ誤接続する事故を防ぐため）。高可用性構成に戻す場合は、復元後にフォロワーを追加する（[高可用性構成](high-availability.ja.md)）。
+* 復元した DB では、未完了の DML のジョブは、一時停止の状態で始まる（[状態と操作](jobs.ja.md#状態と操作)）。
 
 ## バージョンとアップグレード
 
@@ -179,7 +180,7 @@
 | エラー | `reason`、gRPC コードとの対応、`metadata` の項目（[エラー](api.ja.md#エラー)） | `message` の文面 |
 | SQL | 文法と振る舞い。設定項目の名前と既定値を含む。振る舞いを変えたい場合は、既存のものを残し、新しい構文や関数を足す | — |
 | システムビュー | ビューの名前、列の名前、型、意味 | 列の並び順。概算と書いた値の精度 |
-| CLI | サブコマンド、フラグ、環境変数、終了コード、`--format json` の出力 | `--format table` の出力。確認と進み具合の表示 |
+| CLI | サブコマンド、フラグ、環境変数、終了コード、`--format json` の出力、`osmia migrate` のファイルの名前の規則と記録の表の形 | `--format table` の出力。確認と進み具合の表示 |
 | サーバーの設定 | フラグ、環境変数、設定ファイルの項目の、名前、意味、既定値 | — |
 | HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz` のパスと、ステータスコードの意味 | — |
 | 監視指標 | 指標の名前、種類、単位、ラベル（[監視指標](#監視指標)） | — |

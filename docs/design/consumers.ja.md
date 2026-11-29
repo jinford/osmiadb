@@ -23,7 +23,7 @@ CREATE CONSUMER email_worker ON async_jobs (
 | 項目 | 既定値 | 内容 |
 | --- | --- | --- |
 | `filter` | `'#'`（すべての `TYPE`） | 受け取る `TYPE` のパターン |
-| `start_at` | `'LATEST'` | どこから受け取り始めるか。`'EARLIEST'` は保持されている最初から、`'LATEST'` は Consumer を作成した後に見えるようになるイベントから、時刻を書けば `visible_at` がその時刻以降のイベントから。`'WORKQUEUE'` の Stream の Consumer には、書けない |
+| `start_at` | `'LATEST'` | どこから受け取り始めるか。`'EARLIEST'` は保持されている最初から、`'LATEST'` は Consumer を作成した後に見えるようになるイベントから、時刻を書けば `visible_at` がその時刻以降のイベントから。`'LIMITS'` の Stream の Consumer にだけ働く。`'WORKQUEUE'` の Stream の Consumer には、書けない。その Consumer は、保持されているイベントのうち、フィルタに一致するものをすべて受け取る（[`CREATE STREAM`](streams.ja.md#create-stream)） |
 | `max_inflight_per_tenant` | `16` | 1 つのテナントについて、同時に処理中にできるイベントの数 |
 | `ack_wait` | `'30 seconds'` | 配信してから ACK を待つ時間。過ぎたら再配信する |
 | `max_deliver` | `20` | 配信の最大回数。最後の配信が `NAK` か期限切れで終わったら、DLQ へ移す |
@@ -98,7 +98,8 @@ Consumer は、受け取る対象のイベントごとに、次の状態のど�
 * 1 つの Consumer には何本でも `Consume` ストリームをつなげる。接続したワーカーは 1 つの Consumer として配信を分け合い、各ワーカーが出したクレジットに応じて振り分けられる。
 * テナントの間では、ラウンドロビンで公平に配信する。
 * テナントごとに配信の割合を変える設定（重み）は、持たない。どのテナントも、同じ割合で配信を受ける。特定のテナントに多くの処理を割り当てたい場合は、そのテナントのイベントを別の Stream に出し、別の Consumer で受け取る。
-* 配信のために使うメモリは、未処理のイベントを持つテナントの数に比例する。未処理のイベントのないテナントは、メモリを使わない。
+* テナントなしのイベントは、まとめて 1 つのテナントと同じように、ラウンドロビンに加わる。
+* 配信のために使うメモリは、未処理のイベントを持つテナントと順序キーの数に比例する。未処理のイベントのないテナントは、メモリを使わない。
 * テナントの中では、見えるようになった順に配信する。この順は、`visible_at` と `seq` で決まる（[時刻指定のイベント](streams.ja.md#時刻指定のイベント)）。
 * `max_inflight_per_tenant` は、処理中のイベントを数える。再配信待ちのイベントも含む（[イベントの状態](#イベントの状態)）。
 * テナントなしのイベントには、`max_inflight_per_tenant` を適用しない。
@@ -248,7 +249,7 @@ SEEK CONSUMER billing_projector FOR NO TENANT TO SEQ 12345;
 * `SEEK` を実行すると、対象のテナントで配信中だったイベントの `receipt` は、すぐに無効になる（[`receipt`](#receipt)）。対象のテナントで処理中だったイベントは、`max_inflight_per_tenant` の数からすぐに外れる。
 * `SEEK` は、DLQ のイベントには影響しない。巻き戻した範囲に DLQ のイベントがあっても、再配信しない。戻すには [`REDRIVE`](#再投入) を使う。
 * `'WORKQUEUE'` の Stream の Consumer に対する `SEEK` はエラー（`INVALID_REQUEST`）とする。
-* `SEEK` は DDL ではなく DML と同じトランザクションに入れられる。たとえば Read モデルのテーブルの初期化と `SEEK` を同一トランザクションで確定すれば、ワーカーを止めずに再構築できる。
+* `SEEK` は、他の文と同じトランザクションに入れられる。たとえば Read モデルのテーブルの初期化と `SEEK` を同一トランザクションで確定すれば、ワーカーを止めずに再構築できる。
 
 ```sql
 DELETE FROM hourly_sales;

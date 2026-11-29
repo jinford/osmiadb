@@ -23,7 +23,10 @@ DROP TOKEN app_key;
 
 * `EXPIRES AT` には、有効期限を `TIMESTAMP` の式で書く。
 * 認証トークンの送信形式は[API](api.ja.md#設計方針)にある。
-* トークンの値は、作成したときに一度だけ返す。DB にはハッシュだけを保存する。
+* `CREATE TOKEN` は、トークンの値を、`token` の列を持つ 1 行で返す（[文の結果](sql.ja.md#文の結果)）。値を返すのは、このときだけである。DB にはハッシュだけを保存する。
+* `IF NOT EXISTS` を付けて、同じ名前のトークンがすでにあった場合は、行を返さない。
+* トークンは、`CREATE TOKEN` を含むトランザクションがコミットした後に使える。アボートした場合は、返した値のトークンは作られない。
+* 冪等キーのために記録する応答には、トークンの値を含めない。記録済みのキーで送り直した場合は、`CREATE TOKEN` の結果は、行を持たない。値を受け取れなかった場合は、`DROP TOKEN` で消して、作り直す。
 * トークンはロールに直接結び付ける。ユーザーという別のオブジェクトは設けない。
 * `DROP TOKEN` で、すぐに無効にできる。そのトークンで張られている接続は、すぐに切る。
 * トークンの一覧は、`system.tokens` で見られる（[`system.tokens`](system-views.ja.md#systemtokens)）。トークンの値は二度と表示しない。
@@ -153,6 +156,8 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | `DROP TOKEN` / `DROP TOKEN ISSUER` / `ALTER TOKEN ISSUER` | 該当するトークンで張られている接続を、すぐに切る |
 | トークンの有効期限切れ（`EXPIRES AT` / JWT の `exp`） | 期限を迎えた時点で既存のストリーム（`Transaction`・`Consume`）を `UNAUTHENTICATED` で切断し、次の操作も拒否する |
 
+* 文による変更（`REVOKE`、`DROP TOKEN` など）は、その文を含むトランザクションがコミットしたときに起きる。
+
 ## 組み込みのロール
 
 | ロール | 持つ権限 |
@@ -173,6 +178,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | 全体集計・スキーマ定義 | `system.server`、`system.cluster`、`system.schemas`、`system.tables`、`system.columns`、`system.indexes`、`system.constraints`、`system.streams`、`system.consumers` | 認証済みであれば追加権限なしで閲覧できる |
 | テナント別 | `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants`、`system.inflight` | テナント ID に縛られた JWT は自分のテナントの行だけ。`monitor`、`read_all`、または `CROSS TENANT SELECT` を持つロールは全テナントの行。それ以外は 0 行（見えない） |
 | ジョブ・実行中クエリ | `system.jobs`、`system.queries` | 自分が登録・実行した行だけが見えて操作できる。`admin` はすべてを見て操作でき、`monitor` はすべてを閲覧だけできる |
+| 文の統計 | `system.statement_stats` | `admin` と `monitor` のみ閲覧できる |
 | 認証・権限 | `system.tokens`、`system.token_issuers`、`system.roles`、`system.grants` | `admin` と `monitor` のみ閲覧できる |
 
 * テナント別の行にはテナント ID が含まれるため、テナントに渡したトークンで他のテナントの存在や規模が分からないようにする。
