@@ -28,3 +28,9 @@ jobs:
         with:
           version: v2.15.0
           args: --build-tags osmiatest ./...
+      - name: Check that the state machine is deterministic
+        run: go run ./tools/detcheck ./internal/statemachine/...
+      - name: Check that the state machine of the test-only build is deterministic
+        run: go run ./tools/detcheck ./internal/statemachine/...
+        env:
+          GOFLAGS: -tags=osmiatest

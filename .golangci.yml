@@ -42,6 +42,9 @@ linters:
           msg: read and wait on time through the clock abstraction
         - pattern: ^fmt\.Print.*$
           msg: write output through an explicit writer
+        # The exclusions below keep this rule only in internal/statemachine.
+        - pattern: ^uuid\.New.*$
+          msg: the state machine generates no UUID; the leader generates it
   exclusions:
     rules:
       - path-except: internal/statemachine/

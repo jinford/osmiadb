@@ -664,6 +664,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'a93313aa8aa5'
+test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt']
 text = 'エントリに、受け取った順に `LSN` を採番する。'
 
 [[item]]
@@ -671,6 +672,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '6a43ef0de13c'
+test = ['github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries']
 text = '確定を返したエントリを、失わない。再起動の後も、リーダーが替わった後も、同じである。'
 
 [[item]]
@@ -678,6 +680,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '9870aedec85a'
+test = ['github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce']
 text = 'State Machine には、確定したエントリだけを、`LSN` の順に、1 回ずつ渡す。確定しなかったエントリは、渡さない。'
 
 [[item]]
@@ -685,6 +688,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '63ac1a36ee66'
+test = ['github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot']
 text = '再起動した State Machine と、新しいノードの State Machine には、スナップショットと、それより後のエントリを、同じ順で渡す。'
 
 [[item]]
@@ -8834,6 +8838,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'cc52adbbf0be'
+test = ['github.com/jinford/osmiadb/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState']
 text = 'フォーマットを変えるリリース自体を減らすため、WAL・スナップショット・KV の符号化は、後から項目を足しても古いバイナリが読み飛ばせる前方互換な形式とする。項目追加程度の変更ではフォーマットの切り替えも finalize も要らない。'
 
 [[item]]

@@ -26,3 +26,9 @@ func String() string {
 // FeatureLevel returns the level of the finalized features. It returns 0,
 // because this build has no finalized features.
 func FeatureLevel() uint32 { return 0 }
+
+// FormatVersion returns the version of the disk format of this build. The
+// disk format is the encoding of the WAL, the snapshot, and the KV. A change
+// that only adds fields to the encoding keeps the version, because a build
+// without the fields skips them.
+func FormatVersion() uint64 { return 1 }

@@ -5,6 +5,11 @@ managed:
   # schemas of the definition files are not public, so they get a Go package
   # in internal/gen. google/type/date.proto keeps its own go_package, so the
   # Go code uses the package of google.golang.org/genproto.
+  #
+  # The internal encoding of the data on the disk is not public either. Its
+  # Go package is internal/gen/internalv1 and not internal/gen/internal/v1,
+  # because Go lets only the code under internal/gen import a package under
+  # internal/gen/internal.
   override:
     - file_option: go_package_prefix
       path: osmia/v1
@@ -12,6 +17,9 @@ managed:
     - file_option: go_package_prefix
       path: osmia/defs/v1
       value: github.com/jinford/osmiadb/internal/gen
+    - file_option: go_package
+      path: internal/v1
+      value: github.com/jinford/osmiadb/internal/gen/internalv1
 # The option "module" writes each file at the path of its Go package, from the
 # root of the repository.
 plugins:
@@ -26,3 +34,4 @@ inputs:
     paths:
       - proto/osmia/v1
       - proto/osmia/defs/v1
+      - proto/internal/v1

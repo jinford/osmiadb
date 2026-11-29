@@ -23,20 +23,23 @@ import (
 
 // step is one completion condition. A step with argv passes when its command
 // exits with 0. A step with check passes when check passes on the results of
-// the conformance tests.
+// the tests.
 type step struct {
 	name string
 	argv []string
 	// results says that the command writes the output of "go test -json" of
-	// the conformance tests to its stdout. The output goes to the file of the
-	// results. A later step reads the file through resultsArg or check.
+	// the tests to its stdout. The output goes to the file of the results. A
+	// later step reads the file through resultsArg or check.
 	results bool
 	check   func(*testResults) error
 }
 
 // resultsArg stands in argv for the path of the file of the results of the
-// conformance tests.
+// tests.
 const resultsArg = "{test-results}"
+
+// conformancePackage is the package of the conformance tests.
+const conformancePackage = "github.com/jinford/osmiadb/test/conformance"
 
 // steps holds the completion conditions that each milestone adds. A milestone
 // also runs the conditions of every milestone before it.
@@ -54,9 +57,13 @@ var steps = [][]step{
 		{name: "run the tests", argv: []string{"go", "test", "./...", "./api/go/...", "./sdk/go/..."}},
 	},
 	1: {
-		{name: "run the conformance tests", argv: []string{"go", "test", "-json", "./test/conformance/..."}, results: true},
-		{name: "check the rule ledger with the results of the conformance tests", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "1", "-test-results", resultsArg}},
-		{name: "check the list items with the results of the conformance tests", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "1", "-test-results", resultsArg}},
+		// The rule ledger names the conformance tests and other tests of
+		// the module, such as the boundary tests. So the results hold every
+		// test of the module. specaudit tells the conformance tests by their
+		// package.
+		{name: "run the tests of the module, with the conformance tests", argv: []string{"go", "test", "-json", "./..."}, results: true},
+		{name: "check the rule ledger with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "1", "-test-results", resultsArg}},
+		{name: "check the list items with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "1", "-test-results", resultsArg}},
 		{name: "run the tests of the test-only build", argv: []string{"go", "test", "-tags", "osmiatest", "./..."}},
 		// The scale check: the number of log lines at info or higher does not
 		// grow with the number of requests, and an idle server repeats no line.
@@ -92,14 +99,14 @@ func run(args []string) (err error) {
 	// unclean.
 	dir, err := os.MkdirTemp("", "osmia-milestone-")
 	if err != nil {
-		return fmt.Errorf("make a directory for the results of the conformance tests: %w", err)
+		return fmt.Errorf("make a directory for the results of the tests: %w", err)
 	}
 	defer func() {
 		if rerr := os.RemoveAll(dir); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("remove %s: %w", dir, rerr))
 		}
 	}()
-	results := filepath.Join(dir, "conformance.json")
+	results := filepath.Join(dir, "tests.json")
 	for m := 0; m <= n; m++ {
 		for _, s := range steps[m] {
 			if err := runStep(m, s, results); err != nil {
@@ -115,7 +122,7 @@ func run(args []string) (err error) {
 }
 
 // runStep runs the step s of milestone m. results is the path of the file of
-// the results of the conformance tests.
+// the results of the tests.
 func runStep(m int, s step, results string) error {
 	if _, err := fmt.Fprintf(os.Stderr, "milestone %d: %s\n", m, s.name); err != nil {
 		return err
@@ -169,22 +176,26 @@ type testEvent struct {
 	Output  string `json:"Output"`
 }
 
-// testResults holds the outcome of each top-level test, by its name, and the
-// output of each test that failed.
+// testID names a test by its package and its name.
+type testID struct{ pkg, name string }
+
+func (id testID) String() string { return id.pkg + "." + id.name }
+
+// testResults holds the outcome of each test, and the output of each test.
 type testResults struct {
-	outcome map[string]string
-	output  map[string][]string
+	outcome map[testID]string
+	output  map[testID][]string
 }
 
-// readTestResults reads the file of the results of the conformance tests.
+// readTestResults reads the file of the results of the tests.
 func readTestResults(path string) (*testResults, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open the results of the conformance tests: %w", err)
+		return nil, fmt.Errorf("open the results of the tests: %w", err)
 	}
 	r, err := parseTestResults(f)
 	if cerr := f.Close(); cerr != nil {
-		err = errors.Join(err, fmt.Errorf("close the results of the conformance tests: %w", cerr))
+		err = errors.Join(err, fmt.Errorf("close the results of the tests: %w", cerr))
 	}
 	return r, err
 }
@@ -192,7 +203,7 @@ func readTestResults(path string) (*testResults, error) {
 // parseTestResults reads the output of "go test -json". It fails on a line
 // that is not a test event.
 func parseTestResults(rd io.Reader) (*testResults, error) {
-	r := &testResults{outcome: map[string]string{}, output: map[string][]string{}}
+	r := &testResults{outcome: map[testID]string{}, output: map[testID][]string{}}
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for n := 1; sc.Scan(); n++ {
@@ -207,26 +218,27 @@ func parseTestResults(rd io.Reader) (*testResults, error) {
 		if ev.Test == "" {
 			continue
 		}
+		id := testID{pkg: ev.Package, name: ev.Test}
 		switch ev.Action {
 		case "pass", "fail", "skip":
-			r.outcome[ev.Test] = ev.Action
+			r.outcome[id] = ev.Action
 		case "output":
-			r.output[ev.Test] = append(r.output[ev.Test], ev.Output)
+			r.output[id] = append(r.output[id], ev.Output)
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read the results of the conformance tests: %w", err)
+		return nil, fmt.Errorf("read the results of the tests: %w", err)
 	}
 	return r, nil
 }
 
-// passed returns a check that passes when each named top-level test passed.
-// A test that was skipped or did not run fails the check.
+// passed returns a check that passes when each named conformance test
+// passed. A test that was skipped or did not run fails the check.
 func passed(names ...string) func(*testResults) error {
 	return func(r *testResults) error {
 		var errs []error
 		for _, name := range names {
-			switch got := r.outcome[name]; got {
+			switch got := r.outcome[testID{pkg: conformancePackage, name: name}]; got {
 			case "pass":
 			case "":
 				errs = append(errs, fmt.Errorf("the conformance test %s did not run", name))
@@ -238,7 +250,7 @@ func passed(names ...string) func(*testResults) error {
 	}
 }
 
-// failedTests returns the output of the conformance tests that failed in the
+// failedTests returns the output of the tests that failed in the
 // file of the results at path, for the message of the error. It returns ""
 // when it cannot read the file.
 func failedTests(path string) string {
@@ -247,11 +259,11 @@ func failedTests(path string) string {
 		return ""
 	}
 	var b strings.Builder
-	for name, outcome := range r.outcome {
+	for id, outcome := range r.outcome {
 		if outcome != "fail" {
 			continue
 		}
-		fmt.Fprintf(&b, "\n--- FAIL: %s\n%s", name, strings.Join(r.output[name], ""))
+		fmt.Fprintf(&b, "\n--- FAIL: %s\n%s", id, strings.Join(r.output[id], ""))
 	}
 	return b.String()
 }
