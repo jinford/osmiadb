@@ -31,7 +31,7 @@ func TestEveryFlagHasAField(t *testing.T) {
 }
 
 func TestLoadGivesTheDefaults(t *testing.T) {
-	c, err := Load(nil, nil, nil)
+	c, err := Load(nil, noEnv, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,19 +41,49 @@ func TestLoadGivesTheDefaults(t *testing.T) {
 }
 
 func TestLoadReadsFlags(t *testing.T) {
-	c, err := Load([]string{"--in-memory", "--listen", "127.0.0.1:1", "--log-level", "debug", "--admin-token", "s3cret"}, nil, nil)
+	c, err := Load([]string{"--in-memory", "--listen", "127.0.0.1:1", "--log-level=debug"}, noEnv, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.InMemory || c.Listen != "127.0.0.1:1" || c.LogLevel != slog.LevelDebug || c.AdminToken.Value() != "s3cret" {
+	if !c.InMemory || c.Listen != "127.0.0.1:1" || c.LogLevel != slog.LevelDebug {
 		t.Errorf("Load = %+v, want the values of the flags", c)
 	}
 }
 
 func TestLoadFailsOnBadArguments(t *testing.T) {
-	for _, args := range [][]string{{"--no-such-flag"}, {"--log-level", "loud"}, {"serve"}} {
-		if _, err := Load(args, nil, nil); err == nil {
+	for _, args := range [][]string{{"--no-such-flag"}, {"--log-level", "loud"}, {"serve"}, {"--listen"}, {"--in-memory=yes"}, {"--listen", "a", "--listen", "b"}} {
+		if _, err := Load(args, noEnv, nil); err == nil {
 			t.Errorf("Load(%q) returned no error", args)
+		}
+	}
+}
+
+// noEnv is an environment with no variables.
+func noEnv(string) (string, bool) { return "", false }
+
+func TestLoadErrorsDoNotShowTheValues(t *testing.T) {
+	const v = "s3cret"
+	env := map[string]string{"OSMIA_ADMIN_TOKEN": v}
+	cases := []struct {
+		args []string
+		env  func(string) (string, bool)
+		file string
+	}{
+		{args: []string{"--admin-token", v}, env: noEnv},
+		{args: []string{"--listen", v}, env: noEnv},
+		{args: []string{"--log-level", v}, env: noEnv},
+		{env: func(k string) (string, bool) { s, ok := env[k]; return s, ok }},
+		{args: []string{"--config", "f"}, env: noEnv, file: "admin-token = \"" + v + "\""},
+		{args: []string{"--config", "f"}, env: noEnv, file: "listen = [\"" + v + "\"]"},
+		{args: []string{"--config", "f"}, env: noEnv, file: "listen = \"" + v},
+	}
+	for _, tc := range cases {
+		readFile := func(string) ([]byte, error) { return []byte(tc.file), nil }
+		_, err := Load(tc.args, tc.env, readFile)
+		if err == nil {
+			t.Errorf("Load(%q) with the file %q returned no error", tc.args, tc.file)
+		} else if strings.Contains(err.Error(), v) {
+			t.Errorf("the error of Load(%q) shows the value: %v", tc.args, err)
 		}
 	}
 }
