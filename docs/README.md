@@ -31,12 +31,13 @@ The documents here are the design specification. Each file is the specification 
 | [Transactions](design/transactions.ja.md) | Serializable isolation, the two ways to send a transaction, conflicts, results, transaction time, and idempotency keys |
 | [Tenants](design/tenants.ja.md) | Tenant keys and tenant IDs, data with no tenant, rules for transactions and credentials, and `TRUNCATE` and `PURGE` |
 | [Schema changes](design/schema-changes.ja.md) | DDL and transactions, online changes, converting column values, and drops |
-| [Jobs](design/jobs.ja.md) | Kinds of jobs, registration, background `UPDATE` and `DELETE`, states, and operations |
+| [Jobs](design/jobs.ja.md) | Kinds of jobs, registration, background `UPDATE`, `DELETE`, and `INSERT ... SELECT`, states, and operations |
+| [Migrations](design/migrations.ja.md) | The schema declaration, migration files, rules for the difference, `osmia migrate`, and `osmia schema inspect` |
 | [API](design/api.ja.md) | The design of the gRPC API, the service definition, `tag`, Protobuf type representations, and errors |
 | [Official SDK contract](design/sdk.ja.md) | Connection and leader routing, automatic retries, transaction APIs, the consumer runtime, and test helpers |
 | [Authentication and authorization](design/security.ja.md) | Tokens and JWTs, privileges, built-in roles, system view visibility, and auditing |
 | [Operations](design/operations.ja.md) | Startup and configuration, endpoints, metrics, logging, disks, backups, upgrades, and testing |
-| [CLI](design/cli.ja.md) | Subcommands, shared options and environment variables, `osmia sql`, `osmia migrate`, and safety rules |
+| [CLI](design/cli.ja.md) | Subcommands, shared options and environment variables, `osmia sql`, and safety rules |
 | [System views](design/system-views.ja.md) | Read-only views in the `system` namespace, `KILL QUERY`, and statement statistics |
 | [High availability](design/high-availability.ja.md) | Fault tolerance, Raft cluster setup, client routing, leader changes, read consistency, membership changes, and recovery |
 | [Limits and naming rules](design/limits.ja.md) | Size and time limits, error codes, ranges of setting values, type limits, and the characters allowed in names |

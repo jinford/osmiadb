@@ -226,7 +226,7 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 | `tenant` | `Nullable(STRING)` | 登録したトランザクションのテナント ID。指定していなければ `NULL` |
 | `statement` | `STRING` | 登録した文。DML のジョブでは、リテラルを `?` に置き換えた形にする（[文の形](#文の形)）。パラメータの値は、含めない |
 | `state` | `STRING` | `'RUNNING'`、`'PAUSED'`、`'SUCCEEDED'`、`'FAILED'`、`'KILLED'` |
-| `processed_rows` | `UINT64` | 処理済みの行数。DML のジョブでは、確定した塊が更新または削除した行の数 |
+| `processed_rows` | `UINT64` | 処理済みの行数。DML のジョブでは、確定した塊が更新、削除、または挿入した行の数 |
 | `started_at` | `TIMESTAMP` | 開始日時 |
 | `finished_at` | `Nullable(TIMESTAMP)` | 終了日時 |
 | `error` | `Nullable(STRING)` | 失敗時のエラー内容 |

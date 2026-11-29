@@ -41,7 +41,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 | 区分 | 主な文 | トランザクションでの扱い | 仕様の正本 |
 | --- | --- | --- | --- |
 | **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | トランザクションに書ける。トランザクションの外でも実行できる | [SQL のスコープ](#sql-のスコープ)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
-| **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`（どちらも `IN BACKGROUND` を含む）、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクションに書ける | [`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
+| **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`（`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む）、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクションに書ける | [`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`DELETE FROM dead_letters()`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上 | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)） | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
 | **認証・権限** | `CREATE / DROP ROLE`、`GRANT`、`REVOKE`、`CREATE / DROP TOKEN`、`CREATE / ALTER / DROP TOKEN ISSUER` | DDL と同じ | [認証と権限](security.ja.md) |
@@ -85,7 +85,7 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 | `SELECT ... FOR UPDATE` / `SKIP LOCKED` | 持たない。Serializable なのでロックは要らず、キューは Stream で作る |
 | ビュー、トリガー、ストアドプロシージャ、ユーザー定義関数、一時テーブル、シーケンス | 持たない。トリガーの役目は `EMIT` と Consumer が担い、ロジックはアプリに置く |
 | 外部キー | 持たない（[外部キー](tables.ja.md#外部キー)） |
-| 塊に分けて実行する、原子的でない更新と削除 | 採用。`UPDATE` と `DELETE` に `IN BACKGROUND` を付ける（[バックグラウンドの `UPDATE` と `DELETE`](jobs.ja.md#バックグラウンドの-update-と-delete)） |
+| 塊に分けて実行する、原子的でない更新、削除、挿入 | 採用。`UPDATE`、`DELETE`、`INSERT ... SELECT` に `IN BACKGROUND` を付ける（[バックグラウンドの `UPDATE` と `DELETE`](jobs.ja.md#バックグラウンドの-update-と-delete)、[バックグラウンドの `INSERT ... SELECT`](jobs.ja.md#バックグラウンドの-insert--select)） |
 
 ## 実行規則
 
@@ -110,7 +110,7 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 | `REDRIVE CONSUMER` | DLQ から戻したイベントの数 | なし |
 | 上記以外（`ACK` / `NAK` / `TERM`、`SEEK`、`TRUNCATE`、`PURGE TENANT`、DDL、認証・権限、運用制御） | 持たない。0 を返す | なし。ただし、次の 2 つは行を 1 つ返す。`IN BACKGROUND` を付けた DDL は、`job_id`（`UUID`）の列を返す（[登録](jobs.ja.md#登録)）。`CREATE TOKEN` は、`token`（`STRING`）の列を返す（[DB が発行するトークン](security.ja.md#db-が発行するトークン)） |
 
-* `IN BACKGROUND` を付けた `UPDATE` と `DELETE` は、件数を持たない。`job_id`（`UUID`）の列を持つ行を 1 つ返す（[登録](jobs.ja.md#登録)）。
+* `IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` は、件数を持たない。`job_id`（`UUID`）の列を持つ行を 1 つ返す（[登録](jobs.ja.md#登録)）。
 * `UPDATE` では、値が変わらなかった行も数える。`WHERE version = ?` のような条件で更新できたかどうかを、件数で確かめられるようにするためである。
 
 ### `assert`

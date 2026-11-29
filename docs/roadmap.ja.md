@@ -25,7 +25,7 @@
 
 ## Milestone 5：対話型トランザクション
 
-* 対話型gRPCストリームトランザクション（`Transaction` RPC）、公式 SDK の `db.Transaction` と自動やり直し、公式ドライバ整備（Go `database/sql` ラッパー等）、`osmia migrate`。
+* 対話型gRPCストリームトランザクション（`Transaction` RPC）、公式 SDK の `db.Transaction` と自動やり直し、公式ドライバ整備（Go `database/sql` ラッパー等）、`osmia migrate` と `osmia schema inspect`（[マイグレーション](design/migrations.ja.md)）。
 * MVCC とコミット時の競合検証は、一括トランザクションのために Milestone 2 で作るので、ここで新しく作るのは主に対話型の RPC と SDK である。
 
 ## Milestone 6：バックアップと運用の道具

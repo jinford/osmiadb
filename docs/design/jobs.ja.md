@@ -1,6 +1,6 @@
 # ジョブ
 
-この文書は、サーバーがバックグラウンドで実行するジョブを定める。ジョブの種類、登録、バックグラウンドの `UPDATE` と `DELETE`、状態と操作を扱う。どの DDL がジョブになるかは[変更できるもの](schema-changes.ja.md#変更できるもの)に、`system.jobs` の列は[`system.jobs`](system-views.ja.md#systemjobs)に、マイグレーションでの扱いは[`osmia migrate`](cli.ja.md#osmia-migrate)にある。
+この文書は、サーバーがバックグラウンドで実行するジョブを定める。ジョブの種類、登録、バックグラウンドの `UPDATE` と `DELETE`、バックグラウンドの `INSERT ... SELECT`、状態と操作を扱う。どの DDL がジョブになるかは[変更できるもの](schema-changes.ja.md#変更できるもの)に、`system.jobs` の列は[`system.jobs`](system-views.ja.md#systemjobs)に、マイグレーションでの扱いは[`osmia migrate up`](migrations.ja.md#osmia-migrate-up)にある。
 
 ## ジョブの種類
 
@@ -9,7 +9,7 @@
 | 種類 | 登録する文 | 変更が効く時点 | 失敗または強制終了したとき |
 | --- | --- | --- | --- |
 | DDL のジョブ | バックグラウンドで処理する DDL | ジョブが成功したとき。一度に効く | 作成途中の索引や制約のデータを捨てる。定義は、変更前のままである |
-| DML のジョブ | `IN BACKGROUND` を付けた `UPDATE` と `DELETE` | 塊が確定するたびに、その分が効く | 確定した塊は、そのまま残る。戻せない |
+| DML のジョブ | `IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` | 塊が確定するたびに、その分が効く | 確定した塊は、そのまま残る。戻せない |
 
 * DML のジョブは、全体としては原子的でない。途中の状態が、他のトランザクションから見える。
 
@@ -32,6 +32,7 @@
 
 * 枠が埋まっているときの登録は、エラー（`JOB_IN_PROGRESS`）とする。同じトランザクションの中で、同じ枠に 2 つのジョブを登録することも、できない。
 * 2 つの枠は、別である。DML のジョブがあるテーブルにも、DDL のジョブを登録できる。逆も同じである。
+* `INSERT ... SELECT` のジョブが使う枠は、[枠、テナント、権限](#枠テナント権限)にある。
 * 失敗した DML のジョブは、枠を空けない。同じ文をもう一度登録して、同じ行を 2 回処理するのを防ぐためである。続けるか、強制終了する（[状態と操作](#状態と操作)）。
 
 ## バックグラウンドの `UPDATE` と `DELETE`
@@ -65,7 +66,7 @@ DELETE FROM audit_logs WHERE created_at < NOW() - INTERVAL '90 days' IN BACKGROU
   * 対象のテーブル自身を読むサブクエリと `WITH`。結果が、塊の境目によって変わるためである。
   * `RETURNING`。
   * `assert`。この文は、件数を持たない（[文の結果](sql.ja.md#文の結果)）。
-* `INSERT`（upsert を含む）と `EMIT` には、`IN BACKGROUND` を付けられない。
+* `INSERT ... SELECT` の規則は、[バックグラウンドの `INSERT ... SELECT`](#バックグラウンドの-insert--select)にある。それ以外の `INSERT` と、`EMIT` には、`IN BACKGROUND` を付けられない。
 * 実行の前に、次の方法で確かめられる。
   * 文が通るかどうかは、トランザクションの中で実行して、取り消すと分かる。ジョブは、登録されない。
   * 実行計画は、`EXPLAIN` で見られる（`EXPLAIN UPDATE ... IN BACKGROUND`）。
@@ -103,6 +104,72 @@ DELETE FROM audit_logs WHERE created_at < NOW() - INTERVAL '90 days' IN BACKGROU
 
 * テナント ID を指定したトランザクションにも、指定していないトランザクションにも書ける。
 * 塊は、登録したトランザクションのテナント ID で動く。テナント ID を指定して登録したジョブは、そのテナントの行だけを処理する。
+* 必要な権限は、`IN BACKGROUND` を付けない同じ文と、同じである。登録のときと、塊ごとに確かめる。
+
+## バックグラウンドの `INSERT ... SELECT`
+
+```sql
+INSERT INTO <入れる先> [(<列>, ...)]
+SELECT ... FROM <読む元> [JOIN ...] [WHERE <条件>]
+[ON CONFLICT ...]
+IN BACKGROUND;
+```
+
+```sql
+-- 行を、新しいテーブルに写す
+INSERT INTO notes_new (id, workspace_id, body)
+SELECT id, workspace_id, body FROM notes
+ON CONFLICT (id) DO NOTHING
+IN BACKGROUND;
+
+-- 他のテーブルを集計して、新しいテーブルを埋める
+INSERT INTO customer_stats (customer_id, order_count)
+SELECT customers.id, (SELECT count(*) FROM orders WHERE orders.customer_id = customers.id)
+FROM customers
+IN BACKGROUND;
+```
+
+トランザクションの上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）を超える量の行を、既存の行から作る場合は、`INSERT ... SELECT` に `IN BACKGROUND` を付けて、DML のジョブとして実行する。サーバーが、読む元のテーブルを主キーの範囲で塊に分け、塊ごとに別のトランザクションで文を実行する。
+
+* 読む元のテーブルは、`FROM` の最初のテーブルである。`JOIN` は書いた順に結合する（[実行規則](sql.ja.md#実行規則)）ので、結果のどの行も、読む元の 1 つの行から作られる。
+* この文は、行を写す。動いているテーブルを移す文ではない。ジョブの間に読む元へ書き込まれた行の扱いは、[読む元と入れる先](#読む元と入れる先)にある。
+
+### 文の形
+
+* `FROM` の最初の要素は、テーブルとする。Stream、`dead_letters()`、システムビューは、書けない。
+* `JOIN`、他のテーブルを読むサブクエリと `WITH`、パラメータ、`ON CONFLICT` を書ける。`WHERE` は省略できる。
+* 次のものは、書けない。
+  * 入れる先のテーブルを読むこと。読む元と入れる先が同じテーブルである文を含む。入れた行を、後の塊が読むためである。
+  * 最上位の `GROUP BY`、`HAVING`、集計関数、`DISTINCT`、`ORDER BY`、`LIMIT`、`OFFSET`、`UNION`。結果が、塊の境目によって変わるためである。サブクエリの中には、書ける。
+  * `VALUES`。分ける行が、ないためである。
+  * `RETURNING`、`assert`、`last_insert_value()`。
+* 実行の前に確かめる方法は、`UPDATE` と `DELETE` のジョブと同じである（[書ける文](#書ける文)）。
+
+### 読む元と入れる先
+
+* 塊の進め方は、`UPDATE` と `DELETE` のジョブと同じである（[処理のしかた](#処理のしかた)）。その規則の「主キー」は、読む元のテーブルの主キーを指す。
+* ジョブが成功した場合、読む元の行のうち、ジョブの間ずっと存在し、他のトランザクションが書き換えなかった行には、文を、ちょうど 1 回当てている。
+* ジョブの間に、他のトランザクションが読む元に書き込んだ行は、次のように扱う。
+
+| 他のトランザクションがしたこと | 入れる先 |
+| --- | --- |
+| まだ処理していない範囲に、行を足した | 入る |
+| 処理が済んだ範囲に、行を足した | 入らない |
+| 写す前に、行を書き換えた | 書き換えた後の値が入る |
+| 写す前に、行を消した | 入らない |
+| 写した後で、行を書き換えた、または消した | 写した時点のまま残る |
+
+* 入れる先に同じキーの行がある場合は、`ON CONFLICT` に従う（[upsert](sql.ja.md#upsert)）。`ON CONFLICT` がなければ、その塊は失敗する（`UNIQUE_VIOLATION`）。
+* 1 つの文の中で同じキーの行を複数回更新した場合のエラー（[upsert](sql.ja.md#upsert)）は、塊ごとに判定する。
+* 動いているテーブルを移す場合は、ジョブの間、アプリが、読む元と入れる先の両方に、同じトランザクションで書く。ジョブには、`ON CONFLICT ... DO NOTHING` を付ける。
+* 自動採番と `uuidv7()` の値は、塊を実行した時点で決まる。
+* ジョブを強制終了した場合、確定した塊が入れた行は、入れる先に残る。
+
+### 枠、テナント、権限
+
+* ジョブは、読む元のテーブルの枠と、入れる先のテーブルの枠の、両方を使う（[枠](#枠)）。どちらかが埋まっているときの登録は、エラー（`JOB_IN_PROGRESS`）とする。
+  * そのため、ジョブが未完了の間は、読む元にも、入れる先にも、別の DML のジョブを登録できない。
+* テナント ID を指定せずに登録したジョブは、読む元のテーブルが `TENANT BY` を宣言していれば、読む元のテナントごとに進む。
 * 必要な権限は、`IN BACKGROUND` を付けない同じ文と、同じである。登録のときと、塊ごとに確かめる。
 
 ## 状態と操作
