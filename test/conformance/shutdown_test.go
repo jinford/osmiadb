@@ -1,0 +1,232 @@
+package conformance
+
+import (
+	"bufio"
+	"context"
+	"net"
+	"net/http"
+	"slices"
+	"syscall"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+)
+
+// shutdownHeldRequest is the head of a GetServerInfo request over HTTP/JSON,
+// whose body is "{}". It asks for 100 Continue, so the server answers 100
+// when the handler begins to read the body. The test sends the body later,
+// so the request stays in progress until then.
+const shutdownHeldRequest = "POST /osmia.v1.DatabaseService/GetServerInfo HTTP/1.1\r\n" +
+	"Host: osmia\r\n" +
+	"Content-Type: application/json\r\n" +
+	"Content-Length: 2\r\n" +
+	"Expect: 100-continue\r\n" +
+	"\r\n"
+
+func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
+	s := startServer(t)
+	var d net.Dialer
+	held, err := d.DialContext(t.Context(), "tcp", s.addr)
+	if err != nil {
+		t.Fatalf("connect to %s: %v", s.addr, err)
+	}
+	t.Cleanup(func() {
+		if err := held.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := held.Write([]byte(shutdownHeldRequest)); err != nil {
+		t.Fatalf("send the head of a request: %v", err)
+	}
+	br := bufio.NewReader(held)
+	res, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read the answer to the head of the request: %v", err)
+	}
+	if res.StatusCode != http.StatusContinue {
+		t.Fatalf("the answer to the head of the request is %d, want 100", res.StatusCode)
+	}
+
+	if err := s.p.proc.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("send SIGTERM to osmia: %v", err)
+	}
+	shutdownWaitFor(t, s.p, "a log line of server_stopping", func() bool {
+		return slices.ContainsFunc(s.p.logLines(), func(l outputLine) bool { return l.fields["event"] == "server_stopping" })
+	})
+	t.Logf("covers event server_stopping")
+
+	// The server refuses a new connection while a request is in progress.
+	shutdownWaitFor(t, s.p, "the refusal of a new connection", func() bool {
+		conn, err := d.DialContext(t.Context(), "tcp", s.addr)
+		if err != nil {
+			return true
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	})
+	for _, e := range entryPoints {
+		if got := newClient(t, s, e).getServerInfo(t); got.code != connect.CodeUnavailable {
+			t.Errorf("GetServerInfo over %s after SIGTERM = %+v, want UNAVAILABLE", e, got)
+		}
+	}
+	select {
+	case <-s.p.exited:
+		t.Fatalf("osmia exited with %d before the request in progress ended", s.p.wait(t))
+	default:
+	}
+
+	// The request in progress still gets its response.
+	if _, err := held.Write([]byte("{}")); err != nil {
+		t.Fatalf("send the body of the request: %v", err)
+	}
+	res, err = http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read the response of the request in progress: %v", err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	if res.Header.Get("Content-Type") != "application/json" {
+		t.Errorf("the response of the request in progress has the Content-Type %q, want application/json", res.Header.Get("Content-Type"))
+	}
+
+	if code := s.p.wait(t); code != 0 {
+		t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
+	}
+	t.Logf("covers server_exit_code 0")
+	var events []any
+	for _, l := range s.p.logLines() {
+		events = append(events, l.fields["event"])
+	}
+	i := slices.Index(events, any("server_stopping"))
+	if i < 0 || !slices.Equal(events[i:], []any{"server_stopping", "server_stopped"}) {
+		t.Errorf("the log ends with the events %q, want server_stopping and then server_stopped", events)
+	} else {
+		t.Logf("covers event server_stopped")
+	}
+}
+
+func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen on a free port: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := busy.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"unknown flag", []string{"--in-memory", badFlag}},
+		{"port in use", []string{"--in-memory", "--listen", busy.Addr().String()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := startOsmia(t, tc.args, nil)
+			if code := p.wait(t); code != 2 {
+				t.Errorf("osmia exited with %d, want 2", code)
+			} else {
+				t.Logf("covers server_exit_code 2")
+			}
+			lines := p.logLines()
+			if len(lines) != 1 {
+				t.Fatalf("osmia wrote %d log lines, want 1: %q", len(lines), lines)
+			}
+			f := lines[0].fields
+			if f["level"] != "error" || f["event"] != "startup_failed" {
+				t.Errorf("the log line has the level %v and the event %v, want error and startup_failed", f["level"], f["event"])
+			} else {
+				t.Logf("covers event startup_failed")
+			}
+			if e, ok := f["error"].(string); !ok || e == "" {
+				t.Errorf("the line of startup_failed has the error %v, want a string that is not empty", f["error"])
+			}
+		})
+	}
+}
+
+func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
+	ln, path := listenControl(t)
+	addr := freeAddress(t)
+	p := startOsmiaTest(t, []string{"--in-memory", "--listen", addr}, []string{controlEnv + "=" + path})
+	conn := acceptFrom(t, ln, p)
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	r := bufio.NewScanner(conn)
+	for _, req := range []string{`{"op":"defect","name":"serve_twice","on":true}`, `{"op":"resume"}`} {
+		if _, err := conn.Write([]byte(req + "\n")); err != nil {
+			t.Fatalf("send %s: %v", req, err)
+		}
+		if !r.Scan() {
+			t.Fatalf("no response to %s: %v", req, r.Err())
+		}
+		if r.Text() != "{}" {
+			t.Fatalf("the response to %s is %s, want {}", req, r.Text())
+		}
+	}
+
+	if code := p.wait(t); code != 1 {
+		t.Errorf("osmia exited with %d, want 1", code)
+	} else {
+		t.Logf("covers server_exit_code 1")
+	}
+	lines := p.logLines()
+	var bugs []outputLine
+	for _, l := range lines {
+		if l.fields["level"] == "error" {
+			bugs = append(bugs, l)
+		}
+		if l.fields["event"] == "server_stopping" || l.fields["event"] == "server_stopped" {
+			t.Errorf("osmia wrote the line of %v when it stopped itself: %s", l.fields["event"], l.text)
+		}
+	}
+	if len(bugs) != 1 || bugs[0].fields["event"] != "bug_detected" {
+		t.Fatalf("osmia wrote the error lines %q, want 1 line of bug_detected", bugs)
+	}
+	if lines[len(lines)-1].text != bugs[0].text {
+		t.Errorf("the last log line is %s, want the line of bug_detected", lines[len(lines)-1].text)
+	}
+	if e, ok := bugs[0].fields["error"].(string); !ok || e == "" {
+		t.Errorf("the line of bug_detected has the error %v, want a string that is not empty", bugs[0].fields["error"])
+	}
+	t.Logf("covers event bug_detected")
+
+	// The server does not start again by itself.
+	var d net.Dialer
+	if c, err := d.DialContext(t.Context(), "tcp", addr); err == nil {
+		t.Errorf("%s accepts connections after osmia stopped", addr)
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// shutdownWaitFor returns when done reports true. It fails the test when the
+// process p exits and done still reports false, or when the test runs out of time. what says what
+// the test waits for.
+func shutdownWaitFor(t *testing.T, p *process, what string, done func() bool) {
+	t.Helper()
+	for !done() {
+		pause, cancel := context.WithTimeout(t.Context(), retryPause)
+		select {
+		case <-p.exited:
+			cancel()
+			if done() {
+				return
+			}
+			t.Fatalf("osmia exited with %d before %s", p.wait(t), what)
+		case <-pause.Done():
+			cancel()
+		}
+		if t.Context().Err() != nil {
+			t.Fatalf("no %s", what)
+		}
+	}
+}
