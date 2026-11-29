@@ -1,0 +1,10 @@
+name: Feedback
+description: A question or feedback on the design.
+body:
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Question or feedback
+      description: Link to the parts of the design documents that you write about.
+    validations:
+      required: true

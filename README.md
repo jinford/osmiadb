@@ -82,7 +82,7 @@ OsmiaDB is not compatible with PostgreSQL or MySQL clients. You connect with gRP
 
 ## Contributing
 
-OsmiaDB is not ready for code contributions yet. Questions and feedback on the design are welcome in [GitHub Issues](https://github.com/jinford/osmiadb/issues).
+OsmiaDB is not ready for code contributions yet. Questions and feedback on the design are welcome in [GitHub Issues](https://github.com/jinford/osmiadb/issues). The rules for issues are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Name
 
