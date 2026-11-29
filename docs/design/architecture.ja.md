@@ -12,6 +12,7 @@
 | [ルーティング・公平スケジューラ・領域回収（GC）](#ルーティング公平スケジューラ領域回収gc) | 参考 |
 | [バックアップ・復旧・スナップショット統一](#バックアップ復旧スナップショット統一) | 規範 |
 | [不変条件](#不変条件) | 規範 |
+| [技術選定](#技術選定) | 参考 |
 
 * 参考の節には、振る舞いの説明も出てくる（公平な配信、保持の上限など）。振る舞いを定めるのは、各設計書である。食い違う場合は、各設計書が正しい。
 
@@ -131,3 +132,167 @@ Table・セカンダリ索引・Stream セグメント・Consumer の状態・St
 | EL-4 | ログの各行は、JSON として読める。`info` 以上の行は、一覧にある `event` を持つ | [ログ](errors-and-logs.ja.md#ログ) |
 
 検証ハーネスは、障害を注入しながら、並行の更新・対話型トランザクション・一括トランザクション・冪等キーの再送・テナント隔離と `PURGE TENANT`・`EMIT`・公平消費・`SEEK`・`REDRIVE`・cron による合図・Consumer の一時停止・オンラインのスキーマ変更・DML のジョブを回し、この表の不変条件が 1 件も破られないことを確かめ続ける。注入する障害、照合の方法、合格の基準、作る時期は、[ロードマップ](../roadmap.ja.md#検証ハーネス)にある。新しく機能を追加するときは、その機能の不変条件をこの表に足し、検証ハーネスに加える。
+
+## 技術選定
+
+位置づけ：参考
+
+この節は、実装に使う言語、主要な部品、最初の公式 SDK の言語の選定結果と、その理由、およびリポジトリの構成を示す。選ぶ条件には、[設計原則](../principles.ja.md)と、ディスク、時計、ネットワークをテストから差し替えられることを含める。
+
+### 実装言語と最初の公式 SDK
+
+| 対象 | 選定 | 主な理由 |
+| --- | --- | --- |
+| **サーバー・CLI・検査基盤** | **Go 1.27**（`go.mod` の `toolchain` でパッチ版まで固定。`CGO_ENABLED=0`） | サーバーと CLI を 1 つの静的バイナリにまとめやすい（[起動と設定](operations.ja.md#起動と設定)）。単一ポートでの gRPC / Connect 多重化、Pure Go のソート済み KV、Raft、AWS SDK の基盤が揃っている。標準ライブラリに `encoding/json/jsontext`、`uuid`、`log/slog`、`http.Protocols`（`h2c`）、`testing/synctest`、`unicode` があり、外部依存を抑えられる |
+| **最初の公式 SDK** | **Go**（`sdk/go`） | サーバーとツールチェーンを共有でき、検証ハーネスへそのまま組み込める |
+
+* Unicode のデータの版は、Go の版で決まる（`unicode.Version`）。そのため、Go の版を上げることは、組み込みのデータの版を変えることとして扱う（[組み込みのデータ](operations.ja.md#組み込みのデータ)）。Go の版は、リリースのときだけ上げる。
+* `CGO_ENABLED=0` では、Pebble の zstd 圧縮は Pure Go の実装になる。cgo の実装より遅いので、圧縮の方式は性能を測ってから決める。
+
+Go の型検査では防げない誤りを抑えるため、CI の静的解析で次を強制する。
+
+* エラーの無視（`errcheck`、`errorlint`）と、列挙の型の分岐漏れ（`exhaustive`）を禁止する。
+* `internal/statemachine` から、`os`、`net`、`runtime`、`math/rand`、`math/rand/v2`、`crypto/rand` を参照することを禁止する（`depguard`）。
+* 時計の抽象を通さない時刻の取得と待ち（`time.Now`、`time.Since`、`time.Until`、`time.After`、`time.AfterFunc`、`time.NewTimer`、`time.NewTicker`、`time.Tick`、`time.Sleep`）と、`fmt.Print*` を禁止する（`forbidigo`）。`time.Time` と `time.Duration` の型は使ってよい。
+* `internal/statemachine` で、UUID の生成（`uuid.New*`）を禁止する（`forbidigo`）。生成はリーダーの前処理で行う。
+* `internal/statemachine` で、`map` の巡回順に依存する処理、goroutine の起動、`select` を禁止する。`map` を巡回するときは、キーを並べ替えてから巡回する。Go の `map` の巡回順と `select` の選択は実行ごとに変わり、`golangci-lint` の既存の検査では防げないため、自作の analyzer（`tools/detcheck`）で検査する。
+* パッケージの依存方向は、自作の検査（`tools/archcheck`）で強制する。`go list -deps` の結果を、[ディレクトリ構成](#ディレクトリ構成)の依存方向と照合する。`depguard` は許可と禁止の一覧であり、層の方向を表しにくいためである。
+
+### 主要な部品
+
+| 部品 | 選定 | 理由と設計方針 |
+| --- | --- | --- |
+| **SQL のパーサ** | **自作**（字句解析器＋再帰下降＋Pratt パーサ） | OLTP に絞った構文、[予約語](sql.ja.md#予約語)、`EMIT` や `TENANT BY` などの独自の文、リテラル値をエラー文面に書かない規則（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）をそのまま実装できる。既存の OSS SQL パーサは他 DB の方言が大きく、予約語やエラー処理で衝突する |
+| **ソート済みの KV**（Table / State 層） | 内部の `KVStore` 抽象 ＋ **`github.com/cockroachdb/pebble/v2`**（将来自作 LSM-Tree へ差し替え可） | Pure Go で OLTP の実績があり、範囲削除（`PURGE TENANT` 用）、ハードリンクによる静止点（`Checkpoint`）、VFS の差し替え、大きな値の分離を備える。永続化は Log Layer の単一 WAL が担うため、Pebble 側は `DisableWAL: true` とする |
+| **大容量値の分離** | **Pebble の値の分離**（`ValueSeparationPolicy`） | 閾値（目安 16 KiB）を超える値を、Pebble が blob ファイルへ分離する。大きな値はコンパクションで書き直されず、[行の上限](limits.ja.md#大きさと時間の上限)いっぱいの行でもコンパクションと GC を圧迫しない。blob ファイルは Pebble の一部なので、チェックポイントと復旧で別の系統として扱わなくてよい。この機能は Pebble では Experimental であり、カラム形式のブロックを使うフォーマットの版を要する。使うフォーマットの版は固定する。足りないと分かった場合に限り、`KVStore` の外側に自作の `BlobStore` を足す |
+| **Log Layer と Raft** | 単一 WAL（グループコミット・同期 `fsync`・CRC32C）は**自作**。高可用性構成は **`go.etcd.io/raft/v3`** | `etcd/raft` はネットワークとストレージを持たない純粋なステートマシン実装であり、[レイヤ分離](#レイヤ分離と決定論的ステートマシン境界)にそのまま収まる。`ReadIndex`、リーダー移譲、Learner 経由のメンバー変更に対応する。ノード間通信は mTLS 付き gRPC とする。Raft ログの保存とスナップショットの転送は、[Raft の Log Layer](#raft-の-log-layer) にある |
+| **Stream 層** | **自作**（`.seg` セグメント＋疎索引＋順不同 `ACK` 回収・コンパクション） | OS ページキャッシュの活用と、VFS 経由の `Fadvise(DONTNEED)`、セグメント単位の回収とブロックコンパクションを仕様どおりに制御する。`Fadvise` は Linux では `golang.org/x/sys/unix` を使い、それ以外の OS では何もしない。何もしなくても、変わるのはキャッシュの効率だけである |
+| **gRPC と Connect** | **`buf`** ＋ **`google.golang.org/protobuf`** ＋ **`connectrpc.com/connect`** ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz` をすべて受けられる（[エンドポイントと認証](operations.ja.md#エンドポイントと認証)）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、[リクエストと応答の上限](limits.ja.md#大きさと時間の上限)に、エンコードの余白を足した値に設定する |
+
+### Raft の Log Layer
+
+* **Raft ログの保存：** `etcd/raft` の `Storage` は、自作の Raft ログで実装する。Raft ログは、単一 WAL と同じセグメントの形式、CRC32C、グループコミット、同期 `fsync` の実装を共有する。違いは、まだ確定していない末尾を切り詰めて書き直せることと、`HardState` を保存することである。単一 WAL は確定したエントリだけを追記するので、この 2 つを持たない。
+* **スナップショットの転送：** `raftpb.Snapshot.Data` はメモリ上のバイト列なので、統一スナップショットの本体を入れない。`Data` には、スナップショットの `LSN`、ファイルの一覧、各ファイルの大きさとチェックサムだけを入れる。ファイルの本体は、ノード間の gRPC ストリームで塊に分けて送る。受け取る側は、一時ディレクトリに受けてチェックサムを確かめてから、状態を置き換える。
+* **大きなエントリ：** `MaxSizePerMsg`、`MaxCommittedSizePerReady`、`MaxUncommittedEntriesSize` は、[トランザクションの書き込みの上限](limits.ja.md#大きさと時間の上限)を持つエントリが 1 つで通る値に設定する。
+* **WAL のアーカイブ：** 高可用性構成では、リーダーが確定したエントリだけをアーカイブする（[バックアップとアップグレード](high-availability.ja.md#バックアップとアップグレード)）。
+
+### 整合性・性能・運用を支える内部設計と周辺部品
+
+* **適用の冪等性：** State Machine への適用は、絶対値の書き込み（キーへの値の Put と Delete、セグメントの決まった位置への追記）だけで行う。今の値に足す形の適用（カウンタの加算など）は使わない。カウンタ、未完了の数、処理中の数、採番の値は、リーダーが計算した結果の値をエントリに入れる。復旧のとき、Pebble の状態がチェックポイントより先に進んでいても、再適用で正しい状態に戻すためである。Recording VFS による復旧の総当たりで、この性質を検証する。
+* **2 系統ストレージのチェックポイントと復旧：** Pebble の自動フラッシュは、いつでも起こる。そのため、Pebble の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → Pebble のフラッシュ → `checkpoint.meta`（`checkpoint_lsn` と各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。Pebble の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。Pebble の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。
+* **配信状態と時間駆動遷移の永続化：** リーダーが替わっても `receipt` と `ack_wait` を引き継ぐため（[リーダーが替わるとき](high-availability.ja.md#リーダーが替わるとき)）、配信、`EXTEND`、期限切れ、時刻指定イベントの可視化、cron の合図も、グループコミットに乗る確定エントリとして Log Layer を通す。
+* **Stream の回収とスナップショット：** `Query` とトランザクションは、スナップショットを保持している間、その時点のイベントを読む。そのため、`ACK` による `unlink`、`max_age` による削除、ブロックコンパクションで消すデータは、それより古い `LSN` のスナップショットがすべて解放されるまで、ディスクに残す。待つ時間は、長くても[スナップショットを保持できる時間](limits.ja.md#大きさと時間の上限)までである。
+* **内部シリアライズ（前方互換と順序保存）：** KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。
+* **競合検証（OCC）：** `github.com/tidwall/btree/v2` で、直近の確定書き込みの履歴（`CommitHistory`）を保持する。
+  * 履歴には、[競合の条件](transactions.ja.md#競合の条件)が書き込みとして数えるものをすべて入れる。Table と索引のキー、Stream のイベントが足される・消える・見えるようになる範囲、`NAMED` の名前、定義の変更である。
+  * 履歴は、生きている最古のスナップショットより後の分を、キーの粒度のまま保持する。粗い区間へ畳み込まない。畳み込むと、競合の条件にない競合が起き、テナントが異なる `TENANT BY` のテーブルどうしの競合も起きるためである。
+  * 保持する期間は、[スナップショットを保持できる時間](limits.ja.md#大きさと時間の上限)で上限が決まる。履歴がメモリの予算を超えた場合は、古い部分を VFS 上の一時領域へ退避し、検証のときに読み出す。
+* **大容量行とメモリの予算管理：** 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、`GOMEMLIMIT` は OS ページキャッシュ用に余白を残して設定する。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。
+* **書き込みの帯域：** 大きな値は、WAL に 1 回、Pebble のフラッシュで blob ファイルに 1 回、合わせて 2 回書く。[トランザクションの書き込みの上限](limits.ja.md#大きさと時間の上限)が見積もる待ち時間は WAL の直列の書き込みだけだが、フラッシュも同じディスクの帯域を使う。フラッシュとコンパクションの I/O は、Pebble の速度の制限で WAL の書き込みを圧迫しないように抑える。
+* **型・組み込みデータ・`cron`：**
+  * `DECIMAL(38, s)` は `github.com/cockroachdb/apd/v3` を使う（128 ビット相当の 0 alloc 経路と、38 桁乗除の中間精度を安全に扱うため）。文字列構文と桁の規則は薄いラッパーで検証する。
+  * `JSON` は標準 `encoding/json/jsontext` の `Decoder` / `Encoder` で厳密検証・重複キー拒否・孤立サロゲート拒否・最小エスケープを行う。数値の元の表記とキーの UTF-8 バイト順を守るため、`Canonicalize()` は使わない。
+  * `UUID` は標準 `uuid` を基底型・`uuidv4()`・出力・比較に使い、小文字 36 文字の厳密パースと、単調なリーダー時計に連動する `uuidv7()` 生成だけを薄いヘルパーで持つ。標準の `uuid.Parse` は波括弧、`urn:uuid:`、ハイフンなしの形も受け付けるので、パースの前に形を確かめる。
+  * IANA Time Zone Database（`zoneinfo.zip` と版番号）は `internal/tzdata/` に同梱して `//go:embed` で組み込む。`time.Time.ZoneBounds()` を使った共通のローカル時刻解決ヘルパーを置き、`TIMESTAMP`、`DATE` 変換、`cron` の夏時間規則を統一して扱う。`cron` のパーサとスケジュール計算はビットマスク表現で自作する。
+* **認証・観測・バックアップ・CLI：**
+  * JWT / JWKS：`github.com/lestrrat-go/jwx/v4` のコア（`jwk`、`jws`、`jwt`。`jwt.WithClock` で時計を注入）と、`golang.org/x/sync/singleflight` を使った自前 JWKS キャッシュ。
+  * 監視・ログ：`github.com/prometheus/client_golang`（独自 `Registry` で仕様外の指標を出さない）と、標準 `log/slog` の専用ラッパー。
+  * バックアップ：`github.com/aws/aws-sdk-go-v2`（`config` と `service/s3`）およびローカル `file://` を共通の `BackupStore` で抽象化する。
+  * CLI・設定：`github.com/spf13/cobra`、`github.com/pelletier/go-toml/v2`（`DisallowUnknownFields`）＋自前設定ローダー、`github.com/reeflective/readline`、`github.com/mattn/go-runewidth`。
+* **依存の管理：** CI で、すべての依存のライセンスを許可の一覧と照合する。リリースのときに、SBOM を作ってバイナリに添える。
+
+### テストでの差し替えと検査基盤
+
+テスト専用のビルドは、Go のビルドタグ（`//go:build osmiatest`）で分離する。障害注入の口、場面カウンタ、欠陥スイッチはリリースするバイナリに含めず、公開 RPC にも足さない。外部プロセスからの操作には、`osmiatest` ビルド時だけ開く制御用の Unix ドメインソケットを使う。
+
+* **ディスクの差し替え：** WAL、Raft ログ、Pebble（`pebble/vfs.FS` アダプタ経由）、Stream、一時ファイル、`Statfs` のすべてを共通の `VFS` インターフェースに通す。通常 OS、`--in-memory` 用のメモリ実装、障害注入と空き容量操作、すべての `Write` / `Sync` 境目を記録して復旧を総当たりする Recording VFS を切り替えられる。Recording VFS は、`fsync` していない書き込みの消失、書きかけの書き込み、ディレクトリの `fsync` 前のファイルの作成と名前の変更の消失を再現する。
+* **時計の差し替え：** すべての時刻参照を `Clock` インターフェースに集約する。`--in-memory` の仮想時計と、ディスク永続・高可用性構成への時計注入の両方に対応する。
+* **ネットワークの差し替え：** Raft ノード間通信（gRPC のダイヤラとリスナ）、S3 バックアップ（`http.RoundTripper`）、JWKS 取得のすべてで、切断・遅延・分断を注入できる。
+* **ファズテスト：** SQL のパーサ、`JSON`・`DECIMAL`・`UUID`・`TIMESTAMP` のパース、`cron` のパーサ、WAL とセグメントの読み込みに、Go 標準のファズテストを置く。見つかった入力は、テストデータとして残す。
+* **検査ツールと外部基準：** 文書の検査・規則の台帳・網羅の検査は Go と `github.com/yuin/goldmark` で実装する。独立したテスト用基準として、10 進数には Go 標準 `math/big.Rat`、JSON には公開テスト集を使う。Unicode には、`unicode.Version` と同じ版の Unicode Character Database のファイル（`test/testdata/ucd/`）を使う。タイムゾーンには、`internal/tzdata/` に同梱したデータの元ファイルを使う。
+* **SDK の契約テスト：** `spec/sdk-contract/` には、言語に依存しない形（入力、サーバーの応答、期待する SDK の振る舞い）でケースを置く。Go の実行器は `test/sdkcontract/` に置く。2 つ目以降の言語の SDK は、同じケースを自分の言語の実行器で流す。
+
+### 定義ファイル
+
+[定義ファイルを正本にする一覧](../roadmap.ja.md#定義ファイルを正本にする一覧)は、言語に依存しない定義ファイルに書き、そこから各言語のコードと設計書の表を生成する。定義ファイルの形には、API と同じ Protobuf を使う。スキーマを `.proto` のメッセージで書き、データを Protobuf のテキスト形式（`.txtpb`）で書く。`osmia.v1` だけは、`.proto` ファイルそのものを定義とする。
+
+```text
+proto/osmia/defs/v1/<一覧>.proto  # スキーマ（項目の型）
+defs/<一覧>.txtpb                 # データ（項目の並び）
+        │
+        └─ tools/defgen（読み込み → 検証 → 生成）
+              ├──▶ サーバーの Go のコード（internal/…/zz_generated.go）
+              ├──▶ 公式 SDK のコード（api/go/…/zz_generated.go。他の言語の SDK も同じ）
+              └──▶ 設計書の生成した範囲（.ja.md と .md）
+```
+
+* **Protobuf を選ぶ理由：** 新しい形式も依存も増えない。読み込みには、API のためにすでに依存している `google.golang.org/protobuf/encoding/prototext` を使う。列挙、真偽値、整数は、スキーマの型どおりにしか読めず、知らないフィールドはエラーになる。そのため、別のスキーマ言語も、その検証ライブラリも要らない。スキーマには、API と同じく `buf lint` が効く。API と定義を、1 つの仕組みで扱える（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+  * YAML は選ばない。暗黙の型変換があり、スキーマを別に持つ必要があるためである。TOML と JSON も、スキーマを別に持つ必要がある。CUE は、広く使われておらず、覚えることと依存が増える。
+* **定義ファイル：** 一覧ごとに、スキーマの `.proto` と、データの `.txtpb` を 1 つずつ置く。データは、項目を表の行の順に並べる。`.txtpb` の先頭には、`# proto-file:` と `# proto-message:` のコメントで、スキーマを示す。エディタは、これを見て補完と検査を行う。
+  * 定義のスキーマは、公開 API ではない。そのため、`osmia.v1` とは別のパッケージ（`osmia.defs.v1`）に置き、Go のコードは `internal/gen` に生成する。
+* **生成：** `tools/defgen` が、すべての出力を生成する。検証を 1 か所にまとめるため、生成の道具は 1 つだけにする。
+  * 生成する前に、型で表せない規則を確かめる。名前が一意であること、一覧どうしの参照（`reason` が使う `metadata` の項目など）が解決すること、一覧の全体に当てはまる規則（指標の名前の付け方、1 つの `reason` を常に同じ gRPC コードで返すこと、など）である。従わない場合は、何も生成しない。
+  * 生成したコードは、リポジトリに入れる。`go build` だけでビルドできるようにするためである。CI は、生成し直した結果に差分がないことを確かめる。
+  * 設計書では、生成した範囲の始まりと終わりを、HTML のコメントの印で示す。表の見出しの行は、設計書の言語で人が書き、`tools/defgen` は見出しの下の行だけを書き直す。日本語版と英語版の行は、同じ内容になる。
+* **公式 SDK：** 公式 SDK が使う一覧（`reason`、gRPC コードとの対応、やり直しの分類、`metadata` の項目）は、SDK 用のコードにも生成する。Go の SDK には `api/go` に生成する。他の言語の SDK を作るときは、`tools/defgen` に、その言語の出力を足す。どの SDK も、やり直しの判断を、生成したコードだけで行い、手で分岐を書かない。
+* **定義にない項目を出せない構造：** 生成した Go のコードは、項目を、外のパッケージから値を作れない型で持つ。外のパッケージが作れるのはゼロ値だけであり、ゼロ値はどの関数も受け付けない。
+  * `event` は、項目ごとに生成した関数でだけログに書ける。関数の引数は、その `event` のフィールドだけである。
+  * 指標は、生成したコードだけが、独自 `Registry` に登録できる。
+  * RPC、CLI のコマンド、システムビューのように実装を結び付ける項目は、生成したインターフェースを実装して結び付ける。実装していない項目は、`UNIMPLEMENTED` を返す、生成した `Unimplemented` の型を埋め込んで満たす（gRPC の Go のコードと同じ形である）。網羅の検査は、`Unimplemented` から来たメソッドを、実装にない項目として数える。
+* **文：** 定義ファイルの文は英語で書く（[AGENTS.md](../../AGENTS.md)）。同じ文を、プログラムの出力にもそのまま使う。指標の文は `/metrics` の `# HELP` に、フラグと CLI のコマンドの文は `--help` に出る。
+* **仕様へのリンク：** 定義ファイルの文は、仕様の節を参照しない（[AGENTS.md](../../AGENTS.md)）。表の中にあるリンクは、定義ファイルに移すとき、生成した範囲の外の本文へ移す。
+* **承認：** `defs/` と `proto/` を変えることは、設計書を変えることである。`.github/CODEOWNERS` で、この 2 つのディレクトリの変更に、メンテナーのレビューを必須にする。レビューでは、生成し直した表の差分を見る。
+* **Protobuf の互換性：** `buf breaking` で、直前のリリースの定義と比べ、`osmia.v1` に追加だけを行っていることを確かめる（[互換性](operations.ja.md#互換性)）。
+
+### ディレクトリ構成
+
+```text
+osmiadb/
+├── go.mod                          # サーバー・CLI・検査基盤のモジュール
+├── go.work                         # 開発用。本体・api/go・sdk/go の 3 モジュールを束ねる
+├── buf.yaml / buf.gen.yaml         # Protobuf 定義の管理とコード生成（公開 API は api/go、内部用は internal/gen）
+├── .golangci.yml                   # 静的解析ルール（depguard / forbidigo / errcheck / exhaustive）
+├── .github/CODEOWNERS              # defs/ と proto/ の変更にメンテナーのレビューを必須にする
+├── Makefile                        # ビルド・検査・完了判定コマンドの窓口
+├── docs/                           # 設計書（仕様の正本。生成した範囲の正本は defs/ と proto/）
+├── defs/                           # 定義ファイルのデータ（一覧ごとの .txtpb）
+├── proto/
+│   ├── osmia/v1/                   # 公開 API 定義
+│   ├── osmia/defs/v1/              # 定義ファイルのスキーマ
+│   └── internal/v1/                # 内部永続化用（WAL / Catalog / Snapshot / Raft RPC）
+├── api/go/                         # 公開 osmia.v1 と、SDK が使う一覧の生成コード（独立 go.mod）
+├── cmd/osmia/                      # 単一バイナリ entrypoint（サーバー / CLI）
+├── internal/
+│   ├── gen/                        # buf 生成コード（internalv1 / defsv1）
+│   ├── vfs/                        # VFS 抽象（OS / Mem / Fault / Recording）＋ Statfs / Flock / Fadvise
+│   ├── clock/                      # Clock 抽象（単調 LeaderClock / VirtualClock / 注入時計）
+│   ├── testctl/                    # //go:build osmiatest の制御ソケット・場面カウンタ・欠陥スイッチ
+│   ├── dberr/                      # AIP-193 reason・metadata・上限・秘密非混入ガード
+│   ├── logging/                    # slog JSON ラッパー（event 定数制約・監査ログ）
+│   ├── metrics/                    # 独自 Prometheus Registry
+│   ├── tzdata/                     # //go:embed する zoneinfo.zip・version.txt・共通ローカル時刻解決
+│   ├── types/                      # 型・apd DECIMAL・jsontext JSON・厳密 UUID+v7・順序保存エンコード
+│   ├── cron/                       # ビットマスク cron パーサ・DST 対応スケジュール計算
+│   ├── sql/                        # lexer / ast / parser / plan / eval
+│   ├── loglayer/                   # Log Layer インターフェース ＋ wal / mem / raft
+│   ├── storage/                    # kv（Pebble v2・値の分離）/ stream / checkpoint（checkpoint.meta）
+│   ├── statemachine/               # 決定論的ステートマシン（os / net / rand / 時刻の取得を禁止）
+│   ├── engine/                     # tx / commithistory / scheduler / jobs / auth
+│   ├── backup/                     # BackupStore（S3/R2 + file://）・WAL アーカイブ・PITR 復元
+│   ├── server/                     # 単一ポート HTTP/gRPC/Connect 多重化・TestService
+│   ├── cli/                        # サブコマンド群
+│   └── config/                     # 設定の読み込みと検証（TOML は DisallowUnknownFields）
+├── sdk/go/                         # 公式 Go SDK（独立 go.mod、package osmiadb、driver/）
+├── spec/                           # 検証の基準データ（ledger.toml / compat/ / sdk-contract/）
+├── tools/                          # 生成と検査のコマンド（defgen / doccheck / specaudit / compatcheck / archcheck / detcheck）
+└── test/                           # conformance / harness / scale / sdkcontract / testdata
+```
+
+* 公開 `osmia.v1` の生成コードは、`api/go` の 1 か所だけに置く。サーバーと `sdk/go` は、どちらも `api/go` に依存する。同じ proto の型を 2 か所に生成すると、両方を読み込むプロセス（検証ハーネスなど）で、型の登録が衝突して起動に失敗するためである。
+* `sdk/go` は独立した `go.mod` とし、利用者のアプリへサーバー側の依存を引き込まない。開発中は `go.work` で 3 つのモジュールを束ね、`replace` は使わない。リリースでは、`api/go` を先にタグ付けし、本体と `sdk/go` はそのタグを参照する。
+* `internal/` の依存方向は、次のとおりとする。`tools/archcheck` で強制する。
+  * `server` / `cli` → `engine` / `backup` / `config` → `loglayer` / `statemachine` → `storage` → `types` / `vfs`
+  * `engine` は、`sql` と `cron` を使う。`sql` と `cron` は、`types` と `tzdata` を使う。
+  * `statemachine` は、`sql`、`engine`、`loglayer` を使わない。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。
+  * `vfs`、`clock`、`dberr`、`logging`、`metrics`、`tzdata` は、どの層からも使える。これらは、`internal/` の他のパッケージを使わない。
+  * `testctl` は、`osmiatest` のビルドタグを付けたファイルからだけ使う。
