@@ -3,7 +3,12 @@ package conformance
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -62,8 +67,19 @@ type outcome struct {
 }
 
 // record returns the outcome of a call of method that returned res and err.
-// It fails the test when err is not an error of the RPC protocol.
+// When t runs in a combination of a scenario, record also adds the outcome to
+// the outcomes of that combination. It fails the test when err is not an
+// error of the RPC protocol.
 func record(t *testing.T, method string, res proto.Message, err error) outcome {
+	t.Helper()
+	o := outcomeOf(t, method, res, err)
+	outcomes.add(t, o)
+	return o
+}
+
+// outcomeOf returns the outcome of a call of method that returned res and
+// err.
+func outcomeOf(t *testing.T, method string, res proto.Message, err error) outcome {
 	t.Helper()
 	o := outcome{method: method}
 	if err == nil {
@@ -96,9 +112,177 @@ func record(t *testing.T, method string, res proto.Message, err error) outcome {
 	return o
 }
 
+// equal reports whether o and p are the same outcome.
+func (o outcome) equal(p outcome) bool {
+	return o.method == p.method && o.response == p.response && o.code == p.code &&
+		o.reason == p.reason && maps.Equal(o.metadata, p.metadata)
+}
+
+// String returns the outcome in a form for the messages of the tests.
+func (o outcome) String() string {
+	if o.code == 0 {
+		return fmt.Sprintf("%s: %s", o.method, o.response)
+	}
+	return fmt.Sprintf("%s: code %s, reason %q, metadata %v", o.method, o.code, o.reason, o.metadata)
+}
+
+// outcomes holds the outcomes that the running combinations of scenarios
+// record, by the name of the subtest of each combination.
+var outcomes = &outcomeRecords{byTest: map[string]*[]outcome{}}
+
+// outcomeRecords holds the outcomes of each running combination.
+type outcomeRecords struct {
+	mu     sync.Mutex
+	byTest map[string]*[]outcome
+}
+
+// collect starts to collect the outcomes that t and its subtests record. It
+// returns the slice that the outcomes go to. The collection stops when t
+// ends.
+func (r *outcomeRecords) collect(t *testing.T) *[]outcome {
+	t.Helper()
+	got := new([]outcome)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.byTest[t.Name()] = got
+	t.Cleanup(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.byTest, t.Name())
+	})
+	return got
+}
+
+// add adds o to the outcomes of the nearest test that collects outcomes: t,
+// or the test that t is a subtest of. It does nothing when no such test
+// collects outcomes.
+func (r *outcomeRecords) add(t *testing.T, o outcome) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	name := t.Name()
+	for {
+		if got, ok := r.byTest[name]; ok {
+			*got = append(*got, o)
+			return
+		}
+		i := strings.LastIndex(name, "/")
+		if i < 0 {
+			return
+		}
+		name = name[:i]
+	}
+}
+
+// entryComparison compares the outcomes of the combinations of one scenario
+// that differ only in the entry point. It fails the test of the scenario when
+// two such combinations give different outcomes.
+type entryComparison struct {
+	mu      sync.Mutex
+	results map[combination]entryResult
+}
+
+// entryResult is what one combination of a scenario recorded.
+type entryResult struct {
+	outcomes []outcome
+	skipped  bool
+}
+
+// compareEntryPoints returns an entryComparison for the scenario that t
+// runs. It compares the outcomes when t ends, after every subtest of t has
+// ended.
+func compareEntryPoints(t *testing.T) *entryComparison {
+	t.Helper()
+	ec := &entryComparison{results: map[combination]entryResult{}}
+	t.Cleanup(func() { ec.check(t) })
+	return ec
+}
+
+// track collects the outcomes that t records while it runs the combination
+// c. It does nothing when the entry point axis does not apply to c.
+func (ec *entryComparison) track(t *testing.T, c combination) {
+	t.Helper()
+	if c.entryPoint == "" {
+		return
+	}
+	got := outcomes.collect(t)
+	t.Cleanup(func() {
+		ec.mu.Lock()
+		defer ec.mu.Unlock()
+		ec.results[c] = entryResult{outcomes: slices.Clone(*got), skipped: t.Skipped()}
+	})
+}
+
+// check fails t when two combinations that differ only in the entry point
+// gave different outcomes. It compares each entry point with the first one,
+// in the order of entryPoints. It does not compare a combination that was
+// skipped.
+func (ec *entryComparison) check(t *testing.T) {
+	t.Helper()
+	ec.mu.Lock()
+	defer ec.mu.Unlock()
+	groups := map[combination][]combination{}
+	for c, r := range ec.results {
+		if r.skipped {
+			continue
+		}
+		key := c
+		key.entryPoint = ""
+		groups[key] = append(groups[key], c)
+	}
+	for _, key := range slices.SortedFunc(maps.Keys(groups), byName) {
+		g := groups[key]
+		slices.SortFunc(g, func(a, b combination) int {
+			return slices.Index(entryPoints, a.entryPoint) - slices.Index(entryPoints, b.entryPoint)
+		})
+		for _, c := range g[1:] {
+			if diff := outcomeDiff(ec.results[g[0]].outcomes, ec.results[c].outcomes); diff != "" {
+				t.Errorf("%s and %s give different outcomes: %s", g[0].name(), c.name(), diff)
+			}
+		}
+	}
+}
+
+// byName orders combinations by their names.
+func byName(a, b combination) int { return strings.Compare(a.name(), b.name()) }
+
+// outcomeDiff describes the first difference between the outcomes a and b.
+// It returns "" when they are the same.
+func outcomeDiff(a, b []outcome) string {
+	for i := range min(len(a), len(b)) {
+		if !a[i].equal(b[i]) {
+			return fmt.Sprintf("call %d is {%v} and {%v}", i+1, a[i], b[i])
+		}
+	}
+	if len(a) != len(b) {
+		return fmt.Sprintf("%d calls and %d calls", len(a), len(b))
+	}
+	return ""
+}
+
 // getServerInfo calls GetServerInfo.
 func (c *client) getServerInfo(t *testing.T) outcome {
 	t.Helper()
 	res, err := c.db.GetServerInfo(t.Context(), &osmiav1.GetServerInfoRequest{})
 	return record(t, "GetServerInfo", res, err)
+}
+
+// executeTx calls ExecuteTx with req.
+func (c *client) executeTx(t *testing.T, req *osmiav1.ExecuteTxRequest) outcome {
+	t.Helper()
+	res, err := c.db.ExecuteTx(t.Context(), req)
+	return record(t, "ExecuteTx", res, err)
+}
+
+// settle calls Settle with req.
+func (c *client) settle(t *testing.T, req *osmiav1.SettleRequest) outcome {
+	t.Helper()
+	res, err := c.db.Settle(t.Context(), req)
+	return record(t, "Settle", res, err)
+}
+
+// control calls Control with req.
+func (c *client) control(t *testing.T, req *osmiav1.ControlRequest) outcome {
+	t.Helper()
+	res, err := c.db.Control(t.Context(), req)
+	return record(t, "Control", res, err)
 }

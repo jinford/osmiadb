@@ -2,9 +2,26 @@
 // features that clients can use.
 package version
 
-// String returns the version of this build. It returns "", because this
-// build does not record a version.
-func String() string { return "" }
+// version is the version of a release build. The release build sets it at
+// build time with
+//
+//	-ldflags "-X github.com/jinford/osmiadb/internal/version.version=<version>"
+//
+// Any other build leaves it empty.
+var version string
+
+// unreleased is the version of a build that did not get a version at build
+// time.
+const unreleased = "0.0"
+
+// String returns the version of this build: the version that the build got
+// at build time, or "0.0" when it got none.
+func String() string {
+	if version == "" {
+		return unreleased
+	}
+	return version
+}
 
 // FeatureLevel returns the level of the finalized features. It returns 0,
 // because this build has no finalized features.

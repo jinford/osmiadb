@@ -9,6 +9,7 @@
 //	go run ./tools/specaudit lists [-root DIR]
 //	go run ./tools/specaudit write [-root DIR]
 //	go run ./tools/specaudit check -milestone N [-test-results FILE] [-root DIR]
+//	go run ./tools/specaudit coverage -milestone N [-scope FILE] [-test-results FILE] [-root DIR]
 //
 // lists prints the items of every list, and fails when a list yields no
 // items. It does not compare the items with the implementation and the
@@ -25,6 +26,17 @@
 // milestone, every invariant mark names a defined invariant, and every test
 // that a test mark names passed in FILE, the output of "go test -json".
 //
+// coverage checks the list items against the implementation and the
+// conformance tests. FILE of -scope gives the milestone from which each item
+// is checked, and FILE of -test-results is the output of "go test -json" of
+// the conformance tests. Both are needed for a milestone after 0, which can
+// have items in its scope. Each item in the scope of milestone N must be in
+// the implementation, and a conformance test that passed must cover it. For
+// every milestone, every item must have its generated identifier, and the
+// code must not be able to return a reason, a log line at info or higher, or
+// an RPC field that no list has. The package coverage says how the check
+// finds each of these.
+//
 // The exit code is 0 on success, 1 when a check fails, and 2 when the
 // arguments are not valid.
 package main
@@ -39,6 +51,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jinford/osmiadb/tools/specaudit/internal/coverage"
 	"github.com/jinford/osmiadb/tools/specaudit/internal/ledger"
 	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
 )
@@ -52,7 +65,8 @@ const (
 const usage = `usage:
   specaudit lists [-root DIR]
   specaudit write [-root DIR]
-  specaudit check -milestone N [-test-results FILE] [-root DIR]`
+  specaudit check -milestone N [-test-results FILE] [-root DIR]
+  specaudit coverage -milestone N [-scope FILE] [-test-results FILE] [-root DIR]`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -111,6 +125,22 @@ func dispatch(args []string, stdout, stderr *printer) error {
 			return fmt.Errorf("%w: check needs -milestone with a number of 0 or more", errUsage)
 		}
 		return runCheck(*root, *milestone, *results, stdout, stderr)
+	case "coverage":
+		milestone := fs.Int("milestone", -1, "the milestone to judge")
+		scope := fs.String("scope", "", "the file that gives the milestone of each list item")
+		results := fs.String("test-results", "", "the output of go test -json of the conformance tests")
+		if err := parse(fs, args[1:]); err != nil {
+			return err
+		}
+		switch {
+		case *milestone < 0:
+			return fmt.Errorf("%w: coverage needs -milestone with a number of 0 or more", errUsage)
+		case *milestone > 0 && *scope == "":
+			return fmt.Errorf("%w: coverage of milestone %d needs -scope", errUsage, *milestone)
+		case *milestone > 0 && *results == "":
+			return fmt.Errorf("%w: coverage of milestone %d needs -test-results", errUsage, *milestone)
+		}
+		return runCoverage(*root, *milestone, *scope, *results, stdout, stderr)
 	}
 	return fmt.Errorf("%w: unknown command %q", errUsage, args[0])
 }
@@ -342,4 +372,64 @@ func reportStale(old, merged, dropped []ledger.Item, stderr *printer) {
 
 func id(it ledger.Item) string {
 	return it.File + "\x00" + strings.Join(it.Section, "\x00") + "\x00" + string(it.Kind) + "\x00" + it.Hash
+}
+
+func runCoverage(root string, milestone int, scopeFile, resultsFile string, stdout, stderr *printer) error {
+	all, err := lists.Extract(root)
+	if err != nil {
+		return fmt.Errorf("extract the lists: %w", err)
+	}
+	in := coverage.Input{Milestone: milestone}
+	for _, l := range all {
+		in.Items = append(in.Items, l.Items...)
+	}
+	if scopeFile != "" {
+		if in.Scope, err = readFileWith(scopeFile, "the scope", coverage.ReadScope); err != nil {
+			return err
+		}
+	}
+	if in.Impl, err = coverage.Load(root, in.Items); err != nil {
+		return err
+	}
+	if resultsFile != "" {
+		read := func(r io.Reader) (*coverage.Results, error) {
+			return coverage.ReadResults(r, in.Impl.ConformancePackage())
+		}
+		if in.Results, err = readFileWith(resultsFile, "the test results", read); err != nil {
+			return err
+		}
+	}
+	problems := in.Judge()
+	for _, p := range problems {
+		stderr.printf("specaudit: %s\n", p)
+	}
+	for _, at := range in.Impl.Unimplemented {
+		stdout.printf("%s: returns UNIMPLEMENTED with no reason, which only an intermediate version may do\n", at)
+	}
+	if stderr.err != nil {
+		return stderr.err
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the list items do not pass the coverage check of milestone %d: %d problems", milestone, len(problems))
+	}
+	stdout.printf("%d list items; the %d items in the scope of milestone %d are in the implementation and in a conformance test\n", len(in.Items), in.Scope.Count(milestone), milestone)
+	return nil
+}
+
+// readFileWith opens the file p and reads it with read. what names the file
+// in an error.
+func readFileWith[T any](p, what string, read func(io.Reader) (T, error)) (T, error) {
+	var zero T
+	f, err := os.Open(p)
+	if err != nil {
+		return zero, fmt.Errorf("read %s: %w", what, err)
+	}
+	v, err := read(f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return zero, fmt.Errorf("read %s %s: %w", what, p, err)
+	}
+	return v, nil
 }
