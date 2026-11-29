@@ -82,6 +82,7 @@ func startServerAt(t *testing.T, path string) *osmiaServer {
 	addr := freeAddress(t)
 	s := &osmiaServer{addr: addr}
 	s.p = startProgram(t, path, []string{"--in-memory", "--listen", addr}, nil)
+	outputCheck.watch(s.p)
 	t.Cleanup(func() {
 		select {
 		case <-s.p.exited:
