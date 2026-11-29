@@ -71,7 +71,7 @@ PURGE TENANT 'tenant_42';
 
 ## Scope
 
-OsmiaDB is a primary database for OLTP workloads. The target is up to a few hundred GB of data per instance and thousands of writes per second.
+OsmiaDB is a database for OLTP workloads. The target is up to a few hundred GB of data per instance and thousands of writes per second.
 
 OsmiaDB is not compatible with PostgreSQL or MySQL clients. You connect with gRPC or HTTP/JSON.
 
