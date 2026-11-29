@@ -17,9 +17,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Build, generate, and check every completion condition
-        run: go run ./tools/milestone 0
-      - name: Run the tests of the test-only build
-        run: go test -tags osmiatest ./...
+        run: go run ./tools/milestone 1
       - name: Lint
         uses: golangci/golangci-lint-action@v8
         with:
