@@ -1,0 +1,11 @@
+# proto-file: osmia/defs/v1/colors.proto
+# proto-message: osmia.defs.v1.ColorList
+
+colors {
+  name: "red"
+  description: "The color of a ripe tomato | or of a fire truck"
+}
+colors {
+  name: "light_blue"
+  description: "The color of a clear sky"
+}

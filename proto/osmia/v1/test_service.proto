@@ -1,0 +1,18 @@
+syntax = "proto3";
+package osmia.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service TestService {
+  // Advances the virtual clock by the given duration.
+  rpc AdvanceClock(AdvanceClockRequest) returns (AdvanceClockResponse);
+}
+
+message AdvanceClockRequest {
+  google.protobuf.Duration delta = 1; // A positive duration.
+}
+
+message AdvanceClockResponse {
+  google.protobuf.Timestamp now = 1;  // The virtual time after the clock advanced.
+}
