@@ -58,17 +58,20 @@ func TestRunnerStartsOsmia(t *testing.T) {
 		"test-only": startOsmiaTest,
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := start(t, nil, nil)
+			p := start(t, []string{badFlag}, nil)
 			if code := p.wait(t); code != 2 {
-				t.Errorf("osmia with no arguments exited with %d, want 2", code)
+				t.Errorf("osmia with an unknown flag exited with %d, want 2", code)
 			}
-			lines := p.stderrLines()
-			if len(lines) != 1 || lines[0].text == "" {
-				t.Errorf("osmia with no arguments wrote %d lines to stderr, want 1 line that is not empty: %q", len(lines), lines)
+			lines := p.logLines()
+			if len(lines) != 1 || lines[0].fields["event"] != "startup_failed" {
+				t.Errorf("osmia with an unknown flag wrote the log lines %q, want 1 line of startup_failed", lines)
 			}
 		})
 	}
 }
+
+// badFlag is a flag that osmia does not have. With it, osmia does not start.
+const badFlag = "--no-such-flag"
 
 func TestRunnerProcessGetsArgumentsEnvironmentAndDirectory(t *testing.T) {
 	if runsAsChild(t) {
@@ -127,7 +130,7 @@ type childReport struct {
 
 func TestRunnerProcessCollectsStderrLines(t *testing.T) {
 	long := `{"message":"` + strings.Repeat("x", 100_000) + `"}`
-	want := []stderrLine{
+	want := []outputLine{
 		{text: `{"level":"info","event":"started"}`, fields: map[string]any{"level": "info", "event": "started"}},
 		{text: "plain text"},
 		{text: ""},

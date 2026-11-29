@@ -59,7 +59,7 @@ func testportSymbols(t *testing.T, path string) []string {
 
 func TestRunnerReleaseBuildIgnoresTheControlSocket(t *testing.T) {
 	ln, path := listenControl(t)
-	p := startOsmia(t, nil, []string{controlEnv + "=" + path})
+	p := startOsmia(t, []string{badFlag}, []string{controlEnv + "=" + path})
 	if code := p.wait(t); code != 2 {
 		t.Errorf("osmia exited with %d, want 2", code)
 	}
@@ -82,7 +82,7 @@ func TestRunnerReleaseBuildIgnoresTheControlSocket(t *testing.T) {
 
 func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 	ln, path := listenControl(t)
-	p := startOsmiaTest(t, nil, []string{controlEnv + "=" + path})
+	p := startOsmiaTest(t, []string{badFlag}, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)
 	r := bufio.NewScanner(conn)
 	send := func(req string) map[string]any {
