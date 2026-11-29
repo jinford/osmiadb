@@ -2,6 +2,8 @@
 package dberr
 
 import (
+	"unicode/utf8"
+
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectproto"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -12,6 +14,16 @@ import (
 // domain is the domain of every google.rpc.ErrorInfo that the server
 // returns.
 const domain = "osmiadb"
+
+// MaxBytes is the limit on the size of one error: the bytes of the message,
+// and of each key and value of the metadata, added together. gRPC carries an
+// error in the trailers, and a receiver replaces trailers that exceed its
+// limit with another error. Many receivers have a limit of 8 KiB, and this
+// limit leaves room for the encoding and for the other trailers.
+const MaxBytes = 2048
+
+// ellipsis ends a message or a value that Wire cut to fit in MaxBytes.
+const ellipsis = "..."
 
 // Error is an error that the server returns to a client. It has an error of
 // the list, a message, and metadata. It can also have a cause, which the
@@ -55,18 +67,33 @@ func (e *Error) Error() string { return e.message }
 func (e *Error) Unwrap() error { return e.cause }
 
 // Wire returns the error as the server sends it to the client. traceID is
-// the trace ID of the request. Wire does not send the cause.
+// the trace ID of the request. The message of an INTERNAL error has the trace
+// ID, so that a user can report it and an operator can find the log line of
+// the request. Wire does not send the cause.
+//
+// When the error exceeds MaxBytes, Wire cuts the message first. It cuts the
+// values of the metadata only when the keys and the values alone exceed
+// MaxBytes.
+//
+// An error whose row in the list has no reason has no google.rpc.ErrorInfo.
+// Its gRPC code alone identifies it.
 func (e *Error) Wire(traceID string) *connect.Error {
-	ce := connect.NewError(e.err.Code(), e.message)
-	if e.err.Reason() == "" {
-		return ce
+	message := e.message
+	if e.err == reasons.Internal {
+		message += ", trace ID " + traceID
 	}
+	if e.err.Reason() == "" {
+		return connect.NewError(e.err.Code(), cut(message, MaxBytes))
+	}
+	metadata := fit(e.metadata)
+	used := 0
+	for k, v := range metadata {
+		used += len(k) + len(v)
+	}
+	ce := connect.NewError(e.err.Code(), cut(message, MaxBytes-used))
 	info := &errdetails.ErrorInfo{Reason: e.err.Reason(), Domain: domain}
-	if len(e.metadata) > 0 {
-		info.Metadata = make(map[string]string, len(e.metadata))
-		for _, f := range e.metadata {
-			info.Metadata[f.field.Name()] = f.value
-		}
+	if len(metadata) > 0 {
+		info.Metadata = metadata
 	}
 	d, err := connectproto.NewErrorDetail(info)
 	if err != nil {
@@ -74,4 +101,49 @@ func (e *Error) Wire(traceID string) *connect.Error {
 		return Internal(err).Wire(traceID)
 	}
 	return ce.WithDetail(d)
+}
+
+// fit returns the metadata as a map. When the keys and the values exceed
+// MaxBytes, it cuts each value to an equal share of the space that the keys
+// leave.
+func fit(fields []FieldValue) map[string]string {
+	if len(fields) == 0 {
+		return nil
+	}
+	keys, values := 0, 0
+	for _, f := range fields {
+		keys += len(f.field.Name())
+		values += len(f.value)
+	}
+	share := -1
+	if keys+values > MaxBytes {
+		share = max(MaxBytes-keys, 0) / len(fields)
+	}
+	m := make(map[string]string, len(fields))
+	for _, f := range fields {
+		v := f.value
+		if share >= 0 {
+			v = cut(v, share)
+		}
+		m[f.field.Name()] = v
+	}
+	return m
+}
+
+// cut returns s when it has n bytes or fewer. Otherwise it returns the
+// longest start of s that ends at a whole UTF-8 character and, with ellipsis
+// after it, has n bytes or fewer. It returns "" when n is too small for
+// ellipsis.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	if n < len(ellipsis) {
+		return ""
+	}
+	end := n - len(ellipsis)
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end] + ellipsis
 }

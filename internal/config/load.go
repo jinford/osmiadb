@@ -1,13 +1,13 @@
 package config
 
 import (
-	"flag"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
+	"net"
 	"reflect"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
 )
@@ -15,28 +15,99 @@ import (
 // Load reads the settings from the command-line arguments args, the
 // environment, and the configuration file. getenv returns the value of an
 // environment variable, and whether it is set. readFile returns the content
-// of a file. Load reads only args. It does not call getenv and readFile.
+// of a file.
+//
+// A flag beats its environment variable, and the environment variable beats
+// the configuration file. Load reads the configuration file only when
+// --config or OSMIA_CONFIG names it. It returns an error for a setting that
+// is not valid in any of the three sources, also when another source
+// overrides it, and for a setting of a feature that the server does not
+// implement. The messages of the errors never contain the values of the
+// settings.
 func Load(args []string, getenv func(string) (string, bool), readFile func(string) ([]byte, error)) (Config, error) {
-	var c Config
-	fs := flag.NewFlagSet("osmia", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	v := reflect.ValueOf(&c).Elem()
-	for i, f := range fields() {
-		item, ok := item(f.Tag.Get("flag"))
-		if !ok {
-			return Config{}, fmt.Errorf("the field %s of the settings has no flag", f.Name)
-		}
-		if err := define(fs, item, v.Field(i).Addr().Interface()); err != nil {
+	c, err := defaults()
+	if err != nil {
+		return Config{}, err
+	}
+	flags, err := parseArgs(args)
+	if err != nil {
+		return Config{}, err
+	}
+	env := readEnv(getenv)
+	path, ok := configPath(flags, env)
+	var file []assignment
+	if ok {
+		if file, err = readConfigFile(path, readFile); err != nil {
 			return Config{}, err
 		}
 	}
-	if err := fs.Parse(args); err != nil {
+	// The later sources override the earlier ones.
+	for _, src := range [][]assignment{file, env, flags} {
+		for _, a := range src {
+			if err := set(&c, a); err != nil {
+				return Config{}, err
+			}
+		}
+	}
+	if err := validate(c); err != nil {
 		return Config{}, err
 	}
-	if fs.NArg() > 0 {
-		return Config{}, fmt.Errorf("unexpected argument %q; the server takes only flags", fs.Arg(0))
-	}
 	return c, nil
+}
+
+// assignment is one setting from one source.
+type assignment struct {
+	item serverflags.Item
+	// where names the place of the setting in its source, for messages.
+	where string
+	value string
+}
+
+// configPath returns the path of the configuration file, and whether a
+// source gives one. The flag beats the environment variable.
+func configPath(flags, env []assignment) (string, bool) {
+	for _, src := range [][]assignment{flags, env} {
+		for _, a := range src {
+			if a.item == serverflags.Config {
+				return a.value, true
+			}
+		}
+	}
+	return "", false
+}
+
+// parseArgs reads the command-line arguments. A flag is "--name value" or
+// "--name=value". A flag of the kind bool is "--name", "--name=true", or
+// "--name=false".
+func parseArgs(args []string) ([]assignment, error) {
+	var out []assignment
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		name, value, hasValue := strings.Cut(args[i], "=")
+		if !strings.HasPrefix(name, "--") || name == "--" {
+			return nil, fmt.Errorf("unexpected argument at position %d; the server takes only flags", i+1)
+		}
+		it, ok := item(name)
+		if !ok {
+			return nil, fmt.Errorf("unknown flag %s", name)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("the flag %s is given more than once", name)
+		}
+		seen[name] = true
+		switch {
+		case hasValue:
+		case it.Kind() == serverflags.KindBool:
+			value = "true"
+		case i+1 < len(args):
+			i++
+			value = args[i]
+		default:
+			return nil, fmt.Errorf("the flag %s needs a value", name)
+		}
+		out = append(out, assignment{item: it, where: "the flag " + name, value: value})
+	}
+	return out, nil
 }
 
 // item returns the flag of the name.
@@ -49,54 +120,129 @@ func item(name string) (serverflags.Item, bool) {
 	return serverflags.Item{}, false
 }
 
-// define defines the flag it in fs. The flag sets the value at p, and p
-// starts with the default value of the flag.
-func define(fs *flag.FlagSet, it serverflags.Item, p any) error {
-	name := strings.TrimPrefix(it.Name(), "--")
-	def, _ := it.Default()
-	switch p := p.(type) {
-	case *string:
-		fs.StringVar(p, name, def, it.Description())
-	case *bool:
-		d, _ := it.DefaultBool()
-		fs.BoolVar(p, name, d, it.Description())
-	case *time.Duration:
-		*p, _ = it.DefaultDuration()
-		fs.Var((*durationValue)(p), name, it.Description())
-	case *slog.Level:
-		if err := p.UnmarshalText([]byte(def)); err != nil {
-			return fmt.Errorf("the default value of the flag %s is not a log level: %w", it.Name(), err)
+// field returns a pointer to the field of c that the flag it sets.
+func field(c *Config, it serverflags.Item) (any, error) {
+	v := reflect.ValueOf(c).Elem()
+	for i, f := range fields() {
+		if f.Tag.Get("flag") == it.Name() {
+			return v.Field(i).Addr().Interface(), nil
 		}
-		fs.TextVar(p, name, *p, it.Description())
-	case *Secret:
-		fs.Var((*secretValue)(p), name, it.Description())
-	default:
-		return fmt.Errorf("the field of the flag %s has the type %T, which Load cannot set", it.Name(), p)
 	}
-	return nil
+	return nil, fmt.Errorf("the flag %s has no field in the settings", it.Name())
 }
 
-// durationValue is a flag value of the kind interval.
-type durationValue time.Duration
+// defaults returns the settings with the default value of each flag.
+func defaults() (Config, error) {
+	var c Config
+	for _, it := range serverflags.All() {
+		p, err := field(&c, it)
+		if err != nil {
+			return Config{}, err
+		}
+		def, ok := it.Default()
+		if !ok {
+			continue
+		}
+		switch p := p.(type) {
+		case *string:
+			*p = def
+		case *bool:
+			*p, _ = it.DefaultBool()
+		case *slog.Level:
+			if *p, ok = parseLevel(def); !ok {
+				return Config{}, fmt.Errorf("the default value of the flag %s is not a log level", it.Name())
+			}
+		default:
+			if d, ok := it.DefaultDuration(); ok {
+				reflect.ValueOf(p).Elem().SetInt(int64(d))
+				continue
+			}
+			return Config{}, fmt.Errorf("the field of the flag %s has the type %T, which has no default", it.Name(), p)
+		}
+	}
+	return c, nil
+}
 
-func (d *durationValue) String() string { return time.Duration(*d).String() }
-
-func (d *durationValue) Set(s string) error {
-	v, err := time.ParseDuration(s)
+// set sets the setting a in c.
+func set(c *Config, a assignment) error {
+	if !implemented(a.item) {
+		return fmt.Errorf("%s sets %s, a feature that this server does not implement", a.where, a.item.Name())
+	}
+	p, err := field(c, a.item)
 	if err != nil {
-		return fmt.Errorf("not an interval: %w", err)
+		return err
 	}
-	*d = durationValue(v)
+	switch p := p.(type) {
+	case *bool:
+		v, ok := parseBool(a.value)
+		if !ok {
+			return fmt.Errorf("%s is not a bool; it takes only true or false", a.where)
+		}
+		*p = v
+	case *slog.Level:
+		v, ok := parseLevel(a.value)
+		if !ok {
+			return fmt.Errorf("%s is not a log level; it takes only debug, info, warn, or error", a.where)
+		}
+		*p = v
+	case *string:
+		if a.value == "" {
+			return fmt.Errorf("%s is empty, and %s needs a value", a.where, a.item.Name())
+		}
+		if a.item.Kind() == serverflags.KindAddress {
+			if err := checkAddress(a.value); err != nil {
+				return fmt.Errorf("%s is not an address: %w", a.where, err)
+			}
+		}
+		*p = a.value
+	default:
+		return fmt.Errorf("the field of the flag %s has the type %T, which Load cannot set", a.item.Name(), p)
+	}
 	return nil
 }
 
-// secretValue is a flag value of the type Secret. Its String does not show
-// the value.
-type secretValue Secret
+// parseBool reads the text of a bool. It takes only "true" and "false".
+func parseBool(s string) (v, ok bool) {
+	switch s {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
+}
 
-func (s *secretValue) String() string { return redacted }
+// parseLevel reads the text of a log level. It takes only the four names of
+// the levels.
+func parseLevel(s string) (slog.Level, bool) {
+	switch s {
+	case "debug":
+		return slog.LevelDebug, true
+	case "info":
+		return slog.LevelInfo, true
+	case "warn":
+		return slog.LevelWarn, true
+	case "error":
+		return slog.LevelError, true
+	}
+	return 0, false
+}
 
-func (s *secretValue) Set(v string) error {
-	*s = secretValue(NewSecret(v))
+// errNoPort is the error of an address without a port.
+var errNoPort = errors.New("it needs a port from 0 to 65535 after the last colon")
+
+// checkAddress checks that s is "<IP address>:<port>". The error does not
+// contain s.
+func checkAddress(s string) error {
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		return errors.New("it is not in the form <IP address>:<port>")
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return errNoPort
+	}
+	if net.ParseIP(host) == nil {
+		return errors.New("the host is not an IP address")
+	}
 	return nil
 }
