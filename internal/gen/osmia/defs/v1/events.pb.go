@@ -188,6 +188,9 @@ type Event struct {
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// The level of the line.
 	Level Event_Level `protobuf:"varint,2,opt,name=level,proto3,enum=osmia.defs.v1.Event_Level" json:"level,omitempty"`
+	// The fixed English text of the key "message" of the line. It starts with
+	// a lowercase letter and does not end with a period.
+	Message string `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
 	// When the server writes the line.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	// The fields that the line has for this event, in the order of the line.
@@ -238,6 +241,13 @@ func (x *Event) GetLevel() Event_Level {
 		return x.Level
 	}
 	return Event_LEVEL_UNSPECIFIED
+}
+
+func (x *Event) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
 }
 
 func (x *Event) GetDescription() string {
@@ -335,10 +345,11 @@ const file_osmia_defs_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"\x1aosmia/defs/v1/events.proto\x12\rosmia.defs.v1\"9\n" +
 	"\tEventList\x12,\n" +
-	"\x06events\x18\x01 \x03(\v2\x14.osmia.defs.v1.EventR\x06events\"\xee\x01\n" +
+	"\x06events\x18\x01 \x03(\v2\x14.osmia.defs.v1.EventR\x06events\"\x88\x02\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
-	"\x05level\x18\x02 \x01(\x0e2\x1a.osmia.defs.v1.Event.LevelR\x05level\x12 \n" +
+	"\x05level\x18\x02 \x01(\x0e2\x1a.osmia.defs.v1.Event.LevelR\x05level\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12,\n" +
 	"\x06fields\x18\x04 \x03(\v2\x14.osmia.defs.v1.FieldR\x06fields\"O\n" +
 	"\x05Level\x12\x15\n" +

@@ -11,12 +11,13 @@ import (
 )
 
 // Record is the content of one line of a log event: the event, its level,
-// and the values of its fields. Code outside this package can make only the
-// zero value, which has no event.
+// its message, and the values of its fields. Code outside this package can
+// make only the zero value, which has no event.
 type Record struct {
-	event  string
-	level  slog.Level
-	fields []slog.Attr
+	event   string
+	level   slog.Level
+	message string
+	fields  []slog.Attr
 }
 
 // Event returns the name of the event. It is "" for the zero value.
@@ -24,6 +25,10 @@ func (r Record) Event() string { return r.event }
 
 // Level returns the level of the line.
 func (r Record) Level() slog.Level { return r.level }
+
+// Message returns the fixed text of the key "message" of the line. It is ""
+// for the zero value.
+func (r Record) Message() string { return r.message }
 
 // Fields returns the fields of the line, in the order of the list. It does
 // not have an optional field that the record leaves out.
@@ -33,48 +38,64 @@ func (r Record) Fields() []slog.Attr { return slices.Clone(r.fields) }
 //
 // When: The server started and began to accept requests.
 //
+// Message: "server started".
+//
 // Field version (string).
 //
+// Field address (string): the address on which the server listens; when `--listen` has the port 0, it has the port that the operating system chose.
+//
 // Field settings (object).
-func ServerStarted(version string, settings []slog.Attr) Record {
-	return Record{event: "server_started", level: slog.LevelInfo, fields: []slog.Attr{{Key: "version", Value: slog.StringValue(version)}, {Key: "settings", Value: slog.GroupValue(settings...)}}}
+func ServerStarted(version, address string, settings []slog.Attr) Record {
+	return Record{event: "server_started", level: slog.LevelInfo, message: "server started", fields: []slog.Attr{{Key: "version", Value: slog.StringValue(version)}, {Key: "address", Value: slog.StringValue(address)}, {Key: "settings", Value: slog.GroupValue(settings...)}}}
 }
 
 // ServerStopping returns a record of the event server_stopping, at the level info.
 //
 // When: The server received `SIGTERM` and began to stop.
+//
+// Message: "server stopping".
 func ServerStopping() Record {
-	return Record{event: "server_stopping", level: slog.LevelInfo}
+	return Record{event: "server_stopping", level: slog.LevelInfo, message: "server stopping"}
 }
 
 // ServerStopped returns a record of the event server_stopped, at the level info.
 //
 // When: The server finished stopping. After this line, the process ends with the exit code `0`.
+//
+// Message: "server stopped".
 func ServerStopped() Record {
-	return Record{event: "server_stopped", level: slog.LevelInfo}
+	return Record{event: "server_stopped", level: slog.LevelInfo, message: "server stopped"}
 }
 
 // StartupFailed returns a record of the event startup_failed, at the level error.
 //
 // When: The server did not start, because of an error in the settings or in a condition of the startup.
-func StartupFailed() Record {
-	return Record{event: "startup_failed", level: slog.LevelError}
+//
+// Message: "server did not start".
+//
+// Field error (string): the reason why the server did not start.
+func StartupFailed(error_ string) Record {
+	return Record{event: "startup_failed", level: slog.LevelError, message: "server did not start", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
 }
 
 // InMemoryMode returns a record of the event in_memory_mode, at the level warn.
 //
 // When: The server started with `--in-memory`.
+//
+// Message: "server runs in memory and does not persist data".
 func InMemoryMode() Record {
-	return Record{event: "in_memory_mode", level: slog.LevelWarn}
+	return Record{event: "in_memory_mode", level: slog.LevelWarn, message: "server runs in memory and does not persist data"}
 }
 
 // AdminTokenCreated returns a record of the event admin_token_created, at the level info.
 //
 // When: The server registered the first token of `admin`.
 //
+// Message: "first admin token created".
+//
 // Field path (string): the line has it only when the server wrote the token to a file. A nil value leaves the field out of the line.
 func AdminTokenCreated(path *string) Record {
-	r := Record{event: "admin_token_created", level: slog.LevelInfo}
+	r := Record{event: "admin_token_created", level: slog.LevelInfo, message: "first admin token created"}
 	if path != nil {
 		r.fields = append(r.fields, slog.Attr{Key: "path", Value: slog.StringValue(*path)})
 	}
@@ -84,174 +105,225 @@ func AdminTokenCreated(path *string) Record {
 // DataCorrupted returns a record of the event data_corrupted, at the level error.
 //
 // When: The server could not read committed data correctly. After this line, the server stops.
+//
+// Message: "committed data could not be read correctly".
 func DataCorrupted() Record {
-	return Record{event: "data_corrupted", level: slog.LevelError}
+	return Record{event: "data_corrupted", level: slog.LevelError, message: "committed data could not be read correctly"}
 }
 
 // WriteFailed returns a record of the event write_failed, at the level error.
 //
 // When: The server could not make a write durable on the disk. After this line, the server stops.
+//
+// Message: "write could not be made durable".
 func WriteFailed() Record {
-	return Record{event: "write_failed", level: slog.LevelError}
+	return Record{event: "write_failed", level: slog.LevelError, message: "write could not be made durable"}
 }
 
 // BugDetected returns a record of the event bug_detected, at the level error.
 //
 // When: The server found a defect in the DB. After this line, the server stops.
-func BugDetected() Record {
-	return Record{event: "bug_detected", level: slog.LevelError}
+//
+// Message: "defect in the database detected".
+//
+// Field error (string): the details of the defect.
+func BugDetected(error_ string) Record {
+	return Record{event: "bug_detected", level: slog.LevelError, message: "defect in the database detected", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
+}
+
+// AuditWriteFailed returns a record of the event audit_write_failed, at the level error.
+//
+// When: The server could not write an audit line. After this line, the server stops.
+//
+// Message: "audit line could not be written".
+func AuditWriteFailed() Record {
+	return Record{event: "audit_write_failed", level: slog.LevelError, message: "audit line could not be written"}
 }
 
 // InternalError returns a record of the event internal_error, at the level error.
 //
 // When: The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running.
 //
+// Message: "internal error".
+//
 // Field trace_id (string).
 //
 // Field method (string).
-func InternalError(traceID, method string) Record {
-	return Record{event: "internal_error", level: slog.LevelError, fields: []slog.Attr{{Key: "trace_id", Value: slog.StringValue(traceID)}, {Key: "method", Value: slog.StringValue(method)}}}
+//
+// Field error (string): the details of the defect.
+func InternalError(traceID, method, error_ string) Record {
+	return Record{event: "internal_error", level: slog.LevelError, message: "internal error", fields: []slog.Attr{{Key: "trace_id", Value: slog.StringValue(traceID)}, {Key: "method", Value: slog.StringValue(method)}, {Key: "error", Value: slog.StringValue(error_)}}}
 }
 
 // DiskSpaceLow returns a record of the event disk_space_low, at the level warn.
 //
 // When: If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours.
 //
+// Message: "free disk space is running low".
+//
 // Field disk_free_bytes (unsigned integer).
 //
 // Field disk_write_stop_bytes (unsigned integer).
 func DiskSpaceLow(diskFreeBytes, diskWriteStopBytes uint64) Record {
-	return Record{event: "disk_space_low", level: slog.LevelWarn, fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
+	return Record{event: "disk_space_low", level: slog.LevelWarn, message: "free disk space is running low", fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
 }
 
 // DiskSpaceRecovered returns a record of the event disk_space_recovered, at the level info.
 //
 // When: The forecast of `disk_space_low` no longer holds.
 //
+// Message: "free disk space recovered".
+//
 // Field disk_free_bytes (unsigned integer).
 //
 // Field disk_write_stop_bytes (unsigned integer).
 func DiskSpaceRecovered(diskFreeBytes, diskWriteStopBytes uint64) Record {
-	return Record{event: "disk_space_recovered", level: slog.LevelInfo, fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
+	return Record{event: "disk_space_recovered", level: slog.LevelInfo, message: "free disk space recovered", fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
 }
 
 // WritesRejected returns a record of the event writes_rejected, at the level error.
 //
 // When: The server began to reject writes, because the free space is too small.
 //
+// Message: "writes rejected because free disk space is too small".
+//
 // Field disk_free_bytes (unsigned integer).
 //
 // Field disk_write_stop_bytes (unsigned integer).
 func WritesRejected(diskFreeBytes, diskWriteStopBytes uint64) Record {
-	return Record{event: "writes_rejected", level: slog.LevelError, fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
+	return Record{event: "writes_rejected", level: slog.LevelError, message: "writes rejected because free disk space is too small", fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
 }
 
 // WritesResumed returns a record of the event writes_resumed, at the level info.
 //
 // When: The server resumed writes.
 //
+// Message: "writes resumed".
+//
 // Field disk_free_bytes (unsigned integer).
 //
 // Field disk_write_stop_bytes (unsigned integer).
 func WritesResumed(diskFreeBytes, diskWriteStopBytes uint64) Record {
-	return Record{event: "writes_resumed", level: slog.LevelInfo, fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
+	return Record{event: "writes_resumed", level: slog.LevelInfo, message: "writes resumed", fields: []slog.Attr{{Key: "disk_free_bytes", Value: slog.Uint64Value(diskFreeBytes)}, {Key: "disk_write_stop_bytes", Value: slog.Uint64Value(diskWriteStopBytes)}}}
 }
 
 // BackupFailing returns a record of the event backup_failing, at the level warn.
 //
 // When: Sending the backup began to fail.
 //
+// Message: "backup is failing".
+//
 // Field backup_pending_wal_bytes (unsigned integer).
 func BackupFailing(backupPendingWalBytes uint64) Record {
-	return Record{event: "backup_failing", level: slog.LevelWarn, fields: []slog.Attr{{Key: "backup_pending_wal_bytes", Value: slog.Uint64Value(backupPendingWalBytes)}}}
+	return Record{event: "backup_failing", level: slog.LevelWarn, message: "backup is failing", fields: []slog.Attr{{Key: "backup_pending_wal_bytes", Value: slog.Uint64Value(backupPendingWalBytes)}}}
 }
 
 // BackupRecovered returns a record of the event backup_recovered, at the level info.
 //
 // When: Sending the backup succeeded again.
 //
+// Message: "backup recovered".
+//
 // Field backup_pending_wal_bytes (unsigned integer).
 func BackupRecovered(backupPendingWalBytes uint64) Record {
-	return Record{event: "backup_recovered", level: slog.LevelInfo, fields: []slog.Attr{{Key: "backup_pending_wal_bytes", Value: slog.Uint64Value(backupPendingWalBytes)}}}
+	return Record{event: "backup_recovered", level: slog.LevelInfo, message: "backup recovered", fields: []slog.Attr{{Key: "backup_pending_wal_bytes", Value: slog.Uint64Value(backupPendingWalBytes)}}}
 }
 
 // JwksFetchFailing returns a record of the event jwks_fetch_failing, at the level warn.
 //
 // When: Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has.
 //
+// Message: "fetching JWKS is failing".
+//
 // Field token_issuer_name (string).
 func JwksFetchFailing(tokenIssuerName string) Record {
-	return Record{event: "jwks_fetch_failing", level: slog.LevelWarn, fields: []slog.Attr{{Key: "token_issuer_name", Value: slog.StringValue(tokenIssuerName)}}}
+	return Record{event: "jwks_fetch_failing", level: slog.LevelWarn, message: "fetching JWKS is failing", fields: []slog.Attr{{Key: "token_issuer_name", Value: slog.StringValue(tokenIssuerName)}}}
 }
 
 // JwksFetchRecovered returns a record of the event jwks_fetch_recovered, at the level info.
 //
 // When: Fetching the public keys succeeded again.
 //
+// Message: "fetching JWKS recovered".
+//
 // Field token_issuer_name (string).
 func JwksFetchRecovered(tokenIssuerName string) Record {
-	return Record{event: "jwks_fetch_recovered", level: slog.LevelInfo, fields: []slog.Attr{{Key: "token_issuer_name", Value: slog.StringValue(tokenIssuerName)}}}
+	return Record{event: "jwks_fetch_recovered", level: slog.LevelInfo, message: "fetching JWKS recovered", fields: []slog.Attr{{Key: "token_issuer_name", Value: slog.StringValue(tokenIssuerName)}}}
 }
 
 // LeaderChanged returns a record of the event leader_changed, at the level info.
 //
 // When: The leader changed.
 //
+// Message: "leader changed".
+//
 // Field node_id (string): the new leader.
 func LeaderChanged(nodeID string) Record {
-	return Record{event: "leader_changed", level: slog.LevelInfo, fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
+	return Record{event: "leader_changed", level: slog.LevelInfo, message: "leader changed", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
 }
 
 // MemberAdded returns a record of the event member_added, at the level info.
 //
 // When: A node was added to the configuration.
 //
+// Message: "member added".
+//
 // Field node_id (string).
 func MemberAdded(nodeID string) Record {
-	return Record{event: "member_added", level: slog.LevelInfo, fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
+	return Record{event: "member_added", level: slog.LevelInfo, message: "member added", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
 }
 
 // MemberRemoved returns a record of the event member_removed, at the level info.
 //
 // When: A node was removed from the configuration.
 //
+// Message: "member removed".
+//
 // Field node_id (string).
 func MemberRemoved(nodeID string) Record {
-	return Record{event: "member_removed", level: slog.LevelInfo, fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
+	return Record{event: "member_removed", level: slog.LevelInfo, message: "member removed", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
 }
 
 // NodeUnreachable returns a record of the event node_unreachable, at the level warn.
 //
 // When: The server can no longer communicate with another node.
 //
+// Message: "node unreachable".
+//
 // Field node_id (string).
 func NodeUnreachable(nodeID string) Record {
-	return Record{event: "node_unreachable", level: slog.LevelWarn, fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
+	return Record{event: "node_unreachable", level: slog.LevelWarn, message: "node unreachable", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
 }
 
 // NodeReachable returns a record of the event node_reachable, at the level info.
 //
 // When: The server can communicate with the other node again.
 //
+// Message: "node reachable".
+//
 // Field node_id (string).
 func NodeReachable(nodeID string) Record {
-	return Record{event: "node_reachable", level: slog.LevelInfo, fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
+	return Record{event: "node_reachable", level: slog.LevelInfo, message: "node reachable", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
 }
 
 // UpgradeFinalized returns a record of the event upgrade_finalized, at the level info.
 //
 // When: The server switched to the new disk format.
 //
+// Message: "upgrade finalized".
+//
 // Field format_version (unsigned integer).
 //
 // Field feature_level (unsigned integer).
 func UpgradeFinalized(formatVersion, featureLevel uint64) Record {
-	return Record{event: "upgrade_finalized", level: slog.LevelInfo, fields: []slog.Attr{{Key: "format_version", Value: slog.Uint64Value(formatVersion)}, {Key: "feature_level", Value: slog.Uint64Value(featureLevel)}}}
+	return Record{event: "upgrade_finalized", level: slog.LevelInfo, message: "upgrade finalized", fields: []slog.Attr{{Key: "format_version", Value: slog.Uint64Value(formatVersion)}, {Key: "feature_level", Value: slog.Uint64Value(featureLevel)}}}
 }
 
 // JobStateChanged returns a record of the event job_state_changed, at the level info.
 //
 // When: The state of a job changed, except when the job became `FAILED`.
+//
+// Message: "job state changed".
 //
 // Field job_id (string).
 //
@@ -259,23 +331,27 @@ func UpgradeFinalized(formatVersion, featureLevel uint64) Record {
 //
 // Field state (string).
 func JobStateChanged(jobID, kind, state string) Record {
-	return Record{event: "job_state_changed", level: slog.LevelInfo, fields: []slog.Attr{{Key: "job_id", Value: slog.StringValue(jobID)}, {Key: "kind", Value: slog.StringValue(kind)}, {Key: "state", Value: slog.StringValue(state)}}}
+	return Record{event: "job_state_changed", level: slog.LevelInfo, message: "job state changed", fields: []slog.Attr{{Key: "job_id", Value: slog.StringValue(jobID)}, {Key: "kind", Value: slog.StringValue(kind)}, {Key: "state", Value: slog.StringValue(state)}}}
 }
 
 // JobFailed returns a record of the event job_failed, at the level warn.
 //
 // When: A job became `FAILED`.
 //
+// Message: "job failed".
+//
 // Field job_id (string).
 //
 // Field kind (string).
 func JobFailed(jobID, kind string) Record {
-	return Record{event: "job_failed", level: slog.LevelWarn, fields: []slog.Attr{{Key: "job_id", Value: slog.StringValue(jobID)}, {Key: "kind", Value: slog.StringValue(kind)}}}
+	return Record{event: "job_failed", level: slog.LevelWarn, message: "job failed", fields: []slog.Attr{{Key: "job_id", Value: slog.StringValue(jobID)}, {Key: "kind", Value: slog.StringValue(kind)}}}
 }
 
 // Audit returns a record of the event audit, at the level info.
 //
 // When: A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded.
+//
+// Message: "statement audited".
 //
 // Field statement (string): the statement that ran, without the values of the parameters.
 //
@@ -289,7 +365,7 @@ func JobFailed(jobID, kind string) Record {
 //
 // Field trace_id (string): the trace ID of the request.
 func Audit(statement string, roleNames []string, tokenName, tokenIssuerName, subject *string, traceID string) Record {
-	r := Record{event: "audit", level: slog.LevelInfo}
+	r := Record{event: "audit", level: slog.LevelInfo, message: "statement audited"}
 	r.fields = append(r.fields, slog.Attr{Key: "statement", Value: slog.StringValue(statement)})
 	r.fields = append(r.fields, slog.Attr{Key: "role_names", Value: slog.AnyValue(slices.Clone(roleNames))})
 	if tokenName != nil {

@@ -23,6 +23,9 @@ message Event {
   string name = 1;
   // The level of the line.
   Level level = 2;
+  // The fixed English text of the key "message" of the line. It starts with
+  // a lowercase letter and does not end with a period.
+  string message = 5;
   // When the server writes the line.
   string description = 3;
   // The fields that the line has for this event, in the order of the line.
