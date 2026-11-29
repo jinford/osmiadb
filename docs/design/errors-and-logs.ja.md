@@ -117,9 +117,9 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 ### どの入り口でも同じに見せる
 
-* 同じ失敗は、gRPC、HTTP/JSON、公式 SDK、CLI のどこから見ても、同じ `reason` で見える。
-* 公式 SDK は、`reason`、`metadata`、`message` を、その言語の標準のエラーの形で、欠かさずに渡す。`reason` を別の分類に置き換えない。
-* CLI は、`reason` と `message` を表示する。
+* 同じ失敗は、gRPC と HTTP/JSON のどちらから見ても、同じ `reason` で見える。
+* 同じ失敗は、公式 SDK から見ても、同じ `reason` で見える。公式 SDK は、`reason`、`metadata`、`message` を、その言語の標準のエラーの形で、欠かさずに渡す。`reason` を別の分類に置き換えない。
+* 同じ失敗は、CLI から見ても、同じ `reason` で見える。CLI は、`reason` と `message` を表示する。
 
 ## ログ
 
@@ -133,7 +133,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `level` | `debug`、`info`、`warn`、`error` のどれか（[レベル](#レベル)） |
 | `event` | 出来事の名前（[`event` の一覧](#event-の一覧)）。`info` 以上の行は、必ず持つ |
 | `message` | 人が読むための、固定の英語の文。変わる値は、埋め込まない。`event` を持つ行では、[`event` の一覧](#event-の一覧)にある文である |
-| `category` | 監査イベントでは `audit`（[監査](#監査)）。それ以外の行は、持たない |
+| `category` | 監査イベント以外の行は、持たない |
 | `trace_id` | リクエストについての行が持つ（[エラーとログの突き合わせ](#エラーとログの突き合わせ)） |
 | その他 | `event` ごとのフィールド |
 
@@ -141,6 +141,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 {"time":"2026-11-30T01:23:45.678901Z","level":"info","event":"leader_changed","message":"leader changed","node_id":"n2"}
 ```
 
+* 監査イベントの行は、`category` に `audit` を持つ（[監査](#監査)）。
 * `event` は、エラーの `reason` に当たる。運用者は、`event` と `level` で検索し、警報を組む。
 * フィールドの名前は、小文字と `_` で書く。同じものには、システムビューの列と同じ名前を使う（例：`node_id`、`schema_name`）。
 * 大きさのフィールドは、名前に単位を付ける（例：`disk_free_bytes`）。
@@ -205,10 +206,12 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `audit` | `info` | `statement audited` | A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded | `statement` (string; the statement that ran, without the values of the parameters), `role_names` (string array; the roles that ran the statement), `token_name` (string; the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication), `token_issuer_name` (string; the name of the issuer of the JWT; the line does not have it when the request does not use a JWT), `subject` (string; the value of `sub` of the JWT; the line does not have it when the request does not use a JWT), `trace_id` (string; the trace ID of the request) |
 <!-- defgen end: defs/events.txtpb -->
 
-* `settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。
+* `settings` は、有効な設定である。
+* `settings` は、秘密の値（`--admin-token`）を含めない。
 * `startup_failed` の `error` は、エラーの `message` と同じ規則で書く（[`message`](#message)）。
 * `internal_error` と `bug_detected` の `error` は、内部の詳細を含む。秘密とデータの値は、含めない（[エラーとログに書かないもの](#エラーとログに書かないもの)）。
-* `method` は、RPC の名前である。`kind` と `state` の値は、[`system.jobs`](system-views.ja.md#systemjobs) の列と同じである。
+* `method` は、RPC の名前である。
+* `kind` と `state` の値は、[`system.jobs`](system-views.ja.md#systemjobs) の列と同じである。
 * `disk_space_low` と `writes_rejected` の条件は、[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)にある。
 * 最初の `admin` のトークンを登録する手順は、[最初の管理者](security.ja.md#最初の管理者)にある。
 * `audit` のフィールドの内容は、[監査](#監査)にある。

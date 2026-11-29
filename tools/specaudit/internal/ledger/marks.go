@@ -16,7 +16,8 @@ type Mark interface {
 	mark()
 }
 
-// TestMark says that the conformance tests check the item.
+// TestMark says that tests check the item. They are conformance tests, or
+// tools/defgen tests for a rule on the content of a definition file.
 type TestMark struct{ ids []TestID }
 
 // NewTestMark returns a test mark with one or more distinct test IDs.

@@ -15,7 +15,9 @@ const header = `# The rule ledger. "go run ./tools/specaudit write" writes this 
 # design documents, and keeps the mark of each item whose text did not change.
 #
 # Edit only the marks. An item has no mark, or exactly one of these keys:
-#   test = ["<import path>.<TestName>", ...]  conformance tests check the item
+#   test = ["<import path>.<TestName>", ...]  conformance tests check the item, or
+#                                            tools/defgen tests check a rule on the
+#                                            content of a definition file
 #   invariant = "TX-1"                       the verification harness checks it
 #   later = 3                                a later milestone builds its feature
 #   not_a_rule = "reason"                    "reason", "example", "pointer", or "reference"

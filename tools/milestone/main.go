@@ -34,6 +34,7 @@ var steps = [][]step{
 		{"check the links of the documents", []string{"go", "run", "./tools/doccheck"}},
 		{"extract the items of every list", []string{"go", "run", "./tools/specaudit", "lists"}},
 		{"check the rule ledger", []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}},
+		{"check the list items against the implementation", []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "0"}},
 		{"run the tests", []string{"go", "test", "./...", "./api/go/...", "./sdk/go/..."}},
 	},
 }
