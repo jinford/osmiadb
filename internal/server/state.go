@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync/atomic"
+	"time"
 
 	"github.com/jinford/osmiadb/internal/gen/defs/events"
 	"github.com/jinford/osmiadb/internal/testport"
@@ -35,6 +36,24 @@ func (p phase) String() string {
 // defectServeTwice is the defect switch that makes the server begin to serve
 // a second time after it began to serve. The check of the phase finds it.
 const defectServeTwice = "serve_twice"
+
+// stopWaitLimit is the longest time for which the server waits for the
+// requests in progress after SIGTERM. It leaves a margin of 5 seconds within
+// the grace period of 30 seconds of common container platforms.
+const stopWaitLimit = 25 * time.Second
+
+// faultStopWait is the clock fault that makes the wait for the requests in
+// progress after SIGTERM pass its limit at once.
+const faultStopWait = "stop_wait"
+
+// stopWait returns how long the server waits for the requests in progress
+// after SIGTERM.
+func stopWait() time.Duration {
+	if testport.Enabled && testport.Fault(testport.Clock, faultStopWait) {
+		return 0
+	}
+	return stopWaitLimit
+}
 
 // state is the phase of the server. It writes the log line of each change.
 type state struct {
