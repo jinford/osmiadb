@@ -180,13 +180,6 @@ func cell(r mdoc.Row, i int) mdoc.Text {
 
 func join(values []string) string { return strings.Join(values, ",") }
 
-// sameAsAbove is what a cell says when it has the same content as the cell
-// above it.
-const sameAsAbove = "同上"
-
-// none is what a cell says when it has no content.
-const none = "—"
-
 // firstColumn returns an extractor that adds the first cell of each row of
 // the tables whose first header cell is header.
 func firstColumn(kind, header string) func(x *extraction) {
