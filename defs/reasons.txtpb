@@ -1,0 +1,287 @@
+# proto-file: osmia/defs/v1/reasons.proto
+# proto-message: osmia.defs.v1.ReasonList
+
+errors {
+  name: "TX_CONFLICT"
+  code: ABORTED
+  situation: "An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts"
+  retry: RETRY_ALWAYS
+}
+errors {
+  name: "NOT_LEADER"
+  code: UNAVAILABLE
+  situation: "A follower got the request. The `metadata` has the address of the leader"
+  retry: RETRY_ALWAYS
+}
+errors {
+  name: "LEADER_UNAVAILABLE"
+  code: UNAVAILABLE
+  situation: "The server is starting or stopping, or there is no leader"
+  retry: RETRY_ALWAYS
+}
+errors {
+  name: "COMMIT_RESULT_UNKNOWN"
+  code: UNKNOWN
+  situation: "It is not known whether the transaction was committed"
+  retry: RETRY_IF_IDEMPOTENCY_KEY
+}
+errors {
+  name: "QUERY_KILLED"
+  code: CANCELLED
+  situation: "`KILL QUERY` stopped the query"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "ASSERTION_FAILED"
+  code: FAILED_PRECONDITION
+  situation: "The count of a statement did not meet the condition of `assert`"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "RECEIPT_INVALID"
+  code: FAILED_PRECONDITION
+  situation: "The `receipt` is not valid"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "IDEMPOTENCY_KEY_REUSED"
+  code: FAILED_PRECONDITION
+  situation: "A request with different content came with an idempotency key that is already recorded"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "CHECK_VIOLATION"
+  code: FAILED_PRECONDITION
+  situation: "A `CHECK` constraint was violated"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "NOT_NULL_VIOLATION"
+  code: FAILED_PRECONDITION
+  situation: "A statement tried to put `NULL` in a column that does not allow `NULL`"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "DEPENDENTS_EXIST"
+  code: FAILED_PRECONDITION
+  situation: "Something that depends on the object still exists"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "JOB_IN_PROGRESS"
+  code: FAILED_PRECONDITION
+  situation: "The slots for jobs are full"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "INVALID_STATE"
+  code: FAILED_PRECONDITION
+  situation: "The operation cannot run in the current state. Examples: the use of a feature before finalize, an operation that leaves no credential with `admin`, the removal of nodes that leaves less than a majority, an operation on a job that the state of the job does not allow"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "UNIQUE_VIOLATION"
+  code: ALREADY_EXISTS
+  situation: "A primary key or a unique constraint was violated"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "NAMED_EVENT_EXISTS"
+  code: ALREADY_EXISTS
+  situation: "An event with the same name that is not visible yet already exists"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "OBJECT_ALREADY_EXISTS"
+  code: ALREADY_EXISTS
+  situation: "An object with the same name already exists"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "OBJECT_NOT_FOUND"
+  code: NOT_FOUND
+  situation: "The object that the request names does not exist"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "SQL_SYNTAX"
+  code: INVALID_ARGUMENT
+  situation: "The SQL does not follow the grammar"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "TYPE_MISMATCH"
+  code: INVALID_ARGUMENT
+  situation: "The types do not match"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "TENANT_MISMATCH"
+  code: INVALID_ARGUMENT
+  situation: "A value in the request differs from the tenant ID of the transaction"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "INVALID_REQUEST"
+  code: INVALID_ARGUMENT
+  situation: "The form of a statement or a request breaks a rule. Examples: the definition of a table with no primary key, an unknown setting, a write statement in `Query`"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "INVALID_VALUE"
+  code: INVALID_ARGUMENT
+  situation: "A value does not match the format of its type, the rules for names, or a limit of a format. Examples: a wrong format of a `UUID`, JSON that is not valid, a date that does not exist, a name that is too long"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "VALUE_OUT_OF_RANGE"
+  code: OUT_OF_RANGE
+  situation: "The result of an operation or a conversion does not fit in the range or the digits of the type"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "DIVISION_BY_ZERO"
+  code: OUT_OF_RANGE
+  situation: "A value was divided by 0"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "STREAM_FULL"
+  code: RESOURCE_EXHAUSTED
+  situation: "The stream reached its `max_size`"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "TENANT_QUOTA_EXCEEDED"
+  code: RESOURCE_EXHAUSTED
+  situation: "The tenant reached the `max_size_per_tenant` of the stream"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "DISK_FULL"
+  code: RESOURCE_EXHAUSTED
+  situation: "The disk does not have enough free space"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "TX_TOO_LARGE"
+  code: RESOURCE_EXHAUSTED
+  situation: "The writes of the transaction exceeded the limit"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "SNAPSHOT_EXPIRED"
+  code: RESOURCE_EXHAUSTED
+  situation: "The snapshot was held longer than the time that the server can hold a snapshot"
+  retry: RETRY_NEVER
+}
+errors {
+  name: "SIZE_LIMIT_EXCEEDED"
+  code: RESOURCE_EXHAUSTED
+  situation: "A row, a request, a response, or an event exceeded its size limit"
+  retry: RETRY_NEVER
+}
+errors {
+  code: DEADLINE_EXCEEDED
+  situation: "The deadline of the client passed. The result is not known"
+  retry: RETRY_IF_IDEMPOTENCY_KEY
+}
+errors {
+  code: CANCELLED
+  situation: "The client canceled the request"
+  retry: RETRY_NEVER
+}
+errors {
+  code: PERMISSION_DENIED
+  situation: "The caller does not have the privilege"
+  retry: RETRY_NEVER
+}
+errors {
+  code: UNAUTHENTICATED
+  situation: "The authentication failed"
+  retry: RETRY_WITH_NEW_TOKEN
+}
+errors {
+  code: INTERNAL
+  situation: "A defect in the DB"
+  retry: RETRY_NEVER
+}
+metadata_fields {
+  name: "stepIndex"
+  description: "The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0"
+  errors_with_field: "Errors in running a statement"
+}
+metadata_fields {
+  name: "emitIndex"
+  description: "The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0"
+  errors_with_field: "Errors in a structured `Emit`"
+}
+metadata_fields {
+  name: "settlementIndex"
+  description: "The number of the settlement that failed. It is the position in `settlements`, counted from 0"
+  errors_with_field: "Errors in a settlement"
+}
+metadata_fields {
+  name: "objectType"
+  description: "The kind of the object"
+  reasons: "OBJECT_NOT_FOUND"
+  reasons: "OBJECT_ALREADY_EXISTS"
+  reasons: "DEPENDENTS_EXIST"
+  values: "schema"
+  values: "table"
+  values: "column"
+  values: "index"
+  values: "constraint"
+  values: "stream"
+  values: "consumer"
+  values: "role"
+  values: "token"
+  values: "token_issuer"
+  values: "job"
+  values: "query"
+  values: "node"
+}
+metadata_fields {
+  name: "objectName"
+  description: "The name of the object, with its namespace"
+  reasons: "OBJECT_NOT_FOUND"
+  reasons: "OBJECT_ALREADY_EXISTS"
+  reasons: "DEPENDENTS_EXIST"
+}
+metadata_fields {
+  name: "table"
+  description: "The name of the table, with its namespace"
+  reasons: "UNIQUE_VIOLATION"
+  reasons: "CHECK_VIOLATION"
+  reasons: "NOT_NULL_VIOLATION"
+}
+metadata_fields {
+  name: "constraint"
+  description: "The name of the constraint"
+  reasons: "UNIQUE_VIOLATION"
+  reasons: "CHECK_VIOLATION"
+}
+metadata_fields {
+  name: "column"
+  description: "The name of the column"
+  reasons: "NOT_NULL_VIOLATION"
+}
+metadata_fields {
+  name: "leaderAddress"
+  description: "The address of the leader for clients"
+  reasons: "NOT_LEADER"
+}
+metadata_fields {
+  name: "limit"
+  description: "The limit that was exceeded"
+  reasons: "SIZE_LIMIT_EXCEEDED"
+  values: "row"
+  values: "request"
+  values: "response"
+  values: "event"
+}
+metadata_fields {
+  name: "jobId"
+  description: "The ID of the job that holds the slot"
+  reasons: "JOB_IN_PROGRESS"
+}

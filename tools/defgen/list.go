@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"go/format"
 	"os"
@@ -26,7 +27,18 @@ const defsDir = "defs"
 // listGoDir holds the Go package of each list.
 const listGoDir = "internal/gen/defs"
 
-// list is a list that defgen has read and checked.
+// source is a list that defgen has read and checked.
+type source interface {
+	// rows returns the lines of a table range of the list. table names one
+	// table of the list, or is "" for a list with one table. body holds the
+	// lines that the range has now.
+	rows(table string, body []string) ([]string, error)
+	// goFiles returns the Go code of the list.
+	goFiles() (outputs, error)
+}
+
+// list is a list with one table, in which each field of an item fills one
+// cell.
 type list struct {
 	path   string     // the slash-separated path of the .txtpb file from the root
 	fields []string   // the names of the fields of an item, in the order of the schema; the first is "name"
@@ -44,7 +56,7 @@ var (
 
 // readLists reads and checks every list in defsDir. It compiles the schemas
 // with "buf build" into tmp.
-func readLists(tmp string) (map[string]*list, error) {
+func readLists(tmp string) (map[string]source, error) {
 	paths, err := filepath.Glob(filepath.Join(defsDir, "*.txtpb"))
 	if err != nil || len(paths) == 0 {
 		return nil, err
@@ -53,13 +65,22 @@ func readLists(tmp string) (map[string]*list, error) {
 	if err != nil {
 		return nil, err
 	}
-	lists := map[string]*list{}
+	lists := map[string]source{}
 	for _, p := range paths {
-		l, err := readList(filepath.ToSlash(p), files)
+		p = filepath.ToSlash(p)
+		var (
+			l   source
+			err error
+		)
+		if p == reasonsPath {
+			l, err = readReasons(p, files)
+		} else {
+			l, err = readList(p, files)
+		}
 		if err != nil {
 			return nil, err
 		}
-		lists[l.path] = l
+		lists[p] = l
 	}
 	return lists, nil
 }
@@ -84,14 +105,7 @@ func buildSchemas(tmp string) (*protoregistry.Files, error) {
 // readList reads the list in the .txtpb file at p. The header comments of
 // the file name the schema.
 func readList(p string, files *protoregistry.Files) (*list, error) {
-	if name := strings.TrimSuffix(path.Base(p), ".txtpb"); !listNameRE.MatchString(name) {
-		return nil, fmt.Errorf("%s: the name of a list must be lowercase letters and digits, because it is the name of a Go package", p)
-	}
-	data, err := os.ReadFile(filepath.FromSlash(p))
-	if err != nil {
-		return nil, err
-	}
-	md, err := schema(p, data, files)
+	data, md, err := readSource(p, files)
 	if err != nil {
 		return nil, err
 	}
@@ -115,8 +129,8 @@ func readList(p string, files *protoregistry.Files) (*list, error) {
 		row := make([]string, itemFields.Len())
 		for j := range itemFields.Len() {
 			v := item.Get(itemFields.Get(j)).String()
-			if strings.ContainsAny(v, "\r\n") {
-				return nil, fmt.Errorf("%s: item %d: the field %s has a line break, but an item must fit in one row of a table", p, i+1, l.fields[j])
+			if err := oneLine(v); err != nil {
+				return nil, fmt.Errorf("%s: item %d: the field %s %w", p, i+1, l.fields[j], err)
 			}
 			row[j] = v
 		}
@@ -126,6 +140,23 @@ func readList(p string, files *protoregistry.Files) (*list, error) {
 		return nil, err
 	}
 	return l, nil
+}
+
+// readSource reads the .txtpb file at p, and returns its content and the
+// message that its header comments name.
+func readSource(p string, files *protoregistry.Files) ([]byte, protoreflect.MessageDescriptor, error) {
+	if name := strings.TrimSuffix(path.Base(p), ".txtpb"); !listNameRE.MatchString(name) {
+		return nil, nil, fmt.Errorf("%s: the name of a list must be lowercase letters and digits, because it is the name of a Go package", p)
+	}
+	data, err := os.ReadFile(filepath.FromSlash(p))
+	if err != nil {
+		return nil, nil, err
+	}
+	md, err := schema(p, data, files)
+	if err != nil {
+		return nil, nil, err
+	}
+	return data, md, nil
 }
 
 // schema returns the message that the header comments of a .txtpb file name.
@@ -152,6 +183,15 @@ func schema(p string, data []byte, files *protoregistry.Files) (protoreflect.Mes
 		return nil, fmt.Errorf("%s: the schema file %s has no message %s", p, file, message)
 	}
 	return md, nil
+}
+
+// oneLine fails when a value has a line break, because each value fills one
+// cell of a table.
+func oneLine(v string) error {
+	if strings.ContainsAny(v, "\r\n") {
+		return errors.New("has a line break, but an item must fit in one row of a table")
+	}
+	return nil
 }
 
 // checkShape checks that md has the shape of a list, and returns the field
@@ -211,11 +251,11 @@ func goName(name string) string {
 	return b.String()
 }
 
-// goFile returns the path and the content of the Go package for the list.
+// goFiles returns the Go package for the list.
 // Each item is a variable of the type Item. Code outside the package cannot
 // make an Item other than the zero value, so it can use only the items of the
 // list.
-func (l *list) goFile() (string, []byte, error) {
+func (l *list) goFiles() (outputs, error) {
 	pkg := strings.TrimSuffix(path.Base(l.path), ".txtpb")
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "// Code generated by tools/defgen from %s. DO NOT EDIT.\n\n", l.path)
@@ -241,9 +281,18 @@ func (l *list) goFile() (string, []byte, error) {
 		b.WriteString("}}\n")
 	}
 	b.WriteString(")\n")
-	src, err := format.Source(b.Bytes())
+	src, err := formatGo(l.path, b.Bytes())
 	if err != nil {
-		return "", nil, fmt.Errorf("format the Go code for %s: %w", l.path, err)
+		return nil, err
 	}
-	return path.Join(listGoDir, pkg, "zz_generated.go"), src, nil
+	return outputs{path.Join(listGoDir, pkg, "zz_generated.go"): src}, nil
+}
+
+// formatGo formats the Go code that defgen makes from the list at p.
+func formatGo(p string, src []byte) ([]byte, error) {
+	out, err := format.Source(src)
+	if err != nil {
+		return nil, fmt.Errorf("format the Go code for %s: %w", p, err)
+	}
+	return out, nil
 }

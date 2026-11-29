@@ -339,9 +339,6 @@ func TestHelpers(t *testing.T) {
 	if got := expandVerbs("CREATE / ALTER / DROP TOKEN ISSUER"); !slices.Equal(got, []string{"CREATE TOKEN ISSUER", "ALTER TOKEN ISSUER", "DROP TOKEN ISSUER"}) {
 		t.Errorf("expandVerbs = %q", got)
 	}
-	if got := oneOf(parse(t, "上限。`row`、`event` のどれか。`x` は違う\n").Blocks[0].Text); !slices.Equal(got, []string{"row", "event"}) {
-		t.Errorf("oneOf = %q", got)
-	}
 	lines := []struct {
 		line, command string
 		flags         []string
@@ -373,5 +370,72 @@ func TestAddRejectsEmptyName(t *testing.T) {
 	_, err := run(t, "| ロール | 内容 |\n| --- | --- |\n|  | x |\n", firstColumn("builtin_role", "ロール"))
 	if err == nil || !strings.Contains(err.Error(), `found an item of kind "builtin_role" with an empty name`) {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestErrorsComeFromTheDefinitionFile(t *testing.T) {
+	all := extractRepo(t)
+	for _, c := range []struct{ kind, name string }{
+		{"reason", "TX_CONFLICT"},
+		{"grpc_code", "INTERNAL"},
+		{"metadata", "jobId"},
+		{"metadata_value", "limit=row"},
+	} {
+		it, ok := find(all, c.kind, c.name)
+		if !ok || it.File != reasonsFile || it.Line == 0 {
+			t.Errorf("%s %q: found %v at %s:%d, want a line of %s", c.kind, c.name, ok, it.File, it.Line, reasonsFile)
+		}
+	}
+}
+
+func TestReadDefinitionFails(t *testing.T) {
+	const schema = "syntax = \"proto3\";\n\npackage osmia.defs.v1;\n\nmessage AList {\n  repeated A as = 1;\n}\n\nmessage A {\n  string name = 1;\n}\n"
+	const header = "# proto-file: osmia/defs/v1/a.proto\n# proto-message: osmia.defs.v1.AList\n"
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"no file", nil, "no such file"},
+		{"no header comments", map[string]string{"defs/a.txtpb": "as { name: \"x\" }\n"}, `defs/a.txtpb: the file must begin with the comments "# proto-file: <file>" and "# proto-message: <message>"`},
+		{"no schema file", map[string]string{"defs/a.txtpb": header}, "defs/a.txtpb: compile the schema osmia/defs/v1/a.proto"},
+		{"a schema that does not compile", map[string]string{"defs/a.txtpb": header, "proto/osmia/defs/v1/a.proto": "message {"}, "defs/a.txtpb: compile the schema osmia/defs/v1/a.proto"},
+		{"no message", map[string]string{"defs/a.txtpb": strings.Replace(header, "AList", "BList", 1), "proto/osmia/defs/v1/a.proto": schema}, "defs/a.txtpb: the schema file osmia/defs/v1/a.proto has no message osmia.defs.v1.BList"},
+		{"an unknown field", map[string]string{"defs/a.txtpb": header + "as { title: \"x\" }\n", "proto/osmia/defs/v1/a.proto": schema}, "unknown field: title"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeAll(t, root, tt.files)
+			if _, err := readDefinition(root, "defs/a.txtpb"); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("readDefinition: %v, want an error with %q", err, tt.want)
+			}
+		})
+	}
+
+	root := t.TempDir()
+	writeAll(t, root, map[string]string{"defs/a.txtpb": header + "as { name: \"x\" } as { name: \"y\" }\n", "proto/osmia/defs/v1/a.proto": schema})
+	d, err := readDefinition(root, "defs/a.txtpb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.items("as"); err == nil || !strings.Contains(err.Error(), "found 1 lines that start an item of as, but the field has 2 items") {
+		t.Errorf("items of two items on one line: %v", err)
+	}
+	if _, _, err := d.items("bs"); err == nil || !strings.Contains(err.Error(), "the message osmia.defs.v1.AList has no repeated message field bs") {
+		t.Errorf("items of an unknown field: %v", err)
+	}
+}
+
+func writeAll(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	for name, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

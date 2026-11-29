@@ -386,61 +386,81 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * 各仕様書が「できない」「使えない」「書けない」と定めたことを、文やリクエストに書いた場合は、`INVALID_REQUEST` を返す。別の `reason` を返す場合は、その場所に書く。
 * 各仕様書が「持たない」と定めた構文、型、関数を文に書いた場合は、`SQL_SYNTAX` を返す。文法にないためである。仕様書にない型の名前と、関数の名前を書いた場合も、同じである。別の `reason` を返す場合は、その場所に書く。
 
+<!-- defgen begin: defs/reasons.txtpb#errors -->
 | `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し |
 | --- | --- | --- | --- |
-| `TX_CONFLICT` | `ABORTED` | 対話型トランザクションが競合した。または、実行時間の長い一括トランザクションが競合し続けた（[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)） | 自動でやり直す |
-| `NOT_LEADER` | `UNAVAILABLE` | フォロワーにリクエストが届いた。`metadata` にリーダーのアドレスを含める | 自動でやり直す |
-| `LEADER_UNAVAILABLE` | `UNAVAILABLE` | 起動中、停止中、またはリーダーがいない | 自動でやり直す |
-| `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す |
-| `QUERY_KILLED` | `CANCELLED` | [`KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query) により強制終了された | やり直さない |
-| `ASSERTION_FAILED` | `FAILED_PRECONDITION` | 文の件数が `assert` の条件を満たさなかった（[`assert`](sql.ja.md#assert)） | やり直さない |
-| `RECEIPT_INVALID` | `FAILED_PRECONDITION` | `receipt` が無効である（[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)） | やり直さない |
-| `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | 記録済みの冪等キーで、中身の違うリクエストが届いた（[冪等キー](transactions.ja.md#冪等キーidempotency_key)） | やり直さない |
-| `CHECK_VIOLATION` | `FAILED_PRECONDITION` | `CHECK` 制約に違反した | やり直さない |
-| `NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | `NULL` を許さない列に `NULL` を入れようとした | やり直さない |
-| `DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | 依存するものが残っている（[削除](schema-changes.ja.md#削除)、[参照されている列](schema-changes.ja.md#参照されている列)、[認証情報の管理](security.ja.md#認証情報の管理)） | やり直さない |
-| `JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | ジョブの枠が埋まっている（[枠](jobs.ja.md#枠)） | やり直さない |
-| `INVALID_STATE` | `FAILED_PRECONDITION` | 今の状態では実行できない。例：finalize 前の機能の利用、`admin` を持つ認証情報がなくなる操作、過半数を割るノードの削除、今の状態ではできないジョブの操作 | やり直さない |
-| `UNIQUE_VIOLATION` | `ALREADY_EXISTS` | 主キーまたはユニーク制約に違反した | やり直さない |
-| `NAMED_EVENT_EXISTS` | `ALREADY_EXISTS` | 同じ名前の、まだ見えていないイベントがすでにある（[時刻指定のイベント](streams.ja.md#時刻指定のイベント)） | やり直さない |
-| `OBJECT_ALREADY_EXISTS` | `ALREADY_EXISTS` | 同じ名前のオブジェクトがすでにある | やり直さない |
-| `OBJECT_NOT_FOUND` | `NOT_FOUND` | 指定したオブジェクトが存在しない | やり直さない |
-| `SQL_SYNTAX` | `INVALID_ARGUMENT` | SQL が文法に合わない | やり直さない |
-| `TYPE_MISMATCH` | `INVALID_ARGUMENT` | 型が合わない（[暗黙の型変換の禁止](types.ja.md#暗黙の型変換の禁止)） | やり直さない |
-| `TENANT_MISMATCH` | `INVALID_ARGUMENT` | リクエストの中の値が、トランザクションのテナント ID と食い違う（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)） | やり直さない |
-| `INVALID_REQUEST` | `INVALID_ARGUMENT` | 文やリクエストの組み立てが規則に反する。例：主キーのないテーブルの定義、知らない設定項目、`Query` に渡した書き込みの文 | やり直さない |
-| `INVALID_VALUE` | `INVALID_ARGUMENT` | 値が、型の書式、名前の規則、形式の上限に合わない。例：`UUID` の書式の誤り、不正な JSON、存在しない日付、長すぎる名前 | やり直さない |
-| `VALUE_OUT_OF_RANGE` | `OUT_OF_RANGE` | 演算や変換の結果が、型の範囲や桁に収まらない | やり直さない |
-| `DIVISION_BY_ZERO` | `OUT_OF_RANGE` | 0 で割った | やり直さない |
-| `STREAM_FULL` | `RESOURCE_EXHAUSTED` | Stream が `max_size` に達した（[`CREATE STREAM`](streams.ja.md#create-stream)） | やり直さない |
-| `TENANT_QUOTA_EXCEEDED` | `RESOURCE_EXHAUSTED` | テナントが `max_size_per_tenant` に達した（[`CREATE STREAM`](streams.ja.md#create-stream)） | やり直さない |
-| `DISK_FULL` | `RESOURCE_EXHAUSTED` | ディスクの空きが足りない（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | やり直さない |
-| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | トランザクションの書き込みが上限を超えた（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)） | やり直さない |
-| `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | スナップショットを保持できる時間を超えた（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)） | やり直さない |
-| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | 行、リクエスト、応答、またはイベントが、大きさの上限を超えた（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)） | やり直さない |
-| — | `DEADLINE_EXCEEDED` | クライアントの期限切れ。結果は分からない | `idempotency_key` があればやり直す。なければアプリに返す |
-| — | `CANCELLED` | クライアントが中断した | やり直さない |
-| — | `PERMISSION_DENIED` | 権限がない | やり直さない |
-| — | `UNAUTHENTICATED` | 認証に失敗した | トークンを取得するコールバックがあれば、新しいトークンでやり直す（[接続・認証・機能レベル](sdk.ja.md#接続認証機能レベル)） |
-| — | `INTERNAL` | DB の不具合 | やり直さない |
+| `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |
+| `NOT_LEADER` | `UNAVAILABLE` | A follower got the request. The `metadata` has the address of the leader | Retries automatically |
+| `LEADER_UNAVAILABLE` | `UNAVAILABLE` | The server is starting or stopping, or there is no leader | Retries automatically |
+| `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | It is not known whether the transaction was committed | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
+| `QUERY_KILLED` | `CANCELLED` | `KILL QUERY` stopped the query | Does not retry |
+| `ASSERTION_FAILED` | `FAILED_PRECONDITION` | The count of a statement did not meet the condition of `assert` | Does not retry |
+| `RECEIPT_INVALID` | `FAILED_PRECONDITION` | The `receipt` is not valid | Does not retry |
+| `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | A request with different content came with an idempotency key that is already recorded | Does not retry |
+| `CHECK_VIOLATION` | `FAILED_PRECONDITION` | A `CHECK` constraint was violated | Does not retry |
+| `NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | A statement tried to put `NULL` in a column that does not allow `NULL` | Does not retry |
+| `DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | Something that depends on the object still exists | Does not retry |
+| `JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | The slots for jobs are full | Does not retry |
+| `INVALID_STATE` | `FAILED_PRECONDITION` | The operation cannot run in the current state. Examples: the use of a feature before finalize, an operation that leaves no credential with `admin`, the removal of nodes that leaves less than a majority, an operation on a job that the state of the job does not allow | Does not retry |
+| `UNIQUE_VIOLATION` | `ALREADY_EXISTS` | A primary key or a unique constraint was violated | Does not retry |
+| `NAMED_EVENT_EXISTS` | `ALREADY_EXISTS` | An event with the same name that is not visible yet already exists | Does not retry |
+| `OBJECT_ALREADY_EXISTS` | `ALREADY_EXISTS` | An object with the same name already exists | Does not retry |
+| `OBJECT_NOT_FOUND` | `NOT_FOUND` | The object that the request names does not exist | Does not retry |
+| `SQL_SYNTAX` | `INVALID_ARGUMENT` | The SQL does not follow the grammar | Does not retry |
+| `TYPE_MISMATCH` | `INVALID_ARGUMENT` | The types do not match | Does not retry |
+| `TENANT_MISMATCH` | `INVALID_ARGUMENT` | A value in the request differs from the tenant ID of the transaction | Does not retry |
+| `INVALID_REQUEST` | `INVALID_ARGUMENT` | The form of a statement or a request breaks a rule. Examples: the definition of a table with no primary key, an unknown setting, a write statement in `Query` | Does not retry |
+| `INVALID_VALUE` | `INVALID_ARGUMENT` | A value does not match the format of its type, the rules for names, or a limit of a format. Examples: a wrong format of a `UUID`, JSON that is not valid, a date that does not exist, a name that is too long | Does not retry |
+| `VALUE_OUT_OF_RANGE` | `OUT_OF_RANGE` | The result of an operation or a conversion does not fit in the range or the digits of the type | Does not retry |
+| `DIVISION_BY_ZERO` | `OUT_OF_RANGE` | A value was divided by 0 | Does not retry |
+| `STREAM_FULL` | `RESOURCE_EXHAUSTED` | The stream reached its `max_size` | Does not retry |
+| `TENANT_QUOTA_EXCEEDED` | `RESOURCE_EXHAUSTED` | The tenant reached the `max_size_per_tenant` of the stream | Does not retry |
+| `DISK_FULL` | `RESOURCE_EXHAUSTED` | The disk does not have enough free space | Does not retry |
+| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction exceeded the limit | Does not retry |
+| `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | The snapshot was held longer than the time that the server can hold a snapshot | Does not retry |
+| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, or an event exceeded its size limit | Does not retry |
+| — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
+| — | `CANCELLED` | The client canceled the request | Does not retry |
+| — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
+| — | `UNAUTHENTICATED` | The authentication failed | Retries with a new token when the application gives a callback that gets a token |
+| — | `INTERNAL` | A defect in the DB | Does not retry |
+<!-- defgen end: defs/reasons.txtpb#errors -->
+
+表の行の詳しい規則は、次の節にある。
+
+* `TX_CONFLICT`：[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)
+* `QUERY_KILLED`：[`KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)
+* `ASSERTION_FAILED`：[`assert`](sql.ja.md#assert)
+* `RECEIPT_INVALID`：[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)
+* `IDEMPOTENCY_KEY_REUSED`：[冪等キー](transactions.ja.md#冪等キーidempotency_key)
+* `DEPENDENTS_EXIST`：[削除](schema-changes.ja.md#削除)、[参照されている列](schema-changes.ja.md#参照されている列)、[認証情報の管理](security.ja.md#認証情報の管理)
+* `JOB_IN_PROGRESS`：[枠](jobs.ja.md#枠)
+* `NAMED_EVENT_EXISTS`：[時刻指定のイベント](streams.ja.md#時刻指定のイベント)
+* `TYPE_MISMATCH`：[暗黙の型変換の禁止](types.ja.md#暗黙の型変換の禁止)
+* `TENANT_MISMATCH`：[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)
+* `STREAM_FULL`、`TENANT_QUOTA_EXCEEDED`：[`CREATE STREAM`](streams.ja.md#create-stream)
+* `DISK_FULL`：[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)
+* `TX_TOO_LARGE`、`SNAPSHOT_EXPIRED`、`SIZE_LIMIT_EXCEEDED`：[大きさと時間の上限](limits.ja.md#大きさと時間の上限)
+* `UNAUTHENTICATED` のやり直し：[接続・認証・機能レベル](sdk.ja.md#接続認証機能レベル)
 
 `metadata` の項目は次のとおりである。値はすべて文字列で、番号は 10 進数で書く。当てはまらない項目は付けない。
 
+<!-- defgen begin: defs/reasons.txtpb#metadata_fields -->
 | 項目 | 内容 | 付く `reason` |
 | --- | --- | --- |
-| `stepIndex` | 失敗した文の番号。`ExecuteTx` の `statements` の中の位置で、0 から数える | 文の実行で起きたエラー |
-| `emitIndex` | 失敗した構造化 `Emit` の番号。`emits` の中の位置で、0 から数える | 構造化 `Emit` で起きたエラー |
-| `settlementIndex` | 失敗した決着の番号。`settlements` の中の位置で、0 から数える | 決着で起きたエラー |
-| `objectType` | オブジェクトの種類 | `OBJECT_NOT_FOUND`、`OBJECT_ALREADY_EXISTS`、`DEPENDENTS_EXIST` |
-| `objectName` | オブジェクトの名前。名前空間を付ける | 同上 |
-| `table` | テーブルの名前。名前空間を付ける | `UNIQUE_VIOLATION`、`CHECK_VIOLATION`、`NOT_NULL_VIOLATION` |
-| `constraint` | 制約の名前 | `UNIQUE_VIOLATION`、`CHECK_VIOLATION` |
-| `column` | 列の名前 | `NOT_NULL_VIOLATION` |
-| `leaderAddress` | リーダーの、クライアント向けのアドレス | `NOT_LEADER` |
-| `limit` | 超えた上限。`row`、`request`、`response`、`event` のどれか | `SIZE_LIMIT_EXCEEDED` |
-| `jobId` | 枠を埋めているジョブの ID | `JOB_IN_PROGRESS` |
+| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors in running a statement |
+| `emitIndex` | The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0 | Errors in a structured `Emit` |
+| `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
+| `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
+| `objectName` | The name of the object, with its namespace | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
+| `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION` |
+| `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
+| `column` | The name of the column | `NOT_NULL_VIOLATION` |
+| `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
+| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event` | `SIZE_LIMIT_EXCEEDED` |
+| `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
+<!-- defgen end: defs/reasons.txtpb#metadata_fields -->
 
-* `objectType` の値は、`schema`、`table`、`column`、`index`、`constraint`、`stream`、`consumer`、`role`、`token`、`token_issuer`、`job`、`query`、`node` のどれかである。
 * 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。
 * `ErrorInfo` の `domain` は、常に `osmiadb` とする。
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
