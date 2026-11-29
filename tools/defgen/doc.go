@@ -137,15 +137,37 @@ func (l *list) rows(body []string) ([]string, error) {
 	for _, item := range l.items {
 		row := make([]string, len(item))
 		for j, v := range item {
-			v = strings.ReplaceAll(v, "|", `\|`)
-			if j == 0 {
-				v = "`" + v + "`"
-			}
-			row[j] = v
+			row[j] = l.cell(j, v)
 		}
 		out = append(out, "| "+strings.Join(row, " | ")+" |")
 	}
 	return out, nil
+}
+
+// cell returns the Markdown of the cell for the field j with the value v.
+// The cell of the name is a code span. A repeated string is a code span for
+// each string, joined by ", ", or "—" when it has no string. An enum is the
+// name of its value without the prefix, in lowercase.
+func (l *list) cell(j int, v value) string {
+	escape := func(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
+	switch l.fields[j].kind {
+	case enumField:
+		return shortName(v.enum)
+	case stringsField:
+		if len(v.strs) == 0 {
+			return "—"
+		}
+		spans := make([]string, len(v.strs))
+		for i, s := range v.strs {
+			spans[i] = "`" + escape(s) + "`"
+		}
+		return strings.Join(spans, ", ")
+	case stringField:
+	}
+	if j == 0 {
+		return "`" + escape(v.str) + "`"
+	}
+	return escape(v.str)
 }
 
 // countCells returns the number of cells in a table row. An escaped "|" does

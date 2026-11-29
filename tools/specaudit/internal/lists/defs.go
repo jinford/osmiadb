@@ -1,0 +1,67 @@
+package lists
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
+
+	defsv1 "github.com/jinford/osmiadb/internal/gen/osmia/defs/v1"
+)
+
+// metricsFile is the definition file of the metrics, from the root.
+const metricsFile = "defs/metrics.txtpb"
+
+// metricList adds each metric of the definition file, with its type and its
+// labels.
+func metricList(x *extraction) {
+	var list defsv1.MetricList
+	lines, ok := x.readDefs(metricsFile, &list)
+	if !ok {
+		return
+	}
+	for _, m := range list.GetMetrics() {
+		typ := strings.ToLower(strings.TrimPrefix(m.GetType().String(), "METRIC_TYPE_"))
+		x.addDef(metricsFile, lines, "metric", m.GetName(), Attr{"type", typ}, Attr{"labels", join(m.GetLabels())})
+	}
+}
+
+// readDefs reads the definition file at p, a path from the root, into msg.
+// It returns the lines of the file.
+func (x *extraction) readDefs(p string, msg proto.Message) ([]string, bool) {
+	data, err := os.ReadFile(filepath.Join(x.docs.root, filepath.FromSlash(p)))
+	if err == nil {
+		err = prototext.Unmarshal(data, msg)
+	}
+	if err != nil {
+		x.fail(fmt.Errorf("read the definition file %s: %w", p, err))
+		return nil, false
+	}
+	return strings.Split(string(data), "\n"), true
+}
+
+// addDef adds an item of the definition file p. The place of the item is
+// the line that gives its name.
+func (x *extraction) addDef(p string, lines []string, kind, name string, attrs ...Attr) {
+	want := "name: " + strconv.Quote(name)
+	line := 0
+	for i, l := range lines {
+		if strings.TrimSpace(l) == want {
+			line = i + 1
+			break
+		}
+	}
+	if line == 0 {
+		x.fail(fmt.Errorf("%s: found no line %q for the item %q", p, want, name))
+		return
+	}
+	n := len(x.items)
+	x.add(line, kind, name, attrs...)
+	if len(x.items) > n {
+		x.items[n].File = p
+	}
+}
