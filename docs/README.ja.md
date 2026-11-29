@@ -21,16 +21,24 @@
 
 | 文書 | 内容 |
 | --- | --- |
-| [データモデル](design/data-model.ja.md) | Table と Stream、名前空間、型、関数の一覧 |
-| [SQL](design/sql.ja.md) | SQL のスコープ、upsert、採番、ID の生成、生成列 |
-| [トランザクション](design/transactions.ja.md) | Serializable、一括と対話型、競合、結果、冪等キー |
+| [オブジェクトと名前空間](design/objects.ja.md) | インスタンス、名前空間とテナント、Table・Stream・Consumer、名前の一意性 |
+| [テーブル](design/tables.ja.md) | `CREATE TABLE`、主キー、制約、索引、生成列、自動採番 |
+| [Stream](design/streams.ja.md) | `CREATE STREAM`、イベントの構造、`EMIT`、時刻指定イベント、`CANCEL`、Stream を読む |
+| [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、配信と順序、`ACK` / `NAK` / `TERM`、DLQ と再投入、`SEEK` |
+| [型](design/types.ja.md) | 型の体系、`NULL`、リテラル、`CAST`、各型の規則 |
+| [式と関数](design/expressions.ja.md) | 演算子、条件式、組み込みのスカラー関数・集計関数・テーブル値関数 |
+| [SQL](design/sql.ja.md) | SQL 文の一覧（独自拡張を含む）、SQL のスコープ、実行規則、upsert |
+| [トランザクション](design/transactions.ja.md) | Serializable、一括と対話型、競合、結果、トランザクションの時刻、冪等キー |
 | [テナント](design/tenants.ja.md) | テナントキーとテナント ID、共有データ、トランザクションとの関係、`TRUNCATE` と `PURGE` |
-| [Stream と Consumer](design/streams.ja.md) | `CREATE STREAM` / `CONSUMER`、`EMIT` から `ACK` と DLQ まで、順序キー、`SEEK`、Stream を読む |
 | [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、削除、ジョブ |
-| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、エラー |
-| [認証と権限](design/security.ja.md) | トークンと JWT、権限、組み込みのロール、監査 |
-| [運用](design/operations.ja.md) | 起動と設定、監視、ディスク、バックアップ、アップグレード、テスト |
-| [上限と名前の規則](design/limits.ja.md) | 大きさと時間の上限、型の上限、名前に使える文字 |
+| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、型の Protobuf 表現、エラー |
+| [公式 SDK の契約](design/sdk.ja.md) | 接続とリーダー追従、自動やり直し、トランザクション API、Consumer ランタイム、テスト支援 |
+| [認証と権限](design/security.ja.md) | トークンと JWT、権限、組み込みのロール、システムビューの閲覧範囲、監査 |
+| [運用](design/operations.ja.md) | 起動と設定、エンドポイント、ログ、ディスク、バックアップ、アップグレード、テスト |
+| [CLI](design/cli.ja.md) | サブコマンド一覧、共通オプションと環境変数、`osmia sql`、安全規則 |
+| [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビューと `CANCEL QUERY` |
+| [高可用性構成](design/high-availability.ja.md) | Raft クラスタの起動、クライアント接続、メンバー変更、復旧 |
+| [上限と名前の規則](design/limits.ja.md) | 大きさと時間の上限、エラーコード、型の上限、名前に使える文字 |
 | [内部アーキテクチャ](design/architecture.ja.md) | レイヤ分離、ストレージ、配信のスケジューラ、スナップショット、不変条件 |
 
 ## 計画
@@ -41,6 +49,6 @@
 
 ## 読み手ごとの読む順
 
-* **OsmiaDB を使う立場で知りたい人:** 保証 → データモデル → トランザクション → テナント → Stream と Consumer
-* **運用する立場で知りたい人:** 保証 → 運用 → 認証と権限 → 上限と名前の規則
+* **OsmiaDB を使う立場で知りたい人:** 保証 → オブジェクトと名前空間 → テーブル → Stream → Consumer → 型 → トランザクション → テナント
+* **運用する立場で知りたい人:** 保証 → 運用 → システムビュー → 高可用性構成 → 認証と権限 → 上限と名前の規則
 * **実装する人:** 保証 → 設計原則 → 内部アーキテクチャ → 各設計文書

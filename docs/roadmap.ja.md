@@ -15,7 +15,7 @@
 
 * Radix Tree ルーティング、gRPC `Consume`（Pull / クレジット制）、テナントごとの公平配信と `max_inflight_per_tenant`、`Transactional ACK`（`ACK` / `NAK` / `TERM`）、`epoch` フェンシング、DLQ退避と `REDRIVE`、順不同の `ACK` に対応したセグメントの回収とブロック単位コンパクション。
 * 時刻指定の `EMIT`（`VISIBLE AT` / `NAMED`）と `CANCEL`、`scheduled_events()`。
-* `SEEK`、`TRUNCATE ... TENANT`、`PURGE TENANT`。
+* `SEEK`、`TRUNCATE ... FOR TENANT`、`PURGE TENANT`。
 * システムビュー＋最小CLI、認証と権限。
 
 ## Milestone 4：`SIGKILL` 耐性＆不変条件検証ハーネス
@@ -25,7 +25,7 @@
 
 ## Milestone 5：対話型トランザクション
 
-* 対話型gRPCストリームトランザクション（`BEGIN TENANT`）、公式 SDK の `db.Transaction` と自動やり直し、公式ドライバ整備（Go `database/sql` ラッパー等）。
+* 対話型gRPCストリームトランザクション（`BEGIN FOR TENANT`）、公式 SDK の `db.Transaction` と自動やり直し、公式ドライバ整備（Go `database/sql` ラッパー等）。
 * MVCC とコミット時の競合検証は、一括トランザクションのために Milestone 2 で作るので、ここで新しく作るのは主に対話型の RPC と SDK である。
 
 ## Milestone 6：バックアップと運用の道具
@@ -40,5 +40,5 @@
 
 * 書き込み性能を水平に拡張するため、テナントを配置の最小単位として、複数の Raft グループに分割する。この場合、複数のテナントにまたがるトランザクションと、共有データへの書き込みは、グループをまたぐ操作になる。
 * クライアント証明書による認証（mTLS）。
-* 依存先のレート制限に合わせて、Consumer ごとに配信の速さの上限を設ける。再投入に限らず、通常の配信にも必要になる（[速さの制限](design/streams.ja.md#速さの制限)）。
+* 依存先のレート制限に合わせて、Consumer ごとに配信の速さの上限を設ける。再投入に限らず、通常の配信にも必要になる（[再投入](design/consumers.ja.md#再投入)）。
 * 期限を過ぎた行を、バックグラウンドで自動的に削除する（CockroachDB の行単位の TTL に当たる）。大量の削除の主な用途である、古いデータの削除に応える。

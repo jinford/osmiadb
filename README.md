@@ -56,7 +56,7 @@ CREATE CONSUMER invoice_updater ON payment_events (filter = 'payment.succeeded')
 A worker receives a `payment.succeeded` event for a tenant. It marks the invoice as paid, sends `invoice.paid`, and marks the received event as done. All three happen together, or none of them do. The transaction cannot touch the data of any other tenant.
 
 ```sql
-BEGIN TENANT 'tenant_42';
+BEGIN FOR TENANT 'tenant_42';
   UPDATE invoices SET status = 'PAID' WHERE id = 7;
   EMIT INTO domain_events TYPE 'invoice.paid' PAYLOAD ?;
   ACK ?;  -- the received payment.succeeded event

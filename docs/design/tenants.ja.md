@@ -59,7 +59,7 @@ Stream に対しては、次の規則に従う。
 ### 対話型トランザクションでの指定
 
 ```sql
-BEGIN TENANT 'tenant_42';
+BEGIN FOR TENANT 'tenant_42';
   UPDATE invoices SET status = 'PAID' WHERE id = 7;
   EMIT INTO domain_events TYPE 'invoice.paid' PAYLOAD ?;
 COMMIT;
@@ -67,6 +67,7 @@ COMMIT;
 
 * テナント ID は、トランザクションの開始時に一度だけ指定する。
 * 接続ごとの変数としてテナント ID を持つ仕組みは設けない。
+
 ## `TRUNCATE` と `PURGE`
 
 ```sql
@@ -75,14 +76,14 @@ TRUNCATE TABLE invoices;
 TRUNCATE STREAM domain_events;
 
 -- 指定したテナントのデータだけを消す
-TRUNCATE TABLE invoices TENANT 'tenant_42';
-TRUNCATE STREAM domain_events TENANT 'tenant_42';
+TRUNCATE TABLE invoices FOR TENANT 'tenant_42';
+TRUNCATE STREAM domain_events FOR TENANT 'tenant_42';
 
 -- 指定したテナントに関するすべてを消す
 PURGE TENANT 'tenant_42';
 ```
 
-* `TRUNCATE ... TENANT` は、指定したテーブルや Stream から、そのテナントのデータを消す。採番のカウンタは戻さない。
+* `TRUNCATE ... FOR TENANT` は、指定したテーブルや Stream から、そのテナントのデータを消す。採番のカウンタは戻さない。
 * `PURGE TENANT` は、そのテナントに関するすべてを消す。対象は次のとおりである。
   * `TENANT BY` を宣言した全テーブルの行
   * 全 Stream のイベント。まだ見えていないイベントと、DLQ に移されたイベントを含む
@@ -101,14 +102,14 @@ PURGE TENANT 'tenant_42';
 | --- | --- |
 | テナントが異なるトランザクションどうしは競合しない | [競合の条件](transactions.ja.md#競合の条件) |
 | 冪等キーはテナントごとに一意 | [冪等キー](transactions.ja.md#冪等キーidempotency_key) |
-| 自動採番はテナントごとに 1 から | [自動採番](sql.ja.md#自動採番) |
+| 自動採番はテナントごとに 1 から | [自動採番](tables.ja.md#自動採番) |
 | テナントごとの容量の上限（`max_size_per_tenant`） | [`CREATE STREAM`](streams.ja.md#create-stream) |
-| テナントごとの公平な配信と `max_inflight_per_tenant` | [`CREATE CONSUMER`](streams.ja.md#create-consumer)、[公平スケジューラ](architecture.ja.md#ルーティング公平スケジューラ領域回収gc) |
+| テナントごとの公平な配信と `max_inflight_per_tenant` | [`CREATE CONSUMER`](consumers.ja.md#create-consumer)、[公平スケジューラ](architecture.ja.md#ルーティング公平スケジューラ領域回収gc) |
 | `EMIT` の `TENANT` 句 | [`EMIT`](streams.ja.md#emit) |
-| テナントごとの `SEEK` | [`SEEK`](streams.ja.md#seek) |
-| テナントごとの DLQ の再投入 | [再投入](streams.ja.md#再投入) |
+| テナントごとの `SEEK` | [`SEEK`](consumers.ja.md#seek) |
+| テナントごとの DLQ の再投入 | [再投入](consumers.ja.md#再投入) |
 | テナント ID に使える文字 | [名前の規則](limits.ja.md#名前の規則) |
 | JWT によるテナント ID の固定 | [外部の認証基盤が発行する JWT](security.ja.md#外部の認証基盤が発行する-jwt) |
 | テナントに対する権限 | [権限](security.ja.md#権限) |
-| システムビューに見えるテナント | [システムビューに見える範囲](security.ja.md#システムビューに見える範囲) |
+| システムビューに見えるテナント | [システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲) |
 | キーの先頭にテナント ID を置く物理配置 | [ストレージ投影の2系統](architecture.ja.md#ストレージ投影の2系統) |

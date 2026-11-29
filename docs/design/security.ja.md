@@ -16,31 +16,34 @@ CREATE TOKEN ci_key  FOR ROLE app_server EXPIRES AT '2027-03-31T00:00:00+09:00';
 DROP TOKEN app_key;
 ```
 
-* クライアントは、gRPC のメタデータに `authorization: Bearer <トークン>` として付けて送る。
+* 認証トークンの送信形式は[API](api.ja.md#設計方針)にある。
 * トークンの値は、作成したときに一度だけ返す。DB にはハッシュだけを保存する。
 * トークンはロールに直接結び付ける。ユーザーという別のオブジェクトは設けない。
 * `DROP TOKEN` で、すぐに無効にできる。そのトークンで張られている接続は、すぐに切る。
-* トークンの一覧は、システムビュー `sys_tokens` で見られる（[監視（システムビュー）](operations.ja.md#監視システムビュー)）。トークンの値は二度と表示しない。
+* トークンの一覧は、`system.tokens` で見られる（[`system.tokens`](system-views.ja.md#systemtokens)）。トークンの値は二度と表示しない。
 * トークンを入れ替える専用の機能は持たない。新しいトークンを作り、アプリを切り替えてから、古いトークンを `DROP` する。最後に使われた日時を見れば、古いトークンを消してよいかを判断できる。
 
 ### 外部の認証基盤が発行する JWT
 
 ```sql
 CREATE TOKEN ISSUER company_auth (
-  jwks_url        = 'https://auth.example.com/.well-known/jwks.json',
-  audience        = 'osmia',
-  role_claim      = 'role',
+  issuer       = 'https://auth.example.com',
+  jwks_url     = 'https://auth.example.com/.well-known/jwks.json',
+  audience     = 'osmia',
+  role_claim   = 'role',
   tenant_claim = 'tenant_id'
 );
 ```
 
-* DB は、発行元の公開鍵で署名を検証する。あわせて `exp`、`nbf`、`aud` を検証する。
+* `issuer` は必須であり、JWT の `iss` クレームと完全一致する文字列とする。`issuer` の値はインスタンスの中で一意でなければならない。
+* DB は JWT の `iss` から対応する発行元を特定し、その `jwks_url` の公開鍵で署名を検証する。あわせて `exp`、`nbf`、`aud` を検証する。
 * 公開鍵（JWKS）は、定期的に取り直す。知らない鍵 ID（`kid`）が来たときにも取り直す。取り直しに失敗している間は、手元にある鍵で検証を続ける。
 * ロールは、トークンの中の指定した項目から決める。項目の値が配列の場合は、複数のロールの権限を合わせたものになる。
 * テナント ID をトークンの中の項目から決めた場合、そのトークンでは、その値のトランザクションしか実行できない。ロールが `ANY TENANT` などの権限を持っていても、トークンの値に縛られる。
 * テナント ID の項目の値が、テナント ID の規則（[名前の規則](limits.ja.md#名前の規則)）を満たさない場合は、認証のエラーとする。
 * テナント ID の項目がないトークンは、テナント ID に縛られず、ロールの権限だけで判断する。
 * 項目の名前の既定値は、`role_claim = 'role'`、`tenant_claim = 'tenant_id'` とする。
+* 発行元の設定は `ALTER TOKEN ISSUER` で変更でき、`DROP TOKEN ISSUER` で削除できる。削除した発行元の JWT で張られている接続は、すぐに切る。一覧は [`system.token_issuers`](system-views.ja.md#systemtoken_issuers) で見られる。
 
 ### 最初の管理者
 
@@ -71,14 +74,14 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 ```
 
 * オブジェクトの所有者という概念は持たない。作った人かどうかに関係なく、権限だけで判断する。
-* 新しく作ったロールは、何の権限も持たない。全員に与える既定の権限（PostgreSQL の `PUBLIC`）は持たない。
+* 新しく作ったロールは、何の権限も持たない。全員に自動で与えられる既定の権限は持たない。
 
 | 対象 | 権限 |
 | --- | --- |
 | インスタンス | `CREATE SCHEMA`（名前空間を作る）、`PURGE TENANT`（テナントに関するすべてを消す） |
 | 名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限） |
 | テーブル | `SELECT`、`INSERT`、`UPDATE`、`DELETE`、`TRUNCATE` |
-| Stream | `EMIT`、`CONSUME`（その Stream に Consumer を作れる。名前空間の `CREATE` も必要）、`SELECT`（`FROM <stream>`、`scheduled_events()` で読む）、`TRUNCATE` |
+| Stream | `EMIT`（イベントの `EMIT` と予約イベントの `CANCEL`）、`CONSUME`（その Stream に Consumer を作れる。名前空間の `CREATE` も必要）、`SELECT`（`FROM <stream>`、`scheduled_events()` で読む）、`TRUNCATE` |
 | Consumer | `CONSUME`（購読し、`ACK` / `NAK` / `TERM` / `EXTEND` を行う。トランザクションの中での `ACK` などもこの権限で判断する）、`SEEK`、`SELECT`（`dead_letters()` で DLQ を読む）、`REDRIVE`（`REDRIVE` で DLQ のイベントを再投入する。`WHERE` で戻す対象を選ぶために DLQ を読むことも、この権限で判断する） |
 
 | テナントに対する権限 | 意味 |
@@ -97,15 +100,17 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 
 ### 認証情報の管理
 
-* ロール、トークン、トークンの発行元の作成と削除、`GRANT`、`REVOKE` を実行できるのは、`admin` のロールを持つ認証情報だけとする。権限を管理できる人は自分に任意の権限を与えられるので、別の権限に分けても安全にならないためである。
+* ロール、トークン、トークンの発行元の作成・変更・削除、`GRANT`、`REVOKE` を実行できるのは、`admin` のロールを持つ認証情報だけとする。権限を管理できる人は自分に任意の権限を与えられるので、別の権限に分けても安全にならないためである。
+* `DROP ROLE` で削除しようとしたロールに、紐づくトークンや他のロールへの `GRANT` が残っている場合はエラーとする。先にトークンの削除や `REVOKE` を行う。
 
-### 権限の変更が効くタイミング
+### 権限の変更・失効が効くタイミング
 
-| 変更 | 効くタイミング |
+| 変更・失効 | 効くタイミング |
 | --- | --- |
 | `REVOKE` | 次の文から効く。実行中のトランザクションは、コミットのときにもう一度確かめ、権限がなくなっていればアボートする |
 | Consumer の `CONSUME` の `REVOKE` | その Consumer を購読している `Consume` ストリームを切る |
-| `DROP TOKEN` | そのトークンで張られている接続を、すぐに切る |
+| `DROP TOKEN` / `DROP TOKEN ISSUER` | 該当するトークンで張られている接続を、すぐに切る |
+| トークンの有効期限切れ（`EXPIRES AT` / JWT の `exp`） | 期限を迎えた時点で既存のストリーム（`Transaction`・`Consume`）を `UNAUTHENTICATED` で切断し、次の操作も拒否する |
 
 ## 組み込みのロール
 
@@ -113,23 +118,23 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | --- | --- |
 | `admin` | すべての権限 |
 | `read_all` | 全テーブルと全 Stream の `SELECT`、および `CROSS TENANT SELECT` |
-| `monitor` | システムビューの読み取りだけ |
+| `monitor` | 全システムビューの読み取りと `/metrics` の取得 |
 
 * 組み込みのロールは、削除も、権限の変更もできない。
 * `admin` のロールを持つ認証情報が一つもなくなる操作は、エラーとする。
 
-## システムビューに見える範囲
+## システムビューの閲覧範囲
 
-テナント別のシステムビュー（`sys_table_tenants`、`sys_stream_tenants`、`sys_consumer_tenants`、`sys_inflight`）に見える範囲は、次のとおりとする。
+`system` 名前空間の各ビュー（[システムビュー](system-views.ja.md)）の閲覧権限と見える行の範囲は次のとおりとする。
 
-| 認証情報 | 見える範囲 |
-| --- | --- |
-| テナント ID に縛られた JWT | 自分のテナントの行だけ |
-| `monitor`、`read_all`、または `CROSS TENANT SELECT` を持つロール | すべてのテナントの行 |
-| それ以外 | テナントごとの行は見えない。全体集計ビュー（`sys_tables`、`sys_streams`、`sys_consumers`）だけが見える |
+| ビューの分類 | 対象ビュー | 閲覧できる範囲 |
+| --- | --- | --- |
+| 全体集計・スキーマ定義 | `system.server`、`system.cluster`、`system.tables`、`system.columns`、`system.indexes`、`system.constraints`、`system.streams`、`system.consumers` | 認証済みであれば追加権限なしで閲覧できる |
+| テナント別 | `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants`、`system.inflight` | テナント ID に縛られた JWT は自分のテナントの行だけ。`monitor`、`read_all`、または `CROSS TENANT SELECT` を持つロールは全テナントの行。それ以外は 0 行（見えない） |
+| ジョブ・実行中クエリ | `system.jobs`、`system.queries` | 自分が登録・実行した行だけが見えて操作できる。`admin` はすべてを見て操作でき、`monitor` はすべてを閲覧だけできる |
+| 認証・権限 | `system.tokens`、`system.token_issuers`、`system.roles` | `admin` と `monitor` のみ閲覧できる |
 
-* テナントごとの行にはテナントの ID が含まれるため、テナントに渡したトークンで、他のテナントの存在や規模が分からないようにする。
-* `sys_jobs` と `sys_queries` は、自分が登録・実行したものだけが見え、`admin` はすべてを見て操作できる。`monitor` はすべてを閲覧だけできる。
+* テナント別の行にはテナント ID が含まれるため、テナントに渡したトークンで他のテナントの存在や規模が分からないようにする。
 
 ## 監査
 
