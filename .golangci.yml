@@ -1,0 +1,43 @@
+version: "2"
+
+linters:
+  enable:
+    - depguard
+    - errcheck
+    - errorlint
+    - exhaustive
+    - forbidigo
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: false
+    depguard:
+      rules:
+        statemachine:
+          files:
+            - "**/internal/statemachine/**"
+          deny:
+            - pkg: os
+              desc: the state machine must be deterministic
+            - pkg: net
+              desc: the state machine must be deterministic
+            - pkg: runtime
+              desc: the state machine must be deterministic
+            - pkg: math/rand
+              desc: the state machine must be deterministic
+            - pkg: math/rand/v2
+              desc: the state machine must be deterministic
+            - pkg: crypto/rand
+              desc: the state machine must be deterministic
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^time\.(Now|Since|Until|After|AfterFunc|NewTimer|NewTicker|Tick|Sleep)$
+          msg: read and wait on time through the clock abstraction
+        - pattern: ^fmt\.Print.*$
+          msg: write output through an explicit writer
+  exclusions:
+    rules:
+      - path-except: internal/statemachine/
+        linters:
+          - forbidigo
+        text: uuid\.New
