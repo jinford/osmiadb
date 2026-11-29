@@ -89,8 +89,15 @@ func Run(ctx context.Context, d Deps) error {
 	stopCtx := context.WithoutCancel(ctx)
 	st.stopping(stopCtx)
 	// Shutdown first closes the listener, so the server refuses new requests.
-	// Then it waits for the requests in progress.
-	if err := hs.Shutdown(stopCtx); err != nil {
+	// Then it waits for the requests in progress, up to the limit. After the
+	// limit, Close ends the remaining requests by closing their connections.
+	waitCtx, cancel := context.WithTimeout(stopCtx, stopWait())
+	err = hs.Shutdown(waitCtx)
+	cancel()
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = hs.Close()
+	}
+	if err != nil {
 		return st.bug(stopCtx, fmt.Errorf("stop serving on %s: %w", d.Config.Listen, err))
 	}
 	if err := <-served; !errors.Is(err, http.ErrServerClosed) {

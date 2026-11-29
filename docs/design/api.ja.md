@@ -350,7 +350,7 @@ message AdvanceClockResponse {
 ```
 <!-- defgen end: proto/osmia/v1/test_service.proto -->
 
-* `delta` が 0 以下の場合は、エラー（`INVALID_VALUE`）とする。
+* `delta` が 0 以下の場合、ない場合、`google.protobuf.Duration` として正しくない場合、仮想時計を timestamp の範囲の外まで進める場合は、エラー（`INVALID_VALUE`）とする。
 
 ## 型の Protobuf 表現
 
