@@ -77,6 +77,7 @@
 | `osmia_build_info` | ゲージ | `version` | 常に 1 | すべて |
 | `osmia_disk_free_bytes` | ゲージ | — | データディレクトリの空き | すべて |
 | `osmia_disk_write_stop_bytes` | ゲージ | — | 書き込みを断る閾値 | すべて |
+| `osmia_disk_space_low` | ゲージ | — | 72 時間以内に閾値に達する見込みなら 1、そうでなければ 0（[ディスクの空きと書き込みの失敗](#ディスクの空きと書き込みの失敗)） | すべて |
 | `osmia_backup_pending_wal_bytes` | ゲージ | — | バックアップ未送信の WAL の量 | リーダー |
 | `osmia_backup_lag_seconds` | ゲージ | — | 最後に送信が完了してからの遅れ | リーダー |
 | `osmia_cluster_leader` | ゲージ | — | このノードがリーダーなら 1、そうでなければ 0 | すべて |
@@ -106,6 +107,7 @@
 | `osmia_consumer_blocked_ordering_keys` | ゲージ | 同上 | 決着を待って止まっている順序キーの数 | リーダー |
 | `osmia_consumer_delivered_events_total` | カウンタ | 同上 | 配信した回数。再配信を含む | リーダー |
 | `osmia_consumer_settled_events_total` | カウンタ | 同上と `action` | 決着の数。`action` は `ACK`、`NAK`、`TERM` | リーダー |
+| `osmia_settle_failures_total` | カウンタ | `action`、`reason` | `Settle` の中で失敗した操作の数。`action` は `ACK`、`NAK`、`TERM`、`EXTEND`。RPC の全体を断った場合は、`osmia_rpc_requests_total` で数える | リーダー |
 | `osmia_consumer_expired_deliveries_total` | カウンタ | 同上 | `ack_wait` を過ぎた配信の数 | リーダー |
 | `osmia_consumer_dropped_unconsumed_events_total` | カウンタ | 同上 | 未消費のまま削除したイベントの数 | リーダー |
 | `osmia_consumer_dead_letter_events` | ゲージ | 同上 | DLQ にあるイベントの数 | リーダー |
@@ -129,7 +131,8 @@
 * 空き容量が「ストレージエンジンが最悪の場合に一時的に使う量（コンパクションの作業領域など）に、トランザクションの上限（64 MiB）を足した量」を下回ったら、書き込みを `DISK_FULL` で断る。具体的な値はストレージエンジンで決まる。本当に満杯になってからでは、コンパクションや WAL の書き込みが途中で失敗し復旧が難しくなるためである。
 * その状態でも、容量を空ける操作（`DELETE`、`TRUNCATE`、`DROP`、`PURGE TENANT`）と、`ACK` / `NAK` / `TERM` は受け付ける。読み取りも止めない。
 * 空き容量が戻ったら、自動で書き込みを再開する。
-* 空き容量を監視の指標に出す。現在の増え方が続くと 72 時間以内に書き込みを断る閾値に達する見込みになったら、ログに警告を出す。週末（約 64 時間）をまたいでも次の営業日に対応すれば間に合うようにするためである。
+* 高可用性構成での判定は、[ディスクの空き](high-availability.ja.md#ディスクの空き)にある。
+* 空き容量を監視の指標に出す。現在の増え方が続くと 72 時間以内に書き込みを断る閾値に達する見込みになったら、ログに警告を出す。この見込みは、`system.server` の `disk_space_low` でも見られる。週末（約 64 時間）をまたいでも次の営業日に対応すれば間に合うようにするためである。
 * `fsync` が失敗した場合は、再試行せずにプロセスを止める。OS のページキャッシュから未書き込みデータが破棄されることがあり、再試行が成功しても永続化が保証できないためである。再起動して WAL から復旧する。
 * 書き込みの I/O エラーでも、プロセスを止める。空きが尽きて、書き込みが失敗した場合を含む。閾値は、これが起きる前に、書き込みを断るためのものである。他のプロセスがディスクを使い切った場合などには、閾値で断っていても、起きうる。その場合は、ディスクの空きを作ってから、起動する。
 
