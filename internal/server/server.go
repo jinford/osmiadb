@@ -40,6 +40,10 @@ func (e *StartupError) Unwrap() error { return e.err }
 // and returns nil. It returns a *StartupError when the server does not start.
 // It returns another error when the server stops itself.
 func Run(ctx context.Context, d Deps) error {
+	d, err := withInMemory(d)
+	if err != nil {
+		return &StartupError{err}
+	}
 	if !d.Config.InMemory {
 		return &StartupError{errors.New("the server stores data only in memory, and needs --in-memory")}
 	}
@@ -89,8 +93,15 @@ func Run(ctx context.Context, d Deps) error {
 	stopCtx := context.WithoutCancel(ctx)
 	st.stopping(stopCtx)
 	// Shutdown first closes the listener, so the server refuses new requests.
-	// Then it waits for the requests in progress.
-	if err := hs.Shutdown(stopCtx); err != nil {
+	// Then it waits for the requests in progress, up to the limit. After the
+	// limit, Close ends the remaining requests by closing their connections.
+	waitCtx, cancel := context.WithTimeout(stopCtx, stopWait())
+	err = hs.Shutdown(waitCtx)
+	cancel()
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = hs.Close()
+	}
+	if err != nil {
 		return st.bug(stopCtx, fmt.Errorf("stop serving on %s: %w", d.Config.Listen, err))
 	}
 	if err := <-served; !errors.Is(err, http.ErrServerClosed) {

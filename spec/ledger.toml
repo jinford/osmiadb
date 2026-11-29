@@ -146,8 +146,8 @@ text = '`--in-memory` で起動したインスタンスでのみ有効になる�
 file = 'docs/design/api.ja.md'
 section = ['API', 'テスト用サービス']
 kind = 'list_item'
-hash = 'b24158906a98'
-text = '`delta` が 0 以下の場合は、エラー（`INVALID_VALUE`）とする。'
+hash = 'e5ae1f6c0d51'
+text = '`delta` が 0 以下の場合、ない場合、`google.protobuf.Duration` として正しくない場合、仮想時計を timestamp の範囲の外まで進める場合は、エラー（`INVALID_VALUE`）とする。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -8233,6 +8233,13 @@ section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'b0430e8a4d0c'
 text = '新しいリクエストを断った後、実行中のトランザクションを最大 25 秒待つ（一般的なコンテナ環境の停止猶予 30 秒に対して 5 秒の余裕を残す）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '7ba870b2ebc4'
+text = 'トランザクションでない実行中のリクエストも、同じ上限まで待つ。上限を過ぎたら、残った接続を閉じて、終了コード `0` で終了する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
