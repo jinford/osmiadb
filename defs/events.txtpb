@@ -4,61 +4,82 @@
 events {
   name: "server_started"
   level: LEVEL_INFO
+  message: "server started"
   description: "The server started and began to accept requests"
   fields { name: "version" type: TYPE_STRING }
+  fields { name: "address" type: TYPE_STRING note: "the address on which the server listens; when `--listen` has the port 0, it has the port that the operating system chose" }
   fields { name: "settings" type: TYPE_OBJECT }
 }
 events {
   name: "server_stopping"
   level: LEVEL_INFO
+  message: "server stopping"
   description: "The server received `SIGTERM` and began to stop"
 }
 events {
   name: "server_stopped"
   level: LEVEL_INFO
+  message: "server stopped"
   description: "The server finished stopping. After this line, the process ends with the exit code `0`"
 }
 events {
   name: "startup_failed"
   level: LEVEL_ERROR
+  message: "server did not start"
   description: "The server did not start, because of an error in the settings or in a condition of the startup"
+  fields { name: "error" type: TYPE_STRING note: "the reason why the server did not start" }
 }
 events {
   name: "in_memory_mode"
   level: LEVEL_WARN
+  message: "server runs in memory and does not persist data"
   description: "The server started with `--in-memory`"
 }
 events {
   name: "admin_token_created"
   level: LEVEL_INFO
+  message: "first admin token created"
   description: "The server registered the first token of `admin`"
   fields { name: "path" type: TYPE_STRING note: "the line has it only when the server wrote the token to a file" optional: true }
 }
 events {
   name: "data_corrupted"
   level: LEVEL_ERROR
+  message: "committed data could not be read correctly"
   description: "The server could not read committed data correctly. After this line, the server stops"
 }
 events {
   name: "write_failed"
   level: LEVEL_ERROR
+  message: "write could not be made durable"
   description: "The server could not make a write durable on the disk. After this line, the server stops"
 }
 events {
   name: "bug_detected"
   level: LEVEL_ERROR
+  message: "defect in the database detected"
   description: "The server found a defect in the DB. After this line, the server stops"
+  fields { name: "error" type: TYPE_STRING note: "the details of the defect" }
+}
+events {
+  name: "audit_write_failed"
+  level: LEVEL_ERROR
+  message: "audit line could not be written"
+  description: "The server could not write an audit line. After this line, the server stops"
 }
 events {
   name: "internal_error"
   level: LEVEL_ERROR
+  message: "internal error"
   description: "The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running"
   fields { name: "trace_id" type: TYPE_STRING }
   fields { name: "method" type: TYPE_STRING }
+  fields { name: "error" type: TYPE_STRING note: "the details of the defect" }
 }
 events {
   name: "disk_space_low"
   level: LEVEL_WARN
+  message: "free disk space is running low"
   description: "If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours"
   fields { name: "disk_free_bytes" type: TYPE_UNSIGNED_INTEGER }
   fields { name: "disk_write_stop_bytes" type: TYPE_UNSIGNED_INTEGER }
@@ -66,6 +87,7 @@ events {
 events {
   name: "disk_space_recovered"
   level: LEVEL_INFO
+  message: "free disk space recovered"
   description: "The forecast of `disk_space_low` no longer holds"
   fields { name: "disk_free_bytes" type: TYPE_UNSIGNED_INTEGER }
   fields { name: "disk_write_stop_bytes" type: TYPE_UNSIGNED_INTEGER }
@@ -73,6 +95,7 @@ events {
 events {
   name: "writes_rejected"
   level: LEVEL_ERROR
+  message: "writes rejected because free disk space is too small"
   description: "The server began to reject writes, because the free space is too small"
   fields { name: "disk_free_bytes" type: TYPE_UNSIGNED_INTEGER }
   fields { name: "disk_write_stop_bytes" type: TYPE_UNSIGNED_INTEGER }
@@ -80,6 +103,7 @@ events {
 events {
   name: "writes_resumed"
   level: LEVEL_INFO
+  message: "writes resumed"
   description: "The server resumed writes"
   fields { name: "disk_free_bytes" type: TYPE_UNSIGNED_INTEGER }
   fields { name: "disk_write_stop_bytes" type: TYPE_UNSIGNED_INTEGER }
@@ -87,60 +111,70 @@ events {
 events {
   name: "backup_failing"
   level: LEVEL_WARN
+  message: "backup is failing"
   description: "Sending the backup began to fail"
   fields { name: "backup_pending_wal_bytes" type: TYPE_UNSIGNED_INTEGER }
 }
 events {
   name: "backup_recovered"
   level: LEVEL_INFO
+  message: "backup recovered"
   description: "Sending the backup succeeded again"
   fields { name: "backup_pending_wal_bytes" type: TYPE_UNSIGNED_INTEGER }
 }
 events {
   name: "jwks_fetch_failing"
   level: LEVEL_WARN
+  message: "fetching JWKS is failing"
   description: "Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has"
   fields { name: "token_issuer_name" type: TYPE_STRING }
 }
 events {
   name: "jwks_fetch_recovered"
   level: LEVEL_INFO
+  message: "fetching JWKS recovered"
   description: "Fetching the public keys succeeded again"
   fields { name: "token_issuer_name" type: TYPE_STRING }
 }
 events {
   name: "leader_changed"
   level: LEVEL_INFO
+  message: "leader changed"
   description: "The leader changed"
   fields { name: "node_id" type: TYPE_STRING note: "the new leader" }
 }
 events {
   name: "member_added"
   level: LEVEL_INFO
+  message: "member added"
   description: "A node was added to the configuration"
   fields { name: "node_id" type: TYPE_STRING }
 }
 events {
   name: "member_removed"
   level: LEVEL_INFO
+  message: "member removed"
   description: "A node was removed from the configuration"
   fields { name: "node_id" type: TYPE_STRING }
 }
 events {
   name: "node_unreachable"
   level: LEVEL_WARN
+  message: "node unreachable"
   description: "The server can no longer communicate with another node"
   fields { name: "node_id" type: TYPE_STRING }
 }
 events {
   name: "node_reachable"
   level: LEVEL_INFO
+  message: "node reachable"
   description: "The server can communicate with the other node again"
   fields { name: "node_id" type: TYPE_STRING }
 }
 events {
   name: "upgrade_finalized"
   level: LEVEL_INFO
+  message: "upgrade finalized"
   description: "The server switched to the new disk format"
   fields { name: "format_version" type: TYPE_UNSIGNED_INTEGER }
   fields { name: "feature_level" type: TYPE_UNSIGNED_INTEGER }
@@ -148,6 +182,7 @@ events {
 events {
   name: "job_state_changed"
   level: LEVEL_INFO
+  message: "job state changed"
   description: "The state of a job changed, except when the job became `FAILED`"
   fields { name: "job_id" type: TYPE_STRING }
   fields { name: "kind" type: TYPE_STRING }
@@ -156,6 +191,7 @@ events {
 events {
   name: "job_failed"
   level: LEVEL_WARN
+  message: "job failed"
   description: "A job became `FAILED`"
   fields { name: "job_id" type: TYPE_STRING }
   fields { name: "kind" type: TYPE_STRING }
@@ -163,6 +199,7 @@ events {
 events {
   name: "audit"
   level: LEVEL_INFO
+  message: "statement audited"
   description: "A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded"
   fields { name: "statement" type: TYPE_STRING note: "the statement that ran, without the values of the parameters" }
   fields { name: "role_names" type: TYPE_STRING_ARRAY note: "the roles that ran the statement" }

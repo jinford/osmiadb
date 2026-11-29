@@ -20,6 +20,11 @@
 * データディレクトリの既定値はカレントディレクトリの `./osmia-data` とし、OS の一時ディレクトリは使わない。
 * 設定は、コマンドラインのフラグ、環境変数、設定ファイルで渡せる。優先順位はフラグ、環境変数、設定ファイルの順とする。
 * 設定ファイルは `--config <パス>` で指定したときだけ読み込む。形式は TOML とし、フラグと同じ項目を同じ名前で書く。知らない項目はエラーとする（暗黙の型変換を起こす形式は使わない）。
+* `--config` は、環境変数 `OSMIA_CONFIG` でも渡せる。設定ファイルには、`config` の項目を書けない。書いた場合は、エラーとする。
+* 設定ファイルの項目の名前は、フラグの名前から `--` を除いたものである（例：`--data-dir` は `data-dir`）。
+* 設定ファイルの値の型は、厳密に合わせる。`bool` の項目は、TOML の真偽値で書く。それ以外の項目は、TOML の文字列で書く。型が合わない値は、エラーとする。
+* 空の環境変数は、空の値を設定する。空の値がそのフラグで有効でない場合は、エラーとする。
+* `bool` のフラグの環境変数は、`true` か `false` だけを受け付ける。それ以外の値は、エラーとする。
 * Stream や Consumer などの設定はすべて DDL で行う。サーバーの設定項目は次のものに限る。
 
 <!-- defgen begin: defs/serverflags.txtpb -->
@@ -80,6 +85,7 @@
 | 指標 | 種類 | ラベル | 内容 | 返すノード |
 | --- | --- | --- | --- | --- |
 | `osmia_build_info` | gauge | `version` | Always 1 | all |
+| `osmia_log_write_failures_total` | counter | — | The number of log lines that the server could not write | all |
 | `osmia_disk_free_bytes` | gauge | — | The free space of the data directory | all |
 | `osmia_disk_write_stop_bytes` | gauge | — | The threshold at which the server refuses writes | all |
 | `osmia_disk_space_low` | gauge | — | 1 if the free space is expected to reach the threshold within 72 hours, otherwise 0 | all |
@@ -131,7 +137,8 @@
 
 ## ログ
 
-* サーバーのログは、すべて標準エラー出力（`stderr`）へ構造化 JSON（JSON Lines、1 行 1 JSON）で出力する。ログ形式の切り替え設定や、DB 内部でのファイルローテーションは持たない。
+* サーバーのログは、すべて標準出力（`stdout`）へ構造化 JSON（JSON Lines、1 行 1 JSON）で出力する。ログ形式の切り替え設定や、DB 内部でのファイルローテーションは持たない。
+* `stdout` は、プロセスが機械向けに出す JSON Lines の出力である。サーバーのログと、CLI の `--format json`（[CLI](cli.ja.md)）が、これに当たる。`stderr` は、人と、Go のランタイムのためのものである。Go のランタイムは、クラッシュの出力を、必ず `stderr` に書く。そのため、`stdout` には、JSON の行だけが出る。
 * 行の形、`event` の一覧、監査イベントは、[ログ](errors-and-logs.ja.md#ログ)にある。
 
 ## ディスクの空きと書き込みの失敗
@@ -164,6 +171,7 @@
 * 修正版の番号は持たない。サポートするのは最新のリリースだけとし、不具合の修正も次の番号のリリースとして出す。
 * バージョンの番号に互換性の意味は持たせない。互換性は下の約束で保証する。
 * gRPC のパッケージ名の `v1` は、製品の番号ではなく API の版である。
+* リリースのビルドは、ビルドのときにバージョンを受け取る。それ以外のビルドは、バージョン `0.0` と、機能レベル `0` を返す。
 
 ### アップグレード
 

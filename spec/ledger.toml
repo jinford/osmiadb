@@ -2895,8 +2895,8 @@ text = 'エラーの一覧とワイヤ上の表現はエラーに、ログの出
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ']
 kind = 'paragraph'
-hash = 'a1f188f57fd5'
-text = 'この文書でいうログは、サーバーが `stderr` に出すシステムのログである。WAL は含まない。SQL の文ごとの記録は、ログではなく、文の統計で扱う（伝える手段）。'
+hash = '5cc2f952fb52'
+text = 'この文書でいうログは、サーバーが `stdout` に出すシステムのログである。WAL は含まない。SQL の文ごとの記録は、ログではなく、文の統計で扱う（伝える手段）。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -2972,8 +2972,8 @@ text = 'ログには、状態が変わった時点と、その理由を残す。
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'list_item'
-hash = '4f692a683a2f'
-text = 'ログは、DB が動いていないときにも読めなければならない。そのため、`stderr` に出し、テーブルには入れない。'
+hash = '1f7b49d985fd'
+text = 'ログは、DB が動いていないときにも読めなければならない。そのため、`stdout` に出し、テーブルには入れない。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3044,6 +3044,13 @@ section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = '909d191eafb0'
 text = 'DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合']
+kind = 'table_row'
+hash = 'cada11c6dd4d'
+text = '監査イベントの行を、書けなかった（ログを書けなかったとき） | `audit_write_failed` | そのまま動く。ログの出力先の障害が続いていれば、次の監査イベントで、また止まる'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3119,8 +3126,8 @@ text = 'どちらになるかは、実装が決める。動き続ける場合も
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
-hash = '04041cbd697b'
-text = '`INTERNAL` の `message` には、内部の詳細を書かない。詳細はログに出し、trace ID で突き合わせる。'
+hash = '6ee702a43a01'
+text = '`INTERNAL` の `message` には、内部の詳細を書かない。詳細は `internal_error` の行の `error` に出し、trace ID で突き合わせる。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3273,8 +3280,8 @@ text = 'ログは、1 行に 1 つの JSON で出す（ログ）。行は、次�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
-hash = '1ecb1558e8ea'
-text = '`time` | 時刻。RFC 3339 の形で、UTC で書く'
+hash = '49be9ce70edc'
+text = '`time` | 時刻。RFC 3339 の形で、UTC で書く。常に OS の時計の時刻である'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3294,8 +3301,8 @@ text = '`event` | 出来事の名前（`event` の一覧）。`info` 以上の�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
-hash = '44123c7ea551'
-text = '`message` | 人が読むための、固定の英語の文。変わる値は、埋め込まない'
+hash = '022b37c4832c'
+text = '`message` | 人が読むための、固定の英語の文。変わる値は、埋め込まない。`event` を持つ行では、`event` の一覧にある文である'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3345,6 +3352,27 @@ section = ['エラーとログ', 'ログ', '行の形']
 kind = 'list_item'
 hash = 'e1d39a91f847'
 text = '`message` の文面と、`debug` の行は、変わることがある。それ以外の約束は、互換性にある。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '行の形']
+kind = 'list_item'
+hash = '36f00dc199fb'
+text = '`time` は、`--in-memory` で仮想時計を進めた後も、OS の時計の時刻である（開発とテスト）。仮想時計が動かすのは、DB の時間駆動の遷移だけである。ログの行を、他のログと、実際の順に並べられるようにするためである。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', 'ログを書けなかったとき']
+kind = 'list_item'
+hash = 'e606fc62d4d1'
+text = 'ログの行を書けなかった場合は、動き続ける。書けなかった行の数を、`osmia_log_write_failures_total` で数える（監視指標）。止めると、運用者のログの経路の障害で、DB が使えなくなるためである。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', 'ログを書けなかったとき']
+kind = 'list_item'
+hash = '757fcabf562a'
+text = '監査イベントの行を書けなかった場合は、例外で、終了コード `1` で止まる（プロセスを止める場合）。監査イベントは、失ってはならないためである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3408,6 +3436,20 @@ section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'c2e126975529'
 text = '`settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = '4854629c1b13'
+text = '`startup_failed` の `error` は、エラーの `message` と同じ規則で書く（`message`）。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = 'e03e0848d6d8'
+text = '`internal_error` と `bug_detected` の `error` は、内部の詳細を含む。秘密とデータの値は、含めない（エラーとログに書かないもの）。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -8047,6 +8089,41 @@ text = '設定ファイルは `--config <パス>` で指定したときだけ読
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
+hash = '4c3059b3f1fc'
+text = '`--config` は、環境変数 `OSMIA_CONFIG` でも渡せる。設定ファイルには、`config` の項目を書けない。書いた場合は、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = 'd6cff2ffcd9c'
+text = '設定ファイルの項目の名前は、フラグの名前から `--` を除いたものである（例：`--data-dir` は `data-dir`）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '6b6063c5d6ed'
+text = '設定ファイルの値の型は、厳密に合わせる。`bool` の項目は、TOML の真偽値で書く。それ以外の項目は、TOML の文字列で書く。型が合わない値は、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '5f36bb42c52c'
+text = '空の環境変数は、空の値を設定する。空の値がそのフラグで有効でない場合は、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = 'f7135f5cdf24'
+text = '`bool` のフラグの環境変数は、`true` か `false` だけを受け付ける。それ以外の値は、エラーとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
 hash = '0271e8c92095'
 text = 'Stream や Consumer などの設定はすべて DDL で行う。サーバーの設定項目は次のものに限る。'
 
@@ -8229,8 +8306,15 @@ text = '`osmia_stream_cron_skipped_total` が数える、出さなかった回�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'ログ']
 kind = 'list_item'
-hash = '3cab6dea845b'
-text = 'サーバーのログは、すべて標準エラー出力（`stderr`）へ構造化 JSON（JSON Lines、1 行 1 JSON）で出力する。ログ形式の切り替え設定や、DB 内部でのファイルローテーションは持たない。'
+hash = '953ef7e244f6'
+text = 'サーバーのログは、すべて標準出力（`stdout`）へ構造化 JSON（JSON Lines、1 行 1 JSON）で出力する。ログ形式の切り替え設定や、DB 内部でのファイルローテーションは持たない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'ログ']
+kind = 'list_item'
+hash = '1e60b9996f10'
+text = '`stdout` は、プロセスが機械向けに出す JSON Lines の出力である。サーバーのログと、CLI の `--format json`（CLI）が、これに当たる。`stderr` は、人と、Go のランタイムのためのものである。Go のランタイムは、クラッシュの出力を、必ず `stderr` に書く。そのため、`stdout` には、JSON の行だけが出る。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -8378,6 +8462,13 @@ section = ['運用', 'バージョンとアップグレード', 'バージョン
 kind = 'list_item'
 hash = '11c7bc485c4b'
 text = 'gRPC のパッケージ名の `v1` は、製品の番号ではなく API の版である。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'バージョンの付け方']
+kind = 'list_item'
+hash = '300a2de36ad6'
+text = 'リリースのビルドは、ビルドのときにバージョンを受け取る。それ以外のビルドは、バージョン `0.0` と、機能レベル `0` を返す。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'

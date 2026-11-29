@@ -9,6 +9,12 @@ metrics {
   nodes: METRIC_NODES_ALL
 }
 metrics {
+  name: "osmia_log_write_failures_total"
+  type: METRIC_TYPE_COUNTER
+  description: "The number of log lines that the server could not write"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
   name: "osmia_disk_free_bytes"
   type: METRIC_TYPE_GAUGE
   description: "The free space of the data directory"

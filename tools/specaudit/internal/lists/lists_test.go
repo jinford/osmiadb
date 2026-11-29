@@ -78,7 +78,7 @@ func TestKnownItems(t *testing.T) {
 		{"metadata", "objectName", map[string]string{"reasons": "OBJECT_NOT_FOUND,OBJECT_ALREADY_EXISTS,DEPENDENTS_EXIST"}},
 		{"metadata_value", "objectType=token_issuer", nil},
 		{"metadata_value", "limit=event", nil},
-		{"event", "server_started", map[string]string{"level": "info", "fields": "version,settings"}},
+		{"event", "server_started", map[string]string{"level": "info", "fields": "version,address,settings"}},
 		{"event", "disk_space_recovered", map[string]string{"fields": "disk_free_bytes,disk_write_stop_bytes"}},
 		{"event", "audit", map[string]string{"fields": "statement,role_names,token_name,token_issuer_name,subject,trace_id"}},
 		{"metric", "osmia_rpc_requests_total", map[string]string{"labels": "method,grpc_code,reason"}},
