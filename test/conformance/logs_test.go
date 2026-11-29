@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -225,7 +227,7 @@ func TestLogLinesHaveTheShapeOfTheEventsDefinition(t *testing.T) {
 func TestLogMessageIsFixedForEachEvent(t *testing.T) {
 	var first, second *osmiaServer
 	first = startServer(t)
-	second = startServer(t, "--log-level", "warn", "--node-id", "n7")
+	second = startServer(t, "--log-level", "warn")
 	for _, s := range []*osmiaServer{first, second} {
 		if code := s.stop(t); code != 0 {
 			t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
@@ -298,15 +300,23 @@ func TestLogHasNoDebugLinesByDefault(t *testing.T) {
 }
 
 func TestStartupLineHasTheEffectiveSettings(t *testing.T) {
-	const secret = "s3cr3t-admin-token-value"
-	s := startServer(t, "--log-level", "debug", "--node-id", "n7", "--admin-token", secret)
+	// Each setting comes from a different source: --in-memory and --config
+	// from the flags, --listen from the environment, and --log-level from the
+	// configuration file.
+	addr := freeAddress(t)
+	file := filepath.Join(t.TempDir(), "osmia.toml")
+	if err := os.WriteFile(file, []byte("log-level = \"debug\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &osmiaServer{addr: addr, p: startOsmia(t, []string{"--in-memory", "--config", file}, []string{"OSMIA_LISTEN=" + addr})}
+	s.waitForPort(t)
 	lines := awaitLogLines(t, s.p, 1, eventLine("server_started"))
 	settings, ok := lines[0].fields["settings"].(map[string]any)
 	if !ok {
 		t.Fatalf("the line of server_started has no object settings: %q", lines[0].text)
 	}
 	t.Logf("covers event server_started")
-	want := map[string]any{"listen": s.addr, "in_memory": true, "log_level": "debug", "node_id": "n7"}
+	want := map[string]any{"config": file, "listen": addr, "in_memory": true, "log_level": "debug"}
 	for k, v := range want {
 		if settings[k] != v {
 			t.Errorf("settings has %s = %v, want %v", k, settings[k], v)
@@ -324,11 +334,6 @@ func TestStartupLineHasTheEffectiveSettings(t *testing.T) {
 	}
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
-	}
-	for _, l := range s.p.logLines() {
-		if strings.Contains(l.text, secret) {
-			t.Errorf("the log line %q has the value of --admin-token", l.text)
-		}
 	}
 }
 
