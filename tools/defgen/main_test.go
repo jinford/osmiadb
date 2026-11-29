@@ -622,6 +622,11 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: "defs/metrics.txtpb: an item has the fields name string, type enum, labels repeated string, description string, nodes enum, unit string, but an item of this list must have the fields name string, type enum, labels repeated string, description string, nodes enum",
 		},
 		{
+			name: "a metric whose handle type is the name of another metric",
+			edit: metricEdit(`name: "osmia_disk_free_bytes"`, `name: "osmia_build_info_metric"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" gives the Go type OsmiaBuildInfoMetric, which "osmia_build_info_metric" also gives`,
+		},
+		{
 			name: "a metric without the prefix",
 			edit: metricEdit(`name: "osmia_build_info"`, `name: "build_info"`),
 			want: `defs/metrics.txtpb: item 1: the metric "build_info" must begin with "osmia_"`,

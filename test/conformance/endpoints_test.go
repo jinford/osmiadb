@@ -1,0 +1,297 @@
+package conformance
+
+import (
+	"context"
+	"errors"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
+
+	"github.com/jinford/osmiadb/internal/gen/defs/metrics"
+)
+
+// endpointsResponse is the response of a plain HTTP GET.
+type endpointsResponse struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// endpointsGet sends GET to the path p of the server s without a token.
+func endpointsGet(t *testing.T, s *osmiaServer, p string) endpointsResponse {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.baseURL()+p, nil)
+	if err != nil {
+		t.Fatalf("make the request GET %s: %v", p, err)
+	}
+	tr := &http.Transport{}
+	t.Cleanup(tr.CloseIdleConnections)
+	res, err := (&http.Client{Transport: tr}).Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", p, err)
+	}
+	body, err := io.ReadAll(res.Body)
+	if cerr := res.Body.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatalf("read the body of GET %s: %v", p, err)
+	}
+	return endpointsResponse{status: res.StatusCode, header: res.Header, body: body}
+}
+
+// endpointsScrape gets /metrics from s, and parses it with the parser of
+// Prometheus. It fails the test when the output is not the text format of
+// Prometheus.
+func endpointsScrape(t *testing.T, s *osmiaServer) map[string]*dto.MetricFamily {
+	t.Helper()
+	res := endpointsGet(t, s, "/metrics")
+	if res.status != http.StatusOK {
+		t.Fatalf("GET /metrics = %d, want 200", res.status)
+	}
+	if f := expfmt.ResponseFormat(res.header); f.FormatType() != expfmt.TypeTextPlain {
+		t.Fatalf("GET /metrics has the Content-Type %q, want the text format of Prometheus", res.header.Get("Content-Type"))
+	}
+	parser := expfmt.NewTextParser(model.LegacyValidation)
+	families, err := parser.TextToMetricFamilies(strings.NewReader(string(res.body)))
+	if err != nil {
+		t.Fatalf("the output of /metrics is not the text format of Prometheus: %v\n%s", err, res.body)
+	}
+	return families
+}
+
+// endpointsLabels returns the labels of m as a map.
+func endpointsLabels(m *dto.Metric) map[string]string {
+	out := map[string]string{}
+	for _, l := range m.GetLabel() {
+		out[l.GetName()] = l.GetValue()
+	}
+	return out
+}
+
+func TestEndpointsServeEverythingOnTheListenPort(t *testing.T) {
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			s := startServer(t)
+			t.Logf("covers server_flag --listen")
+			got := newClient(t, s, c.entryPoint).getServerInfo(t)
+			if got.code != 0 && got.code != connect.CodeUnimplemented {
+				t.Errorf("GetServerInfo on %s = %+v, want an answer of the RPC", s.addr, got)
+			}
+			t.Logf("covers endpoint gRPC / HTTP/JSON RPC")
+			for _, p := range []string{"/metrics", "/healthz", "/readyz"} {
+				if res := endpointsGet(t, s, p); res.status != http.StatusOK {
+					t.Errorf("GET %s on %s = %d, want 200", p, s.addr, res.status)
+				}
+				t.Logf("covers endpoint %s", p)
+			}
+		},
+	})
+}
+
+func TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus(t *testing.T) {
+	s := startServer(t)
+	for _, p := range []string{"/healthz", "/readyz"} {
+		res := endpointsGet(t, s, p)
+		if res.status != http.StatusOK || len(res.body) != 0 {
+			t.Errorf("GET %s without a token = %d with the body %q, want 200 with no body", p, res.status, res.body)
+		}
+		t.Logf("covers endpoint %s", p)
+	}
+}
+
+func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			s := startServer(t)
+			rpc := newClient(t, s, c.entryPoint).getServerInfo(t)
+			families := endpointsScrape(t, s)
+			t.Logf("covers endpoint /metrics")
+
+			items := map[string]metrics.Item{}
+			for _, it := range metrics.Items() {
+				items[it.Name()] = it
+			}
+			for name, f := range families {
+				it, ok := items[name]
+				if !ok {
+					t.Errorf("/metrics has the metric %s, which is not in the list of metrics", name)
+					continue
+				}
+				if got, want := strings.ToLower(f.GetType().String()), it.Type().String(); got != want {
+					t.Errorf("%s has the type %s, want %s", name, got, want)
+				}
+				if f.GetHelp() != it.Description() {
+					t.Errorf("%s has the HELP %q, want %q", name, f.GetHelp(), it.Description())
+				}
+				for _, m := range f.GetMetric() {
+					var names []string
+					for n := range endpointsLabels(m) {
+						names = append(names, n)
+					}
+					if want := it.Labels(); !endpointsSameStrings(names, want) {
+						t.Errorf("a series of %s has the labels %q, want %q", name, names, want)
+					}
+				}
+			}
+
+			var version string
+			for _, l := range s.p.logLines() {
+				if l.fields["event"] == "server_started" {
+					version, _ = l.fields["version"].(string)
+				}
+			}
+			build := families["osmia_build_info"].GetMetric()
+			if len(build) != 1 || build[0].GetGauge().GetValue() != 1 || endpointsLabels(build[0])["version"] != version {
+				t.Errorf("osmia_build_info = %v, want one series with the value 1 and the version %q of server_started", build, version)
+			}
+			t.Logf("covers metric osmia_build_info")
+
+			failures := families["osmia_log_write_failures_total"].GetMetric()
+			if len(failures) != 1 || failures[0].GetCounter().GetValue() != 0 {
+				t.Errorf("osmia_log_write_failures_total = %v, want one series with the value 0", failures)
+			}
+			t.Logf("covers metric osmia_log_write_failures_total")
+
+			code := "OK"
+			if rpc.code != 0 {
+				code = strings.ToUpper(rpc.code.String())
+			}
+			wantLabels := map[string]string{"method": "GetServerInfo", "grpc_code": code, "reason": rpc.reason}
+			requests := families["osmia_rpc_requests_total"].GetMetric()
+			if len(requests) != 1 || requests[0].GetCounter().GetValue() != 1 || !maps.Equal(endpointsLabels(requests[0]), wantLabels) {
+				t.Errorf("osmia_rpc_requests_total = %v, want one series %v with the value 1", requests, wantLabels)
+			}
+			t.Logf("covers metric osmia_rpc_requests_total")
+
+			durations := families["osmia_rpc_request_duration_seconds"].GetMetric()
+			if len(durations) != 1 || durations[0].GetHistogram().GetSampleCount() != 1 || endpointsLabels(durations[0])["method"] != "GetServerInfo" {
+				t.Errorf("osmia_rpc_request_duration_seconds = %v, want one series of GetServerInfo with one sample", durations)
+			}
+			t.Logf("covers metric osmia_rpc_request_duration_seconds")
+		},
+	})
+}
+
+func TestEndpointsMetricsHaveNoTenantLabel(t *testing.T) {
+	s := startServer(t)
+	for _, e := range entryPoints {
+		newClient(t, s, e).getServerInfo(t)
+	}
+	families := endpointsScrape(t, s)
+	if len(families) == 0 {
+		t.Fatal("/metrics returned no metric")
+	}
+	for name, f := range families {
+		for _, m := range f.GetMetric() {
+			for l := range endpointsLabels(m) {
+				if slices.Contains(strings.Split(l, "_"), "tenant") {
+					t.Errorf("the metric %s has the label %s, which holds a tenant", name, l)
+				}
+			}
+		}
+	}
+	t.Logf("covers endpoint /metrics")
+}
+
+func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
+	// /dev/full fails every write, so the server cannot write any log line.
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skipf("this test needs /dev/full: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := full.Close(); err != nil {
+			t.Errorf("close /dev/full: %v", err)
+		}
+	})
+	addr := freeAddress(t)
+	cmd := exec.Command(osmiaPath, "--in-memory", "--listen", addr)
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{}
+	cmd.Stdout = full
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start osmia: %v", err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	t.Cleanup(func() {
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("send SIGTERM to osmia: %v", err)
+		}
+		if werr := <-exited; werr != nil {
+			if _, ok := errors.AsType[*exec.ExitError](werr); !ok {
+				t.Errorf("wait for osmia: %v", werr)
+			}
+		}
+	})
+
+	var d net.Dialer
+	for {
+		conn, err := d.DialContext(t.Context(), "tcp", addr)
+		if err == nil {
+			if err := conn.Close(); err != nil {
+				t.Fatalf("close the connection to %s: %v", addr, err)
+			}
+			break
+		}
+		pause, cancel := context.WithTimeout(t.Context(), retryPause)
+		<-pause.Done()
+		cancel()
+		if t.Context().Err() != nil {
+			t.Fatalf("%s did not accept a connection: %v", addr, err)
+		}
+	}
+
+	families := endpointsScrape(t, &osmiaServer{addr: addr})
+	failures := families["osmia_log_write_failures_total"].GetMetric()
+	// The server could not write at least the line of server_started.
+	if len(failures) != 1 || failures[0].GetCounter().GetValue() < 1 {
+		t.Errorf("osmia_log_write_failures_total = %v, want one series with a value of 1 or more", failures)
+	}
+	t.Logf("covers metric osmia_log_write_failures_total")
+}
+
+func TestEndpointsListenOnlyOnLoopback(t *testing.T) {
+	for _, host := range []string{"0.0.0.0", "", "[::]"} {
+		t.Run("host="+host, func(t *testing.T) {
+			addr := host + ":" + strings.TrimPrefix(freeAddress(t), "127.0.0.1:")
+			p := startOsmia(t, []string{"--in-memory", "--listen", addr}, nil)
+			if code := p.wait(t); code != 2 {
+				t.Errorf("osmia --listen %s exited with %d, want 2", addr, code)
+			}
+			t.Logf("covers server_exit_code 2")
+			lines := p.logLines()
+			if !slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "startup_failed" }) {
+				t.Errorf("osmia --listen %s wrote no line of startup_failed: %q", addr, lines)
+			}
+			t.Logf("covers event startup_failed")
+			if slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "server_started" }) {
+				t.Errorf("osmia --listen %s wrote a line of server_started: %q", addr, lines)
+			}
+		})
+	}
+}
+
+// endpointsSameStrings reports whether a and b have the same strings in any
+// order.
+func endpointsSameStrings(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
+}

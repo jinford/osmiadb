@@ -17,6 +17,7 @@ import (
 	"github.com/jinford/osmiadb/internal/config"
 	"github.com/jinford/osmiadb/internal/logging"
 	"github.com/jinford/osmiadb/internal/metrics"
+	"github.com/jinford/osmiadb/internal/version"
 )
 
 // Deps is what the server needs from the process.
@@ -42,19 +43,22 @@ func Run(ctx context.Context, d Deps) error {
 	if !d.Config.InMemory {
 		return &StartupError{errors.New("the server stores data only in memory, and needs --in-memory")}
 	}
+	if err := checkLoopback(ctx, d.Config.Listen); err != nil {
+		return &StartupError{err}
+	}
+	reg, err := metrics.NewRegistry(version.String(), d.Logger.WriteFailures)
+	if err != nil {
+		return fmt.Errorf("make the registry of the metrics: %w", err)
+	}
 	st := newState(d)
 	ln, err := net.Listen("tcp", d.Config.Listen)
 	if err != nil {
 		return &StartupError{fmt.Errorf("listen on %s: %w", d.Config.Listen, err)}
 	}
 	// The first interceptor is the outermost one.
-	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d), errorsInterceptor(d))
+	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d))
 	osmiav1connect.RegisterDatabaseServiceHandler(rpc, newDatabaseService(d))
 	osmiav1connect.RegisterTestServiceHandler(rpc, newTestService(d))
-	reg := metrics.NewRegistry()
-	if err := reg.RegisterLogWriteFailures(d.Logger.WriteFailures); err != nil {
-		return &StartupError{fmt.Errorf("register the metrics: %w", err)}
-	}
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 	mux.Handle("GET /metrics", reg.Handler())
@@ -83,5 +87,32 @@ func Run(ctx context.Context, d Deps) error {
 		return fmt.Errorf("serve on %s: %w", d.Config.Listen, err)
 	}
 	st.stopped(stopCtx)
+	return nil
+}
+
+// checkLoopback fails when the address addr is not a loopback address. The
+// server has no authentication, so it accepts connections only from the same
+// host. A host name must resolve only to loopback addresses.
+func checkLoopback(ctx context.Context, addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("--listen %s is not a host and a port: %w", addr, err)
+	}
+	ips := []net.IP{net.ParseIP(host)}
+	if ips[0] == nil && host != "" {
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return fmt.Errorf("resolve the host of --listen %s: %w", addr, err)
+		}
+		ips = ips[:0]
+		for _, a := range addrs {
+			ips = append(ips, a.IP)
+		}
+	}
+	for _, ip := range ips {
+		if !ip.IsLoopback() {
+			return fmt.Errorf("--listen %s is not a loopback address; the server has no authentication, so it listens only on 127.0.0.0/8 or ::1", addr)
+		}
+	}
 	return nil
 }
