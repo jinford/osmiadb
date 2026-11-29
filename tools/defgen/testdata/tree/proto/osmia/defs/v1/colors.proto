@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// ColorList is a list for the tests of defgen.
+message ColorList {
+  repeated Color colors = 1;
+}
+
+// Color is one item of ColorList.
+message Color {
+  string name = 1;
+  string description = 2;
+}

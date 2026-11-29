@@ -1,0 +1,271 @@
+// Command defgen generates code and the generated ranges of the documents
+// from the definition files. It runs from the root of the repository.
+//
+// Usage:
+//
+//	go run ./tools/defgen [-check]
+//
+// Without -check, defgen writes every output that differs from a fresh
+// generation, and removes the generated Go files that no source generates.
+// With -check, defgen writes nothing, and fails when any output differs from
+// a fresh generation.
+//
+// defgen makes these outputs:
+//
+//   - The Go code of the Protobuf packages, with "buf generate" and
+//     buf.gen.yaml.
+//   - For each list defs/<list>.txtpb, a Go package in internal/gen/defs/<list>.
+//   - Each generated range in the Markdown files under docs. A range starts
+//     with the line "<!-- defgen begin: <source> -->" and ends with the line
+//     "<!-- defgen end: <source> -->". <source> is the path of the source file
+//     from the root of the repository.
+//
+// defgen checks every source before it writes anything. When a source breaks
+// a rule, defgen writes nothing.
+package main
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+const (
+	exitFailure = 1
+	exitUsage   = 2
+)
+
+// generatedDirs are the directories that hold generated Go code. A generated
+// Go file in them that no source generates is stale.
+var generatedDirs = []string{"api/go", "internal/gen"}
+
+// generatedRE matches the line that marks a generated Go file.
+var generatedRE = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
+
+func main() {
+	var out strings.Builder
+	code := run(os.Args[1:], &out)
+	if _, err := io.WriteString(os.Stderr, out.String()); err != nil {
+		os.Exit(exitFailure)
+	}
+	os.Exit(code)
+}
+
+func run(args []string, out *strings.Builder) int {
+	flags := flag.NewFlagSet("defgen", flag.ContinueOnError)
+	flags.SetOutput(out)
+	check := flags.Bool("check", false, "write nothing, and fail when any output differs from a fresh generation")
+	if err := flags.Parse(args); err != nil {
+		return exitUsage
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(out, "defgen: unexpected argument %q\n", flags.Arg(0))
+		return exitUsage
+	}
+	cs, err := generateChanges()
+	if err == nil && *check {
+		return report(cs, out)
+	}
+	if err == nil {
+		err = apply(cs, out)
+	}
+	if err != nil {
+		fmt.Fprintf(out, "defgen: %v\n", err)
+		return exitFailure
+	}
+	return 0
+}
+
+// generateChanges makes every output, and compares the outputs with the files
+// on disk.
+func generateChanges() ([]change, error) {
+	want, err := generate()
+	if err != nil {
+		return nil, err
+	}
+	return changes(want)
+}
+
+// outputs maps the slash-separated path of each output, from the root, to the
+// content that the file must have.
+type outputs map[string][]byte
+
+// generate makes every output in memory. It writes only to a temporary
+// directory, which it removes.
+func generate() (_ outputs, err error) {
+	tmp, err := os.MkdirTemp("", "defgen-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if rerr := os.RemoveAll(tmp); rerr != nil && err == nil {
+			err = rerr
+		}
+	}()
+
+	lists, err := readLists(tmp)
+	if err != nil {
+		return nil, err
+	}
+	want := outputs{}
+	if err := renderDocs(lists, want); err != nil {
+		return nil, err
+	}
+	for _, l := range lists {
+		p, src, err := l.goFile()
+		if err != nil {
+			return nil, err
+		}
+		want[p] = src
+	}
+	if err := bufGenerate(tmp, want); err != nil {
+		return nil, err
+	}
+	return want, nil
+}
+
+// bufGenerate runs "buf generate" into a temporary directory, and adds every
+// file that it writes to want.
+func bufGenerate(tmp string, want outputs) error {
+	dir := filepath.Join(tmp, "buf")
+	if err := goTool("buf", "generate", "--output", dir); err != nil {
+		return err
+	}
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		want[filepath.ToSlash(rel)] = data
+		return nil
+	})
+}
+
+// goTool runs a tool of the Go module in the current directory. The tool
+// writes its messages to the standard error of defgen.
+func goTool(args ...string) error {
+	cmd := exec.Command("go", append([]string{"tool"}, args...)...)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("go tool %s: %w", strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+// change is a file whose content differs from a fresh generation.
+type change struct {
+	path  string
+	data  []byte // the content that the file must have
+	stale bool   // no source generates the file, so it must be removed
+}
+
+// changes compares want with the files on disk.
+func changes(want outputs) ([]change, error) {
+	var cs []change
+	for _, p := range slices.Sorted(maps.Keys(want)) {
+		have, err := os.ReadFile(filepath.FromSlash(p))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if err != nil || !bytes.Equal(have, want[p]) {
+			cs = append(cs, change{path: p, data: want[p]})
+		}
+	}
+	for _, dir := range generatedDirs {
+		err := filepath.WalkDir(filepath.FromSlash(dir), func(p string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && p == filepath.FromSlash(dir) {
+				return fs.SkipAll
+			}
+			if err != nil || d.IsDir() || filepath.Ext(p) != ".go" {
+				return err
+			}
+			slash := filepath.ToSlash(p)
+			if _, ok := want[slash]; ok {
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if isGenerated(data) {
+				cs = append(cs, change{path: slash, stale: true})
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return cs, nil
+}
+
+// isGenerated reports whether a Go file has the line that marks generated
+// code before its package clause.
+func isGenerated(src []byte) bool {
+	for line := range strings.Lines(string(src)) {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(line, "package ") {
+			return false
+		}
+		if generatedRE.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// report writes one line for each change, and fails when there is a change.
+func report(cs []change, out *strings.Builder) int {
+	if len(cs) == 0 {
+		return 0
+	}
+	for _, c := range cs {
+		if c.stale {
+			fmt.Fprintf(out, "defgen: %s is generated code that no source generates\n", c.path)
+		} else {
+			fmt.Fprintf(out, "defgen: %s differs from a fresh generation\n", c.path)
+		}
+	}
+	fmt.Fprintf(out, "defgen: run \"go run ./tools/defgen\" to regenerate the outputs\n")
+	return exitFailure
+}
+
+// apply writes each changed file, and removes each stale file.
+func apply(cs []change, out *strings.Builder) error {
+	for _, c := range cs {
+		p := filepath.FromSlash(c.path)
+		if c.stale {
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "defgen: removed %s\n", c.path)
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, c.data, 0o644); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "defgen: wrote %s\n", c.path)
+	}
+	return nil
+}
