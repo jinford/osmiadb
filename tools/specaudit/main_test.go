@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
 )
 
 const repoRoot = "../.."
@@ -49,16 +51,38 @@ const (
 	plan = "# Plan\n\n### Milestone 1：First\n\n**作るもの**\n\n* [Rules](design/a.ja.md#rules).\n\n### Milestone 2：Second\n\n**作るもの**\n\n* Nothing in the documents.\n"
 )
 
+// fixtureLists replaces the extraction of the lists for the test. The root of
+// project has no table of lists, so it gives the lists that *items holds.
+func fixtureLists(t *testing.T, items *[]lists.Item) {
+	t.Helper()
+	prev := extract
+	extract = func(string) ([]lists.List, error) {
+		return []lists.List{{Name: "fixture", Items: *items}}, nil
+	}
+	t.Cleanup(func() { extract = prev })
+}
+
 // project returns a root with one design document and a plan, and with the
-// ledger that write produces for them.
+// ledger and the scope file that write produces for them. The lists have the
+// items of fixtureItems.
 func project(t *testing.T) string {
 	t.Helper()
+	items := fixtureItems()
+	fixtureLists(t, &items)
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{"docs/design/a.ja.md": docA, "docs/roadmap.ja.md": plan})
 	if r := runCmd("write", "-root", root); r.code != 0 {
 		t.Fatalf("write: %+v", r)
 	}
 	return root
+}
+
+func fixtureItems() []lists.Item {
+	return []lists.Item{
+		{Kind: "reason", Name: "A", File: "docs/design/a.ja.md", Line: 1},
+		{Kind: "reason", Name: "B", File: "docs/design/a.ja.md", Line: 2},
+		{Kind: "reason", Name: "A", File: "docs/design/a.ja.md", Line: 3},
+	}
 }
 
 // mark adds a mark line to the item whose text is text.
@@ -99,7 +123,7 @@ func TestWriteKeepsMarkOfUnchangedText(t *testing.T) {
 	mark(t, root, "The first rule.", "later = 2")
 	writeFiles(t, root, map[string]string{"docs/design/a.ja.md": strings.Replace(docA, "The second rule.", "The second rule, changed.", 1)})
 	r := runCmd("write", "-root", root)
-	if r.code != 0 || r.stderr != "" || r.stdout != "wrote spec/ledger.toml: 3 items, 1 with a mark, 0 marks dropped\n" {
+	if r.code != 0 || r.stderr != "" || r.stdout != "wrote spec/ledger.toml: 3 items, 1 with a mark, 0 marks dropped\nwrote spec/lists.toml: 2 items, 0 with a milestone, 0 milestones dropped\n" {
 		t.Fatalf("write: %+v", r)
 	}
 	if ledger := readFile(t, root, "spec/ledger.toml"); !strings.Contains(ledger, "later = 2\ntext = 'The first rule.'\n") {
@@ -336,8 +360,8 @@ func TestUsageErrors(t *testing.T) {
 		"unknown flag":            {"write", "-force"},
 		"extra argument":          {"lists", "extra"},
 		"coverage needs a number": {"coverage"},
-		"coverage needs a scope":  {"coverage", "-milestone", "1", "-test-results", "r.json"},
-		"coverage needs results":  {"coverage", "-milestone", "1", "-scope", "s.toml"},
+		"coverage needs results":  {"coverage", "-milestone", "1"},
+		"coverage takes no scope": {"coverage", "-milestone", "0", "-scope", "s.toml"},
 		"coverage extra argument": {"coverage", "-milestone", "0", "extra"},
 	}
 	for name, args := range cases {
@@ -368,9 +392,21 @@ func TestCoverageMilestoneZero(t *testing.T) {
 	}
 }
 
+// coverageOf runs the coverage check of milestone 1 on the repository, with
+// the scope file scope instead of the scope file of the repository.
+func coverageOf(scope, results string) result {
+	var out, errOut bytes.Buffer
+	code := exitOK
+	if err := runCoverage(repoRoot, 1, scope, results, &printer{w: &out}, &printer{w: &errOut}); err != nil {
+		code = exitFailed
+		errOut.WriteString("specaudit: " + err.Error() + "\n")
+	}
+	return result{code, out.String(), errOut.String()}
+}
+
 func TestCoverageChecksOnlyTheItemsOfTheMilestone(t *testing.T) {
-	scope, results := coverageFiles(t, "[[item]]\nkind = \"reason\"\nname = \"TX_CONFLICT\"\nmilestone = 3\n", "")
-	r := runCmd("coverage", "-milestone", "1", "-scope", scope, "-test-results", results, "-root", repoRoot)
+	scope, results := coverageFiles(t, "[[item]]\nkind = \"reason\"\nname = \"TX_CONFLICT\"\nmilestone = 3\n\n[[item]]\nkind = \"reason\"\nname = \"INVALID_REQUEST\"\n", "")
+	r := coverageOf(scope, results)
 	if r.code != 0 || r.stderr != "" || !strings.Contains(r.stdout, "the 0 items in the scope of milestone 1") {
 		t.Errorf("coverage: %+v", r)
 	}
@@ -388,7 +424,7 @@ kind = "reason"
 name = "NOT_IN_A_LIST"
 milestone = 1
 `, conformanceOutput)
-	r := runCmd("coverage", "-milestone", "1", "-scope", scope, "-test-results", results, "-root", repoRoot)
+	r := coverageOf(scope, results)
 	for _, want := range []string{
 		"specaudit: the scope names reason NOT_IN_A_LIST, and no list has that item\n",
 		`statement SELECT: the check cannot find an item of the kind "statement" in the implementation`,
@@ -408,20 +444,130 @@ func TestCoverageFailsOnUnreadableInput(t *testing.T) {
 	good, results := coverageFiles(t, "", "")
 	broken, brokenResults := coverageFiles(t, "[[item]\n", "not json\n")
 	missing := filepath.Join(t.TempDir(), "missing")
-	cases := map[string][]string{
-		"specaudit: read the scope: ":                       {"-scope", missing, "-test-results", results},
-		"specaudit: read the scope " + broken:               {"-scope", broken, "-test-results", results},
-		"specaudit: read the test results: ":                {"-scope", good, "-test-results", missing},
-		"specaudit: read the test results " + brokenResults: {"-scope", good, "-test-results", brokenResults},
+	cases := map[string][2]string{
+		"specaudit: read the scope file: ":                  {missing, results},
+		"specaudit: read the scope file " + broken:          {broken, results},
+		"specaudit: read the test results: ":                {good, missing},
+		"specaudit: read the test results " + brokenResults: {good, brokenResults},
 	}
 	for want, args := range cases {
-		r := runCmd(append([]string{"coverage", "-milestone", "1", "-root", repoRoot}, args...)...)
+		r := coverageOf(args[0], args[1])
 		if r.code != 1 || !strings.HasPrefix(r.stderr, want) {
 			t.Errorf("%v: %+v, want stderr to start with %q", args, r, want)
 		}
 	}
+
 	r := runCmd("coverage", "-milestone", "0", "-root", t.TempDir())
 	if r.code != 1 || !strings.HasPrefix(r.stderr, "specaudit: extract the lists: ") {
 		t.Errorf("coverage of a root without documents: %+v", r)
+	}
+}
+
+func TestWriteWritesTheScopeFile(t *testing.T) {
+	root := project(t)
+	want := "[[item]]\nkind = 'reason'\nname = 'A'\n\n[[item]]\nkind = 'reason'\nname = 'B'\n"
+	if scope := readFile(t, root, "spec/lists.toml"); !strings.HasPrefix(scope, "# ") || !strings.HasSuffix(scope, want) {
+		t.Errorf("the scope file does not end with %q:\n%s", want, scope)
+	}
+}
+
+// setMilestone adds a milestone to the entry of the scope file that names
+// the reason name.
+func setMilestone(t *testing.T, root, name, line string) {
+	t.Helper()
+	scope := readFile(t, root, "spec/lists.toml")
+	target := "name = '" + name + "'\n"
+	if !strings.Contains(scope, target) {
+		t.Fatalf("the scope file has no item %q:\n%s", name, scope)
+	}
+	writeFiles(t, root, map[string]string{"spec/lists.toml": strings.Replace(scope, target, target+line+"\n", 1)})
+}
+
+func TestWriteKeepsAndDropsMilestones(t *testing.T) {
+	items := fixtureItems()
+	root := project(t)
+	fixtureLists(t, &items)
+	setMilestone(t, root, "A", "milestone = 1")
+	setMilestone(t, root, "B", "milestone = 2")
+	items = append(items[:1], lists.Item{Kind: "reason", Name: "C"})
+	r := runCmd("write", "-root", root)
+	if r.code != 0 || r.stderr != "specaudit: dropped the milestone 2 of reason B, because no list has that item now\n" ||
+		!strings.Contains(r.stdout, "wrote spec/lists.toml: 2 items, 1 with a milestone, 1 milestones dropped\n") {
+		t.Fatalf("write: %+v", r)
+	}
+	if scope := readFile(t, root, "spec/lists.toml"); !strings.HasSuffix(scope, "name = 'A'\nmilestone = 1\n\n[[item]]\nkind = 'reason'\nname = 'C'\n") {
+		t.Errorf("scope file:\n%s", scope)
+	}
+}
+
+func TestCheckFailsOnStaleScopeFile(t *testing.T) {
+	items := fixtureItems()
+	root := project(t)
+	fixtureLists(t, &items)
+	setMilestone(t, root, "B", "milestone = 2")
+	if r := runCmd("check", "-milestone", "0", "-root", root); r.code != 0 {
+		t.Fatalf("check of a current scope file: %+v", r)
+	}
+	before := readFile(t, root, "spec/lists.toml")
+	items = append(items[:1], lists.Item{Kind: "reason", Name: "C"})
+	r := runCmd("check", "-milestone", "0", "-root", root)
+	for _, want := range []string{
+		"specaudit: reason C: is in the lists and not in spec/lists.toml\n",
+		"specaudit: reason B: is in spec/lists.toml and not in the lists\n",
+		"specaudit: write would drop the milestone 2 of reason B\n",
+		`specaudit: spec/lists.toml differs from the lists; run "go run ./tools/specaudit write" and review the milestones it drops`,
+	} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr has no %q:\n%s", want, r.stderr)
+		}
+	}
+	if r.code != 1 || readFile(t, root, "spec/lists.toml") != before {
+		t.Errorf("check: %+v, or it changed the scope file", r)
+	}
+}
+
+func TestCheckFailsOnScopeFileNotInWrittenForm(t *testing.T) {
+	root := project(t)
+	writeFiles(t, root, map[string]string{"spec/lists.toml": readFile(t, root, "spec/lists.toml") + "\n"})
+	r := runCmd("check", "-milestone", "0", "-root", root)
+	if r.code != 1 || !strings.Contains(r.stderr, "spec/lists.toml differs from the lists") {
+		t.Errorf("check: %+v", r)
+	}
+}
+
+func TestCheckAndWriteFailOnBadScopeFile(t *testing.T) {
+	root := project(t)
+	if err := os.Remove(filepath.Join(root, "spec", "lists.toml")); err != nil {
+		t.Fatal(err)
+	}
+	r := runCmd("check", "-milestone", "0", "-root", root)
+	if r.code != 1 || !strings.Contains(r.stderr, `spec/lists.toml does not exist; run "go run ./tools/specaudit write"`) {
+		t.Errorf("check without a scope file: %+v", r)
+	}
+	writeFiles(t, root, map[string]string{"spec/lists.toml": "[[item]]\nkind = 'reason'\n"})
+	before := readFile(t, root, "spec/ledger.toml")
+	for _, cmd := range []string{"check", "write"} {
+		r := runCmd(cmd, "-milestone", "0", "-root", root)
+		if cmd == "write" {
+			r = runCmd(cmd, "-root", root)
+		}
+		if r.code != 1 || !strings.Contains(r.stderr, "specaudit: read spec/lists.toml: item 1 (reason) has no name") {
+			t.Errorf("%s with a broken scope file: %+v", cmd, r)
+		}
+	}
+	if readFile(t, root, "spec/ledger.toml") != before {
+		t.Error("write changed the ledger after it failed")
+	}
+}
+
+func TestWriteFailsWithoutLists(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"docs/design/a.ja.md": docA, "docs/roadmap.ja.md": plan})
+	r := runCmd("write", "-root", root)
+	if r.code != 1 || !strings.Contains(r.stderr, "specaudit: extract the lists: ") {
+		t.Errorf("write: %+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(root, "spec")); !os.IsNotExist(err) {
+		t.Errorf("write wrote files after it failed: %v", err)
 	}
 }

@@ -133,7 +133,8 @@ var (
 	Cancelled            = Error{32} // no reason, CANCELLED
 	PermissionDenied     = Error{33} // no reason, PERMISSION_DENIED
 	Unauthenticated      = Error{34} // no reason, UNAUTHENTICATED
-	Internal             = Error{35} // no reason, INTERNAL
+	Unimplemented        = Error{35} // no reason, UNIMPLEMENTED
+	Internal             = Error{36} // no reason, INTERNAL
 )
 
 // The fields of the metadata, in the order of the list.
@@ -339,6 +340,11 @@ var errorTable = [...]errorEntry{
 		reason: "",
 		code:   16, // UNAUTHENTICATED
 		retry:  RetryWithNewToken,
+	},
+	{
+		reason: "",
+		code:   12, // UNIMPLEMENTED
+		retry:  RetryNever,
 	},
 	{
 		reason: "",
