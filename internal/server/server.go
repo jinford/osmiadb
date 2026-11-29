@@ -51,9 +51,13 @@ func Run(ctx context.Context, d Deps) error {
 	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d), errorsInterceptor(d))
 	osmiav1connect.RegisterDatabaseServiceHandler(rpc, newDatabaseService(d))
 	osmiav1connect.RegisterTestServiceHandler(rpc, newTestService(d))
+	reg := metrics.NewRegistry()
+	if err := reg.RegisterLogWriteFailures(d.Logger.WriteFailures); err != nil {
+		return &StartupError{fmt.Errorf("register the metrics: %w", err)}
+	}
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
-	mux.Handle("GET /metrics", metrics.NewRegistry().Handler())
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", st.healthz)
 	mux.HandleFunc("GET /readyz", st.readyz)
 

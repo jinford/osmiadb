@@ -44,16 +44,12 @@ func run() serverexitcodes.Item {
 	}
 	logger := logging.New(logOutput, cfg.LogLevel)
 	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}})
-	code := serverexitcodes.Code0
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
 	} else if err != nil {
-		code = serverexitcodes.Code1
+		return serverexitcodes.Code1
 	}
-	if logger.Err() != nil {
-		code = serverexitcodes.Code1
-	}
-	return code
+	return serverexitcodes.Code0
 }
 
 // startupFailed writes the line that says that the server did not start
