@@ -7,3 +7,28 @@ package metrics
 type Item struct{ name string }
 
 var OsmiaBuildInfo = Item{"osmia_build_info"}
+
+var (
+	OsmiaRpcRequestsTotal = Item{"osmia_rpc_requests_total"}
+	OsmiaTxCommitsTotal   = Item{"osmia_tx_commits_total"}
+)
+
+// Items returns every item of the list.
+func Items() []Item { return []Item{OsmiaBuildInfo, OsmiaRpcRequestsTotal, OsmiaTxCommitsTotal} }
+
+// Registry holds the metrics.
+type Registry struct{ names []string }
+
+// RegisterOsmiaBuildInfo registers osmia_build_info.
+func (r *Registry) RegisterOsmiaBuildInfo() { r.names = append(r.names, "osmia_build_info") }
+
+// RegisterOsmiaRpcRequestsTotal registers osmia_rpc_requests_total.
+func (r *Registry) RegisterOsmiaRpcRequestsTotal() { r.register(OsmiaRpcRequestsTotal) }
+
+// RegisterAll registers every metric.
+func (r *Registry) RegisterAll() {
+	r.RegisterOsmiaBuildInfo()
+	r.RegisterOsmiaRpcRequestsTotal()
+}
+
+func (r *Registry) register(i Item) { r.names = append(r.names, i.name) }

@@ -29,12 +29,12 @@
 // milestone, every invariant mark names a defined invariant, and every test
 // that a test mark names passed in FILE, the output of "go test -json".
 //
-// coverage checks the list items against the implementation and the
-// conformance tests. The scope file gives the milestone from which each item
-// is checked, and FILE of -test-results is the output of "go test -json" of
-// the conformance tests. FILE is needed for a milestone after 0, which can
-// have items in its scope. Each item in the scope of milestone N must be in
-// the implementation, and a conformance test that passed must cover it. For
+// coverage checks the list items against the implementation and the tests.
+// The scope file gives the milestone from which each item is checked, and
+// FILE of -test-results is the output of "go test -json" of the tests. FILE
+// is needed for a milestone after 0, which can have items in its scope. Each
+// item in the scope of milestone N must be in the implementation, and a test
+// that passed must cover it. For
 // every milestone, every item must have its generated identifier, and the
 // code must not be able to return a reason, a log line at info or higher, or
 // an RPC field that no list has. The package coverage says how the check
@@ -495,7 +495,7 @@ func runCoverage(root string, milestone int, scopeFile, resultsFile string, stdo
 	}
 	if resultsFile != "" {
 		read := func(r io.Reader) (*coverage.Results, error) {
-			return coverage.ReadResults(r, in.Impl.ConformancePackage())
+			return coverage.ReadResults(r, in.Impl.Module)
 		}
 		if in.Results, err = readFileWith(resultsFile, "the test results", read); err != nil {
 			return err
