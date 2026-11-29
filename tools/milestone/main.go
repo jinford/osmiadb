@@ -27,6 +27,13 @@ type step struct {
 var steps = [][]step{
 	0: {
 		{"build the osmia binary", []string{"go", "build", "-trimpath", "-o", "bin/osmia", "./cmd/osmia"}},
+		{"lint the Protobuf files", []string{"go", "tool", "buf", "lint"}},
+		{"build the Protobuf files", []string{"go", "tool", "buf", "build"}},
+		{"build the public Go code", []string{"go", "build", "./api/go/..."}},
+		{"check the generated outputs", []string{"go", "run", "./tools/defgen", "-check"}},
+		{"check the links of the documents", []string{"go", "run", "./tools/doccheck"}},
+		{"extract the items of every list", []string{"go", "run", "./tools/specaudit", "lists"}},
+		{"check the rule ledger", []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}},
 		{"run the tests", []string{"go", "test", "./...", "./api/go/...", "./sdk/go/..."}},
 	},
 }
