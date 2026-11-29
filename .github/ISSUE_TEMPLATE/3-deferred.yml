@@ -1,0 +1,29 @@
+name: Deferred
+description: Work that belongs to a later milestone.
+labels: ["deferred"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not give this issue a GitHub milestone. Do not write a milestone number. If you cannot name the precondition, create a problem issue for a gap in the specification instead.
+  - type: textarea
+    id: work
+    attributes:
+      label: Work
+      description: The work to do, with links to the specification.
+    validations:
+      required: true
+  - type: input
+    id: precondition
+    attributes:
+      label: Precondition
+      description: A link to the section of the specification that must be built first.
+    validations:
+      required: true
+  - type: input
+    id: closing-condition
+    attributes:
+      label: Closing condition
+      description: One fact that anyone can check, in one sentence.
+    validations:
+      required: true

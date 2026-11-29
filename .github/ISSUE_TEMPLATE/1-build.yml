@@ -1,0 +1,27 @@
+name: Build
+description: Planned work in the current milestone.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Give this issue the GitHub milestone of the current milestone. Do not copy text from the specification. Link to it.
+  - type: input
+    id: section
+    attributes:
+      label: Section
+      description: A link to the section that the "作るもの" list of the milestone links to.
+    validations:
+      required: true
+  - type: textarea
+    id: part
+    attributes:
+      label: Part of the section
+      description: If this issue builds only part of the section, name that part. Leave it empty for the whole section.
+  - type: input
+    id: closing-condition
+    attributes:
+      label: Closing condition
+      description: One fact that anyone can check, in one sentence.
+      placeholder: The conformance tests for this section pass on main.
+    validations:
+      required: true

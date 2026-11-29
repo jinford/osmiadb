@@ -17,6 +17,10 @@
 * Do not keep a list in both the documents and the code. When the implementation of a list starts, move the list to a definition file. Generate both the code and the table in the document from it. Do this only when each item has a name, and each item fits in one row of a table.
 * A change to a definition file is a change to the specification.
 
+## Issues and milestones
+
+* Follow the rules for GitHub milestones and issues in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Rules for code
 
 These rules apply to code, comments, tests, names, and messages in the code. They do not apply to commit messages, issues, and pull requests.

@@ -82,7 +82,7 @@ PostgreSQL や MySQL のクライアントとの互換性はありません。�
 
 ## コントリビュート
 
-OsmiaDB は、まだコードの貢献を受け付けていません。設計についての質問やフィードバックは、[GitHub Issues](https://github.com/jinford/osmiadb/issues) で歓迎しています。
+OsmiaDB は、まだコードの貢献を受け付けていません。設計についての質問やフィードバックは、[GitHub Issues](https://github.com/jinford/osmiadb/issues) で歓迎しています。issue の規則は、[CONTRIBUTING.ja.md](CONTRIBUTING.ja.md) にあります。
 
 ## 名前の由来
 
