@@ -68,7 +68,7 @@ milestone = 21
 [[item]]
 kind = 'reason'
 name = 'INVALID_STATE'
-milestone = 12
+milestone = 2
 
 [[item]]
 kind = 'reason'
