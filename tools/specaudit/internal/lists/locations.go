@@ -23,8 +23,8 @@ type location struct {
 
 // The flags of the CLI are written in several places. A flag at one of them
 // that has no command is a flag of the CLI only when it is not a flag of the
-// server, or when the CLI also takes it. These two places hold the tables of
-// those flags.
+// server, or when the CLI also takes it. The definition file of the server
+// flags and the table of the CLI flags hold those flags.
 const (
 	serverFlagsLink = "design/operations.ja.md#起動と設定"
 	cliLink         = "design/cli.ja.md"
@@ -32,7 +32,8 @@ const (
 
 // locations holds the place and the shape of every list. The shape differs
 // from list to list: a table, a paragraph of code spans, a list item, or a
-// code block.
+// code block. A list whose definition file is its source reads its items from
+// that file.
 var locations = []location{
 	{"design/api.ja.md#エラー", []string{"reason", "grpc_code", "metadata", "metadata_value"}, errorList},
 	{"design/errors-and-logs.ja.md#event-の一覧", []string{"event"}, eventList},
@@ -50,7 +51,7 @@ var locations = []location{
 	{"design/security.ja.md#権限", []string{"privilege"}, privilegeList},
 	{"design/security.ja.md#組み込みのロール", []string{"builtin_role"}, firstColumn("builtin_role", "ロール")},
 	{serverFlagsLink, []string{"server_flag"}, serverFlagList},
-	{"design/errors-and-logs.ja.md#終了コード", []string{"server_exit_code"}, firstColumn("server_exit_code", "終了コード")},
+	{"design/errors-and-logs.ja.md#終了コード", []string{"server_exit_code"}, exitCodeList},
 	{cliLink, []string{"cli_command", "cli_flag", "cli_exit_code"}, cliList},
 	{"design/migrations.ja.md", []string{"cli_flag", "cli_json_field"}, migrationCLIList},
 	{"design/operations.ja.md#バックアップと復元", []string{"cli_flag"}, cliFlags},
@@ -93,8 +94,14 @@ type extraction struct {
 }
 
 func (x *extraction) add(line int, kind, name string, attrs ...Attr) {
+	x.addAt(x.doc.Path, line, kind, name, attrs...)
+}
+
+// addAt adds an item that the file at the slash-separated path file writes.
+// The file is a document, or the definition file of a list.
+func (x *extraction) addAt(file string, line int, kind, name string, attrs ...Attr) {
 	if name == "" {
-		x.fail(fmt.Errorf("%s:%d: found an item of kind %q with an empty name", x.doc.Path, line, kind))
+		x.fail(fmt.Errorf("%s:%d: found an item of kind %q with an empty name", file, line, kind))
 		return
 	}
 	var kept []Attr
@@ -103,7 +110,7 @@ func (x *extraction) add(line int, kind, name string, attrs ...Attr) {
 			kept = append(kept, a)
 		}
 	}
-	x.items = append(x.items, Item{Kind: kind, Name: name, Attrs: kept, File: x.doc.Path, Line: line})
+	x.items = append(x.items, Item{Kind: kind, Name: name, Attrs: kept, File: file, Line: line})
 }
 
 func (x *extraction) fail(err error) {
@@ -173,13 +180,6 @@ func cell(r mdoc.Row, i int) mdoc.Text {
 
 func join(values []string) string { return strings.Join(values, ",") }
 
-// sameAsAbove is what a cell says when it has the same content as the cell
-// above it.
-const sameAsAbove = "同上"
-
-// none is what a cell says when it has no content.
-const none = "—"
-
 // firstColumn returns an extractor that adds the first cell of each row of
 // the tables whose first header cell is header.
 func firstColumn(kind, header string) func(x *extraction) {
@@ -190,120 +190,6 @@ func firstColumn(kind, header string) func(x *extraction) {
 			}
 		}
 	}
-}
-
-func errorList(x *extraction) {
-	for _, t := range x.tables("`reason`", "gRPC コード") {
-		for _, r := range t.Rows {
-			reason, code := cell(r, 0).Bare(), cell(r, 1).Bare()
-			if reason == none {
-				x.add(r.Line, "grpc_code", code)
-				continue
-			}
-			x.add(r.Line, "reason", reason, Attr{"code", code})
-		}
-	}
-	keys := map[string]bool{}
-	for _, t := range x.tables("項目", "内容", "付く `reason`") {
-		var reasons []string
-		for _, r := range t.Rows {
-			key := cell(r, 0).Bare()
-			keys[key] = true
-			// The cell names the reasons in code spans, or says in words
-			// which errors get the item.
-			if c := cell(r, 2); c.Bare() != sameAsAbove {
-				reasons = []string{c.Bare()}
-				if onlyCodeSpans(c) {
-					reasons = c.CodeSpans()
-				}
-			}
-			x.add(r.Line, "metadata", key, Attr{"reasons", join(reasons)})
-			for _, v := range oneOf(cell(r, 1)) {
-				x.add(r.Line, "metadata_value", key+"="+v)
-			}
-		}
-	}
-	// A list item can give the values of a metadata item, in the form
-	// "`key` の値は、`a`、`b` のどれかである".
-	for _, b := range x.blocks {
-		spans := b.Text.CodeSpans()
-		if b.Kind != mdoc.ListItem || len(spans) < 2 || !keys[spans[0]] || !strings.Contains(b.Text.Bare(), "の値は") {
-			continue
-		}
-		for _, v := range oneOf(b.Text) {
-			if v != spans[0] {
-				x.add(b.Line, "metadata_value", spans[0]+"="+v)
-			}
-		}
-	}
-}
-
-// oneOf returns the code spans of the sentence that lists the allowed values
-// with "のどれか".
-func oneOf(t mdoc.Text) []string {
-	var out []string
-	var sentence []string
-	for _, in := range t {
-		if in.Code {
-			sentence = append(sentence, in.Text)
-			continue
-		}
-		for i, part := range strings.Split(in.Text, "。") {
-			if i > 0 {
-				sentence = nil
-			}
-			if strings.Contains(part, "のどれか") {
-				out = append(out, sentence...)
-				sentence = nil
-			}
-		}
-	}
-	return out
-}
-
-func eventList(x *extraction) {
-	for _, t := range x.tables("`event`", "レベル") {
-		var fields []string
-		for _, r := range t.Rows {
-			c := cell(r, 3)
-			switch {
-			case c.Bare() == sameAsAbove:
-			case c.Bare() == none:
-				fields = nil
-			case len(c.Links()) > 0 && len(c.CodeSpans()) == 0:
-				fields = x.linkedFields(r, c.Links()[0])
-			default:
-				fields = c.CodeSpans()
-			}
-			x.add(r.Line, "event", cell(r, 0).Bare(), Attr{"level", cell(r, 1).Bare()}, Attr{"fields", join(fields)})
-		}
-	}
-}
-
-// linkedFields reads the fields of an event from the table of fields in the
-// section that the cell links to.
-func (x *extraction) linkedFields(r mdoc.Row, dest string) []string {
-	file, anchor, ok := mdoc.ResolveLink(x.doc.Path, dest)
-	if !ok || file != x.doc.Path {
-		x.fail(fmt.Errorf("%s:%d: the fields cell links to %q, which is not a section of the same document", x.doc.Path, r.Line, dest))
-		return nil
-	}
-	blocks, ok := x.doc.Section(anchor)
-	if !ok {
-		x.fail(fmt.Errorf("%s:%d: the fields cell links to the anchor %q, which no heading has", x.doc.Path, r.Line, anchor))
-		return nil
-	}
-	sub := &extraction{doc: x.doc, blocks: blocks}
-	var fields []string
-	for _, t := range sub.tables("フィールド") {
-		for _, fr := range t.Rows {
-			fields = append(fields, cell(fr, 0).Bare())
-		}
-	}
-	if len(fields) == 0 {
-		x.fail(fmt.Errorf("%s:%d: the section %q that the fields cell links to has no table of fields", x.doc.Path, r.Line, anchor))
-	}
-	return fields
 }
 
 // viewList adds each system view, from a heading whose first code span names
@@ -534,12 +420,6 @@ func privilegeList(x *extraction) {
 	}
 }
 
-func serverFlagList(x *extraction) {
-	for _, f := range flagTable(x.blocks) {
-		x.add(f.line, "server_flag", f.name, Attr{"default", f.cell(1)})
-	}
-}
-
 type tableFlag struct {
 	name string
 	line int
@@ -639,9 +519,8 @@ var (
 // flag. A flag that the server takes, written with no command, is a flag of
 // the server and not of the CLI.
 func cliFlags(x *extraction) {
-	server, err := x.flagNames(serverFlagsLink)
-	if err != nil {
-		x.fail(err)
+	server, ok := x.serverFlagNames()
+	if !ok {
 		return
 	}
 	cli, err := x.flagNames(cliLink)

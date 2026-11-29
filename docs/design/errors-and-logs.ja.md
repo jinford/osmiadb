@@ -64,12 +64,15 @@
 
 ### 終了コード
 
+<!-- defgen begin: defs/serverexitcodes.txtpb -->
 | 終了コード | 意味 |
 | --- | --- |
-| `0` | 止めるよう指示されて、止まった（`SIGTERM`） |
-| `1` | 上の表の理由で、止まった |
-| `2` | 設定または起動の条件の誤りで、起動しなかった |
+| `0` | The server stopped because it was told to stop (`SIGTERM`) |
+| `1` | The server stopped itself for one of the reasons in the table of the cases where it stops |
+| `2` | The server did not start, because of an error in the settings or in a condition for starting |
+<!-- defgen end: defs/serverexitcodes.txtpb -->
 
+* 終了コード `1` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
 * 起動しなかった場合も、理由を `error` のログに 1 行出す。
 
 ### 止まり続けるときの復旧
@@ -162,39 +165,43 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 `info` 以上の行の `event` は、次の表のどれかである。表にない `event` は、`info` 以上では出さない。
 
+<!-- defgen begin: defs/events.txtpb -->
 | `event` | レベル | 出すとき | フィールド |
 | --- | --- | --- | --- |
-| `server_started` | `info` | 起動して、リクエストを受け付け始めた | `version`、`settings` |
-| `server_stopping` | `info` | `SIGTERM` を受けて、止まり始めた | — |
-| `server_stopped` | `info` | 止まり終えた。この行の後に、終了コード `0` で終わる | — |
-| `startup_failed` | `error` | 設定または起動の条件の誤りで、起動しなかった | — |
-| `in_memory_mode` | `warn` | `--in-memory` で起動した | — |
-| `admin_token_created` | `info` | 最初の `admin` のトークンを登録した（[最初の管理者](security.ja.md#最初の管理者)） | `path`（ファイルに書いた場合） |
-| `data_corrupted` | `error` | 確定済みのデータを、正しく読めなかった。この行の後に、止まる | — |
-| `write_failed` | `error` | 書き込みを、ディスクに確定できなかった。この行の後に、止まる | — |
-| `bug_detected` | `error` | DB の不具合を見つけた。この行の後に、止まる | — |
-| `internal_error` | `error` | DB の不具合を見つけた。リクエストを `INTERNAL` で失敗させて、動き続ける | `trace_id`、`method` |
-| `disk_space_low` | `warn` | 今の増え方が続くと、72 時間以内に、書き込みを断る閾値に達する | `disk_free_bytes`、`disk_write_stop_bytes` |
-| `disk_space_recovered` | `info` | 上の見込みが、なくなった | 同上 |
-| `writes_rejected` | `error` | 空きの不足で、書き込みを断り始めた | 同上 |
-| `writes_resumed` | `info` | 書き込みを再開した | 同上 |
-| `backup_failing` | `warn` | バックアップの送信が、失敗し始めた | `backup_pending_wal_bytes` |
-| `backup_recovered` | `info` | バックアップの送信が、再び成功した | 同上 |
-| `jwks_fetch_failing` | `warn` | 公開鍵（JWKS）の取得が、失敗し始めた。手元の鍵で、検証を続けている | `token_issuer_name` |
-| `jwks_fetch_recovered` | `info` | 公開鍵の取得が、再び成功した | 同上 |
-| `leader_changed` | `info` | リーダーが替わった | `node_id`（新しいリーダー） |
-| `member_added` | `info` | ノードを、構成に足した | `node_id` |
-| `member_removed` | `info` | ノードを、構成から外した | `node_id` |
-| `node_unreachable` | `warn` | 他のノードと、通信できなくなった | `node_id` |
-| `node_reachable` | `info` | 他のノードと、再び通信できた | `node_id` |
-| `upgrade_finalized` | `info` | 新しいディスクフォーマットへ切り替えた | `format_version`、`feature_level` |
-| `job_state_changed` | `info` | ジョブの状態が変わった。`FAILED` になった場合を除く | `job_id`、`kind`、`state` |
-| `job_failed` | `warn` | ジョブが `FAILED` になった | `job_id`、`kind` |
-| `audit` | `info` | 監査の対象の文を含むトランザクションが、コミットした。または、監査の対象の運用制御の文が、成功した | [監査](#監査) |
+| `server_started` | `info` | The server started and began to accept requests | `version` (string), `settings` (object) |
+| `server_stopping` | `info` | The server received `SIGTERM` and began to stop | — |
+| `server_stopped` | `info` | The server finished stopping. After this line, the process ends with the exit code `0` | — |
+| `startup_failed` | `error` | The server did not start, because of an error in the settings or in a condition of the startup | — |
+| `in_memory_mode` | `warn` | The server started with `--in-memory` | — |
+| `admin_token_created` | `info` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
+| `data_corrupted` | `error` | The server could not read committed data correctly. After this line, the server stops | — |
+| `write_failed` | `error` | The server could not make a write durable on the disk. After this line, the server stops | — |
+| `bug_detected` | `error` | The server found a defect in the DB. After this line, the server stops | — |
+| `internal_error` | `error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string) |
+| `disk_space_low` | `warn` | If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `disk_space_recovered` | `info` | The forecast of `disk_space_low` no longer holds | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `writes_rejected` | `error` | The server began to reject writes, because the free space is too small | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `writes_resumed` | `info` | The server resumed writes | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `backup_failing` | `warn` | Sending the backup began to fail | `backup_pending_wal_bytes` (unsigned integer) |
+| `backup_recovered` | `info` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
+| `jwks_fetch_failing` | `warn` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
+| `jwks_fetch_recovered` | `info` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
+| `leader_changed` | `info` | The leader changed | `node_id` (string; the new leader) |
+| `member_added` | `info` | A node was added to the configuration | `node_id` (string) |
+| `member_removed` | `info` | A node was removed from the configuration | `node_id` (string) |
+| `node_unreachable` | `warn` | The server can no longer communicate with another node | `node_id` (string) |
+| `node_reachable` | `info` | The server can communicate with the other node again | `node_id` (string) |
+| `upgrade_finalized` | `info` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
+| `job_state_changed` | `info` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
+| `job_failed` | `warn` | A job became `FAILED` | `job_id` (string), `kind` (string) |
+| `audit` | `info` | A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded | `statement` (string; the statement that ran, without the values of the parameters), `role_names` (string array; the roles that ran the statement), `token_name` (string; the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication), `token_issuer_name` (string; the name of the issuer of the JWT; the line does not have it when the request does not use a JWT), `subject` (string; the value of `sub` of the JWT; the line does not have it when the request does not use a JWT), `trace_id` (string; the trace ID of the request) |
+<!-- defgen end: defs/events.txtpb -->
 
 * `settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。
 * `method` は、RPC の名前である。`kind` と `state` の値は、[`system.jobs`](system-views.ja.md#systemjobs) の列と同じである。
 * `disk_space_low` と `writes_rejected` の条件は、[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)にある。
+* 最初の `admin` のトークンを登録する手順は、[最初の管理者](security.ja.md#最初の管理者)にある。
+* `audit` のフィールドの内容は、[監査](#監査)にある。
 
 ### 監査
 
@@ -204,14 +211,16 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 * `--log-level` に関係なく、常に出す。
 * 行は、次のフィールドを持つ。
 
-| フィールド | 内容 |
-| --- | --- |
-| `statement` | 実行した文。パラメータの値は、含めない |
-| `role_names` | 実行したロールの並び |
-| `token_name` | DB が発行したトークンの名前。JWT と、認証なしの場合は、持たない |
-| `token_issuer_name` | JWT の発行元の名前。JWT でない場合は、持たない |
-| `subject` | JWT の `sub` の値。JWT でない場合は、持たない |
-| `trace_id` | そのリクエストの trace ID |
+<!-- defgen begin: defs/events.txtpb#audit -->
+| フィールド | 型 | 内容 |
+| --- | --- | --- |
+| `statement` | string | the statement that ran, without the values of the parameters |
+| `role_names` | string array | the roles that ran the statement |
+| `token_name` | string | the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication |
+| `token_issuer_name` | string | the name of the issuer of the JWT; the line does not have it when the request does not use a JWT |
+| `subject` | string | the value of `sub` of the JWT; the line does not have it when the request does not use a JWT |
+| `trace_id` | string | the trace ID of the request |
+<!-- defgen end: defs/events.txtpb#audit -->
 
 * `role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の列と同じである。
 * `subject` は、アプリが決める値ではなく、認証基盤が実行者を見分けるために付ける ID である。監査の目的は、誰が変えたかを残すことなので、監査イベントには書く。監査イベント以外のログの行には、書かない。

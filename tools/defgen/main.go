@@ -15,10 +15,14 @@
 //   - The Go code of the Protobuf packages, with "buf generate" and
 //     buf.gen.yaml.
 //   - For each list defs/<list>.txtpb, a Go package in internal/gen/defs/<list>.
+//   - For the list of errors defs/reasons.txtpb, also a Go package in
+//     api/go/reasons for the official Go SDK.
 //   - Each generated range in the Markdown files under docs. A range starts
 //     with the line "<!-- defgen begin: <source> -->" and ends with the line
 //     "<!-- defgen end: <source> -->". <source> is the path of the source file
-//     from the root of the repository.
+//     from the root of the repository. For a list with more than one table,
+//     the source also names the table after "#", as in
+//     "defs/reasons.txtpb#errors" and "defs/events.txtpb#audit".
 //
 // defgen checks every source before it writes anything. When a source breaks
 // a rule, defgen writes nothing.
@@ -122,11 +126,11 @@ func generate() (_ outputs, err error) {
 		return nil, err
 	}
 	for _, l := range lists {
-		p, src, err := l.goFile()
+		files, err := l.goFiles()
 		if err != nil {
 			return nil, err
 		}
-		want[p] = src
+		maps.Copy(want, files)
 	}
 	if err := bufGenerate(tmp, want); err != nil {
 		return nil, err

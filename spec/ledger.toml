@@ -311,247 +311,114 @@ text = '各仕様書が「持たない」と定めた構文、型、関数を文
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '87bd517f8152'
-text = '`TX_CONFLICT` | `ABORTED` | 対話型トランザクションが競合した。または、実行時間の長い一括トランザクションが競合し続けた（一括トランザクションのやり直し） | 自動でやり直す'
+kind = 'paragraph'
+hash = '4440610e5838'
+text = '表の行の詳しい規則は、次の節にある。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '31a3fc081af9'
-text = '`NOT_LEADER` | `UNAVAILABLE` | フォロワーにリクエストが届いた。`metadata` にリーダーのアドレスを含める | 自動でやり直す'
+kind = 'list_item'
+hash = 'fb54606f1588'
+text = '`TX_CONFLICT`：一括トランザクションのやり直し'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '2879a94c3f11'
-text = '`LEADER_UNAVAILABLE` | `UNAVAILABLE` | 起動中、停止中、またはリーダーがいない | 自動でやり直す'
+kind = 'list_item'
+hash = '38aa6003844a'
+text = '`QUERY_KILLED`：`KILL QUERY`'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'a6e0ab57e636'
-text = '`COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す'
+kind = 'list_item'
+hash = '76ca00d432d4'
+text = '`ASSERTION_FAILED`：`assert`'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'bb4913ed533d'
-text = '`QUERY_KILLED` | `CANCELLED` | `KILL QUERY` により強制終了された | やり直さない'
+kind = 'list_item'
+hash = '352bb021ce07'
+text = '`RECEIPT_INVALID`：`ACK` / `NAK` / `TERM`'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'fef7f4d9c2fc'
-text = '`ASSERTION_FAILED` | `FAILED_PRECONDITION` | 文の件数が `assert` の条件を満たさなかった（`assert`） | やり直さない'
+kind = 'list_item'
+hash = '5a7bc0f89f99'
+text = '`IDEMPOTENCY_KEY_REUSED`：冪等キー'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '2e3b703a29d3'
-text = '`RECEIPT_INVALID` | `FAILED_PRECONDITION` | `receipt` が無効である（`ACK` / `NAK` / `TERM`） | やり直さない'
+kind = 'list_item'
+hash = '05a119c1aa9e'
+text = '`DEPENDENTS_EXIST`：削除、参照されている列、認証情報の管理'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '1f23ab6e6b8b'
-text = '`IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | 記録済みの冪等キーで、中身の違うリクエストが届いた（冪等キー） | やり直さない'
+kind = 'list_item'
+hash = 'f6b2f6b4bb67'
+text = '`JOB_IN_PROGRESS`：枠'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '743f529f807c'
-text = '`CHECK_VIOLATION` | `FAILED_PRECONDITION` | `CHECK` 制約に違反した | やり直さない'
+kind = 'list_item'
+hash = 'd3f68e1cfa3b'
+text = '`NAMED_EVENT_EXISTS`：時刻指定のイベント'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'c4208c80ca11'
-text = '`NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | `NULL` を許さない列に `NULL` を入れようとした | やり直さない'
+kind = 'list_item'
+hash = '6fc25d08c33e'
+text = '`TYPE_MISMATCH`：暗黙の型変換の禁止'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '681de5e713d2'
-text = '`DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | 依存するものが残っている（削除、参照されている列、認証情報の管理） | やり直さない'
+kind = 'list_item'
+hash = '8708d8c701bf'
+text = '`TENANT_MISMATCH`：トランザクションとテナント'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'c7fc70c961fe'
-text = '`JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | ジョブの枠が埋まっている（枠） | やり直さない'
+kind = 'list_item'
+hash = '7e80be9adc60'
+text = '`STREAM_FULL`、`TENANT_QUOTA_EXCEEDED`：`CREATE STREAM`'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '115ac1708ed3'
-text = '`INVALID_STATE` | `FAILED_PRECONDITION` | 今の状態では実行できない。例：finalize 前の機能の利用、`admin` を持つ認証情報がなくなる操作、過半数を割るノードの削除、今の状態ではできないジョブの操作 | やり直さない'
+kind = 'list_item'
+hash = 'cb587fe74c36'
+text = '`DISK_FULL`：ディスクの空きと書き込みの失敗'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '8fc3fde7faef'
-text = '`UNIQUE_VIOLATION` | `ALREADY_EXISTS` | 主キーまたはユニーク制約に違反した | やり直さない'
+kind = 'list_item'
+hash = '7109be83bbe0'
+text = '`TX_TOO_LARGE`、`SNAPSHOT_EXPIRED`、`SIZE_LIMIT_EXCEEDED`：大きさと時間の上限'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = '436c9e458657'
-text = '`NAMED_EVENT_EXISTS` | `ALREADY_EXISTS` | 同じ名前の、まだ見えていないイベントがすでにある（時刻指定のイベント） | やり直さない'
+kind = 'list_item'
+hash = '185e14a346cb'
+text = '`UNAUTHENTICATED` のやり直し：接続・認証・機能レベル'
 
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'b7b0cf699f56'
-text = '`OBJECT_ALREADY_EXISTS` | `ALREADY_EXISTS` | 同じ名前のオブジェクトがすでにある | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'b4d4351c9d70'
-text = '`OBJECT_NOT_FOUND` | `NOT_FOUND` | 指定したオブジェクトが存在しない | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '62a8ea117b67'
-text = '`SQL_SYNTAX` | `INVALID_ARGUMENT` | SQL が文法に合わない | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'cd3f5423e167'
-text = '`TYPE_MISMATCH` | `INVALID_ARGUMENT` | 型が合わない（暗黙の型変換の禁止） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '1ded54088437'
-text = '`TENANT_MISMATCH` | `INVALID_ARGUMENT` | リクエストの中の値が、トランザクションのテナント ID と食い違う（トランザクションとテナント） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'f0d3795d932e'
-text = '`INVALID_REQUEST` | `INVALID_ARGUMENT` | 文やリクエストの組み立てが規則に反する。例：主キーのないテーブルの定義、知らない設定項目、`Query` に渡した書き込みの文 | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'cbfb260f2c26'
-text = '`INVALID_VALUE` | `INVALID_ARGUMENT` | 値が、型の書式、名前の規則、形式の上限に合わない。例：`UUID` の書式の誤り、不正な JSON、存在しない日付、長すぎる名前 | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'b5b2934b9b75'
-text = '`VALUE_OUT_OF_RANGE` | `OUT_OF_RANGE` | 演算や変換の結果が、型の範囲や桁に収まらない | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '1291207fed8a'
-text = '`DIVISION_BY_ZERO` | `OUT_OF_RANGE` | 0 で割った | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '81edf09902ef'
-text = '`STREAM_FULL` | `RESOURCE_EXHAUSTED` | Stream が `max_size` に達した（`CREATE STREAM`） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '2bc9756bcbc4'
-text = '`TENANT_QUOTA_EXCEEDED` | `RESOURCE_EXHAUSTED` | テナントが `max_size_per_tenant` に達した（`CREATE STREAM`） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'd794bb95f359'
-text = '`DISK_FULL` | `RESOURCE_EXHAUSTED` | ディスクの空きが足りない（ディスクの空きと書き込みの失敗） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '43725a1860be'
-text = '`TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | トランザクションの書き込みが上限を超えた（大きさと時間の上限） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '56c4e156c666'
-text = '`SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | スナップショットを保持できる時間を超えた（大きさと時間の上限） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'e374aa277209'
-text = '`SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | 行、リクエスト、応答、またはイベントが、大きさの上限を超えた（大きさと時間の上限） | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '8c1bb4ad595e'
-text = '— | `DEADLINE_EXCEEDED` | クライアントの期限切れ。結果は分からない | `idempotency_key` があればやり直す。なければアプリに返す'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'be044a9f99fc'
-text = '— | `CANCELLED` | クライアントが中断した | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '780085f153d4'
-text = '— | `PERMISSION_DENIED` | 権限がない | やり直さない'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '2e55178a7731'
-text = '— | `UNAUTHENTICATED` | 認証に失敗した | トークンを取得するコールバックがあれば、新しいトークンでやり直す（接続・認証・機能レベル）'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'cc5f44ef7fc6'
-text = '— | `INTERNAL` | DB の不具合 | やり直さない'
+kind = 'paragraph'
+hash = '7a75870bc760'
+text = '表にない gRPC コードと `reason` の組を、公式 SDK がやり直すかどうかは、自動やり直しと冪等性にある。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -559,90 +426,6 @@ section = ['API', 'エラー']
 kind = 'paragraph'
 hash = 'aee4ac1a7caa'
 text = '`metadata` の項目は次のとおりである。値はすべて文字列で、番号は 10 進数で書く。当てはまらない項目は付けない。'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '74df08c725d7'
-text = '`stepIndex` | 失敗した文の番号。`ExecuteTx` の `statements` の中の位置で、0 から数える | 文の実行で起きたエラー'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '95cd3f76e2c4'
-text = '`emitIndex` | 失敗した構造化 `Emit` の番号。`emits` の中の位置で、0 から数える | 構造化 `Emit` で起きたエラー'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'fb6af65c1b90'
-text = '`settlementIndex` | 失敗した決着の番号。`settlements` の中の位置で、0 から数える | 決着で起きたエラー'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'f9bb03612550'
-text = '`objectType` | オブジェクトの種類 | `OBJECT_NOT_FOUND`、`OBJECT_ALREADY_EXISTS`、`DEPENDENTS_EXIST`'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '9417da8dce48'
-text = '`objectName` | オブジェクトの名前。名前空間を付ける | 同上'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'c9a9323ee383'
-text = '`table` | テーブルの名前。名前空間を付ける | `UNIQUE_VIOLATION`、`CHECK_VIOLATION`、`NOT_NULL_VIOLATION`'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '0baafe390dca'
-text = '`constraint` | 制約の名前 | `UNIQUE_VIOLATION`、`CHECK_VIOLATION`'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'cb3035056f22'
-text = '`column` | 列の名前 | `NOT_NULL_VIOLATION`'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = 'a7b28a9f9e16'
-text = '`leaderAddress` | リーダーの、クライアント向けのアドレス | `NOT_LEADER`'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '00f6ba1fb76a'
-text = '`limit` | 超えた上限。`row`、`request`、`response`、`event` のどれか | `SIZE_LIMIT_EXCEEDED`'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'table_row'
-hash = '14817170b5f2'
-text = '`jobId` | 枠を埋めているジョブの ID | `JOB_IN_PROGRESS`'
-
-[[item]]
-file = 'docs/design/api.ja.md'
-section = ['API', 'エラー']
-kind = 'list_item'
-hash = 'cbabbc02f810'
-text = '`objectType` の値は、`schema`、`table`、`column`、`index`、`constraint`、`stream`、`consumer`、`role`、`token`、`token_issuer`、`job`、`query`、`node` のどれかである。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -3342,23 +3125,9 @@ text = '`INTERNAL` の `message` には、内部の詳細を書かない。詳�
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
-kind = 'table_row'
-hash = 'fb6e331f909d'
-text = '`0` | 止めるよう指示されて、止まった（`SIGTERM`）'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
-kind = 'table_row'
-hash = 'b0e94d818b25'
-text = '`1` | 上の表の理由で、止まった'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
-kind = 'table_row'
-hash = '1b2b3ff18fea'
-text = '`2` | 設定または起動の条件の誤りで、起動しなかった'
+kind = 'list_item'
+hash = 'd71867bf5a45'
+text = '終了コード `1` で止まる理由は、プロセスを止める場合の表にあるものである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3636,195 +3405,6 @@ text = '`info` 以上の行の `event` は、次の表のどれかである。�
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'abe031f0d544'
-text = '`server_started` | `info` | 起動して、リクエストを受け付け始めた | `version`、`settings`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '15f8a2d23bbc'
-text = '`server_stopping` | `info` | `SIGTERM` を受けて、止まり始めた | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'd9fe1e1e709e'
-text = '`server_stopped` | `info` | 止まり終えた。この行の後に、終了コード `0` で終わる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '07e6f820bdd0'
-text = '`startup_failed` | `error` | 設定または起動の条件の誤りで、起動しなかった | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'f613d76766ff'
-text = '`in_memory_mode` | `warn` | `--in-memory` で起動した | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '6757054f4142'
-text = '`admin_token_created` | `info` | 最初の `admin` のトークンを登録した（最初の管理者） | `path`（ファイルに書いた場合）'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'c8f4e4360ef6'
-text = '`data_corrupted` | `error` | 確定済みのデータを、正しく読めなかった。この行の後に、止まる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '9deedd8a5536'
-text = '`write_failed` | `error` | 書き込みを、ディスクに確定できなかった。この行の後に、止まる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '142bbd4fcdb2'
-text = '`bug_detected` | `error` | DB の不具合を見つけた。この行の後に、止まる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '75ca6d06b426'
-text = '`internal_error` | `error` | DB の不具合を見つけた。リクエストを `INTERNAL` で失敗させて、動き続ける | `trace_id`、`method`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'd8825e94e2fa'
-text = '`disk_space_low` | `warn` | 今の増え方が続くと、72 時間以内に、書き込みを断る閾値に達する | `disk_free_bytes`、`disk_write_stop_bytes`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '7e6d1b463a73'
-text = '`disk_space_recovered` | `info` | 上の見込みが、なくなった | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'f07b26ad7bbe'
-text = '`writes_rejected` | `error` | 空きの不足で、書き込みを断り始めた | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '6a731a4184c5'
-text = '`writes_resumed` | `info` | 書き込みを再開した | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '5e36aea43261'
-text = '`backup_failing` | `warn` | バックアップの送信が、失敗し始めた | `backup_pending_wal_bytes`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'd2fa0cb26b05'
-text = '`backup_recovered` | `info` | バックアップの送信が、再び成功した | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'e4b36e89a44c'
-text = '`jwks_fetch_failing` | `warn` | 公開鍵（JWKS）の取得が、失敗し始めた。手元の鍵で、検証を続けている | `token_issuer_name`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'aa938fd9af52'
-text = '`jwks_fetch_recovered` | `info` | 公開鍵の取得が、再び成功した | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'db8182672735'
-text = '`leader_changed` | `info` | リーダーが替わった | `node_id`（新しいリーダー）'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'ad96fa735cf2'
-text = '`member_added` | `info` | ノードを、構成に足した | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'aa7da7aa9541'
-text = '`member_removed` | `info` | ノードを、構成から外した | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '64de0dd9bb49'
-text = '`node_unreachable` | `warn` | 他のノードと、通信できなくなった | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'c6d3e72923d5'
-text = '`node_reachable` | `info` | 他のノードと、再び通信できた | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'b8c7ab4d3c1b'
-text = '`upgrade_finalized` | `info` | 新しいディスクフォーマットへ切り替えた | `format_version`、`feature_level`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '6ca01087d069'
-text = '`job_state_changed` | `info` | ジョブの状態が変わった。`FAILED` になった場合を除く | `job_id`、`kind`、`state`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'f52707dc2551'
-text = '`job_failed` | `warn` | ジョブが `FAILED` になった | `job_id`、`kind`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'b603f3d839d3'
-text = '`audit` | `info` | 監査の対象の文を含むトランザクションが、コミットした。または、監査の対象の運用制御の文が、成功した | 監査'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'c2e126975529'
 text = '`settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。'
@@ -3842,6 +3422,20 @@ section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'bd49a2f09f22'
 text = '`disk_space_low` と `writes_rejected` の条件は、ディスクの空きと書き込みの失敗にある。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = 'c2ff2b4fc6da'
+text = '最初の `admin` のトークンを登録する手順は、最初の管理者にある。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = '712bb3ee2082'
+text = '`audit` のフィールドの内容は、監査にある。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3877,48 +3471,6 @@ section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '47dc57b6e0fd'
 text = '行は、次のフィールドを持つ。'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = 'ea4fecb0966a'
-text = '`statement` | 実行した文。パラメータの値は、含めない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = '46c8dbc0afaf'
-text = '`role_names` | 実行したロールの並び'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = 'cd4685eee9b4'
-text = '`token_name` | DB が発行したトークンの名前。JWT と、認証なしの場合は、持たない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = '11e9de037ca6'
-text = '`token_issuer_name` | JWT の発行元の名前。JWT でない場合は、持たない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = 'fd6ea8bb410e'
-text = '`subject` | JWT の `sub` の値。JWT でない場合は、持たない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = '0b7954dd9a57'
-text = '`trace_id` | そのリクエストの trace ID'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -8501,114 +8053,9 @@ text = 'Stream や Consumer などの設定はすべて DDL で行う。サー�
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '5b0f805ca282'
-text = '`--config` | なし | TOML 設定ファイルのパス'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '2e6e7a9c3174'
-text = '`--data-dir` | `./osmia-data` | データディレクトリ'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '7cc42b878105'
-text = '`--listen` | `127.0.0.1:7600` | クライアントからの接続を待ち受けるアドレス'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '49cbe09730c8'
-text = '`--tls-cert`、`--tls-key` | なし | TLS の証明書と鍵'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'f2df96cb585e'
-text = '`--insecure` | `false` | TLS なしで `localhost` 以外で待ち受ける（HA 構成のノード間通信も平文にする）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '08ee796b6db2'
-text = '`--auth` | `false` | `localhost` で待ち受ける場合にも、認証を有効にする（既定の状態）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '5e24be63f7ef'
-text = '`--admin-token` | なし | 最初の `admin` のトークンの値（最初の管理者）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '6e1ef39f9925'
-text = '`--log-level` | `info` | ログの最小レベル（`debug`、`info`、`warn`、`error`）。監査イベントは、この設定に関係なく出す（監査）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'd4f80df996ef'
-text = '`--backup-url` | なし | バックアップの送り先 URL'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '0ef7d1d814fc'
-text = '`--backup-retention` | `14 days` | バックアップを残す期間'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '6365246fafb2'
-text = '`--node-id` | なし | 高可用性構成でノードを識別する一意な ID'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'ce9fe7d6df85'
-text = '`--raft-listen` | なし | 高可用性構成でノード間通信を待ち受けるアドレス（例：`10.0.0.11:7601`）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '213c5b349a90'
-text = '`--raft-advertise` | `--raft-listen` と同じ | 高可用性構成で他ノードへ通知するアドレス'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '5385d5f4e50d'
-text = '`--raft-peers` | なし | 初回クラスタ形成時のメンバー一覧（`<node-id>=<アドレス>` のカンマ区切り）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'c399bbadd326'
-text = '`--raft-ca` | なし | 高可用性構成のノード間 mTLS で検証する CA 証明書'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '89cf1a03f720'
-text = '`--in-memory` | `false` | メモリだけで動かす（永続化しない）'
+kind = 'list_item'
+hash = '5e74a7967d1f'
+text = '表のフラグに関わる規則は、次の節にもある。`--auth` は既定の状態、`--admin-token` は最初の管理者、`--log-level` と監査イベントは監査にある。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9911,6 +9358,13 @@ section = ['公式 SDK の契約', '自動やり直しと冪等性']
 kind = 'list_item'
 hash = 'e218a40ac281'
 text = 'エラーごとのやり直し要否はエラーの表に従う（`ABORTED` と `UNAVAILABLE`、および `idempotency_key` が付いているときの `UNKNOWN` と `DEADLINE_EXCEEDED`）。'
+
+[[item]]
+file = 'docs/design/sdk.ja.md'
+section = ['公式 SDK の契約', '自動やり直しと冪等性']
+kind = 'list_item'
+hash = '3059532abe9b'
+text = 'gRPC コードと `reason` の組がエラーの表にない場合は、gRPC コードだけでやり直しを決める。`ABORTED` と `UNAVAILABLE` は、やり直す。`UNKNOWN` と `DEADLINE_EXCEEDED` は、`idempotency_key` が付いているときだけやり直す。他のコードは、やり直さない。例は、`ErrorInfo` のないエラー、SDK が知らない `reason`、表と違う gRPC コードで届いた `reason` である。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'

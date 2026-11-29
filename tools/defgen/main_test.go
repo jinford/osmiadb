@@ -303,6 +303,8 @@ func TestRejectsABrokenSource(t *testing.T) {
 		colorsSchema  = "proto/osmia/defs/v1/colors.proto"
 		colorsBegin   = "<!-- defgen begin: defs/colors.txtpb -->\n"
 		colorsEnd     = "<!-- defgen end: defs/colors.txtpb -->\n"
+		eventsList    = "defs/events.txtpb"
+		eventsSchema  = "proto/osmia/defs/v1/events.proto"
 		metricsList   = "defs/metrics.txtpb"
 		metricsSchema = "proto/osmia/defs/v1/metrics.proto"
 	)
@@ -414,8 +416,153 @@ func TestRejectsABrokenSource(t *testing.T) {
 		},
 		{
 			name: "a list with a name that is not valid",
-			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "1st"`) },
-			want: `defs/colors.txtpb: item 1: the name "1st" must be letters and digits`,
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "red-"`) },
+			want: `defs/colors.txtpb: item 1: the name "red-" must be letters and digits`,
+		},
+		{
+			name: "a list with a name that begins with one dash",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "-red"`) },
+			want: `defs/colors.txtpb: item 1: the name "-red" must be letters and digits`,
+		},
+		{
+			name: "a server flag with no leading dashes",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--config"`, `name: "config"`)
+			},
+			want: `defs/serverflags.txtpb: item 1: the flag "config" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server flag with an uppercase letter",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--data-dir"`, `name: "--data-Dir"`)
+			},
+			want: `defs/serverflags.txtpb: item 2: the flag "--data-Dir" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server flag with an underscore",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--data-dir"`, `name: "--data_dir"`)
+			},
+			want: `defs/serverflags.txtpb: item 2: the flag "--data_dir" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server exit code that is too large",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", "code: 2\n", "code: 256\n")
+			},
+			want: "defs/serverexitcodes.txtpb: item 3: the exit code 256 is larger than 255, the largest exit code that a process can report",
+		},
+		{
+			name: "a server exit code that is not unique",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", "code: 2\n", "code: 1\n")
+			},
+			want: "defs/serverexitcodes.txtpb: item 3: the exit code 1 is not unique",
+		},
+		{
+			name: "a server exit code with no meaning",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", "meaning: \"The server did not start", "meaning: \"\"\n  # \"The server did not start")
+			},
+			want: "defs/serverexitcodes.txtpb: item 3: the exit code 2 has no meaning",
+		},
+		{
+			name: "a schema of exit codes with a code that is a string",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "proto/osmia/defs/v1/serverexitcodes.proto", "uint32 code = 1;", "string code = 1;")
+			},
+			want: "defs/serverexitcodes.txtpb: the message osmia.defs.v1.ServerExitCode must have exactly these fields, in this order: uint32 code; string meaning",
+		},
+		{
+			name: "a server flag with no kind",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "name: \"--config\"\n  kind: KIND_PATH\n", "name: \"--config\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 1: the flag \"--config\" has the kind \"KIND_UNSPECIFIED\", but a flag must have one of the kinds of the enum other than KIND_UNSPECIFIED",
+		},
+		{
+			name: "a server flag with no description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "description: \"The data directory\"", "description: \"\"")
+			},
+			want: "defs/serverflags.txtpb: item 2: the flag \"--data-dir\" has no description; --help shows it",
+		},
+		{
+			name: "a server flag with a link in the description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "The data directory", "The data [directory](operations.ja.md)")
+			},
+			want: "defs/serverflags.txtpb: item 2: the field description has a Markdown link, but the text of a definition file must not link to the specification",
+		},
+		{
+			name: "a bool default that is not a bool",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_value: \"false\"\n  description: \"Run only", "default_value: \"no\"\n  description: \"Run only")
+			},
+			want: "defs/serverflags.txtpb: item 17: the default value \"no\" of the flag \"--in-memory\" is not a value of the kind KIND_BOOL: a bool is \"true\" or \"false\"",
+		},
+		{
+			name: "an address default with no port",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "127.0.0.1:7600", "127.0.0.1")
+			},
+			want: "defs/serverflags.txtpb: item 3: the default value \"127.0.0.1\" of the flag \"--listen\" is not a value of the kind KIND_ADDRESS: ",
+		},
+		{
+			name: "an address default with the port 0",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "127.0.0.1:7600", "127.0.0.1:0")
+			},
+			want: "defs/serverflags.txtpb: item 3: the default value \"127.0.0.1:0\" of the flag \"--listen\" is not a value of the kind KIND_ADDRESS: an address is a host and a port from 1 to 65535",
+		},
+		{
+			name: "a log level default that is not a level",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_value: \"info\"", "default_value: \"verbose\"")
+			},
+			want: "defs/serverflags.txtpb: item 9: the default value \"verbose\" of the flag \"--log-level\" is not a value of the kind KIND_LOG_LEVEL: a log level is \"debug\", \"info\", \"warn\", or \"error\"",
+		},
+		{
+			name: "an interval default with an unknown unit",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "14 days", "2 weeks")
+			},
+			want: "defs/serverflags.txtpb: item 11: the default value \"2 weeks\" of the flag \"--backup-retention\" is not a value of the kind KIND_INTERVAL: the term \"2 weeks\" is not a decimal number and one of the units day, hour, minute, second, millisecond, and microsecond",
+		},
+		{
+			name: "a URL default with no scheme",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "name: \"--backup-url\"\n  kind: KIND_URL\n", "name: \"--backup-url\"\n  kind: KIND_URL\n  default_value: \"backups\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 10: the default value \"backups\" of the flag \"--backup-url\" is not a value of the kind KIND_URL: a URL must have a scheme",
+		},
+		{
+			name: "a peers default that is not a peer",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "name: \"--raft-peers\"\n  kind: KIND_PEERS\n", "name: \"--raft-peers\"\n  kind: KIND_PEERS\n  default_value: \"n1\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 15: the default value \"n1\" of the flag \"--raft-peers\" is not a value of the kind KIND_PEERS: the peer \"n1\" is not \"<node-id>=<address>\"",
+		},
+		{
+			name: "a flag with a default value and a default from another flag",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_same_as: \"--raft-listen\"\n", "default_same_as: \"--raft-listen\"\n  default_value: \"1.2.3.4:5\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 14: the flag \"--raft-advertise\" has both default_value and default_same_as; give one of them",
+		},
+		{
+			name: "a default from a flag that is not in the list",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_same_as: \"--raft-listen\"", "default_same_as: \"--raft-address\"")
+			},
+			want: "defs/serverflags.txtpb: item 14: the default of the flag \"--raft-advertise\" is the value of \"--raft-address\", which is not another flag of the list",
+		},
+		{
+			name: "a default from a flag of another kind",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_same_as: \"--raft-listen\"", "default_same_as: \"--node-id\"")
+			},
+			want: "defs/serverflags.txtpb: item 14: the default of the flag \"--raft-advertise\" is the value of \"--node-id\", which has the kind KIND_STRING, but the flag has the kind KIND_ADDRESS",
 		},
 		{
 			name: "a list with a name that is not unique",
@@ -608,6 +755,149 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: "defs/colors.txtpb: the enum osmia.defs.v1.Item gives the Go identifier Item, which the type Item also gives",
 		},
 		{
+			name: "an event with no level",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "name: \"in_memory_mode\"\n  level: LEVEL_WARN\n", "name: \"in_memory_mode\"\n")
+			},
+			want: `defs/events.txtpb: item 5: the event "in_memory_mode" has the level "LEVEL_UNSPECIFIED", but the level of an event must be LEVEL_INFO, LEVEL_WARN, or LEVEL_ERROR`,
+		},
+		{
+			name: "an event with a level that the schema does not have",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "name: \"in_memory_mode\"\n  level: LEVEL_WARN\n", "name: \"in_memory_mode\"\n  level: 7\n")
+			},
+			want: `defs/events.txtpb: item 5: the event "in_memory_mode" has the level "", but the level of an event must be LEVEL_INFO, LEVEL_WARN, or LEVEL_ERROR`,
+		},
+		{
+			name: "an event with no description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `description: "The server started with `+"`--in-memory`"+`"`, `description: ""`)
+			},
+			want: `defs/events.txtpb: item 5: the event "in_memory_mode" has no description`,
+		},
+		{
+			name: "an event with a line break in the description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "The server started with ", `The server started\nwith `)
+			},
+			want: "defs/events.txtpb: item 5: the field description has a line break, but an item must fit in one row of a table",
+		},
+		{
+			name: "an event with a line break in the note of a field",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `note: "the new leader"`, `note: "the new\nleader"`)
+			},
+			want: "defs/events.txtpb: item 19: the field note of the field node_id has a line break, but an item must fit in one row of a table",
+		},
+		{
+			name: "an event with a link in the note of a field",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `note: "the new leader"`, `note: "the new leader ([leader](high-availability.md))"`)
+			},
+			want: "defs/events.txtpb: item 19: the field note of the field node_id has a Markdown link, but the text of a definition file must not link to the specification",
+		},
+		{
+			name: "an event with a field name that is not valid",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "version" type: TYPE_STRING }`, `fields { name: "serverVersion" type: TYPE_STRING }`)
+			},
+			want: `defs/events.txtpb: item 1: the field "serverVersion" of the event "server_started" must be lowercase letters, with one "_" between them`,
+		},
+		{
+			name: "an event with a field twice",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "settings" type: TYPE_OBJECT }`, `fields { name: "version" type: TYPE_OBJECT }`)
+			},
+			want: `defs/events.txtpb: item 1: the event "server_started" has the field "version" twice`,
+		},
+		{
+			name: "an event with two fields that give one Go parameter",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "kind" type: TYPE_STRING }`, `fields { name: "job_i_d" type: TYPE_STRING }`)
+			},
+			want: `defs/events.txtpb: item 25: the fields "job_id" and "job_i_d" of the event "job_state_changed" give the same Go parameter jobID`,
+		},
+		{
+			name: "an event with a field that has no type",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "version" type: TYPE_STRING }`, `fields { name: "version" }`)
+			},
+			want: `defs/events.txtpb: item 1: the field "version" of the event "server_started" has the type "TYPE_UNSPECIFIED", but the type of a field must be TYPE_STRING, TYPE_UNSIGNED_INTEGER, TYPE_OBJECT, or TYPE_STRING_ARRAY`,
+		},
+		{
+			name: "an optional field with no note",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "version" type: TYPE_STRING }`, `fields { name: "version" type: TYPE_STRING optional: true }`)
+			},
+			want: `defs/events.txtpb: item 1: the field "version" of the event "server_started" is optional, but it has no note that says when the line does not have it`,
+		},
+		{
+			name: "a range of a table that the list does not have",
+			edit: appendRange("defs/events.txtpb#missing"),
+			want: `docs/colors.md:10: the list defs/events.txtpb has no table "missing"`,
+		},
+		{
+			name: "a range of a part of a proto file",
+			edit: appendRange("proto/osmia/v1/test_service.proto#TestService"),
+			want: "docs/colors.md:10: the source proto/osmia/v1/test_service.proto#TestService names a table, but proto/osmia/v1/test_service.proto is not a list",
+		},
+		{
+			name: "a table of the fields of an event with too many columns",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "docs/design/errors-and-logs.ja.md", "| フィールド | 型 | 内容 |\n| --- | --- | --- |\n", "| フィールド | 内容 |\n| --- | --- |\n")
+			},
+			want: "the header row has 2 columns, but an item of defs/events.txtpb#audit has 3 fields",
+		},
+		{
+			name: "an event that is not unique",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `name: "server_stopping"`, `name: "server_started"`)
+			},
+			want: `defs/events.txtpb: item 2: the name "server_started" is not unique`,
+		},
+		{
+			name: "an event that gives the identifier of the record type",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `name: "server_stopping"`, `name: "record"`)
+			},
+			want: `defs/events.txtpb: item 2: the name "record" gives the Go identifier Record, which the type Record also gives`,
+		},
+		{
+			name: "an audit event at a level other than info",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "name: \"audit\"\n  level: LEVEL_INFO\n", "name: \"audit\"\n  level: LEVEL_WARN\n")
+			},
+			want: `defs/events.txtpb: item 27: the event "audit" has the level LEVEL_WARN, but an audit line is at the level LEVEL_INFO`,
+		},
+		{
+			name: "a list of events with no audit event",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `name: "audit"`, `name: "audit_written"`)
+			},
+			want: `defs/events.txtpb: the list has no event "audit", but an audit line has this event`,
+		},
+		{
+			name: "a schema of events with a field of another type",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsSchema, "Level level = 2;", "string level = 2;")
+			},
+			want: "defs/events.txtpb: the message osmia.defs.v1.Event must have exactly these fields, in this order: string name; Level level; string description; repeated Field fields",
+		},
+		{
+			name: "a schema of events with another field in the list message",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsSchema, "repeated Event events = 1;", "repeated Event events = 1;\n  string title = 2;")
+			},
+			want: "defs/events.txtpb: the message osmia.defs.v1.EventList must have exactly these fields, in this order: repeated Event events",
+		},
+		{
+			name: "a schema of events with another field in a field",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsSchema, "bool optional = 4;", "bool optional = 4;\n  string unit = 5;")
+			},
+			want: "defs/events.txtpb: the message osmia.defs.v1.Field must have exactly these fields, in this order: string name; string note; Type type; bool optional",
+		},
+		{
 			name: "a schema that does not compile",
 			edit: func(t *testing.T, dir string) { replace(t, dir, colorsSchema, "message Color {", "message Color") },
 			want: "defgen: go tool buf build --as-file-descriptor-set --output",
@@ -634,6 +924,25 @@ func TestRejectsABrokenSource(t *testing.T) {
 	}
 }
 
+func TestEventFieldsThatAreGoKeywords(t *testing.T) {
+	t.Parallel()
+	dir := generatedTree(t)
+	replace(t, dir, "defs/events.txtpb", `fields { name: "kind" type: TYPE_STRING }`, `fields { name: "type" type: TYPE_STRING }`)
+	replace(t, dir, "defs/events.txtpb", `fields { name: "state" type: TYPE_STRING }`, `fields { name: "r" type: TYPE_STRING }`)
+	if code, out := runDefgen(t, dir); code != 0 {
+		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	}
+	got := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "events", "zz_generated.go"))
+	if want := "func JobStateChanged(jobID, type_, r_ string) Record {"; !strings.Contains(got, want) {
+		t.Errorf("the generated Go code does not contain %q:\n%s", want, got)
+	}
+	vet := exec.Command("go", "vet", "./internal/gen/defs/events")
+	vet.Dir = dir
+	if out, err := vet.CombinedOutput(); err != nil {
+		t.Errorf("go vet on the generated Go code of the events: %v\n%s", err, out)
+	}
+}
+
 func TestRejectsAnUnknownArgument(t *testing.T) {
 	t.Parallel()
 	dir := newTree(t)
@@ -644,5 +953,29 @@ func TestRejectsAnUnknownArgument(t *testing.T) {
 	}
 	if !maps.Equal(before, snapshot(t, dir)) {
 		t.Error("defgen changed the tree")
+	}
+}
+
+func TestAcceptsTheLargestExitCode(t *testing.T) {
+	t.Parallel()
+	dir := newTree(t)
+	replace(t, dir, "defs/serverexitcodes.txtpb", "code: 2\n", "code: 255\n")
+	if code, out := runDefgen(t, dir); code != 0 {
+		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	}
+	src := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "serverexitcodes", "zz_generated.go"))
+	if !strings.Contains(src, "Code255 = Item{f: fields{code: 255, ") {
+		t.Errorf("the generated Go code has no item for the exit code 255:\n%s", src)
+	}
+}
+
+func TestDefaultFromAFlagWhoseDefaultIsFromAnotherFlag(t *testing.T) {
+	t.Parallel()
+	dir := newTree(t)
+	replace(t, dir, "defs/serverflags.txtpb", "name: \"--raft-listen\"\n  kind: KIND_ADDRESS\n", "name: \"--raft-listen\"\n  kind: KIND_ADDRESS\n  default_same_as: \"--listen\"\n")
+	code, out := runDefgen(t, dir)
+	want := `defs/serverflags.txtpb: item 14: the default of the flag "--raft-advertise" is the value of "--raft-listen", whose default is the value of another flag; name that flag`
+	if code != exitFailure || !strings.Contains(out, want) {
+		t.Errorf("defgen exited with %d, and the output does not contain %q:\n%s", code, want, out)
 	}
 }
