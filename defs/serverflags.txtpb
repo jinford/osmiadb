@@ -1,0 +1,96 @@
+# proto-file: osmia/defs/v1/serverflags.proto
+# proto-message: osmia.defs.v1.ServerFlagList
+
+flags {
+  name: "--config"
+  kind: KIND_PATH
+  description: "The path of the TOML configuration file"
+}
+flags {
+  name: "--data-dir"
+  kind: KIND_PATH
+  default_value: "./osmia-data"
+  description: "The data directory"
+}
+flags {
+  name: "--listen"
+  kind: KIND_ADDRESS
+  default_value: "127.0.0.1:7600"
+  description: "The address on which the server listens for connections from clients"
+}
+flags {
+  name: "--tls-cert"
+  kind: KIND_PATH
+  description: "The TLS certificate"
+}
+flags {
+  name: "--tls-key"
+  kind: KIND_PATH
+  description: "The TLS key"
+}
+flags {
+  name: "--insecure"
+  kind: KIND_BOOL
+  default_value: "false"
+  description: "Listen without TLS on an address other than `localhost` (the communication between the nodes of a high availability configuration is also plain text)"
+}
+flags {
+  name: "--auth"
+  kind: KIND_BOOL
+  default_value: "false"
+  description: "Enable authentication also when the server listens on `localhost`"
+}
+flags {
+  name: "--admin-token"
+  kind: KIND_STRING
+  description: "The value of the token of the first `admin`"
+}
+flags {
+  name: "--log-level"
+  kind: KIND_LOG_LEVEL
+  default_value: "info"
+  description: "The minimum level of the logs (`debug`, `info`, `warn`, `error`). The server writes audit events regardless of this setting"
+}
+flags {
+  name: "--backup-url"
+  kind: KIND_URL
+  description: "The URL of the destination of the backups"
+}
+flags {
+  name: "--backup-retention"
+  kind: KIND_INTERVAL
+  default_value: "14 days"
+  description: "The period for which the backups are kept"
+}
+flags {
+  name: "--node-id"
+  kind: KIND_STRING
+  description: "The unique ID that identifies the node in a high availability configuration"
+}
+flags {
+  name: "--raft-listen"
+  kind: KIND_ADDRESS
+  description: "The address on which the node listens for the communication between nodes in a high availability configuration (example: `10.0.0.11:7601`)"
+}
+flags {
+  name: "--raft-advertise"
+  kind: KIND_ADDRESS
+  default_same_as: "--raft-listen"
+  description: "The address that the node announces to the other nodes in a high availability configuration"
+}
+flags {
+  name: "--raft-peers"
+  kind: KIND_PEERS
+  description: "The members for the first formation of the cluster (`<node-id>=<address>`, separated by commas)"
+}
+flags {
+  name: "--raft-ca"
+  kind: KIND_PATH
+  description: "The CA certificate that verifies the node-to-node mTLS in a high availability configuration"
+}
+flags {
+  name: "--in-memory"
+  kind: KIND_BOOL
+  default_value: "false"
+  description: "Run only in memory (do not persist the data)"
+}

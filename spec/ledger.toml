@@ -3342,23 +3342,9 @@ text = '`INTERNAL` の `message` には、内部の詳細を書かない。詳�
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
-kind = 'table_row'
-hash = 'fb6e331f909d'
-text = '`0` | 止めるよう指示されて、止まった（`SIGTERM`）'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
-kind = 'table_row'
-hash = 'b0e94d818b25'
-text = '`1` | 上の表の理由で、止まった'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
-kind = 'table_row'
-hash = '1b2b3ff18fea'
-text = '`2` | 設定または起動の条件の誤りで、起動しなかった'
+kind = 'list_item'
+hash = 'd71867bf5a45'
+text = '終了コード `1` で止まる理由は、プロセスを止める場合の表にあるものである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -8284,114 +8270,9 @@ text = 'Stream や Consumer などの設定はすべて DDL で行う。サー�
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '5b0f805ca282'
-text = '`--config` | なし | TOML 設定ファイルのパス'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '2e6e7a9c3174'
-text = '`--data-dir` | `./osmia-data` | データディレクトリ'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '7cc42b878105'
-text = '`--listen` | `127.0.0.1:7600` | クライアントからの接続を待ち受けるアドレス'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '49cbe09730c8'
-text = '`--tls-cert`、`--tls-key` | なし | TLS の証明書と鍵'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'f2df96cb585e'
-text = '`--insecure` | `false` | TLS なしで `localhost` 以外で待ち受ける（HA 構成のノード間通信も平文にする）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '08ee796b6db2'
-text = '`--auth` | `false` | `localhost` で待ち受ける場合にも、認証を有効にする（既定の状態）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '5e24be63f7ef'
-text = '`--admin-token` | なし | 最初の `admin` のトークンの値（最初の管理者）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '6e1ef39f9925'
-text = '`--log-level` | `info` | ログの最小レベル（`debug`、`info`、`warn`、`error`）。監査イベントは、この設定に関係なく出す（監査）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'd4f80df996ef'
-text = '`--backup-url` | なし | バックアップの送り先 URL'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '0ef7d1d814fc'
-text = '`--backup-retention` | `14 days` | バックアップを残す期間'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '6365246fafb2'
-text = '`--node-id` | なし | 高可用性構成でノードを識別する一意な ID'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'ce9fe7d6df85'
-text = '`--raft-listen` | なし | 高可用性構成でノード間通信を待ち受けるアドレス（例：`10.0.0.11:7601`）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '213c5b349a90'
-text = '`--raft-advertise` | `--raft-listen` と同じ | 高可用性構成で他ノードへ通知するアドレス'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '5385d5f4e50d'
-text = '`--raft-peers` | なし | 初回クラスタ形成時のメンバー一覧（`<node-id>=<アドレス>` のカンマ区切り）'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = 'c399bbadd326'
-text = '`--raft-ca` | なし | 高可用性構成のノード間 mTLS で検証する CA 証明書'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', '起動と設定']
-kind = 'table_row'
-hash = '89cf1a03f720'
-text = '`--in-memory` | `false` | メモリだけで動かす（永続化しない）'
+kind = 'list_item'
+hash = '5e74a7967d1f'
+text = '表のフラグに関わる規則は、次の節にもある。`--auth` は既定の状態、`--admin-token` は最初の管理者、`--log-level` と監査イベントは監査にある。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'

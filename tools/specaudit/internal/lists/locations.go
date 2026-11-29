@@ -23,8 +23,8 @@ type location struct {
 
 // The flags of the CLI are written in several places. A flag at one of them
 // that has no command is a flag of the CLI only when it is not a flag of the
-// server, or when the CLI also takes it. These two places hold the tables of
-// those flags.
+// server, or when the CLI also takes it. The definition file of the server
+// flags and the table of the CLI flags hold those flags.
 const (
 	serverFlagsLink = "design/operations.ja.md#起動と設定"
 	cliLink         = "design/cli.ja.md"
@@ -50,7 +50,7 @@ var locations = []location{
 	{"design/security.ja.md#権限", []string{"privilege"}, privilegeList},
 	{"design/security.ja.md#組み込みのロール", []string{"builtin_role"}, firstColumn("builtin_role", "ロール")},
 	{serverFlagsLink, []string{"server_flag"}, serverFlagList},
-	{"design/errors-and-logs.ja.md#終了コード", []string{"server_exit_code"}, firstColumn("server_exit_code", "終了コード")},
+	{"design/errors-and-logs.ja.md#終了コード", []string{"server_exit_code"}, exitCodeList},
 	{cliLink, []string{"cli_command", "cli_flag", "cli_exit_code"}, cliList},
 	{"design/migrations.ja.md", []string{"cli_flag", "cli_json_field"}, migrationCLIList},
 	{"design/operations.ja.md#バックアップと復元", []string{"cli_flag"}, cliFlags},
@@ -489,12 +489,6 @@ func privilegeList(x *extraction) {
 	}
 }
 
-func serverFlagList(x *extraction) {
-	for _, f := range flagTable(x.blocks) {
-		x.add(f.line, "server_flag", f.name, Attr{"default", f.cell(1)})
-	}
-}
-
 type tableFlag struct {
 	name string
 	line int
@@ -594,9 +588,8 @@ var (
 // flag. A flag that the server takes, written with no command, is a flag of
 // the server and not of the CLI.
 func cliFlags(x *extraction) {
-	server, err := x.flagNames(serverFlagsLink)
-	if err != nil {
-		x.fail(err)
+	server, ok := x.serverFlagNames()
+	if !ok {
 		return
 	}
 	cli, err := x.flagNames(cliLink)

@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// ServerFlagList is the list of the flags of the server.
+message ServerFlagList {
+  repeated ServerFlag flags = 1;
+}
+
+// ServerFlag is one flag of the server.
+message ServerFlag {
+  // Kind is the kind of the value of a flag. defgen reads the default value
+  // as this kind.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // Any text.
+    KIND_STRING = 1;
+    // The path of a file or a directory.
+    KIND_PATH = 2;
+    // A host and a port, such as "127.0.0.1:7600".
+    KIND_ADDRESS = 3;
+    // "true" or "false".
+    KIND_BOOL = 4;
+    // "debug", "info", "warn", or "error".
+    KIND_LOG_LEVEL = 5;
+    // A URL with a scheme.
+    KIND_URL = 6;
+    // A period in the form of the literal of INTERVAL, such as "14 days".
+    KIND_INTERVAL = 7;
+    // A comma-separated list of "<node-id>=<address>".
+    KIND_PEERS = 8;
+  }
+
+  // The name of the flag, with the leading "--".
+  string name = 1;
+  // The kind of the value.
+  Kind kind = 2;
+  // The default value, as the flag takes it. It is empty when the flag has
+  // no default value.
+  string default_value = 3;
+  // The name of another flag whose value is the default value of this flag.
+  // It is empty when the default value does not come from another flag.
+  string default_same_as = 4;
+  // What the flag sets.
+  string description = 5;
+}

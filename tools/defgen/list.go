@@ -47,7 +47,9 @@ type listReader func(p string, files *protoregistry.Files) (source, error)
 // listReaders maps the name of a list to its reader. readList reads every
 // other list.
 var listReaders = map[string]listReader{
-	"events": readEvents,
+	"events":          readEvents,
+	"serverexitcodes": readExitCodes,
+	"serverflags":     readServerFlags,
 }
 
 // list is a list with one table, in which each field of an item fills one

@@ -416,8 +416,153 @@ func TestRejectsABrokenSource(t *testing.T) {
 		},
 		{
 			name: "a list with a name that is not valid",
-			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "1st"`) },
-			want: `defs/colors.txtpb: item 1: the name "1st" must be letters and digits`,
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "red-"`) },
+			want: `defs/colors.txtpb: item 1: the name "red-" must be letters and digits`,
+		},
+		{
+			name: "a list with a name that begins with one dash",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "-red"`) },
+			want: `defs/colors.txtpb: item 1: the name "-red" must be letters and digits`,
+		},
+		{
+			name: "a server flag with no leading dashes",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--config"`, `name: "config"`)
+			},
+			want: `defs/serverflags.txtpb: item 1: the flag "config" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server flag with an uppercase letter",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--data-dir"`, `name: "--data-Dir"`)
+			},
+			want: `defs/serverflags.txtpb: item 2: the flag "--data-Dir" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server flag with an underscore",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", `name: "--data-dir"`, `name: "--data_dir"`)
+			},
+			want: `defs/serverflags.txtpb: item 2: the flag "--data_dir" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a server exit code that is too large",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", "code: 2\n", "code: 256\n")
+			},
+			want: "defs/serverexitcodes.txtpb: item 3: the exit code 256 is larger than 255, the largest exit code that a process can report",
+		},
+		{
+			name: "a server exit code that is not unique",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", "code: 2\n", "code: 1\n")
+			},
+			want: "defs/serverexitcodes.txtpb: item 3: the exit code 1 is not unique",
+		},
+		{
+			name: "a server exit code with no meaning",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", "meaning: \"The server did not start", "meaning: \"\"\n  # \"The server did not start")
+			},
+			want: "defs/serverexitcodes.txtpb: item 3: the exit code 2 has no meaning",
+		},
+		{
+			name: "a schema of exit codes with a code that is a string",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "proto/osmia/defs/v1/serverexitcodes.proto", "uint32 code = 1;", "string code = 1;")
+			},
+			want: "defs/serverexitcodes.txtpb: the message osmia.defs.v1.ServerExitCode must have exactly these fields, in this order: uint32 code; string meaning",
+		},
+		{
+			name: "a server flag with no kind",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "name: \"--config\"\n  kind: KIND_PATH\n", "name: \"--config\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 1: the flag \"--config\" has the kind \"KIND_UNSPECIFIED\", but a flag must have one of the kinds of the enum other than KIND_UNSPECIFIED",
+		},
+		{
+			name: "a server flag with no description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "description: \"The data directory\"", "description: \"\"")
+			},
+			want: "defs/serverflags.txtpb: item 2: the flag \"--data-dir\" has no description; --help shows it",
+		},
+		{
+			name: "a server flag with a link in the description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "The data directory", "The data [directory](operations.ja.md)")
+			},
+			want: "defs/serverflags.txtpb: item 2: the field description has a Markdown link, but the text of a definition file must not link to the specification",
+		},
+		{
+			name: "a bool default that is not a bool",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_value: \"false\"\n  description: \"Run only", "default_value: \"no\"\n  description: \"Run only")
+			},
+			want: "defs/serverflags.txtpb: item 17: the default value \"no\" of the flag \"--in-memory\" is not a value of the kind KIND_BOOL: a bool is \"true\" or \"false\"",
+		},
+		{
+			name: "an address default with no port",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "127.0.0.1:7600", "127.0.0.1")
+			},
+			want: "defs/serverflags.txtpb: item 3: the default value \"127.0.0.1\" of the flag \"--listen\" is not a value of the kind KIND_ADDRESS: ",
+		},
+		{
+			name: "an address default with the port 0",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "127.0.0.1:7600", "127.0.0.1:0")
+			},
+			want: "defs/serverflags.txtpb: item 3: the default value \"127.0.0.1:0\" of the flag \"--listen\" is not a value of the kind KIND_ADDRESS: an address is a host and a port from 1 to 65535",
+		},
+		{
+			name: "a log level default that is not a level",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_value: \"info\"", "default_value: \"verbose\"")
+			},
+			want: "defs/serverflags.txtpb: item 9: the default value \"verbose\" of the flag \"--log-level\" is not a value of the kind KIND_LOG_LEVEL: a log level is \"debug\", \"info\", \"warn\", or \"error\"",
+		},
+		{
+			name: "an interval default with an unknown unit",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "14 days", "2 weeks")
+			},
+			want: "defs/serverflags.txtpb: item 11: the default value \"2 weeks\" of the flag \"--backup-retention\" is not a value of the kind KIND_INTERVAL: the term \"2 weeks\" is not a decimal number and one of the units day, hour, minute, second, millisecond, and microsecond",
+		},
+		{
+			name: "a URL default with no scheme",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "name: \"--backup-url\"\n  kind: KIND_URL\n", "name: \"--backup-url\"\n  kind: KIND_URL\n  default_value: \"backups\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 10: the default value \"backups\" of the flag \"--backup-url\" is not a value of the kind KIND_URL: a URL must have a scheme",
+		},
+		{
+			name: "a peers default that is not a peer",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "name: \"--raft-peers\"\n  kind: KIND_PEERS\n", "name: \"--raft-peers\"\n  kind: KIND_PEERS\n  default_value: \"n1\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 15: the default value \"n1\" of the flag \"--raft-peers\" is not a value of the kind KIND_PEERS: the peer \"n1\" is not \"<node-id>=<address>\"",
+		},
+		{
+			name: "a flag with a default value and a default from another flag",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_same_as: \"--raft-listen\"\n", "default_same_as: \"--raft-listen\"\n  default_value: \"1.2.3.4:5\"\n")
+			},
+			want: "defs/serverflags.txtpb: item 14: the flag \"--raft-advertise\" has both default_value and default_same_as; give one of them",
+		},
+		{
+			name: "a default from a flag that is not in the list",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_same_as: \"--raft-listen\"", "default_same_as: \"--raft-address\"")
+			},
+			want: "defs/serverflags.txtpb: item 14: the default of the flag \"--raft-advertise\" is the value of \"--raft-address\", which is not another flag of the list",
+		},
+		{
+			name: "a default from a flag of another kind",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverflags.txtpb", "default_same_as: \"--raft-listen\"", "default_same_as: \"--node-id\"")
+			},
+			want: "defs/serverflags.txtpb: item 14: the default of the flag \"--raft-advertise\" is the value of \"--node-id\", which has the kind KIND_STRING, but the flag has the kind KIND_ADDRESS",
 		},
 		{
 			name: "a list with a name that is not unique",
@@ -808,5 +953,29 @@ func TestRejectsAnUnknownArgument(t *testing.T) {
 	}
 	if !maps.Equal(before, snapshot(t, dir)) {
 		t.Error("defgen changed the tree")
+	}
+}
+
+func TestAcceptsTheLargestExitCode(t *testing.T) {
+	t.Parallel()
+	dir := newTree(t)
+	replace(t, dir, "defs/serverexitcodes.txtpb", "code: 2\n", "code: 255\n")
+	if code, out := runDefgen(t, dir); code != 0 {
+		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	}
+	src := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "serverexitcodes", "zz_generated.go"))
+	if !strings.Contains(src, "Code255 = Item{f: fields{code: 255, ") {
+		t.Errorf("the generated Go code has no item for the exit code 255:\n%s", src)
+	}
+}
+
+func TestDefaultFromAFlagWhoseDefaultIsFromAnotherFlag(t *testing.T) {
+	t.Parallel()
+	dir := newTree(t)
+	replace(t, dir, "defs/serverflags.txtpb", "name: \"--raft-listen\"\n  kind: KIND_ADDRESS\n", "name: \"--raft-listen\"\n  kind: KIND_ADDRESS\n  default_same_as: \"--listen\"\n")
+	code, out := runDefgen(t, dir)
+	want := `defs/serverflags.txtpb: item 14: the default of the flag "--raft-advertise" is the value of "--raft-listen", whose default is the value of another flag; name that flag`
+	if code != exitFailure || !strings.Contains(out, want) {
+		t.Errorf("defgen exited with %d, and the output does not contain %q:\n%s", code, want, out)
 	}
 }
