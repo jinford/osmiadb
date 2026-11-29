@@ -137,15 +137,27 @@ func (l *list) rows(body []string) ([]string, error) {
 	for _, item := range l.items {
 		row := make([]string, len(item))
 		for j, v := range item {
-			v = strings.ReplaceAll(v, "|", `\|`)
-			if j == 0 {
-				v = "`" + v + "`"
-			}
-			row[j] = v
+			row[j] = l.cell(j, v)
 		}
 		out = append(out, "| "+strings.Join(row, " | ")+" |")
 	}
 	return out, nil
+}
+
+// cell returns the Markdown of the cell for the field j with the value v.
+// The rules of the list can give the form of the cell. Otherwise the cell
+// holds the value, and the cell of the name is a code span.
+func (l *list) cell(j int, v string) string {
+	if r, ok := listRules[l.name()]; ok && r.cell != nil {
+		if c := r.cell(l.fields[j], v); c != "" {
+			return c
+		}
+	}
+	v = strings.ReplaceAll(v, "|", `\|`)
+	if j == 0 {
+		v = "`" + v + "`"
+	}
+	return v
 }
 
 // countCells returns the number of cells in a table row. An escaped "|" does

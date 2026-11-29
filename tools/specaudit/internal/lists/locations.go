@@ -306,24 +306,6 @@ func (x *extraction) linkedFields(r mdoc.Row, dest string) []string {
 	return fields
 }
 
-func metricList(x *extraction) {
-	for _, t := range x.tables("指標", "種類", "ラベル") {
-		var labels []string
-		for _, r := range t.Rows {
-			c := cell(r, 2)
-			switch {
-			case strings.HasPrefix(c.Bare(), sameAsAbove):
-				labels = append(slices.Clone(labels), c.CodeSpans()...)
-			case c.Bare() == none:
-				labels = nil
-			default:
-				labels = c.CodeSpans()
-			}
-			x.add(r.Line, "metric", cell(r, 0).Bare(), Attr{"type", cell(r, 1).Bare()}, Attr{"labels", join(labels)})
-		}
-	}
-}
-
 // viewList adds each system view, from a heading whose first code span names
 // the view, and each column, from the table of columns under that heading.
 func viewList(x *extraction) {

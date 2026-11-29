@@ -259,27 +259,30 @@ func TestCheckLaterMilestone(t *testing.T) {
 	}
 }
 
-// copyDocs copies the documents of the repository to a new root.
+// copyDocs copies the documents and the definition files of the repository
+// to a new root.
 func copyDocs(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	err := filepath.WalkDir(filepath.Join(repoRoot, "docs"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(repoRoot, p)
+	for _, dir := range []string{"docs", "defs"} {
+		err := filepath.WalkDir(filepath.Join(repoRoot, dir), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(repoRoot, p)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			writeFiles(t, root, map[string]string{filepath.ToSlash(rel): string(data)})
+			return nil
+		})
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		writeFiles(t, root, map[string]string{filepath.ToSlash(rel): string(data)})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	return root
 }
@@ -306,7 +309,7 @@ func TestListsPrintsItems(t *testing.T) {
 	for _, want := range []string{
 		"# `reason`、gRPC コードとの対応、`metadata` の項目と、その値\nreason\tTX_CONFLICT\tcode=ABORTED\n",
 		"\nreserved_word\tSELECT\n",
-		"\nmetric\tosmia_build_info\ttype=ゲージ\tlabels=version\n",
+		"\nmetric\tosmia_build_info\ttype=gauge\tlabels=version\n",
 		"\n# 不変条件\ninvariant\tTX-1\n",
 	} {
 		if !strings.Contains(r.stdout, want) {

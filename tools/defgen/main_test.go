@@ -298,12 +298,18 @@ func TestCheckFailsWhenAnOutputDiffers(t *testing.T) {
 func TestRejectsABrokenSource(t *testing.T) {
 	t.Parallel()
 	const (
-		colorsDoc    = "docs/colors.md"
-		colorsList   = "defs/colors.txtpb"
-		colorsSchema = "proto/osmia/defs/v1/colors.proto"
-		colorsBegin  = "<!-- defgen begin: defs/colors.txtpb -->\n"
-		colorsEnd    = "<!-- defgen end: defs/colors.txtpb -->\n"
+		colorsDoc     = "docs/colors.md"
+		colorsList    = "defs/colors.txtpb"
+		colorsSchema  = "proto/osmia/defs/v1/colors.proto"
+		colorsBegin   = "<!-- defgen begin: defs/colors.txtpb -->\n"
+		colorsEnd     = "<!-- defgen end: defs/colors.txtpb -->\n"
+		metricsList   = "defs/metrics.txtpb"
+		metricsSchema = "proto/osmia/defs/v1/metrics.proto"
 	)
+	// metricEdit replaces the first old with new in the list of metrics.
+	metricEdit := func(old, new string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) { replace(t, dir, metricsList, old, new) }
+	}
 	// appendRange adds a range for source to the end of docs/colors.md.
 	appendRange := func(source string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) {
@@ -453,6 +459,90 @@ func TestRejectsABrokenSource(t *testing.T) {
 				replace(t, dir, colorsSchema, "string description = 2;", "int32 description = 2;")
 			},
 			want: "defs/colors.txtpb: the field osmia.defs.v1.Color.description must be a string, because it fills one cell of a table",
+		},
+		{
+			name: "a list with a Markdown link in a field",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsList, "The color of a clear sky", "The color of a [clear sky](sky.md)")
+			},
+			want: "defs/colors.txtpb: item 2: the field description has a Markdown link, but the text of a definition file must not link to the specification",
+		},
+		{
+			name: "a metrics schema with other fields",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, metricsSchema, "string nodes = 5;", "string nodes = 5;\n  string unit = 6;")
+			},
+			want: "defs/metrics.txtpb: an item has the fields name, type, labels, description, nodes, unit, but an item of this list must have the fields name, type, labels, description, nodes",
+		},
+		{
+			name: "a metric without the prefix",
+			edit: metricEdit(`name: "osmia_build_info"`, `name: "build_info"`),
+			want: `defs/metrics.txtpb: item 1: the metric "build_info" must begin with "osmia_"`,
+		},
+		{
+			name: "a metric name with an uppercase letter",
+			edit: metricEdit(`name: "osmia_build_info"`, `name: "osmia_buildInfo"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_buildInfo" must begin with "osmia_" and be lowercase letters and digits`,
+		},
+		{
+			name: "a metric of an unknown type",
+			edit: metricEdit(`type: "gauge"`, `type: "summary"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the type "summary", but the type must be "gauge", "counter", or "histogram"`,
+		},
+		{
+			name: "a counter without _total",
+			edit: metricEdit(`name: "osmia_tx_commits_total"`, `name: "osmia_tx_commits"`),
+			want: `defs/metrics.txtpb: item 12: the metric "osmia_tx_commits" is a counter, so its name must end with "_total"`,
+		},
+		{
+			name: "a gauge with _total",
+			edit: metricEdit(`name: "osmia_queries_active"`, `name: "osmia_queries_total"`),
+			want: `defs/metrics.txtpb: item 15: the metric "osmia_queries_total" is a gauge, so its name must not end with "_total"`,
+		},
+		{
+			name: "a metric with another unit",
+			edit: metricEdit(`name: "osmia_backup_lag_seconds"`, `name: "osmia_backup_lag_milliseconds"`),
+			want: `defs/metrics.txtpb: item 6: the metric "osmia_backup_lag_milliseconds" has the unit "milliseconds" in its name; use seconds or bytes`,
+		},
+		{
+			name: "a metric with the unit before the end",
+			edit: metricEdit(`name: "osmia_backup_lag_seconds"`, `name: "osmia_backup_seconds_lag"`),
+			want: `defs/metrics.txtpb: item 6: the metric "osmia_backup_seconds_lag" has the unit "seconds" in its name, but the unit must be the last word of the name`,
+		},
+		{
+			name: "a counter with the unit after _total",
+			edit: metricEdit(`name: "osmia_tx_commits_total"`, `name: "osmia_tx_commits_total_bytes"`),
+			want: `defs/metrics.txtpb: item 12: the metric "osmia_tx_commits_total_bytes" is a counter, so its name must end with "_total"`,
+		},
+		{
+			name: "a metric with a tenant label",
+			edit: metricEdit(`labels: "version"`, `labels: "version, tenant_id"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the label "tenant_id", but a label must not hold a tenant ID`,
+		},
+		{
+			name: "a metric with a label twice",
+			edit: metricEdit(`labels: "version"`, `labels: "version, version"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the label "version" twice`,
+		},
+		{
+			name: "a metric with labels in another form",
+			edit: metricEdit(`labels: "version"`, `labels: "version,node_id"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the labels "version,node_id", but the labels must be lowercase names separated by ", "`,
+		},
+		{
+			name: "a histogram with the label le",
+			edit: metricEdit(`labels: "method"`, `labels: "le"`),
+			want: `defs/metrics.txtpb: item 11: the metric "osmia_rpc_request_duration_seconds" is a histogram, so it must not have the label "le"`,
+		},
+		{
+			name: "a metric with no description",
+			edit: metricEdit(`description: "Always 1"`, `description: ""`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has no description`,
+		},
+		{
+			name: "a metric with unknown nodes",
+			edit: metricEdit(`nodes: "all"`, `nodes: "follower"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the nodes "follower", but the nodes must be "all" or "leader"`,
 		},
 		{
 			name: "a schema that does not compile",

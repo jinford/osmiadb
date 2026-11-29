@@ -1,21 +1,28 @@
 version: v2
 managed:
   enabled: true
-  # Only osmia.v1 gets a Go package in api/go. google/type/date.proto keeps its
-  # own go_package, so the Go code uses the package of
-  # google.golang.org/genproto.
+  # osmia.v1 is the public API, so it gets a Go package in api/go. The
+  # schemas of the definition files are not public, so they get a Go package
+  # in internal/gen. google/type/date.proto keeps its own go_package, so the
+  # Go code uses the package of google.golang.org/genproto.
   override:
     - file_option: go_package_prefix
       path: osmia/v1
       value: github.com/jinford/osmiadb/api/go
+    - file_option: go_package_prefix
+      path: osmia/defs/v1
+      value: github.com/jinford/osmiadb/internal/gen
+# The option "module" writes each file at the path of its Go package, from the
+# root of the repository.
 plugins:
   - local: [go, tool, protoc-gen-go]
-    out: api/go
-    opt: paths=source_relative
+    out: .
+    opt: module=github.com/jinford/osmiadb
   - local: [go, tool, protoc-gen-connect-go]
-    out: api/go
-    opt: paths=source_relative
+    out: .
+    opt: module=github.com/jinford/osmiadb
 inputs:
   - directory: proto
     paths:
       - proto/osmia/v1
+      - proto/osmia/defs/v1

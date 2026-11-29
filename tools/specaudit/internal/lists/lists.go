@@ -3,7 +3,9 @@
 //
 // The plan of the implementation names each list and links to the places
 // where the documents write it. This package reads that table, and runs the
-// extractor that the locations table below gives for each link. Each list
+// extractor that the locations table below gives for each link. The
+// extractor of a list whose items are in a definition file reads that file.
+// Each list
 // item becomes an Item with a kind, a name, and attributes. A check of the
 // items against the implementation and the tests reads the result of Extract,
 // so it needs no change here.

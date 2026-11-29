@@ -70,56 +70,60 @@
 * システムビューで `NULL` になる値（上限なし、該当するイベントなし）は、その系列を出さない。
 * カウンタは、そのノードが数え始めてからの数である。再起動やリーダーの交代で、0 に戻る。
 * ヒストグラムの区切りの値は、約束しない。
-* 高可用性構成では、各ノードが自分の指標を返す。「返すノード」が「リーダー」の指標は、リーダーだけが返す。すべてのノードが返すと、合計が重複するためである。
+* 高可用性構成では、各ノードが自分の指標を返す。「返すノード」が `leader` の指標は、リーダーだけが返す。すべてのノードが返すと、合計が重複するためである。
 
+<!-- defgen begin: defs/metrics.txtpb -->
 | 指標 | 種類 | ラベル | 内容 | 返すノード |
 | --- | --- | --- | --- | --- |
-| `osmia_build_info` | ゲージ | `version` | 常に 1 | すべて |
-| `osmia_disk_free_bytes` | ゲージ | — | データディレクトリの空き | すべて |
-| `osmia_disk_write_stop_bytes` | ゲージ | — | 書き込みを断る閾値 | すべて |
-| `osmia_disk_space_low` | ゲージ | — | 72 時間以内に閾値に達する見込みなら 1、そうでなければ 0（[ディスクの空きと書き込みの失敗](#ディスクの空きと書き込みの失敗)） | すべて |
-| `osmia_backup_pending_wal_bytes` | ゲージ | — | バックアップ未送信の WAL の量 | リーダー |
-| `osmia_backup_lag_seconds` | ゲージ | — | 最後に送信が完了してからの遅れ | リーダー |
-| `osmia_cluster_leader` | ゲージ | — | このノードがリーダーなら 1、そうでなければ 0 | すべて |
-| `osmia_cluster_node_healthy` | ゲージ | `node_id` | 直近の応答があれば 1、なければ 0 | リーダー |
-| `osmia_cluster_log_lag_entries` | ゲージ | `node_id` | リーダーのログからの遅れ | リーダー |
-| `osmia_rpc_requests_total` | カウンタ | `method`、`grpc_code`、`reason` | 終わった RPC の数。`reason` がなければ、空の文字列 | すべて |
-| `osmia_rpc_request_duration_seconds` | ヒストグラム | `method` | RPC にかかった時間。`Transaction` と `Consume` は含めない | すべて |
-| `osmia_tx_commits_total` | カウンタ | `kind` | コミットしたトランザクションの数 | リーダー |
-| `osmia_tx_conflicts_total` | カウンタ | `kind` | 競合を検出した回数。サーバーがやり直した一括の競合も数える | リーダー |
-| `osmia_tx_commit_duration_seconds` | ヒストグラム | — | コミットを求めてから確定するまでの時間 | リーダー |
-| `osmia_queries_active` | ゲージ | `kind` | 実行中の `Query` とトランザクションの数 | リーダー |
-| `osmia_jobs_active` | ゲージ | `state` | 未完了のジョブの数（`RUNNING`、`PAUSED`、DML のジョブの `FAILED`） | リーダー |
-| `osmia_table_rows` | ゲージ | `schema_name`、`table_name` | 行数（概算） | リーダー |
-| `osmia_table_size_bytes` | ゲージ | 同上 | テーブルと索引の容量 | リーダー |
-| `osmia_stream_events` | ゲージ | `schema_name`、`stream_name` | 保持しているイベントの数 | リーダー |
-| `osmia_stream_size_bytes` | ゲージ | 同上 | 保持している容量 | リーダー |
-| `osmia_stream_max_size_bytes` | ゲージ | 同上 | `max_size` の設定値 | リーダー |
-| `osmia_stream_unmatched_events` | ゲージ | 同上 | どの Consumer にも一致していないイベントの数 | リーダー |
-| `osmia_stream_oldest_unmatched_age_seconds` | ゲージ | 同上 | そのうち最も古いイベントの経過時間 | リーダー |
-| `osmia_stream_emitted_events_total` | カウンタ | 同上 | コミットで確定した `EMIT` のイベントの数。合図も数える | リーダー |
-| `osmia_stream_cron_overdue_seconds` | ゲージ | 同上 | 合図を出せずに待っている場合の、予定の時刻からの経過時間。待っていなければ 0 | リーダー |
-| `osmia_stream_cron_skipped_total` | カウンタ | 同上 | 出さなかった回の数（[出す規則](streams.ja.md#出す規則)） | リーダー |
-| `osmia_consumer_workers` | ゲージ | `schema_name`、`consumer_name` | 接続している `Consume` ストリームの数 | リーダー |
-| `osmia_consumer_lag_events` | ゲージ | 同上 | 未処理のイベントの数 | リーダー |
-| `osmia_consumer_inflight_events` | ゲージ | 同上 | 処理中のイベントの数 | リーダー |
-| `osmia_consumer_oldest_pending_age_seconds` | ゲージ | 同上 | 最古の未処理イベントの滞留時間 | リーダー |
-| `osmia_consumer_blocked_ordering_keys` | ゲージ | 同上 | 決着を待って止まっている順序キーの数 | リーダー |
-| `osmia_consumer_delivered_events_total` | カウンタ | 同上 | 配信した回数。再配信を含む | リーダー |
-| `osmia_consumer_settled_events_total` | カウンタ | 同上と `action` | 決着の数。`action` は `ACK`、`NAK`、`TERM` | リーダー |
-| `osmia_settle_failures_total` | カウンタ | `action`、`reason` | `Settle` の中で失敗した操作の数。`action` は `ACK`、`NAK`、`TERM`、`EXTEND`。RPC の全体を断った場合は、`osmia_rpc_requests_total` で数える | リーダー |
-| `osmia_consumer_expired_deliveries_total` | カウンタ | 同上 | `ack_wait` を過ぎた配信の数 | リーダー |
-| `osmia_consumer_dropped_unconsumed_events_total` | カウンタ | 同上 | 未消費のまま削除したイベントの数 | リーダー |
-| `osmia_consumer_dead_letter_events` | ゲージ | 同上 | DLQ にあるイベントの数 | リーダー |
-| `osmia_consumer_dead_letter_size_bytes` | ゲージ | 同上 | DLQ の容量 | リーダー |
-| `osmia_consumer_dead_lettered_events_total` | カウンタ | 同上と `dead_letter_reason` | DLQ に移したイベントの数 | リーダー |
-| `osmia_consumer_dead_letter_dropped_events_total` | カウンタ | 同上 | DLQ から自動で削除したイベントの数 | リーダー |
-| `osmia_consumer_redriven_events_total` | カウンタ | 同上 | 再投入したイベントの数 | リーダー |
-| `osmia_consumer_paused` | ゲージ | `schema_name`、`consumer_name` | 一時停止していれば 1、そうでなければ 0 | リーダー |
+| `osmia_build_info` | gauge | `version` | Always 1 | all |
+| `osmia_disk_free_bytes` | gauge | — | The free space of the data directory | all |
+| `osmia_disk_write_stop_bytes` | gauge | — | The threshold at which the server refuses writes | all |
+| `osmia_disk_space_low` | gauge | — | 1 if the free space is expected to reach the threshold within 72 hours, otherwise 0 | all |
+| `osmia_backup_pending_wal_bytes` | gauge | — | The amount of WAL that the backup has not sent | leader |
+| `osmia_backup_lag_seconds` | gauge | — | The delay since the last send completed | leader |
+| `osmia_cluster_leader` | gauge | — | 1 if this node is the leader, otherwise 0 | all |
+| `osmia_cluster_node_healthy` | gauge | `node_id` | 1 if the node gave a recent response, otherwise 0 | leader |
+| `osmia_cluster_log_lag_entries` | gauge | `node_id` | The lag behind the log of the leader | leader |
+| `osmia_rpc_requests_total` | counter | `method`, `grpc_code`, `reason` | The number of RPCs that ended. `reason` is the empty string when there is no reason | all |
+| `osmia_rpc_request_duration_seconds` | histogram | `method` | The time that an RPC took. `Transaction` and `Consume` are not included | all |
+| `osmia_tx_commits_total` | counter | `kind` | The number of committed transactions | leader |
+| `osmia_tx_conflicts_total` | counter | `kind` | The number of detected conflicts. Conflicts of batches that the server retried are also counted | leader |
+| `osmia_tx_commit_duration_seconds` | histogram | — | The time from the request to commit until the commit is final | leader |
+| `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
+| `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |
+| `osmia_table_rows` | gauge | `schema_name`, `table_name` | The number of rows (approximate) | leader |
+| `osmia_table_size_bytes` | gauge | `schema_name`, `table_name` | The size of the table and its indexes | leader |
+| `osmia_stream_events` | gauge | `schema_name`, `stream_name` | The number of events that the stream keeps | leader |
+| `osmia_stream_size_bytes` | gauge | `schema_name`, `stream_name` | The size that the stream keeps | leader |
+| `osmia_stream_max_size_bytes` | gauge | `schema_name`, `stream_name` | The value of the `max_size` setting | leader |
+| `osmia_stream_unmatched_events` | gauge | `schema_name`, `stream_name` | The number of events that match no Consumer | leader |
+| `osmia_stream_oldest_unmatched_age_seconds` | gauge | `schema_name`, `stream_name` | The age of the oldest of those events | leader |
+| `osmia_stream_emitted_events_total` | counter | `schema_name`, `stream_name` | The number of `EMIT` events that commits made final. Signals are also counted | leader |
+| `osmia_stream_cron_overdue_seconds` | gauge | `schema_name`, `stream_name` | The time since the scheduled time, when a signal waits because it cannot be emitted. 0 when no signal waits | leader |
+| `osmia_stream_cron_skipped_total` | counter | `schema_name`, `stream_name` | The number of scheduled signals that were not emitted | leader |
+| `osmia_consumer_workers` | gauge | `schema_name`, `consumer_name` | The number of connected `Consume` streams | leader |
+| `osmia_consumer_lag_events` | gauge | `schema_name`, `consumer_name` | The number of unprocessed events | leader |
+| `osmia_consumer_inflight_events` | gauge | `schema_name`, `consumer_name` | The number of events in processing | leader |
+| `osmia_consumer_oldest_pending_age_seconds` | gauge | `schema_name`, `consumer_name` | How long the oldest unprocessed event has waited | leader |
+| `osmia_consumer_blocked_ordering_keys` | gauge | `schema_name`, `consumer_name` | The number of ordering keys that are stopped while they wait for a settlement | leader |
+| `osmia_consumer_delivered_events_total` | counter | `schema_name`, `consumer_name` | The number of deliveries. Redeliveries are included | leader |
+| `osmia_consumer_settled_events_total` | counter | `schema_name`, `consumer_name`, `action` | The number of settlements. `action` is `ACK`, `NAK`, or `TERM` | leader |
+| `osmia_settle_failures_total` | counter | `action`, `reason` | The number of operations that failed in `Settle`. `action` is `ACK`, `NAK`, `TERM`, or `EXTEND`. When the whole RPC is refused, `osmia_rpc_requests_total` counts it | leader |
+| `osmia_consumer_expired_deliveries_total` | counter | `schema_name`, `consumer_name` | The number of deliveries that passed `ack_wait` | leader |
+| `osmia_consumer_dropped_unconsumed_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted before they were consumed | leader |
+| `osmia_consumer_dead_letter_events` | gauge | `schema_name`, `consumer_name` | The number of events in the DLQ | leader |
+| `osmia_consumer_dead_letter_size_bytes` | gauge | `schema_name`, `consumer_name` | The size of the DLQ | leader |
+| `osmia_consumer_dead_lettered_events_total` | counter | `schema_name`, `consumer_name`, `dead_letter_reason` | The number of events that were moved to the DLQ | leader |
+| `osmia_consumer_dead_letter_dropped_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted from the DLQ automatically | leader |
+| `osmia_consumer_redriven_events_total` | counter | `schema_name`, `consumer_name` | The number of redriven events | leader |
+| `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
+<!-- defgen end: defs/metrics.txtpb -->
 
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。
 * `method` の値は、RPC の名前である（`ExecuteTx` など）。
 * `state`、`action`、`dead_letter_reason` の値は、システムビューと SQL での書き方と同じである。
+* `osmia_disk_space_low` の見込みの立て方は、[ディスクの空きと書き込みの失敗](#ディスクの空きと書き込みの失敗)にある。
+* `osmia_stream_cron_skipped_total` が数える、出さなかった回は、[出す規則](streams.ja.md#出す規則)にある。
 
 ## ログ
 
