@@ -1,0 +1,85 @@
+# CLI
+
+サーバーと CLI は 1 つのバイナリ `osmia` にまとめる（[起動と設定](operations.ja.md#起動と設定)）。引数なしで実行するとサーバーとして起動し、サブコマンドで CLI の操作を行う。
+
+## コマンドの一覧
+
+### リモート操作コマンド
+
+公開している gRPC API のみを使い、稼働中のサーバーに対して実行する。
+
+| コマンド | 用途 | 仕様 |
+| --- | --- | --- |
+| `osmia sql` | SQL の対話実行および非対話実行 | [`osmia sql`](#osmia-sql) |
+| `osmia jobs` | バックグラウンド DDL ジョブの一覧表示 | [ジョブ](schema-changes.ja.md#ジョブ) |
+| `osmia jobs wait <id>` | ジョブの進み具合を表示しながら完了を待つ | [ジョブ](schema-changes.ja.md#ジョブ) |
+| `osmia dlq redrive <consumer>` | DLQ のイベントを対象確認のうえ分割して再投入する | [再投入](consumers.ja.md#再投入) |
+| `osmia cluster add <node-id> <raft-addr>` | 高可用性クラスタへノードを追加する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| `osmia cluster remove <node-id>` | 高可用性クラスタからノードを削除する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| `osmia cluster transfer-leader <node-id>` | リーダー権限を指定ノードへ移譲する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+
+### ローカル操作コマンド
+
+データディレクトリを直接操作するため、同じバイナリ内のストレージエンジンを使用する。
+
+| コマンド | サーバー状態 | 用途 | 仕様 |
+| --- | --- | --- | --- |
+| `osmia status` | 稼働中・停止中どちらも可 | ディスクフォーマット、finalize 状態、戻せるリリースを表示する | [アップグレード](operations.ja.md#アップグレード) |
+| `osmia upgrade-check` | 停止中（またはコピー先） | データを変えずに新しいバイナリへの移行可否を検証する | [アップグレード](operations.ja.md#アップグレード) |
+| `osmia finalize` | 稼働中または停止中 | 互換モードから新しいディスクフォーマットへ切り替える | [アップグレード](operations.ja.md#アップグレード) |
+| `osmia restore` | 新規ディレクトリへ復元 | バックアップから任意の時点へ復元する | [バックアップと復元](operations.ja.md#バックアップと復元) |
+| `osmia create-admin-token` | 停止必須 | 紛失時に新しい `admin` トークンを発行する | [最初の管理者](security.ja.md#最初の管理者) |
+| `osmia cluster force-single` | 停止必須 | 過半数喪失時に生き残ったノードを単一ノードへ切り戻す | [過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧) |
+
+* 論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理スナップショットと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。
+
+## 共通オプションと環境変数
+
+優先順位はサーバー設定と同じく、コマンドラインフラグ、環境変数の順とする。
+
+### リモート操作コマンド共通
+
+| フラグ | 環境変数 | 既定値 | 内容 |
+| --- | --- | --- | --- |
+| `--addr` | `OSMIA_ADDR` | `127.0.0.1:7600` | 接続先サーバーのアドレス |
+| `--token` | `OSMIA_TOKEN` | なし | 認証トークン（DB 発行トークンまたは JWT） |
+| `--tenant` | `OSMIA_TENANT` | なし | 操作に指定するテナント ID |
+| `--tls-ca` | `OSMIA_TLS_CA` | なし | サーバー証明書の検証に使う CA 証明書 |
+| `--insecure` | `OSMIA_INSECURE` | `false` | `localhost` 以外へ TLS なしで接続する |
+| `--format` | `OSMIA_FORMAT` | 端末時は `table`、非端末時は `json` | 出力形式（`table` または `json`） |
+
+### ローカル操作コマンド共通
+
+| フラグ | 環境変数 | 既定値 | 内容 |
+| --- | --- | --- | --- |
+| `--data-dir` | `OSMIA_DATA_DIR` | `./osmia-data` | 対象のデータディレクトリ |
+
+## `osmia sql`
+
+```sh
+# 対話シェルを起動する
+osmia sql --addr 10.0.0.11:7600
+
+# 1 文だけ実行して JSON Lines で出力する
+osmia sql -c "SELECT * FROM system.tables" --format json
+
+# ファイルから実行する
+osmia sql -f schema.sql
+```
+
+* **対話モード：** 引数なしで端末に接続しているときに起動する。`BEGIN [FOR TENANT '...']`、`COMMIT`、`ROLLBACK` で対話型トランザクションを操作できる。途中で終了または切断した場合は、未コミットのトランザクションをロールバックする。
+* **非対話モード：** `-c "<SQL>"`、`-f <ファイル>`、または標準入力から SQL を読み込んで実行する。文の途中で失敗した場合は即座に非ゼロで終了する。
+* **出力形式：** `--format table` は人向けの表形式、`--format json` は 1 行 1 レコードの JSON Lines 形式で標準出力へ書き出す。エラーや進捗表示は標準エラー出力へ書く。
+
+## 安全規則と終了コード
+
+* 影響が大きい対人操作（`osmia dlq redrive`、`osmia finalize`、`osmia cluster force-single`）は、対象や影響内容を表示して確認プロンプトを求める。
+* `--dry-run` に対応するコマンド（`osmia dlq redrive` など）は、対象件数と内訳を表示するだけで実行せずに終了する。
+* 非対話環境（スクリプトや CI）では確認プロンプトを自動で承認せずエラー終了する。確認を省略する場合は `--yes` を明示する。
+* 終了コードは次のとおりとする。
+
+| 終了コード | 意味 |
+| --- | --- |
+| `0` | 成功 |
+| `1` | 実行エラーまたはサーバーエラー |
+| `2` | コマンドライン引数や設定の誤り |

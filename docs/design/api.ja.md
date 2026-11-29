@@ -1,17 +1,23 @@
 # API
 
-Google Cloud Spanner（SQL＋構造化Mutationの併用）と libSQL Hrana（1往復のパイプライン実行）を参考に、**gRPC（Protobuf）を正規プロトコル**、**HTTP/JSON（ConnectRPC / gRPC-Gateway 等）を補助口**として提供する。
+OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON（Connect プロトコル）を補助口**として提供する。公式 SDK が担う自動やり直し・リース延長・型正規化などのクライアント契約は[公式 SDK の契約](sdk.ja.md)にある。
 
 ## 設計方針
 
-1. **トランザクションのモデルは一つとし、送り方を2つ用意する（[トランザクション](transactions.ja.md)）:**
-一括トランザクション（`ExecuteTx`）は、1回のRPC内に「テナント ID・事前条件・複数SQL文・複数Streamへの構造化 `Emit`・`Transactional ACK`・`idempotency_key`」を束ねて送信する。競合してもサーバーがやり直すので利用者には競合が見えず、HTTP/JSONとも完全に親和する。対話型トランザクションは gRPC 双方向ストリームで提供する。対話型でも、読み取りはスナップショットから行い、書き込みはコミットまで溜めるため、ネットワーク待ちのあいだロックを握らない。公式 SDK は、対話型トランザクションを関数として受け取り、競合したら関数ごとやり直す API（例：`db.Transaction(ctx, func(tx) error)`）を主な入り口とする。
-2. **SQL 文と構造化フィールドの併用:**
-`EMIT` や `ACK` / `NAK` / `TERM` は、SQL 文としてだけでなく、一括トランザクション（`ExecuteTx`）の Protobuf 構造化フィールドとしても渡せるようにする。同じ目的の手段を2つ持つことは、[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)の例外とする。SQL では `EMIT ... FROM` や対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers` やバイナリペイロードをエスケープ不要かつ型安全に扱えるためである。構造化 `Emit` は、`EMIT` 文の `FROM` 句以外の句と一対一で対応する。両方を併用した場合は、`statements` を記述順に実行したあと、`emits`（記述順）、`settlements` の順に処理する。
-3. **消費（Consumer）は同一gRPC上の専用ストリームRPC:**
-HTTP/2多重化により、1本のTCP接続で複数Consumerを捌く。Pull / クレジット制フロー制御、薄い公式SDKによる自動リース延長（`EXTEND` ハートビート）および Graceful Shutdown を標準提供する。
+1. **1 つのトランザクションモデルに対する 2 つの RPC（[トランザクション](transactions.ja.md)）：**
+   一括トランザクションは `ExecuteTx`（単一 RPC）で、対話型トランザクションは `Transaction`（gRPC 双方向ストリーム）で提供する。`ExecuteTx` は 1 回の RPC にテナント ID、条件ガード付き SQL 文、構造化 `Emit`、決着（`Settlement`）、冪等キーをまとめて送れるため、HTTP/JSON からもそのまま利用できる。公式 SDK は、対話型トランザクションを関数として受け取り、競合時に自動でやり直す API（例：`db.Transaction(ctx, func(tx) error)`）を主な入り口とする。
+2. **SQL 文と構造化フィールドの併用：**
+   `EMIT` と `ACK` / `NAK` / `TERM` は、SQL 文としてだけでなく、`ExecuteTx` の Protobuf 構造化フィールドとしても渡せる。
+   * **原則の例外（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）：** SQL では `EMIT ... FROM` や対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers` やバイナリペイロードをエスケープ不要かつ型安全に扱えるためである。
+   * 構造化 `EmitMutation` は、`EMIT` 文の `FROM` 句以外の句に対応する（時刻指定は `visible_at` に加え、サーバー時刻起点の相対時間 `visible_after` も選べる）。両方を併用した場合は、`statements` を記述順に実行したあと、`emits`（記述順）、`settlements` の順に処理する。
+3. **Consumer の購読専用ストリーム：**
+   Consumer の購読は同一 gRPC サービス上の双方向ストリーム `Consume` で提供する。HTTP/2 の多重化により 1 本の TCP 接続で複数の Consumer を並列に処理でき、クライアントが送るクレジットで配信量を制御する。公式 SDK は処理中の自動リース延長（`EXTEND`）と Graceful Shutdown を標準提供する。
+4. **読み取り専用 RPC、HTTP/JSON の対応範囲、認証：**
+   * `Query` RPC で実行できるのは読み取り専用文（`SELECT` と `EXPLAIN`）のみとする。書き込みや DDL を渡した場合はエラーとする。
+   * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
+   * 認証トークンは gRPC メタデータまたは HTTP ヘッダの `Authorization: Bearer <token>` で渡す（[認証の方式](security.ja.md#認証の方式)）。
 
-## gRPC サービスインターフェース（ドラフト）
+## gRPC サービス定義
 
 ```protobuf
 syntax = "proto3";
@@ -41,6 +47,8 @@ service DatabaseService {
   // サーバーのバージョンと、使える機能のレベル（operations.ja.md の「アップグレード」）
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
 }
+
+message GetServerInfoRequest {}
 
 message GetServerInfoResponse {
   string version = 1;            // 例: "26.2"
@@ -78,11 +86,51 @@ message QueryRequest {
   string tenant = 3;          // 省略すると、テナント ID を指定しない読み取りになる
 }
 
+message QueryResponse {
+  repeated Column columns = 1; // 最初の応答フレームにのみ含める
+  repeated Row rows = 2;
+}
+
+message TransactionRequest {
+  oneof action {
+    BeginTx begin = 1;         // ストリームの最初に 1 回だけ送る
+    SqlStep execute = 2;       // SQL 文（EMIT・ACK・CANCEL 等を含む）
+    CommitTx commit = 3;
+    RollbackTx rollback = 4;
+  }
+}
+
+message BeginTx {
+  string tenant = 1;           // 省略すると、テナント ID を指定しないトランザクションになる
+}
+
+message CommitTx {
+  string idempotency_key = 1;
+  google.protobuf.Duration idempotency_ttl = 2;   // 省略すると 1 時間。上限は 7 日
+}
+
+message RollbackTx {}
+
+message TransactionResponse {
+  oneof result {
+    BeginTxResult begun = 1;
+    StepResult step = 2;
+    CommitTxResult committed = 3;
+  }
+}
+
+message BeginTxResult {}
+
+message CommitTxResult {
+  repeated EmitResult emits = 1; // コミット時に確定した seq を含む EMIT の結果
+  bool replayed = 2;             // idempotency_key により最初の応答を返した
+}
+
 message ExecuteTxRequest {
   string idempotency_key = 1;
   google.protobuf.Duration idempotency_ttl = 2;   // 省略すると1時間。上限は7日
 
-  // Hrana風の順次実行SQLステップ（条件ガード付き）
+  // 順次実行する SQL ステップ（条件ガード付き）
   repeated SqlStep statements = 3;
 
   // 構造化 EMIT（SQL更新と完全にアトミックに確定）
@@ -127,6 +175,15 @@ message ResultSet {
   repeated Row rows = 2;
 }
 
+message Column {
+  string name = 1;
+  string type = 2;               // SQL の型名（例: "INT64", "Nullable(STRING)"）
+}
+
+message Row {
+  repeated Value values = 1;
+}
+
 message EmitResult {
   string event_id = 1;
   uint64 seq = 2;
@@ -153,12 +210,25 @@ message EmitMutation {
   string ordering_key = 10;      // 任意：順序キー
 }
 
+message Ack {}
+
+message Nak {
+  google.protobuf.Duration delay = 1;  // 省略すると retry_delay_min からの指数バックオフ
+  string reason = 2;                   // 任意
+}
+
+message Term {
+  string reason = 1;                   // 任意
+}
+
+message Extend {}
+
 message Settlement {
   string receipt = 1;
   oneof action {
     Ack ack = 2;
-    Nak nak = 3;                 // delay を省略すると retry_delay_min からの指数バックオフ。reason は任意
-    Term term = 4;               // reason は任意
+    Nak nak = 3;
+    Term term = 4;
   }
 }
 
@@ -187,9 +257,21 @@ message SettleResult {
 
 message ConsumeRequest {
   oneof action {
-    SubscribeInit init = 1;      // consumer_name 指定
+    SubscribeInit init = 1;      // ストリームの最初に 1 回だけ送る
     PullCredit credit = 2;       // 追加で受け取り可能な件数（バックプレッシャー）
   }
+}
+
+message SubscribeInit {
+  string consumer = 1;           // 名前空間付き、または既定の名前空間の Consumer 名
+}
+
+message PullCredit {
+  uint32 count = 1;
+}
+
+message ConsumeResponse {
+  DeliveredMessage message = 1;
 }
 
 message DeliveredMessage {
@@ -206,6 +288,47 @@ message DeliveredMessage {
 }
 ```
 
+## テスト用サービス
+
+`--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（[開発とテスト](operations.ja.md#開発とテスト)）。通常起動のサーバーでは拒否する（`FAILED_PRECONDITION`）。
+
+```protobuf
+service TestService {
+  // 仮想時計を指定時間だけ進める
+  rpc AdvanceClock(AdvanceClockRequest) returns (AdvanceClockResponse);
+}
+
+message AdvanceClockRequest {
+  google.protobuf.Duration delta = 1; // 正の期間を指定する
+}
+
+message AdvanceClockResponse {
+  google.protobuf.Timestamp now = 1;  // 進めた後の仮想時刻
+}
+```
+
+## 型の Protobuf 表現
+
+SQL の型と `Value` のフィールドの対応は次のとおりとする。各型の意味と制約は[型](types.ja.md)にある。
+
+| SQL の型 | Protobuf での表現 |
+| --- | --- |
+| `BOOL` | `bool` |
+| `INT64` | `int64` |
+| `UINT64` | `uint64` |
+| `FLOAT64` | `double` |
+| `DECIMAL(p, s)` | `string` |
+| `STRING` | `string` |
+| `BYTES` | `bytes` |
+| `UUID` | `string`（[`UUID`](types.ja.md#uuid) の小文字標準形式） |
+| `TIMESTAMP` | `google.protobuf.Timestamp` |
+| `DATE` | `google.type.Date` |
+| `INTERVAL` | `google.protobuf.Duration` |
+| `JSON` | `string` |
+| `Array(T)` | `ArrayValue`（`repeated Value`） |
+
+HTTP/JSON の補助口では、Protobuf の標準の JSON 変換規則に従う。この規則では、`INT64` と `UINT64` の値は JSON の文字列（例：`"42"`）になる。JavaScript の数値では 2⁵³ を超える整数を正確に表せないためである。
+
 ## エラー
 
 gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて返す（Google AIP-193 の方式）。`reason` は、利用者がプログラムで分岐に使える、変わらない文字列とする。`metadata` には、失敗した文の番号（`step_index`）、構造化 `Emit` の番号、`receipt` の番号、制約の名前などを入れる。
@@ -216,7 +339,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `UNAVAILABLE` | `LEADER_UNAVAILABLE`、`NOT_LEADER` | 実行されていないことが確実（起動中、停止中、リーダー不在、フォロワーへの到達など）。`NOT_LEADER` の場合は `metadata` にリーダーのアドレスを含める | 自動でやり直す |
 | `UNKNOWN` | `COMMIT_RESULT_UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す |
 | `DEADLINE_EXCEEDED` | — | クライアントの期限切れ。結果は分からない | 同上 |
-| `CANCELLED` | `QUERY_CANCELLED` | クライアントまたは `CANCEL QUERY` により中断された | やり直さない |
+| `CANCELLED` | `QUERY_CANCELLED` | クライアントまたは [`CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query) により中断された | やり直さない |
 | `FAILED_PRECONDITION` | `ASSERTION_FAILED`、`RECEIPT_INVALID`、`EVENT_ALREADY_VISIBLE`、`IDEMPOTENCY_KEY_REUSED` | 前提条件を満たしていない | やり直さない |
 | `ALREADY_EXISTS` | `UNIQUE_VIOLATION`、`NAMED_EVENT_EXISTS` | 一意性の違反 | やり直さない |
 | `NOT_FOUND` | `TABLE_NOT_FOUND`、`COLUMN_NOT_FOUND`、`STREAM_NOT_FOUND` | オブジェクトが存在しない | やり直さない |

@@ -56,7 +56,7 @@ CREATE CONSUMER invoice_updater ON payment_events (filter = 'payment.succeeded')
 ワーカーが、あるテナントの `payment.succeeded` イベントを受け取ったとします。請求書を支払い済みにし、`invoice.paid` を送り、受け取ったイベントを処理済みにします。この3つは、すべて一緒に確定するか、どれも確定しないかのどちらかです。このトランザクションから、ほかのテナントのデータに触れることはできません。
 
 ```sql
-BEGIN TENANT 'tenant_42';
+BEGIN FOR TENANT 'tenant_42';
   UPDATE invoices SET status = 'PAID' WHERE id = 7;
   EMIT INTO domain_events TYPE 'invoice.paid' PAYLOAD ?;
   ACK ?;  -- 受け取った payment.succeeded イベント
