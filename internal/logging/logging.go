@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jinford/osmiadb/internal/clock"
@@ -22,6 +23,8 @@ type Logger struct {
 
 	mu  sync.Mutex
 	err error
+
+	failures atomic.Uint64
 }
 
 // New returns a Logger that writes the lines at the level min or higher to w.
@@ -71,8 +74,9 @@ func (l *Logger) write(ctx context.Context, level slog.Level, msg string, attrs 
 	}
 }
 
-// failed records the first failure to write a line.
+// failed counts a failure to write a line, and records the first one.
 func (l *Logger) failed(err error) {
+	l.failures.Add(1)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.err == nil {
@@ -86,6 +90,9 @@ func (l *Logger) Err() error {
 	defer l.mu.Unlock()
 	return l.err
 }
+
+// WriteFailures returns the number of lines that the Logger could not write.
+func (l *Logger) WriteFailures() uint64 { return l.failures.Load() }
 
 type traceIDKey struct{}
 
