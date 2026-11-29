@@ -116,9 +116,6 @@ func TestScaleIdleServerDoesNotRepeatLogLines(t *testing.T) {
 	for range idleHours {
 		res, err := cl.test.AdvanceClock(t.Context(), &osmiav1.AdvanceClockRequest{Delta: durationpb.New(time.Hour)})
 		got := record(t, "AdvanceClock", res, err)
-		if got.code == connect.CodeUnimplemented {
-			t.Skipf("AdvanceClock = %+v; the server does not serve the virtual clock", got)
-		}
 		if got.code != 0 {
 			t.Fatalf("AdvanceClock by 1h = %+v, want a response", got)
 		}

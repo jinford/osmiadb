@@ -23,8 +23,9 @@
 // that it drops.
 //
 // check fails, and writes nothing, when the ledger or the scope file differs
-// from what write would write. Then it judges the marks for milestone N. For milestone 0, no
-// item may have a mark. For a later milestone, every item in the sections
+// from what write would write. Then it judges the marks for milestone N. For
+// milestone 0, it judges no mark, because later milestones add marks. For a
+// later milestone, every item in the sections
 // that the milestone builds has a mark, every later mark names a later
 // milestone, every invariant mark names a defined invariant, and every test
 // that a test mark names passed in FILE, the output of "go test -json".
@@ -367,6 +368,10 @@ func runCheck(root string, milestone int, resultsFile string, stdout, stderr *pr
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("the ledger does not complete milestone %d: %d problems", milestone, len(problems))
+	}
+	if milestone == 0 {
+		stdout.printf("%s: %d items; the ledger agrees with the design documents\n", ledger.Path, len(merged))
+		return nil
 	}
 	stdout.printf("%s: %d items; the marks complete milestone %d\n", ledger.Path, len(merged), milestone)
 	return nil

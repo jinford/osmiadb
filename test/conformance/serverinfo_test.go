@@ -54,6 +54,10 @@ func checkServerInfo(t *testing.T, s *osmiaServer, e entryPoint, want string) {
 	if got.response != wantOutcome.response || got.code != 0 {
 		t.Fatalf("GetServerInfo = %+v, want %+v", got, wantOutcome)
 	}
+	t.Logf("covers message GetServerInfoRequest")
+	t.Logf("covers message GetServerInfoResponse")
+	t.Logf("covers field GetServerInfoResponse.version")
+	t.Logf("covers field GetServerInfoResponse.feature_level")
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
 	}

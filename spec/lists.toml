@@ -8,3439 +8,4299 @@
 [[item]]
 kind = 'reason'
 name = 'TX_CONFLICT'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'NOT_LEADER'
+milestone = 26
 
 [[item]]
 kind = 'reason'
 name = 'LEADER_UNAVAILABLE'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'COMMIT_RESULT_UNKNOWN'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'QUERY_KILLED'
+milestone = 14
 
 [[item]]
 kind = 'reason'
 name = 'ASSERTION_FAILED'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'RECEIPT_INVALID'
+milestone = 17
 
 [[item]]
 kind = 'reason'
 name = 'IDEMPOTENCY_KEY_REUSED'
+milestone = 5
 
 [[item]]
 kind = 'reason'
 name = 'CHECK_VIOLATION'
+milestone = 9
 
 [[item]]
 kind = 'reason'
 name = 'NOT_NULL_VIOLATION'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'DEPENDENTS_EXIST'
+milestone = 9
 
 [[item]]
 kind = 'reason'
 name = 'JOB_IN_PROGRESS'
+milestone = 21
 
 [[item]]
 kind = 'reason'
 name = 'INVALID_STATE'
+milestone = 12
 
 [[item]]
 kind = 'reason'
 name = 'UNIQUE_VIOLATION'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'NAMED_EVENT_EXISTS'
+milestone = 16
 
 [[item]]
 kind = 'reason'
 name = 'OBJECT_ALREADY_EXISTS'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'OBJECT_NOT_FOUND'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'SQL_SYNTAX'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'TYPE_MISMATCH'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'TENANT_MISMATCH'
+milestone = 4
 
 [[item]]
 kind = 'reason'
 name = 'INVALID_REQUEST'
+milestone = 1
 
 [[item]]
 kind = 'reason'
 name = 'INVALID_VALUE'
+milestone = 1
 
 [[item]]
 kind = 'reason'
 name = 'VALUE_OUT_OF_RANGE'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'DIVISION_BY_ZERO'
+milestone = 7
 
 [[item]]
 kind = 'reason'
 name = 'STREAM_FULL'
+milestone = 15
 
 [[item]]
 kind = 'reason'
 name = 'TENANT_QUOTA_EXCEEDED'
+milestone = 15
 
 [[item]]
 kind = 'reason'
 name = 'DISK_FULL'
+milestone = 10
 
 [[item]]
 kind = 'reason'
 name = 'TX_TOO_LARGE'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'SNAPSHOT_EXPIRED'
+milestone = 3
 
 [[item]]
 kind = 'reason'
 name = 'SIZE_LIMIT_EXCEEDED'
+milestone = 3
 
 [[item]]
 kind = 'grpc_code'
 name = 'DEADLINE_EXCEEDED'
+milestone = 1
 
 [[item]]
 kind = 'grpc_code'
 name = 'CANCELLED'
+milestone = 1
 
 [[item]]
 kind = 'grpc_code'
 name = 'PERMISSION_DENIED'
+milestone = 12
 
 [[item]]
 kind = 'grpc_code'
 name = 'UNAUTHENTICATED'
+milestone = 12
 
 [[item]]
 kind = 'grpc_code'
 name = 'UNIMPLEMENTED'
+milestone = 1
 
 [[item]]
 kind = 'grpc_code'
 name = 'INTERNAL'
+milestone = 1
 
 [[item]]
 kind = 'metadata'
 name = 'stepIndex'
+milestone = 3
 
 [[item]]
 kind = 'metadata'
 name = 'emitIndex'
+milestone = 15
 
 [[item]]
 kind = 'metadata'
 name = 'settlementIndex'
+milestone = 17
 
 [[item]]
 kind = 'metadata'
 name = 'objectType'
+milestone = 3
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=schema'
+milestone = 9
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=table'
+milestone = 3
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=column'
+milestone = 3
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=index'
+milestone = 9
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=constraint'
+milestone = 9
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=stream'
+milestone = 15
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=consumer'
+milestone = 17
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=role'
+milestone = 12
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=token'
+milestone = 12
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=token_issuer'
+milestone = 13
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=job'
+milestone = 21
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=query'
+milestone = 14
 
 [[item]]
 kind = 'metadata_value'
 name = 'objectType=node'
+milestone = 27
 
 [[item]]
 kind = 'metadata'
 name = 'objectName'
+milestone = 3
 
 [[item]]
 kind = 'metadata'
 name = 'table'
+milestone = 3
 
 [[item]]
 kind = 'metadata'
 name = 'constraint'
+milestone = 3
 
 [[item]]
 kind = 'metadata'
 name = 'column'
+milestone = 3
 
 [[item]]
 kind = 'metadata'
 name = 'leaderAddress'
+milestone = 26
 
 [[item]]
 kind = 'metadata'
 name = 'limit'
+milestone = 3
 
 [[item]]
 kind = 'metadata_value'
 name = 'limit=row'
+milestone = 3
 
 [[item]]
 kind = 'metadata_value'
 name = 'limit=request'
+milestone = 3
 
 [[item]]
 kind = 'metadata_value'
 name = 'limit=response'
+milestone = 3
 
 [[item]]
 kind = 'metadata_value'
 name = 'limit=event'
+milestone = 15
 
 [[item]]
 kind = 'metadata'
 name = 'jobId'
+milestone = 21
 
 [[item]]
 kind = 'event'
 name = 'server_started'
+milestone = 1
 
 [[item]]
 kind = 'event'
 name = 'server_stopping'
+milestone = 1
 
 [[item]]
 kind = 'event'
 name = 'server_stopped'
+milestone = 1
 
 [[item]]
 kind = 'event'
 name = 'startup_failed'
+milestone = 1
 
 [[item]]
 kind = 'event'
 name = 'in_memory_mode'
+milestone = 1
 
 [[item]]
 kind = 'event'
 name = 'admin_token_created'
+milestone = 12
 
 [[item]]
 kind = 'event'
 name = 'data_corrupted'
+milestone = 2
 
 [[item]]
 kind = 'event'
 name = 'write_failed'
+milestone = 2
 
 [[item]]
 kind = 'event'
 name = 'bug_detected'
+milestone = 1
 
 [[item]]
 kind = 'event'
 name = 'audit_write_failed'
+milestone = 12
 
 [[item]]
 kind = 'event'
 name = 'internal_error'
+milestone = 1
 
 [[item]]
 kind = 'event'
 name = 'disk_space_low'
+milestone = 10
 
 [[item]]
 kind = 'event'
 name = 'disk_space_recovered'
+milestone = 10
 
 [[item]]
 kind = 'event'
 name = 'writes_rejected'
+milestone = 10
 
 [[item]]
 kind = 'event'
 name = 'writes_resumed'
+milestone = 10
 
 [[item]]
 kind = 'event'
 name = 'backup_failing'
+milestone = 11
 
 [[item]]
 kind = 'event'
 name = 'backup_recovered'
+milestone = 11
 
 [[item]]
 kind = 'event'
 name = 'jwks_fetch_failing'
+milestone = 13
 
 [[item]]
 kind = 'event'
 name = 'jwks_fetch_recovered'
+milestone = 13
 
 [[item]]
 kind = 'event'
 name = 'leader_changed'
+milestone = 26
 
 [[item]]
 kind = 'event'
 name = 'member_added'
+milestone = 27
 
 [[item]]
 kind = 'event'
 name = 'member_removed'
+milestone = 27
 
 [[item]]
 kind = 'event'
 name = 'node_unreachable'
+milestone = 26
 
 [[item]]
 kind = 'event'
 name = 'node_reachable'
+milestone = 26
 
 [[item]]
 kind = 'event'
 name = 'upgrade_finalized'
+milestone = 24
 
 [[item]]
 kind = 'event'
 name = 'job_state_changed'
+milestone = 21
 
 [[item]]
 kind = 'event'
 name = 'job_failed'
+milestone = 21
 
 [[item]]
 kind = 'event'
 name = 'audit'
+milestone = 12
 
 [[item]]
 kind = 'metric'
 name = 'osmia_build_info'
+milestone = 1
 
 [[item]]
 kind = 'metric'
 name = 'osmia_log_write_failures_total'
+milestone = 1
 
 [[item]]
 kind = 'metric'
 name = 'osmia_disk_free_bytes'
+milestone = 10
 
 [[item]]
 kind = 'metric'
 name = 'osmia_disk_write_stop_bytes'
+milestone = 10
 
 [[item]]
 kind = 'metric'
 name = 'osmia_disk_space_low'
+milestone = 10
 
 [[item]]
 kind = 'metric'
 name = 'osmia_backup_pending_wal_bytes'
+milestone = 11
 
 [[item]]
 kind = 'metric'
 name = 'osmia_backup_lag_seconds'
+milestone = 11
 
 [[item]]
 kind = 'metric'
 name = 'osmia_cluster_leader'
+milestone = 26
 
 [[item]]
 kind = 'metric'
 name = 'osmia_cluster_node_healthy'
+milestone = 26
 
 [[item]]
 kind = 'metric'
 name = 'osmia_cluster_log_lag_entries'
+milestone = 26
 
 [[item]]
 kind = 'metric'
 name = 'osmia_rpc_requests_total'
+milestone = 1
 
 [[item]]
 kind = 'metric'
 name = 'osmia_rpc_request_duration_seconds'
+milestone = 1
 
 [[item]]
 kind = 'metric'
 name = 'osmia_tx_commits_total'
+milestone = 3
 
 [[item]]
 kind = 'metric'
 name = 'osmia_tx_conflicts_total'
+milestone = 3
 
 [[item]]
 kind = 'metric'
 name = 'osmia_tx_commit_duration_seconds'
+milestone = 3
 
 [[item]]
 kind = 'metric'
 name = 'osmia_queries_active'
+milestone = 14
 
 [[item]]
 kind = 'metric'
 name = 'osmia_jobs_active'
+milestone = 21
 
 [[item]]
 kind = 'metric'
 name = 'osmia_table_rows'
+milestone = 9
 
 [[item]]
 kind = 'metric'
 name = 'osmia_table_size_bytes'
+milestone = 9
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_events'
+milestone = 15
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_size_bytes'
+milestone = 15
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_max_size_bytes'
+milestone = 15
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_unmatched_events'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_oldest_unmatched_age_seconds'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_emitted_events_total'
+milestone = 15
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_cron_overdue_seconds'
+milestone = 19
 
 [[item]]
 kind = 'metric'
 name = 'osmia_stream_cron_skipped_total'
+milestone = 19
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_workers'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_lag_events'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_inflight_events'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_oldest_pending_age_seconds'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_blocked_ordering_keys'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_delivered_events_total'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_settled_events_total'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_settle_failures_total'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_expired_deliveries_total'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_dropped_unconsumed_events_total'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_dead_letter_events'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_dead_letter_size_bytes'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_dead_lettered_events_total'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_dead_letter_dropped_events_total'
+milestone = 17
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_redriven_events_total'
+milestone = 18
 
 [[item]]
 kind = 'metric'
 name = 'osmia_consumer_paused'
+milestone = 19
 
 [[item]]
 kind = 'endpoint'
 name = 'gRPC / HTTP/JSON RPC'
+milestone = 1
 
 [[item]]
 kind = 'endpoint'
 name = '/metrics'
+milestone = 1
 
 [[item]]
 kind = 'endpoint'
 name = '/healthz'
+milestone = 1
 
 [[item]]
 kind = 'endpoint'
 name = '/readyz'
+milestone = 1
 
 [[item]]
 kind = 'view'
 name = 'system.server'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.server.version'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.server.format_version'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.server.feature_level'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.server.finalized'
+milestone = 24
 
 [[item]]
 kind = 'column'
 name = 'system.server.min_downgrade_version'
+milestone = 24
 
 [[item]]
 kind = 'column'
 name = 'system.server.tzdata_version'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.server.unicode_version'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.server.disk_free_bytes'
+milestone = 10
 
 [[item]]
 kind = 'column'
 name = 'system.server.disk_write_stop_bytes'
+milestone = 10
 
 [[item]]
 kind = 'column'
 name = 'system.server.disk_space_low'
+milestone = 10
 
 [[item]]
 kind = 'column'
 name = 'system.server.backup_pending_wal_bytes'
+milestone = 11
 
 [[item]]
 kind = 'column'
 name = 'system.server.backup_lag'
+milestone = 11
 
 [[item]]
 kind = 'column'
 name = 'system.server.in_memory'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.cluster'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.node_id'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.raft_address'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.client_address'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.role'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.healthy'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.last_contact_at'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.log_lag_entries'
+milestone = 26
 
 [[item]]
 kind = 'column'
 name = 'system.cluster.disk_free_bytes'
+milestone = 26
 
 [[item]]
 kind = 'view'
 name = 'system.settings'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.settings.name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.settings.value'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.settings.source'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.schemas'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.schemas.schema_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.schemas.built_in'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.tables'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.tables.schema_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.tables.table_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.tables.tenant_column'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.tables.row_count'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.tables.size_bytes'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.table_tenants'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.table_tenants.schema_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.table_tenants.table_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.table_tenants.tenant'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.table_tenants.row_count'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.table_tenants.size_bytes'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.columns'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.schema_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.table_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.column_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.ordinal_position'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.data_type'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.default_expr'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.generated_expr'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.columns.auto_increment'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.indexes'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.indexes.schema_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.indexes.table_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.indexes.index_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.indexes.columns'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.indexes.multi_valued'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.constraints'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.constraints.schema_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.constraints.table_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.constraints.constraint_name'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.constraints.constraint_type'
+milestone = 9
 
 [[item]]
 kind = 'column'
 name = 'system.constraints.definition'
+milestone = 9
 
 [[item]]
 kind = 'view'
 name = 'system.streams'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.schema_name'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.stream_name'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.retention'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.max_age'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.max_size_bytes'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.max_size_per_tenant_bytes'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.on_full'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.cron'
+milestone = 19
 
 [[item]]
 kind = 'column'
 name = 'system.streams.cron_time_zone'
+milestone = 19
 
 [[item]]
 kind = 'column'
 name = 'system.streams.cron_next_at'
+milestone = 19
 
 [[item]]
 kind = 'column'
 name = 'system.streams.cron_blocked_reason'
+milestone = 19
 
 [[item]]
 kind = 'column'
 name = 'system.streams.cron_last_scheduled_at'
+milestone = 19
 
 [[item]]
 kind = 'column'
 name = 'system.streams.cron_skipped_count'
+milestone = 19
 
 [[item]]
 kind = 'column'
 name = 'system.streams.event_count'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.size_bytes'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.utilization_pct'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.streams.unmatched_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.streams.oldest_unmatched_age'
+milestone = 17
 
 [[item]]
 kind = 'view'
 name = 'system.stream_tenants'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.schema_name'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.stream_name'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.tenant'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.event_count'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.size_bytes'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.utilization_pct'
+milestone = 15
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.unmatched_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.stream_tenants.oldest_unmatched_age'
+milestone = 17
 
 [[item]]
 kind = 'view'
 name = 'system.consumers'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.schema_name'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.consumer_name'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.stream_schema'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.stream_name'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.filter'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.max_inflight_per_tenant'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.ack_wait'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.max_deliver'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.retry_delay_min'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.retry_delay_max'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.dead_letter_max_age'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.dead_letter_max_size_bytes'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.worker_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.lag_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.inflight_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.oldest_pending_age'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.blocked_ordering_keys'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.dropped_unconsumed_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.dead_letter_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.dead_letter_size_bytes'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.dead_letter_dropped_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.state'
+milestone = 19
 
 [[item]]
 kind = 'column'
 name = 'system.consumers.paused_at'
+milestone = 19
 
 [[item]]
 kind = 'view'
 name = 'system.consumer_tenants'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.schema_name'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.consumer_name'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.tenant'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.lag_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.inflight_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.oldest_pending_age'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.blocked_ordering_keys'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.dead_letter_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.consumer_tenants.dead_letter_size_bytes'
+milestone = 17
 
 [[item]]
 kind = 'view'
 name = 'system.inflight'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.schema_name'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.consumer_name'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.event_id'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.seq'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.tenant'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.ordering_key'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.deliver_count'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.delivered_at'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.ack_deadline_at'
+milestone = 17
 
 [[item]]
 kind = 'column'
 name = 'system.inflight.state'
+milestone = 17
 
 [[item]]
 kind = 'view'
 name = 'system.jobs'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.id'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.kind'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.tenant'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.statement'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.state'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.processed_rows'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.started_at'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.finished_at'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.error'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.role_names'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.token_name'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.token_issuer_name'
+milestone = 21
 
 [[item]]
 kind = 'column'
 name = 'system.jobs.subject'
+milestone = 21
 
 [[item]]
 kind = 'view'
 name = 'system.queries'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.id'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.kind'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.tenant'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.tag'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.role_names'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.token_name'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.token_issuer_name'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.subject'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.started_at'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.queries.sql'
+milestone = 14
 
 [[item]]
 kind = 'view'
 name = 'system.statement_stats'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.period_start'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.tag'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.fingerprint'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.statement'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.statement_truncated'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.grpc_code'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.reason'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.execution_count'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.total_time_us'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.max_time_us'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.max_time_trace_id'
+milestone = 14
 
 [[item]]
 kind = 'column'
 name = 'system.statement_stats.total_count'
+milestone = 14
 
 [[item]]
 kind = 'view'
 name = 'system.tokens'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.tokens.name'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.tokens.role_name'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.tokens.created_at'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.tokens.expires_at'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.tokens.last_used_at'
+milestone = 12
 
 [[item]]
 kind = 'view'
 name = 'system.token_issuers'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.name'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.issuer'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.jwks_url'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.audience'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.role_claim'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.tenant_claim'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.jwks_fetch_failing'
+milestone = 13
 
 [[item]]
 kind = 'column'
 name = 'system.token_issuers.jwks_fetched_at'
+milestone = 13
 
 [[item]]
 kind = 'view'
 name = 'system.roles'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.roles.name'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.roles.built_in'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.roles.member_of'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.roles.inherited_roles'
+milestone = 12
 
 [[item]]
 kind = 'view'
 name = 'system.grants'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.grants.role_name'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.grants.privilege'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.grants.object_type'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.grants.schema_name'
+milestone = 12
 
 [[item]]
 kind = 'column'
 name = 'system.grants.object_name'
+milestone = 12
 
 [[item]]
 kind = 'statement'
 name = 'SELECT'
+milestone = 3
 
 [[item]]
 kind = 'statement'
 name = 'EXPLAIN'
+milestone = 8
 
 [[item]]
 kind = 'statement'
 name = 'INSERT'
+milestone = 3
 
 [[item]]
 kind = 'statement'
 name = 'UPDATE'
+milestone = 3
 
 [[item]]
 kind = 'statement'
 name = 'DELETE'
+milestone = 3
 
 [[item]]
 kind = 'statement'
 name = 'TRUNCATE TABLE'
+milestone = 4
 
 [[item]]
 kind = 'statement'
 name = 'EMIT'
+milestone = 15
 
 [[item]]
 kind = 'statement'
 name = 'CANCEL'
+milestone = 16
 
 [[item]]
 kind = 'statement'
 name = 'ACK'
+milestone = 17
 
 [[item]]
 kind = 'statement'
 name = 'NAK'
+milestone = 17
 
 [[item]]
 kind = 'statement'
 name = 'TERM'
+milestone = 17
 
 [[item]]
 kind = 'statement'
 name = 'REDRIVE CONSUMER'
+milestone = 18
 
 [[item]]
 kind = 'statement'
 name = 'DELETE FROM dead_letters()'
+milestone = 18
 
 [[item]]
 kind = 'statement'
 name = 'SEEK CONSUMER'
+milestone = 18
 
 [[item]]
 kind = 'statement'
 name = 'TRUNCATE STREAM'
+milestone = 15
 
 [[item]]
 kind = 'statement'
 name = 'PURGE TENANT'
+milestone = 4
 
 [[item]]
 kind = 'statement'
 name = 'CREATE SCHEMA'
+milestone = 9
 
 [[item]]
 kind = 'statement'
 name = 'DROP SCHEMA'
+milestone = 9
 
 [[item]]
 kind = 'statement'
 name = 'CREATE TABLE'
+milestone = 3
 
 [[item]]
 kind = 'statement'
 name = 'ALTER TABLE'
+milestone = 20
 
 [[item]]
 kind = 'statement'
 name = 'DROP TABLE'
+milestone = 3
 
 [[item]]
 kind = 'statement'
 name = 'CREATE INDEX'
+milestone = 9
 
 [[item]]
 kind = 'statement'
 name = 'DROP INDEX'
+milestone = 20
 
 [[item]]
 kind = 'statement'
 name = 'CREATE STREAM'
+milestone = 15
 
 [[item]]
 kind = 'statement'
 name = 'ALTER STREAM'
+milestone = 15
 
 [[item]]
 kind = 'statement'
 name = 'DROP STREAM'
+milestone = 15
 
 [[item]]
 kind = 'statement'
 name = 'CREATE CONSUMER'
+milestone = 17
 
 [[item]]
 kind = 'statement'
 name = 'ALTER CONSUMER'
+milestone = 17
 
 [[item]]
 kind = 'statement'
 name = 'DROP CONSUMER'
+milestone = 17
 
 [[item]]
 kind = 'statement'
 name = 'CREATE ROLE'
+milestone = 12
 
 [[item]]
 kind = 'statement'
 name = 'DROP ROLE'
+milestone = 12
 
 [[item]]
 kind = 'statement'
 name = 'GRANT'
+milestone = 12
 
 [[item]]
 kind = 'statement'
 name = 'REVOKE'
+milestone = 12
 
 [[item]]
 kind = 'statement'
 name = 'CREATE TOKEN'
+milestone = 12
 
 [[item]]
 kind = 'statement'
 name = 'DROP TOKEN'
+milestone = 12
 
 [[item]]
 kind = 'statement'
 name = 'CREATE TOKEN ISSUER'
+milestone = 13
 
 [[item]]
 kind = 'statement'
 name = 'ALTER TOKEN ISSUER'
+milestone = 13
 
 [[item]]
 kind = 'statement'
 name = 'DROP TOKEN ISSUER'
+milestone = 13
 
 [[item]]
 kind = 'statement'
 name = 'PAUSE JOB'
+milestone = 21
 
 [[item]]
 kind = 'statement'
 name = 'RESUME JOB'
+milestone = 21
 
 [[item]]
 kind = 'statement'
 name = 'KILL JOB'
+milestone = 21
 
 [[item]]
 kind = 'statement'
 name = 'PAUSE CONSUMER'
+milestone = 19
 
 [[item]]
 kind = 'statement'
 name = 'RESUME CONSUMER'
+milestone = 19
 
 [[item]]
 kind = 'statement'
 name = 'KILL QUERY'
+milestone = 14
 
 [[item]]
 kind = 'statement'
 name = 'ALTER CLUSTER'
+milestone = 24
 
 [[item]]
 kind = 'statement'
 name = 'BEGIN'
+milestone = 5
 
 [[item]]
 kind = 'statement'
 name = 'COMMIT'
+milestone = 5
 
 [[item]]
 kind = 'statement'
 name = 'ROLLBACK'
+milestone = 5
 
 [[item]]
 kind = 'reserved_word'
 name = 'ALL'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'AND'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'ARRAY'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'AS'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'ASC'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'CASE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'CAST'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'CHECK'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'CONSTRAINT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'CREATE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'CROSS'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'DEFAULT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'DESC'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'DISTINCT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'DO'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'ELSE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'END'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'FALSE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'FOR'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'FROM'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'GRANT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'GROUP'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'HAVING'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'IN'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'INNER'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'INTO'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'IS'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'JOIN'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'LEFT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'LIKE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'LIMIT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'NOT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'NULL'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'OFFSET'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'ON'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'OR'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'ORDER'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'PRIMARY'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'RETURNING'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'SELECT'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'TABLE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'THEN'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'TO'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'TRUE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'UNION'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'UNIQUE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'WHEN'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'WHERE'
+milestone = 8
 
 [[item]]
 kind = 'reserved_word'
 name = 'WITH'
+milestone = 8
 
 [[item]]
 kind = 'type'
 name = 'BOOL'
+milestone = 3
 
 [[item]]
 kind = 'type'
 name = 'INT64'
+milestone = 3
 
 [[item]]
 kind = 'type'
 name = 'UINT64'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'DECIMAL(p, s)'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'FLOAT64'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'STRING'
+milestone = 3
 
 [[item]]
 kind = 'type'
 name = 'BYTES'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'UUID'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'TIMESTAMP'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'DATE'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'INTERVAL'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'JSON'
+milestone = 6
 
 [[item]]
 kind = 'type'
 name = 'Array(T)'
+milestone = 6
 
 [[item]]
 kind = 'operator'
 name = 'arr[i]'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '->'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '->>'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '単項 -'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '*'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '/'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '%'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '+'
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = '-'
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = '||'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '[NOT] BETWEEN'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '[NOT] IN'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '[NOT] LIKE'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = '='
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = '!='
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = '<'
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = '<='
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = '>'
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = '>='
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = 'IS [NOT] NULL'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = 'IS [NOT] DISTINCT FROM'
+milestone = 7
 
 [[item]]
 kind = 'operator'
 name = 'NOT'
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = 'AND'
+milestone = 3
 
 [[item]]
 kind = 'operator'
 name = 'OR'
+milestone = 3
 
 [[item]]
 kind = 'conditional'
 name = 'CASE WHEN <条件> THEN <値> ... [ELSE <値>] END'
+milestone = 7
 
 [[item]]
 kind = 'conditional'
 name = 'CASE <式> WHEN <値> THEN <値> ... [ELSE <値>] END'
+milestone = 7
 
 [[item]]
 kind = 'conditional'
 name = 'COALESCE(e1, e2, ...)'
+milestone = 7
 
 [[item]]
 kind = 'conditional'
 name = 'NULLIF(a, b)'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'lower'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'upper'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'char_length'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'byte_length'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'trim'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'substring'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'abs'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'round'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'round_half_even'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'NOW'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_value'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_query'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_exists'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_object'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_array'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_contains'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_set'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'json_remove'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'has'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'has_any'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'has_all'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'length'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'uuidv7'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'uuidv4'
+milestone = 7
 
 [[item]]
 kind = 'function'
 name = 'count'
+milestone = 8
 
 [[item]]
 kind = 'function'
 name = 'sum'
+milestone = 8
 
 [[item]]
 kind = 'function'
 name = 'avg'
+milestone = 8
 
 [[item]]
 kind = 'function'
 name = 'min'
+milestone = 8
 
 [[item]]
 kind = 'function'
 name = 'max'
+milestone = 8
 
 [[item]]
 kind = 'function'
 name = 'unnest'
+milestone = 8
 
 [[item]]
 kind = 'function'
 name = 'dead_letters'
+milestone = 17
 
 [[item]]
 kind = 'function'
 name = 'scheduled_events'
+milestone = 16
 
 [[item]]
 kind = 'function'
 name = 'last_insert_value'
+milestone = 9
 
 [[item]]
 kind = 'stream_setting'
 name = 'retention'
+milestone = 15
 
 [[item]]
 kind = 'stream_setting'
 name = 'max_age'
+milestone = 15
 
 [[item]]
 kind = 'stream_setting'
 name = 'max_size'
+milestone = 15
 
 [[item]]
 kind = 'stream_setting'
 name = 'max_size_per_tenant'
+milestone = 15
 
 [[item]]
 kind = 'stream_setting'
 name = 'on_full'
+milestone = 15
 
 [[item]]
 kind = 'stream_setting'
 name = 'cron'
+milestone = 19
 
 [[item]]
 kind = 'stream_setting'
 name = 'cron_time_zone'
+milestone = 19
 
 [[item]]
 kind = 'consumer_setting'
 name = 'filter'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'start_at'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'max_inflight_per_tenant'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'ack_wait'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'max_deliver'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'retry_delay_min'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'retry_delay_max'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'dead_letter_max_age'
+milestone = 17
 
 [[item]]
 kind = 'consumer_setting'
 name = 'dead_letter_max_size'
+milestone = 17
 
 [[item]]
 kind = 'token_issuer_setting'
 name = 'issuer'
+milestone = 13
 
 [[item]]
 kind = 'token_issuer_setting'
 name = 'jwks_url'
+milestone = 13
 
 [[item]]
 kind = 'token_issuer_setting'
 name = 'audience'
+milestone = 13
 
 [[item]]
 kind = 'token_issuer_setting'
 name = 'role_claim'
+milestone = 13
 
 [[item]]
 kind = 'token_issuer_setting'
 name = 'tenant_claim'
+milestone = 13
 
 [[item]]
 kind = 'limit'
 name = '行（全部の列の合計）'
+milestone = 3
 
 [[item]]
 kind = 'limit'
 name = '主キーと索引のキー'
+milestone = 9
 
 [[item]]
 kind = 'limit'
 name = 'トランザクションの書き込み（索引への書き込みを含む）'
+milestone = 3
 
 [[item]]
 kind = 'limit'
 name = 'リクエストと応答（Query を除く）'
+milestone = 3
 
 [[item]]
 kind = 'limit'
 name = 'SQL の文'
+milestone = 3
 
 [[item]]
 kind = 'limit'
 name = 'スナップショットを保持できる時間（一括トランザクション、対話型トランザクション、Query）'
+milestone = 3
 
 [[item]]
 kind = 'limit'
 name = 'Query の結果'
+milestone = 3
 
 [[item]]
 kind = 'limit'
 name = 'イベント1件（ペイロードとヘッダの合計）'
+milestone = 15
 
 [[item]]
 kind = 'limit'
 name = 'ヘッダ'
+milestone = 15
 
 [[item]]
 kind = 'limit'
 name = 'NAK と TERM の理由'
+milestone = 17
 
 [[item]]
 kind = 'limit'
 name = '文の統計の statement'
+milestone = 14
 
 [[item]]
 kind = 'limit'
 name = '文の統計で、1 つの区切りに記録する tag と文の形の組'
+milestone = 14
 
 [[item]]
 kind = 'limit'
 name = '文の統計を保持する期間と容量'
+milestone = 14
 
 [[item]]
 kind = 'limit'
 name = 'エラー 1 つ（message と metadata の合計）'
+milestone = 1
 
 [[item]]
 kind = 'setting_range'
 name = 'max_age'
+milestone = 15
 
 [[item]]
 kind = 'setting_range'
 name = 'dead_letter_max_age'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'max_size'
+milestone = 15
 
 [[item]]
 kind = 'setting_range'
 name = 'max_size_per_tenant'
+milestone = 15
 
 [[item]]
 kind = 'setting_range'
 name = 'dead_letter_max_size'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'max_inflight_per_tenant'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'ack_wait'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'max_deliver'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'retry_delay_min'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'retry_delay_max'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'NAK の DELAY'
+milestone = 17
 
 [[item]]
 kind = 'setting_range'
 name = 'VISIBLE AT'
+milestone = 16
 
 [[item]]
 kind = 'setting_range'
 name = 'cron'
+milestone = 19
 
 [[item]]
 kind = 'setting_range'
 name = 'cron_time_zone'
+milestone = 19
 
 [[item]]
 kind = 'type_limit'
 name = '`STRING`、`BYTES`、`JSON` には、型ごとの長さの上限を設けず、`VARCHAR(255)` のような長さの指定も持たない。値は行の上限に収まればよい。'
+milestone = 6
 
 [[item]]
 kind = 'type_limit'
 name = '業務上の長さの上限は、`CHECK (char_length(name) <= 255)` や `CHECK (byte_length(name) <= 255)` のように制約として書く。'
+milestone = 9
 
 [[item]]
 kind = 'type_limit'
 name = '`JSON` の入れ子は100段までとする。'
+milestone = 6
 
 [[item]]
 kind = 'type_limit'
 name = '`DECIMAL(p, s)` の `p` は最大38桁とする。128 ビットの整数に収まるため、計算が速い。'
+milestone = 6
 
 [[item]]
 kind = 'name_rule'
 name = 'オブジェクトの名前（名前空間、テーブル、Stream、Consumer、列、索引、制約、ロール、トークン）'
+milestone = 9
 
 [[item]]
 kind = 'name_rule'
 name = 'TYPE'
+milestone = 15
 
 [[item]]
 kind = 'name_rule'
 name = 'tag'
+milestone = 14
 
 [[item]]
 kind = 'name_rule'
 name = 'ヘッダのキー'
+milestone = 15
 
 [[item]]
 kind = 'name_rule'
 name = 'テナント ID'
+milestone = 4
 
 [[item]]
 kind = 'name_rule'
 name = 'NAMED の名前'
+milestone = 16
 
 [[item]]
 kind = 'name_rule'
 name = '順序キー'
+milestone = 15
 
 [[item]]
 kind = 'name_rule'
 name = 'idempotency_key'
+milestone = 5
 
 [[item]]
 kind = 'privilege'
 name = 'CREATE SCHEMA'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'PURGE TENANT'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'CREATE'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'ALTER'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'DROP'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'ALL'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'SELECT'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'INSERT'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'UPDATE'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'DELETE'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'TRUNCATE'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'EMIT'
+milestone = 15
 
 [[item]]
 kind = 'privilege'
 name = 'CONSUME'
+milestone = 17
 
 [[item]]
 kind = 'privilege'
 name = 'SEEK'
+milestone = 18
 
 [[item]]
 kind = 'privilege'
 name = 'REDRIVE'
+milestone = 18
 
 [[item]]
 kind = 'privilege'
 name = 'PAUSE'
+milestone = 19
 
 [[item]]
 kind = 'privilege'
 name = 'ANY TENANT'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'CROSS TENANT SELECT'
+milestone = 12
 
 [[item]]
 kind = 'privilege'
 name = 'CROSS TENANT'
+milestone = 12
 
 [[item]]
 kind = 'builtin_role'
 name = 'admin'
+milestone = 12
 
 [[item]]
 kind = 'builtin_role'
 name = 'read_all'
+milestone = 12
 
 [[item]]
 kind = 'builtin_role'
 name = 'monitor'
+milestone = 12
 
 [[item]]
 kind = 'server_flag'
 name = '--config'
+milestone = 1
 
 [[item]]
 kind = 'server_flag'
 name = '--data-dir'
+milestone = 2
 
 [[item]]
 kind = 'server_flag'
 name = '--listen'
+milestone = 1
 
 [[item]]
 kind = 'server_flag'
 name = '--tls-cert'
+milestone = 12
 
 [[item]]
 kind = 'server_flag'
 name = '--tls-key'
+milestone = 12
 
 [[item]]
 kind = 'server_flag'
 name = '--insecure'
+milestone = 12
 
 [[item]]
 kind = 'server_flag'
 name = '--auth'
+milestone = 12
 
 [[item]]
 kind = 'server_flag'
 name = '--admin-token'
+milestone = 12
 
 [[item]]
 kind = 'server_flag'
 name = '--log-level'
+milestone = 1
 
 [[item]]
 kind = 'server_flag'
 name = '--backup-url'
+milestone = 11
 
 [[item]]
 kind = 'server_flag'
 name = '--backup-retention'
+milestone = 11
 
 [[item]]
 kind = 'server_flag'
 name = '--node-id'
+milestone = 26
 
 [[item]]
 kind = 'server_flag'
 name = '--raft-listen'
+milestone = 26
 
 [[item]]
 kind = 'server_flag'
 name = '--raft-advertise'
+milestone = 26
 
 [[item]]
 kind = 'server_flag'
 name = '--raft-peers'
+milestone = 26
 
 [[item]]
 kind = 'server_flag'
 name = '--raft-ca'
+milestone = 26
 
 [[item]]
 kind = 'server_flag'
 name = '--in-memory'
+milestone = 1
 
 [[item]]
 kind = 'server_exit_code'
 name = '0'
+milestone = 1
 
 [[item]]
 kind = 'server_exit_code'
 name = '1'
+milestone = 1
 
 [[item]]
 kind = 'server_exit_code'
 name = '2'
+milestone = 1
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia sql'
+milestone = 5
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia migrate up'
+milestone = 23
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia migrate status'
+milestone = 23
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia schema inspect'
+milestone = 23
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia jobs'
+milestone = 21
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia jobs wait'
+milestone = 21
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia dlq redrive'
+milestone = 18
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia dlq delete'
+milestone = 18
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia cluster add'
+milestone = 27
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia cluster remove'
+milestone = 27
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia cluster transfer-leader'
+milestone = 27
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia finalize'
+milestone = 24
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia status'
+milestone = 24
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia upgrade-check'
+milestone = 24
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia restore'
+milestone = 11
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia create-admin-token'
+milestone = 12
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia cluster force-single'
+milestone = 27
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia migrate diff'
+milestone = 23
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia migrate new'
+milestone = 23
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia migrate rebase'
+milestone = 23
 
 [[item]]
 kind = 'cli_command'
 name = 'osmia migrate validate'
+milestone = 23
 
 [[item]]
 kind = 'cli_flag'
 name = '--addr'
+milestone = 5
 
 [[item]]
 kind = 'cli_flag'
 name = '--token'
+milestone = 12
 
 [[item]]
 kind = 'cli_flag'
 name = '--tenant'
+milestone = 5
 
 [[item]]
 kind = 'cli_flag'
 name = '--tag'
+milestone = 14
 
 [[item]]
 kind = 'cli_flag'
 name = '--tls-ca'
+milestone = 12
 
 [[item]]
 kind = 'cli_flag'
 name = '--insecure'
+milestone = 12
 
 [[item]]
 kind = 'cli_flag'
 name = '--format'
+milestone = 5
 
 [[item]]
 kind = 'cli_flag'
 name = '--data-dir'
+milestone = 11
 
 [[item]]
 kind = 'cli_exit_code'
 name = '0'
+milestone = 5
 
 [[item]]
 kind = 'cli_exit_code'
 name = '1'
+milestone = 5
 
 [[item]]
 kind = 'cli_exit_code'
 name = '2'
+milestone = 5
 
 [[item]]
 kind = 'cli_flag'
 name = '-c'
+milestone = 5
 
 [[item]]
 kind = 'cli_flag'
 name = '-f'
+milestone = 5
 
 [[item]]
 kind = 'cli_flag'
 name = '--dry-run'
+milestone = 18
 
 [[item]]
 kind = 'cli_flag'
 name = '--yes'
+milestone = 18
 
 [[item]]
 kind = 'cli_flag'
 name = '--dir'
+milestone = 23
 
 [[item]]
 kind = 'cli_flag'
 name = '--to'
+milestone = 23
 
 [[item]]
 kind = 'cli_flag'
 name = '--baseline'
+milestone = 23
 
 [[item]]
 kind = 'cli_flag'
 name = '--rename'
+milestone = 23
 
 [[item]]
 kind = 'cli_flag'
 name = '--drop'
+milestone = 23
 
 [[item]]
 kind = 'cli_flag'
 name = '--schema'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'version'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'name'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'state'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'applied_at'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'job_id'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'error'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'notices'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'object'
+milestone = 23
 
 [[item]]
 kind = 'cli_json_field'
 name = 'drift'
+milestone = 23
 
 [[item]]
 kind = 'cli_flag'
 name = '--from'
+milestone = 11
 
 [[item]]
 kind = 'cli_flag'
 name = '--to-time'
+milestone = 11
 
 [[item]]
 kind = 'cli_flag'
 name = '--where'
+milestone = 18
 
 [[item]]
 kind = 'service'
 name = 'DatabaseService'
+milestone = 1
 
 [[item]]
 kind = 'rpc'
 name = 'DatabaseService.Query'
+milestone = 3
 
 [[item]]
 kind = 'rpc'
 name = 'DatabaseService.ExecuteTx'
+milestone = 3
 
 [[item]]
 kind = 'rpc'
 name = 'DatabaseService.Transaction'
+milestone = 5
 
 [[item]]
 kind = 'rpc'
 name = 'DatabaseService.Consume'
+milestone = 17
 
 [[item]]
 kind = 'rpc'
 name = 'DatabaseService.Settle'
+milestone = 17
 
 [[item]]
 kind = 'rpc'
 name = 'DatabaseService.Control'
+milestone = 14
 
 [[item]]
 kind = 'rpc'
 name = 'DatabaseService.GetServerInfo'
+milestone = 1
 
 [[item]]
 kind = 'message'
 name = 'GetServerInfoRequest'
+milestone = 1
 
 [[item]]
 kind = 'message'
 name = 'GetServerInfoResponse'
+milestone = 1
 
 [[item]]
 kind = 'field'
 name = 'GetServerInfoResponse.version'
+milestone = 1
 
 [[item]]
 kind = 'field'
 name = 'GetServerInfoResponse.feature_level'
+milestone = 1
 
 [[item]]
 kind = 'message'
 name = 'Value'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Value.null'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Value.bool_value'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Value.int64_value'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Value.uint64_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.float64_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.decimal_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.string_value'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Value.bytes_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.uuid_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.timestamp_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.date_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.interval_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.json_value'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'Value.array_value'
+milestone = 6
 
 [[item]]
 kind = 'message'
 name = 'ArrayValue'
+milestone = 6
 
 [[item]]
 kind = 'field'
 name = 'ArrayValue.values'
+milestone = 6
 
 [[item]]
 kind = 'message'
 name = 'QueryRequest'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'QueryRequest.sql'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'QueryRequest.params'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'QueryRequest.tenant'
+milestone = 4
 
 [[item]]
 kind = 'field'
 name = 'QueryRequest.tag'
+milestone = 14
 
 [[item]]
 kind = 'message'
 name = 'QueryResponse'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'QueryResponse.columns'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'QueryResponse.rows'
+milestone = 3
 
 [[item]]
 kind = 'message'
 name = 'TransactionRequest'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'TransactionRequest.begin'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'TransactionRequest.execute'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'TransactionRequest.commit'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'TransactionRequest.rollback'
+milestone = 5
 
 [[item]]
 kind = 'message'
 name = 'BeginTx'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'BeginTx.tenant'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'BeginTx.idempotency_key'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'BeginTx.idempotency_ttl'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'BeginTx.tag'
+milestone = 14
 
 [[item]]
 kind = 'message'
 name = 'CommitTx'
+milestone = 5
 
 [[item]]
 kind = 'message'
 name = 'RollbackTx'
+milestone = 5
 
 [[item]]
 kind = 'message'
 name = 'TransactionResponse'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'TransactionResponse.begun'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'TransactionResponse.step'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'TransactionResponse.committed'
+milestone = 5
 
 [[item]]
 kind = 'message'
 name = 'BeginTxResult'
+milestone = 5
 
 [[item]]
 kind = 'message'
 name = 'CommitTxResult'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'CommitTxResult.emits'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'CommitTxResult.replayed'
+milestone = 5
 
 [[item]]
 kind = 'message'
 name = 'ExecuteTxRequest'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxRequest.idempotency_key'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxRequest.idempotency_ttl'
+milestone = 5
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxRequest.statements'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxRequest.emits'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxRequest.settlements'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxRequest.tenant'
+milestone = 4
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxRequest.tag'
+milestone = 14
 
 [[item]]
 kind = 'message'
 name = 'SqlStep'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'SqlStep.sql'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'SqlStep.params'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'SqlStep.assert'
+milestone = 3
 
 [[item]]
 kind = 'message'
 name = 'Assertion'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Assertion.count_eq'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Assertion.count_min'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Assertion.count_max'
+milestone = 3
 
 [[item]]
 kind = 'message'
 name = 'ExecuteTxResponse'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxResponse.results'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxResponse.emits'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'ExecuteTxResponse.replayed'
+milestone = 5
 
 [[item]]
 kind = 'message'
 name = 'StepResult'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'StepResult.count'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'StepResult.rows'
+milestone = 3
 
 [[item]]
 kind = 'message'
 name = 'ResultSet'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'ResultSet.columns'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'ResultSet.rows'
+milestone = 3
 
 [[item]]
 kind = 'message'
 name = 'Column'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Column.name'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Column.type'
+milestone = 3
 
 [[item]]
 kind = 'message'
 name = 'Row'
+milestone = 3
 
 [[item]]
 kind = 'field'
 name = 'Row.values'
+milestone = 3
 
 [[item]]
 kind = 'message'
 name = 'EmitResult'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitResult.event_id'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitResult.seq'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitResult.emitted_at'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitResult.visible_at'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitResult.ignored'
+milestone = 16
 
 [[item]]
 kind = 'message'
 name = 'EmitMutation'
+milestone = 15
 
 [[item]]
 kind = 'enum'
 name = 'EmitMutation.OnConflict'
+milestone = 16
 
 [[item]]
 kind = 'enum_value'
 name = 'EmitMutation.OnConflict.ON_CONFLICT_REJECT'
+milestone = 16
 
 [[item]]
 kind = 'enum_value'
 name = 'EmitMutation.OnConflict.ON_CONFLICT_IGNORE'
+milestone = 16
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.stream'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.type'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.tenant'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.headers'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.payload'
+milestone = 15
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.visible_at'
+milestone = 16
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.visible_after'
+milestone = 16
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.name'
+milestone = 16
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.on_conflict'
+milestone = 16
 
 [[item]]
 kind = 'field'
 name = 'EmitMutation.ordering_key'
+milestone = 15
 
 [[item]]
 kind = 'message'
 name = 'Ack'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'Nak'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'Nak.delay'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'Nak.reason'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'Term'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'Term.reason'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'Extend'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'Settlement'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'Settlement.receipt'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'Settlement.ack'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'Settlement.nak'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'Settlement.term'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'SettleAction'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleAction.receipt'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleAction.ack'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleAction.nak'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleAction.term'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleAction.extend'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'SettleRequest'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleRequest.actions'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'SettleResponse'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleResponse.results'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'SettleResult'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleResult.receipt'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SettleResult.error_reason'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'ControlRequest'
+milestone = 14
 
 [[item]]
 kind = 'field'
 name = 'ControlRequest.sql'
+milestone = 14
 
 [[item]]
 kind = 'field'
 name = 'ControlRequest.params'
+milestone = 14
 
 [[item]]
 kind = 'message'
 name = 'ControlResponse'
+milestone = 14
 
 [[item]]
 kind = 'message'
 name = 'ConsumeRequest'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'ConsumeRequest.init'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'ConsumeRequest.credit'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'SubscribeInit'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'SubscribeInit.consumer'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'PullCredit'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'PullCredit.count'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'ConsumeResponse'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'ConsumeResponse.message'
+milestone = 17
 
 [[item]]
 kind = 'message'
 name = 'DeliveredMessage'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.receipt'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.event_id'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.seq'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.emitted_at'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.type'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.tenant'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.deliver_count'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.headers'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.payload'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.ordering_key'
+milestone = 17
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.redrive_count'
+milestone = 18
 
 [[item]]
 kind = 'field'
 name = 'DeliveredMessage.ack_wait'
+milestone = 17
 
 [[item]]
 kind = 'invariant'
 name = 'TX-1'
+milestone = 2
 
 [[item]]
 kind = 'invariant'
 name = 'TX-2'
+milestone = 2
 
 [[item]]
 kind = 'invariant'
 name = 'TX-3'
+milestone = 3
 
 [[item]]
 kind = 'invariant'
 name = 'TX-4'
+milestone = 3
 
 [[item]]
 kind = 'invariant'
 name = 'TX-5'
+milestone = 3
 
 [[item]]
 kind = 'invariant'
 name = 'TX-6'
+milestone = 5
 
 [[item]]
 kind = 'invariant'
 name = 'TX-7'
+milestone = 2
 
 [[item]]
 kind = 'invariant'
 name = 'EV-1'
+milestone = 15
 
 [[item]]
 kind = 'invariant'
 name = 'EV-2'
+milestone = 17
 
 [[item]]
 kind = 'invariant'
 name = 'EV-3'
+milestone = 17
 
 [[item]]
 kind = 'invariant'
 name = 'EV-4'
+milestone = 17
 
 [[item]]
 kind = 'invariant'
 name = 'EV-5'
+milestone = 16
 
 [[item]]
 kind = 'invariant'
 name = 'EV-6'
+milestone = 17
 
 [[item]]
 kind = 'invariant'
 name = 'EV-7'
+milestone = 17
 
 [[item]]
 kind = 'invariant'
 name = 'EV-8'
+milestone = 17
 
 [[item]]
 kind = 'invariant'
 name = 'EV-9'
+milestone = 15
 
 [[item]]
 kind = 'invariant'
 name = 'EV-10'
+milestone = 19
 
 [[item]]
 kind = 'invariant'
 name = 'CR-1'
+milestone = 19
 
 [[item]]
 kind = 'invariant'
 name = 'CR-2'
+milestone = 19
 
 [[item]]
 kind = 'invariant'
 name = 'CR-3'
+milestone = 19
 
 [[item]]
 kind = 'invariant'
 name = 'TN-1'
+milestone = 4
 
 [[item]]
 kind = 'invariant'
 name = 'TN-2'
+milestone = 4
 
 [[item]]
 kind = 'invariant'
 name = 'TN-3'
+milestone = 12
 
 [[item]]
 kind = 'invariant'
 name = 'OP-1'
+milestone = 20
 
 [[item]]
 kind = 'invariant'
 name = 'OP-2'
+milestone = 11
 
 [[item]]
 kind = 'invariant'
 name = 'OP-3'
+milestone = 26
 
 [[item]]
 kind = 'invariant'
 name = 'JB-1'
+milestone = 22
 
 [[item]]
 kind = 'invariant'
 name = 'JB-2'
+milestone = 22
 
 [[item]]
 kind = 'invariant'
 name = 'JB-3'
+milestone = 21
 
 [[item]]
 kind = 'invariant'
 name = 'JB-4'
+milestone = 22
 
 [[item]]
 kind = 'invariant'
 name = 'EL-1'
+milestone = 1
 
 [[item]]
 kind = 'invariant'
 name = 'EL-2'
+milestone = 1
 
 [[item]]
 kind = 'invariant'
 name = 'EL-3'
+milestone = 2
 
 [[item]]
 kind = 'invariant'
 name = 'EL-4'
+milestone = 1

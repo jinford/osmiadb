@@ -113,7 +113,7 @@ func TestWriteThenCheck(t *testing.T) {
 		t.Errorf("the ledger has items of the plan:\n%s", ledger)
 	}
 	r := runCmd("check", "-milestone", "0", "-root", root)
-	if r.code != 0 || r.stdout != "spec/ledger.toml: 3 items; the marks complete milestone 0\n" {
+	if r.code != 0 || r.stdout != "spec/ledger.toml: 3 items; the ledger agrees with the design documents\n" {
 		t.Errorf("check: %+v", r)
 	}
 }
@@ -212,20 +212,13 @@ func TestCheckFailsWithoutLedger(t *testing.T) {
 	}
 }
 
-func TestCheckMilestoneZeroFailsOnMark(t *testing.T) {
+// Milestone 0 judges no mark, because later milestones add marks.
+func TestCheckMilestoneZeroAcceptsMarks(t *testing.T) {
 	root := project(t)
 	mark(t, root, "The second rule.", "later = 1")
 	r := runCmd("check", "-milestone", "0", "-root", root)
-	if r.code != 1 {
+	if r.code != 0 || r.stderr != "" || r.stdout != "spec/ledger.toml: 3 items; the ledger agrees with the design documents\n" {
 		t.Errorf("check: %+v", r)
-	}
-	for _, want := range []string{
-		`specaudit: docs/design/a.ja.md > A > Rules: "The second rule.": has the mark "later = 1", and no item may have a mark at milestone 0`,
-		"specaudit: the ledger does not complete milestone 0: 1 problems",
-	} {
-		if !strings.Contains(r.stderr, want) {
-			t.Errorf("stderr has no %q:\n%s", want, r.stderr)
-		}
 	}
 }
 

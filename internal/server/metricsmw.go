@@ -36,12 +36,17 @@ func metricsInterceptor(_ Deps, reg *metrics.Registry) connect.ServerInterceptor
 }
 
 // grpcCodeName returns the name of the gRPC code of err, such as
-// "INVALID_ARGUMENT". It returns "OK" for nil.
+// "INVALID_ARGUMENT". It returns "OK" for nil. The name of code 1 in gRPC is
+// CANCELLED, and Connect spells it "canceled", so that code has its own case.
 func grpcCodeName(err error) string {
 	if err == nil {
 		return "OK"
 	}
-	return strings.ToUpper(connect.CodeOf(err).String())
+	code := connect.CodeOf(err)
+	if code == connect.CodeCanceled {
+		return "CANCELLED"
+	}
+	return strings.ToUpper(code.String())
 }
 
 // errorReason returns the reason in the google.rpc.ErrorInfo of err, or ""

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectproto"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
 	"github.com/jinford/osmiadb/internal/dberr"
 	"github.com/jinford/osmiadb/internal/gen/defs/reasons"
@@ -41,5 +43,36 @@ func TestToListed(t *testing.T) {
 func TestMethodName(t *testing.T) {
 	if got := methodName(connect.Spec{Procedure: "/osmia.v1.DatabaseService/GetServerInfo"}); got != "GetServerInfo" {
 		t.Errorf("methodName = %q, want GetServerInfo", got)
+	}
+}
+
+// wireSize returns the bytes of the message and of each key and value of the
+// metadata of ce.
+func wireSize(t *testing.T, ce *connect.Error) int {
+	t.Helper()
+	n := len(ce.Message())
+	for _, d := range ce.Details() {
+		m, err := connectproto.UnmarshalErrorDetail(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range m.(*errdetails.ErrorInfo).GetMetadata() {
+			n += len(k) + len(v)
+		}
+	}
+	return n
+}
+
+func TestSizedErrorHasTheSize(t *testing.T) {
+	at := sizedError(dberr.MaxBytes)
+	if got := wireSize(t, at.Wire("t")); got != dberr.MaxBytes || at.Wire("t").Message() != at.Error() {
+		t.Errorf("the error at the limit has %d bytes on the wire and the message %q, want %d bytes and no cut", got, at.Wire("t").Message(), dberr.MaxBytes)
+	}
+	over := sizedError(dberr.MaxBytes + 1)
+	if len(over.Error()) != len(at.Error())+1 {
+		t.Errorf("the message over the limit has %d bytes, want one more than the %d bytes at the limit", len(over.Error()), len(at.Error()))
+	}
+	if got := wireSize(t, over.Wire("t")); got > dberr.MaxBytes {
+		t.Errorf("the error over the limit has %d bytes on the wire, want at most %d", got, dberr.MaxBytes)
 	}
 }

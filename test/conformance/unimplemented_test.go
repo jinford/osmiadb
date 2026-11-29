@@ -1,0 +1,34 @@
+package conformance
+
+import (
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
+)
+
+// A request of an RPC that the server does not build fails with
+// UNIMPLEMENTED. The error has no reason, so it has no google.rpc.ErrorInfo,
+// and /metrics counts it with the gRPC code and an empty reason.
+func TestRPCThatTheServerDoesNotBuildFailsWithUnimplemented(t *testing.T) {
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			s := startServer(t)
+			cl := newClient(t, s, c.entryPoint)
+			for _, got := range []outcome{
+				cl.executeTx(t, &osmiav1.ExecuteTxRequest{}),
+				cl.settle(t, &osmiav1.SettleRequest{}),
+				cl.control(t, &osmiav1.ControlRequest{}),
+			} {
+				if got.code != connect.CodeUnimplemented || got.reason != "" || len(got.metadata) != 0 {
+					t.Errorf("%s = %+v, want UNIMPLEMENTED without google.rpc.ErrorInfo", got.method, got)
+				}
+				if n := rpcCount(t, s, got.method, "UNIMPLEMENTED", ""); n != 1 {
+					t.Errorf("osmia_rpc_requests_total counts %v requests of %s with UNIMPLEMENTED and no reason, want 1", n, got.method)
+				}
+			}
+			t.Logf("covers grpc_code UNIMPLEMENTED")
+		},
+	})
+}
