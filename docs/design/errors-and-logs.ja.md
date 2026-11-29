@@ -165,33 +165,33 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 <!-- defgen begin: defs/events.txtpb -->
 | `event` | レベル | 出すとき | フィールド |
 | --- | --- | --- | --- |
-| `server_started` | `info` | The server started and began to accept requests | `version`, `settings` |
+| `server_started` | `info` | The server started and began to accept requests | `version` (string), `settings` (object) |
 | `server_stopping` | `info` | The server received `SIGTERM` and began to stop | — |
 | `server_stopped` | `info` | The server finished stopping. After this line, the process ends with the exit code `0` | — |
 | `startup_failed` | `error` | The server did not start, because of an error in the settings or in a condition of the startup | — |
 | `in_memory_mode` | `warn` | The server started with `--in-memory` | — |
-| `admin_token_created` | `info` | The server registered the first token of `admin` | `path` (when the server wrote the token to a file) |
+| `admin_token_created` | `info` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
 | `data_corrupted` | `error` | The server could not read committed data correctly. After this line, the server stops | — |
 | `write_failed` | `error` | The server could not make a write durable on the disk. After this line, the server stops | — |
 | `bug_detected` | `error` | The server found a defect in the DB. After this line, the server stops | — |
-| `internal_error` | `error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id`, `method` |
-| `disk_space_low` | `warn` | If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours | `disk_free_bytes`, `disk_write_stop_bytes` |
-| `disk_space_recovered` | `info` | The forecast of `disk_space_low` no longer holds | `disk_free_bytes`, `disk_write_stop_bytes` |
-| `writes_rejected` | `error` | The server began to reject writes, because the free space is too small | `disk_free_bytes`, `disk_write_stop_bytes` |
-| `writes_resumed` | `info` | The server resumed writes | `disk_free_bytes`, `disk_write_stop_bytes` |
-| `backup_failing` | `warn` | Sending the backup began to fail | `backup_pending_wal_bytes` |
-| `backup_recovered` | `info` | Sending the backup succeeded again | `backup_pending_wal_bytes` |
-| `jwks_fetch_failing` | `warn` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` |
-| `jwks_fetch_recovered` | `info` | Fetching the public keys succeeded again | `token_issuer_name` |
-| `leader_changed` | `info` | The leader changed | `node_id` (the new leader) |
-| `member_added` | `info` | A node was added to the configuration | `node_id` |
-| `member_removed` | `info` | A node was removed from the configuration | `node_id` |
-| `node_unreachable` | `warn` | The server can no longer communicate with another node | `node_id` |
-| `node_reachable` | `info` | The server can communicate with the other node again | `node_id` |
-| `upgrade_finalized` | `info` | The server switched to the new disk format | `format_version`, `feature_level` |
-| `job_state_changed` | `info` | The state of a job changed, except when the job became `FAILED` | `job_id`, `kind`, `state` |
-| `job_failed` | `warn` | A job became `FAILED` | `job_id`, `kind` |
-| `audit` | `info` | A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded | `statement`, `role_names`, `token_name`, `token_issuer_name`, `subject`, `trace_id` |
+| `internal_error` | `error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string) |
+| `disk_space_low` | `warn` | If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `disk_space_recovered` | `info` | The forecast of `disk_space_low` no longer holds | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `writes_rejected` | `error` | The server began to reject writes, because the free space is too small | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `writes_resumed` | `info` | The server resumed writes | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `backup_failing` | `warn` | Sending the backup began to fail | `backup_pending_wal_bytes` (unsigned integer) |
+| `backup_recovered` | `info` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
+| `jwks_fetch_failing` | `warn` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
+| `jwks_fetch_recovered` | `info` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
+| `leader_changed` | `info` | The leader changed | `node_id` (string; the new leader) |
+| `member_added` | `info` | A node was added to the configuration | `node_id` (string) |
+| `member_removed` | `info` | A node was removed from the configuration | `node_id` (string) |
+| `node_unreachable` | `warn` | The server can no longer communicate with another node | `node_id` (string) |
+| `node_reachable` | `info` | The server can communicate with the other node again | `node_id` (string) |
+| `upgrade_finalized` | `info` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
+| `job_state_changed` | `info` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
+| `job_failed` | `warn` | A job became `FAILED` | `job_id` (string), `kind` (string) |
+| `audit` | `info` | A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded | `statement` (string; the statement that ran, without the values of the parameters), `role_names` (string array; the roles that ran the statement), `token_name` (string; the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication), `token_issuer_name` (string; the name of the issuer of the JWT; the line does not have it when the request does not use a JWT), `subject` (string; the value of `sub` of the JWT; the line does not have it when the request does not use a JWT), `trace_id` (string; the trace ID of the request) |
 <!-- defgen end: defs/events.txtpb -->
 
 * `settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。
@@ -208,14 +208,16 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 * `--log-level` に関係なく、常に出す。
 * 行は、次のフィールドを持つ。
 
-| フィールド | 内容 |
-| --- | --- |
-| `statement` | 実行した文。パラメータの値は、含めない |
-| `role_names` | 実行したロールの並び |
-| `token_name` | DB が発行したトークンの名前。JWT と、認証なしの場合は、持たない |
-| `token_issuer_name` | JWT の発行元の名前。JWT でない場合は、持たない |
-| `subject` | JWT の `sub` の値。JWT でない場合は、持たない |
-| `trace_id` | そのリクエストの trace ID |
+<!-- defgen begin: defs/events.txtpb#audit -->
+| フィールド | 型 | 内容 |
+| --- | --- | --- |
+| `statement` | string | the statement that ran, without the values of the parameters |
+| `role_names` | string array | the roles that ran the statement |
+| `token_name` | string | the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication |
+| `token_issuer_name` | string | the name of the issuer of the JWT; the line does not have it when the request does not use a JWT |
+| `subject` | string | the value of `sub` of the JWT; the line does not have it when the request does not use a JWT |
+| `trace_id` | string | the trace ID of the request |
+<!-- defgen end: defs/events.txtpb#audit -->
 
 * `role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の列と同じである。
 * `subject` は、アプリが決める値ではなく、認証基盤が実行者を見分けるために付ける ID である。監査の目的は、誰が変えたかを残すことなので、監査イベントには書く。監査イベント以外のログの行には、書かない。

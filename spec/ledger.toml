@@ -3706,48 +3706,6 @@ text = '行は、次のフィールドを持つ。'
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = 'ea4fecb0966a'
-text = '`statement` | 実行した文。パラメータの値は、含めない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = '46c8dbc0afaf'
-text = '`role_names` | 実行したロールの並び'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = 'cd4685eee9b4'
-text = '`token_name` | DB が発行したトークンの名前。JWT と、認証なしの場合は、持たない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = '11e9de037ca6'
-text = '`token_issuer_name` | JWT の発行元の名前。JWT でない場合は、持たない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = 'fd6ea8bb410e'
-text = '`subject` | JWT の `sub` の値。JWT でない場合は、持たない'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
-kind = 'table_row'
-hash = '0b7954dd9a57'
-text = '`trace_id` | そのリクエストの trace ID'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '9f87c226e5d3'
 text = '`role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、`system.queries` の列と同じである。'

@@ -21,8 +21,25 @@ type event struct {
 
 // eventField is one field of the line of an event.
 type eventField struct {
-	name string
-	note string
+	name     string
+	note     string
+	typ      string // the name of the value of the enum, such as "TYPE_STRING"
+	optional bool
+}
+
+// fieldType is a JSON type that the value of a field can have.
+type fieldType struct {
+	cell   string // the text of the type in a table
+	goType string // the Go type of the parameter
+	value  string // the Go expression of the slog.Value, with %s for the parameter
+}
+
+// fieldTypes holds the types that a field can have.
+var fieldTypes = map[string]fieldType{
+	"TYPE_STRING":           {cell: "string", goType: "string", value: "slog.StringValue(%s)"},
+	"TYPE_UNSIGNED_INTEGER": {cell: "unsigned integer", goType: "uint64", value: "slog.Uint64Value(%s)"},
+	"TYPE_OBJECT":           {cell: "object", goType: "[]slog.Attr", value: "slog.GroupValue(%s...)"},
+	"TYPE_STRING_ARRAY":     {cell: "string array", goType: "[]string", value: "slog.AnyValue(slices.Clone(%s))"},
 }
 
 // eventLevel is a level that an event can have.
@@ -95,6 +112,8 @@ func readEvents(p string, md protoreflect.MessageDescriptor, data []byte) (*list
 	fieldFields, err := checkFields(eventFields[3].Message(),
 		fieldSpec{"string name", "name", protoreflect.StringKind, false},
 		fieldSpec{"string note", "note", protoreflect.StringKind, false},
+		fieldSpec{"Type type", "type", protoreflect.EnumKind, false},
+		fieldSpec{"bool optional", "optional", protoreflect.BoolKind, false},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
@@ -112,14 +131,16 @@ func readEvents(p string, md protoreflect.MessageDescriptor, data []byte) (*list
 			name:        m.Get(eventFields[0]).String(),
 			description: m.Get(eventFields[2]).String(),
 		}
-		level := eventFields[1].Enum().Values().ByNumber(m.Get(eventFields[1]).Enum())
-		if level != nil {
-			e.level = string(level.Name())
-		}
+		e.level = enumName(eventFields[1], m)
 		fs := m.Get(eventFields[3]).List()
 		for j := range fs.Len() {
 			f := fs.Get(j).Message()
-			e.fields = append(e.fields, eventField{name: f.Get(fieldFields[0]).String(), note: f.Get(fieldFields[1]).String()})
+			e.fields = append(e.fields, eventField{
+				name:     f.Get(fieldFields[0]).String(),
+				note:     f.Get(fieldFields[1]).String(),
+				typ:      enumName(fieldFields[2], f),
+				optional: f.Get(fieldFields[3]).Bool(),
+			})
 		}
 		events = append(events, e)
 	}
@@ -127,11 +148,28 @@ func readEvents(p string, md protoreflect.MessageDescriptor, data []byte) (*list
 		return nil, err
 	}
 
-	l := &list{path: p, columns: len(eventFields), code: eventsCode(p, events)}
+	l := &list{path: p, table: table{columns: len(eventFields)}, parts: map[string]table{}, code: eventsCode(p, events)}
 	for _, e := range events {
 		l.rows = append(l.rows, []string{"`" + e.name + "`", "`" + eventLevels[e.level].cell + "`", escapeCell(e.description), fieldsCell(e.fields)})
+		// The table of the fields of an event: the name, the type, and the
+		// note of each field.
+		part := table{columns: 3}
+		for _, f := range e.fields {
+			part.rows = append(part.rows, []string{"`" + f.name + "`", fieldTypes[f.typ].cell, escapeCell(f.note)})
+		}
+		l.parts[e.name] = part
 	}
 	return l, nil
+}
+
+// enumName returns the name of the value of the enum field f of m, or "" when
+// the enum has no value with that number.
+func enumName(f protoreflect.FieldDescriptor, m protoreflect.Message) string {
+	v := f.Enum().Values().ByNumber(m.Get(f).Enum())
+	if v == nil {
+		return ""
+	}
+	return string(v.Name())
 }
 
 // checkEvents checks the rules that every event of the list must follow.
@@ -169,6 +207,12 @@ func checkEvents(p string, events []event) error {
 				return fmt.Errorf("%s: item %d: the fields %q and %q of the event %q give the same Go parameter %s", p, i+1, other, f.name, e.name, param)
 			}
 			params[param] = f.name
+			if _, ok := fieldTypes[f.typ]; !ok {
+				return fmt.Errorf("%s: item %d: the field %q of the event %q has the type %q, but the type of a field must be TYPE_STRING, TYPE_UNSIGNED_INTEGER, TYPE_OBJECT, or TYPE_STRING_ARRAY", p, i+1, f.name, e.name, f.typ)
+			}
+			if f.optional && f.note == "" {
+				return fmt.Errorf("%s: item %d: the field %q of the event %q is optional, but it has no note that says when the line does not have it", p, i+1, f.name, e.name)
+			}
 			if err := checkOneLine(p, i, "note of the field "+f.name, f.note); err != nil {
 				return err
 			}
@@ -193,10 +237,11 @@ func fieldsCell(fields []eventField) string {
 	}
 	cells := make([]string, len(fields))
 	for i, f := range fields {
-		cells[i] = "`" + f.name + "`"
+		cells[i] = "`" + f.name + "` (" + fieldTypes[f.typ].cell
 		if f.note != "" {
-			cells[i] += " (" + escapeCell(f.note) + ")"
+			cells[i] += "; " + escapeCell(f.note)
 		}
+		cells[i] += ")"
 	}
 	return strings.Join(cells, ", ")
 }
@@ -204,8 +249,8 @@ func fieldsCell(fields []eventField) string {
 // paramName returns the name of the Go parameter for a field. The name of a
 // field is lowercase words with "_" between them. Each word after the first
 // starts with an uppercase letter, and the word "id" after the first is "ID".
-// A name that is a Go keyword, or that hides the package slog in the body of
-// the function, gets "_" at the end.
+// A name that is a Go keyword, or that hides a name that the body of the
+// function uses, gets "_" at the end.
 func paramName(field string) string {
 	parts := strings.Split(field, "_")
 	for i := 1; i < len(parts); i++ {
@@ -216,11 +261,15 @@ func paramName(field string) string {
 		}
 	}
 	name := strings.Join(parts, "")
-	if token.IsKeyword(name) || name == "slog" {
+	if token.IsKeyword(name) || bodyNames[name] {
 		name += "_"
 	}
 	return name
 }
+
+// bodyNames are the names that the body of a generated function uses, other
+// than its parameters.
+var bodyNames = map[string]bool{"slog": true, "slices": true, "r": true}
 
 // eventsCode returns the Go code of the package of the list of log events.
 // Code outside the package cannot make a Record other than the zero value, so
@@ -254,29 +303,66 @@ func (r Record) Event() string { return r.event }
 // Level returns the level of the line.
 func (r Record) Level() slog.Level { return r.level }
 
-// Fields returns the fields of the line, in the order of the list.
+// Fields returns the fields of the line, in the order of the list. It does
+// not have an optional field that the record leaves out.
 func (r Record) Fields() []slog.Attr { return slices.Clone(r.fields) }
 `)
 	for _, e := range events {
 		level := eventLevels[e.level]
 		fmt.Fprintf(&b, "\n// %s returns a record of the event %s, at the level %s.\n//\n// When: %s.\n", goName(e.name), e.name, level.cell, e.description)
-		var params, attrs []string
+		var params, types []string
+		optional := false
 		for _, f := range e.fields {
-			params = append(params, paramName(f.name))
-			attrs = append(attrs, fmt.Sprintf("{Key: %s, Value: %s}", strconv.Quote(f.name), paramName(f.name)))
+			t := fieldTypes[f.typ]
+			fmt.Fprintf(&b, "//\n// Field %s (%s)", f.name, t.cell)
 			if f.note != "" {
-				fmt.Fprintf(&b, "//\n// Field %s: %s.\n", f.name, f.note)
+				fmt.Fprintf(&b, ": %s", f.note)
+			}
+			b.WriteString(".")
+			goType := t.goType
+			if f.optional {
+				goType = "*" + goType
+				optional = true
+				b.WriteString(" A nil value leaves the field out of the line.")
+			}
+			b.WriteString("\n")
+			// Consecutive parameters of one type share the type.
+			if n := len(params); n > 0 && types[n-1] == goType {
+				params[n-1] = strings.TrimSuffix(params[n-1], " "+goType) + ", " + paramName(f.name) + " " + goType
+				continue
+			}
+			params = append(params, paramName(f.name)+" "+goType)
+			types = append(types, goType)
+		}
+		fmt.Fprintf(&b, "func %s(%s) Record {\n", goName(e.name), strings.Join(params, ", "))
+		head := fmt.Sprintf("Record{event: %s, level: %s", strconv.Quote(e.name), level.code)
+		if !optional {
+			var attrs []string
+			for _, f := range e.fields {
+				attrs = append(attrs, strings.TrimPrefix(fieldAttr(f, paramName(f.name)), "slog.Attr"))
+			}
+			if len(attrs) > 0 {
+				head += fmt.Sprintf(", fields: []slog.Attr{%s}", strings.Join(attrs, ", "))
+			}
+			fmt.Fprintf(&b, "\treturn %s}\n}\n", head)
+			continue
+		}
+		fmt.Fprintf(&b, "\tr := %s}\n", head)
+		for _, f := range e.fields {
+			param := paramName(f.name)
+			if f.optional {
+				fmt.Fprintf(&b, "\tif %s != nil {\n\t\tr.fields = append(r.fields, %s)\n\t}\n", param, fieldAttr(f, "*"+param))
+			} else {
+				fmt.Fprintf(&b, "\tr.fields = append(r.fields, %s)\n", fieldAttr(f, param))
 			}
 		}
-		sig := ""
-		if len(params) > 0 {
-			sig = strings.Join(params, ", ") + " slog.Value"
-		}
-		fmt.Fprintf(&b, "func %s(%s) Record {\n\treturn Record{event: %s, level: %s", goName(e.name), sig, strconv.Quote(e.name), level.code)
-		if len(attrs) > 0 {
-			fmt.Fprintf(&b, ", fields: []slog.Attr{%s}", strings.Join(attrs, ", "))
-		}
-		b.WriteString("}\n}\n")
+		b.WriteString("\treturn r\n}\n")
 	}
 	return b.Bytes()
+}
+
+// fieldAttr returns the Go expression of the slog.Attr of a field, whose value
+// is the Go expression v.
+func fieldAttr(f eventField, v string) string {
+	return fmt.Sprintf("slog.Attr{Key: %s, Value: %s}", strconv.Quote(f.name), fmt.Sprintf(fieldTypes[f.typ].value, v))
 }

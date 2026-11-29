@@ -98,20 +98,30 @@ func renderDoc(name, doc string, lists map[string]*list) (string, error) {
 // renderRange returns the lines of the range for source. body holds the
 // lines that the range has now.
 func renderRange(source string, body []string, lists map[string]*list) ([]string, error) {
-	switch path.Ext(source) {
+	file, part, hasPart := strings.Cut(source, "#")
+	switch path.Ext(file) {
 	case ".proto":
-		src, err := os.ReadFile(filepath.FromSlash(source))
+		if hasPart {
+			return nil, fmt.Errorf("the source %s names a part of a .proto file, but defgen makes a range only from a whole .proto file", source)
+		}
+		src, err := os.ReadFile(filepath.FromSlash(file))
 		if err != nil {
 			return nil, err
 		}
 		lines := strings.Split(strings.TrimSuffix(string(src), "\n"), "\n")
 		return append(append([]string{"```protobuf"}, lines...), "```"), nil
 	case ".txtpb":
-		l, ok := lists[source]
+		l, ok := lists[file]
 		if !ok {
-			return nil, fmt.Errorf("%s is not a list in %s", source, defsDir)
+			return nil, fmt.Errorf("%s is not a list in %s", file, defsDir)
 		}
-		return l.table(body)
+		t := l.table
+		if hasPart {
+			if t, ok = l.parts[part]; !ok {
+				return nil, fmt.Errorf("the list %s has no table %q", file, part)
+			}
+		}
+		return t.render(source, body)
 	default:
 		return nil, fmt.Errorf("defgen cannot make a range from %s; the source must be a .proto or a .txtpb file", source)
 	}
@@ -120,21 +130,21 @@ func renderRange(source string, body []string, lists map[string]*list) ([]string
 // delimiterRE matches the delimiter row of a table.
 var delimiterRE = regexp.MustCompile(`^\|(\s*:?-+:?\s*\|)+$`)
 
-// table returns the lines of a table range: the header row and the
-// delimiter row from body, and then one row for each item.
+// render returns the lines of the range for source: the header row and the
+// delimiter row from body, and then the rows of the table.
 //
 // A table cannot hold a line that is not a row, so the range of a table
 // begins above its header row. People write the header row and the delimiter
 // row, and defgen keeps them.
-func (l *list) table(body []string) ([]string, error) {
+func (t table) render(source string, body []string) ([]string, error) {
 	if len(body) < 2 || !strings.HasPrefix(body[0], "|") || !delimiterRE.MatchString(body[1]) {
-		return nil, fmt.Errorf("the range for %s must begin with the header row and the delimiter row of the table", l.path)
+		return nil, fmt.Errorf("the range for %s must begin with the header row and the delimiter row of the table", source)
 	}
-	if n := countCells(body[0]); n != l.columns {
-		return nil, fmt.Errorf("the header row has %d columns, but an item of %s has %d fields", n, l.path, l.columns)
+	if n := countCells(body[0]); n != t.columns {
+		return nil, fmt.Errorf("the header row has %d columns, but an item of %s has %d fields", n, source, t.columns)
 	}
 	out := []string{body[0], body[1]}
-	for _, row := range l.rows {
+	for _, row := range t.rows {
 		out = append(out, "| "+strings.Join(row, " | ")+" |")
 	}
 	return out, nil

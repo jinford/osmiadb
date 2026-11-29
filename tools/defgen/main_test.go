@@ -494,23 +494,54 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "an event with a field name that is not valid",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, eventsList, `fields { name: "version" }`, `fields { name: "serverVersion" }`)
+				replace(t, dir, eventsList, `fields { name: "version" type: TYPE_STRING }`, `fields { name: "serverVersion" type: TYPE_STRING }`)
 			},
 			want: `defs/events.txtpb: item 1: the field "serverVersion" of the event "server_started" must be lowercase letters, with one "_" between them`,
 		},
 		{
 			name: "an event with a field twice",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, eventsList, `fields { name: "settings" }`, `fields { name: "version" }`)
+				replace(t, dir, eventsList, `fields { name: "settings" type: TYPE_OBJECT }`, `fields { name: "version" type: TYPE_OBJECT }`)
 			},
 			want: `defs/events.txtpb: item 1: the event "server_started" has the field "version" twice`,
 		},
 		{
 			name: "an event with two fields that give one Go parameter",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, eventsList, `fields { name: "kind" }`, `fields { name: "job_i_d" }`)
+				replace(t, dir, eventsList, `fields { name: "kind" type: TYPE_STRING }`, `fields { name: "job_i_d" type: TYPE_STRING }`)
 			},
 			want: `defs/events.txtpb: item 25: the fields "job_id" and "job_i_d" of the event "job_state_changed" give the same Go parameter jobID`,
+		},
+		{
+			name: "an event with a field that has no type",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "version" type: TYPE_STRING }`, `fields { name: "version" }`)
+			},
+			want: `defs/events.txtpb: item 1: the field "version" of the event "server_started" has the type "TYPE_UNSPECIFIED", but the type of a field must be TYPE_STRING, TYPE_UNSIGNED_INTEGER, TYPE_OBJECT, or TYPE_STRING_ARRAY`,
+		},
+		{
+			name: "an optional field with no note",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "version" type: TYPE_STRING }`, `fields { name: "version" type: TYPE_STRING optional: true }`)
+			},
+			want: `defs/events.txtpb: item 1: the field "version" of the event "server_started" is optional, but it has no note that says when the line does not have it`,
+		},
+		{
+			name: "a range of a table that the list does not have",
+			edit: appendRange("defs/events.txtpb#missing"),
+			want: `docs/colors.md:10: the list defs/events.txtpb has no table "missing"`,
+		},
+		{
+			name: "a range of a part of a proto file",
+			edit: appendRange("proto/osmia/v1/test_service.proto#TestService"),
+			want: "docs/colors.md:10: the source proto/osmia/v1/test_service.proto#TestService names a part of a .proto file, but defgen makes a range only from a whole .proto file",
+		},
+		{
+			name: "a table of the fields of an event with too many columns",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "docs/design/errors-and-logs.ja.md", "| フィールド | 型 | 内容 |\n| --- | --- | --- |\n", "| フィールド | 内容 |\n| --- | --- |\n")
+			},
+			want: "the header row has 2 columns, but an item of defs/events.txtpb#audit has 3 fields",
 		},
 		{
 			name: "an event that is not unique",
@@ -557,9 +588,9 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a schema of events with another field in a field",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, eventsSchema, "string note = 2;", "string note = 2;\n  string unit = 3;")
+				replace(t, dir, eventsSchema, "bool optional = 4;", "bool optional = 4;\n  string unit = 5;")
 			},
-			want: "defs/events.txtpb: the message osmia.defs.v1.Field must have exactly these fields, in this order: string name; string note",
+			want: "defs/events.txtpb: the message osmia.defs.v1.Field must have exactly these fields, in this order: string name; string note; Type type; bool optional",
 		},
 		{
 			name: "a schema that does not compile",
@@ -591,13 +622,13 @@ func TestRejectsABrokenSource(t *testing.T) {
 func TestEventFieldsThatAreGoKeywords(t *testing.T) {
 	t.Parallel()
 	dir := generatedTree(t)
-	replace(t, dir, "defs/events.txtpb", `fields { name: "kind" }`, `fields { name: "type" }`)
-	replace(t, dir, "defs/events.txtpb", `fields { name: "state" }`, `fields { name: "slog" }`)
+	replace(t, dir, "defs/events.txtpb", `fields { name: "kind" type: TYPE_STRING }`, `fields { name: "type" type: TYPE_STRING }`)
+	replace(t, dir, "defs/events.txtpb", `fields { name: "state" type: TYPE_STRING }`, `fields { name: "r" type: TYPE_STRING }`)
 	if code, out := runDefgen(t, dir); code != 0 {
 		t.Fatalf("defgen exited with %d:\n%s", code, out)
 	}
 	got := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "events", "zz_generated.go"))
-	if want := "func JobStateChanged(jobID, type_, slog_ slog.Value) Record {"; !strings.Contains(got, want) {
+	if want := "func JobStateChanged(jobID, type_, r_ string) Record {"; !strings.Contains(got, want) {
 		t.Errorf("the generated Go code does not contain %q:\n%s", want, got)
 	}
 	vet := exec.Command("go", "vet", "./internal/gen/defs/events")

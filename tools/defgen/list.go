@@ -29,10 +29,18 @@ const listGoDir = "internal/gen/defs"
 
 // list is a list that defgen has read and checked.
 type list struct {
-	path    string     // the slash-separated path of the .txtpb file from the root
-	columns int        // the number of columns of the table, one for each field of an item
-	rows    [][]string // the Markdown cells of the row of each item, in the order of the file
-	code    []byte     // the Go code of the package of the list, before gofmt
+	path string // the slash-separated path of the .txtpb file from the root
+	table
+	// parts holds the other tables that the list gives, by their names. The
+	// source of a range of one of them is "<path>#<name>".
+	parts map[string]table
+	code  []byte // the Go code of the package of the list, before gofmt
+}
+
+// table is a table of a list, without its header row.
+type table struct {
+	columns int        // the number of columns
+	rows    [][]string // the Markdown cells of each row
 }
 
 // listReader reads the items of a list from data, after it checks that md,
@@ -161,7 +169,7 @@ func readTable(p string, md protoreflect.MessageDescriptor, data []byte) (*list,
 	if err := checkNames(p, names, map[string]string{"Item": "the type Item"}); err != nil {
 		return nil, err
 	}
-	l := &list{path: p, columns: len(fields), code: tableCode(p, fields, items)}
+	l := &list{path: p, table: table{columns: len(fields)}, code: tableCode(p, fields, items)}
 	for _, item := range items {
 		row := make([]string, len(item))
 		for j, v := range item {

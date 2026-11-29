@@ -31,9 +31,27 @@ message Event {
 
 // Field is one field of the line of an event.
 message Field {
+  // Type is the JSON type of the value of a field.
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    // A JSON string.
+    TYPE_STRING = 1;
+    // A JSON number that is an integer from 0 to 2^64-1.
+    TYPE_UNSIGNED_INTEGER = 2;
+    // A JSON object.
+    TYPE_OBJECT = 3;
+    // A JSON array of strings.
+    TYPE_STRING_ARRAY = 4;
+  }
+
   // The name of the field. It is a key of the line.
   string name = 1;
-  // A note on the field, such as when the line has it. It is empty when the
-  // field needs no note.
+  // What the value of the field is, and when the line does not have the
+  // field. It is empty when the field needs no note.
   string note = 2;
+  // The JSON type of the value.
+  Type type = 3;
+  // Whether some lines of the event do not have the field. The note says
+  // when.
+  bool optional = 4;
 }

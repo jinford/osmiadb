@@ -75,6 +75,66 @@ func (Event_Level) EnumDescriptor() ([]byte, []int) {
 	return file_osmia_defs_v1_events_proto_rawDescGZIP(), []int{1, 0}
 }
 
+// Type is the JSON type of the value of a field.
+type Field_Type int32
+
+const (
+	Field_TYPE_UNSPECIFIED Field_Type = 0
+	// A JSON string.
+	Field_TYPE_STRING Field_Type = 1
+	// A JSON number that is an integer from 0 to 2^64-1.
+	Field_TYPE_UNSIGNED_INTEGER Field_Type = 2
+	// A JSON object.
+	Field_TYPE_OBJECT Field_Type = 3
+	// A JSON array of strings.
+	Field_TYPE_STRING_ARRAY Field_Type = 4
+)
+
+// Enum value maps for Field_Type.
+var (
+	Field_Type_name = map[int32]string{
+		0: "TYPE_UNSPECIFIED",
+		1: "TYPE_STRING",
+		2: "TYPE_UNSIGNED_INTEGER",
+		3: "TYPE_OBJECT",
+		4: "TYPE_STRING_ARRAY",
+	}
+	Field_Type_value = map[string]int32{
+		"TYPE_UNSPECIFIED":      0,
+		"TYPE_STRING":           1,
+		"TYPE_UNSIGNED_INTEGER": 2,
+		"TYPE_OBJECT":           3,
+		"TYPE_STRING_ARRAY":     4,
+	}
+)
+
+func (x Field_Type) Enum() *Field_Type {
+	p := new(Field_Type)
+	*p = x
+	return p
+}
+
+func (x Field_Type) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Field_Type) Descriptor() protoreflect.EnumDescriptor {
+	return file_osmia_defs_v1_events_proto_enumTypes[1].Descriptor()
+}
+
+func (Field_Type) Type() protoreflect.EnumType {
+	return &file_osmia_defs_v1_events_proto_enumTypes[1]
+}
+
+func (x Field_Type) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Field_Type.Descriptor instead.
+func (Field_Type) EnumDescriptor() ([]byte, []int) {
+	return file_osmia_defs_v1_events_proto_rawDescGZIP(), []int{2, 0}
+}
+
 // EventList is the list of the log events. A line at the level info or
 // higher has one of these events.
 type EventList struct {
@@ -199,9 +259,14 @@ type Field struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The name of the field. It is a key of the line.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// A note on the field, such as when the line has it. It is empty when the
-	// field needs no note.
-	Note          string `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
+	// What the value of the field is, and when the line does not have the
+	// field. It is empty when the field needs no note.
+	Note string `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
+	// The JSON type of the value.
+	Type Field_Type `protobuf:"varint,3,opt,name=type,proto3,enum=osmia.defs.v1.Field_Type" json:"type,omitempty"`
+	// Whether some lines of the event do not have the field. The note says
+	// when.
+	Optional      bool `protobuf:"varint,4,opt,name=optional,proto3" json:"optional,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -250,6 +315,20 @@ func (x *Field) GetNote() string {
 	return ""
 }
 
+func (x *Field) GetType() Field_Type {
+	if x != nil {
+		return x.Type
+	}
+	return Field_TYPE_UNSPECIFIED
+}
+
+func (x *Field) GetOptional() bool {
+	if x != nil {
+		return x.Optional
+	}
+	return false
+}
+
 var File_osmia_defs_v1_events_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_events_proto_rawDesc = "" +
@@ -268,10 +347,18 @@ const file_osmia_defs_v1_events_proto_rawDesc = "" +
 	"LEVEL_INFO\x10\x01\x12\x0e\n" +
 	"\n" +
 	"LEVEL_WARN\x10\x02\x12\x0f\n" +
-	"\vLEVEL_ERROR\x10\x03\"/\n" +
+	"\vLEVEL_ERROR\x10\x03\"\xec\x01\n" +
 	"\x05Field\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04note\x18\x02 \x01(\tR\x04noteB\xb4\x01\n" +
+	"\x04note\x18\x02 \x01(\tR\x04note\x12-\n" +
+	"\x04type\x18\x03 \x01(\x0e2\x19.osmia.defs.v1.Field.TypeR\x04type\x12\x1a\n" +
+	"\boptional\x18\x04 \x01(\bR\boptional\"p\n" +
+	"\x04Type\x12\x14\n" +
+	"\x10TYPE_UNSPECIFIED\x10\x00\x12\x0f\n" +
+	"\vTYPE_STRING\x10\x01\x12\x19\n" +
+	"\x15TYPE_UNSIGNED_INTEGER\x10\x02\x12\x0f\n" +
+	"\vTYPE_OBJECT\x10\x03\x12\x15\n" +
+	"\x11TYPE_STRING_ARRAY\x10\x04B\xb4\x01\n" +
 	"\x11com.osmia.defs.v1B\vEventsProtoP\x01Z<github.com/jinford/osmiadb/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
@@ -286,23 +373,25 @@ func file_osmia_defs_v1_events_proto_rawDescGZIP() []byte {
 	return file_osmia_defs_v1_events_proto_rawDescData
 }
 
-var file_osmia_defs_v1_events_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_osmia_defs_v1_events_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_osmia_defs_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_osmia_defs_v1_events_proto_goTypes = []any{
 	(Event_Level)(0),  // 0: osmia.defs.v1.Event.Level
-	(*EventList)(nil), // 1: osmia.defs.v1.EventList
-	(*Event)(nil),     // 2: osmia.defs.v1.Event
-	(*Field)(nil),     // 3: osmia.defs.v1.Field
+	(Field_Type)(0),   // 1: osmia.defs.v1.Field.Type
+	(*EventList)(nil), // 2: osmia.defs.v1.EventList
+	(*Event)(nil),     // 3: osmia.defs.v1.Event
+	(*Field)(nil),     // 4: osmia.defs.v1.Field
 }
 var file_osmia_defs_v1_events_proto_depIdxs = []int32{
-	2, // 0: osmia.defs.v1.EventList.events:type_name -> osmia.defs.v1.Event
+	3, // 0: osmia.defs.v1.EventList.events:type_name -> osmia.defs.v1.Event
 	0, // 1: osmia.defs.v1.Event.level:type_name -> osmia.defs.v1.Event.Level
-	3, // 2: osmia.defs.v1.Event.fields:type_name -> osmia.defs.v1.Field
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 2: osmia.defs.v1.Event.fields:type_name -> osmia.defs.v1.Field
+	1, // 3: osmia.defs.v1.Field.type:type_name -> osmia.defs.v1.Field.Type
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_osmia_defs_v1_events_proto_init() }
@@ -315,7 +404,7 @@ func file_osmia_defs_v1_events_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osmia_defs_v1_events_proto_rawDesc), len(file_osmia_defs_v1_events_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
