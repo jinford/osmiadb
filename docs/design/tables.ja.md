@@ -5,6 +5,17 @@ Table と Stream の関係および名前空間の規則は、[オブジェク�
 ## `CREATE TABLE`
 
 ```sql
+CREATE TABLE [IF NOT EXISTS] <テーブル> (
+  { <列の定義> | <制約の定義> }, ...
+) [TENANT BY <列>];
+```
+
+| 要素 | 構文 |
+| --- | --- |
+| `<列の定義>` | `<列> <型> [ DEFAULT <式> \| AUTO_INCREMENT \| AS (<式>) STORED ]` |
+| `<制約の定義>` | `[CONSTRAINT <名前>] { PRIMARY KEY (<列>, ...) \| UNIQUE (<列>, ...) \| CHECK (<条件>) }` |
+
+```sql
 CREATE TABLE invoices (
   tenant_id  STRING,
   id         UUID DEFAULT uuidv7(),
@@ -28,13 +39,19 @@ CREATE TABLE invoices (
 * 主キーは、単一の列でも複数の列（複合主キー）でもよい。
 * 主キーに使える型は、[型の一覧と能力](types.ja.md#型の一覧と能力)に従う。`Nullable` の列は使えない。
 * `TENANT BY` を宣言したテーブルでは、主キーはテナントごとに一意となる（[宣言](tenants.ja.md#宣言)）。
-* 主キーの構成は、テーブルを作成した後に変更できない（[変更できるもの](schema-changes.ja.md#変更できるもの)）。
+* 主キーの構成は、テーブルを作成した後に変更できない（[主キーと `TENANT BY`](schema-changes.ja.md#主キーと-tenant-by)）。
 * 主キーの列の値自体は `UPDATE` で変更できる。ただし `TENANT BY` の列は変更できない（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。
 * 主キーの大きさの上限は、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)にある。
 
 ## 制約
 
 制約には `CONSTRAINT <名前>` で名前を付けられる。省略した場合は DB が自動で名前を付ける。
+
+* 制約は、文ごとに検証する。文が終わった時点の状態が制約を満たしていなければ、その文はエラーになる。文の途中の状態は検証しない。
+  * 例：ユニーク制約のある列に対する `UPDATE t SET n = n + 1` は、途中で値が重なっても成功する。
+  * DML のジョブでは、塊ごとに検証する（[処理のしかた](jobs.ja.md#処理のしかた)）。
+* コミットまで検証を遅らせる仕組み（遅延制約）は持たない。2 つの行の値を入れ替える場合は、1 つの `UPDATE` 文で書く。
+* 1 つの文が複数の制約に違反する場合に、どの違反を返すかは定めない。
 
 ### ユニーク制約
 
@@ -43,13 +60,13 @@ CREATE TABLE invoices (
 * ユニーク制約に使える型は、[型の一覧と能力](types.ja.md#型の一覧と能力)に従う。
 * `Nullable` の列を含む場合、複数の `NULL` は互いに異なるとみなし、重複として扱わない（[NULL](types.ja.md#null)）。
 * `TENANT BY` を宣言したテーブルでは、ユニーク制約はテナントごとに一意となる。
-* 違反した場合はエラー（`ALREADY_EXISTS` / `UNIQUE_VIOLATION`）とする。
+* 違反した場合はエラー（`UNIQUE_VIOLATION`）とする。
 
 ### `CHECK` 制約
 
 * `CHECK (<条件>)` で、行が満たすべき条件を強制する。
 * 条件に書けるのは、同じ行の列と決定論的な式だけとする。`NOW()`、`uuidv7()`、`uuidv4()` やサブクエリは使えない。
-* 条件の評価結果が `FALSE` の場合に違反とする。`NULL` により評価結果が `UNKNOWN` となった場合は違反としない。
+* 条件の評価結果が `FALSE` の場合に違反とする。`NULL` により評価結果が `UNKNOWN` となった場合は違反としない。違反した場合はエラー（`CHECK_VIOLATION`）とする。
 * `STRING` などの業務上の長さの上限は、`CHECK (char_length(name) <= 255)` のように書く（[型の上限](limits.ja.md#型の上限)）。
 
 ### 外部キー
@@ -59,12 +76,17 @@ CREATE TABLE invoices (
 ## 索引
 
 ```sql
+CREATE INDEX [IF NOT EXISTS] <索引> ON <テーブル> (<列> [ASC | DESC], ...) [IN BACKGROUND];
+```
+
+```sql
 CREATE INDEX invoices_by_status ON invoices (status, id DESC);
 CREATE INDEX articles_by_tag ON articles (tags);
 ```
 
 * 単一列および複数列の複合セカンダリ索引と、`Array(T)` の列に対する multi-valued index を提供する。
 * 索引に使える型は、[型の一覧と能力](types.ja.md#型の一覧と能力)に従う。索引のキーの大きさの上限は、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)にある。
+* 索引は、読み取りの結果を変えない。索引を使った読み取りは、使わない読み取りと同じ結果を返す。
 * 使う索引はクエリの実行時に自動で選ぶ。索引を指定するヒント構文は持たない（[SQL のスコープ](sql.ja.md#sql-のスコープ)）。
 * `Array(T)` の列に張った索引は、要素ごとにエントリを作る（multi-valued index）。`has`、`has_any`、`has_all` の絞り込みに使われる。1 つの索引に含められる `Array(T)` の列は 1 つまでとする。
 * 式に対する索引（式索引）と、`WHERE` 句で対象行を絞る部分索引は持たない。計算結果や特定の条件を満たす行だけに索引や一意性を適用したい場合は、[生成列](#生成列)を使う（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
@@ -77,7 +99,7 @@ CREATE TABLE orders (
   id       UUID DEFAULT uuidv7(),
   body     JSON,
   customer STRING AS (body->>'customer_id') STORED,
-  tags     Array(STRING) AS (CAST(body->'tags' AS Array(STRING))) STORED,
+  tags     Array(STRING) AS (COALESCE(CAST(body->'tags' AS Array(STRING)), ARRAY[])) STORED,
   PRIMARY KEY (id)
 );
 CREATE INDEX orders_by_customer ON orders (customer);
@@ -97,7 +119,7 @@ CREATE TABLE users (
 ```
 
 * `AS (<式>) STORED` で、同じ行の他の列から計算した値を持つ列を宣言できる。値は書き込みのときに計算して保存する。
-* 生成列には、値を直接書き込めない。
+* 生成列には、値を直接書き込めない。生成列は、後から普通の列に変えられる（[列の値を変換する](schema-changes.ja.md#列の値を変換する)）。
 * 式に使えるのは、同じ行の他の通常列と、決定論的な関数だけとする。別の生成列の参照（連鎖）、`NOW()`、`uuidv7()`、`uuidv4()`、サブクエリは使えない。
 * 生成列は主キー、`TENANT BY`、`AUTO_INCREMENT`、`DEFAULT` には使えない。
 * 生成列には索引とユニーク制約を張れる。JSON の中の値や配列に索引を張る手段、および特定の条件を満たす行だけを一意にする手段として使う。
@@ -109,7 +131,10 @@ CREATE TABLE users (
 * `TENANT BY` を宣言したテーブルでは、テナントごとに 1 から採番する。宣言していないテーブルでは、テーブル全体で採番する。
 * 値を明示して `INSERT` できる。明示された値が現在のカウンタ以上であれば、カウンタをその値へ進める（次の自動採番と衝突しないようにする）。
 * 欠番が生じることがある。番号に穴が空かないことは保証しない。
-* 採番はトランザクションの実行時にリーダーが行い、その結果をログに記録する。
+* 番号は、`INSERT` を実行した時点で決まる。コミットのときではない。そのため、同じトランザクションの後の文から、その番号を使える。
+* 番号は、採番した順に大きくなる。コミットした順とは、一致しないことがある。番号の大きい行が、番号の小さい行より先にコミットされることがある。
+* そのため、「前回読んだ番号より大きい行を読む」という方法で行を追いかけると、行を読み落とすことがある。追加された行を、もれなく順に処理する場合は、同じトランザクションで `EMIT` し、Consumer で受け取る（[Stream](streams.ja.md)）。
+* 一括トランザクションをサーバーがやり直した場合は、やり直すたびに採番し直す。前の試行の番号は、欠番になる。
 * 同じトランザクションの中で直前に挿入した値を取得するには、[`last_insert_value()`](expressions.ja.md#直前の挿入値の取得)を使う。
 
 ## テーブルのデータを消す

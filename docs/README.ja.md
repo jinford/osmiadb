@@ -7,7 +7,7 @@
 ## 文書の言語
 
 * 今は、設計文書を日本語だけで書く。日本語版は、`guarantees.ja.md` のように、拡張子の前に `.ja` を付けたファイルである。日本語版が正本である。
-* 実装を始める時点で、各文書の英語版を、日本語版の隣に `guarantees.md` のような名前で作る。その後は、英語版を正本とし、日本語版はその訳として残す。訳し方と更新の仕方は、[AGENTS.md](../AGENTS.md) の規則に従う。
+* [ロードマップ](roadmap.ja.md)の最後の Milestone で、各文書の英語版を、日本語版の隣に `guarantees.md` のような名前で作る。その後は、英語版を正本とし、日本語版はその訳として残す。訳し方と更新の仕方は、[AGENTS.md](../AGENTS.md) の規則に従う。
 
 ## はじめに読む
 
@@ -23,29 +23,32 @@
 | --- | --- |
 | [オブジェクトと名前空間](design/objects.ja.md) | インスタンス、名前空間とテナント、Table・Stream・Consumer、名前の一意性 |
 | [テーブル](design/tables.ja.md) | `CREATE TABLE`、主キー、制約、索引、生成列、自動採番 |
-| [Stream](design/streams.ja.md) | `CREATE STREAM`、イベントの構造、`EMIT`、時刻指定イベント、`CANCEL`、Stream を読む |
-| [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、配信と順序、`ACK` / `NAK` / `TERM`、DLQ と再投入、`SEEK` |
+| [Stream](design/streams.ja.md) | `CREATE STREAM`、イベントの構造、`EMIT`、時刻指定イベント、`CANCEL`、cron による合図、Stream を読む |
+| [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、イベントの状態と `receipt`、配信と順序、`ACK` / `NAK` / `TERM`、DLQ、再投入と削除、`SEEK`、一時停止 |
 | [型](design/types.ja.md) | 型の体系、`NULL`、リテラル、`CAST`、各型の規則 |
-| [式と関数](design/expressions.ja.md) | 演算子、条件式、組み込みのスカラー関数・集計関数・テーブル値関数 |
-| [SQL](design/sql.ja.md) | SQL 文の一覧（独自拡張を含む）、SQL のスコープ、実行規則、upsert |
+| [式と関数](design/expressions.ja.md) | 演算子、条件式、評価の順、組み込みのスカラー関数・集計関数・テーブル値関数 |
+| [SQL](design/sql.ja.md) | 構文の記法、字句規則、SQL 文の一覧（独自拡張を含む）と送り方、SQL のスコープ、実行規則、`EXPLAIN`、文の結果と `assert`、upsert |
 | [トランザクション](design/transactions.ja.md) | Serializable、一括と対話型、競合、結果、トランザクションの時刻、冪等キー |
-| [テナント](design/tenants.ja.md) | テナントキーとテナント ID、共有データ、トランザクションとの関係、`TRUNCATE` と `PURGE` |
-| [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、削除、ジョブ |
-| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、型の Protobuf 表現、エラー |
+| [テナント](design/tenants.ja.md) | テナントキーとテナント ID、テナントなしのデータ、トランザクションおよび認証情報との関係、`TRUNCATE` と `PURGE` |
+| [スキーマの変更](design/schema-changes.ja.md) | DDL とトランザクション、オンラインの変更、列の値の変換、削除 |
+| [ジョブ](design/jobs.ja.md) | ジョブの種類、登録、バックグラウンドの `UPDATE`、`DELETE`、`INSERT ... SELECT`、状態と操作 |
+| [マイグレーション](design/migrations.ja.md) | スキーマの宣言、マイグレーションのファイル、差分の規則、`osmia migrate`、`osmia schema inspect` |
+| [API](design/api.ja.md) | gRPC の設計方針とサービス定義、`tag`、型の Protobuf 表現、エラー |
 | [公式 SDK の契約](design/sdk.ja.md) | 接続とリーダー追従、自動やり直し、トランザクション API、Consumer ランタイム、テスト支援 |
 | [認証と権限](design/security.ja.md) | トークンと JWT、権限、組み込みのロール、システムビューの閲覧範囲、監査 |
-| [運用](design/operations.ja.md) | 起動と設定、エンドポイント、ログ、ディスク、バックアップ、アップグレード、テスト |
+| [運用](design/operations.ja.md) | 起動と設定、エンドポイント、監視指標、ログ、ディスク、バックアップ、アップグレード、テスト |
 | [CLI](design/cli.ja.md) | サブコマンド一覧、共通オプションと環境変数、`osmia sql`、安全規則 |
-| [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビューと `CANCEL QUERY` |
-| [高可用性構成](design/high-availability.ja.md) | Raft クラスタの起動、クライアント接続、メンバー変更、復旧 |
-| [上限と名前の規則](design/limits.ja.md) | 大きさと時間の上限、エラーコード、型の上限、名前に使える文字 |
+| [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビュー、`KILL QUERY`、文の統計 |
+| [高可用性構成](design/high-availability.ja.md) | 耐えられる障害、Raft クラスタの起動、クライアント接続、リーダーの交代、読み取りの一貫性、メンバー変更、復旧 |
+| [上限と名前の規則](design/limits.ja.md) | 大きさと時間の上限、エラーコード、設定値の範囲、型の上限、名前に使える文字 |
+| [エラーとログ](design/errors-and-logs.ja.md) | 伝える手段、失敗の分け方、プロセスを止める場合と復旧、エラーの規則、ログの行と `event` の一覧、監査、書かないもの |
 | [内部アーキテクチャ](design/architecture.ja.md) | レイヤ分離、ストレージ、配信のスケジューラ、スナップショット、不変条件 |
 
 ## 計画
 
 | 文書 | 内容 |
 | --- | --- |
-| [ロードマップ](roadmap.ja.md) | 実装の順番 |
+| [ロードマップ](roadmap.ja.md) | 実装の順番、Milestone の完了の条件、検証の手段 |
 
 ## 読み手ごとの読む順
 

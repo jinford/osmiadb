@@ -5,6 +5,11 @@ Table と Stream の関係および Stream と Consumer の概念は[オブジ�
 ## `CREATE STREAM`
 
 ```sql
+CREATE STREAM [IF NOT EXISTS] <stream> [(<項目> = <値>, ...)];
+ALTER STREAM <stream> SET (<項目> = <値>, ...);
+```
+
+```sql
 -- すべての項目に既定値があるので、これだけで作れる
 CREATE STREAM events;
 
@@ -27,17 +32,20 @@ CREATE STREAM async_jobs (
 | 項目 | 既定値 | 内容 |
 | --- | --- | --- |
 | `retention` | `'LIMITS'` | `'LIMITS'` は期間と容量の範囲で保持し、`SEEK` ができる。`'WORKQUEUE'` は消費されたら破棄する |
-| `max_age` | 上限なし | 保持する期間。イベントが見えるようになった時点から数える。過ぎたイベントは未消費であっても削除する |
-| `max_size` | 上限なし | Stream 全体の容量の上限 |
-| `max_size_per_tenant` | 上限なし | テナントごとの容量の上限 |
-| `on_full` | `'REJECT'` | 上限に達したときの挙動。`'REJECT'` はその `EMIT` を含むトランザクションをアボートする。`'DROP_OLDEST'` は古いイベントから削除する |
+| `max_age` | `NULL`（上限なし） | 保持する期間。イベントが見えるようになった時点から数える。過ぎたイベントは未消費であっても削除する |
+| `max_size` | `NULL`（上限なし） | Stream 全体の容量の上限 |
+| `max_size_per_tenant` | `NULL`（上限なし） | テナントごとの容量の上限 |
+| `on_full` | `'REJECT'` | 上限に達したときの挙動。`'REJECT'` はその `EMIT` を含むトランザクションをアボートする（`STREAM_FULL`。テナントごとの上限では `TENANT_QUOTA_EXCEEDED`）。`'DROP_OLDEST'` は古いイベントから削除する |
+| `cron` | `NULL`（出さない） | DB が合図を出す時刻を表す cron 式（[cron による合図](#cron-による合図)） |
+| `cron_time_zone` | `'UTC'` | `cron` を解釈するタイムゾーン |
 
+* 値の範囲は、[設定値の範囲](limits.ja.md#設定値の範囲)にある。
 * 保持方式（`retention`）と、期間・容量の上限（`max_age`、`max_size`、`max_size_per_tenant`）は独立に働く。`'WORKQUEUE'` でも `on_full = 'DROP_OLDEST'` を選べる。
 * `on_full` の既定値は `'REJECT'` とする。コミットしたイベントを既定で失わないためである（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）。古いイベントが消えてもよい Stream では、利用者が明示的に `'DROP_OLDEST'` を選ぶ。
 * 1 つのテナントが `max_size_per_tenant` に達した場合は、そのテナントの `EMIT` だけが `on_full` の対象になる。
 * まだ見えていない時刻指定のイベントも容量の上限に数える。`'DROP_OLDEST'` は見えるようになった順に古いものから削除し、まだ見えていないイベントは最後まで削除しない。
 * `'WORKQUEUE'` の Stream では、どの Consumer のフィルタにも一致しないイベントも保持し、一致する Consumer が作られるまで待つ。後から作った Consumer は、一致する既存のイベントを受け取る。期間と容量の上限は、このイベントにも適用する。
-* `ALTER STREAM` で変更できるのは `max_age`、`max_size`、`max_size_per_tenant`、`on_full` とする。`retention` は作成後に変更できない。
+* `ALTER STREAM` で変更できるのは `max_age`、`max_size`、`max_size_per_tenant`、`on_full`、`cron`、`cron_time_zone` とする。`retention` は作成後に変更できない。
 
 ## イベントの構造
 
@@ -46,7 +54,7 @@ CREATE STREAM async_jobs (
 ### 識別子
 
 * `event_id` はリーダーが生成する UUIDv7 で、インスタンス全体で一意である。
-* `seq` は Stream の中で一意である。同じテナントのイベントの中では、コミット順に増える。
+* `seq` は Stream の中で一意である。同じテナントのイベントの中では、コミット順に増える。テナントなしのイベントの中でも、コミット順に増える。
 * `seq` が連番であることは保証しない。異なるテナントのイベントの間で、`seq` の大小がコミット順を表すことも保証しない。
 * DLQ に移したイベントや再投入したイベントでも、`event_id` と `seq` は変わらない。
 
@@ -54,6 +62,7 @@ CREATE STREAM async_jobs (
 
 * 各イベントは、出来事の種類を表す `TYPE` を持つ。
 * `TYPE` は `invoice.paid` のように `.` で区切った階層で表し、Consumer のフィルタに使う（[フィルタ](consumers.ja.md#フィルタ)）。
+* `_` で始まる `TYPE` は、DB が予約する。利用者が `_` で始まる `TYPE` を `EMIT` しようとした場合はエラー（`INVALID_VALUE`）とする。Consumer のフィルタには、書ける。
 
 ### ヘッダ
 
@@ -68,7 +77,7 @@ EMIT INTO domain_events
 
 * ヘッダは、文字列のキーと文字列の値の組からなる平らなマップである。1 つのキーには 1 つの値だけを持つ。
 * 値は `STRING` でなければならない。他の型の値を入れる場合は、`CAST` で明示的に変換する。
-* DB が付けるヘッダの名前は `_` で始まる（例：`_origin_type`）。利用者が `_` で始まるヘッダを `EMIT` しようとした場合はエラーとする。
+* `_` で始まるヘッダの名前は、DB が予約する。利用者が `_` で始まるヘッダを `EMIT` しようとした場合はエラー（`INVALID_VALUE`）とする。
 * SQL から読む場合、ヘッダは `JSON` 型の値（文字列の値だけを持つオブジェクト）として返す。
 * ヘッダの名前や数が実行時まで決まらない場合は、Protobuf の構造化 `Emit` を使う（[API](api.ja.md#設計方針)）。
 
@@ -83,7 +92,7 @@ EMIT INTO order_events
 
 * 順序キーは、テナントの中で順番に処理したいイベントをまとめるための値である。たとえば、同じ注文のイベントは順番に処理し、別の注文のイベントは並行して処理したい場合に使う。
 * 順序キーの指定は任意である。順序キーのないイベントは、他のイベントを待たずに配信する。
-* 順序キーの範囲は、Stream とテナントの組の中とする。別のテナントの同じ値は、別の順序キーとして扱う。共有データのイベントにも付けられる。
+* 順序キーの範囲は、Stream とテナントの組の中とする。別のテナントの同じ値は、別の順序キーとして扱う。テナントなしのイベントにも付けられる。
 * 配信時の規則は[順序キーによる直列配信](consumers.ja.md#順序キーによる直列配信)にある。
 
 ## `EMIT`
@@ -103,19 +112,21 @@ EMIT INTO <stream>
 | 句 | 必須か | 内容 |
 | --- | --- | --- |
 | `TYPE` | 必須 | 出来事の種類 |
-| `TENANT` | 任意 | テナント ID。テナント ID を指定したトランザクションでは、省略するとその値が使われ、別の値を書くとエラーとする。指定していないトランザクションで省略すると、イベントは共有データに属する |
+| `TENANT` | 任意 | テナント ID。省略したときの値、別の値を書いたときのエラー、要る権限は、[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある |
 | `ORDERING KEY` | 任意 | 順序キー |
 | `HEADERS` | 任意 | ヘッダ。名前は文字列リテラルで書き、値は `STRING` の式で書く |
 | `PAYLOAD` | 必須 | イベントの本体。`BYTES` の式。`STRING` や `JSON` を渡す場合は `CAST(... AS BYTES)` で明示的に変換する |
 | `VISIBLE AT` | 任意 | イベントが見えるようになる時刻 |
 | `NAMED` | 任意 | イベントの名前。`VISIBLE AT` と一緒にだけ書ける |
-| `ON CONFLICT` | 任意 | 同じ名前の未可視イベントがすでにある場合の挙動。`NAMED` があるときだけ書ける。既定値は `REJECT` |
+| `ON CONFLICT` | 任意 | 同じ名前の未可視イベントがすでにある場合の挙動。`NAMED` があるときだけ書ける。`REJECT` はエラー（`NAMED_EVENT_EXISTS`）とし、`IGNORE` はそのイベントを出さない。既定値は `REJECT` |
 | `FROM` | 任意 | 指定すると、結果の行ごとに 1 件のイベントを出す |
-| `RETURNING` | 任意 | `event_id` や `seq` など、DB が付けた値を返す |
+| `RETURNING` | 任意 | 出したイベントの列を返す（下記） |
 
 * 句の値はすべて式であり、パラメータも関数も使える。
-* 必須句（`TYPE`、`PAYLOAD`）および `HEADERS` の値、`VISIBLE AT`、`NAMED` に `NULL` が渡った場合はエラーとする。任意句の `TENANT` と `ORDERING KEY` に `NULL` が渡った場合は、指定なしとして扱う。
-* `EMIT` は実際に出したイベントの件数を返す。`ON CONFLICT IGNORE` で無視したものは数えない。
+* 必須句（`TYPE`、`PAYLOAD`）および `HEADERS` の値、`VISIBLE AT`、`NAMED` に `NULL` が渡った場合はエラー（`INVALID_VALUE`）とする。任意句の `TENANT` と `ORDERING KEY` に `NULL` が渡った場合は、指定なしとして扱う。
+* `EMIT` は、出したイベントの件数を返す（[文の結果](sql.ja.md#文の結果)）。
+* `RETURNING` には、[Stream を読む](#stream-を読む)の表にある列を書ける。出したイベントごとに 1 行を返す。`ON CONFLICT IGNORE` で出さなかったイベントの行は返さない。
+* `seq`、`emitted_at`、`visible_at` は、コミットのときに決まる。一括トランザクションでは、`RETURNING` はコミットのときの値を返す。対話型トランザクションでは、この 3 つの列を `RETURNING` に書けない。値はコミットの応答で返す（[対話型トランザクションの結果](transactions.ja.md#対話型トランザクションの結果)）。
 * `FROM` で複数のイベントを出す場合の順序は `ORDER BY` で決める。`ORDER BY` がなければ順序は不定とする。
 
 ```sql
@@ -142,22 +153,107 @@ EMIT INTO payment_timers
 * 保証するのは「マイクロ秒に切り捨てた指定時刻より前には見えない」ことである。指定時刻ちょうどに見えることは保証しない。
 * `VISIBLE AT` に過去の時刻や `NOW()` を指定した場合は、コミットと同時に見える。
 * `NAMED` の名前は、Stream ごと、かつテナント ID ごとに一意とする。衝突を判定する対象は、まだ見えていないイベントだけである。
-* 時刻を指定して見えるようになったイベントは、`EMIT` した順ではなく、見えるようになった順にそのテナントの待ち行列へ並ぶ。
+* 「見えるようになった順」は、`visible_at` の早い順であり、`visible_at` が同じ場合は `seq` の小さい順である。同じテナントのイベントは、この順で待ち行列に並ぶ。時刻指定のイベントは、`EMIT` した順ではなく、この順で並ぶ。
 
 ## `CANCEL`
 
 ```sql
-CANCEL payment_timers NAMED 'order:123:expire';
-CANCEL payment_timers FOR TENANT 'tenant_42' NAMED 'order:123:expire';
+CANCEL FROM <stream> [FOR TENANT <式>] NAMED <式>;
 ```
 
-* `CANCEL <stream> [FOR TENANT <式>] NAMED <式>;` は、名前を指定して、まだ見えていないイベントを取り消す DML である。
+```sql
+CANCEL FROM payment_timers NAMED 'order:123:expire';
+CANCEL FROM payment_timers FOR TENANT 'tenant_42' NAMED 'order:123:expire';
+```
+
+* `CANCEL` は、名前を指定して、まだ見えていないイベントを取り消す DML である。
 * 取り消せるのは、`VISIBLE AT` と `NAMED` を指定して `EMIT` し、まだ見えていないイベントだけである。
-* テナント ID を指定したトランザクションでは、`FOR TENANT` 句を省略するとトランザクションの値が使われ、別の値を書くとエラーとする。テナント ID を指定していないトランザクションで `FOR TENANT` 句を指定するには、`CROSS TENANT` の権限が必要である（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。
-* 取り消した件数を返す。件数を条件にアボートしたい場合は `assert` を使う。
-* 取り消しと、イベントが見えるようになることの前後関係は、ログの順序で決まる。
+* `FOR TENANT` の値が `NULL` の場合は、エラー（`INVALID_VALUE`）とする。句を省略した場合と同じには扱わない。
+* `FOR TENANT` 句を省略したときの対象、別の値を書いたときのエラー、要る権限は、[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある。
+* 取り消した件数を返す（[文の結果](sql.ja.md#文の結果)）。件数を条件にアボートしたい場合は [`assert`](sql.ja.md#assert) を使う。
+* 取り消せるのは、イベントの `visible_at` が、`CANCEL` したトランザクションのコミット時刻より後の場合である。`visible_at` がコミット時刻以前の場合は、イベントはすでに見えており、取り消せない。
 * 時刻の変更は、同じトランザクションで `CANCEL` と `EMIT` を行うことで表す。
-* 対話型トランザクションでは、`CANCEL` したイベントがコミットまでに見える時刻を迎えた場合、`assert` の有無にかかわらずトランザクション全体をアボートする。
+* `CANCEL` したイベントが、コミットまでに見えるようになった場合は、競合として扱う（[競合の条件](transactions.ja.md#競合の条件)）。一括トランザクションは、サーバーがやり直す。対話型トランザクションは、`TX_CONFLICT` を返す。やり直すと、`CANCEL` は 0 件を返す。
+
+## cron による合図
+
+Stream に `cron` を設定すると、cron 式が表す時刻ごとに、DB がその Stream へイベントを 1 件出す。このイベントを、合図と呼ぶ。定期的な処理は、合図を受け取る Consumer として書く。
+
+```sql
+CREATE STREAM nightly (cron = '0 3 * * *', cron_time_zone = 'Asia/Tokyo');
+CREATE CONSUMER cleanup_worker ON nightly;
+CREATE CONSUMER report_worker  ON nightly;
+```
+
+* DB がするのは、合図を出すことまでである。処理は、合図を受け取ったワーカーが行う（[データベース内での業務ロジックの実行](../non-goals.ja.md#データベース内での業務ロジックの実行)）。
+* 合図は、普通のイベントである。保持、配信、再配信、DLQ、`SEEK` は、他のイベントと同じに働く。
+* `cron` と `cron_time_zone` は、独立した設定である。保持の方式とも独立に働く。
+* `cron` を設定した Stream にも、利用者は `EMIT` できる。
+
+### 合図の中身
+
+| 属性 | 値 |
+| --- | --- |
+| `type` | `_tick` |
+| `tenant` | `NULL` |
+| `ordering_key` | `_tick` |
+| `headers` | `_scheduled_at` に、予定の時刻を持つ。形は、引数のない `TIMESTAMP` を文字列にした形である（[文字列との変換](types.ja.md#文字列との変換)） |
+| `payload` | 空 |
+| `emitted_at`、`visible_at` | 合図を出した時刻 |
+
+* `_scheduled_at` を持つイベントは、合図だけである。
+* 順序キーが同じなので、1 つの Consumer で、合図が同時に 2 件処理されることはない（[順序キーによる直列配信](consumers.ja.md#順序キーによる直列配信)）。
+* テナントごとの処理が要る場合は、合図を受け取ったワーカーが、`EMIT ... FROM` でテナントごとのイベントを出す（[`EMIT`](#emit)）。
+
+### 出す規則
+
+* DB は、Stream ごとに、最後に数えた予定の時刻を持つ。
+* それより後の予定の時刻を過ぎたら、合図を 1 件出し、最後に数えた予定の時刻を進める。この 2 つは、同時に確定する。
+* 保証するのは、「予定の時刻より前には出さない」ことと、「1 つの予定の時刻につき、合図は多くても 1 件である」ことである。予定の時刻ちょうどに出すことは、保証しない。
+* 過ぎた予定の時刻が複数ある場合は、最新の 1 回だけを出す。残りは、出さなかった回として数える。サーバーが止まっていた場合も、仮想時計（[開発とテスト](operations.ja.md#開発とテスト)）を進めた場合も、同じである。
+* 合図を書けない間は、出さずに待つ。書けないのは、Stream が満杯で `on_full = 'REJECT'` の場合と、ディスクの空きが足りない場合（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)）である。書けるようになったら、上の規則で出す。
+* `'DROP_OLDEST'` の Stream では、`EMIT` と同じく、古いイベントを削除して出す。
+* 前の合図が未処理であっても、出す。
+* `cron` または `cron_time_zone` を設定または変更した場合は、そのコミット時刻より後の、最初の予定の時刻から出す。
+* リーダーが替わっても、同じ予定の時刻の合図が 2 件出ることはない。
+* 予定の時刻を過ぎたかどうかは、リーダーの時刻で決める（[トランザクションの時刻](transactions.ja.md#トランザクションの時刻)）。OS の時計が誤って進んだ場合は、合図が早く出る。時計が戻っても、リーダーの時刻は戻らない。そのため、同じ予定の時刻の合図が 2 件出ることはなく、時計がリーダーの時刻に追いつくまで、次の合図は出ない。
+* バックアップから復元した DB でも、同じ規則で出す。
+* 次回の予定の時刻、待っている理由、出さなかった回数は、[`system.streams`](system-views.ja.md#systemstreams) で見られる。
+
+### cron 式
+
+| 欄 | 範囲 |
+| --- | --- |
+| 分 | 0〜59 |
+| 時 | 0〜23 |
+| 日 | 1〜31 |
+| 月 | 1〜12 |
+| 曜日 | 0〜6（0 が日曜） |
+
+* 5 つの欄を、この順に、空白で区切って書く。
+* 欄には、`*`、数、範囲（`a-b`）、リスト（`a,b`）、間隔（`*/n`、`a-b/n`）を書ける。
+* 日と曜日の両方を絞った式は、書けない。片方を `*` にする。同じ式が、実装によって違う日を表すためである。
+* 秒と年の欄、月と曜日の名前、`@daily` などの別名、`?`、`L`、`W`、`#`、曜日の `7` は、持たない。
+* 予定の時刻が 1 つもない式（2 月 30 日など）は、書けない。
+* `cron_time_zone` は、IANA Time Zone Database の名前で書く。規則は、バイナリに含めたものを使う（[組み込みのデータ](operations.ja.md#組み込みのデータ)）。
+* 書けない式と、知らないタイムゾーンの名前は、エラー（`INVALID_VALUE`）とする。
+
+### 夏時間
+
+* 予定の時刻は、`cron_time_zone` の現地の時刻で決める。
+* 現地の時刻が存在しない場合は、時計が進んだ直後の瞬間を、予定の時刻とする。
+* 現地の時刻が 2 回ある場合は、1 回目だけを、予定の時刻とする。
+* 同じ瞬間に重なった予定の時刻は、1 つとして数える。
+* そのため、毎日 1 回の式は、どの日もちょうど 1 回になる。1 時間以下の間隔の式は、時計が戻る日に 1 時間あく。そうした式は、UTC で書く。
+
+### 使うときの注意
+
+* 同じ時刻に動かす処理は、1 つの Stream に Consumer を並べる。同じ Stream の Consumer は、時刻を共有する。
+* 後から作った Consumer は、`'LIMITS'` では次の合図から受け取る。`'WORKQUEUE'` では、残っている合図をすべて受け取る（[`CREATE CONSUMER`](consumers.ja.md#create-consumer)）。
+* 止めるには、Consumer を一時停止する（[一時停止](consumers.ja.md#一時停止)）。やり直すには、[`SEEK`](consumers.ja.md#seek) または [`REDRIVE`](consumers.ja.md#再投入)を使う。
+* すぐに動かすには、利用者が `EMIT` する。`TYPE` は、`_` で始まらない名前にする。順序キーに `_tick` を書けば、合図と同時には処理されない。
+* ワーカーが止まっていた間の合図は残り、再開の後に 1 件ずつ届く。残す量は `max_age` で決める。`max_age` は処理中の合図も削除するので、処理の時間より長くする。
+* `cron` を既存の Stream に設定すると、フィルタが `'#'` の Consumer にも合図が届く。
 
 ## Stream を読む
 
@@ -178,24 +274,26 @@ ORDER BY e.seq;
 
 | 列 | 型 | 内容 |
 | --- | --- | --- |
-| `event_id` | `UUID` | |
-| `seq` | `UINT64` | |
-| `emitted_at` | `TIMESTAMP` | |
-| `visible_at` | `TIMESTAMP` | 見えるようになる時刻。時刻を指定していなければコミットの時刻 |
-| `type` | `STRING` | |
-| `tenant` | `Nullable(STRING)` | 共有データなら `NULL` |
+| `event_id` | `UUID` | イベントの ID（[識別子](#識別子)） |
+| `seq` | `UINT64` | Stream の中の番号（[識別子](#識別子)） |
+| `emitted_at` | `TIMESTAMP` | `EMIT` したトランザクションのコミット時刻（[トランザクションの時刻](transactions.ja.md#トランザクションの時刻)）。合図では、合図を出した時刻（[合図の中身](#合図の中身)） |
+| `visible_at` | `TIMESTAMP` | 見えるようになる時刻。`VISIBLE AT` の時刻とコミット時刻の、遅いほう。`VISIBLE AT` がなければコミット時刻 |
+| `type` | `STRING` | [`TYPE`](#type) |
+| `tenant` | `Nullable(STRING)` | テナントなしのイベントなら `NULL` |
 | `ordering_key` | `Nullable(STRING)` | 順序キー。付けていなければ `NULL` |
 | `name` | `Nullable(STRING)` | `NAMED` で付けた名前 |
-| `headers` | `JSON` | |
+| `headers` | `JSON` | [ヘッダ](#ヘッダ) |
 | `payload` | `BYTES` | 文字列や JSON として扱うときは、`CAST` で明示的に変換する |
 
 * `SELECT` は読むだけで、配信や ACK の状態には影響しない。
+* トランザクションの中の `FROM <stream>`、`dead_letters()`、`scheduled_events()` は、スナップショットの時点の状態を読む。スナップショットの後に見えるようになったイベントは、`FROM <stream>` には現れない。
+* Stream と Consumer への操作（`EMIT`、`CANCEL`、決着、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`PURGE TENANT`）の結果は、コミットのときに効く。同じトランザクションの中の読み取りには現れない。イベントの `seq`、`emitted_at`、`visible_at` が、コミットのときに決まるためである。
+* ただし、`NAMED` の衝突の判定と `CANCEL` の対象には、同じトランザクションで `EMIT` したイベントを含める。
 * `dead_letters()` は上の列に加えて DLQ 固有の列を返す（[DLQ のイベントの列](consumers.ja.md#dlq-のイベントの列)）。
-* テナント ID を指定したトランザクションでは、そのテナントのイベントだけが見える。指定していない場合は、すべてのイベントが見える（`CROSS TENANT SELECT` の権限が必要。[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。
+* テナント ID を指定したトランザクションでは、そのテナントのイベントだけが見える。指定していない場合は、すべてのイベントが対象になる。要る権限は、[テナント ID を指定していないトランザクションの文](tenants.ja.md#テナント-id-を指定していないトランザクションの文)にある。
 * 並び順は保証しない。順番に読むときは `ORDER BY seq` を書く。
-* `seq`、`emitted_at`、`tenant` の範囲で絞り込むと、ストレージで直接絞り込む。それ以外の条件では全件を走査する。
+* `seq`、`emitted_at`、`tenant` の範囲を条件に書くと、読む範囲が、その範囲に狭まる。それ以外の条件だけでは、Stream の全体が読む範囲になる。読む範囲は、競合の判定にも使う（[競合の条件](transactions.ja.md#競合の条件)）。
 * `'WORKQUEUE'` の Stream では、まだ消費されていないイベントだけが見える。
-* 過去のイベントを大量に読む場合は、業務テーブルのキャッシュを守る仕組み（[ストレージ投影の2系統](architecture.ja.md#ストレージ投影の2系統)）を適用する。
 
 ## Stream のデータを消す
 

@@ -1,6 +1,38 @@
 # SQL
 
-この文書は、OsmiaDB の SQL で書ける文の全体像、標準 SQL のスコープ、実行規則、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
+この文書は、OsmiaDB の SQL の構文の記法、字句規則、書ける文の全体像と送り方、標準 SQL のスコープ、実行規則、`EXPLAIN`、文の結果と `assert`、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
+
+## 構文の記法
+
+各仕様書は、文の構文を次の記法で書く。
+
+| 記法 | 意味 |
+| --- | --- |
+| 大文字の語 | キーワード。そのまま書く |
+| `<名前>` | 利用者が置き換える部分 |
+| `[ ]` | 省略できる部分 |
+| `{ A \| B }` | どれか 1 つを選ぶ |
+| `, ...` | 直前の要素を、`,` で区切って繰り返せる |
+
+* 構文の後に示す SQL の例は、説明のためのものである。構文と例が食い違う場合は、構文に従う。
+
+## 字句規則
+
+字句規則は標準 SQL に従う。異なる点と、標準が決めていない点は次のとおりである。
+
+* オブジェクトの名前は、小文字で書く。大文字を小文字に読み替えることはしない（[名前の規則](limits.ja.md#名前の規則)）。
+* 組み込み関数の名前と型の名前は、キーワードと同じく、大文字と小文字を区別しない。
+* 文の終わりの `;` は、あってもなくてもよい。
+
+### 予約語
+
+次の語は予約語であり、引用符で囲まなければ名前に使えない。
+
+`ALL`、`AND`、`ARRAY`、`AS`、`ASC`、`CASE`、`CAST`、`CHECK`、`CONSTRAINT`、`CREATE`、`CROSS`、`DEFAULT`、`DESC`、`DISTINCT`、`DO`、`ELSE`、`END`、`FALSE`、`FOR`、`FROM`、`GRANT`、`GROUP`、`HAVING`、`IN`、`INNER`、`INTO`、`IS`、`JOIN`、`LEFT`、`LIKE`、`LIMIT`、`NOT`、`NULL`、`OFFSET`、`ON`、`OR`、`ORDER`、`PRIMARY`、`RETURNING`、`SELECT`、`TABLE`、`THEN`、`TO`、`TRUE`、`UNION`、`UNIQUE`、`WHEN`、`WHERE`、`WITH`
+
+* 上にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。
+* 引用符で囲んだ名前は、キーワードとして扱わない。
+* 予約語を増やすことは、互換性を壊す変更として扱う（[互換性](operations.ja.md#互換性)）。
 
 ## 文の一覧
 
@@ -8,13 +40,28 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 
 | 区分 | 主な文 | トランザクションでの扱い | 仕様の正本 |
 | --- | --- | --- | --- |
-| **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | `Query` RPC・トランザクションの両方で実行可 | [SQL のスコープ](#sql-のスコープ)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
-| **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクション内で他の DML と混在可 | [`upsert`](#upsert)、[テナント](tenants.ja.md#truncate-と-purge) |
-| **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上（DDL ではないためテーブル更新と原子的に確定可） | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
-| **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` を含む）、`CREATE / DROP INDEX`、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER`（`IN BACKGROUND` を含む） | DML と同一トランザクション不可 | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
-| **認証・権限** | `CREATE / DROP ROLE`、`GRANT`、`REVOKE`、`CREATE / DROP TOKEN`、`CREATE / ALTER / DROP TOKEN ISSUER` | DDL と同じく DML と同一トランザクション不可 | [認証と権限](security.ja.md) |
-| **運用制御** | `PAUSE / RESUME / CANCEL JOB`、`CANCEL QUERY` | 単独実行（トランザクション外） | [ジョブ](schema-changes.ja.md#ジョブ)、[`system.queries` と `CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query) |
-| **トランザクション制御** | `BEGIN [FOR TENANT ...]`、`COMMIT`、`ROLLBACK` | CLI 等での対話型トランザクション制御用（`ExecuteTx` の `SqlStep` には書けない） | [テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md) |
+| **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | トランザクションに書ける。トランザクションの外でも実行できる | [SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
+| **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`（`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む）、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクションに書ける | [`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
+| **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`DELETE FROM dead_letters()`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上 | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
+| **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)） | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
+| **認証・権限** | `CREATE / DROP ROLE`、`GRANT`、`REVOKE`、`CREATE / DROP TOKEN`、`CREATE / ALTER / DROP TOKEN ISSUER` | DDL と同じ | [認証と権限](security.ja.md) |
+| **運用制御** | `PAUSE / RESUME / KILL JOB`、`PAUSE / RESUME CONSUMER`、`KILL QUERY`、`ALTER CLUSTER` | トランザクションに書けない（[文の送り方](#文の送り方)） | [状態と操作](jobs.ja.md#状態と操作)、[一時停止](consumers.ja.md#一時停止)、[`system.queries` と `KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| **トランザクション制御** | `BEGIN [FOR TENANT ...]`、`COMMIT`、`ROLLBACK` | `osmia sql` が解釈する。サーバーに送る文には書けない | [テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md) |
+
+### 文の送り方
+
+文の区分ごとに、送れる RPC が決まっている（[gRPC サービス定義](api.ja.md#grpc-サービス定義)）。
+
+| 区分 | `Query` | `ExecuteTx`、`Transaction` | `Control` |
+| --- | --- | --- | --- |
+| クエリ | 送れる | 送れる | 送れない |
+| テーブル DML、Stream / Consumer 操作、DDL、認証・権限 | 送れない | 送れる | 送れない |
+| 運用制御 | 送れない | 送れない | 送れる |
+
+* 送れない組み合わせは、エラー（`INVALID_REQUEST`）とする。
+* 運用制御の文は、トランザクションではない。実行した時点で効き、取り消せない。
+* `Control` には、1 つの文だけを送る。テナント ID と冪等キーは、持たない。
+* `Control` の結果が分からない場合は、公式 SDK は、自動ではやり直さない。呼び出し側が、システムビューで状態を確かめる。
 
 ## SQL のスコープ
 
@@ -32,19 +79,80 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 | `WITH`（共通テーブル式） | 再帰しないものだけを採用。木構造は、経路を列に持つ（materialized path）などの設計で表す |
 | `UNION` / `UNION ALL`、`INSERT ... SELECT`、`RETURNING`（`INSERT`、`UPDATE`、`DELETE`） | 採用 |
 | upsert（`INSERT ... ON CONFLICT`） | 採用（下記） |
-| `EXPLAIN` | 採用。使う索引に加えて、競合の判定に含まれる、読んだ範囲も表示する（[競合の条件](transactions.ja.md#競合の条件)） |
+| `EXPLAIN` | 採用（[`EXPLAIN`](#explain)） |
 | ウィンドウ関数、再帰する `WITH`、`MERGE` | 持たない |
 | `UPDATE ... FROM`、`DELETE ... USING` | 持たない。サブクエリで書く |
 | `SELECT ... FOR UPDATE` / `SKIP LOCKED` | 持たない。Serializable なのでロックは要らず、キューは Stream で作る |
 | ビュー、トリガー、ストアドプロシージャ、ユーザー定義関数、一時テーブル、シーケンス | 持たない。トリガーの役目は `EMIT` と Consumer が担い、ロジックはアプリに置く |
 | 外部キー | 持たない（[外部キー](tables.ja.md#外部キー)） |
-| 塊に分けて実行する、原子的でない更新と削除 | 持たない。[トランザクションの上限](limits.ja.md#大きさと時間の上限)を超える量は、`WHERE id IN (SELECT id FROM ... LIMIT n)` のように対象を絞った文を繰り返す |
+| 塊に分けて実行する、原子的でない更新、削除、挿入 | 採用。`UPDATE`、`DELETE`、`INSERT ... SELECT` に `IN BACKGROUND` を付ける（[バックグラウンドの `UPDATE` と `DELETE`](jobs.ja.md#バックグラウンドの-update-と-delete)、[バックグラウンドの `INSERT ... SELECT`](jobs.ja.md#バックグラウンドの-insert--select)） |
 
 ## 実行規則
 
 * `JOIN` は書いた順に結合する。コストに基づいて結合順を並べ替えるオプティマイザは持たず、索引は自動で選ぶ。実行計画を予測できるようにするためである。結合するテーブルの数に上限は設けない。
 * パラメータは `?` で位置指定する。
 * 1 つの `SqlStep` には 1 つの文だけを書ける。1 つの文字列に複数の文は書けない。
+* 句に書く値は式であり、型の規則に従う。文字列リテラルは、句が期待する型のリテラルとして扱う（[定数リテラルの型](types.ja.md#定数リテラルの型)）。
+
+## `EXPLAIN`
+
+```sql
+EXPLAIN <文>;
+```
+
+```sql
+EXPLAIN SELECT * FROM invoices WHERE status = ? ORDER BY id DESC;
+EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
+```
+
+`EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使う索引と、競合の判定に入る、読む範囲が分かる（[競合の条件](transactions.ja.md#競合の条件)）。
+
+* クエリ、テーブル DML、Stream / Consumer 操作の文に付けられる（[文の一覧](#文の一覧)）。DDL、認証・権限の文、運用制御の文には、付けられない。
+* 文は、実行しない。そのため、どの文に付けても、クエリとして扱う。`Query` でも送れる（[文の送り方](#文の送り方)）。
+* パラメータは、元の文と同じように渡す。必要な権限は、元の文と同じである。
+* 文が読むテーブルと Stream ごとに、1 行を返す。行は、対象が文に現れる順に並ぶ。サブクエリと `WITH` が読む対象も、含める。
+* 行にするのは、テーブルと、`FROM <stream>` の読み取りである。それ以外の読み取りは、行にしない。`dead_letters()`、`scheduled_events()`、システムビュー、`unnest` が、これに当たる。
+* 走査しない読み取りも、行にしない。`INSERT` が、キーがまだないことを読んだとみなす場合などである。
+* 行にする読み取りがない文では、0 行を返す。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `object_type` | `STRING` | `'TABLE'` または `'STREAM'` |
+| `schema_name` | `STRING` | 対象の名前空間 |
+| `object_name` | `STRING` | 対象の名前 |
+| `index_name` | `Nullable(STRING)` | 読むのに使う索引の名前。主キーで読む場合と、Stream では `NULL` |
+| `range_columns` | `Array(STRING)` | 読む範囲を狭めている列の並び。空の配列は、条件によって範囲が狭まっていないことを表す |
+
+* テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`index_name` の索引か、主キーである。
+* Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。
+* トランザクションのテナント ID による絞り込みは、`range_columns` に含めない。その絞り込みは、常に働く（[競合の条件](transactions.ja.md#競合の条件)）。
+
+## 文の結果
+
+* 各文は、件数を 1 つ返す。行を返す文は、行も返す。
+* トランザクションでは、件数を `StepResult` の `count` で返し、行を `rows` で返す（[API](api.ja.md#grpc-サービス定義)）。`Query` RPC は、行だけを返す。`Control` RPC は、どちらも返さない。
+
+| 文 | 件数 | 行 |
+| --- | --- | --- |
+| `SELECT`、`EXPLAIN` | 返した行の数 | 結果の行 |
+| `INSERT` | 挿入した行と、更新した行の合計。`DO NOTHING` で無視した行は数えない（[upsert](#upsert)） | `RETURNING` の行 |
+| `UPDATE` | `WHERE` に一致した行の数。値が変わらなかった行も数える | `RETURNING` の行 |
+| `DELETE` | 消した行の数。`dead_letters()` では、消したイベントの数 | `RETURNING` の行 |
+| `EMIT` | 出したイベントの数。`ON CONFLICT IGNORE` で出さなかったものは数えない | `RETURNING` の行 |
+| `CANCEL` | 取り消したイベントの数（0 または 1） | なし |
+| `REDRIVE CONSUMER` | DLQ から戻したイベントの数 | なし |
+| 上記以外（`ACK` / `NAK` / `TERM`、`SEEK`、`TRUNCATE`、`PURGE TENANT`、DDL、認証・権限、運用制御） | 持たない。0 を返す | なし。ただし、次の 2 つは行を 1 つ返す。`IN BACKGROUND` を付けた DDL は、`job_id`（`UUID`）の列を返す（[登録](jobs.ja.md#登録)）。`CREATE TOKEN` は、`token`（`STRING`）の列を返す（[DB が発行するトークン](security.ja.md#db-が発行するトークン)） |
+
+* `IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` は、件数を持たない。`job_id`（`UUID`）の列を持つ行を 1 つ返す（[登録](jobs.ja.md#登録)）。
+* `UPDATE` では、値が変わらなかった行も数える。`WHERE version = ?` のような条件で更新できたかどうかを、件数で確かめられるようにするためである。
+
+### `assert`
+
+* `assert` は、文の件数に付ける条件である。条件は `count_eq`（ちょうど n）、`count_min`（n 以上）、`count_max`（n 以下）のどれか 1 つとする。
+* `assert` は、文を実行した時点の件数で判定する。
+* 件数が条件を満たさなければ、トランザクション全体をアボートする（`ASSERTION_FAILED`）。
+* 件数を持たない文に `assert` を付けた場合は、エラー（`INVALID_REQUEST`）とする。
+* `assert` は、一括トランザクションでも対話型トランザクションでも使える。構造化 `EmitMutation` と `Settlement` には付けられない。
 
 ## upsert
 
@@ -57,5 +165,5 @@ RETURNING value;
 * 構文は `ON CONFLICT (<列>) DO NOTHING` および `ON CONFLICT (<列>) DO UPDATE SET ... [WHERE ...]` とする。挿入しようとした値は `excluded.<列>` で参照する。
 * `TENANT BY` を宣言したテーブルでは、`ON CONFLICT (<列>)` にテナントキーの列は含めず、主キーやユニーク制約で宣言した列を書く。
 * 衝突を判定する列は、`DO NOTHING` のときだけ省略できる。省略すると、どのユニーク制約で衝突しても無視する。
-* 1 つの `INSERT` 文の中で同じキーの行を複数回更新しようとした場合は、エラーとする。
-* 返す件数は、挿入した行と更新した行の合計とする。`DO NOTHING` で無視した行は数えない。
+* 1 つの `INSERT` 文の中で同じキーの行を複数回更新しようとした場合は、エラー（`INVALID_REQUEST`）とする。
+* 返す件数は、[文の結果](#文の結果)にある。

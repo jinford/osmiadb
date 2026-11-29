@@ -11,12 +11,17 @@
 | コマンド | 用途 | 仕様 |
 | --- | --- | --- |
 | `osmia sql` | SQL の対話実行および非対話実行 | [`osmia sql`](#osmia-sql) |
-| `osmia jobs` | バックグラウンド DDL ジョブの一覧表示 | [ジョブ](schema-changes.ja.md#ジョブ) |
-| `osmia jobs wait <id>` | ジョブの進み具合を表示しながら完了を待つ | [ジョブ](schema-changes.ja.md#ジョブ) |
+| `osmia migrate up` | 未適用のマイグレーションを適用する | [`osmia migrate up`](migrations.ja.md#osmia-migrate-up) |
+| `osmia migrate status` | マイグレーションの状態と、定義のずれを表示する | [`osmia migrate status`](migrations.ja.md#osmia-migrate-status) |
+| `osmia schema inspect` | DB の定義を、スキーマの宣言の形で出力する | [`osmia schema inspect`](migrations.ja.md#osmia-schema-inspect) |
+| `osmia jobs` | ジョブの一覧表示 | [ジョブ](jobs.ja.md) |
+| `osmia jobs wait <id>` | ジョブの進み具合を表示しながら完了を待つ | [ジョブ](jobs.ja.md) |
 | `osmia dlq redrive <consumer>` | DLQ のイベントを対象確認のうえ分割して再投入する | [再投入](consumers.ja.md#再投入) |
-| `osmia cluster add <node-id> <raft-addr>` | 高可用性クラスタへノードを追加する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| `osmia dlq delete <consumer>` | DLQ のイベントを対象確認のうえ分割して消す | [削除](consumers.ja.md#削除) |
+| `osmia cluster add <node-id> <raft-address>` | 高可用性クラスタへノードを追加する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | `osmia cluster remove <node-id>` | 高可用性クラスタからノードを削除する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | `osmia cluster transfer-leader <node-id>` | リーダー権限を指定ノードへ移譲する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| `osmia finalize` | 互換モードから新しいディスクフォーマットへ切り替える | [アップグレード](operations.ja.md#アップグレード) |
 
 ### ローカル操作コマンド
 
@@ -26,12 +31,24 @@
 | --- | --- | --- | --- |
 | `osmia status` | 稼働中・停止中どちらも可 | ディスクフォーマット、finalize 状態、戻せるリリースを表示する | [アップグレード](operations.ja.md#アップグレード) |
 | `osmia upgrade-check` | 停止中（またはコピー先） | データを変えずに新しいバイナリへの移行可否を検証する | [アップグレード](operations.ja.md#アップグレード) |
-| `osmia finalize` | 稼働中または停止中 | 互換モードから新しいディスクフォーマットへ切り替える | [アップグレード](operations.ja.md#アップグレード) |
 | `osmia restore` | 新規ディレクトリへ復元 | バックアップから任意の時点へ復元する | [バックアップと復元](operations.ja.md#バックアップと復元) |
 | `osmia create-admin-token` | 停止必須 | 紛失時に新しい `admin` トークンを発行する | [最初の管理者](security.ja.md#最初の管理者) |
 | `osmia cluster force-single` | 停止必須 | 過半数喪失時に生き残ったノードを単一ノードへ切り戻す | [過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧) |
 
-* 論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理スナップショットと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。
+* 論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理スナップショットと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。`osmia schema inspect` が出力するのは、定義だけである。行とイベントは、出力しない。
+
+### ファイルだけを使うコマンド
+
+サーバーにも、データディレクトリにも、触れない。同じバイナリの中のエンジンを、メモリだけで動かす（[全体の形](migrations.ja.md#全体の形)）。
+
+| コマンド | 用途 | 仕様 |
+| --- | --- | --- |
+| `osmia migrate diff <名前>` | スキーマの宣言との差から、マイグレーションのファイルを書く | [`osmia migrate diff`](migrations.ja.md#osmia-migrate-diff) |
+| `osmia migrate new <名前>` | 手で書くための、空のファイルを作る | [手で書くファイル](migrations.ja.md#手で書くファイル) |
+| `osmia migrate rebase <版>...` | ファイルの版を付け直し、最後に移す | [`osmia migrate rebase`](migrations.ja.md#osmia-migrate-rebase) |
+| `osmia migrate validate` | ファイルが空の DB に適用でき、結果が宣言と同じであることを確かめる | [`osmia migrate validate`](migrations.ja.md#osmia-migrate-validate) |
+
+* これらのコマンドは、リモート操作コマンド共通のオプションも、ローカル操作コマンド共通のオプションも、使わない。
 
 ## 共通オプションと環境変数
 
@@ -69,12 +86,13 @@ osmia sql -f schema.sql
 
 * **対話モード：** 引数なしで端末に接続しているときに起動する。`BEGIN [FOR TENANT '...']`、`COMMIT`、`ROLLBACK` で対話型トランザクションを操作できる。途中で終了または切断した場合は、未コミットのトランザクションをロールバックする。
 * **非対話モード：** `-c "<SQL>"`、`-f <ファイル>`、または標準入力から SQL を読み込んで実行する。文の途中で失敗した場合は即座に非ゼロで終了する。
+* **運用制御の文：** `Control` で送る（[文の送り方](sql.ja.md#文の送り方)）。トランザクションの中（`BEGIN` の後）には、書けない。
 * **出力形式：** `--format table` は人向けの表形式、`--format json` は 1 行 1 レコードの JSON Lines 形式で標準出力へ書き出す。エラーや進捗表示は標準エラー出力へ書く。
 
 ## 安全規則と終了コード
 
-* 影響が大きい対人操作（`osmia dlq redrive`、`osmia finalize`、`osmia cluster force-single`）は、対象や影響内容を表示して確認プロンプトを求める。
-* `--dry-run` に対応するコマンド（`osmia dlq redrive` など）は、対象件数と内訳を表示するだけで実行せずに終了する。
+* 影響が大きい対人操作（`osmia dlq redrive`、`osmia dlq delete`、`osmia finalize`、`osmia cluster force-single`）は、対象や影響内容を表示して確認プロンプトを求める。
+* `--dry-run` に対応するコマンド（`osmia dlq redrive`、`osmia dlq delete`）は、対象件数と内訳を表示するだけで実行せずに終了する。`osmia migrate up` の `--dry-run` は、実行して取り消す（[`osmia migrate up`](migrations.ja.md#osmia-migrate-up)）。
 * 非対話環境（スクリプトや CI）では確認プロンプトを自動で承認せずエラー終了する。確認を省略する場合は `--yes` を明示する。
 * 終了コードは次のとおりとする。
 
