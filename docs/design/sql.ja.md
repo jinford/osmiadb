@@ -1,6 +1,6 @@
 # SQL
 
-この文書は、OsmiaDB の SQL の構文の記法、字句規則、書ける文の全体像、標準 SQL のスコープ、実行規則、文の結果と `assert`、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
+この文書は、OsmiaDB の SQL の構文の記法、字句規則、書ける文の全体像と送り方、標準 SQL のスコープ、実行規則、文の結果と `assert`、および `upsert` を定める。各機能の構文の詳細は、それぞれの仕様書にある。
 
 ## 構文の記法
 
@@ -40,13 +40,28 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 
 | 区分 | 主な文 | トランザクションでの扱い | 仕様の正本 |
 | --- | --- | --- | --- |
-| **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | `Query` RPC・トランザクションの両方で実行可 | [SQL のスコープ](#sql-のスコープ)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
+| **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | トランザクションに書ける。トランザクションの外でも実行できる | [SQL のスコープ](#sql-のスコープ)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
 | **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`（どちらも `IN BACKGROUND` を含む）、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクションに書ける | [`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`DELETE FROM dead_letters()`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上 | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
 | **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)） | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
 | **認証・権限** | `CREATE / DROP ROLE`、`GRANT`、`REVOKE`、`CREATE / DROP TOKEN`、`CREATE / ALTER / DROP TOKEN ISSUER` | DDL と同じ | [認証と権限](security.ja.md) |
-| **運用制御** | `PAUSE / RESUME / CANCEL JOB`、`CANCEL QUERY`、`ALTER CLUSTER` | 単独実行（トランザクション外） | [状態と操作](jobs.ja.md#状態と操作)、[`system.queries` と `CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| **運用制御** | `PAUSE / RESUME / KILL JOB`、`KILL QUERY`、`ALTER CLUSTER` | トランザクションに書けない（[文の送り方](#文の送り方)） | [状態と操作](jobs.ja.md#状態と操作)、[`system.queries` と `KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | **トランザクション制御** | `BEGIN [FOR TENANT ...]`、`COMMIT`、`ROLLBACK` | `osmia sql` が解釈する。サーバーに送る文には書けない | [テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md) |
+
+### 文の送り方
+
+文の区分ごとに、送れる RPC が決まっている（[gRPC サービス定義](api.ja.md#grpc-サービス定義)）。
+
+| 区分 | `Query` | `ExecuteTx`、`Transaction` | `Control` |
+| --- | --- | --- | --- |
+| クエリ | 送れる | 送れる | 送れない |
+| テーブル DML、Stream / Consumer 操作、DDL、認証・権限 | 送れない | 送れる | 送れない |
+| 運用制御 | 送れない | 送れない | 送れる |
+
+* 送れない組み合わせは、エラー（`INVALID_REQUEST`）とする。
+* 運用制御の文は、トランザクションではない。実行した時点で効き、取り消せない。
+* `Control` には、1 つの文だけを送る。テナント ID と冪等キーは、持たない。
+* `Control` の結果が分からない場合は、公式 SDK は、自動ではやり直さない。呼び出し側が、システムビューで状態を確かめる。
 
 ## SQL のスコープ
 
@@ -82,7 +97,7 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 ## 文の結果
 
 * 各文は、件数を 1 つ返す。行を返す文は、行も返す。
-* トランザクションでは、件数を `StepResult` の `count` で返し、行を `rows` で返す（[API](api.ja.md#grpc-サービス定義)）。`Query` RPC は、行だけを返す。
+* トランザクションでは、件数を `StepResult` の `count` で返し、行を `rows` で返す（[API](api.ja.md#grpc-サービス定義)）。`Query` RPC は、行だけを返す。`Control` RPC は、どちらも返さない。
 
 | 文 | 件数 | 行 |
 | --- | --- | --- |

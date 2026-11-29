@@ -70,7 +70,7 @@ osmia finalize
 ```
 
 * `<式>` は、ノード ID と、ノード間通信のアドレスを表す `STRING` の式である。
-* これらの文は、`admin` のロールを持つ認証情報だけが実行できる。トランザクションの外で、単独で実行する。
+* これらの文は、`admin` のロールを持つ認証情報だけが実行できる。運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。
 * `osmia cluster add`、`osmia cluster remove`、`osmia cluster transfer-leader`、`osmia finalize` は、それぞれ上の文を実行する。
 * `ALTER CLUSTER FINALIZE UPGRADE` は、新しいディスクフォーマットへ切り替える（[アップグレード](operations.ja.md#アップグレード)）。すべてのノードが新しいバイナリで動いているときだけ成功する。そうでなければ、エラー（`INVALID_STATE`）とする。
 

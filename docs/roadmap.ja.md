@@ -9,7 +9,7 @@
 ## Milestone 2：リレーショナルState（KV投影）＋ 最小SQL ＋ Stream追記セグメント
 
 * OSS SQLパーサの拡張、型の体系、PK・複合セカンダリ索引・ユニーク制約・`CHECK` 制約、オンラインのスキーマ変更（トランザクションの中の DDL を含む）とジョブ（DML のジョブを含む）、upsert、名前空間、`TENANT BY`、自動採番・`last_insert_value`・ID生成関数。
-* `CREATE STREAM` / `CONSUMER`、`EMIT` 文、gRPC `ExecuteTx`（一括トランザクション＋構造化 `EMIT`＋冪等キー＋テナント ID の指定）。
+* `CREATE STREAM` / `CONSUMER`、`EMIT` 文、gRPC `ExecuteTx`（一括トランザクション＋構造化 `EMIT`＋冪等キー＋テナント ID の指定）、gRPC `Control`（運用制御の文）。
 
 ## Milestone 3：Consumerランタイム・公平スケジューラ・運用基盤
 

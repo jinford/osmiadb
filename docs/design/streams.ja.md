@@ -109,7 +109,7 @@ EMIT INTO <stream>
 | 句 | 必須か | 内容 |
 | --- | --- | --- |
 | `TYPE` | 必須 | 出来事の種類 |
-| `TENANT` | 任意 | テナント ID。テナント ID を指定したトランザクションでは、省略するとその値が使われ、別の値を書くとエラー（`TENANT_MISMATCH`）とする。指定していないトランザクションで省略すると、イベントはテナントなしになる |
+| `TENANT` | 任意 | テナント ID。省略したときの値、別の値を書いたときのエラー、要る権限は、[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある |
 | `ORDERING KEY` | 任意 | 順序キー |
 | `HEADERS` | 任意 | ヘッダ。名前は文字列リテラルで書き、値は `STRING` の式で書く |
 | `PAYLOAD` | 必須 | イベントの本体。`BYTES` の式。`STRING` や `JSON` を渡す場合は `CAST(... AS BYTES)` で明示的に変換する |
@@ -166,7 +166,7 @@ CANCEL FROM payment_timers FOR TENANT 'tenant_42' NAMED 'order:123:expire';
 * `CANCEL` は、名前を指定して、まだ見えていないイベントを取り消す DML である。
 * 取り消せるのは、`VISIBLE AT` と `NAMED` を指定して `EMIT` し、まだ見えていないイベントだけである。
 * `FOR TENANT` の値が `NULL` の場合は、エラー（`INVALID_VALUE`）とする。句を省略した場合と同じには扱わない。
-* テナント ID を指定したトランザクションでは、`FOR TENANT` 句を省略するとトランザクションの値が使われ、別の値を書くとエラー（`TENANT_MISMATCH`）とする。テナント ID を指定していないトランザクションで `FOR TENANT` 句を指定するには、`CROSS TENANT` の権限が必要である（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。
+* `FOR TENANT` 句を省略したときの対象、別の値を書いたときのエラー、要る権限は、[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある。
 * 取り消した件数を返す（[文の結果](sql.ja.md#文の結果)）。件数を条件にアボートしたい場合は [`assert`](sql.ja.md#assert) を使う。
 * 取り消せるのは、イベントの `visible_at` が、`CANCEL` したトランザクションのコミット時刻より後の場合である。`visible_at` がコミット時刻以前の場合は、イベントはすでに見えており、取り消せない。
 * 時刻の変更は、同じトランザクションで `CANCEL` と `EMIT` を行うことで表す。
@@ -207,7 +207,7 @@ ORDER BY e.seq;
 * Stream と Consumer への操作（`EMIT`、`CANCEL`、決着、`REDRIVE`、`DELETE FROM dead_letters()`、`SEEK`、`TRUNCATE STREAM`、`PURGE TENANT`）の結果は、コミットのときに効く。同じトランザクションの中の読み取りには現れない。イベントの `seq`、`emitted_at`、`visible_at` が、コミットのときに決まるためである。
 * ただし、`NAMED` の衝突の判定と `CANCEL` の対象には、同じトランザクションで `EMIT` したイベントを含める。
 * `dead_letters()` は上の列に加えて DLQ 固有の列を返す（[DLQ のイベントの列](consumers.ja.md#dlq-のイベントの列)）。
-* テナント ID を指定したトランザクションでは、そのテナントのイベントだけが見える。指定していない場合は、すべてのイベントが見える（`CROSS TENANT SELECT` の権限が必要。[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)）。
+* テナント ID を指定したトランザクションでは、そのテナントのイベントだけが見える。指定していない場合は、すべてのイベントが対象になる。要る権限は、[テナント ID を指定していないトランザクションの文](tenants.ja.md#テナント-id-を指定していないトランザクションの文)にある。
 * 並び順は保証しない。順番に読むときは `ORDER BY seq` を書く。
 * `seq`、`emitted_at`、`tenant` の範囲を条件に書くと、読む範囲が、その範囲に狭まる。それ以外の条件だけでは、Stream の全体が読む範囲になる。読む範囲は、競合の判定にも使う（[競合の条件](transactions.ja.md#競合の条件)）。
 * `'WORKQUEUE'` の Stream では、まだ消費されていないイベントだけが見える。

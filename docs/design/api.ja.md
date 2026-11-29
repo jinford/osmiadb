@@ -13,9 +13,10 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
 3. **Consumer の購読専用ストリーム：**
    Consumer の購読は同一 gRPC サービス上の双方向ストリーム `Consume` で提供する。HTTP/2 の多重化により 1 本の TCP 接続で複数の Consumer を並列に処理でき、クライアントが送るクレジットで配信量を制御する。公式 SDK は処理中の自動リース延長（`EXTEND`）と Graceful Shutdown を標準提供する。
 4. **読み取り専用 RPC、HTTP/JSON の対応範囲、認証：**
-   * `Query` RPC で実行できるのは読み取り専用文（`SELECT` と `EXPLAIN`）のみとする。書き込みや DDL を渡した場合はエラー（`INVALID_REQUEST`）とする。
-   * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
+   * `Query` RPC は、読み取り専用である。どの文をどの RPC で送れるかは、[文の送り方](sql.ja.md#文の送り方)にある。
+   * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
    * 認証トークンは gRPC メタデータまたは HTTP ヘッダの `Authorization: Bearer <token>` で渡す（[認証の方式](security.ja.md#認証の方式)）。
+   * リクエストには、`traceparent` ヘッダ（W3C Trace Context）を付けられる（[エラーとログの突き合わせ](errors-and-logs.ja.md#エラーとログの突き合わせ)）。
 
 ## gRPC サービス定義
 
@@ -43,6 +44,9 @@ service DatabaseService {
 
   // トランザクション外の決着（1件または複数件の Ack / Nak / Term / Extend）
   rpc Settle(SettleRequest) returns (SettleResponse);
+
+  // 運用制御の文（トランザクションではない。1 つの文だけを送る）
+  rpc Control(ControlRequest) returns (ControlResponse);
 
   // サーバーのバージョンと、使える機能のレベル（operations.ja.md の「アップグレード」）
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
@@ -262,6 +266,13 @@ message SettleResult {
   string error_reason = 2;             // 成功なら空。失敗時は RECEIPT_INVALID 等
 }
 
+message ControlRequest {
+  string sql = 1;
+  repeated Value params = 2;
+}
+
+message ControlResponse {}
+
 message ConsumeRequest {
   oneof action {
     SubscribeInit init = 1;      // ストリームの最初に 1 回だけ送る
@@ -357,6 +368,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * 1 つの `reason` は、常に同じ gRPC コードで返す。対応はこの表だけに書く。他の仕様書は、エラーを `reason` で示す。
 * `reason` は、呼び出し側の対処が変わる単位で分ける。プログラムを直すしかない誤り（書き方、型、定義）は少数の `reason` にまとめ、細目は `message` と `metadata` で伝える。
 * `reason` と `metadata` の項目は、利用者がプログラムで分岐に使える。追加はするが、意味の変更、削除、分割はしない（[互換性](operations.ja.md#互換性)）。`message` は人が読むための文であり、変わることがある。
+* `message` の規則と、エラーの大きさの上限は、[エラーの規則](errors-and-logs.ja.md#エラーの規則)にある。
 * 各仕様書が「できない」「使えない」「書けない」と定めたことを、文やリクエストに書いた場合は、`INVALID_REQUEST` を返す。別の `reason` を返す場合は、その場所に書く。
 
 | `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し |
@@ -365,7 +377,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `NOT_LEADER` | `UNAVAILABLE` | フォロワーにリクエストが届いた。`metadata` にリーダーのアドレスを含める | 自動でやり直す |
 | `LEADER_UNAVAILABLE` | `UNAVAILABLE` | 起動中、停止中、またはリーダーがいない | 自動でやり直す |
 | `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | コミットされたかどうか分からない | `idempotency_key` があればやり直す。なければアプリに返す |
-| `QUERY_CANCELLED` | `CANCELLED` | [`CANCEL QUERY`](system-views.ja.md#systemqueries-と-cancel-query) により中断された | やり直さない |
+| `QUERY_KILLED` | `CANCELLED` | [`KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query) により強制終了された | やり直さない |
 | `ASSERTION_FAILED` | `FAILED_PRECONDITION` | 文の件数が `assert` の条件を満たさなかった（[`assert`](sql.ja.md#assert)） | やり直さない |
 | `RECEIPT_INVALID` | `FAILED_PRECONDITION` | `receipt` が無効である（[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)） | やり直さない |
 | `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | 記録済みの冪等キーで、中身の違うリクエストが届いた（[冪等キー](transactions.ja.md#冪等キーidempotency_key)） | やり直さない |
@@ -380,7 +392,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `OBJECT_NOT_FOUND` | `NOT_FOUND` | 指定したオブジェクトが存在しない | やり直さない |
 | `SQL_SYNTAX` | `INVALID_ARGUMENT` | SQL が文法に合わない | やり直さない |
 | `TYPE_MISMATCH` | `INVALID_ARGUMENT` | 型が合わない（[暗黙の型変換の禁止](types.ja.md#暗黙の型変換の禁止)） | やり直さない |
-| `TENANT_MISMATCH` | `INVALID_ARGUMENT` | テナント ID が、トランザクションに指定した値と食い違う（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)） | やり直さない |
+| `TENANT_MISMATCH` | `INVALID_ARGUMENT` | リクエストの中の値が、トランザクションのテナント ID と食い違う（[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)） | やり直さない |
 | `INVALID_REQUEST` | `INVALID_ARGUMENT` | 文やリクエストの組み立てが規則に反する。例：主キーのないテーブルの定義、知らない設定項目、`Query` に渡した書き込みの文 | やり直さない |
 | `INVALID_VALUE` | `INVALID_ARGUMENT` | 値が、型の書式、名前の規則、形式の上限に合わない。例：`UUID` の書式の誤り、不正な JSON、存在しない日付、長すぎる名前 | やり直さない |
 | `VALUE_OUT_OF_RANGE` | `OUT_OF_RANGE` | 演算や変換の結果が、型の範囲や桁に収まらない | やり直さない |

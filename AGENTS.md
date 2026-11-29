@@ -20,3 +20,20 @@
 * Write all other files in English, except Japanese versions. A Japanese version has `.ja` before the file extension, such as `README.ja.md`. Also write commit messages, issues, and pull requests in English.
 * When a file has both an English version and a Japanese version, change both in the same change. Translate sentence by sentence, so that each Japanese sentence matches one English sentence.
 * Use simple English. Write short sentences. Put one statement in each sentence. Use the same term for the same thing every time.
+
+## Rules for errors and logs
+
+The behavior of errors and logs is in `docs/design/errors-and-logs.ja.md`. The rules below are for the people and agents who write the code and the specification.
+
+* Do not ignore a failure. Handle it, return it to the caller, or stop the process. A log line does not handle a failure.
+* Test the failure paths in the same way as the success paths.
+* Every `reason` has a test that causes it.
+* When a feature depends on something outside the DB (disk, network, object storage, clock), write what happens when that thing fails. Write it in the same specification.
+* Before you add an error, check these points in order.
+  1. Can an existing `reason` express it?
+  2. Is it safe to send the request again? Choose one answer: the request did not run, the result is unknown, or a second run gives the same result.
+  3. Does `metadata` have all the information that a program needs to branch? A program must not need to parse `message`.
+  4. Can a test cause this failure? If not, do not add it.
+* Write `message` in this style. Say what failed and why. Include the kind and the name of the object, the position, the limit, and the actual size. If there is only one way to fix the problem, say it. Start with a lowercase letter. Do not end with a period.
+* Do not pass secrets or data values to the code that builds errors and logs. Do not rely on removing them later.
+* Decide the log level by what the operator must do.

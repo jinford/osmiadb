@@ -26,10 +26,10 @@ The documents here are the design specification. Each file is the specification 
 | [Streams](design/streams.ja.md) | `CREATE STREAM`, event structure, `EMIT`, scheduled events, `CANCEL`, and reading streams |
 | [Consumers](design/consumers.ja.md) | `CREATE CONSUMER`, filters, event states and `receipt`, delivery and ordering, `ACK` / `NAK` / `TERM`, the DLQ, `REDRIVE` and deletion, and `SEEK` |
 | [Types](design/types.ja.md) | The type system, `NULL`, literals, `CAST`, and rules for each type |
-| [Expressions and functions](design/expressions.ja.md) | Operators, conditional expressions, built-in scalar, aggregate, and table-valued functions |
-| [SQL](design/sql.ja.md) | Syntax notation, lexical rules, list of SQL statements (including extensions), SQL scope, execution rules, statement results and `assert`, and upsert |
+| [Expressions and functions](design/expressions.ja.md) | Operators, conditional expressions, evaluation order, and built-in scalar, aggregate, and table-valued functions |
+| [SQL](design/sql.ja.md) | Syntax notation, lexical rules, list of SQL statements (including extensions) and how to send them, SQL scope, execution rules, statement results and `assert`, and upsert |
 | [Transactions](design/transactions.ja.md) | Serializable isolation, the two ways to send a transaction, conflicts, results, transaction time, and idempotency keys |
-| [Tenants](design/tenants.ja.md) | Tenant keys and tenant IDs, data with no tenant, rules for transactions, and `TRUNCATE` and `PURGE` |
+| [Tenants](design/tenants.ja.md) | Tenant keys and tenant IDs, data with no tenant, rules for transactions and credentials, and `TRUNCATE` and `PURGE` |
 | [Schema changes](design/schema-changes.ja.md) | DDL and transactions, online changes, converting column values, and drops |
 | [Jobs](design/jobs.ja.md) | Kinds of jobs, registration, background `UPDATE` and `DELETE`, states, and operations |
 | [API](design/api.ja.md) | The design of the gRPC API, the service definition, `tag`, Protobuf type representations, and errors |
@@ -37,10 +37,10 @@ The documents here are the design specification. Each file is the specification 
 | [Authentication and authorization](design/security.ja.md) | Tokens and JWTs, privileges, built-in roles, system view visibility, and auditing |
 | [Operations](design/operations.ja.md) | Startup and configuration, endpoints, metrics, logging, disks, backups, upgrades, and testing |
 | [CLI](design/cli.ja.md) | Subcommands, shared options and environment variables, `osmia sql`, `osmia migrate`, and safety rules |
-| [System views](design/system-views.ja.md) | Read-only views in the `system` namespace, `CANCEL QUERY`, and statement statistics |
+| [System views](design/system-views.ja.md) | Read-only views in the `system` namespace, `KILL QUERY`, and statement statistics |
 | [High availability](design/high-availability.ja.md) | Fault tolerance, Raft cluster setup, client routing, leader changes, read consistency, membership changes, and recovery |
 | [Limits and naming rules](design/limits.ja.md) | Size and time limits, error codes, ranges of setting values, type limits, and the characters allowed in names |
-| [Errors and logs](design/errors-and-logs.ja.md) | Channels for each kind of information, kinds of failure, when the process stops, rules for errors and logs, what they must not contain, and verification |
+| [Errors and logs](design/errors-and-logs.ja.md) | Channels for each kind of information, kinds of failure, when the process stops and how to recover, rules for errors, log lines and the list of events, audit lines, and what errors and logs must not contain |
 | [Internal architecture](design/architecture.ja.md) | Layers, storage, the delivery scheduler, snapshots, and invariants |
 
 ## Plans

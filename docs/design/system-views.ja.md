@@ -225,14 +225,14 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 | `kind` | `STRING` | `'DDL'` または `'DML'` |
 | `tenant` | `Nullable(STRING)` | 登録したトランザクションのテナント ID。指定していなければ `NULL` |
 | `statement` | `STRING` | 登録した文。DML のジョブでは、リテラルを `?` に置き換えた形にする（[文の形](#文の形)）。パラメータの値は、含めない |
-| `state` | `STRING` | `'RUNNING'`、`'PAUSED'`、`'SUCCEEDED'`、`'FAILED'`、`'CANCELLED'` |
+| `state` | `STRING` | `'RUNNING'`、`'PAUSED'`、`'SUCCEEDED'`、`'FAILED'`、`'KILLED'` |
 | `processed_rows` | `UINT64` | 処理済みの行数。DML のジョブでは、確定した塊が更新または削除した行の数 |
 | `started_at` | `TIMESTAMP` | 開始日時 |
 | `finished_at` | `Nullable(TIMESTAMP)` | 終了日時 |
 | `error` | `Nullable(STRING)` | 失敗時のエラー内容 |
 | `role_name` | `STRING` | 登録したロール |
 
-### `system.queries` と `CANCEL QUERY`
+### `system.queries` と `KILL QUERY`
 
 現在実行中の `Query`・一括トランザクション・対話型トランザクションごとに 1 行を返す。
 
@@ -248,23 +248,24 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 | `sql` | `STRING` | 実行中の SQL 文（一括の場合は先頭の文） |
 
 ```sql
-CANCEL QUERY <式>;
+KILL QUERY <式>;
 ```
 
 ```sql
 SELECT * FROM system.queries;
-CANCEL QUERY ?;
+KILL QUERY ?;
 ```
 
 * `<式>` は、実行 ID を表す `UUID` の式である。
-* `CANCEL QUERY` で、実行中の `Query` またはトランザクションを強制終了できる。終了されたクライアントには `QUERY_CANCELLED` を返し、トランザクションはアボートする。
-* 自分が開始したものだけが見えて強制終了できる。`admin` はすべてを見て強制終了でき、`monitor` はすべてを閲覧できる。
+* `KILL QUERY` は、運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。
+* `KILL QUERY` で、実行中の `Query` またはトランザクションを強制終了できる。終了されたクライアントには `QUERY_KILLED` を返し、トランザクションはアボートする。
+* 自分が開始したものだけが見えて強制終了できる。`admin` はすべてを見て強制終了でき、`monitor` はすべてを閲覧できる。見えないものを名指しした場合のエラーは、[トランザクションの外の RPC](tenants.ja.md#トランザクションの外の-rpc)にある。
 
 ## 文の統計
 
 ### `system.statement_stats`
 
-実行した SQL 文を集計して返す。`tag`、文の形、10 分の区切り、結果の組ごとに 1 行を返す。問い合わせの記録をログに出さない理由は、[伝える手段](errors-and-logs.ja.md#伝える手段)にある。
+実行した SQL 文を集計して返す。`tag`、文の形、10 分の区切り、結果の組ごとに 1 行を返す。SQL の文ごとの記録をログに出さない理由は、[伝える手段](errors-and-logs.ja.md#伝える手段)にある。
 
 このビューは、`admin` と `monitor` ロールだけが閲覧できる（[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)）。
 
@@ -300,7 +301,7 @@ GROUP BY fingerprint, statement, reason;
 
 ### 数え方
 
-* 対象は、`Query`、一括トランザクション、対話型トランザクションで実行した SQL 文である。構造化 `EmitMutation` と `Settlement` は、文ではないので数えない。
+* 対象は、`Query`、一括トランザクション、対話型トランザクションで実行した SQL 文である。構造化 `EmitMutation` と `Settlement` は、文ではないので数えない。`Control` で送った文も、数えない。
 * 一括トランザクションをサーバーが自動でやり直した場合は、やり直した実行も数える（[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)）。競合の多い文が、回数と時間に表れるようにするためである。
 * 実行時間は、サーバーが文の実行を始めてから終えるまでの時間である。コミットの時間は含まない。`Query` では、結果を返し終えるまでを含む。
 * 失敗として数えるのは、文の実行で起きた失敗だけである。コミットのときの失敗（`TX_CONFLICT` など）は、1 つの文に結び付かないので数えない。

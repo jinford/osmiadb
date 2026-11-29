@@ -179,5 +179,5 @@ DROP { SCHEMA | TABLE | STREAM | CONSUMER } [IF EXISTS] <名前> [CASCADE];
 | `DROP SCHEMA` | 中にテーブル、Stream、Consumer が残っていればエラーとする。空であれば削除する | 中のテーブル、Stream、Consumer のすべてを削除する |
 
 * 既定の名前空間 `public` と予約名前空間 `system` は削除できない。
-* 未完了のジョブ（[枠](jobs.ja.md#枠)）があるテーブルや名前空間に対する `DROP` は既定でエラー（`JOB_IN_PROGRESS`）とする。`CASCADE` を付けた場合は、未完了のジョブをキャンセルしてから削除する。
+* 未完了のジョブ（[枠](jobs.ja.md#枠)）があるテーブルや名前空間に対する `DROP` は既定でエラー（`JOB_IN_PROGRESS`）とする。`CASCADE` を付けた場合は、未完了のジョブを強制終了してから削除する。
 * 削除したものを取り消す仕組みは持たない。
