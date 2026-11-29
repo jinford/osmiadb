@@ -202,6 +202,11 @@ errors {
   retry: RETRY_WITH_NEW_TOKEN
 }
 errors {
+  code: UNIMPLEMENTED
+  situation: "The request uses a feature that this version does not build"
+  retry: RETRY_NEVER
+}
+errors {
   code: INTERNAL
   situation: "A defect in the DB"
   retry: RETRY_NEVER
