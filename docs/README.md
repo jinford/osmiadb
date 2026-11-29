@@ -4,6 +4,8 @@ English | [日本語](README.ja.md)
 
 The documents here are the design specification. Each file is the specification for its topic.
 
+Some tables are generated from definitions in the code. For these tables, the definitions are the specification ([Lists whose specification is the implementation](roadmap.ja.md#実装を正本にする一覧)).
+
 ## Language of the documents
 
 * For now, the design documents are written only in Japanese. A Japanese version is a file with `.ja` before the file extension, such as `guarantees.ja.md`. The Japanese versions are the specification.
