@@ -16,7 +16,6 @@ The documents here are the design specification. Each file is the specification 
 | [Guarantees](guarantees.ja.md) | What OsmiaDB guarantees, and the boundary with the application |
 | [Design principles](principles.ja.md) | The principles for making decisions on the specification and changes |
 | [Non-goals](non-goals.ja.md) | The areas OsmiaDB intentionally keeps out of scope |
-| [Glossary](glossary.ja.md) | The terms in the specification, and their English names |
 
 ## Design
 
