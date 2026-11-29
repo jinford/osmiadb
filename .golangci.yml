@@ -41,3 +41,8 @@ linters:
         linters:
           - forbidigo
         text: uuid\.New
+      # The clock of the operating system is the one place that reads it.
+      - path: internal/clock/clock\.go
+        linters:
+          - forbidigo
+        text: time\.Now

@@ -15,7 +15,7 @@ import (
 )
 
 // process is a process that a test started. The test observes it only through
-// its exit code and the lines that it writes to stderr.
+// its exit code and the lines that it writes to stdout and stderr.
 type process struct {
 	// dir is the working directory of the process. The test owns it. It holds
 	// the default data directory of osmia.
@@ -29,11 +29,12 @@ type process struct {
 	err    error
 
 	mu     sync.Mutex
-	stderr []stderrLine
+	stdout []outputLine
+	stderr []outputLine
 }
 
-// stderrLine is one line that a process wrote to stderr.
-type stderrLine struct {
+// outputLine is one line that a process wrote to stdout or stderr.
+type outputLine struct {
 	// text is the line as the process wrote it, without the line break.
 	text string
 	// fields is the line decoded as a JSON object. It is nil when the line is
@@ -67,6 +68,10 @@ func startProgram(t *testing.T, path string, args, env []string) *process {
 	cmd.Dir = p.dir
 	// A nil Env inherits the environment of the test run. An empty one does not.
 	cmd.Env = append([]string{}, env...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("connect to the stdout of %s: %v", path, err)
+	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		t.Fatalf("connect to the stderr of %s: %v", path, err)
@@ -75,28 +80,18 @@ func startProgram(t *testing.T, path string, args, env []string) *process {
 		t.Fatalf("start %s: %v", path, err)
 	}
 	p.proc = cmd.Process
-	go p.collect(cmd, stderr)
+	go p.collect(cmd, stdout, stderr)
 	t.Cleanup(func() { p.stop(t) })
 	return p
 }
 
-// collect reads stderr line by line until the process closes it, and then
-// waits for the process to exit.
-func (p *process) collect(cmd *exec.Cmd, stderr io.Reader) {
-	var readErr error
-	r := bufio.NewReader(stderr)
-	for {
-		b, err := r.ReadBytes('\n')
-		if len(b) > 0 {
-			p.addLine(bytes.TrimSuffix(b, []byte("\n")))
-		}
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				readErr = fmt.Errorf("read stderr: %w", err)
-			}
-			break
-		}
-	}
+// collect reads stdout and stderr line by line until the process closes
+// them, and then waits for the process to exit.
+func (p *process) collect(cmd *exec.Cmd, stdout, stderr io.Reader) {
+	errs := make(chan error, 2)
+	go func() { errs <- p.read(stdout, &p.stdout, "stdout") }()
+	go func() { errs <- p.read(stderr, &p.stderr, "stderr") }()
+	readErr := errors.Join(<-errs, <-errs)
 	waitErr := cmd.Wait()
 	if _, ok := errors.AsType[*exec.ExitError](waitErr); ok {
 		waitErr = nil
@@ -106,14 +101,31 @@ func (p *process) collect(cmd *exec.Cmd, stderr io.Reader) {
 	close(p.exited)
 }
 
-func (p *process) addLine(b []byte) {
-	l := stderrLine{text: string(b)}
+// read reads r line by line until it ends, and adds each line to lines.
+func (p *process) read(r io.Reader, lines *[]outputLine, name string) error {
+	br := bufio.NewReader(r)
+	for {
+		b, err := br.ReadBytes('\n')
+		if len(b) > 0 {
+			p.addLine(lines, bytes.TrimSuffix(b, []byte("\n")))
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read %s: %w", name, err)
+		}
+	}
+}
+
+func (p *process) addLine(lines *[]outputLine, b []byte) {
+	l := outputLine{text: string(b)}
 	if err := json.Unmarshal(b, &l.fields); err != nil {
 		l.fields = nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stderr = append(p.stderr, l)
+	*lines = append(*lines, l)
 }
 
 // wait waits for the process to exit, and returns its exit code. The exit code
@@ -127,12 +139,26 @@ func (p *process) wait(t *testing.T) int {
 	return p.state.ExitCode()
 }
 
+// stdoutLines returns the lines that the process has written to stdout so far.
+// After wait returns, they are all the lines.
+func (p *process) stdoutLines() []outputLine {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.stdout)
+}
+
 // stderrLines returns the lines that the process has written to stderr so far.
 // After wait returns, they are all the lines.
-func (p *process) stderrLines() []stderrLine {
+func (p *process) stderrLines() []outputLine {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.stderr)
+}
+
+// logLines returns the log lines that osmia has written so far. It is the
+// only function that knows to which stream osmia writes its log.
+func (p *process) logLines() []outputLine {
+	return p.stdoutLines()
 }
 
 // stop kills the process if it still runs, and waits for it to exit. When the
@@ -146,6 +172,9 @@ func (p *process) stop(t *testing.T) {
 		t.Errorf("observe the process: %v", p.err)
 	}
 	if t.Failed() {
+		for _, l := range p.stdoutLines() {
+			t.Logf("stdout: %s", l.text)
+		}
 		for _, l := range p.stderrLines() {
 			t.Logf("stderr: %s", l.text)
 		}
