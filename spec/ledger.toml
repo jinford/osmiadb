@@ -2,7 +2,9 @@
 # design documents, and keeps the mark of each item whose text did not change.
 #
 # Edit only the marks. An item has no mark, or exactly one of these keys:
-#   test = ["<import path>.<TestName>", ...]  conformance tests check the item
+#   test = ["<import path>.<TestName>", ...]  conformance tests check the item, or
+#                                            tools/defgen tests check a rule on the
+#                                            content of a definition file
 #   invariant = "TX-1"                       the verification harness checks it
 #   later = 3                                a later milestone builds its feature
 #   not_a_rule = "reason"                    "reason", "example", "pointer", or "reference"
@@ -3252,22 +3254,22 @@ text = 'リクエストから取った名前が長い場合は、切り詰めて
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', 'どの入り口でも同じに見せる']
 kind = 'list_item'
-hash = '57a5b92d6818'
-text = '同じ失敗は、gRPC、HTTP/JSON、公式 SDK、CLI のどこから見ても、同じ `reason` で見える。'
+hash = '53356d163ccd'
+text = '同じ失敗は、gRPC と HTTP/JSON のどちらから見ても、同じ `reason` で見える。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', 'どの入り口でも同じに見せる']
 kind = 'list_item'
-hash = 'aef78da07d6e'
-text = '公式 SDK は、`reason`、`metadata`、`message` を、その言語の標準のエラーの形で、欠かさずに渡す。`reason` を別の分類に置き換えない。'
+hash = 'c1946e45c0c8'
+text = '同じ失敗は、公式 SDK から見ても、同じ `reason` で見える。公式 SDK は、`reason`、`metadata`、`message` を、その言語の標準のエラーの形で、欠かさずに渡す。`reason` を別の分類に置き換えない。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', 'どの入り口でも同じに見せる']
 kind = 'list_item'
-hash = '967a79104ab2'
-text = 'CLI は、`reason` と `message` を表示する。'
+hash = 'f691a18168b0'
+text = '同じ失敗は、CLI から見ても、同じ `reason` で見える。CLI は、`reason` と `message` を表示する。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3308,8 +3310,8 @@ text = '`message` | 人が読むための、固定の英語の文。変わる値
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
-hash = 'ff33ac0522a1'
-text = '`category` | 監査イベントでは `audit`（監査）。それ以外の行は、持たない'
+hash = 'f2908c7da915'
+text = '`category` | 監査イベント以外の行は、持たない'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3324,6 +3326,13 @@ section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = 'e2663b64c350'
 text = 'その他 | `event` ごとのフィールド'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '行の形']
+kind = 'list_item'
+hash = 'eccc2956b44c'
+text = '監査イベントの行は、`category` に `audit` を持つ（監査）。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3434,8 +3443,15 @@ text = '`info` 以上の行の `event` は、次の表のどれかである。�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
-hash = 'c2e126975529'
-text = '`settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。'
+hash = 'f47d3e56e953'
+text = '`settings` は、有効な設定である。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = '05a594747ac1'
+text = '`settings` は、秘密の値（`--admin-token`）を含めない。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3455,8 +3471,15 @@ text = '`internal_error` と `bug_detected` の `error` は、内部の詳細を
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
-hash = '4b12c660e960'
-text = '`method` は、RPC の名前である。`kind` と `state` の値は、`system.jobs` の列と同じである。'
+hash = '6db67303d89a'
+text = '`method` は、RPC の名前である。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = 'a36970adb098'
+text = '`kind` と `state` の値は、`system.jobs` の列と同じである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -8145,8 +8168,36 @@ text = '`--backup-retention` の値は、`14 days` のように、`INTERVAL` の
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
-hash = '606c86de07f7'
-text = '`SIGTERM` を受けたら、新しいリクエストを断り、実行中のトランザクションを最大 25 秒待ち（一般的なコンテナ環境の停止猶予 30 秒に対して 5 秒の余裕を残す）、`Consume` ストリームを閉じてワーカーにつなぎ直させ、WAL を書き切ってから終了する。高可用性構成のリーダーは、可能ならフォロワーへリーダー権限を移譲してから終了する。'
+hash = '4814d0e9e481'
+text = '`SIGTERM` を受けたら、新しいリクエストを断ってから、終了する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = 'b0430e8a4d0c'
+text = '新しいリクエストを断った後、実行中のトランザクションを最大 25 秒待つ（一般的なコンテナ環境の停止猶予 30 秒に対して 5 秒の余裕を残す）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = 'd9a281c2e063'
+text = 'トランザクションを待った後、`Consume` ストリームを閉じて、ワーカーにつなぎ直させる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = 'f8440a9d980c'
+text = '`Consume` ストリームを閉じた後、WAL を書き切ってから終了する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '6e3fc7f9bb3f'
+text = '高可用性構成のリーダーは、可能ならフォロワーへリーダー権限を移譲してから終了する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -8173,8 +8224,8 @@ text = 'gRPC / HTTP/JSON RPC | 必須（`Authorization: Bearer <token>`） | デ
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
-hash = 'f8827fd99fe0'
-text = '`/metrics` | 必須（`monitor` または `admin` ロール） | Prometheus 形式の監視指標'
+hash = '3700e8201c7d'
+text = '`/metrics` | 表の下に書く | Prometheus 形式の監視指標'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -8187,8 +8238,15 @@ text = '`/healthz` | 不要 | プロセスの生存確認（ステータスコ�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
-hash = '9c514a3ee778'
-text = '`/readyz` | 不要 | リクエスト受付可否（HA 構成ではリーダーのみ `200`、フォロワーは `503`。ステータスコードのみ返す）'
+hash = '360e03708fc7'
+text = '`/readyz` | 不要 | リクエスト受付可否（受け付けるときは `200`。ステータスコードのみ返す）'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '070ad9abb960'
+text = 'HA 構成では、`/readyz` で `200` を返すのはリーダーだけである。フォロワーは `503` を返す。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -8712,8 +8770,15 @@ text = '軽量な起動と破棄： `--in-memory` や一時ディレクトリ指
 file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
-hash = '6d070744f0ff'
-text = '`--in-memory` の振る舞い： DB のデータを一切永続化せず、`fsync` も行わず、プロセス終了でデータは消える。例外として、`admin` のトークンのファイルは書く。書く条件は、最初の管理者にある。起動時に永続化しないことをログで警告する。`--backup-url` との組み合わせはエラーとする。`--raft-listen` との組み合わせも、エラーとする。永続化しないノードは、再起動のたびに、Raft が前提にする記録を失うためである。それ以外の振る舞いは通常起動と同一とする。'
+hash = '6c2ca6d0184d'
+text = '`--in-memory` の振る舞い： DB のデータを一切永続化せず、`fsync` も行わず、プロセス終了でデータは消える。起動時に永続化しないことをログで警告する。`--backup-url` との組み合わせはエラーとする。`--raft-listen` との組み合わせも、エラーとする。永続化しないノードは、再起動のたびに、Raft が前提にする記録を失うためである。それ以外の振る舞いは通常起動と同一とする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '開発とテスト']
+kind = 'list_item'
+hash = '2a322f7eb433'
+text = '例外として、`--in-memory` でも、`admin` のトークンのファイルは書く。書く条件は、最初の管理者にある。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
