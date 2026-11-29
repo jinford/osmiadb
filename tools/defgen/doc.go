@@ -111,7 +111,7 @@ func renderRange(source string, body []string, lists map[string]*list) ([]string
 		if !ok {
 			return nil, fmt.Errorf("%s is not a list in %s", source, defsDir)
 		}
-		return l.rows(body)
+		return l.table(body)
 	default:
 		return nil, fmt.Errorf("defgen cannot make a range from %s; the source must be a .proto or a .txtpb file", source)
 	}
@@ -120,29 +120,21 @@ func renderRange(source string, body []string, lists map[string]*list) ([]string
 // delimiterRE matches the delimiter row of a table.
 var delimiterRE = regexp.MustCompile(`^\|(\s*:?-+:?\s*\|)+$`)
 
-// rows returns the lines of a table range: the header row and the delimiter
-// row from body, and then one row for each item.
+// table returns the lines of a table range: the header row and the
+// delimiter row from body, and then one row for each item.
 //
 // A table cannot hold a line that is not a row, so the range of a table
 // begins above its header row. People write the header row and the delimiter
 // row, and defgen keeps them.
-func (l *list) rows(body []string) ([]string, error) {
+func (l *list) table(body []string) ([]string, error) {
 	if len(body) < 2 || !strings.HasPrefix(body[0], "|") || !delimiterRE.MatchString(body[1]) {
 		return nil, fmt.Errorf("the range for %s must begin with the header row and the delimiter row of the table", l.path)
 	}
-	if n := countCells(body[0]); n != len(l.fields) {
-		return nil, fmt.Errorf("the header row has %d columns, but an item of %s has %d fields", n, l.path, len(l.fields))
+	if n := countCells(body[0]); n != l.columns {
+		return nil, fmt.Errorf("the header row has %d columns, but an item of %s has %d fields", n, l.path, l.columns)
 	}
 	out := []string{body[0], body[1]}
-	for _, item := range l.items {
-		row := make([]string, len(item))
-		for j, v := range item {
-			v = strings.ReplaceAll(v, "|", `\|`)
-			if j == 0 {
-				v = "`" + v + "`"
-			}
-			row[j] = v
-		}
+	for _, row := range l.rows {
 		out = append(out, "| "+strings.Join(row, " | ")+" |")
 	}
 	return out, nil

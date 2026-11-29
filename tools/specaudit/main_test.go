@@ -259,27 +259,31 @@ func TestCheckLaterMilestone(t *testing.T) {
 	}
 }
 
-// copyDocs copies the documents of the repository to a new root.
+// copyDocs copies the documents and the definition files of the repository
+// to a new root. The lists of the documents read some of their items from the
+// definition files.
 func copyDocs(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	err := filepath.WalkDir(filepath.Join(repoRoot, "docs"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(repoRoot, p)
+	for _, dir := range []string{"docs", "defs"} {
+		err := filepath.WalkDir(filepath.Join(repoRoot, dir), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(repoRoot, p)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			writeFiles(t, root, map[string]string{filepath.ToSlash(rel): string(data)})
+			return nil
+		})
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		writeFiles(t, root, map[string]string{filepath.ToSlash(rel): string(data)})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	return root
 }

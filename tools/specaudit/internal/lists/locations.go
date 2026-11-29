@@ -93,8 +93,14 @@ type extraction struct {
 }
 
 func (x *extraction) add(line int, kind, name string, attrs ...Attr) {
+	x.addAt(x.doc.Path, line, kind, name, attrs...)
+}
+
+// addAt adds an item that is written in a file other than the document of the
+// place, such as a definition file.
+func (x *extraction) addAt(file string, line int, kind, name string, attrs ...Attr) {
 	if name == "" {
-		x.fail(fmt.Errorf("%s:%d: found an item of kind %q with an empty name", x.doc.Path, line, kind))
+		x.fail(fmt.Errorf("%s:%d: found an item of kind %q with an empty name", file, line, kind))
 		return
 	}
 	var kept []Attr
@@ -103,7 +109,7 @@ func (x *extraction) add(line int, kind, name string, attrs ...Attr) {
 			kept = append(kept, a)
 		}
 	}
-	x.items = append(x.items, Item{Kind: kind, Name: name, Attrs: kept, File: x.doc.Path, Line: line})
+	x.items = append(x.items, Item{Kind: kind, Name: name, Attrs: kept, File: file, Line: line})
 }
 
 func (x *extraction) fail(err error) {
@@ -259,51 +265,6 @@ func oneOf(t mdoc.Text) []string {
 		}
 	}
 	return out
-}
-
-func eventList(x *extraction) {
-	for _, t := range x.tables("`event`", "レベル") {
-		var fields []string
-		for _, r := range t.Rows {
-			c := cell(r, 3)
-			switch {
-			case c.Bare() == sameAsAbove:
-			case c.Bare() == none:
-				fields = nil
-			case len(c.Links()) > 0 && len(c.CodeSpans()) == 0:
-				fields = x.linkedFields(r, c.Links()[0])
-			default:
-				fields = c.CodeSpans()
-			}
-			x.add(r.Line, "event", cell(r, 0).Bare(), Attr{"level", cell(r, 1).Bare()}, Attr{"fields", join(fields)})
-		}
-	}
-}
-
-// linkedFields reads the fields of an event from the table of fields in the
-// section that the cell links to.
-func (x *extraction) linkedFields(r mdoc.Row, dest string) []string {
-	file, anchor, ok := mdoc.ResolveLink(x.doc.Path, dest)
-	if !ok || file != x.doc.Path {
-		x.fail(fmt.Errorf("%s:%d: the fields cell links to %q, which is not a section of the same document", x.doc.Path, r.Line, dest))
-		return nil
-	}
-	blocks, ok := x.doc.Section(anchor)
-	if !ok {
-		x.fail(fmt.Errorf("%s:%d: the fields cell links to the anchor %q, which no heading has", x.doc.Path, r.Line, anchor))
-		return nil
-	}
-	sub := &extraction{doc: x.doc, blocks: blocks}
-	var fields []string
-	for _, t := range sub.tables("フィールド") {
-		for _, fr := range t.Rows {
-			fields = append(fields, cell(fr, 0).Bare())
-		}
-	}
-	if len(fields) == 0 {
-		x.fail(fmt.Errorf("%s:%d: the section %q that the fields cell links to has no table of fields", x.doc.Path, r.Line, anchor))
-	}
-	return fields
 }
 
 func metricList(x *extraction) {

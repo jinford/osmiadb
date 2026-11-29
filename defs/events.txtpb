@@ -1,0 +1,173 @@
+# proto-file: osmia/defs/v1/events.proto
+# proto-message: osmia.defs.v1.EventList
+
+events {
+  name: "server_started"
+  level: LEVEL_INFO
+  description: "The server started and began to accept requests"
+  fields { name: "version" }
+  fields { name: "settings" }
+}
+events {
+  name: "server_stopping"
+  level: LEVEL_INFO
+  description: "The server received `SIGTERM` and began to stop"
+}
+events {
+  name: "server_stopped"
+  level: LEVEL_INFO
+  description: "The server finished stopping. After this line, the process ends with the exit code `0`"
+}
+events {
+  name: "startup_failed"
+  level: LEVEL_ERROR
+  description: "The server did not start, because of an error in the settings or in a condition of the startup"
+}
+events {
+  name: "in_memory_mode"
+  level: LEVEL_WARN
+  description: "The server started with `--in-memory`"
+}
+events {
+  name: "admin_token_created"
+  level: LEVEL_INFO
+  description: "The server registered the first token of `admin`"
+  fields { name: "path" note: "when the server wrote the token to a file" }
+}
+events {
+  name: "data_corrupted"
+  level: LEVEL_ERROR
+  description: "The server could not read committed data correctly. After this line, the server stops"
+}
+events {
+  name: "write_failed"
+  level: LEVEL_ERROR
+  description: "The server could not make a write durable on the disk. After this line, the server stops"
+}
+events {
+  name: "bug_detected"
+  level: LEVEL_ERROR
+  description: "The server found a defect in the DB. After this line, the server stops"
+}
+events {
+  name: "internal_error"
+  level: LEVEL_ERROR
+  description: "The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running"
+  fields { name: "trace_id" }
+  fields { name: "method" }
+}
+events {
+  name: "disk_space_low"
+  level: LEVEL_WARN
+  description: "If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours"
+  fields { name: "disk_free_bytes" }
+  fields { name: "disk_write_stop_bytes" }
+}
+events {
+  name: "disk_space_recovered"
+  level: LEVEL_INFO
+  description: "The forecast of `disk_space_low` no longer holds"
+  fields { name: "disk_free_bytes" }
+  fields { name: "disk_write_stop_bytes" }
+}
+events {
+  name: "writes_rejected"
+  level: LEVEL_ERROR
+  description: "The server began to reject writes, because the free space is too small"
+  fields { name: "disk_free_bytes" }
+  fields { name: "disk_write_stop_bytes" }
+}
+events {
+  name: "writes_resumed"
+  level: LEVEL_INFO
+  description: "The server resumed writes"
+  fields { name: "disk_free_bytes" }
+  fields { name: "disk_write_stop_bytes" }
+}
+events {
+  name: "backup_failing"
+  level: LEVEL_WARN
+  description: "Sending the backup began to fail"
+  fields { name: "backup_pending_wal_bytes" }
+}
+events {
+  name: "backup_recovered"
+  level: LEVEL_INFO
+  description: "Sending the backup succeeded again"
+  fields { name: "backup_pending_wal_bytes" }
+}
+events {
+  name: "jwks_fetch_failing"
+  level: LEVEL_WARN
+  description: "Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has"
+  fields { name: "token_issuer_name" }
+}
+events {
+  name: "jwks_fetch_recovered"
+  level: LEVEL_INFO
+  description: "Fetching the public keys succeeded again"
+  fields { name: "token_issuer_name" }
+}
+events {
+  name: "leader_changed"
+  level: LEVEL_INFO
+  description: "The leader changed"
+  fields { name: "node_id" note: "the new leader" }
+}
+events {
+  name: "member_added"
+  level: LEVEL_INFO
+  description: "A node was added to the configuration"
+  fields { name: "node_id" }
+}
+events {
+  name: "member_removed"
+  level: LEVEL_INFO
+  description: "A node was removed from the configuration"
+  fields { name: "node_id" }
+}
+events {
+  name: "node_unreachable"
+  level: LEVEL_WARN
+  description: "The server can no longer communicate with another node"
+  fields { name: "node_id" }
+}
+events {
+  name: "node_reachable"
+  level: LEVEL_INFO
+  description: "The server can communicate with the other node again"
+  fields { name: "node_id" }
+}
+events {
+  name: "upgrade_finalized"
+  level: LEVEL_INFO
+  description: "The server switched to the new disk format"
+  fields { name: "format_version" }
+  fields { name: "feature_level" }
+}
+events {
+  name: "job_state_changed"
+  level: LEVEL_INFO
+  description: "The state of a job changed, except when the job became `FAILED`"
+  fields { name: "job_id" }
+  fields { name: "kind" }
+  fields { name: "state" }
+}
+events {
+  name: "job_failed"
+  level: LEVEL_WARN
+  description: "A job became `FAILED`"
+  fields { name: "job_id" }
+  fields { name: "kind" }
+}
+events {
+  name: "audit"
+  level: LEVEL_INFO
+  description: "A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded"
+  fields { name: "statement" }
+  fields { name: "role_names" }
+  fields { name: "token_name" }
+  fields { name: "token_issuer_name" }
+  fields { name: "subject" }
+  fields { name: "trace_id" }
+}

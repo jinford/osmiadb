@@ -303,6 +303,8 @@ func TestRejectsABrokenSource(t *testing.T) {
 		colorsSchema = "proto/osmia/defs/v1/colors.proto"
 		colorsBegin  = "<!-- defgen begin: defs/colors.txtpb -->\n"
 		colorsEnd    = "<!-- defgen end: defs/colors.txtpb -->\n"
+		eventsList   = "defs/events.txtpb"
+		eventsSchema = "proto/osmia/defs/v1/events.proto"
 	)
 	// appendRange adds a range for source to the end of docs/colors.md.
 	appendRange := func(source string) func(t *testing.T, dir string) {
@@ -455,6 +457,111 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: "defs/colors.txtpb: the field osmia.defs.v1.Color.description must be a string, because it fills one cell of a table",
 		},
 		{
+			name: "an event with no level",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "name: \"in_memory_mode\"\n  level: LEVEL_WARN\n", "name: \"in_memory_mode\"\n")
+			},
+			want: `defs/events.txtpb: item 5: the event "in_memory_mode" has the level "LEVEL_UNSPECIFIED", but the level of an event must be LEVEL_INFO, LEVEL_WARN, or LEVEL_ERROR`,
+		},
+		{
+			name: "an event with a level that the schema does not have",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "name: \"in_memory_mode\"\n  level: LEVEL_WARN\n", "name: \"in_memory_mode\"\n  level: 7\n")
+			},
+			want: `defs/events.txtpb: item 5: the event "in_memory_mode" has the level "", but the level of an event must be LEVEL_INFO, LEVEL_WARN, or LEVEL_ERROR`,
+		},
+		{
+			name: "an event with no description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `description: "The server started with `+"`--in-memory`"+`"`, `description: ""`)
+			},
+			want: `defs/events.txtpb: item 5: the event "in_memory_mode" has no description`,
+		},
+		{
+			name: "an event with a line break in the description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "The server started with ", `The server started\nwith `)
+			},
+			want: "defs/events.txtpb: item 5: the field description has a line break, but an item must fit in one row of a table",
+		},
+		{
+			name: "an event with a line break in the note of a field",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `note: "the new leader"`, `note: "the new\nleader"`)
+			},
+			want: "defs/events.txtpb: item 19: the field note of the field node_id has a line break, but an item must fit in one row of a table",
+		},
+		{
+			name: "an event with a field name that is not valid",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "version" }`, `fields { name: "serverVersion" }`)
+			},
+			want: `defs/events.txtpb: item 1: the field "serverVersion" of the event "server_started" must be lowercase letters, with one "_" between them`,
+		},
+		{
+			name: "an event with a field twice",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "settings" }`, `fields { name: "version" }`)
+			},
+			want: `defs/events.txtpb: item 1: the event "server_started" has the field "version" twice`,
+		},
+		{
+			name: "an event with two fields that give one Go parameter",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `fields { name: "kind" }`, `fields { name: "job_i_d" }`)
+			},
+			want: `defs/events.txtpb: item 25: the fields "job_id" and "job_i_d" of the event "job_state_changed" give the same Go parameter jobID`,
+		},
+		{
+			name: "an event that is not unique",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `name: "server_stopping"`, `name: "server_started"`)
+			},
+			want: `defs/events.txtpb: item 2: the name "server_started" is not unique`,
+		},
+		{
+			name: "an event that gives the identifier of the record type",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `name: "server_stopping"`, `name: "record"`)
+			},
+			want: `defs/events.txtpb: item 2: the name "record" gives the Go identifier Record, which the type Record also gives`,
+		},
+		{
+			name: "an audit event at a level other than info",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, "name: \"audit\"\n  level: LEVEL_INFO\n", "name: \"audit\"\n  level: LEVEL_WARN\n")
+			},
+			want: `defs/events.txtpb: item 27: the event "audit" has the level LEVEL_WARN, but an audit line is at the level LEVEL_INFO`,
+		},
+		{
+			name: "a list of events with no audit event",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsList, `name: "audit"`, `name: "audit_written"`)
+			},
+			want: `defs/events.txtpb: the list has no event "audit", but an audit line has this event`,
+		},
+		{
+			name: "a schema of events with a field of another type",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsSchema, "Level level = 2;", "string level = 2;")
+			},
+			want: "defs/events.txtpb: the message osmia.defs.v1.Event must have exactly these fields, in this order: string name; Level level; string description; repeated Field fields",
+		},
+		{
+			name: "a schema of events with another field in the list message",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsSchema, "repeated Event events = 1;", "repeated Event events = 1;\n  string title = 2;")
+			},
+			want: "defs/events.txtpb: the message osmia.defs.v1.EventList must have exactly these fields, in this order: repeated Event events",
+		},
+		{
+			name: "a schema of events with another field in a field",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsSchema, "string note = 2;", "string note = 2;\n  string unit = 3;")
+			},
+			want: "defs/events.txtpb: the message osmia.defs.v1.Field must have exactly these fields, in this order: string name; string note",
+		},
+		{
 			name: "a schema that does not compile",
 			edit: func(t *testing.T, dir string) { replace(t, dir, colorsSchema, "message Color {", "message Color") },
 			want: "defgen: go tool buf build --as-file-descriptor-set --output",
@@ -478,6 +585,25 @@ func TestRejectsABrokenSource(t *testing.T) {
 				t.Error("defgen changed the tree")
 			}
 		})
+	}
+}
+
+func TestEventFieldsThatAreGoKeywords(t *testing.T) {
+	t.Parallel()
+	dir := generatedTree(t)
+	replace(t, dir, "defs/events.txtpb", `fields { name: "kind" }`, `fields { name: "type" }`)
+	replace(t, dir, "defs/events.txtpb", `fields { name: "state" }`, `fields { name: "slog" }`)
+	if code, out := runDefgen(t, dir); code != 0 {
+		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	}
+	got := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "events", "zz_generated.go"))
+	if want := "func JobStateChanged(jobID, type_, slog_ slog.Value) Record {"; !strings.Contains(got, want) {
+		t.Errorf("the generated Go code does not contain %q:\n%s", want, got)
+	}
+	vet := exec.Command("go", "vet", "./internal/gen/defs/events")
+	vet.Dir = dir
+	if out, err := vet.CombinedOutput(); err != nil {
+		t.Errorf("go vet on the generated Go code of the events: %v\n%s", err, out)
 	}
 }
 

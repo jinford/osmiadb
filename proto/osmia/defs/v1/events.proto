@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// EventList is the list of the log events. A line at the level info or
+// higher has one of these events.
+message EventList {
+  repeated Event events = 1;
+}
+
+// Event is one log event.
+message Event {
+  // Level is the level of the lines of an event. The list holds only the
+  // events at the level info or higher.
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_INFO = 1;
+    LEVEL_WARN = 2;
+    LEVEL_ERROR = 3;
+  }
+
+  // The name of the event. It is the value of the key "event" of the line.
+  string name = 1;
+  // The level of the line.
+  Level level = 2;
+  // When the server writes the line.
+  string description = 3;
+  // The fields that the line has for this event, in the order of the line.
+  repeated Field fields = 4;
+}
+
+// Field is one field of the line of an event.
+message Field {
+  // The name of the field. It is a key of the line.
+  string name = 1;
+  // A note on the field, such as when the line has it. It is empty when the
+  // field needs no note.
+  string note = 2;
+}

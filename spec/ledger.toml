@@ -3636,195 +3636,6 @@ text = '`info` 以上の行の `event` は、次の表のどれかである。�
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'abe031f0d544'
-text = '`server_started` | `info` | 起動して、リクエストを受け付け始めた | `version`、`settings`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '15f8a2d23bbc'
-text = '`server_stopping` | `info` | `SIGTERM` を受けて、止まり始めた | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'd9fe1e1e709e'
-text = '`server_stopped` | `info` | 止まり終えた。この行の後に、終了コード `0` で終わる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '07e6f820bdd0'
-text = '`startup_failed` | `error` | 設定または起動の条件の誤りで、起動しなかった | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'f613d76766ff'
-text = '`in_memory_mode` | `warn` | `--in-memory` で起動した | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '6757054f4142'
-text = '`admin_token_created` | `info` | 最初の `admin` のトークンを登録した（最初の管理者） | `path`（ファイルに書いた場合）'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'c8f4e4360ef6'
-text = '`data_corrupted` | `error` | 確定済みのデータを、正しく読めなかった。この行の後に、止まる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '9deedd8a5536'
-text = '`write_failed` | `error` | 書き込みを、ディスクに確定できなかった。この行の後に、止まる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '142bbd4fcdb2'
-text = '`bug_detected` | `error` | DB の不具合を見つけた。この行の後に、止まる | —'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '75ca6d06b426'
-text = '`internal_error` | `error` | DB の不具合を見つけた。リクエストを `INTERNAL` で失敗させて、動き続ける | `trace_id`、`method`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'd8825e94e2fa'
-text = '`disk_space_low` | `warn` | 今の増え方が続くと、72 時間以内に、書き込みを断る閾値に達する | `disk_free_bytes`、`disk_write_stop_bytes`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '7e6d1b463a73'
-text = '`disk_space_recovered` | `info` | 上の見込みが、なくなった | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'f07b26ad7bbe'
-text = '`writes_rejected` | `error` | 空きの不足で、書き込みを断り始めた | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '6a731a4184c5'
-text = '`writes_resumed` | `info` | 書き込みを再開した | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '5e36aea43261'
-text = '`backup_failing` | `warn` | バックアップの送信が、失敗し始めた | `backup_pending_wal_bytes`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'd2fa0cb26b05'
-text = '`backup_recovered` | `info` | バックアップの送信が、再び成功した | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'e4b36e89a44c'
-text = '`jwks_fetch_failing` | `warn` | 公開鍵（JWKS）の取得が、失敗し始めた。手元の鍵で、検証を続けている | `token_issuer_name`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'aa938fd9af52'
-text = '`jwks_fetch_recovered` | `info` | 公開鍵の取得が、再び成功した | 同上'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'db8182672735'
-text = '`leader_changed` | `info` | リーダーが替わった | `node_id`（新しいリーダー）'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'ad96fa735cf2'
-text = '`member_added` | `info` | ノードを、構成に足した | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'aa7da7aa9541'
-text = '`member_removed` | `info` | ノードを、構成から外した | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '64de0dd9bb49'
-text = '`node_unreachable` | `warn` | 他のノードと、通信できなくなった | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'c6d3e72923d5'
-text = '`node_reachable` | `info` | 他のノードと、再び通信できた | `node_id`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'b8c7ab4d3c1b'
-text = '`upgrade_finalized` | `info` | 新しいディスクフォーマットへ切り替えた | `format_version`、`feature_level`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = '6ca01087d069'
-text = '`job_state_changed` | `info` | ジョブの状態が変わった。`FAILED` になった場合を除く | `job_id`、`kind`、`state`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'f52707dc2551'
-text = '`job_failed` | `warn` | ジョブが `FAILED` になった | `job_id`、`kind`'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
-kind = 'table_row'
-hash = 'b603f3d839d3'
-text = '`audit` | `info` | 監査の対象の文を含むトランザクションが、コミットした。または、監査の対象の運用制御の文が、成功した | 監査'
-
-[[item]]
-file = 'docs/design/errors-and-logs.ja.md'
-section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'c2e126975529'
 text = '`settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。'
@@ -3842,6 +3653,20 @@ section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'bd49a2f09f22'
 text = '`disk_space_low` と `writes_rejected` の条件は、ディスクの空きと書き込みの失敗にある。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = 'c2ff2b4fc6da'
+text = '最初の `admin` のトークンを登録する手順は、最初の管理者にある。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', '`event` の一覧']
+kind = 'list_item'
+hash = '712bb3ee2082'
+text = '`audit` のフィールドの内容は、監査にある。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,9 +29,20 @@ const listGoDir = "internal/gen/defs"
 
 // list is a list that defgen has read and checked.
 type list struct {
-	path   string     // the slash-separated path of the .txtpb file from the root
-	fields []string   // the names of the fields of an item, in the order of the schema; the first is "name"
-	items  [][]string // the values of the fields of each item, in the order of the file
+	path    string     // the slash-separated path of the .txtpb file from the root
+	columns int        // the number of columns of the table, one for each field of an item
+	rows    [][]string // the Markdown cells of the row of each item, in the order of the file
+	code    []byte     // the Go code of the package of the list, before gofmt
+}
+
+// listReader reads the items of a list from data, after it checks that md,
+// the message that the file names, has the shape that the reader needs.
+type listReader func(p string, md protoreflect.MessageDescriptor, data []byte) (*list, error)
+
+// listReaders holds the readers of the lists that need more than a table of
+// strings. Every other list is read by readTable.
+var listReaders = map[string]listReader{
+	"events": readEvents,
 }
 
 var (
@@ -84,7 +96,8 @@ func buildSchemas(tmp string) (*protoregistry.Files, error) {
 // readList reads the list in the .txtpb file at p. The header comments of
 // the file name the schema.
 func readList(p string, files *protoregistry.Files) (*list, error) {
-	if name := strings.TrimSuffix(path.Base(p), ".txtpb"); !listNameRE.MatchString(name) {
+	name := strings.TrimSuffix(path.Base(p), ".txtpb")
+	if !listNameRE.MatchString(name) {
 		return nil, fmt.Errorf("%s: the name of a list must be lowercase letters and digits, because it is the name of a Go package", p)
 	}
 	data, err := os.ReadFile(filepath.FromSlash(p))
@@ -95,37 +108,86 @@ func readList(p string, files *protoregistry.Files) (*list, error) {
 	if err != nil {
 		return nil, err
 	}
-	itemsField, err := checkShape(md)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", p, err)
+	read, ok := listReaders[name]
+	if !ok {
+		read = readTable
 	}
+	return read(p, md, data)
+}
+
+// unmarshal reads data as a message of md.
+func unmarshal(p string, md protoreflect.MessageDescriptor, data []byte) (protoreflect.Message, error) {
 	msg := dynamicpb.NewMessage(md)
 	if err := (prototext.UnmarshalOptions{}).Unmarshal(data, msg); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
+	return msg, nil
+}
 
-	itemFields := itemsField.Message().Fields()
-	l := &list{path: p}
-	for i := range itemFields.Len() {
-		l.fields = append(l.fields, string(itemFields.Get(i).Name()))
+// readTable reads a list whose items are rows of strings. Its Go package has
+// one variable for each item.
+func readTable(p string, md protoreflect.MessageDescriptor, data []byte) (*list, error) {
+	itemsField, err := checkShape(md)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
 	}
+	msg, err := unmarshal(p, md, data)
+	if err != nil {
+		return nil, err
+	}
+	itemFields := itemsField.Message().Fields()
+	var fields []string
+	for i := range itemFields.Len() {
+		fields = append(fields, string(itemFields.Get(i).Name()))
+	}
+	var items [][]string
 	values := msg.Get(itemsField).List()
 	for i := range values.Len() {
 		item := values.Get(i).Message()
 		row := make([]string, itemFields.Len())
 		for j := range itemFields.Len() {
 			v := item.Get(itemFields.Get(j)).String()
-			if strings.ContainsAny(v, "\r\n") {
-				return nil, fmt.Errorf("%s: item %d: the field %s has a line break, but an item must fit in one row of a table", p, i+1, l.fields[j])
+			if err := checkOneLine(p, i, fields[j], v); err != nil {
+				return nil, err
 			}
 			row[j] = v
 		}
-		l.items = append(l.items, row)
+		items = append(items, row)
 	}
-	if err := l.checkNames(); err != nil {
+	names := make([]string, len(items))
+	for i, item := range items {
+		names[i] = item[0]
+	}
+	if err := checkNames(p, names, map[string]string{"Item": "the type Item"}); err != nil {
 		return nil, err
 	}
+	l := &list{path: p, columns: len(fields), code: tableCode(p, fields, items)}
+	for _, item := range items {
+		row := make([]string, len(item))
+		for j, v := range item {
+			v = escapeCell(v)
+			if j == 0 {
+				v = "`" + v + "`"
+			}
+			row[j] = v
+		}
+		l.rows = append(l.rows, row)
+	}
 	return l, nil
+}
+
+// checkOneLine checks that the value v of a field of item i has no line
+// break.
+func checkOneLine(p string, i int, field, v string) error {
+	if strings.ContainsAny(v, "\r\n") {
+		return fmt.Errorf("%s: item %d: the field %s has a line break, but an item must fit in one row of a table", p, i+1, field)
+	}
+	return nil
+}
+
+// escapeCell escapes the text of a cell of a table.
+func escapeCell(v string) string {
+	return strings.ReplaceAll(v, "|", `\|`)
 }
 
 // schema returns the message that the header comments of a .txtpb file name.
@@ -178,22 +240,22 @@ func checkShape(md protoreflect.MessageDescriptor) (protoreflect.FieldDescriptor
 }
 
 // checkNames checks that the names of the items are valid and unique, and
-// that they give distinct Go identifiers.
-func (l *list) checkNames() error {
-	names := map[string]bool{}
-	idents := map[string]string{"Item": "the type Item"}
-	for i, item := range l.items {
-		name := item[0]
+// that they give distinct Go identifiers. reserved maps each identifier that
+// the Go package of the list declares to what declares it.
+func checkNames(p string, names []string, reserved map[string]string) error {
+	seen := map[string]bool{}
+	idents := maps.Clone(reserved)
+	for i, name := range names {
 		if !itemNameRE.MatchString(name) {
-			return fmt.Errorf("%s: item %d: the name %q must be letters and digits, with one \"_\", \"-\", or \".\" between them", l.path, i+1, name)
+			return fmt.Errorf("%s: item %d: the name %q must be letters and digits, with one \"_\", \"-\", or \".\" between them", p, i+1, name)
 		}
-		if names[name] {
-			return fmt.Errorf("%s: item %d: the name %q is not unique", l.path, i+1, name)
+		if seen[name] {
+			return fmt.Errorf("%s: item %d: the name %q is not unique", p, i+1, name)
 		}
-		names[name] = true
+		seen[name] = true
 		id := goName(name)
 		if other, ok := idents[id]; ok {
-			return fmt.Errorf("%s: item %d: the name %q gives the Go identifier %s, which %s also gives", l.path, i+1, name, id, other)
+			return fmt.Errorf("%s: item %d: the name %q gives the Go identifier %s, which %s also gives", p, i+1, name, id, other)
 		}
 		idents[id] = strconv.Quote(name)
 	}
@@ -211,39 +273,44 @@ func goName(name string) string {
 	return b.String()
 }
 
-// goFile returns the path and the content of the Go package for the list.
-// Each item is a variable of the type Item. Code outside the package cannot
-// make an Item other than the zero value, so it can use only the items of the
-// list.
-func (l *list) goFile() (string, []byte, error) {
-	pkg := strings.TrimSuffix(path.Base(l.path), ".txtpb")
+// tableCode returns the Go code of the package of a list of rows. Each item
+// is a variable of the type Item. Code outside the package cannot make an
+// Item other than the zero value, so it can use only the items of the list.
+func tableCode(p string, fields []string, items [][]string) []byte {
+	pkg := strings.TrimSuffix(path.Base(p), ".txtpb")
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "// Code generated by tools/defgen from %s. DO NOT EDIT.\n\n", l.path)
+	fmt.Fprintf(&b, "// Code generated by tools/defgen from %s. DO NOT EDIT.\n\n", p)
 	fmt.Fprintf(&b, "// Package %s holds the items of a list.\npackage %s\n\n", pkg, pkg)
 	b.WriteString("// Item is one item of the list. Code outside this package can make only the\n")
 	b.WriteString("// zero value, which is not an item of the list.\n")
 	b.WriteString("type Item struct {\n\tf fields\n}\n\n")
 	b.WriteString("type fields struct {\n")
-	for _, f := range l.fields {
+	for _, f := range fields {
 		fmt.Fprintf(&b, "\t%s string\n", goName(f))
 	}
 	b.WriteString("}\n")
-	for _, f := range l.fields {
+	for _, f := range fields {
 		id := goName(f)
 		fmt.Fprintf(&b, "\n// %s returns the field %s of the item.\nfunc (i Item) %s() string { return i.f.%s }\n", id, f, id, id)
 	}
 	b.WriteString("\n// The items of the list, in the order of the list.\nvar (\n")
-	for _, item := range l.items {
+	for _, item := range items {
 		fmt.Fprintf(&b, "\t%s = Item{f: fields{", goName(item[0]))
 		for j, v := range item {
-			fmt.Fprintf(&b, "%s: %s, ", goName(l.fields[j]), strconv.Quote(v))
+			fmt.Fprintf(&b, "%s: %s, ", goName(fields[j]), strconv.Quote(v))
 		}
 		b.WriteString("}}\n")
 	}
 	b.WriteString(")\n")
-	src, err := format.Source(b.Bytes())
+	return b.Bytes()
+}
+
+// goFile returns the path and the content of the Go package for the list.
+func (l *list) goFile() (string, []byte, error) {
+	src, err := format.Source(l.code)
 	if err != nil {
 		return "", nil, fmt.Errorf("format the Go code for %s: %w", l.path, err)
 	}
+	pkg := strings.TrimSuffix(path.Base(l.path), ".txtpb")
 	return path.Join(listGoDir, pkg, "zz_generated.go"), src, nil
 }
