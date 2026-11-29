@@ -1,9 +1,112 @@
 package server
 
-import "connectrpc.com/connect/v2"
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
 
-// errorsInterceptor returns the interceptor that turns the error of each request into the error that the client gets. It passes each call to the
-// next function without a change.
-func errorsInterceptor(Deps) connect.ServerInterceptor {
-	return func(next connect.ServerFunc) connect.ServerFunc { return next }
+	"connectrpc.com/connect/v2"
+
+	"github.com/jinford/osmiadb/internal/dberr"
+	"github.com/jinford/osmiadb/internal/gen/defs/events"
+	"github.com/jinford/osmiadb/internal/gen/defs/reasons"
+	"github.com/jinford/osmiadb/internal/logging"
+	"github.com/jinford/osmiadb/internal/testport"
+)
+
+// defectInternal names the defect switch that makes each request fail with
+// an INTERNAL error, as a defect in a handler would.
+const defectInternal = "internal_error"
+
+// errorsInterceptor returns the interceptor that turns the error of each
+// request into the error that the client gets. The client gets only the
+// errors of the list, with the reasons and the metadata fields of the list.
+// An error that is not of the list is a defect in the DB: the client gets
+// INTERNAL with the trace ID of the request, and the log gets the line
+// internal_error with the details.
+func errorsInterceptor(d Deps) connect.ServerInterceptor {
+	return func(next connect.ServerFunc) connect.ServerFunc {
+		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+			var err error
+			// Enabled is a constant, so the release build has no call of Defect.
+			if testport.Enabled && testport.Defect(defectInternal) {
+				err = errors.New("the defect switch " + defectInternal + " is on")
+			} else {
+				err = next(ctx, spec, &receiveStream{ServerStream: stream})
+			}
+			if err == nil {
+				return nil
+			}
+			if ce, ok := errors.AsType[*connect.Error](err); ok && ce.Code() == connect.CodeUnimplemented {
+				return ce
+			}
+			e := toListed(ctx, err)
+			traceID, _ := logging.TraceID(ctx)
+			if e.Reason() == reasons.Internal {
+				d.Logger.Log(ctx, events.InternalError(traceID, methodName(spec), detail(e)))
+			}
+			return e.Wire(traceID)
+		}
+	}
+}
+
+// receiveStream is a ServerStream that marks the errors of Receive, so that
+// the interceptor can tell a request that the server cannot read from a
+// defect.
+type receiveStream struct {
+	connect.ServerStream
+}
+
+// receiveError is an error of Receive.
+type receiveError struct {
+	err error
+}
+
+func (e *receiveError) Error() string { return e.err.Error() }
+
+func (e *receiveError) Unwrap() error { return e.err }
+
+// Receive reads the next request message. It marks the errors that are not
+// the end of the stream.
+func (s *receiveStream) Receive(msg any) error {
+	err := s.ServerStream.Receive(msg)
+	if err == nil || errors.Is(err, io.EOF) {
+		return err
+	}
+	return &receiveError{err}
+}
+
+// toListed returns err as an error of the list.
+func toListed(ctx context.Context, err error) *dberr.Error {
+	if e, ok := errors.AsType[*dberr.Error](err); ok {
+		return e
+	}
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return dberr.New(reasons.DeadlineExceeded, "the deadline of the request passed")
+	case errors.Is(ctx.Err(), context.Canceled):
+		return dberr.New(reasons.Cancelled, "the client canceled the request")
+	}
+	if re, ok := errors.AsType[*receiveError](err); ok {
+		if ce, ok := errors.AsType[*connect.Error](re); ok && ce.Code() == connect.CodeInvalidArgument {
+			// The message of ce can quote the request, so the error does not
+			// include it.
+			return dberr.New(reasons.InvalidRequest, "the request message cannot be decoded")
+		}
+	}
+	return dberr.Internal(err)
+}
+
+// detail returns the details of the defect that e reports.
+func detail(e *dberr.Error) string {
+	if cause := errors.Unwrap(e); cause != nil {
+		return cause.Error()
+	}
+	return e.Error()
+}
+
+// methodName returns the name of the RPC of spec, such as GetServerInfo.
+func methodName(spec connect.Spec) string {
+	return spec.Procedure[strings.LastIndex(spec.Procedure, "/")+1:]
 }
