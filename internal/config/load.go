@@ -89,7 +89,9 @@ func parseArgs(args []string) ([]assignment, error) {
 		}
 		it, ok := item(name)
 		if !ok {
-			return nil, fmt.Errorf("unknown flag %s", name)
+			// The argument can be any text, such as a value given in the
+			// wrong place, so only its position goes out.
+			return nil, fmt.Errorf("the argument at position %d is not a flag of the server", i+1)
 		}
 		if seen[name] {
 			return nil, fmt.Errorf("the flag %s is given more than once", name)
