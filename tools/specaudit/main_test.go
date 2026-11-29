@@ -329,17 +329,99 @@ func TestListsFailsWithoutTable(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	cases := map[string][]string{
-		"no command":           {},
-		"unknown command":      {"audit"},
-		"check needs a number": {"check"},
-		"negative milestone":   {"check", "-milestone", "-1"},
-		"unknown flag":         {"write", "-force"},
-		"extra argument":       {"lists", "extra"},
+		"no command":              {},
+		"unknown command":         {"audit"},
+		"check needs a number":    {"check"},
+		"negative milestone":      {"check", "-milestone", "-1"},
+		"unknown flag":            {"write", "-force"},
+		"extra argument":          {"lists", "extra"},
+		"coverage needs a number": {"coverage"},
+		"coverage needs a scope":  {"coverage", "-milestone", "1", "-test-results", "r.json"},
+		"coverage needs results":  {"coverage", "-milestone", "1", "-scope", "s.toml"},
+		"coverage extra argument": {"coverage", "-milestone", "0", "extra"},
 	}
 	for name, args := range cases {
 		r := runCmd(args...)
 		if r.code != 2 || !strings.Contains(r.stderr, "usage:\n  specaudit lists") {
 			t.Errorf("%s: %+v", name, r)
 		}
+	}
+}
+
+// coverageFiles writes a scope file and a test results file, and returns
+// their paths.
+func coverageFiles(t *testing.T, scope, results string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"scope.toml": scope, "results.json": results})
+	return filepath.Join(dir, "scope.toml"), filepath.Join(dir, "results.json")
+}
+
+const conformanceOutput = `{"Action":"output","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA","Output":"    a_test.go:1: covers reason MADE_UP\n"}
+{"Action":"pass","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA"}
+`
+
+func TestCoverageMilestoneZero(t *testing.T) {
+	r := runCmd("coverage", "-milestone", "0", "-root", repoRoot)
+	if r.code != 0 || r.stderr != "" || !strings.Contains(r.stdout, "list items; the 0 items in the scope of milestone 0 are in the implementation and in a conformance test\n") {
+		t.Errorf("coverage: %+v", r)
+	}
+}
+
+func TestCoverageChecksOnlyTheItemsOfTheMilestone(t *testing.T) {
+	scope, results := coverageFiles(t, "[[item]]\nkind = \"reason\"\nname = \"TX_CONFLICT\"\nmilestone = 3\n", "")
+	r := runCmd("coverage", "-milestone", "1", "-scope", scope, "-test-results", results, "-root", repoRoot)
+	if r.code != 0 || r.stderr != "" || !strings.Contains(r.stdout, "the 0 items in the scope of milestone 1") {
+		t.Errorf("coverage: %+v", r)
+	}
+}
+
+func TestCoverageFailsOnAProblem(t *testing.T) {
+	scope, results := coverageFiles(t, `
+[[item]]
+kind = "statement"
+name = "SELECT"
+milestone = 1
+
+[[item]]
+kind = "reason"
+name = "NOT_IN_A_LIST"
+milestone = 1
+`, conformanceOutput)
+	r := runCmd("coverage", "-milestone", "1", "-scope", scope, "-test-results", results, "-root", repoRoot)
+	for _, want := range []string{
+		"specaudit: the scope names reason NOT_IN_A_LIST, and no list has that item\n",
+		`statement SELECT: the check cannot find an item of the kind "statement" in the implementation`,
+		"specaudit: github.com/jinford/osmiadb/test/conformance.TestA covers reason MADE_UP, and no list has that item\n",
+		"specaudit: the list items do not pass the coverage check of milestone 1: 3 problems\n",
+	} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr has no %q", want)
+		}
+	}
+	if r.code != 1 {
+		t.Errorf("coverage: %+v", r)
+	}
+}
+
+func TestCoverageFailsOnUnreadableInput(t *testing.T) {
+	good, results := coverageFiles(t, "", "")
+	broken, brokenResults := coverageFiles(t, "[[item]\n", "not json\n")
+	missing := filepath.Join(t.TempDir(), "missing")
+	cases := map[string][]string{
+		"specaudit: read the scope: ":                       {"-scope", missing, "-test-results", results},
+		"specaudit: read the scope " + broken:               {"-scope", broken, "-test-results", results},
+		"specaudit: read the test results: ":                {"-scope", good, "-test-results", missing},
+		"specaudit: read the test results " + brokenResults: {"-scope", good, "-test-results", brokenResults},
+	}
+	for want, args := range cases {
+		r := runCmd(append([]string{"coverage", "-milestone", "1", "-root", repoRoot}, args...)...)
+		if r.code != 1 || !strings.HasPrefix(r.stderr, want) {
+			t.Errorf("%v: %+v, want stderr to start with %q", args, r, want)
+		}
+	}
+	r := runCmd("coverage", "-milestone", "0", "-root", t.TempDir())
+	if r.code != 1 || !strings.HasPrefix(r.stderr, "specaudit: extract the lists: ") {
+		t.Errorf("coverage of a root without documents: %+v", r)
 	}
 }
