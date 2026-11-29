@@ -4,7 +4,7 @@
 
 エラーの一覧とワイヤ上の表現は[エラー](api.ja.md#エラー)に、ログの出力先は[ログ](operations.ja.md#ログ)に、監査の対象は[監査](security.ja.md#監査)にある。
 
-この文書でいうログは、サーバーが `stderr` に出すシステムのログである。WAL は含まない。SQL の文ごとの記録は、ログではなく、文の統計で扱う（[伝える手段](#伝える手段)）。
+この文書でいうログは、サーバーが `stdout` に出すシステムのログである。WAL は含まない。SQL の文ごとの記録は、ログではなく、文の統計で扱う（[伝える手段](#伝える手段)）。
 
 ## 伝える手段
 
@@ -22,7 +22,7 @@
 * 呼び出し側に返したエラーは、`info` 以上のログに出さない。件数を、`/metrics` でエラーの種類ごとに数える。呼び出し側は理由をすでに受け取っており、運用者に要るのは件数の推移だからである。
 * `INTERNAL` は例外で、`error` のログにも出す。DB の不具合であり、運用者と開発者が調べるものだからである。
 * ログには、状態が変わった時点と、その理由を残す。今の状態と量は、システムビューと `/metrics` で見る。
-* ログは、DB が動いていないときにも読めなければならない。そのため、`stderr` に出し、テーブルには入れない。
+* ログは、DB が動いていないときにも読めなければならない。そのため、`stdout` に出し、テーブルには入れない。
 * SQL の文ごとの記録は、文を含み、量がリクエストの数に比例する。そのため、ログには出さない。文の形ごとに集計し、DB の権限が及ぶシステムビューに置く。
 
 ## 失敗の分け方
@@ -46,6 +46,7 @@
 | 確定済みのデータを、正しく読めなかった。チェックサムの不一致と、読み取りの I/O エラーである | `data_corrupted` | 同じ場所を読むと、また止まる。復旧が要る（[止まり続けるときの復旧](#止まり続けるときの復旧)） |
 | 書き込みを、ディスクに確定できなかった。`fsync` の失敗と、書き込みの I/O エラーである（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | `write_failed` | WAL から、状態を作り直す。ディスクの障害が続いていれば、また止まる |
 | DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる |
+| 監査イベントの行を、書けなかった（[ログを書けなかったとき](#ログを書けなかったとき)） | `audit_write_failed` | そのまま動く。ログの出力先の障害が続いていれば、次の監査イベントで、また止まる |
 
 * 止める前に、理由を `error` のログに 1 行出す。その行は、上の表の `event` を持つ。
 * 止まった時点で進行中のリクエストは、接続が切れて終わる。コミットを送った後だった場合は、結果が分からない。公式 SDK は、冪等キーで結果を確かめてから、やり直す（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。
@@ -60,7 +61,7 @@
   * そのリクエストを `INTERNAL` で失敗させて、動き続ける。影響が、そのリクエストの中に収まる場合である。
   * プロセスを止める。確定済みのデータや、他のリクエストに影響しうる場合と、影響の範囲が分からない場合である。
 * どちらになるかは、実装が決める。動き続ける場合も、[不変条件](architecture.ja.md#不変条件)は破らない。
-* `INTERNAL` の `message` には、内部の詳細を書かない。詳細はログに出し、[trace ID](#エラーとログの突き合わせ) で突き合わせる。
+* `INTERNAL` の `message` には、内部の詳細を書かない。詳細は `internal_error` の行の `error` に出し、[trace ID](#エラーとログの突き合わせ) で突き合わせる。
 
 ### 終了コード
 
@@ -128,10 +129,10 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 | キー | 内容 |
 | --- | --- |
-| `time` | 時刻。RFC 3339 の形で、UTC で書く |
+| `time` | 時刻。RFC 3339 の形で、UTC で書く。常に OS の時計の時刻である |
 | `level` | `debug`、`info`、`warn`、`error` のどれか（[レベル](#レベル)） |
 | `event` | 出来事の名前（[`event` の一覧](#event-の一覧)）。`info` 以上の行は、必ず持つ |
-| `message` | 人が読むための、固定の英語の文。変わる値は、埋め込まない |
+| `message` | 人が読むための、固定の英語の文。変わる値は、埋め込まない。`event` を持つ行では、[`event` の一覧](#event-の一覧)にある文である |
 | `category` | 監査イベントでは `audit`（[監査](#監査)）。それ以外の行は、持たない |
 | `trace_id` | リクエストについての行が持つ（[エラーとログの突き合わせ](#エラーとログの突き合わせ)） |
 | その他 | `event` ごとのフィールド |
@@ -144,6 +145,12 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 * フィールドの名前は、小文字と `_` で書く。同じものには、システムビューの列と同じ名前を使う（例：`node_id`、`schema_name`）。
 * 大きさのフィールドは、名前に単位を付ける（例：`disk_free_bytes`）。
 * `message` の文面と、`debug` の行は、変わることがある。それ以外の約束は、[互換性](operations.ja.md#互換性)にある。
+* `time` は、`--in-memory` で仮想時計を進めた後も、OS の時計の時刻である（[開発とテスト](operations.ja.md#開発とテスト)）。仮想時計が動かすのは、DB の時間駆動の遷移だけである。ログの行を、他のログと、実際の順に並べられるようにするためである。
+
+### ログを書けなかったとき
+
+* ログの行を書けなかった場合は、動き続ける。書けなかった行の数を、`osmia_log_write_failures_total` で数える（[監視指標](operations.ja.md#監視指標)）。止めると、運用者のログの経路の障害で、DB が使えなくなるためである。
+* 監査イベントの行を書けなかった場合は、例外で、終了コード `1` で止まる（[プロセスを止める場合](#プロセスを止める場合)）。監査イベントは、失ってはならないためである。
 
 ### レベル
 
@@ -166,38 +173,41 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 `info` 以上の行の `event` は、次の表のどれかである。表にない `event` は、`info` 以上では出さない。
 
 <!-- defgen begin: defs/events.txtpb -->
-| `event` | レベル | 出すとき | フィールド |
-| --- | --- | --- | --- |
-| `server_started` | `info` | The server started and began to accept requests | `version` (string), `settings` (object) |
-| `server_stopping` | `info` | The server received `SIGTERM` and began to stop | — |
-| `server_stopped` | `info` | The server finished stopping. After this line, the process ends with the exit code `0` | — |
-| `startup_failed` | `error` | The server did not start, because of an error in the settings or in a condition of the startup | — |
-| `in_memory_mode` | `warn` | The server started with `--in-memory` | — |
-| `admin_token_created` | `info` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
-| `data_corrupted` | `error` | The server could not read committed data correctly. After this line, the server stops | — |
-| `write_failed` | `error` | The server could not make a write durable on the disk. After this line, the server stops | — |
-| `bug_detected` | `error` | The server found a defect in the DB. After this line, the server stops | — |
-| `internal_error` | `error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string) |
-| `disk_space_low` | `warn` | If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `disk_space_recovered` | `info` | The forecast of `disk_space_low` no longer holds | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `writes_rejected` | `error` | The server began to reject writes, because the free space is too small | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `writes_resumed` | `info` | The server resumed writes | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
-| `backup_failing` | `warn` | Sending the backup began to fail | `backup_pending_wal_bytes` (unsigned integer) |
-| `backup_recovered` | `info` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
-| `jwks_fetch_failing` | `warn` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
-| `jwks_fetch_recovered` | `info` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
-| `leader_changed` | `info` | The leader changed | `node_id` (string; the new leader) |
-| `member_added` | `info` | A node was added to the configuration | `node_id` (string) |
-| `member_removed` | `info` | A node was removed from the configuration | `node_id` (string) |
-| `node_unreachable` | `warn` | The server can no longer communicate with another node | `node_id` (string) |
-| `node_reachable` | `info` | The server can communicate with the other node again | `node_id` (string) |
-| `upgrade_finalized` | `info` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
-| `job_state_changed` | `info` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
-| `job_failed` | `warn` | A job became `FAILED` | `job_id` (string), `kind` (string) |
-| `audit` | `info` | A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded | `statement` (string; the statement that ran, without the values of the parameters), `role_names` (string array; the roles that ran the statement), `token_name` (string; the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication), `token_issuer_name` (string; the name of the issuer of the JWT; the line does not have it when the request does not use a JWT), `subject` (string; the value of `sub` of the JWT; the line does not have it when the request does not use a JWT), `trace_id` (string; the trace ID of the request) |
+| `event` | レベル | `message` | 出すとき | フィールド |
+| --- | --- | --- | --- | --- |
+| `server_started` | `info` | `server started` | The server started and began to accept requests | `version` (string), `address` (string; the address on which the server listens; when `--listen` has the port 0, it has the port that the operating system chose), `settings` (object) |
+| `server_stopping` | `info` | `server stopping` | The server received `SIGTERM` and began to stop | — |
+| `server_stopped` | `info` | `server stopped` | The server finished stopping. After this line, the process ends with the exit code `0` | — |
+| `startup_failed` | `error` | `server did not start` | The server did not start, because of an error in the settings or in a condition of the startup | `error` (string; the reason why the server did not start) |
+| `in_memory_mode` | `warn` | `server runs in memory and does not persist data` | The server started with `--in-memory` | — |
+| `admin_token_created` | `info` | `first admin token created` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
+| `data_corrupted` | `error` | `committed data could not be read correctly` | The server could not read committed data correctly. After this line, the server stops | — |
+| `write_failed` | `error` | `write could not be made durable` | The server could not make a write durable on the disk. After this line, the server stops | — |
+| `bug_detected` | `error` | `defect in the database detected` | The server found a defect in the DB. After this line, the server stops | `error` (string; the details of the defect) |
+| `audit_write_failed` | `error` | `audit line could not be written` | The server could not write an audit line. After this line, the server stops | — |
+| `internal_error` | `error` | `internal error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string), `error` (string; the details of the defect) |
+| `disk_space_low` | `warn` | `free disk space is running low` | If the current rate of growth continues, the free space reaches the threshold at which the server rejects writes within 72 hours | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `disk_space_recovered` | `info` | `free disk space recovered` | The forecast of `disk_space_low` no longer holds | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `writes_rejected` | `error` | `writes rejected because free disk space is too small` | The server began to reject writes, because the free space is too small | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `writes_resumed` | `info` | `writes resumed` | The server resumed writes | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
+| `backup_failing` | `warn` | `backup is failing` | Sending the backup began to fail | `backup_pending_wal_bytes` (unsigned integer) |
+| `backup_recovered` | `info` | `backup recovered` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
+| `jwks_fetch_failing` | `warn` | `fetching JWKS is failing` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
+| `jwks_fetch_recovered` | `info` | `fetching JWKS recovered` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
+| `leader_changed` | `info` | `leader changed` | The leader changed | `node_id` (string; the new leader) |
+| `member_added` | `info` | `member added` | A node was added to the configuration | `node_id` (string) |
+| `member_removed` | `info` | `member removed` | A node was removed from the configuration | `node_id` (string) |
+| `node_unreachable` | `warn` | `node unreachable` | The server can no longer communicate with another node | `node_id` (string) |
+| `node_reachable` | `info` | `node reachable` | The server can communicate with the other node again | `node_id` (string) |
+| `upgrade_finalized` | `info` | `upgrade finalized` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
+| `job_state_changed` | `info` | `job state changed` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
+| `job_failed` | `warn` | `job failed` | A job became `FAILED` | `job_id` (string), `kind` (string) |
+| `audit` | `info` | `statement audited` | A transaction that has a statement that is subject to audit committed. Or, an operational control statement that is subject to audit succeeded | `statement` (string; the statement that ran, without the values of the parameters), `role_names` (string array; the roles that ran the statement), `token_name` (string; the name of the token that the DB issued; the line does not have it for a JWT, or when there is no authentication), `token_issuer_name` (string; the name of the issuer of the JWT; the line does not have it when the request does not use a JWT), `subject` (string; the value of `sub` of the JWT; the line does not have it when the request does not use a JWT), `trace_id` (string; the trace ID of the request) |
 <!-- defgen end: defs/events.txtpb -->
 
 * `settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。
+* `startup_failed` の `error` は、エラーの `message` と同じ規則で書く（[`message`](#message)）。
+* `internal_error` と `bug_detected` の `error` は、内部の詳細を含む。秘密とデータの値は、含めない（[エラーとログに書かないもの](#エラーとログに書かないもの)）。
 * `method` は、RPC の名前である。`kind` と `state` の値は、[`system.jobs`](system-views.ja.md#systemjobs) の列と同じである。
 * `disk_space_low` と `writes_rejected` の条件は、[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)にある。
 * 最初の `admin` のトークンを登録する手順は、[最初の管理者](security.ja.md#最初の管理者)にある。

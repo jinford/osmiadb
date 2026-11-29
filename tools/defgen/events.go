@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/token"
+	"go/types"
 	"path"
 	"regexp"
 	"strconv"
@@ -53,6 +54,7 @@ func (l *eventList) goFiles() (outputs, error) {
 type event struct {
 	name        string
 	level       string // the name of the value of the enum, such as "LEVEL_INFO"
+	message     string
 	description string
 	fields      []eventField
 }
@@ -145,13 +147,14 @@ func readEvents(p string, files *protoregistry.Files) (source, error) {
 	eventFields, err := checkFields(listFields[0].Message(),
 		fieldSpec{"string name", "name", protoreflect.StringKind, false},
 		fieldSpec{"Level level", "level", protoreflect.EnumKind, false},
+		fieldSpec{"string message", "message", protoreflect.StringKind, false},
 		fieldSpec{"string description", "description", protoreflect.StringKind, false},
 		fieldSpec{"repeated Field fields", "fields", protoreflect.MessageKind, true},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
-	fieldFields, err := checkFields(eventFields[3].Message(),
+	fieldFields, err := checkFields(eventFields[4].Message(),
 		fieldSpec{"string name", "name", protoreflect.StringKind, false},
 		fieldSpec{"string note", "note", protoreflect.StringKind, false},
 		fieldSpec{"Type type", "type", protoreflect.EnumKind, false},
@@ -171,10 +174,11 @@ func readEvents(p string, files *protoregistry.Files) (source, error) {
 		m := values.Get(i).Message()
 		e := event{
 			name:        m.Get(eventFields[0]).String(),
-			description: m.Get(eventFields[2]).String(),
+			message:     m.Get(eventFields[2]).String(),
+			description: m.Get(eventFields[3]).String(),
 		}
 		e.level = enumName(eventFields[1], m)
-		fs := m.Get(eventFields[3]).List()
+		fs := m.Get(eventFields[4]).List()
 		for j := range fs.Len() {
 			f := fs.Get(j).Message()
 			e.fields = append(e.fields, eventField{
@@ -192,7 +196,7 @@ func readEvents(p string, files *protoregistry.Files) (source, error) {
 
 	l := &eventList{path: p, main: table{columns: len(eventFields)}, parts: map[string]table{}, code: eventsCode(p, events)}
 	for _, e := range events {
-		l.main.rows = append(l.main.rows, []string{codeSpan(e.name), codeSpan(eventLevels[e.level].cell), e.description, fieldsCell(e.fields)})
+		l.main.rows = append(l.main.rows, []string{codeSpan(e.name), codeSpan(eventLevels[e.level].cell), codeSpan(e.message), e.description, fieldsCell(e.fields)})
 		// The table of the fields of an event: the name, the type, and the
 		// note of each field.
 		part := table{columns: 3}
@@ -227,6 +231,9 @@ func checkEvents(p string, events []event) error {
 	for i, e := range events {
 		if _, ok := eventLevels[e.level]; !ok {
 			return fmt.Errorf("%s: item %d: the event %q has the level %q, but the level of an event must be LEVEL_INFO, LEVEL_WARN, or LEVEL_ERROR", p, i+1, e.name, e.level)
+		}
+		if err := checkMessage(p, i, e); err != nil {
+			return err
 		}
 		if e.description == "" {
 			return fmt.Errorf("%s: item %d: the event %q has no description", p, i+1, e.name)
@@ -272,6 +279,25 @@ func checkEvents(p string, events []event) error {
 	return nil
 }
 
+// checkMessage checks the message of event e, item i. A line shows the message
+// as it is, so the message follows the style of the message of an error: it
+// starts with a lowercase letter and does not end with a period.
+func checkMessage(p string, i int, e event) error {
+	if e.message == "" {
+		return fmt.Errorf("%s: item %d: the event %q has no message", p, i+1, e.name)
+	}
+	if err := checkText(p, i, "message", e.message); err != nil {
+		return err
+	}
+	if c := e.message[0]; c < 'a' || c > 'z' {
+		return fmt.Errorf("%s: item %d: the message %q of the event %q must start with a lowercase letter", p, i+1, e.message, e.name)
+	}
+	if strings.HasSuffix(e.message, ".") {
+		return fmt.Errorf("%s: item %d: the message %q of the event %q must not end with a period", p, i+1, e.message, e.name)
+	}
+	return nil
+}
+
 // checkText checks a text of item i: it fits in one cell of a table, and it
 // does not link to the specification, because programs show it.
 func checkText(p string, i int, field, text string) error {
@@ -303,8 +329,8 @@ func fieldsCell(fields []eventField) string {
 // paramName returns the name of the Go parameter for a field. The name of a
 // field is lowercase words with "_" between them. Each word after the first
 // starts with an uppercase letter, and the word "id" after the first is "ID".
-// A name that is a Go keyword, or that hides a name that the body of the
-// function uses, gets "_" at the end.
+// A name that is a Go keyword or a predeclared identifier, or that hides a
+// name that the body of the function uses, gets "_" at the end.
 func paramName(field string) string {
 	parts := strings.Split(field, "_")
 	for i := 1; i < len(parts); i++ {
@@ -315,7 +341,7 @@ func paramName(field string) string {
 		}
 	}
 	name := strings.Join(parts, "")
-	if token.IsKeyword(name) || bodyNames[name] {
+	if token.IsKeyword(name) || types.Universe.Lookup(name) != nil || bodyNames[name] {
 		name += "_"
 	}
 	return name
@@ -343,12 +369,13 @@ import (
 )
 
 // Record is the content of one line of a log event: the event, its level,
-// and the values of its fields. Code outside this package can make only the
-// zero value, which has no event.
+// its message, and the values of its fields. Code outside this package can
+// make only the zero value, which has no event.
 type Record struct {
-	event  string
-	level  slog.Level
-	fields []slog.Attr
+	event   string
+	level   slog.Level
+	message string
+	fields  []slog.Attr
 }
 
 // Event returns the name of the event. It is "" for the zero value.
@@ -357,13 +384,17 @@ func (r Record) Event() string { return r.event }
 // Level returns the level of the line.
 func (r Record) Level() slog.Level { return r.level }
 
+// Message returns the fixed text of the key "message" of the line. It is ""
+// for the zero value.
+func (r Record) Message() string { return r.message }
+
 // Fields returns the fields of the line, in the order of the list. It does
 // not have an optional field that the record leaves out.
 func (r Record) Fields() []slog.Attr { return slices.Clone(r.fields) }
 `)
 	for _, e := range events {
 		level := eventLevels[e.level]
-		fmt.Fprintf(&b, "\n// %s returns a record of the event %s, at the level %s.\n//\n// When: %s.\n", goName(e.name), e.name, level.cell, e.description)
+		fmt.Fprintf(&b, "\n// %s returns a record of the event %s, at the level %s.\n//\n// When: %s.\n//\n// Message: %q.\n", goName(e.name), e.name, level.cell, e.description, e.message)
 		var params, types []string
 		optional := false
 		for _, f := range e.fields {
@@ -389,7 +420,7 @@ func (r Record) Fields() []slog.Attr { return slices.Clone(r.fields) }
 			types = append(types, goType)
 		}
 		fmt.Fprintf(&b, "func %s(%s) Record {\n", goName(e.name), strings.Join(params, ", "))
-		head := fmt.Sprintf("Record{event: %s, level: %s", strconv.Quote(e.name), level.code)
+		head := fmt.Sprintf("Record{event: %s, level: %s, message: %s", strconv.Quote(e.name), level.code, strconv.Quote(e.message))
 		if !optional {
 			var attrs []string
 			for _, f := range e.fields {

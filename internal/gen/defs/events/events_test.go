@@ -8,8 +8,8 @@ import (
 
 func TestRecordOfAnEvent(t *testing.T) {
 	r := DiskSpaceLow(10, 20)
-	if r.Event() != "disk_space_low" || r.Level() != slog.LevelWarn {
-		t.Errorf("DiskSpaceLow gives the event %q at the level %v", r.Event(), r.Level())
+	if r.Event() != "disk_space_low" || r.Level() != slog.LevelWarn || r.Message() != "free disk space is running low" {
+		t.Errorf("DiskSpaceLow gives the event %q at the level %v with the message %q", r.Event(), r.Level(), r.Message())
 	}
 	want := []slog.Attr{slog.Uint64("disk_free_bytes", 10), slog.Uint64("disk_write_stop_bytes", 20)}
 	if got := r.Fields(); !slices.EqualFunc(got, want, slog.Attr.Equal) {
@@ -23,10 +23,15 @@ func TestRecordOfAnEvent(t *testing.T) {
 
 func TestRecordOfEachType(t *testing.T) {
 	settings := []slog.Attr{slog.Bool("in_memory", true)}
-	r := ServerStarted("26.2", settings)
-	want := []slog.Attr{slog.String("version", "26.2"), slog.Any("settings", slog.GroupValue(settings...))}
+	r := ServerStarted("26.2", "127.0.0.1:7600", settings)
+	want := []slog.Attr{slog.String("version", "26.2"), slog.String("address", "127.0.0.1:7600"), slog.Any("settings", slog.GroupValue(settings...))}
 	if got := r.Fields(); !slices.EqualFunc(got, want, slog.Attr.Equal) {
 		t.Errorf("ServerStarted gives the fields %v, want %v", got, want)
+	}
+
+	r = StartupFailed("bad setting")
+	if got := r.Fields(); !slices.EqualFunc(got, []slog.Attr{slog.String("error", "bad setting")}, slog.Attr.Equal) {
+		t.Errorf("StartupFailed gives the fields %v", got)
 	}
 
 	roles := []string{"admin"}
@@ -59,15 +64,15 @@ func TestOptionalFields(t *testing.T) {
 }
 
 func TestRecordOfAnEventWithNoFields(t *testing.T) {
-	r := BugDetected()
-	if r.Event() != "bug_detected" || r.Level() != slog.LevelError || len(r.Fields()) != 0 {
-		t.Errorf("BugDetected gives %q at the level %v with the fields %v", r.Event(), r.Level(), r.Fields())
+	r := ServerStopping()
+	if r.Event() != "server_stopping" || r.Level() != slog.LevelInfo || r.Message() != "server stopping" || len(r.Fields()) != 0 {
+		t.Errorf("ServerStopping gives %q at the level %v with the message %q and the fields %v", r.Event(), r.Level(), r.Message(), r.Fields())
 	}
 }
 
 func TestZeroRecordHasNoEvent(t *testing.T) {
 	var r Record
-	if r.Event() != "" || len(r.Fields()) != 0 {
-		t.Errorf("the zero Record has the event %q and the fields %v", r.Event(), r.Fields())
+	if r.Event() != "" || r.Message() != "" || len(r.Fields()) != 0 {
+		t.Errorf("the zero Record has the event %q, the message %q, and the fields %v", r.Event(), r.Message(), r.Fields())
 	}
 }
