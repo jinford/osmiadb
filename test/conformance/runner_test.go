@@ -22,27 +22,29 @@ import (
 // process helper, and the matrix.
 
 func TestRunnerBuildsOsmia(t *testing.T) {
-	info, err := buildinfo.ReadFile(osmiaPath)
-	if err != nil {
-		t.Fatalf("read the build information of %s: %v", osmiaPath, err)
-	}
-	if info.Path != osmiaPackage {
-		t.Errorf("the binary is built from %q, want %q", info.Path, osmiaPackage)
-	}
-	settings := map[string]string{}
-	for _, s := range info.Settings {
-		settings[s.Key] = s.Value
-	}
-	for key, want := range map[string]string{"CGO_ENABLED": "0", "-trimpath": "true"} {
-		if got := settings[key]; got != want {
-			t.Errorf("build setting %s = %q, want %q", key, got, want)
+	for path, tags := range map[string]string{osmiaPath: "", osmiaTestPath: testBuildTag} {
+		info, err := buildinfo.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read the build information of %s: %v", path, err)
+		}
+		if info.Path != osmiaPackage {
+			t.Errorf("%s is built from %q, want %q", path, info.Path, osmiaPackage)
+		}
+		settings := map[string]string{}
+		for _, s := range info.Settings {
+			settings[s.Key] = s.Value
+		}
+		for key, want := range map[string]string{"CGO_ENABLED": "0", "-trimpath": "true", "-tags": tags} {
+			if got := settings[key]; got != want {
+				t.Errorf("%s: build setting %s = %q, want %q", path, key, got, want)
+			}
 		}
 	}
 }
 
 func TestRunnerReportsBuildFailure(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "osmia")
-	if err := build("github.com/jinford/osmiadb/cmd/missing", out); err == nil {
+	if err := build("github.com/jinford/osmiadb/cmd/missing", out, ""); err == nil {
 		t.Fatal("build of a package that does not exist returned no error")
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
@@ -51,13 +53,20 @@ func TestRunnerReportsBuildFailure(t *testing.T) {
 }
 
 func TestRunnerStartsOsmia(t *testing.T) {
-	p := startOsmia(t, nil, nil)
-	if code := p.wait(t); code != 2 {
-		t.Errorf("osmia with no arguments exited with %d, want 2", code)
-	}
-	lines := p.stderrLines()
-	if len(lines) != 1 || lines[0].text == "" {
-		t.Errorf("osmia with no arguments wrote %d lines to stderr, want 1 line that is not empty: %q", len(lines), lines)
+	for name, start := range map[string]func(*testing.T, []string, []string) *process{
+		"release":   startOsmia,
+		"test-only": startOsmiaTest,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := start(t, nil, nil)
+			if code := p.wait(t); code != 2 {
+				t.Errorf("osmia with no arguments exited with %d, want 2", code)
+			}
+			lines := p.stderrLines()
+			if len(lines) != 1 || lines[0].text == "" {
+				t.Errorf("osmia with no arguments wrote %d lines to stderr, want 1 line that is not empty: %q", len(lines), lines)
+			}
+		})
 	}
 }
 

@@ -48,6 +48,12 @@ func startOsmia(t *testing.T, args, env []string) *process {
 	return startProgram(t, osmiaPath, args, env)
 }
 
+// startOsmiaTest starts the test-only osmia binary. See startProgram.
+func startOsmiaTest(t *testing.T, args, env []string) *process {
+	t.Helper()
+	return startProgram(t, osmiaTestPath, args, env)
+}
+
 // startProgram starts the program at path with args, in a new empty working
 // directory that the test owns. The process gets only the environment
 // variables in env, so the environment of the test run does not change its
