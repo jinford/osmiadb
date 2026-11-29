@@ -4,8 +4,12 @@
 colors {
   name: "red"
   description: "The color of a ripe tomato | or of a fire truck"
+  shade: COLOR_SHADE_DARK
+  aliases: "scarlet"
+  aliases: "a|b"
 }
 colors {
   name: "light_blue"
   description: "The color of a clear sky"
+  shade: COLOR_SHADE_VERY_LIGHT
 }

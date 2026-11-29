@@ -12,6 +12,8 @@ type Item struct {
 type fields struct {
 	Name        string
 	Description string
+	Shade       ColorShade
+	Aliases     []string
 }
 
 // Name returns the field name of the item.
@@ -20,8 +22,36 @@ func (i Item) Name() string { return i.f.Name }
 // Description returns the field description of the item.
 func (i Item) Description() string { return i.f.Description }
 
+// Shade returns the field shade of the item.
+func (i Item) Shade() ColorShade { return i.f.Shade }
+
+// Aliases returns a copy of the field aliases of the item.
+func (i Item) Aliases() []string { return append([]string(nil), i.f.Aliases...) }
+
+// ColorShade is a value of the enum osmia.defs.v1.ColorShade.
+// The zero value is not one of the values.
+type ColorShade int32
+
+// The values of ColorShade.
+const (
+	ColorShadeDark      ColorShade = 1
+	ColorShadeVeryLight ColorShade = 2
+)
+
+// String returns the name of the value in the table, or "" for a number that
+// is not a value.
+func (v ColorShade) String() string {
+	switch v {
+	case ColorShadeDark:
+		return "dark"
+	case ColorShadeVeryLight:
+		return "very_light"
+	}
+	return ""
+}
+
 // The items of the list, in the order of the list.
 var (
-	Red       = Item{f: fields{Name: "red", Description: "The color of a ripe tomato | or of a fire truck"}}
-	LightBlue = Item{f: fields{Name: "light_blue", Description: "The color of a clear sky"}}
+	Red       = Item{f: fields{Name: "red", Description: "The color of a ripe tomato | or of a fire truck", Shade: ColorShadeDark, Aliases: []string{"scarlet", "a|b"}}}
+	LightBlue = Item{f: fields{Name: "light_blue", Description: "The color of a clear sky", Shade: ColorShadeVeryLight, Aliases: nil}}
 )

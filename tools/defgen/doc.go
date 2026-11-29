@@ -20,7 +20,7 @@ var markerRE = regexp.MustCompile(`^<!-- defgen (begin|end): (\S+) -->$`)
 
 // renderDocs adds to want each Markdown file under docsDir that has a
 // generated range, with every range made again from its source.
-func renderDocs(lists map[string]*list, want outputs) error {
+func renderDocs(lists map[string]source, want outputs) error {
 	return filepath.WalkDir(docsDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(p) != ".md" {
 			return err
@@ -43,7 +43,7 @@ func renderDocs(lists map[string]*list, want outputs) error {
 
 // renderDoc returns doc with every generated range made again from its
 // source. It returns "" when doc has no generated range.
-func renderDoc(name, doc string, lists map[string]*list) (string, error) {
+func renderDoc(name, doc string, lists map[string]source) (string, error) {
 	var (
 		out    []string
 		body   []string // the lines of the open range
@@ -95,60 +95,104 @@ func renderDoc(name, doc string, lists map[string]*list) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
-// renderRange returns the lines of the range for source. body holds the
-// lines that the range has now.
-func renderRange(source string, body []string, lists map[string]*list) ([]string, error) {
-	file, part, hasPart := strings.Cut(source, "#")
+// renderRange returns the lines of the range for src. body holds the lines
+// that the range has now. src is the path of a file, and for a table of a
+// list other than its main table, "#" and the name of the table.
+func renderRange(src string, body []string, lists map[string]source) ([]string, error) {
+	file, table, _ := strings.Cut(src, "#")
 	switch path.Ext(file) {
 	case ".proto":
-		if hasPart {
-			return nil, fmt.Errorf("the source %s names a part of a .proto file, but defgen makes a range only from a whole .proto file", source)
+		if table != "" {
+			return nil, fmt.Errorf("the source %s names a table, but %s is not a list", src, file)
 		}
-		src, err := os.ReadFile(filepath.FromSlash(file))
+		data, err := os.ReadFile(filepath.FromSlash(file))
 		if err != nil {
 			return nil, err
 		}
-		lines := strings.Split(strings.TrimSuffix(string(src), "\n"), "\n")
+		lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 		return append(append([]string{"```protobuf"}, lines...), "```"), nil
 	case ".txtpb":
 		l, ok := lists[file]
 		if !ok {
 			return nil, fmt.Errorf("%s is not a list in %s", file, defsDir)
 		}
-		t := l.table
-		if hasPart {
-			if t, ok = l.parts[part]; !ok {
-				return nil, fmt.Errorf("the list %s has no table %q", file, part)
-			}
-		}
-		return t.render(source, body)
+		return l.rows(table, body)
 	default:
-		return nil, fmt.Errorf("defgen cannot make a range from %s; the source must be a .proto or a .txtpb file", source)
+		return nil, fmt.Errorf("defgen cannot make a range from %s; the source must be a .proto or a .txtpb file", file)
 	}
 }
 
 // delimiterRE matches the delimiter row of a table.
 var delimiterRE = regexp.MustCompile(`^\|(\s*:?-+:?\s*\|)+$`)
 
-// render returns the lines of the range for source: the header row and the
-// delimiter row from body, and then the rows of the table.
+// rows returns the lines of the table range of the list. Each field of an
+// item fills one cell.
+func (l *list) rows(table string, body []string) ([]string, error) {
+	if table != "" {
+		return nil, fmt.Errorf("the source %s#%s names a table, but the list %s has one table; remove \"#%s\"", l.path, table, l.path, table)
+	}
+	cells := make([][]string, len(l.items))
+	for i, item := range l.items {
+		cells[i] = make([]string, len(item))
+		for j, v := range item {
+			cells[i][j] = l.cell(j, v)
+		}
+	}
+	return tableRows(l.path, len(l.fields), body, cells)
+}
+
+// tableRows returns the lines of a table range: the header row and the
+// delimiter row from body, and then one row for each item. Each item has n
+// cells in Markdown, and tableRows escapes the "|" in them.
 //
 // A table cannot hold a line that is not a row, so the range of a table
 // begins above its header row. People write the header row and the delimiter
 // row, and defgen keeps them.
-func (t table) render(source string, body []string) ([]string, error) {
+func tableRows(src string, n int, body []string, items [][]string) ([]string, error) {
 	if len(body) < 2 || !strings.HasPrefix(body[0], "|") || !delimiterRE.MatchString(body[1]) {
-		return nil, fmt.Errorf("the range for %s must begin with the header row and the delimiter row of the table", source)
+		return nil, fmt.Errorf("the range for %s must begin with the header row and the delimiter row of the table", src)
 	}
-	if n := countCells(body[0]); n != t.columns {
-		return nil, fmt.Errorf("the header row has %d columns, but an item of %s has %d fields", n, source, t.columns)
+	if c := countCells(body[0]); c != n {
+		return nil, fmt.Errorf("the header row has %d columns, but an item of %s has %d fields", c, src, n)
 	}
 	out := []string{body[0], body[1]}
-	for _, row := range t.rows {
+	for _, item := range items {
+		row := make([]string, len(item))
+		for j, v := range item {
+			row[j] = strings.ReplaceAll(v, "|", `\|`)
+		}
 		out = append(out, "| "+strings.Join(row, " | ")+" |")
 	}
 	return out, nil
 }
+
+// cell returns the Markdown of the cell for the field j with the value v.
+// The cell of the name is a code span. A repeated string is a code span for
+// each string, joined by ", ", or "—" when it has no string. An enum is the
+// name of its value without the prefix, in lowercase.
+func (l *list) cell(j int, v value) string {
+	switch l.fields[j].kind {
+	case enumField:
+		return shortName(v.enum)
+	case stringsField:
+		if len(v.strs) == 0 {
+			return "—"
+		}
+		spans := make([]string, len(v.strs))
+		for i, s := range v.strs {
+			spans[i] = codeSpan(s)
+		}
+		return strings.Join(spans, ", ")
+	case stringField:
+	}
+	if j == 0 {
+		return codeSpan(v.str)
+	}
+	return v.str
+}
+
+// codeSpan returns v in a code span.
+func codeSpan(v string) string { return "`" + v + "`" }
 
 // countCells returns the number of cells in a table row. An escaped "|" does
 // not separate cells.

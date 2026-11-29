@@ -4,75 +4,85 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
 
 	defsv1 "github.com/jinford/osmiadb/internal/gen/osmia/defs/v1"
 )
 
-// eventsFile is the definition file of the log events, from the root of the
-// repository.
+// metricsFile is the definition file of the metrics, from the root.
+const metricsFile = "defs/metrics.txtpb"
+
+// metricList adds each metric of the definition file, with its type and its
+// labels.
+func metricList(x *extraction) {
+	var list defsv1.MetricList
+	lines, ok := x.readDefs(metricsFile, &list)
+	if !ok {
+		return
+	}
+	for _, m := range list.GetMetrics() {
+		typ := strings.ToLower(strings.TrimPrefix(m.GetType().String(), "METRIC_TYPE_"))
+		x.addDef(metricsFile, lines, "metric", m.GetName(), Attr{"type", typ}, Attr{"labels", join(m.GetLabels())})
+	}
+}
+
+// eventsFile is the definition file of the log events, from the root.
 const eventsFile = "defs/events.txtpb"
 
-// eventList adds the events of the definition file of the log events. The
-// place in the documents holds the table that is generated from that file.
+// eventList adds each event of the definition file, with its level and its
+// fields.
 func eventList(x *extraction) {
-	data, err := os.ReadFile(filepath.Join(x.docs.root, filepath.FromSlash(eventsFile)))
-	if err != nil {
-		x.fail(err)
-		return
-	}
 	var list defsv1.EventList
-	if err := prototext.Unmarshal(data, &list); err != nil {
-		x.fail(fmt.Errorf("%s: %w", eventsFile, err))
+	lines, ok := x.readDefs(eventsFile, &list)
+	if !ok {
 		return
 	}
-	// EventList has one field, a repeated message, so each message at the
-	// top level of the file is one event.
-	lines := itemLines(string(data))
-	for i, e := range list.GetEvents() {
+	for _, e := range list.GetEvents() {
 		level := strings.ToLower(strings.TrimPrefix(e.GetLevel().String(), "LEVEL_"))
 		var fields []string
 		for _, f := range e.GetFields() {
 			fields = append(fields, f.GetName())
 		}
-		x.addAt(eventsFile, lines[i], "event", e.GetName(), Attr{"level", level}, Attr{"fields", join(fields)})
+		x.addDef(eventsFile, lines, "event", e.GetName(), Attr{"level", level}, Attr{"fields", join(fields)})
 	}
 }
 
-// itemLines returns the line of the opening brace of each message at the top
-// level of a file in the Protobuf text format.
-func itemLines(data string) []int {
-	var lines []int
-	depth, line := 0, 1
-	var quote byte // the quote of the open string, or 0 outside a string
-	comment := false
-	for i := 0; i < len(data); i++ {
-		c := data[i]
-		switch {
-		case c == '\n':
-			line++
-			comment = false
-		case comment:
-		case quote != 0 && c == '\\':
-			i++
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '\'':
-			quote = c
-		case c == '#':
-			comment = true
-		case c == '{' || c == '<':
-			if depth == 0 {
-				lines = append(lines, line)
-			}
-			depth++
-		case c == '}' || c == '>':
-			depth--
+// readDefs reads the definition file at p, a path from the root, into msg.
+// It returns the lines of the file.
+func (x *extraction) readDefs(p string, msg proto.Message) ([]string, bool) {
+	data, err := os.ReadFile(filepath.Join(x.docs.root, filepath.FromSlash(p)))
+	if err == nil {
+		err = prototext.Unmarshal(data, msg)
+	}
+	if err != nil {
+		x.fail(fmt.Errorf("read the definition file %s: %w", p, err))
+		return nil, false
+	}
+	return strings.Split(string(data), "\n"), true
+}
+
+// addDef adds an item of the definition file p. The place of the item is
+// the line that gives its name.
+func (x *extraction) addDef(p string, lines []string, kind, name string, attrs ...Attr) {
+	want := "name: " + strconv.Quote(name)
+	line := 0
+	for i, l := range lines {
+		if strings.TrimSpace(l) == want {
+			line = i + 1
+			break
 		}
 	}
-	return lines
+	if line == 0 {
+		x.fail(fmt.Errorf("%s: found no line %q for the item %q", p, want, name))
+		return
+	}
+	n := len(x.items)
+	x.add(line, kind, name, attrs...)
+	if len(x.items) > n {
+		x.items[n].File = p
+	}
 }

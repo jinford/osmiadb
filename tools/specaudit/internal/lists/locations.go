@@ -93,14 +93,8 @@ type extraction struct {
 }
 
 func (x *extraction) add(line int, kind, name string, attrs ...Attr) {
-	x.addAt(x.doc.Path, line, kind, name, attrs...)
-}
-
-// addAt adds an item that is written in a file other than the document of the
-// place, such as a definition file.
-func (x *extraction) addAt(file string, line int, kind, name string, attrs ...Attr) {
 	if name == "" {
-		x.fail(fmt.Errorf("%s:%d: found an item of kind %q with an empty name", file, line, kind))
+		x.fail(fmt.Errorf("%s:%d: found an item of kind %q with an empty name", x.doc.Path, line, kind))
 		return
 	}
 	var kept []Attr
@@ -109,7 +103,7 @@ func (x *extraction) addAt(file string, line int, kind, name string, attrs ...At
 			kept = append(kept, a)
 		}
 	}
-	x.items = append(x.items, Item{Kind: kind, Name: name, Attrs: kept, File: file, Line: line})
+	x.items = append(x.items, Item{Kind: kind, Name: name, Attrs: kept, File: x.doc.Path, Line: line})
 }
 
 func (x *extraction) fail(err error) {
@@ -265,24 +259,6 @@ func oneOf(t mdoc.Text) []string {
 		}
 	}
 	return out
-}
-
-func metricList(x *extraction) {
-	for _, t := range x.tables("指標", "種類", "ラベル") {
-		var labels []string
-		for _, r := range t.Rows {
-			c := cell(r, 2)
-			switch {
-			case strings.HasPrefix(c.Bare(), sameAsAbove):
-				labels = append(slices.Clone(labels), c.CodeSpans()...)
-			case c.Bare() == none:
-				labels = nil
-			default:
-				labels = c.CodeSpans()
-			}
-			x.add(r.Line, "metric", cell(r, 0).Bare(), Attr{"type", cell(r, 1).Bare()}, Attr{"labels", join(labels)})
-		}
-	}
 }
 
 // viewList adds each system view, from a heading whose first code span names

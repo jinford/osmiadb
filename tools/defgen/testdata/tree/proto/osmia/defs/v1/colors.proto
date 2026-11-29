@@ -11,4 +11,13 @@ message ColorList {
 message Color {
   string name = 1;
   string description = 2;
+  ColorShade shade = 3;
+  repeated string aliases = 4;
+}
+
+// ColorShade is an enum for the tests of defgen.
+enum ColorShade {
+  COLOR_SHADE_UNSPECIFIED = 0;
+  COLOR_SHADE_DARK = 1;
+  COLOR_SHADE_VERY_LIGHT = 2;
 }

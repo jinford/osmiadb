@@ -4,12 +4,50 @@ import (
 	"bytes"
 	"fmt"
 	"go/token"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 )
+
+// eventList is the list of log events. Its main table has one row for each
+// event, and the table with the name of an event has one row for each field
+// of the event.
+type eventList struct {
+	path  string
+	main  table
+	parts map[string]table
+	code  []byte // the Go code of the package, before gofmt
+}
+
+// table is a table of a list, without its header row.
+type table struct {
+	columns int        // the number of columns
+	rows    [][]string // the Markdown cells of each row
+}
+
+func (l *eventList) rows(name string, body []string) ([]string, error) {
+	t, src := l.main, l.path
+	if name != "" {
+		var ok bool
+		if t, ok = l.parts[name]; !ok {
+			return nil, fmt.Errorf("the list %s has no table %q", l.path, name)
+		}
+		src += "#" + name
+	}
+	return tableRows(src, t.columns, body, t.rows)
+}
+
+func (l *eventList) goFiles() (outputs, error) {
+	src, err := formatGo(l.path, l.code)
+	if err != nil {
+		return nil, err
+	}
+	return outputs{path.Join(listGoDir, "events", "zz_generated.go"): src}, nil
+}
 
 // event is one item of the list of log events.
 type event struct {
@@ -95,7 +133,11 @@ func checkFields(md protoreflect.MessageDescriptor, specs ...fieldSpec) ([]proto
 
 // readEvents reads the list of log events. Its Go package has one function
 // for each event, whose parameters are the fields of the event.
-func readEvents(p string, md protoreflect.MessageDescriptor, data []byte) (*list, error) {
+func readEvents(p string, files *protoregistry.Files) (source, error) {
+	data, md, err := readSource(p, files)
+	if err != nil {
+		return nil, err
+	}
 	listFields, err := checkFields(md, fieldSpec{"repeated Event events", "events", protoreflect.MessageKind, true})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
@@ -148,14 +190,14 @@ func readEvents(p string, md protoreflect.MessageDescriptor, data []byte) (*list
 		return nil, err
 	}
 
-	l := &list{path: p, table: table{columns: len(eventFields)}, parts: map[string]table{}, code: eventsCode(p, events)}
+	l := &eventList{path: p, main: table{columns: len(eventFields)}, parts: map[string]table{}, code: eventsCode(p, events)}
 	for _, e := range events {
-		l.rows = append(l.rows, []string{"`" + e.name + "`", "`" + eventLevels[e.level].cell + "`", escapeCell(e.description), fieldsCell(e.fields)})
+		l.main.rows = append(l.main.rows, []string{codeSpan(e.name), codeSpan(eventLevels[e.level].cell), e.description, fieldsCell(e.fields)})
 		// The table of the fields of an event: the name, the type, and the
 		// note of each field.
 		part := table{columns: 3}
 		for _, f := range e.fields {
-			part.rows = append(part.rows, []string{"`" + f.name + "`", fieldTypes[f.typ].cell, escapeCell(f.note)})
+			part.rows = append(part.rows, []string{codeSpan(f.name), fieldTypes[f.typ].cell, f.note})
 		}
 		l.parts[e.name] = part
 	}
@@ -178,7 +220,7 @@ func checkEvents(p string, events []event) error {
 	for i, e := range events {
 		names[i] = e.name
 	}
-	if err := checkNames(p, names, map[string]string{"Record": "the type Record"}); err != nil {
+	if err := checkItemNames(p, names, map[string]string{"Record": "the type Record"}); err != nil {
 		return err
 	}
 	audit := false
@@ -189,7 +231,7 @@ func checkEvents(p string, events []event) error {
 		if e.description == "" {
 			return fmt.Errorf("%s: item %d: the event %q has no description", p, i+1, e.name)
 		}
-		if err := checkOneLine(p, i, "description", e.description); err != nil {
+		if err := checkText(p, i, "description", e.description); err != nil {
 			return err
 		}
 		seen := map[string]bool{}
@@ -213,7 +255,7 @@ func checkEvents(p string, events []event) error {
 			if f.optional && f.note == "" {
 				return fmt.Errorf("%s: item %d: the field %q of the event %q is optional, but it has no note that says when the line does not have it", p, i+1, f.name, e.name)
 			}
-			if err := checkOneLine(p, i, "note of the field "+f.name, f.note); err != nil {
+			if err := checkText(p, i, "note of the field "+f.name, f.note); err != nil {
 				return err
 			}
 		}
@@ -230,6 +272,18 @@ func checkEvents(p string, events []event) error {
 	return nil
 }
 
+// checkText checks a text of item i: it fits in one cell of a table, and it
+// does not link to the specification, because programs show it.
+func checkText(p string, i int, field, text string) error {
+	if err := oneLine(text); err != nil {
+		return fmt.Errorf("%s: item %d: the field %s %w", p, i+1, field, err)
+	}
+	if linkRE.MatchString(text) {
+		return fmt.Errorf("%s: item %d: the field %s has a Markdown link, but the text of a definition file must not link to the specification", p, i+1, field)
+	}
+	return nil
+}
+
 // fieldsCell returns the cell of the table that names the fields of an event.
 func fieldsCell(fields []eventField) string {
 	if len(fields) == 0 {
@@ -237,9 +291,9 @@ func fieldsCell(fields []eventField) string {
 	}
 	cells := make([]string, len(fields))
 	for i, f := range fields {
-		cells[i] = "`" + f.name + "` (" + fieldTypes[f.typ].cell
+		cells[i] = codeSpan(f.name) + " (" + fieldTypes[f.typ].cell
 		if f.note != "" {
-			cells[i] += "; " + escapeCell(f.note)
+			cells[i] += "; " + f.note
 		}
 		cells[i] += ")"
 	}

@@ -122,11 +122,11 @@ func generate() (_ outputs, err error) {
 		return nil, err
 	}
 	for _, l := range lists {
-		p, src, err := l.goFile()
+		files, err := l.goFiles()
 		if err != nil {
 			return nil, err
 		}
-		want[p] = src
+		maps.Copy(want, files)
 	}
 	if err := bufGenerate(tmp, want); err != nil {
 		return nil, err

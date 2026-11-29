@@ -260,8 +260,7 @@ func TestCheckLaterMilestone(t *testing.T) {
 }
 
 // copyDocs copies the documents and the definition files of the repository
-// to a new root. The lists of the documents read some of their items from the
-// definition files.
+// to a new root.
 func copyDocs(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -310,7 +309,7 @@ func TestListsPrintsItems(t *testing.T) {
 	for _, want := range []string{
 		"# `reason`、gRPC コードとの対応、`metadata` の項目と、その値\nreason\tTX_CONFLICT\tcode=ABORTED\n",
 		"\nreserved_word\tSELECT\n",
-		"\nmetric\tosmia_build_info\ttype=ゲージ\tlabels=version\n",
+		"\nmetric\tosmia_build_info\ttype=gauge\tlabels=version\n",
 		"\n# 不変条件\ninvariant\tTX-1\n",
 	} {
 		if !strings.Contains(r.stdout, want) {
