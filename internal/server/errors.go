@@ -19,6 +19,45 @@ import (
 // an INTERNAL error, as a defect in a handler would.
 const defectInternal = "internal_error"
 
+// The defect switches that make each request fail with an error whose message
+// and metadata have exactly dberr.MaxBytes bytes, or one byte more, as an
+// error that quotes a long name would.
+const (
+	defectErrorAtSizeLimit   = "error_at_size_limit"
+	defectErrorOverSizeLimit = "error_over_size_limit"
+)
+
+// defectError returns the error of the defect switch that is on, or nil when
+// none is on. The release build has no defect switches.
+func defectError() error {
+	// Enabled is a constant, so the release build has no call of Defect.
+	if !testport.Enabled {
+		return nil
+	}
+	switch {
+	case testport.Defect(defectInternal):
+		return errors.New("the defect switch " + defectInternal + " is on")
+	case testport.Defect(defectErrorAtSizeLimit):
+		return sizedError(dberr.MaxBytes)
+	case testport.Defect(defectErrorOverSizeLimit):
+		return sizedError(dberr.MaxBytes + 1)
+	}
+	return nil
+}
+
+// sizedError returns an OBJECT_NOT_FOUND error whose message and metadata
+// have n bytes together.
+func sizedError(n int) *dberr.Error {
+	const objectType, prefix, suffix = "table", "table ", " does not exist"
+	used := len(reasons.MetadataObjectType.Name()) + len(objectType) + len(reasons.MetadataObjectName.Name()) + len(prefix) + len(suffix)
+	// The name is in the message and in the metadata, so each holds half of
+	// the bytes that are left. An odd byte goes to the message.
+	name := strings.Repeat("n", (n-used)/2)
+	message := prefix + name + strings.Repeat("n", (n-used)%2) + suffix
+	return dberr.New(reasons.ObjectNotFound, message,
+		dberr.Field(reasons.MetadataObjectType, objectType), dberr.Field(reasons.MetadataObjectName, name))
+}
+
 // errorsInterceptor returns the interceptor that turns the error of each
 // request into the error that the client gets. The client gets only the
 // errors of the list, with the reasons and the metadata fields of the list.
@@ -28,21 +67,24 @@ const defectInternal = "internal_error"
 func errorsInterceptor(d Deps) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-			var err error
-			// Enabled is a constant, so the release build has no call of Defect.
-			if testport.Enabled && testport.Defect(defectInternal) {
-				err = errors.New("the defect switch " + defectInternal + " is on")
-			} else {
-				err = next(ctx, spec, &receiveStream{ServerStream: stream})
+			rs := &receiveStream{ServerStream: stream}
+			err := defectError()
+			if err == nil {
+				err = next(ctx, spec, rs)
 			}
 			if err == nil {
 				return nil
 			}
+			traceID, _ := logging.TraceID(ctx)
 			if ce, ok := errors.AsType[*connect.Error](err); ok && ce.Code() == connect.CodeUnimplemented {
-				return ce
+				if handlerRan(spec, rs) {
+					return dberr.New(reasons.Unimplemented, ce.Message()).Wire(traceID)
+				}
+				// Connect reports a unary request with no message as
+				// UNIMPLEMENTED. The request breaks the form of a request.
+				return dberr.New(reasons.InvalidRequest, "the request has no request message").Wire(traceID)
 			}
 			e := toListed(ctx, err)
-			traceID, _ := logging.TraceID(ctx)
 			if e.Reason() == reasons.Internal {
 				d.Logger.Log(ctx, events.InternalError(traceID, methodName(spec), detail(e)))
 			}
@@ -51,11 +93,28 @@ func errorsInterceptor(d Deps) connect.ServerInterceptor {
 	}
 }
 
+// handlerRan reports whether the handler of the RPC ran, so that an
+// UNIMPLEMENTED error comes from the generated handler of a method that the
+// server does not implement. For a unary or a server-streaming RPC, Connect
+// reads the request message before it calls the handler, so the handler ran
+// only after a message was received. For a client-streaming or a
+// bidirectional RPC, the handler reads the messages itself.
+func handlerRan(spec connect.Spec, rs *receiveStream) bool {
+	switch spec.StreamType {
+	case connect.StreamTypeUnary, connect.StreamTypeServer:
+		return rs.received
+	case connect.StreamTypeClient, connect.StreamTypeBidi:
+		return true
+	}
+	return true
+}
+
 // receiveStream is a ServerStream that marks the errors of Receive, so that
 // the interceptor can tell a request that the server cannot read from a
-// defect.
+// defect. It also records whether a request message was received.
 type receiveStream struct {
 	connect.ServerStream
+	received bool
 }
 
 // receiveError is an error of Receive.
@@ -71,7 +130,11 @@ func (e *receiveError) Unwrap() error { return e.err }
 // the end of the stream.
 func (s *receiveStream) Receive(msg any) error {
 	err := s.ServerStream.Receive(msg)
-	if err == nil || errors.Is(err, io.EOF) {
+	if err == nil {
+		s.received = true
+		return nil
+	}
+	if errors.Is(err, io.EOF) {
 		return err
 	}
 	return &receiveError{err}
