@@ -190,7 +190,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `upgrade_finalized` | `info` | 新しいディスクフォーマットへ切り替えた | `format_version`、`feature_level` |
 | `job_state_changed` | `info` | ジョブの状態が変わった。`FAILED` になった場合を除く | `job_id`、`kind`、`state` |
 | `job_failed` | `warn` | ジョブが `FAILED` になった | `job_id`、`kind` |
-| `audit` | `info` | 監査の対象の文を含むトランザクションが、コミットした | [監査](#監査) |
+| `audit` | `info` | 監査の対象の文を含むトランザクションが、コミットした。または、監査の対象の運用制御の文が、成功した | [監査](#監査) |
 
 * `settings` は、有効な設定である。秘密の値（`--admin-token`）は、含めない。
 * `method` は、RPC の名前である。`kind` と `state` の値は、[`system.jobs`](system-views.ja.md#systemjobs) の列と同じである。
@@ -199,18 +199,22 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 ### 監査
 
 * 監査イベントは、`category` が `audit`、`event` が `audit`、`level` が `info` の行である。
-* 対象の文（[監査](security.ja.md#監査)）を含むトランザクションがコミットしたときに、文ごとに 1 行を出す。アボートしたトランザクションの文は、出さない。
+* トランザクションで送る対象の文（[監査](security.ja.md#監査)）は、そのトランザクションがコミットしたときに、文ごとに 1 行を出す。アボートしたトランザクションの文は、出さない。
+* 運用制御の文は、成功したときに 1 行を出す。失敗した文は、出さない。
 * `--log-level` に関係なく、常に出す。
 * 行は、次のフィールドを持つ。
 
 | フィールド | 内容 |
 | --- | --- |
 | `statement` | 実行した文。パラメータの値は、含めない |
-| `role_name` | 実行したロール |
+| `role_names` | 実行したロールの並び |
 | `token_name` | DB が発行したトークンの名前。JWT と、認証なしの場合は、持たない |
+| `token_issuer_name` | JWT の発行元の名前。JWT でない場合は、持たない |
+| `subject` | JWT の `sub` の値。JWT でない場合は、持たない |
 | `trace_id` | そのリクエストの trace ID |
 
-* `role_name` と `token_name` の意味は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の列と同じである。
+* `role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の列と同じである。
+* `subject` は、アプリが決める値ではなく、認証基盤が実行者を見分けるために付ける ID である。監査の目的は、誰が変えたかを残すことなので、監査イベントには書く。監査イベント以外のログの行には、書かない。
 * 拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（[量](#量)）。
 
 ### エラーとログの突き合わせ
@@ -237,6 +241,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
   * 定義：型、設定項目とその値、DDL と認証・権限の文
   * DB が発行した ID：ジョブ ID、実行 ID、`event_id`、`seq`、trace ID
   * テナント ID
+  * 監査イベントの `subject`（[監査](#監査)）
   * ノードのアドレス
   * 位置：文の番号、パラメータの番号、SQL の中の位置
   * 大きさと件数

@@ -60,6 +60,7 @@ CREATE TOKEN ISSUER company_auth (
 * JWT のヘッダの `alg` が、検証に使う鍵の種類と合わない場合は、受け付けない。鍵（JWK）に `alg` がある場合は、JWT の `alg` と同じでなければならない。
 * RSA の鍵は、2048 ビット以上でなければならない。
 * `exp` は必須とする。`exp` のない JWT は、受け付けない。`nbf` は任意である。
+* `sub` は必須とする。`sub` のない JWT は、受け付けない。`sub` は、認証情報を見分けるために使う（[認証情報の見分け方](#認証情報の見分け方)）。
 * `exp` と `nbf` は、リーダーの時刻と比べる。
 * `exp` には、許容幅を設けない。`exp` の時刻になった JWT は、受け付けない。
 * `nbf` には、60 秒の許容幅を設ける。`nbf` の 60 秒前から、受け付ける。発行元の時計が進んでいると、発行した直後の JWT が使えなくなるためである。許容幅は、設定項目にしない。
@@ -80,16 +81,27 @@ CREATE TOKEN ISSUER company_auth (
 * 設定を変更すると、その発行元の JWT で張られている接続を、すぐに切る。クライアントは、新しい設定の下で認証し直す。
 * 発行元は `DROP TOKEN ISSUER` で削除できる。削除した発行元の JWT で張られている接続は、すぐに切る。一覧は [`system.token_issuers`](system-views.ja.md#systemtoken_issuers) で見られる。
 
+### 認証情報の見分け方
+
+* DB が発行したトークンでは、同じトークンを、同じ認証情報とする。
+* JWT では、発行元と `sub` が同じ JWT を、同じ認証情報とする。JWT の値が違っても、同じ認証情報である。
+* 認証なしで動かしている場合は、すべての接続を、1 つの同じ認証情報とする。
+* システムビューと監査イベントでは、認証情報を、`token_name`、`token_issuer_name`、`subject` で表す（[`system.queries`](system-views.ja.md#systemqueries-と-kill-query)）。
+
 ### 最初の管理者
 
 * 認証が有効な状態で起動したとき、`admin` のロールを持つトークンが 1 つもなければ、サーバーが、最初の `admin` のトークンを登録する。トークンの名前は、`admin` である。
+* トークンの名前 `admin` は、最初の管理者のトークンのために予約する。`CREATE TOKEN admin` は、エラー（`INVALID_REQUEST`）とする。`DROP TOKEN admin` は、実行できる。別のロールのトークンが同じ名前を使っていて、最初のトークンを登録できなくなるのを防ぐためである。
 * `--admin-token` を指定した場合は、その値を登録する。ファイルは、書かない。
 * 指定していない場合は、値を自動で生成し、`<データディレクトリ>/admin-token` に、所有者だけが読めるファイルとして保存する。起動時のログには、ファイルの場所だけを表示する。`--in-memory` で起動した場合も、このファイルは書く。
 * `admin` のロールを持つトークンがすでにある場合は、`--admin-token` の値を使わない。エラーにもしない。再起動のたびに、同じ設定が渡るためである。
-* `--admin-token` の値が空の文字列である場合は、起動しない。長さの下限は、設けない。
+* `--admin-token` の値に使える文字は、RFC 6750 の `b64token` の文字である。英数字、`-`、`.`、`_`、`~`、`+`、`/` と、末尾に続く `=` である。トークンは `Authorization: Bearer` のヘッダで送るので、Bearer トークンの標準に従う。
+* `--admin-token` の値の長さは、1〜512 バイトとする。
+* `--admin-token` の値が、文字と長さの規則に合わない場合は、起動しない。
 * 高可用性構成では、すべてのノードに、同じ値を渡す。どのノードが最初のリーダーになっても、同じトークンが登録されるようにするためである。
 * **原則の例外（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）：** 最初のトークンの受け取り方を、2 つ持つ。ファイルは、コンテナの外や、他のノードから読めない。ファイルだけでは、Docker Compose や Kubernetes の構成を、宣言だけで組めないためである。
-* `admin` のトークンを紛失した場合は、サーバーを停止した状態で `osmia create-admin-token --data-dir <ディレクトリ>` を実行して、新しい `admin` トークンを発行できる。
+* `admin` のトークンを紛失した場合は、サーバーを停止した状態で `osmia create-admin-token --data-dir <ディレクトリ>` を実行する。
+* `osmia create-admin-token` は、名前が `admin` のトークンを、`admin` のロールで作り直す。古い値は、使えなくなる。名前が `admin` のトークンがなければ、新しく作る。
 
 ## 権限
 
@@ -187,14 +199,15 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | ビューの分類 | 対象ビュー | 閲覧できる範囲 |
 | --- | --- | --- |
 | 全体集計・スキーマ定義 | `system.server`、`system.cluster`、`system.schemas`、`system.tables`、`system.columns`、`system.indexes`、`system.constraints`、`system.streams`、`system.consumers` | 認証済みであれば追加権限なしで閲覧できる |
-| テナント別 | `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants`、`system.inflight` | テナント ID に縛られた JWT は自分のテナントの行だけ。`monitor`、`read_all`、または `CROSS TENANT SELECT` を持つロールは全テナントの行。それ以外は 0 行（見えない） |
-| ジョブ・実行中クエリ | `system.jobs`、`system.queries` | 自分が登録・実行した行だけが見えて操作できる。`admin` はすべてを見て操作でき、`monitor` はすべてを閲覧だけできる |
+| テナント別 | `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants`、`system.inflight` | `TENANT BY tenant` を宣言したテーブルと同じ規則で読む（[読み書きできる範囲](tenants.ja.md#読み書きできる範囲)）。テナント ID を指定したトランザクションでは、そのテナントの行だけが見える。指定していないトランザクションでは、すべての行が見え、横断の権限が要る。`monitor` は、横断の権限がなくても、すべての行を読める |
+| ジョブ・実行中クエリ | `system.jobs`、`system.queries` | 同じ認証情報（[認証情報の見分け方](#認証情報の見分け方)）が登録・実行した行だけが見えて操作できる。`admin` はすべてを見て操作でき、`monitor` はすべてを閲覧だけできる |
 | 文の統計 | `system.statement_stats` | `admin` と `monitor` のみ閲覧できる |
+| 設定 | `system.settings` | `admin` と `monitor` のみ閲覧できる |
 | 認証・権限 | `system.tokens`、`system.token_issuers`、`system.roles`、`system.grants` | `admin` と `monitor` のみ閲覧できる |
 
-* テナント別の行にはテナント ID が含まれるため、テナントに渡したトークンで他のテナントの存在や規模が分からないようにする。
+* テナントに縛られた JWT が読めるのは、テナント別のビューと、`system.jobs` と `system.queries` の自分の行だけである。それ以外のビューを読もうとした場合は、エラー（`PERMISSION_DENIED`）とする。テナントに渡したトークンで、他のテナントの存在や規模が分からないようにするためである。全体集計のビューには、全テナントを合わせた量が現れる。
 
 ## 監査
 
-* ロール、トークン、権限の変更と DDL は、実行した認証情報の名前と一緒に、サーバーのログへ監査イベントとして出力する（[監査](errors-and-logs.ja.md#監査)）。
+* ロール、トークン、権限の変更と、DDL と、運用制御の文（[文の送り方](sql.ja.md#文の送り方)）は、実行した認証情報と一緒に、サーバーのログへ監査イベントとして出力する（[監査](errors-and-logs.ja.md#監査)）。
 * それ以上の監査の機能（監査ログの専用のテーブルなど）は持たない。

@@ -23,8 +23,10 @@
 | `unicode_version` | `STRING` | Unicode のデータの版（例：`'16.0'`） |
 | `disk_free_bytes` | `UINT64` | データディレクトリの空き容量（バイト） |
 | `disk_write_stop_bytes` | `UINT64` | 書き込みを断る閾値（バイト） |
+| `disk_space_low` | `BOOL` | 今の増え方が続くと、72 時間以内に、書き込みを断る閾値に達する見込みか（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） |
 | `backup_pending_wal_bytes` | `UINT64` | バックアップ未送信の WAL の量（バイト） |
 | `backup_lag` | `Nullable(INTERVAL)` | 最後にバックアップ送信が完了してからの遅れ。バックアップ未設定なら `NULL` |
+| `in_memory` | `BOOL` | `--in-memory` で起動したか（[開発とテスト](operations.ja.md#開発とテスト)） |
 
 ### `system.cluster`
 
@@ -39,6 +41,19 @@
 | `healthy` | `BOOL` | 直近の応答があるか |
 | `last_contact_at` | `Nullable(TIMESTAMP)` | リーダーから最後に応答を確認した時刻 |
 | `log_lag_entries` | `UINT64` | リーダーのログからの遅れ（エントリ数） |
+| `disk_free_bytes` | `UINT64` | そのノードのデータディレクトリの空き容量（バイト）（[ディスクの空き](high-availability.ja.md#ディスクの空き)） |
+
+### `system.settings`
+
+答えたノードの、有効なサーバーの設定項目ごとに 1 行を返す（[起動と設定](operations.ja.md#起動と設定)）。高可用性構成では、リーダーの設定である。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `name` | `STRING` | フラグの名前から `--` を除いたもの（例：`'data-dir'`） |
+| `value` | `Nullable(STRING)` | 有効な値。値がなければ `NULL` |
+| `source` | `STRING` | 値をどこから得たか。`'DEFAULT'`、`'FLAG'`、`'ENV'`、`'FILE'` のどれか |
+
+* `--admin-token` は、含めない。秘密の値だからである（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。
 
 ## テーブル・スキーマ
 
@@ -238,7 +253,10 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 | `started_at` | `TIMESTAMP` | 開始日時 |
 | `finished_at` | `Nullable(TIMESTAMP)` | 終了日時 |
 | `error` | `Nullable(STRING)` | 失敗時のエラー内容 |
-| `role_name` | `STRING` | 登録したロール |
+| `role_names` | `Array(STRING)` | 登録した認証情報のロールの並び |
+| `token_name` | `Nullable(STRING)` | 登録した DB 発行トークンの名前。JWT や認証なしなら `NULL` |
+| `token_issuer_name` | `Nullable(STRING)` | 登録した JWT の発行元の名前。JWT でなければ `NULL` |
+| `subject` | `Nullable(STRING)` | 登録した JWT の `sub`。JWT でなければ `NULL` |
 
 ### `system.queries` と `KILL QUERY`
 
@@ -250,8 +268,10 @@ Consumer とテナントの組ごとに 1 行を返す。テナントなしの�
 | `kind` | `STRING` | `'QUERY'`、`'BATCH_TX'`、`'INTERACTIVE_TX'` |
 | `tenant` | `Nullable(STRING)` | トランザクションまたはクエリのテナント ID |
 | `tag` | `Nullable(STRING)` | リクエストに付けた `tag`（[`tag`](api.ja.md#tag)）。付けていなければ `NULL` |
-| `role_name` | `STRING` | 実行しているロール |
+| `role_names` | `Array(STRING)` | 実行している認証情報のロールの並び。JWT では、DB にあるロールだけを含む |
 | `token_name` | `Nullable(STRING)` | DB 発行トークン名。JWT や認証なしなら `NULL` |
+| `token_issuer_name` | `Nullable(STRING)` | JWT の発行元の名前（[`system.token_issuers`](#systemtoken_issuers) の `name`）。JWT でなければ `NULL` |
+| `subject` | `Nullable(STRING)` | JWT の `sub`。JWT でなければ `NULL` |
 | `started_at` | `TIMESTAMP` | 開始日時 |
 | `sql` | `STRING` | 実行中の SQL 文（一括の場合は先頭の文） |
 
@@ -267,13 +287,13 @@ KILL QUERY ?;
 * `<式>` は、実行 ID を表す `UUID` の式である。
 * `KILL QUERY` は、運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。
 * `KILL QUERY` で、実行中の `Query` またはトランザクションを強制終了できる。終了されたクライアントには `QUERY_KILLED` を返し、トランザクションはアボートする。
-* 自分が開始したものだけが見えて強制終了できる。`admin` はすべてを見て強制終了でき、`monitor` はすべてを閲覧できる。見えないものを名指しした場合のエラーは、[トランザクションの外の RPC](tenants.ja.md#トランザクションの外の-rpc)にある。
+* 同じ認証情報（[認証情報の見分け方](security.ja.md#認証情報の見分け方)）が開始したものだけが見えて強制終了できる。`admin` はすべてを見て強制終了でき、`monitor` はすべてを閲覧できる。見えないものを名指しした場合のエラーは、[トランザクションの外の RPC](tenants.ja.md#トランザクションの外の-rpc)にある。
 
 ## 文の統計
 
 ### `system.statement_stats`
 
-実行した SQL 文を集計して返す。`tag`、文の形、10 分の区切り、結果の組ごとに 1 行を返す。SQL の文ごとの記録をログに出さない理由は、[伝える手段](errors-and-logs.ja.md#伝える手段)にある。
+実行した SQL 文を集計して返す。`tag`、文の形、10 分の区切り、結果（`grpc_code` と `reason`）の組ごとに 1 行を返す。SQL の文ごとの記録をログに出さない理由は、[伝える手段](errors-and-logs.ja.md#伝える手段)にある。
 
 このビューは、`admin` と `monitor` ロールだけが閲覧できる（[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)）。
 
@@ -284,7 +304,8 @@ KILL QUERY ?;
 | `fingerprint` | `Nullable(STRING)` | 文の形を表す ID |
 | `statement` | `Nullable(STRING)` | 正規化した文 |
 | `statement_truncated` | `BOOL` | `statement` を切り詰めたか |
-| `reason` | `Nullable(STRING)` | 失敗の `reason`（[エラー](api.ja.md#エラー)）。成功した実行の行は `NULL` |
+| `grpc_code` | `STRING` | 実行の結果の gRPC コードの名前。成功した実行の行は `'OK'` |
+| `reason` | `Nullable(STRING)` | 失敗の `reason`（[エラー](api.ja.md#エラー)）。成功した実行の行と、`reason` のない失敗の行は `NULL` |
 | `execution_count` | `UINT64` | 実行した回数 |
 | `total_time_us` | `UINT64` | 実行時間の合計（マイクロ秒） |
 | `max_time_us` | `UINT64` | 実行時間の最大（マイクロ秒） |
@@ -313,7 +334,7 @@ GROUP BY fingerprint, statement, reason;
 * 一括トランザクションをサーバーが自動でやり直した場合は、やり直した実行も数える（[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)）。競合の多い文が、回数と時間に表れるようにするためである。
 * 実行時間は、サーバーが文の実行を始めてから終えるまでの時間である。コミットの時間は含まない。`Query` では、結果を返し終えるまでを含む。
 * 失敗として数えるのは、文の実行で起きた失敗だけである。コミットのときの失敗（`TX_CONFLICT` など）は、1 つの文に結び付かないので数えない。
-* `reason` のない失敗は、gRPC コードの名前を `reason` の列に入れる。
+* `grpc_code` と `reason` の値は、[`osmia_rpc_requests_total`](operations.ja.md#監視指標) のラベルと同じ意味である。
 
 ### 文の形
 
@@ -327,15 +348,14 @@ GROUP BY fingerprint, statement, reason;
 正規化した文は、次のように列に入れる。
 
 * `fingerprint` は、正規化した文のハッシュである。
-* `statement` には、正規化した文の先頭 4 KiB までを入れる。切り詰めた場合は、`statement_truncated` を `TRUE` にする。
+* `statement` には、正規化した文の先頭を、上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）まで入れる。切り詰めた場合は、`statement_truncated` を `TRUE` にする。
 
 ### 区切りと上限
 
 * 区切りは 10 分で、UTC の時刻に合わせる。進行中の区切りも返す。
-* 1 つの区切りで記録する `tag` と文の形の組は、5,000 個までとする。それを超えてから初めて現れた組の実行は、「その他」の行にまとめる。黙って捨てない（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)）。
+* 1 つの区切りで記録する `tag` と文の形の組の数には、上限がある（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。上限を超えてから初めて現れた組の実行は、「その他」の行にまとめる。黙って捨てない（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)）。
 * 「その他」の行は、`tag`、`fingerprint`、`statement` が `NULL` である。
-* 14 日ぶんを保持する。合計が 1 GiB を超えた場合は、14 日に満たなくても、古い区切りから消す。DLQ の既定値と同じ考え方である（[`CREATE CONSUMER`](consumers.ja.md#create-consumer)）。
-* これらの値は固定とし、設定項目にしない（[上限の決め方](limits.ja.md#上限の決め方)）。
+* 保持する期間と容量には、上限がある（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。容量の上限を超えた場合は、期間に満たなくても、古い区切りから消す。
 
 ### 保存
 
@@ -371,6 +391,8 @@ DB が発行したトークンごとに 1 行を返す（[DB が発行するト�
 | `audience` | `STRING` | 検証する `aud` クレームの値 |
 | `role_claim` | `STRING` | ロールを取り出すクレーム名 |
 | `tenant_claim` | `STRING` | テナント ID を取り出すクレーム名 |
+| `jwks_fetch_failing` | `BOOL` | 公開鍵（JWKS）の、直近の取得が失敗したか。手元の鍵で検証を続けている |
+| `jwks_fetched_at` | `Nullable(TIMESTAMP)` | 公開鍵の取得に、最後に成功した時刻。まだ成功していなければ `NULL` |
 
 ### `system.roles`
 

@@ -61,6 +61,7 @@
 | `--addr` | `OSMIA_ADDR` | `127.0.0.1:7600` | 接続先サーバーのアドレス |
 | `--token` | `OSMIA_TOKEN` | なし | 認証トークン（DB 発行トークンまたは JWT） |
 | `--tenant` | `OSMIA_TENANT` | なし | 操作に指定するテナント ID |
+| `--tag` | `OSMIA_TAG` | なし | リクエストに付ける `tag`（[`tag`](api.ja.md#tag)） |
 | `--tls-ca` | `OSMIA_TLS_CA` | なし | サーバー証明書の検証に使う CA 証明書 |
 | `--insecure` | `OSMIA_INSECURE` | `false` | `localhost` 以外へ TLS なしで接続する |
 | `--format` | `OSMIA_FORMAT` | 端末時は `table`、非端末時は `json` | 出力形式（`table` または `json`） |
