@@ -93,7 +93,10 @@ func TestReadScopeFailures(t *testing.T) {
 	}
 }
 
-const conformance = "example.com/fx/test/conformance"
+const (
+	module      = "example.com/fx"
+	conformance = module + "/test/conformance"
+)
 
 // events returns lines of go test -json output.
 func events(lines ...string) string { return strings.Join(lines, "\n") + "\n" }
@@ -119,7 +122,7 @@ func TestReadResults(t *testing.T) {
 		``,
 		`{"Action":"pass","Package":"example.com/fx/test/conformance"}`,
 	)
-	res, err := ReadResults(strings.NewReader(out), conformance)
+	res, err := ReadResults(strings.NewReader(out), module)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +151,7 @@ func TestReadResultsFailures(t *testing.T) {
 			`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:10: covers reason\n"}`,
 		),
 	} {
-		_, err := ReadResults(strings.NewReader(out), conformance)
+		_, err := ReadResults(strings.NewReader(out), module)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("ReadResults(%q) = %v, want an error with %q", out, err, want)
 		}
@@ -212,7 +215,7 @@ milestone = 2
 		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:2: covers rpc DatabaseService.GetServerInfo\n"}`,
 		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:3: covers reason MADE_UP\n"}`,
 		`{"Action":"pass","Package":"example.com/fx/test/conformance","Test":"TestA"}`,
-	)), conformance)
+	)), module)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,12 +245,79 @@ milestone = 2
 	res, err = ReadResults(strings.NewReader(events(
 		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:1: covers reason INVALID_REQUEST\n"}`,
 		`{"Action":"pass","Package":"example.com/fx/test/conformance","Test":"TestA"}`,
-	)), conformance)
+	)), module)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got = Input{Milestone: 2, Items: items[:2], Scope: readScope(t, "[[item]]\nkind = \"reason\"\nname = \"INVALID_REQUEST\"\nmilestone = 1\n[[item]]\nkind = \"reason\"\nname = \"TX_CONFLICT\"\nmilestone = 3\n"), Impl: impl, Results: res}.Judge()
 	if len(got) != 0 {
 		t.Errorf("Judge() = %q, want no problem", got)
+	}
+}
+
+func TestJudgeBoundsInvariantsAndParts(t *testing.T) {
+	items := []lists.Item{
+		item("limit", "SQL の文"),
+		item("limit", "ヘッダ"),
+		item("setting_range", "max_deliver"),
+		item("invariant", "EL-1"),
+		item("invariant", "EL-2"),
+		item("service", "DatabaseService"),
+		item("rpc", "DatabaseService.GetServerInfo", lists.Attr{Key: "request", Value: "GetServerInfoRequest"}, lists.Attr{Key: "response", Value: "GetServerInfoResponse"}),
+		item("message", "GetServerInfoRequest"),
+		item("message", "Value"),
+		item("message", "QueryResponse"),
+		item("field", "Value.null"),
+	}
+	var scope strings.Builder
+	used := map[Key]bool{}
+	for _, it := range items {
+		scope.WriteString("[[item]]\nkind = \"" + it.Kind + "\"\nname = \"" + it.Name + "\"\nmilestone = 1\n\n")
+		used[Key{it.Kind, it.Name}] = true
+	}
+	impl := &Implementation{
+		used:      used,
+		supported: map[string]bool{"service": true, "rpc": true, "message": true, "field": true},
+	}
+	res, err := ReadResults(strings.NewReader(events(
+		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:1: covers limit/at SQL の文\n"}`,
+		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:2: covers limit/over SQL の文\n"}`,
+		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:3: covers limit/at ヘッダ\n"}`,
+		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:4: covers rpc DatabaseService.GetServerInfo\n"}`,
+		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:5: covers field Value.null\n"}`,
+		`{"Action":"pass","Package":"example.com/fx/test/conformance","Test":"TestA"}`,
+		// The output check covers an invariant from outside the conformance
+		// tests, and covers nothing else there.
+		`{"Action":"output","Package":"example.com/fx/test/outputcheck","Test":"TestOutput","Output":"    o_test.go:1: covers invariant EL-1\n"}`,
+		`{"Action":"output","Package":"example.com/fx/test/outputcheck","Test":"TestOutput","Output":"    o_test.go:2: covers setting_range/at max_deliver\n"}`,
+		`{"Action":"output","Package":"example.com/fx/test/outputcheck","Test":"TestOutput","Output":"    o_test.go:3: covers message QueryResponse\n"}`,
+		`{"Action":"pass","Package":"example.com/fx/test/outputcheck","Test":"TestOutput"}`,
+		// A package outside the module covers nothing.
+		`{"Action":"output","Package":"example.org/other","Test":"TestX","Output":"    x_test.go:1: covers invariant EL-2\n"}`,
+		`{"Action":"pass","Package":"example.org/other","Test":"TestX"}`,
+	)), module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Input{Milestone: 1, Items: items, Scope: readScope(t, scope.String()), Impl: impl, Results: res}.Judge()
+	want := []string{
+		`list.md:1: limit ヘッダ: is not in the implementation: no conformance test that passed wrote the log line "covers limit/over ヘッダ", which shows that a value beyond the bound fails`,
+		`list.md:1: setting_range max_deliver: is not in the implementation: no conformance test that passed wrote the log line "covers setting_range/over max_deliver", which shows that a value beyond the bound fails`,
+		`list.md:1: setting_range max_deliver: no conformance test that passed wrote the log line "covers setting_range/at max_deliver", which shows that a value at the bound passes`,
+		`list.md:1: invariant EL-2: no test that passed wrote the log line "covers invariant EL-2"`,
+		`list.md:1: message QueryResponse: no conformance test that passed wrote the log line "covers message QueryResponse"`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("Judge() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestReadResultsRejectsABoundOfAnotherKind(t *testing.T) {
+	for _, text := range []string{"covers reason/at TX_CONFLICT", "covers limit/under SQL の文"} {
+		out := events(`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:1: ` + text + `\n"}`)
+		_, err := ReadResults(strings.NewReader(out), module)
+		if err == nil || !strings.Contains(err.Error(), `have the boundary values "at" and "over"`) {
+			t.Errorf("ReadResults(%q) = %v, want an error about the boundary values", text, err)
+		}
 	}
 }
