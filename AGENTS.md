@@ -4,7 +4,7 @@
 
 * `docs/README.md` is the map of all documents. Start there.
 * The documents in `docs/` are the specification.
-* Some tables in `docs/` are generated from definitions in the code. For these tables, the definitions are the specification. The [roadmap](docs/roadmap.ja.md#実装を正本にする一覧) names them and gives the rules.
+* Some tables in `docs/` are generated from definition files. For these tables, the definition files are the specification. A definition file is neither a document nor code. The code and the tables are both generated from it. The [roadmap](docs/roadmap.ja.md#定義ファイルを正本にする一覧) names the lists and gives the rules.
 * Parts of `docs/design/architecture.ja.md` are marked as reference. They are not normative.
 
 ## Rules for the specification
@@ -14,8 +14,8 @@
 * If the code and the specification do not agree, report it. Do not change the code or the specification to make them agree without approval.
 * If you find a contradiction or a gap in the specification, report it. Do not fix it without approval.
 * A change to the specification needs approval from a maintainer.
-* Do not keep a list in both the documents and the code. When the implementation of a list starts, move the list to a definition in the code, and generate the table in the document from it. Do this only when the code defines each item by name, and each item fits in one row of a table.
-* A change to a definition that generates a table is a change to the specification.
+* Do not keep a list in both the documents and the code. When the implementation of a list starts, move the list to a definition file. Generate both the code and the table in the document from it. Do this only when each item has a name, and each item fits in one row of a table.
+* A change to a definition file is a change to the specification.
 
 ## Rules for code
 
@@ -28,7 +28,7 @@ These rules apply to code, comments, tests, names, and messages in the code. The
 ## Language
 
 * Write the documents in `docs/` in the language that `docs/README.md` states.
-* Write the text in a definition that generates a table in `docs/` in the same language as `docs/`.
+* Write the text in a definition file in English. The same text appears in the output of the programs. For the same reason, do not refer to sections, headings, or files of the specification in a definition file. The generated tables in both the Japanese and the English versions of the documents show this English text as it is.
 * Write all other files in English, except Japanese versions. A Japanese version has `.ja` before the file extension, such as `README.ja.md`. Also write commit messages, issues, and pull requests in English.
 * When a file has both an English version and a Japanese version, change both in the same change. Translate sentence by sentence, so that each Japanese sentence matches one English sentence.
 * Use simple English. Write short sentences. Put one statement in each sentence. Use the same term for the same thing every time.

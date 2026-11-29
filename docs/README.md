@@ -4,7 +4,7 @@ English | [日本語](README.ja.md)
 
 The documents here are the design specification. Each file is the specification for its topic.
 
-Some tables are generated from definitions in the code. For these tables, the definitions are the specification ([Lists whose specification is the implementation](roadmap.ja.md#実装を正本にする一覧)).
+Some tables are generated from definition files. For these tables, the definition files are the specification ([Lists whose specification is a definition file](roadmap.ja.md#定義ファイルを正本にする一覧)).
 
 ## Language of the documents
 
