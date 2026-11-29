@@ -1,0 +1,287 @@
+package conformance
+
+import (
+	"debug/buildinfo"
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"maps"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// The tests in this file check the runner itself: the build of osmia, the
+// process helper, and the matrix.
+
+func TestRunnerBuildsOsmia(t *testing.T) {
+	info, err := buildinfo.ReadFile(osmiaPath)
+	if err != nil {
+		t.Fatalf("read the build information of %s: %v", osmiaPath, err)
+	}
+	if info.Path != osmiaPackage {
+		t.Errorf("the binary is built from %q, want %q", info.Path, osmiaPackage)
+	}
+	settings := map[string]string{}
+	for _, s := range info.Settings {
+		settings[s.Key] = s.Value
+	}
+	for key, want := range map[string]string{"CGO_ENABLED": "0", "-trimpath": "true"} {
+		if got := settings[key]; got != want {
+			t.Errorf("build setting %s = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestRunnerReportsBuildFailure(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "osmia")
+	if err := build("github.com/jinford/osmiadb/cmd/missing", out); err == nil {
+		t.Fatal("build of a package that does not exist returned no error")
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("failed build left a file at %s: %v", out, err)
+	}
+}
+
+func TestRunnerStartsOsmia(t *testing.T) {
+	p := startOsmia(t, nil, nil)
+	if code := p.wait(t); code != 2 {
+		t.Errorf("osmia with no arguments exited with %d, want 2", code)
+	}
+	lines := p.stderrLines()
+	if len(lines) != 1 || lines[0].text == "" {
+		t.Errorf("osmia with no arguments wrote %d lines to stderr, want 1 line that is not empty: %q", len(lines), lines)
+	}
+}
+
+func TestRunnerProcessGetsArgumentsEnvironmentAndDirectory(t *testing.T) {
+	if runsAsChild(t) {
+		dir, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(childReport{Args: flag.Args(), Env: os.Environ(), Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stderr.Write(append(b, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	t.Setenv("OSMIA_LISTEN", "127.0.0.1:1")
+	args := []string{"--data-dir", "a b", ""}
+	path, argv, env := childCommand(t, append([]string{"--"}, args...)...)
+	env = append(env, "OSMIA_LOG_LEVEL=debug")
+	p := startProgram(t, path, argv, env)
+	if code := p.wait(t); code != 0 {
+		t.Fatalf("child exited with %d, want 0", code)
+	}
+	lines := p.stderrLines()
+	if len(lines) != 1 {
+		t.Fatalf("child wrote %d lines to stderr, want 1: %q", len(lines), lines)
+	}
+	var got childReport
+	if err := json.Unmarshal([]byte(lines[0].text), &got); err != nil {
+		t.Fatalf("decode the report of the child: %v", err)
+	}
+	if !slices.Equal(got.Args, args) {
+		t.Errorf("child got arguments %q, want %q", got.Args, args)
+	}
+	if !slices.Equal(got.Env, env) {
+		t.Errorf("child got environment %q, want %q", got.Env, env)
+	}
+	wantDir, err := filepath.EvalSymlinks(p.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Dir != wantDir {
+		t.Errorf("child ran in %s, want %s", got.Dir, wantDir)
+	}
+}
+
+// childReport is what the child of
+// TestRunnerProcessGetsArgumentsEnvironmentAndDirectory writes to stderr.
+type childReport struct {
+	Args []string `json:"args"`
+	Env  []string `json:"env"`
+	Dir  string   `json:"dir"`
+}
+
+func TestRunnerProcessCollectsStderrLines(t *testing.T) {
+	long := `{"message":"` + strings.Repeat("x", 100_000) + `"}`
+	want := []stderrLine{
+		{text: `{"level":"info","event":"started"}`, fields: map[string]any{"level": "info", "event": "started"}},
+		{text: "plain text"},
+		{text: ""},
+		{text: `[1,2]`},
+		{text: `{"event":"a","event":"b"}`},
+		{text: long, fields: map[string]any{"message": strings.Repeat("x", 100_000)}},
+		{text: `{"level":"warn"}`, fields: map[string]any{"level": "warn"}},
+	}
+	if runsAsChild(t) {
+		var b strings.Builder
+		for _, l := range want {
+			b.WriteString(l.text + "\n")
+		}
+		// The last line has no line break.
+		out := strings.TrimSuffix(b.String(), "\n")
+		if _, err := os.Stderr.WriteString(out); err != nil {
+			t.Fatal(err)
+		}
+		// syscall.Exit skips the exit hooks of the test binary. They can write
+		// to stderr, such as under go test -cover.
+		syscall.Exit(3)
+	}
+
+	path, argv, env := childCommand(t)
+	p := startProgram(t, path, argv, env)
+	if code := p.wait(t); code != 3 {
+		t.Errorf("child exited with %d, want 3", code)
+	}
+	got := p.stderrLines()
+	if len(got) != len(want) {
+		t.Fatalf("got %d lines, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].text != want[i].text || !reflect.DeepEqual(got[i].fields, want[i].fields) {
+			t.Errorf("line %d = %.60q with fields %t, want %.60q with fields %t",
+				i, got[i].text, got[i].fields != nil, want[i].text, want[i].fields != nil)
+		}
+	}
+}
+
+func TestRunnerProcessStopsWhenTestEnds(t *testing.T) {
+	if runsAsChild(t) {
+		// Wait for a signal that never comes, until the parent kills the child.
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, os.Interrupt)
+		<-c
+		return
+	}
+
+	path, argv, env := childCommand(t)
+	var p *process
+	t.Run("start", func(t *testing.T) {
+		p = startProgram(t, path, argv, env)
+	})
+	select {
+	case <-p.exited:
+	default:
+		t.Fatal("the process still runs after the test that started it ended")
+	}
+	if code := p.wait(t); code != -1 {
+		t.Errorf("process exited with %d, want -1 because a signal ended it", code)
+	}
+}
+
+func TestRunnerMatrixNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		scenario scenario
+		want     []string
+	}{
+		{
+			name: "every value",
+			scenario: scenario{
+				entryPoints:    entryPoints,
+				configurations: configurations,
+				sendModes:      sendModes,
+			},
+			want: []string{
+				"grpc,in-memory,batch",
+				"grpc,in-memory,interactive",
+				"grpc,single-node,batch",
+				"grpc,single-node,interactive",
+				"grpc,high-availability,batch",
+				"grpc,high-availability,interactive",
+				"http-json,in-memory,batch",
+				"http-json,single-node,batch",
+				"http-json,high-availability,batch",
+			},
+		},
+		{
+			name: "some values",
+			scenario: scenario{
+				entryPoints:    []entryPoint{entryGRPC},
+				configurations: []configuration{configSingleNode, configInMemory, configSingleNode},
+			},
+			want: []string{"grpc,in-memory", "grpc,single-node"},
+		},
+		{
+			name:     "no axis",
+			scenario: scenario{},
+			want:     []string{""},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			s := tt.scenario
+			s.run = func(st *testing.T, _ combination) {
+				got = append(got, strings.TrimPrefix(strings.TrimPrefix(st.Name(), t.Name()), "/"))
+			}
+			runScenario(t, s)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("ran %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunnerMatrixReportsFailures(t *testing.T) {
+	if runsAsChild(t) {
+		t.Run("failing", func(t *testing.T) {
+			runScenario(t, scenario{
+				entryPoints:    entryPoints,
+				configurations: []configuration{configInMemory},
+				sendModes:      sendModes,
+				run: func(t *testing.T, c combination) {
+					if c.sendMode == sendInteractive {
+						t.Error("deliberate failure")
+					}
+				},
+			})
+		})
+		t.Run("empty", func(t *testing.T) {
+			runScenario(t, scenario{
+				entryPoints: []entryPoint{entryHTTPJSON},
+				sendModes:   []sendMode{sendInteractive},
+				run:         func(*testing.T, combination) {},
+			})
+		})
+		return
+	}
+
+	path, argv, env := childCommand(t, "-test.v")
+	cmd := exec.Command(path, argv...)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 1 {
+		t.Fatalf("child returned %v, want exit code 1\n%s", err, out)
+	}
+	got := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*--- (\w+): (\S+) `).FindAllSubmatch(out, -1) {
+		got[string(m[2])] = string(m[1])
+	}
+	name := t.Name()
+	want := map[string]string{
+		name:                                   "FAIL",
+		name + "/failing":                      "FAIL",
+		name + "/failing/grpc,in-memory,batch": "PASS",
+		name + "/failing/grpc,in-memory,interactive": "FAIL",
+		name + "/failing/http-json,in-memory,batch":  "PASS",
+		name + "/empty": "FAIL",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("child reported %v, want %v\n%s", got, want, out)
+	}
+}
