@@ -43,16 +43,21 @@ type outputLine struct {
 	fields map[string]any
 }
 
-// startOsmia starts the osmia binary. See startProgram.
+// startOsmia starts the osmia binary. See startProgram. The output check
+// checks the output of the process when the test ends.
 func startOsmia(t *testing.T, args, env []string) *process {
 	t.Helper()
-	return startProgram(t, osmiaPath, args, env)
+	p := startProgram(t, osmiaPath, args, env)
+	outputCheck.watch(p)
+	return p
 }
 
-// startOsmiaTest starts the test-only osmia binary. See startProgram.
+// startOsmiaTest starts the test-only osmia binary. See startOsmia.
 func startOsmiaTest(t *testing.T, args, env []string) *process {
 	t.Helper()
-	return startProgram(t, osmiaTestPath, args, env)
+	p := startProgram(t, osmiaTestPath, args, env)
+	outputCheck.watch(p)
+	return p
 }
 
 // startProgram starts the program at path with args, in a new empty working
@@ -81,7 +86,10 @@ func startProgram(t *testing.T, path string, args, env []string) *process {
 	}
 	p.proc = cmd.Process
 	go p.collect(cmd, stdout, stderr)
-	t.Cleanup(func() { p.stop(t) })
+	t.Cleanup(func() {
+		p.stop(t)
+		outputCheck.checkProcess(t, p)
+	})
 	return p
 }
 

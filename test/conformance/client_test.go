@@ -98,6 +98,7 @@ func outcomeOf(t *testing.T, method string, res proto.Message, err error) outcom
 	if !ok {
 		t.Fatalf("%s failed outside the RPC protocol: %v", method, err)
 	}
+	outputCheck.checkError(t, method, ce)
 	o.code = ce.Code()
 	for _, d := range ce.Details() {
 		m, err := connectproto.UnmarshalErrorDetail(d)

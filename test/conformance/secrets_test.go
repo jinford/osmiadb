@@ -1,0 +1,207 @@
+package conformance
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectproto"
+	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
+	"github.com/jinford/osmiadb/api/go/osmia/v1/osmiav1connect"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
+)
+
+// The tests in this file give the server secrets and data values, as marker
+// values, and check that none of them appears in an error or a log line. The
+// output check also looks for the markers in the output of every test.
+
+// secretsCheckLines fails the test for each marker in the lines that p wrote.
+func secretsCheckLines(t *testing.T, p *process) {
+	t.Helper()
+	for _, l := range p.stdoutLines() {
+		for _, v := range outputLeaks("a log line", l.text) {
+			t.Error(v)
+		}
+	}
+	for _, l := range p.stderrLines() {
+		for _, v := range outputLeaks("a line of stderr", l.text) {
+			t.Error(v)
+		}
+	}
+}
+
+func TestSecretsAdminTokenStaysOutOfTheLog(t *testing.T) {
+	addr := freeAddress(t)
+	base := []string{"--in-memory", "--listen", addr}
+	cases := map[string]struct {
+		args []string
+		env  []string
+		file string
+	}{
+		"flag":                         {args: []string{"--admin-token=" + markerAdminToken}},
+		"flag and a separate value":    {args: []string{"--admin-token", markerAdminToken}},
+		"flag given twice":             {args: []string{"--admin-token=" + markerAdminToken, "--admin-token=" + markerAdminToken}},
+		"flag and an invalid setting":  {args: []string{"--admin-token=" + markerAdminToken, "--log-level=loud"}},
+		"environment variable":         {env: []string{"OSMIA_ADMIN_TOKEN=" + markerAdminToken}},
+		"configuration file":           {file: `admin_token = "` + markerAdminToken + `"` + "\n"},
+		"configuration file not TOML":  {file: `admin_token = "` + markerAdminToken + "\n"},
+		"configuration file bare word": {file: `admin_token = ` + markerAdminToken + "\n"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			args := append(append([]string{}, base...), tc.args...)
+			if tc.file != "" {
+				args = append(args, "--config", configFile(t, tc.file))
+			}
+			p := startOsmia(t, args, tc.env)
+			if code := p.wait(t); code != 2 {
+				t.Errorf("osmia exited with %d, want 2", code)
+			}
+			lines := p.logLines()
+			if len(lines) == 0 || lines[len(lines)-1].fields["event"] != "startup_failed" {
+				t.Fatalf("the last log line is not startup_failed: %q", lines)
+			}
+			secretsCheckLines(t, p)
+			t.Logf("covers server_flag --admin-token")
+			t.Logf("covers event startup_failed")
+			t.Logf("covers server_exit_code 2")
+		})
+	}
+}
+
+// secretsClient returns a client of the entry point e of s, as newClient
+// does. Each request has header. When body is not nil, the client sends
+// body in place of each request message.
+func secretsClient(t *testing.T, s *osmiaServer, e entryPoint, header http.Header, body []byte) *client {
+	t.Helper()
+	var protocols http.Protocols
+	var opts []connecthttp.Option
+	switch e {
+	case entryGRPC:
+		protocols.SetUnencryptedHTTP2(true)
+		opts = append(opts, connecthttp.WithGRPC())
+		if body != nil {
+			opts = append(opts, connecthttp.WithCodecs(malformedCodec{connectproto.NewBinaryCodec(), body}))
+		}
+	case entryHTTPJSON:
+		protocols.SetHTTP1(true)
+		opts = append(opts, connecthttp.WithProtoJSON())
+		if body != nil {
+			opts = append(opts, connecthttp.WithCodecs(malformedCodec{connectproto.NewJSONCodec(), body}))
+		}
+	default:
+		t.Fatalf("no client for the entry point %q", e)
+	}
+	tr := &http.Transport{Protocols: &protocols}
+	t.Cleanup(tr.CloseIdleConnections)
+	hc := &http.Client{Transport: headerTransport{base: tr, header: header}}
+	cc := connect.NewClient(connecthttp.NewTransport(hc, s.baseURL(), opts...))
+	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc)}
+}
+
+// secretsCall records the outcome of a call of method, and fails the test
+// for each marker in the error that the call returned.
+func secretsCall(t *testing.T, method string, res proto.Message, err error) outcome {
+	t.Helper()
+	o := record(t, method, res, err)
+	ce, ok := errors.AsType[*connect.Error](err)
+	if !ok {
+		return o
+	}
+	for _, v := range outputLeaks("the message of the error of "+method, ce.Message()) {
+		t.Error(v)
+	}
+	for _, d := range ce.Details() {
+		if m, err := connectproto.UnmarshalErrorDetail(d); err == nil {
+			if info, ok := m.(*errdetails.ErrorInfo); ok {
+				for k, v := range info.GetMetadata() {
+					for _, x := range outputLeaks("the metadata of the error of "+method, k+"="+v) {
+						t.Error(x)
+					}
+				}
+			}
+		}
+	}
+	return o
+}
+
+// secretsMalformedBodies are request messages that cannot be decoded and
+// that carry a data value, for each entry point.
+var secretsMalformedBodies = map[entryPoint][]byte{
+	// Field 1 has the length 127, and fewer bytes follow it.
+	entryGRPC:     append([]byte{0x0a, 0x7f}, markerRequestBody...),
+	entryHTTPJSON: []byte(`{"value":"` + markerRequestBody + `"`),
+}
+
+func TestSecretsAndDataValuesStayOutOfErrorsAndLogs(t *testing.T) {
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			// At the level debug, the server writes a line for each request.
+			// The rule covers every level.
+			s := startServer(t, "--log-level", "debug")
+			header := http.Header{"Authorization": {"Bearer " + markerAuthorization}}
+			cl := secretsClient(t, s, c.entryPoint, header, nil)
+			sql := "INSERT INTO public.users (email) VALUES ('" + markerSQLLiteral + "')"
+			params := []*osmiav1.Value{
+				{Kind: &osmiav1.Value_StringValue{StringValue: markerParameter}},
+				{Kind: &osmiav1.Value_BytesValue{BytesValue: []byte(markerPayload)}},
+			}
+			ack := &osmiav1.Settlement_Ack{Ack: &osmiav1.Ack{}}
+
+			if o := cl.getServerInfo(t); o.code != 0 {
+				t.Errorf("GetServerInfo with an Authorization header = %v, want a response", o)
+			}
+			txRes, txErr := cl.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{
+				IdempotencyKey: markerIdempotencyKey,
+				Statements:     []*osmiav1.SqlStep{{Sql: sql, Params: params}},
+				Emits: []*osmiav1.EmitMutation{{
+					Stream:      "orders",
+					Type:        "order_created",
+					Headers:     map[string]string{"source": markerHeaderValue},
+					Payload:     []byte(markerPayload),
+					Visibility:  &osmiav1.EmitMutation_VisibleAfter{VisibleAfter: durationpb.New(time.Minute)},
+					Name:        markerEventName,
+					OrderingKey: markerOrderingKey,
+				}},
+				Settlements: []*osmiav1.Settlement{{Receipt: markerReceipt, Action: ack}},
+			})
+			settleRes, settleErr := cl.db.Settle(t.Context(), &osmiav1.SettleRequest{
+				Actions: []*osmiav1.SettleAction{{Receipt: markerReceipt, Action: &osmiav1.SettleAction_Ack{Ack: &osmiav1.Ack{}}}},
+			})
+			controlRes, controlErr := cl.db.Control(t.Context(), &osmiav1.ControlRequest{Sql: sql, Params: params})
+			bad := secretsClient(t, s, c.entryPoint, header, secretsMalformedBodies[c.entryPoint])
+			infoRes, infoErr := bad.db.GetServerInfo(t.Context(), &osmiav1.GetServerInfoRequest{})
+			for _, o := range []outcome{
+				secretsCall(t, "ExecuteTx", txRes, txErr),
+				secretsCall(t, "Settle", settleRes, settleErr),
+				secretsCall(t, "Control", controlRes, controlErr),
+				secretsCall(t, "GetServerInfo", infoRes, infoErr),
+			} {
+				if o.code == 0 {
+					t.Errorf("%v, want an error", o)
+				}
+			}
+
+			if code := s.stop(t); code != 0 {
+				t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
+			}
+			debug := 0
+			for _, l := range s.p.logLines() {
+				if l.fields["level"] == "debug" {
+					debug++
+				}
+			}
+			if debug == 0 {
+				t.Errorf("osmia wrote no debug line at the level debug: %q", s.p.logLines())
+			}
+			secretsCheckLines(t, s.p)
+			t.Logf("covers server_flag --log-level")
+		},
+	})
+}
