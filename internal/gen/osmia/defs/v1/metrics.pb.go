@@ -21,6 +21,111 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// MetricType is the Prometheus type of a metric.
+type MetricType int32
+
+const (
+	MetricType_METRIC_TYPE_UNSPECIFIED MetricType = 0
+	MetricType_METRIC_TYPE_GAUGE       MetricType = 1
+	MetricType_METRIC_TYPE_COUNTER     MetricType = 2
+	MetricType_METRIC_TYPE_HISTOGRAM   MetricType = 3
+)
+
+// Enum value maps for MetricType.
+var (
+	MetricType_name = map[int32]string{
+		0: "METRIC_TYPE_UNSPECIFIED",
+		1: "METRIC_TYPE_GAUGE",
+		2: "METRIC_TYPE_COUNTER",
+		3: "METRIC_TYPE_HISTOGRAM",
+	}
+	MetricType_value = map[string]int32{
+		"METRIC_TYPE_UNSPECIFIED": 0,
+		"METRIC_TYPE_GAUGE":       1,
+		"METRIC_TYPE_COUNTER":     2,
+		"METRIC_TYPE_HISTOGRAM":   3,
+	}
+)
+
+func (x MetricType) Enum() *MetricType {
+	p := new(MetricType)
+	*p = x
+	return p
+}
+
+func (x MetricType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MetricType) Descriptor() protoreflect.EnumDescriptor {
+	return file_osmia_defs_v1_metrics_proto_enumTypes[0].Descriptor()
+}
+
+func (MetricType) Type() protoreflect.EnumType {
+	return &file_osmia_defs_v1_metrics_proto_enumTypes[0]
+}
+
+func (x MetricType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MetricType.Descriptor instead.
+func (MetricType) EnumDescriptor() ([]byte, []int) {
+	return file_osmia_defs_v1_metrics_proto_rawDescGZIP(), []int{0}
+}
+
+// MetricNodes are the nodes that return a metric.
+type MetricNodes int32
+
+const (
+	MetricNodes_METRIC_NODES_UNSPECIFIED MetricNodes = 0
+	// Every node returns the metric.
+	MetricNodes_METRIC_NODES_ALL MetricNodes = 1
+	// Only the leader returns the metric.
+	MetricNodes_METRIC_NODES_LEADER MetricNodes = 2
+)
+
+// Enum value maps for MetricNodes.
+var (
+	MetricNodes_name = map[int32]string{
+		0: "METRIC_NODES_UNSPECIFIED",
+		1: "METRIC_NODES_ALL",
+		2: "METRIC_NODES_LEADER",
+	}
+	MetricNodes_value = map[string]int32{
+		"METRIC_NODES_UNSPECIFIED": 0,
+		"METRIC_NODES_ALL":         1,
+		"METRIC_NODES_LEADER":      2,
+	}
+)
+
+func (x MetricNodes) Enum() *MetricNodes {
+	p := new(MetricNodes)
+	*p = x
+	return p
+}
+
+func (x MetricNodes) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MetricNodes) Descriptor() protoreflect.EnumDescriptor {
+	return file_osmia_defs_v1_metrics_proto_enumTypes[1].Descriptor()
+}
+
+func (MetricNodes) Type() protoreflect.EnumType {
+	return &file_osmia_defs_v1_metrics_proto_enumTypes[1]
+}
+
+func (x MetricNodes) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MetricNodes.Descriptor instead.
+func (MetricNodes) EnumDescriptor() ([]byte, []int) {
+	return file_osmia_defs_v1_metrics_proto_rawDescGZIP(), []int{1}
+}
+
 // MetricList holds the metrics that /metrics returns, in the order of the
 // table.
 type MetricList struct {
@@ -72,15 +177,14 @@ type Metric struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The name of the metric.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The Prometheus type of the metric: "gauge", "counter", or "histogram".
-	Type string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
-	// The names of the labels, separated by ", ". The value is empty when the
-	// metric has no label.
-	Labels string `protobuf:"bytes,3,opt,name=labels,proto3" json:"labels,omitempty"`
+	// The Prometheus type of the metric.
+	Type MetricType `protobuf:"varint,2,opt,name=type,proto3,enum=osmia.defs.v1.MetricType" json:"type,omitempty"`
+	// The names of the labels.
+	Labels []string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty"`
 	// What the metric measures. /metrics returns it in the HELP line.
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	// The nodes that return the metric: "all" or "leader".
-	Nodes         string `protobuf:"bytes,5,opt,name=nodes,proto3" json:"nodes,omitempty"`
+	// The nodes that return the metric.
+	Nodes         MetricNodes `protobuf:"varint,5,opt,name=nodes,proto3,enum=osmia.defs.v1.MetricNodes" json:"nodes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -122,18 +226,18 @@ func (x *Metric) GetName() string {
 	return ""
 }
 
-func (x *Metric) GetType() string {
+func (x *Metric) GetType() MetricType {
 	if x != nil {
 		return x.Type
 	}
-	return ""
+	return MetricType_METRIC_TYPE_UNSPECIFIED
 }
 
-func (x *Metric) GetLabels() string {
+func (x *Metric) GetLabels() []string {
 	if x != nil {
 		return x.Labels
 	}
-	return ""
+	return nil
 }
 
 func (x *Metric) GetDescription() string {
@@ -143,11 +247,11 @@ func (x *Metric) GetDescription() string {
 	return ""
 }
 
-func (x *Metric) GetNodes() string {
+func (x *Metric) GetNodes() MetricNodes {
 	if x != nil {
 		return x.Nodes
 	}
-	return ""
+	return MetricNodes_METRIC_NODES_UNSPECIFIED
 }
 
 var File_osmia_defs_v1_metrics_proto protoreflect.FileDescriptor
@@ -157,13 +261,23 @@ const file_osmia_defs_v1_metrics_proto_rawDesc = "" +
 	"\x1bosmia/defs/v1/metrics.proto\x12\rosmia.defs.v1\"=\n" +
 	"\n" +
 	"MetricList\x12/\n" +
-	"\ametrics\x18\x01 \x03(\v2\x15.osmia.defs.v1.MetricR\ametrics\"\x80\x01\n" +
+	"\ametrics\x18\x01 \x03(\v2\x15.osmia.defs.v1.MetricR\ametrics\"\xb7\x01\n" +
 	"\x06Metric\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04type\x18\x02 \x01(\tR\x04type\x12\x16\n" +
-	"\x06labels\x18\x03 \x01(\tR\x06labels\x12 \n" +
-	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x14\n" +
-	"\x05nodes\x18\x05 \x01(\tR\x05nodesB\xb5\x01\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12-\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x19.osmia.defs.v1.MetricTypeR\x04type\x12\x16\n" +
+	"\x06labels\x18\x03 \x03(\tR\x06labels\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x120\n" +
+	"\x05nodes\x18\x05 \x01(\x0e2\x1a.osmia.defs.v1.MetricNodesR\x05nodes*t\n" +
+	"\n" +
+	"MetricType\x12\x1b\n" +
+	"\x17METRIC_TYPE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11METRIC_TYPE_GAUGE\x10\x01\x12\x17\n" +
+	"\x13METRIC_TYPE_COUNTER\x10\x02\x12\x19\n" +
+	"\x15METRIC_TYPE_HISTOGRAM\x10\x03*Z\n" +
+	"\vMetricNodes\x12\x1c\n" +
+	"\x18METRIC_NODES_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10METRIC_NODES_ALL\x10\x01\x12\x17\n" +
+	"\x13METRIC_NODES_LEADER\x10\x02B\xb5\x01\n" +
 	"\x11com.osmia.defs.v1B\fMetricsProtoP\x01Z<github.com/jinford/osmiadb/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
@@ -178,18 +292,23 @@ func file_osmia_defs_v1_metrics_proto_rawDescGZIP() []byte {
 	return file_osmia_defs_v1_metrics_proto_rawDescData
 }
 
+var file_osmia_defs_v1_metrics_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_osmia_defs_v1_metrics_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_osmia_defs_v1_metrics_proto_goTypes = []any{
-	(*MetricList)(nil), // 0: osmia.defs.v1.MetricList
-	(*Metric)(nil),     // 1: osmia.defs.v1.Metric
+	(MetricType)(0),    // 0: osmia.defs.v1.MetricType
+	(MetricNodes)(0),   // 1: osmia.defs.v1.MetricNodes
+	(*MetricList)(nil), // 2: osmia.defs.v1.MetricList
+	(*Metric)(nil),     // 3: osmia.defs.v1.Metric
 }
 var file_osmia_defs_v1_metrics_proto_depIdxs = []int32{
-	1, // 0: osmia.defs.v1.MetricList.metrics:type_name -> osmia.defs.v1.Metric
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	3, // 0: osmia.defs.v1.MetricList.metrics:type_name -> osmia.defs.v1.Metric
+	0, // 1: osmia.defs.v1.Metric.type:type_name -> osmia.defs.v1.MetricType
+	1, // 2: osmia.defs.v1.Metric.nodes:type_name -> osmia.defs.v1.MetricNodes
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_osmia_defs_v1_metrics_proto_init() }
@@ -202,13 +321,14 @@ func file_osmia_defs_v1_metrics_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osmia_defs_v1_metrics_proto_rawDesc), len(file_osmia_defs_v1_metrics_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      2,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_osmia_defs_v1_metrics_proto_goTypes,
 		DependencyIndexes: file_osmia_defs_v1_metrics_proto_depIdxs,
+		EnumInfos:         file_osmia_defs_v1_metrics_proto_enumTypes,
 		MessageInfos:      file_osmia_defs_v1_metrics_proto_msgTypes,
 	}.Build()
 	File_osmia_defs_v1_metrics_proto = out.File

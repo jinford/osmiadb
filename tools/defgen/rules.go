@@ -10,22 +10,25 @@ import (
 // listRule holds the rules of one list that the types of its schema cannot
 // express.
 type listRule struct {
-	// fields are the names of the fields that an item must have, in order.
-	fields []string
+	// fields are the fields that an item must have, in order. Only the name
+	// and the kind of each field count.
+	fields []field
 	// check checks the items. It runs after the generic checks pass.
 	check func(l *list) error
-	// cell returns the Markdown of one cell of the table. It returns "" to
-	// keep the generic form of the cell.
-	cell func(field, value string) string
 }
 
 // listRules maps the name of a list to its rules. A list that is not in the
 // map has only the generic rules.
 var listRules = map[string]listRule{
 	"metrics": {
-		fields: []string{"name", "type", "labels", "description", "nodes"},
-		check:  checkMetrics,
-		cell:   metricCell,
+		fields: []field{
+			{name: "name", kind: stringField},
+			{name: "type", kind: enumField},
+			{name: "labels", kind: stringsField},
+			{name: "description", kind: stringField},
+			{name: "nodes", kind: enumField},
+		},
+		check: checkMetrics,
 	},
 }
 
@@ -38,8 +41,8 @@ var linkRE = regexp.MustCompile(`\]\(`)
 func (l *list) checkRules() error {
 	for i, item := range l.items {
 		for j, v := range item {
-			if linkRE.MatchString(v) {
-				return fmt.Errorf("%s: item %d: the field %s has a Markdown link, but the text of a definition file must not link to the specification", l.path, i+1, l.fields[j])
+			if slices.ContainsFunc(v.texts(), linkRE.MatchString) {
+				return fmt.Errorf("%s: item %d: the field %s has a Markdown link, but the text of a definition file must not link to the specification", l.path, i+1, l.fields[j].name)
 			}
 		}
 	}
@@ -47,20 +50,31 @@ func (l *list) checkRules() error {
 	if !ok {
 		return nil
 	}
-	if !slices.Equal(l.fields, r.fields) {
-		return fmt.Errorf("%s: an item has the fields %s, but an item of this list must have the fields %s", l.path, strings.Join(l.fields, ", "), strings.Join(r.fields, ", "))
+	sameField := func(a, b field) bool { return a.name == b.name && a.kind == b.kind }
+	if !slices.EqualFunc(l.fields, r.fields, sameField) {
+		return fmt.Errorf("%s: an item has the fields %s, but an item of this list must have the fields %s", l.path, describeFields(l.fields), describeFields(r.fields))
 	}
 	return r.check(l)
 }
 
-// value returns the field of item with the name field.
-func (l *list) value(item []string, field string) string {
-	return item[slices.Index(l.fields, field)]
+// describeFields returns the names and the kinds of the fields, such as
+// "name string, labels repeated string".
+func describeFields(fields []field) string {
+	kinds := map[fieldKind]string{stringField: "string", stringsField: "repeated string", enumField: "enum"}
+	out := make([]string, len(fields))
+	for i, f := range fields {
+		out[i] = f.name + " " + kinds[f.kind]
+	}
+	return strings.Join(out, ", ")
 }
 
-// The Prometheus types of the metrics.
+// value returns the value in item of the field with the name.
+func (l *list) value(item []value, name string) value {
+	return item[slices.IndexFunc(l.fields, func(f field) bool { return f.name == name })]
+}
+
+// The types of the metrics, as a cell of the table shows them.
 const (
-	metricGauge     = "gauge"
 	metricCounter   = "counter"
 	metricHistogram = "histogram"
 )
@@ -81,19 +95,13 @@ var (
 		"bits", "kilobytes", "megabytes", "gigabytes", "kibibytes", "mebibytes", "gibibytes",
 		"kb", "mb", "gb", "kib", "mib", "gib",
 	}
-	// metricNodes are the values of the field nodes.
-	metricNodes = []string{"all", "leader"}
 )
 
-// labelSeparator separates the names of the labels in the field labels.
-const labelSeparator = ", "
-
-// checkMetrics checks the naming rules of the metrics, their types, their
-// labels, and the nodes that return them.
+// checkMetrics checks the naming rules of the metrics and their labels.
 func checkMetrics(l *list) error {
 	for i, item := range l.items {
 		if err := checkMetric(l, item); err != nil {
-			return fmt.Errorf("%s: item %d: the metric %q %w", l.path, i+1, item[0], err)
+			return fmt.Errorf("%s: item %d: the metric %q %w", l.path, i+1, item[0].str, err)
 		}
 	}
 	return nil
@@ -101,15 +109,10 @@ func checkMetrics(l *list) error {
 
 // checkMetric checks one metric. Its error completes a sentence that begins
 // with the name of the metric.
-func checkMetric(l *list, item []string) error {
-	name, typ := item[0], l.value(item, "type")
+func checkMetric(l *list, item []value) error {
+	name, typ := item[0].str, shortName(l.value(item, "type").enum)
 	if !metricNameRE.MatchString(name) {
 		return fmt.Errorf("must begin with \"osmia_\" and be lowercase letters and digits, with one \"_\" between the words")
-	}
-	switch typ {
-	case metricGauge, metricCounter, metricHistogram:
-	default:
-		return fmt.Errorf("has the type %q, but the type must be %q, %q, or %q", typ, metricGauge, metricCounter, metricHistogram)
 	}
 	words := strings.Split(name, "_")
 	total := words[len(words)-1] == "total"
@@ -131,28 +134,22 @@ func checkMetric(l *list, item []string) error {
 			return fmt.Errorf("has the unit %q in its name, but the unit must be the last word of the name, before \"_total\" in a counter", w)
 		}
 	}
-	if err := checkLabels(typ, l.value(item, "labels")); err != nil {
+	if err := checkLabels(typ, l.value(item, "labels").strs); err != nil {
 		return err
 	}
-	if l.value(item, "description") == "" {
+	if l.value(item, "description").str == "" {
 		return fmt.Errorf("has no description; /metrics returns the description in the HELP line")
-	}
-	if nodes := l.value(item, "nodes"); !slices.Contains(metricNodes, nodes) {
-		return fmt.Errorf("has the nodes %q, but the nodes must be %q or %q", nodes, metricNodes[0], metricNodes[1])
 	}
 	return nil
 }
 
-// checkLabels checks the field labels of a metric of the type typ.
-func checkLabels(typ, labels string) error {
-	if labels == "" {
-		return nil
-	}
+// checkLabels checks the labels of a metric of the type typ.
+func checkLabels(typ string, labels []string) error {
 	seen := map[string]bool{}
-	for label := range strings.SplitSeq(labels, labelSeparator) {
+	for _, label := range labels {
 		switch {
 		case !labelNameRE.MatchString(label):
-			return fmt.Errorf("has the labels %q, but the labels must be lowercase names separated by %q", labels, labelSeparator)
+			return fmt.Errorf("has the label %q, but a label must be lowercase letters and digits, with one \"_\" between the words", label)
 		case seen[label]:
 			return fmt.Errorf("has the label %q twice", label)
 		case slices.Contains(strings.Split(label, "_"), "tenant"):
@@ -163,16 +160,4 @@ func checkLabels(typ, labels string) error {
 		seen[label] = true
 	}
 	return nil
-}
-
-// metricCell writes each label as a code span, and "—" when the metric has
-// no label.
-func metricCell(field, value string) string {
-	if field != "labels" {
-		return ""
-	}
-	if value == "" {
-		return "—"
-	}
-	return "`" + strings.ReplaceAll(value, labelSeparator, "`"+labelSeparator+"`") + "`"
 }

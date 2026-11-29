@@ -373,16 +373,16 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a table range with no header row",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, colorsDoc, "| Name | Description |\n| --- | --- |\n", "")
+				replace(t, dir, colorsDoc, "| Name | Description | Shade | Aliases |\n| --- | --- | --- | --- |\n", "")
 			},
 			want: "docs/colors.md:5: the range for defs/colors.txtpb must begin with the header row and the delimiter row of the table",
 		},
 		{
 			name: "a header row with too many columns",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, colorsDoc, "| Name | Description |\n| --- | --- |\n", "| Name | Description | Shade |\n| --- | --- | --- |\n")
+				replace(t, dir, colorsDoc, "| Name | Description | Shade | Aliases |\n| --- | --- | --- | --- |\n", "| Name | Description | Shade | Aliases | Hue |\n| --- | --- | --- | --- | --- |\n")
 			},
-			want: "docs/colors.md:5: the header row has 3 columns, but an item of defs/colors.txtpb has 2 fields",
+			want: "docs/colors.md:5: the header row has 5 columns, but an item of defs/colors.txtpb has 4 fields",
 		},
 		{
 			name: "a list with no header comments",
@@ -401,9 +401,9 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a list with an unknown field",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, colorsList, `name: "red"`, `name: "red"`+"\n  shade: \"dark\"")
+				replace(t, dir, colorsList, `name: "red"`, `name: "red"`+"\n  hue: \"warm\"")
 			},
-			want: "unknown field: shade",
+			want: "unknown field: hue",
 		},
 		{
 			name: "a list with a line break in a field",
@@ -458,7 +458,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, colorsSchema, "string description = 2;", "int32 description = 2;")
 			},
-			want: "defs/colors.txtpb: the field osmia.defs.v1.Color.description must be a string, because it fills one cell of a table",
+			want: "defs/colors.txtpb: the field osmia.defs.v1.Color.description must be a string, a repeated string, or an enum, because it fills one cell of a table",
 		},
 		{
 			name: "a list with a Markdown link in a field",
@@ -470,9 +470,9 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a metrics schema with other fields",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, metricsSchema, "string nodes = 5;", "string nodes = 5;\n  string unit = 6;")
+				replace(t, dir, metricsSchema, "MetricNodes nodes = 5;", "MetricNodes nodes = 5;\n  string unit = 6;")
 			},
-			want: "defs/metrics.txtpb: an item has the fields name, type, labels, description, nodes, unit, but an item of this list must have the fields name, type, labels, description, nodes",
+			want: "defs/metrics.txtpb: an item has the fields name string, type enum, labels repeated string, description string, nodes enum, unit string, but an item of this list must have the fields name string, type enum, labels repeated string, description string, nodes enum",
 		},
 		{
 			name: "a metric without the prefix",
@@ -483,11 +483,6 @@ func TestRejectsABrokenSource(t *testing.T) {
 			name: "a metric name with an uppercase letter",
 			edit: metricEdit(`name: "osmia_build_info"`, `name: "osmia_buildInfo"`),
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_buildInfo" must begin with "osmia_" and be lowercase letters and digits`,
-		},
-		{
-			name: "a metric of an unknown type",
-			edit: metricEdit(`type: "gauge"`, `type: "summary"`),
-			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the type "summary", but the type must be "gauge", "counter", or "histogram"`,
 		},
 		{
 			name: "a counter without _total",
@@ -516,22 +511,17 @@ func TestRejectsABrokenSource(t *testing.T) {
 		},
 		{
 			name: "a metric with a tenant label",
-			edit: metricEdit(`labels: "version"`, `labels: "version, tenant_id"`),
+			edit: metricEdit(`labels: "version"`, `labels: "version"`+"\n  labels: \"tenant_id\""),
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the label "tenant_id", but a label must not hold a tenant ID`,
 		},
 		{
 			name: "a metric with a label twice",
-			edit: metricEdit(`labels: "version"`, `labels: "version, version"`),
+			edit: metricEdit(`labels: "version"`, `labels: "version"`+"\n  labels: \"version\""),
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the label "version" twice`,
 		},
 		{
-			name: "a metric with labels in another form",
-			edit: metricEdit(`labels: "version"`, `labels: "version,node_id"`),
-			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the labels "version,node_id", but the labels must be lowercase names separated by ", "`,
-		},
-		{
 			name: "a histogram with the label le",
-			edit: metricEdit(`labels: "method"`, `labels: "le"`),
+			edit: metricEdit(`labels: "method"`+"\n  description: \"The time", `labels: "le"`+"\n  description: \"The time"),
 			want: `defs/metrics.txtpb: item 11: the metric "osmia_rpc_request_duration_seconds" is a histogram, so it must not have the label "le"`,
 		},
 		{
@@ -540,9 +530,82 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has no description`,
 		},
 		{
-			name: "a metric with unknown nodes",
-			edit: metricEdit(`nodes: "all"`, `nodes: "follower"`),
-			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the nodes "follower", but the nodes must be "all" or "leader"`,
+			name: "a metric label that is not a name",
+			edit: metricEdit(`labels: "version"`, `labels: "Version"`),
+			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has the label "Version", but a label must be lowercase letters and digits`,
+		},
+		{
+			name: "a list with a line break in a repeated string",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsList, `aliases: "scarlet"`, `aliases: "scar\nlet"`)
+			},
+			want: "defs/colors.txtpb: item 1: the field aliases has a line break, but an item must fit in one row of a table",
+		},
+		{
+			name: "a list with a Markdown link in a repeated string",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsList, `aliases: "scarlet"`, `aliases: "[scarlet](red.md)"`)
+			},
+			want: "defs/colors.txtpb: item 1: the field aliases has a Markdown link",
+		},
+		{
+			name: "a list with an enum that is not set",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, "  shade: COLOR_SHADE_VERY_LIGHT\n", "") },
+			want: "defs/colors.txtpb: item 2: the field shade is not set, or has the zero value of the enum osmia.defs.v1.ColorShade; set one of the other values",
+		},
+		{
+			name: "a list with the zero value of an enum",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsList, "COLOR_SHADE_DARK", "COLOR_SHADE_UNSPECIFIED")
+			},
+			want: "defs/colors.txtpb: item 1: the field shade is not set, or has the zero value of the enum osmia.defs.v1.ColorShade",
+		},
+		{
+			name: "a list with an enum value that is not in the enum",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, "COLOR_SHADE_DARK", "COLOR_SHADE_PALE") },
+			want: "invalid value for enum type: COLOR_SHADE_PALE",
+		},
+		{
+			name: "a list with an enum number that is not in the enum",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, "COLOR_SHADE_DARK", "7") },
+			want: "defs/colors.txtpb: item 1: the field shade has the number 7, which is not a value of the enum osmia.defs.v1.ColorShade",
+		},
+		{
+			name: "a schema with an enum value without the prefix",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsSchema, "COLOR_SHADE_DARK = 1;", "DARK = 1;") },
+			want: `defs/colors.txtpb: the value DARK of the enum osmia.defs.v1.ColorShade must begin with "COLOR_SHADE_", because a cell of the table shows the value without it`,
+		},
+		{
+			name: "a schema with a repeated enum",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsSchema, "ColorShade shade = 3;", "repeated ColorShade shade = 3;")
+			},
+			want: "defs/colors.txtpb: the field osmia.defs.v1.Color.shade must be a string, a repeated string, or an enum",
+		},
+		{
+			name: "a schema whose name is repeated",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsSchema, "string name = 1;", "repeated string name = 1;")
+			},
+			want: `defs/colors.txtpb: the first field of the message osmia.defs.v1.Color must be "string name"`,
+		},
+		{
+			name: "a list with an enum value that gives the Go identifier of an item",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "color_shade_dark"`) },
+			want: `defs/colors.txtpb: item 1: the name "color_shade_dark" gives the Go identifier ColorShadeDark, which the value COLOR_SHADE_DARK of the enum osmia.defs.v1.ColorShade also gives`,
+		},
+		{
+			name: "a schema with an enum that gives the identifier of the item type",
+			edit: func(t *testing.T, dir string) {
+				for _, n := range []string{"ColorShade shade", "enum ColorShade", "COLOR_SHADE_UNSPECIFIED", "COLOR_SHADE_DARK", "COLOR_SHADE_VERY_LIGHT"} {
+					m := strings.NewReplacer("ColorShade", "Item", "COLOR_SHADE", "ITEM").Replace(n)
+					content := readFile(t, filepath.Join(dir, colorsSchema))
+					writeFile(t, dir, colorsSchema, strings.ReplaceAll(content, n, m))
+				}
+				content := readFile(t, filepath.Join(dir, colorsList))
+				writeFile(t, dir, colorsList, strings.ReplaceAll(content, "COLOR_SHADE_", "ITEM_"))
+			},
+			want: "defs/colors.txtpb: the enum osmia.defs.v1.Item gives the Go identifier Item, which the type Item also gives",
 		},
 		{
 			name: "a schema that does not compile",

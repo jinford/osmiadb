@@ -12,13 +12,29 @@ message MetricList {
 message Metric {
   // The name of the metric.
   string name = 1;
-  // The Prometheus type of the metric: "gauge", "counter", or "histogram".
-  string type = 2;
-  // The names of the labels, separated by ", ". The value is empty when the
-  // metric has no label.
-  string labels = 3;
+  // The Prometheus type of the metric.
+  MetricType type = 2;
+  // The names of the labels.
+  repeated string labels = 3;
   // What the metric measures. /metrics returns it in the HELP line.
   string description = 4;
-  // The nodes that return the metric: "all" or "leader".
-  string nodes = 5;
+  // The nodes that return the metric.
+  MetricNodes nodes = 5;
+}
+
+// MetricType is the Prometheus type of a metric.
+enum MetricType {
+  METRIC_TYPE_UNSPECIFIED = 0;
+  METRIC_TYPE_GAUGE = 1;
+  METRIC_TYPE_COUNTER = 2;
+  METRIC_TYPE_HISTOGRAM = 3;
+}
+
+// MetricNodes are the nodes that return a metric.
+enum MetricNodes {
+  METRIC_NODES_UNSPECIFIED = 0;
+  // Every node returns the metric.
+  METRIC_NODES_ALL = 1;
+  // Only the leader returns the metric.
+  METRIC_NODES_LEADER = 2;
 }

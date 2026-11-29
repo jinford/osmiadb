@@ -25,8 +25,8 @@ func metricList(x *extraction) {
 		return
 	}
 	for _, m := range list.GetMetrics() {
-		labels := strings.ReplaceAll(m.GetLabels(), ", ", ",")
-		x.addDef(metricsFile, lines, "metric", m.GetName(), Attr{"type", m.GetType()}, Attr{"labels", labels})
+		typ := strings.ToLower(strings.TrimPrefix(m.GetType().String(), "METRIC_TYPE_"))
+		x.addDef(metricsFile, lines, "metric", m.GetName(), Attr{"type", typ}, Attr{"labels", join(m.GetLabels())})
 	}
 }
 

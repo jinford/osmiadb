@@ -386,15 +386,15 @@ func runDefs(t *testing.T, files map[string]string, f func(*extraction)) ([]Item
 
 func TestMetricListReadsTheDefinitionFile(t *testing.T) {
 	src := "# proto-file: osmia/defs/v1/metrics.proto\n# proto-message: osmia.defs.v1.MetricList\n\n" +
-		"metrics {\n  name: \"osmia_a_total\"\n  type: \"counter\"\n  labels: \"method, reason\"\n}\n" +
-		"metrics {\n  name: \"osmia_b\"\n  type: \"gauge\"\n}\n"
+		"metrics {\n  name: \"osmia_a_total\"\n  type: METRIC_TYPE_COUNTER\n  labels: \"method\"\n  labels: \"reason\"\n}\n" +
+		"metrics {\n  name: \"osmia_b\"\n  type: METRIC_TYPE_GAUGE\n}\n"
 	items, err := runDefs(t, map[string]string{metricsFile: src}, metricList)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Item{
 		{Kind: "metric", Name: "osmia_a_total", Attrs: []Attr{{"type", "counter"}, {"labels", "method,reason"}}, File: metricsFile, Line: 5},
-		{Kind: "metric", Name: "osmia_b", Attrs: []Attr{{"type", "gauge"}}, File: metricsFile, Line: 10},
+		{Kind: "metric", Name: "osmia_b", Attrs: []Attr{{"type", "gauge"}}, File: metricsFile, Line: 11},
 	}
 	if !slices.EqualFunc(items, want, func(a, b Item) bool {
 		return a.Kind == b.Kind && a.Name == b.Name && slices.Equal(a.Attrs, b.Attrs) && a.File == b.File && a.Line == b.Line

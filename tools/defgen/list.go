@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
@@ -28,9 +31,44 @@ const listGoDir = "internal/gen/defs"
 
 // list is a list that defgen has read and checked.
 type list struct {
-	path   string     // the slash-separated path of the .txtpb file from the root
-	fields []string   // the names of the fields of an item, in the order of the schema; the first is "name"
-	items  [][]string // the values of the fields of each item, in the order of the file
+	path   string    // the slash-separated path of the .txtpb file from the root
+	fields []field   // the fields of an item, in the order of the schema; the first is "name"
+	items  [][]value // the values of the fields of each item, in the order of the file
+}
+
+// fieldKind is the kind of a field of an item.
+type fieldKind int
+
+const (
+	stringField  fieldKind = iota // a string
+	stringsField                  // a repeated string
+	enumField                     // an enum
+)
+
+// field is one field of an item.
+type field struct {
+	name string
+	kind fieldKind
+	enum protoreflect.EnumDescriptor // the enum of an enumField
+}
+
+// value is the value of one field of an item. Only the member for the kind
+// of the field is set.
+type value struct {
+	str  string
+	strs []string
+	enum protoreflect.EnumValueDescriptor
+}
+
+// texts returns the strings of a string or a repeated string field.
+func (v value) texts() []string {
+	if v.enum != nil {
+		return nil
+	}
+	if v.strs != nil {
+		return v.strs
+	}
+	return []string{v.str}
 }
 
 var (
@@ -107,16 +145,16 @@ func readList(p string, files *protoregistry.Files) (*list, error) {
 	itemFields := itemsField.Message().Fields()
 	l := &list{path: p}
 	for i := range itemFields.Len() {
-		l.fields = append(l.fields, string(itemFields.Get(i).Name()))
+		l.fields = append(l.fields, newField(itemFields.Get(i)))
 	}
 	values := msg.Get(itemsField).List()
 	for i := range values.Len() {
 		item := values.Get(i).Message()
-		row := make([]string, itemFields.Len())
-		for j := range itemFields.Len() {
-			v := item.Get(itemFields.Get(j)).String()
-			if strings.ContainsAny(v, "\r\n") {
-				return nil, fmt.Errorf("%s: item %d: the field %s has a line break, but an item must fit in one row of a table", p, i+1, l.fields[j])
+		row := make([]value, itemFields.Len())
+		for j, f := range l.fields {
+			v, err := f.read(item.Get(itemFields.Get(j)))
+			if err != nil {
+				return nil, fmt.Errorf("%s: item %d: the field %s %w", p, i+1, f.name, err)
 			}
 			row[j] = v
 		}
@@ -163,10 +201,81 @@ func schema(p string, data []byte, files *protoregistry.Files) (protoreflect.Mes
 	return md, nil
 }
 
+// newField returns the field of an item for fd. checkShape has checked fd.
+func newField(fd protoreflect.FieldDescriptor) field {
+	f := field{name: string(fd.Name())}
+	switch {
+	case fd.Kind() == protoreflect.EnumKind:
+		f.kind, f.enum = enumField, fd.Enum()
+	case fd.IsList():
+		f.kind = stringsField
+	}
+	return f
+}
+
+// read returns the value of the field f in v. An enum must have a value of
+// the enum other than the zero value, because the zero value means that the
+// field is not set.
+func (f field) read(v protoreflect.Value) (value, error) {
+	switch f.kind {
+	case enumField:
+		n := v.Enum()
+		ev := f.enum.Values().ByNumber(n)
+		switch {
+		case n == 0:
+			return value{}, fmt.Errorf("is not set, or has the zero value of the enum %s; set one of the other values", f.enum.FullName())
+		case ev == nil:
+			return value{}, fmt.Errorf("has the number %d, which is not a value of the enum %s", n, f.enum.FullName())
+		}
+		return value{enum: ev}, nil
+	case stringsField:
+		vs := v.List()
+		out := make([]string, vs.Len())
+		for i := range vs.Len() {
+			out[i] = vs.Get(i).String()
+		}
+		return checkLineBreaks(value{strs: out})
+	case stringField:
+	}
+	return checkLineBreaks(value{str: v.String()})
+}
+
+// checkLineBreaks returns v, or an error when a string of v has a line
+// break.
+func checkLineBreaks(v value) (value, error) {
+	for _, s := range v.texts() {
+		if strings.ContainsAny(s, "\r\n") {
+			return value{}, fmt.Errorf("has a line break, but an item must fit in one row of a table")
+		}
+	}
+	return v, nil
+}
+
+// enumPrefix returns the prefix of the names of the values of an enum: its
+// name in upper snake case, and "_". buf lint requires this prefix.
+func enumPrefix(e protoreflect.EnumDescriptor) string {
+	var b strings.Builder
+	name := string(e.Name())
+	for i, r := range name {
+		if i > 0 && unicode.IsUpper(r) && !unicode.IsUpper(rune(name[i-1])) {
+			b.WriteByte('_')
+		}
+		b.WriteRune(unicode.ToUpper(r))
+	}
+	return b.String() + "_"
+}
+
+// shortName returns the name of an enum value without the prefix, in
+// lowercase. A cell of the table shows this name.
+func shortName(ev protoreflect.EnumValueDescriptor) string {
+	return strings.ToLower(strings.TrimPrefix(string(ev.Name()), enumPrefix(ev.Parent().(protoreflect.EnumDescriptor))))
+}
+
 // checkShape checks that md has the shape of a list, and returns the field
 // that holds the items. A list has one field, a repeated message. The first
-// field of an item is "string name". Every field of an item is a string,
-// because each field fills one cell of a table.
+// field of an item is "string name". Every field of an item is a string, a
+// repeated string, or an enum, because each field fills one cell of a table.
+// The name of each value of an enum begins with the prefix of the enum.
 func checkShape(md protoreflect.MessageDescriptor) (protoreflect.FieldDescriptor, error) {
 	fields := md.Fields()
 	if fields.Len() != 1 || !fields.Get(0).IsList() || fields.Get(0).Kind() != protoreflect.MessageKind {
@@ -179,20 +288,44 @@ func checkShape(md protoreflect.MessageDescriptor) (protoreflect.FieldDescriptor
 	}
 	for i := range itemFields.Len() {
 		f := itemFields.Get(i)
-		if f.Kind() != protoreflect.StringKind || f.Cardinality() == protoreflect.Repeated {
-			return nil, fmt.Errorf("the field %s must be a string, because it fills one cell of a table", f.FullName())
+		switch {
+		case f.Kind() == protoreflect.StringKind:
+		case f.Kind() == protoreflect.EnumKind && !f.IsList():
+			e := f.Enum()
+			for j := range e.Values().Len() {
+				if v := e.Values().Get(j); !strings.HasPrefix(string(v.Name()), enumPrefix(e)) {
+					return nil, fmt.Errorf("the value %s of the enum %s must begin with %q, because a cell of the table shows the value without it", v.Name(), e.FullName(), enumPrefix(e))
+				}
+			}
+		default:
+			return nil, fmt.Errorf("the field %s must be a string, a repeated string, or an enum, because it fills one cell of a table", f.FullName())
 		}
+	}
+	if f := itemFields.Get(0); f.IsList() || f.Kind() != protoreflect.StringKind {
+		return nil, fmt.Errorf("the first field of the message %s must be \"string name\"", item.FullName())
 	}
 	return fields.Get(0), nil
 }
 
 // checkNames checks that the names of the items are valid and unique, and
-// that they give distinct Go identifiers.
+// that the items and the enums give distinct Go identifiers.
 func (l *list) checkNames() error {
-	names := map[string]bool{}
 	idents := map[string]string{"Item": "the type Item"}
+	for _, e := range l.enums() {
+		ids := map[string]string{enumType(e): "the enum " + string(e.FullName())}
+		for _, ev := range enumValues(e) {
+			ids[enumConst(ev)] = fmt.Sprintf("the value %s of the enum %s", ev.Name(), e.FullName())
+		}
+		for _, id := range slices.Sorted(maps.Keys(ids)) {
+			if other, ok := idents[id]; ok {
+				return fmt.Errorf("%s: %s gives the Go identifier %s, which %s also gives", l.path, ids[id], id, other)
+			}
+			idents[id] = ids[id]
+		}
+	}
+	names := map[string]bool{}
 	for i, item := range l.items {
-		name := item[0]
+		name := item[0].str
 		if !itemNameRE.MatchString(name) {
 			return fmt.Errorf("%s: item %d: the name %q must be letters and digits, with one \"_\", \"-\", or \".\" between them", l.path, i+1, name)
 		}
@@ -209,6 +342,41 @@ func (l *list) checkNames() error {
 	return nil
 }
 
+// enums returns the enums of the fields of an item, in the order of the
+// fields, each one once.
+func (l *list) enums() []protoreflect.EnumDescriptor {
+	var out []protoreflect.EnumDescriptor
+	for _, f := range l.fields {
+		if f.kind == enumField && !slices.Contains(out, f.enum) {
+			out = append(out, f.enum)
+		}
+	}
+	return out
+}
+
+// enumValues returns the values of an enum other than the zero value. The
+// zero value is not the value of any item.
+func enumValues(e protoreflect.EnumDescriptor) []protoreflect.EnumValueDescriptor {
+	var out []protoreflect.EnumValueDescriptor
+	for i := range e.Values().Len() {
+		if ev := e.Values().Get(i); ev.Number() != 0 {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// enumType returns the name of the Go type for an enum.
+func enumType(e protoreflect.EnumDescriptor) string {
+	name := string(e.Name())
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+// enumConst returns the name of the Go constant for an enum value.
+func enumConst(ev protoreflect.EnumValueDescriptor) string {
+	return enumType(ev.Parent().(protoreflect.EnumDescriptor)) + goName(shortName(ev))
+}
+
 // goName returns the exported Go identifier for a name. Each part between
 // the separators "_", "-", and "." becomes one word.
 func goName(name string) string {
@@ -223,7 +391,7 @@ func goName(name string) string {
 // goFile returns the path and the content of the Go package for the list.
 // Each item is a variable of the type Item. Code outside the package cannot
 // make an Item other than the zero value, so it can use only the items of the
-// list.
+// list. Each enum is a Go type with a constant for each value.
 func (l *list) goFile() (string, []byte, error) {
 	pkg := l.name()
 	var b bytes.Buffer
@@ -234,18 +402,36 @@ func (l *list) goFile() (string, []byte, error) {
 	b.WriteString("type Item struct {\n\tf fields\n}\n\n")
 	b.WriteString("type fields struct {\n")
 	for _, f := range l.fields {
-		fmt.Fprintf(&b, "\t%s string\n", goName(f))
+		fmt.Fprintf(&b, "\t%s %s\n", goName(f.name), f.goType())
 	}
 	b.WriteString("}\n")
 	for _, f := range l.fields {
-		id := goName(f)
-		fmt.Fprintf(&b, "\n// %s returns the field %s of the item.\nfunc (i Item) %s() string { return i.f.%s }\n", id, f, id, id)
+		id := goName(f.name)
+		if f.kind == stringsField {
+			fmt.Fprintf(&b, "\n// %s returns a copy of the field %s of the item.\nfunc (i Item) %s() []string { return append([]string(nil), i.f.%s...) }\n", id, f.name, id, id)
+			continue
+		}
+		fmt.Fprintf(&b, "\n// %s returns the field %s of the item.\nfunc (i Item) %s() %s { return i.f.%s }\n", id, f.name, id, f.goType(), id)
+	}
+	for _, e := range l.enums() {
+		t := enumType(e)
+		fmt.Fprintf(&b, "\n// %s is a value of the enum %s.\n// The zero value is not one of the values.\ntype %s int32\n", t, e.FullName(), t)
+		fmt.Fprintf(&b, "\n// The values of %s.\nconst (\n", t)
+		for _, ev := range enumValues(e) {
+			fmt.Fprintf(&b, "\t%s %s = %d\n", enumConst(ev), t, ev.Number())
+		}
+		b.WriteString(")\n")
+		fmt.Fprintf(&b, "\n// String returns the name of the value in the table, or \"\" for a number that\n// is not a value.\nfunc (v %s) String() string {\n\tswitch v {\n", t)
+		for _, ev := range enumValues(e) {
+			fmt.Fprintf(&b, "\tcase %s:\n\t\treturn %s\n", enumConst(ev), strconv.Quote(shortName(ev)))
+		}
+		b.WriteString("\t}\n\treturn \"\"\n}\n")
 	}
 	b.WriteString("\n// The items of the list, in the order of the list.\nvar (\n")
 	for _, item := range l.items {
-		fmt.Fprintf(&b, "\t%s = Item{f: fields{", goName(item[0]))
+		fmt.Fprintf(&b, "\t%s = Item{f: fields{", goName(item[0].str))
 		for j, v := range item {
-			fmt.Fprintf(&b, "%s: %s, ", goName(l.fields[j]), strconv.Quote(v))
+			fmt.Fprintf(&b, "%s: %s, ", goName(l.fields[j].name), v.goValue())
 		}
 		b.WriteString("}}\n")
 	}
@@ -255,4 +441,33 @@ func (l *list) goFile() (string, []byte, error) {
 		return "", nil, fmt.Errorf("format the Go code for %s: %w", l.path, err)
 	}
 	return path.Join(listGoDir, pkg, "zz_generated.go"), src, nil
+}
+
+// goType returns the Go type of the field.
+func (f field) goType() string {
+	switch f.kind {
+	case enumField:
+		return enumType(f.enum)
+	case stringsField:
+		return "[]string"
+	case stringField:
+	}
+	return "string"
+}
+
+// goValue returns the Go expression for the value.
+func (v value) goValue() string {
+	switch {
+	case v.enum != nil:
+		return enumConst(v.enum)
+	case v.strs == nil:
+		return strconv.Quote(v.str)
+	case len(v.strs) == 0:
+		return "nil"
+	}
+	quoted := make([]string, len(v.strs))
+	for i, s := range v.strs {
+		quoted[i] = strconv.Quote(s)
+	}
+	return "[]string{" + strings.Join(quoted, ", ") + "}"
 }
