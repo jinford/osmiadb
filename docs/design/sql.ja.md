@@ -28,7 +28,9 @@
 
 次の語は予約語であり、引用符で囲まなければ名前に使えない。
 
+<!-- defgen begin: defs/reservedwords.txtpb -->
 `ALL`、`AND`、`ARRAY`、`AS`、`ASC`、`CASE`、`CAST`、`CHECK`、`CONSTRAINT`、`CREATE`、`CROSS`、`DEFAULT`、`DESC`、`DISTINCT`、`DO`、`ELSE`、`END`、`FALSE`、`FOR`、`FROM`、`GRANT`、`GROUP`、`HAVING`、`IN`、`INNER`、`INTO`、`IS`、`JOIN`、`LEFT`、`LIKE`、`LIMIT`、`NOT`、`NULL`、`OFFSET`、`ON`、`OR`、`ORDER`、`PRIMARY`、`RETURNING`、`SELECT`、`TABLE`、`THEN`、`TO`、`TRUE`、`UNION`、`UNIQUE`、`WHEN`、`WHERE`、`WITH`
+<!-- defgen end: defs/reservedwords.txtpb -->
 
 * 上にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。
 * 引用符で囲んだ名前は、キーワードとして扱わない。

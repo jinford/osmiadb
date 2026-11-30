@@ -1,0 +1,150 @@
+# proto-file: osmia/defs/v1/reservedwords.proto
+# proto-message: osmia.defs.v1.ReservedWordList
+
+words {
+  name: "ALL"
+}
+words {
+  name: "AND"
+}
+words {
+  name: "ARRAY"
+}
+words {
+  name: "AS"
+}
+words {
+  name: "ASC"
+}
+words {
+  name: "CASE"
+}
+words {
+  name: "CAST"
+}
+words {
+  name: "CHECK"
+}
+words {
+  name: "CONSTRAINT"
+}
+words {
+  name: "CREATE"
+}
+words {
+  name: "CROSS"
+}
+words {
+  name: "DEFAULT"
+}
+words {
+  name: "DESC"
+}
+words {
+  name: "DISTINCT"
+}
+words {
+  name: "DO"
+}
+words {
+  name: "ELSE"
+}
+words {
+  name: "END"
+}
+words {
+  name: "FALSE"
+}
+words {
+  name: "FOR"
+}
+words {
+  name: "FROM"
+}
+words {
+  name: "GRANT"
+}
+words {
+  name: "GROUP"
+}
+words {
+  name: "HAVING"
+}
+words {
+  name: "IN"
+}
+words {
+  name: "INNER"
+}
+words {
+  name: "INTO"
+}
+words {
+  name: "IS"
+}
+words {
+  name: "JOIN"
+}
+words {
+  name: "LEFT"
+}
+words {
+  name: "LIKE"
+}
+words {
+  name: "LIMIT"
+}
+words {
+  name: "NOT"
+}
+words {
+  name: "NULL"
+}
+words {
+  name: "OFFSET"
+}
+words {
+  name: "ON"
+}
+words {
+  name: "OR"
+}
+words {
+  name: "ORDER"
+}
+words {
+  name: "PRIMARY"
+}
+words {
+  name: "RETURNING"
+}
+words {
+  name: "SELECT"
+}
+words {
+  name: "TABLE"
+}
+words {
+  name: "THEN"
+}
+words {
+  name: "TO"
+}
+words {
+  name: "TRUE"
+}
+words {
+  name: "UNION"
+}
+words {
+  name: "UNIQUE"
+}
+words {
+  name: "WHEN"
+}
+words {
+  name: "WHERE"
+}
+words {
+  name: "WITH"
+}

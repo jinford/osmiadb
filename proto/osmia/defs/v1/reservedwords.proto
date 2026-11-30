@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// ReservedWordList is the list of the reserved words of SQL. A reserved word
+// is a name only in double quotes.
+message ReservedWordList {
+  repeated ReservedWord words = 1;
+  // The words that the list reserved before, and that no item can reserve
+  // again. A name that a user gave after the word stopped being reserved
+  // would stop parsing.
+  repeated string retired = 2;
+}
+
+// ReservedWord is one reserved word of SQL.
+message ReservedWord {
+  // The word, in upper case. A keyword does not depend on case.
+  string name = 1;
+}
