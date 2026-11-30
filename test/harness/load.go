@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"runtime"
@@ -173,6 +174,24 @@ func (ld *leader) appendEntry(ctx context.Context, worker int, effects []statema
 		ld.lengths[s] = n
 	}
 	return op, lsn, nil, nil
+}
+
+// runWorkers runs the workers of the load plan, and waits for them. The
+// workers start together, so that their operations overlap. It returns the
+// errors of the workers, which are defects in the harness.
+func runWorkers(ctx context.Context, ld *leader, plan load) error {
+	errs := make([]error, len(plan.workers))
+	begin := make(chan struct{})
+	var wg sync.WaitGroup
+	for w, ops := range plan.workers {
+		wg.Go(func() {
+			<-begin
+			errs[w] = runWorker(ctx, ld, w, ops)
+		})
+	}
+	close(begin)
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // runWorker runs the operations of worker w, and records the end of each.

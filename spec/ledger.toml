@@ -3095,7 +3095,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = 'ea6a705d0ac9'
-later = 2
+invariant = 'EL-3'
 text = '確定済みのデータを、正しく読めなかった。チェックサムの不一致、読み取りの I/O エラー、知らない種類の効果（アップグレード）である | `data_corrupted` | 同じ場所を読むと、また止まる。復旧が要る（止まり続けるときの復旧）'
 
 [[item]]
@@ -3103,7 +3103,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = '6f27a4ae8788'
-later = 2
+invariant = 'EL-3'
 text = '書き込みを、ディスクに確定できなかった。`fsync` の失敗と、書き込みの I/O エラーである（ディスクの空きと書き込みの失敗） | `write_failed` | WAL から、状態を作り直す。ディスクの障害が続いていれば、また止まる'
 
 [[item]]
@@ -3127,7 +3127,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '3e985d235a95'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnCorruptedData']
 text = '止める前に、理由を `error` のログに 1 行出す。その行は、上の表の `event` を持つ。'
 
 [[item]]
@@ -3262,7 +3262,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = 'eb49bd838f1f'
-later = 2
+invariant = 'EL-3'
 text = '破損したデータを、自動で読み飛ばしたり、直したりしない。'
 
 [[item]]
@@ -3270,7 +3270,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '983cd77659a3'
-test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenCutsATornTail']
+test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/jinford/osmiadb/test/harness.TestStopCheckDoesNotStopOnATornTail']
 text = 'クラッシュで書きかけになった WAL の末尾は、確定していないデータであり、破損として扱わない。'
 
 [[item]]
@@ -8684,6 +8684,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '915a01d4d529'
+invariant = 'EL-3'
 text = '`fsync` が失敗した場合は、再試行せずにプロセスを止める。OS のページキャッシュから未書き込みデータが破棄されることがあり、再試行が成功しても永続化が保証できないためである。再起動して WAL から復旧する。'
 
 [[item]]
@@ -8691,6 +8692,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'f95a5175ee99'
+invariant = 'EL-3'
 text = '書き込みの I/O エラーでも、プロセスを止める。空きが尽きて、書き込みが失敗した場合を含む。閾値は、これが起きる前に、書き込みを断るためのものである。他のプロセスがディスクを使い切った場合などには、閾値で断っていても、起きうる。その場合は、ディスクの空きを作ってから、起動する。'
 
 [[item]]
