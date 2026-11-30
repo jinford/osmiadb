@@ -382,7 +382,7 @@ func TestACallWithAnUnknownNamePanics(t *testing.T) {
 // fault off, or when the control connection ends.
 func TestStallWaitsWhileTheFaultIsOn(t *testing.T) {
 	keepState(t)
-	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault})
+	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault, "other": testports.PortDiskFault})
 	synctest.Test(t, func(t *testing.T) {
 		test, port := net.Pipe()
 		resumed := make(chan struct{})
