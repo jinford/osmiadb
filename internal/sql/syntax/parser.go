@@ -7,8 +7,9 @@
 // an Unparsed statement of its kind, so that the caller can refuse it by its
 // kind and its class.
 //
-// The parser checks the grammar only. It does not check names, types,
-// the names of functions, or the range of a value.
+// The parser checks the grammar, and the limits on the size and the nesting
+// of a statement (MaxStatementBytes and MaxDepth). It does not check names,
+// types, the names of functions, or the range of a value.
 //
 // An error names the kind of a token, and never its text, because the text
 // can hold a data value. The offset of the error lets a client point at the
@@ -23,6 +24,18 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 )
+
+// MaxStatementBytes is the limit on the size of a statement, in bytes. The
+// limit protects the memory of the parser.
+const MaxStatementBytes = 1 << 20
+
+// MaxDepth is the limit on the nesting of a statement. One level is a pair
+// of parentheses, a subquery, the arguments of a function, a unary operator,
+// a CASE, an ARRAY[...], or the index of an element of an array. A chain of
+// AND, OR, or '||' is one node, and does not add levels. The limit protects
+// the stack of the parser and of each later walk over the tree: a Go program
+// stops when its stack overflows, and recover cannot catch it.
+const MaxDepth = 1000
 
 // Parsed is a parsed statement.
 type Parsed struct {
@@ -66,6 +79,13 @@ func (e *Error) DBError(fields ...dberr.FieldValue) *dberr.Error {
 // Parse parses one statement. The statement can end with ';'. The error is
 // nil or an *Error.
 func Parse(sql string) (parsed *Parsed, err *Error) {
+	if len(sql) > MaxStatementBytes {
+		return nil, &Error{
+			reason:  reasons.InvalidValue,
+			offset:  -1,
+			message: fmt.Sprintf("the statement is %d bytes, which exceeds the limit of %d bytes", len(sql), MaxStatementBytes),
+		}
+	}
 	p := &parser{lex: lexer{src: sql}}
 	defer func() {
 		if r := recover(); r != nil {
@@ -191,8 +211,18 @@ func (p *parser) expectKeyword(w string) int {
 	return p.advance().pos
 }
 
-// enter adds a level of nesting. Each call has a call of leave after it.
-func (p *parser) enter() { p.depth++ }
+// enter adds a level of nesting, and stops the parse when the nesting
+// exceeds MaxDepth. Each call has a call of leave after it.
+func (p *parser) enter() {
+	p.depth++
+	if p.depth > MaxDepth {
+		panic(&Error{
+			reason:  reasons.InvalidValue,
+			offset:  -1,
+			message: fmt.Sprintf("the statement nests more than the limit of %d levels", MaxDepth),
+		})
+	}
+}
 
 // leave removes the level that enter added.
 func (p *parser) leave() { p.depth-- }
