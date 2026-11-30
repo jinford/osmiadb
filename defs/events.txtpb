@@ -132,6 +132,14 @@ events {
   fields { name: "backup_pending_wal_bytes" type: TYPE_UNSIGNED_INTEGER }
 }
 events {
+  name: "backup_destination_in_use"
+  level: LEVEL_ERROR
+  message: "backup destination is used by another database"
+  description: "The marker file at the backup destination holds the ID of another DB. The server sends nothing to the destination. It does not start again with the same destination"
+  fields { name: "database_id" type: TYPE_STRING note: "the ID of the DB of this server" }
+  fields { name: "destination_database_id" type: TYPE_STRING note: "the ID of the DB in the marker file of the destination" }
+}
+events {
   name: "jwks_fetch_failing"
   level: LEVEL_WARN
   message: "fetching JWKS is failing"
@@ -194,6 +202,13 @@ events {
   message: "node reachable"
   description: "The server can communicate with the other node again"
   fields { name: "node_id" type: TYPE_STRING }
+}
+events {
+  name: "state_diverged"
+  level: LEVEL_ERROR
+  message: "state differs between nodes"
+  description: "In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory"
+  fields { name: "error" type: TYPE_STRING note: "the position of the comparison, and the digest that each node reported" }
 }
 events {
   name: "upgrade_finalized"

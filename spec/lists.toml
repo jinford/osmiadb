@@ -432,6 +432,11 @@ milestone = 11
 
 [[item]]
 kind = 'event'
+name = 'backup_destination_in_use'
+milestone = 11
+
+[[item]]
+kind = 'event'
 name = 'jwks_fetch_failing'
 milestone = 13
 
@@ -473,6 +478,11 @@ milestone = 26
 [[item]]
 kind = 'event'
 name = 'node_reachable'
+milestone = 26
+
+[[item]]
+kind = 'event'
+name = 'state_diverged'
 milestone = 26
 
 [[item]]
