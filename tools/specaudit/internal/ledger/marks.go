@@ -131,11 +131,14 @@ const (
 	Example NotARule = "example"
 	// Pointer points to another section.
 	Pointer NotARule = "pointer"
+	// Label only groups or introduces the items after it, and holds no rule
+	// itself.
+	Label NotARule = "label"
 	// Reference is in a section that does not define rules.
 	Reference NotARule = "reference"
 )
 
-var notARules = []NotARule{Reason, Example, Pointer, Reference}
+var notARules = []NotARule{Reason, Example, Pointer, Label, Reference}
 
 // NotARuleMark says that the item is not a rule.
 type NotARuleMark struct{ why NotARule }
