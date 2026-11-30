@@ -17,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/loglayer/raftproto"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -58,7 +59,60 @@ var logLayers = []logLayer{{
 		})
 		return next
 	},
+}, {
+	// raft is node 1 of a cluster of 3 nodes of the prototype on Raft.
+	// Node 1 is the leader.
+	name: "raft",
+	open: func(t *testing.T) loglayer.Log { return newRaftCluster(t).Node(1) },
+	// restart stops every node of the cluster, opens each again on its
+	// storage, and makes node 1 the leader again. The tests call Append
+	// right after the restart, and only the leader takes entries.
+	restart: func(t *testing.T, l loglayer.Log) loglayer.Log {
+		c, ok := raftClusters.Load(l)
+		if !ok {
+			t.Fatalf("restart of a log layer that newRaftCluster did not open")
+		}
+		return restartRaftCluster(t, c.(*raftproto.Cluster))
+	},
 }}
+
+// raftClusters holds the cluster of each node that newRaftCluster opened.
+var raftClusters sync.Map
+
+// newRaftCluster opens a cluster of 3 nodes of the prototype on Raft, with
+// node 1 the leader, and closes it at the end of the test.
+func newRaftCluster(t *testing.T) *raftproto.Cluster {
+	t.Helper()
+	c, err := raftproto.NewCluster(3)
+	if err != nil {
+		t.Fatalf("open a cluster of 3 nodes: %v", err)
+	}
+	t.Cleanup(c.Close)
+	raftClusters.Store(c.Node(1), c)
+	return c
+}
+
+// restartRaftCluster closes every node of c, opens each again, and makes
+// node 1 the leader. It returns node 1.
+func restartRaftCluster(t *testing.T, c *raftproto.Cluster) *raftproto.Node {
+	t.Helper()
+	for id := uint64(1); id <= 3; id++ {
+		if err := c.Node(id).Close(); err != nil && !errors.Is(err, loglayer.ErrClosed) {
+			t.Fatalf("Close of node %d before the restart: %v", id, err)
+		}
+	}
+	for id := uint64(1); id <= 3; id++ {
+		if _, err := c.Restart(id); err != nil {
+			t.Fatalf("restart node %d: %v", id, err)
+		}
+	}
+	if err := c.Campaign(1); err != nil {
+		t.Fatal(err)
+	}
+	n := c.Node(1)
+	raftClusters.Store(n, c)
+	return n
+}
 
 // walSegmentSize is the segment size of the WAL in the boundary tests. It is
 // small, so that the tests cross segments, and SaveSnapshot removes some.
