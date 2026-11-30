@@ -1864,8 +1864,8 @@ text = '9 | `clock`'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '3ca77d22a8a0'
-text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`'
+hash = 'f9191148e1a4'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`、`memlimit`'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'

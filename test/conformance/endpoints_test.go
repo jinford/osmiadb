@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	dto "github.com/prometheus/client_model/go"
@@ -316,10 +315,10 @@ func TestEndpointsMetricsHaveTheProcessMetrics(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the server returns the metrics of the process only on Linux")
 	}
-	before := time.Now()
+	before := osClock.Now()
 	s := startServer(t)
 	families := endpointsScrape(t, s)
-	after := time.Now()
+	after := osClock.Now()
 
 	value := func(name string) float64 {
 		t.Helper()

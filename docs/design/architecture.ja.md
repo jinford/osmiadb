@@ -318,5 +318,5 @@ osmiadb/
 | 7 | `types` |
 | 8 | `dberr`、`logging`、`metrics` |
 | 9 | `clock` |
-| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen` |
+| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`、`memlimit` |
 | テスト | `testworkers`、`leakcheck` |
