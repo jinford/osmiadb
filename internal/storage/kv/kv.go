@@ -23,6 +23,10 @@ import "errors"
 //
 // When the Store finds that it cannot keep its data, for example when a
 // flush fails, it breaks. Then every method returns the error that broke it.
+// One call does not: a Write that waits for a flush when the Store breaks
+// does not return. The Store that Open returns tells its owner of the break
+// through the function OnBroken of its Options, and the owner stops the
+// process.
 type Store interface {
 	// Get returns the value at key. found is false when key has no value.
 	Get(key []byte) (value []byte, found bool, err error)
@@ -34,6 +38,7 @@ type Store interface {
 	// Write makes all the writes of b at once, in the order of b. A later
 	// write to a key replaces an earlier one, also in the same batch. When b
 	// has an applied record, it replaces the applied record of the Store.
+	// Write waits for a flush while the Store has too much data to flush.
 	Write(b *Batch) error
 	// Applied returns the applied record of the last batch that had one, or
 	// nil when no batch had one.
@@ -42,7 +47,7 @@ type Store interface {
 	Flush() error
 	// Close flushes, and then closes the Store. After Close, every method
 	// returns ErrClosed. Close must not run at the same time as another
-	// method.
+	// method, except a Write that does not return after the Store broke.
 	Close() error
 }
 

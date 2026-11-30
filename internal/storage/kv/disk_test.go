@@ -116,16 +116,20 @@ func TestAFailedFlushBreaksTheStore(t *testing.T) {
 	}
 }
 
-// TestAWriteThatWaitsForAFailedFlushFails makes a Write wait for a flush, and
-// then makes the flush fail. The goroutine that meets the failure tells the
-// owner of the Store, once. Then the Write fails with the error of the flush.
-// It does not wait with no end for a flush that is not tried again.
-func TestAWriteThatWaitsForAFailedFlushFails(t *testing.T) {
+// TestAFailedFlushTellsTheOwnerWhileAWriteWaits makes a Write wait for a
+// flush, and then makes the flush fail. The Store does not try the flush
+// again, so the Write does not return. The goroutine that meets the failure
+// tells the owner of the Store, once, with the mark of a failed write, so the
+// owner does not need the Write to return. The disk fails only that one
+// operation, and the Store closes while the Write waits.
+func TestAFailedFlushTellsTheOwnerWhileAWriteWaits(t *testing.T) {
 	release := make(chan struct{})
 	var failing atomic.Bool
+	var failed atomic.Int64
 	fsys := vfs.NewFault(vfs.NewMem(), func(c vfs.Class, path string) error {
 		if failing.Load() && c == vfs.ClassWrite && strings.HasSuffix(path, ".sst") {
 			<-release
+			failed.Add(1)
 			return errDisk
 		}
 		return nil
@@ -135,37 +139,29 @@ func TestAWriteThatWaitsForAFailedFlushFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer func() {
-		if err := s.Close(); !errors.Is(err, errDisk) {
-			t.Errorf("Close after the failed flush returned %v, want %v", err, errDisk)
-		}
-	}()
 	failing.Store(true)
 	// Pebble flushes a batch that is larger than half of its memory for
 	// writes on its own. The flush waits in the disk until release closes.
 	write(t, s, largeBatch(9<<20))
 	// Pebble has too much data to flush now, so it makes the next large
-	// batch wait for the flush.
+	// batch wait for the flush. The test does not wait for that Write.
 	stalled := writeStalls()
-	done := make(chan error, 1)
-	go func() { done <- s.Write(largeBatch(3 << 20)) }()
+	go func() { _ = s.Write(largeBatch(3 << 20)) }()
 	for writeStalls() == stalled {
 		runtime.Gosched()
 	}
 	close(release)
-	if err := <-done; !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
-		t.Errorf("the Write that waited for the flush returned %v, want %v with the mark of a failed write", err, errDisk)
+	if err := <-told; !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+		t.Errorf("the Store told its owner of %v, want %v with the mark of a failed write", err, errDisk)
 	}
-	select {
-	case err := <-told:
-		if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
-			t.Errorf("the Store told its owner of %v, want %v with the mark of a failed write", err, errDisk)
-		}
-	default:
-		t.Error("the Write returned the error before the Store told its owner")
+	if err := s.Close(); !errors.Is(err, errDisk) {
+		t.Errorf("Close after the failed flush returned %v, want %v", err, errDisk)
 	}
 	if n := len(told); n != 0 {
 		t.Errorf("the Store told its owner %d times, want 1", 1+n)
+	}
+	if n := failed.Load(); n != 1 {
+		t.Errorf("the disk failed %d operations, want 1: the Store tried the failed operation again", n)
 	}
 }
 
