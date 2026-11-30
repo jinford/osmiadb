@@ -80,7 +80,7 @@ func TestOpenStopsAfterAFailedWriteOfTheTables(t *testing.T) {
 		}
 		return nil
 	})
-	m, err := statemachine.Open(fsys, "state")
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{})
 	if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
 		t.Errorf("Open returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
 	}
@@ -121,7 +121,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 				}
 				return nil
 			})
-			m, err := statemachine.Open(fsys, "state")
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -147,7 +147,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 			if err := m.Close(); !errors.Is(err, errDisk) {
 				t.Errorf("Close after the failed Checkpoint returned %v, want %v", err, errDisk)
 			}
-			again, err := statemachine.Open(disk, "state")
+			again, err := statemachine.Open(disk, "state", statemachine.Options{})
 			if err != nil {
 				t.Fatalf("Open after the failed Checkpoint: %v", err)
 			}
@@ -182,7 +182,7 @@ func TestRestoreStopsAfterAFailedWrite(t *testing.T) {
 				}
 				return nil
 			})
-			m, err := statemachine.Open(fsys, "state")
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -201,7 +201,7 @@ func TestRestoreStopsAfterAFailedWrite(t *testing.T) {
 			if err := m.Close(); !errors.Is(err, errDisk) {
 				t.Errorf("Close after the failed Restore returned %v, want %v", err, errDisk)
 			}
-			again, err := statemachine.Open(disk, "state")
+			again, err := statemachine.Open(disk, "state", statemachine.Options{})
 			if err != nil {
 				t.Fatalf("Open after the failed Restore: %v", err)
 			}

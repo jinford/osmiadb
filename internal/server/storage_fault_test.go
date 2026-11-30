@@ -3,14 +3,22 @@
 package server
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jinford/osmiadb/internal/config"
 	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/halt"
+	"github.com/jinford/osmiadb/internal/logging"
+	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -61,5 +69,83 @@ func TestStorageCloseFailsWhenTheCheckpointFails(t *testing.T) {
 	}
 	if err := s.close(true); err != nil {
 		t.Fatalf("close the storage a third time: %v", err)
+	}
+}
+
+// The Table / State layer writes its data to the disk in its own goroutines.
+// When such a write fails while the Log Layer passes no entry to the State
+// Machine, no call returns the error. The goroutine that meets the failure
+// stops the process through the Halter, with write_failed, and the layer does
+// not try the write again.
+func TestStorageStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
+	errDisk := errors.New("the disk failed")
+	// The first write of a file of the tables waits in the disk until
+	// release closes, and then fails.
+	started, release := make(chan struct{}), make(chan struct{})
+	var failed atomic.Int64
+	fsys := vfs.NewFault(vfs.OS{}, func(class vfs.Class, path string) error {
+		if class == vfs.ClassWrite && strings.HasSuffix(path, ".sst") {
+			if failed.Add(1) == 1 {
+				close(started)
+			}
+			<-release
+			return errDisk
+		}
+		return nil
+	})
+	var buf bytes.Buffer
+	stopped := make(chan int, 8)
+	h := halt.New(logging.New(&buf, slog.LevelInfo), func(code int) { stopped <- code })
+	s, err := openStorage(t.Context(), fsys, config.Config{DataDir: filepath.Join(t.TempDir(), "data")}, h)
+	if err != nil {
+		t.Fatalf("open the storage: %v", err)
+	}
+	// The Log Layer stops passing entries, so that only the test calls the
+	// State Machine, and no call runs when the write fails.
+	s.stop()
+	if err := <-s.ran; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the Log Layer stopped passing entries with %v, want %v", err, context.Canceled)
+	}
+	// Each entry has one put of 1 MiB. The Table / State layer flushes on
+	// its own when it has 2 MiB to flush, which the first three entries give
+	// it. It makes a write wait only when it has 8 MiB, so each Apply of the
+	// four entries returns.
+	value := make([]byte, 1<<20)
+	for i := range 4 {
+		data, err := statemachine.EncodeEntry(statemachine.Entry{
+			LeaderTime: time.Unix(int64(i), 0),
+			Effects:    []statemachine.Effect{statemachine.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: value}},
+		})
+		if err != nil {
+			t.Fatalf("encode entry %d: %v", i, err)
+		}
+		if err := s.machine.Apply(statemachine.LSN(i+1), data); err != nil {
+			t.Fatalf("apply entry %d: %v", i, err)
+		}
+	}
+	<-started
+	select {
+	case code := <-stopped:
+		t.Fatalf("the process stopped with the exit code %d before the disk failed", code)
+	default:
+	}
+	close(release)
+	if code := <-stopped; code != 1 {
+		t.Errorf("the stop has the exit code %d, want 1", code)
+	}
+	if got := buf.String(); !strings.Contains(got, `"event":"write_failed"`) || !strings.Contains(got, ".sst") {
+		t.Errorf("the stop wrote %q, want a line of write_failed with the file of the tables", got)
+	}
+	if err := s.log.Close(); err != nil {
+		t.Errorf("close the Log Layer: %v", err)
+	}
+	if err := s.machine.Close(); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+		t.Errorf("close the State Machine = %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
+	}
+	if n := len(stopped); n != 0 {
+		t.Errorf("the process stopped %d times, want 1", 1+n)
+	}
+	if n := failed.Load(); n != 1 {
+		t.Errorf("the disk failed %d writes, want 1: the layer tried the failed write again", n)
 	}
 }

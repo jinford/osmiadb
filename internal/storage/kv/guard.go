@@ -26,8 +26,8 @@ import (
 // Pebble that made the write breaks the Store, and then waits until the
 // process ends. Each later write of the broken Store waits in the same way. No
 // write reaches the disk after the failure, and no job of Pebble keeps a CPU
-// busy with its tries. The callers of the Store get the error, and stop the
-// process.
+// busy with its tries. The goroutine that breaks the Store tells its owner,
+// and the callers of the Store get the error. The owner stops the process.
 //
 // Pebble writes in the goroutine of its caller while it closes, and its Close
 // waits for its jobs. During that time, the guard returns the error of each
@@ -45,17 +45,45 @@ type guard struct {
 	open bool
 	// lock is the lock of the directory of the Store.
 	lock *dirLock
+	// onBroken is the function of the owner of the Store that fail calls. It
+	// is nil until Open returns the Store, and when the owner gave none.
+	onBroken func(err error)
 }
 
 func newGuard(dir string) *guard {
 	return &guard{dir: dir, broken: make(chan struct{}), open: true}
 }
 
-// fail breaks the Store with err, unless an earlier error broke it.
+// fail breaks the Store with err, unless an earlier error broke it. The
+// goroutine that breaks the Store calls the function of listen itself. So the
+// owner learns of the break without a call of the Store, and without another
+// goroutine that must run first. From the break on, begin holds each later
+// write, also while that function runs. broken closes after it returned.
 func (g *guard) fail(err error) {
-	if g.err.CompareAndSwap(nil, &err) {
-		close(g.broken)
+	g.mu.Lock()
+	first := g.err.CompareAndSwap(nil, &err)
+	onBroken := g.onBroken
+	g.mu.Unlock()
+	if !first {
+		return
 	}
+	if onBroken != nil {
+		onBroken(err)
+	}
+	close(g.broken)
+}
+
+// listen makes fail call onBroken when the Store breaks. It reports false,
+// and fail calls nothing, when the Store broke before: Open then returns the
+// error.
+func (g *guard) listen(onBroken func(err error)) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure() != nil {
+		return false
+	}
+	g.onBroken = onBroken
+	return true
 }
 
 // failure returns the error that broke the Store, or nil.

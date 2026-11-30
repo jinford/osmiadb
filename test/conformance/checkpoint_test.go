@@ -66,7 +66,7 @@ func writeWAL(t *testing.T, dir string, entries [][]byte) {
 // entries.
 func wantDigest(t *testing.T, entries [][]byte) statemachine.Digest {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), stateDir)
+	m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Options{})
 	if err != nil {
 		t.Fatalf("open a state machine in memory: %v", err)
 	}
@@ -95,7 +95,7 @@ func checkpointState(t *testing.T, dir string) (statemachine.LSN, statemachine.D
 			t.Fatalf("the data directory has no %s after the stop: %v", name, err)
 		}
 	}
-	m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir))
+	m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{})
 	if err != nil {
 		t.Fatalf("open the state machine of the data directory: %v", err)
 	}

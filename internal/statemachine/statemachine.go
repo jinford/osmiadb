@@ -91,6 +91,22 @@ const (
 	streamsDir = "streams"
 )
 
+// Options are the options of Open. The zero Options are valid.
+type Options struct {
+	// OnBroken is the function that the Table / State layer calls when it
+	// breaks, with the error that broke it. The layer writes its data to the
+	// disk in its own goroutines, so it can break while no method of the
+	// Machine runs. The goroutine of the layer that finds the failure calls
+	// OnBroken, once. The Machine does not call it. Each later method of the
+	// Machine that uses the layer returns the error. A server passes a
+	// function that stops the process.
+	//
+	// OnBroken must not call the Machine. The layer does not call it for a
+	// failure while the layer opens: Open returns that error. OnBroken can
+	// be nil.
+	OnBroken func(err error)
+}
+
 // Open opens the Machine in the directory dir on fsys, and starts its state
 // at the last checkpoint. It makes the directory and an empty state when dir
 // holds no Machine.
@@ -107,15 +123,15 @@ const (
 // to the layers or fails its checksum, a segment is missing or is shorter
 // than its size at the checkpoint, or the applied record of the Table / State
 // layer names an entry before the checkpoint.
-func Open(fsys vfs.FS, dir string) (*Machine, error) {
-	m, err := open(fsys, dir)
+func Open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
+	m, err := open(fsys, dir, o)
 	if err != nil {
 		return nil, fmt.Errorf("open the state machine in %s: %w", dir, err)
 	}
 	return m, nil
 }
 
-func open(fsys vfs.FS, dir string) (*Machine, error) {
+func open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
 	if err := makeDir(fsys, dir); err != nil {
 		return nil, err
 	}
@@ -126,7 +142,7 @@ func open(fsys vfs.FS, dir string) (*Machine, error) {
 	if err := stream.Cut(fsys, filepath.Join(dir, streamsDir), cp.segments); err != nil {
 		return nil, err
 	}
-	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir))
+	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), kv.Options{OnBroken: o.OnBroken})
 	if err != nil {
 		return nil, err
 	}

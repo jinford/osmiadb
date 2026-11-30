@@ -15,7 +15,7 @@ import (
 // of Write. Each Write replaces the value of one of 4,096 keys.
 func BenchmarkWrite(b *testing.B) {
 	const keys = 4096
-	s, err := kv.Open(vfs.NewMem(), "kv")
+	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{})
 	if err != nil {
 		b.Fatalf("Open: %v", err)
 	}

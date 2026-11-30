@@ -18,7 +18,7 @@ import (
 // the end of the test, unless the test closed it.
 func open(t *testing.T, fsys vfs.FS) kv.Store {
 	t.Helper()
-	s, err := kv.Open(fsys, "kv")
+	s, err := kv.Open(fsys, "kv", kv.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestCloseFlushesTheBatches(t *testing.T) {
 	}
 	for _, d := range disks {
 		t.Run(d.name, func(t *testing.T) {
-			s, err := kv.Open(d.fsys, d.dir)
+			s, err := kv.Open(d.fsys, d.dir, kv.Options{})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -267,7 +267,7 @@ func TestCloseFlushesTheBatches(t *testing.T) {
 			if err := s.Close(); err != nil {
 				t.Fatalf("Close: %v", err)
 			}
-			s, err = kv.Open(d.fsys, d.dir)
+			s, err = kv.Open(d.fsys, d.dir, kv.Options{})
 			if err != nil {
 				t.Fatalf("Open again: %v", err)
 			}
@@ -288,7 +288,7 @@ func TestCloseFlushesTheBatches(t *testing.T) {
 }
 
 func TestStoreFailsAfterClose(t *testing.T) {
-	s, err := kv.Open(vfs.NewMem(), "kv")
+	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestStoreFailsAfterClose(t *testing.T) {
 func TestOnlyOneStoreOpensADirectory(t *testing.T) {
 	fsys := vfs.NewMem()
 	open(t, fsys)
-	if s, err := kv.Open(fsys, "kv"); err == nil {
+	if s, err := kv.Open(fsys, "kv", kv.Options{}); err == nil {
 		if cerr := s.Close(); cerr != nil {
 			t.Errorf("Close: %v", cerr)
 		}
@@ -367,7 +367,7 @@ func TestAChangedByteIsCorruptedData(t *testing.T) {
 			t.Fatalf("%s returned %v, want an error with the mark of corrupted data", what, err)
 		}
 	}
-	s, err = kv.Open(fsys, "kv")
+	s, err = kv.Open(fsys, "kv", kv.Options{})
 	if err != nil {
 		corrupted("Open", err)
 		return

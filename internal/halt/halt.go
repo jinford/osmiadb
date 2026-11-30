@@ -7,7 +7,10 @@
 //
 // The server and the child processes of the verification harness stop
 // through a Halter. Log wraps a Log Layer, so that each failure of the Log
-// Layer in one of these cases stops the process.
+// Layer in one of these cases stops the process. The Table / State layer
+// writes its data in its own goroutines, where no call returns a failure. It
+// calls a function of its owner when it breaks, and the owner passes a
+// function that calls Stop.
 //
 // No setting turns a stop off. A check that finds one of these cases always
 // stops the process: a process that keeps running after it would turn the

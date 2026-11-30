@@ -232,7 +232,7 @@ func TestStorageCloseMakesACheckpoint(t *testing.T) {
 			if err := s.close(checkpoint); err != nil {
 				t.Fatalf("close the storage again: %v", err)
 			}
-			m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir))
+			m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{})
 			if err != nil {
 				t.Fatalf("open the state machine: %v", err)
 			}

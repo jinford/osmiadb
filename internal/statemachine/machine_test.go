@@ -21,7 +21,7 @@ type entry struct {
 // Machine at the end of the test.
 func newMachine(t *testing.T) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state")
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -91,7 +91,7 @@ var smallSegments = stream.Options{SegmentSize: 40}
 // openLayers opens the two layers on fsys.
 func openLayers(t *testing.T, fsys vfs.FS, opts stream.Options) layers {
 	t.Helper()
-	tables, err := kv.Open(fsys, "kv")
+	tables, err := kv.Open(fsys, "kv", kv.Options{})
 	if err != nil {
 		t.Fatalf("kv.Open: %v", err)
 	}

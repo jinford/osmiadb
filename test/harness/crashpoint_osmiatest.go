@@ -72,7 +72,7 @@ func recordScenario(ctx context.Context, s Seed) (_ *scenario, err error) {
 			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
 		}
 	}()
-	m, err := openMachine(disk, crashState)
+	m, err := openMachine(disk, crashState, nil)
 	if err != nil {
 		return nil, fmt.Errorf("open the state machine: %w", err)
 	}
@@ -285,7 +285,7 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 	if err := runUntil(ctx, l, c); err != nil {
 		return stopped("the WAL did not pass its committed entries after the crash: %v", err)
 	}
-	m, err := openMachine(disk, crashState)
+	m, err := openMachine(disk, crashState, nil)
 	if err != nil {
 		return stopped("the state machine did not open after the crash: %v", err)
 	}
