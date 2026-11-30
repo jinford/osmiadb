@@ -3,7 +3,7 @@
 
 exit_codes {
   code: 0
-  meaning: "The server stopped because it was told to stop (`SIGTERM`)"
+  meaning: "The server stopped because it was told to stop (`SIGTERM` or `SIGINT`)"
 }
 exit_codes {
   code: 1
@@ -11,5 +11,14 @@ exit_codes {
 }
 exit_codes {
   code: 2
+  meaning: "The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT`"
+  go_runtime: true
+}
+exit_codes {
+  code: 3
   meaning: "The server did not start, because of an error in the settings or in a condition for starting"
+}
+exit_codes {
+  code: 4
+  meaning: "The server stopped itself for one of the reasons in the table of the cases where it stops, and did not write the line of the reason"
 }

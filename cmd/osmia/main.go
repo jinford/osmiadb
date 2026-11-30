@@ -34,9 +34,9 @@ func run() serverexitcodes.Item {
 		if _, werr := fmt.Fprintln(os.Stderr, "osmia: "+err.Error()); werr != nil {
 			return serverexitcodes.Code1
 		}
-		return serverexitcodes.Code2
+		return serverexitcodes.Code3
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	ctx, stop := untilStopSignal()
 	defer stop()
 
 	cfg, err := config.Load(os.Args[1:], os.LookupEnv, os.ReadFile)
@@ -60,10 +60,36 @@ func run() serverexitcodes.Item {
 	return serverexitcodes.Code0
 }
 
+// stopSignals are the signals that ask the server to stop.
+var stopSignals = []os.Signal{syscall.SIGTERM, syscall.SIGINT}
+
+// untilStopSignal returns a context that ends at the first signal of
+// stopSignals, and a function that releases it. Before the context ends, the
+// process gets back the default behavior of these signals. So a second
+// signal during the stop ends the process at once, by that signal. The Go
+// runtime keeps its own behavior for the other signals, such as SIGQUIT.
+func untilStopSignal() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, stopSignals...)
+	go func() {
+		select {
+		case <-signals:
+			signal.Reset(stopSignals...)
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel()
+	}
+}
+
 // startupFailed writes the line that says that the server did not start
 // because of err, and returns the exit code for it.
 func startupFailed(ctx context.Context, logger *logging.Logger, err error) serverexitcodes.Item {
 	//msgcheck:allow the error of the start names settings and their values, paths, and addresses, which the rule allows, and the errors of the operating system
 	logger.Log(ctx, events.StartupFailed(err.Error()))
-	return serverexitcodes.Code2
+	return serverexitcodes.Code3
 }

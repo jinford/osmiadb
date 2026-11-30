@@ -57,6 +57,10 @@ func TestExitCodeListFailures(t *testing.T) {
 	if items, err := runDefs(t, map[string]string{exitCodesFile: src}, exitCodeList); err != nil || len(items) != 1 || items[0].Line != 2 {
 		t.Errorf("exitCodeList = %+v, %v", items, err)
 	}
+	src = "exit_codes {\n  code: 2\n  meaning: \"x\"\n  go_runtime: true\n}\n"
+	if items, err := runDefs(t, map[string]string{exitCodesFile: src}, exitCodeList); err != nil || len(items) != 1 || !slices.Contains(items[0].Attrs, GoRuntime) {
+		t.Errorf("exitCodeList of a code of the Go runtime = %+v, %v, want the attribute %v", items, err, GoRuntime)
+	}
 	_, err := runDefs(t, map[string]string{exitCodesFile: "exit_codes { code: 3 }\n"}, exitCodeList)
 	if err == nil || !strings.Contains(err.Error(), `defs/serverexitcodes.txtpb: found no line "code: 3" for the item "3"`) {
 		t.Errorf("error = %v", err)

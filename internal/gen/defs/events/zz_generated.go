@@ -51,7 +51,7 @@ func ServerStarted(version, address string, settings []slog.Attr) Record {
 
 // ServerStopping returns a record of the event server_stopping, at the level info.
 //
-// When: The server received `SIGTERM` and began to stop.
+// When: The server received `SIGTERM` or `SIGINT` and began to stop.
 //
 // Message: "server stopping".
 func ServerStopping() Record {
@@ -122,6 +122,17 @@ func DataCorrupted(error_ string) Record {
 // Field error (string): what failed, where, and why.
 func WriteFailed(error_ string) Record {
 	return Record{event: "write_failed", level: slog.LevelError, message: "write could not be made durable", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
+}
+
+// WriteStalled returns a record of the event write_stalled, at the level error.
+//
+// When: A write or an `fsync` on the disk did not return within the time limit. After this line, the server stops.
+//
+// Message: "write or sync did not return".
+//
+// Field error (string): the call, the file, and the time limit.
+func WriteStalled(error_ string) Record {
+	return Record{event: "write_stalled", level: slog.LevelError, message: "write or sync did not return", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
 }
 
 // BugDetected returns a record of the event bug_detected, at the level error.
@@ -233,6 +244,19 @@ func BackupRecovered(backupPendingWalBytes uint64) Record {
 	return Record{event: "backup_recovered", level: slog.LevelInfo, message: "backup recovered", fields: []slog.Attr{{Key: "backup_pending_wal_bytes", Value: slog.Uint64Value(backupPendingWalBytes)}}}
 }
 
+// BackupDestinationInUse returns a record of the event backup_destination_in_use, at the level error.
+//
+// When: The marker file at the backup destination holds the ID of another DB. The server sends nothing to the destination. It does not start again with the same destination.
+//
+// Message: "backup destination is used by another database".
+//
+// Field database_id (string): the ID of the DB of this server.
+//
+// Field destination_database_id (string): the ID of the DB in the marker file of the destination.
+func BackupDestinationInUse(databaseID, destinationDatabaseID string) Record {
+	return Record{event: "backup_destination_in_use", level: slog.LevelError, message: "backup destination is used by another database", fields: []slog.Attr{{Key: "database_id", Value: slog.StringValue(databaseID)}, {Key: "destination_database_id", Value: slog.StringValue(destinationDatabaseID)}}}
+}
+
 // JwksFetchFailing returns a record of the event jwks_fetch_failing, at the level warn.
 //
 // When: Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has.
@@ -308,6 +332,17 @@ func NodeUnreachable(nodeID string) Record {
 // Field node_id (string).
 func NodeReachable(nodeID string) Record {
 	return Record{event: "node_reachable", level: slog.LevelInfo, message: "node reachable", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
+}
+
+// StateDiverged returns a record of the event state_diverged, at the level error.
+//
+// When: In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory.
+//
+// Message: "state differs between nodes".
+//
+// Field error (string): the position of the comparison, and the digest that each node reported.
+func StateDiverged(error_ string) Record {
+	return Record{event: "state_diverged", level: slog.LevelError, message: "state differs between nodes", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
 }
 
 // UpgradeFinalized returns a record of the event upgrade_finalized, at the level info.
