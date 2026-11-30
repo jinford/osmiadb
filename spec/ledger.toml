@@ -15219,6 +15219,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '4afbb521927d'
+test = ['github.com/jinford/osmiadb/internal/clock.TestLeaderDoesNotGoBackWhenTheClockGoesBack', 'github.com/jinford/osmiadb/internal/clock.TestLeaderStartsAtTheFloor', 'github.com/jinford/osmiadb/internal/clock.TestLeaderGivesWallClockTimes', 'github.com/jinford/osmiadb/test/leadertime.TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts']
 text = 'リーダーの時刻は戻らない。OS の時計が後ろに飛んでも、前回の値と現在の時計の大きいほうを使う。これにより `uuidv7()` の単調性も守る。リーダーが替わっても戻らない。新しいリーダーは、前のリーダーが最後に使った時刻より前の時刻を使わない。'
 
 [[item]]
