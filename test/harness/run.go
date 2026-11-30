@@ -427,15 +427,14 @@ func runTap(ctx context.Context, l loglayer.Log, t *tap) error {
 // drop the entries up to it. A new Machine then reads l, which passes the
 // snapshot and the entries after it. It returns an error only when it cannot
 // build the snapshot, which is a defect in the harness. The commits are in
-// LSN order from LSN 1, and the replay from the empty state applied them.
+// the order in which the Log Layer passed them from the empty state.
 func replayFromSnapshot(ctx context.Context, l loglayer.Log, commits []Commit) (_ Replay, err error) {
 	replay := Replay{Path: PathSnapshot}
-	at := commits[(len(commits)-1)/2].LSN
 	source, err := newMachine()
 	if err != nil {
 		return replay, err
 	}
-	for _, c := range commits[:at] {
+	for _, c := range commits[:(len(commits)+1)/2] {
 		if err := source.Apply(c.LSN, c.Data); err != nil {
 			replay.Error = fmt.Sprintf("the entry at LSN %d does not apply: %v", c.LSN, err)
 			return replay, source.Close()
