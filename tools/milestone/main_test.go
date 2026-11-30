@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +12,28 @@ import (
 	"strings"
 	"testing"
 )
+
+// helperEnv names the environment variable that makes the test binary run as
+// a command of a step. See TestMain.
+const helperEnv = "MILESTONE_TEST_HELPER"
+
+// TestMain runs the tests. When helperEnv is set, the test binary is the
+// command of a step that reads the results of the tests: it exits with 0 when
+// the file at its last argument has a result of TestSample that passed.
+func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) == "" {
+		os.Exit(m.Run())
+	}
+	r, err := readTestResults(os.Args[len(os.Args)-1])
+	if err == nil {
+		err = passed(samplePackage, "TestSample")(r)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
 
 const results = `{"Action":"start","Package":"github.com/jinford/osmiadb/test/conformance"}
 {"Action":"run","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA"}
@@ -190,5 +215,289 @@ func TestTheTestOnlyBuildChangesNoPackageThatItsRunLeavesOut(t *testing.T) {
 	if len(differ) > 0 {
 		t.Errorf("the run of the tests of the test-only build leaves out the packages %q, and the two builds build their tests from other files; add their patterns to taggedPackages:\n%s",
 			leftOut, strings.Join(differ, "\n"))
+	}
+}
+
+// samplePackage is the package of the tests that the sample steps run.
+const samplePackage = module + "/tools/milestone/testdata/sample"
+
+// sampleSteps returns a table with steps of every group: steps that need no
+// result, the runs of the tests of the two builds, steps that read their
+// results through a check and through resultsArg, and a later run of the
+// tests with the step that reads its result.
+func sampleSteps(t *testing.T) [][]step {
+	t.Helper()
+	t.Setenv(helperEnv, "1")
+	command := []string{"go", "version"}
+	sample := []string{"./testdata/sample"}
+	return [][]step{
+		0: {
+			{name: "command of 0", group: groupStatic, argv: command},
+			{name: "tests of the release build", group: groupTestRelease, tests: &tests{packages: sample}},
+		},
+		1: {
+			{name: "tests of the test-only build", group: groupTestOnly, tests: &tests{tags: testOnlyTag, packages: sample}},
+			{name: "check of the results", group: groupCheck, check: passed(samplePackage, "TestSample")},
+			{name: "command with the results", group: groupCheck, argv: []string{os.Args[0], resultsArg}},
+			{name: "command of 1", group: groupStatic, argv: command},
+		},
+		2: {
+			{name: "later tests", group: groupCompletion, tests: &tests{packages: sample, args: []string{"-late"}}},
+			{name: "check of the later tests", group: groupCompletion, check: passed(samplePackage, "TestOnlyWithTheFlag")},
+		},
+	}
+}
+
+// sampleRunner returns a runner of table on new directories, with a working
+// tree that is always clean. names gets the name of each step that the
+// runner starts.
+func sampleRunner(t *testing.T, table [][]step) (r *runner, names func() []string) {
+	t.Helper()
+	var stderr bytes.Buffer
+	r = &runner{
+		steps:   table,
+		results: t.TempDir(),
+		scratch: t.TempDir(),
+		clean:   func(string) error { return nil },
+		stdout:  io.Discard,
+		stderr:  &stderr,
+	}
+	return r, func() []string {
+		var out []string
+		for _, line := range strings.Split(stderr.String(), "\n") {
+			if _, name, ok := strings.Cut(line, ": "); ok && strings.HasPrefix(line, "milestone ") {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+}
+
+// stepNames returns the names of the steps of milestones 0 to n of table, in
+// their order.
+func stepNames(table [][]step, n int) []string {
+	var out []string
+	for _, ss := range table[:n+1] {
+		for _, s := range ss {
+			out = append(out, s.name)
+		}
+	}
+	return out
+}
+
+func TestRunWithoutAGroupRunsEveryStepInOrder(t *testing.T) {
+	table := sampleSteps(t)
+	r, names := sampleRunner(t, table)
+	// A file of results of an earlier run is in the directory. The run does
+	// not read it.
+	if err := os.WriteFile(r.resultsFile(groupCompletion), []byte("not a result\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ran, err := r.run(2, "")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if want := stepNames(table, 2); ran != len(want) || !slices.Equal(names(), want) {
+		t.Errorf("the run ran %d steps %q, want %q", ran, names(), want)
+	}
+}
+
+// TestTheGroupsTogetherRunEveryStep runs the groups one after the other,
+// each in a run of its own, on one directory of results. So the steps that
+// read results read what the runs of the tests of other groups wrote.
+func TestTheGroupsTogetherRunEveryStep(t *testing.T) {
+	table := sampleSteps(t)
+	r, names := sampleRunner(t, table)
+	for _, g := range groups {
+		if _, err := r.run(2, g); err != nil {
+			t.Fatalf("run of the group %s: %v", g, err)
+		}
+	}
+	got, want := names(), stepNames(table, 2)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the groups together ran the steps %q, want each of %q one time", got, want)
+	}
+}
+
+func TestRunOfAGroupRunsOnlyItsStepsUpToTheMilestone(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		g    group
+		want []string
+	}{
+		{0, groupStatic, []string{"command of 0"}},
+		{2, groupStatic, []string{"command of 0", "command of 1"}},
+		{0, groupTestOnly, nil},
+		{2, groupTestOnly, []string{"tests of the test-only build"}},
+	} {
+		t.Run(fmt.Sprintf("%s up to milestone %d", tc.g, tc.n), func(t *testing.T) {
+			r, names := sampleRunner(t, sampleSteps(t))
+			ran, err := r.run(tc.n, tc.g)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if ran != len(tc.want) || !slices.Equal(names(), tc.want) {
+				t.Errorf("the run ran %d steps %q, want %q", ran, names(), tc.want)
+			}
+		})
+	}
+}
+
+// TestARunOfTheTestsReplacesTheResultsOfItsGroup runs the tests of a group
+// two times on one directory of results. The second run runs no test. A step
+// then does not find the results of the first run.
+func TestARunOfTheTestsReplacesTheResultsOfItsGroup(t *testing.T) {
+	run := &tests{packages: []string{"./testdata/sample"}}
+	r, _ := sampleRunner(t, [][]step{{
+		{name: "tests", group: groupTestRelease, tests: run},
+		{name: "check", group: groupCheck, check: passed(samplePackage, "TestSample")},
+	}})
+	if _, err := r.run(0, ""); err != nil {
+		t.Fatalf("the first run: %v", err)
+	}
+	run.flags = []string{"-run", "^$"}
+	if _, err := r.run(0, groupTestRelease); err != nil {
+		t.Fatalf("the second run of the tests: %v", err)
+	}
+	if _, err := r.run(0, groupCheck); err == nil || !strings.Contains(err.Error(), ".TestSample did not run") {
+		t.Errorf("the check after the second run = %v, want an error that TestSample did not run", err)
+	}
+}
+
+func TestAStepThatReadsResultsFailsWithoutARunOfTheTests(t *testing.T) {
+	r, names := sampleRunner(t, sampleSteps(t))
+	ran, err := r.run(2, groupCheck)
+	if err == nil || !strings.Contains(err.Error(), "has no results of the tests") || !strings.Contains(err.Error(), r.results) {
+		t.Errorf("run = %v, want an error that the directory %s has no results of the tests", err, r.results)
+	}
+	if want := []string{"check of the results"}; ran != 0 || !slices.Equal(names(), want) {
+		t.Errorf("the run passed %d steps and started %q, want 0 and %q", ran, names(), want)
+	}
+}
+
+func TestAFailedStepEndsTheRun(t *testing.T) {
+	failed := map[string]step{
+		"a command":            {name: "the step that fails", group: groupStatic, argv: []string{"go", "tool", "a-tool-that-does-not-exist"}},
+		"a run of the tests":   {name: "the step that fails", group: groupStatic, tests: &tests{packages: []string{"./testdata/sample"}, args: []string{"-fail"}}},
+		"a check":              {name: "the step that fails", group: groupStatic, check: passed(samplePackage, "TestOnlyWithTheFlag")},
+		"a command of results": {name: "the step that fails", group: groupStatic, argv: []string{"go", "tool", "a-tool-that-does-not-exist", resultsArg}},
+	}
+	for name, s := range failed {
+		t.Run(name, func(t *testing.T) {
+			table := sampleSteps(t)
+			table[1] = append([]step{table[1][0], s}, table[1][1:]...)
+			r, names := sampleRunner(t, table)
+			ran, err := r.run(2, "")
+			if err == nil || !strings.Contains(err.Error(), `milestone 1 condition "the step that fails" failed`) {
+				t.Fatalf("run = %v, want an error that names the step of milestone 1", err)
+			}
+			if name == "a run of the tests" && !strings.Contains(err.Error(), "--- FAIL: "+samplePackage+".TestFailsWithTheFlag") {
+				t.Errorf("the error does not name the test that failed: %v", err)
+			}
+			if want := append(stepNames(table, 0), table[1][0].name, s.name); ran != len(want)-1 || !slices.Equal(names(), want) {
+				t.Errorf("the run passed %d steps and started %q, want %d and %q", ran, names(), len(want)-1, want)
+			}
+		})
+	}
+}
+
+func TestRunStopsWhenTheWorkingTreeIsNotClean(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// dirtyAt is the number of the call of clean that fails, from 1.
+		dirtyAt int
+		want    []string
+	}{
+		{"before the first step", 1, nil},
+		{"after the first step", 2, []string{"command of 0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, names := sampleRunner(t, sampleSteps(t))
+			calls := 0
+			r.clean = func(when string) error {
+				if calls++; calls == tc.dirtyAt {
+					return errors.New("the working tree is not clean " + when)
+				}
+				return nil
+			}
+			_, err := r.run(2, "")
+			if err == nil || !strings.Contains(err.Error(), "the working tree is not clean") {
+				t.Errorf("run = %v, want the error of the working tree", err)
+			}
+			if !slices.Equal(names(), tc.want) {
+				t.Errorf("the run started the steps %q, want %q", names(), tc.want)
+			}
+		})
+	}
+}
+
+func TestRunRefusesArgumentsThatItDoesNotTake(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no milestone", nil, usage},
+		{"two milestones", []string{"1", "2"}, usage},
+		{"a flag that the command does not have", []string{"-all", "1"}, usage},
+		{"a flag after the milestone", []string{"1", "-group", "static"}, usage},
+		{"a milestone that is not a number", []string{"one"}, `milestone "one" has no completion conditions`},
+		{"a milestone after the last one", []string{"99"}, `milestone "99" has no completion conditions`},
+		{"a group that does not exist", []string{"-group", "tests", "1"}, `"tests" is not a group of completion conditions; the groups are [static test-release test-osmiatest check completion]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := run(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("run(%q) = %v, want an error with %q", tc.args, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestEachStepIsInTheGroupThatFitsIt checks what a run of one group relies
+// on. A step of the group static reads no result. A group of the tests has
+// only runs of the tests. A step of the group check reads results. A group
+// has one run of the tests at most, because the run writes the file of the
+// results of its group.
+func TestEachStepIsInTheGroupThatFitsIt(t *testing.T) {
+	runs := map[group]int{}
+	for m, ss := range steps {
+		for _, s := range ss {
+			var wrong string
+			switch s.group {
+			case groupStatic:
+				if s.tests != nil || s.readsResults() {
+					wrong = "it runs tests or reads their results"
+				}
+			case groupTestRelease, groupTestOnly:
+				if s.tests == nil {
+					wrong = "it is not a run of the tests"
+				}
+			case groupCheck:
+				if !s.readsResults() {
+					wrong = "it does not read the results of the tests"
+				}
+			case groupCompletion:
+			default:
+				wrong = fmt.Sprintf("the groups are %v", groups)
+			}
+			if wrong != "" {
+				t.Errorf("the step %q of milestone %d is in the group %q, and %s", s.name, m, s.group, wrong)
+			}
+			if s.tests != nil {
+				runs[s.group]++
+			}
+		}
+	}
+	for g, n := range runs {
+		if n > 1 {
+			t.Errorf("the group %s has %d runs of the tests, want 1 at most", g, n)
+		}
+	}
+	for _, g := range groups {
+		if !slices.ContainsFunc(slices.Concat(steps...), func(s step) bool { return s.group == g }) {
+			t.Errorf("the group %s has no step", g)
+		}
 	}
 }
