@@ -1,0 +1,52 @@
+package syntax
+
+import (
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+)
+
+// FuzzParse checks that Parse returns a tree or an error for any text, and
+// never panics. An error is one of the errors of a statement, and its
+// position is in the statement.
+func FuzzParse(f *testing.F) {
+	for _, sql := range []string{
+		"SELECT a, t.*, count(*) AS n FROM s.t AS t LEFT JOIN u ON t.id = u.id WHERE a BETWEEN ? AND 2 GROUP BY a HAVING n > 1 ORDER BY a DESC LIMIT 10 OFFSET 5",
+		"WITH x AS (SELECT 1) SELECT * FROM x UNION ALL SELECT 2",
+		"SELECT CASE WHEN x = 0 THEN 0 ELSE 10 / x END, CAST(a AS Nullable(DECIMAL(12, 2))), ARRAY[1][1], doc->'a'->>'b'",
+		"SELECT a IN (SELECT b FROM u), EXISTS (SELECT 1), a NOT LIKE 'x%' ESCAPE '!', a IS NOT DISTINCT FROM b",
+		"INSERT INTO t (a, b) VALUES (1, 'x'), (?, X'00') ON CONFLICT (a) DO UPDATE SET b = excluded.b WHERE t.a > 0 RETURNING *",
+		"INSERT INTO t SELECT * FROM u ON CONFLICT DO NOTHING IN BACKGROUND",
+		"UPDATE t SET a = a + 1 WHERE b IS NULL IN BACKGROUND",
+		"DELETE FROM dead_letters(w) WHERE t < NOW() - INTERVAL '1 day' RETURNING id;",
+		"CREATE TABLE IF NOT EXISTS t (id UUID DEFAULT uuidv7(), n INT64 AUTO_INCREMENT, c STRING AS (b->>'c') STORED, CONSTRAINT pk PRIMARY KEY (id), UNIQUE (n), CHECK (n >= 0)) TENANT BY c",
+		"DROP TABLE IF EXISTS s.t CASCADE",
+		"EXPLAIN UPDATE t SET a = ? WHERE b = ?",
+		"CREATE TOKEN ISSUER i (a = 'b')",
+		"-- c\nSELECT /* a /* b */ c */ 'it''s', \"q\"\"n\", 1.5e-3, .5",
+		"SELECT 1; SELECT 2",
+		"SELECT ((((-NOT f(a[1]))))",
+	} {
+		f.Add(sql)
+	}
+	f.Fuzz(func(t *testing.T, sql string) {
+		parsed, err := Parse(sql)
+		if err == nil {
+			if parsed.Statement == nil || parsed.Params < 0 {
+				t.Fatalf("Parse(%q) returned no statement", sql)
+			}
+			return
+		}
+		switch err.Reason() {
+		case reasons.SqlSyntax, reasons.InvalidRequest, reasons.InvalidValue:
+		default:
+			t.Fatalf("Parse(%q) failed with %s", sql, err.Reason().Reason())
+		}
+		if off, ok := err.Offset(); ok && (off < 0 || off > len(sql)) {
+			t.Fatalf("Parse(%q) failed at %d, outside the statement of %d bytes", sql, off, len(sql))
+		}
+		if err.Error() == "" {
+			t.Fatalf("Parse(%q) failed with no message", sql)
+		}
+	})
+}
