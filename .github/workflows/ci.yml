@@ -24,6 +24,8 @@ jobs:
         run: go test -count=1 -v -run '^TestShortRun$' ./test/harness
         env:
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
+      - name: Run the tests with the race detector
+        run: go test -race -count=1 ./... && go test -race -count=1 -tags osmiatest ./...
       - name: Lint
         uses: golangci/golangci-lint-action@v8
         with:
