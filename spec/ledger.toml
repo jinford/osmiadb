@@ -7660,6 +7660,13 @@ text = 'オブジェクトの名前に大文字は使えない。大文字を含
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
+hash = '11ec747d682c'
+text = '`_` で始まる制約の名前は、DB が付ける名前のために予約する。ユーザーが `CONSTRAINT` で `_` で始まる名前を付けた場合は、エラー（`INVALID_VALUE`）とする。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '名前の規則']
+kind = 'list_item'
 hash = '144239d15eff'
 text = '名前空間の名前として、`public`（既定の名前空間）と `system`（システムビュー用の読み取り専用名前空間）は予約されている（オブジェクトと名前空間）。'
 
@@ -16430,8 +16437,8 @@ text = '1 つの文が複数の制約に違反する場合に、どの違反を�
 file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
-hash = '159807919702'
-text = '`CONSTRAINT` を書かない主キーの名前は、`<テーブル名>_pkey` とする。テーブル名には、名前空間を含めない。例：テーブル `orders` の主キーは、`orders_pkey` である。'
+hash = 'ecc9f046956f'
+text = '`CONSTRAINT` を書かない主キーの名前は、`_pkey` とする。`_` で始まる制約の名前は DB が予約するので、ユーザーが付けた名前とは重ならない（名前の規則、名前の一意性）。'
 
 [[item]]
 file = 'docs/design/tables.ja.md'
