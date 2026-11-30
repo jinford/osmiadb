@@ -10,12 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -191,38 +191,27 @@ func runCrashPoints(ctx context.Context, root string, s Seed, parallel int) (*Re
 	type outcome struct {
 		vs     []Violation
 		scenes Scenes
-		err    error
 	}
 	outs := make([]outcome, points)
-	next := make(chan int)
-	var wg sync.WaitGroup
-	for range max(1, parallel) {
-		wg.Go(func() {
-			for b := range next {
-				fate := fateAt(s, b)
-				vs, scenes, err := checkCrash(ctx, sc, b, fate)
-				where := fmt.Sprintf("crash at boundary %d of %d, after %s, with the fate %q", b, len(ops), opBefore(ops, b), fate.name)
-				for i := range vs {
-					vs[i].Message = where + ": " + vs[i].Message
-				}
-				if err != nil {
-					err = fmt.Errorf("%s: %w", where, err)
-				}
-				outs[b] = outcome{vs, scenes, err}
-			}
-		})
+	err = testworkers.EachOn(parallel, points, func(b int) error {
+		fate := fateAt(s, b)
+		vs, scenes, err := checkCrash(ctx, sc, b, fate)
+		where := fmt.Sprintf("crash at boundary %d of %d, after %s, with the fate %q", b, len(ops), opBefore(ops, b), fate.name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		for i := range vs {
+			vs[i].Message = where + ": " + vs[i].Message
+		}
+		outs[b] = outcome{vs, scenes}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
 	}
-	for b := range points {
-		next <- b
-	}
-	close(next)
-	wg.Wait()
 
 	res := &Result{Seed: s, LogLayer: crashLogLayer, History: sc.rec.history(), Scenes: Scenes{}}
 	for _, o := range outs {
-		if o.err != nil {
-			return nil, 0, o.err
-		}
 		res.Violations = append(res.Violations, o.vs...)
 		res.Scenes.Add(o.scenes)
 	}

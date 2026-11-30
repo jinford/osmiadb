@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
 // The faults that a run of the faults injects.
@@ -249,31 +250,21 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 		collect(fr, res, points)
 	}
 
-	work := make(chan faultRun)
-	errs := make([]error, parallel)
-	var wg sync.WaitGroup
-	for w := range parallel {
-		wg.Go(func() {
-			for fr := range work {
-				if errs[w] != nil || ctx.Err() != nil {
-					continue
-				}
-				res, injected, err := fr.run(ctx, cfg.Root, cfg.Defects)
-				if err != nil {
-					errs[w] = fmt.Errorf("run the %s: %w", fr, err)
-					continue
-				}
-				res.Fault = fr.String()
-				collect(fr, res, injected)
-			}
-		})
-	}
-	for _, fr := range runs {
-		work <- fr
-	}
-	close(work)
-	wg.Wait()
-	if err := errors.Join(append(errs, ctx.Err())...); err != nil {
+	// After a run that fails, and after the end of ctx, no more runs start.
+	err := testworkers.EachOn(parallel, len(runs), func(i int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		fr := runs[i]
+		res, injected, err := fr.run(ctx, cfg.Root, cfg.Defects)
+		if err != nil {
+			return fmt.Errorf("run the %s: %w", fr, err)
+		}
+		res.Fault = fr.String()
+		collect(fr, res, injected)
+		return nil
+	})
+	if err := errors.Join(err, ctx.Err()); err != nil {
 		return nil, err
 	}
 	return rep, nil
