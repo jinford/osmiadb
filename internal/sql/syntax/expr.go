@@ -1,0 +1,486 @@
+package syntax
+
+// The levels of the operators, from the loosest to the tightest.
+const (
+	precOr = iota + 1
+	precAnd
+	precNot
+	precIs
+	precCmp
+	precRange
+	precConcat
+	precAdd
+	precMul
+	precUnary
+	precPostfix
+)
+
+// expr parses an expression.
+func (p *parser) expr() Expr { return p.exprPrec(precOr) }
+
+// exprPrec parses an expression whose operators are at the level min or
+// tighter.
+//
+// After an operator at a level, an operator at a tighter level cannot
+// follow: in "a IS NULL = b", the '=' would have to bind tighter than IS, so
+// the expression is an error. An operator that does not associate cannot
+// follow an operator at its own level either: "a < b < c" is an error.
+// ceil is the tightest level that can follow.
+func (p *parser) exprPrec(min int) Expr {
+	x, ceil := p.prefix(min)
+	for {
+		t := p.peek()
+		prec := p.infixPrec()
+		if prec == 0 || prec < min {
+			return x
+		}
+		if prec > ceil {
+			fail(t.pos, "an operator at this place needs parentheses around the expression before it")
+		}
+		switch prec {
+		case precOr, precAnd, precConcat:
+			x = p.chain(x, prec)
+			ceil = prec
+		case precAdd, precMul:
+			x = p.arith(x, prec)
+			ceil = prec
+		case precCmp:
+			op := p.advance()
+			x = &Binary{At: op.pos, Op: cmpOps[op.kind], L: x, R: p.exprPrec(precCmp + 1)}
+			ceil = prec - 1
+		case precIs:
+			x = p.is(x)
+			ceil = prec - 1
+		case precRange:
+			x = p.rangeOp(x)
+			ceil = prec - 1
+		case precPostfix:
+			x = p.postfix(x)
+			ceil = prec
+		}
+	}
+}
+
+var cmpOps = map[tokenKind]BinaryOp{
+	tEq: OpEq,
+	tNe: OpNe,
+	tLt: OpLt,
+	tLe: OpLe,
+	tGt: OpGt,
+	tGe: OpGe,
+}
+
+// infixPrec returns the level of the operator that the next token begins,
+// or 0 when the next token begins no operator after an operand.
+func (p *parser) infixPrec() int {
+	t := p.peek()
+	// The other kinds take the path after the switch.
+	//exhaustive:ignore
+	switch t.kind {
+	case tKeyword:
+		switch t.text {
+		case "OR":
+			return precOr
+		case "AND":
+			return precAnd
+		case "IS":
+			return precIs
+		case "LIKE":
+			return precRange
+		case "IN":
+			// IN is an operator only before '(', so that IN BACKGROUND
+			// can end a statement after an expression.
+			if p.peekAt(1).kind == tLParen {
+				return precRange
+			}
+		case "NOT":
+			n := p.peekAt(1)
+			if isKeyword(n, "IN") && p.peekAt(2).kind == tLParen || isKeyword(n, "LIKE") || isWord(n, "BETWEEN") {
+				return precRange
+			}
+		}
+	case tIdent:
+		if isWord(t, "BETWEEN") {
+			return precRange
+		}
+	case tEq, tNe, tLt, tLe, tGt, tGe:
+		return precCmp
+	case tConcat:
+		return precConcat
+	case tPlus, tMinus:
+		return precAdd
+	case tStar, tSlash, tPercent:
+		return precMul
+	case tLBracket, tArrow, tArrowText:
+		return precPostfix
+	}
+	return 0
+}
+
+// prefix parses an operand with its prefix operators. It returns the
+// tightest level that can follow it.
+func (p *parser) prefix(min int) (Expr, int) {
+	t := p.peek()
+	switch {
+	case isKeyword(t, "NOT"):
+		if min > precNot {
+			fail(t.pos, "NOT at this place needs parentheses around it")
+		}
+		p.advance()
+		p.enter()
+		x := p.exprPrec(precNot)
+		p.leave()
+		return &Unary{At: t.pos, Op: OpNot, X: x}, precNot
+	case t.kind == tMinus:
+		p.advance()
+		p.enter()
+		x := p.exprPrec(precUnary)
+		p.leave()
+		return &Unary{At: t.pos, Op: OpNeg, X: x}, precUnary
+	}
+	return p.primary(), precPostfix
+}
+
+// chain parses a chain of the operator at the level prec after its first
+// operand x.
+func (p *parser) chain(x Expr, prec int) Expr {
+	var op ChainOp
+	switch prec {
+	case precOr:
+		op = OpOr
+	case precAnd:
+		op = OpAnd
+	default:
+		op = OpConcat
+	}
+	terms := []Expr{x}
+	for p.infixPrec() == prec {
+		p.advance()
+		terms = append(terms, p.exprPrec(prec+1))
+	}
+	return &Chain{Op: op, Terms: terms}
+}
+
+var arithOps = map[tokenKind]BinaryOp{
+	tPlus:    OpAdd,
+	tMinus:   OpSub,
+	tStar:    OpMul,
+	tSlash:   OpDiv,
+	tPercent: OpMod,
+}
+
+// arith parses an arithmetic operator at the level prec and its right
+// operand.
+func (p *parser) arith(x Expr, prec int) Expr {
+	op := p.advance()
+	return &Binary{At: op.pos, Op: arithOps[op.kind], L: x, R: p.exprPrec(prec + 1)}
+}
+
+// is parses IS [NOT] NULL and IS [NOT] DISTINCT FROM after the operand x.
+func (p *parser) is(x Expr) Expr {
+	at := p.advance().pos
+	not := p.acceptKeyword("NOT")
+	switch {
+	case p.acceptKeyword("NULL"):
+		return &IsNull{At: at, X: x, Not: not}
+	case p.acceptKeyword("DISTINCT"):
+		p.expectKeyword("FROM")
+		op := OpDistinct
+		if not {
+			op = OpNotDistinct
+		}
+		return &Binary{At: at, Op: op, L: x, R: p.exprPrec(precIs + 1)}
+	}
+	p.unexpected("NULL or DISTINCT FROM")
+	return nil
+}
+
+// rangeOp parses [NOT] BETWEEN, [NOT] IN, and [NOT] LIKE after the operand
+// x.
+func (p *parser) rangeOp(x Expr) Expr {
+	at := p.peek().pos
+	not := p.acceptKeyword("NOT")
+	switch {
+	case p.acceptKeyword("BETWEEN"):
+		low := p.exprPrec(precRange + 1)
+		p.expectKeyword("AND")
+		high := p.exprPrec(precRange + 1)
+		return &Between{At: at, X: x, Not: not, Low: low, High: high}
+	case p.acceptKeyword("LIKE"):
+		like := &Like{At: at, X: x, Not: not, Pattern: p.exprPrec(precRange + 1)}
+		if p.acceptKeyword("ESCAPE") {
+			like.Escape = p.exprPrec(precRange + 1)
+		}
+		return like
+	}
+	p.expectKeyword("IN")
+	in := &In{At: at, X: x, Not: not}
+	p.expect(tLParen)
+	p.enter()
+	if p.startsQuery(0) {
+		in.Query = p.query()
+	} else {
+		in.List = p.exprList()
+	}
+	p.leave()
+	p.expect(tRParen)
+	return in
+}
+
+// postfix parses x[i], x->'k', and x->>'k' after the operand x.
+func (p *parser) postfix(x Expr) Expr {
+	t := p.advance()
+	// The other kinds take the path after the switch.
+	//exhaustive:ignore
+	switch t.kind {
+	case tLBracket:
+		p.enter()
+		i := p.expr()
+		p.leave()
+		p.expect(tRBracket)
+		return &Index{At: t.pos, X: x, Index: i}
+	case tArrow, tArrowText:
+		k := p.expect(tString)
+		op := OpJSON
+		if t.kind == tArrowText {
+			op = OpJSONText
+		}
+		return &Binary{At: t.pos, Op: op, L: x, R: &Literal{At: k.pos, Kind: LiteralString, Text: k.text}}
+	}
+	panic("postfix: not a postfix operator")
+}
+
+// exprList parses <expression>, ... with at least one expression.
+func (p *parser) exprList() []Expr {
+	list := []Expr{p.expr()}
+	for p.peek().kind == tComma {
+		p.advance()
+		list = append(list, p.expr())
+	}
+	return list
+}
+
+// startsQuery says whether the token i places after the next token begins a
+// query.
+func (p *parser) startsQuery(i int) bool {
+	t := p.peekAt(i)
+	return isKeyword(t, "SELECT") || isKeyword(t, "WITH")
+}
+
+// typedLiterals are the types whose name can come before a string literal.
+var typedLiterals = map[string]TypeKind{
+	"UUID":      TypeUUID,
+	"TIMESTAMP": TypeTimestamp,
+	"DATE":      TypeDate,
+	"INTERVAL":  TypeInterval,
+	"JSON":      TypeJSON,
+}
+
+var literalKinds = map[tokenKind]LiteralKind{
+	tInt:     LiteralInt,
+	tDecimal: LiteralDecimal,
+	tFloat:   LiteralFloat,
+	tString:  LiteralString,
+	tBytes:   LiteralBytes,
+}
+
+// primary parses an operand without operators.
+func (p *parser) primary() Expr {
+	t := p.peek()
+	// The other kinds take the path after the switch.
+	//exhaustive:ignore
+	switch t.kind {
+	case tInt, tDecimal, tFloat, tString, tBytes:
+		p.advance()
+		return &Literal{At: t.pos, Kind: literalKinds[t.kind], Text: t.text}
+	case tParam:
+		p.advance()
+		p.params++
+		return &Param{At: t.pos, Index: p.params - 1}
+	case tLParen:
+		p.advance()
+		p.enter()
+		defer p.leave()
+		if p.startsQuery(0) {
+			q := p.query()
+			p.expect(tRParen)
+			return &Subquery{At: t.pos, Query: q}
+		}
+		x := p.expr()
+		p.expect(tRParen)
+		return x
+	case tKeyword:
+		switch t.text {
+		case "TRUE", "FALSE":
+			p.advance()
+			return &Literal{At: t.pos, Kind: LiteralBool, Text: t.text}
+		case "NULL":
+			p.advance()
+			return &Literal{At: t.pos, Kind: LiteralNull}
+		case "CASE":
+			return p.caseExpr()
+		case "CAST":
+			return p.cast()
+		case "ARRAY":
+			return p.arrayLit()
+		}
+	case tIdent:
+		next := p.peekAt(1)
+		if k, ok := typedLiterals[upperASCII(t.text)]; ok && next.kind == tString {
+			p.advance()
+			p.advance()
+			return &TypedLiteral{At: t.pos, Type: k, Text: next.text}
+		}
+		if next.kind == tLParen {
+			if isWord(t, "EXISTS") && p.startsQuery(2) {
+				return p.exists()
+			}
+			return p.call()
+		}
+		return p.columnRef()
+	case tQuotedIdent:
+		return p.columnRef()
+	}
+	p.unexpected("an expression")
+	return nil
+}
+
+// columnRef parses a reference to a column.
+func (p *parser) columnRef() Expr {
+	ref := &ColumnRef{Parts: []*Ident{p.ident("a name")}}
+	for p.peek().kind == tDot {
+		if len(ref.Parts) == 3 {
+			fail(p.peek().pos, "a reference to a column has at most three names")
+		}
+		p.advance()
+		ref.Parts = append(ref.Parts, p.ident("a name"))
+	}
+	return ref
+}
+
+// call parses a call of a function.
+func (p *parser) call() Expr {
+	c := &Call{Name: p.ident("the name of a function")}
+	p.expect(tLParen)
+	p.enter()
+	defer p.leave()
+	switch {
+	case p.peek().kind == tRParen:
+	case p.peek().kind == tStar:
+		p.advance()
+		c.Star = true
+	default:
+		c.Distinct = p.acceptKeyword("DISTINCT")
+		c.Args = p.exprList()
+	}
+	p.expect(tRParen)
+	return c
+}
+
+// exists parses EXISTS (subquery).
+func (p *parser) exists() Expr {
+	at := p.advance().pos
+	p.expect(tLParen)
+	p.enter()
+	q := p.query()
+	p.leave()
+	p.expect(tRParen)
+	return &Exists{At: at, Query: q}
+}
+
+// caseExpr parses CASE ... END.
+func (p *parser) caseExpr() Expr {
+	c := &Case{At: p.advance().pos}
+	p.enter()
+	defer p.leave()
+	if !p.isKeyword("WHEN") {
+		c.Operand = p.expr()
+	}
+	if !p.isKeyword("WHEN") {
+		p.unexpected("WHEN")
+	}
+	for p.acceptKeyword("WHEN") {
+		cond := p.expr()
+		p.expectKeyword("THEN")
+		c.Whens = append(c.Whens, &When{Cond: cond, Then: p.expr()})
+	}
+	if p.acceptKeyword("ELSE") {
+		c.Else = p.expr()
+	}
+	p.expectKeyword("END")
+	return c
+}
+
+// cast parses CAST(<expression> AS <type>).
+func (p *parser) cast() Expr {
+	at := p.advance().pos
+	p.expect(tLParen)
+	p.enter()
+	x := p.expr()
+	p.expectKeyword("AS")
+	typ := p.typ()
+	p.leave()
+	p.expect(tRParen)
+	return &Cast{At: at, X: x, Type: typ}
+}
+
+// arrayLit parses ARRAY[<expression>, ...], which can be empty.
+func (p *parser) arrayLit() Expr {
+	a := &ArrayLit{At: p.advance().pos}
+	p.expect(tLBracket)
+	p.enter()
+	if p.peek().kind != tRBracket {
+		a.Elems = p.exprList()
+	}
+	p.leave()
+	p.expect(tRBracket)
+	return a
+}
+
+// typ parses a type.
+func (p *parser) typ() *Type {
+	t := p.peek()
+	if t.kind != tIdent && !isKeyword(t, "ARRAY") {
+		p.unexpected("a type")
+	}
+	kind, ok := typeNames[upperASCII(t.text)]
+	if !ok {
+		fail(t.pos, "expected a type, found a name that is not a type")
+	}
+	p.advance()
+	typ := &Type{At: t.pos, Kind: kind}
+	// The other kinds take the path after the switch.
+	//exhaustive:ignore
+	switch kind {
+	case TypeDecimal:
+		p.expect(tLParen)
+		p.enter()
+		typ.Precision = p.intLit()
+		p.expect(tComma)
+		typ.Scale = p.intLit()
+		p.leave()
+		p.expect(tRParen)
+	case TypeTimestamp:
+		if p.peek().kind == tLParen {
+			p.advance()
+			p.enter()
+			z := p.expect(tString)
+			typ.TimeZone = &Literal{At: z.pos, Kind: LiteralString, Text: z.text}
+			p.leave()
+			p.expect(tRParen)
+		}
+	case TypeArray, TypeNullable:
+		p.expect(tLParen)
+		p.enter()
+		typ.Elem = p.typ()
+		p.leave()
+		p.expect(tRParen)
+	}
+	return typ
+}
+
+// intLit parses an integer literal.
+func (p *parser) intLit() *Literal {
+	t := p.expect(tInt)
+	return &Literal{At: t.pos, Kind: LiteralInt, Text: t.text}
+}

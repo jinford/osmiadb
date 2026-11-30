@@ -1,0 +1,195 @@
+package syntax
+
+import "testing"
+
+// parseExpr parses the expression of SELECT <sql>.
+func parseExpr(t *testing.T, sql string) Expr {
+	t.Helper()
+	parsed, err := Parse("SELECT " + sql)
+	if err != nil {
+		t.Fatalf("Parse(%q): %v", sql, err)
+	}
+	q := parsed.Statement.(*Query)
+	return q.Selects[0].Items[0].Expr
+}
+
+func TestExpressions(t *testing.T) {
+	tests := []struct {
+		sql, want string
+	}{
+		// Literals and operands.
+		{"1", "1"},
+		{"1.50", "1.50"},
+		{".5", ".5"},
+		{"1.5e2", "1.5e2"},
+		{"2E-3", "2E-3"},
+		{"'it''s'", "'it's'"},
+		{"''", "''"},
+		{`'a\b'`, `'a\b'`},
+		{"X'DEADbeef'", "x'DEADbeef'"},
+		{"x''", "x''"},
+		{"TRUE", "TRUE"},
+		{"false", "FALSE"},
+		{"null", "NULL"},
+		{"?", "?0"},
+		{"a", "a"},
+		{"t.a", "t.a"},
+		{"s.t.a", "s.t.a"},
+		{`"Order"`, `"Order"`},
+		{`"a""b"`, `"a\"b"`},
+		{"Name", "Name"},
+		{"UUID '0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091'", "(UUID '0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091')"},
+		{"timestamp '2026-01-15T09:00:00+09:00'", "(TIMESTAMP '2026-01-15T09:00:00+09:00')"},
+		{"DATE '2026-01-15'", "(DATE '2026-01-15')"},
+		{"INTERVAL '30 minutes'", "(INTERVAL '30 minutes')"},
+		{`JSON '{"a":1}'`, `(JSON '{"a":1}')`},
+		// A type name without a string after it is a column.
+		{"date", "date"},
+		{"json + 1", "(+ json 1)"},
+
+		// Arithmetic and its levels.
+		{"1 + 2 * 3", "(+ 1 (* 2 3))"},
+		{"(1 + 2) * 3", "(* (+ 1 2) 3)"},
+		{"a - b - c", "(- (- a b) c)"},
+		{"a / b % c * d", "(* (% (/ a b) c) d)"},
+		{"-a * b", "(* (neg a) b)"},
+		{"- -a", "(neg (neg a))"},
+		{"-1", "(neg 1)"},
+		{"a - -1", "(- a (neg 1))"},
+		{"-a[1]", "(neg (index a 1))"},
+		{"a || b || c", "(|| a b c)"},
+		{"a || b + c", "(|| a (+ b c))"},
+		{"(a || b) || c", "(|| (|| a b) c)"},
+
+		// Comparisons, ranges, and NULL.
+		{"a = b", "(= a b)"},
+		{"a != b", "(!= a b)"},
+		{"a <> b", "(!= a b)"},
+		{"a <= b + 1", "(<= a (+ b 1))"},
+		{"a >= b", "(>= a b)"},
+		{"a BETWEEN 1 AND 2", "(between a 1 2)"},
+		{"a NOT BETWEEN b + 1 AND c", "(not-between a (+ b 1) c)"},
+		{"a BETWEEN 1 AND 2 AND b", "(and (between a 1 2) b)"},
+		{"a IN (1, 2, ?)", "(in a 1 2 ?0)"},
+		{"a NOT IN (1)", "(not-in a 1)"},
+		{"a IN (SELECT b FROM t)", "(in a (query (select [b] (from t))))"},
+		{"a LIKE 'x%'", "(like a 'x%')"},
+		{"a NOT LIKE 'x!%' ESCAPE '!'", "(not-like a 'x!%' '!')"},
+		{"a || b LIKE c", "(like (|| a b) c)"},
+		{"a IS NULL", "(is-null a)"},
+		{"a IS NOT NULL", "(not-is-null a)"},
+		{"a IS DISTINCT FROM b", "(distinct-from a b)"},
+		{"a IS NOT DISTINCT FROM b + 1", "(not-distinct-from a (+ b 1))"},
+		{"a = b IS NULL", "(is-null (= a b))"},
+		{"a BETWEEN 1 AND 2 = TRUE", "(= (between a 1 2) TRUE)"},
+		{"a IN (1) = b", "(= (in a 1) b)"},
+
+		// Logic. AND and OR chains are one node each.
+		{"a AND b AND c", "(and a b c)"},
+		{"a OR b OR c", "(or a b c)"},
+		{"a AND b OR c AND d", "(or (and a b) (and c d))"},
+		{"a OR b AND c", "(or a (and b c))"},
+		{"NOT a = b", "(not (= a b))"},
+		{"NOT a AND b", "(and (not a) b)"},
+		{"NOT NOT a", "(not (not a))"},
+		{"a AND NOT b", "(and a (not b))"},
+		{"NOT a IS NULL", "(not (is-null a))"},
+		{"(a AND b) AND c", "(and (and a b) c)"},
+		{"x <> 0 AND 10 / x > 1", "(and (!= x 0) (> (/ 10 x) 1))"},
+
+		// JSON and arrays.
+		{"doc->'k'", "(-> doc 'k')"},
+		{"doc->>'k'", "(->> doc 'k')"},
+		{"doc->'a'->>'b'", "(->> (-> doc 'a') 'b')"},
+		{"arr[1][2]", "(index (index arr 1) 2)"},
+		{"arr[i + 1]", "(index arr (+ i 1))"},
+		{"ARRAY['a', 'b']", "(array 'a' 'b')"},
+		{"ARRAY[]", "(array)"},
+		{"ARRAY[1][1]", "(index (array 1) 1)"},
+
+		// Conditional expressions, casts, and calls.
+		{"CASE WHEN x = 0 THEN 0 ELSE 10 / x END", "(case nil (= x 0) 0 (/ 10 x))"},
+		{"CASE x WHEN 1 THEN 'a' WHEN 2 THEN 'b' END", "(case x 1 'a' 2 'b' nil)"},
+		{"CAST(a AS INT64)", "(cast a INT64)"},
+		{"CAST(a AS decimal(12, 2))", "(cast a (DECIMAL 12 2))"},
+		{"CAST(a AS Array(STRING))", "(cast a (ARRAY STRING))"},
+		{"CAST(a AS Nullable(Array(INT64)))", "(cast a (NULLABLE (ARRAY INT64)))"},
+		{"CAST(a AS TIMESTAMP('Asia/Tokyo'))", "(cast a (TIMESTAMP 'Asia/Tokyo'))"},
+		{"CAST(a AS TIMESTAMP)", "(cast a TIMESTAMP)"},
+		{"now()", "(call now)"},
+		{"count(*)", "(call count *)"},
+		{"count(DISTINCT a)", "(call count distinct a)"},
+		{"substring(s, 1, 2)", "(call substring s 1 2)"},
+		{"COALESCE(a, b)", "(call COALESCE a b)"},
+		{"last_insert_value(invoices.id)", "(call last_insert_value invoices.id)"},
+		{"EXISTS (SELECT 1)", "(exists (query (select [1])))"},
+		{"exists(a)", "(call exists a)"},
+		{"(SELECT max(a) FROM t)", "(subquery (query (select [(call max a)] (from t))))"},
+		{"NOW() - INTERVAL '90 days'", "(- (call NOW) (INTERVAL '90 days'))"},
+
+		// Parameters count from 0 in order.
+		{"? + ? * ?", "(+ ?0 (* ?1 ?2))"},
+	}
+	for _, tt := range tests {
+		if got := dump(parseExpr(t, tt.sql)); got != tt.want {
+			t.Errorf("%s:\n got %s\nwant %s", tt.sql, got, tt.want)
+		}
+	}
+}
+
+func TestExpressionErrors(t *testing.T) {
+	tests := []struct {
+		sql     string
+		offset  int
+		message string
+	}{
+		{"SELECT a < b < c", 13, "an operator at this place needs parentheses around the expression before it"},
+		{"SELECT a = b = c", 13, "an operator at this place needs parentheses around the expression before it"},
+		{"SELECT a IS NULL IS NULL", 17, "an operator at this place needs parentheses around the expression before it"},
+		{"SELECT a IN (1) IN (2)", 16, "an operator at this place needs parentheses around the expression before it"},
+		{"SELECT a BETWEEN 1 AND 2 LIKE c", 25, "an operator at this place needs parentheses around the expression before it"},
+		{"SELECT a IS NULL = b", 17, "an operator at this place needs parentheses around the expression before it"},
+		{"SELECT -a IS NULL + 1", 18, "an operator at this place needs parentheses around the expression before it"},
+		{"SELECT a = NOT b", 11, "NOT at this place needs parentheses around it"},
+		{"SELECT +1", 7, "expected an expression, found '+'"},
+		{"SELECT a IS TRUE", 12, "expected NULL or DISTINCT FROM, found a reserved word"},
+		{"SELECT a IS DISTINCT b", 21, "expected FROM, found a name"},
+		{"SELECT a BETWEEN 1 OR 2", 19, "expected AND, found a reserved word"},
+		{"SELECT doc->k", 12, "expected a string literal, found a name"},
+		{"SELECT a.b.c.d", 12, "a reference to a column has at most three names"},
+		{"SELECT CASE END", 12, "expected an expression, found a reserved word"},
+		{"SELECT CASE WHEN a THEN b", 25, "expected END, found the end of the statement"},
+		{"SELECT CAST(a AS VARCHAR)", 17, "expected a type, found a name that is not a type"},
+		{"SELECT CAST(a AS DECIMAL)", 24, "expected '(', found ')'"},
+		{"SELECT CAST(a AS DECIMAL(12))", 27, "expected ',', found ')'"},
+		{"SELECT CAST(a AS 1)", 17, "expected a type, found an integer literal"},
+		{"SELECT f(", 9, "expected an expression, found the end of the statement"},
+		{"SELECT (1", 9, "expected ')', found the end of the statement"},
+		{"SELECT ARRAY[1", 14, "expected ']', found the end of the statement"},
+		{"SELECT a[1", 10, "expected ']', found the end of the statement"},
+		{"SELECT 1 2", 9, "expected the end of the statement, found an integer literal"},
+		{"SELECT 'secret' 'x'", 16, "expected the end of the statement, found a string literal"},
+		{"SELECT a IN ()", 13, "expected an expression, found ')'"},
+	}
+	for _, tt := range tests {
+		checkError(t, tt.sql, "SQL_SYNTAX", tt.offset, tt.message)
+	}
+}
+
+// checkError checks that Parse fails on sql with the reason, the offset, and
+// the message. An offset of -1 says that the error has no position.
+func checkError(t *testing.T, sql, reason string, offset int, message string) {
+	t.Helper()
+	parsed, err := Parse(sql)
+	if err == nil {
+		t.Errorf("Parse(%q) = %s, want an error", sql, dump(parsed.Statement))
+		return
+	}
+	off, ok := err.Offset()
+	if !ok {
+		off = -1
+	}
+	if err.Reason().Reason() != reason || off != offset || err.Error() != message {
+		t.Errorf("Parse(%q) failed with %s at %d: %q; want %s at %d: %q", sql, err.Reason().Reason(), off, err.Error(), reason, offset, message)
+	}
+}
