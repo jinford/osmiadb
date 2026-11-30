@@ -2787,7 +2787,7 @@ milestone = 3
 
 [[item]]
 kind = 'limit'
-name = 'リクエストと応答（Query を除く）'
+name = 'リクエスト（Query を含む）と応答（Query を除く）'
 milestone = 3
 
 [[item]]

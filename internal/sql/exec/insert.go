@@ -30,31 +30,31 @@ func runInsert(r *run, s *syntax.Insert) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	targets, err := insertColumns(s.Columns, t.Columns, name)
+	targets, err := insertColumns(s.Columns, t.Columns, s.Table.Name.Name)
 	if err != nil {
 		return Result{}, err
 	}
+	// The statement checks every expression before it writes a row.
+	rows := make([][]*expr, len(s.Values))
 	for i, values := range s.Values {
 		if len(values) != len(targets) {
 			return Result{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the row %d of VALUES has %d values, and the statement inserts %d columns", i+1, len(values), len(targets)))
 		}
-		row := make([]types.Value, len(t.Columns))
+		rows[i] = make([]*expr, len(values))
 		for j, e := range values {
-			if row[targets[j]], err = r.value(e, t.Columns[targets[j]].Type); err != nil {
+			if rows[i][j], err = r.assigned(e, t.Columns[targets[j]], &scope{}); err != nil {
 				return Result{}, err
 			}
 		}
-		for j, c := range t.Columns {
-			if row[j].IsNull() && !c.Type.Nullable {
-				//msgcheck:allow the message and the metadata hold the names of a table and a column, which the rule allows
-				return Result{}, dberr.New(reasons.NotNullViolation, fmt.Sprintf("the column %s of the table %s does not allow NULL", c.Name, name),
-					//msgcheck:allow the name of a table is allowed in an error
-					dberr.Field(reasons.MetadataTable, name),
-					//msgcheck:allow the name of a column is allowed in an error
-					dberr.Field(reasons.MetadataColumn, c.Name))
+	}
+	for i, values := range rows {
+		row := make([]types.Value, len(t.Columns))
+		for j, x := range values {
+			if row[targets[j]], err = x.eval(nil); err != nil {
+				return Result{}, err
 			}
 		}
-		key, value, err := t.EncodeRow(row)
+		key, value, err := encodeRow(t, name, row)
 		if err != nil {
 			return Result{}, err
 		}
@@ -63,12 +63,7 @@ func runInsert(r *run, s *syntax.Insert) (Result, error) {
 			return Result{}, err
 		}
 		if found {
-			//msgcheck:allow the message and the metadata hold the names of a table and a constraint, which the rule allows
-			return Result{}, dberr.New(reasons.UniqueViolation, fmt.Sprintf("the row %d of VALUES has the primary key of a row that the table %s has; the constraint %s keeps the primary key unique", i+1, name, t.PrimaryKey.Name),
-				//msgcheck:allow the name of a table is allowed in an error
-				dberr.Field(reasons.MetadataTable, name),
-				//msgcheck:allow the name of a constraint is allowed in an error
-				dberr.Field(reasons.MetadataConstraint, t.PrimaryKey.Name))
+			return Result{}, duplicateKey(t, name, rowNumber(i, "VALUES"))
 		}
 		r.tx.Put(key, value)
 	}
@@ -77,7 +72,7 @@ func runInsert(r *run, s *syntax.Insert) (Result, error) {
 
 // insertColumns returns the position in cols of each column that an INSERT
 // writes: the columns that names gives, or every column when names is nil.
-// table is the name of the table, with its namespace.
+// table is the name of the table, without its namespace.
 func insertColumns(names []*syntax.Ident, cols []catalog.Column, table string) ([]int, error) {
 	if names == nil {
 		all := make([]int, len(cols))
