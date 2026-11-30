@@ -73,6 +73,7 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 | `name` | `09` | namespace ID (empty for the name of a namespace), name | The kind and the ID of the object | One name of a namespace, table, Stream, or Consumer |
 | `id_counter` | `0a` | None | The highest object ID that the instance gave | The counter of the object IDs. The instance has one key of this kind |
 | `consumer_state` | `0b` | consumer ID, tenant ID (empty for state that belongs to no tenant), unspecified parts | One part of the state of the Consumer | The state of one Consumer: the positions of the events, the receipts, and the DLQ |
+| `stream_state` | `0c` | stream ID | The last scheduled time of the cron that the DB counted | The state of one Stream that the Table / State layer keeps |
 <!-- defgen end: defs/keys.txtpb -->
 
 * Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
@@ -92,6 +93,8 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
   * 理由：テーブルの数は、スキーマで決まり、運用者が管理する。テナントの数は、データで決まり、上限がない。上限のない単位をキーの先頭に置くと、1 つのテーブルへの操作の費用が、データベースの全体のテナントの数に比例する。
 * Consumer の状態のキーは、Consumer の ID、テナント ID の順に絞れる。そのため、1 つの Consumer の状態は、1 つの範囲である。そのうち、1 つのテナントの分も、1 つの範囲である。`DROP CONSUMER` は、その Consumer の範囲を 1 つ消す。`PURGE TENANT` は、Consumer ごとに、そのテナントの範囲を 1 つ使う。
   * 理由：状態のキーが Consumer の名前を持つと、同じ名前で作り直した Consumer が、古い状態を読む。Consumer の ID を先頭に置くと、`DROP CONSUMER` が 1 つの範囲で済む。テナント ID を次に置くと、`PURGE TENANT` が 1 つの Consumer に 1 つの範囲で済む。テーブルのキーと同じ考え方である。
+* Stream の最後に数えた予定の時刻（[出す規則](streams.ja.md#出す規則)）は、`stream_state` のキーに、Stream の ID で持つ。
+  * 理由：キーが Stream の名前を持つと、同じ名前で作り直した Stream が、古い Stream の時刻を引き継ぐ。CR-3 は、その Stream に `cron` を設定している間の予定の時刻を、1 回ずつ数える。古い時刻を引き継ぐと、新しい Stream が、古い Stream の予定の時刻を数える。
 
 ### カタログ
 
@@ -120,9 +123,9 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 
 ### ID の規則
 
-* 名前空間、テーブル、列、索引、制約、Consumer は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。
+* 名前空間、テーブル、列、索引、制約、Stream、Consumer は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。
   * 理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。索引、制約、テーブルの ID も、そのキーを回収するまでは、同じである。どの場合も、エラーにはならない。
-* テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Consumer の ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。
+* テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer の ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。
   * 理由：次の ID を、使っている ID の最大に 1 を足して決めると、最後の列を削除した後に、その列の ID をもう一度与える。
 * これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。
 

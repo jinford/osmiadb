@@ -96,3 +96,10 @@ kinds {
   value: "One part of the state of the Consumer"
   description: "The state of one Consumer: the positions of the events, the receipts, and the DLQ"
 }
+kinds {
+  name: "stream_state"
+  tag: "0c"
+  parts: "stream ID"
+  value: "The last scheduled time of the cron that the DB counted"
+  description: "The state of one Stream that the Table / State layer keeps"
+}

@@ -946,6 +946,22 @@ text = '理由：状態のキーが Consumer の名前を持つと、同じ名�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '70969f3dabda'
+later = 19
+text = 'Stream の最後に数えた予定の時刻（出す規則）は、`stream_state` のキーに、Stream の ID で持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '19dd0412e7c9'
+not_a_rule = 'reason'
+text = '理由：キーが Stream の名前を持つと、同じ名前で作り直した Stream が、古い Stream の時刻を引き継ぐ。CR-3 は、その Stream に `cron` を設定している間の予定の時刻を、1 回ずつ数える。古い時刻を引き継ぐと、新しい Stream が、古い Stream の予定の時刻を数える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'ac24aa8092d9'
@@ -1073,8 +1089,8 @@ text = '理由：`DECIMAL` の全体の桁数を広げる変更を、テーブ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'a407a9908956'
-text = '名前空間、テーブル、列、索引、制約、Consumer は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
+hash = 'f0db53e7d124'
+text = '名前空間、テーブル、列、索引、制約、Stream、Consumer は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1088,8 +1104,8 @@ text = '理由：行は、値を列の ID の下に持つ。削除した列の�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = '97a18c135930'
-text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Consumer の ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
+hash = 'fa2cd4759524'
+text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer の ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'

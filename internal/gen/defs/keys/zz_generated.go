@@ -53,7 +53,8 @@ var (
 	Name           = Kind{f: fields{name: "name", tag: "\t", end: "\n"}}
 	IdCounter      = Kind{f: fields{name: "id_counter", tag: "\n", end: "\v"}}
 	ConsumerState  = Kind{f: fields{name: "consumer_state", tag: "\v", end: "\f"}}
+	StreamState    = Kind{f: fields{name: "stream_state", tag: "\f", end: "\r"}}
 )
 
 // kinds are the kinds of the list, in its order.
-var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState}
+var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState}
