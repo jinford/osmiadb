@@ -11148,8 +11148,8 @@ text = '塊に分けて実行する、原子的でない更新、削除、挿入
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
-hash = 'df0c6f2f18f7'
-text = '`JOIN` は書いた順に結合する。コストに基づいて結合順を並べ替えるオプティマイザは持たず、索引は自動で選ぶ。実行計画を予測できるようにするためである。結合するテーブルの数に上限は設けない。'
+hash = '6e3b6009238d'
+text = '`JOIN` は書いた順に結合する。コストに基づいて結合順を並べ替えるオプティマイザは持たず、索引は索引の選び方の規則で自動で選ぶ。実行計画を予測できるようにするためである。結合するテーブルの数に上限は設けない。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11206,6 +11206,83 @@ section = ['SQL', '実行規則', '行の順序']
 kind = 'list_item'
 hash = 'bed6cf684627'
 text = '広く定着した形との違い（広く定着した標準に従う）： 多くの DB は、`ORDER BY` のない `OFFSET` を受け付ける。OsmiaDB は受け付けない。誤った使い方を、テストでは見えず、データが増えたり索引を足したりした後に初めて現れる誤りにしないためである（誤用できない構造にする）。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'paragraph'
+hash = '4bd3df423e69'
+text = '文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルの索引である。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'd550aa495f22'
+text = '範囲を狭める条件は、`WHERE` と、そのテーブルを結合する `JOIN ... ON` の条件のうち、一番外側で `AND` でつながった、次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。前に結合したテーブルの列、外側のクエリの列、パラメータ、リテラルを含められる。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'dbc88b96ca90'
+text = '等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'd3f1d0dc6b5f'
+text = '範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '3dad086d86c5'
+text = '`LEFT JOIN` の右のテーブルでは、`ON` の条件だけを使う。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'ea09209c327c'
+text = 'キーごとに、先頭の列から順に、等しい条件のある列を数える。その次の列に範囲の条件があれば、その列も数える。数えた列が、`EXPLAIN` の `range_columns` になる。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '6dba4e222eda'
+text = '`range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キーを選ぶ。その中に主キーがない場合は、索引の名前がバイト順で最も前の索引を選ぶ。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'e238f80485a8'
+text = '`range_columns` が空になるキーしかない場合は、主キーで全件を走査する。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '8aa27a67e774'
+text = 'ユニーク制約のキーは、候補にしない。ユニーク制約の列で読む場合は、同じ列に索引を作る。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '86e51c86ff3d'
+text = '選ぶキーは、文の字面とスキーマだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下でのどの実行とも同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（競合の条件）。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '9744ef65ee57'
+text = '索引を作ったり消したりすると、すでにある文が使うキーが変わることがある。文が返す行の集合は、変わらない（索引）。行の順序は、変わることがある（行の順序）。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -14291,8 +14368,8 @@ text = '索引は、読み取りの結果を変えない。索引を使った読
 file = 'docs/design/tables.ja.md'
 section = ['テーブル', '索引']
 kind = 'list_item'
-hash = '61f7f920c215'
-text = '使う索引はクエリの実行時に自動で選ぶ。索引を指定するヒント構文は持たない（SQL のスコープ）。'
+hash = 'd1c23973e09e'
+text = '使う索引は、文の字面とスキーマから自動で選ぶ。選び方は、索引の選び方にある。索引を指定するヒント構文は持たない（SQL のスコープ）。'
 
 [[item]]
 file = 'docs/design/tables.ja.md'
