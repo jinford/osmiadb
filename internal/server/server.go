@@ -44,9 +44,6 @@ func Run(ctx context.Context, d Deps) error {
 	if err != nil {
 		return &StartupError{err}
 	}
-	if !d.Config.InMemory {
-		return &StartupError{errors.New("the server stores data only in memory, and needs --in-memory")}
-	}
 	if err := checkLoopback(ctx, d.Config.Listen); err != nil {
 		return &StartupError{err}
 	}
@@ -55,10 +52,38 @@ func Run(ctx context.Context, d Deps) error {
 		return fmt.Errorf("make the registry of the metrics: %w", err)
 	}
 	st := newState(d)
+	store, err := openStorage(d.Config)
+	if err != nil {
+		return &StartupError{err}
+	}
 	ln, err := net.Listen("tcp", d.Config.Listen)
 	if err != nil {
-		return &StartupError{fmt.Errorf("listen on %s: %w", d.Config.Listen, err)}
+		err = fmt.Errorf("listen on %s: %w", d.Config.Listen, err)
+		if cerr := store.close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		return &StartupError{err}
 	}
+	err = serve(ctx, d, reg, st, ln, store.failed)
+	// The server writes out the WAL after it stopped serving, also when it
+	// stops itself.
+	if cerr := store.close(); cerr != nil {
+		if err != nil {
+			return errors.Join(err, cerr)
+		}
+		return st.storageFailed(context.WithoutCancel(ctx), cerr)
+	}
+	if err != nil {
+		return err
+	}
+	st.stopped(context.WithoutCancel(ctx))
+	return nil
+}
+
+// serve serves on the listener ln until ctx ends, and then stops serving. It
+// returns nil after a stop that SIGTERM began, and an error when the server
+// stops itself. failed receives the failure of the storage.
+func serve(ctx context.Context, d Deps, reg *metrics.Registry, st *state, ln net.Listener, failed <-chan error) error {
 	// The first interceptor is the outermost one.
 	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d))
 	osmiav1connect.RegisterDatabaseServiceHandler(rpc, newDatabaseService(d))
@@ -88,6 +113,12 @@ func Run(ctx context.Context, d Deps) error {
 			return errors.Join(err, fmt.Errorf("close the listener on %s: %w", d.Config.Listen, cerr))
 		}
 		return err
+	case err := <-failed:
+		err = st.storageFailed(ctx, err)
+		if cerr := hs.Close(); cerr != nil {
+			return errors.Join(err, fmt.Errorf("close the listener on %s: %w", d.Config.Listen, cerr))
+		}
+		return err
 	case <-ctx.Done():
 	}
 	stopCtx := context.WithoutCancel(ctx)
@@ -96,7 +127,7 @@ func Run(ctx context.Context, d Deps) error {
 	// Then it waits for the requests in progress, up to the limit. After the
 	// limit, Close ends the remaining requests by closing their connections.
 	waitCtx, cancel := context.WithTimeout(stopCtx, stopWait())
-	err = hs.Shutdown(waitCtx)
+	err := hs.Shutdown(waitCtx)
 	cancel()
 	if errors.Is(err, context.DeadlineExceeded) {
 		err = hs.Close()
@@ -107,7 +138,6 @@ func Run(ctx context.Context, d Deps) error {
 	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
 		return st.bug(stopCtx, fmt.Errorf("serve on %s: %w", d.Config.Listen, err))
 	}
-	st.stopped(stopCtx)
 	return nil
 }
 

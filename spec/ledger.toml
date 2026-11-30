@@ -141,7 +141,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'テスト用サービス']
 kind = 'paragraph'
 hash = '7957504f4936'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestTestServiceRefusesAServerWithoutInMemory']
 text = '`--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（開発とテスト）。通常起動のサーバーでは拒否する（`INVALID_STATE`）。'
 
 [[item]]
@@ -8194,7 +8194,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'table_row'
 hash = 'b5c5e44c9fb7'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestDataDirDefaultIsInTheWorkingDirectory']
 text = 'データディレクトリの既定値 | `./osmia-data`'
 
 [[item]]
@@ -8266,7 +8266,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '058a9a553380'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestDataDirDefaultIsInTheWorkingDirectory']
 text = 'データディレクトリの既定値はカレントディレクトリの `./osmia-data` とし、OS の一時ディレクトリは使わない。'
 
 [[item]]
@@ -8442,7 +8442,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'f8440a9d980c'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownWritesOutTheWALBeforeExit', 'github.com/jinford/osmiadb/internal/server.TestStorageCloseWritesOutTheEntriesThatWait']
 text = '`Consume` ストリームを閉じた後、WAL を書き切ってから終了する。'
 
 [[item]]
@@ -9068,7 +9068,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '21d0559b66c6'
-test = ['github.com/jinford/osmiadb/test/conformance.TestAdvanceClockMovesTheVirtualClock']
+test = ['github.com/jinford/osmiadb/test/conformance.TestAdvanceClockMovesTheVirtualClock', 'github.com/jinford/osmiadb/test/conformance.TestTestServiceRefusesAServerWithoutInMemory']
 text = '仮想時計とテスト支援： テスト専用の gRPC サービス `osmia.v1.TestService`（テスト用サービス）で仮想時計を進められる。時刻指定イベントや `ack_wait` の期限切れを実時間を待たずに検証できる。仮想時計の操作は `--in-memory` で起動したインスタンスでのみ許可し、通常起動のサーバーでは拒否する（`INVALID_STATE`）。'
 
 [[item]]

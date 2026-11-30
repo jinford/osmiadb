@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync/atomic"
 	"time"
 
 	"github.com/jinford/osmiadb/internal/gen/defs/events"
+	"github.com/jinford/osmiadb/internal/loglayer"
 	"github.com/jinford/osmiadb/internal/testport"
 	"github.com/jinford/osmiadb/internal/version"
 )
@@ -106,6 +108,21 @@ func (s *state) found(ctx context.Context, err error) {
 func (s *state) bug(ctx context.Context, err error) error {
 	s.d.Logger.Log(ctx, events.BugDetected(err.Error()))
 	return fmt.Errorf("defect in the database detected: %w", err)
+}
+
+// storageFailed writes the line of the failure err of the storage, and
+// returns the error with which Run stops the server. A failure that is
+// neither corrupted data nor a failed write is a defect.
+func (s *state) storageFailed(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, loglayer.ErrDataCorrupted):
+		s.d.Logger.Log(ctx, events.DataCorrupted())
+	case errors.Is(err, loglayer.ErrWriteFailed):
+		s.d.Logger.Log(ctx, events.WriteFailed())
+	default:
+		return s.bug(ctx, err)
+	}
+	return fmt.Errorf("the storage of the server failed: %w", err)
 }
 
 // stopping records that the server began to stop.
