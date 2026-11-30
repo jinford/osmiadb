@@ -4,9 +4,12 @@ package kv_test
 
 import (
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/storage/kv"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
@@ -72,8 +75,8 @@ func TestAFailedFlushBreaksTheStore(t *testing.T) {
 			b.Set([]byte("a"), []byte("1"))
 			write(t, s, &b)
 			failing.Store(true)
-			if err := s.Flush(); !errors.Is(err, errDisk) {
-				t.Fatalf("Flush returned %v, want %v", err, errDisk)
+			if err := s.Flush(); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) || errors.Is(err, diskerr.ErrDataCorrupted) {
+				t.Fatalf("Flush returned %v, want %v with the mark of a failed write", err, errDisk)
 			}
 			calls := map[string]error{
 				"Get":     func() error { _, _, err := s.Get([]byte("a")); return err }(),
@@ -89,5 +92,41 @@ func TestAFailedFlushBreaksTheStore(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestAFailedReadIsCorruptedData makes the reads of the files of the tables
+// fail after a Close. A Store that opens again on the files fails to read the
+// keys, with the mark of corrupted data.
+func TestAFailedReadIsCorruptedData(t *testing.T) {
+	var failing atomic.Bool
+	fsys := vfs.NewFault(vfs.NewMem(), func(c vfs.Class, path string) error {
+		if failing.Load() && c == vfs.ClassRead && strings.HasSuffix(filepath.Base(path), ".sst") {
+			return errDisk
+		}
+		return nil
+	})
+	s := open(t, fsys)
+	var b kv.Batch
+	b.Set([]byte("a"), []byte("1"))
+	write(t, s, &b)
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	failing.Store(true)
+	s, err := kv.Open(fsys, "kv")
+	if err != nil {
+		if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrDataCorrupted) {
+			t.Fatalf("Open returned %v, want %v with the mark of corrupted data", err, errDisk)
+		}
+		return
+	}
+	defer func() {
+		if err := s.Close(); err != nil && !errors.Is(err, errDisk) {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+	if _, _, err := s.Get([]byte("a")); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
+		t.Errorf("Get returned %v, want %v with the mark of corrupted data", err, errDisk)
 	}
 }

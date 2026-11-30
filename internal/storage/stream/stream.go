@@ -19,6 +19,12 @@
 //	event    the bytes of the event
 //
 // A write to a segment is durable only after Sync.
+//
+// The errors of the disk have a mark: a write or a sync that fails has
+// diskerr.ErrWriteFailed, and a segment that the Store cannot read correctly
+// has diskerr.ErrDataCorrupted. A read with an I/O error, a checksum that
+// does not match, and a segment that does not hold whole events are
+// corrupted data.
 package stream
 
 import (
@@ -35,6 +41,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -132,12 +139,12 @@ func Open(fsys vfs.FS, dir string, opts Options) (*Store, error) {
 	}
 	names, err := fsys.List(dir)
 	if err != nil {
-		return nil, fmt.Errorf("open the stream store in %s: %w", dir, err)
+		return nil, fmt.Errorf("open the stream store in %s: %w", dir, diskerr.Corrupted(err))
 	}
 	for _, name := range names {
 		id, ok := parseNumber(name)
 		if !ok {
-			return nil, fmt.Errorf("open the stream store in %s: the name %q is not the ID of a stream", dir, name)
+			return nil, fmt.Errorf("open the stream store in %s: %w", dir, diskerr.Corrupted(fmt.Errorf("the name %q is not the ID of a stream", name)))
 		}
 		st, err := s.load(id, filepath.Join(dir, name))
 		if err != nil {
@@ -153,20 +160,20 @@ func (s *Store) load(id uint64, path string) (*stream, error) {
 	st := &stream{id: id, dir: path, dirExists: true}
 	names, err := s.fs.List(path)
 	if err != nil {
-		return nil, err
+		return nil, diskerr.Corrupted(err)
 	}
 	for _, name := range names {
 		first, ok := parseNumber(strings.TrimSuffix(name, segmentSuffix))
 		if !ok || !strings.HasSuffix(name, segmentSuffix) {
-			return nil, fmt.Errorf("stream %d has the file %q, which is not a segment", id, name)
+			return nil, diskerr.Corrupted(fmt.Errorf("stream %d has the file %q, which is not a segment", id, name))
 		}
 		if want := st.length(); first != want {
-			return nil, fmt.Errorf("segment %s of stream %d starts at position %d, and the segments before it end at position %d", name, id, first, want)
+			return nil, diskerr.Corrupted(fmt.Errorf("segment %s of stream %d starts at position %d, and the segments before it end at position %d", name, id, first, want))
 		}
 		seg := &segment{path: filepath.Join(path, name), first: first}
 		info, err := s.fs.Stat(seg.path)
 		if err != nil {
-			return nil, err
+			return nil, diskerr.Corrupted(err)
 		}
 		seg.size = info.Size()
 		if seg.count, err = s.read(seg, func([]byte) error { return nil }); err != nil {
@@ -232,7 +239,7 @@ func (s *Store) Append(id, position uint64, events [][]byte) error {
 	for len(events) > 0 {
 		seg, err := s.appendable(st, recordSize(events[0]))
 		if err != nil {
-			return s.fail(fmt.Errorf("append %d events to stream %d at position %d: %w", len(events), id, st.length(), err))
+			return s.fail(fmt.Errorf("append %d events to stream %d at position %d: %w", len(events), id, st.length(), diskerr.WriteFailed(err)))
 		}
 		n, size := 0, seg.size
 		for n < len(events) && (n == 0 || size+recordSize(events[n]) <= s.segmentSize) {
@@ -244,7 +251,7 @@ func (s *Store) Append(id, position uint64, events [][]byte) error {
 			buf = appendRecord(buf, ev)
 		}
 		if _, err := seg.file.WriteAt(buf, seg.size); err != nil {
-			return s.fail(fmt.Errorf("append %d events to stream %d at position %d: %w", len(events), id, st.length(), err))
+			return s.fail(fmt.Errorf("append %d events to stream %d at position %d: %w", len(events), id, st.length(), diskerr.WriteFailed(err)))
 		}
 		seg.size = size
 		seg.count += uint64(n)
@@ -317,7 +324,7 @@ func (s *Store) Scan(id uint64, fn func(event []byte) error) error {
 			return err
 		}
 		if count != seg.count {
-			return fmt.Errorf("segment %s holds %d events, and the stream store wrote %d", seg.path, count, seg.count)
+			return diskerr.Corrupted(fmt.Errorf("segment %s holds %d events, and the stream store wrote %d", seg.path, count, seg.count))
 		}
 	}
 	return nil
@@ -351,19 +358,19 @@ func (s *Store) truncate(st *stream, n uint64) error {
 		}
 		if last.file != nil {
 			if err := last.file.Close(); err != nil {
-				return err
+				return diskerr.WriteFailed(err)
 			}
 			last.file = nil
 		}
 		if err := s.fs.Remove(last.path); err != nil {
-			return err
+			return diskerr.WriteFailed(err)
 		}
 		st.segments = st.segments[:len(st.segments)-1]
 		st.dirDirty = true
 	}
 	if len(st.segments) == 0 {
 		if err := s.fs.Remove(st.dir); err != nil {
-			return err
+			return diskerr.WriteFailed(err)
 		}
 		delete(s.streams, st.id)
 		s.rootDirty = true
@@ -389,12 +396,12 @@ func (s *Store) truncate(st *stream, n uint64) error {
 	if last.file == nil {
 		f, err := s.fs.OpenReadWrite(last.path)
 		if err != nil {
-			return err
+			return diskerr.WriteFailed(err)
 		}
 		last.file = f
 	}
 	if err := last.file.Truncate(keep); err != nil {
-		return err
+		return diskerr.WriteFailed(err)
 	}
 	last.size = keep
 	last.count = n - last.first
@@ -409,7 +416,7 @@ func (s *Store) Sync() error {
 		return err
 	}
 	if err := s.sync(); err != nil {
-		return s.fail(fmt.Errorf("sync the stream store in %s: %w", s.dir, err))
+		return s.fail(fmt.Errorf("sync the stream store in %s: %w", s.dir, diskerr.WriteFailed(err)))
 	}
 	return nil
 }
@@ -470,7 +477,7 @@ func (s *Store) Close() error {
 		for _, seg := range st.segments {
 			if seg.file != nil {
 				if cerr := seg.file.Close(); cerr != nil {
-					err = errors.Join(err, fmt.Errorf("close segment %s: %w", seg.path, cerr))
+					err = errors.Join(err, fmt.Errorf("close segment %s: %w", seg.path, diskerr.WriteFailed(cerr)))
 				}
 				seg.file = nil
 			}
@@ -480,16 +487,17 @@ func (s *Store) Close() error {
 }
 
 // read calls fn with each event of seg, and returns the number of events. It
-// fails when the size of seg is not whole records, or when a checksum does
-// not match.
+// fails when the size of seg is not whole records, when a checksum does not
+// match, or when a read fails. These errors have the mark of corrupted data.
+// The errors of fn have no mark.
 func (s *Store) read(seg *segment, fn func(event []byte) error) (count uint64, err error) {
 	f, err := s.fs.Open(seg.path)
 	if err != nil {
-		return 0, err
+		return 0, diskerr.Corrupted(err)
 	}
 	defer func() {
 		if cerr := f.Close(); cerr != nil {
-			err = errors.Join(err, cerr)
+			err = errors.Join(err, diskerr.Corrupted(cerr))
 		}
 	}()
 	r := bufio.NewReaderSize(io.NewSectionReader(f, 0, seg.size), readBufferSize)
@@ -497,21 +505,21 @@ func (s *Store) read(seg *segment, fn func(event []byte) error) (count uint64, e
 	for off := int64(0); off < seg.size; {
 		rest := seg.size - off
 		if rest < headerSize {
-			return count, fmt.Errorf("segment %s has %d bytes after its last whole event, at offset %d", seg.path, rest, off)
+			return count, diskerr.Corrupted(fmt.Errorf("segment %s has %d bytes after its last whole event, at offset %d", seg.path, rest, off))
 		}
 		if _, err := io.ReadFull(r, header[:]); err != nil {
-			return count, fmt.Errorf("read segment %s at offset %d: %w", seg.path, off, err)
+			return count, diskerr.Corrupted(fmt.Errorf("read segment %s at offset %d: %w", seg.path, off, err))
 		}
 		length := binary.BigEndian.Uint64(header[:8])
 		if length > uint64(rest-headerSize) {
-			return count, fmt.Errorf("segment %s has %d bytes after its last whole event, at offset %d", seg.path, rest, off)
+			return count, diskerr.Corrupted(fmt.Errorf("segment %s has %d bytes after its last whole event, at offset %d", seg.path, rest, off))
 		}
 		event := make([]byte, length)
 		if _, err := io.ReadFull(r, event); err != nil {
-			return count, fmt.Errorf("read segment %s at offset %d: %w", seg.path, off, err)
+			return count, diskerr.Corrupted(fmt.Errorf("read segment %s at offset %d: %w", seg.path, off, err))
 		}
 		if got, want := checksum(header[:8], event), binary.BigEndian.Uint32(header[8:]); got != want {
-			return count, fmt.Errorf("the event at offset %d of segment %s has the checksum %08x, and its bytes have the checksum %08x", off, seg.path, want, got)
+			return count, diskerr.Corrupted(fmt.Errorf("the event at offset %d of segment %s has the checksum %08x, and its bytes have the checksum %08x", off, seg.path, want, got))
 		}
 		if err := fn(event); err != nil {
 			return count, err
@@ -562,7 +570,7 @@ func makeDir(fsys vfs.FS, dir string) error {
 		return nil
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return diskerr.Corrupted(err)
 	}
 	parent := filepath.Dir(dir)
 	if parent != dir {
@@ -571,9 +579,9 @@ func makeDir(fsys vfs.FS, dir string) error {
 		}
 	}
 	if err := fsys.Mkdir(dir); err != nil {
-		return err
+		return diskerr.WriteFailed(err)
 	}
-	return syncDir(fsys, parent)
+	return diskerr.WriteFailed(syncDir(fsys, parent))
 }
 
 // syncDir makes the names in the directory dir durable.

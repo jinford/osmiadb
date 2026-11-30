@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/statemachine"
 )
 
@@ -93,10 +94,14 @@ var ErrClosed = errors.New("the log layer is closed")
 // ErrWriteFailed is in the chain of an error of a Log Layer that could not
 // make a write durable: a sync failed, or a write had an I/O error. The Log
 // Layer cannot tell whether the data reached the disk, and a second sync
-// does not make it sure, so the Log Layer does not try the write again.
-var ErrWriteFailed = errors.New("a write could not be made durable")
+// does not make it sure, so the Log Layer does not try the write again. It is
+// diskerr.ErrWriteFailed, which also marks the failed writes of the layers
+// under the State Machine.
+var ErrWriteFailed = diskerr.ErrWriteFailed
 
 // ErrDataCorrupted is in the chain of an error of a Log Layer that could not
 // read committed data correctly: a checksum did not match, or a read had an
-// I/O error. The Log Layer does not skip or repair the data.
-var ErrDataCorrupted = errors.New("committed data could not be read correctly")
+// I/O error. The Log Layer does not skip or repair the data. It is
+// diskerr.ErrDataCorrupted, which also marks the corrupted data of the layers
+// under the State Machine.
+var ErrDataCorrupted = diskerr.ErrDataCorrupted
