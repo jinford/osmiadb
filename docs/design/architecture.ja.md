@@ -363,6 +363,7 @@ osmiadb/
   * 層が「テスト」のパッケージは、テストのファイルからだけ使う。
   * 表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。
   * `statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。
+  * `gen` は、`testport` より下の層に置く。`testport` は、口が受け付ける名前の一覧を、生成したコードから読む（[テスト専用のビルド](../roadmap.ja.md#テスト専用のビルド)）。生成したコードは、`internal/` の他のパッケージを使わない。
   * 番号が 8 以上の層のパッケージは、どの層からも使える。
 
 | 層 | パッケージ |
@@ -376,5 +377,6 @@ osmiadb/
 | 7 | `types` |
 | 8 | `dberr`、`logging`、`metrics` |
 | 9 | `clock` |
-| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen` |
+| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport` |
+| 11 | `gen` |
 | テスト | `testworkers`、`leakcheck` |

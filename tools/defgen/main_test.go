@@ -882,6 +882,11 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: `defs/colors.txtpb: item 1: the name "item" gives the Go identifier Item, which the type Item also gives`,
 		},
 		{
+			name: "a list with a name that gives the identifier of the function All",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "all"`) },
+			want: `defs/colors.txtpb: item 1: the name "all" gives the Go identifier All, which the function All also gives`,
+		},
+		{
 			name: "a list with a name that is not a Go package name",
 			edit: func(t *testing.T, dir string) {
 				writeFile(t, dir, "defs/light_colors.txtpb", readFile(t, filepath.Join(dir, colorsList)))

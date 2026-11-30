@@ -1,0 +1,58 @@
+# proto-file: osmia/defs/v1/testports.proto
+# proto-message: osmia.defs.v1.TestPortList
+
+names {
+  name: "stop_wait"
+  port: PORT_CLOCK_FAULT
+  description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"
+}
+names {
+  name: "serve_twice"
+  port: PORT_DEFECT
+  description: "The server begins to serve a second time after it began to serve"
+}
+names {
+  name: "internal_error"
+  port: PORT_DEFECT
+  description: "Each request fails with an `INTERNAL` error, as a defect in a handler would"
+}
+names {
+  name: "error_at_size_limit"
+  port: PORT_DEFECT
+  description: "Each request fails with an error whose message and metadata have exactly the largest size"
+}
+names {
+  name: "error_over_size_limit"
+  port: PORT_DEFECT
+  description: "Each request fails with an error whose message and metadata have one byte more than the largest size"
+}
+names {
+  name: "leader_time_goes_back"
+  port: PORT_DEFECT
+  description: "The leader time goes back with the clock under the leader"
+}
+names {
+  name: "commit_without_fsync"
+  port: PORT_DEFECT
+  description: "The WAL commits each group after the write of its frame, without the sync of the segment"
+}
+names {
+  name: "ignore_failed_fsync"
+  port: PORT_DEFECT
+  description: "The WAL ignores a failed sync of the segment, and commits the group"
+}
+names {
+  name: "wrong_table_value"
+  port: PORT_DEFECT
+  description: "The State Machine writes each value of a table change with one more byte at its end"
+}
+names {
+  name: "wrong_stream_event"
+  port: PORT_DEFECT
+  description: "The State Machine writes each event with one more byte at its end"
+}
+names {
+  name: "events_without_table_changes"
+  port: PORT_DEFECT
+  description: "The State Machine writes only the events of an entry that has an event, and drops its table changes"
+}

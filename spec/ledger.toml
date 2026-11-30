@@ -2026,6 +2026,13 @@ text = '`statemachine` は、`sql`、`engine`、`loglayer` より下の層に置
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
+hash = '0ea4f67697ee'
+text = '`gen` は、`testport` より下の層に置く。`testport` は、口が受け付ける名前の一覧を、生成したコードから読む（テスト専用のビルド）。生成したコードは、`internal/` の他のパッケージを使わない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
 hash = '7a6140fcab68'
 text = '番号が 8 以上の層のパッケージは、どの層からも使える。'
 
@@ -2096,8 +2103,15 @@ text = '9 | `clock`'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '3ca77d22a8a0'
-text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`'
+hash = 'b979265c86a0'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '7fb16cc4c851'
+text = '11 | `gen`'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'

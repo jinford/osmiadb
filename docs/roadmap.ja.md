@@ -96,6 +96,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | サーバーのフラグと、その既定値 | [起動と設定](design/operations.ja.md#起動と設定) | 1 |
 | サーバーの終了コード | [終了コード](design/errors-and-logs.ja.md#終了コード) | 1 |
 | Table / State 層のキーの種類 | [キーの種類](design/architecture.ja.md#キーの種類) | 3 |
+| テスト専用のビルドの口が受け付ける名前 | [テスト専用のビルド](#テスト専用のビルド) | 2 |
 | CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 5 |
 | 予約語 | [予約語](design/sql.ja.md#予約語) | 8 |
 | システムビューと、その列 | [システムビュー](design/system-views.ja.md) | 9 |
@@ -131,6 +132,29 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * 欠陥を仕込むスイッチ。決まった不具合を、わざと起こす。
 
 これらは、リリースするバイナリに含めない。公開している RPC にも、足さない。プロセスの強制終了と、ディスク上のデータの書き換えは、外から行えるので、リリースするバイナリに対しても行う。
+
+3 つの口が受け付ける名前は、次の表のものだけである。
+
+* 口は、表にない名前を拒む。外のプロセスからの要求には、エラーを返す。プロセスの中の呼び出しでは、プロセスを止める。
+  * 理由：名前を書き間違えたテストは、何も注入せず、起きない場面を数える。それでも、テストは通ることがある。閉じた一覧にすれば、この誤りは、最初の要求でエラーになる。
+* 表のどの名前も、1 つ以上のテストが使う。テストのコードに現れない名前があると、`internal/testport` のテストが失敗する。
+  * 理由：使われない名前を、一覧に残さないためである。
+
+<!-- defgen begin: defs/testports.txtpb -->
+| 名前 | 口 | 内容 |
+| --- | --- | --- |
+| `stop_wait` | clock_fault | The wait for the requests in progress after `SIGTERM` passes its limit at once |
+| `serve_twice` | defect | The server begins to serve a second time after it began to serve |
+| `internal_error` | defect | Each request fails with an `INTERNAL` error, as a defect in a handler would |
+| `error_at_size_limit` | defect | Each request fails with an error whose message and metadata have exactly the largest size |
+| `error_over_size_limit` | defect | Each request fails with an error whose message and metadata have one byte more than the largest size |
+| `leader_time_goes_back` | defect | The leader time goes back with the clock under the leader |
+| `commit_without_fsync` | defect | The WAL commits each group after the write of its frame, without the sync of the segment |
+| `ignore_failed_fsync` | defect | The WAL ignores a failed sync of the segment, and commits the group |
+| `wrong_table_value` | defect | The State Machine writes each value of a table change with one more byte at its end |
+| `wrong_stream_event` | defect | The State Machine writes each event with one more byte at its end |
+| `events_without_table_changes` | defect | The State Machine writes only the events of an entry that has an event, and drops its table changes |
+<!-- defgen end: defs/testports.txtpb -->
 
 ### 文書の検査
 

@@ -383,7 +383,7 @@ func checkShape(md protoreflect.MessageDescriptor) (protoreflect.FieldDescriptor
 // checkNames checks that the names of the items are valid and unique, and
 // that the items and the enums give distinct Go identifiers.
 func (l *list) checkNames() error {
-	idents := map[string]string{"Item": "the type Item"}
+	idents := map[string]string{"Item": "the type Item", "All": "the function All"}
 	for _, e := range l.enums() {
 		ids := map[string]string{enumType(e): "the enum " + string(e.FullName())}
 		for _, ev := range enumValues(e) {
@@ -473,9 +473,10 @@ func goName(name string) string {
 }
 
 // goFiles returns the Go package for the list.
-// Each item is a variable of the type Item. Code outside the package cannot
-// make an Item other than the zero value, so it can use only the items of the
-// list. Each enum is a Go type with a constant for each value.
+// Each item is a variable of the type Item, and the function All returns
+// every item. Code outside the package cannot make an Item other than the
+// zero value, so it can use only the items of the list. Each enum is a Go
+// type with a constant for each value.
 func (l *list) goFiles() (outputs, error) {
 	pkg := l.name()
 	var b bytes.Buffer
@@ -511,6 +512,14 @@ func (l *list) goFiles() (outputs, error) {
 		}
 		b.WriteString("\t}\n\treturn \"\"\n}\n")
 	}
+	b.WriteString("\n// All returns every item, in the order of the list.\nfunc All() []Item {\n\treturn []Item{")
+	for i, item := range l.items {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(goName(item[0].str))
+	}
+	b.WriteString("}\n}\n")
 	b.WriteString("\n// The items of the list, in the order of the list.\nvar (\n")
 	for _, item := range l.items {
 		fmt.Fprintf(&b, "\t%s = Item{f: fields{", goName(item[0].str))

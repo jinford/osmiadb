@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/testports"
 )
 
 // Enabled reports whether this build has the ports. It is true in the
@@ -25,6 +27,50 @@ var (
 	portNames  = []string{"fault", "scene", "defect"}
 	faultKinds = []FaultKind{Disk, Clock, Network}
 )
+
+// faultPorts maps each kind of fault to the port of its names.
+var faultPorts = map[FaultKind]testports.Port{
+	Disk:    testports.PortDiskFault,
+	Clock:   testports.PortClockFault,
+	Network: testports.PortNetworkFault,
+}
+
+// names maps each name of the list of names to the port that takes it.
+var names = func() map[string]testports.Port {
+	m := map[string]testports.Port{}
+	for _, item := range testports.All() {
+		m[item.Name()] = item.Port()
+	}
+	return m
+}()
+
+// checkName returns an error when the port p does not take name. what names
+// the port in the error, such as "the defect".
+func checkName(p testports.Port, what, name string) error {
+	if names[name] == p {
+		return nil
+	}
+	var known []string
+	for n, port := range names {
+		if port == p {
+			known = append(known, n)
+		}
+	}
+	slices.Sort(known)
+	if len(known) == 0 {
+		return fmt.Errorf("%s %q is not in the list of names; that port takes no name", what, name)
+	}
+	return fmt.Errorf("%s %q is not in the list of names; the names are %s", what, name, strings.Join(known, ", "))
+}
+
+// mustName stops the process when the port p does not take name. A call in
+// the process with a name that is not in the list is a defect in the code
+// that calls it.
+func mustName(p testports.Port, what, name string) {
+	if err := checkName(p, what, name); err != nil {
+		panic("testport: " + err.Error())
+	}
+}
 
 // faultPoint is a point in the code where a fault of one kind can happen.
 type faultPoint struct {
@@ -41,22 +87,28 @@ var (
 )
 
 // Fault reports whether the test has turned on the fault of the kind at the
-// point name.
+// point name. It panics when name is not a fault of the kind in the list of
+// names.
 func Fault(kind FaultKind, name string) bool {
+	mustName(faultPorts[kind], "the "+string(kind)+" fault", name)
 	mu.Lock()
 	defer mu.Unlock()
 	return faults[faultPoint{kind, name}]
 }
 
-// Scene adds one to the counter of the scene name.
+// Scene adds one to the counter of the scene name. It panics when name is
+// not a scene in the list of names.
 func Scene(name string) {
+	mustName(testports.PortScene, "the scene", name)
 	mu.Lock()
 	defer mu.Unlock()
 	scenes[name]++
 }
 
-// Defect reports whether the test has turned on the defect name.
+// Defect reports whether the test has turned on the defect name. It panics
+// when name is not a defect in the list of names.
 func Defect(name string) bool {
+	mustName(testports.PortDefect, "the defect", name)
 	mu.Lock()
 	defer mu.Unlock()
 	return defects[name]
@@ -64,8 +116,10 @@ func Defect(name string) bool {
 
 // SetDefect turns the defect name on or off, as the defect request does. It
 // is for a test that runs the code of the DB in its own process, and so has
-// no control connection.
+// no control connection. It panics when name is not a defect in the list of
+// names.
 func SetDefect(name string, on bool) {
+	mustName(testports.PortDefect, "the defect", name)
 	mu.Lock()
 	defer mu.Unlock()
 	defects[name] = on
@@ -166,6 +220,9 @@ func handle(b []byte, resume func()) response {
 		if req.Name == "" {
 			return response{Error: "the fault request has no name"}
 		}
+		if err := checkName(faultPorts[req.Kind], "the "+string(req.Kind)+" fault", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		faults[faultPoint{req.Kind, req.Name}] = req.On
@@ -174,6 +231,9 @@ func handle(b []byte, resume func()) response {
 		if req.Name == "" {
 			return response{Error: "the defect request has no name"}
 		}
+		if err := checkName(testports.PortDefect, "the defect", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		defects[req.Name] = req.On
@@ -181,6 +241,9 @@ func handle(b []byte, resume func()) response {
 	case "scene":
 		if req.Name == "" {
 			return response{Error: "the scene request has no name"}
+		}
+		if err := checkName(testports.PortScene, "the scene", req.Name); err != nil {
+			return response{Error: err.Error()}
 		}
 		mu.Lock()
 		defer mu.Unlock()
