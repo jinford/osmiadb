@@ -710,6 +710,22 @@ text = '新しいリーダーは、リーダーになってから最初のエン
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
+hash = '8d1ce3516813'
+later = 26
+text = '新しいリーダーは、同じ位置から、`Query` とトランザクションの読み取りに答える。それまでは、リーダーを選び終えていない間と同じく、`LEADER_UNAVAILABLE` を返す。リクエストは実行していないので、公式 SDK はやり直す。読み取りは、リーダーになった後、およそノード間の 1 往復の間、止まる。理由：最初のエントリが確定するまでは、前のリーダーのエントリが確定したかどうかが、新しいリーダーには分からない。それより前に答えると、前のリーダーが成功を返したコミットを含まない状態を返しうる。これは、始める前に終わったコミットをすべて読むという規則（読み取りの一貫性）を、黙って破る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = 'fd216f40db8d'
+later = 26
+text = 'コミットの検証と読み取りを始める位置の規則は、リーダーを選び直したときにも、リーダーを移譲したとき（`ALTER CLUSTER TRANSFER LEADER`）にも、当てはまる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
 hash = '3ed7c5fd95f4'
 not_a_rule = 'label'
 text = 'Log Layer（単一 WAL ＋ グループコミット）'
@@ -5409,8 +5425,8 @@ text = '進行中の対話型トランザクションは、アボートする。
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'リーダーが替わるとき']
 kind = 'list_item'
-hash = 'efaf34ec7fe4'
-text = '確定しなかったエントリの扱いと、新しいリーダーがコミットの検証を始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
+hash = '42267f119aed'
+text = '確定しなかったエントリの扱いと、新しいリーダーがコミットの検証と読み取りを始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -5453,6 +5469,13 @@ section = ['高可用性構成（Raft）', '読み取りの一貫性']
 kind = 'list_item'
 hash = '7290fdc8c49c'
 text = 'リーダーでなくなったノードが、古い状態を返すことはない。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '読み取りの一貫性']
+kind = 'list_item'
+hash = '78f90d2074d7'
+text = '新しいリーダーが読み取りに答え始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
