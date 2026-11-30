@@ -7,7 +7,7 @@
 #                                            content of a definition file
 #   invariant = "TX-1"                       the verification harness checks it
 #   later = 3                                a later milestone builds its feature
-#   not_a_rule = "reason"                    "reason", "example", "pointer", or "reference"
+#   not_a_rule = "reason"                    "reason", "example", "pointer", "label", or "reference"
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -580,7 +580,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'paragraph'
 hash = '07495dce54bd'
-not_a_rule = 'pointer'
+not_a_rule = 'label'
 text = '位置づけ：規範'
 
 [[item]]
@@ -596,7 +596,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '351fdfd1c640'
-not_a_rule = 'pointer'
+not_a_rule = 'label'
 text = 'Client / Leader 前処理層'
 
 [[item]]
@@ -628,7 +628,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '3ed7c5fd95f4'
-not_a_rule = 'pointer'
+not_a_rule = 'label'
 text = 'Log Layer（単一 WAL ＋ グループコミット）'
 
 [[item]]
@@ -708,7 +708,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '7b57b39b75e5'
-not_a_rule = 'pointer'
+not_a_rule = 'label'
 text = 'Deterministic State Machine（二股投影）'
 
 [[item]]
@@ -843,7 +843,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'paragraph'
 hash = '07495dce54bd'
-not_a_rule = 'pointer'
+not_a_rule = 'label'
 text = '位置づけ：規範'
 
 [[item]]
@@ -3193,7 +3193,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = '3db7d949f521'
-not_a_rule = 'pointer'
+not_a_rule = 'label'
 text = '振る舞いは、次のどちらかである。'
 
 [[item]]

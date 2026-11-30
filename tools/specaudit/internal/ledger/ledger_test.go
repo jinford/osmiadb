@@ -111,12 +111,17 @@ func TestEncodeDecode(t *testing.T) {
 	inv, _ := NewInvariantMark("TX-1")
 	later, _ := NewLaterMark(3)
 	nar, _ := NewNotARuleMark("example")
+	label, err := NewNotARuleMark("label")
+	if err != nil {
+		t.Fatal(err)
+	}
 	items := []Item{
 		item("docs/a.ja.md", "A", "no mark", nil),
 		item("docs/a.ja.md", "A/B", "a 'quoted' \"text\" with \\ and 日本語", test),
 		item("docs/a.ja.md", "A/B", "invariant", inv),
 		item("docs/a.ja.md", "A/B", "later", later),
 		item("docs/a.ja.md", "A/B", "not a rule", nar),
+		item("docs/a.ja.md", "A/B", "a label", label),
 	}
 	data, err := Encode(items)
 	if err != nil {
@@ -127,6 +132,7 @@ func TestEncodeDecode(t *testing.T) {
 		"invariant = 'TX-1'",
 		"later = 3",
 		"not_a_rule = 'example'",
+		"not_a_rule = 'label'",
 	} {
 		if !strings.Contains(string(data), line+"\n") {
 			t.Errorf("encoded ledger has no line %q:\n%s", line, data)
@@ -164,7 +170,7 @@ func TestDecodeRejectsWrongMarks(t *testing.T) {
 		"test = ['example.com/p.TestA', 'example.com/p.TestA']\n": "the test mark has test ID example.com/p.TestA more than once",
 		"test = 'example.com/p.TestA'\n":                          "line 7, column 8: key item.test: toml: cannot decode TOML string",
 		"invariant = 'tx-1'\n":                                    `invariant number "tx-1" is not two capital letters, a hyphen, and a number`,
-		"not_a_rule = 'opinion'\n":                                `not_a_rule "opinion" is not one of "reason", "example", "pointer", "reference"`,
+		"not_a_rule = 'opinion'\n":                                `not_a_rule "opinion" is not one of "reason", "example", "pointer", "label", "reference"`,
 		"owner = 'me'\n":                                          "line 7, column 1: unknown key item.owner",
 	}
 	for extra, want := range cases {
