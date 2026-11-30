@@ -10,7 +10,6 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
@@ -20,9 +19,6 @@ import (
 
 // dir is the WAL directory of the tests.
 const dir = "/wal"
-
-// waitLimit is the longest time that a test waits for the Log.
-const waitLimit = 30 * time.Second
 
 // errInjected is the error that hookFS gives to an operation that a test
 // makes fail.
