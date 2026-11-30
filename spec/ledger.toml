@@ -7437,6 +7437,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '6ba6358f7509'
+test = ['github.com/osmiadb/osmia/test/conformance.TestARequestOverTheSizeLimitFails']
 text = 'リクエスト（`Query` を含む）と応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
 
 [[item]]
