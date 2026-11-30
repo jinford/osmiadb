@@ -167,11 +167,13 @@ func TestJudge(t *testing.T) {
 		item("statement", "SELECT"),
 		item("reason", "NO_SUCH"),
 		item("reason", "NO_SUCH"), // the same item, from another place
+		// The Go runtime sets this exit code, so no code uses it.
+		item("server_exit_code", "2", lists.GoRuntime),
 	}
 	impl := &Implementation{
 		used:       map[Key]bool{{"reason", "INVALID_REQUEST"}: true, {"event", "server_started"}: true},
 		unresolved: map[Key]string{{"reason", "NO_SUCH"}: "the generated package has no identifier NoSuch"},
-		supported:  map[string]bool{"reason": true, "event": true, "rpc": true},
+		supported:  map[string]bool{"reason": true, "event": true, "rpc": true, "server_exit_code": true},
 		Reverse:    []string{"bad.go:1:1: calls slog Info"},
 	}
 	scope := readScope(t, `
@@ -188,6 +190,11 @@ milestone = 1
 [[item]]
 kind = "rpc"
 name = "DatabaseService.GetServerInfo"
+milestone = 1
+
+[[item]]
+kind = "server_exit_code"
+name = "2"
 milestone = 1
 
 [[item]]
@@ -214,6 +221,7 @@ milestone = 2
 		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:1: covers reason INVALID_REQUEST\n"}`,
 		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:2: covers rpc DatabaseService.GetServerInfo\n"}`,
 		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:3: covers reason MADE_UP\n"}`,
+		`{"Action":"output","Package":"example.com/fx/test/conformance","Test":"TestA","Output":"    a_test.go:4: covers server_exit_code 2\n"}`,
 		`{"Action":"pass","Package":"example.com/fx/test/conformance","Test":"TestA"}`,
 	)), module)
 	if err != nil {

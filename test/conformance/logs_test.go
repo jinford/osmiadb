@@ -45,6 +45,7 @@ func definedEvents(t *testing.T) map[string]logEvent {
 		{events.AdminTokenCreated(nil), events.AdminTokenCreated(&s)},
 		{events.DataCorrupted(""), events.DataCorrupted("")},
 		{events.WriteFailed(""), events.WriteFailed("")},
+		{events.WriteStalled(""), events.WriteStalled("")},
 		{events.BugDetected(""), events.BugDetected("")},
 		{events.AuditWriteFailed(), events.AuditWriteFailed()},
 		{events.InternalError("", "", ""), events.InternalError("", "", "")},
@@ -336,8 +337,8 @@ func TestStartupLineHasTheEffectiveSettings(t *testing.T) {
 func TestStartupFailedHasTheErrorAtTheLevelError(t *testing.T) {
 	parallel(t)
 	p := startOsmia(t, []string{badFlag}, nil)
-	if code := p.wait(t); code != 2 {
-		t.Fatalf("osmia exited with %d, want 2", code)
+	if code := p.wait(t); code != 3 {
+		t.Fatalf("osmia exited with %d, want 3", code)
 	}
 	lines := slices.DeleteFunc(p.logLines(), func(l outputLine) bool { return !eventLine("startup_failed")(l) })
 	if len(lines) != 1 {

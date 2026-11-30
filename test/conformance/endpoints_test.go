@@ -258,10 +258,10 @@ func TestEndpointsListenOnlyOnLoopback(t *testing.T) {
 		t.Run("host="+host, func(t *testing.T) {
 			addr := host + ":0"
 			p := startOsmia(t, []string{"--in-memory", "--listen", addr}, nil)
-			if code := p.wait(t); code != 2 {
-				t.Errorf("osmia --listen %s exited with %d, want 2", addr, code)
+			if code := p.wait(t); code != 3 {
+				t.Errorf("osmia --listen %s exited with %d, want 3", addr, code)
 			}
-			t.Logf("covers server_exit_code 2")
+			t.Logf("covers server_exit_code 3")
 			lines := p.logLines()
 			if !slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "startup_failed" }) {
 				t.Errorf("osmia --listen %s wrote no line of startup_failed: %q", addr, lines)

@@ -63,8 +63,8 @@ func TestRunnerReleaseBuildIgnoresTheControlSocket(t *testing.T) {
 	parallel(t)
 	ln, path := listenControl(t)
 	p := startOsmia(t, []string{badFlag}, []string{controlEnv + "=" + path})
-	if code := p.wait(t); code != 2 {
-		t.Errorf("osmia exited with %d, want 2", code)
+	if code := p.wait(t); code != 3 {
+		t.Errorf("osmia exited with %d, want 3", code)
 	}
 	// The process has exited, so a connection that it made waits in the
 	// queue of the listener.
@@ -179,8 +179,8 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 	default:
 	}
 	send(`{"op":"resume"}`)
-	if code := p.wait(t); code != 2 {
-		t.Errorf("osmia exited with %d after the resume request, want 2", code)
+	if code := p.wait(t); code != 3 {
+		t.Errorf("osmia exited with %d after the resume request, want 3", code)
 	}
 	if err := conn.Close(); err != nil {
 		t.Error(err)
@@ -190,8 +190,8 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 func TestRunnerTestOnlyBuildFailsWithoutTheControlSocket(t *testing.T) {
 	parallel(t)
 	p := startOsmiaTest(t, nil, []string{controlEnv + "=" + filepath.Join(t.TempDir(), "missing.sock")})
-	if code := p.wait(t); code != 2 {
-		t.Errorf("osmia exited with %d, want 2", code)
+	if code := p.wait(t); code != 3 {
+		t.Errorf("osmia exited with %d, want 3", code)
 	}
 	lines := p.stderrLines()
 	if len(lines) != 1 || !strings.Contains(lines[0].text, "connect to the test control socket") {

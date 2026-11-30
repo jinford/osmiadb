@@ -72,7 +72,10 @@ type ServerExitCode struct {
 	// The exit code.
 	Code uint32 `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
 	// When the server exits with this code.
-	Meaning       string `protobuf:"bytes,2,opt,name=meaning,proto3" json:"meaning,omitempty"`
+	Meaning string `protobuf:"bytes,2,opt,name=meaning,proto3" json:"meaning,omitempty"`
+	// The Go runtime, and no code of the server, ends the process with this
+	// code.
+	GoRuntime     bool `protobuf:"varint,3,opt,name=go_runtime,json=goRuntime,proto3" json:"go_runtime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -121,6 +124,13 @@ func (x *ServerExitCode) GetMeaning() string {
 	return ""
 }
 
+func (x *ServerExitCode) GetGoRuntime() bool {
+	if x != nil {
+		return x.GoRuntime
+	}
+	return false
+}
+
 var File_osmia_defs_v1_serverexitcodes_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_serverexitcodes_proto_rawDesc = "" +
@@ -128,10 +138,12 @@ const file_osmia_defs_v1_serverexitcodes_proto_rawDesc = "" +
 	"#osmia/defs/v1/serverexitcodes.proto\x12\rosmia.defs.v1\"R\n" +
 	"\x12ServerExitCodeList\x12<\n" +
 	"\n" +
-	"exit_codes\x18\x01 \x03(\v2\x1d.osmia.defs.v1.ServerExitCodeR\texitCodes\">\n" +
+	"exit_codes\x18\x01 \x03(\v2\x1d.osmia.defs.v1.ServerExitCodeR\texitCodes\"]\n" +
 	"\x0eServerExitCode\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12\x18\n" +
-	"\ameaning\x18\x02 \x01(\tR\ameaningB\xbb\x01\n" +
+	"\ameaning\x18\x02 \x01(\tR\ameaning\x12\x1d\n" +
+	"\n" +
+	"go_runtime\x18\x03 \x01(\bR\tgoRuntimeB\xbb\x01\n" +
 	"\x11com.osmia.defs.v1B\x14ServerexitcodesProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
