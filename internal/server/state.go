@@ -63,16 +63,18 @@ func stopWait() time.Duration {
 type state struct {
 	d     Deps
 	phase atomic.Int32
-	// started is true after the server tried to write the line of
+	// started is closed after the server tried to write the line of
 	// server_started.
-	started atomic.Bool
+	started chan struct{}
 	// bugs receives the error of the stop for the first defect that a check
 	// found while the server serves, when the exit function of the Halter
 	// returns. Run then stops serving.
 	bugs chan error
 }
 
-func newState(d Deps) *state { return &state{d: d, bugs: make(chan error, 1)} }
+func newState(d Deps) *state {
+	return &state{d: d, started: make(chan struct{}), bugs: make(chan error, 1)}
+}
 
 // move changes the phase from to the phase to. It fails, and leaves the phase
 // as it is, when the phase is not from.
@@ -86,7 +88,7 @@ func (s *state) move(from, to phase) error {
 // serving records that the server accepts requests on the address addr. It
 // moves to the phase serving before it writes the line of server_started, so
 // a client that read the line finds RPCs served. It marks the line as
-// written after that, and /readyz answers 200 only then.
+// written when the write returns.
 func (s *state) serving(ctx context.Context, addr string) {
 	if err := s.move(phaseStarting, phaseServing); err != nil {
 		s.found(ctx, err)
@@ -97,7 +99,7 @@ func (s *state) serving(ctx context.Context, addr string) {
 	}
 	//msgcheck:allow the version, the address of the node, and the settings and their values are what the rule allows in a log line
 	s.d.Logger.Log(ctx, events.ServerStarted(version.String(), addr, s.d.Config.Settings()))
-	s.started.Store(true)
+	close(s.started)
 	if testport.Enabled && testport.Defect(defectServeTwice) {
 		s.serving(ctx, addr)
 	}
@@ -136,13 +138,34 @@ func (s *state) healthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 // readyz answers 200 while the server accepts requests and has tried to
-// write the line of server_started, and 503 otherwise.
-func (s *state) readyz(w http.ResponseWriter, _ *http.Request) {
-	if phase(s.phase.Load()) != phaseServing || !s.started.Load() {
+// write the line of server_started, and 503 otherwise. A reader of the log
+// can have the line before its write returns, so a request that comes while
+// the server writes the line waits for the end of the write. A client that
+// read the line then gets 200, and a client that gets 200 knows that the
+// line is written.
+func (s *state) readyz(w http.ResponseWriter, r *http.Request) {
+	if phase(s.phase.Load()) == phaseServing {
+		select {
+		case <-s.started:
+		case <-r.Context().Done():
+		}
+	}
+	if phase(s.phase.Load()) != phaseServing || !s.wroteStarted() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// wroteStarted reports whether the server tried to write the line of
+// server_started.
+func (s *state) wroteStarted() bool {
+	select {
+	case <-s.started:
+		return true
+	default:
+		return false
+	}
 }
 
 // leaderz answers 200 while the server accepts requests as the leader, and
