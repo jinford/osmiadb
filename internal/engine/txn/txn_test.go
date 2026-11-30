@@ -81,10 +81,10 @@ func newEnv(t *testing.T, feed bool) *env {
 	return e
 }
 
-// start starts a leader on e with the clock c and the validator v.
-func (e *env) start(t *testing.T, c clock.Clock, v Validator) *Leader {
+// start starts a leader on e with the clock c.
+func (e *env) start(t *testing.T, c clock.Clock) *Leader {
 	t.Helper()
-	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: c, Validator: v})
+	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: c})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -144,7 +144,7 @@ var tColumns = []exec.Column{
 // inserts rows, and reads them in one batch. A later batch and a query read
 // the committed rows.
 func TestABatchReadsItsOwnWritesAndLaterReadersReadTheCommit(t *testing.T) {
-	l := newEnv(t, true).start(t, &fixedClock{t0}, nil)
+	l := newEnv(t, true).start(t, &fixedClock{t0})
 	res := batch(t, l,
 		step(createT),
 		step("INSERT INTO t VALUES (?, ?, ?), (1, 'a', NULL)", i64(2), str("b"), types.BoolValue(true)),
@@ -195,7 +195,7 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 	if err := e.run.WaitApplied(t.Context(), lsn); err != nil {
 		t.Fatal(err)
 	}
-	l := e.start(t, &fixedClock{t0}, nil)
+	l := e.start(t, &fixedClock{t0})
 	view, snap, err := l.snapshot(t.Context(), l.appended)
 	if err != nil {
 		t.Fatal(err)
@@ -268,7 +268,7 @@ func fmtList(items []string) string {
 // which commits nothing.
 func TestStartCommitsTheCatalogOnce(t *testing.T) {
 	e := newEnv(t, true)
-	e.start(t, &fixedClock{t0}, nil)
+	e.start(t, &fixedClock{t0})
 	if n := len(e.log.entries); n != 1 {
 		t.Fatalf("the first leader appended %d entries, want 1", n)
 	}
@@ -283,7 +283,7 @@ func TestStartCommitsTheCatalogOnce(t *testing.T) {
 	if !reflect.DeepEqual(got.Effects, sortedEffects(want)) {
 		t.Errorf("the first entry has the effects %v, want the effects of catalog.Bootstrap %v", got.Effects, want)
 	}
-	e.start(t, &fixedClock{t0}, nil)
+	e.start(t, &fixedClock{t0})
 	if n := len(e.log.entries); n != 1 {
 		t.Errorf("the second leader appended %d entries, want none", n-1)
 	}
@@ -296,7 +296,7 @@ func sortedEffects(effects []statemachine.Effect) []statemachine.Effect {
 		p := eff.(statemachine.TablePut)
 		b.put(p.Key, p.Value)
 	}
-	return b.effects()
+	return b.effects(b.keys(nil, nil))
 }
 
 // TestStartRefusesAStateBehindTheCommittedEntries starts a leader on a State
@@ -332,7 +332,7 @@ func TestTheLeaderTimeDoesNotGoBackFromTheLastEntry(t *testing.T) {
 	if err := e.run.WaitApplied(t.Context(), lsn); err != nil {
 		t.Fatal(err)
 	}
-	l := e.start(t, &fixedClock{t0}, nil)
+	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT))
 	for i, data := range e.log.entries[1:] {
 		got, err := statemachine.DecodeEntry(lsn+statemachine.LSN(i)+1, data)
@@ -353,7 +353,7 @@ func TestTheLeaderTimeDoesNotGoBackFromTheLastEntry(t *testing.T) {
 // that the leader refuses. None appends an entry.
 func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	e := newEnv(t, true)
-	l := e.start(t, &fixedClock{t0}, nil)
+	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
 	for _, c := range []struct {
 		name  string
@@ -421,95 +421,6 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	}
 }
 
-// recordingValidator is a validator that keeps what the leader gave it, and
-// refuses each commit with refuse when refuse is not nil.
-type recordingValidator struct {
-	refuse   error
-	reads    [][]Read
-	writes   [][]statemachine.Effect
-	appended []statemachine.LSN
-	// live is the number of the live snapshots, and oldest is the oldest
-	// one, at each call of Validate.
-	live   []int
-	oldest []statemachine.LSN
-	// leader is the leader whose snapshots Validate looks at.
-	leader *Leader
-}
-
-func (v *recordingValidator) Validate(tx *Tx) error {
-	v.reads = append(v.reads, tx.Reads())
-	v.writes = append(v.writes, tx.Writes())
-	snaps := v.leader.Snapshots()
-	oldest, _ := snaps.Oldest()
-	v.live, v.oldest = append(v.live, snaps.Len()), append(v.oldest, oldest.LSN)
-	if oldest.LSN != tx.Snapshot().LSN {
-		return errors.New("the oldest snapshot is not the snapshot of the transaction")
-	}
-	return v.refuse
-}
-
-func (v *recordingValidator) Appended(_ *Tx, lsn statemachine.LSN) {
-	v.appended = append(v.appended, lsn)
-}
-
-// TestTheCommitGivesTheValidatorTheReadsAndTheWrites checks what a commit
-// gives to the validator: the keys and the ranges that each statement read
-// through Get and Scan, and not the definitions that a statement only used,
-// and the writes. A validator that refuses aborts the commit.
-func TestTheCommitGivesTheValidatorTheReadsAndTheWrites(t *testing.T) {
-	e := newEnv(t, true)
-	v := &recordingValidator{}
-	l := e.start(t, &fixedClock{t0}, v)
-	v.leader = l
-	batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
-	lsn := e.log.CommittedLSN()
-	batch(t, l, step("SELECT * FROM t"), step("INSERT INTO t VALUES (7)"))
-	if !reflect.DeepEqual(v.appended, []statemachine.LSN{lsn, lsn + 1}) {
-		t.Errorf("the validator got the LSNs %v, want %v", v.appended, []statemachine.LSN{lsn, lsn + 1})
-	}
-	tableKey := catalog.NameKey(catalog.PublicID, "t")
-	if want := []Read{{Step: 0, Lower: tableKey, Upper: append(bytes.Clone(tableKey), 0)}}; !reflect.DeepEqual(v.reads[0], want) {
-		t.Errorf("the reads of CREATE TABLE are %x, want %x", v.reads[0], want)
-	}
-	if n := len(v.writes[0]); n != 3 {
-		t.Errorf("CREATE TABLE wrote %d keys, want 3: the descriptor, the name, and the id_counter", n)
-	}
-	value, err := l.Query(t.Context(), "SELECT * FROM t", nil)
-	if err != nil || len(value.Rows) != 1 {
-		t.Fatalf("Query = %+v, %v, want one row", value, err)
-	}
-	desc := catalog.NewTable(2)
-	if _, err := desc.AddColumn("id", types.Type{Kind: types.Int64}); err != nil {
-		t.Fatal(err)
-	}
-	if err := desc.SetPrimaryKey("_pkey", []catalog.ColumnID{1}); err != nil {
-		t.Fatal(err)
-	}
-	key, _, err := desc.EncodeRow(row(i64(7)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	span := catalog.RowSpan(2)
-	want := []Read{{Step: 0, Lower: span.Start, Upper: span.End}, {Step: 1, Lower: key, Upper: append(bytes.Clone(key), 0)}}
-	if !reflect.DeepEqual(v.reads[1], want) {
-		t.Errorf("the reads of SELECT and INSERT are %x, want %x", v.reads[1], want)
-	}
-	if !reflect.DeepEqual(v.live, []int{1, 1}) || v.oldest[1] != lsn {
-		t.Errorf("Validate found %v live snapshots, the oldest at the LSNs %v, want 1 at each, the second at LSN %d", v.live, v.oldest, lsn)
-	}
-
-	v.refuse = dberr.New(reasons.TxConflict, "refused by the test")
-	before := e.log.CommittedLSN()
-	_, err = l.ExecuteTx(t.Context(), []Step{step("INSERT INTO t VALUES (8)")})
-	wantReason(t, "ExecuteTx with a validator that refuses", err, reasons.TxConflict)
-	if after := e.log.CommittedLSN(); after != before {
-		t.Errorf("the refused batch committed the entries up to LSN %d after LSN %d, want none", after, before)
-	}
-	if n := l.Snapshots().Len(); n != 0 {
-		t.Errorf("%d snapshots live after the refused batch, want 0", n)
-	}
-}
-
 // TestDrainWaitsForTheTransactionsInProgress begins a transaction, drains,
 // and ends the transaction. The drain refuses each new transaction, and
 // returns when the transaction ends.
@@ -554,7 +465,7 @@ func TestDrainFailsWhenItsContextEnds(t *testing.T) {
 // TestADrainedLeaderRefusesBatchesAndQueries drains a leader, and sends a
 // batch and a query.
 func TestADrainedLeaderRefusesBatchesAndQueries(t *testing.T) {
-	l := newEnv(t, true).start(t, &fixedClock{t0}, nil)
+	l := newEnv(t, true).start(t, &fixedClock{t0})
 	batch(t, l, step(createT))
 	if err := l.Drain(t.Context()); err != nil {
 		t.Fatal(err)

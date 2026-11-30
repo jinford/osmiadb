@@ -274,6 +274,10 @@ func TestBadRequestsGetAnError(t *testing.T) {
 		`{"op":"defect","name":"split","on":true}`,
 		`{"op":"scene","name":"splti"}`,
 		`{"op":"scene","name":"skip"}`,
+		`{"op":"stalled","kind":"memory","name":"slow"}`,
+		`{"op":"stalled","kind":"clock"}`,
+		`{"op":"stalled","kind":"clock","name":"sloow"}`,
+		`{"op":"stalled","kind":"disk","name":"slow"}`,
 	} {
 		resp := handle([]byte(req), func() { t.Errorf("%s resumed the process", req) })
 		if resp.Error == "" {
@@ -446,6 +450,83 @@ func TestStallWaitsWhileTheFaultIsOn(t *testing.T) {
 		synctest.Wait()
 		if !isDone(done) {
 			t.Error("a stall waited after the control connection ended")
+		}
+	})
+}
+
+// The stalled request answers when a goroutine stalls at the point of its
+// fault, with the number of the goroutines that stall there.
+func TestStalledAnswersWhenAGoroutineStalls(t *testing.T) {
+	keepState(t)
+	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault})
+	synctest.Test(t, func(t *testing.T) {
+		test, port := net.Pipe()
+		resumed := make(chan struct{})
+		ended := make(chan error, 1)
+		go func() { ended <- serve(port, resumed) }()
+		r := bufio.NewReader(test)
+		answers := make(chan string, 1)
+		send := func(req string) {
+			t.Helper()
+			if _, err := test.Write([]byte(req + "\n")); err != nil {
+				t.Fatalf("send %s: %v", req, err)
+			}
+			go func() {
+				answer, err := r.ReadString('\n')
+				if err != nil {
+					answer = err.Error()
+				}
+				answers <- answer
+			}()
+			synctest.Wait()
+		}
+		answer := func() string {
+			t.Helper()
+			select {
+			case a := <-answers:
+				return a
+			default:
+				return ""
+			}
+		}
+		stall := func() chan struct{} {
+			done := make(chan struct{})
+			go func() {
+				Stall(Disk, "open")
+				close(done)
+			}()
+			synctest.Wait()
+			return done
+		}
+
+		send(`{"op":"fault","kind":"disk","name":"open","on":true}`)
+		if a := answer(); a != "{}\n" {
+			t.Fatalf("the answer to the fault request is %q, want {}", a)
+		}
+		send(`{"op":"stalled","kind":"disk","name":"open"}`)
+		if a := answer(); a != "" {
+			t.Fatalf("the stalled request got the answer %q while no goroutine stalled", a)
+		}
+		first := stall()
+		if a := answer(); a != `{"count":1}`+"\n" {
+			t.Fatalf("the answer to the stalled request after a stall is %q, want {\"count\":1}", a)
+		}
+		second := stall()
+		send(`{"op":"stalled","kind":"disk","name":"open"}`)
+		if a := answer(); a != `{"count":2}`+"\n" {
+			t.Fatalf("the answer to the stalled request with two stalls is %q, want {\"count\":2}", a)
+		}
+		send(`{"op":"fault","kind":"disk","name":"open","on":false}`)
+		if a := answer(); a != "{}\n" {
+			t.Fatalf("the answer to the fault request is %q, want {}", a)
+		}
+		<-first
+		<-second
+		if err := test.Close(); err != nil {
+			t.Fatalf("close the connection: %v", err)
+		}
+		if err := <-ended; !errors.Is(err, errClosed) {
+			t.Errorf("serve returned %v after the test closed the connection, want %v", err, errClosed)
 		}
 	})
 }

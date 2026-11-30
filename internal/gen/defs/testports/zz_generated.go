@@ -57,7 +57,7 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, StopLine, DiskStall, Stall, StartupStall, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
+	return []Item{StopWait, StopLine, DiskStall, Stall, StartupStall, BatchHold, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
 }
 
 // The items of the list, in the order of the list.
@@ -67,6 +67,7 @@ var (
 	DiskStall                 = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
 	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks for ever, as on a disk that stalls"}}
 	StartupStall              = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
+	BatchHold                 = Item{f: fields{Name: "batch_hold", Port: PortDiskFault, Description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"}}
 	ServeTwice                = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}
 	InternalError             = Item{f: fields{Name: "internal_error", Port: PortDefect, Description: "Each request fails with an `INTERNAL` error, as a defect in a handler would"}}
 	ErrorAtSizeLimit          = Item{f: fields{Name: "error_at_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have exactly the largest size"}}

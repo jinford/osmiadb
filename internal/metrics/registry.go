@@ -21,6 +21,9 @@ type Registry struct {
 	reg         *metrics.Registry
 	rpcRequests *metrics.OsmiaRpcRequestsTotalMetric
 	rpcDuration *metrics.OsmiaRpcRequestDurationSecondsMetric
+	txCommits   *metrics.OsmiaTxCommitsTotalMetric
+	txConflicts *metrics.OsmiaTxConflictsTotalMetric
+	txDuration  *metrics.OsmiaTxCommitDurationSecondsMetric
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
@@ -49,6 +52,15 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	if r.rpcDuration, err = r.reg.RegisterOsmiaRpcRequestDurationSeconds(); err != nil {
 		return nil, fmt.Errorf("register osmia_rpc_request_duration_seconds: %w", err)
 	}
+	if r.txCommits, err = r.reg.RegisterOsmiaTxCommitsTotal(); err != nil {
+		return nil, fmt.Errorf("register osmia_tx_commits_total: %w", err)
+	}
+	if r.txConflicts, err = r.reg.RegisterOsmiaTxConflictsTotal(); err != nil {
+		return nil, fmt.Errorf("register osmia_tx_conflicts_total: %w", err)
+	}
+	if r.txDuration, err = r.reg.RegisterOsmiaTxCommitDurationSeconds(); err != nil {
+		return nil, fmt.Errorf("register osmia_tx_commit_duration_seconds: %w", err)
+	}
 	if err := registerProcess(r.reg); err != nil {
 		return nil, err
 	}
@@ -70,3 +82,14 @@ func (r *Registry) RPCEnded(method, grpcCode, reason string) {
 func (r *Registry) RPCTook(method string, d time.Duration) {
 	r.rpcDuration.Observe(method, d.Seconds())
 }
+
+// TxCommitted counts one transaction of the kind kind that committed. kind
+// is a kind of system.queries, such as "BATCH_TX".
+func (r *Registry) TxCommitted(kind string) { r.txCommits.Inc(kind) }
+
+// TxConflicted counts one conflict of a transaction of the kind kind.
+func (r *Registry) TxConflicted(kind string) { r.txConflicts.Inc(kind) }
+
+// TxCommitTook records the time d from the request to commit a transaction
+// until its commit was final.
+func (r *Registry) TxCommitTook(d time.Duration) { r.txDuration.Observe(d.Seconds()) }
