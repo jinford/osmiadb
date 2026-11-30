@@ -8856,6 +8856,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '5e965c146ecb'
+invariant = 'EL-3'
 text = '古いバイナリは、知らない種類の効果を読んだ場合、データの破損として止まる（プロセスを止める場合）。扱えるより新しいフォーマットのデータディレクトリでは、起動しない。'
 
 [[item]]
