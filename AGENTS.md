@@ -36,6 +36,7 @@ The rules below are for tests. They keep the result of a test the same from run 
 * A test that runs its parts on several goroutines uses `internal/testworkers`.
 * To run a Log Layer for a test, use `internal/loglayer/logtest`. Its `RunTo` calls `Run` in the goroutine of the test, stops it from the State Machine, and decides after `Run` returns.
 * A conformance test starts the server on the port 0, and waits for the line of `server_started`, which has the address. The process helper wakes the test on each line.
+* The fix of a bug adds a test that fails without the fix and passes with it. The description of the pull request says that the test fails without the fix. A test that passes before the fix does not guard against the bug.
 * The fix of a race adds a test that forces the order with a pipe, a hook, or a bubble. A count of runs is not a test.
 * A test of code in the process waits on virtual time, in a bubble of `testing/synctest`.
 * Every test passes two times in one process, and in a random order.
