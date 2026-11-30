@@ -17,8 +17,9 @@ import (
 var errDisk = errors.New("the disk failed on purpose")
 
 // TestApplyStopsAfterAFailedWrite makes a write to one layer fail. The Apply
-// fails, and the Machine refuses every later entry and the digest, because
-// the layers can hold a part of the entry.
+// fails with a failed write, which stops the process, and the Machine refuses
+// every later entry and the digest, because the layers can hold a part of the
+// entry.
 func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 	cases := []struct {
 		name string
@@ -49,8 +50,8 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 			if err := c.meet(l); err != nil && !errors.Is(err, errDisk) {
 				t.Fatalf("the layer failed with %v, want %v", err, errDisk)
 			}
-			if err := m.Apply(2, mustEncode(t, statemachine.Entry{LeaderTime: history[1].at, Effects: history[1].effects})); !errors.Is(err, errDisk) {
-				t.Fatalf("Apply returned %v, want %v", err, errDisk)
+			if err := m.Apply(2, mustEncode(t, statemachine.Entry{LeaderTime: history[1].at, Effects: history[1].effects})); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+				t.Fatalf("Apply returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
 			}
 			if m.AppliedLSN() != 1 {
 				t.Errorf("AppliedLSN = %d after the failed Apply, want 1", m.AppliedLSN())
