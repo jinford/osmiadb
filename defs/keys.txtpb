@@ -140,15 +140,9 @@ kinds {
   description: "The token that has the hash. Authentication uses it to find the token of the value that a request sends"
 }
 kinds {
-  name: "reclaim"
-  tag: "12"
-  parts: "LSN of the entry that made the ranges unneeded"
-  value: "The ranges of keys to delete"
-  description: "The ranges of keys that one entry made unneeded, such as the keys of a dropped table"
-}
-kinds {
   name: "cluster_state"
   tag: "13"
   value: "The disk format that the cluster writes, and how far the data migrations have gone"
   description: "The result of finalize that all the nodes share. The instance has one key of this kind"
 }
+retired: "reclaim"

@@ -602,6 +602,13 @@ text = 'Table / State 層の符号化 | 規範'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ']
 kind = 'table_row'
+hash = '26ecc2f56e57'
+text = 'スナップショットと範囲の削除 | 規範'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ']
+kind = 'table_row'
 hash = '9c899a2dbcce'
 text = 'ルーティング・公平スケジューラ・領域回収（GC） | 参考'
 
@@ -1270,9 +1277,9 @@ text = '名前空間、テーブル、列、索引、制約、Stream、Consumer�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'e5ea51aba482'
+hash = '9fffde0f430a'
 not_a_rule = 'reason'
-text = '理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。索引、制約、テーブルの ID も、そのキーを回収するまでは、同じである。どの場合も、エラーにはならない。'
+text = '理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。どの場合も、エラーにはならない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1295,6 +1302,119 @@ section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID �
 kind = 'list_item'
 hash = '206b829cbb4e'
 text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'paragraph'
+hash = '670e4a22a4b6'
+not_a_rule = 'label'
+text = 'トランザクションと `Query` が読むスナップショットと、Table / State 層のキーの範囲を消す操作の関係を定める。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '1dfe82c4bbff'
+text = 'トランザクションと `Query` のスナップショットは、Table / State 層のストレージのスナップショットである。リーダーは、スナップショットの `LSN` のエントリを適用した直後に、それを取る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '8902a38eeec6'
+text = 'スナップショットは、リーダーのメモリにだけある。ディスクに書かず、他のノードにも伝えない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '64f40fc6176f'
+not_a_rule = 'reason'
+text = '理由：スナップショットで読むのは、`Query` とトランザクションである。これらの読み取りには、リーダーだけが答える（読み取りの一貫性）。リーダーが替わると、前のリーダーは読み取りに答えなくなり、実行中の対話型トランザクションはアボートする（リーダーが替わるとき）。再起動は、実行中の読み取りを、プロセスと一緒に終わらせる。そのため、スナップショットは、再起動とリーダーの交代の後に残らなくてよい。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '995ddd27db5c'
+text = 'キーの範囲を消す操作は、ストレージの範囲の削除で、範囲を消す。範囲の削除は、その操作のエントリを State Machine が適用するときに行う。そのため、すべてのノードが、同じ位置で消す（不変条件の OP-3）。範囲を消す操作と、その操作のエントリは、`TRUNCATE` と `PURGE` と 領域の回収 にある。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '4649ff2e2c13'
+not_a_rule = 'reason'
+text = '理由：`TRUNCATE TABLE`、`FOR TENANT` を付けた `TRUNCATE TABLE`、`PURGE TENANT`、`DROP` を、1 つの規則で扱える。キーの並び（キーの種類）も変えない。`TRUNCATE` のたびにテーブルに新しい内部の ID を与える方法では、`FOR TENANT` を表せない。表すには、テナントごとの世代をすべてのキーに入れ、読み書きのたびに世代を引くことになる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = 'c1fe88545137'
+text = '範囲の削除は、それより前に取ったストレージのスナップショットが読むものを変えない。そのスナップショットは、消した範囲のキーを、消す前のとおりに読む。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '8c6d508d1818'
+not_a_rule = 'reason'
+text = '理由：古いスナップショットを持つトランザクションと `Query` から、実行の途中で行が消えない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '982168732138'
+text = '範囲の削除は、それより後に書いたキーを消さない。後のエントリが書いたキーも、同じトランザクションの後の文が書いたキーも、消さない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '45d9f08865d7'
+not_a_rule = 'reason'
+text = '理由：`TRUNCATE` の後には、同じ範囲に、すぐに新しい行が入る。キーは `LSN` を持たないので、範囲を後で消すと、古い行と新しい行を見分けられない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = 'f80a275775cc'
+text = 'ストレージは、ストレージのスナップショットが読むものを変える操作を使わない。例は、Pebble の excise と、excise を伴う ingest である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = 'a0c8f30c2102'
+not_a_rule = 'reason'
+text = '理由：これらの操作は、範囲のデータを、それより前のスナップショットからも取り除く。範囲の削除が前のスナップショットを変えないという規則を破り、実行中の読み取りから行が消える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '1d49bebdf2ea'
+text = '範囲の削除で消したデータは、それより前に取ったストレージのスナップショットがすべて終わった後に、コンパクションがディスクから消す。トランザクションと `Query` のスナップショットを待つ時間は、長くてもスナップショットを保持できる時間である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
+hash = '9f865a6bf9d0'
+not_a_rule = 'reason'
+text = '理由：スナップショットを保持できる時間に上限があるので、消したデータを残す時間にも上限がある。残している間も、ディスクの使用量は、消す前より増えない。空きが戻るのが、遅れるだけである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1886,8 +2006,8 @@ text = '状態の照合： 各ノードは、照合のエントリを適用し�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '030c1e29710d'
-text = '適用の冪等性： State Machine への適用は、絶対値の書き込み（キーへの値の Put と Delete、セグメントの決まった位置への追記）だけで行う。今の値に足す形の適用（カウンタの加算など）は使わない。カウンタ、未完了の数、処理中の数、採番の値は、リーダーが計算した結果の値をエントリに入れる。復旧のとき、Pebble の状態がチェックポイントより先に進んでいても、再適用で正しい状態に戻すためである。Recording VFS による復旧の総当たりで、この性質を検証する。'
+hash = 'b586f9cc1ced'
+text = '適用の冪等性： State Machine への適用は、絶対値の書き込み（キーへの値の Put と Delete、キーの範囲の削除、セグメントの決まった位置への追記）だけで行う。今の値に足す形の適用（カウンタの加算など）は使わない。カウンタ、未完了の数、処理中の数、採番の値は、リーダーが計算した結果の値をエントリに入れる。復旧のとき、Pebble の状態がチェックポイントより先に進んでいても、再適用で正しい状態に戻すためである。Recording VFS による復旧の総当たりで、この性質を検証する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -11669,89 +11789,61 @@ text = '削除したものを取り消す仕組みは持たない。'
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'paragraph'
-hash = '54048b918903'
-text = 'DDL が不要にしたキーの範囲は、その DDL のエントリでは消さず、後で消す。'
+hash = '21efe650e939'
+text = 'DDL が読めなくしたキーの範囲は、データを読めなくしたエントリで消す。消し方と、それより前のスナップショットからの読み取りは、スナップショットと範囲の削除にある。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
-hash = '8cef6cf379e8'
-text = '不要になる範囲は、次のとおりである。範囲は、キーの種類にある。'
+hash = 'df908a203be1'
+text = '消す範囲と、消すエントリは、次のとおりである。範囲は、キーの種類にある。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
-hash = '966ed9728bcd'
-text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。'
+hash = '28471c06d415'
+text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。削除をコミットしたエントリで消す。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
-hash = '61e633b5d77f'
+hash = '0891cb178dcf'
 later = 24
-text = '作り直しが入れ替えた、古い索引と古いユニーク制約のエントリ（キーの符号化の版）。'
+text = '作り直しが入れ替えた、古い索引と古いユニーク制約のエントリ（キーの符号化の版）。入れ替えたエントリで消す。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
-hash = '77d42a113141'
+hash = 'a104275da5ea'
 later = 21
-text = '失敗または強制終了した DDL のジョブが作っていた、索引とユニーク制約のエントリ（ジョブの種類）。'
+text = '失敗または強制終了した DDL のジョブが作っていた、索引とユニーク制約のエントリ（ジョブの種類）。ジョブの失敗または強制終了を記録したエントリで消す。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
-hash = '03e12ab5d324'
-text = '範囲を不要にしたエントリは、その範囲の記録を、`reclaim` のキーに書く。キーは、そのエントリの `LSN` である。そのため、記録は、範囲を不要にした変更と同じエントリで確定する。'
-
-[[item]]
-file = 'docs/design/schema-changes.ja.md'
-section = ['スキーマの変更', '削除', '領域の回収']
-kind = 'list_item'
-hash = '54bebb110448'
+hash = 'ea740cdf0007'
 not_a_rule = 'reason'
-text = '理由：削除と、回収する義務が、1 つのエントリにあるので、どちらも現れるか、どちらも現れないかになる（不変条件の TX-2）。'
+text = '範囲を、データを読めなくしたエントリより後で消す設計は、とらない。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
-hash = 'b8555d88db3c'
-text = 'リーダーは、記録の `LSN` より前のスナップショットがすべて解放された後に、範囲を消すエントリを生成する（レイヤ分離と「決定論的ステートマシン」境界）。このエントリは、範囲のキーと、記録のキーを、一緒に消す。'
-
-[[item]]
-file = 'docs/design/schema-changes.ja.md'
-section = ['スキーマの変更', '削除', '領域の回収']
-kind = 'list_item'
-hash = '0b03ead3530f'
+hash = '7a740e73ab32'
 not_a_rule = 'reason'
-text = '理由：古いスナップショットを持つトランザクションと `Query` は、削除の前の定義で、そのキーを読む。先に消すと、実行中のトランザクションから、行が消える。リーダーが生成したエントリで消すので、すべてのノードが、同じ位置で消す（不変条件の OP-3）。古いスナップショットを待つ規則は、Stream の回収と同じである（整合性・性能・運用を支える内部設計と周辺部品）。'
+text = '理由：後で消すには、消す範囲の記録と、それを消すエントリと、再起動とリーダーの交代の後に残った記録を扱う規則が要る。データを読めなくするエントリで消せば、そのどれも要らない。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
-hash = '0fbb0c6604fa'
-text = '待つ時間は、長くても、スナップショットを保持できる時間までである。その時間を過ぎたスナップショットは、使えなくなるためである。'
-
-[[item]]
-file = 'docs/design/schema-changes.ja.md'
-section = ['スキーマの変更', '削除', '領域の回収']
-kind = 'list_item'
-hash = '33d971a8cb38'
-text = '記録は、Table / State 層の状態なので、再起動、リーダーの交代、復元の後も残る。再起動の後と、リーダーが替わった後は、リーダーに、記録より前のスナップショットはない。そのため、リーダーは、残っている記録の範囲を消すエントリを生成する。バックアップから復元した DB も、同じである。'
-
-[[item]]
-file = 'docs/design/schema-changes.ja.md'
-section = ['スキーマの変更', '削除', '領域の回収']
-kind = 'list_item'
-hash = '2752bbb539be'
-text = '削除した列の値は、行の中にあり、範囲を持たない。そのため、列の削除が記録する範囲は、`AUTO_INCREMENT` の列のカウンタだけである。'
+hash = 'ea033e9cd3cd'
+text = '削除した列の値は、行の中にあり、範囲を持たない。そのため、列の削除が消す範囲は、`AUTO_INCREMENT` の列のカウンタだけである。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'
@@ -17046,6 +17138,20 @@ section = ['テナント', '`TRUNCATE` と `PURGE`']
 kind = 'list_item'
 hash = '9007a9b14590'
 text = 'テナント ID を指定したトランザクションの中で、別の値を指定した場合はエラー（`TENANT_MISMATCH`）とする。'
+
+[[item]]
+file = 'docs/design/tenants.ja.md'
+section = ['テナント', '`TRUNCATE` と `PURGE`']
+kind = 'list_item'
+hash = '457f920fcb57'
+text = '`TRUNCATE TABLE` と `PURGE TENANT` は、消すキーの範囲を、そのコミットのエントリで消す。消し方と、それより前のスナップショットからの読み取りは、スナップショットと範囲の削除にある。'
+
+[[item]]
+file = 'docs/design/tenants.ja.md'
+section = ['テナント', '`TRUNCATE` と `PURGE`']
+kind = 'list_item'
+hash = 'f7904acad060'
+text = '`PURGE TENANT` が消したデータは、すぐには、ディスクとバックアップから消えない。キーの範囲がディスクから消える時点は、スナップショットと範囲の削除にある。バックアップには、保持の期間（`--backup-retention`）の間、残る（バックアップと復元）。'
 
 [[item]]
 file = 'docs/design/tenants.ja.md'
