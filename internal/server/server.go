@@ -107,9 +107,14 @@ func serve(ctx context.Context, d Deps, reg *metrics.Registry, st *state, ln net
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 	hs := &http.Server{Handler: mux, Protocols: &protocols}
+	// The listener already accepts connections, so a client can connect
+	// before Serve runs. The server writes the line of server_started before
+	// Serve answers any request. So a client that gets an answer knows that
+	// the server already wrote that line, or counted it as a line that it
+	// could not write.
+	st.serving(ctx, ln.Addr().String())
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
-	st.serving(ctx, ln.Addr().String())
 
 	// Serve returns only after Shutdown or Close. Any other return, and any
 	// failure to stop, is a defect.
