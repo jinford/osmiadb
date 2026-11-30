@@ -7,6 +7,7 @@ import (
 
 	"github.com/cockroachdb/pebble/v2"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -53,13 +54,13 @@ func Open(fsys vfs.FS, dir string) (Store, error) {
 				s.fail(fmt.Errorf("the key-value store in %s failed to write its data in the background: %w", dir, err))
 			},
 			DataCorruption: func(info pebble.DataCorruptionInfo) {
-				s.fail(fmt.Errorf("the key-value store in %s found corrupted data in %s: %w", dir, info.Path, info.Details))
+				s.fail(diskerr.Corrupted(fmt.Errorf("the key-value store in %s found corrupted data in %s: %w", dir, info.Path, info.Details)))
 			},
 		},
 	}
 	db, err := pebble.Open(dir, opts)
 	if err != nil {
-		return nil, fmt.Errorf("open the key-value store in %s: %w", dir, err)
+		return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(err))
 	}
 	s.db = db
 	return s, nil
@@ -97,7 +98,7 @@ func (s *pebbleStore) get(k []byte) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("read a key of the key-value store in %s: %w", s.dir, err)
+		return nil, false, fmt.Errorf("read a key of the key-value store in %s: %w", s.dir, markCorruption(err))
 	}
 	value := clone(v)
 	if err := closer.Close(); err != nil {
@@ -126,14 +127,14 @@ func (s *pebbleStore) Scan(lower, upper []byte, fn func(key, value []byte) error
 	for valid := iter.First(); valid; valid = iter.Next() {
 		v, err := iter.ValueAndErr()
 		if err != nil {
-			return fmt.Errorf("scan the key-value store in %s: %w", s.dir, err)
+			return fmt.Errorf("scan the key-value store in %s: %w", s.dir, markCorruption(err))
 		}
 		if err := fn(iter.Key()[1:], v); err != nil {
 			return err
 		}
 	}
 	if err := iter.Error(); err != nil {
-		return fmt.Errorf("scan the key-value store in %s: %w", s.dir, err)
+		return fmt.Errorf("scan the key-value store in %s: %w", s.dir, markCorruption(err))
 	}
 	return nil
 }
@@ -219,6 +220,22 @@ func (s *pebbleStore) Close() error {
 	}
 	if cerr := s.db.Close(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("close the key-value store in %s: %w", s.dir, cerr))
+	}
+	// A job of Pebble in the background, such as the one that reads the
+	// stats of a new file of the tables, can break the store until Pebble
+	// closes.
+	if broken := s.broken.Load(); err == nil && broken != nil {
+		err = *broken
+	}
+	return err
+}
+
+// markCorruption marks err as corrupted data when Pebble found a checksum
+// or a structure in a file that does not match. A read with an I/O error has
+// its mark from pebbleFS already.
+func markCorruption(err error) error {
+	if pebble.IsCorruptionError(err) {
+		return diskerr.Corrupted(err)
 	}
 	return err
 }

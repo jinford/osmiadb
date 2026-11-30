@@ -52,8 +52,14 @@ type Life struct {
 	// entry in the middle, as a crash during the write does. The outcome of
 	// the entry is unknown in the history.
 	TornTail bool
-	// Disk holds the faults of the disk of the life. They need the
-	// test-only build.
+	// StateOnDisk says that the State Machine of the life keeps its two
+	// layers on the disk of the life, in a new directory of its own. Without
+	// it, the layers are in memory. At its end, the life closes the State
+	// Machine, which makes the layers durable, opens it again on the layers,
+	// and reads the state of the life from them.
+	StateOnDisk bool
+	// Disk holds the faults of the disk of the life: of the WAL, and of the
+	// layers of a life with StateOnDisk. They need the test-only build.
 	Disk []DiskFault
 	// Before changes the data directory dir before the life starts, as a
 	// fault of the disk does. It can be nil.
@@ -115,6 +121,9 @@ type childSpec struct {
 	Foreign  [][]byte    `json:"foreign,omitempty"`
 	TornTail bool        `json:"torn_tail,omitempty"`
 	Disk     []DiskFault `json:"disk,omitempty"`
+	// State is the directory of the layers of the State Machine, or "" for
+	// layers in memory.
+	State string `json:"state,omitempty"`
 	// History is the file of the history, which a life with Load writes
 	// when it ends or stops.
 	History string `json:"history"`
@@ -235,6 +244,9 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		spec := childSpec{
 			Seed: cfg.Seed, Data: dataDir, Load: life.Load, Foreign: life.Foreign, TornTail: life.TornTail, Disk: life.Disk,
 			History: historyPath, Out: filepath.Join(dir, fmt.Sprintf("life-%d.json", i)),
+		}
+		if life.StateOnDisk {
+			spec.State = filepath.Join(dir, fmt.Sprintf("state-%d", i))
 		}
 		stop, rec, err := runChild(ctx, dir, i, spec)
 		if err != nil {

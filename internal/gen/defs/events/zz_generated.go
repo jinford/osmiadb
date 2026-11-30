@@ -107,8 +107,10 @@ func AdminTokenCreated(path *string) Record {
 // When: The server could not read committed data correctly. After this line, the server stops.
 //
 // Message: "committed data could not be read correctly".
-func DataCorrupted() Record {
-	return Record{event: "data_corrupted", level: slog.LevelError, message: "committed data could not be read correctly"}
+//
+// Field error (string): what failed, where, and why.
+func DataCorrupted(error_ string) Record {
+	return Record{event: "data_corrupted", level: slog.LevelError, message: "committed data could not be read correctly", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
 }
 
 // WriteFailed returns a record of the event write_failed, at the level error.
@@ -116,8 +118,10 @@ func DataCorrupted() Record {
 // When: The server could not make a write durable on the disk. After this line, the server stops.
 //
 // Message: "write could not be made durable".
-func WriteFailed() Record {
-	return Record{event: "write_failed", level: slog.LevelError, message: "write could not be made durable"}
+//
+// Field error (string): what failed, where, and why.
+func WriteFailed(error_ string) Record {
+	return Record{event: "write_failed", level: slog.LevelError, message: "write could not be made durable", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
 }
 
 // BugDetected returns a record of the event bug_detected, at the level error.

@@ -47,12 +47,14 @@ events {
   level: LEVEL_ERROR
   message: "committed data could not be read correctly"
   description: "The server could not read committed data correctly. After this line, the server stops"
+  fields { name: "error" type: TYPE_STRING note: "what failed, where, and why" }
 }
 events {
   name: "write_failed"
   level: LEVEL_ERROR
   message: "write could not be made durable"
   description: "The server could not make a write durable on the disk. After this line, the server stops"
+  fields { name: "error" type: TYPE_STRING note: "what failed, where, and why" }
 }
 events {
   name: "bug_detected"

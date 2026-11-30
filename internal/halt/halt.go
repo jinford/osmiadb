@@ -17,7 +17,6 @@ package halt
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"sync"
 
 	"github.com/jinford/osmiadb/internal/gen/defs/events"
@@ -54,13 +53,8 @@ func (h *Halter) Stop(ctx context.Context, err error) error {
 	if h.stopped != nil {
 		return h.stopped
 	}
-	ctx = context.WithoutCancel(ctx)
 	r := Record(err)
-	if r.Event() != events.BugDetected("").Event() {
-		// The line of the case has no field for the details.
-		h.logger.Debug(ctx, "the cause of the stop", slog.String("error", err.Error()))
-	}
-	h.logger.Log(ctx, r)
+	h.logger.Log(context.WithoutCancel(ctx), r)
 	h.stopped = &Error{Event: r.Event(), err: err}
 	h.exit(serverexitcodes.Code1.Code())
 	return h.stopped
@@ -80,13 +74,13 @@ func (e *Error) Unwrap() error { return e.err }
 // Record returns the line of the case of err: data_corrupted for committed
 // data that could not be read correctly, write_failed for a write that could
 // not be made durable, and bug_detected for any other error, which is a
-// defect in the DB.
+// defect in the DB. The line has the message of err in the field error.
 func Record(err error) events.Record {
 	switch {
 	case corrupted(err):
-		return events.DataCorrupted()
+		return events.DataCorrupted(err.Error())
 	case errors.Is(err, loglayer.ErrWriteFailed):
-		return events.WriteFailed()
+		return events.WriteFailed(err.Error())
 	}
 	return events.BugDetected(err.Error())
 }
