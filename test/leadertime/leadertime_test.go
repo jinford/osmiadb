@@ -15,14 +15,11 @@ import (
 	"time"
 
 	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/loglayer/wal"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
-
-// waitLimit is the longest time that the test waits for the node.
-const waitLimit = 30 * time.Second
 
 // walDir is the directory of the WAL on the disk of the node.
 const walDir = "wal"
@@ -122,7 +119,7 @@ func TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts(t *testing.T) {
 type node struct {
 	log    *wal.Log
 	sm     *machine
-	run    *run
+	run    *logtest.Run
 	leader *clock.Leader
 	closed bool
 }
@@ -142,8 +139,8 @@ func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 	if err != nil {
 		t.Fatalf("open the state machine: %v", errors.Join(err, l.Close()))
 	}
-	n := &node{log: l, sm: &machine{m: m, changed: make(chan struct{})}}
-	n.run = startRun(t.Context(), l, n.sm)
+	n := &node{log: l, sm: &machine{m: m}}
+	n.run = logtest.Start(t.Context(), l, n.sm)
 	// A test that fails before it closes the node closes it here.
 	t.Cleanup(func() {
 		if !n.closed {
@@ -152,7 +149,7 @@ func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 			}
 		}
 	})
-	n.sm.wait(t, n.run, l.CommittedLSN())
+	n.waitApplied(t, l.CommittedLSN())
 	n.leader = clock.NewLeader(base, n.sm.leaderTime())
 	return n
 }
@@ -178,8 +175,17 @@ func (n *node) appendEntry(t *testing.T, i int) time.Time {
 	if err := n.log.WaitCommitted(t.Context(), lsn); err != nil {
 		t.Fatalf("wait for the commit of the entry at LSN %d: %v", lsn, err)
 	}
-	n.sm.wait(t, n.run, lsn)
+	n.waitApplied(t, lsn)
 	return at
+}
+
+// waitApplied waits until the State Machine applied the entries up to lsn.
+// It fails the test when Run returns before that, or after 30 seconds.
+func (n *node) waitApplied(t *testing.T, lsn statemachine.LSN) {
+	t.Helper()
+	if err := n.run.WaitApplied(t.Context(), lsn); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // close stops Run, and closes the State Machine and the WAL. It fails the
@@ -196,7 +202,7 @@ func (n *node) close(t *testing.T) {
 func (n *node) shutdown() error {
 	n.closed = true
 	var errs []error
-	if err := n.run.stop(); !errors.Is(err, context.Canceled) {
+	if err := n.run.Stop(); !errors.Is(err, context.Canceled) {
 		errs = append(errs, fmt.Errorf("Run returned %w after its context ended, want the error of the context", err))
 	}
 	if err := n.sm.m.Close(); err != nil {
@@ -217,8 +223,6 @@ type machine struct {
 	mu sync.Mutex
 	// times are the leader times of the applied entries, in LSN order.
 	times []time.Time
-	// changed is closed, and replaced, when the Machine applies an entry.
-	changed chan struct{}
 }
 
 func (s *machine) AppliedLSN() statemachine.LSN {
@@ -240,8 +244,6 @@ func (s *machine) Apply(lsn statemachine.LSN, data []byte) error {
 		return err
 	}
 	s.times = append(s.times, s.m.LeaderTime())
-	close(s.changed)
-	s.changed = make(chan struct{})
 	return nil
 }
 
@@ -257,51 +259,4 @@ func (s *machine) leaderTimes() []time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]time.Time(nil), s.times...)
-}
-
-// wait waits until the Machine applied the entries up to lsn. It fails the
-// test when Run returns first, or after waitLimit.
-func (s *machine) wait(t *testing.T, r *run, lsn statemachine.LSN) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
-	defer cancel()
-	for {
-		s.mu.Lock()
-		got, changed := s.m.AppliedLSN(), s.changed
-		s.mu.Unlock()
-		if got >= lsn {
-			return
-		}
-		select {
-		case <-changed:
-		case <-r.done:
-			t.Fatalf("Run returned %v before the state machine applied the entry at LSN %d; it applied the entries up to LSN %d", r.err, lsn, got)
-		case <-ctx.Done():
-			t.Fatalf("the state machine applied the entries up to LSN %d after %s, want up to LSN %d", got, waitLimit, lsn)
-		}
-	}
-}
-
-// run is one call of Run in its own goroutine.
-type run struct {
-	done chan struct{}
-	err  error
-	stop func() error
-}
-
-// startRun calls l.Run(ctx, sm) in a new goroutine. stop ends it, and
-// returns the error of Run.
-func startRun(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine) *run {
-	ctx, cancel := context.WithCancel(ctx)
-	r := &run{done: make(chan struct{})}
-	go func() {
-		defer close(r.done)
-		r.err = l.Run(ctx, sm)
-	}()
-	r.stop = sync.OnceValue(func() error {
-		cancel()
-		<-r.done
-		return r.err
-	})
-	return r
 }

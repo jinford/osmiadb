@@ -2,7 +2,6 @@ package wal
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
@@ -197,20 +197,11 @@ type collected struct {
 	entries [][]byte
 }
 
-// collector is a State Machine that keeps what Run passes to it, and tells
-// when it has the entries up to target.
+// collector is a State Machine that keeps what Run passes to it.
 type collector struct {
-	// target and reached do not change, so a goroutine that waits reads them
-	// without mu. reached is closed when the collector has the entries up to
-	// target.
-	target  statemachine.LSN
-	reached chan struct{}
-
 	mu      sync.Mutex
 	got     collected
 	applied statemachine.LSN
-	// isReached reports whether reached is closed.
-	isReached bool
 }
 
 func (c *collector) AppliedLSN() statemachine.LSN {
@@ -224,7 +215,6 @@ func (c *collector) Restore(s statemachine.Snapshot) error {
 	defer c.mu.Unlock()
 	c.got = collected{snapshot: statemachine.Snapshot{LSN: s.LSN, Data: bytes.Clone(s.Data)}}
 	c.applied = s.LSN
-	c.check()
 	return nil
 }
 
@@ -236,33 +226,7 @@ func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
 	}
 	c.got.entries = append(c.got.entries, bytes.Clone(data))
 	c.applied = lsn
-	c.check()
 	return nil
-}
-
-func (c *collector) check() {
-	if c.applied >= c.target && !c.isReached {
-		close(c.reached)
-		c.isReached = true
-	}
-}
-
-// TestCollectorTellsATargetReachedBeforeTheWait checks that a wait for
-// reached does not block when the collector got the entries up to its target
-// before the wait started. Run can pass every entry before tryCollect starts
-// to wait.
-func TestCollectorTellsATargetReachedBeforeTheWait(t *testing.T) {
-	c := &collector{target: 2, reached: make(chan struct{})}
-	for lsn := statemachine.LSN(1); lsn <= 3; lsn++ {
-		if err := c.Apply(lsn, payload(int(lsn))); err != nil {
-			t.Fatalf("Apply(%d): %v", lsn, err)
-		}
-	}
-	select {
-	case <-c.reached:
-	default:
-		t.Fatal("the collector has the entries up to LSN 3 and its target is LSN 2, and a wait for reached that starts now blocks")
-	}
 }
 
 // collect runs l with a new State Machine until it has every committed
@@ -276,24 +240,12 @@ func collect(t *testing.T, l *Log) collected {
 	return got
 }
 
-// tryCollect is collect, but it returns the error of Run.
+// tryCollect is collect, but it returns its error. The error of Run is in
+// its chain.
 func tryCollect(t *testing.T, l *Log) (collected, error) {
 	t.Helper()
-	c := &collector{target: l.CommittedLSN(), reached: make(chan struct{})}
-	if c.target == 0 {
-		return collected{}, nil
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- l.Run(ctx, c) }()
-	select {
-	case <-c.reached:
-		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) {
-			return collected{}, fmt.Errorf("Run returned %w after its context ended", err)
-		}
-	case err := <-done:
+	c := &collector{}
+	if err := logtest.RunTo(t.Context(), l, c, l.CommittedLSN()); err != nil {
 		return collected{}, err
 	}
 	c.mu.Lock()

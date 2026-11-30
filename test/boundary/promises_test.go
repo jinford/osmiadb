@@ -25,7 +25,7 @@ func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 			}
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, 5)
+			ru.wait(t, 5)
 			ru.stopCanceled(t)
 			r.checkEvents(t, appliedFrom(1, payloads(1, 5)))
 		})
@@ -72,7 +72,7 @@ func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 			}
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, statemachine.LSN(len(want)))
+			ru.wait(t, statemachine.LSN(len(want)))
 			ru.stopCanceled(t)
 			r.checkEvents(t, appliedFrom(1, want))
 		})
@@ -96,7 +96,7 @@ func TestKeepsCommittedEntries(t *testing.T) {
 			}
 			first := newRecorder(t, l, 0)
 			ru := start(t, l, first)
-			first.wait(t, ru, 4)
+			ru.wait(t, 4)
 			ru.stopCanceled(t)
 			first.checkEvents(t, appliedFrom(1, payloads(1, 4)))
 
@@ -105,7 +105,7 @@ func TestKeepsCommittedEntries(t *testing.T) {
 			appendCommitted(t, l, payloads(5, 6)...)
 			second := newRecorder(t, l, 0)
 			ru = start(t, l, second)
-			second.wait(t, ru, 6)
+			ru.wait(t, 6)
 			ru.stopCanceled(t)
 			second.checkEvents(t, appliedFrom(1, payloads(1, 6)))
 		})
@@ -125,7 +125,7 @@ func TestKeepsCommittedEntries(t *testing.T) {
 			}
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, 5)
+			ru.wait(t, 5)
 			ru.stopCanceled(t)
 			r.checkEvents(t, appliedFrom(1, payloads(1, 5)))
 		})
@@ -164,7 +164,7 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 			}
 			wg.Wait()
 			last := statemachine.LSN(3 + callers*each)
-			r.wait(t, ru, last)
+			ru.wait(t, last)
 			ru.stopCanceled(t)
 			entries := payloads(1, 3)
 			for lsn := statemachine.LSN(4); lsn <= last; lsn++ {
@@ -192,7 +192,7 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 			}
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, 1)
+			ru.wait(t, 1)
 			ru.stopCanceled(t)
 			r.checkEvents(t, appliedFrom(1, payloads(1, 1)))
 		})
@@ -214,12 +214,12 @@ func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
 		first := newRecorder(t, l, 0)
 		ru := start(t, l, first)
 		appendCommitted(t, l, payloads(1, 6)...)
-		first.wait(t, ru, 6)
+		ru.wait(t, 6)
 		if err := l.SaveSnapshot(snap); err != nil {
 			t.Fatalf("SaveSnapshot: %v", err)
 		}
 		appendCommitted(t, l, payloads(7, 8)...)
-		first.wait(t, ru, 8)
+		ru.wait(t, 8)
 		ru.stopCanceled(t)
 		first.checkEvents(t, appliedFrom(1, payloads(1, 8)))
 		return l
@@ -245,11 +245,11 @@ func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
 				l := setup(t, ll)
 				r := newRecorder(t, l, c.applied)
 				ru := start(t, l, r)
-				r.wait(t, ru, 8)
+				ru.wait(t, 8)
 				// An entry that commits after the start passes after the
 				// others.
 				appendCommitted(t, l, payload(9))
-				r.wait(t, ru, 9)
+				ru.wait(t, 9)
 				ru.stopCanceled(t)
 				r.checkEvents(t, slices.Concat(c.want, []event{applied(9, payload(9))}))
 			})
@@ -262,7 +262,7 @@ func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
 			l := ll.restart(t, setup(t, ll))
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, 8)
+			ru.wait(t, 8)
 			ru.stopCanceled(t)
 			r.checkEvents(t, fromSnapshot)
 		})
@@ -303,7 +303,7 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			// the snapshot at LSN 2, and the entry after it.
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, 3)
+			ru.wait(t, 3)
 			ru.stopCanceled(t)
 			r.checkEvents(t, []event{restored(2, nil), applied(3, payload(3))})
 		})
@@ -313,7 +313,7 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			appendCommitted(t, l, payload(1))
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, 1)
+			ru.wait(t, 1)
 			err := l.Run(t.Context(), newRecorder(t, l, 0))
 			if err == nil || errors.Is(err, loglayer.ErrClosed) {
 				t.Errorf("the second Run returned %v, want an error that is not ErrClosed", err)
@@ -333,7 +333,7 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			// The state machine did not apply the entry at LSN 2, so the
 			// next Run passes it again.
 			ru := start(t, l, r)
-			r.wait(t, ru, 3)
+			ru.wait(t, 3)
 			ru.stopCanceled(t)
 			r.checkEvents(t, appliedFrom(1, payloads(1, 3)))
 		})
@@ -352,11 +352,11 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			appendCommitted(t, l, payload(1))
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			r.wait(t, ru, 1)
+			ru.wait(t, 1)
 			if err := l.Close(); err != nil {
 				t.Fatalf("Close: %v", err)
 			}
-			if err := ru.returned(t); !errors.Is(err, loglayer.ErrClosed) {
+			if err := ru.Wait(t.Context()); !errors.Is(err, loglayer.ErrClosed) {
 				t.Errorf("the Run at Close returned %v, want ErrClosed", err)
 			}
 			if lsn, err := l.Append(t.Context(), payload(2)); !errors.Is(err, loglayer.ErrClosed) {
