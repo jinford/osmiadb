@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -22,15 +23,21 @@ type process struct {
 	dir  string
 	proc *os.Process
 
-	// exited is closed when the process has exited and its stderr has been
-	// read to the end. state and err are set before it is closed.
+	// exited is closed when the process has exited and its stdout and its
+	// stderr have been read to the end. state and err are set before it is
+	// closed.
 	exited chan struct{}
 	state  *os.ProcessState
 	err    error
 
-	mu     sync.Mutex
-	stdout []outputLine
-	stderr []outputLine
+	// mu guards the fields below. changed tells the waits of awaitLines that
+	// the process wrote a line, or that it exited.
+	mu      sync.Mutex
+	changed *sync.Cond
+	stdout  []outputLine
+	stderr  []outputLine
+	// gone says that exited is closed.
+	gone bool
 }
 
 // outputLine is one line that a process wrote to stdout or stderr.
@@ -66,16 +73,32 @@ func startOsmiaTest(t *testing.T, args, env []string) *process {
 // behavior. When the test ends, the process is killed if it still runs.
 func startProgram(t *testing.T, path string, args, env []string) *process {
 	t.Helper()
+	return startProgramTo(t, path, args, env, nil)
+}
+
+// startProgramTo starts the program as startProgram does. When out is not
+// nil, the process writes its stdout to the file out, and the test gets no
+// line of its stdout.
+func startProgramTo(t *testing.T, path string, args, env []string, out *os.File) *process {
+	t.Helper()
 	// The directory is removed by a cleanup that t.TempDir registers here.
 	// Cleanups run in reverse order, so the process stops before that.
 	p := &process{dir: t.TempDir(), exited: make(chan struct{})}
+	p.changed = sync.NewCond(&p.mu)
 	cmd := exec.Command(path, args...)
 	cmd.Dir = p.dir
 	// A nil Env inherits the environment of the test run. An empty one does not.
 	cmd.Env = append([]string{}, env...)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("connect to the stdout of %s: %v", path, err)
+	// The helper reads no stdout of a process that writes to out.
+	var stdout io.Reader = strings.NewReader("")
+	if out != nil {
+		cmd.Stdout = out
+	} else {
+		pipe, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatalf("connect to the stdout of %s: %v", path, err)
+		}
+		stdout = pipe
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -106,7 +129,11 @@ func (p *process) collect(cmd *exec.Cmd, stdout, stderr io.Reader) {
 	}
 	p.state = cmd.ProcessState
 	p.err = errors.Join(readErr, waitErr)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.gone = true
 	close(p.exited)
+	p.changed.Broadcast()
 }
 
 // read reads r line by line until it ends, and adds each line to lines.
@@ -126,14 +153,64 @@ func (p *process) read(r io.Reader, lines *[]outputLine, name string) error {
 	}
 }
 
+// addLine adds the line b to lines, and tells the waits of awaitLines.
 func (p *process) addLine(lines *[]outputLine, b []byte) {
+	l := decodeLine(b)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	*lines = append(*lines, l)
+	p.changed.Broadcast()
+}
+
+// decodeLine returns the line b of the output of a process.
+func decodeLine(b []byte) outputLine {
 	l := outputLine{text: string(b)}
 	if err := json.Unmarshal(b, &l.fields); err != nil {
 		l.fields = nil
 	}
+	return l
+}
+
+// await waits until done reports true for the log lines that the process
+// has written, and returns these lines. It fails the test when the process
+// exits and done reports false for all of its log lines. what says what the
+// test waits for.
+func (p *process) await(t *testing.T, what string, done func(lines []outputLine) bool) []outputLine {
+	t.Helper()
+	lines, ok := p.awaitLines(done)
+	if !ok {
+		t.Fatalf("the process exited with %d before %s: %q", p.wait(t), what, lines)
+	}
+	return lines
+}
+
+// awaitLines waits until done reports true for the log lines that the
+// process has written, and returns these lines and true. It returns every log
+// line of the process and false when the process has exited and done reports
+// false for them.
+//
+// awaitLines calls done again after each line that the process writes, and
+// after the process exits. It does not sleep between the calls. After the
+// exit, it has every line of the process, and it calls done for them before
+// it reports the exit. So it does not report the exit of a process that wrote
+// the line and exited at once.
+//
+// done runs with the lock of the process held, so it must not call a method
+// of the process.
+func (p *process) awaitLines(done func(lines []outputLine) bool) ([]outputLine, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	*lines = append(*lines, l)
+	for {
+		// osmia writes its log to stdout.
+		lines := slices.Clone(p.stdout)
+		if done(lines) {
+			return lines, true
+		}
+		if p.gone {
+			return lines, false
+		}
+		p.changed.Wait()
+	}
 }
 
 // wait waits for the process to exit, and returns its exit code. The exit code

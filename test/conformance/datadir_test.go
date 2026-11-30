@@ -12,26 +12,12 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
-// startDiskServer starts the osmia binary without --in-memory, on a free port
-// of 127.0.0.1, with args and env. It returns when the port accepts
-// connections. When the test ends, it stops the server with SIGTERM, and
-// fails the test when the server does not exit with 0.
+// startDiskServer starts the osmia binary without --in-memory, on a port of
+// 127.0.0.1 that the operating system chooses, with args and env. See
+// awaitServer.
 func startDiskServer(t *testing.T, args, env []string) *osmiaServer {
 	t.Helper()
-	addr := freeAddress(t)
-	s := &osmiaServer{addr: addr, p: startOsmia(t, append([]string{"--listen", addr}, args...), env)}
-	t.Cleanup(func() {
-		select {
-		case <-s.p.exited:
-			return
-		default:
-		}
-		if code := s.stop(t); code != 0 {
-			t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
-		}
-	})
-	s.waitForPort(t)
-	return s
+	return awaitServer(t, startOsmia(t, append([]string{"--listen", listenAnyPort}, args...), env))
 }
 
 // stopDiskServer stops the server s with SIGTERM. It fails the test when the
@@ -96,7 +82,7 @@ func TestDataDirNamesTheDirectory(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(first.p.dir, "osmia-data")); err == nil {
 				t.Errorf("the server made the default data directory, also with %s", dir)
 			}
-			configRefused(t, append([]string{"--listen", freeAddress(t)}, args...), env)
+			configRefused(t, append([]string{"--listen", listenAnyPort}, args...), env)
 			stopDiskServer(t, first)
 
 			second := startDiskServer(t, args, env)
@@ -113,7 +99,7 @@ func TestDataDirRefusesAFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 		t.Fatalf("write the file: %v", err)
 	}
-	configRefused(t, []string{"--listen", freeAddress(t), "--data-dir", path}, nil)
+	configRefused(t, []string{"--listen", listenAnyPort, "--data-dir", path}, nil)
 	t.Logf("covers server_flag --data-dir")
 }
 

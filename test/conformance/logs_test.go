@@ -1,7 +1,7 @@
 package conformance
 
 import (
-	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -161,33 +161,21 @@ func checkLogLine(t *testing.T, defined map[string]logEvent, l outputLine) {
 	}
 }
 
-// awaitLogLines returns the log lines of p once n of them match, or fails
-// the test when p exits first.
+// awaitLogLines returns the log lines of p that match, once n of them match.
+// It fails the test when p exits and fewer than n of its log lines match.
 func awaitLogLines(t *testing.T, p *process, n int, match func(outputLine) bool) []outputLine {
 	t.Helper()
-	for {
-		lines := p.logLines()
-		var got []outputLine
+	var got []outputLine
+	p.await(t, fmt.Sprintf("%d matching log lines", n), func(lines []outputLine) bool {
+		got = nil
 		for _, l := range lines {
 			if match(l) {
 				got = append(got, l)
 			}
 		}
-		if len(got) >= n {
-			return got
-		}
-		pause, cancel := context.WithTimeout(t.Context(), retryPause)
-		select {
-		case <-p.exited:
-			cancel()
-			t.Fatalf("osmia exited before it wrote %d matching log lines: %q", n, lines)
-		case <-pause.Done():
-			cancel()
-		}
-		if t.Context().Err() != nil {
-			t.Fatalf("osmia did not write %d matching log lines: %q", n, lines)
-		}
-	}
+		return len(got) >= n
+	})
+	return got
 }
 
 // eventLine reports whether l is a line of the event name.
@@ -225,9 +213,13 @@ func TestLogLinesHaveTheShapeOfTheEventsDefinition(t *testing.T) {
 }
 
 func TestLogMessageIsFixedForEachEvent(t *testing.T) {
-	var first, second *osmiaServer
-	first = startServer(t)
-	second = startServer(t, "--log-level", "warn")
+	first := startServer(t)
+	// A server at the level warn writes no line of server_started. It writes
+	// the line of in_memory_mode when it has started.
+	second := &osmiaServer{p: startOsmia(t, []string{"--in-memory", "--listen", listenAnyPort, "--log-level", "warn"}, nil)}
+	second.p.await(t, "the log line of in_memory_mode", func(lines []outputLine) bool {
+		return slices.ContainsFunc(lines, eventLine("in_memory_mode"))
+	})
 	for _, s := range []*osmiaServer{first, second} {
 		if code := s.stop(t); code != 0 {
 			t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
@@ -303,20 +295,18 @@ func TestStartupLineHasTheEffectiveSettings(t *testing.T) {
 	// Each setting comes from a different source: --in-memory and --config
 	// from the flags, --listen from the environment, and --log-level from the
 	// configuration file.
-	addr := freeAddress(t)
 	file := filepath.Join(t.TempDir(), "osmia.toml")
 	if err := os.WriteFile(file, []byte("log-level = \"debug\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	s := &osmiaServer{addr: addr, p: startOsmia(t, []string{"--in-memory", "--config", file}, []string{"OSMIA_LISTEN=" + addr})}
-	s.waitForPort(t)
+	s := awaitServer(t, startOsmia(t, []string{"--in-memory", "--config", file}, []string{"OSMIA_LISTEN=" + listenAnyPort}))
 	lines := awaitLogLines(t, s.p, 1, eventLine("server_started"))
 	settings, ok := lines[0].fields["settings"].(map[string]any)
 	if !ok {
 		t.Fatalf("the line of server_started has no object settings: %q", lines[0].text)
 	}
 	t.Logf("covers event server_started")
-	want := map[string]any{"config": file, "listen": addr, "in_memory": true, "log_level": "debug"}
+	want := map[string]any{"config": file, "listen": listenAnyPort, "in_memory": true, "log_level": "debug"}
 	for k, v := range want {
 		if settings[k] != v {
 			t.Errorf("settings has %s = %v, want %v", k, settings[k], v)

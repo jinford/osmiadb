@@ -2,7 +2,6 @@ package conformance
 
 import (
 	"bufio"
-	"context"
 	"net"
 	"net/http"
 	"slices"
@@ -50,22 +49,17 @@ func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
 	if err := s.p.proc.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("send SIGTERM to osmia: %v", err)
 	}
-	shutdownWaitFor(t, s.p, "a log line of server_stopping", func() bool {
-		return slices.ContainsFunc(s.p.logLines(), func(l outputLine) bool { return l.fields["event"] == "server_stopping" })
+	s.p.await(t, "the log line of server_stopping", func(lines []outputLine) bool {
+		return slices.ContainsFunc(lines, eventLine("server_stopping"))
 	})
 	t.Logf("covers event server_stopping")
 
-	// The server refuses a new connection while a request is in progress.
-	shutdownWaitFor(t, s.p, "the refusal of a new connection", func() bool {
-		conn, err := d.DialContext(t.Context(), "tcp", s.addr)
-		if err != nil {
-			return true
-		}
-		if err := conn.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return false
-	})
+	// The server refuses a new connection while a request is in progress. It
+	// writes no line when it begins to refuse, so the test connects again and
+	// again, without a pause, until the server refuses.
+	for refused := false; !refused; {
+		refused = !connects(t, s.addr)
+	}
 	for _, e := range entryPoints {
 		if got := newClient(t, s, e).getServerInfo(t); got.code != connect.CodeUnavailable {
 			t.Errorf("GetServerInfo over %s after SIGTERM = %+v, want UNAVAILABLE", e, got)
@@ -109,21 +103,13 @@ func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
 }
 
 func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
-	busy, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen on a free port: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := busy.Close(); err != nil {
-			t.Error(err)
-		}
-	})
+	taken := takenAddress(t)
 	for _, tc := range []struct {
 		name string
 		args []string
 	}{
 		{"unknown flag", []string{"--in-memory", badFlag}},
-		{"port in use", []string{"--in-memory", "--listen", busy.Addr().String()}},
+		{"port in use", []string{"--in-memory", "--listen", taken}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := startOsmia(t, tc.args, nil)
@@ -151,8 +137,7 @@ func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
 
 func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
 	ln, path := listenControl(t)
-	addr := freeAddress(t)
-	p := startOsmiaTest(t, []string{"--in-memory", "--listen", addr}, []string{controlEnv + "=" + path})
+	p := startOsmiaTest(t, []string{"--in-memory", "--listen", listenAnyPort}, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
@@ -198,35 +183,17 @@ func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
 	}
 	t.Logf("covers event bug_detected")
 
-	// The server does not start again by itself.
-	var d net.Dialer
-	if c, err := d.DialContext(t.Context(), "tcp", addr); err == nil {
-		t.Errorf("%s accepts connections after osmia stopped", addr)
-		if err := c.Close(); err != nil {
-			t.Error(err)
-		}
+	// The server does not start again by itself. The server listened before
+	// it found the defect, and the line of server_started has its address.
+	i := slices.IndexFunc(lines, eventLine("server_started"))
+	if i < 0 {
+		t.Fatalf("osmia wrote no line of server_started before it stopped itself: %q", lines)
 	}
-}
-
-// shutdownWaitFor returns when done reports true. It fails the test when the
-// process p exits and done still reports false, or when the test runs out of time. what says what
-// the test waits for.
-func shutdownWaitFor(t *testing.T, p *process, what string, done func() bool) {
-	t.Helper()
-	for !done() {
-		pause, cancel := context.WithTimeout(t.Context(), retryPause)
-		select {
-		case <-p.exited:
-			cancel()
-			if done() {
-				return
-			}
-			t.Fatalf("osmia exited with %d before %s", p.wait(t), what)
-		case <-pause.Done():
-			cancel()
-		}
-		if t.Context().Err() != nil {
-			t.Fatalf("no %s", what)
-		}
+	addr, _ := lines[i].fields["address"].(string)
+	if addr == "" {
+		t.Fatalf("the line of server_started has no address: %s", lines[i].text)
+	}
+	if connects(t, addr) {
+		t.Errorf("%s accepts connections after osmia stopped", addr)
 	}
 }

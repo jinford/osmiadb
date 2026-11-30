@@ -69,7 +69,7 @@ func TestStopsWithDataCorruptedWhenACommittedFrameDoesNotMatchItsChecksum(t *tes
 	writeWAL(t, dir, checkpointEntries(t, 30))
 	flipCommittedByte(t, dir)
 	for i := range 2 {
-		p := startOsmia(t, []string{"--listen", freeAddress(t), "--data-dir", dir}, nil)
+		p := startOsmia(t, []string{"--listen", listenAnyPort, "--data-dir", dir}, nil)
 		wantStopLine(t, p, "data_corrupted")
 		if t.Failed() {
 			t.Fatalf("start %d", i+1)

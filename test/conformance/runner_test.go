@@ -192,6 +192,75 @@ func TestRunnerProcessCollectsStderrLines(t *testing.T) {
 	}
 }
 
+// TestRunnerProcessAwaitsLogLines checks the wait for log lines with a child
+// that writes to stdout, where osmia writes its log.
+func TestRunnerProcessAwaitsLogLines(t *testing.T) {
+	const (
+		ready = `{"event":"ready"}`
+		other = `{"event":"other"}`
+
+		readyAndExit  = "the line and an exit"
+		otherAndExit  = "another line and an exit"
+		readyAndNoEnd = "the line and no exit"
+	)
+	if runsAsChild(t) {
+		line, code := ready, 0
+		if flag.Arg(0) == otherAndExit {
+			line, code = other, 3
+		}
+		if _, err := os.Stdout.WriteString(line + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		if flag.Arg(0) == readyAndNoEnd {
+			// Wait for a signal that never comes, until the parent kills the
+			// child.
+			c := make(chan os.Signal, 1)
+			signal.Notify(c, os.Interrupt)
+			<-c
+		}
+		// syscall.Exit skips the exit hooks of the test binary, and the lines
+		// that the test binary writes to stdout when a test ends.
+		syscall.Exit(code)
+	}
+
+	path, argv, env := childCommand(t)
+	isReady := func(lines []outputLine) bool { return slices.ContainsFunc(lines, eventLine("ready")) }
+	t.Run("the line of a process that has exited", func(t *testing.T) {
+		p := startProgram(t, path, append(slices.Clone(argv), readyAndExit), env)
+		if code := p.wait(t); code != 0 {
+			t.Fatalf("child exited with %d, want 0", code)
+		}
+		// The process wrote the line, and it has exited. The wait must take
+		// the line, and must not report the exit.
+		lines, ok := p.awaitLines(isReady)
+		if !ok || len(lines) != 1 || lines[0].text != ready {
+			t.Errorf("awaitLines = %q, %t, want the line %s and true", lines, ok, ready)
+		}
+	})
+	t.Run("a process that exits without the line", func(t *testing.T) {
+		p := startProgram(t, path, append(slices.Clone(argv), otherAndExit), env)
+		lines, ok := p.awaitLines(isReady)
+		if ok || len(lines) != 1 || lines[0].text != other {
+			t.Errorf("awaitLines = %q, %t, want every line of the child and false", lines, ok)
+		}
+		if code := p.wait(t); code != 3 {
+			t.Errorf("child exited with %d, want 3", code)
+		}
+	})
+	t.Run("the line of a process that still runs", func(t *testing.T) {
+		p := startProgram(t, path, append(slices.Clone(argv), readyAndNoEnd), env)
+		lines, ok := p.awaitLines(isReady)
+		if !ok || len(lines) != 1 || lines[0].text != ready {
+			t.Errorf("awaitLines = %q, %t, want the line %s and true", lines, ok, ready)
+		}
+		select {
+		case <-p.exited:
+			t.Errorf("the child exited with %d, want a child that still runs", p.wait(t))
+		default:
+		}
+	})
+}
+
 func TestRunnerProcessStopsWhenTestEnds(t *testing.T) {
 	if runsAsChild(t) {
 		// Wait for a signal that never comes, until the parent kills the child.

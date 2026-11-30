@@ -1,17 +1,12 @@
 package conformance
 
 import (
-	"context"
-	"errors"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -208,6 +203,14 @@ func TestEndpointsMetricsHaveNoTenantLabel(t *testing.T) {
 	t.Logf("covers endpoint /metrics")
 }
 
+// The server counts the log lines that it cannot write. It answers no request
+// before it tried to write the line of server_started, so the first answer of
+// /metrics has that line in the count.
+//
+// The other tests wait for the line of server_started before they connect.
+// This test does not: it connects as early as the server accepts a
+// connection. So it also finds a server that answers before it tried to write
+// the line.
 func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 	// /dev/full fails every write, so the server cannot write any log line.
 	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
@@ -219,45 +222,22 @@ func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 			t.Errorf("close /dev/full: %v", err)
 		}
 	})
-	addr := freeAddress(t)
-	cmd := exec.Command(osmiaPath(t), "--in-memory", "--listen", addr)
-	cmd.Dir = t.TempDir()
-	cmd.Env = []string{}
-	cmd.Stdout = full
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start osmia: %v", err)
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	t.Cleanup(func() {
-		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			t.Errorf("send SIGTERM to osmia: %v", err)
-		}
-		if werr := <-exited; werr != nil {
-			if _, ok := errors.AsType[*exec.ExitError](werr); !ok {
-				t.Errorf("wait for osmia: %v", werr)
-			}
-		}
-	})
+	// The test cannot read a line of the server, so it cannot learn a port
+	// that the operating system chose. The server listens on its default
+	// address.
+	p := startProgramTo(t, osmiaPath(t), []string{"--in-memory"}, nil, full)
 
-	var d net.Dialer
-	for {
-		conn, err := d.DialContext(t.Context(), "tcp", addr)
-		if err == nil {
-			if err := conn.Close(); err != nil {
-				t.Fatalf("close the connection to %s: %v", addr, err)
-			}
-			break
-		}
-		pause, cancel := context.WithTimeout(t.Context(), retryPause)
-		<-pause.Done()
-		cancel()
-		if t.Context().Err() != nil {
-			t.Fatalf("%s did not accept a connection: %v", addr, err)
+	// The test tries to connect again and again, without a pause. So its
+	// request reaches the server as early as the server takes one.
+	for !connects(t, defaultAddress) {
+		select {
+		case <-p.exited:
+			t.Fatalf("osmia exited with %d before it listened on %s", p.wait(t), defaultAddress)
+		default:
 		}
 	}
 
-	families := endpointsScrape(t, &osmiaServer{addr: addr})
+	families := endpointsScrape(t, &osmiaServer{addr: defaultAddress})
 	failures := families["osmia_log_write_failures_total"].GetMetric()
 	// The server could not write at least the line of server_started.
 	if len(failures) != 1 || failures[0].GetCounter().GetValue() < 1 {
@@ -269,7 +249,7 @@ func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 func TestEndpointsListenOnlyOnLoopback(t *testing.T) {
 	for _, host := range []string{"0.0.0.0", "", "[::]"} {
 		t.Run("host="+host, func(t *testing.T) {
-			addr := host + ":" + strings.TrimPrefix(freeAddress(t), "127.0.0.1:")
+			addr := host + ":0"
 			p := startOsmia(t, []string{"--in-memory", "--listen", addr}, nil)
 			if code := p.wait(t); code != 2 {
 				t.Errorf("osmia --listen %s exited with %d, want 2", addr, code)

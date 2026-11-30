@@ -304,12 +304,7 @@ func TestErrorsMessageDoesNotDependOnTheLanguage(t *testing.T) {
 // environment env.
 func startServerWithEnv(t *testing.T, env []string) *osmiaServer {
 	t.Helper()
-	addr := freeAddress(t)
-	s := &osmiaServer{addr: addr}
-	s.p = startOsmia(t, []string{"--in-memory", "--listen", addr}, env)
-	stopAtCleanup(t, s)
-	s.waitForPort(t)
-	return s
+	return awaitServer(t, startOsmia(t, []string{"--in-memory", "--listen", listenAnyPort}, env))
 }
 
 // startServerWithDefect starts the test-only osmia binary as startServer
@@ -319,10 +314,8 @@ func startServerWithEnv(t *testing.T, env []string) *osmiaServer {
 func startServerWithDefect(t *testing.T, defect string) (*osmiaServer, func(req string)) {
 	t.Helper()
 	ln, path := listenControl(t)
-	addr := freeAddress(t)
-	s := &osmiaServer{addr: addr}
-	s.p = startOsmiaTest(t, []string{"--in-memory", "--listen", addr}, []string{controlEnv + "=" + path})
-	conn := acceptFrom(t, ln, s.p)
+	p := startOsmiaTest(t, []string{"--in-memory", "--listen", listenAnyPort}, []string{controlEnv + "=" + path})
+	conn := acceptFrom(t, ln, p)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
 			t.Error(err)
@@ -347,21 +340,5 @@ func startServerWithDefect(t *testing.T, defect string) (*osmiaServer, func(req 
 	}
 	control(`{"op":"defect","name":"` + defect + `","on":true}`)
 	control(`{"op":"resume"}`)
-	stopAtCleanup(t, s)
-	s.waitForPort(t)
-	return s, control
-}
-
-// stopAtCleanup stops s with SIGTERM when the test ends, as startServer does.
-func stopAtCleanup(t *testing.T, s *osmiaServer) {
-	t.Cleanup(func() {
-		select {
-		case <-s.p.exited:
-			return
-		default:
-		}
-		if code := s.stop(t); code != 0 {
-			t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
-		}
-	})
+	return awaitServer(t, p), control
 }
