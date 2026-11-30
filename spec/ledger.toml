@@ -10625,9 +10625,57 @@ text = '移行の間も、読み書きは止めない。finalize は、移行の
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '5d25b875604e'
+hash = '9aae6e459065'
 later = 24
-text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。スナップショットに入り、WAL から再生される。'
+text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。Table / State 層の `cluster_state` のキーに持つ（キーの種類）。そのため、スナップショットと状態の要約に入り（バックアップ・復旧・スナップショット統一）、WAL から再生される。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '7d629fe0725c'
+not_a_rule = 'reason'
+text = '理由：finalize の後に、書くフォーマットがノードによって違うと、同じ WAL から違う状態ができ、OP-3 を破る。Log Layer が 1 つの `LSN` に並べる状態に置くと、すべてのノードが、同じ位置で切り替わる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'f47157e5aa99'
+later = 24
+text = 'これとは別に、ディスクにあるファイルのバイト列がどのフォーマットかは、ノードごとの事実である。WAL のセグメント、スナップショットのファイル、`checkpoint.meta` は、それぞれ、自分のフォーマットの版をヘッダに持つ。ノードは、各ファイルを、そのヘッダの版で読む。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '9d407d297a8c'
+not_a_rule = 'reason'
+text = '理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、Pebble を開く前に行う。そのため、この版は、Pebble の外に持つ。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '32ea585371c0'
+later = 24
+text = 'ノードは、新しく作るファイルを、`cluster_state` のフォーマットで書く。ファイルのヘッダの版と `cluster_state` が違う場合は、次のとおりである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '6a36a63a7c03'
+later = 24
+text = 'ヘッダの版が古い場合は、finalize の前に書いたファイルである。ノードは、そのファイルを、ヘッダの版で読み続ける。古いフォーマットの WAL のセグメントは、チェックポイントの後に消すことで、なくなる。古いフォーマットの `checkpoint.meta` は、次のチェックポイントで書き直すことで、なくなる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'c5ba4a17ac6f'
+later = 24
+text = 'スナップショットから始めるノードと、復元するノードは、スナップショットの `cluster_state` のフォーマットで、ファイルを書く。finalize の前のスナップショットでは、古いフォーマットである。それより新しいフォーマットのファイルは、受け取った状態の一部ではないので、残さない。そのため、finalize のエントリより前の時点へ復元したデータディレクトリでは、古いバイナリも起動できる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'

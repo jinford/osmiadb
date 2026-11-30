@@ -60,7 +60,8 @@ var (
 	Issuer         = Kind{f: fields{name: "issuer", tag: "\x10", end: "\x11"}}
 	TokenHash      = Kind{f: fields{name: "token_hash", tag: "\x11", end: "\x12"}}
 	Reclaim        = Kind{f: fields{name: "reclaim", tag: "\x12", end: "\x13"}}
+	ClusterState   = Kind{f: fields{name: "cluster_state", tag: "\x13", end: "\x14"}}
 )
 
 // kinds are the kinds of the list, in its order.
-var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, Reclaim}
+var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, Reclaim, ClusterState}
