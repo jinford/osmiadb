@@ -81,7 +81,7 @@ func (v MetricNodes) String() string {
 
 // The items of the list, in the order of the list.
 var (
-	OsmiaBuildInfo                            = Item{f: fields{Name: "osmia_build_info", Type: MetricTypeGauge, Labels: []string{"version"}, Description: "Always 1", Nodes: MetricNodesAll}}
+	OsmiaBuildInfo                            = Item{f: fields{Name: "osmia_build_info", Type: MetricTypeGauge, Labels: []string{"version", "commit", "go_version"}, Description: "Always 1. The labels describe the build of the binary", Nodes: MetricNodesAll}}
 	OsmiaLogWriteFailuresTotal                = Item{f: fields{Name: "osmia_log_write_failures_total", Type: MetricTypeCounter, Labels: nil, Description: "The number of log lines that the server could not write", Nodes: MetricNodesAll}}
 	OsmiaDiskFreeBytes                        = Item{f: fields{Name: "osmia_disk_free_bytes", Type: MetricTypeGauge, Labels: nil, Description: "The free space of the data directory", Nodes: MetricNodesAll}}
 	OsmiaDiskWriteStopBytes                   = Item{f: fields{Name: "osmia_disk_write_stop_bytes", Type: MetricTypeGauge, Labels: nil, Description: "The threshold at which the server refuses writes", Nodes: MetricNodesAll}}
@@ -124,4 +124,12 @@ var (
 	OsmiaConsumerDeadLetterDroppedEventsTotal = Item{f: fields{Name: "osmia_consumer_dead_letter_dropped_events_total", Type: MetricTypeCounter, Labels: []string{"schema_name", "consumer_name"}, Description: "The number of events that were deleted from the DLQ automatically", Nodes: MetricNodesLeader}}
 	OsmiaConsumerRedrivenEventsTotal          = Item{f: fields{Name: "osmia_consumer_redriven_events_total", Type: MetricTypeCounter, Labels: []string{"schema_name", "consumer_name"}, Description: "The number of redriven events", Nodes: MetricNodesLeader}}
 	OsmiaConsumerPaused                       = Item{f: fields{Name: "osmia_consumer_paused", Type: MetricTypeGauge, Labels: []string{"schema_name", "consumer_name"}, Description: "1 if the Consumer is paused, otherwise 0", Nodes: MetricNodesLeader}}
+	OsmiaMemoryLimitBytes                     = Item{f: fields{Name: "osmia_memory_limit_bytes", Type: MetricTypeGauge, Labels: nil, Description: "The memory limit of the Go runtime of the server", Nodes: MetricNodesAll}}
+	OsmiaAuthFailuresTotal                    = Item{f: fields{Name: "osmia_auth_failures_total", Type: MetricTypeCounter, Labels: []string{"cause"}, Description: "The number of failed authentications. `cause` is a cause of the list of the causes of a failed authentication", Nodes: MetricNodesAll}}
+	OsmiaTlsCertificateExpiryTimestampSeconds = Item{f: fields{Name: "osmia_tls_certificate_expiry_timestamp_seconds", Type: MetricTypeGauge, Labels: []string{"certificate"}, Description: "The time when the certificate in use expires, in seconds since the Unix epoch", Nodes: MetricNodesAll}}
+	ProcessStartTimeSeconds                   = Item{f: fields{Name: "process_start_time_seconds", Type: MetricTypeGauge, Labels: nil, Description: "The time when the process started, in seconds since the Unix epoch", Nodes: MetricNodesAll}}
+	ProcessCpuSecondsTotal                    = Item{f: fields{Name: "process_cpu_seconds_total", Type: MetricTypeCounter, Labels: nil, Description: "The CPU time that the process used, in user mode and in kernel mode", Nodes: MetricNodesAll}}
+	ProcessResidentMemoryBytes                = Item{f: fields{Name: "process_resident_memory_bytes", Type: MetricTypeGauge, Labels: nil, Description: "The resident memory of the process", Nodes: MetricNodesAll}}
+	ProcessOpenFds                            = Item{f: fields{Name: "process_open_fds", Type: MetricTypeGauge, Labels: nil, Description: "The number of file descriptors that the process has open", Nodes: MetricNodesAll}}
+	ProcessMaxFds                             = Item{f: fields{Name: "process_max_fds", Type: MetricTypeGauge, Labels: nil, Description: "The largest number of file descriptors that the process can open", Nodes: MetricNodesAll}}
 )

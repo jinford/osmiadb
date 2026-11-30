@@ -93,6 +93,15 @@ var (
 	// metricNameRE matches the name of a metric. Each part between the
 	// underscores is one word.
 	metricNameRE = regexp.MustCompile(`^osmia_[a-z0-9]+(_[a-z0-9]+)*$`)
+	// processMetrics are the standard metrics of a process, with their types.
+	// They keep their standard names, which do not begin with "osmia_".
+	processMetrics = map[string]string{
+		"process_start_time_seconds":    "gauge",
+		"process_cpu_seconds_total":     metricCounter,
+		"process_resident_memory_bytes": "gauge",
+		"process_open_fds":              "gauge",
+		"process_max_fds":               "gauge",
+	}
 	// labelNameRE matches the name of a label.
 	labelNameRE = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 	// baseUnits are the units that a metric uses.
@@ -121,8 +130,12 @@ func checkMetrics(l *list) error {
 // with the name of the metric.
 func checkMetric(l *list, item []value) error {
 	name, typ := item[0].str, shortName(l.value(item, "type").enum)
-	if !metricNameRE.MatchString(name) {
-		return fmt.Errorf("must begin with \"osmia_\" and be lowercase letters and digits, with one \"_\" between the words")
+	if want, ok := processMetrics[name]; ok {
+		if typ != want || len(l.value(item, "labels").strs) > 0 {
+			return fmt.Errorf("is a standard metric of the process, so it must be a %s with no labels", want)
+		}
+	} else if !metricNameRE.MatchString(name) {
+		return fmt.Errorf("must begin with \"osmia_\" and be lowercase letters and digits, with one \"_\" between the words, unless it is a standard metric of the process")
 	}
 	words := strings.Split(name, "_")
 	total := words[len(words)-1] == "total"

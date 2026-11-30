@@ -30,6 +30,23 @@ func metricList(x *extraction) {
 	}
 }
 
+// authFailuresFile is the definition file of the causes of a failed
+// authentication, from the root.
+const authFailuresFile = "defs/authfailures.txtpb"
+
+// authFailureList adds each cause of a failed authentication of the
+// definition file.
+func authFailureList(x *extraction) {
+	var list defsv1.AuthFailureList
+	lines, ok := x.readDefs(authFailuresFile, &list)
+	if !ok {
+		return
+	}
+	for _, c := range list.GetCauses() {
+		x.addDef(authFailuresFile, lines, "auth_failure", c.GetName())
+	}
+}
+
 // eventsFile is the definition file of the log events, from the root.
 const eventsFile = "defs/events.txtpb"
 

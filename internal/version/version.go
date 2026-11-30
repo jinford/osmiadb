@@ -2,6 +2,11 @@
 // features that clients can use.
 package version
 
+import (
+	"runtime"
+	"runtime/debug"
+)
+
 // version is the version of a release build. The release build sets it at
 // build time with
 //
@@ -32,3 +37,27 @@ func FeatureLevel() uint32 { return 0 }
 // that only adds fields to the encoding keeps the version, because a build
 // without the fields skips them.
 func FormatVersion() uint64 { return 1 }
+
+// unknownCommit is the commit of a build that has no information of the
+// version control system.
+const unknownCommit = "unknown"
+
+// Commit returns the commit from which the binary was built, as the Go
+// toolchain records it at build time. It returns "unknown" when the build
+// has no record of the commit, as in a build outside a Git repository.
+func Commit() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return unknownCommit
+	}
+	for _, s := range info.Settings {
+		if s.Key == "vcs.revision" && s.Value != "" {
+			return s.Value
+		}
+	}
+	return unknownCommit
+}
+
+// GoVersion returns the version of Go that built the binary, such as
+// "go1.26.1". The version of Go decides the version of the Unicode data.
+func GoVersion() string { return runtime.Version() }

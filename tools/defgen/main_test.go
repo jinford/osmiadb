@@ -934,6 +934,21 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: `defs/metrics.txtpb: item 1: the metric "build_info" must begin with "osmia_"`,
 		},
 		{
+			name: "a standard metric of the process with another type",
+			edit: metricEdit(`name: "process_open_fds"`+"\n  type: METRIC_TYPE_GAUGE", `name: "process_open_fds"`+"\n  type: METRIC_TYPE_HISTOGRAM"),
+			want: `the metric "process_open_fds" is a standard metric of the process, so it must be a gauge with no labels`,
+		},
+		{
+			name: "a standard metric of the process with a label",
+			edit: metricEdit(`name: "process_max_fds"`, `name: "process_max_fds"`+"\n  labels: \"kind\""),
+			want: `the metric "process_max_fds" is a standard metric of the process, so it must be a gauge with no labels`,
+		},
+		{
+			name: "a metric of the process that is not a standard one",
+			edit: metricEdit(`name: "process_max_fds"`, `name: "process_threads"`),
+			want: `the metric "process_threads" must begin with "osmia_"`,
+		},
+		{
 			name: "a metric name with an uppercase letter",
 			edit: metricEdit(`name: "osmia_build_info"`, `name: "osmia_buildInfo"`),
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_buildInfo" must begin with "osmia_" and be lowercase letters and digits`,
@@ -980,7 +995,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 		},
 		{
 			name: "a metric with no description",
-			edit: metricEdit(`description: "Always 1"`, `description: ""`),
+			edit: metricEdit(`description: "Always 1. The labels describe the build of the binary"`, `description: ""`),
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has no description`,
 		},
 		{
@@ -1122,14 +1137,14 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, `note: "the new leader"`, `note: "the new\nleader"`)
 			},
-			want: "defs/events.txtpb: item 22: the field note of the field node_id has a line break, but an item must fit in one row of a table",
+			want: "defs/events.txtpb: item 24: the field note of the field node_id has a line break, but an item must fit in one row of a table",
 		},
 		{
 			name: "an event with a link in the note of a field",
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, `note: "the new leader"`, `note: "the new leader ([leader](high-availability.md))"`)
 			},
-			want: "defs/events.txtpb: item 22: the field note of the field node_id has a Markdown link, but the text of a definition file must not link to the specification",
+			want: "defs/events.txtpb: item 24: the field note of the field node_id has a Markdown link, but the text of a definition file must not link to the specification",
 		},
 		{
 			name: "an event with a field name that is not valid",
@@ -1150,7 +1165,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, `fields { name: "kind" type: TYPE_STRING }`, `fields { name: "job_i_d" type: TYPE_STRING }`)
 			},
-			want: `defs/events.txtpb: item 29: the fields "job_id" and "job_i_d" of the event "job_state_changed" give the same Go parameter jobID`,
+			want: `defs/events.txtpb: item 31: the fields "job_id" and "job_i_d" of the event "job_state_changed" give the same Go parameter jobID`,
 		},
 		{
 			name: "an event with a field that has no type",
@@ -1202,7 +1217,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, "name: \"audit\"\n  level: LEVEL_INFO\n", "name: \"audit\"\n  level: LEVEL_WARN\n")
 			},
-			want: `defs/events.txtpb: item 31: the event "audit" has the level LEVEL_WARN, but an audit line is at the level LEVEL_INFO`,
+			want: `defs/events.txtpb: item 33: the event "audit" has the level LEVEL_WARN, but an audit line is at the level LEVEL_INFO`,
 		},
 		{
 			name: "a list of events with no audit event",

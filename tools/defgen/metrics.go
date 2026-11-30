@@ -144,6 +144,31 @@ func NewRegistry() *Registry { return &Registry{reg: prometheus.NewRegistry()} }
 func (r *Registry) Handler() http.Handler {
 	return promhttp.HandlerFor(r.reg, promhttp.HandlerOpts{})
 }
+
+// funcCollector collects one metric with no labels. Each time a Registry
+// collects it, it calls f for the value.
+type funcCollector struct {
+	desc *prometheus.Desc
+	typ  prometheus.ValueType
+	f    func() (float64, error)
+}
+
+func (c funcCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
+
+// Collect sends the value of f. When f fails, it sends a metric that makes
+// the collection fail.
+func (c funcCollector) Collect(ch chan<- prometheus.Metric) {
+	v, err := c.f()
+	if err != nil {
+		ch <- prometheus.NewInvalidMetric(c.desc, err)
+		return
+	}
+	m, err := prometheus.NewConstMetric(c.desc, c.typ, v)
+	if err != nil {
+		m = prometheus.NewInvalidMetric(c.desc, err)
+	}
+	ch <- m
+}
 `)
 	b.WriteString("\n// Items returns the items of the list, in the order of the list.\nfunc Items() []Item {\n\treturn []Item{")
 	for i, mt := range m.metrics() {
@@ -161,10 +186,10 @@ func (r *Registry) Handler() http.Handler {
 
 // promTypes maps the type of a metric to the Go types of client_golang: the
 // vector, its options, and the function that makes the vector.
-var promTypes = map[string]struct{ vec, opts, newVec, newFunc string }{
-	"counter":   {"CounterVec", "CounterOpts", "NewCounterVec", "NewCounterFunc"},
-	"gauge":     {"GaugeVec", "GaugeOpts", "NewGaugeVec", "NewGaugeFunc"},
-	"histogram": {"HistogramVec", "HistogramOpts", "NewHistogramVec", ""},
+var promTypes = map[string]struct{ vec, opts, newVec string }{
+	"counter":   {"CounterVec", "CounterOpts", "NewCounterVec"},
+	"gauge":     {"GaugeVec", "GaugeOpts", "NewGaugeVec"},
+	"histogram": {"HistogramVec", "HistogramOpts", "NewHistogramVec"},
 }
 
 // writeMetric writes the handle type of one metric, and the methods of
@@ -207,13 +232,14 @@ func (m *metricList) writeMetric(b *bytes.Buffer, mt metric) {
 	case "histogram":
 		fmt.Fprintf(b, "\n// Observe adds the value n to the series with the labels.\nfunc (m *%s) Observe(%sn float64) { m.v.WithLabelValues(%s).Observe(n) }\n", h, withLabels(", "), args)
 	}
-	if len(mt.labels) > 0 || pt.newFunc == "" {
+	if len(mt.labels) > 0 || mt.typ == metricHistogram {
 		return
 	}
-	what := "f returns the value"
+	what, valueType := "f returns the value", "prometheus.GaugeValue"
 	if mt.typ == "counter" {
-		what = "f returns the value, which must never decrease"
+		what, valueType = "f returns the value, which must never decrease", "prometheus.CounterValue"
 	}
-	fmt.Fprintf(b, "\n// Register%sFunc registers the %s %s in r.\n// Each time r collects the metric, %s.\n// It fails when r has the metric already.\n", id, mt.typ, mt.name, what)
-	fmt.Fprintf(b, "func (r *Registry) Register%sFunc(f func() float64) error {\n\treturn r.reg.Register(prometheus.%s(%s, f))\n}\n", id, pt.newFunc, opts)
+	fmt.Fprintf(b, "\n// Register%sFunc registers the %s %s in r.\n// Each time r collects the metric, %s.\n// When f fails, r cannot collect the metric.\n// It fails when r has the metric already.\n", id, mt.typ, mt.name, what)
+	fmt.Fprintf(b, "func (r *Registry) Register%sFunc(f func() (float64, error)) error {\n", id)
+	fmt.Fprintf(b, "\treturn r.reg.Register(funcCollector{desc: prometheus.NewDesc(%s, %s, nil, nil), typ: %s, f: f})\n}\n", strconv.Quote(mt.name), strconv.Quote(mt.description), valueType)
 }

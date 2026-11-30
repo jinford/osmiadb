@@ -1816,8 +1816,8 @@ text = 'Stream 層 | 自作（`.seg` セグメント＋疎索引＋順不同 `AC
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = 'e362e03fd9d3'
-text = 'gRPC と Connect | `buf` ＋ `google.golang.org/protobuf` ＋ `connectrpc.com/connect` ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz` をすべて受けられる（エンドポイントと認証）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、リクエストと応答の上限に、エンコードの余白を足した値に設定する'
+hash = '42a36ee6bc02'
+text = 'gRPC と Connect | `buf` ＋ `google.golang.org/protobuf` ＋ `connectrpc.com/connect` ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz`、`/leaderz` をすべて受けられる（エンドポイントと認証）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、リクエストと応答の上限に、エンコードの余白を足した値に設定する'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1936,8 +1936,8 @@ text = '保持する期間は、スナップショットを保持できる時間
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '8571d4ac1484'
-text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、`GOMEMLIMIT` は OS ページキャッシュ用に余白を残して設定する。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
+hash = '3e216cce210a'
+text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、Go のランタイムのメモリの上限は、OS ページキャッシュ用に余白を残して決める（メモリの上限）。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2384,8 +2384,8 @@ text = '9 | `clock`'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '3ca77d22a8a0'
-text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`'
+hash = 'f9191148e1a4'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`、`memlimit`'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2585,6 +2585,20 @@ text = 'これらのコマンドは、リモート操作コマンド共通のオ
 
 [[item]]
 file = 'docs/design/cli.ja.md'
+section = ['CLI', 'コマンドの一覧', 'バイナリだけを使うコマンド']
+kind = 'paragraph'
+hash = 'd6aa95bd17c8'
+text = 'サーバーにも、データディレクトリにも、ファイルにも、触れない。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', 'コマンドの一覧', 'バイナリだけを使うコマンド']
+kind = 'table_row'
+hash = '4e33b6225eed'
+text = '`osmia version` | バイナリの版を表示する | `osmia version`'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
 section = ['CLI', '共通オプションと環境変数']
 kind = 'paragraph'
 hash = 'd5e3e9404df8'
@@ -2673,6 +2687,83 @@ section = ['CLI', '`osmia sql`']
 kind = 'list_item'
 hash = '283c762aeb8b'
 text = '出力形式： `--format table` は人向けの表形式、`--format json` は 1 行 1 レコードの JSON Lines 形式で標準出力へ書き出す。エラーや進捗表示は標準エラー出力へ書く。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = '0e556f01413e'
+text = '設定を読まない。設定ファイルも、`--format` と `OSMIA_FORMAT` 以外の環境変数も、読まない。ディスク、イメージの中、デプロイに失敗した環境にあるバイナリでも、どのビルドかを答えられるようにするためである。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = 'e463ade84329'
+text = '受け付けるフラグは、`--format` だけである。それ以外のフラグと、フラグでない引数は、エラーとする。終了コードは `3` である（安全規則と終了コード）。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = 'e3419615b8c7'
+text = '出力の項目は、次の表のとおりである。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = 'b5b93c6f0c1f'
+text = '`version` | バージョン（バージョンの付け方）'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '3f5a316a7bde'
+text = '`feature_level` | このバイナリが持つ、最も新しい機能レベル'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = 'f67a01181329'
+text = '`format_version` | このバイナリが書く、最も新しいディスクフォーマットの版'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '1e67989942f4'
+text = '`commit` | ビルドしたコミット。分からない場合は `unknown`'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '4c1bae52992a'
+text = '`go_version` | ビルドに使った Go の版（例：`go1.26.1`）。Unicode のデータの版は、Go の版で決まる'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = 'fcb904a4a66b'
+text = '`tzdata_version` | バイナリに含めたタイムゾーンの規則の版（組み込みのデータ）'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '1995df112268'
+text = '`unicode_version` | バイナリに含めた Unicode のデータの版'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = '7b65a71f90f5'
+text = '`--format json` は、表の項目を持つ 1 つの JSON オブジェクトを、1 行で標準出力へ書く。`feature_level` と `format_version` は数、それ以外は文字列である。'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
@@ -4501,9 +4592,9 @@ text = '`subject` は、アプリが決める値ではなく、認証基盤が�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
-hash = '32869fec7628'
+hash = 'c4d096b46178'
 later = 12
-text = '拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（量）。'
+text = '拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。認証の失敗は、原因ごとに数える（認証の失敗）。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（量）。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -5878,8 +5969,9 @@ text = 'フォロワーにクライアントのリクエストが届いた場合
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'クライアントからの接続']
 kind = 'list_item'
-hash = '4b7d9ae3bba6'
-text = '`/readyz` はリーダーだけが `200` を返し、フォロワーは `503` を返す。通常のロードバランサ配下では、`/readyz` をヘルスチェックに使うことでリーダーへ直接振り分けられる。'
+hash = '6eb7ce542d97'
+later = 26
+text = 'ロードバランサは、`/leaderz` をヘルスチェックに使うと、リーダーへ直接振り分けられる。フォロワーの `/readyz` と `/leaderz` が返すものは、エンドポイントと認証にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -9554,6 +9646,145 @@ text = 'サーバーが自分でプロセスを止める場合と、終了コー
 
 [[item]]
 file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '5a8aab577ec4'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitIsAShareOfTheUsableMemory']
+text = 'サーバーは、起動するときに、Go のランタイムのメモリの上限を決める。上限は、使えるメモリの 75% である。残りは、OS のページキャッシュと、Go のヒープの外のメモリに残す。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'c3737ab0fa47'
+test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsable']
+text = '使えるメモリは、プロセスの cgroup と、その親の cgroup のメモリの上限のうち、最も小さいものである。cgroup の版 2 と、版 1 のメモリのコントローラを読む。どの cgroup にも上限がない場合と、ホストのメモリの方が小さい場合は、ホストのメモリとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'e7b4fa37e271'
+not_a_rule = 'reason'
+text = '理由：Go のランタイムは、cgroup のメモリの上限を読まない。コンテナでメモリの上限だけを設定すると、ヒープが上限を超え、カーネルがプロセスを止める。何も設定しない状態で安全にするためである（既定値を有用かつ安全にする）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '4b8b5967f6fe'
+text = '75% は、決まった値である。設定項目にしない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '9cc61c24d01a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitKeepsGOMEMLIMIT']
+text = '環境変数 `GOMEMLIMIT` がある場合は、その値を上限とし、サーバーは上限を変えない。Go の標準の操作を、そのまま使えるようにするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'dce164b1d35d'
+text = '上限を決めるのは、Linux だけである。他の OS では、`GOMEMLIMIT` がなければ、上限を設けない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'f636e3b07f91'
+test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsableFailsOnAFileThatItCannotRead']
+text = 'cgroup やホストのメモリを読めない場合は、起動しない（`startup_failed`）。終了コードは `3` である（終了コード）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'c928dc332764'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitKeepsGOMEMLIMIT']
+text = '運用者は、上限を `osmia_memory_limit_bytes`（監視指標）と `system.server` の `memory_limit_bytes`（`system.server`）で読める。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '7207520c54ad'
+text = '作業用のメモリの予算は、この上限から決める。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '411ec9dee10f'
+text = 'サーバーは、`--tls-cert`、`--tls-key`、`--raft-ca` のファイルを、1 分ごとに読み直す。証明書を入れ替える道具は、人の手を介さずに、ファイルを書き直すためである。入れ替えのたびに再起動すると、高可用性構成では、リーダーが替わる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '74ed6be2ed9c'
+text = '理由：接続ごとにファイルを読むと、すべてのクライアントの経路で、ディスクを読むことになる。間隔は、設定項目にしない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = 'b4300d299ffc'
+text = '中身が前に読んだものと同じファイルは、使い直さない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '075a8d6a2558'
+text = '`--tls-cert` と `--tls-key` は、組で使う。新しい証明書を読めて、その公開鍵が新しい鍵と組になる場合に限り、新しい組を使う。そうでない場合は、前の組を使い続ける。道具は 2 つのファイルを順に書くため、サーバーが、新しい証明書と古い鍵を同時に見ることがあるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '1970e0a75b4c'
+text = '`--raft-ca` は、新しいファイルを CA の証明書として読める場合に限り、新しいものを使う。そうでない場合は、前のものを使い続ける。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '14d5d542c806'
+text = '新しい組と CA は、その後に張る接続から使う。すでに張られている接続は、そのまま続ける。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '6db4bd4ca144'
+text = 'クライアント向けの待ち受けと、ノード間通信（起動と通信）で、同じ規則に従う。どちらも、同じ組を使う。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '14dca5ddca62'
+text = '読み直しが失敗し始めたら、`tls_reload_failing` の行を出す。失敗が続く間は、行を出し直さない。読み直しが成功したら、`tls_reload_recovered` の行を出す（`event` の一覧）。`certificate` は、`server`（`--tls-cert` と `--tls-key`）か `raft_ca`（`--raft-ca`）である。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = 'de2f4e4022aa'
+text = '使っている証明書の期限は、`osmia_tls_certificate_expiry_timestamp_seconds` で読める（監視指標）。ラベルの `certificate` の値は、行と同じである。TLS を使っていない場合は、系列を出さない。期限の前に警告を出せるようにするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = 'ac247c5ed30a'
+text = '起動のときに、これらのファイルを使えない場合は、起動しない。終了コードは `3` である（終了コード）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'paragraph'
 hash = '4f973bd9da1f'
@@ -9588,25 +9819,161 @@ text = '`/healthz` | 不要 | プロセスの生存確認（ステータスコ�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
-hash = '360e03708fc7'
-test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
-text = '`/readyz` | 不要 | リクエスト受付可否（受け付けるときは `200`。ステータスコードのみ返す）'
+hash = '3a7631caca28'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus', 'github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '`/readyz` | 不要 | このノードが、構成の一員としてリクエストを受け付けられるか（ステータスコードのみ返す）'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '00f11c7436d9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus', 'github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '`/leaderz` | 不要 | このノードが、リーダーとしてリクエストを受け付けられるか（ステータスコードのみ返す）'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
-hash = '070ad9abb960'
+hash = '35b3edc37a68'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
+text = '`/healthz`、`/readyz`、`/leaderz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'a7b1388fd0f9'
+not_a_rule = 'label'
+text = '3 つのエンドポイントが、サーバーの状態ごとに返すものは、次の表のとおりである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '1e29768b7b71'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '起動中（WAL の再生と、データの移行） | 開いている | `200` | `503` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'ad066dc657b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsServeEverythingOnTheListenPort']
+text = '単一ノードで、リクエストを受け付けている | 開いている | `200` | `200` | `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'ca42fcdcddfd'
+later = 10
+text = '`DISK_FULL` で書き込みを断っている | 開いている | `200` | `200` | リーダーなら `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '2e68038318d5'
 later = 26
-text = 'HA 構成では、`/readyz` で `200` を返すのはリーダーだけである。フォロワーは `503` を返す。'
+text = '高可用性構成のリーダー | 開いている | `200` | `200` | `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'b6a81a24f66c'
+later = 26
+text = '高可用性構成の、追いついているフォロワー | 開いている | `200` | `200` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '5802807e6450'
+later = 26
+text = '高可用性構成の、追いついていないフォロワー。クラスタに足されるのを待つノードと、リーダーがいないノードを含む | 開いている | `200` | `503` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '636da013ccfe'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownRefusesNewRequestsOnSIGTERM']
+text = '`SIGTERM` の後 | 閉じている。新しい接続を断る | — | — | —'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'c660fadbbb59'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+text = 'サーバーが自分でプロセスを止めた後 | 閉じている | — | — | —'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
-hash = 'c9c35208d14b'
-test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
-text = '`/healthz` と `/readyz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。'
+hash = 'd7dac056f76e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = 'ポートは、WAL の再生の前に開く。プローブが、起動中のサーバーと、動いていないサーバーを見分けられるようにするためである。再生が長いときに、オーケストレータが、復旧の途中のサーバーを止め直すことがない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '942cd7945b7a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '起動中は、RPC を処理せず、`LEADER_UNAVAILABLE` を返す。`/metrics` は、起動中も答える。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '7bb9a5b09510'
+test = ['github.com/osmiadb/osmia/internal/server.TestServeIsReadyOnlyAfterTheLineOfServerStarted', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsCountLogLinesThatCannotBeWritten']
+text = '`/readyz` が `200` を返すのは、`server_started` の行を書いた後である（`event` の一覧）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'ac20d7d21a01'
+later = 26
+text = '追いついているフォロワーとは、リーダーと通信できていて、リーダーが確定したエントリのうち、まだ適用していないものが 1,000 以下のフォロワーである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '0305d725828a'
+not_a_rule = 'reason'
+text = '`/readyz` は、オーケストレータに「このノードは構成の一員として動いている」ことを伝える。フォロワーが `200` を返さないと、1 台ずつ更新するローリングアップデートが、最初のフォロワーで止まるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '44cb43ebfce1'
+not_a_rule = 'reason'
+text = '`/leaderz` は、リーダーにだけリクエストを送りたいロードバランサのためのものである。公式 SDK は `NOT_LEADER` に従ってリーダーへ切り替えるが、HTTP/JSON のクライアントと、ロードバランサの先のノードに直接つなげないクライアントは、切り替えられないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '03effcb5b560'
+not_a_rule = 'reason'
+text = '`/readyz` と `/leaderz` は、2 つの別の問い（構成の一員として動いているか、リーダーか）に答えるので、同じことの 2 つのやり方ではない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'd2bb43c900de'
+later = 10
+text = '`DISK_FULL` の間も、`/readyz` は `200` を返す。読み取りと、空きを作る削除は続けられる。ロードバランサから外すと、書き込みのクライアントは、理由の分かる `DISK_FULL` の代わりに、接続の失敗を受けることになるためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9637,6 +10004,30 @@ section = ['運用', '監視指標']
 kind = 'list_item'
 hash = 'a1cc0cc2d3be'
 text = '名前は、Prometheus の命名の慣習に従う。`osmia_` で始める。単位は秒とバイトを使い、名前の末尾に書く。増え続ける値（カウンタ）は、`_total` で終える。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = 'e7e45f12cd9a'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenSource', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsHaveTheProcessMetrics']
+text = 'プロセスの標準の指標（`process_start_time_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`、`process_max_fds`）は、`osmia_` で始めない。これらは、Prometheus のクライアントが出す標準の名前のまま返す（広く定着した標準に従う）。監視の道具は、この名前で、再起動、メモリの増加、ファイル記述子の不足を見るためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = 'bd628c238a2c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsHaveTheProcessMetrics', 'github.com/osmiadb/osmia/internal/metrics.TestMetricThatCannotBeReadAnswers500']
+text = 'プロセスの標準の指標は、Linux で返す。値は、`/proc` から読む。読めない場合は、`/metrics` が `500` を返す。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '87427367c527'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsIsPrometheusText']
+text = 'Go のランタイムの指標（`go_*`）は、返さない。その名前と意味は、Go のバージョンで変わるためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9679,6 +10070,13 @@ section = ['運用', '監視指標']
 kind = 'list_item'
 hash = '7773502e84ef'
 text = '高可用性構成では、各ノードが自分の指標を返す。「返すノード」が `leader` の指標は、リーダーだけが返す。すべてのノードが返すと、合計が重複するためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '1bc5e4d1fbd1'
+text = '`osmia_build_info` のラベルは、`osmia version` の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -10334,8 +10732,8 @@ text = 'サーバーの設定 | フラグ、環境変数、設定ファイルの
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', '互換性']
 kind = 'table_row'
-hash = '77ee93f7af60'
-text = 'HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz` のパスと、ステータスコードの意味 | —'
+hash = 'a8541aa10822'
+text = 'HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz`、`/leaderz` のパスと、ステータスコードの意味 | —'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11645,6 +12043,62 @@ text = '取り直す間隔は、設定項目にしない。'
 file = 'docs/design/security.ja.md'
 section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
 kind = 'list_item'
+hash = '5fbf41200294'
+text = '`jwks_url` のスキームは、`https` でなければならない。ホストがループバックアドレス（`127.0.0.0/8`、`::1`）か `localhost` の場合に限り、`http` も受け付ける。それ以外の URL は、`CREATE TOKEN ISSUER` と `ALTER TOKEN ISSUER` でエラー（`INVALID_VALUE`）とする。TLS のない経路では、途中の誰かが鍵を差し替え、発行元が署名していないトークンを DB に受け付けさせられるためである。ループバックの経路は、ホストの外を通らない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '9eb23b4b68f8'
+text = '`https` の取得では、発行元のサーバー証明書を、OS が信頼する CA で検証する。検証に通らない取得は、失敗とする。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '16d3802043f8'
+text = '1 回の取得は、接続から応答の本文を読み終えるまでで、10 秒で打ち切る。打ち切った取得は、失敗とする。止まった取得が、鍵を待つ処理を止め続けないようにするためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '1fa34a1f2ef8'
+text = '応答の本文は、1 MiB まで読む。それより大きい応答は、残りを読まずに、失敗とする。どんな大きさの応答も、メモリに入れないためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '9c897f64c890'
+text = 'リダイレクトには、従わない。`2xx` 以外の応答は、リダイレクト（`3xx`）を含めて、失敗とする。運用者が指定していないホストから、鍵を取らないためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = 'c89b836cf313'
+text = '本文が JWKS として読めない場合も、失敗とする。失敗した取得は、手元の鍵を変えない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '6519fd5cffd0'
+text = '取得は、発行元を作ったときと、サーバーが起動したときに始め、その後は上の間隔で続ける。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '082589e75567'
+text = '高可用性構成では、各ノードが、自分で取得する。リーダーだけが取得すると、新しいリーダーが鍵を持たずに始まり、最初の取得までのすべての JWT が失敗するためである。`jwks_fetch_failing` と `jwks_fetch_recovered` の行は、各ノードが、自分の取得について出す。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
 hash = 'f9c014dd8907'
 text = 'ロールは、トークンの中の指定した項目から決める。項目の値が配列の場合は、複数のロールの権限を合わせたものになる。'
 
@@ -11745,6 +12199,41 @@ section = ['認証と権限', '認証の方式', '認証情報の見分け方']
 kind = 'list_item'
 hash = 'a8db9d17ff87'
 text = 'システムビューと監査イベントでは、認証情報を、`token_name`、`token_issuer_name`、`subject` で表す（`system.queries`）。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = 'c2b0659a810c'
+text = '認証の失敗は、原因ごとに `osmia_auth_failures_total` で数える（監視指標）。クライアントへのエラーにも、ログにも、原因を書かないため（監査）、運用者が原因を知る手段は、この指標だけである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '8fe96f9cddb6'
+text = '原因は、次の表のどれかである。サーバーは、表の上から順に確かめ、最初に当てはまった原因で 1 回だけ数える。表にない原因では、数えない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = 'c57bec505447'
+text = '`cause` のほかに、ラベルを持たない。発行元の名前、`kid`、`sub` のような、クライアントが決める値をラベルにすると、クライアントが系列の数を際限なく増やせるためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '536d32435d4a'
+text = '発行元の公開鍵を一度も取得できていない間に、その発行元の JWT が来た場合は、`UNAUTHENTICATED` ではなく、`ISSUER_KEYS_UNAVAILABLE`（`UNAVAILABLE`）を返す（エラー）。新しいトークンを取り直しても解決せず、鍵を取得できれば同じトークンが通るためである。公式 SDK は、やり直す。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '7db411df45dc'
+text = '一度でも取得できた発行元では、取り直しに失敗していても、手元の鍵で検証する。その場合の失敗は、他の原因で数える。'
 
 [[item]]
 file = 'docs/design/security.ja.md'
@@ -13915,6 +14404,13 @@ section = ['システムビュー', 'サーバー・クラスタ', '`system.serv
 kind = 'table_row'
 hash = '47be97804821'
 text = '`in_memory` | `BOOL` | `--in-memory` で起動したか（開発とテスト）'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'サーバー・クラスタ', '`system.server`']
+kind = 'table_row'
+hash = '63b8089a63cc'
+text = '`memory_limit_bytes` | `Nullable(UINT64)` | Go のランタイムのメモリの上限（バイト）（メモリの上限）。上限がなければ `NULL`'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'

@@ -274,7 +274,7 @@ Go の型検査では防げない誤りを抑えるため、CI の静的解析�
 | **大容量値の分離** | **Pebble の値の分離**（`ValueSeparationPolicy`） | 閾値（目安 16 KiB）を超える値を、Pebble が blob ファイルへ分離する。大きな値はコンパクションで書き直されず、[行の上限](limits.ja.md#大きさと時間の上限)いっぱいの行でもコンパクションと GC を圧迫しない。blob ファイルは Pebble の一部なので、チェックポイントと復旧で別の系統として扱わなくてよい。この機能は Pebble では Experimental であり、カラム形式のブロックを使うフォーマットの版を要する。使うフォーマットの版は固定する。足りないと分かった場合に限り、`KVStore` の外側に自作の `BlobStore` を足す |
 | **Log Layer と Raft** | 単一 WAL（グループコミット・同期 `fsync`・CRC32C）は**自作**。高可用性構成は **`go.etcd.io/raft/v3`** | `etcd/raft` はネットワークとストレージを持たない純粋なステートマシン実装であり、[レイヤ分離](#レイヤ分離と決定論的ステートマシン境界)にそのまま収まる。`ReadIndex`、リーダー移譲、Learner 経由のメンバー変更に対応する。ノード間通信は mTLS 付き gRPC とする。Raft ログの保存とスナップショットの転送は、[Raft の Log Layer](#raft-の-log-layer) にある |
 | **Stream 層** | **自作**（`.seg` セグメント＋疎索引＋順不同 `ACK` 回収・コンパクション） | OS ページキャッシュの活用と、VFS 経由の `Fadvise(DONTNEED)`、セグメント単位の回収とブロックコンパクションを仕様どおりに制御する。`Fadvise` は Linux では `golang.org/x/sys/unix` を使い、それ以外の OS では何もしない。何もしなくても、変わるのはキャッシュの効率だけである |
-| **gRPC と Connect** | **`buf`** ＋ **`google.golang.org/protobuf`** ＋ **`connectrpc.com/connect`** ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz` をすべて受けられる（[エンドポイントと認証](operations.ja.md#エンドポイントと認証)）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、[リクエストと応答の上限](limits.ja.md#大きさと時間の上限)に、エンコードの余白を足した値に設定する |
+| **gRPC と Connect** | **`buf`** ＋ **`google.golang.org/protobuf`** ＋ **`connectrpc.com/connect`** ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz`、`/leaderz` をすべて受けられる（[エンドポイントと認証](operations.ja.md#エンドポイントと認証)）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、[リクエストと応答の上限](limits.ja.md#大きさと時間の上限)に、エンコードの余白を足した値に設定する |
 
 ### Raft の Log Layer
 
@@ -297,7 +297,7 @@ Go の型検査では防げない誤りを抑えるため、CI の静的解析�
   * 履歴には、[競合の条件](transactions.ja.md#競合の条件)が書き込みとして数えるものをすべて入れる。Table と索引のキー、Stream のイベントが足される・消える・見えるようになる範囲、`NAMED` の名前、定義の変更である。
   * 履歴は、生きている最古のスナップショットより後の分を、キーの粒度のまま保持する。粗い区間へ畳み込まない。畳み込むと、競合の条件にない競合が起き、テナントが異なる `TENANT BY` のテーブルどうしの競合も起きるためである。
   * 保持する期間は、[スナップショットを保持できる時間](limits.ja.md#大きさと時間の上限)で上限が決まる。履歴がメモリの予算を超えた場合は、古い部分を VFS 上の一時領域へ退避し、検証のときに読み出す。
-* **大容量行とメモリの予算管理：** 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、`GOMEMLIMIT` は OS ページキャッシュ用に余白を残して設定する。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。
+* **大容量行とメモリの予算管理：** 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、Go のランタイムのメモリの上限は、OS ページキャッシュ用に余白を残して決める（[メモリの上限](operations.ja.md#メモリの上限)）。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。
 * **書き込みの帯域：** 大きな値は、WAL に 1 回、Pebble のフラッシュで blob ファイルに 1 回、合わせて 2 回書く。[トランザクションの書き込みの上限](limits.ja.md#大きさと時間の上限)が見積もる待ち時間は WAL の直列の書き込みだけだが、フラッシュも同じディスクの帯域を使う。固定した版の Pebble には、フラッシュとコンパクションの書き込みの速さを制限する設定がない。そのため、次の設定で、フラッシュとコンパクションが WAL の書き込みを圧迫するのを和らげる。
   * `BytesPerSync`：Pebble は、データのファイル（SST と blob）を書く途中で、このバイト数ごとに同期する。OS がたまった書き込みをまとめて書き戻し、ディスクを長く占めるのを防ぐ。
   * `CompactionConcurrencyRange`：同時に走るコンパクションの数を抑える。
@@ -427,5 +427,5 @@ osmiadb/
 | 7 | `types` |
 | 8 | `dberr`、`logging`、`metrics` |
 | 9 | `clock` |
-| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen` |
+| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`、`memlimit` |
 | テスト | `testworkers`、`leakcheck` |

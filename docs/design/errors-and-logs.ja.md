@@ -208,6 +208,8 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `backup_destination_in_use` | `error` | `backup destination is used by another database` | The marker file at the backup destination holds the ID of another DB. The server sends nothing to the destination. It does not start again with the same destination | `database_id` (string; the ID of the DB of this server), `destination_database_id` (string; the ID of the DB in the marker file of the destination) |
 | `jwks_fetch_failing` | `warn` | `fetching JWKS is failing` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
 | `jwks_fetch_recovered` | `info` | `fetching JWKS recovered` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
+| `tls_reload_failing` | `warn` | `reloading a TLS file is failing` | The server found a changed certificate file that it could not use. The server keeps using the files that it has | `certificate` (string), `error` (string) |
+| `tls_reload_recovered` | `info` | `reloading a TLS file recovered` | The server could use the changed certificate files again | `certificate` (string) |
 | `leader_changed` | `info` | `leader changed` | The leader changed | `node_id` (string; the new leader) |
 | `member_added` | `info` | `member added` | A node was added to the configuration | `node_id` (string) |
 | `member_removed` | `info` | `member removed` | A node was removed from the configuration | `node_id` (string) |
@@ -251,7 +253,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 * `role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の列と同じである。
 * `subject` は、アプリが決める値ではなく、認証基盤が実行者を見分けるために付ける ID である。監査の目的は、誰が変えたかを残すことなので、監査イベントには書く。監査イベント以外のログの行には、書かない。
-* 拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（[量](#量)）。
+* 拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。認証の失敗は、原因ごとに数える（[認証の失敗](security.ja.md#認証の失敗)）。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（[量](#量)）。
 
 ### エラーとログの突き合わせ
 
