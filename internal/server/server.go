@@ -15,6 +15,7 @@ import (
 
 	"github.com/jinford/osmiadb/internal/clock"
 	"github.com/jinford/osmiadb/internal/config"
+	"github.com/jinford/osmiadb/internal/halt"
 	"github.com/jinford/osmiadb/internal/logging"
 	"github.com/jinford/osmiadb/internal/metrics"
 	"github.com/jinford/osmiadb/internal/version"
@@ -25,6 +26,9 @@ type Deps struct {
 	Config config.Config
 	Logger *logging.Logger
 	Clock  clock.Clock
+	// Halt stops the process when the server finds a case where it stops
+	// itself.
+	Halt *halt.Halter
 }
 
 // StartupError reports that the server did not start.
@@ -38,7 +42,9 @@ func (e *StartupError) Unwrap() error { return e.err }
 
 // Run starts the server, and serves until ctx ends. Then it stops the server
 // and returns nil. It returns a *StartupError when the server does not start.
-// It returns another error when the server stops itself.
+// When the server finds a case where it stops itself, it stops the process
+// through d.Halt. Run returns the error of that stop only when the exit
+// function of d.Halt returns.
 func Run(ctx context.Context, d Deps) error {
 	d, err := withInMemory(d)
 	if err != nil {
@@ -49,7 +55,7 @@ func Run(ctx context.Context, d Deps) error {
 	}
 	reg, err := metrics.NewRegistry(version.String(), d.Logger.WriteFailures)
 	if err != nil {
-		return fmt.Errorf("make the registry of the metrics: %w", err)
+		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
 	store, err := openStorage(d.Config)

@@ -61,8 +61,9 @@ func stopWait() time.Duration {
 type state struct {
 	d     Deps
 	phase atomic.Int32
-	// bugs receives the first defect that a check found while the server
-	// serves. Run stops the server when it receives one.
+	// bugs receives the error of the stop for the first defect that a check
+	// found while the server serves, when the exit function of the Halter
+	// returns. Run then stops serving.
 	bugs chan error
 }
 
@@ -92,9 +93,8 @@ func (s *state) serving(ctx context.Context, addr string) {
 	}
 }
 
-// found records the defect err that a check found while the server serves,
-// and makes Run stop the server. Only the first defect stops the server; the
-// line of each later one is written too.
+// found stops the process for the defect err that a check found while the
+// server serves.
 func (s *state) found(ctx context.Context, err error) {
 	err = s.bug(ctx, err)
 	select {
@@ -103,11 +103,10 @@ func (s *state) found(ctx context.Context, err error) {
 	}
 }
 
-// bug writes the line of the defect err, and returns the error with which Run
-// stops the server.
+// bug stops the process for the defect err. It returns the error of the stop
+// only when the exit function of the Halter returns.
 func (s *state) bug(ctx context.Context, err error) error {
-	s.d.Logger.Log(ctx, events.BugDetected(err.Error()))
-	return fmt.Errorf("defect in the database detected: %w", err)
+	return s.d.Halt.Stop(ctx, err)
 }
 
 // storageFailed writes the line of the failure err of the storage, and

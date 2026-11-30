@@ -1,6 +1,7 @@
 package statemachine_test
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -101,6 +102,8 @@ func TestDecodeEntryRefusesDataThatIsNotAnEntryOfThisBuild(t *testing.T) {
 		name string
 		data []byte
 		want string
+		// unknown says that the error has ErrUnknownEffect in its chain.
+		unknown bool
 	}{{
 		name: "bytes that are not Protobuf",
 		data: []byte{0xff, 0xff, 0xff},
@@ -114,16 +117,18 @@ func TestDecodeEntryRefusesDataThatIsNotAnEntryOfThisBuild(t *testing.T) {
 		data: marshal(t, &internalv1.Entry{LeaderTime: &timestamppb.Timestamp{Seconds: 253402300800}}),
 		want: "the leader time is not valid",
 	}, {
-		name: "an effect with no kind",
-		data: marshal(t, &internalv1.Entry{LeaderTime: ts, Effects: []*internalv1.Effect{{}}}),
-		want: "effect 0 of 1 has a kind that this build does not know",
+		name:    "an effect with no kind",
+		data:    marshal(t, &internalv1.Entry{LeaderTime: ts, Effects: []*internalv1.Effect{{}}}),
+		want:    "effect 0 of 1 has a kind that this build does not know",
+		unknown: true,
 	}, {
 		name: "an effect of a kind that this build does not know",
 		data: marshal(t, &internalv1.Entry{LeaderTime: ts, Effects: []*internalv1.Effect{
 			{Kind: &internalv1.Effect_TableDelete{TableDelete: &internalv1.TableDelete{Key: []byte("k")}}},
 			unknownKind,
 		}}),
-		want: "effect 1 of 2 has a kind that this build does not know",
+		want:    "effect 1 of 2 has a kind that this build does not know",
+		unknown: true,
 	}}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -133,6 +138,9 @@ func TestDecodeEntryRefusesDataThatIsNotAnEntryOfThisBuild(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), c.want) {
 				t.Errorf("DecodeEntry error = %q, want it to contain %q", err, c.want)
+			}
+			if got := errors.Is(err, statemachine.ErrUnknownEffect); got != c.unknown {
+				t.Errorf("errors.Is(%q, ErrUnknownEffect) = %t, want %t", err, got, c.unknown)
 			}
 		})
 	}
