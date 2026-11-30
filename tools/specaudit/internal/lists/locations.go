@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/mdoc"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/mdoc"
 )
 
 // location tells how to extract the items at one place that the table of

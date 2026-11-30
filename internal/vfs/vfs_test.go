@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // disk is an implementation of vfs.FS that the tests of every implementation

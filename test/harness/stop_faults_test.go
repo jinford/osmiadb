@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // TestStopCheckOnFaultsOfTheDisk checks EL-3 for the faults of the disk

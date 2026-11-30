@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect/v2"
-	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )

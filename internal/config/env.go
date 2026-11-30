@@ -3,7 +3,7 @@ package config
 import (
 	"strings"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 
 // envPrefix is the prefix of the environment variable of each flag.

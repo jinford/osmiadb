@@ -131,8 +131,8 @@ const file_osmia_defs_v1_serverexitcodes_proto_rawDesc = "" +
 	"exit_codes\x18\x01 \x03(\v2\x1d.osmia.defs.v1.ServerExitCodeR\texitCodes\">\n" +
 	"\x0eServerExitCode\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12\x18\n" +
-	"\ameaning\x18\x02 \x01(\tR\ameaningB\xbd\x01\n" +
-	"\x11com.osmia.defs.v1B\x14ServerexitcodesProtoP\x01Z<github.com/jinford/osmiadb/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
+	"\ameaning\x18\x02 \x01(\tR\ameaningB\xbb\x01\n" +
+	"\x11com.osmia.defs.v1B\x14ServerexitcodesProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
 	file_osmia_defs_v1_serverexitcodes_proto_rawDescOnce sync.Once

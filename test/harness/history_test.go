@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // invoke returns the start of op by worker, with the entry e.

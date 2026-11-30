@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // TestGroupCommitWritesAndSyncsOncePerGroup checks that the Log commits the

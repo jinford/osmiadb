@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
-	"github.com/jinford/osmiadb/internal/storage/kv"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // TestWriteIsDurableOnlyAfterFlush crashes the disk after a Write, and after

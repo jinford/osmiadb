@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/testport"
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // TestModelCheckReportsADefectThatEveryStateMachineRepeats runs the load of a

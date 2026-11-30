@@ -4,7 +4,7 @@ import (
 	"flag"
 	"testing"
 
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 var completionFlag = flag.Bool("completion", false, "run the completion run of the faults, with a new seed or the seed of the flag -seed")

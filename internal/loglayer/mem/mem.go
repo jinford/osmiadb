@@ -11,8 +11,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // Log is the Log Layer for --in-memory. It keeps every entry after the last

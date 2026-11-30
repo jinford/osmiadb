@@ -14,12 +14,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/loglayer/logtest"
-	"github.com/jinford/osmiadb/internal/loglayer/mem"
-	"github.com/jinford/osmiadb/internal/loglayer/wal"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/logtest"
+	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // logLayer is a Log Layer that the boundary tests run on.

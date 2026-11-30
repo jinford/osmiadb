@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // keys is the number of entries that a benchmark applies in turn. Each entry

@@ -369,8 +369,8 @@ const file_osmia_defs_v1_events_proto_rawDesc = "" +
 	"\vTYPE_STRING\x10\x01\x12\x19\n" +
 	"\x15TYPE_UNSIGNED_INTEGER\x10\x02\x12\x0f\n" +
 	"\vTYPE_OBJECT\x10\x03\x12\x15\n" +
-	"\x11TYPE_STRING_ARRAY\x10\x04B\xb4\x01\n" +
-	"\x11com.osmia.defs.v1B\vEventsProtoP\x01Z<github.com/jinford/osmiadb/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
+	"\x11TYPE_STRING_ARRAY\x10\x04B\xb2\x01\n" +
+	"\x11com.osmia.defs.v1B\vEventsProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
 	file_osmia_defs_v1_events_proto_rawDescOnce sync.Once

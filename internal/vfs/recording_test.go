@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 func init() {

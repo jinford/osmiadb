@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // TestMain runs one life of a run in child processes when the test binary is

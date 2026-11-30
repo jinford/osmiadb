@@ -1,7 +1,7 @@
 package harness
 
 import (
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // The scenes that the harness counts. A scene is a situation that the harness

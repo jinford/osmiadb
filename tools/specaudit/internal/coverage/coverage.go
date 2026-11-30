@@ -34,7 +34,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/lists"
 )
 
 // Input is what the check of milestone n needs.

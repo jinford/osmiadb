@@ -26,12 +26,12 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
-	"github.com/jinford/osmiadb/internal/gen/internalv1"
-	"github.com/jinford/osmiadb/internal/storage/kv"
-	"github.com/jinford/osmiadb/internal/storage/stream"
-	"github.com/jinford/osmiadb/internal/testport"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Snapshot is the state at one LSN. The State Machine writes it. The Log

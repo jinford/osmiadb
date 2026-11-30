@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // restartFromTheCheckpoint is the life after a kill: it replays the data

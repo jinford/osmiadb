@@ -376,9 +376,9 @@ const file_internal_v1_entry_proto_rawDesc = "" +
 	"\fStreamAppend\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\x04R\bstreamId\x12\x1a\n" +
 	"\bposition\x18\x02 \x01(\x04R\bposition\x12\x16\n" +
-	"\x06events\x18\x03 \x03(\fR\x06eventsB\x9e\x01\n" +
+	"\x06events\x18\x03 \x03(\fR\x06eventsB\x9c\x01\n" +
 	"\x0fcom.internal.v1B\n" +
-	"EntryProtoP\x01Z2github.com/jinford/osmiadb/internal/gen/internalv1\xa2\x02\x03IXX\xaa\x02\vInternal.V1\xca\x02\vInternal\\V1\xe2\x02\x17Internal\\V1\\GPBMetadata\xea\x02\fInternal::V1b\x06proto3"
+	"EntryProtoP\x01Z0github.com/osmiadb/osmia/internal/gen/internalv1\xa2\x02\x03IXX\xaa\x02\vInternal.V1\xca\x02\vInternal\\V1\xe2\x02\x17Internal\\V1\\GPBMetadata\xea\x02\fInternal::V1b\x06proto3"
 
 var (
 	file_internal_v1_entry_proto_rawDescOnce sync.Once

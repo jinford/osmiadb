@@ -14,7 +14,7 @@ import (
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/metrics"
+	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
 )
 
 // endpointsResponse is the response of a plain HTTP GET.

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/events"
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 
 // The tests in this file check the shape and the levels of the log lines.

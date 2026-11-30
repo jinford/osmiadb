@@ -3,9 +3,9 @@ package server
 import (
 	"context"
 
-	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
-	"github.com/jinford/osmiadb/api/go/osmia/v1/osmiav1connect"
-	"github.com/jinford/osmiadb/internal/version"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
+	"github.com/osmiadb/osmia/internal/version"
 )
 
 // databaseService serves DatabaseService. A method that it does not define

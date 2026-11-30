@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 )
 
 // The tests in this file check which channel carries each kind of

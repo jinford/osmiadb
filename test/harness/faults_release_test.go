@@ -5,7 +5,7 @@ package harness_test
 import (
 	"testing"
 
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // TestRunFaultsRefusesTheFaultsOfTheTestOnlyBuild checks that this build

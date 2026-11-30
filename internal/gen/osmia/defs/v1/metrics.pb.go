@@ -277,8 +277,8 @@ const file_osmia_defs_v1_metrics_proto_rawDesc = "" +
 	"\vMetricNodes\x12\x1c\n" +
 	"\x18METRIC_NODES_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10METRIC_NODES_ALL\x10\x01\x12\x17\n" +
-	"\x13METRIC_NODES_LEADER\x10\x02B\xb5\x01\n" +
-	"\x11com.osmia.defs.v1B\fMetricsProtoP\x01Z<github.com/jinford/osmiadb/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
+	"\x13METRIC_NODES_LEADER\x10\x02B\xb3\x01\n" +
+	"\x11com.osmia.defs.v1B\fMetricsProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
 	file_osmia_defs_v1_metrics_proto_rawDescOnce sync.Once

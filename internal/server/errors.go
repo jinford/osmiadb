@@ -8,11 +8,11 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/jinford/osmiadb/internal/dberr"
-	"github.com/jinford/osmiadb/internal/gen/defs/events"
-	"github.com/jinford/osmiadb/internal/gen/defs/reasons"
-	"github.com/jinford/osmiadb/internal/logging"
-	"github.com/jinford/osmiadb/internal/testport"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logging"
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // defectInternal names the defect switch that makes each request fail with

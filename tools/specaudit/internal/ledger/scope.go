@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/mdoc"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/mdoc"
 )
 
 // The plan of the implementation gives each milestone a heading that starts

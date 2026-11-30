@@ -23,7 +23,7 @@ import (
 )
 
 // osmiaPackage is the import path of the osmia command.
-const osmiaPackage = "github.com/jinford/osmiadb/cmd/osmia"
+const osmiaPackage = "github.com/osmiadb/osmia/cmd/osmia"
 
 // testBuildTag is the build tag of the test-only build.
 const testBuildTag = "osmiatest"

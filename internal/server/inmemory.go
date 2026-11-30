@@ -3,8 +3,8 @@ package server
 import (
 	"errors"
 
-	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 
 // withInMemory returns d for a server that starts with the settings of d.
