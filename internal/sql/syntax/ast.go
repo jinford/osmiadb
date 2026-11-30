@@ -133,10 +133,12 @@ const (
 	OpJSON
 	// OpJSONText is '->>'.
 	OpJSONText
+	// OpIndex is x[i], an element of an array.
+	OpIndex
 )
 
-// Binary applies an operator with two operands. At is the offset of the
-// operator.
+// Binary applies a comparison or IS [NOT] DISTINCT FROM. These operators do
+// not associate. At is the offset of the operator.
 type Binary struct {
 	At   int
 	Op   BinaryOp
@@ -158,6 +160,26 @@ const (
 type Chain struct {
 	Op    ChainOp
 	Terms []Expr
+}
+
+// Fold applies left-associative operators of one level from left to right:
+// it starts from First, and applies each step to the value so far. The
+// levels are '+' and '-'; '*', '/', and '%'; and '[]', '->', and '->>'. The
+// parser keeps a chain of one level as one node, so that a long chain does
+// not build a deep tree: a + b - c is one Fold with the steps + b and - c,
+// and x[1]->'k' is one Fold with the steps [1] and ->'k'.
+type Fold struct {
+	First Expr
+	Steps []Step
+}
+
+// Step is one operator of a Fold and its right operand. At is the offset of
+// the operator. For OpIndex, At is the offset of '[', and Y is the
+// subscript.
+type Step struct {
+	At int
+	Op BinaryOp
+	Y  Expr
 }
 
 // IsNull is X IS [NOT] NULL. At is the offset of IS.
@@ -248,13 +270,6 @@ type ArrayLit struct {
 	Elems []Expr
 }
 
-// Index is X[Index], an element of an array. At is the offset of '['.
-type Index struct {
-	At    int
-	X     Expr
-	Index Expr
-}
-
 // Pos returns the offset of the literal.
 func (n *Literal) Pos() int { return n.At }
 
@@ -275,6 +290,9 @@ func (n *Binary) Pos() int { return n.L.Pos() }
 
 // Pos returns the offset of the first operand.
 func (n *Chain) Pos() int { return n.Terms[0].Pos() }
+
+// Pos returns the offset of the first operand.
+func (n *Fold) Pos() int { return n.First.Pos() }
 
 // Pos returns the offset of the operand.
 func (n *IsNull) Pos() int { return n.X.Pos() }
@@ -306,9 +324,6 @@ func (n *Subquery) Pos() int { return n.At }
 // Pos returns the offset of ARRAY.
 func (n *ArrayLit) Pos() int { return n.At }
 
-// Pos returns the offset of the array.
-func (n *Index) Pos() int { return n.X.Pos() }
-
 func (*Literal) expr()      {}
 func (*TypedLiteral) expr() {}
 func (*Param) expr()        {}
@@ -316,6 +331,7 @@ func (*ColumnRef) expr()    {}
 func (*Unary) expr()        {}
 func (*Binary) expr()       {}
 func (*Chain) expr()        {}
+func (*Fold) expr()         {}
 func (*IsNull) expr()       {}
 func (*Between) expr()      {}
 func (*In) expr()           {}
@@ -326,7 +342,6 @@ func (*Call) expr()         {}
 func (*Exists) expr()       {}
 func (*Subquery) expr()     {}
 func (*ArrayLit) expr()     {}
-func (*Index) expr()        {}
 
 // TypeKind is the kind of a type.
 type TypeKind uint8

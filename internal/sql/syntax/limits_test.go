@@ -101,11 +101,11 @@ func TestNestingLimit(t *testing.T) {
 	}
 }
 
-// TestChainsDoNotNest checks that a long chain of AND, OR, or '||' adds no
-// level of nesting, and that the parser walks it with a loop.
+// TestChainsDoNotNest checks that a long chain of the operators of one level
+// adds no level of nesting, and that the parser keeps it as one node.
 func TestChainsDoNotNest(t *testing.T) {
+	const terms = 100_000
 	for _, op := range []string{" AND ", " OR ", " || "} {
-		const terms = 100_000
 		sql := "SELECT " + strings.Repeat("a"+op, terms-1) + "a"
 		parsed, err := Parse(sql)
 		if err != nil {
@@ -115,6 +115,18 @@ func TestChainsDoNotNest(t *testing.T) {
 		chain := parsed.Statement.(*Query).Selects[0].Items[0].Expr.(*Chain)
 		if len(chain.Terms) != terms {
 			t.Errorf("the chain of %q has %d terms, want %d", op, len(chain.Terms), terms)
+		}
+	}
+	for _, step := range []string{" + a", " - a", " * a", " / a", " % a", "[1]", "->'k'", "->>'k'"} {
+		sql := "SELECT a" + strings.Repeat(step, terms)
+		parsed, err := Parse(sql)
+		if err != nil {
+			t.Errorf("a chain of %d steps of %q fails: %v", terms, step, err)
+			continue
+		}
+		fold, ok := parsed.Statement.(*Query).Selects[0].Items[0].Expr.(*Fold)
+		if !ok || len(fold.Steps) != terms {
+			t.Errorf("the chain of %q is not one node with %d steps", step, terms)
 		}
 	}
 }
@@ -133,6 +145,27 @@ func TestStackAtTheNestingLimit(t *testing.T) {
 	for name, build := range nestings {
 		if _, err := Parse(build(MaxDepth)); err != nil {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// TestStackOfAChainAtTheStatementLimit parses statements of the largest size
+// that are one long chain of '+' or '->', with the stack limited to maxStack.
+// Each chain is one node.
+func TestStackOfAChainAtTheStatementLimit(t *testing.T) {
+	old := debug.SetMaxStack(maxStack)
+	defer debug.SetMaxStack(old)
+	for _, step := range []string{" + a", "->'k'"} {
+		const head = "SELECT a"
+		n := (MaxStatementBytes - len(head)) / len(step)
+		parsed, err := Parse(head + strings.Repeat(step, n))
+		if err != nil {
+			t.Errorf("a chain of %d steps of %q fails: %v", n, step, err)
+			continue
+		}
+		fold, ok := parsed.Statement.(*Query).Selects[0].Items[0].Expr.(*Fold)
+		if !ok || len(fold.Steps) != n {
+			t.Errorf("the chain of %q is not one node with %d steps", step, n)
 		}
 	}
 }
