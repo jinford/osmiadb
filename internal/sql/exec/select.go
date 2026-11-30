@@ -313,7 +313,6 @@ func (r *run) count(e syntax.Expr, clause string) (int64, error) {
 		return 0, err
 	}
 	if !x.typ.isNull() && x.typ.kind != types.Int64 {
-		//msgcheck:allow clause is a keyword of the callers, and the names of types are constants
 		return 0, mismatch(e.Pos(), fmt.Sprintf("%s takes INT64, and the expression has the type %s", clause, x.typ))
 	}
 	v, err := x.eval(nil)

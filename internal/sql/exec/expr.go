@@ -97,7 +97,6 @@ func (s *scope) resolve(ref *syntax.ColumnRef) (int, error) {
 	n := len(ref.Parts)
 	column := ref.Parts[n-1].Name
 	if s.table == nil {
-		//msgcheck:allow the name of a column is allowed in an error
 		return 0, notFound("column", column)
 	}
 	if err := s.qualifies(ref.Parts[:n-1]); err != nil {
@@ -316,8 +315,7 @@ func (r *run) compileBinary(e *syntax.Binary, sc *scope) (*expr, error) {
 	nullable := l.typ.nullable || rt.typ.nullable || l.typ.isNull() || rt.typ.isNull()
 	var kind types.Kind
 	var op func(a, b types.Value) (types.Value, error)
-	switch e.Op {
-	case syntax.OpAdd, syntax.OpSub:
+	if e.Op == syntax.OpAdd || e.Op == syntax.OpSub {
 		if operand != 0 && operand != types.Int64 {
 			return nil, mismatch(e.At, fmt.Sprintf("the operator %s takes INT64, and its operands have the type %s", name, operand))
 		}
@@ -336,7 +334,7 @@ func (r *run) compileBinary(e *syntax.Binary, sc *scope) (*expr, error) {
 			}
 			return types.Int64Value(x + y), nil
 		}
-	default:
+	} else {
 		kind = types.Bool
 		test := comparisons[e.Op]
 		op = func(a, b types.Value) (types.Value, error) { return types.BoolValue(test(compare(a, b))), nil }
@@ -426,15 +424,12 @@ func cmpBool(a, b bool) int {
 // stops the evaluation: FALSE for AND, and TRUE for OR. NULL is UNKNOWN, in
 // the three-valued logic of SQL.
 func (r *run) compileChain(e *syntax.Chain, sc *scope) (*expr, error) {
-	var stop bool
-	var name string
-	switch e.Op {
-	case syntax.OpAnd:
-		stop, name = false, "AND"
-	case syntax.OpOr:
-		stop, name = true, "OR"
-	default:
+	if e.Op != syntax.OpAnd && e.Op != syntax.OpOr {
 		return nil, notBuilt("this server does not run the operator ||")
+	}
+	stop, name := e.Op == syntax.OpOr, "AND"
+	if stop {
+		name = "OR"
 	}
 	terms := make([]*expr, len(e.Terms))
 	nullable, constant := false, true
@@ -511,7 +506,6 @@ func (r *run) assigned(e syntax.Expr, col catalog.Column, sc *scope) (*expr, err
 		return nil, err
 	}
 	if !x.typ.isNull() && x.typ.kind != col.Type.Kind {
-		//msgcheck:allow the name of a column is allowed in an error, and the names of types are constants
 		return nil, mismatch(e.Pos(), fmt.Sprintf("the expression has the type %s, and the column %s has the type %s", x.typ, col.Name, col.Type))
 	}
 	return x, nil
@@ -527,5 +521,6 @@ func mismatch(at int, msg string) error {
 // outOfRange returns the VALUE_OUT_OF_RANGE error of the operator op at the
 // offset at, whose result is out of the range of INT64.
 func outOfRange(at int, op string) error {
+	//msgcheck:allow op is the name of an operator, a constant of the callers
 	return dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the result of the operator %s at the offset %d is out of the range of INT64", op, at))
 }

@@ -53,6 +53,10 @@ var flipped = map[syntax.BinaryOp]syntax.BinaryOp{
 	syntax.OpGe: syntax.OpLe,
 }
 
+// lowerOps holds the operators of the conditions that give the lower end of
+// a range. The other operators of flipped, but '=', give the upper end.
+var lowerOps = map[syntax.BinaryOp]bool{syntax.OpGt: true, syntax.OpGe: true}
+
 // chooseRange returns the range of the primary key of the table of sc that a
 // statement with the condition where reads. where is nil when the statement
 // has no WHERE.
@@ -96,14 +100,14 @@ func (r *run) chooseRange(where syntax.Expr, sc *scope) (*keyRange, error) {
 		pos, _ := sc.table.ColumnIndex(id)
 		var equal *expr
 		for _, c := range conds[pos] {
-			switch c.op {
-			case syntax.OpEq:
+			switch {
+			case c.op == syntax.OpEq:
 				if equal == nil {
 					equal = c.value
 				}
-			case syntax.OpGt, syntax.OpGe:
+			case lowerOps[c.op]:
 				kr.lower = append(kr.lower, c)
-			case syntax.OpLt, syntax.OpLe:
+			default:
 				kr.upper = append(kr.upper, c)
 			}
 		}
