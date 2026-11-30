@@ -8,6 +8,7 @@ import (
 // The time of a log line is the time of the operating system, also after
 // AdvanceClock has moved the virtual clock.
 func TestLogTimeStaysTheOSClockAfterTheVirtualClockMoves(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	advance(t, newClient(t, s, entryGRPC), 24*time.Hour)
 	before := osClock.Now()

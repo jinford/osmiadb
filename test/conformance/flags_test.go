@@ -9,6 +9,7 @@ import (
 // --name=value. The server starts with either form, and the startup line has
 // the value.
 func TestFlagsTakeAValueInBothForms(t *testing.T) {
+	parallel(t)
 	for name, form := range map[string]func(flag, value string) []string{
 		"--name value": func(flag, value string) []string { return []string{flag, value} },
 		"--name=value": func(flag, value string) []string { return []string{flag + "=" + value} },
@@ -31,6 +32,7 @@ func TestFlagsTakeAValueInBothForms(t *testing.T) {
 // A bool flag is --name, --name=true, or --name=false. --name alone is true.
 // The flag does not take its value as the next argument.
 func TestFlagsBoolForms(t *testing.T) {
+	parallel(t)
 	for flag, want := range map[string]bool{"--in-memory": true, "--in-memory=true": true, "--in-memory=false": false} {
 		t.Run(flag, func(t *testing.T) {
 			lines := configServer(t, []string{flag, "--listen", listenAnyPort}, nil, listenAnyPort)

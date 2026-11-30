@@ -159,6 +159,7 @@ func holdGRPCRequest(t *testing.T, s *osmiaServer, timeout time.Duration) func()
 // A request that the client cancels before the server answers it ends with
 // CANCELLED.
 func TestRequestThatTheClientCancelsEndsWithCancelled(t *testing.T) {
+	parallel(t)
 	for _, e := range entryPoints {
 		t.Run(string(e), func(t *testing.T) {
 			s := startServer(t)
@@ -173,6 +174,7 @@ func TestRequestThatTheClientCancelsEndsWithCancelled(t *testing.T) {
 // A request whose deadline passes before the server answers it ends with
 // DEADLINE_EXCEEDED.
 func TestRequestPastItsDeadlineEndsWithDeadlineExceeded(t *testing.T) {
+	parallel(t)
 	for _, e := range entryPoints {
 		t.Run(string(e), func(t *testing.T) {
 			s := startServer(t)

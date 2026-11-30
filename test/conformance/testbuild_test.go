@@ -26,6 +26,7 @@ const testportPackage = "github.com/osmiadb/osmia/internal/testport"
 const controlEnv = "OSMIA_TEST_CONTROL"
 
 func TestRunnerOnlyTheTestOnlyBuildHasThePorts(t *testing.T) {
+	parallel(t)
 	if got := testportSymbols(t, osmiaPath(t)); len(got) != 0 {
 		t.Errorf("the release binary has %d symbols of %s, want none: %q", len(got), testportPackage, got)
 	}
@@ -59,6 +60,7 @@ func testportSymbols(t *testing.T, path string) []string {
 }
 
 func TestRunnerReleaseBuildIgnoresTheControlSocket(t *testing.T) {
+	parallel(t)
 	ln, path := listenControl(t)
 	p := startOsmia(t, []string{badFlag}, []string{controlEnv + "=" + path})
 	if code := p.wait(t); code != 2 {
@@ -116,6 +118,7 @@ func firstToConnect(t *testing.T, ln *net.UnixListener, path string) bool {
 // connection of a client that connected and went away, as a process does that
 // connects and exits.
 func TestRunnerSeesAConnectionThatCameBeforeItsOwn(t *testing.T) {
+	parallel(t)
 	ln, path := listenControl(t)
 	if !firstToConnect(t, ln, path) {
 		t.Error("firstToConnect reports another connection on a listener that has none")
@@ -133,6 +136,7 @@ func TestRunnerSeesAConnectionThatCameBeforeItsOwn(t *testing.T) {
 }
 
 func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
+	parallel(t)
 	ln, path := listenControl(t)
 	p := startOsmiaTest(t, []string{badFlag}, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)
@@ -184,6 +188,7 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 }
 
 func TestRunnerTestOnlyBuildFailsWithoutTheControlSocket(t *testing.T) {
+	parallel(t)
 	p := startOsmiaTest(t, nil, []string{controlEnv + "=" + filepath.Join(t.TempDir(), "missing.sock")})
 	if code := p.wait(t); code != 2 {
 		t.Errorf("osmia exited with %d, want 2", code)
@@ -251,6 +256,7 @@ func acceptFrom(t *testing.T, ln *net.UnixListener, p *process) net.Conn {
 // connection. acceptFrom then fails the test of the child, and does not wait
 // for a connection.
 func TestRunnerAcceptFromFailsTheTestWhenTheProcessExits(t *testing.T) {
+	parallel(t)
 	const want = "before it connected to the control socket"
 	if runsAsChild(t) {
 		ln, _ := listenControl(t)

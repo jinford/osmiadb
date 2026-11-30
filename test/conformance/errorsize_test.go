@@ -37,6 +37,7 @@ func errorSize(w wireError) int {
 // An error of exactly the limit reaches the client whole. An error over the
 // limit reaches the client cut to the limit, with the same code and reason.
 func TestErrorsSizeLimitAtItsBoundary(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {

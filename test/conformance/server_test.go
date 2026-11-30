@@ -137,6 +137,7 @@ func (s *osmiaServer) stop(t *testing.T) int {
 }
 
 func TestServerAnswersAndStopsOnSIGTERM(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {

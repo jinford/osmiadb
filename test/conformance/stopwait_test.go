@@ -16,6 +16,7 @@ import (
 const stopWaitPatience = 10 * time.Second
 
 func TestStopWaitClosesTheRequestsInProgressAfterTheLimit(t *testing.T) {
+	parallel(t)
 	ln, path := listenControl(t)
 	p := startOsmiaTest(t, []string{"--in-memory", "--listen", listenAnyPort}, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)

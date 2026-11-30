@@ -30,6 +30,7 @@ const logLineMargin = 0
 var infoLevels = map[any]bool{"info": true, "warn": true, "error": true}
 
 func TestScaleLogLinesDoNotGrowWithRequests(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -111,6 +112,7 @@ func total(counts map[string]int) int {
 const idleHours = 72
 
 func TestScaleIdleServerDoesNotRepeatLogLines(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	cl := newClient(t, s, entryGRPC)
 	for range idleHours {

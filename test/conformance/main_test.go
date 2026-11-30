@@ -7,6 +7,10 @@
 // startOsmia and startOsmiaTest, and run one scenario across combinations of entry point,
 // configuration, and send mode with runScenario. The tests whose names start
 // with TestRunner check these helpers, not a rule.
+//
+// Each test calls parallel first, and runs at the same time as the other
+// tests. runScenario runs the combinations at the same time too. So a test
+// starts its own servers, and changes nothing that another test uses.
 package conformance
 
 import (

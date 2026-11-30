@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ import (
 // process helper, and the matrix.
 
 func TestRunnerBuildsOsmia(t *testing.T) {
+	parallel(t)
 	for path, tags := range map[string]string{osmiaPath(t): "", osmiaTestPath(t): testBuildTag} {
 		info, err := buildinfo.ReadFile(path)
 		if err != nil {
@@ -54,6 +56,7 @@ func TestRunnerBuildsOsmia(t *testing.T) {
 // module of the public API, and the files that give the versions of the other
 // packages.
 func TestRunnerListsTheSourcesOfOsmia(t *testing.T) {
+	parallel(t)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +74,7 @@ func TestRunnerListsTheSourcesOfOsmia(t *testing.T) {
 }
 
 func TestRunnerReportsBuildFailure(t *testing.T) {
+	parallel(t)
 	out := filepath.Join(t.TempDir(), "osmia")
 	if err := build("github.com/osmiadb/osmia/cmd/missing", out, ""); err == nil {
 		t.Fatal("build of a package that does not exist returned no error")
@@ -81,6 +85,7 @@ func TestRunnerReportsBuildFailure(t *testing.T) {
 }
 
 func TestRunnerStartsOsmia(t *testing.T) {
+	parallel(t)
 	for name, start := range map[string]func(*testing.T, []string, []string) *process{
 		"release":   startOsmia,
 		"test-only": startOsmiaTest,
@@ -101,6 +106,9 @@ func TestRunnerStartsOsmia(t *testing.T) {
 // badFlag is a flag that osmia does not have. With it, osmia does not start.
 const badFlag = "--no-such-flag"
 
+// TestRunnerProcessGetsArgumentsEnvironmentAndDirectory does not call
+// parallel. It sets an environment variable of the test binary with
+// t.Setenv, which a parallel test cannot call. It starts no osmia.
 func TestRunnerProcessGetsArgumentsEnvironmentAndDirectory(t *testing.T) {
 	if runsAsChild(t) {
 		dir, err := os.Getwd()
@@ -157,6 +165,7 @@ type childReport struct {
 }
 
 func TestRunnerProcessCollectsStderrLines(t *testing.T) {
+	parallel(t)
 	long := `{"message":"` + strings.Repeat("x", 100_000) + `"}`
 	want := []outputLine{
 		{text: `{"level":"info","event":"started"}`, fields: map[string]any{"level": "info", "event": "started"}},
@@ -202,6 +211,7 @@ func TestRunnerProcessCollectsStderrLines(t *testing.T) {
 // TestRunnerProcessAwaitsLogLines checks the wait for log lines with a child
 // that writes to stdout, where osmia writes its log.
 func TestRunnerProcessAwaitsLogLines(t *testing.T) {
+	parallel(t)
 	const (
 		ready = `{"event":"ready"}`
 		other = `{"event":"other"}`
@@ -271,6 +281,7 @@ func TestRunnerProcessAwaitsLogLines(t *testing.T) {
 // TestRunnerProcessExitsWithin checks the wait for the exit of a process
 // that has a limit of real time.
 func TestRunnerProcessExitsWithin(t *testing.T) {
+	parallel(t)
 	const noExit = "no exit"
 	if runsAsChild(t) {
 		if flag.Arg(0) == noExit {
@@ -312,6 +323,7 @@ const leftoverLimit = 10 * time.Second
 // helper does not run on after a test binary that ended without its cleanups,
 // as a test binary ends at its time limit.
 func TestRunnerProcessEndsWithTheTestBinary(t *testing.T) {
+	parallel(t)
 	const noExit = "no exit"
 	if runsAsChild(t) {
 		if flag.Arg(0) == noExit {
@@ -361,6 +373,7 @@ func TestRunnerProcessEndsWithTheTestBinary(t *testing.T) {
 }
 
 func TestRunnerProcessStopsWhenTestEnds(t *testing.T) {
+	parallel(t)
 	if runsAsChild(t) {
 		// Wait for a signal that never comes, until the parent kills the child.
 		c := make(chan os.Signal, 1)
@@ -385,6 +398,7 @@ func TestRunnerProcessStopsWhenTestEnds(t *testing.T) {
 }
 
 func TestRunnerMatrixNames(t *testing.T) {
+	parallel(t)
 	tests := []struct {
 		name     string
 		scenario scenario
@@ -425,20 +439,40 @@ func TestRunnerMatrixNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			var names []string
+			for _, c := range tt.scenario.combinations() {
+				names = append(names, c.name())
+			}
+			if !slices.Equal(names, tt.want) {
+				t.Errorf("the combinations are %q, want %q", names, tt.want)
+			}
+
+			// The subtests of the combinations run at the same time, and
+			// end before the cleanups of t.
+			var mu sync.Mutex
 			var got []string
 			s := tt.scenario
 			s.run = func(st *testing.T, _ combination) {
+				mu.Lock()
+				defer mu.Unlock()
 				got = append(got, strings.TrimPrefix(strings.TrimPrefix(st.Name(), t.Name()), "/"))
 			}
+			t.Cleanup(func() {
+				mu.Lock()
+				defer mu.Unlock()
+				slices.Sort(got)
+				want := slices.Sorted(slices.Values(tt.want))
+				if !slices.Equal(got, want) {
+					t.Errorf("ran %q, want %q", got, want)
+				}
+			})
 			runScenario(t, s)
-			if !slices.Equal(got, tt.want) {
-				t.Errorf("ran %q, want %q", got, tt.want)
-			}
 		})
 	}
 }
 
 func TestRunnerMatrixReportsFailures(t *testing.T) {
+	parallel(t)
 	if runsAsChild(t) {
 		t.Run("failing", func(t *testing.T) {
 			runScenario(t, scenario{
