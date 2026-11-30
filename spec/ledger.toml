@@ -703,6 +703,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '6bf97bc79e21'
+test = ['github.com/jinford/osmiadb/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/jinford/osmiadb/internal/statemachine.TestApplyingEntriesASecondTimeLeavesTheSameDigest']
 text = 'Log Layer から確定済みエントリを `LSN` 順に受け取り、副作用なく完全に決定論的に、Table / State 層と Stream 層の 2 系統へ反映する。'
 
 [[item]]

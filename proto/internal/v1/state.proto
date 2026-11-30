@@ -1,0 +1,14 @@
+syntax = "proto3";
+
+package internal.v1;
+
+// AppliedRecord is the record that each batch of the Table / State layer
+// carries. It names the entry that made the batch, so that a State Machine
+// that starts again can tell whether the layer lost writes.
+//
+// The encoding is forward compatible. A build that does not know a field
+// skips it.
+message AppliedRecord {
+  // The LSN of the entry that made the batch.
+  uint64 lsn = 1;
+}
