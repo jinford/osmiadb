@@ -37,6 +37,9 @@ type script struct {
 	// end is the error that Run returns after the entry at last. With nil,
 	// Run waits for the end of its context, and returns its error.
 	end error
+	// noError makes Run return nil after the entry at last. A Log Layer that
+	// keeps its promises never does that.
+	noError bool
 }
 
 func (l *script) Run(ctx context.Context, sm loglayer.StateMachine) error {
@@ -52,6 +55,9 @@ func (l *script) Run(ctx context.Context, sm loglayer.StateMachine) error {
 		if err := sm.Apply(lsn, nil); err != nil {
 			return err
 		}
+	}
+	if l.noError {
+		return nil
 	}
 	if l.end != nil {
 		return l.end
@@ -174,6 +180,17 @@ func TestRunToReportsARunThatEndsBeforeTheTarget(t *testing.T) {
 				t.Errorf("the state machine has the entries up to LSN %d, want LSN %d", got, tc.applied)
 			}
 		})
+	}
+}
+
+func TestRunToReportsARunThatReturnsNoErrorBeforeTheTarget(t *testing.T) {
+	m := &machine{}
+	err := logtest.RunTo(t.Context(), &script{last: 2, noError: true}, m, 3)
+	if err == nil || !strings.Contains(err.Error(), "before the state machine reached LSN 3") || !strings.Contains(err.Error(), "no error") {
+		t.Errorf("RunTo(3) = %v, want an error that says that Run returned no error before LSN 3", err)
+	}
+	if got := m.AppliedLSN(); got != 2 {
+		t.Errorf("the state machine has the entries up to LSN %d, want LSN 2", got)
 	}
 }
 
