@@ -26,9 +26,34 @@ func (r *Registry) Handler() http.Handler {
 	return promhttp.HandlerFor(r.reg, promhttp.HandlerOpts{})
 }
 
+// funcCollector collects one metric with no labels. Each time a Registry
+// collects it, it calls f for the value.
+type funcCollector struct {
+	desc *prometheus.Desc
+	typ  prometheus.ValueType
+	f    func() (float64, error)
+}
+
+func (c funcCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
+
+// Collect sends the value of f. When f fails, it sends a metric that makes
+// the collection fail.
+func (c funcCollector) Collect(ch chan<- prometheus.Metric) {
+	v, err := c.f()
+	if err != nil {
+		ch <- prometheus.NewInvalidMetric(c.desc, err)
+		return
+	}
+	m, err := prometheus.NewConstMetric(c.desc, c.typ, v)
+	if err != nil {
+		m = prometheus.NewInvalidMetric(c.desc, err)
+	}
+	ch <- m
+}
+
 // Items returns the items of the list, in the order of the list.
 func Items() []Item {
-	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaQueriesActive, OsmiaJobsActive, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused}
+	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaQueriesActive, OsmiaJobsActive, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds}
 }
 
 // OsmiaBuildInfoMetric is the gauge osmia_build_info in a Registry.
@@ -72,9 +97,10 @@ func (m *OsmiaLogWriteFailuresTotalMetric) Add(n float64) { m.v.WithLabelValues(
 
 // RegisterOsmiaLogWriteFailuresTotalFunc registers the counter osmia_log_write_failures_total in r.
 // Each time r collects the metric, f returns the value, which must never decrease.
+// When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaLogWriteFailuresTotalFunc(f func() float64) error {
-	return r.reg.Register(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "osmia_log_write_failures_total", Help: "The number of log lines that the server could not write"}, f))
+func (r *Registry) RegisterOsmiaLogWriteFailuresTotalFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_log_write_failures_total", "The number of log lines that the server could not write", nil, nil), typ: prometheus.CounterValue, f: f})
 }
 
 // OsmiaDiskFreeBytesMetric is the gauge osmia_disk_free_bytes in a Registry.
@@ -97,9 +123,10 @@ func (m *OsmiaDiskFreeBytesMetric) Set(n float64) { m.v.WithLabelValues().Set(n)
 
 // RegisterOsmiaDiskFreeBytesFunc registers the gauge osmia_disk_free_bytes in r.
 // Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaDiskFreeBytesFunc(f func() float64) error {
-	return r.reg.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "osmia_disk_free_bytes", Help: "The free space of the data directory"}, f))
+func (r *Registry) RegisterOsmiaDiskFreeBytesFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_disk_free_bytes", "The free space of the data directory", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaDiskWriteStopBytesMetric is the gauge osmia_disk_write_stop_bytes in a Registry.
@@ -122,9 +149,10 @@ func (m *OsmiaDiskWriteStopBytesMetric) Set(n float64) { m.v.WithLabelValues().S
 
 // RegisterOsmiaDiskWriteStopBytesFunc registers the gauge osmia_disk_write_stop_bytes in r.
 // Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaDiskWriteStopBytesFunc(f func() float64) error {
-	return r.reg.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "osmia_disk_write_stop_bytes", Help: "The threshold at which the server refuses writes"}, f))
+func (r *Registry) RegisterOsmiaDiskWriteStopBytesFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_disk_write_stop_bytes", "The threshold at which the server refuses writes", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaDiskSpaceLowMetric is the gauge osmia_disk_space_low in a Registry.
@@ -147,9 +175,10 @@ func (m *OsmiaDiskSpaceLowMetric) Set(n float64) { m.v.WithLabelValues().Set(n) 
 
 // RegisterOsmiaDiskSpaceLowFunc registers the gauge osmia_disk_space_low in r.
 // Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaDiskSpaceLowFunc(f func() float64) error {
-	return r.reg.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "osmia_disk_space_low", Help: "1 if the free space is expected to reach the threshold within 72 hours, otherwise 0"}, f))
+func (r *Registry) RegisterOsmiaDiskSpaceLowFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_disk_space_low", "1 if the free space is expected to reach the threshold within 72 hours, otherwise 0", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaBackupPendingWalBytesMetric is the gauge osmia_backup_pending_wal_bytes in a Registry.
@@ -172,9 +201,10 @@ func (m *OsmiaBackupPendingWalBytesMetric) Set(n float64) { m.v.WithLabelValues(
 
 // RegisterOsmiaBackupPendingWalBytesFunc registers the gauge osmia_backup_pending_wal_bytes in r.
 // Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaBackupPendingWalBytesFunc(f func() float64) error {
-	return r.reg.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "osmia_backup_pending_wal_bytes", Help: "The amount of WAL that the backup has not sent"}, f))
+func (r *Registry) RegisterOsmiaBackupPendingWalBytesFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_backup_pending_wal_bytes", "The amount of WAL that the backup has not sent", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaBackupLagSecondsMetric is the gauge osmia_backup_lag_seconds in a Registry.
@@ -197,9 +227,10 @@ func (m *OsmiaBackupLagSecondsMetric) Set(n float64) { m.v.WithLabelValues().Set
 
 // RegisterOsmiaBackupLagSecondsFunc registers the gauge osmia_backup_lag_seconds in r.
 // Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaBackupLagSecondsFunc(f func() float64) error {
-	return r.reg.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "osmia_backup_lag_seconds", Help: "The delay since the last send completed"}, f))
+func (r *Registry) RegisterOsmiaBackupLagSecondsFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_backup_lag_seconds", "The delay since the last send completed", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaClusterLeaderMetric is the gauge osmia_cluster_leader in a Registry.
@@ -222,9 +253,10 @@ func (m *OsmiaClusterLeaderMetric) Set(n float64) { m.v.WithLabelValues().Set(n)
 
 // RegisterOsmiaClusterLeaderFunc registers the gauge osmia_cluster_leader in r.
 // Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
-func (r *Registry) RegisterOsmiaClusterLeaderFunc(f func() float64) error {
-	return r.reg.Register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "osmia_cluster_leader", Help: "1 if this node is the leader, otherwise 0"}, f))
+func (r *Registry) RegisterOsmiaClusterLeaderFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_cluster_leader", "1 if this node is the leader, otherwise 0", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaClusterNodeHealthyMetric is the gauge osmia_cluster_node_healthy in a Registry.
@@ -976,4 +1008,137 @@ func (r *Registry) RegisterOsmiaConsumerPaused() (*OsmiaConsumerPausedMetric, er
 // Set sets the series with the labels to n.
 func (m *OsmiaConsumerPausedMetric) Set(schemaName, consumerName string, n float64) {
 	m.v.WithLabelValues(schemaName, consumerName).Set(n)
+}
+
+// ProcessStartTimeSecondsMetric is the gauge process_start_time_seconds in a Registry.
+type ProcessStartTimeSecondsMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterProcessStartTimeSeconds registers the gauge process_start_time_seconds in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessStartTimeSeconds() (*ProcessStartTimeSecondsMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "process_start_time_seconds", Help: "The time when the process started, in seconds since the Unix epoch"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &ProcessStartTimeSecondsMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *ProcessStartTimeSecondsMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterProcessStartTimeSecondsFunc registers the gauge process_start_time_seconds in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessStartTimeSecondsFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("process_start_time_seconds", "The time when the process started, in seconds since the Unix epoch", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
+
+// ProcessCpuSecondsTotalMetric is the counter process_cpu_seconds_total in a Registry.
+type ProcessCpuSecondsTotalMetric struct {
+	v *prometheus.CounterVec
+}
+
+// RegisterProcessCpuSecondsTotal registers the counter process_cpu_seconds_total in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessCpuSecondsTotal() (*ProcessCpuSecondsTotalMetric, error) {
+	v := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "process_cpu_seconds_total", Help: "The CPU time that the process used, in user mode and in kernel mode"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &ProcessCpuSecondsTotalMetric{v: v}, nil
+}
+
+// Inc adds 1 to the series with the labels.
+func (m *ProcessCpuSecondsTotalMetric) Inc() { m.v.WithLabelValues().Inc() }
+
+// Add adds n to the series with the labels. n must not be negative.
+func (m *ProcessCpuSecondsTotalMetric) Add(n float64) { m.v.WithLabelValues().Add(n) }
+
+// RegisterProcessCpuSecondsTotalFunc registers the counter process_cpu_seconds_total in r.
+// Each time r collects the metric, f returns the value, which must never decrease.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessCpuSecondsTotalFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("process_cpu_seconds_total", "The CPU time that the process used, in user mode and in kernel mode", nil, nil), typ: prometheus.CounterValue, f: f})
+}
+
+// ProcessResidentMemoryBytesMetric is the gauge process_resident_memory_bytes in a Registry.
+type ProcessResidentMemoryBytesMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterProcessResidentMemoryBytes registers the gauge process_resident_memory_bytes in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessResidentMemoryBytes() (*ProcessResidentMemoryBytesMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "process_resident_memory_bytes", Help: "The resident memory of the process"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &ProcessResidentMemoryBytesMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *ProcessResidentMemoryBytesMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterProcessResidentMemoryBytesFunc registers the gauge process_resident_memory_bytes in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessResidentMemoryBytesFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("process_resident_memory_bytes", "The resident memory of the process", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
+
+// ProcessOpenFdsMetric is the gauge process_open_fds in a Registry.
+type ProcessOpenFdsMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterProcessOpenFds registers the gauge process_open_fds in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessOpenFds() (*ProcessOpenFdsMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "process_open_fds", Help: "The number of file descriptors that the process has open"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &ProcessOpenFdsMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *ProcessOpenFdsMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterProcessOpenFdsFunc registers the gauge process_open_fds in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessOpenFdsFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("process_open_fds", "The number of file descriptors that the process has open", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
+
+// ProcessMaxFdsMetric is the gauge process_max_fds in a Registry.
+type ProcessMaxFdsMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterProcessMaxFds registers the gauge process_max_fds in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessMaxFds() (*ProcessMaxFdsMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "process_max_fds", Help: "The largest number of file descriptors that the process can open"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &ProcessMaxFdsMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *ProcessMaxFdsMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterProcessMaxFdsFunc registers the gauge process_max_fds in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterProcessMaxFdsFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("process_max_fds", "The largest number of file descriptors that the process can open", nil, nil), typ: prometheus.GaugeValue, f: f})
 }

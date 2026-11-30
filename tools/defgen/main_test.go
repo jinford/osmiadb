@@ -933,6 +933,21 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: `defs/metrics.txtpb: item 1: the metric "build_info" must begin with "osmia_"`,
 		},
 		{
+			name: "a standard metric of the process with another type",
+			edit: metricEdit(`name: "process_open_fds"`+"\n  type: METRIC_TYPE_GAUGE", `name: "process_open_fds"`+"\n  type: METRIC_TYPE_HISTOGRAM"),
+			want: `the metric "process_open_fds" is a standard metric of the process, so it must be a gauge with no labels`,
+		},
+		{
+			name: "a standard metric of the process with a label",
+			edit: metricEdit(`name: "process_max_fds"`, `name: "process_max_fds"`+"\n  labels: \"kind\""),
+			want: `the metric "process_max_fds" is a standard metric of the process, so it must be a gauge with no labels`,
+		},
+		{
+			name: "a metric of the process that is not a standard one",
+			edit: metricEdit(`name: "process_max_fds"`, `name: "process_threads"`),
+			want: `the metric "process_threads" must begin with "osmia_"`,
+		},
+		{
 			name: "a metric name with an uppercase letter",
 			edit: metricEdit(`name: "osmia_build_info"`, `name: "osmia_buildInfo"`),
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_buildInfo" must begin with "osmia_" and be lowercase letters and digits`,

@@ -87,6 +87,9 @@
 `/metrics` は、次の指標を Prometheus の形式で返す。この表にない指標は、約束しない（[互換性](#互換性)）。
 
 * 名前は、Prometheus の命名の慣習に従う。`osmia_` で始める。単位は秒とバイトを使い、名前の末尾に書く。増え続ける値（カウンタ）は、`_total` で終える。
+* プロセスの標準の指標（`process_start_time_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`、`process_max_fds`）は、`osmia_` で始めない。これらは、Prometheus のクライアントが出す標準の名前のまま返す（[広く定着した標準に従う](../principles.ja.md#広く定着した標準に従う)）。監視の道具は、この名前で、再起動、メモリの増加、ファイル記述子の不足を見るためである。
+* プロセスの標準の指標は、Linux で返す。値は、`/proc` から読む。読めない場合は、`/metrics` が `500` を返す。
+* Go のランタイムの指標（`go_*`）は、返さない。その名前と意味は、Go のバージョンで変わるためである。
 * システムビューにある量は、システムビューと同じ言葉で名付ける。ラベルの名前は、システムビューの列の名前と同じにする。
 * テナント ID は、ラベルに含めない（[エンドポイントと認証](#エンドポイントと認証)）。
 * システムビューで `NULL` になる値（上限なし、該当するイベントなし）は、その系列を出さない。
@@ -140,6 +143,11 @@
 | `osmia_consumer_dead_letter_dropped_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted from the DLQ automatically | leader |
 | `osmia_consumer_redriven_events_total` | counter | `schema_name`, `consumer_name` | The number of redriven events | leader |
 | `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
+| `process_start_time_seconds` | gauge | — | The time when the process started, in seconds since the Unix epoch | all |
+| `process_cpu_seconds_total` | counter | — | The CPU time that the process used, in user mode and in kernel mode | all |
+| `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |
+| `process_open_fds` | gauge | — | The number of file descriptors that the process has open | all |
+| `process_max_fds` | gauge | — | The largest number of file descriptors that the process can open | all |
 <!-- defgen end: defs/metrics.txtpb -->
 
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。

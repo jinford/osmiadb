@@ -8633,6 +8633,30 @@ text = '名前は、Prometheus の命名の慣習に従う。`osmia_` で始め�
 file = 'docs/design/operations.ja.md'
 section = ['運用', '監視指標']
 kind = 'list_item'
+hash = 'e7e45f12cd9a'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenSource', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsHaveTheProcessMetrics']
+text = 'プロセスの標準の指標（`process_start_time_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`、`process_max_fds`）は、`osmia_` で始めない。これらは、Prometheus のクライアントが出す標準の名前のまま返す（広く定着した標準に従う）。監視の道具は、この名前で、再起動、メモリの増加、ファイル記述子の不足を見るためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = 'bd628c238a2c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsHaveTheProcessMetrics', 'github.com/osmiadb/osmia/internal/metrics.TestMetricThatCannotBeReadAnswers500']
+text = 'プロセスの標準の指標は、Linux で返す。値は、`/proc` から読む。読めない場合は、`/metrics` が `500` を返す。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '87427367c527'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsIsPrometheusText']
+text = 'Go のランタイムの指標（`go_*`）は、返さない。その名前と意味は、Go のバージョンで変わるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
 hash = '64d18c4eacad'
 text = 'システムビューにある量は、システムビューと同じ言葉で名付ける。ラベルの名前は、システムビューの列の名前と同じにする。'
 

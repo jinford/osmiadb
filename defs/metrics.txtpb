@@ -324,3 +324,33 @@ metrics {
   description: "1 if the Consumer is paused, otherwise 0"
   nodes: METRIC_NODES_LEADER
 }
+metrics {
+  name: "process_start_time_seconds"
+  type: METRIC_TYPE_GAUGE
+  description: "The time when the process started, in seconds since the Unix epoch"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "process_cpu_seconds_total"
+  type: METRIC_TYPE_COUNTER
+  description: "The CPU time that the process used, in user mode and in kernel mode"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "process_resident_memory_bytes"
+  type: METRIC_TYPE_GAUGE
+  description: "The resident memory of the process"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "process_open_fds"
+  type: METRIC_TYPE_GAUGE
+  description: "The number of file descriptors that the process has open"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "process_max_fds"
+  type: METRIC_TYPE_GAUGE
+  description: "The largest number of file descriptors that the process can open"
+  nodes: METRIC_NODES_ALL
+}

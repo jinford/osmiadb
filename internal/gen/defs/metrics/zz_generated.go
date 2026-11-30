@@ -124,4 +124,9 @@ var (
 	OsmiaConsumerDeadLetterDroppedEventsTotal = Item{f: fields{Name: "osmia_consumer_dead_letter_dropped_events_total", Type: MetricTypeCounter, Labels: []string{"schema_name", "consumer_name"}, Description: "The number of events that were deleted from the DLQ automatically", Nodes: MetricNodesLeader}}
 	OsmiaConsumerRedrivenEventsTotal          = Item{f: fields{Name: "osmia_consumer_redriven_events_total", Type: MetricTypeCounter, Labels: []string{"schema_name", "consumer_name"}, Description: "The number of redriven events", Nodes: MetricNodesLeader}}
 	OsmiaConsumerPaused                       = Item{f: fields{Name: "osmia_consumer_paused", Type: MetricTypeGauge, Labels: []string{"schema_name", "consumer_name"}, Description: "1 if the Consumer is paused, otherwise 0", Nodes: MetricNodesLeader}}
+	ProcessStartTimeSeconds                   = Item{f: fields{Name: "process_start_time_seconds", Type: MetricTypeGauge, Labels: nil, Description: "The time when the process started, in seconds since the Unix epoch", Nodes: MetricNodesAll}}
+	ProcessCpuSecondsTotal                    = Item{f: fields{Name: "process_cpu_seconds_total", Type: MetricTypeCounter, Labels: nil, Description: "The CPU time that the process used, in user mode and in kernel mode", Nodes: MetricNodesAll}}
+	ProcessResidentMemoryBytes                = Item{f: fields{Name: "process_resident_memory_bytes", Type: MetricTypeGauge, Labels: nil, Description: "The resident memory of the process", Nodes: MetricNodesAll}}
+	ProcessOpenFds                            = Item{f: fields{Name: "process_open_fds", Type: MetricTypeGauge, Labels: nil, Description: "The number of file descriptors that the process has open", Nodes: MetricNodesAll}}
+	ProcessMaxFds                             = Item{f: fields{Name: "process_max_fds", Type: MetricTypeGauge, Labels: nil, Description: "The largest number of file descriptors that the process can open", Nodes: MetricNodesAll}}
 )

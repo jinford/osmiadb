@@ -681,6 +681,31 @@ name = 'osmia_consumer_paused'
 milestone = 19
 
 [[item]]
+kind = 'metric'
+name = 'process_start_time_seconds'
+milestone = 1
+
+[[item]]
+kind = 'metric'
+name = 'process_cpu_seconds_total'
+milestone = 1
+
+[[item]]
+kind = 'metric'
+name = 'process_resident_memory_bytes'
+milestone = 1
+
+[[item]]
+kind = 'metric'
+name = 'process_open_fds'
+milestone = 1
+
+[[item]]
+kind = 'metric'
+name = 'process_max_fds'
+milestone = 1
+
+[[item]]
 kind = 'endpoint'
 name = 'gRPC / HTTP/JSON RPC'
 milestone = 1

@@ -5,9 +5,11 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	dto "github.com/prometheus/client_model/go"
@@ -281,4 +283,51 @@ func endpointsSameStrings(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(a, b)
+}
+
+// The server returns the standard metrics of the process. The test reads
+// them from /metrics, and checks each value against what the test sees of
+// the process from outside.
+func TestEndpointsMetricsHaveTheProcessMetrics(t *testing.T) {
+	parallel(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("the server returns the metrics of the process only on Linux")
+	}
+	before := time.Now()
+	s := startServer(t)
+	families := endpointsScrape(t, s)
+	after := time.Now()
+
+	value := func(name string) float64 {
+		t.Helper()
+		ms := families[name].GetMetric()
+		if len(ms) != 1 {
+			t.Fatalf("%s = %v, want one series", name, ms)
+		}
+		t.Logf("covers metric %s", name)
+		if c := ms[0].GetCounter(); c != nil {
+			return c.GetValue()
+		}
+		return ms[0].GetGauge().GetValue()
+	}
+	// The kernel gives the start time in ticks after the boot, and the time
+	// of the boot in whole seconds, so the value can be off by a second.
+	start := value("process_start_time_seconds")
+	if lo, hi := float64(before.Unix()-2), float64(after.Unix()+2); start < lo || start > hi {
+		t.Errorf("process_start_time_seconds = %v, want a time between %v and %v, when the test started the server", start, lo, hi)
+	}
+	if cpu := value("process_cpu_seconds_total"); cpu < 0 {
+		t.Errorf("process_cpu_seconds_total = %v, want 0 or more", cpu)
+	}
+	if rss := value("process_resident_memory_bytes"); rss <= 0 {
+		t.Errorf("process_resident_memory_bytes = %v, want more than 0", rss)
+	}
+	// The server has at least the listener and the log open.
+	open := value("process_open_fds")
+	if open < 1 {
+		t.Errorf("process_open_fds = %v, want 1 or more", open)
+	}
+	if limit := value("process_max_fds"); limit < open {
+		t.Errorf("process_max_fds = %v, want %v or more, the value of process_open_fds", limit, open)
+	}
 }

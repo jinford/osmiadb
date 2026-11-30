@@ -30,7 +30,7 @@ func NewRegistry(version string, logWriteFailures func() uint64) (*Registry, err
 		return nil, fmt.Errorf("register osmia_build_info: %w", err)
 	}
 	build.Set(version, 1)
-	if err := r.reg.RegisterOsmiaLogWriteFailuresTotalFunc(func() float64 { return float64(logWriteFailures()) }); err != nil {
+	if err := r.reg.RegisterOsmiaLogWriteFailuresTotalFunc(func() (float64, error) { return float64(logWriteFailures()), nil }); err != nil {
 		return nil, fmt.Errorf("register osmia_log_write_failures_total: %w", err)
 	}
 	if r.rpcRequests, err = r.reg.RegisterOsmiaRpcRequestsTotal(); err != nil {
@@ -38,6 +38,9 @@ func NewRegistry(version string, logWriteFailures func() uint64) (*Registry, err
 	}
 	if r.rpcDuration, err = r.reg.RegisterOsmiaRpcRequestDurationSeconds(); err != nil {
 		return nil, fmt.Errorf("register osmia_rpc_request_duration_seconds: %w", err)
+	}
+	if err := registerProcess(r.reg); err != nil {
+		return nil, err
 	}
 	return r, nil
 }
