@@ -115,6 +115,15 @@ func listen(t *testing.T) net.Listener {
 	return ln
 }
 
+// awaitReleased waits until the control connection has ended.
+func awaitReleased() {
+	mu.Lock()
+	defer mu.Unlock()
+	for !released {
+		changed.Wait()
+	}
+}
+
 // startAsync runs Start in a goroutine, and returns a channel that gets its
 // result.
 func startAsync() <-chan error {
@@ -143,6 +152,10 @@ func TestRequestsChangeAndReadThePorts(t *testing.T) {
 		if err := conn.Close(); err != nil {
 			t.Error(err)
 		}
+		// The connection of Start keeps serving after Start returned. Its
+		// end releases the stalls of every connection, so it must not come
+		// during a later test.
+		awaitReleased()
 	}()
 	r := bufio.NewScanner(conn)
 	send := func(req string) map[string]any {
