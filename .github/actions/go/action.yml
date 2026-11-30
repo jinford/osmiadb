@@ -1,0 +1,60 @@
+name: Go, with the cache of one kind of job
+description: >
+  Installs Go, and restores the cache of the Go build, of the Go modules, and
+  of the linter that a job of the same kind saved. When no job of the kind
+  saved a cache for these versions of the modules, the action saves one after
+  the job passed. A run on main saves the cache for every pull request. A run
+  of a pull request saves a cache for that pull request only.
+
+inputs:
+  kind:
+    description: >
+      The kind of job. Each kind has a cache of its own, with what a job of
+      the kind builds.
+    required: true
+  lookup:
+    description: >
+      With "true", the action only finds out whether the cache exists. It
+      installs nothing, restores nothing, and saves nothing.
+    default: "false"
+
+outputs:
+  cache-hit:
+    description: '"true" when the cache of the kind exists.'
+    value: ${{ steps.restore.outputs.cache-hit || steps.lookup.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.lookup != 'true'
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+        # setup-go has one cache for every job. The cache below is of one
+        # kind of job.
+        cache: false
+    - id: key
+      shell: bash
+      # The files that give the version of Go and of every module.
+      run: echo "key=go-${{ inputs.kind }}-${{ hashFiles('go.mod', 'go.sum', 'go.work', 'go.work.sum', 'api/go/go.mod', 'api/go/go.sum', 'sdk/go/go.mod', 'sdk/go/go.sum') }}" >> "$GITHUB_OUTPUT"
+    # The two steps below name the same paths: the paths are a part of the
+    # identity of a cache.
+    - if: inputs.lookup != 'true'
+      id: restore
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+          ~/.cache/golangci-lint
+        key: ${{ steps.key.outputs.key }}
+    - if: inputs.lookup == 'true'
+      id: lookup
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+          ~/.cache/golangci-lint
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: true
