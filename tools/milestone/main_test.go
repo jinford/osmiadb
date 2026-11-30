@@ -479,25 +479,41 @@ func TestARunOfTheTestsReplacesTheResultsOfItsGroup(t *testing.T) {
 }
 
 // TestARunOfTheTestsWithoutACacheMarksItsResults runs the tests of a group
-// as untimed, and then again as timed, on one directory of results. The
-// second run takes the mark away.
+// as untimed.
 func TestARunOfTheTestsWithoutACacheMarksItsResults(t *testing.T) {
 	t.Parallel()
 	r, _ := sampleRunner(t, sampleSteps())
-	mark := r.untimedFile(groupTestRelease)
 	r.untimed = true
 	if _, err := r.run(0, groupTestRelease); err != nil {
 		t.Fatalf("the run without a cache: %v", err)
 	}
-	if _, err := os.Stat(mark); err != nil {
+	if _, err := os.Stat(r.untimedFile(groupTestRelease)); err != nil {
 		t.Errorf("after a run of the tests without a cache, the results have no mark: %v", err)
 	}
-	r.untimed = false
-	if _, err := r.run(0, groupTestRelease); err != nil {
-		t.Fatalf("the run with a cache: %v", err)
+}
+
+// TestARunOfTheTestsWithACacheTakesTheMarkAway checks what a run of the
+// tests does with the mark before it starts its command: a run with a cache
+// removes the mark of an earlier run, and leaves a directory with no mark as
+// it is.
+func TestARunOfTheTestsWithACacheTakesTheMarkAway(t *testing.T) {
+	r, _ := sampleRunner(t, sampleSteps())
+	mark := r.untimedFile(groupTestRelease)
+	r.untimed = true
+	if err := r.markTimes(groupTestRelease); err != nil {
+		t.Fatalf("mark the results of a run without a cache: %v", err)
 	}
-	if _, err := os.Stat(mark); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("after a run of the tests with a cache, Stat of the mark = %v, want that it does not exist", err)
+	if _, err := os.Stat(mark); err != nil {
+		t.Fatalf("the results of a run without a cache have no mark: %v", err)
+	}
+	r.untimed = false
+	for range 2 {
+		if err := r.markTimes(groupTestRelease); err != nil {
+			t.Fatalf("mark the results of a run with a cache: %v", err)
+		}
+		if _, err := os.Stat(mark); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("after a run of the tests with a cache, Stat of the mark = %v, want that it does not exist", err)
+		}
 	}
 }
 
