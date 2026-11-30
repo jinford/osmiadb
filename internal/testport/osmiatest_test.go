@@ -5,6 +5,7 @@ package testport
 import (
 	"bufio"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 // TestMain fails the run when the tests left a fault on, a defect on, or a
@@ -165,6 +167,57 @@ func TestRequestsChangeAndReadThePorts(t *testing.T) {
 	if got := send(`{"op":"scene","name":"split"}`); got["count"] != 2.0 {
 		t.Errorf("after resume, scene count = %v, want 2", got["count"])
 	}
+}
+
+// TestTheProcessResumesOnlyAfterTheAnswerToResume gives serve a pipe, which
+// passes the bytes of a write only to a read. So serve waits in the write of
+// its answer until the test reads it, and the test sees whether the process
+// has resumed at that moment. A process that resumes before the answer can
+// end at once and close the connection, and the test that drives it then
+// gets no answer.
+func TestTheProcessResumesOnlyAfterTheAnswerToResume(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		test, port := net.Pipe()
+		// When the test fails, the close ends the write in which serve waits.
+		defer func() {
+			if err := test.Close(); err != nil {
+				t.Errorf("close the connection: %v", err)
+			}
+		}()
+		resumed := make(chan struct{})
+		ended := make(chan error, 1)
+		go func() { ended <- serve(port, resumed) }()
+
+		if _, err := test.Write([]byte(`{"op":"resume"}` + "\n")); err != nil {
+			t.Fatalf("send the resume request: %v", err)
+		}
+		// Every other goroutine of the bubble waits now: serve waits in the
+		// write of the answer.
+		synctest.Wait()
+		select {
+		case <-resumed:
+			t.Fatal("the process resumed before the test read the answer to the resume request")
+		default:
+		}
+
+		answer, err := bufio.NewReader(test).ReadString('\n')
+		if err != nil || answer != "{}\n" {
+			t.Fatalf("the answer to the resume request is %q with the error %v, want {}", answer, err)
+		}
+		synctest.Wait()
+		select {
+		case <-resumed:
+		default:
+			t.Error("the process did not resume after the answer to the resume request")
+		}
+
+		if err := test.Close(); err != nil {
+			t.Fatalf("close the connection: %v", err)
+		}
+		if err := <-ended; !errors.Is(err, errClosed) {
+			t.Errorf("serve returned %v after the test closed the connection, want %v", err, errClosed)
+		}
+	})
 }
 
 func TestBadRequestsGetAnError(t *testing.T) {
