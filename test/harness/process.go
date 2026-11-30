@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -590,6 +591,22 @@ func readHistoryFile(path string, killed bool) ([]Event, error) {
 	return h, nil
 }
 
+// childCommand returns the command of the child process that runs the life
+// in the file at specPath. The command runs the test binary itself. The child
+// process ends when ctx ends. See endWithTestBinary for a test binary that
+// ends before the child process.
+func childCommand(ctx context.Context, specPath string) (*exec.Cmd, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the test binary: %w", err)
+	}
+	// A test binary whose TestMain does not call ChildMain runs no test.
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^$")
+	cmd.Env = append(os.Environ(), childEnv+"="+specPath)
+	endWithTestBinary(cmd)
+	return cmd, nil
+}
+
 // runChild runs life i of spec in a child process, and returns how it ended,
 // and its record when it ended without a stop. It keeps the output of the
 // child process in dir.
@@ -605,19 +622,24 @@ func runChild(ctx context.Context, dir string, i int, spec childSpec) (Stop, *li
 	if err := os.WriteFile(specPath, b, 0o644); err != nil {
 		return fail("write the life: %v", err)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return fail("find the test binary: %v", err)
-	}
 	//testcheck:allow the limit ends a child process that hangs
 	limit, cancel := context.WithTimeout(ctx, childLimit)
 	defer cancel()
-	// A test binary whose TestMain does not call ChildMain runs no test.
-	cmd := exec.CommandContext(limit, exe, "-test.run=^$")
-	cmd.Env = append(os.Environ(), childEnv+"="+specPath)
+	cmd, err := childCommand(limit, specPath)
+	if err != nil {
+		return fail("%v", err)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// On Linux, the kernel ends the child process when the thread that
+	// started it ends. The Go runtime ends a thread when a goroutine that
+	// keeps the thread returns. So this goroutine keeps its thread from the
+	// start of the child process to its exit. No other goroutine runs on the
+	// thread meanwhile, and the thread ends before the exit only with the
+	// test binary.
+	runtime.LockOSThread()
 	runErr := cmd.Run()
+	runtime.UnlockOSThread()
 	for name, out := range map[string][]byte{"stdout": stdout.Bytes(), "stderr": stderr.Bytes()} {
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("life-%d.%s", i, name)), out, 0o644); err != nil {
 			return fail("keep the %s of the child process: %v", name, err)
