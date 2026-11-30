@@ -13,10 +13,6 @@
 // batches to the disk when it flushes, which it does when its memory fills up
 // and when Flush or Close asks for it. So after a crash, the Store can hold
 // any prefix of the batches that it got after the last Flush.
-//
-// A View reads the Store as it was at one point, while later batches change
-// the Store. A View is a snapshot of Pebble. The Store uses no operation of
-// Pebble that changes what a snapshot reads, such as an excise.
 package kv
 
 import "errors"
@@ -69,7 +65,9 @@ type Reader interface {
 // View reads a Store as it was when Store.View returned it: the keys, their
 // values, and the applied record. A later Write does not change what the View
 // reads. This holds for a delete of a range too: the View reads the keys of
-// the range as they were before the delete.
+// the range as they were before the delete. A View is a snapshot of Pebble,
+// and the Store uses no operation of Pebble that changes what a snapshot
+// reads, such as an excise.
 //
 // Get, Scan, and Applied are safe for concurrent use, also while the Store
 // writes. Close must not run at the same time as another method of the View.
