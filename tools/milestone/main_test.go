@@ -13,15 +13,16 @@ import (
 	"testing"
 )
 
-// helperEnv names the environment variable that makes the test binary run as
-// a command of a step. See TestMain.
-const helperEnv = "MILESTONE_TEST_HELPER"
+// helperArg is the first argument that makes the test binary run as a command
+// of a step. See TestMain.
+const helperArg = "milestone-test-helper"
 
-// TestMain runs the tests. When helperEnv is set, the test binary is the
-// command of a step that reads the results of the tests: it exits with 0 when
-// the file at its last argument has a result of TestSample that passed.
+// TestMain runs the tests. When the first argument is helperArg, the test
+// binary is the command of a step that reads the results of the tests: it
+// exits with 0 when the file at its last argument has a result of TestSample
+// that passed.
 func TestMain(m *testing.M) {
-	if os.Getenv(helperEnv) == "" {
+	if len(os.Args) < 2 || os.Args[1] != helperArg {
 		os.Exit(m.Run())
 	}
 	r, err := readTestResults(os.Args[len(os.Args)-1])
@@ -168,6 +169,7 @@ func TestEachStepIsACommandARunOfTheTestsOrACheck(t *testing.T) {
 // package that the run leaves out has its tests built from the same files in
 // both builds. So the run of the release build has run the same tests.
 func TestTheTestOnlyBuildChangesNoPackageThatItsRunLeavesOut(t *testing.T) {
+	t.Parallel()
 	// goList runs "go list" at the root of the repository.
 	goList := func(args ...string) string {
 		t.Helper()
@@ -225,9 +227,7 @@ const samplePackage = module + "/tools/milestone/testdata/sample"
 // result, the runs of the tests of the two builds, steps that read their
 // results through a check and through resultsArg, and a later run of the
 // tests with the step that reads its result.
-func sampleSteps(t *testing.T) [][]step {
-	t.Helper()
-	t.Setenv(helperEnv, "1")
+func sampleSteps() [][]step {
 	command := []string{"go", "version"}
 	sample := []string{"./testdata/sample"}
 	return [][]step{
@@ -238,7 +238,7 @@ func sampleSteps(t *testing.T) [][]step {
 		1: {
 			{name: "tests of the test-only build", group: groupTestOnly, tests: &tests{tags: testOnlyTag, packages: sample}},
 			{name: "check of the results", group: groupCheck, check: passed(samplePackage, "TestSample")},
-			{name: "command with the results", group: groupCheck, argv: []string{os.Args[0], resultsArg}},
+			{name: "command with the results", group: groupCheck, argv: []string{os.Args[0], helperArg, resultsArg}},
 			{name: "command of 1", group: groupStatic, argv: command},
 		},
 		2: {
@@ -286,7 +286,8 @@ func stepNames(table [][]step, n int) []string {
 }
 
 func TestRunWithoutAGroupRunsEveryStepInOrder(t *testing.T) {
-	table := sampleSteps(t)
+	t.Parallel()
+	table := sampleSteps()
 	r, names := sampleRunner(t, table)
 	// A file of results of an earlier run is in the directory. The run does
 	// not read it.
@@ -306,7 +307,8 @@ func TestRunWithoutAGroupRunsEveryStepInOrder(t *testing.T) {
 // each in a run of its own, on one directory of results. So the steps that
 // read results read what the runs of the tests of other groups wrote.
 func TestTheGroupsTogetherRunEveryStep(t *testing.T) {
-	table := sampleSteps(t)
+	t.Parallel()
+	table := sampleSteps()
 	r, names := sampleRunner(t, table)
 	for _, g := range groups {
 		if _, err := r.run(2, g); err != nil {
@@ -322,6 +324,7 @@ func TestTheGroupsTogetherRunEveryStep(t *testing.T) {
 }
 
 func TestRunOfAGroupRunsOnlyItsStepsUpToTheMilestone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		n    int
 		g    group
@@ -333,7 +336,8 @@ func TestRunOfAGroupRunsOnlyItsStepsUpToTheMilestone(t *testing.T) {
 		{2, groupTestOnly, []string{"tests of the test-only build"}},
 	} {
 		t.Run(fmt.Sprintf("%s up to milestone %d", tc.g, tc.n), func(t *testing.T) {
-			r, names := sampleRunner(t, sampleSteps(t))
+			t.Parallel()
+			r, names := sampleRunner(t, sampleSteps())
 			ran, err := r.run(tc.n, tc.g)
 			if err != nil {
 				t.Fatalf("run: %v", err)
@@ -349,6 +353,7 @@ func TestRunOfAGroupRunsOnlyItsStepsUpToTheMilestone(t *testing.T) {
 // two times on one directory of results. The second run runs no test. A step
 // then does not find the results of the first run.
 func TestARunOfTheTestsReplacesTheResultsOfItsGroup(t *testing.T) {
+	t.Parallel()
 	run := &tests{packages: []string{"./testdata/sample"}}
 	r, _ := sampleRunner(t, [][]step{{
 		{name: "tests", group: groupTestRelease, tests: run},
@@ -367,7 +372,8 @@ func TestARunOfTheTestsReplacesTheResultsOfItsGroup(t *testing.T) {
 }
 
 func TestAStepThatReadsResultsFailsWithoutARunOfTheTests(t *testing.T) {
-	r, names := sampleRunner(t, sampleSteps(t))
+	t.Parallel()
+	r, names := sampleRunner(t, sampleSteps())
 	ran, err := r.run(2, groupCheck)
 	if err == nil || !strings.Contains(err.Error(), "has no results of the tests") || !strings.Contains(err.Error(), r.results) {
 		t.Errorf("run = %v, want an error that the directory %s has no results of the tests", err, r.results)
@@ -378,6 +384,7 @@ func TestAStepThatReadsResultsFailsWithoutARunOfTheTests(t *testing.T) {
 }
 
 func TestAFailedStepEndsTheRun(t *testing.T) {
+	t.Parallel()
 	failed := map[string]step{
 		"a command":            {name: "the step that fails", group: groupStatic, argv: []string{"go", "tool", "a-tool-that-does-not-exist"}},
 		"a run of the tests":   {name: "the step that fails", group: groupStatic, tests: &tests{packages: []string{"./testdata/sample"}, args: []string{"-fail"}}},
@@ -386,7 +393,8 @@ func TestAFailedStepEndsTheRun(t *testing.T) {
 	}
 	for name, s := range failed {
 		t.Run(name, func(t *testing.T) {
-			table := sampleSteps(t)
+			t.Parallel()
+			table := sampleSteps()
 			table[1] = append([]step{table[1][0], s}, table[1][1:]...)
 			r, names := sampleRunner(t, table)
 			ran, err := r.run(2, "")
@@ -404,6 +412,7 @@ func TestAFailedStepEndsTheRun(t *testing.T) {
 }
 
 func TestRunStopsWhenTheWorkingTreeIsNotClean(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		// dirtyAt is the number of the call of clean that fails, from 1.
@@ -414,7 +423,8 @@ func TestRunStopsWhenTheWorkingTreeIsNotClean(t *testing.T) {
 		{"after the first step", 2, []string{"command of 0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r, names := sampleRunner(t, sampleSteps(t))
+			t.Parallel()
+			r, names := sampleRunner(t, sampleSteps())
 			calls := 0
 			r.clean = func(when string) error {
 				if calls++; calls == tc.dirtyAt {
