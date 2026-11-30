@@ -12,6 +12,9 @@
 // each checker a record that breaks its invariant:
 //
 //   - CheckHistory checks TX-1 and TX-2 at the unit of an entry.
+//   - CheckModel checks TX-2 at the unit of an entry, without a State
+//     Machine: it compares the two layers with a model of the committed
+//     entries.
 //   - CheckReplay checks that a replay of the committed entries builds the
 //     state of the run.
 //   - CheckLeaderTime checks TX-7 on the committed entries.
@@ -22,11 +25,14 @@
 package harness
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strconv"
 
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/storage/kv"
+	"github.com/jinford/osmiadb/internal/storage/stream"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -110,12 +116,37 @@ func stateOf(m *statemachine.Machine) (State, error) {
 	return State{LSN: m.AppliedLSN(), Digest: d}, nil
 }
 
-// newMachine returns a Machine on new empty layers in memory. The checkers
-// compare the states of Machines by their digests, so the layers need no
-// disk, and the faults of a run do not reach them.
-func newMachine() (*statemachine.Machine, error) {
-	return statemachine.Open(vfs.NewMem(), "state", statemachine.Start{})
+// machine is a Machine with its two layers, so that the harness can read
+// the layers without the Machine.
+type machine struct {
+	*statemachine.Machine
+	tables  kv.Store
+	streams *stream.Store
 }
+
+// newMachine returns a Machine on new empty layers in memory. The checkers
+// compare the states of Machines by their digests and by the content of
+// their layers, so the layers need no disk, and the faults of a run do not
+// reach them.
+func newMachine() (*machine, error) {
+	disk := vfs.NewMem()
+	tables, err := kv.Open(disk, "state/kv")
+	if err != nil {
+		return nil, err
+	}
+	streams, err := stream.Open(disk, "state/streams", stream.Options{})
+	if err != nil {
+		return nil, errors.Join(err, tables.Close())
+	}
+	m, err := statemachine.New(tables, streams, statemachine.Start{})
+	if err != nil {
+		return nil, errors.Join(err, streams.Close(), tables.Close())
+	}
+	return &machine{Machine: m, tables: tables, streams: streams}, nil
+}
+
+// layers returns the content of the two layers of m.
+func (m *machine) layers() (Model, error) { return ReadLayers(m.tables, m.streams) }
 
 // The checks that report violations.
 const (
