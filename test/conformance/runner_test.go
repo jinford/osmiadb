@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"flag"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -295,6 +297,63 @@ func TestRunnerProcessExitsWithin(t *testing.T) {
 			t.Errorf("exitsWithin reports the exit of a child that still runs, with the exit code %d", p.wait(t))
 		}
 	})
+}
+
+// leftoverLimit is how long TestRunnerProcessEndsWithTheTestBinary waits for a
+// process to end after its test binary ended. The kernel ends the process at
+// once, so the test waits this long only when it fails.
+const leftoverLimit = 10 * time.Second
+
+// TestRunnerProcessEndsWithTheTestBinary checks that a process of the process
+// helper does not run on after a test binary that ended without its cleanups,
+// as a test binary ends at its time limit.
+func TestRunnerProcessEndsWithTheTestBinary(t *testing.T) {
+	const noExit = "no exit"
+	if runsAsChild(t) {
+		if flag.Arg(0) == noExit {
+			// This is the process of the helper. It waits for a signal that
+			// never comes.
+			c := make(chan os.Signal, 1)
+			signal.Notify(c, os.Interrupt)
+			<-c
+			return
+		}
+		// This is the test binary. Its process gets its stdout, so the stdout
+		// stays open while the process runs. The test binary ends at once,
+		// and runs no cleanup.
+		path, argv, env := childCommand(t, noExit)
+		p := startProgramTo(t, path, argv, env, os.Stdout)
+		if _, err := fmt.Fprintln(os.Stderr, p.proc.Pid); err != nil {
+			t.Fatal(err)
+		}
+		syscall.Exit(2)
+	}
+	if !endsWithTestBinary {
+		t.Skip("on this operating system, the process helper cannot end its processes with the test binary")
+	}
+
+	path, argv, env := childCommand(t)
+	p := startProgram(t, path, argv, env)
+	// The output of the child ends when its process has ended too.
+	if p.exitsWithin(leftoverLimit) {
+		if code := p.wait(t); code != 2 {
+			t.Errorf("the child exited with %d, want 2", code)
+		}
+		return
+	}
+	// The process still runs. The test kills it, so that it leaves nothing.
+	lines := p.stderrLines()
+	if len(lines) != 1 {
+		t.Fatalf("the child wrote %q to stderr, want the PID of its process", lines)
+	}
+	pid, err := strconv.Atoi(lines[0].text)
+	if err != nil {
+		t.Fatalf("the child wrote %q to stderr, want the PID of its process", lines[0].text)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Errorf("kill the process %d that the child left: %v", pid, err)
+	}
+	t.Fatalf("the process %d of a test binary still runs %s after the test binary ended", pid, leftoverLimit)
 }
 
 func TestRunnerProcessStopsWhenTestEnds(t *testing.T) {

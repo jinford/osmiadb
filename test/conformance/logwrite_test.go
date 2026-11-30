@@ -2,13 +2,10 @@ package conformance
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json/v2"
-	"errors"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -73,20 +70,7 @@ func TestLogWriteFailureIsCountedAndTheServerKeepsRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(osmiaPath(t), "--in-memory", "--listen", listenAnyPort, "--log-level", "debug")
-	cmd.Dir = t.TempDir()
-	cmd.Env = []string{}
-	cmd.Stdout = w
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start osmia: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			t.Errorf("kill osmia: %v", err)
-		}
-	})
+	p := startProgramTo(t, osmiaPath(t), []string{"--in-memory", "--listen", listenAnyPort, "--log-level", "debug"}, nil, w)
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +111,10 @@ func TestLogWriteFailureIsCountedAndTheServerKeepsRunning(t *testing.T) {
 		t.Errorf("/healthz = %d after failed log writes, want 200", code)
 	}
 
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := p.proc.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("send SIGTERM to osmia: %v", err)
 	}
-	err = cmd.Wait()
-	if code := cmd.ProcessState.ExitCode(); code != 0 {
-		t.Errorf("osmia exited with %d (%v) after SIGTERM with failed log writes, want 0; stderr: %s", code, err, stderr.String())
+	if code := p.wait(t); code != 0 {
+		t.Errorf("osmia exited with %d after SIGTERM with failed log writes, want 0; stderr: %q", code, p.stderrLines())
 	}
 }

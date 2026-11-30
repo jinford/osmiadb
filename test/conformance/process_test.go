@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -74,7 +75,8 @@ func startOsmiaTest(t *testing.T, args, env []string) *process {
 // startProgram starts the program at path with args, in a new empty working
 // directory that the test owns. The process gets only the environment
 // variables in env, so the environment of the test run does not change its
-// behavior. When the test ends, the process is killed if it still runs.
+// behavior. When the test ends, the process is killed if it still runs. See
+// endWithTestBinary for a test binary that ends before that.
 func startProgram(t *testing.T, path string, args, env []string) *process {
 	t.Helper()
 	return startProgramTo(t, path, args, env, nil)
@@ -110,17 +112,37 @@ func startProgramTo(t *testing.T, path string, args, env []string, out *os.File)
 	if err != nil {
 		t.Fatalf("connect to the stderr of %s: %v", path, err)
 	}
-	if err := cmd.Start(); err != nil {
+	endWithTestBinary(cmd)
+	started := make(chan error, 1)
+	//testcheck:allow the helper waits for the exit of the process while the test runs
+	go p.run(cmd, stdout, stderr, started)
+	if err := <-started; err != nil {
 		t.Fatalf("start %s: %v", path, err)
 	}
 	p.proc = cmd.Process
-	//testcheck:allow the helper waits for the exit of the process while the test runs
-	go p.collect(cmd, stdout, stderr)
 	t.Cleanup(func() {
 		p.stop(t)
 		outputCheck.checkProcess(t, p)
 	})
 	return p
+}
+
+// run starts the process, sends the result of the start to started, and
+// collects the output of the process until the process has exited.
+//
+// run keeps one thread of the operating system from the start of the process
+// to its exit. The kernel sends the signal of endWithTestBinary when the
+// thread that started the process ends. The thread of run ends after the
+// process, or with the test binary, and at no other time.
+func (p *process) run(cmd *exec.Cmd, stdout, stderr io.Reader, started chan<- error) {
+	// The goroutine keeps the thread until it returns. The thread ends then.
+	runtime.LockOSThread()
+	err := cmd.Start()
+	started <- err
+	if err != nil {
+		return
+	}
+	p.collect(cmd, stdout, stderr)
 }
 
 // collect reads stdout and stderr line by line until the process closes
