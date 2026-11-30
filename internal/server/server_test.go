@@ -2,9 +2,10 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/v2"
-	"io"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -103,29 +104,46 @@ func pipeGet(t *testing.T, ln *pipeListener, p string) int {
 	return res.StatusCode
 }
 
-// TestServeIsReadyOnlyAfterTheLineOfServerStarted checks the order of the
-// start. While the server starts, /healthz answers 200 and /readyz answers
-// 503. The server serves RPCs before it writes the line of server_started,
-// so a client that read the line finds them served. Only after the line,
-// /readyz answers 200, so a client that gets 200 knows that the line is
-// written.
-//
-// The log of the server is a pipe, which passes the bytes of a write only to
-// a read. So the server waits in the write of the line until the test reads
-// it. The test runs in a bubble: when every other goroutine waits, the
-// server waits in that write.
+// heldLog is a log that passes each line to the test, and holds the write
+// of the line of server_started until the test releases it. So a reader has
+// the line while the server still waits in its write, as with a pipe whose
+// reader takes the line before the write returns.
+type heldLog struct {
+	// lines receives each line that the server writes.
+	lines chan []byte
+	// release ends the write of the line of server_started.
+	release chan struct{}
+}
+
+func newHeldLog() *heldLog {
+	return &heldLog{lines: make(chan []byte, 16), release: make(chan struct{})}
+}
+
+func (l *heldLog) Write(p []byte) (int, error) {
+	line := bytes.Clone(p)
+	l.lines <- line
+	var fields map[string]any
+	if err := json.Unmarshal(line, &fields); err != nil {
+		return 0, err
+	}
+	if fields["event"] == "server_started" {
+		<-l.release
+	}
+	return len(p), nil
+}
+
+// TestServeIsReadyOnlyAfterTheLineOfServerStarted checks the order
+// of the start. While the server starts, /healthz answers 200, and /readyz
+// and /leaderz answer 503. The server serves RPCs before it writes the line
+// of server_started, so a client that read the line finds them served.
+// /readyz and /leaderz answer 200 to a client that read the line, also while
+// the write of the line has not returned. They answer only after that write
+// returns, so a client that gets 200 knows that the line is written.
 func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logRead, logWrite := io.Pipe()
-		// When the test fails, the close ends the write in which the server
-		// waits.
-		defer func() {
-			if err := logRead.Close(); err != nil {
-				t.Errorf("close the log: %v", err)
-			}
-		}()
+		log := newHeldLog()
 		h, _, _ := testHalter()
-		d := Deps{Config: config.Config{Listen: "pipe"}, Logger: logging.New(logWrite, slog.LevelInfo), Clock: clock.Real{}, Halt: h}
+		d := Deps{Config: config.Config{Listen: "pipe"}, Logger: logging.New(log, slog.LevelInfo), Clock: clock.Real{}, Halt: h}
 		reg, err := metrics.NewRegistry(d.Logger.WriteFailures)
 		if err != nil {
 			t.Fatalf("make the registry of the metrics: %v", err)
@@ -146,25 +164,9 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 		defer cancel()
 		stopped := make(chan error, 1)
 		go func() { stopped <- serve(ctx, d, st, hs, served, "pipe", nil) }()
-		// Every other goroutine of the bubble waits now: the server waits in
-		// the write of its first log line.
-		synctest.Wait()
-		if got := pipeGet(t, ln, "/readyz"); got != http.StatusServiceUnavailable {
-			t.Fatalf("GET /readyz before the line of server_started = %d, want 503", got)
-		}
-		// A client that reads the line can send an RPC at once, so the
-		// server serves RPCs before it writes the line.
-		if got := pipeGetServerInfo(t, ln); got != http.StatusOK {
-			t.Fatalf("GetServerInfo while the server writes the line of server_started = %d, want 200", got)
-		}
-
-		log := bufio.NewReader(logRead)
 		for {
-			line, err := log.ReadBytes('\n')
-			if err != nil {
-				t.Fatalf("read the log up to the line of server_started: %v", err)
-			}
 			var fields map[string]any
+			line := <-log.lines
 			if err := json.Unmarshal(line, &fields); err != nil {
 				t.Fatalf("the log line %q is not a JSON object: %v", line, err)
 			}
@@ -172,29 +174,61 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 				break
 			}
 		}
+
+		// The test has the line, and the server waits in its write.
+		if got := pipeGetServerInfo(t, ln); got != http.StatusOK {
+			t.Fatalf("GetServerInfo after the line of server_started = %d, want 200", got)
+		}
+		probes := []string{"/readyz", "/leaderz"}
+		answers := make(chan probeAnswer, len(probes))
+		for _, p := range probes {
+			go func() { answers <- pipeStatus(ln, p) }()
+		}
 		synctest.Wait()
-		for _, p := range []string{"/readyz", "/leaderz"} {
-			if got := pipeGet(t, ln, p); got != http.StatusOK {
-				t.Errorf("GET %s after the line of server_started = %d, want 200", p, got)
+		if n := len(answers); n != 0 {
+			t.Errorf("%d of /readyz and /leaderz answered before the write of the line of server_started returned, want 0", n)
+		}
+		close(log.release)
+		for range probes {
+			a := <-answers
+			if a.err != nil {
+				t.Fatalf("GET %s: %v", a.path, a.err)
+			}
+			if a.status != http.StatusOK {
+				t.Errorf("GET %s after the line of server_started = %d, want 200", a.path, a.status)
 			}
 		}
 
-		// The server writes more lines when it stops, so the test reads the
-		// log to its end.
-		drained := make(chan error, 1)
-		go func() {
-			_, err := io.Copy(io.Discard, log)
-			drained <- err
-		}()
 		cancel()
 		if err := <-stopped; err != nil {
 			t.Errorf("serve returned %v after the end of its context, want nil", err)
 		}
-		if err := logWrite.Close(); err != nil {
-			t.Errorf("close the log: %v", err)
-		}
-		if err := <-drained; err != nil {
-			t.Errorf("read the log to its end: %v", err)
-		}
 	})
+}
+
+// probeAnswer is the answer to GET path, or the error that ended it.
+type probeAnswer struct {
+	path   string
+	status int
+	err    error
+}
+
+// pipeStatus sends GET p on a new connection to ln, and returns the status
+// of the answer. It reports a failure in the answer, so a goroutine other
+// than the one of the test can call it.
+func pipeStatus(ln *pipeListener, p string) probeAnswer {
+	conn := ln.dial()
+	a := probeAnswer{path: p}
+	if _, err := conn.Write([]byte("GET " + p + " HTTP/1.1\r\nHost: osmia\r\n\r\n")); err != nil {
+		a.err = errors.Join(err, conn.Close())
+		return a
+	}
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		a.err = errors.Join(err, conn.Close())
+		return a
+	}
+	a.status = res.StatusCode
+	a.err = errors.Join(res.Body.Close(), conn.Close())
+	return a
 }
