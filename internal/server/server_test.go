@@ -16,7 +16,6 @@ import (
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
-	"github.com/osmiadb/osmia/internal/version"
 )
 
 // pipeListener is a listener whose connections are pipes in memory. A
@@ -57,17 +56,65 @@ type pipeAddr struct{}
 func (pipeAddr) Network() string { return "pipe" }
 func (pipeAddr) String() string  { return "pipe" }
 
-// TestServeAnswersNoRequestBeforeTheLineOfServerStarted checks the order of
-// the start: the server writes the line of server_started, and only then it
-// answers a request. A client that gets an answer then knows that the line
-// is written.
+// pipeGetServerInfo calls GetServerInfo with the Connect protocol on a new
+// connection to ln, and returns the HTTP status of the answer.
+func pipeGetServerInfo(t *testing.T, ln *pipeListener) int {
+	t.Helper()
+	conn := ln.dial()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close the connection: %v", err)
+		}
+	}()
+	req := "POST /osmia.v1.DatabaseService/GetServerInfo HTTP/1.1\r\nHost: osmia\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatalf("send GetServerInfo: %v", err)
+	}
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read the answer to GetServerInfo: %v", err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Fatalf("close the body of GetServerInfo: %v", err)
+	}
+	return res.StatusCode
+}
+
+// pipeGet sends GET p on a new connection to ln, and returns the status of
+// the answer.
+func pipeGet(t *testing.T, ln *pipeListener, p string) int {
+	t.Helper()
+	conn := ln.dial()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close the connection: %v", err)
+		}
+	}()
+	if _, err := conn.Write([]byte("GET " + p + " HTTP/1.1\r\nHost: osmia\r\n\r\n")); err != nil {
+		t.Fatalf("send GET %s: %v", p, err)
+	}
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read the answer to GET %s: %v", p, err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Fatalf("close the body of GET %s: %v", p, err)
+	}
+	return res.StatusCode
+}
+
+// TestServeIsReadyOnlyAfterTheLineOfServerStarted checks the order of the
+// start. While the server starts, /healthz answers 200 and /readyz answers
+// 503. The server serves RPCs before it writes the line of server_started,
+// so a client that read the line finds them served. Only after the line,
+// /readyz answers 200, so a client that gets 200 knows that the line is
+// written.
 //
 // The log of the server is a pipe, which passes the bytes of a write only to
 // a read. So the server waits in the write of the line until the test reads
-// it. A connection with a request waits in the queue of the listener from
-// before the start. The test runs in a bubble: when every other goroutine
-// waits, it looks whether the request has its answer.
-func TestServeAnswersNoRequestBeforeTheLineOfServerStarted(t *testing.T) {
+// it. The test runs in a bubble: when every other goroutine waits, the
+// server waits in that write.
+func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logRead, logWrite := io.Pipe()
 		// When the test fails, the close ends the write in which the server
@@ -79,48 +126,36 @@ func TestServeAnswersNoRequestBeforeTheLineOfServerStarted(t *testing.T) {
 		}()
 		h, _, _ := testHalter()
 		d := Deps{Config: config.Config{Listen: "pipe"}, Logger: logging.New(logWrite, slog.LevelInfo), Clock: clock.Real{}, Halt: h}
-		reg, err := metrics.NewRegistry(version.String(), d.Logger.WriteFailures)
+		reg, err := metrics.NewRegistry(d.Logger.WriteFailures)
 		if err != nil {
 			t.Fatalf("make the registry of the metrics: %v", err)
 		}
 
 		ln := newPipeListener()
-		conn := ln.dial()
-		defer func() {
-			if err := conn.Close(); err != nil {
-				t.Errorf("close the connection: %v", err)
+		st := newState(d)
+		hs := newHTTPServer(d, reg, st)
+		served := make(chan error, 1)
+		go func() { served <- hs.Serve(ln) }()
+		for p, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusServiceUnavailable, "/leaderz": http.StatusServiceUnavailable} {
+			if got := pipeGet(t, ln, p); got != want {
+				t.Errorf("GET %s while the server starts = %d, want %d", p, got, want)
 			}
-		}()
-		type answer struct {
-			status int
-			err    error
 		}
-		answered := make(chan answer, 1)
-		go func() {
-			if _, err := conn.Write([]byte("GET /healthz HTTP/1.1\r\nHost: osmia\r\n\r\n")); err != nil {
-				answered <- answer{err: err}
-				return
-			}
-			res, err := http.ReadResponse(bufio.NewReader(conn), nil)
-			if err != nil {
-				answered <- answer{err: err}
-				return
-			}
-			answered <- answer{status: res.StatusCode, err: res.Body.Close()}
-		}()
 
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		served := make(chan error, 1)
-		go func() { served <- serve(ctx, d, reg, newState(d), ln, nil) }()
-
+		stopped := make(chan error, 1)
+		go func() { stopped <- serve(ctx, d, st, hs, served, "pipe", nil) }()
 		// Every other goroutine of the bubble waits now: the server waits in
 		// the write of its first log line.
 		synctest.Wait()
-		select {
-		case a := <-answered:
-			t.Fatalf("the server answered the request with %d (error %v) before it wrote the line of server_started", a.status, a.err)
-		default:
+		if got := pipeGet(t, ln, "/readyz"); got != http.StatusServiceUnavailable {
+			t.Fatalf("GET /readyz before the line of server_started = %d, want 503", got)
+		}
+		// A client that reads the line can send an RPC at once, so the
+		// server serves RPCs before it writes the line.
+		if got := pipeGetServerInfo(t, ln); got != http.StatusOK {
+			t.Fatalf("GetServerInfo while the server writes the line of server_started = %d, want 200", got)
 		}
 
 		log := bufio.NewReader(logRead)
@@ -137,8 +172,11 @@ func TestServeAnswersNoRequestBeforeTheLineOfServerStarted(t *testing.T) {
 				break
 			}
 		}
-		if a := <-answered; a.err != nil || a.status != http.StatusOK {
-			t.Errorf("the request after the line of server_started got %d (error %v), want 200", a.status, a.err)
+		synctest.Wait()
+		for _, p := range []string{"/readyz", "/leaderz"} {
+			if got := pipeGet(t, ln, p); got != http.StatusOK {
+				t.Errorf("GET %s after the line of server_started = %d, want 200", p, got)
+			}
 		}
 
 		// The server writes more lines when it stops, so the test reads the
@@ -149,7 +187,7 @@ func TestServeAnswersNoRequestBeforeTheLineOfServerStarted(t *testing.T) {
 			drained <- err
 		}()
 		cancel()
-		if err := <-served; err != nil {
+		if err := <-stopped; err != nil {
 			t.Errorf("serve returned %v after the end of its context, want nil", err)
 		}
 		if err := logWrite.Close(); err != nil {

@@ -326,7 +326,7 @@ func TestListsPrintsItems(t *testing.T) {
 	for _, want := range []string{
 		"# `reason`、gRPC コードとの対応、`metadata` の項目と、その値\nreason\tTX_CONFLICT\tcode=ABORTED\n",
 		"\nreserved_word\tSELECT\n",
-		"\nmetric\tosmia_build_info\ttype=gauge\tlabels=version\n",
+		"\nmetric\tosmia_build_info\ttype=gauge\tlabels=version,commit,go_version\n",
 		"\n# 不変条件\ninvariant\tTX-1\n",
 	} {
 		if !strings.Contains(r.stdout, want) {

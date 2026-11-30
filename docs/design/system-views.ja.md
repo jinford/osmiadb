@@ -27,6 +27,7 @@
 | `backup_pending_wal_bytes` | `UINT64` | バックアップ未送信の WAL の量（バイト） |
 | `backup_lag` | `Nullable(INTERVAL)` | 最後にバックアップ送信が完了してからの遅れ。バックアップ未設定なら `NULL` |
 | `in_memory` | `BOOL` | `--in-memory` で起動したか（[開発とテスト](operations.ja.md#開発とテスト)） |
+| `memory_limit_bytes` | `Nullable(UINT64)` | Go のランタイムのメモリの上限（バイト）（[メモリの上限](operations.ja.md#メモリの上限)）。上限がなければ `NULL` |
 
 ### `system.cluster`
 
@@ -116,6 +117,7 @@
 | `index_name` | `STRING` | 索引名 |
 | `columns` | `Array(STRING)` | 索引の列の並び（降順列には `DESC` を含む） |
 | `multi_valued` | `BOOL` | `Array(T)` の multi-valued index か |
+| `key_encoding_version` | `UINT64` | 索引のエントリのキーの符号化の版（[キーの符号化の版](architecture.ja.md#キーの符号化の版)） |
 
 ### `system.constraints`
 
@@ -128,6 +130,7 @@
 | `constraint_name` | `STRING` | 制約名 |
 | `constraint_type` | `STRING` | `'PRIMARY_KEY'`、`'UNIQUE'`、または `'CHECK'` |
 | `definition` | `STRING` | 対象の列の並び、または `CHECK` の条件式 |
+| `key_encoding_version` | `Nullable(UINT64)` | キーの符号化の版（[キーの符号化の版](architecture.ja.md#キーの符号化の版)）。主キーでは、テーブルの行の版。ユニーク制約では、そのエントリの版。`CHECK` 制約では `NULL` |
 
 ## Stream・Consumer
 

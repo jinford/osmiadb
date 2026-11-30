@@ -441,6 +441,7 @@ var resolvers = map[string]func(*analysis, lists.Item) ([]types.Object, error){
 	"metric":           genVar("metrics", func(n string) string { return goName(n) }),
 	"server_flag":      genVar("serverflags", func(n string) string { return goName(strings.TrimPrefix(n, "--")) }),
 	"server_exit_code": genVar("serverexitcodes", func(n string) string { return "Code" + n }),
+	"auth_failure":     genVar("authfailures", func(n string) string { return goName(n) }),
 	"rpc":              resolveRPC,
 	"field":            resolveField,
 	"enum_value":       resolveEnumValue,

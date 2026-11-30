@@ -1,11 +1,14 @@
 package conformance
 
 import (
+	"debug/buildinfo"
 	"io"
 	"maps"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -101,7 +104,7 @@ func TestEndpointsServeEverythingOnTheListenPort(t *testing.T) {
 func TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus(t *testing.T) {
 	parallel(t)
 	s := startServer(t)
-	for _, p := range []string{"/healthz", "/readyz"} {
+	for _, p := range []string{"/healthz", "/readyz", "/leaderz"} {
 		res := endpointsGet(t, s, p)
 		if res.status != http.StatusOK || len(res.body) != 0 {
 			t.Errorf("GET %s without a token = %d with the body %q, want 200 with no body", p, res.status, res.body)
@@ -153,9 +156,22 @@ func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
 					version, _ = l.fields["version"].(string)
 				}
 			}
+			// The Go toolchain records the commit and its own version in the
+			// binary. The test reads them from the file of the binary.
+			info, err := buildinfo.ReadFile(osmiaPath(t))
+			if err != nil {
+				t.Fatalf("read the build information of osmia: %v", err)
+			}
+			commit := "unknown"
+			for _, s := range info.Settings {
+				if s.Key == "vcs.revision" && s.Value != "" {
+					commit = s.Value
+				}
+			}
+			wantBuild := map[string]string{"version": version, "commit": commit, "go_version": info.GoVersion}
 			build := families["osmia_build_info"].GetMetric()
-			if len(build) != 1 || build[0].GetGauge().GetValue() != 1 || endpointsLabels(build[0])["version"] != version {
-				t.Errorf("osmia_build_info = %v, want one series with the value 1 and the version %q of server_started", build, version)
+			if len(build) != 1 || build[0].GetGauge().GetValue() != 1 || !maps.Equal(endpointsLabels(build[0]), wantBuild) {
+				t.Errorf("osmia_build_info = %v, want one series with the value 1 and the labels %v: the version of server_started, and the commit and the version of Go of the binary", build, wantBuild)
 			}
 			t.Logf("covers metric osmia_build_info")
 
@@ -207,14 +223,14 @@ func TestEndpointsMetricsHaveNoTenantLabel(t *testing.T) {
 	t.Logf("covers endpoint /metrics")
 }
 
-// The server counts the log lines that it cannot write. It answers no request
-// before it tried to write the line of server_started, so the first answer of
-// /metrics has that line in the count.
+// The server counts the log lines that it cannot write. It answers 200 on
+// /readyz only after it tried to write the line of server_started, so the
+// answer of /metrics after that has the line in the count.
 //
 // The other tests wait for the line of server_started before they connect.
-// This test does not: it connects as early as the server accepts a
-// connection. So it also finds a server that answers before it tried to write
-// the line.
+// This test does not: it asks /readyz as early as the server accepts a
+// connection. So it also finds a server that is ready before it tried to
+// write the line.
 func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 	parallel(t)
 	useDefaultAddress(t)
@@ -243,7 +259,15 @@ func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 		}
 	}
 
-	families := endpointsScrape(t, &osmiaServer{addr: defaultAddress})
+	s := &osmiaServer{addr: defaultAddress}
+	for endpointsGet(t, s, "/readyz").status != http.StatusOK {
+		select {
+		case <-p.exited:
+			t.Fatalf("osmia exited with %d before it was ready", p.wait(t))
+		default:
+		}
+	}
+	families := endpointsScrape(t, s)
 	failures := families["osmia_log_write_failures_total"].GetMetric()
 	// The server could not write at least the line of server_started.
 	if len(failures) != 1 || failures[0].GetCounter().GetValue() < 1 {
@@ -281,4 +305,114 @@ func endpointsSameStrings(a, b []string) bool {
 	slices.Sort(a)
 	slices.Sort(b)
 	return slices.Equal(a, b)
+}
+
+// The server returns the standard metrics of the process. The test reads
+// them from /metrics, and checks each value against what the test sees of
+// the process from outside.
+func TestEndpointsMetricsHaveTheProcessMetrics(t *testing.T) {
+	parallel(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("the server returns the metrics of the process only on Linux")
+	}
+	before := osClock.Now()
+	s := startServer(t)
+	families := endpointsScrape(t, s)
+	after := osClock.Now()
+
+	value := func(name string) float64 {
+		t.Helper()
+		ms := families[name].GetMetric()
+		if len(ms) != 1 {
+			t.Fatalf("%s = %v, want one series", name, ms)
+		}
+		t.Logf("covers metric %s", name)
+		if c := ms[0].GetCounter(); c != nil {
+			return c.GetValue()
+		}
+		return ms[0].GetGauge().GetValue()
+	}
+	// The kernel gives the start time in ticks after the boot, and the time
+	// of the boot in whole seconds, so the value can be off by a second.
+	start := value("process_start_time_seconds")
+	if lo, hi := float64(before.Unix()-2), float64(after.Unix()+2); start < lo || start > hi {
+		t.Errorf("process_start_time_seconds = %v, want a time between %v and %v, when the test started the server", start, lo, hi)
+	}
+	if cpu := value("process_cpu_seconds_total"); cpu < 0 {
+		t.Errorf("process_cpu_seconds_total = %v, want 0 or more", cpu)
+	}
+	if rss := value("process_resident_memory_bytes"); rss <= 0 {
+		t.Errorf("process_resident_memory_bytes = %v, want more than 0", rss)
+	}
+	// The server has at least the listener and the log open.
+	open := value("process_open_fds")
+	if open < 1 {
+		t.Errorf("process_open_fds = %v, want 1 or more", open)
+	}
+	if limit := value("process_max_fds"); limit < open {
+		t.Errorf("process_max_fds = %v, want %v or more, the value of process_open_fds", limit, open)
+	}
+}
+
+// endpointsGauge returns the value of the gauge name without labels in
+// families. It fails the test when the gauge does not have one series.
+func endpointsGauge(t *testing.T, families map[string]*dto.MetricFamily, name string) float64 {
+	t.Helper()
+	ms := families[name].GetMetric()
+	if len(ms) != 1 {
+		t.Fatalf("%s = %v, want one series", name, ms)
+	}
+	return ms[0].GetGauge().GetValue()
+}
+
+// An operator who sets GOMEMLIMIT keeps the limit that it gives, and
+// osmia_memory_limit_bytes shows it.
+func TestEndpointsMemoryLimitKeepsGOMEMLIMIT(t *testing.T) {
+	parallel(t)
+	s := startServerWithEnv(t, []string{"GOMEMLIMIT=100MiB"})
+	if got := endpointsGauge(t, endpointsScrape(t, s), "osmia_memory_limit_bytes"); got != 100<<20 {
+		t.Errorf("osmia_memory_limit_bytes with GOMEMLIMIT=100MiB = %v, want %v", got, 100<<20)
+	}
+	t.Logf("covers metric osmia_memory_limit_bytes")
+}
+
+// Without GOMEMLIMIT, the server sets its memory limit to 75 percent of the
+// memory that it can use: the limit of its cgroup, or the memory of the host
+// when it is smaller.
+func TestEndpointsMemoryLimitIsAShareOfTheUsableMemory(t *testing.T) {
+	parallel(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("the server derives its memory limit only on Linux")
+	}
+	got := endpointsGauge(t, endpointsScrape(t, startServer(t)), "osmia_memory_limit_bytes")
+	t.Logf("covers metric osmia_memory_limit_bytes")
+
+	meminfo, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		t.Fatalf("read the memory of the host: %v", err)
+	}
+	var hostKB float64
+	for line := range strings.Lines(string(meminfo)) {
+		if rest, ok := strings.CutPrefix(line, "MemTotal:"); ok {
+			hostKB, err = strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 64)
+			if err != nil {
+				t.Fatalf("parse MemTotal of /proc/meminfo: %v", err)
+			}
+		}
+	}
+	upper := hostKB * 1024 * 3 / 4
+	// The server runs in the cgroup of the test. On version 2, the limit of
+	// that cgroup bounds the limit of the server too.
+	if cgroup, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(string(cgroup)), "0::"); ok {
+			if max, err := os.ReadFile("/sys/fs/cgroup" + p + "/memory.max"); err == nil {
+				if n, err := strconv.ParseFloat(strings.TrimSpace(string(max)), 64); err == nil {
+					upper = min(upper, n*3/4)
+				}
+			}
+		}
+	}
+	if got <= 0 || got > upper {
+		t.Errorf("osmia_memory_limit_bytes = %v, want more than 0 and at most %v, 75 percent of the usable memory", got, upper)
+	}
 }

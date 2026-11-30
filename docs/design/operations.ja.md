@@ -69,6 +69,31 @@
 * `SIGQUIT` は、Go のランタイムの振る舞いのままにする。ランタイムは、goroutine のスタックを `stderr` に書き、終了コード `2` でプロセスを終える（[終了コード](errors-and-logs.ja.md#終了コード)）。止まらなくなった Go のプロセスのスタックを取る、標準の手段を残すためである。
 * サーバーが自分でプロセスを止める場合と、終了コードは、[プロセスを止める場合](errors-and-logs.ja.md#プロセスを止める場合)にある。
 
+## メモリの上限
+
+* サーバーは、起動するときに、Go のランタイムのメモリの上限を決める。上限は、使えるメモリの 75% である。残りは、OS のページキャッシュと、Go のヒープの外のメモリに残す。
+* 使えるメモリは、プロセスの cgroup と、その親の cgroup のメモリの上限のうち、最も小さいものである。cgroup の版 2 と、版 1 のメモリのコントローラを読む。どの cgroup にも上限がない場合と、ホストのメモリの方が小さい場合は、ホストのメモリとする。
+  * 理由：Go のランタイムは、cgroup のメモリの上限を読まない。コンテナでメモリの上限だけを設定すると、ヒープが上限を超え、カーネルがプロセスを止める。何も設定しない状態で安全にするためである（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）。
+* 75% は、決まった値である。設定項目にしない。
+* 環境変数 `GOMEMLIMIT` がある場合は、その値を上限とし、サーバーは上限を変えない。Go の標準の操作を、そのまま使えるようにするためである。
+* 上限を決めるのは、Linux だけである。他の OS では、`GOMEMLIMIT` がなければ、上限を設けない。
+* cgroup やホストのメモリを読めない場合は、起動しない（`startup_failed`）。終了コードは `3` である（[終了コード](errors-and-logs.ja.md#終了コード)）。
+* 運用者は、上限を `osmia_memory_limit_bytes`（[監視指標](#監視指標)）と `system.server` の `memory_limit_bytes`（[`system.server`](system-views.ja.md#systemserver)）で読める。
+* 作業用のメモリの予算は、この上限から決める。
+
+## 証明書の入れ替え
+
+* サーバーは、`--tls-cert`、`--tls-key`、`--raft-ca` のファイルを、1 分ごとに読み直す。証明書を入れ替える道具は、人の手を介さずに、ファイルを書き直すためである。入れ替えのたびに再起動すると、高可用性構成では、リーダーが替わる。
+  * 理由：接続ごとにファイルを読むと、すべてのクライアントの経路で、ディスクを読むことになる。間隔は、設定項目にしない。
+* 中身が前に読んだものと同じファイルは、使い直さない。
+* `--tls-cert` と `--tls-key` は、組で使う。新しい証明書を読めて、その公開鍵が新しい鍵と組になる場合に限り、新しい組を使う。そうでない場合は、前の組を使い続ける。道具は 2 つのファイルを順に書くため、サーバーが、新しい証明書と古い鍵を同時に見ることがあるためである。
+* `--raft-ca` は、新しいファイルを CA の証明書として読める場合に限り、新しいものを使う。そうでない場合は、前のものを使い続ける。
+* 新しい組と CA は、その後に張る接続から使う。すでに張られている接続は、そのまま続ける。
+* クライアント向けの待ち受けと、ノード間通信（[起動と通信](high-availability.ja.md#起動と通信)）で、同じ規則に従う。どちらも、同じ組を使う。
+* 読み直しが失敗し始めたら、`tls_reload_failing` の行を出す。失敗が続く間は、行を出し直さない。読み直しが成功したら、`tls_reload_recovered` の行を出す（[`event` の一覧](errors-and-logs.ja.md#event-の一覧)）。`certificate` は、`server`（`--tls-cert` と `--tls-key`）か `raft_ca`（`--raft-ca`）である。
+* 使っている証明書の期限は、`osmia_tls_certificate_expiry_timestamp_seconds` で読める（[監視指標](#監視指標)）。ラベルの `certificate` の値は、行と同じである。TLS を使っていない場合は、系列を出さない。期限の前に警告を出せるようにするためである。
+* 起動のときに、これらのファイルを使えない場合は、起動しない。終了コードは `3` である（[終了コード](errors-and-logs.ja.md#終了コード)）。
+
 ## エンドポイントと認証
 
 1 つのポート（`--listen`）で、gRPC、HTTP/JSON（Connect プロトコル）、メトリクス、ヘルスチェックをすべて受ける。
@@ -78,10 +103,31 @@
 | gRPC / HTTP/JSON RPC | 必須（`Authorization: Bearer <token>`） | データベース操作（[API](api.ja.md)） |
 | `/metrics` | 表の下に書く | Prometheus 形式の監視指標 |
 | `/healthz` | 不要 | プロセスの生存確認（ステータスコードのみ返す） |
-| `/readyz` | 不要 | リクエスト受付可否（受け付けるときは `200`。ステータスコードのみ返す） |
+| `/readyz` | 不要 | このノードが、構成の一員としてリクエストを受け付けられるか（ステータスコードのみ返す） |
+| `/leaderz` | 不要 | このノードが、リーダーとしてリクエストを受け付けられるか（ステータスコードのみ返す） |
 
-* HA 構成では、`/readyz` で `200` を返すのはリーダーだけである。フォロワーは `503` を返す。
-* `/healthz` と `/readyz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。
+* `/healthz`、`/readyz`、`/leaderz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。
+* 3 つのエンドポイントが、サーバーの状態ごとに返すものは、次の表のとおりである。
+
+| 状態 | ポート | `/healthz` | `/readyz` | `/leaderz` |
+| --- | --- | --- | --- | --- |
+| 起動中（WAL の再生と、データの移行） | 開いている | `200` | `503` | `503` |
+| 単一ノードで、リクエストを受け付けている | 開いている | `200` | `200` | `200` |
+| `DISK_FULL` で書き込みを断っている | 開いている | `200` | `200` | リーダーなら `200` |
+| 高可用性構成のリーダー | 開いている | `200` | `200` | `200` |
+| 高可用性構成の、追いついているフォロワー | 開いている | `200` | `200` | `503` |
+| 高可用性構成の、追いついていないフォロワー。クラスタに足されるのを待つノードと、リーダーがいないノードを含む | 開いている | `200` | `503` | `503` |
+| `SIGTERM` の後 | 閉じている。新しい接続を断る | — | — | — |
+| サーバーが自分でプロセスを止めた後 | 閉じている | — | — | — |
+
+* ポートは、WAL の再生の前に開く。プローブが、起動中のサーバーと、動いていないサーバーを見分けられるようにするためである。再生が長いときに、オーケストレータが、復旧の途中のサーバーを止め直すことがない。
+* 起動中は、RPC を処理せず、`LEADER_UNAVAILABLE` を返す。`/metrics` は、起動中も答える。
+* `/readyz` が `200` を返すのは、`server_started` の行を書いた後である（[`event` の一覧](errors-and-logs.ja.md#event-の一覧)）。
+* 追いついているフォロワーとは、リーダーと通信できていて、リーダーが確定したエントリのうち、まだ適用していないものが 1,000 以下のフォロワーである。
+* `/readyz` は、オーケストレータに「このノードは構成の一員として動いている」ことを伝える。フォロワーが `200` を返さないと、1 台ずつ更新するローリングアップデートが、最初のフォロワーで止まるためである。
+* `/leaderz` は、リーダーにだけリクエストを送りたいロードバランサのためのものである。公式 SDK は `NOT_LEADER` に従ってリーダーへ切り替えるが、HTTP/JSON のクライアントと、ロードバランサの先のノードに直接つなげないクライアントは、切り替えられないためである。
+* `/readyz` と `/leaderz` は、2 つの別の問い（構成の一員として動いているか、リーダーか）に答えるので、同じことの 2 つのやり方ではない。
+* `DISK_FULL` の間も、`/readyz` は `200` を返す。読み取りと、空きを作る削除は続けられる。ロードバランサから外すと、書き込みのクライアントは、理由の分かる `DISK_FULL` の代わりに、接続の失敗を受けることになるためである。
 * `/metrics` はオブジェクト名や稼働量を含むため、認証有効時は `monitor` または `admin` ロールのトークンを必須とする（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）。
 * `/metrics` は全体集計の指標だけを出力し、テナント ID をラベルに含めない（テナント数が増えたときのカーディナリティ爆発を防ぐため）。テナント別の監視指標は `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants` で参照する（[システムビュー](system-views.ja.md)）。
 
@@ -90,6 +136,9 @@
 `/metrics` は、次の指標を Prometheus の形式で返す。この表にない指標は、約束しない（[互換性](#互換性)）。
 
 * 名前は、Prometheus の命名の慣習に従う。`osmia_` で始める。単位は秒とバイトを使い、名前の末尾に書く。増え続ける値（カウンタ）は、`_total` で終える。
+* プロセスの標準の指標（`process_start_time_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`、`process_max_fds`）は、`osmia_` で始めない。これらは、Prometheus のクライアントが出す標準の名前のまま返す（[広く定着した標準に従う](../principles.ja.md#広く定着した標準に従う)）。監視の道具は、この名前で、再起動、メモリの増加、ファイル記述子の不足を見るためである。
+* プロセスの標準の指標は、Linux で返す。値は、`/proc` から読む。読めない場合は、`/metrics` が `500` を返す。
+* Go のランタイムの指標（`go_*`）は、返さない。その名前と意味は、Go のバージョンで変わるためである。
 * システムビューにある量は、システムビューと同じ言葉で名付ける。ラベルの名前は、システムビューの列の名前と同じにする。
 * テナント ID は、ラベルに含めない（[エンドポイントと認証](#エンドポイントと認証)）。
 * システムビューで `NULL` になる値（上限なし、該当するイベントなし）は、その系列を出さない。
@@ -100,7 +149,7 @@
 <!-- defgen begin: defs/metrics.txtpb -->
 | 指標 | 種類 | ラベル | 内容 | 返すノード |
 | --- | --- | --- | --- | --- |
-| `osmia_build_info` | gauge | `version` | Always 1 | all |
+| `osmia_build_info` | gauge | `version`, `commit`, `go_version` | Always 1. The labels describe the build of the binary | all |
 | `osmia_log_write_failures_total` | counter | — | The number of log lines that the server could not write | all |
 | `osmia_disk_free_bytes` | gauge | — | The free space of the data directory | all |
 | `osmia_disk_write_stop_bytes` | gauge | — | The threshold at which the server refuses writes | all |
@@ -143,8 +192,17 @@
 | `osmia_consumer_dead_letter_dropped_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted from the DLQ automatically | leader |
 | `osmia_consumer_redriven_events_total` | counter | `schema_name`, `consumer_name` | The number of redriven events | leader |
 | `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
+| `osmia_memory_limit_bytes` | gauge | — | The memory limit of the Go runtime of the server | all |
+| `osmia_auth_failures_total` | counter | `cause` | The number of failed authentications. `cause` is a cause of the list of the causes of a failed authentication | all |
+| `osmia_tls_certificate_expiry_timestamp_seconds` | gauge | `certificate` | The time when the certificate in use expires, in seconds since the Unix epoch | all |
+| `process_start_time_seconds` | gauge | — | The time when the process started, in seconds since the Unix epoch | all |
+| `process_cpu_seconds_total` | counter | — | The CPU time that the process used, in user mode and in kernel mode | all |
+| `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |
+| `process_open_fds` | gauge | — | The number of file descriptors that the process has open | all |
+| `process_max_fds` | gauge | — | The largest number of file descriptors that the process can open | all |
 <!-- defgen end: defs/metrics.txtpb -->
 
+* `osmia_build_info` のラベルは、[`osmia version`](cli.ja.md#osmia-version) の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。
 * `method` の値は、RPC の名前である（`ExecuteTx` など）。
 * `state`、`action`、`dead_letter_reason` の値は、システムビューと SQL での書き方と同じである。
@@ -263,7 +321,7 @@
 | システムビュー | ビューの名前、列の名前、型、意味 | 列の並び順。概算と書いた値の精度 |
 | CLI | サブコマンド、フラグ、環境変数、終了コード、`--format json` の出力、スキーマの宣言に書ける文、マイグレーションのファイルの名前の規則、版の一覧の形、記録の表の形（[マイグレーション](migrations.ja.md)） | `--format table` の出力。確認と進み具合の表示 |
 | サーバーの設定 | フラグ、環境変数、設定ファイルの項目の、名前、意味、既定値。終了コード（[終了コード](errors-and-logs.ja.md#終了コード)） | — |
-| HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz` のパスと、ステータスコードの意味 | — |
+| HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz`、`/leaderz` のパスと、ステータスコードの意味 | — |
 | 監視指標 | 指標の名前、種類、単位、ラベル（[監視指標](#監視指標)） | — |
 | ログ | 行の形、`event` の名前、`info` 以上の行のフィールド（[ログ](errors-and-logs.ja.md#ログ)） | `message` の文面。`debug` の行 |
 | バックアップ | 過去のリリースが作ったバックアップは、新しいリリースで復元できる | 送り先の中の、ファイルの構成 |

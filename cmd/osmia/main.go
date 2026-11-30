@@ -16,6 +16,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
+	"github.com/osmiadb/osmia/internal/memlimit"
 	"github.com/osmiadb/osmia/internal/server"
 	"github.com/osmiadb/osmia/internal/testport"
 )
@@ -44,6 +45,9 @@ func run() serverexitcodes.Item {
 		return startupFailed(ctx, logging.New(logOutput, slog.LevelInfo), err)
 	}
 	logger := logging.New(logOutput, cfg.LogLevel)
+	if _, err := memlimit.Set(os.LookupEnv, os.DirFS("/")); err != nil {
+		return startupFailed(ctx, logger, fmt.Errorf("derive the memory limit: %w", err))
+	}
 	// A failed write of a log line does not change the exit code. The server
 	// keeps running when it cannot write a log line, and the logger records
 	// the failure.

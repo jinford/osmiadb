@@ -377,3 +377,75 @@ func TestACallWithAnUnknownNamePanics(t *testing.T) {
 	Defect("skip")
 	SetDefect("skip", false)
 }
+
+// A stall waits while its fault is on, and ends when the test turns the
+// fault off, or when the control connection ends.
+func TestStallWaitsWhileTheFaultIsOn(t *testing.T) {
+	keepState(t)
+	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault})
+	synctest.Test(t, func(t *testing.T) {
+		test, port := net.Pipe()
+		resumed := make(chan struct{})
+		ended := make(chan error, 1)
+		go func() { ended <- serve(port, resumed) }()
+		r := bufio.NewReader(test)
+		send := func(req string) {
+			t.Helper()
+			if _, err := test.Write([]byte(req + "\n")); err != nil {
+				t.Fatalf("send %s: %v", req, err)
+			}
+			if answer, err := r.ReadString('\n'); err != nil || answer != "{}\n" {
+				t.Fatalf("the answer to %s is %q with the error %v, want {}", req, answer, err)
+			}
+		}
+		stalled := func() chan struct{} {
+			done := make(chan struct{})
+			go func() {
+				Stall(Disk, "open")
+				close(done)
+			}()
+			synctest.Wait()
+			return done
+		}
+		isDone := func(done chan struct{}) bool {
+			select {
+			case <-done:
+				return true
+			default:
+				return false
+			}
+		}
+
+		if done := stalled(); !isDone(done) {
+			t.Fatal("a stall waited while its fault was off")
+		}
+		send(`{"op":"fault","kind":"disk","name":"open","on":true}`)
+		done := stalled()
+		if isDone(done) {
+			t.Fatal("a stall ended while its fault was on")
+		}
+		send(`{"op":"fault","kind":"disk","name":"other","on":true}`)
+		synctest.Wait()
+		if isDone(done) {
+			t.Fatal("a stall ended when another fault changed")
+		}
+		send(`{"op":"fault","kind":"disk","name":"open","on":false}`)
+		synctest.Wait()
+		if !isDone(done) {
+			t.Fatal("a stall waited after the test turned its fault off")
+		}
+
+		send(`{"op":"fault","kind":"disk","name":"open","on":true}`)
+		done = stalled()
+		if err := test.Close(); err != nil {
+			t.Fatalf("close the connection: %v", err)
+		}
+		if err := <-ended; !errors.Is(err, errClosed) {
+			t.Errorf("serve returned %v after the test closed the connection, want %v", err, errClosed)
+		}
+		synctest.Wait()
+		if !isDone(done) {
+			t.Error("a stall waited after the control connection ended")
+		}
+	})
+}

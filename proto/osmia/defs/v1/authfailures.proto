@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// AuthFailureList holds the causes of a failed authentication, in the order
+// in which the server checks them.
+message AuthFailureList {
+  repeated AuthFailure causes = 1;
+  // The names that items of the list had before, and that no item can take
+  // again. An old program, an alert, or a dashboard would read a new item
+  // with such a name with the meaning of the old item.
+  repeated string retired = 2;
+}
+
+// AuthFailure is one cause of a failed authentication. The label cause of
+// osmia_auth_failures_total has its name.
+message AuthFailure {
+  // The name of the cause.
+  string name = 1;
+  // When the authentication fails with this cause.
+  string description = 2;
+}

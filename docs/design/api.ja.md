@@ -401,6 +401,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |
 | `NOT_LEADER` | `UNAVAILABLE` | A follower got the request. The `metadata` has the address of the leader | Retries automatically |
 | `LEADER_UNAVAILABLE` | `UNAVAILABLE` | The server is starting or stopping, or there is no leader | Retries automatically |
+| `ISSUER_KEYS_UNAVAILABLE` | `UNAVAILABLE` | A JWT came from an issuer whose public keys (JWKS) the server has never fetched. A new token does not help | Retries automatically |
 | `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | It is not known whether the transaction was committed | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
 | `QUERY_KILLED` | `CANCELLED` | `KILL QUERY` stopped the query | Does not retry |
 | `ASSERTION_FAILED` | `FAILED_PRECONDITION` | The count of a statement did not meet the condition of `assert` | Does not retry |

@@ -50,6 +50,7 @@ var locations = []location{
 	{"design/limits.ja.md", []string{"limit", "setting_range", "type_limit", "name_rule"}, limitList},
 	{"design/security.ja.md#権限", []string{"privilege"}, privilegeList},
 	{"design/security.ja.md#組み込みのロール", []string{"builtin_role"}, firstColumn("builtin_role", "ロール")},
+	{"design/security.ja.md#認証の失敗", []string{"auth_failure"}, authFailureList},
 	{serverFlagsLink, []string{"server_flag"}, serverFlagList},
 	{"design/errors-and-logs.ja.md#終了コード", []string{"server_exit_code"}, exitCodeList},
 	{cliLink, []string{"cli_command", "cli_flag", "cli_exit_code"}, cliList},

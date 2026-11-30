@@ -68,9 +68,6 @@ func checkKeys(l *list) error {
 		if tagEnd(tags[i]) == nil {
 			return fmt.Errorf("%s: item %d: the tag %s has only the byte ff, so a scan of the kind %q has no upper bound; give the tag a byte other than ff", l.path, i+1, s, item[0].str)
 		}
-		if len(l.value(item, "parts").strs) == 0 {
-			return fmt.Errorf("%s: item %d: the kind %q has no part after the tag", l.path, i+1, item[0].str)
-		}
 		for _, field := range []string{"value", "description"} {
 			if l.value(item, field).str == "" {
 				return fmt.Errorf("%s: item %d: the field %s is empty", l.path, i+1, field)
@@ -107,12 +104,21 @@ func (k *keyList) rows(table string, body []string) ([]string, error) {
 		cells[i] = []string{
 			codeSpan(item[0].str),
 			codeSpan(k.value(item, "tag").str),
-			strings.Join(k.value(item, "parts").strs, ", "),
+			partsCell(k.value(item, "parts").strs),
 			k.value(item, "value").str,
 			k.value(item, "description").str,
 		}
 	}
 	return tableRows(k.path, len(k.fields), body, cells)
+}
+
+// partsCell returns the cell of the parts of a kind. A kind with no part has
+// one key, which is the tag alone.
+func partsCell(parts []string) string {
+	if len(parts) == 0 {
+		return "None"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // goFiles returns the Go package of the list. Each kind is a variable of the

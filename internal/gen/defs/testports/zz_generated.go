@@ -57,7 +57,7 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, StopLine, DiskStall, Stall, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
+	return []Item{StopWait, StopLine, DiskStall, Stall, StartupStall, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
 }
 
 // The items of the list, in the order of the list.
@@ -66,6 +66,7 @@ var (
 	StopLine                  = Item{f: fields{Name: "stop_line", Port: PortClockFault, Description: "The limit of the time for which a stop waits for the write of its log line passes at once"}}
 	DiskStall                 = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
 	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks for ever, as on a disk that stalls"}}
+	StartupStall              = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
 	ServeTwice                = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}
 	InternalError             = Item{f: fields{Name: "internal_error", Port: PortDefect, Description: "Each request fails with an `INTERNAL` error, as a defect in a handler would"}}
 	ErrorAtSizeLimit          = Item{f: fields{Name: "error_at_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have exactly the largest size"}}

@@ -913,6 +913,28 @@ text = '理由：2 つの種類のキーが重なると、1 つの種類の走�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
+hash = '665ec4d05f1f'
+text = '部分が `None` の種類は、タグだけでできたキーを 1 つだけ持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '654e20448512'
+text = '一覧は、どの種類についても、少なくともタグと先頭の部分を決める。先頭の部分とは、オブジェクトの ID と、テナント ID である。表の `unspecified parts` は、その後の、決めていない部分である。この部分は、その機能を作る Milestone で決め、そのときに定義ファイルに足す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '1703a1705315'
+not_a_rule = 'reason'
+text = '理由：一覧が今守らなければならないことは、2 つだけである。種類が重ならないことと、`DROP` と `PURGE TENANT` が 1 つのオブジェクトに 1 つの範囲を使うことである。どちらも、タグと先頭の部分で決まる。Consumer と認証の中の状態の形は、まだ設計していない。今それを決めると、それらの設計を早く決めることになる。一方、定義ファイルを正本にする規則は、一覧のすべての項目を一度に移す（定義ファイルを正本にする一覧）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
 hash = 'b218da512faf'
 text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
 
@@ -964,6 +986,163 @@ text = '理由：テーブルの数は、スキーマで決まり、運用者が
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '40a2d8d2c644'
+later = 17
+text = 'Consumer の状態のキーは、Consumer の ID、テナント ID の順に絞れる。そのため、1 つの Consumer の状態は、1 つの範囲である。そのうち、1 つのテナントの分も、1 つの範囲である。`DROP CONSUMER` は、その Consumer の範囲を 1 つ消す。`PURGE TENANT` は、Consumer ごとに、そのテナントの範囲を 1 つ使う。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '2c3aa16e988e'
+not_a_rule = 'reason'
+text = '理由：状態のキーが Consumer の名前を持つと、同じ名前で作り直した Consumer が、古い状態を読む。Consumer の ID を先頭に置くと、`DROP CONSUMER` が 1 つの範囲で済む。テナント ID を次に置くと、`PURGE TENANT` が 1 つの Consumer に 1 つの範囲で済む。テーブルのキーと同じ考え方である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '70969f3dabda'
+later = 19
+text = 'Stream の最後に数えた予定の時刻（出す規則）は、`stream_state` のキーに、Stream の ID で持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '19dd0412e7c9'
+not_a_rule = 'reason'
+text = '理由：キーが Stream の名前を持つと、同じ名前で作り直した Stream が、古い Stream の時刻を引き継ぐ。CR-3 は、その Stream に `cron` を設定している間の予定の時刻を、1 回ずつ数える。古い時刻を引き継ぐと、新しい Stream が、古い Stream の予定の時刻を数える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'd92cb5b45cba'
+later = 9
+text = 'ユニーク制約のエントリのキーは、索引のエントリと同じく、行の主キーで終わる。そのため、制約の列に `NULL` を持つ行も、1 つのエントリを持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'd404019f713f'
+later = 9
+text = '一意性は、制約の列の値がどれも `NULL` でない行についてだけ確かめる。確かめることは、その値の範囲に、その行のエントリのほかにエントリがないことである。値の範囲は、タグ、テーブルの ID、制約の ID、テナント ID、制約の列の値で決まる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'c0927d1b78ba'
+not_a_rule = 'reason'
+text = '理由：`NULL` を持つ行は、特別な扱いのない 1 つのエントリになる。値の範囲の読み取りは、競合の判定に使う、読んだ範囲でもある（競合の条件）。そのため、同じ値の並行の挿入は、競合する。費用は、1 回のシークである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'de4a58423b73'
+not_a_rule = 'reason'
+text = '`NULL` を持つ行をユニーク制約のエントリに入れない設計は、とらない。索引の選び方は、`IS NULL` を等しい条件として数える。そのため、制約を使った読み取りが、`NULL` を持つ行を読み落とし、不変条件の TX-5 を破る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '5f9874e31315'
+text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、`descriptor`、`name`、`id_counter`、`role`、`grant`、`token`、`issuer`、`token_hash` である。どれも、テナント ID の部分を持たない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'def549b2b9fc'
+not_a_rule = 'reason'
+text = '理由：カタログは、どのテナントにも属さない（DDL とトランザクション）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '2f28c7f192f1'
+text = '名前空間、テーブル、Stream、Consumer の定義は、`descriptor` のキーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'd5a84f66d415'
+not_a_rule = 'reason'
+text = '理由：DDL は、DML と混ぜたトランザクションで動く。DML は、読み書きするテーブルの定義を、自分のスナップショットで読む。定義を行と同じ KV のキーに置くと、定義の変更は、行の変更と同じエントリでコミットする。同じ定義を変える 2 つのトランザクションは、普通の競合の条件で競合する（競合の条件）。特別な仕組みは要らない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '3ddefdec14ad'
+text = '名前は、`name` のキーに持つ。キーは、名前空間の ID と名前である。値は、オブジェクトの種類と ID である。名前空間の名前は、名前空間の ID の部分が空のキーに持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'ca04f33a3575'
+not_a_rule = 'reason'
+text = '理由：名前を定義とは別のキーにすると、名前の変更は、小さな書き込み 1 つで済む。行と索引のエントリのキーは、名前ではなく ID を持つので、変わらない。テーブル、Stream、Consumer は、1 つの名前空間の中で、名前を共有する（名前の一意性）。そのため、名前の種類は 1 つでよい。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'd61703e41d09'
+later = 19
+text = 'Consumer の定義は、止めているかどうかを持つ（一時停止）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '6d5fb1d0bedb'
+not_a_rule = 'reason'
+text = '理由：止めた状態は、再起動、リーダーの交代、復元の後も変わらない。カタログは、Table / State 層の状態なので、これを満たす。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '9ad7720006e8'
+later = 12
+text = 'ロール、権限、トークン、トークンの発行元は、カタログの一部である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'b21f06bf1e46'
+not_a_rule = 'reason'
+text = '理由：これらは、トランザクションの中の文で変わる。定義と同じキーの空間に置くと、`REVOKE` と、同じ権限を変える、または確かめる並行の文は、普通の競合の条件で競合する（競合の条件）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'e2a74595ccaf'
+later = 12
+text = 'DB が発行したトークンは、値のハッシュから、`token_hash` のキーで引く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'f281c5f99fa2'
+not_a_rule = 'reason'
+text = '理由：認証は、リクエストごとに行い、メモリにキャッシュする。キャッシュにないときは、リクエストが送った値から、トークンを引くキーが要る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '5dff75adef25'
@@ -1012,6 +1191,46 @@ text = '理由：直す単位を、インスタンスの全体ではなく、1 �
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '2d43d54d0930'
+later = 24
+text = '新しい版へ移るジョブは、`ALTER INDEX <索引> ON <テーブル> REBUILD` と `ALTER TABLE <テーブル> REBUILD CONSTRAINT <制約>` で登録する（変更できるもの）。DB は、このジョブを自分では始めない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '7c21e87ba226'
+not_a_rule = 'reason'
+text = '理由：作り直しは、索引の全体を書き直し、しばらくの間、2 つ分の領域を使う。そのため、いつ行うかは、運用者が選ぶ（明示的であり、驚かせない、運用を設計の一部に含める）。新しい索引を作って古い索引を消す方法では、名前が変わる。宣言的なマイグレーションの `diff` は、それを別の索引と見る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '2b4486db7bdb'
+later = 24
+text = '作り直しの用途は、新しい版へ移ることだけである。このストレージでは、作り直しに、ほかの利点はない。そのため、運用者が定期的に実行するものではない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '10d6eaeb9da0'
+later = 24
+text = '索引またはユニーク制約が、すでに最新の版を持っていても、文は同じように作り直す。特別な扱いはない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = 'b498425ff2b8'
+later = 24
+text = '索引とユニーク制約の版は、`system.indexes` と `system.constraints` で見られる。キーの符号化の不具合を直すリリースは、影響を受ける索引とユニーク制約を、リリースノートに書く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
 kind = 'list_item'
 hash = 'd500275eebe6'
@@ -1028,14 +1247,14 @@ text = '理由：`DECIMAL` の全体の桁数を広げる変更を、テーブ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'ca9af5335b8c'
-text = 'テーブル、列、索引、制約は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
+hash = '34da6ee42c5f'
+text = '名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'e5ea51aba482'
 not_a_rule = 'reason'
@@ -1043,14 +1262,14 @@ text = '理由：行は、値を列の ID の下に持つ。削除した列の�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'dc83c106cc08'
-text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。テーブルの ID については、インスタンスが、テーブルに与えた最大の ID を持つ。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
+hash = 'fdc2242aff77'
+text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fd5e1e3c05a6'
 not_a_rule = 'reason'
@@ -1058,7 +1277,7 @@ text = '理由：次の ID を、使っている ID の最大に 1 を足して�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '206b829cbb4e'
 text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
@@ -1597,8 +1816,8 @@ text = 'Stream 層 | 自作（`.seg` セグメント＋疎索引＋順不同 `AC
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = 'e362e03fd9d3'
-text = 'gRPC と Connect | `buf` ＋ `google.golang.org/protobuf` ＋ `connectrpc.com/connect` ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz` をすべて受けられる（エンドポイントと認証）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、リクエストと応答の上限に、エンコードの余白を足した値に設定する'
+hash = '42a36ee6bc02'
+text = 'gRPC と Connect | `buf` ＋ `google.golang.org/protobuf` ＋ `connectrpc.com/connect` ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz`、`/leaderz` をすべて受けられる（エンドポイントと認証）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、リクエストと応答の上限に、エンコードの余白を足した値に設定する'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1717,8 +1936,8 @@ text = '保持する期間は、スナップショットを保持できる時間
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '8571d4ac1484'
-text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、`GOMEMLIMIT` は OS ページキャッシュ用に余白を残して設定する。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
+hash = '3e216cce210a'
+text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、Go のランタイムのメモリの上限は、OS ページキャッシュ用に余白を残して決める（メモリの上限）。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2223,8 +2442,8 @@ text = '9 | `clock`'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'b979265c86a0'
-text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`'
+hash = '5fccf175ba64'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit`'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2431,6 +2650,20 @@ text = 'これらのコマンドは、リモート操作コマンド共通のオ
 
 [[item]]
 file = 'docs/design/cli.ja.md'
+section = ['CLI', 'コマンドの一覧', 'バイナリだけを使うコマンド']
+kind = 'paragraph'
+hash = 'd6aa95bd17c8'
+text = 'サーバーにも、データディレクトリにも、ファイルにも、触れない。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', 'コマンドの一覧', 'バイナリだけを使うコマンド']
+kind = 'table_row'
+hash = '4e33b6225eed'
+text = '`osmia version` | バイナリの版を表示する | `osmia version`'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
 section = ['CLI', '共通オプションと環境変数']
 kind = 'paragraph'
 hash = 'd5e3e9404df8'
@@ -2519,6 +2752,83 @@ section = ['CLI', '`osmia sql`']
 kind = 'list_item'
 hash = '283c762aeb8b'
 text = '出力形式： `--format table` は人向けの表形式、`--format json` は 1 行 1 レコードの JSON Lines 形式で標準出力へ書き出す。エラーや進捗表示は標準エラー出力へ書く。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = '0e556f01413e'
+text = '設定を読まない。設定ファイルも、`--format` と `OSMIA_FORMAT` 以外の環境変数も、読まない。ディスク、イメージの中、デプロイに失敗した環境にあるバイナリでも、どのビルドかを答えられるようにするためである。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = 'e463ade84329'
+text = '受け付けるフラグは、`--format` だけである。それ以外のフラグと、フラグでない引数は、エラーとする。終了コードは `3` である（安全規則と終了コード）。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = 'e3419615b8c7'
+text = '出力の項目は、次の表のとおりである。'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = 'b5b93c6f0c1f'
+text = '`version` | バージョン（バージョンの付け方）'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '3f5a316a7bde'
+text = '`feature_level` | このバイナリが持つ、最も新しい機能レベル'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = 'f67a01181329'
+text = '`format_version` | このバイナリが書く、最も新しいディスクフォーマットの版'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '1e67989942f4'
+text = '`commit` | ビルドしたコミット。分からない場合は `unknown`'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '4c1bae52992a'
+text = '`go_version` | ビルドに使った Go の版（例：`go1.26.1`）。Unicode のデータの版は、Go の版で決まる'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = 'fcb904a4a66b'
+text = '`tzdata_version` | バイナリに含めたタイムゾーンの規則の版（組み込みのデータ）'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'table_row'
+hash = '1995df112268'
+text = '`unicode_version` | バイナリに含めた Unicode のデータの版'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '`osmia version`']
+kind = 'list_item'
+hash = '7b65a71f90f5'
+text = '`--format json` は、表の項目を持つ 1 つの JSON オブジェクトを、1 行で標準出力へ書く。`feature_level` と `format_version` は数、それ以外は文字列である。'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
@@ -4347,9 +4657,9 @@ text = '`subject` は、アプリが決める値ではなく、認証基盤が�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
-hash = '32869fec7628'
+hash = 'c4d096b46178'
 later = 12
-text = '拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（量）。'
+text = '拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。認証の失敗は、原因ごとに数える（認証の失敗）。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（量）。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -5724,8 +6034,9 @@ text = 'フォロワーにクライアントのリクエストが届いた場合
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'クライアントからの接続']
 kind = 'list_item'
-hash = '4b7d9ae3bba6'
-text = '`/readyz` はリーダーだけが `200` を返し、フォロワーは `503` を返す。通常のロードバランサ配下では、`/readyz` をヘルスチェックに使うことでリーダーへ直接振り分けられる。'
+hash = '6eb7ce542d97'
+later = 26
+text = 'ロードバランサは、`/leaderz` をヘルスチェックに使うと、リーダーへ直接振り分けられる。フォロワーの `/readyz` と `/leaderz` が返すものは、エンドポイントと認証にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -9400,6 +9711,145 @@ text = 'サーバーが自分でプロセスを止める場合と、終了コー
 
 [[item]]
 file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '5a8aab577ec4'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitIsAShareOfTheUsableMemory']
+text = 'サーバーは、起動するときに、Go のランタイムのメモリの上限を決める。上限は、使えるメモリの 75% である。残りは、OS のページキャッシュと、Go のヒープの外のメモリに残す。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'c3737ab0fa47'
+test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsable']
+text = '使えるメモリは、プロセスの cgroup と、その親の cgroup のメモリの上限のうち、最も小さいものである。cgroup の版 2 と、版 1 のメモリのコントローラを読む。どの cgroup にも上限がない場合と、ホストのメモリの方が小さい場合は、ホストのメモリとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'e7b4fa37e271'
+not_a_rule = 'reason'
+text = '理由：Go のランタイムは、cgroup のメモリの上限を読まない。コンテナでメモリの上限だけを設定すると、ヒープが上限を超え、カーネルがプロセスを止める。何も設定しない状態で安全にするためである（既定値を有用かつ安全にする）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '4b8b5967f6fe'
+text = '75% は、決まった値である。設定項目にしない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '9cc61c24d01a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitKeepsGOMEMLIMIT']
+text = '環境変数 `GOMEMLIMIT` がある場合は、その値を上限とし、サーバーは上限を変えない。Go の標準の操作を、そのまま使えるようにするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'dce164b1d35d'
+text = '上限を決めるのは、Linux だけである。他の OS では、`GOMEMLIMIT` がなければ、上限を設けない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'f636e3b07f91'
+test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsableFailsOnAFileThatItCannotRead']
+text = 'cgroup やホストのメモリを読めない場合は、起動しない（`startup_failed`）。終了コードは `3` である（終了コード）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'c928dc332764'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitKeepsGOMEMLIMIT']
+text = '運用者は、上限を `osmia_memory_limit_bytes`（監視指標）と `system.server` の `memory_limit_bytes`（`system.server`）で読める。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '7207520c54ad'
+text = '作業用のメモリの予算は、この上限から決める。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '411ec9dee10f'
+text = 'サーバーは、`--tls-cert`、`--tls-key`、`--raft-ca` のファイルを、1 分ごとに読み直す。証明書を入れ替える道具は、人の手を介さずに、ファイルを書き直すためである。入れ替えのたびに再起動すると、高可用性構成では、リーダーが替わる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '74ed6be2ed9c'
+text = '理由：接続ごとにファイルを読むと、すべてのクライアントの経路で、ディスクを読むことになる。間隔は、設定項目にしない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = 'b4300d299ffc'
+text = '中身が前に読んだものと同じファイルは、使い直さない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '075a8d6a2558'
+text = '`--tls-cert` と `--tls-key` は、組で使う。新しい証明書を読めて、その公開鍵が新しい鍵と組になる場合に限り、新しい組を使う。そうでない場合は、前の組を使い続ける。道具は 2 つのファイルを順に書くため、サーバーが、新しい証明書と古い鍵を同時に見ることがあるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '1970e0a75b4c'
+text = '`--raft-ca` は、新しいファイルを CA の証明書として読める場合に限り、新しいものを使う。そうでない場合は、前のものを使い続ける。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '14d5d542c806'
+text = '新しい組と CA は、その後に張る接続から使う。すでに張られている接続は、そのまま続ける。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '6db4bd4ca144'
+text = 'クライアント向けの待ち受けと、ノード間通信（起動と通信）で、同じ規則に従う。どちらも、同じ組を使う。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = '14dca5ddca62'
+text = '読み直しが失敗し始めたら、`tls_reload_failing` の行を出す。失敗が続く間は、行を出し直さない。読み直しが成功したら、`tls_reload_recovered` の行を出す（`event` の一覧）。`certificate` は、`server`（`--tls-cert` と `--tls-key`）か `raft_ca`（`--raft-ca`）である。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = 'de2f4e4022aa'
+text = '使っている証明書の期限は、`osmia_tls_certificate_expiry_timestamp_seconds` で読める（監視指標）。ラベルの `certificate` の値は、行と同じである。TLS を使っていない場合は、系列を出さない。期限の前に警告を出せるようにするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '証明書の入れ替え']
+kind = 'list_item'
+hash = 'ac247c5ed30a'
+text = '起動のときに、これらのファイルを使えない場合は、起動しない。終了コードは `3` である（終了コード）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'paragraph'
 hash = '4f973bd9da1f'
@@ -9434,25 +9884,161 @@ text = '`/healthz` | 不要 | プロセスの生存確認（ステータスコ�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
-hash = '360e03708fc7'
-test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
-text = '`/readyz` | 不要 | リクエスト受付可否（受け付けるときは `200`。ステータスコードのみ返す）'
+hash = '3a7631caca28'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus', 'github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '`/readyz` | 不要 | このノードが、構成の一員としてリクエストを受け付けられるか（ステータスコードのみ返す）'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '00f11c7436d9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus', 'github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '`/leaderz` | 不要 | このノードが、リーダーとしてリクエストを受け付けられるか（ステータスコードのみ返す）'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
-hash = '070ad9abb960'
+hash = '35b3edc37a68'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
+text = '`/healthz`、`/readyz`、`/leaderz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'a7b1388fd0f9'
+not_a_rule = 'label'
+text = '3 つのエンドポイントが、サーバーの状態ごとに返すものは、次の表のとおりである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '1e29768b7b71'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '起動中（WAL の再生と、データの移行） | 開いている | `200` | `503` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'ad066dc657b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsServeEverythingOnTheListenPort']
+text = '単一ノードで、リクエストを受け付けている | 開いている | `200` | `200` | `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'ca42fcdcddfd'
+later = 10
+text = '`DISK_FULL` で書き込みを断っている | 開いている | `200` | `200` | リーダーなら `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '2e68038318d5'
 later = 26
-text = 'HA 構成では、`/readyz` で `200` を返すのはリーダーだけである。フォロワーは `503` を返す。'
+text = '高可用性構成のリーダー | 開いている | `200` | `200` | `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'b6a81a24f66c'
+later = 26
+text = '高可用性構成の、追いついているフォロワー | 開いている | `200` | `200` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '5802807e6450'
+later = 26
+text = '高可用性構成の、追いついていないフォロワー。クラスタに足されるのを待つノードと、リーダーがいないノードを含む | 開いている | `200` | `503` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '636da013ccfe'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownRefusesNewRequestsOnSIGTERM']
+text = '`SIGTERM` の後 | 閉じている。新しい接続を断る | — | — | —'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'c660fadbbb59'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+text = 'サーバーが自分でプロセスを止めた後 | 閉じている | — | — | —'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
-hash = 'c9c35208d14b'
-test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
-text = '`/healthz` と `/readyz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。'
+hash = 'd7dac056f76e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = 'ポートは、WAL の再生の前に開く。プローブが、起動中のサーバーと、動いていないサーバーを見分けられるようにするためである。再生が長いときに、オーケストレータが、復旧の途中のサーバーを止め直すことがない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '942cd7945b7a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '起動中は、RPC を処理せず、`LEADER_UNAVAILABLE` を返す。`/metrics` は、起動中も答える。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '7bb9a5b09510'
+test = ['github.com/osmiadb/osmia/internal/server.TestServeIsReadyOnlyAfterTheLineOfServerStarted', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsCountLogLinesThatCannotBeWritten']
+text = '`/readyz` が `200` を返すのは、`server_started` の行を書いた後である（`event` の一覧）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'ac20d7d21a01'
+later = 26
+text = '追いついているフォロワーとは、リーダーと通信できていて、リーダーが確定したエントリのうち、まだ適用していないものが 1,000 以下のフォロワーである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '0305d725828a'
+not_a_rule = 'reason'
+text = '`/readyz` は、オーケストレータに「このノードは構成の一員として動いている」ことを伝える。フォロワーが `200` を返さないと、1 台ずつ更新するローリングアップデートが、最初のフォロワーで止まるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '44cb43ebfce1'
+not_a_rule = 'reason'
+text = '`/leaderz` は、リーダーにだけリクエストを送りたいロードバランサのためのものである。公式 SDK は `NOT_LEADER` に従ってリーダーへ切り替えるが、HTTP/JSON のクライアントと、ロードバランサの先のノードに直接つなげないクライアントは、切り替えられないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '03effcb5b560'
+not_a_rule = 'reason'
+text = '`/readyz` と `/leaderz` は、2 つの別の問い（構成の一員として動いているか、リーダーか）に答えるので、同じことの 2 つのやり方ではない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'd2bb43c900de'
+later = 10
+text = '`DISK_FULL` の間も、`/readyz` は `200` を返す。読み取りと、空きを作る削除は続けられる。ロードバランサから外すと、書き込みのクライアントは、理由の分かる `DISK_FULL` の代わりに、接続の失敗を受けることになるためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9483,6 +10069,30 @@ section = ['運用', '監視指標']
 kind = 'list_item'
 hash = 'a1cc0cc2d3be'
 text = '名前は、Prometheus の命名の慣習に従う。`osmia_` で始める。単位は秒とバイトを使い、名前の末尾に書く。増え続ける値（カウンタ）は、`_total` で終える。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = 'e7e45f12cd9a'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenSource', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsHaveTheProcessMetrics']
+text = 'プロセスの標準の指標（`process_start_time_seconds`、`process_cpu_seconds_total`、`process_resident_memory_bytes`、`process_open_fds`、`process_max_fds`）は、`osmia_` で始めない。これらは、Prometheus のクライアントが出す標準の名前のまま返す（広く定着した標準に従う）。監視の道具は、この名前で、再起動、メモリの増加、ファイル記述子の不足を見るためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = 'bd628c238a2c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsHaveTheProcessMetrics', 'github.com/osmiadb/osmia/internal/metrics.TestMetricThatCannotBeReadAnswers500']
+text = 'プロセスの標準の指標は、Linux で返す。値は、`/proc` から読む。読めない場合は、`/metrics` が `500` を返す。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '87427367c527'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsIsPrometheusText']
+text = 'Go のランタイムの指標（`go_*`）は、返さない。その名前と意味は、Go のバージョンで変わるためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9525,6 +10135,13 @@ section = ['運用', '監視指標']
 kind = 'list_item'
 hash = '7773502e84ef'
 text = '高可用性構成では、各ノードが自分の指標を返す。「返すノード」が `leader` の指標は、リーダーだけが返す。すべてのノードが返すと、合計が重複するためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '1bc5e4d1fbd1'
+text = '`osmia_build_info` のラベルは、`osmia version` の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -10180,8 +10797,8 @@ text = 'サーバーの設定 | フラグ、環境変数、設定ファイルの
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', '互換性']
 kind = 'table_row'
-hash = '77ee93f7af60'
-text = 'HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz` のパスと、ステータスコードの意味 | —'
+hash = 'a8541aa10822'
+text = 'HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz`、`/leaderz` のパスと、ステータスコードの意味 | —'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -10522,9 +11139,25 @@ text = '`DROP CONSTRAINT <名前>` | ユニーク制約または `CHECK` 制約�
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
+kind = 'table_row'
+hash = '57751ae9ff2d'
+later = 24
+text = '`REBUILD CONSTRAINT <名前>` | ユニーク制約を、最新のキーの符号化の版で作り直す'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
 kind = 'list_item'
 hash = 'f65e107ff196'
 text = '1 つの `ALTER TABLE` に書ける操作は 1 つとする。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = 'fcb521953358'
+later = 24
+text = '`ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、キーの符号化の版にある。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10551,8 +11184,8 @@ text = 'すぐ終わる | `Nullable` の列の追加、定数または `NOW()` �
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = 'b4b9d65642b0'
-text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、テーブル、列、索引、制約の IDにある'
+hash = '0ec056dc23fb'
+text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する（領域の回収）。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、ID の規則にある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10621,6 +11254,14 @@ text = ' | `AUTO_INCREMENT` の列の追加 | 既存の行に、主キーの順�
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
+hash = '141272552d21'
+later = 24
+text = ' | 索引とユニーク制約の作り直し | 作り直しの間も、テーブルへの読み書きは止まらない。成功したときに、古いものと入れ替える（キーの符号化の版）'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'table_row'
 hash = '322461d881bc'
 text = 'できない | 主キーの変更、`TENANT BY` の変更 | 変える操作は、持たない（主キーと `TENANT BY`）'
 
@@ -10637,6 +11278,22 @@ section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
 hash = 'b4cad6f440f5'
 text = ' | `NULL` を許さず、既定値も、生成の式も、`AUTO_INCREMENT` も持たない列の追加 | テーブルが空でも、足せない。`DEFAULT` を付けて足す。既定値を残さない場合は、後で `DROP DEFAULT` を実行する'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = '533a79a36063'
+later = 20
+text = '列を足したときにあった行は、足したときの既定値を、その列の値として返す。カタログは、この既定値を、列の定義に持つ。`SET DEFAULT` と `DROP DEFAULT` は、既存の行の値を変えない。変わるのは、その後に挿入する行の既定値だけである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = '905025660ce1'
+not_a_rule = 'reason'
+text = '理由：行が今の既定値を返すと、`DROP DEFAULT` の後、`NULL` を許さない列で、古い行が値を持たなくなる。`SET DEFAULT` の後は、古い行の値が、書き込みなしに一度に変わる。競合も起きず、前のスナップショットでの読み取りと食い違う（明示的であり、驚かせない）。足したときの既定値を持つことは、列の追加をすぐ終わらせ、行の値を変えない、ただ 1 つの方法である。既定値を変えるたびにすべての行を書き直す方法は、すぐ終わる変更を、バックグラウンドのジョブにする。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10945,6 +11602,94 @@ section = ['スキーマの変更', '削除']
 kind = 'list_item'
 hash = '63240b119a01'
 text = '削除したものを取り消す仕組みは持たない。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'paragraph'
+hash = '54048b918903'
+text = 'DDL が不要にしたキーの範囲は、その DDL のエントリでは消さず、後で消す。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '8cef6cf379e8'
+text = '不要になる範囲は、次のとおりである。範囲は、キーの種類にある。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '966ed9728bcd'
+text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '61e633b5d77f'
+later = 24
+text = '作り直しが入れ替えた、古い索引と古いユニーク制約のエントリ（キーの符号化の版）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '77d42a113141'
+later = 21
+text = '失敗または強制終了した DDL のジョブが作っていた、索引とユニーク制約のエントリ（ジョブの種類）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '03e12ab5d324'
+text = '範囲を不要にしたエントリは、その範囲の記録を、`reclaim` のキーに書く。キーは、そのエントリの `LSN` である。そのため、記録は、範囲を不要にした変更と同じエントリで確定する。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '54bebb110448'
+not_a_rule = 'reason'
+text = '理由：削除と、回収する義務が、1 つのエントリにあるので、どちらも現れるか、どちらも現れないかになる（不変条件の TX-2）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = 'b8555d88db3c'
+text = 'リーダーは、記録の `LSN` より前のスナップショットがすべて解放された後に、範囲を消すエントリを生成する（レイヤ分離と「決定論的ステートマシン」境界）。このエントリは、範囲のキーと、記録のキーを、一緒に消す。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '0b03ead3530f'
+not_a_rule = 'reason'
+text = '理由：古いスナップショットを持つトランザクションと `Query` は、削除の前の定義で、そのキーを読む。先に消すと、実行中のトランザクションから、行が消える。リーダーが生成したエントリで消すので、すべてのノードが、同じ位置で消す（不変条件の OP-3）。古いスナップショットを待つ規則は、Stream の回収と同じである（整合性・性能・運用を支える内部設計と周辺部品）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '0fbb0c6604fa'
+text = '待つ時間は、長くても、スナップショットを保持できる時間までである。その時間を過ぎたスナップショットは、使えなくなるためである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '33d971a8cb38'
+text = '記録は、Table / State 層の状態なので、再起動、リーダーの交代、復元の後も残る。再起動の後と、リーダーが替わった後は、リーダーに、記録より前のスナップショットはない。そのため、リーダーは、残っている記録の範囲を消すエントリを生成する。バックアップから復元した DB も、同じである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '2752bbb539be'
+text = '削除した列の値は、行の中にあり、範囲を持たない。そのため、列の削除が記録する範囲は、`AUTO_INCREMENT` の列のカウンタだけである。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'
@@ -11363,6 +12108,62 @@ text = '取り直す間隔は、設定項目にしない。'
 file = 'docs/design/security.ja.md'
 section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
 kind = 'list_item'
+hash = '5fbf41200294'
+text = '`jwks_url` のスキームは、`https` でなければならない。ホストがループバックアドレス（`127.0.0.0/8`、`::1`）か `localhost` の場合に限り、`http` も受け付ける。それ以外の URL は、`CREATE TOKEN ISSUER` と `ALTER TOKEN ISSUER` でエラー（`INVALID_VALUE`）とする。TLS のない経路では、途中の誰かが鍵を差し替え、発行元が署名していないトークンを DB に受け付けさせられるためである。ループバックの経路は、ホストの外を通らない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '9eb23b4b68f8'
+text = '`https` の取得では、発行元のサーバー証明書を、OS が信頼する CA で検証する。検証に通らない取得は、失敗とする。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '16d3802043f8'
+text = '1 回の取得は、接続から応答の本文を読み終えるまでで、10 秒で打ち切る。打ち切った取得は、失敗とする。止まった取得が、鍵を待つ処理を止め続けないようにするためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '1fa34a1f2ef8'
+text = '応答の本文は、1 MiB まで読む。それより大きい応答は、残りを読まずに、失敗とする。どんな大きさの応答も、メモリに入れないためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '9c897f64c890'
+text = 'リダイレクトには、従わない。`2xx` 以外の応答は、リダイレクト（`3xx`）を含めて、失敗とする。運用者が指定していないホストから、鍵を取らないためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = 'c89b836cf313'
+text = '本文が JWKS として読めない場合も、失敗とする。失敗した取得は、手元の鍵を変えない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '6519fd5cffd0'
+text = '取得は、発行元を作ったときと、サーバーが起動したときに始め、その後は上の間隔で続ける。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '082589e75567'
+text = '高可用性構成では、各ノードが、自分で取得する。リーダーだけが取得すると、新しいリーダーが鍵を持たずに始まり、最初の取得までのすべての JWT が失敗するためである。`jwks_fetch_failing` と `jwks_fetch_recovered` の行は、各ノードが、自分の取得について出す。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
 hash = 'f9c014dd8907'
 text = 'ロールは、トークンの中の指定した項目から決める。項目の値が配列の場合は、複数のロールの権限を合わせたものになる。'
 
@@ -11463,6 +12264,41 @@ section = ['認証と権限', '認証の方式', '認証情報の見分け方']
 kind = 'list_item'
 hash = 'a8db9d17ff87'
 text = 'システムビューと監査イベントでは、認証情報を、`token_name`、`token_issuer_name`、`subject` で表す（`system.queries`）。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = 'c2b0659a810c'
+text = '認証の失敗は、原因ごとに `osmia_auth_failures_total` で数える（監視指標）。クライアントへのエラーにも、ログにも、原因を書かないため（監査）、運用者が原因を知る手段は、この指標だけである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '8fe96f9cddb6'
+text = '原因は、次の表のどれかである。サーバーは、表の上から順に確かめ、最初に当てはまった原因で 1 回だけ数える。表にない原因では、数えない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = 'c57bec505447'
+text = '`cause` のほかに、ラベルを持たない。発行元の名前、`kid`、`sub` のような、クライアントが決める値をラベルにすると、クライアントが系列の数を際限なく増やせるためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '536d32435d4a'
+text = '発行元の公開鍵を一度も取得できていない間に、その発行元の JWT が来た場合は、`UNAUTHENTICATED` ではなく、`ISSUER_KEYS_UNAVAILABLE`（`UNAVAILABLE`）を返す（エラー）。新しいトークンを取り直しても解決せず、鍵を取得できれば同じトークンが通るためである。公式 SDK は、やり直す。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '7db411df45dc'
+text = '一度でも取得できた発行元では、取り直しに失敗していても、手元の鍵で検証する。その場合の失敗は、他の原因で数える。'
 
 [[item]]
 file = 'docs/design/security.ja.md'
@@ -11594,8 +12430,8 @@ text = 'インスタンス | `CREATE SCHEMA`（名前空間を作る）、`PURGE
 file = 'docs/design/security.ja.md'
 section = ['認証と権限', '権限']
 kind = 'table_row'
-hash = 'e0cb1bd60c77'
-text = '名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する。索引の作成と削除を含む）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限）'
+hash = '54ef96f04b0a'
+text = '名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する。索引の作成、作り直し、削除と、ユニーク制約の作り直しを含む）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限）'
 
 [[item]]
 file = 'docs/design/security.ja.md'
@@ -11972,8 +12808,8 @@ text = 'Stream / Consumer 操作（DML） | `EMIT`、`CANCEL`、`ACK` / `NAK` / 
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧']
 kind = 'table_row'
-hash = '1726a07949c7'
-text = 'DDL | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（DDL とトランザクション） | オブジェクトと名前空間、テーブル、Stream、Consumer、スキーマの変更'
+hash = '3d4e6888f1db'
+text = 'DDL | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / ALTER / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（DDL とトランザクション） | オブジェクトと名前空間、テーブル、Stream、Consumer、スキーマの変更'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -13636,6 +14472,13 @@ text = '`in_memory` | `BOOL` | `--in-memory` で起動したか（開発とテ�
 
 [[item]]
 file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'サーバー・クラスタ', '`system.server`']
+kind = 'table_row'
+hash = '63b8089a63cc'
+text = '`memory_limit_bytes` | `Nullable(UINT64)` | Go のランタイムのメモリの上限（バイト）（メモリの上限）。上限がなければ `NULL`'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
 section = ['システムビュー', 'サーバー・クラスタ', '`system.cluster`']
 kind = 'paragraph'
 hash = 'cb1be0b3f570'
@@ -13944,6 +14787,14 @@ text = '`multi_valued` | `BOOL` | `Array(T)` の multi-valued index か'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'テーブル・スキーマ', '`system.indexes`']
+kind = 'table_row'
+hash = '176363547ade'
+later = 24
+text = '`key_encoding_version` | `UINT64` | 索引のエントリのキーの符号化の版（キーの符号化の版）'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
 section = ['システムビュー', 'テーブル・スキーマ', '`system.constraints`']
 kind = 'paragraph'
 hash = 'b2ee6dc7e2f2'
@@ -13983,6 +14834,14 @@ section = ['システムビュー', 'テーブル・スキーマ', '`system.cons
 kind = 'table_row'
 hash = 'a3113a7143ce'
 text = '`definition` | `STRING` | 対象の列の並び、または `CHECK` の条件式'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'テーブル・スキーマ', '`system.constraints`']
+kind = 'table_row'
+hash = '773aa0ddb884'
+later = 24
+text = '`key_encoding_version` | `Nullable(UINT64)` | キーの符号化の版（キーの符号化の版）。主キーでは、テーブルの行の版。ユニーク制約では、そのエントリの版。`CHECK` 制約では `NULL`'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'
@@ -16340,8 +17199,8 @@ text = '`UPDATE`、`DELETE` | `WHERE` で走査したキーの範囲'
 file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
-hash = '365805ae4db5'
-text = '`INSERT` | 主キーとユニーク制約のキー。そのキーがまだないことを読んだとみなす'
+hash = '3aa84d52a17f'
+text = '`INSERT` | 主キーのキーと、挿入する行の制約の列の値がどれも `NULL` でないユニーク制約の、その値の範囲（キーの種類）。そこにキーがまだないことを読んだとみなす'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'

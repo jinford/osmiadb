@@ -95,6 +95,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 監視指標と、その種類とラベル | [監視指標](design/operations.ja.md#監視指標) | 1 |
 | サーバーのフラグと、その既定値 | [起動と設定](design/operations.ja.md#起動と設定) | 1 |
 | サーバーの終了コード | [終了コード](design/errors-and-logs.ja.md#終了コード) | 1 |
+| 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) | 12 |
 | Table / State 層のキーの種類 | [キーの種類](design/architecture.ja.md#キーの種類) | 3 |
 | テスト専用のビルドの口が受け付ける名前 | [テスト専用のビルド](#テスト専用のビルド) | 2 |
 | CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 5 |
@@ -148,6 +149,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `stop_line` | clock_fault | The limit of the time for which a stop waits for the write of its log line passes at once |
 | `disk_stall` | clock_fault | The limit of a write or a sync on the disk passes at once |
 | `stall` | disk_fault | Each sync on the disk blocks for ever, as on a disk that stalls |
+| `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |
 | `internal_error` | defect | Each request fails with an `INTERNAL` error, as a defect in a handler would |
 | `error_at_size_limit` | defect | Each request fails with an error whose message and metadata have exactly the largest size |
@@ -200,6 +202,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | Stream、Consumer、トークンの発行元の設定項目 | [`CREATE STREAM`](design/streams.ja.md#create-stream)、[`CREATE CONSUMER`](design/consumers.ja.md#create-consumer)、[外部の認証基盤が発行する JWT](design/security.ja.md#外部の認証基盤が発行する-jwt) |
 | 上限、設定値の範囲、名前の規則 | [上限と名前の規則](design/limits.ja.md) |
 | 権限と、組み込みのロール | [権限](design/security.ja.md#権限)、[組み込みのロール](design/security.ja.md#組み込みのロール) |
+| 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) |
 | サーバーのフラグと、終了コード | [起動と設定](design/operations.ja.md#起動と設定)、[終了コード](design/errors-and-logs.ja.md#終了コード) |
 | CLI のコマンド、フラグ、終了コード、`--format json` の出力の項目 | [CLI](design/cli.ja.md)、[マイグレーション](design/migrations.ja.md)、[バックアップと復元](design/operations.ja.md#バックアップと復元)、[再投入](design/consumers.ja.md#再投入)、[削除](design/consumers.ja.md#削除) |
 | RPC と、メッセージの項目 | [gRPC サービス定義](design/api.ja.md#grpc-サービス定義) |
@@ -251,7 +254,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 適合テストは、設計書の規則を、1 つずつ確かめるテストである。
 
 * 操作は、公開している入り口で行う。gRPC、HTTP/JSON、CLI である。
-* 観測は、その応答と、`/metrics`、`/healthz`、`/readyz`、`stdout` のログ、終了コードで行う。
+* 観測は、その応答と、`/metrics`、`/healthz`、`/readyz`、`/leaderz`、`stdout` のログ、終了コードで行う。
 * 成功の経路と同じように、失敗の経路を確かめる。エラーは、`reason`、gRPC コード、`metadata` で確かめる。`message` の文面では、確かめない。
 * 環境の障害についての規則は、障害を注入して確かめる。注入の仕組みは、検証ハーネスと同じものを使う。
 * 標準に従うと定めた振る舞いは、その標準が公開しているテストデータか、独立した実装の結果と照らす。自分で書いた期待値だけに、頼らない。

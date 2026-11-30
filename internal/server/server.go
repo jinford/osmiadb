@@ -1,5 +1,5 @@
 // Package server runs the server. It serves gRPC, Connect, /metrics,
-// /healthz, and /readyz on one listener.
+// /healthz, /readyz, and /leaderz on one listener.
 package server
 
 import (
@@ -18,7 +18,7 @@ import (
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
-	"github.com/osmiadb/osmia/internal/version"
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // Deps is what the server needs from the process.
@@ -53,27 +53,33 @@ func Run(ctx context.Context, d Deps) error {
 	if err := checkLoopback(ctx, d.Config.Listen); err != nil {
 		return &StartupError{err}
 	}
-	reg, err := metrics.NewRegistry(version.String(), d.Logger.WriteFailures)
+	reg, err := metrics.NewRegistry(d.Logger.WriteFailures)
 	if err != nil {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
+	// The port opens before the storage, so a probe can tell a server that
+	// starts from one that does not run, also while the server replays a
+	// long WAL.
+	ln, err := net.Listen("tcp", d.Config.Listen)
+	if err != nil {
+		return &StartupError{fmt.Errorf("listen on %s: %w", d.Config.Listen, err)}
+	}
+	hs := newHTTPServer(d, reg, st)
+	served := make(chan error, 1)
+	go func() { served <- hs.Serve(ln) }()
+	stallStartup()
 	fsys := disk(d.Halt)
 	// The storage writes nothing after Run returns.
 	defer fsys.Close()
 	store, err := openStorage(ctx, fsys, d.Config, d.Halt)
 	if err != nil {
-		return err
-	}
-	ln, err := net.Listen("tcp", d.Config.Listen)
-	if err != nil {
-		err = fmt.Errorf("listen on %s: %w", d.Config.Listen, err)
-		if cerr := store.close(false); cerr != nil {
+		if cerr := closeHTTP(hs, served, d.Config.Listen); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
-		return &StartupError{err}
+		return err
 	}
-	err = serve(ctx, d, reg, st, ln, store.failed)
+	err = serve(ctx, d, st, hs, served, ln.Addr().String(), store.failed)
 	// The server writes out the WAL after it stopped serving, also when it
 	// stops itself. After a stop that SIGTERM began, it also makes a
 	// checkpoint of the State Machine. A server that stops itself makes
@@ -91,12 +97,22 @@ func Run(ctx context.Context, d Deps) error {
 	return nil
 }
 
-// serve serves on the listener ln until ctx ends, and then stops serving. It
-// returns nil after a stop that SIGTERM began, and an error when the server
-// stops itself. failed receives the error of a stop that the storage made.
-func serve(ctx context.Context, d Deps, reg *metrics.Registry, st *state, ln net.Listener, failed <-chan error) error {
+// faultStartupStall is the disk fault that makes the server wait before it
+// opens the storage, as a long replay of the WAL would.
+const faultStartupStall = "startup_stall"
+
+// stallStartup waits while the fault faultStartupStall is on.
+func stallStartup() {
+	if testport.Enabled {
+		testport.Stall(testport.Disk, faultStartupStall)
+	}
+}
+
+// newHTTPServer returns the server of gRPC, Connect, /metrics, /healthz,
+// /readyz, and /leaderz.
+func newHTTPServer(d Deps, reg *metrics.Registry, st *state) *http.Server {
 	// The first interceptor is the outermost one.
-	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d))
+	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), startingInterceptor(st))
 	osmiav1connect.RegisterDatabaseServiceHandler(rpc, newDatabaseService(d))
 	osmiav1connect.RegisterTestServiceHandler(rpc, newTestService(d))
 	mux := http.NewServeMux()
@@ -104,19 +120,38 @@ func serve(ctx context.Context, d Deps, reg *metrics.Registry, st *state, ln net
 	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", st.healthz)
 	mux.HandleFunc("GET /readyz", st.readyz)
+	mux.HandleFunc("GET /leaderz", st.leaderz)
 
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	hs := &http.Server{Handler: mux, Protocols: &protocols}
-	// The listener already accepts connections, so a client can connect
-	// before Serve runs. The server writes the line of server_started before
-	// Serve answers any request. So a client that gets an answer knows that
-	// the server already wrote that line, or counted it as a line that it
-	// could not write.
-	st.serving(ctx, ln.Addr().String())
-	served := make(chan error, 1)
-	go func() { served <- hs.Serve(ln) }()
+	return &http.Server{Handler: mux, Protocols: &protocols}
+}
+
+// closeHTTP closes hs, which served on listen, and waits until Serve, which
+// sends its result to served, returns.
+func closeHTTP(hs *http.Server, served <-chan error, listen string) error {
+	err := hs.Close()
+	if serr := <-served; !errors.Is(serr, http.ErrServerClosed) {
+		err = errors.Join(err, fmt.Errorf("serve on %s: %w", listen, serr))
+	}
+	if err != nil {
+		return fmt.Errorf("close the listener on %s: %w", listen, err)
+	}
+	return nil
+}
+
+// serve marks the server as serving on the address addr, and serves with hs
+// until ctx ends. Then it stops serving. served receives the result of Serve
+// of hs. serve returns nil after a stop that SIGTERM began, and an error when
+// the server stops itself. failed receives the error of a stop that the
+// storage made.
+func serve(ctx context.Context, d Deps, st *state, hs *http.Server, served <-chan error, addr string, failed <-chan error) error {
+	// The server writes the line of server_started before it answers 200 on
+	// /readyz, and before it runs any RPC. So a client that gets such an
+	// answer knows that the server already wrote that line, or counted it as
+	// a line that it could not write.
+	st.serving(ctx, addr)
 
 	// Serve returns only after Shutdown or Close. Any other return, and any
 	// failure to stop, is a defect.
