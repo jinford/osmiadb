@@ -1,0 +1,287 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// A run on a server runs the load of batches and queries of a seed through
+// the public entries of a server that keeps its data in a data directory.
+// The server runs in child processes of the test binary, one life after the
+// other, on one data directory:
+//
+//   - Life 0 runs the setup batch, which creates the tables, and then the
+//     workers of the load. Then SIGTERM stops the server.
+//   - Life 1 starts the server again on the data directory, and reads every
+//     table of the load with a Query. Then SIGTERM stops the server.
+//
+// The harness then reads the committed entries from the WAL of the data
+// directory, and checks the history against them with CheckTransactions. It
+// also checks each stop with CheckStop, the replay of the committed entries
+// from the empty state against the checkpoint that the server made at its
+// last stop with CheckReplay, and the leader times of the entries with
+// CheckLeaderTime.
+
+// ServerLogLayer is the name of the Log Layer of a run on a server: the WAL
+// in the data directory of the server.
+const ServerLogLayer = "server"
+
+// ServerConfig is the configuration of a run on a server.
+type ServerConfig struct {
+	Seed Seed
+	// Root is the directory that holds the directories of the runs, on the
+	// disk of the operating system.
+	Root string
+}
+
+// The directories of the data directory of a server.
+const (
+	serverWALDir   = "wal"
+	serverStateDir = "state"
+)
+
+// RunServer runs the load of cfg.Seed on a server, checks the record of the
+// run, and returns it. A run that finds a violation keeps its record, the
+// data directory of the server, and the output of each life in its directory
+// under cfg.Root. Result.Kept names that directory.
+//
+// RunServer returns an error when it cannot run the load or check it, which
+// is a defect in the harness or in its environment. Then it also keeps the
+// directory of the run, and the error names it.
+func RunServer(ctx context.Context, cfg ServerConfig) (*Result, error) {
+	if err := os.MkdirAll(cfg.Root, 0o755); err != nil {
+		return nil, fmt.Errorf("make the directory of the runs: %w", err)
+	}
+	dir, err := os.MkdirTemp(cfg.Root, fmt.Sprintf("%s-seed-%s-", ServerLogLayer, cfg.Seed))
+	if err != nil {
+		return nil, fmt.Errorf("make the directory of the run: %w", err)
+	}
+	res := &Result{Seed: cfg.Seed, LogLayer: ServerLogLayer}
+	if err := runServerLives(ctx, cfg.Seed, dir, res); err != nil {
+		res.Kept = dir
+		if kerr := res.Keep(dir); kerr != nil {
+			err = errors.Join(err, kerr)
+		}
+		return nil, fmt.Errorf("run the seed %s on a server, kept in %s: %w", cfg.Seed, dir, err)
+	}
+	if len(res.Violations) == 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, fmt.Errorf("remove the directory of the run: %w", err)
+		}
+		return res, nil
+	}
+	res.Kept = dir
+	if err := res.Keep(dir); err != nil {
+		return nil, fmt.Errorf("keep the run of the seed %s in %s: %w", cfg.Seed, dir, err)
+	}
+	return res, nil
+}
+
+// runServerLives runs the lives of a run on a server in the directory dir,
+// and checks the record.
+func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) error {
+	dataDir := filepath.Join(dir, "data")
+	plan := newTxLoad(seed)
+	rec := &recorder{}
+	// The setup and the reads of the last life are the requests of one more
+	// worker, after the workers of the load.
+	driver := len(plan.workers)
+	lives := []func(addr string) error{
+		func(addr string) error {
+			if err := sendAll(ctx, addr, EntryGRPC, 0, driver, []txOp{plan.setup}, rec); err != nil {
+				return err
+			}
+			if h := rec.history(); h[len(h)-1].Type != string(OK) {
+				return fmt.Errorf("the setup batch of the load did not succeed: %s", h[len(h)-1].Error)
+			}
+			return runTxWorkers(ctx, addr, 0, plan.workers, rec)
+		},
+		func(addr string) error {
+			return sendAll(ctx, addr, EntryHTTPJSON, 1, driver, plan.finalReads(), rec)
+		},
+	}
+	for i, load := range lives {
+		stop, err := runServerLife(ctx, dir, i, dataDir, load)
+		res.History = rec.history()
+		if err != nil {
+			return err
+		}
+		res.Violations = append(res.Violations, lifeViolations(i, CheckStop(stop))...)
+		res.Stop = stop
+		if stop.Stopped {
+			// The stop check reports a server that stopped by itself. The
+			// lives after it do not run.
+			return nil
+		}
+	}
+
+	commits, err := readCommits(ctx, filepath.Join(dataDir, serverWALDir), filepath.Join(dir, "readback"))
+	if err != nil {
+		return err
+	}
+	res.Commits = commits.commits
+	ops, err := Ops(res.History)
+	if err != nil {
+		return fmt.Errorf("read the history: %w", err)
+	}
+	tv, err := CheckTransactions(ops, res.Commits)
+	if err != nil {
+		return fmt.Errorf("check the history: %w", err)
+	}
+	res.Violations = append(res.Violations, tv...)
+	replay := Replay{Path: PathEmpty, State: commits.state}
+	if commits.refused != nil {
+		replay.Error = commits.refused.Error()
+	}
+	res.Replays = []Replay{replay}
+	// The state of the run is the state that the server kept in its
+	// checkpoint at its last stop, which SIGTERM began: the checkpoint has
+	// every committed entry.
+	m, err := openMachine(vfs.OS{}, filepath.Join(dataDir, serverStateDir), nil)
+	if err != nil {
+		res.Violations = append(res.Violations, Violation{Check: CheckNameReplay, Invariant: "TX-1", Message: fmt.Sprintf("the state that the server kept at its stop does not open: %v", err)})
+	} else {
+		state, err := stateOf(m.Machine)
+		if cerr := m.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		if err != nil {
+			return fmt.Errorf("read the state that the server kept at its stop: %w", err)
+		}
+		res.Live = state
+		res.Violations = append(res.Violations, CheckReplay(res.Live, res.Replays)...)
+	}
+	res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
+	res.Scenes = CountScenes(res.History, res.Commits)
+	return nil
+}
+
+// serverArgs returns the settings of a server on the data directory dataDir,
+// on a port that the operating system chooses.
+func serverArgs(dataDir string) []string {
+	return []string{"--data-dir", dataDir, "--listen", "127.0.0.1:0"}
+}
+
+// runServerLife runs life i of a run in the directory dir: it starts a
+// server on the data directory dataDir, runs load against its address, and
+// stops the server with SIGTERM. It returns how the server ended, and keeps
+// the output of the server in dir.
+func runServerLife(ctx context.Context, dir string, i int, dataDir string, load func(addr string) error) (Stop, error) {
+	p, err := startServer(ctx, dir, fmt.Sprintf("life-%d.spec.json", i), serverArgs(dataDir))
+	if err != nil {
+		return Stop{}, fmt.Errorf("life %d: %w", i, err)
+	}
+	loadErr := load(p.addr)
+	stop, err := endServer(p, dir, i, syscall.SIGTERM)
+	if err = errors.Join(loadErr, err); err != nil {
+		return Stop{}, fmt.Errorf("life %d: %w", i, err)
+	}
+	return stop, nil
+}
+
+// endServer sends sig to the server process p of life i, waits for its
+// exit, keeps its output in dir, and returns how it ended.
+func endServer(p *serverProcess, dir string, i int, sig syscall.Signal) (Stop, error) {
+	signalErr := p.signal(sig)
+	code, killed, err := p.wait()
+	if err = errors.Join(signalErr, err); err != nil {
+		return Stop{}, err
+	}
+	stdout := p.out.text()
+	for name, out := range map[string]string{"stdout": stdout, "stderr": p.stderr.String()} {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("life-%d.%s", i, name)), []byte(out), 0o644); err != nil {
+			return Stop{}, fmt.Errorf("keep the %s of the server process: %w", name, err)
+		}
+	}
+	if code == childFailed {
+		return Stop{}, fmt.Errorf("the server process could not run the server: %s", strings.TrimSpace(p.stderr.String()))
+	}
+	lines, err := ParseLogLines([]byte(stdout))
+	if err != nil {
+		return Stop{}, fmt.Errorf("the stdout of the server process is not log lines: %w", err)
+	}
+	if killed {
+		return Stop{Killed: true, Lines: lines}, nil
+	}
+	stop := Stop{Stopped: code != 0, ExitCode: code, Lines: lines}
+	if code != 0 {
+		stop.Cause = fmt.Sprintf("the server process of life %d exited with the code %d after %v; its stderr: %s", i, code, sig, strings.TrimSpace(p.stderr.String()))
+	}
+	return stop, nil
+}
+
+// readBackRecord is what readCommits read from a WAL.
+type readBackRecord struct {
+	commits []Commit
+	// state is the state of the replay of the commits from the empty state,
+	// and refused says why the State Machine refused an entry, or is nil.
+	state   State
+	refused error
+}
+
+// readCommits reads every committed entry of the WAL in the directory
+// walDir, from the first entry, and replays the entries into a new State
+// Machine. It copies the segments of the WAL, the files *.wal, into the new
+// directory into, without the snapshot of the WAL, and reads the copy. So
+// the replay starts at the first entry, and the data directory does not
+// change.
+func readCommits(ctx context.Context, walDir, into string) (_ *readBackRecord, err error) {
+	if err := os.Mkdir(into, 0o755); err != nil {
+		return nil, fmt.Errorf("make the directory of the copy of the WAL: %w", err)
+	}
+	entries, err := os.ReadDir(walDir)
+	if err != nil {
+		return nil, fmt.Errorf("list the WAL of the data directory: %w", err)
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".wal") || !e.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(walDir, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read the WAL of the data directory: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(into, e.Name()), data, 0o644); err != nil {
+			return nil, fmt.Errorf("copy the WAL of the data directory: %w", err)
+		}
+	}
+	l, err := wal.Open(vfs.OS{}, into, wal.Options{})
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("open the copy of the WAL: %w", err)
+		}
+		return nil, fmt.Errorf("open the copy of the WAL, which starts at the first entry of the WAL: the WAL dropped segments that the commit order needs, or it is broken: %w", err)
+	}
+	defer func() {
+		if cerr := l.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the copy of the WAL: %w", cerr))
+		}
+	}()
+	m, err := newMachine()
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if cerr := m.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}()
+	t, err := readBack(ctx, l, m.Machine)
+	if err != nil {
+		return nil, fmt.Errorf("read the committed entries of the copy of the WAL: %w", err)
+	}
+	state, err := stateOf(m.Machine)
+	if err != nil {
+		return nil, err
+	}
+	return &readBackRecord{commits: t.commits, state: state, refused: t.refused}, nil
+}
