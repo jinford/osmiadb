@@ -1,0 +1,149 @@
+package conformance
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
+	"google.golang.org/protobuf/types/known/durationpb"
+)
+
+// startDiskServer starts the osmia binary without --in-memory, on a free port
+// of 127.0.0.1, with args and env. It returns when the port accepts
+// connections. When the test ends, it stops the server with SIGTERM, and
+// fails the test when the server does not exit with 0.
+func startDiskServer(t *testing.T, args, env []string) *osmiaServer {
+	t.Helper()
+	addr := freeAddress(t)
+	s := &osmiaServer{addr: addr, p: startOsmia(t, append([]string{"--listen", addr}, args...), env)}
+	t.Cleanup(func() {
+		select {
+		case <-s.p.exited:
+			return
+		default:
+		}
+		if code := s.stop(t); code != 0 {
+			t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
+		}
+	})
+	s.waitForPort(t)
+	return s
+}
+
+// stopDiskServer stops the server s with SIGTERM. It fails the test when the
+// server does not exit with 0, or does not write the line of server_stopped.
+func stopDiskServer(t *testing.T, s *osmiaServer) {
+	t.Helper()
+	if code := s.stop(t); code != 0 {
+		t.Fatalf("osmia exited with %d after SIGTERM, want 0: %q", code, s.p.logLines())
+	}
+	if !slices.ContainsFunc(s.p.logLines(), func(l outputLine) bool { return l.fields["event"] == "server_stopped" }) {
+		t.Fatalf("osmia wrote no line of server_stopped: %q", s.p.logLines())
+	}
+	t.Logf("covers event server_stopped")
+	t.Logf("covers server_exit_code 0")
+}
+
+// checkDataDir fails the test when dir is not a directory that holds files.
+func checkDataDir(t *testing.T, dir string) {
+	t.Helper()
+	names, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read the data directory %s: %v", dir, err)
+	}
+	if len(names) == 0 {
+		t.Fatalf("the data directory %s is empty", dir)
+	}
+}
+
+// Without --data-dir and without --in-memory, the server keeps its data in
+// ./osmia-data of the working directory. It writes nothing to the temporary
+// directory of the operating system, and it writes no warning that it does
+// not persist the data.
+func TestDataDirDefaultIsInTheWorkingDirectory(t *testing.T) {
+	tmp := t.TempDir()
+	s := startDiskServer(t, nil, []string{"TMPDIR=" + tmp})
+	checkDataDir(t, filepath.Join(s.p.dir, "osmia-data"))
+	stopDiskServer(t, s)
+	if names, err := os.ReadDir(tmp); err != nil || len(names) != 0 {
+		t.Errorf("the temporary directory of the server holds %v (error %v), want nothing", names, err)
+	}
+	for _, l := range s.p.logLines() {
+		if l.fields["event"] == "in_memory_mode" {
+			t.Errorf("the server without --in-memory wrote the line of in_memory_mode: %q", l.text)
+		}
+	}
+	t.Logf("covers server_flag --data-dir")
+}
+
+// --data-dir and OSMIA_DATA_DIR name the data directory. The server makes it
+// and its missing parents. A server that stopped starts again on the same
+// data directory. Two servers do not run on one data directory.
+func TestDataDirNamesTheDirectory(t *testing.T) {
+	for name, src := range map[string]func(dir string) (args, env []string){
+		"flag":                 func(dir string) ([]string, []string) { return []string{"--data-dir", dir}, nil },
+		"environment variable": func(dir string) ([]string, []string) { return nil, []string{"OSMIA_DATA_DIR=" + dir} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "a", "b")
+			args, env := src(dir)
+			first := startDiskServer(t, args, env)
+			checkDataDir(t, dir)
+			if _, err := os.Stat(filepath.Join(first.p.dir, "osmia-data")); err == nil {
+				t.Errorf("the server made the default data directory, also with %s", dir)
+			}
+			configRefused(t, append([]string{"--listen", freeAddress(t)}, args...), env)
+			stopDiskServer(t, first)
+
+			second := startDiskServer(t, args, env)
+			stopDiskServer(t, second)
+			t.Logf("covers server_flag --data-dir")
+		})
+	}
+}
+
+// The server does not start when the data directory is a file that is not a
+// directory.
+func TestDataDirRefusesAFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write the file: %v", err)
+	}
+	configRefused(t, []string{"--listen", freeAddress(t), "--data-dir", path}, nil)
+	t.Logf("covers server_flag --data-dir")
+}
+
+// The test service works only on a server that started with --in-memory. A
+// server that keeps its data on the disk refuses its requests with
+// INVALID_STATE.
+func TestTestServiceRefusesAServerWithoutInMemory(t *testing.T) {
+	runScenario(t, scenario{
+		entryPoints: entryPoints,
+		run: func(t *testing.T, c combination) {
+			s := startDiskServer(t, []string{"--data-dir", t.TempDir()}, nil)
+			cl := newClient(t, s, c.entryPoint)
+			res, err := cl.test.AdvanceClock(t.Context(), &osmiav1.AdvanceClockRequest{Delta: durationpb.New(time.Hour)})
+			got := record(t, "AdvanceClock", res, err)
+			if got.code != connect.CodeFailedPrecondition || got.reason != "INVALID_STATE" || len(got.metadata) != 0 {
+				t.Errorf("AdvanceClock on a server without --in-memory = %+v, want FAILED_PRECONDITION with INVALID_STATE and no metadata", got)
+			}
+			t.Logf("covers reason INVALID_STATE")
+			t.Logf("covers server_flag --data-dir")
+		},
+	})
+}
+
+// After SIGTERM, the server writes out the WAL, and then exits with 0. The
+// next server on the same data directory opens the WAL that it left.
+func TestShutdownWritesOutTheWALBeforeExit(t *testing.T) {
+	dir := t.TempDir()
+	for range 3 {
+		s := startDiskServer(t, []string{"--data-dir", dir}, nil)
+		stopDiskServer(t, s)
+	}
+	checkDataDir(t, dir)
+}

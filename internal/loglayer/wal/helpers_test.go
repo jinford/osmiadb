@@ -200,11 +200,17 @@ type collected struct {
 // collector is a State Machine that keeps what Run passes to it, and tells
 // when it has the entries up to target.
 type collector struct {
+	// target and reached do not change, so a goroutine that waits reads them
+	// without mu. reached is closed when the collector has the entries up to
+	// target.
+	target  statemachine.LSN
+	reached chan struct{}
+
 	mu      sync.Mutex
 	got     collected
 	applied statemachine.LSN
-	target  statemachine.LSN
-	reached chan struct{}
+	// isReached reports whether reached is closed.
+	isReached bool
 }
 
 func (c *collector) AppliedLSN() statemachine.LSN {
@@ -235,9 +241,27 @@ func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
 }
 
 func (c *collector) check() {
-	if c.applied >= c.target && c.reached != nil {
+	if c.applied >= c.target && !c.isReached {
 		close(c.reached)
-		c.reached = nil
+		c.isReached = true
+	}
+}
+
+// TestCollectorTellsATargetReachedBeforeTheWait checks that a wait for
+// reached does not block when the collector got the entries up to its target
+// before the wait started. Run can pass every entry before tryCollect starts
+// to wait.
+func TestCollectorTellsATargetReachedBeforeTheWait(t *testing.T) {
+	c := &collector{target: 2, reached: make(chan struct{})}
+	for lsn := statemachine.LSN(1); lsn <= 3; lsn++ {
+		if err := c.Apply(lsn, payload(int(lsn))); err != nil {
+			t.Fatalf("Apply(%d): %v", lsn, err)
+		}
+	}
+	select {
+	case <-c.reached:
+	default:
+		t.Fatal("the collector has the entries up to LSN 3 and its target is LSN 2, and a wait for reached that starts now blocks")
 	}
 }
 
