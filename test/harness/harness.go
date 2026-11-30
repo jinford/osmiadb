@@ -13,7 +13,7 @@
 //
 //   - CheckHistory checks TX-1 and TX-2 at the unit of an entry.
 //   - CheckReplay checks that a replay of the committed entries builds the
-//     state of the run.
+//     state of the run, from the empty state and from a snapshot.
 //   - CheckLeaderTime checks TX-7 on the committed entries.
 //   - CheckStop checks EL-3 on a recorded stop.
 //
@@ -114,7 +114,7 @@ func stateOf(m *statemachine.Machine) (State, error) {
 // compare the states of Machines by their digests, so the layers need no
 // disk, and the faults of a run do not reach them.
 func newMachine() (*statemachine.Machine, error) {
-	return statemachine.Open(vfs.NewMem(), "state", statemachine.Start{})
+	return statemachine.Open(vfs.NewMem(), "state")
 }
 
 // The checks that report violations.

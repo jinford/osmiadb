@@ -838,6 +838,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'paragraph'
 hash = '51576658f190'
+test = ['github.com/jinford/osmiadb/test/recovery.TestRecoversFromTheSnapshotAndTheWAL', 'github.com/jinford/osmiadb/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot']
 text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
 
 [[item]]

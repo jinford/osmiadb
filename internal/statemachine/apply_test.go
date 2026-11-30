@@ -1,6 +1,7 @@
 package statemachine_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -179,23 +180,23 @@ func streamLengths(e entry, before map[uint64]uint64) map[uint64]uint64 {
 	return after
 }
 
-// TestOpenStartsAgainOnTheLayersOfAClosedMachine closes a Machine, and opens
-// a Machine on its directory at its last entry. The second Machine has the
-// state of the first, and applies the next entry.
-func TestOpenStartsAgainOnTheLayersOfAClosedMachine(t *testing.T) {
+// TestOpenStartsAgainAtTheCheckpointOfAClosedMachine closes a Machine, which
+// makes a checkpoint, and opens a Machine on its directory. The second Machine
+// starts at the last entry of the first, with its state, and applies the
+// next entry.
+func TestOpenStartsAgainAtTheCheckpointOfAClosedMachine(t *testing.T) {
 	fsys := vfs.NewMem()
-	first, err := statemachine.Open(fsys, "state", statemachine.Start{})
+	first, err := statemachine.Open(fsys, "state")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	applyAll(t, first, history[:3]...)
 	want := digest(t, first)
-	at := statemachine.Start{LSN: first.AppliedLSN(), LeaderTime: first.LeaderTime()}
 	if err := first.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 
-	second, err := statemachine.Open(fsys, "state", at)
+	second, err := statemachine.Open(fsys, "state")
 	if err != nil {
 		t.Fatalf("Open again: %v", err)
 	}
@@ -204,6 +205,9 @@ func TestOpenStartsAgainOnTheLayersOfAClosedMachine(t *testing.T) {
 			t.Errorf("Close: %v", err)
 		}
 	})
+	if second.AppliedLSN() != 3 || !second.LeaderTime().Equal(history[2].at) {
+		t.Errorf("after Open, the state is at LSN %d with the leader time %s, want LSN 3 and %s", second.AppliedLSN(), second.LeaderTime(), history[2].at)
+	}
 	if got := digest(t, second); got != want {
 		t.Errorf("the state digest after Open is %s, want %s", got, want)
 	}
@@ -215,7 +219,7 @@ func TestOpenStartsAgainOnTheLayersOfAClosedMachine(t *testing.T) {
 
 // TestNewRefusesATableLayerThatLostWrites starts a Machine at an LSN after
 // the applied record of the Table / State layer. The layer lost the writes
-// in between, so New fails.
+// in between, so New fails, and reports corrupted data.
 func TestNewRefusesATableLayerThatLostWrites(t *testing.T) {
 	t.Run("the record names an earlier entry", func(t *testing.T) {
 		fsys := vfs.NewMem()
@@ -225,15 +229,15 @@ func TestNewRefusesATableLayerThatLostWrites(t *testing.T) {
 			t.Fatalf("Close: %v", err)
 		}
 		l := openLayers(t, fsys, smallSegments)
-		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{LSN: 3, LeaderTime: t0}); err == nil {
-			t.Fatal("New at LSN 3 succeeded on a layer with the writes up to LSN 2, want an error")
+		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{LSN: 3, LeaderTime: t0}); !errors.Is(err, statemachine.ErrDataCorrupted) {
+			t.Fatalf("New at LSN 3 on a layer with the writes up to LSN 2 returned %v, want an error with %v", err, statemachine.ErrDataCorrupted)
 		}
 		closeLayers(t, l)
 	})
 	t.Run("no record", func(t *testing.T) {
 		l := openLayers(t, vfs.NewMem(), smallSegments)
-		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{LSN: 1, LeaderTime: t0}); err == nil {
-			t.Fatal("New at LSN 1 succeeded on an empty layer, want an error")
+		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{LSN: 1, LeaderTime: t0}); !errors.Is(err, statemachine.ErrDataCorrupted) {
+			t.Fatalf("New at LSN 1 on an empty layer returned %v, want an error with %v", err, statemachine.ErrDataCorrupted)
 		}
 		closeLayers(t, l)
 	})
@@ -244,8 +248,8 @@ func TestNewRefusesATableLayerThatLostWrites(t *testing.T) {
 		if err := l.tables.Write(&b); err != nil {
 			t.Fatalf("Write: %v", err)
 		}
-		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{}); err == nil {
-			t.Fatal("New succeeded on a layer whose applied record is not valid, want an error")
+		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{}); !errors.Is(err, statemachine.ErrDataCorrupted) {
+			t.Fatalf("New on a layer whose applied record is not valid returned %v, want an error with %v", err, statemachine.ErrDataCorrupted)
 		}
 		closeLayers(t, l)
 	})

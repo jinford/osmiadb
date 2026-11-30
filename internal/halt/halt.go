@@ -99,8 +99,9 @@ func Fatal(err error) bool {
 }
 
 // corrupted reports whether err is committed data that could not be read
-// correctly: a checksum that does not match, a read with an I/O error, or an
-// effect of a kind that this build does not know.
+// correctly: a checksum that does not match, a read with an I/O error, an
+// effect of a kind that this build does not know, or data of the State
+// Machine on the disk that is not what it made durable.
 func corrupted(err error) bool {
-	return errors.Is(err, loglayer.ErrDataCorrupted) || errors.Is(err, statemachine.ErrUnknownEffect)
+	return errors.Is(err, loglayer.ErrDataCorrupted) || errors.Is(err, statemachine.ErrUnknownEffect) || errors.Is(err, statemachine.ErrDataCorrupted)
 }

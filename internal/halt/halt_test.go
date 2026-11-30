@@ -107,6 +107,10 @@ func TestStopWritesTheLineOfTheCaseAndExitsWith1(t *testing.T) {
 		err:   unknownEffect(t),
 		event: "data_corrupted",
 	}, {
+		name:  "a table / state layer that lost writes up to the checkpoint",
+		err:   fmt.Errorf("open the state machine: %w", statemachine.ErrDataCorrupted),
+		event: "data_corrupted",
+	}, {
 		name:  "a defect",
 		err:   errors.New("the phase moved back"),
 		event: "bug_detected",
@@ -193,6 +197,7 @@ func TestFatal(t *testing.T) {
 		{fmt.Errorf("sync: %w", loglayer.ErrWriteFailed), true},
 		{fmt.Errorf("read: %w", loglayer.ErrDataCorrupted), true},
 		{unknownEffect(t), true},
+		{fmt.Errorf("open the state machine: %w", statemachine.ErrDataCorrupted), true},
 		{loglayer.ErrClosed, false},
 		{context.Canceled, false},
 		{errors.New("append an entry of 2000 bytes: the WAL takes entries of at most 1000 bytes"), false},
