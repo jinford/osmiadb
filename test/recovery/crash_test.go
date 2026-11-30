@@ -3,6 +3,7 @@
 package recovery_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -110,7 +112,14 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 			return randomFate(rand.New(rand.NewPCG(uint64(b), seed)))
 		}})
 	}
-	for b := 0; b <= len(ops); b++ {
+	// A crash point is a boundary with a fate. Each one gets a disk of its
+	// own from the recording, and opens a WAL and Machines of its own on it.
+	// So the crash points do not depend on each other, and they run on
+	// several goroutines. They are in the order of the boundaries, and then
+	// of the fates.
+	ctx := t.Context()
+	err = testworkers.Each((len(ops)+1)*len(crashes), func(point int) error {
+		b, c := point/len(crashes), crashes[point%len(crashes)]
 		mustHave := behindAt
 		for i, a := range acked {
 			if a <= b {
@@ -124,15 +133,17 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 		for dir, at := range restoredAt {
 			noRestore[dir] = at <= b
 		}
-		for _, c := range crashes {
-			disk, err := rec.Crash(b, c.crash(b))
-			if err != nil {
-				t.Fatalf("Crash at boundary %d: %v", b, err)
-			}
-			if err := checkRecovery(t, disk, mustHave, digests, noRestore); err != nil {
-				t.Fatalf("crash at boundary %d of %d, after %v, with the fate %q: %v", b, len(ops), opBefore(ops, b), c.name, err)
-			}
+		disk, err := rec.Crash(b, c.crash(b))
+		if err != nil {
+			return fmt.Errorf("Crash at boundary %d: %w", b, err)
 		}
+		if err := checkRecovery(ctx, disk, mustHave, digests, noRestore); err != nil {
+			return fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", b, len(ops), opBefore(ops, b), c.name, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	// Each entry has a table difference, and some have events too. Every
 	// crash kept each committed entry, and kept every entry whole or not at
@@ -201,13 +212,19 @@ func opBefore(ops []vfs.Op, b int) string {
 // have the entries up to LSN mustHave, and each Machine the digest of the
 // replay of the committed entries from the empty state. The Machines of
 // noRestore must not need the snapshot.
-func checkRecovery(t *testing.T, disk *vfs.Mem, mustHave int, digests []statemachine.Digest, noRestore map[string]bool) error {
-	t.Helper()
+//
+// checkRecovery runs on a goroutine that is not the one of the test. So it
+// returns each failure, and fails no test.
+func checkRecovery(ctx context.Context, disk *vfs.Mem, mustHave int, digests []statemachine.Digest, noRestore map[string]bool) (err error) {
 	l, err := openWALOn(disk)
 	if err != nil {
 		return err
 	}
-	defer closeWAL(t, l)
+	defer func() {
+		if cerr := l.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("Close the WAL: %w", cerr))
+		}
+	}()
 	committed := l.CommittedLSN()
 	if int(committed) < mustHave || int(committed) >= len(digests) {
 		return fmt.Errorf("the WAL has the entries up to LSN %d, want from LSN %d to LSN %d", committed, mustHave, len(digests)-1)
@@ -217,7 +234,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, mustHave int, digests []statemac
 		if err != nil {
 			return fmt.Errorf("open the state machine in %s: %w", dir, err)
 		}
-		restored, err := tryRunTo(t.Context(), l, m, committed)
+		restored, err := tryRunTo(ctx, l, m, committed)
 		if err != nil {
 			return errors.Join(fmt.Errorf("run the state machine in %s: %w", dir, err), m.Close())
 		}
