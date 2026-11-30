@@ -1,0 +1,312 @@
+package conformance
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+)
+
+// The tests in this file check the operators and the types of the
+// expressions, and the errors of the values that a statement writes.
+
+// The operators give their values, with NULL as UNKNOWN in the three-valued
+// logic of SQL. STRING compares as bytes, and FALSE is less than TRUE. AND
+// and OR do not evaluate the operands after the one that decides the result.
+func TestOperatorsGiveTheirValues(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			const (
+				boolType     = "BOOL"
+				nullableBool = "Nullable(BOOL)"
+				int64Type    = "INT64"
+				nullableInt  = "Nullable(INT64)"
+			)
+			yes, no, null := boolValue(true), boolValue(false), nullValue()
+			cases := []struct {
+				expr string
+				typ  string
+				want *osmiav1.Value
+			}{
+				{"1 + 2", int64Type, int64Value(3)},
+				{"5 - 7", int64Type, int64Value(-2)},
+				{"9223372036854775806 + 1", int64Type, int64Value(9223372036854775807)},
+				{"-9223372036854775807 - 1", int64Type, int64Value(-9223372036854775808)},
+				{"-9223372036854775808", int64Type, int64Value(-9223372036854775808)},
+				{"1 + NULL", nullableInt, null},
+				{"1 = 1", boolType, yes},
+				{"1 = 2", boolType, no},
+				{"1 != 2", boolType, yes},
+				{"1 <> 1", boolType, no},
+				{"1 < 2", boolType, yes},
+				{"2 < 1", boolType, no},
+				{"2 <= 2", boolType, yes},
+				{"3 <= 2", boolType, no},
+				{"2 > 1", boolType, yes},
+				{"1 > 1", boolType, no},
+				{"1 >= 1", boolType, yes},
+				{"0 >= 1", boolType, no},
+				{"'a' = 'a'", boolType, yes},
+				{`'it''s \n'`, "STRING", stringValue(`it's \n`)},
+				{"'B' < 'a'", boolType, yes},
+				{"'a' < 'ab'", boolType, yes},
+				{"'é' > 'z'", boolType, yes},
+				{"FALSE < TRUE", boolType, yes},
+				{"TRUE = TRUE", boolType, yes},
+				{"1 = NULL", nullableBool, null},
+				{"NULL != 1", nullableBool, null},
+				{"NULL = NULL", nullableBool, null},
+				{"TRUE AND TRUE", boolType, yes},
+				{"TRUE AND FALSE", boolType, no},
+				{"FALSE AND NULL", nullableBool, no},
+				{"TRUE AND NULL", nullableBool, null},
+				{"FALSE OR FALSE", boolType, no},
+				{"TRUE OR NULL", nullableBool, yes},
+				{"FALSE OR NULL", nullableBool, null},
+				{"NOT FALSE", boolType, yes},
+				{"NOT TRUE", boolType, no},
+				{"NOT NULL", nullableBool, null},
+				{"FALSE AND 9223372036854775807 + 1 > 0", boolType, no},
+				{"TRUE OR 9223372036854775807 + 1 > 0", boolType, yes},
+			}
+			var items []string
+			var columns []*osmiav1.Column
+			var row []*osmiav1.Value
+			for i, cs := range cases {
+				name := "v" + strconv.Itoa(i)
+				items = append(items, cs.expr+" AS "+name)
+				columns = append(columns, &osmiav1.Column{Name: name, Type: cs.typ})
+				row = append(row, cs.want)
+			}
+			cl.checkBoth(t, "SELECT "+strings.Join(items, ", "), nil, columns, []*osmiav1.Row{values(row...)}, true)
+
+			// The same operators on the values of columns and parameters.
+			tri := []*osmiav1.Value{yes, no, null}
+			var rows []*osmiav1.Row
+			insert := sqlStep("CREATE TABLE logic (id INT64, a Nullable(BOOL), b Nullable(BOOL), PRIMARY KEY (id))")
+			steps := []*osmiav1.SqlStep{insert}
+			id := int64(0)
+			for _, a := range tri {
+				for _, b := range tri {
+					id++
+					steps = append(steps, sqlStep("INSERT INTO logic VALUES (?, ?, ?)", int64Value(id), a, b))
+					rows = append(rows, values(int64Value(id), and(a, b), or(a, b), not(a)))
+				}
+			}
+			cl.batch(t, steps...)
+			cl.checkBoth(t, "SELECT id, a AND b AS x, a OR b AS y, NOT a AS z FROM logic ORDER BY id", nil,
+				[]*osmiav1.Column{{Name: "id", Type: int64Type}, {Name: "x", Type: nullableBool}, {Name: "y", Type: nullableBool}, {Name: "z", Type: nullableBool}},
+				rows, true)
+			// WHERE passes only the rows for which the condition is TRUE.
+			idColumn := []*osmiav1.Column{{Name: "id", Type: int64Type}}
+			cl.checkBoth(t, "SELECT id FROM logic WHERE a AND b", nil, idColumn, []*osmiav1.Row{values(int64Value(1))}, false)
+			cl.checkBoth(t, "SELECT id FROM logic WHERE NOT (a OR b)", nil, idColumn, []*osmiav1.Row{values(int64Value(5))}, false)
+			cl.checkBoth(t, "SELECT id FROM logic WHERE a = ? AND b != ?", []*osmiav1.Value{boolValue(false), boolValue(false)}, idColumn, []*osmiav1.Row{values(int64Value(4))}, false)
+			cl.checkBoth(t, "SELECT id + ? AS n FROM logic WHERE id - 1 > 7", []*osmiav1.Value{int64Value(-9)},
+				[]*osmiav1.Column{{Name: "n", Type: int64Type}}, []*osmiav1.Row{values(int64Value(0))}, false)
+			for _, op := range []string{"+", "-", "=", "!=", "<", "<=", ">", ">=", "NOT", "AND", "OR"} {
+				t.Logf("covers operator %s", op)
+			}
+			t.Logf("covers type BOOL")
+			t.Logf("covers type INT64")
+			t.Logf("covers type STRING")
+		},
+	})
+}
+
+// and, or, and not return the result of the operators on a and b, with
+// NULL as UNKNOWN.
+func and(a, b *osmiav1.Value) *osmiav1.Value {
+	switch {
+	case isFalse(a) || isFalse(b):
+		return boolValue(false)
+	case isNull(a) || isNull(b):
+		return nullValue()
+	}
+	return boolValue(true)
+}
+
+func or(a, b *osmiav1.Value) *osmiav1.Value {
+	switch {
+	case isTrue(a) || isTrue(b):
+		return boolValue(true)
+	case isNull(a) || isNull(b):
+		return nullValue()
+	}
+	return boolValue(false)
+}
+
+func not(a *osmiav1.Value) *osmiav1.Value {
+	if isNull(a) {
+		return a
+	}
+	return boolValue(!a.GetBoolValue())
+}
+
+func isNull(v *osmiav1.Value) bool {
+	_, ok := v.GetKind().(*osmiav1.Value_Null)
+	return ok
+}
+func isTrue(v *osmiav1.Value) bool  { return !isNull(v) && v.GetBoolValue() }
+func isFalse(v *osmiav1.Value) bool { return !isNull(v) && !v.GetBoolValue() }
+
+// An integer that leaves the range of INT64 fails with VALUE_OUT_OF_RANGE:
+// a literal, and the result of '+', '-', and unary '-'. The statement fails
+// only for a value that it computes: a row that WHERE leaves out does not
+// fail. The failed batch writes nothing.
+func TestAnIntegerOutOfRangeFails(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createItems), sqlStep("INSERT INTO items VALUES (1, 'a', 9223372036854775807), (2, 'b', 0)"))
+			want := failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}
+			for _, step := range []*osmiav1.SqlStep{
+				sqlStep("SELECT 9223372036854775808 AS n"),
+				sqlStep("SELECT 9223372036854775807 + 1 AS n"),
+				sqlStep("SELECT -9223372036854775808 - 1 AS n"),
+				sqlStep("SELECT -(-9223372036854775808) AS n"),
+				sqlStep("SELECT -? AS n", int64Value(-9223372036854775808)),
+				sqlStep("SELECT qty + 1 AS n FROM items"),
+				sqlStep("UPDATE items SET qty = qty + ?", int64Value(1)),
+				sqlStep("INSERT INTO items VALUES (3, 'c', ? - 1)", int64Value(-9223372036854775808)),
+			} {
+				cl.fails(t, want, sqlStep("UPDATE items SET name = 'changed'"), step)
+			}
+			cl.checkBoth(t, "SELECT qty + 1 AS n FROM items WHERE qty < 1", nil,
+				[]*osmiav1.Column{{Name: "n", Type: "Nullable(INT64)"}}, []*osmiav1.Row{values(int64Value(1))}, false)
+			cl.checkBoth(t, "SELECT * FROM items", nil, itemsColumns,
+				[]*osmiav1.Row{item(1, "a", ptr(9223372036854775807)), item(2, "b", ptr(0))}, false)
+			t.Logf("covers reason VALUE_OUT_OF_RANGE")
+		},
+	})
+}
+
+// An operator, a column, or a clause that gets a value of another type than
+// the type it takes fails with TYPE_MISMATCH, with sqlOffset at the
+// operator or at the expression. The value is not converted. The check comes
+// before the statement reads a row, so it fails on an empty table too.
+func TestAValueOfAnotherTypeIsATypeMismatch(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createItems))
+			for _, cs := range []struct {
+				sql string
+				// at is the text at sqlOffset: its first occurrence in the
+				// statement.
+				at     string
+				params []*osmiav1.Value
+			}{
+				{"SELECT id FROM items WHERE id = '1'", "=", nil},
+				{"SELECT 1 + TRUE AS n", "+", nil},
+				{"SELECT 'a' - 'b' AS n", "-", nil},
+				{"SELECT NOT 1 AS n", "NOT", nil},
+				{"SELECT id FROM items WHERE name", "name", nil},
+				{"SELECT id FROM items WHERE TRUE AND qty", "qty", nil},
+				{"SELECT id FROM items WHERE name < ?", "<", []*osmiav1.Value{int64Value(1)}},
+				{"SELECT id FROM items LIMIT 'a'", "'a'", nil},
+				{"INSERT INTO items VALUES ('1', 'a', NULL)", "'1'", nil},
+				{"INSERT INTO items VALUES (?, 'a', NULL)", "?", []*osmiav1.Value{stringValue(markerParameter)}},
+				{"UPDATE items SET name = 1", "1", nil},
+				{"DELETE FROM items WHERE qty = TRUE", "=", nil},
+			} {
+				want := failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": strconv.Itoa(strings.Index(cs.sql, cs.at))}}
+				cl.fails(t, want, sqlStep(cs.sql, cs.params...))
+			}
+			t.Logf("covers reason TYPE_MISMATCH")
+			t.Logf("covers metadata sqlOffset")
+		},
+	})
+}
+
+// A statement that writes NULL to a column that does not allow NULL fails
+// with NOT_NULL_VIOLATION, with the table and the column. A statement that
+// gives a row the primary key of another row fails with UNIQUE_VIOLATION,
+// with the table and the name of the primary key. The failed batch writes
+// nothing.
+func TestConstraintsRefuseTheirViolations(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t,
+				sqlStep(createItems),
+				sqlStep("CREATE TABLE named (k STRING, CONSTRAINT named_key PRIMARY KEY (k))"),
+				sqlStep("INSERT INTO items VALUES (1, 'a', NULL), (2, 'b', 1)"),
+				sqlStep("INSERT INTO named VALUES ('x')"),
+			)
+			notNull := failure{code: connect.CodeFailedPrecondition, reason: "NOT_NULL_VIOLATION", metadata: map[string]string{"table": "public.items", "column": "name"}}
+			for _, step := range []*osmiav1.SqlStep{
+				sqlStep("INSERT INTO items (id) VALUES (3)"),
+				sqlStep("INSERT INTO items VALUES (3, NULL, NULL)"),
+				sqlStep("INSERT INTO items VALUES (3, ?, NULL)", nullValue()),
+				sqlStep("UPDATE items SET name = NULL WHERE id = 2"),
+			} {
+				cl.fails(t, notNull, sqlStep("INSERT INTO items VALUES (9, 'z', NULL)"), step)
+			}
+			unique := failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.items", "constraint": "_pkey"}}
+			for _, step := range []*osmiav1.SqlStep{
+				sqlStep("INSERT INTO items VALUES (1, 'c', NULL)"),
+				sqlStep("INSERT INTO items VALUES (3, 'c', NULL), (3, 'd', NULL)"),
+				sqlStep("UPDATE items SET id = 2 WHERE id = 1"),
+				sqlStep("UPDATE items SET id = 5"),
+			} {
+				cl.fails(t, unique, sqlStep("INSERT INTO items VALUES (9, 'z', NULL)"), step)
+			}
+			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.named", "constraint": "named_key"}},
+				sqlStep("INSERT INTO named VALUES ('x')"))
+			cl.checkBoth(t, "SELECT * FROM items", nil, itemsColumns, []*osmiav1.Row{item(1, "a", nil), item(2, "b", ptr(1))}, false)
+			for _, item := range []string{"reason NOT_NULL_VIOLATION", "reason UNIQUE_VIOLATION", "metadata table", "metadata column", "metadata constraint"} {
+				t.Logf("covers %s", item)
+			}
+		},
+	})
+}
+
+// A form of a statement or an expression that the server does not build
+// fails with UNIMPLEMENTED.
+func TestAnUnbuiltFormOfAStatementIsUnimplemented(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createItems))
+			want := failure{code: connect.CodeUnimplemented}
+			for _, sql := range []string{
+				"SELECT id FROM items WHERE id IN (1, 2)",
+				"SELECT id FROM items WHERE qty IS NULL",
+				"SELECT id * 2 AS n FROM items",
+				"SELECT 1.5 AS n",
+				"SELECT DISTINCT id FROM items",
+				"SELECT a.id FROM items AS a JOIN items AS b ON a.id = b.id",
+				"SELECT id FROM items UNION SELECT id FROM items",
+				"UPDATE items SET qty = 1 RETURNING id",
+				"DELETE FROM items RETURNING id",
+				"SELECT NULL AS n",
+			} {
+				cl.fails(t, want, sqlStep(sql))
+			}
+		},
+	})
+}
