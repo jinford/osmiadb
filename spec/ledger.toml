@@ -10777,9 +10777,65 @@ text = '理由：扱えるより新しいフォーマットのデータディレ
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '32ea585371c0'
+hash = '0139eb7dfa3f'
 later = 24
-text = 'ノードは、新しく作るファイルを、`cluster_state` のフォーマットで書く。ファイルのヘッダの版と `cluster_state` が違う場合は、次のとおりである。'
+text = 'WAL のエントリのフォーマットは、ログの中の位置で決まる。finalize のエントリより後のエントリは、すべて新しいフォーマットである。フォーマットは、エントリを追記するときに決まる。確定や適用のときには決まらない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'e0537be4a935'
+not_a_rule = 'reason'
+text = '理由：WAL は、State Machine が適用する前に、エントリを追記する。適用で境目を決めると、境目が、ノードごとの適用の速さで変わる。ログの中の位置で決めると、同じログを持つノードは、同じ境目を持つ（不変条件の OP-3）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'd51c926955fe'
+later = 24
+text = '1 つの WAL のセグメントは、1 つのフォーマットのエントリだけを持つ。WAL は、finalize のエントリを追記したら、そのセグメントを閉じる。次のエントリは、新しいセグメントに書く。新しいセグメントのヘッダは、新しいフォーマットを持つ。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'd634679ef98f'
+not_a_rule = 'reason'
+text = '理由：ヘッダの版が、セグメントの全体を表す。そのため、ノードは、セグメントを、ヘッダの版だけで読める。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '1d55bd9ee849'
+later = 24
+text = 'リーダーは、finalize のエントリより後に提案するエントリを、新しいフォーマットで作る。finalize のエントリが確定する前も、同じである。そのため、finalize のエントリを適用する前に、新しいフォーマットのセグメントがあることがある。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'a3c22d9d5e0e'
+later = 24
+text = 'ログが、確定していない末尾を捨て、その末尾が finalize のエントリを含む場合は、新しいフォーマットのセグメントも、一緒に消す。その後に追記するエントリは、古いフォーマットになる。末尾を捨てるのは、高可用性構成で新しいリーダーのログに合わせるときと、書きかけの末尾を復旧で切り詰めるときである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '4d75ebf0a3f1'
+not_a_rule = 'reason'
+text = '理由：ログは、末尾だけを捨てる。そのため、finalize のエントリを捨てるときは、その後のエントリも捨てる。新しいフォーマットのセグメントは、その後のエントリだけを持つ。Raft は、ログの先頭からの並びを、すべてのノードで同じに保つので、どのノードでも同じになる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '580b8817a48c'
+later = 24
+text = 'ノードは、新しく作るスナップショットのファイルと `checkpoint.meta` を、`cluster_state` のフォーマットで書く。ファイルのヘッダの版と `cluster_state` が違う場合は、次のとおりである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -10817,9 +10873,17 @@ text = '復元は、finalize と移行のエントリを、WAL のその位置�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '24e24e7e619e'
+hash = '5fe283fee970'
 later = 24
-text = 'finalize のエントリが切り替えるフォーマットを扱えないバイナリは、そのエントリを適用しない。そのエントリを持つデータディレクトリでは、起動しない。'
+text = 'finalize のエントリが切り替えるフォーマットを扱えないバイナリは、そのエントリを適用しない。そのエントリを持つデータディレクトリでは、エントリが確定する前でも、起動しない。そのため、古いバイナリへ戻せるのは、`osmia finalize` を実行する前までである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'fecc72f73695'
+not_a_rule = 'reason'
+text = '理由：finalize のエントリと、その後の新しいフォーマットのセグメントは、エントリが確定する前から、ディスクにある。`osmia finalize` が結果を返す前に、エントリが追記されていることもある。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
