@@ -1447,6 +1447,13 @@ text = '依存の管理： CI で、すべての依存のライセンスを許�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '7597249fe2b4'
+text = 'ワークフローは、リポジトリの外の action を、コミットのハッシュで指定し、同じ行のコメントにタグを書く。タグは、action の持ち主が別のコードへ動かせるためである。動いたコードは、ワークフローの権限で CI の中で動く。CI は、`tools/pincheck` で、ハッシュのない指定を拒む。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
 kind = 'paragraph'
 hash = '5ec34b8608f6'
