@@ -94,6 +94,9 @@ func Load(root string, items []lists.Item) (*Implementation, error) {
 		usedObj: map[types.Object]bool{},
 		targets: map[Key][]types.Object{},
 		genKeys: map[string]map[string][]Key{},
+
+		valueFields:  map[Key]types.Object{},
+		constantArgs: map[types.Object]map[string]bool{},
 	}
 	for _, p := range pkgs {
 		a.byPath[p.PkgPath] = p
@@ -138,6 +141,16 @@ type analysis struct {
 	// genKeys maps a generated package to the items that it holds, by the
 	// name of each item.
 	genKeys map[string]map[string][]Key
+	// valueFields maps a metadata value to the generated identifier of its
+	// field.
+	valueFields map[Key]types.Object
+	// constantArgs maps an object that an argument of a call of
+	// non-generated code names to the string constants of the other
+	// arguments of the same call.
+	constantArgs map[types.Object]map[string]bool
+	// syntaxTables and syntaxErr are what the check read from the parser.
+	syntaxTables *syntaxTables
+	syntaxErr    error
 }
 
 // isOwn tells whether a package is under cmd/ or internal/ of the module.
@@ -166,8 +179,11 @@ func (a *analysis) collect(pkgs []*packages.Package) {
 			a.inspect(p, f)
 		}
 		inOwnFile := func(pos token.Pos) bool { return files[p.Fset.File(pos)] }
+		// A package does not use its own identifiers: the parser declares
+		// the kinds of the statements, and recognizing a statement is not
+		// running it.
 		for id, obj := range p.TypesInfo.Uses {
-			if inOwnFile(id.Pos()) {
+			if inOwnFile(id.Pos()) && obj.Pkg() != p.Types {
 				a.usedObj[obj] = true
 			}
 		}
@@ -192,6 +208,7 @@ func (a *analysis) inspect(p *packages.Package, f *ast.File) {
 				}
 			}
 		case *ast.CallExpr:
+			a.recordConstantArgs(info, n)
 			a.inspectCall(info, n)
 		case *ast.CompositeLit:
 			if !isNamed(info.TypeOf(n), errdetailsPath, "ErrorInfo") {
@@ -344,6 +361,8 @@ func (a *analysis) judgeUses(items []lists.Item) {
 				continue
 			}
 			a.impl.used[k] = usesTarget(k)
+		case "metadata_value":
+			a.impl.used[k] = a.metadataValueUsed(k)
 		default:
 			a.impl.used[k] = usesTarget(k)
 		}
@@ -448,6 +467,10 @@ var resolvers = map[string]func(*analysis, lists.Item) ([]types.Object, error){
 	"endpoint":         resolveEndpoint,
 	"service":          resolveService,
 	"message":          resolveMessage,
+	"statement":        resolveStatement,
+	"type":             resolveType,
+	"operator":         resolveOperator,
+	"metadata_value":   resolveMetadataValue,
 }
 
 // resolveService resolves a service to the generated function that registers
@@ -511,7 +534,7 @@ func (a *analysis) lookup(path, name string) (types.Object, error) {
 	}
 	obj := p.Scope().Lookup(name)
 	if obj == nil {
-		return nil, fmt.Errorf("the generated package %s has no identifier %s", path, name)
+		return nil, fmt.Errorf("the package %s has no identifier %s", path, name)
 	}
 	return obj, nil
 }
