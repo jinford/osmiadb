@@ -526,7 +526,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 * `ExecuteTx` と `Query`（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[文の送り方](design/sql.ja.md#文の送り方)）。
 * 最小の SQL。範囲は、次のとおりである。
   * 文：列と主キーだけの `CREATE TABLE`、`DROP TABLE`、`INSERT ... VALUES`、`SELECT`（`WHERE`、`ORDER BY`、`LIMIT`）、`UPDATE`、`DELETE`。
-  * 型：`INT64`、`STRING`、`BOOL`。
+  * 型：`INT64`、`STRING`、`BOOL` と、それぞれの `Nullable`（[`NULL`](design/types.ja.md#null)）。
   * 式：列、リテラル、パラメータ、比較、`AND`、`OR`、`NOT`、整数の `+` と `-`。
 * Table / State 層のキーの種類の定義ファイルと、種類が重ならないことの検査（[Table / State 層の符号化](design/architecture.ja.md#table--state-層の符号化)）。
 * スナップショットからの読み取り、書き込みの溜め込み、コミットの検証（[トランザクション](design/transactions.ja.md)、[競合の条件](design/transactions.ja.md#競合の条件)、[スナップショットと範囲の削除](design/architecture.ja.md#スナップショットと範囲の削除)）。

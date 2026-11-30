@@ -7676,6 +7676,13 @@ text = 'オブジェクトの名前に大文字は使えない。大文字を含
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
+hash = '11ec747d682c'
+text = '`_` で始まる制約の名前は、DB が付ける名前のために予約する。ユーザーが `CONSTRAINT` で `_` で始まる名前を付けた場合は、エラー（`INVALID_VALUE`）とする。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '名前の規則']
+kind = 'list_item'
 hash = '144239d15eff'
 text = '名前空間の名前として、`public`（既定の名前空間）と `system`（システムビュー用の読み取り専用名前空間）は予約されている（オブジェクトと名前空間）。'
 
@@ -9802,6 +9809,14 @@ kind = 'list_item'
 hash = '7ba870b2ebc4'
 test = ['github.com/osmiadb/osmia/test/conformance.TestStopWaitClosesTheRequestsInProgressAfterTheLimit']
 text = 'トランザクションでない実行中のリクエストも、同じ上限まで待つ。上限を過ぎたら、残った接続を閉じて、終了コード `0` で終了する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '82e58135d8cb'
+later = 3
+text = '上限を過ぎた時点で Log Layer の確定を待っているコミットには、接続を閉じる前に、`COMMIT_RESULT_UNKNOWN` を返す。Log Layer がエントリを受け取った後なので、確定したかどうかが分からないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -12042,8 +12057,8 @@ text = '制約の追加 | 新しい制約で検証する。違反していれば
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
-hash = '1c9c4501f8cc'
-text = 'テーブルの削除 | `OBJECT_NOT_FOUND` のエラーとし、やり直さない'
+hash = '53e05b616003'
+text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけのトランザクションは成功する（競合の条件）'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -13539,6 +13554,13 @@ section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = 'e1ce195c1970'
 text = 'パラメータは `?` で位置指定する。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則']
+kind = 'list_item'
+hash = '881698abb161'
+text = '送ったパラメータの数が、文の中の `?` の数と違う場合は、エラー（`INVALID_REQUEST`）とする。文の構文は正しく、リクエストの形が誤っているためである。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -16673,6 +16695,28 @@ text = '1 つの文が複数の制約に違反する場合に、どの違反を�
 
 [[item]]
 file = 'docs/design/tables.ja.md'
+section = ['テーブル', '制約']
+kind = 'list_item'
+hash = 'ecc9f046956f'
+text = '`CONSTRAINT` を書かない主キーの名前は、`_pkey` とする。`_` で始まる制約の名前は DB が予約するので、ユーザーが付けた名前とは重ならない（名前の規則、名前の一意性）。'
+
+[[item]]
+file = 'docs/design/tables.ja.md'
+section = ['テーブル', '制約']
+kind = 'list_item'
+hash = '542ac521a6bb'
+not_a_rule = 'reason'
+text = '理由：プログラムは、エラーの `constraint` で分岐する。名前を前もって知れるようにするためである。'
+
+[[item]]
+file = 'docs/design/tables.ja.md'
+section = ['テーブル', '制約']
+kind = 'list_item'
+hash = '0668c30ea936'
+text = '主キーの違反は、エラー（`UNIQUE_VIOLATION`）とする。このエラーは、常に `constraint` を持つ（エラー）。'
+
+[[item]]
+file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', 'ユニーク制約']
 kind = 'list_item'
 hash = 'ecaf7ee0eb2a'
@@ -17929,6 +17973,13 @@ kind = 'list_item'
 hash = 'fb30b6ea86b2'
 later = 7
 text = 'テストで仮想時計（開発とテスト）を進めると、トランザクション時刻とコミット時刻も進む。'
+
+[[item]]
+file = 'docs/design/transactions.ja.md'
+section = ['トランザクション', '一括トランザクションの結果']
+kind = 'list_item'
+hash = '288bf2f06458'
+text = '`statements`、`emits`、`settlements` のどれも持たない一括は、エラー（`INVALID_REQUEST`）とする。空の一括は、クライアントの誤りであることが多いためである。'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'
