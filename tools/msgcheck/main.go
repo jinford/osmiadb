@@ -1,0 +1,38 @@
+// Command msgcheck checks the calls that build an error that the server
+// returns, or a log line. An error and a log line leave the DB, so they hold
+// no secret and no data value. msgcheck allows only what cannot hold one:
+//
+//   - The message is a constant, or a call of fmt.Sprintf whose format is a
+//     constant and whose arguments are allowed.
+//   - An argument of the error or the line, other than the message, is a
+//     constant, or has an integer, a float, or a boolean type.
+//
+// It checks these calls:
+//
+//   - dberr.New: the message,
+//   - dberr.Field: the value of the field of the metadata,
+//   - Logger.Debug of internal/logging: the message, and the key and the
+//     value of each attribute, which a call of a function of log/slog
+//     builds,
+//   - each function of internal/gen/defs/events that returns a Record:
+//     each argument.
+//
+// It does not check test files.
+//
+// A place where an argument holds a value that the rule allows, such as the
+// name of an object, has a comment that begins with //msgcheck:allow and
+// gives the reason. The comment is on the line above the place, or at the end
+// of its line. msgcheck reports such a comment that gives no reason, or that
+// allows nothing.
+//
+// It checks every package that it gets:
+//
+//	go run ./tools/msgcheck ./...
+//
+// The exit code is 0 when it finds nothing, 3 when it reports a finding, and
+// 1 when it cannot check the packages.
+package main
+
+import "golang.org/x/tools/go/analysis/singlechecker"
+
+func main() { singlechecker.Main(Analyzer) }

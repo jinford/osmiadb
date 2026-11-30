@@ -1217,6 +1217,13 @@ text = '`internal/statemachine` で、`map` の巡回順に依存する処理、
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
 kind = 'list_item'
+hash = '01ab93a8d712'
+text = 'エラーとログを組み立てる呼び出し（`dberr.New`、`dberr.Field`、`logging` の `Debug`、生成した `event` の関数）で、`message` を定数に限り、引数を定数と整数・浮動小数点数・真偽値の型に限る（自作の analyzer `tools/msgcheck`）。データの値が入らないことを、テストが通らない経路も含めて確かめるためである（エラーとログに書かないもの）。名前など書いてよい値を渡す場所には、理由を添えた印（`//msgcheck:allow`）を付ける。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
+kind = 'list_item'
 hash = '3e7e7ffff339'
 text = 'パッケージの依存方向は、自作の検査（`tools/archcheck`）で強制する。`go list -deps` の結果を、ディレクトリ構成の依存方向と照合する。`depguard` は許可と禁止の一覧であり、層の方向を表しにくいためである。'
 
@@ -4047,6 +4054,14 @@ kind = 'list_item'
 hash = '8b1960dc7aac'
 test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = 'この規則は、`debug` を含むすべてのレベルに当てはめる。`debug` のログも、不具合の報告に貼られて外へ出るためである。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'エラーとログに書かないもの']
+kind = 'list_item'
+hash = '91785638e0f0'
+not_a_rule = 'pointer'
+text = 'エラーとログを組み立てる呼び出しがこの規則に従うことは、CI の静的解析で確かめる（実装言語と最初の公式 SDK）。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
