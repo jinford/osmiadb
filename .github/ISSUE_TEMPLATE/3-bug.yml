@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Only report it. Do not change the code or the specification until a maintainer approves the change. Give this issue the GitHub milestone of the current milestone.
+        Only report it. Do not change the code or the specification until a maintainer adds the accepted label. Give this issue the GitHub milestone of the current milestone.
   - type: textarea
     id: where
     attributes:

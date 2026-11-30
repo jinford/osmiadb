@@ -1,9 +1,9 @@
-name: Feedback
+name: Discussion
 description: A question or feedback on the design.
-labels: ["feedback"]
+labels: ["discussion"]
 body:
   - type: textarea
-    id: feedback
+    id: discussion
     attributes:
       label: Question or feedback
       description: Link to the parts of the design documents that you write about.
