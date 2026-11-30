@@ -677,9 +677,57 @@ text = '自動採番の値、`event_id`・`emitted_at`、リース期限切れ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
+hash = 'e6305c47b16f'
+later = 24
+text = 'フォーマットの切り替えとデータの移行も、リーダーが確定エントリとして生成する（アップグレード）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
 hash = '80a1d3446d21'
 test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'トランザクションは、リーダーがスナップショット（MVCC）に対して並行に実行する。コミットの検証（競合の条件）と `LSN` の採番だけを直列に行い、確定した書き込みの結果を Log Layer へ渡す。State Machine は SQL を再実行せず、書き込みの結果を適用するだけにする。これにより、フォロワーが SQL の再実行で遅れるのを防ぎ、バージョンの異なるノードが混在しても、古い WAL を新しいバージョンで復元しても、状態が一致する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = '038484a26206'
+later = 26
+text = 'リーダーは、エントリを、Log Layer へ 1 回だけ渡す。確定を返さなかったエントリを、渡し直さない。エントリの書き込みは絶対値である（適用の冪等性）。渡し直したエントリが、同じキーに書いた別のエントリより後に確定すると、新しい値を古い値で上書きする。すべてのノードが同じ誤った状態になるので、ノードの状態を比べても見つからない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = 'fdc78030b601'
+later = 26
+text = 'Log Layer がエントリを受け取らなかった場合は、そのエントリは確定しない。リーダーは、エントリを作り直してよい。トランザクションでは、コミットを、検証からやり直してよい。Log Layer がエントリを受け取った後に確定を返さなかった場合は、確定したかどうかが分からない。そのトランザクションには、`COMMIT_RESULT_UNKNOWN` を返す。公式 SDK は、冪等キーで結果を確かめてからやり直す（冪等キー）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = '0c0183084874'
+later = 26
+text = '新しいリーダーは、リーダーになってから最初のエントリが確定し、それより前のエントリをすべて適用してから、コミットの検証を始める。リーダーになった後に適用したエントリは、前のリーダーが作ったものも、確定した書き込みの履歴に入れる。前のリーダーのエントリは、新しいリーダーのログにあっても、まだ確定していないことがあるためである。それらが確定するかどうかは、新しいリーダーの最初のエントリが確定するまでに決まる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = '8d1ce3516813'
+later = 26
+text = '新しいリーダーは、同じ位置から、`Query` とトランザクションの読み取りに答える。それまでは、リーダーを選び終えていない間と同じく、`LEADER_UNAVAILABLE` を返す。リクエストは実行していないので、公式 SDK はやり直す。読み取りは、リーダーになった後、およそノード間の 1 往復の間、止まる。理由：最初のエントリが確定するまでは、前のリーダーのエントリが確定したかどうかが、新しいリーダーには分からない。それより前に答えると、前のリーダーが成功を返したコミットを含まない状態を返しうる。これは、始める前に終わったコミットをすべて読むという規則（読み取りの一貫性）を、黙って破る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = 'fd216f40db8d'
+later = 26
+text = 'コミットの検証と読み取りを始める位置の規則は、リーダーを選び直したときにも、リーダーを移譲したとき（`ALTER CLUSTER TRANSFER LEADER`）にも、当てはまる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -736,6 +784,14 @@ kind = 'list_item'
 hash = 'a93313aa8aa5'
 test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt']
 text = 'エントリに、受け取った順に `LSN` を採番する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = 'b7151c7a4d67'
+later = 26
+text = 'エントリを受け取らなかった場合は、そのことを、渡した側に返す。受け取らなかったエントリは、確定しない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1117,9 +1173,9 @@ text = '位置づけ：規範'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'paragraph'
-hash = '51576658f190'
+hash = '3e303032831c'
 test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheSnapshotAndTheWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot']
-text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
+text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計・最後の照合の時刻・フォーマットの版と移行の進み具合のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1136,6 +1192,14 @@ kind = 'list_item'
 hash = '1ef968b8c3f6'
 later = 26
 text = '高可用性構成（Raft）： 同一のスナップショット機構を Raft の `InstallSnapshot` にそのまま用いる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
+kind = 'list_item'
+hash = 'b1d6d933273f'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestDigestCoversAllState', 'github.com/osmiadb/osmia/internal/statemachine.TestDigestDoesNotDependOnTheSegments']
+text = '状態の要約： スナップショットが含むすべての状態から計算する値である。2 つの状態が同じであれば、同じ値になる。状態が違えば、違う値になる。検証ハーネスの照合と、高可用性構成のノードの照合（状態の照合）に使う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1566,6 +1630,27 @@ text = 'WAL のアーカイブ： 高可用性構成では、リーダーが確�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+kind = 'list_item'
+hash = '67e87082b989'
+text = '捨てられた提案： `etcd/raft` の `Propose` がエラーを返したエントリは、ログに入っていない。これが、Log Layer が受け取らなかったエントリである。ログに入った後にリーダーが替わったエントリが確定するかどうかは、新しいリーダーのログに残るかどうかで決まる。前のリーダーには、どちらになるかが分からない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+kind = 'list_item'
+hash = '4de653830ebf'
+text = 'リーダーになってから最初のエントリ： `etcd/raft` が、リーダーになったときに足す空のエントリである。これが確定すると、それより前のエントリもすべて確定する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+kind = 'list_item'
+hash = '5caa7bf4167a'
+text = '状態の照合： 各ノードは、照合のエントリを適用した後、次のエントリを適用する前に、読み取りの視点を作る（状態の照合）。視点は、Table / State 層の、その `LSN` の時点の Pebble のスナップショットと、Stream 層の各セグメントの、その位置での有効長である。どちらも、データを書かずに作れる。要約は、この視点から、State Machine の外で計算するので、適用は止まらない。計算の間、Pebble は、スナップショットから見える古い版を、コンパクションで消さずに残す。計算を終えたら、視点を放す。要約は、ノード間の gRPC でリーダーに伝える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = '030c1e29710d'
@@ -1590,8 +1675,8 @@ text = '配信状態と時間駆動遷移の永続化： リーダーが替わ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '1e48d60ab5c5'
-text = 'Stream の回収とスナップショット： `Query` とトランザクションは、スナップショットを保持している間、その時点のイベントを読む。そのため、`ACK` による `unlink`、`max_age` による削除、ブロックコンパクションで消すデータは、それより古い `LSN` のスナップショットがすべて解放されるまで、ディスクに残す。待つ時間は、長くてもスナップショットを保持できる時間までである。'
+hash = '4329559aabd7'
+text = 'Stream の回収とスナップショット： `Query` とトランザクションは、スナップショットを保持している間、その時点のイベントを読む。状態の照合の視点も、同じである。そのため、`ACK` による `unlink`、`max_age` による削除、ブロックコンパクションで消すデータは、それより古い `LSN` のスナップショットと視点がすべて解放されるまで、ディスクに残す。`Query` とトランザクションのために待つ時間は、長くてもスナップショットを保持できる時間までである。照合の視点のために待つ時間は、要約の計算を終えるまでである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3572,6 +3657,14 @@ text = '監査イベントの行を、書けなかった（ログを書けなか
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
+kind = 'table_row'
+hash = 'd92fc05d59cf'
+later = 26
+text = '高可用性構成で、自分の状態の要約が、正しい要約と違った。または、過半数で一致する要約がなかった（状態の照合） | `state_diverged` | 起動しない。データディレクトリは、原因を調べるために、そのまま残る。復旧が要る（止まり続けるときの復旧）'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '3e985d235a95'
 test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnCorruptedData']
@@ -3709,9 +3802,25 @@ text = 'データの破損 | 高可用性構成 | 止まったノードを外し
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'table_row'
+hash = '1b861e8b8907'
+later = 27
+text = '状態の不一致 | 高可用性構成 | データの破損と同じである。止まったノードのデータディレクトリは、原因を調べるまで残しておける'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
+kind = 'table_row'
 hash = '17555c272fa0'
 not_a_rule = 'reference'
 text = 'DB の不具合 | どちらも | 不具合を直したリリースへ上げる'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
+kind = 'list_item'
+hash = '1ec4478d0ca6'
+later = 27
+text = '状態の照合で、すべてのノードが止まった場合は、バックアップから、新しいディレクトリへ復元する（過半数喪失時の復旧）。止まったノードのデータからは、どれが正しいかが分からないためである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -5571,6 +5680,13 @@ text = '進行中の対話型トランザクションは、アボートする。
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'リーダーが替わるとき']
 kind = 'list_item'
+hash = '42267f119aed'
+text = '確定しなかったエントリの扱いと、新しいリーダーがコミットの検証と読み取りを始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'リーダーが替わるとき']
+kind = 'list_item'
 hash = 'a1278a472033'
 text = '`Consume` ストリームは切れる。ワーカーは、新しいリーダーにつなぎ直す。'
 
@@ -5611,6 +5727,13 @@ text = 'リーダーでなくなったノードが、古い状態を返すこと
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '読み取りの一貫性']
+kind = 'list_item'
+hash = '78f90d2074d7'
+text = '新しいリーダーが読み取りに答え始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
 kind = 'list_item'
 hash = 'ef5903dbcecc'
@@ -5636,6 +5759,34 @@ section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移
 kind = 'list_item'
 hash = 'cf0612003ca5'
 text = '`ALTER CLUSTER FINALIZE UPGRADE` は、新しいディスクフォーマットへ切り替える（アップグレード）。すべてのノードが新しいバイナリで動いているときだけ成功する。そうでなければ、エラー（`INVALID_STATE`）とする。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
+hash = '4720babbcceb'
+text = '各ノードは、ほかのノードにつなぐとき、自分のバイナリのバージョンと、扱えるフォーマットを伝える。リーダーは、これで finalize の条件を確かめる。途中のフォーマットへ自動で切り替えるのも、すべてのノードがそのフォーマットを扱えるときだけである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
+hash = '06cbcce6357d'
+text = 'ログの末尾のフォーマット（最後の finalize のエントリが切り替えたフォーマット）を扱えないノードは、クラスタに入れない。finalize の後に、古いバイナリのノードが、扱えないエントリやスナップショットを受け取るのを防ぐためである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
+hash = 'c6b5a907cdb6'
+text = 'そのノードを足す `ALTER CLUSTER ADD NODE` は、エラー（`INVALID_STATE`）とする。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
+hash = '00a515072693'
+text = '構成に入っているノードが、そのバイナリでつないできた場合は、リーダーは、エントリもスナップショットも送らずに断る。断られたノードは、起動しない。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -5727,6 +5878,83 @@ section = ['高可用性構成（Raft）', 'ディスクの空き']
 kind = 'list_item'
 hash = '6066ee542c19'
 text = '運用者は、空きが尽きる前に、そのノードの `disk_space_low` のログと `osmia_disk_free_bytes` で気づける。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'paragraph'
+hash = '0ef8295d6bbe'
+text = '動いているクラスタで、すべてのノードの状態が同じであること（不変条件の OP-3）を確かめる。テストで注入しない障害（メモリのビットの反転、1 つのハードウェアだけで起きる不具合、運用者が変えたファイルなど）で、1 台の状態だけが違うことがあるためである。状態の違うノードがリーダーになると、その状態を返し、スナップショットとバックアップにも入れる。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = 'fdc80c852c81'
+text = 'リーダーは、前の照合のエントリの時刻から 24 時間たったら、照合のエントリを Log Layer へ渡す。照合のエントリがまだなければ、すぐに渡す。状態の要約の計算は、状態のすべてを読むので、間隔を 1 日にして負荷を抑える。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '8228a970051d'
+text = '照合のエントリは、その時刻を状態に記録する。それ以外の状態は、変えない。リーダーが替わっても、新しいリーダーは、記録した時刻から数える。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '0939ea947373'
+text = '各ノードは、照合のエントリを適用したら、その位置の状態の要約（バックアップ・復旧・スナップショット統一）を計算して、リーダーに伝える。計算の間も、後のエントリの適用は止めない。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '68dc43cce023'
+text = '要約は、照合のエントリの位置の状態を読む視点から計算する。状態の写しは、書かない。視点は、計算を終えるまで、その位置の状態を保つ。後のエントリが書き換えたデータと消したデータは、古い版として、計算を終えるまでディスクに残る。そのため、照合で増えるディスクの使用量は、計算の間に書き換えたデータと消したデータの量であり、DB の大きさではない。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '0f0517b7afeb'
+text = 'スナップショットを受け取って、照合のエントリの位置を飛ばしたノードは、その照合に加わらない。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '9de541867934'
+text = '過半数の計算に入るノードのうち、過半数が同じ要約を伝えたら、それを正しい要約とする。正しい要約と違う要約を伝えたノードは、止まる。リーダーも同じである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '84a570cad8c5'
+text = '過半数の計算に入るすべてのノードが伝えても、過半数で一致する要約がない場合は、どのノードの状態が正しいかが分からない。その場合は、伝えたすべてのノードが止まる。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = 'cd2a6fd199aa'
+text = '止まるノードは、止まる前に、そのことをデータディレクトリに記録する。記録のあるデータディレクトリでは、起動しない。起動すると、リーダーから受け取るスナップショットで状態が置き換わり、原因を調べるためのデータが残らないためである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '986c3737d93c'
+text = '止まり方と復旧の手順は、プロセスを止める場合と止まり続けるときの復旧にある。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = 'dc2847a0f67e'
+text = '単一ノード構成では、照合しない。比べる相手がないためである。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -9431,8 +9659,92 @@ text = '既定で 14 日分を残す（`--backup-retention`）。この期間の
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = 'b20711b0adbc'
-text = '復元は `osmia restore --from <URL> [--to-time <時刻>] --data-dir <新しいディレクトリ>` で行う。時刻を省略すると最新の状態に戻す。新しいディレクトリに復元するため、既存のデータは壊さない。'
+hash = 'b14d20bcfae6'
+text = '復元は `osmia restore --from <URL> [--to-time <時刻>] --data-dir <新しいディレクトリ>` で行う。時刻を省略すると、送り先にある最後のエントリまでを戻す。新しいディレクトリに復元するため、既存のデータは壊さない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '2caf7a24f0bf'
+text = '時刻 `T` への復元は、時刻が `T` 以前のエントリを、すべて適用した状態を作る。エントリの時刻は、そのエントリのリーダーの時刻である（トランザクションの時刻）。ベースのスナップショットの時刻は、その位置のエントリの時刻である。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'a222194e9c55'
+text = '復元は、時刻が `T` 以前のベースのスナップショットのうち、最も新しいものから始める。その後のエントリを、`T` まで再生する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '600466f0a415'
+text = '戻せる時刻の範囲は、送り先にある最も古いベースのスナップショットの時刻から、最後のエントリの時刻の前までである。最後のエントリの時刻は、範囲に含めない。同じ時刻を持つ次のエントリが、まだ送れていないことがあるためである。最後のエントリまで戻すには、時刻を省略する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'bfcf4d62b354'
+text = '送るベースのスナップショットと WAL のセグメントは、どれも、DB の ID を持つ。DB の ID は、空のデータディレクトリで DB を作ったときに決まる。高可用性構成では、すべてのノードが同じ ID を持つ。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '9b100e9b2e10'
+text = '`osmia restore` で作った DB は、新しい ID を持つ。復元した時点より後の変更は、元の DB とは別の歴史になるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '4b66dc17d2bb'
+text = '`osmia restore` は、次のことを確かめる。1 つでも満たさなければ、終了コード `1` で失敗する（安全規則と終了コード）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'table_row'
+hash = '08b9582bbd2c'
+text = '送り先のファイルが、1 つの DB のものである | ファイルが、2 つ以上の DB の ID を持つ | 見つけた DB の ID と、ID ごとの、戻せる時刻の範囲'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'table_row'
+hash = 'b8c2651ef622'
+text = '戻す時刻が、戻せる範囲の中にある | `--to-time` が、戻せる範囲の外にある | 指定した時刻と、戻せる時刻の範囲'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'table_row'
+hash = 'b8f7e1e5f37b'
+text = '再生するエントリが、抜けずにそろっている | 始めるベースのスナップショットの次から、戻す時刻までのエントリで、`LSN` に抜けがある | 抜けている `LSN` の範囲と、その前後のエントリの時刻'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '42eb6d860459'
+text = '読んだファイルのチェックサムが合わない場合も、終了コード `1` で失敗する。エラーには、ファイルと、その中の位置を書く。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'dd8a80169e7d'
+text = '失敗した復元は、サーバーが起動できるデータを、`--data-dir` に残さない。頼んだ時点と違う状態で、サーバーが起動するのを防ぐためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'e3302f1018c2'
+text = '理由：違う DB のファイル、欠けたエントリ、送り先にない時刻から、黙って別の時点の状態を作ると、OP-2（不変条件）を破る。復元は、急ぐ場面で人が行う。運用者はその結果を正しいと思って使い、失ったことに気づくのは、WAL が保持の期間を過ぎた後になる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9496,9 +9808,9 @@ text = '手順は、バイナリを差し替えて再起動するだけとする
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '4ca1f09b91a7'
+hash = '0336ded4c6da'
 later = 24
-text = '過去のすべてのリリースから最新のリリースへ直接アップグレードできることを目指す。データ移行の手順は残し、起動時に自動でつなげて実行する。CI で過去リリースのデータから移行できることを検証する。'
+text = '過去のすべてのリリースから最新のリリースへ直接アップグレードできることを目指す。データ移行の手順は残し、自動でつなげて実行する。CI で過去リリースのデータから移行できることを検証する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9531,6 +9843,70 @@ kind = 'list_item'
 hash = '48bc1b48bab3'
 later = 24
 text = '戻せるのは、直前のフォーマットを扱えるリリースまでとする。古いリリースから一気に上げた場合、途中のフォーマットへの切り替えは自動で済ませる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'ba6f73979e6f'
+later = 24
+text = 'フォーマットの切り替えと、データの移行は、リーダーが作るエントリで行う。どちらも Log Layer を通して、すべてのノードに同じ位置で届く（レイヤ分離）。各ノードが自分でデータを書き換えると、書き換える位置と結果が、ノードによって違いうるためである（不変条件の OP-3）。単一ノード構成でも、同じ形で行う。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '074807baacbb'
+later = 24
+text = 'フォーマットの切り替えは、finalize のエントリで行う。新しいフォーマットは、そのエントリの位置から始まる。`osmia finalize` のときも、途中のフォーマットへ自動で切り替えるときも、同じである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '00b4115ebf76'
+later = 24
+text = '前からあるデータを新しいフォーマットへ書き換える移行は、finalize のエントリの後に、リーダーが移行のエントリを作って行う。移行のエントリは、トランザクションの書き込みの上限に収まる塊に分ける。塊ごとに、トランザクションと同じくコミットの検証を通してから、Log Layer へ渡す。移行と並行に書いた値を、古い値で上書きしないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '6b3e9f5f1dc3'
+later = 24
+text = '移行の間も、読み書きは止めない。finalize は、移行のエントリがすべて確定したときに終わる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '5d25b875604e'
+later = 24
+text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。スナップショットに入り、WAL から再生される。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '411423f702f4'
+later = 24
+text = 'スナップショットから始めるノードは、スナップショットにあるフォーマットと移行の進み具合から、続きのエントリを適用する。互換モードの間のスナップショットは古いフォーマットで書くので、古いバイナリのノードも受け取れる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '4800c5e1076f'
+later = 24
+text = '復元は、finalize と移行のエントリを、WAL のその位置で再生する。finalize のエントリより前の時点へ復元すると、古いフォーマットの DB になる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '24e24e7e619e'
+later = 24
+text = 'finalize のエントリが切り替えるフォーマットを扱えないバイナリは、そのエントリを適用しない。そのエントリを持つデータディレクトリでは、起動しない。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'

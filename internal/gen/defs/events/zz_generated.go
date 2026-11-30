@@ -321,6 +321,17 @@ func NodeReachable(nodeID string) Record {
 	return Record{event: "node_reachable", level: slog.LevelInfo, message: "node reachable", fields: []slog.Attr{{Key: "node_id", Value: slog.StringValue(nodeID)}}}
 }
 
+// StateDiverged returns a record of the event state_diverged, at the level error.
+//
+// When: In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory.
+//
+// Message: "state differs between nodes".
+//
+// Field error (string): the position of the comparison, and the digest that each node reported.
+func StateDiverged(error_ string) Record {
+	return Record{event: "state_diverged", level: slog.LevelError, message: "state differs between nodes", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
+}
+
 // UpgradeFinalized returns a record of the event upgrade_finalized, at the level info.
 //
 // When: The server switched to the new disk format.

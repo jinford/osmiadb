@@ -48,6 +48,7 @@
 | 書き込みか `fsync` が、時間内に返らなかった（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | `write_stalled` | WAL から、状態を作り直す。ディスクが止まったままなら、また止まる |
 | DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる |
 | 監査イベントの行を、書けなかった（[ログを書けなかったとき](#ログを書けなかったとき)） | `audit_write_failed` | そのまま動く。ログの出力先の障害が続いていれば、次の監査イベントで、また止まる |
+| 高可用性構成で、自分の状態の要約が、正しい要約と違った。または、過半数で一致する要約がなかった（[状態の照合](high-availability.ja.md#状態の照合)） | `state_diverged` | 起動しない。データディレクトリは、原因を調べるために、そのまま残る。復旧が要る（[止まり続けるときの復旧](#止まり続けるときの復旧)） |
 
 * 止める前に、理由を `error` のログに 1 行出す。その行は、上の表の `event` を持つ。
 * その行を書くのを待つのは、5 秒までである。5 秒たっても書き終わらない場合と、書くのに失敗した場合は、その行なしで、終了コード `4` で止まる。理由：止めることはデータを守り、行は運用者を助けるだけである。そのため、ログの出力先が止まっても、プロセスは止まる。運用者は、行を失ったことを、終了コードで知る。
@@ -87,7 +88,10 @@
 | --- | --- | --- |
 | データの破損 | 単一ノード | バックアップから、新しいディレクトリへ復元して、起動する（[バックアップと復元](operations.ja.md#バックアップと復元)）。失うのは、まだ送れていなかった WAL の分である |
 | データの破損 | 高可用性構成 | 止まったノードを外し、空のディレクトリで起動した新しいノードを足す（[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)）。データは失わない |
+| 状態の不一致 | 高可用性構成 | データの破損と同じである。止まったノードのデータディレクトリは、原因を調べるまで残しておける |
 | DB の不具合 | どちらも | 不具合を直したリリースへ上げる |
+
+* 状態の照合で、すべてのノードが止まった場合は、バックアップから、新しいディレクトリへ復元する（[過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧)）。止まったノードのデータからは、どれが正しいかが分からないためである。
 
 * バックアップを設定していない単一ノードでは、破損したデータを戻す手段がない。破損していない部分を読み出す手段も、持たない。単一ノードの永続性は、ディスクの故障までは保証しない（[原子性・分離性・永続性](../guarantees.ja.md#原子性分離性永続性)）。
 * 破損したデータを、自動で読み飛ばしたり、直したりしない。
@@ -208,6 +212,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `member_removed` | `info` | `member removed` | A node was removed from the configuration | `node_id` (string) |
 | `node_unreachable` | `warn` | `node unreachable` | The server can no longer communicate with another node | `node_id` (string) |
 | `node_reachable` | `info` | `node reachable` | The server can communicate with the other node again | `node_id` (string) |
+| `state_diverged` | `error` | `state differs between nodes` | In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory | `error` (string; the position of the comparison, and the digest that each node reported) |
 | `upgrade_finalized` | `info` | `upgrade finalized` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
 | `job_state_changed` | `info` | `job state changed` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
 | `job_failed` | `warn` | `job failed` | A job became `FAILED` | `job_id` (string), `kind` (string) |
