@@ -9715,8 +9715,8 @@ text = 'サーバーは、起動のときに、印を読む。印がなければ
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = 'b87da1d77324'
-text = '印が他の DB の ID を持つ場合は、起動しない（終了コード）。エラーには、自分の DB の ID と、印の ID を書き、別の送り先を指定するように書く。'
+hash = 'b1c180966ec7'
+text = '印が他の DB の ID を持つ場合は、起動しない。終了コードは `3` である（終了コード）。エラーには、自分の DB の ID と、印の ID を書き、別の送り先を指定するように書く。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
