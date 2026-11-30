@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
@@ -69,7 +70,8 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 }
 
 // TestCheckpointStopsAfterAFailedWrite makes one write or sync of a
-// checkpoint fail. The Checkpoint fails, and the Machine refuses every later
+// checkpoint fail. The Checkpoint fails with a failed write, which stops the
+// process, and the Machine refuses every later
 // entry, checkpoint, and snapshot, because a failed sync cannot be tried
 // again. Open on the disk then starts at the checkpoint before, and the
 // entries after it build the state.
@@ -107,8 +109,8 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 			}
 			applyAll(t, m, history[2:4]...)
 			failing.Store(true)
-			if err := m.Checkpoint(); !errors.Is(err, errDisk) {
-				t.Fatalf("Checkpoint returned %v, want %v", err, errDisk)
+			if err := m.Checkpoint(); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+				t.Fatalf("Checkpoint returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
 			}
 			failing.Store(false)
 			if err := m.Apply(5, mustEncode(t, statemachine.Entry{LeaderTime: history[4].at, Effects: history[4].effects})); !errors.Is(err, errDisk) {

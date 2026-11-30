@@ -26,6 +26,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/gen/internalv1"
 	"github.com/jinford/osmiadb/internal/storage/kv"
 	"github.com/jinford/osmiadb/internal/storage/stream"
@@ -122,9 +123,6 @@ func open(fsys vfs.FS, dir string) (*Machine, error) {
 		return nil, err
 	}
 	if err := stream.Cut(fsys, filepath.Join(dir, streamsDir), cp.segments); err != nil {
-		if errors.Is(err, stream.ErrMissingData) {
-			err = corrupted(err)
-		}
 		return nil, err
 	}
 	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir))
@@ -149,7 +147,7 @@ func open(fsys vfs.FS, dir string) (*Machine, error) {
 // that the disk lost it.
 func startCheckpoint(fsys vfs.FS, dir string) (checkpoint, error) {
 	if err := fsys.Remove(filepath.Join(dir, checkpointName+tmpSuffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return checkpoint{}, fmt.Errorf("remove the checkpoint file that a failed checkpoint left: %w", err)
+		return checkpoint{}, diskerr.WriteFailed(fmt.Errorf("remove the checkpoint file that a failed checkpoint left: %w", err))
 	}
 	cp, found, err := readCheckpoint(fsys, dir)
 	if err != nil || found {
@@ -158,9 +156,9 @@ func startCheckpoint(fsys vfs.FS, dir string) (checkpoint, error) {
 	for _, layer := range []string{tablesDir, streamsDir} {
 		switch _, err := fsys.Stat(filepath.Join(dir, layer)); {
 		case err == nil:
-			return checkpoint{}, corrupted(fmt.Errorf("the directory has the layer %s and no checkpoint file", layer))
+			return checkpoint{}, diskerr.Corrupted(fmt.Errorf("the directory has the layer %s and no checkpoint file", layer))
 		case !errors.Is(err, fs.ErrNotExist):
-			return checkpoint{}, err
+			return checkpoint{}, diskerr.Corrupted(err)
 		}
 	}
 	return checkpoint{}, writeCheckpoint(fsys, dir, checkpoint{})
@@ -192,12 +190,12 @@ func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
 	if record != nil {
 		var msg internalv1.AppliedRecord
 		if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(record, &msg); err != nil {
-			return nil, corrupted(fmt.Errorf("start the state machine at LSN %d: the applied record of the table / state layer is not valid: %w", at.LSN, err))
+			return nil, diskerr.Corrupted(fmt.Errorf("start the state machine at LSN %d: the applied record of the table / state layer is not valid: %w", at.LSN, err))
 		}
 		written = LSN(msg.GetLsn())
 	}
 	if written < at.LSN {
-		return nil, corrupted(fmt.Errorf("start the state machine at LSN %d: the table / state layer has the writes of the entries up to LSN %d, so it lost writes", at.LSN, written))
+		return nil, diskerr.Corrupted(fmt.Errorf("start the state machine at LSN %d: the table / state layer has the writes of the entries up to LSN %d, so it lost writes", at.LSN, written))
 	}
 	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime, written: written}, nil
 }

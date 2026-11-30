@@ -365,9 +365,11 @@ var ErrMissingData = errors.New("a segment does not hold the data that a sync ma
 // the size, and segments and streams that a later Sync did not make durable,
 // so Open would refuse the store without the cut. Cut syncs what it changes.
 //
-// Cut fails, with ErrMissingData in the chain, when a segment of valid does
-// not exist, or is shorter than its size. It leaves the names that are not
-// streams and segments to Open, which refuses them.
+// Cut fails, with ErrMissingData and diskerr.ErrDataCorrupted in the chain,
+// when a segment of valid does not exist, or is shorter than its size. A
+// failed read has diskerr.ErrDataCorrupted, and a failed write or sync has
+// diskerr.ErrWriteFailed, as in the other methods. Cut leaves the names that
+// are not streams and segments to Open, which refuses them.
 func Cut(fsys vfs.FS, dir string, valid []Segment) error {
 	if err := cut(fsys, dir, valid); err != nil {
 		return fmt.Errorf("cut the stream store in %s back to %d segments: %w", dir, len(valid), err)
@@ -389,12 +391,12 @@ func cut(fsys vfs.FS, dir string, valid []Segment) error {
 	switch info, err := fsys.Stat(dir); {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
-		return err
+		return diskerr.Corrupted(err)
 	case !info.IsDir():
 		return &fs.PathError{Op: "cut", Path: dir, Err: syscall.ENOTDIR}
 	default:
 		if names, err = fsys.List(dir); err != nil {
-			return err
+			return diskerr.Corrupted(err)
 		}
 	}
 	rootDirty := false
@@ -406,7 +408,7 @@ func cut(fsys vfs.FS, dir string, valid []Segment) error {
 		path := filepath.Join(dir, name)
 		if keep[id] == nil {
 			if err := vfs.RemoveAll(fsys, path); err != nil {
-				return err
+				return diskerr.WriteFailed(err)
 			}
 			rootDirty = true
 			continue
@@ -419,10 +421,10 @@ func cut(fsys vfs.FS, dir string, valid []Segment) error {
 	if len(keep) > 0 {
 		id := slices.Min(slices.Collect(maps.Keys(keep)))
 		first := slices.Min(slices.Collect(maps.Keys(keep[id])))
-		return fmt.Errorf("segment %s of stream %d: %w: the stream does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData)
+		return diskerr.Corrupted(fmt.Errorf("segment %s of stream %d: %w: the stream does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData))
 	}
 	if rootDirty {
-		return syncDir(fsys, dir)
+		return diskerr.WriteFailed(syncDir(fsys, dir))
 	}
 	return nil
 }
@@ -432,7 +434,7 @@ func cut(fsys vfs.FS, dir string, valid []Segment) error {
 func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error {
 	names, err := fsys.List(path)
 	if err != nil {
-		return err
+		return diskerr.Corrupted(err)
 	}
 	dirDirty := false
 	for _, name := range names {
@@ -445,7 +447,7 @@ func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error
 		size, ok := keep[first]
 		if !ok {
 			if err := fsys.Remove(file); err != nil {
-				return err
+				return diskerr.WriteFailed(err)
 			}
 			dirDirty = true
 			continue
@@ -457,10 +459,10 @@ func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error
 	}
 	if len(keep) > 0 {
 		first := slices.Min(slices.Collect(maps.Keys(keep)))
-		return fmt.Errorf("segment %s of stream %d: %w: the segment does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData)
+		return diskerr.Corrupted(fmt.Errorf("segment %s of stream %d: %w: the segment does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData))
 	}
 	if dirDirty {
-		return syncDir(fsys, path)
+		return diskerr.WriteFailed(syncDir(fsys, path))
 	}
 	return nil
 }
@@ -470,27 +472,27 @@ func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error
 func cutFile(fsys vfs.FS, path string, size int64) (err error) {
 	info, err := fsys.Stat(path)
 	if err != nil {
-		return err
+		return diskerr.Corrupted(err)
 	}
 	switch have := info.Size(); {
 	case have < size:
-		return fmt.Errorf("%w: the segment has %d bytes, and %d bytes were durable", ErrMissingData, have, size)
+		return diskerr.Corrupted(fmt.Errorf("%w: the segment has %d bytes, and %d bytes were durable", ErrMissingData, have, size))
 	case have == size:
 		return nil
 	}
 	f, err := fsys.OpenReadWrite(path)
 	if err != nil {
-		return err
+		return diskerr.WriteFailed(err)
 	}
 	defer func() {
 		if cerr := f.Close(); cerr != nil {
-			err = errors.Join(err, cerr)
+			err = errors.Join(err, diskerr.WriteFailed(cerr))
 		}
 	}()
 	if err := f.Truncate(size); err != nil {
-		return err
+		return diskerr.WriteFailed(err)
 	}
-	return f.Sync()
+	return diskerr.WriteFailed(f.Sync())
 }
 
 // Truncate keeps the first n events of the stream id, and removes the

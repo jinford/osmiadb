@@ -437,7 +437,7 @@ func TestCutOfNoSegmentsRemovesEveryStream(t *testing.T) {
 
 // TestCutRefusesSegmentsThatLostData cuts back to segments that the disk
 // does not hold whole. The disk lost data that a sync made durable, so Cut
-// fails with ErrMissingData.
+// fails with ErrMissingData, and reports corrupted data.
 func TestCutRefusesSegmentsThatLostData(t *testing.T) {
 	seg := filepath.Join(streamDir(1), segmentName(2))
 	cases := []struct {
@@ -465,8 +465,8 @@ func TestCutRefusesSegmentsThatLostData(t *testing.T) {
 			valid := s.Segments()
 			closeStore(t, s)
 			c.change(t, fsys)
-			if err := stream.Cut(fsys, "streams", valid); !errors.Is(err, stream.ErrMissingData) {
-				t.Fatalf("Cut returned %v, want %v", err, stream.ErrMissingData)
+			if err := stream.Cut(fsys, "streams", valid); !errors.Is(err, stream.ErrMissingData) || !errors.Is(err, diskerr.ErrDataCorrupted) {
+				t.Fatalf("Cut returned %v, want an error with %v and %v", err, stream.ErrMissingData, diskerr.ErrDataCorrupted)
 			}
 		})
 	}

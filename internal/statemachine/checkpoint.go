@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/storage/stream"
 	"github.com/jinford/osmiadb/internal/version"
 	"github.com/jinford/osmiadb/internal/vfs"
@@ -20,22 +21,10 @@ import (
 // Table / State layer has lost writes up to the checkpoint, a segment of the
 // Stream layer is shorter than the checkpoint says, or the checkpoint file is
 // missing or fails its checksum. The State Machine does not skip or repair
-// the data.
-var ErrDataCorrupted = errors.New("the data of the state machine on the disk is not the data that it made durable")
-
-// kindError is an error that matches a kind of error, such as
-// ErrDataCorrupted, as well as its cause.
-type kindError struct {
-	kind error
-	err  error
-}
-
-func (e *kindError) Error() string   { return e.err.Error() }
-func (e *kindError) Unwrap() []error { return []error{e.kind, e.err} }
-
-// corrupted marks err as data on the disk that is not what the State Machine
-// made durable.
-func corrupted(err error) error { return &kindError{kind: ErrDataCorrupted, err: err} }
+// the data. It is diskerr.ErrDataCorrupted, the mark of corrupted data of
+// every layer on a disk. A failed write or sync of a checkpoint has the mark
+// diskerr.ErrWriteFailed.
+var ErrDataCorrupted = diskerr.ErrDataCorrupted
 
 // The directory that Open gets holds the checkpoint file and the two layers:
 //
@@ -125,19 +114,19 @@ func (e *errFormatVersion) Error() string {
 // ErrDataCorrupted in their chain.
 func decodeCheckpoint(data []byte) (checkpoint, error) {
 	if len(data) < checkpointHeaderSize {
-		return checkpoint{}, corrupted(fmt.Errorf("the checkpoint file has %d bytes, fewer than the %d bytes of its header", len(data), checkpointHeaderSize))
+		return checkpoint{}, diskerr.Corrupted(fmt.Errorf("the checkpoint file has %d bytes, fewer than the %d bytes of its header", len(data), checkpointHeaderSize))
 	}
 	if !bytes.Equal(data[:8], checkpointMagic[:]) {
-		return checkpoint{}, corrupted(errors.New("the checkpoint file does not start with the magic bytes of a checkpoint"))
+		return checkpoint{}, diskerr.Corrupted(errors.New("the checkpoint file does not start with the magic bytes of a checkpoint"))
 	}
 	ext := uint64(binary.LittleEndian.Uint32(data[40:]))
 	n := uint64(binary.LittleEndian.Uint32(data[36:]))
 	if got, want := uint64(len(data)-checkpointHeaderSize), ext+n*checkpointSegmentSize; got != want {
-		return checkpoint{}, corrupted(fmt.Errorf("the checkpoint file has %d bytes after its header, and its header says %d: an extension of %d bytes and %d segments", got, want, ext, n))
+		return checkpoint{}, diskerr.Corrupted(fmt.Errorf("the checkpoint file has %d bytes after its header, and its header says %d: an extension of %d bytes and %d segments", got, want, ext, n))
 	}
 	sum := crc32.Update(crc32.Checksum(data[:44], castagnoli), castagnoli, data[checkpointHeaderSize:])
 	if sum != binary.LittleEndian.Uint32(data[44:]) {
-		return checkpoint{}, corrupted(errors.New("the checksum of the checkpoint file does not match"))
+		return checkpoint{}, diskerr.Corrupted(errors.New("the checksum of the checkpoint file does not match"))
 	}
 	if v := binary.LittleEndian.Uint64(data[8:]); v != version.FormatVersion() {
 		return checkpoint{}, &errFormatVersion{version: v}
@@ -164,7 +153,7 @@ func readCheckpoint(fsys vfs.FS, dir string) (c checkpoint, found bool, err erro
 	case errors.Is(err, fs.ErrNotExist):
 		return checkpoint{}, false, nil
 	case err != nil:
-		return checkpoint{}, false, corrupted(fmt.Errorf("read the checkpoint file: %w", err))
+		return checkpoint{}, false, diskerr.Corrupted(fmt.Errorf("read the checkpoint file: %w", err))
 	}
 	c, err = decodeCheckpoint(data)
 	if err != nil {
@@ -179,33 +168,33 @@ func writeCheckpoint(fsys vfs.FS, dir string, c checkpoint) (err error) {
 	path := filepath.Join(dir, checkpointName)
 	tmp := path + tmpSuffix
 	if err := fsys.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove the checkpoint file %s that a failed checkpoint left: %w", tmp, err)
+		return diskerr.WriteFailed(fmt.Errorf("remove the checkpoint file %s that a failed checkpoint left: %w", tmp, err))
 	}
 	f, err := fsys.Create(tmp)
 	if err != nil {
-		return fmt.Errorf("create the checkpoint file %s: %w", tmp, err)
+		return diskerr.WriteFailed(fmt.Errorf("create the checkpoint file %s: %w", tmp, err))
 	}
 	closed := false
 	defer func() {
 		if !closed {
 			if cerr := f.Close(); cerr != nil {
-				err = errors.Join(err, fmt.Errorf("close the checkpoint file %s: %w", tmp, cerr))
+				err = errors.Join(err, diskerr.WriteFailed(fmt.Errorf("close the checkpoint file %s: %w", tmp, cerr)))
 			}
 		}
 	}()
 	data := c.encode()
 	if _, err := f.WriteAt(data, 0); err != nil {
-		return fmt.Errorf("write %d bytes to the checkpoint file %s: %w", len(data), tmp, err)
+		return diskerr.WriteFailed(fmt.Errorf("write %d bytes to the checkpoint file %s: %w", len(data), tmp, err))
 	}
 	if err := f.Sync(); err != nil {
-		return fmt.Errorf("sync the checkpoint file %s: %w", tmp, err)
+		return diskerr.WriteFailed(fmt.Errorf("sync the checkpoint file %s: %w", tmp, err))
 	}
 	closed = true
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("close the checkpoint file %s: %w", tmp, err)
+		return diskerr.WriteFailed(fmt.Errorf("close the checkpoint file %s: %w", tmp, err))
 	}
 	if err := fsys.Rename(tmp, path); err != nil {
-		return fmt.Errorf("rename the checkpoint file %s: %w", tmp, err)
+		return diskerr.WriteFailed(fmt.Errorf("rename the checkpoint file %s: %w", tmp, err))
 	}
 	return syncDir(fsys, dir)
 }
@@ -214,15 +203,15 @@ func writeCheckpoint(fsys vfs.FS, dir string, c checkpoint) (err error) {
 func syncDir(fsys vfs.FS, dir string) error {
 	d, err := fsys.OpenDir(dir)
 	if err != nil {
-		return fmt.Errorf("open the directory %s to sync it: %w", dir, err)
+		return diskerr.WriteFailed(fmt.Errorf("open the directory %s to sync it: %w", dir, err))
 	}
 	serr := d.Sync()
 	cerr := d.Close()
 	if serr != nil {
-		return fmt.Errorf("sync the directory %s: %w", dir, serr)
+		return diskerr.WriteFailed(fmt.Errorf("sync the directory %s: %w", dir, serr))
 	}
 	if cerr != nil {
-		return fmt.Errorf("close the directory %s after its sync: %w", dir, cerr)
+		return diskerr.WriteFailed(fmt.Errorf("close the directory %s after its sync: %w", dir, cerr))
 	}
 	return nil
 }
@@ -246,7 +235,7 @@ func makeDir(fsys vfs.FS, dir string) error {
 		}
 	}
 	if err := fsys.Mkdir(dir); err != nil {
-		return fmt.Errorf("make the directory %s: %w", dir, err)
+		return diskerr.WriteFailed(fmt.Errorf("make the directory %s: %w", dir, err))
 	}
 	return syncDir(fsys, parent)
 }

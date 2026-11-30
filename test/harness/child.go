@@ -146,7 +146,7 @@ func (sm stateMachines) open(ctx context.Context) (*statemachine.Machine, error)
 	open := newMachine
 	if sm.dir != "" {
 		open = func() (*statemachine.Machine, error) {
-			return statemachine.Open(sm.disk, sm.dir, statemachine.Start{})
+			return statemachine.Open(sm.disk, sm.dir)
 		}
 	}
 	m, err := open()
@@ -157,18 +157,18 @@ func (sm stateMachines) open(ctx context.Context) (*statemachine.Machine, error)
 }
 
 // finish returns the state of m, and closes m. A Machine on the disk closes
-// first, which makes its layers durable. Then the state is the state of a
-// Machine that opens the layers again, as a restart does, so that the layers
-// are read back from the disk.
+// first, which makes a checkpoint. Then the state is the state of a Machine
+// that opens the layers again at that checkpoint, as a restart does, so that
+// the layers are read back from the disk.
 func (sm stateMachines) finish(ctx context.Context, m *statemachine.Machine) (State, error) {
 	if sm.dir != "" {
-		at := statemachine.Start{LSN: m.AppliedLSN(), LeaderTime: m.LeaderTime()}
+		lsn := m.AppliedLSN()
 		if err := m.Close(); err != nil {
 			return State{}, sm.stop(ctx, "close the state machine", err)
 		}
 		var err error
-		if m, err = statemachine.Open(sm.disk, sm.dir, at); err != nil {
-			return State{}, sm.stop(ctx, fmt.Sprintf("open the state machine again at LSN %d", at.LSN), err)
+		if m, err = statemachine.Open(sm.disk, sm.dir); err != nil {
+			return State{}, sm.stop(ctx, fmt.Sprintf("open the state machine again at LSN %d", lsn), err)
 		}
 	}
 	state, err := stateOf(m)
