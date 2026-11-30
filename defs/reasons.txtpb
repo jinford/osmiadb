@@ -166,7 +166,7 @@ errors {
 errors {
   name: "TX_TOO_LARGE"
   code: RESOURCE_EXHAUSTED
-  situation: "The writes of the transaction exceeded the limit"
+  situation: "The writes of the transaction, or the record of the ranges that it read, exceeded the limit"
   retry: RETRY_NEVER
 }
 errors {

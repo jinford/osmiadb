@@ -425,7 +425,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `STREAM_FULL` | `RESOURCE_EXHAUSTED` | The stream reached its `max_size` | Does not retry |
 | `TENANT_QUOTA_EXCEEDED` | `RESOURCE_EXHAUSTED` | The tenant reached the `max_size_per_tenant` of the stream | Does not retry |
 | `DISK_FULL` | `RESOURCE_EXHAUSTED` | The disk does not have enough free space | Does not retry |
-| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction exceeded the limit | Does not retry |
+| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction, or the record of the ranges that it read, exceeded the limit | Does not retry |
 | `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | The snapshot was held longer than the time that the server can hold a snapshot | Does not retry |
 | `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, or an event exceeded its size limit | Does not retry |
 | — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |

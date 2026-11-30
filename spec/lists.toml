@@ -2682,6 +2682,11 @@ milestone = 3
 
 [[item]]
 kind = 'limit'
+name = 'トランザクションが読んだ範囲の記録'
+milestone = 3
+
+[[item]]
+kind = 'limit'
 name = 'リクエストと応答（Query を除く）'
 milestone = 3
 

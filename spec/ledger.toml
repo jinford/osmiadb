@@ -6069,6 +6069,13 @@ text = 'トランザクションの書き込み（索引への書き込みを含
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
+hash = 'a4603dda5580'
+text = 'トランザクションが読んだ範囲の記録 | 4 MiB | リーダーのメモリ（競合を確かめるため、コミットまで記録を持つ） | 1 つのキーの読み取りは、およそキー 1 つの大きさになる。走査は、行の数によらず 1 つの範囲になる。典型的なキーはキーの上限よりずっと小さいので、1 件ずつの読み取りを数万回できる。後から上げることはできても下げられないので、低く始める'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'table_row'
 hash = '906ddcc281f8'
 text = 'リクエストと応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
 
@@ -6174,6 +6181,13 @@ text = '理由が上限を超えた場合は、エラー（`INVALID_VALUE`）と
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
+hash = '8079501efb52'
+text = 'トランザクションが読んだ範囲は、より広い範囲にまとめて記録を小さくすることをしない。まとめると、競合の条件にない競合が起き、`EXPLAIN` が示す読む範囲と合わなくなるためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
 hash = '65fb9b741cc3'
 text = '一括トランザクションの文の数や `EMIT` の件数には上限を設けない。処理の重さは、大きさの上限で抑える。'
 
@@ -6195,8 +6209,8 @@ text = '対話型トランザクションは、クライアントとの接続が
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
-hash = 'a6640867b560'
-text = '行、リクエスト、応答、イベントが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みが上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
+hash = 'b783223eadc6'
+text = '行、リクエスト、応答、イベントが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みか、読んだ範囲の記録が上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
