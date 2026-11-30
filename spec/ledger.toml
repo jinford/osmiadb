@@ -13383,13 +13383,6 @@ text = '次の語は予約語であり、引用符で囲まなければ名前に
 [[item]]
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則', '予約語']
-kind = 'paragraph'
-hash = '02bdcf2e497a'
-text = '`ALL`、`AND`、`ARRAY`、`AS`、`ASC`、`CASE`、`CAST`、`CHECK`、`CONSTRAINT`、`CREATE`、`CROSS`、`DEFAULT`、`DESC`、`DISTINCT`、`DO`、`ELSE`、`END`、`FALSE`、`FOR`、`FROM`、`GRANT`、`GROUP`、`HAVING`、`IN`、`INNER`、`INTO`、`IS`、`JOIN`、`LEFT`、`LIKE`、`LIMIT`、`NOT`、`NULL`、`OFFSET`、`ON`、`OR`、`ORDER`、`PRIMARY`、`RETURNING`、`SELECT`、`TABLE`、`THEN`、`TO`、`TRUE`、`UNION`、`UNIQUE`、`WHEN`、`WHERE`、`WITH`'
-
-[[item]]
-file = 'docs/design/sql.ja.md'
-section = ['SQL', '字句規則', '予約語']
 kind = 'list_item'
 hash = '264fe6ae84f2'
 text = '上にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。'
