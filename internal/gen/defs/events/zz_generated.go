@@ -124,6 +124,17 @@ func WriteFailed(error_ string) Record {
 	return Record{event: "write_failed", level: slog.LevelError, message: "write could not be made durable", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
 }
 
+// WriteStalled returns a record of the event write_stalled, at the level error.
+//
+// When: A write or an `fsync` on the disk did not return within the time limit. After this line, the server stops.
+//
+// Message: "write or sync did not return".
+//
+// Field error (string): the call, the file, and the time limit.
+func WriteStalled(error_ string) Record {
+	return Record{event: "write_stalled", level: slog.LevelError, message: "write or sync did not return", fields: []slog.Attr{{Key: "error", Value: slog.StringValue(error_)}}}
+}
+
 // BugDetected returns a record of the event bug_detected, at the level error.
 //
 // When: The server found a defect in the DB. After this line, the server stops.

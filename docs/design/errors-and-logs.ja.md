@@ -45,6 +45,7 @@
 | --- | --- | --- |
 | 確定済みのデータを、正しく読めなかった。チェックサムの不一致、読み取りの I/O エラー、知らない種類の効果（[アップグレード](operations.ja.md#アップグレード)）である | `data_corrupted` | 同じ場所を読むと、また止まる。復旧が要る（[止まり続けるときの復旧](#止まり続けるときの復旧)） |
 | 書き込みを、ディスクに確定できなかった。`fsync` の失敗と、書き込みの I/O エラーである（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | `write_failed` | WAL から、状態を作り直す。ディスクの障害が続いていれば、また止まる |
+| 書き込みか `fsync` が、時間内に返らなかった（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | `write_stalled` | WAL から、状態を作り直す。ディスクが止まったままなら、また止まる |
 | DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる |
 | 監査イベントの行を、書けなかった（[ログを書けなかったとき](#ログを書けなかったとき)） | `audit_write_failed` | そのまま動く。ログの出力先の障害が続いていれば、次の監査イベントで、また止まる |
 
@@ -190,6 +191,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `admin_token_created` | `info` | `first admin token created` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
 | `data_corrupted` | `error` | `committed data could not be read correctly` | The server could not read committed data correctly. After this line, the server stops | `error` (string; what failed, where, and why) |
 | `write_failed` | `error` | `write could not be made durable` | The server could not make a write durable on the disk. After this line, the server stops | `error` (string; what failed, where, and why) |
+| `write_stalled` | `error` | `write or sync did not return` | A write or an `fsync` on the disk did not return within the time limit. After this line, the server stops | `error` (string; the call, the file, and the time limit) |
 | `bug_detected` | `error` | `defect in the database detected` | The server found a defect in the DB. After this line, the server stops | `error` (string; the details of the defect) |
 | `audit_write_failed` | `error` | `audit line could not be written` | The server could not write an audit line. After this line, the server stops | — |
 | `internal_error` | `error` | `internal error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string), `error` (string; the details of the defect) |

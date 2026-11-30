@@ -45,6 +45,7 @@ func definedEvents(t *testing.T) map[string]logEvent {
 		{events.AdminTokenCreated(nil), events.AdminTokenCreated(&s)},
 		{events.DataCorrupted(""), events.DataCorrupted("")},
 		{events.WriteFailed(""), events.WriteFailed("")},
+		{events.WriteStalled(""), events.WriteStalled("")},
 		{events.BugDetected(""), events.BugDetected("")},
 		{events.AuditWriteFailed(), events.AuditWriteFailed()},
 		{events.InternalError("", "", ""), events.InternalError("", "", "")},

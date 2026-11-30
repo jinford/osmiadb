@@ -1121,14 +1121,14 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, `note: "the new leader"`, `note: "the new\nleader"`)
 			},
-			want: "defs/events.txtpb: item 20: the field note of the field node_id has a line break, but an item must fit in one row of a table",
+			want: "defs/events.txtpb: item 21: the field note of the field node_id has a line break, but an item must fit in one row of a table",
 		},
 		{
 			name: "an event with a link in the note of a field",
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, `note: "the new leader"`, `note: "the new leader ([leader](high-availability.md))"`)
 			},
-			want: "defs/events.txtpb: item 20: the field note of the field node_id has a Markdown link, but the text of a definition file must not link to the specification",
+			want: "defs/events.txtpb: item 21: the field note of the field node_id has a Markdown link, but the text of a definition file must not link to the specification",
 		},
 		{
 			name: "an event with a field name that is not valid",
@@ -1149,7 +1149,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, `fields { name: "kind" type: TYPE_STRING }`, `fields { name: "job_i_d" type: TYPE_STRING }`)
 			},
-			want: `defs/events.txtpb: item 26: the fields "job_id" and "job_i_d" of the event "job_state_changed" give the same Go parameter jobID`,
+			want: `defs/events.txtpb: item 27: the fields "job_id" and "job_i_d" of the event "job_state_changed" give the same Go parameter jobID`,
 		},
 		{
 			name: "an event with a field that has no type",
@@ -1201,7 +1201,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, eventsList, "name: \"audit\"\n  level: LEVEL_INFO\n", "name: \"audit\"\n  level: LEVEL_WARN\n")
 			},
-			want: `defs/events.txtpb: item 28: the event "audit" has the level LEVEL_WARN, but an audit line is at the level LEVEL_INFO`,
+			want: `defs/events.txtpb: item 29: the event "audit" has the level LEVEL_WARN, but an audit line is at the level LEVEL_INFO`,
 		},
 		{
 			name: "a list of events with no audit event",

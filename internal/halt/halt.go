@@ -1,6 +1,7 @@
 // Package halt stops the process in the cases where the server stops itself:
-// a write that could not be made durable, committed data that could not be
-// read correctly, and a defect in the DB. Before it stops the process, it
+// a write that could not be made durable, a write or a sync on the disk that
+// did not return in time, committed data that could not be read correctly,
+// and a defect in the DB. Before it stops the process, it
 // writes one error line with the event of the case. Then it ends the process
 // with the exit code 1. When the line is not written within LineLimit, or
 // its write fails, it ends the process with the exit code 4 instead. It does
@@ -30,6 +31,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // LineLimit is the longest time for which Stop waits for the write of the
@@ -115,7 +117,8 @@ func (e *Error) Unwrap() error { return e.err }
 
 // Record returns the line of the case of err: data_corrupted for committed
 // data that could not be read correctly, write_failed for a write that could
-// not be made durable, and bug_detected for any other error, which is a
+// not be made durable, write_stalled for a write or a sync on the disk that
+// did not return in time, and bug_detected for any other error, which is a
 // defect in the DB. The line has the message of err in the field error.
 func Record(err error) events.Record {
 	switch {
@@ -123,6 +126,8 @@ func Record(err error) events.Record {
 		return events.DataCorrupted(err.Error())
 	case errors.Is(err, loglayer.ErrWriteFailed):
 		return events.WriteFailed(err.Error())
+	case errors.Is(err, vfs.ErrStalled):
+		return events.WriteStalled(err.Error())
 	}
 	return events.BugDetected(err.Error())
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // exits records the calls of the exit function of a Halter.
@@ -98,6 +100,10 @@ func TestStopWritesTheLineOfTheCaseAndExitsWith1(t *testing.T) {
 		name:  "a write with an I/O error",
 		err:   fmt.Errorf("write a frame: %w", errors.Join(loglayer.ErrWriteFailed, syscall.ENOSPC)),
 		event: "write_failed",
+	}, {
+		name:  "a write that did not return",
+		err:   &fs.PathError{Op: "sync", Path: "/d/wal/1.wal", Err: fmt.Errorf("%w within 1m0s", vfs.ErrStalled)},
+		event: "write_stalled",
 	}, {
 		name:  "a checksum that does not match",
 		err:   fmt.Errorf("open the WAL: %w", errors.Join(loglayer.ErrDataCorrupted, errors.New("the checksum of the frame payload does not match"))),

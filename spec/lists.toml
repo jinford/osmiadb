@@ -367,6 +367,11 @@ milestone = 2
 
 [[item]]
 kind = 'event'
+name = 'write_stalled'
+milestone = 2
+
+[[item]]
+kind = 'event'
 name = 'bug_detected'
 milestone = 1
 

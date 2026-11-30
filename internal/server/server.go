@@ -59,7 +59,10 @@ func Run(ctx context.Context, d Deps) error {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
-	store, err := openStorage(ctx, vfs.OS{}, d.Config, d.Halt)
+	// A write or a sync on the disk that does not return stops the process.
+	// The call has no caller that could get the error.
+	disk := vfs.NewWatch(vfs.OS{}, func(err error) { _ = d.Halt.Stop(context.Background(), err) })
+	store, err := openStorage(ctx, disk, d.Config, d.Halt)
 	if err != nil {
 		return err
 	}
