@@ -109,6 +109,15 @@ var steps = [][]step{
 		{name: "check that the State Machine recovers from the snapshot and the WAL", check: passed(recoveryPackage, "TestRecoversFromTheSnapshotAndTheWAL")},
 		{name: "check that the leader time does not go back across a clock that goes back and a restart (TX-7)", check: passed(leaderTimePackage, "TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts")},
 		{name: "check that a build skips a field of the encoding that it does not know and builds the same state", check: passed(stateMachinePackage, "TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState")},
+		// The check of the verification harness itself: with a defect of the
+		// test-only build that breaks one invariant, the harness reports a
+		// violation of that invariant under the load of the completion run.
+		{name: "check that the verification harness reports a defect of each invariant", check: passed(harnessPackage,
+			"TestRunFaultsReportsACommitWithoutFsync",       // TX-1
+			"TestRunFaultsReportsEventsWithoutTableChanges", // TX-2
+			"TestRunFaultsReportsALeaderTimeThatGoesBack",   // TX-7
+			"TestRunFaultsReportsAnIgnoredFailedFsync",      // EL-3
+		)},
 		// The completion run of the verification harness. With the flag
 		// -completion, TestCompletionRun runs a new seed with the faults of
 		// the completion size of the harness. The test checks that the
