@@ -89,3 +89,14 @@ var _ StateMachine = (*statemachine.Machine)(nil)
 
 // ErrClosed is the error of a Log Layer after Close.
 var ErrClosed = errors.New("the log layer is closed")
+
+// ErrWriteFailed is in the chain of an error of a Log Layer that could not
+// make a write durable: a sync failed, or a write had an I/O error. The Log
+// Layer cannot tell whether the data reached the disk, and a second sync
+// does not make it sure, so the Log Layer does not try the write again.
+var ErrWriteFailed = errors.New("a write could not be made durable")
+
+// ErrDataCorrupted is in the chain of an error of a Log Layer that could not
+// read committed data correctly: a checksum did not match, or a read had an
+// I/O error. The Log Layer does not skip or repair the data.
+var ErrDataCorrupted = errors.New("committed data could not be read correctly")

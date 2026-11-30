@@ -629,6 +629,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '5758207e5d8c'
+test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenReportsCorruptedData']
 text = '複数トランザクションの「Table 差分＋Stream イベント群＋決着・`SEEK` 操作＋冪等キー＋定義の変更」を束ね、CRC チェックサム付きで 1 回のシーケンシャル `write` と明示的 `fsync` で確定させ、グローバル `LSN` を採番する。非同期フラッシュによる永続性の欠損は許容しない。'
 
 [[item]]
@@ -3270,7 +3271,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '983cd77659a3'
-later = 2
+test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenCutsATornTail']
 text = 'クラッシュで書きかけになった WAL の末尾は、確定していないデータであり、破損として扱わない。'
 
 [[item]]
