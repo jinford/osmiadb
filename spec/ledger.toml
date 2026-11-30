@@ -10608,6 +10608,62 @@ text = '取り直す間隔は、設定項目にしない。'
 file = 'docs/design/security.ja.md'
 section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
 kind = 'list_item'
+hash = '5fbf41200294'
+text = '`jwks_url` のスキームは、`https` でなければならない。ホストがループバックアドレス（`127.0.0.0/8`、`::1`）か `localhost` の場合に限り、`http` も受け付ける。それ以外の URL は、`CREATE TOKEN ISSUER` と `ALTER TOKEN ISSUER` でエラー（`INVALID_VALUE`）とする。TLS のない経路では、途中の誰かが鍵を差し替え、発行元が署名していないトークンを DB に受け付けさせられるためである。ループバックの経路は、ホストの外を通らない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '9eb23b4b68f8'
+text = '`https` の取得では、発行元のサーバー証明書を、OS が信頼する CA で検証する。検証に通らない取得は、失敗とする。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '16d3802043f8'
+text = '1 回の取得は、接続から応答の本文を読み終えるまでで、10 秒で打ち切る。打ち切った取得は、失敗とする。止まった取得が、鍵を待つ処理を止め続けないようにするためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '1fa34a1f2ef8'
+text = '応答の本文は、1 MiB まで読む。それより大きい応答は、残りを読まずに、失敗とする。どんな大きさの応答も、メモリに入れないためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '9c897f64c890'
+text = 'リダイレクトには、従わない。`2xx` 以外の応答は、リダイレクト（`3xx`）を含めて、失敗とする。運用者が指定していないホストから、鍵を取らないためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = 'c89b836cf313'
+text = '本文が JWKS として読めない場合も、失敗とする。失敗した取得は、手元の鍵を変えない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '6519fd5cffd0'
+text = '取得は、発行元を作ったときと、サーバーが起動したときに始め、その後は上の間隔で続ける。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
+hash = '082589e75567'
+text = '高可用性構成では、各ノードが、自分で取得する。リーダーだけが取得すると、新しいリーダーが鍵を持たずに始まり、最初の取得までのすべての JWT が失敗するためである。`jwks_fetch_failing` と `jwks_fetch_recovered` の行は、各ノードが、自分の取得について出す。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '外部の認証基盤が発行する JWT']
+kind = 'list_item'
 hash = 'f9c014dd8907'
 text = 'ロールは、トークンの中の指定した項目から決める。項目の値が配列の場合は、複数のロールの権限を合わせたものになる。'
 
