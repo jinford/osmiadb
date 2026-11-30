@@ -731,6 +731,11 @@ name = '/readyz'
 milestone = 1
 
 [[item]]
+kind = 'endpoint'
+name = '/leaderz'
+milestone = 1
+
+[[item]]
 kind = 'view'
 name = 'system.server'
 milestone = 9

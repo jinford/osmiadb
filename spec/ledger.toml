@@ -1259,8 +1259,8 @@ text = 'Stream 層 | 自作（`.seg` セグメント＋疎索引＋順不同 `AC
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = 'e362e03fd9d3'
-text = 'gRPC と Connect | `buf` ＋ `google.golang.org/protobuf` ＋ `connectrpc.com/connect` ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz` をすべて受けられる（エンドポイントと認証）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、リクエストと応答の上限に、エンコードの余白を足した値に設定する'
+hash = '42a36ee6bc02'
+text = 'gRPC と Connect | `buf` ＋ `google.golang.org/protobuf` ＋ `connectrpc.com/connect` ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz`、`/leaderz` をすべて受けられる（エンドポイントと認証）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、リクエストと応答の上限に、エンコードの余白を足した値に設定する'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -5159,8 +5159,9 @@ text = 'フォロワーにクライアントのリクエストが届いた場合
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'クライアントからの接続']
 kind = 'list_item'
-hash = '4b7d9ae3bba6'
-text = '`/readyz` はリーダーだけが `200` を返し、フォロワーは `503` を返す。通常のロードバランサ配下では、`/readyz` をヘルスチェックに使うことでリーダーへ直接振り分けられる。'
+hash = '6eb7ce542d97'
+later = 26
+text = 'ロードバランサは、`/leaderz` をヘルスチェックに使うと、リーダーへ直接振り分けられる。フォロワーの `/readyz` と `/leaderz` が返すものは、エンドポイントと認証にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -8739,25 +8740,161 @@ text = '`/healthz` | 不要 | プロセスの生存確認（ステータスコ�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
-hash = '360e03708fc7'
-test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
-text = '`/readyz` | 不要 | リクエスト受付可否（受け付けるときは `200`。ステータスコードのみ返す）'
+hash = '3a7631caca28'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus', 'github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '`/readyz` | 不要 | このノードが、構成の一員としてリクエストを受け付けられるか（ステータスコードのみ返す）'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '00f11c7436d9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus', 'github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '`/leaderz` | 不要 | このノードが、リーダーとしてリクエストを受け付けられるか（ステータスコードのみ返す）'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
-hash = '070ad9abb960'
+hash = '35b3edc37a68'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
+text = '`/healthz`、`/readyz`、`/leaderz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'a7b1388fd0f9'
+not_a_rule = 'label'
+text = '3 つのエンドポイントが、サーバーの状態ごとに返すものは、次の表のとおりである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '1e29768b7b71'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '起動中（WAL の再生と、データの移行） | 開いている | `200` | `503` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'ad066dc657b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsServeEverythingOnTheListenPort']
+text = '単一ノードで、リクエストを受け付けている | 開いている | `200` | `200` | `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'ca42fcdcddfd'
+later = 10
+text = '`DISK_FULL` で書き込みを断っている | 開いている | `200` | `200` | リーダーなら `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '2e68038318d5'
 later = 26
-text = 'HA 構成では、`/readyz` で `200` を返すのはリーダーだけである。フォロワーは `503` を返す。'
+text = '高可用性構成のリーダー | 開いている | `200` | `200` | `200`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'b6a81a24f66c'
+later = 26
+text = '高可用性構成の、追いついているフォロワー | 開いている | `200` | `200` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '5802807e6450'
+later = 26
+text = '高可用性構成の、追いついていないフォロワー。クラスタに足されるのを待つノードと、リーダーがいないノードを含む | 開いている | `200` | `503` | `503`'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = '636da013ccfe'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownRefusesNewRequestsOnSIGTERM']
+text = '`SIGTERM` の後 | 閉じている。新しい接続を断る | — | — | —'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'table_row'
+hash = 'c660fadbbb59'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+text = 'サーバーが自分でプロセスを止めた後 | 閉じている | — | — | —'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
-hash = 'c9c35208d14b'
-test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
-text = '`/healthz` と `/readyz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。'
+hash = 'd7dac056f76e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = 'ポートは、WAL の再生の前に開く。プローブが、起動中のサーバーと、動いていないサーバーを見分けられるようにするためである。再生が長いときに、オーケストレータが、復旧の途中のサーバーを止め直すことがない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '942cd7945b7a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestHealthWhileTheServerStarts']
+text = '起動中は、RPC を処理せず、`LEADER_UNAVAILABLE` を返す。`/metrics` は、起動中も答える。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '7bb9a5b09510'
+test = ['github.com/osmiadb/osmia/internal/server.TestServeIsReadyOnlyAfterTheLineOfServerStarted', 'github.com/osmiadb/osmia/test/conformance.TestEndpointsCountLogLinesThatCannotBeWritten']
+text = '`/readyz` が `200` を返すのは、`server_started` の行を書いた後である（`event` の一覧）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'ac20d7d21a01'
+later = 26
+text = '追いついているフォロワーとは、リーダーと通信できていて、リーダーが確定したエントリのうち、まだ適用していないものが 1,000 以下のフォロワーである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '0305d725828a'
+not_a_rule = 'reason'
+text = '`/readyz` は、オーケストレータに「このノードは構成の一員として動いている」ことを伝える。フォロワーが `200` を返さないと、1 台ずつ更新するローリングアップデートが、最初のフォロワーで止まるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '44cb43ebfce1'
+not_a_rule = 'reason'
+text = '`/leaderz` は、リーダーにだけリクエストを送りたいロードバランサのためのものである。公式 SDK は `NOT_LEADER` に従ってリーダーへ切り替えるが、HTTP/JSON のクライアントと、ロードバランサの先のノードに直接つなげないクライアントは、切り替えられないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = '03effcb5b560'
+not_a_rule = 'reason'
+text = '`/readyz` と `/leaderz` は、2 つの別の問い（構成の一員として動いているか、リーダーか）に答えるので、同じことの 2 つのやり方ではない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'エンドポイントと認証']
+kind = 'list_item'
+hash = 'd2bb43c900de'
+later = 10
+text = '`DISK_FULL` の間も、`/readyz` は `200` を返す。読み取りと、空きを作る削除は続けられる。ロードバランサから外すと、書き込みのクライアントは、理由の分かる `DISK_FULL` の代わりに、接続の失敗を受けることになるためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9295,8 +9432,8 @@ text = 'サーバーの設定 | フラグ、環境変数、設定ファイルの
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', '互換性']
 kind = 'table_row'
-hash = '77ee93f7af60'
-text = 'HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz` のパスと、ステータスコードの意味 | —'
+hash = 'a8541aa10822'
+text = 'HTTP のエンドポイント | `/metrics`、`/healthz`、`/readyz`、`/leaderz` のパスと、ステータスコードの意味 | —'
 
 [[item]]
 file = 'docs/design/operations.ja.md'

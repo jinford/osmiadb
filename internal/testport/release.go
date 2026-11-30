@@ -12,6 +12,9 @@ func Start() error { return nil }
 // Fault reports false in the release build.
 func Fault(FaultKind, string) bool { return false }
 
+// Stall does nothing in the release build.
+func Stall(FaultKind, string) {}
+
 // Scene does nothing in the release build.
 func Scene(string) {}
 

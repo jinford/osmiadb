@@ -317,8 +317,20 @@ func startServerWithEnv(t *testing.T, env []string) *osmiaServer {
 // fails the test when the request fails.
 func startServerWithDefect(t *testing.T, defect string) (*osmiaServer, func(req string)) {
 	t.Helper()
+	p, control := startControlled(t, []string{"--in-memory", "--listen", listenAnyPort})
+	control(`{"op":"defect","name":"` + defect + `","on":true}`)
+	control(`{"op":"resume"}`)
+	return awaitServer(t, p), control
+}
+
+// startControlled starts the test-only osmia binary with args, and accepts
+// its control connection. The process waits for the resume request. It
+// returns the process, and a function that sends a request on the control
+// connection and fails the test when the request fails.
+func startControlled(t *testing.T, args []string) (*process, func(req string)) {
+	t.Helper()
 	ln, path := listenControl(t)
-	p := startOsmiaTest(t, []string{"--in-memory", "--listen", listenAnyPort}, []string{controlEnv + "=" + path})
+	p := startOsmiaTest(t, args, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, syscall.EPIPE) {
@@ -342,7 +354,5 @@ func startServerWithDefect(t *testing.T, defect string) (*osmiaServer, func(req 
 			t.Fatalf("%s failed: %v", req, resp["error"])
 		}
 	}
-	control(`{"op":"defect","name":"` + defect + `","on":true}`)
-	control(`{"op":"resume"}`)
-	return awaitServer(t, p), control
+	return p, control
 }

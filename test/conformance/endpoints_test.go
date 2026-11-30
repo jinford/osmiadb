@@ -105,7 +105,7 @@ func TestEndpointsServeEverythingOnTheListenPort(t *testing.T) {
 func TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus(t *testing.T) {
 	parallel(t)
 	s := startServer(t)
-	for _, p := range []string{"/healthz", "/readyz"} {
+	for _, p := range []string{"/healthz", "/readyz", "/leaderz"} {
 		res := endpointsGet(t, s, p)
 		if res.status != http.StatusOK || len(res.body) != 0 {
 			t.Errorf("GET %s without a token = %d with the body %q, want 200 with no body", p, res.status, res.body)
@@ -224,14 +224,14 @@ func TestEndpointsMetricsHaveNoTenantLabel(t *testing.T) {
 	t.Logf("covers endpoint /metrics")
 }
 
-// The server counts the log lines that it cannot write. It answers no request
-// before it tried to write the line of server_started, so the first answer of
-// /metrics has that line in the count.
+// The server counts the log lines that it cannot write. It answers 200 on
+// /readyz only after it tried to write the line of server_started, so the
+// answer of /metrics after that has the line in the count.
 //
 // The other tests wait for the line of server_started before they connect.
-// This test does not: it connects as early as the server accepts a
-// connection. So it also finds a server that answers before it tried to write
-// the line.
+// This test does not: it asks /readyz as early as the server accepts a
+// connection. So it also finds a server that is ready before it tried to
+// write the line.
 func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 	parallel(t)
 	useDefaultAddress(t)
@@ -260,7 +260,15 @@ func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 		}
 	}
 
-	families := endpointsScrape(t, &osmiaServer{addr: defaultAddress})
+	s := &osmiaServer{addr: defaultAddress}
+	for endpointsGet(t, s, "/readyz").status != http.StatusOK {
+		select {
+		case <-p.exited:
+			t.Fatalf("osmia exited with %d before it was ready", p.wait(t))
+		default:
+		}
+	}
+	families := endpointsScrape(t, s)
 	failures := families["osmia_log_write_failures_total"].GetMetric()
 	// The server could not write at least the line of server_started.
 	if len(failures) != 1 || failures[0].GetCounter().GetValue() < 1 {

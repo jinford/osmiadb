@@ -38,6 +38,13 @@ var (
 	faults  = map[faultPoint]bool{}
 	scenes  = map[string]uint64{}
 	defects = map[string]bool{}
+	// released is true after the control connection ended. Then no stall
+	// waits, because the test can no longer turn a fault off. A process has
+	// one control connection, so serve sets it to false when it starts.
+	released bool
+	// changed wakes the stalls when a fault changes, or when the control
+	// connection ends.
+	changed = sync.NewCond(&mu)
 )
 
 // Fault reports whether the test has turned on the fault of the kind at the
@@ -46,6 +53,17 @@ func Fault(kind FaultKind, name string) bool {
 	mu.Lock()
 	defer mu.Unlock()
 	return faults[faultPoint{kind, name}]
+}
+
+// Stall waits while the test has the fault of the kind at the point name
+// on, as a disk or a network that does not answer would. It returns when the
+// test turns the fault off, or when the control connection ends.
+func Stall(kind FaultKind, name string) {
+	mu.Lock()
+	defer mu.Unlock()
+	for faults[faultPoint{kind, name}] && !released {
+		changed.Wait()
+	}
 }
 
 // Scene adds one to the counter of the scene name.
@@ -106,7 +124,9 @@ var errClosed = errors.New("the test closed the connection")
 // It closes resumed after it answers the first resume request. It returns
 // why conn ended.
 func serve(conn io.ReadWriteCloser, resumed chan<- struct{}) (err error) {
+	setReleased(false)
 	defer func() {
+		setReleased(true)
 		if cerr := conn.Close(); cerr != nil {
 			err = errors.Join(err, fmt.Errorf("close the connection: %w", cerr))
 		}
@@ -132,6 +152,14 @@ func serve(conn io.ReadWriteCloser, resumed chan<- struct{}) (err error) {
 		return fmt.Errorf("read a request: %w", err)
 	}
 	return errClosed
+}
+
+// setReleased sets released, and wakes the stalls.
+func setReleased(r bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	released = r
+	changed.Broadcast()
 }
 
 // request is one request on the control connection.
@@ -169,6 +197,7 @@ func handle(b []byte, resume func()) response {
 		mu.Lock()
 		defer mu.Unlock()
 		faults[faultPoint{req.Kind, req.Name}] = req.On
+		changed.Broadcast()
 		return response{}
 	case "defect":
 		if req.Name == "" {

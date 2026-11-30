@@ -3,7 +3,7 @@
 // ports:
 //
 //   - fault injection, which makes the disk, the clock, or the network fail at
-//     a named point,
+//     a named point, or stall there until the test turns the fault off,
 //   - scene counters, which count how many times a named scene happened,
 //   - defect switches, which turn on a named defect on purpose.
 //
