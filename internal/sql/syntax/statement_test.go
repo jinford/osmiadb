@@ -1,0 +1,288 @@
+package syntax
+
+import "testing"
+
+func TestStatements(t *testing.T) {
+	tests := []struct {
+		sql, want string
+	}{
+		// SELECT.
+		{"SELECT * FROM t", "(query (select [*] (from t)))"},
+		{"select * from t;", "(query (select [*] (from t)))"},
+		{"SELECT 1", "(query (select [1]))"},
+		{"SELECT a AS x, t.*, s.t.*, b FROM s.t AS u", "(query (select [a as x, t.*, s.t.*, b] (from (s.t as u))))"},
+		{"SELECT DISTINCT a FROM t WHERE a > 1 GROUP BY a, b HAVING count(*) > 1", "(query (select distinct [a] (from t) (where (> a 1)) (group-by a b) (having (> (call count *) 1))))"},
+		{"SELECT * FROM t ORDER BY a DESC, b ASC, c LIMIT 10 OFFSET ?", "(query (select [*] (from t)) (order-by a desc, b, c) (limit 10) (offset ?0))"},
+		{"SELECT a FROM t LIMIT ?", "(query (select [a] (from t)) (limit ?0))"},
+		{"SELECT a FROM t UNION SELECT b FROM u UNION ALL SELECT c FROM v ORDER BY a", "(query (select [a] (from t)) union (select [b] (from u)) union-all (select [c] (from v)) (order-by a))"},
+		{"WITH x AS (SELECT 1), y AS (SELECT a FROM x) SELECT * FROM y", "(query (with x (query (select [1]))) (with y (query (select [a] (from x)))) (select [*] (from y)))"},
+		{"SELECT * FROM a JOIN b ON a.x = b.x LEFT JOIN c ON c.y = b.y CROSS JOIN d INNER JOIN e ON TRUE", "(query (select [*] (from a (join b (= a.x b.x)) (left-join c (= c.y b.y)) (cross-join d) (join e TRUE))))"},
+		{"SELECT * FROM unnest(tags) AS tag", "(query (select [*] (from (func unnest tags as tag))))"},
+		{"SELECT * FROM dead_letters(email_worker)", "(query (select [*] (from (func dead_letters email_worker))))"},
+		{`SELECT "select" FROM "from"`, `(query (select ["select"] (from "from")))`},
+
+		// INSERT.
+		{"INSERT INTO t VALUES (1, 'a')", "(insert t (values 1 'a'))"},
+		{"INSERT INTO t (a, b) VALUES (1, 2), (?, ?)", "(insert t (columns a b) (values 1 2) (values ?0 ?1))"},
+		{"INSERT INTO s.t (a) SELECT a FROM u", "(insert s.t (columns a) (query (select [a] (from u))))"},
+		{"INSERT INTO t SELECT * FROM u", "(insert t (query (select [*] (from u))))"},
+		{"INSERT INTO t (a) VALUES (1) ON CONFLICT DO NOTHING", "(insert t (columns a) (values 1) (on-conflict nothing))"},
+		{"INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET b = excluded.b, c = 1 WHERE t.c < 5 RETURNING b, *", "(insert t (columns a) (values 1) (on-conflict (a) (set b = excluded.b, c = 1) (where (< t.c 5))) (returning [b, *]))"},
+		{"INSERT INTO t (a) SELECT a FROM u ON CONFLICT (a) DO NOTHING IN BACKGROUND", "(insert t (columns a) (query (select [a] (from u))) (on-conflict (a) nothing) in-background)"},
+
+		// UPDATE.
+		{"UPDATE t SET a = 1", "(update t (set a = 1))"},
+		{"update t set a = a + 1, b = ? where id = ? returning a", "(update t (set a = (+ a 1), b = ?0) (where (= id ?1)) (returning [a]))"},
+		{"UPDATE t SET a = 1 WHERE b IS NULL IN BACKGROUND", "(update t (set a = 1) (where (is-null b)) in-background)"},
+		{"UPDATE t SET a = 1 WHERE b IN (1) IN BACKGROUND", "(update t (set a = 1) (where (in b 1)) in-background)"},
+
+		// DELETE.
+		{"DELETE FROM t", "(delete t)"},
+		{"DELETE FROM s.t WHERE a = 1 RETURNING *", "(delete s.t (where (= a 1)) (returning [*]))"},
+		{"DELETE FROM t WHERE a < NOW() - INTERVAL '90 days' IN BACKGROUND", "(delete t (where (< a (- (call NOW) (INTERVAL '90 days')))) in-background)"},
+		{"DELETE FROM dead_letters(w) WHERE type = 'x' RETURNING id", "(delete (dead-letters w) (where (= type 'x')) (returning [id]))"},
+
+		// CREATE TABLE.
+		{"CREATE TABLE t (id INT64, PRIMARY KEY (id))", "(create-table t (column id INT64) (primary-key (id)))"},
+		{"CREATE TABLE IF NOT EXISTS s.t (a STRING, b BOOL, PRIMARY KEY (a, b))", "(create-table if-not-exists s.t (column a STRING) (column b BOOL) (primary-key (a b)))"},
+		{
+			"CREATE TABLE t (a UUID DEFAULT uuidv7(), n INT64 AUTO_INCREMENT, c STRING AS (body->>'c') STORED, d Nullable(TIMESTAMP), CONSTRAINT pk PRIMARY KEY (a), UNIQUE (n), CONSTRAINT positive CHECK (n > 0)) TENANT BY c",
+			"(create-table t (column a UUID (default (call uuidv7))) (column n INT64 auto-increment) (column c STRING (stored (->> body 'c'))) (column d (NULLABLE TIMESTAMP)) (primary-key pk (a)) (unique (n)) (check positive (> n 0)) (tenant-by c))",
+		},
+		{"CREATE TABLE if (if INT64, PRIMARY KEY (if))", "(create-table if (column if INT64) (primary-key (if)))"},
+
+		// DROP TABLE.
+		{"DROP TABLE t", "(drop-table t)"},
+		{"drop table if exists s.t cascade;", "(drop-table if-exists s.t cascade)"},
+		{"DROP TABLE if", "(drop-table if)"},
+
+		// EXPLAIN.
+		{"EXPLAIN SELECT * FROM t WHERE a = ?", "(explain (query (select [*] (from t) (where (= a ?0)))))"},
+		{"EXPLAIN CREATE INDEX i ON t (a)", "(explain (unparsed CREATE INDEX))"},
+
+		// Comments and white space.
+		{"-- a comment\nSELECT /* one /* inside */ more */ 1 -- the end", "(query (select [1]))"},
+		{"\t\r\n\f\vSELECT\n1\n;\n", "(query (select [1]))"},
+	}
+	for _, tt := range tests {
+		parsed, err := Parse(tt.sql)
+		if err != nil {
+			t.Errorf("Parse(%q): %v", tt.sql, err)
+			continue
+		}
+		if got := dump(parsed.Statement); got != tt.want {
+			t.Errorf("%s:\n got %s\nwant %s", tt.sql, got, tt.want)
+		}
+	}
+}
+
+func TestParams(t *testing.T) {
+	parsed, err := Parse("UPDATE t SET a = ? WHERE b = ? AND c IN (?, ?)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Params != 4 {
+		t.Errorf("Params = %d, want 4", parsed.Params)
+	}
+}
+
+func TestPositions(t *testing.T) {
+	const sql = "SELECT a + ? FROM s.t WHERE \"b\" = 'x'"
+	parsed, err := Parse(sql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parsed.Statement.(*Query)
+	s := q.Selects[0]
+	add := s.Items[0].Expr.(*Binary)
+	where := s.Where.(*Binary)
+	for _, tt := range []struct {
+		node Node
+		want string
+	}{
+		{q, "SELECT"},
+		{add, "a + ?"},
+		{add.R, "?"},
+		{s.From.First, "s.t"},
+		{where.L, `"b"`},
+		{where.R, "'x'"},
+	} {
+		if got := tt.node.Pos(); got < 0 || got+len(tt.want) > len(sql) || sql[got:got+len(tt.want)] != tt.want {
+			t.Errorf("%T at %d, want the offset of %q", tt.node, got, tt.want)
+		}
+	}
+}
+
+func TestStatementErrors(t *testing.T) {
+	tests := []struct {
+		sql     string
+		offset  int
+		message string
+	}{
+		{"", 0, "expected a statement, found the end of the statement"},
+		{";", 0, "expected a statement, found ';'"},
+		{"FOO", 0, "expected a statement, found a name"},
+		{"'secret'", 0, "expected a statement, found a string literal"},
+		{"CREATE FOO", 7, "expected the kind of the statement, found a name"},
+		{"ALTER TOKEN x", 6, "expected the kind of the statement, found a name"},
+		{"SELECT", 6, "expected an expression, found the end of the statement"},
+		{"SELECT * FROM", 13, "expected the name of a table, found the end of the statement"},
+		{"SELECT * FROM t u", 16, "expected the end of the statement, found a name"},
+		{"SELECT * FROM a, b", 15, "expected the end of the statement, found ','"},
+		{"SELECT * FROM a JOIN b", 22, "expected ON, found the end of the statement"},
+		{"SELECT * FROM a CROSS JOIN b ON TRUE", 29, "expected the end of the statement, found a reserved word"},
+		{"SELECT * FROM a RIGHT JOIN b ON TRUE", 16, "expected the end of the statement, found a name"},
+		{"SELECT * FROM t ORDER a", 22, "expected BY, found a name"},
+		{"SELECT a b FROM t", 9, "expected the end of the statement, found a name"},
+		{"SELECT * FROM (SELECT 1)", 14, "expected the name of a table, found '('"},
+		{"WITH x AS (SELECT 1)", 20, "expected SELECT, found the end of the statement"},
+		{"INSERT t VALUES (1)", 7, "expected INTO, found a name"},
+		{"INSERT INTO t (a)", 17, "expected VALUES or a query, found the end of the statement"},
+		{"INSERT INTO t VALUES (1) ON CONFLICT DO SOMETHING", 40, "expected NOTHING or UPDATE, found a name"},
+		{"INSERT INTO t VALUES (1) ON DUPLICATE", 28, "expected CONFLICT, found a name"},
+		{"UPDATE t a = 1", 9, "expected SET, found a name"},
+		{"UPDATE t SET a == 1", 16, "expected an expression, found '='"},
+		{"DELETE t", 7, "expected FROM, found a name"},
+		{"DELETE FROM other(x)", 17, "expected the end of the statement, found '('"},
+		{"CREATE TABLE t (a INT64 DEFAULT 1 AUTO_INCREMENT)", 34, "expected ')', found a name"},
+		{"CREATE TABLE t (a INT64 AS (1))", 30, "expected STORED, found ')'"},
+		{"CREATE TABLE t ()", 16, "expected the name of a column or a constraint, found ')'"},
+		{"CREATE TABLE t (CONSTRAINT c FOREIGN KEY (a))", 29, "expected PRIMARY KEY, UNIQUE, or CHECK, found a name"},
+		{"CREATE TABLE t (PRIMARY (a))", 24, "expected KEY, found '('"},
+		{"CREATE TABLE t (a INT32)", 18, "expected a type, found a name that is not a type"},
+		{"CREATE TABLE t (a INT64) TENANT a", 32, "expected BY, found a name"},
+		{"DROP TABLE", 10, "expected the name of a table, found the end of the statement"},
+		{"DROP TABLE t RESTRICT", 13, "expected the end of the statement, found a name"},
+	}
+	for _, tt := range tests {
+		checkError(t, tt.sql, "SQL_SYNTAX", tt.offset, tt.message)
+	}
+}
+
+func TestMoreThanOneStatement(t *testing.T) {
+	checkError(t, "SELECT 1; SELECT 2", "INVALID_REQUEST", 10, "the text has more than one statement; send each statement in its own step")
+	checkError(t, "SELECT 1;;", "INVALID_REQUEST", 9, "the text has more than one statement; send each statement in its own step")
+	checkError(t, "SELECT 1 SELECT 2", "SQL_SYNTAX", 9, "expected the end of the statement, found a reserved word")
+}
+
+func TestStatementKinds(t *testing.T) {
+	tests := []struct {
+		sql   string
+		kind  StatementKind
+		class Class
+	}{
+		{"SELECT 1", KindSelect, ClassQuery},
+		{"WITH a AS (SELECT 1) SELECT * FROM a", KindSelect, ClassQuery},
+		{"EXPLAIN SELECT 1", KindExplain, ClassQuery},
+		{"INSERT INTO t VALUES (1)", KindInsert, ClassTableDML},
+		{"UPDATE t SET a = 1", KindUpdate, ClassTableDML},
+		{"DELETE FROM t", KindDelete, ClassTableDML},
+		{"TRUNCATE TABLE t", KindTruncateTable, ClassTableDML},
+		{"EMIT INTO s TYPE 'a'", KindEmit, ClassStreamDML},
+		{"CANCEL FROM s NAMED 'n'", KindCancel, ClassStreamDML},
+		{"ACK ?", KindAck, ClassStreamDML},
+		{"NAK ? DELAY INTERVAL '10 minutes'", KindNak, ClassStreamDML},
+		{"TERM ? REASON 'invalid order'", KindTerm, ClassStreamDML},
+		{"REDRIVE CONSUMER w", KindRedriveConsumer, ClassStreamDML},
+		{"DELETE FROM dead_letters(w)", KindDeleteDeadLetters, ClassStreamDML},
+		{"DELETE FROM DEAD_LETTERS(w)", KindDeleteDeadLetters, ClassStreamDML},
+		{"SEEK CONSUMER w TO 1", KindSeekConsumer, ClassStreamDML},
+		{"TRUNCATE STREAM s", KindTruncateStream, ClassStreamDML},
+		{"PURGE TENANT 'a'", KindPurgeTenant, ClassStreamDML},
+		{"CREATE SCHEMA billing", KindCreateSchema, ClassDDL},
+		{"DROP SCHEMA billing CASCADE", KindDropSchema, ClassDDL},
+		{"CREATE TABLE t (a INT64, PRIMARY KEY (a))", KindCreateTable, ClassDDL},
+		{"ALTER TABLE t DROP COLUMN a", KindAlterTable, ClassDDL},
+		{"DROP TABLE t", KindDropTable, ClassDDL},
+		{"CREATE INDEX i ON t (a)", KindCreateIndex, ClassDDL},
+		{"ALTER INDEX i ON t REBUILD", KindAlterIndex, ClassDDL},
+		{"DROP INDEX i ON t", KindDropIndex, ClassDDL},
+		{"CREATE STREAM s", KindCreateStream, ClassDDL},
+		{"ALTER STREAM s SET (max_age = NULL)", KindAlterStream, ClassDDL},
+		{"DROP STREAM IF EXISTS s", KindDropStream, ClassDDL},
+		{"CREATE CONSUMER c ON s", KindCreateConsumer, ClassDDL},
+		{"ALTER CONSUMER c SET (ack_wait = INTERVAL '1 minute')", KindAlterConsumer, ClassDDL},
+		{"DROP CONSUMER c", KindDropConsumer, ClassDDL},
+		{"CREATE ROLE r", KindCreateRole, ClassAuth},
+		{"DROP ROLE r", KindDropRole, ClassAuth},
+		{"GRANT SELECT ON t TO r", KindGrant, ClassAuth},
+		{"REVOKE SELECT ON t FROM r", KindRevoke, ClassAuth},
+		{"CREATE TOKEN app_key FOR ROLE app_server", KindCreateToken, ClassAuth},
+		{"CREATE TOKEN issuer FOR ROLE app_server", KindCreateToken, ClassAuth},
+		{"DROP TOKEN app_key", KindDropToken, ClassAuth},
+		{"DROP TOKEN issuer", KindDropToken, ClassAuth},
+		{"DROP TOKEN issuer;", KindDropToken, ClassAuth},
+		{"CREATE TOKEN ISSUER company_auth (jwks_url = 'x')", KindCreateTokenIssuer, ClassAuth},
+		{"ALTER TOKEN ISSUER company_auth SET (audience = 'x')", KindAlterTokenIssuer, ClassAuth},
+		{"DROP TOKEN ISSUER IF EXISTS company_auth", KindDropTokenIssuer, ClassAuth},
+		{"PAUSE JOB ?", KindPauseJob, ClassControl},
+		{"RESUME JOB ?", KindResumeJob, ClassControl},
+		{"KILL JOB ?", KindKillJob, ClassControl},
+		{"PAUSE CONSUMER c", KindPauseConsumer, ClassControl},
+		{"RESUME CONSUMER c", KindResumeConsumer, ClassControl},
+		{"KILL QUERY ?", KindKillQuery, ClassControl},
+		{"ALTER CLUSTER FINALIZE UPGRADE", KindAlterCluster, ClassControl},
+		{"BEGIN FOR TENANT 'tenant_42'", KindBegin, ClassTxControl},
+		{"commit", KindCommit, ClassTxControl},
+		{"ROLLBACK;", KindRollback, ClassTxControl},
+	}
+	seen := map[StatementKind]bool{}
+	for _, tt := range tests {
+		parsed, err := Parse(tt.sql)
+		if err != nil {
+			t.Errorf("Parse(%q): %v", tt.sql, err)
+			continue
+		}
+		k := parsed.Statement.Kind()
+		if k != tt.kind || k.Class() != tt.class {
+			t.Errorf("Parse(%q) has the kind %s of the class %d, want %s of the class %d", tt.sql, k, k.Class(), tt.kind, tt.class)
+		}
+		seen[k] = true
+	}
+	for _, k := range AllKinds() {
+		if !seen[k] {
+			t.Errorf("no case has the kind %s", k)
+		}
+	}
+}
+
+// TestNodePositions checks that each kind of expression and statement
+// begins at the offset that Pos returns.
+func TestNodePositions(t *testing.T) {
+	for _, sql := range []string{
+		"1", "DATE '2026-01-15'", "?", "a.b", "-a", "NOT a", "a + b", "a AND b", "a IS NULL",
+		"a BETWEEN 1 AND 2", "a IN (1)", "a LIKE 'x'", "CASE WHEN a THEN b END", "CAST(a AS INT64)",
+		"f(a)", "EXISTS (SELECT 1)", "(SELECT 1)", "ARRAY[1]", "a[1]",
+	} {
+		if got := parseExpr(t, sql).Pos(); got != len("SELECT ") {
+			t.Errorf("%s begins at %d, want %d", sql, got, len("SELECT "))
+		}
+	}
+	for _, sql := range []string{
+		"SELECT 1", "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1", "DELETE FROM t",
+		"CREATE TABLE t (a INT64)", "DROP TABLE t", "EXPLAIN SELECT 1", "TRUNCATE TABLE t",
+	} {
+		parsed, err := Parse(sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := parsed.Statement.Pos(); got != 0 {
+			t.Errorf("%s begins at %d, want 0", sql, got)
+		}
+	}
+	parsed, err := Parse("SELECT * FROM s.t JOIN unnest(a) AS u ON TRUE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := parsed.Statement.(*Query).Selects[0].From
+	if from.First.Pos() != 14 || from.Joins[0].Table.Pos() != 23 {
+		t.Errorf("the tables begin at %d and %d, want 14 and 23", from.First.Pos(), from.Joins[0].Table.Pos())
+	}
+	ct, err := Parse("CREATE TABLE t (a Nullable(INT64))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if typ := ct.Statement.(*CreateTable).Columns[0].Type; typ.Pos() != 18 || typ.Elem.Pos() != 27 {
+		t.Errorf("the types begin at %d and %d, want 18 and 27", typ.Pos(), typ.Elem.Pos())
+	}
+}

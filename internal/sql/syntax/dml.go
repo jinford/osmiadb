@@ -1,0 +1,129 @@
+package syntax
+
+// insert parses INSERT.
+func (p *parser) insert() *Insert {
+	ins := &Insert{At: p.advance().pos}
+	p.expectKeyword("INTO")
+	ins.Table = p.objectName("the name of a table")
+	if p.peek().kind == tLParen && !p.startsQuery(1) {
+		ins.Columns = p.identList("the name of a column")
+	}
+	switch {
+	case p.acceptKeyword("VALUES"):
+		for {
+			p.expect(tLParen)
+			p.enter()
+			ins.Values = append(ins.Values, p.exprList())
+			p.leave()
+			p.expect(tRParen)
+			if p.peek().kind != tComma {
+				break
+			}
+			p.advance()
+		}
+	case p.startsQuery(0):
+		ins.Query = p.query()
+	default:
+		p.unexpected("VALUES or a query")
+	}
+	if p.isKeyword("ON") {
+		ins.OnConflict = p.onConflict()
+	}
+	ins.Returning = p.returning()
+	ins.InBackground = p.inBackground()
+	return ins
+}
+
+// onConflict parses ON CONFLICT [(<column>, ...)] DO NOTHING, or ON
+// CONFLICT [(<column>, ...)] DO UPDATE SET ... [WHERE ...].
+func (p *parser) onConflict() *OnConflict {
+	c := &OnConflict{At: p.advance().pos}
+	p.expectKeyword("CONFLICT")
+	if p.peek().kind == tLParen {
+		c.Columns = p.identList("the name of a column")
+	}
+	p.expectKeyword("DO")
+	if p.acceptKeyword("NOTHING") {
+		c.DoNothing = true
+		return c
+	}
+	if !p.acceptKeyword("UPDATE") {
+		p.unexpected("NOTHING or UPDATE")
+	}
+	p.expectKeyword("SET")
+	c.Set = p.assignments()
+	if p.acceptKeyword("WHERE") {
+		c.Where = p.expr()
+	}
+	return c
+}
+
+// assignments parses <column> = <expression>, ...
+func (p *parser) assignments() []*Assignment {
+	var list []*Assignment
+	for {
+		col := p.ident("the name of a column")
+		p.expect(tEq)
+		list = append(list, &Assignment{Column: col, Value: p.expr()})
+		if p.peek().kind != tComma {
+			return list
+		}
+		p.advance()
+	}
+}
+
+// update parses UPDATE.
+func (p *parser) update() *Update {
+	u := &Update{At: p.advance().pos}
+	u.Table = p.objectName("the name of a table")
+	p.expectKeyword("SET")
+	u.Set = p.assignments()
+	if p.acceptKeyword("WHERE") {
+		u.Where = p.expr()
+	}
+	u.Returning = p.returning()
+	u.InBackground = p.inBackground()
+	return u
+}
+
+// delete parses DELETE, from a table or from dead_letters(<consumer>).
+func (p *parser) delete() *Delete {
+	d := &Delete{At: p.advance().pos}
+	p.expectKeyword("FROM")
+	if t := p.peek(); isWord(t, "DEAD_LETTERS") && p.peekAt(1).kind == tLParen {
+		p.advance()
+		p.advance()
+		p.enter()
+		d.DeadLetters = p.expr()
+		p.leave()
+		p.expect(tRParen)
+	} else {
+		d.Table = p.objectName("the name of a table")
+	}
+	if p.acceptKeyword("WHERE") {
+		d.Where = p.expr()
+	}
+	d.Returning = p.returning()
+	d.InBackground = p.inBackground()
+	return d
+}
+
+// returning parses RETURNING <item>, ..., or returns nil when the next token
+// is not RETURNING.
+func (p *parser) returning() []*SelectItem {
+	if !p.acceptKeyword("RETURNING") {
+		return nil
+	}
+	return p.selectItems()
+}
+
+// inBackground parses IN BACKGROUND and returns true, or returns false when
+// the next tokens are not IN BACKGROUND.
+func (p *parser) inBackground() bool {
+	if !p.isKeyword("IN") || !isWord(p.peekAt(1), "BACKGROUND") {
+		return false
+	}
+	p.advance()
+	p.advance()
+	return true
+}

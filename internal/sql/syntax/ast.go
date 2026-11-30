@@ -1,0 +1,685 @@
+package syntax
+
+// Node is a node of the syntax tree.
+type Node interface {
+	// Pos returns the byte offset in the statement where the node begins,
+	// counted from 0.
+	Pos() int
+}
+
+// Ident is a name: an unquoted identifier, or a name in double quotes. The
+// parser keeps the case of a name; only keywords do not depend on case.
+type Ident struct {
+	At     int
+	Name   string
+	Quoted bool
+}
+
+// Pos returns the offset of the name.
+func (n *Ident) Pos() int { return n.At }
+
+// ObjectName is the name of an object, with an optional namespace.
+type ObjectName struct {
+	// Schema is nil when the statement does not name the namespace.
+	Schema *Ident
+	Name   *Ident
+}
+
+// Pos returns the offset of the name.
+func (n *ObjectName) Pos() int {
+	if n.Schema != nil {
+		return n.Schema.At
+	}
+	return n.Name.At
+}
+
+// Expr is an expression.
+type Expr interface {
+	Node
+	expr()
+}
+
+// LiteralKind is the kind of a literal.
+type LiteralKind uint8
+
+// The kinds of literals.
+const (
+	// LiteralInt is digits with no fraction and no exponent.
+	LiteralInt LiteralKind = iota + 1
+	// LiteralDecimal is digits with a fraction and no exponent.
+	LiteralDecimal
+	// LiteralFloat is digits with an exponent.
+	LiteralFloat
+	// LiteralString is text in single quotes.
+	LiteralString
+	// LiteralBytes is X'...'.
+	LiteralBytes
+	// LiteralBool is TRUE or FALSE.
+	LiteralBool
+	// LiteralNull is NULL.
+	LiteralNull
+)
+
+// Literal is a constant that the statement writes.
+type Literal struct {
+	At   int
+	Kind LiteralKind
+	// Text is the text of a number as the statement writes it, the value of
+	// a string, the hexadecimal digits of bytes, "TRUE" or "FALSE" for a
+	// boolean, and empty for NULL. The parser checks neither the range of a
+	// number nor the digits of bytes.
+	Text string
+}
+
+// TypedLiteral is a string literal after the name of a type, such as
+// DATE '2026-01-15'. The parser does not check the text.
+type TypedLiteral struct {
+	At   int
+	Type TypeKind
+	Text string
+}
+
+// Param is a parameter, written '?'.
+type Param struct {
+	At int
+	// Index is the position of the parameter among the parameters of the
+	// statement, counted from 0.
+	Index int
+}
+
+// ColumnRef refers to a column. Parts has one to three names: a column, a
+// table and a column, or a namespace, a table, and a column.
+type ColumnRef struct {
+	Parts []*Ident
+}
+
+// UnaryOp is an operator with one operand.
+type UnaryOp uint8
+
+// The operators with one operand.
+const (
+	OpNeg UnaryOp = iota + 1
+	OpNot
+)
+
+// Unary applies an operator with one operand.
+type Unary struct {
+	At int
+	Op UnaryOp
+	X  Expr
+}
+
+// BinaryOp is an operator with two operands.
+type BinaryOp uint8
+
+// The operators with two operands.
+const (
+	OpAdd BinaryOp = iota + 1
+	OpSub
+	OpMul
+	OpDiv
+	OpMod
+	OpEq
+	OpNe
+	OpLt
+	OpLe
+	OpGt
+	OpGe
+	// OpDistinct is IS DISTINCT FROM.
+	OpDistinct
+	// OpNotDistinct is IS NOT DISTINCT FROM.
+	OpNotDistinct
+	// OpJSON is '->'.
+	OpJSON
+	// OpJSONText is '->>'.
+	OpJSONText
+)
+
+// Binary applies an operator with two operands. At is the offset of the
+// operator.
+type Binary struct {
+	At   int
+	Op   BinaryOp
+	L, R Expr
+}
+
+// ChainOp is an operator that the parser keeps as one node for a chain of
+// operands: a AND b AND c is one node with three operands.
+type ChainOp uint8
+
+// The operators of chains.
+const (
+	OpAnd ChainOp = iota + 1
+	OpOr
+	OpConcat
+)
+
+// Chain applies one operator to two or more operands, from left to right.
+type Chain struct {
+	Op    ChainOp
+	Terms []Expr
+}
+
+// IsNull is X IS [NOT] NULL. At is the offset of IS.
+type IsNull struct {
+	At  int
+	X   Expr
+	Not bool
+}
+
+// Between is X [NOT] BETWEEN Low AND High. At is the offset of BETWEEN, or
+// of NOT before it.
+type Between struct {
+	At        int
+	X         Expr
+	Not       bool
+	Low, High Expr
+}
+
+// In is X [NOT] IN (...). It has either a list or a subquery. At is the
+// offset of IN, or of NOT before it.
+type In struct {
+	At    int
+	X     Expr
+	Not   bool
+	List  []Expr
+	Query *Query
+}
+
+// Like is X [NOT] LIKE Pattern [ESCAPE Escape]. At is the offset of LIKE, or
+// of NOT before it.
+type Like struct {
+	At      int
+	X       Expr
+	Not     bool
+	Pattern Expr
+	// Escape is nil when the expression has no ESCAPE.
+	Escape Expr
+}
+
+// Case is CASE [Operand] WHEN ... THEN ... [ELSE Else] END.
+type Case struct {
+	At int
+	// Operand is nil in the form CASE WHEN <condition>.
+	Operand Expr
+	Whens   []*When
+	// Else is nil when the expression has no ELSE.
+	Else Expr
+}
+
+// When is one branch of a CASE.
+type When struct {
+	Cond, Then Expr
+}
+
+// Cast is CAST(X AS Type).
+type Cast struct {
+	At   int
+	X    Expr
+	Type *Type
+}
+
+// Call calls a function. The parser does not check the name.
+type Call struct {
+	Name *Ident
+	// Star says that the argument is '*', as in count(*).
+	Star bool
+	// Distinct says that the arguments follow DISTINCT, as in
+	// count(DISTINCT x).
+	Distinct bool
+	Args     []Expr
+}
+
+// Exists is EXISTS (subquery).
+type Exists struct {
+	At    int
+	Query *Query
+}
+
+// Subquery is a query in parentheses that gives one value.
+type Subquery struct {
+	At    int
+	Query *Query
+}
+
+// ArrayLit is ARRAY[...].
+type ArrayLit struct {
+	At    int
+	Elems []Expr
+}
+
+// Index is X[Index], an element of an array. At is the offset of '['.
+type Index struct {
+	At    int
+	X     Expr
+	Index Expr
+}
+
+// Pos returns the offset of the literal.
+func (n *Literal) Pos() int { return n.At }
+
+// Pos returns the offset of the name of the type.
+func (n *TypedLiteral) Pos() int { return n.At }
+
+// Pos returns the offset of '?'.
+func (n *Param) Pos() int { return n.At }
+
+// Pos returns the offset of the first name.
+func (n *ColumnRef) Pos() int { return n.Parts[0].At }
+
+// Pos returns the offset of the operator.
+func (n *Unary) Pos() int { return n.At }
+
+// Pos returns the offset of the left operand.
+func (n *Binary) Pos() int { return n.L.Pos() }
+
+// Pos returns the offset of the first operand.
+func (n *Chain) Pos() int { return n.Terms[0].Pos() }
+
+// Pos returns the offset of the operand.
+func (n *IsNull) Pos() int { return n.X.Pos() }
+
+// Pos returns the offset of the operand.
+func (n *Between) Pos() int { return n.X.Pos() }
+
+// Pos returns the offset of the operand.
+func (n *In) Pos() int { return n.X.Pos() }
+
+// Pos returns the offset of the operand.
+func (n *Like) Pos() int { return n.X.Pos() }
+
+// Pos returns the offset of CASE.
+func (n *Case) Pos() int { return n.At }
+
+// Pos returns the offset of CAST.
+func (n *Cast) Pos() int { return n.At }
+
+// Pos returns the offset of the name of the function.
+func (n *Call) Pos() int { return n.Name.At }
+
+// Pos returns the offset of EXISTS.
+func (n *Exists) Pos() int { return n.At }
+
+// Pos returns the offset of '('.
+func (n *Subquery) Pos() int { return n.At }
+
+// Pos returns the offset of ARRAY.
+func (n *ArrayLit) Pos() int { return n.At }
+
+// Pos returns the offset of the array.
+func (n *Index) Pos() int { return n.X.Pos() }
+
+func (*Literal) expr()      {}
+func (*TypedLiteral) expr() {}
+func (*Param) expr()        {}
+func (*ColumnRef) expr()    {}
+func (*Unary) expr()        {}
+func (*Binary) expr()       {}
+func (*Chain) expr()        {}
+func (*IsNull) expr()       {}
+func (*Between) expr()      {}
+func (*In) expr()           {}
+func (*Like) expr()         {}
+func (*Case) expr()         {}
+func (*Cast) expr()         {}
+func (*Call) expr()         {}
+func (*Exists) expr()       {}
+func (*Subquery) expr()     {}
+func (*ArrayLit) expr()     {}
+func (*Index) expr()        {}
+
+// TypeKind is the kind of a type.
+type TypeKind uint8
+
+// The kinds of types.
+const (
+	TypeBool TypeKind = iota + 1
+	TypeInt64
+	TypeUint64
+	TypeDecimal
+	TypeFloat64
+	TypeString
+	TypeBytes
+	TypeUUID
+	TypeTimestamp
+	TypeDate
+	TypeInterval
+	TypeJSON
+	TypeArray
+	TypeNullable
+)
+
+// typeNames are the names of the types, in upper case. The name of a type
+// does not depend on case.
+var typeNames = map[string]TypeKind{
+	"BOOL":      TypeBool,
+	"INT64":     TypeInt64,
+	"UINT64":    TypeUint64,
+	"DECIMAL":   TypeDecimal,
+	"FLOAT64":   TypeFloat64,
+	"STRING":    TypeString,
+	"BYTES":     TypeBytes,
+	"UUID":      TypeUUID,
+	"TIMESTAMP": TypeTimestamp,
+	"DATE":      TypeDate,
+	"INTERVAL":  TypeInterval,
+	"JSON":      TypeJSON,
+	"ARRAY":     TypeArray,
+	"NULLABLE":  TypeNullable,
+}
+
+// Type is a type that a statement writes.
+type Type struct {
+	At   int
+	Kind TypeKind
+	// Precision and Scale are the integer literals of DECIMAL(p, s). The
+	// parser does not check their range.
+	Precision, Scale *Literal
+	// TimeZone is the string literal of TIMESTAMP('<tz>'), and nil when the
+	// type has no argument.
+	TimeZone *Literal
+	// Elem is the type in Array(T) and Nullable(T).
+	Elem *Type
+}
+
+// Pos returns the offset of the name of the type.
+func (n *Type) Pos() int { return n.At }
+
+// Statement is a statement.
+type Statement interface {
+	Node
+	// Kind returns the kind of the statement.
+	Kind() StatementKind
+}
+
+// Query is a query: SELECT, with an optional WITH, UNION, ORDER BY, LIMIT,
+// and OFFSET. It is the statement SELECT, and also the query in a
+// subquery, in WITH, and in INSERT ... SELECT.
+type Query struct {
+	At   int
+	With []*CTE
+	// Selects has the SELECT parts in order. Unions has one item for each
+	// SELECT after the first: Unions[i] joins Selects[i+1] to the result
+	// before it.
+	Selects []*Select
+	Unions  []Union
+	OrderBy []*OrderItem
+	// Limit and Offset are nil when the query has no LIMIT or no OFFSET.
+	Limit, Offset Expr
+}
+
+// Union says how UNION joins two parts of a query.
+type Union struct {
+	At int
+	// All says UNION ALL.
+	All bool
+}
+
+// CTE is one query of WITH.
+type CTE struct {
+	Name  *Ident
+	Query *Query
+}
+
+// Select is one SELECT ... FROM ... WHERE ... GROUP BY ... HAVING part of a
+// query.
+type Select struct {
+	At       int
+	Distinct bool
+	Items    []*SelectItem
+	// From is nil when the SELECT has no FROM.
+	From *From
+	// Where and Having are nil when the SELECT does not have them.
+	Where   Expr
+	GroupBy []Expr
+	Having  Expr
+}
+
+// SelectItem is one item of the list of a SELECT or of RETURNING. It is
+// '*', <table>.*, or an expression with an optional name.
+type SelectItem struct {
+	At int
+	// Star says '*' alone. Table is set with Star for <table>.*.
+	Star  bool
+	Table *ObjectName
+	Expr  Expr
+	// Alias is nil when the item has no AS.
+	Alias *Ident
+}
+
+// From is the list of tables that a SELECT reads. The joins are a list
+// rather than a tree, so that a walk over a long chain of joins is a loop.
+type From struct {
+	First TableRef
+	Joins []*Join
+}
+
+// JoinKind is the kind of a join.
+type JoinKind uint8
+
+// The kinds of joins.
+const (
+	// JoinInner is JOIN or INNER JOIN.
+	JoinInner JoinKind = iota + 1
+	JoinLeft
+	JoinCross
+)
+
+// Join joins a table to the tables before it.
+type Join struct {
+	At    int
+	Kind  JoinKind
+	Table TableRef
+	// On is nil for CROSS JOIN.
+	On Expr
+}
+
+// TableRef is a table that a statement reads: a table by its name, or a
+// function that returns a table.
+type TableRef interface {
+	Node
+	tableRef()
+}
+
+// TableName is a table, a stream, or a query of WITH by its name.
+type TableName struct {
+	Name *ObjectName
+	// Alias is nil when the statement does not give one with AS.
+	Alias *Ident
+}
+
+// TableFunc is a function in FROM, such as unnest(arr).
+type TableFunc struct {
+	Name  *Ident
+	Args  []Expr
+	Alias *Ident
+}
+
+// Pos returns the offset of the name.
+func (n *TableName) Pos() int { return n.Name.Pos() }
+
+// Pos returns the offset of the name of the function.
+func (n *TableFunc) Pos() int { return n.Name.At }
+
+func (*TableName) tableRef() {}
+func (*TableFunc) tableRef() {}
+
+// OrderItem is one item of ORDER BY.
+type OrderItem struct {
+	Expr Expr
+	Desc bool
+}
+
+// Insert is INSERT.
+type Insert struct {
+	At    int
+	Table *ObjectName
+	// Columns is nil when the statement gives no list of columns.
+	Columns []*Ident
+	// The statement has either Values or Query.
+	Values     [][]Expr
+	Query      *Query
+	OnConflict *OnConflict
+	// Returning is nil when the statement has no RETURNING.
+	Returning    []*SelectItem
+	InBackground bool
+}
+
+// OnConflict is the ON CONFLICT part of INSERT.
+type OnConflict struct {
+	At int
+	// Columns is nil when the statement gives no columns.
+	Columns []*Ident
+	// DoNothing says DO NOTHING. Otherwise the statement says DO UPDATE SET.
+	DoNothing bool
+	Set       []*Assignment
+	Where     Expr
+}
+
+// Assignment is <column> = <expression> in SET.
+type Assignment struct {
+	Column *Ident
+	Value  Expr
+}
+
+// Update is UPDATE.
+type Update struct {
+	At           int
+	Table        *ObjectName
+	Set          []*Assignment
+	Where        Expr
+	Returning    []*SelectItem
+	InBackground bool
+}
+
+// Delete is DELETE, from a table or from dead_letters(<consumer>).
+type Delete struct {
+	At int
+	// The statement has either Table or DeadLetters.
+	Table *ObjectName
+	// DeadLetters is the argument of dead_letters().
+	DeadLetters  Expr
+	Where        Expr
+	Returning    []*SelectItem
+	InBackground bool
+}
+
+// CreateTable is CREATE TABLE.
+type CreateTable struct {
+	At          int
+	IfNotExists bool
+	Name        *ObjectName
+	Columns     []*ColumnDef
+	Constraints []*Constraint
+	// TenantBy is nil when the statement has no TENANT BY.
+	TenantBy *Ident
+}
+
+// ColumnDef defines a column. It has at most one of Default,
+// AutoIncrement, and Generated.
+type ColumnDef struct {
+	Name          *Ident
+	Type          *Type
+	Default       Expr
+	AutoIncrement bool
+	// Generated is the expression of AS (...) STORED.
+	Generated Expr
+}
+
+// ConstraintKind is the kind of a constraint.
+type ConstraintKind uint8
+
+// The kinds of constraints.
+const (
+	ConstraintPrimaryKey ConstraintKind = iota + 1
+	ConstraintUnique
+	ConstraintCheck
+)
+
+// Constraint defines a constraint of a table.
+type Constraint struct {
+	At int
+	// Name is nil when the statement has no CONSTRAINT <name>.
+	Name *Ident
+	Kind ConstraintKind
+	// Columns has the columns of a primary key or of a unique constraint.
+	Columns []*Ident
+	// Check is the condition of a CHECK constraint.
+	Check Expr
+}
+
+// DropTable is DROP TABLE.
+type DropTable struct {
+	At       int
+	IfExists bool
+	Name     *ObjectName
+	Cascade  bool
+}
+
+// Explain is EXPLAIN <statement>.
+type Explain struct {
+	At        int
+	Statement Statement
+}
+
+// Unparsed is a statement that the parser recognizes by its first keywords
+// and does not parse further. Its kind is never one of the kinds that the
+// parser parses.
+type Unparsed struct {
+	At   int
+	kind StatementKind
+}
+
+// Pos returns the offset of the query.
+func (n *Query) Pos() int { return n.At }
+
+// Pos returns the offset of INSERT.
+func (n *Insert) Pos() int { return n.At }
+
+// Pos returns the offset of UPDATE.
+func (n *Update) Pos() int { return n.At }
+
+// Pos returns the offset of DELETE.
+func (n *Delete) Pos() int { return n.At }
+
+// Pos returns the offset of CREATE.
+func (n *CreateTable) Pos() int { return n.At }
+
+// Pos returns the offset of DROP.
+func (n *DropTable) Pos() int { return n.At }
+
+// Pos returns the offset of EXPLAIN.
+func (n *Explain) Pos() int { return n.At }
+
+// Pos returns the offset of the first keyword.
+func (n *Unparsed) Pos() int { return n.At }
+
+// Kind returns KindSelect.
+func (*Query) Kind() StatementKind { return KindSelect }
+
+// Kind returns KindInsert.
+func (*Insert) Kind() StatementKind { return KindInsert }
+
+// Kind returns KindUpdate.
+func (*Update) Kind() StatementKind { return KindUpdate }
+
+// Kind returns KindDelete, or KindDeleteDeadLetters for a delete from
+// dead_letters().
+func (n *Delete) Kind() StatementKind {
+	if n.DeadLetters != nil {
+		return KindDeleteDeadLetters
+	}
+	return KindDelete
+}
+
+// Kind returns KindCreateTable.
+func (*CreateTable) Kind() StatementKind { return KindCreateTable }
+
+// Kind returns KindDropTable.
+func (*DropTable) Kind() StatementKind { return KindDropTable }
+
+// Kind returns KindExplain.
+func (*Explain) Kind() StatementKind { return KindExplain }
+
+// Kind returns the kind that the first keywords name.
+func (n *Unparsed) Kind() StatementKind { return n.kind }

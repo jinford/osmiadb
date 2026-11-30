@@ -1,0 +1,363 @@
+// Package syntax parses one SQL statement into a syntax tree.
+//
+// The parser is a hand-written lexer, recursive descent for the statements,
+// and a Pratt parser for the expressions. It covers the whole grammar of
+// SELECT, INSERT, UPDATE, DELETE, CREATE TABLE, DROP TABLE, and EXPLAIN. It
+// recognizes every other statement by its first keywords, and returns it as
+// an Unparsed statement of its kind, so that the caller can refuse it by its
+// kind and its class.
+//
+// The parser checks the grammar only. It does not check names, types,
+// the names of functions, or the range of a value.
+//
+// An error names the kind of a token, and never its text, because the text
+// can hold a data value. The offset of the error lets a client point at the
+// place in its own copy of the statement.
+package syntax
+
+import (
+	"fmt"
+	"strconv"
+	"unicode/utf8"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+)
+
+// Parsed is a parsed statement.
+type Parsed struct {
+	Statement Statement
+	// Params is the number of parameters ('?') in the statement.
+	Params int
+}
+
+// Error is an error in a statement.
+type Error struct {
+	reason reasons.Error
+	// offset is the byte offset of the error in the statement, or -1 when
+	// the error has no position.
+	offset  int
+	message string
+}
+
+// Error returns the message.
+func (e *Error) Error() string { return e.message }
+
+// Reason returns the error of the list: SQL_SYNTAX, INVALID_REQUEST, or
+// INVALID_VALUE.
+func (e *Error) Reason() reasons.Error { return e.reason }
+
+// Offset returns the byte offset of the error in the statement, counted from
+// 0, and true. It returns false when the error has no position.
+func (e *Error) Offset() (int, bool) { return e.offset, e.offset >= 0 }
+
+// DBError returns the error that the server sends, with the fields of the
+// metadata that the caller adds, such as the number of the statement. An
+// error with a position has the field sqlOffset.
+func (e *Error) DBError(fields ...dberr.FieldValue) *dberr.Error {
+	if e.offset >= 0 {
+		//msgcheck:allow the value is the decimal digits of an offset in the statement
+		fields = append(fields, dberr.Field(reasons.MetadataSqlOffset, strconv.Itoa(e.offset)))
+	}
+	//msgcheck:allow the parser builds the message from constants, kinds of tokens, limits, and sizes, and never from the text of the statement
+	return dberr.New(e.reason, e.message, fields...)
+}
+
+// Parse parses one statement. The statement can end with ';'. The error is
+// nil or an *Error.
+func Parse(sql string) (parsed *Parsed, err *Error) {
+	p := &parser{lex: lexer{src: sql}}
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*Error)
+			if !ok {
+				panic(r)
+			}
+			parsed, err = nil, e
+		}
+	}()
+	if at, ok := invalidUTF8(sql); ok {
+		fail(at, "the statement has a byte that is not valid UTF-8")
+	}
+	s := p.statement()
+	if p.peek().kind == tSemicolon {
+		p.advance()
+		if p.peek().kind != tEOF {
+			panic(&Error{reason: reasons.InvalidRequest, offset: p.peek().pos, message: "the text has more than one statement; send each statement in its own step"})
+		}
+	}
+	if p.peek().kind != tEOF {
+		p.unexpected("the end of the statement")
+	}
+	return &Parsed{Statement: s, Params: p.params}, nil
+}
+
+// invalidUTF8 returns the offset of the first byte of s that is not valid
+// UTF-8, and true. It returns false when s is valid UTF-8.
+func invalidUTF8(s string) (int, bool) {
+	if utf8.ValidString(s) {
+		return 0, false
+	}
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			return i, true
+		}
+		i += size
+	}
+	return 0, false
+}
+
+// fail stops the parse with a syntax error at the offset at.
+func fail(at int, msg string) {
+	panic(&Error{reason: reasons.SqlSyntax, offset: at, message: msg})
+}
+
+// parser parses one statement.
+type parser struct {
+	lex lexer
+	// ahead holds the tokens that peek read and advance did not consume.
+	ahead []token
+	// params counts the parameters.
+	params int
+	// depth is the level of nesting at the current place.
+	depth int
+}
+
+// peek returns the next token without consuming it.
+func (p *parser) peek() token { return p.peekAt(0) }
+
+// peekAt returns the token i places after the next token, without consuming
+// any token.
+func (p *parser) peekAt(i int) token {
+	for len(p.ahead) <= i {
+		p.ahead = append(p.ahead, p.lex.next())
+	}
+	return p.ahead[i]
+}
+
+// advance consumes the next token and returns it.
+func (p *parser) advance() token {
+	t := p.peek()
+	p.ahead = p.ahead[:copy(p.ahead, p.ahead[1:])]
+	return t
+}
+
+// unexpected stops the parse at the next token. want says what the grammar
+// expects at that place.
+func (p *parser) unexpected(want string) {
+	t := p.peek()
+	fail(t.pos, fmt.Sprintf("expected %s, found %s", want, t.kind))
+}
+
+// expect consumes a token of the kind k, or stops the parse.
+func (p *parser) expect(k tokenKind) token {
+	if p.peek().kind != k {
+		p.unexpected(k.String())
+	}
+	return p.advance()
+}
+
+// isKeyword says whether the next token is the reserved word w.
+func (p *parser) isKeyword(w string) bool { return isKeyword(p.peek(), w) }
+
+func isKeyword(t token, w string) bool { return t.kind == tKeyword && t.text == w }
+
+// isWord says whether the token t is the keyword w: a reserved word, or an
+// unquoted identifier that spells w in any case.
+func isWord(t token, w string) bool {
+	if t.kind == tIdent {
+		return equalFold(t.text, w)
+	}
+	return t.kind == tKeyword && t.text == w
+}
+
+// acceptKeyword consumes the keyword w and returns true, or returns false
+// and consumes nothing.
+func (p *parser) acceptKeyword(w string) bool {
+	if !isWord(p.peek(), w) {
+		return false
+	}
+	p.advance()
+	return true
+}
+
+// expectKeyword consumes the keyword w and returns its offset, or stops the
+// parse.
+func (p *parser) expectKeyword(w string) int {
+	if !isWord(p.peek(), w) {
+		p.unexpected(w)
+	}
+	return p.advance().pos
+}
+
+// enter adds a level of nesting. Each call has a call of leave after it.
+func (p *parser) enter() { p.depth++ }
+
+// leave removes the level that enter added.
+func (p *parser) leave() { p.depth-- }
+
+// ident consumes a name: an unquoted identifier that is not a reserved word,
+// or a quoted name.
+func (p *parser) ident(want string) *Ident {
+	t := p.peek()
+	if !isName(t) {
+		p.unexpected(want)
+	}
+	p.advance()
+	return &Ident{At: t.pos, Name: t.text, Quoted: t.kind == tQuotedIdent}
+}
+
+// identList consumes '(' <name>, ... ')'.
+func (p *parser) identList(want string) []*Ident {
+	p.expect(tLParen)
+	var list []*Ident
+	for {
+		list = append(list, p.ident(want))
+		if p.peek().kind != tComma {
+			break
+		}
+		p.advance()
+	}
+	p.expect(tRParen)
+	return list
+}
+
+// objectName consumes the name of an object, with an optional namespace.
+func (p *parser) objectName(want string) *ObjectName {
+	first := p.ident(want)
+	if p.peek().kind != tDot {
+		return &ObjectName{Name: first}
+	}
+	p.advance()
+	return &ObjectName{Schema: first, Name: p.ident(want)}
+}
+
+// alias consumes AS <name> and returns the name, or returns nil when the
+// next token is not AS.
+func (p *parser) alias() *Ident {
+	if !p.isKeyword("AS") {
+		return nil
+	}
+	p.advance()
+	return p.ident("a name after AS")
+}
+
+// statement parses a statement.
+func (p *parser) statement() Statement {
+	t := p.peek()
+	switch {
+	case isKeyword(t, "SELECT") || isKeyword(t, "WITH"):
+		return p.query()
+	case isWord(t, "EXPLAIN"):
+		p.advance()
+		p.enter()
+		defer p.leave()
+		return &Explain{At: t.pos, Statement: p.statement()}
+	case isWord(t, "INSERT"):
+		return p.insert()
+	case isWord(t, "UPDATE"):
+		return p.update()
+	case isWord(t, "DELETE"):
+		return p.delete()
+	case isWord(t, "CREATE") && isWord(p.peekAt(1), "TABLE"):
+		return p.createTable()
+	case isWord(t, "DROP") && isWord(p.peekAt(1), "TABLE"):
+		return p.dropTable()
+	}
+	if k, ok := p.otherKind(); ok {
+		// The rest of the statement is not parsed, only split into tokens
+		// up to its end.
+		for k := p.peek().kind; k != tEOF && k != tSemicolon; k = p.peek().kind {
+			p.advance()
+		}
+		return &Unparsed{At: t.pos, kind: k}
+	}
+	if t.kind == tIdent || t.kind == tKeyword {
+		// The first keyword alone names a statement, but the keyword
+		// after it does not.
+		if _, ok := starts[upperASCII(t.text)]; ok {
+			t = p.peekAt(1)
+			fail(t.pos, fmt.Sprintf("expected the kind of the statement, found %s", t.kind))
+		}
+	}
+	p.unexpected("a statement")
+	return nil
+}
+
+// otherKind returns the kind of a statement that the parser does not parse
+// further, by its first keywords.
+func (p *parser) otherKind() (StatementKind, bool) {
+	t := p.peek()
+	if t.kind != tIdent && t.kind != tKeyword {
+		return 0, false
+	}
+	second, ok := starts[upperASCII(t.text)]
+	if !ok {
+		return 0, false
+	}
+	if k, ok := second[""]; ok {
+		return k, true
+	}
+	t2 := p.peekAt(1)
+	if t2.kind != tIdent && t2.kind != tKeyword {
+		return 0, false
+	}
+	k, ok := second[upperASCII(t2.text)]
+	if !ok {
+		return 0, false
+	}
+	// TOKEN ISSUER is a kind of object of its own. CREATE TOKEN and DROP
+	// TOKEN name a token, which can itself be named "issuer": the word
+	// after the name tells the two apart.
+	// The other kinds take the path after the switch.
+	//exhaustive:ignore
+	switch k {
+	case KindAlterTokenIssuer:
+		if !isWord(p.peekAt(2), "ISSUER") {
+			return 0, false
+		}
+	case KindCreateToken, KindDropToken:
+		if isWord(p.peekAt(2), "ISSUER") && !isKeyword(p.peekAt(3), "FOR") && p.peekAt(3).kind != tEOF && p.peekAt(3).kind != tSemicolon {
+			if k == KindCreateToken {
+				return KindCreateTokenIssuer, true
+			}
+			return KindDropTokenIssuer, true
+		}
+	}
+	return k, true
+}
+
+// upperASCII returns s with the ASCII letters in upper case.
+func upperASCII(s string) string {
+	for i := range len(s) {
+		if 'a' <= s[i] && s[i] <= 'z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if 'a' <= b[j] && b[j] <= 'z' {
+					b[j] -= 'a' - 'A'
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+// equalFold says whether s spells the upper-case ASCII keyword w in any
+// case.
+func equalFold(s, w string) bool {
+	if len(s) != len(w) {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if 'a' <= c && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c != w[i] {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,392 @@
+package syntax
+
+import (
+	"fmt"
+	"strings"
+)
+
+// dump writes a node as an S-expression, so that a test can compare a tree
+// with one line of text.
+func dump(n any) string {
+	var b strings.Builder
+	dumpTo(&b, n)
+	return b.String()
+}
+
+func dumpTo(b *strings.Builder, n any) {
+	w := func(format string, args ...any) { fmt.Fprintf(b, format, args...) }
+	list := func(name string, items ...any) {
+		w("(%s", name)
+		for _, it := range items {
+			b.WriteByte(' ')
+			dumpTo(b, it)
+		}
+		b.WriteByte(')')
+	}
+	switch n := n.(type) {
+	case nil:
+		w("nil")
+	case string:
+		w("%s", n)
+	case *Ident:
+		if n.Quoted {
+			w("%q", n.Name)
+		} else {
+			w("%s", n.Name)
+		}
+	case *ObjectName:
+		if n.Schema != nil {
+			dumpTo(b, n.Schema)
+			b.WriteByte('.')
+		}
+		dumpTo(b, n.Name)
+	case *Literal:
+		switch n.Kind {
+		case LiteralString:
+			w("'%s'", n.Text)
+		case LiteralBytes:
+			w("x'%s'", n.Text)
+		case LiteralNull:
+			w("NULL")
+		case LiteralInt, LiteralDecimal, LiteralFloat, LiteralBool:
+			w("%s", n.Text)
+		}
+	case *TypedLiteral:
+		w("(%s '%s')", typeName(n.Type), n.Text)
+	case *Param:
+		w("?%d", n.Index)
+	case *ColumnRef:
+		for i, part := range n.Parts {
+			if i > 0 {
+				b.WriteByte('.')
+			}
+			dumpTo(b, part)
+		}
+	case *Unary:
+		list(map[UnaryOp]string{OpNeg: "neg", OpNot: "not"}[n.Op], n.X)
+	case *Binary:
+		list(binaryNames[n.Op], n.L, n.R)
+	case *Chain:
+		items := make([]any, len(n.Terms))
+		for i, t := range n.Terms {
+			items[i] = t
+		}
+		list(map[ChainOp]string{OpAnd: "and", OpOr: "or", OpConcat: "||"}[n.Op], items...)
+	case *IsNull:
+		list(not(n.Not, "is-null"), n.X)
+	case *Between:
+		list(not(n.Not, "between"), n.X, n.Low, n.High)
+	case *In:
+		if n.Query != nil {
+			list(not(n.Not, "in"), n.X, n.Query)
+			return
+		}
+		items := []any{n.X}
+		for _, e := range n.List {
+			items = append(items, e)
+		}
+		list(not(n.Not, "in"), items...)
+	case *Like:
+		if n.Escape != nil {
+			list(not(n.Not, "like"), n.X, n.Pattern, n.Escape)
+			return
+		}
+		list(not(n.Not, "like"), n.X, n.Pattern)
+	case *Case:
+		items := []any{n.Operand}
+		for _, wh := range n.Whens {
+			items = append(items, wh.Cond, wh.Then)
+		}
+		items = append(items, n.Else)
+		list("case", items...)
+	case *Cast:
+		list("cast", n.X, n.Type)
+	case *Call:
+		items := []any{}
+		if n.Star {
+			items = append(items, "*")
+		}
+		if n.Distinct {
+			items = append(items, "distinct")
+		}
+		for _, a := range n.Args {
+			items = append(items, a)
+		}
+		list("call "+n.Name.Name, items...)
+	case *Exists:
+		list("exists", n.Query)
+	case *Subquery:
+		list("subquery", n.Query)
+	case *ArrayLit:
+		items := []any{}
+		for _, e := range n.Elems {
+			items = append(items, e)
+		}
+		list("array", items...)
+	case *Index:
+		list("index", n.X, n.Index)
+	case *Type:
+		switch n.Kind {
+		case TypeDecimal:
+			list(typeName(n.Kind), n.Precision, n.Scale)
+		case TypeArray, TypeNullable:
+			list(typeName(n.Kind), n.Elem)
+		case TypeTimestamp:
+			if n.TimeZone != nil {
+				list(typeName(n.Kind), n.TimeZone)
+				return
+			}
+			w("%s", typeName(n.Kind))
+		case TypeBool, TypeInt64, TypeUint64, TypeFloat64, TypeString, TypeBytes, TypeUUID, TypeDate, TypeInterval, TypeJSON:
+			w("%s", typeName(n.Kind))
+		}
+	case *Query:
+		items := []any{}
+		for _, c := range n.With {
+			items = append(items, fmt.Sprintf("(with %s %s)", c.Name.Name, dump(c.Query)))
+		}
+		for i, s := range n.Selects {
+			if i > 0 {
+				items = append(items, map[bool]string{false: "union", true: "union-all"}[n.Unions[i-1].All])
+			}
+			items = append(items, s)
+		}
+		if n.OrderBy != nil {
+			order := []string{}
+			for _, o := range n.OrderBy {
+				s := dump(o.Expr)
+				if o.Desc {
+					s += " desc"
+				}
+				order = append(order, s)
+			}
+			items = append(items, "(order-by "+strings.Join(order, ", ")+")")
+		}
+		if n.Limit != nil {
+			items = append(items, "(limit "+dump(n.Limit)+")")
+		}
+		if n.Offset != nil {
+			items = append(items, "(offset "+dump(n.Offset)+")")
+		}
+		list("query", items...)
+	case *Select:
+		items := []any{}
+		if n.Distinct {
+			items = append(items, "distinct")
+		}
+		items = append(items, selectItems(n.Items))
+		if n.From != nil {
+			from := []any{n.From.First}
+			for _, j := range n.From.Joins {
+				kind := map[JoinKind]string{JoinInner: "join", JoinLeft: "left-join", JoinCross: "cross-join"}[j.Kind]
+				if j.On != nil {
+					from = append(from, fmt.Sprintf("(%s %s %s)", kind, dump(j.Table), dump(j.On)))
+				} else {
+					from = append(from, fmt.Sprintf("(%s %s)", kind, dump(j.Table)))
+				}
+			}
+			items = append(items, "(from "+dumpList(from)+")")
+		}
+		if n.Where != nil {
+			items = append(items, "(where "+dump(n.Where)+")")
+		}
+		if n.GroupBy != nil {
+			items = append(items, "(group-by "+dumpList(exprs(n.GroupBy))+")")
+		}
+		if n.Having != nil {
+			items = append(items, "(having "+dump(n.Having)+")")
+		}
+		list("select", items...)
+	case *TableName:
+		if n.Alias != nil {
+			w("(%s as %s)", dump(n.Name), dump(n.Alias))
+			return
+		}
+		dumpTo(b, n.Name)
+	case *TableFunc:
+		items := exprs(n.Args)
+		if n.Alias != nil {
+			items = append(items, "as "+dump(n.Alias))
+		}
+		list("func "+n.Name.Name, items...)
+	case *Insert:
+		items := []any{n.Table}
+		if n.Columns != nil {
+			items = append(items, "(columns "+dumpList(idents(n.Columns))+")")
+		}
+		for _, row := range n.Values {
+			items = append(items, "(values "+dumpList(exprs(row))+")")
+		}
+		if n.Query != nil {
+			items = append(items, n.Query)
+		}
+		if c := n.OnConflict; c != nil {
+			s := "(on-conflict"
+			if c.Columns != nil {
+				s += " (" + dumpList(idents(c.Columns)) + ")"
+			}
+			if c.DoNothing {
+				s += " nothing"
+			} else {
+				s += " " + assignments(c.Set)
+			}
+			if c.Where != nil {
+				s += " (where " + dump(c.Where) + ")"
+			}
+			items = append(items, s+")")
+		}
+		items = appendTail(items, n.Returning, n.InBackground)
+		list("insert", items...)
+	case *Update:
+		items := []any{n.Table, assignments(n.Set)}
+		if n.Where != nil {
+			items = append(items, "(where "+dump(n.Where)+")")
+		}
+		items = appendTail(items, n.Returning, n.InBackground)
+		list("update", items...)
+	case *Delete:
+		items := []any{}
+		if n.Table != nil {
+			items = append(items, n.Table)
+		} else {
+			items = append(items, "(dead-letters "+dump(n.DeadLetters)+")")
+		}
+		if n.Where != nil {
+			items = append(items, "(where "+dump(n.Where)+")")
+		}
+		items = appendTail(items, n.Returning, n.InBackground)
+		list("delete", items...)
+	case *CreateTable:
+		items := []any{}
+		if n.IfNotExists {
+			items = append(items, "if-not-exists")
+		}
+		items = append(items, n.Name)
+		for _, c := range n.Columns {
+			s := "(column " + dump(c.Name) + " " + dump(c.Type)
+			switch {
+			case c.Default != nil:
+				s += " (default " + dump(c.Default) + ")"
+			case c.AutoIncrement:
+				s += " auto-increment"
+			case c.Generated != nil:
+				s += " (stored " + dump(c.Generated) + ")"
+			}
+			items = append(items, s+")")
+		}
+		for _, c := range n.Constraints {
+			s := "(" + map[ConstraintKind]string{ConstraintPrimaryKey: "primary-key", ConstraintUnique: "unique", ConstraintCheck: "check"}[c.Kind]
+			if c.Name != nil {
+				s += " " + dump(c.Name)
+			}
+			if c.Check != nil {
+				s += " " + dump(c.Check)
+			} else {
+				s += " (" + dumpList(idents(c.Columns)) + ")"
+			}
+			items = append(items, s+")")
+		}
+		if n.TenantBy != nil {
+			items = append(items, "(tenant-by "+dump(n.TenantBy)+")")
+		}
+		list("create-table", items...)
+	case *DropTable:
+		items := []any{}
+		if n.IfExists {
+			items = append(items, "if-exists")
+		}
+		items = append(items, n.Name)
+		if n.Cascade {
+			items = append(items, "cascade")
+		}
+		list("drop-table", items...)
+	case *Explain:
+		list("explain", n.Statement)
+	case *Unparsed:
+		w("(unparsed %s)", n.Kind())
+	default:
+		panic(fmt.Sprintf("dump: unknown node %T", n))
+	}
+}
+
+var binaryNames = map[BinaryOp]string{
+	OpAdd: "+", OpSub: "-", OpMul: "*", OpDiv: "/", OpMod: "%",
+	OpEq: "=", OpNe: "!=", OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">=",
+	OpDistinct: "distinct-from", OpNotDistinct: "not-distinct-from",
+	OpJSON: "->", OpJSONText: "->>",
+}
+
+func not(n bool, name string) string {
+	if n {
+		return "not-" + name
+	}
+	return name
+}
+
+func typeName(k TypeKind) string {
+	for name, kind := range typeNames {
+		if kind == k {
+			return name
+		}
+	}
+	return "?"
+}
+
+func dumpList(items []any) string {
+	s := make([]string, len(items))
+	for i, it := range items {
+		s[i] = dump(it)
+	}
+	return strings.Join(s, " ")
+}
+
+func exprs(list []Expr) []any {
+	items := make([]any, len(list))
+	for i, e := range list {
+		items[i] = e
+	}
+	return items
+}
+
+func idents(list []*Ident) []any {
+	items := make([]any, len(list))
+	for i, e := range list {
+		items[i] = e
+	}
+	return items
+}
+
+func selectItems(list []*SelectItem) string {
+	s := make([]string, len(list))
+	for i, it := range list {
+		switch {
+		case it.Star && it.Table != nil:
+			s[i] = dump(it.Table) + ".*"
+		case it.Star:
+			s[i] = "*"
+		case it.Alias != nil:
+			s[i] = dump(it.Expr) + " as " + dump(it.Alias)
+		default:
+			s[i] = dump(it.Expr)
+		}
+	}
+	return "[" + strings.Join(s, ", ") + "]"
+}
+
+func assignments(list []*Assignment) string {
+	s := make([]string, len(list))
+	for i, a := range list {
+		s[i] = dump(a.Column) + " = " + dump(a.Value)
+	}
+	return "(set " + strings.Join(s, ", ") + ")"
+}
+
+func appendTail(items []any, returning []*SelectItem, background bool) []any {
+	if returning != nil {
+		items = append(items, "(returning "+selectItems(returning)+")")
+	}
+	if background {
+		items = append(items, "in-background")
+	}
+	return items
+}
