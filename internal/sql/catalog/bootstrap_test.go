@@ -1,0 +1,116 @@
+package catalog
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// openMachine returns a State Machine on new empty layers in memory. It
+// closes the Machine at the end of the test.
+func openMachine(t *testing.T) *statemachine.Machine {
+	t.Helper()
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := m.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return m
+}
+
+// get returns the value at key in the Table / State layer of m.
+func get(t *testing.T, m *statemachine.Machine, key []byte) []byte {
+	t.Helper()
+	tables, _ := m.Layers()
+	value, found, err := tables.Get(key)
+	if err != nil || !found {
+		t.Fatalf("Get(%x) = %v, %v", key, found, err)
+	}
+	return value
+}
+
+// checkCatalog checks that the catalog of m has the namespace public, at its
+// name, and the counter of the object IDs, and the table tbl at its name in
+// public.
+func checkCatalog(t *testing.T, m *statemachine.Machine, tbl *Table) {
+	t.Helper()
+	for _, c := range []struct {
+		name   string
+		key    []byte
+		object NameTarget
+	}{
+		{PublicName, NameKey(NoNamespace, PublicName), NameTarget{KindNamespace, PublicID}},
+		{"accounts", NameKey(PublicID, "accounts"), tbl.Object()},
+	} {
+		if got, err := DecodeNameTarget(get(t, m, c.key)); err != nil || got != c.object {
+			t.Errorf("the name %s is the object %v, %v, want %v", c.name, got, err, c.object)
+		}
+	}
+	for _, want := range []Descriptor{&Namespace{ID: PublicID}, tbl} {
+		id := want.Object().ID
+		if got, err := DecodeDescriptor(id, get(t, m, DescriptorKey(id))); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("the descriptor of the object %d is %+v, %v, want %+v", id, got, err, want)
+		}
+	}
+	if got, err := DecodeIDCounter(get(t, m, IDCounterKey())); err != nil || got != tbl.ID {
+		t.Errorf("the counter of the object IDs is %d, %v, want %d", got, err, tbl.ID)
+	}
+}
+
+func TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot(t *testing.T) {
+	m := openMachine(t)
+	tables, _ := m.Layers()
+	if _, found, err := tables.Get(IDCounterKey()); err != nil || found {
+		t.Fatalf("a new Table / State layer has the id_counter key: %v, %v", found, err)
+	}
+	bootstrap, err := Bootstrap()
+	if err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	// The entry after the bootstrap creates a table with the next object ID.
+	tbl := accounts(t, PublicID+1)
+	descriptor, err := EncodeDescriptor(tbl)
+	if err != nil {
+		t.Fatalf("EncodeDescriptor: %v", err)
+	}
+	name, err := EncodeNameTarget(tbl.Object())
+	if err != nil {
+		t.Fatalf("EncodeNameTarget: %v", err)
+	}
+	counter, err := EncodeIDCounter(tbl.ID)
+	if err != nil {
+		t.Fatalf("EncodeIDCounter: %v", err)
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for i, effects := range [][]statemachine.Effect{bootstrap, {
+		statemachine.TablePut{Key: DescriptorKey(tbl.ID), Value: descriptor},
+		statemachine.TablePut{Key: NameKey(PublicID, "accounts"), Value: name},
+		statemachine.TablePut{Key: IDCounterKey(), Value: counter},
+	}} {
+		data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: at, Effects: effects})
+		if err != nil {
+			t.Fatalf("EncodeEntry: %v", err)
+		}
+		if err := m.Apply(statemachine.LSN(i+1), data); err != nil {
+			t.Fatalf("Apply: %v", err)
+		}
+	}
+	checkCatalog(t, m, tbl)
+
+	s, err := m.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	restored := openMachine(t)
+	if err := restored.Restore(s); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	checkCatalog(t, restored, tbl)
+}
