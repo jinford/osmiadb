@@ -141,7 +141,7 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, rec *recorder
 			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
 		}
 	}()
-	live := &liveMachine{m: lm}
+	live := &liveMachine{m: lm.Machine}
 	liveRun := startRun(ctx, l, live)
 	ld := newLeader(l, newSeedClock(spec.Seed), rec)
 	plan := newLoad(spec.Seed)
@@ -170,7 +170,11 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, rec *recorder
 	if err != nil {
 		return nil, fmt.Errorf("read the state of the state machine of the life: %w", err)
 	}
-	out := &lifeRecord{Live: &state}
+	layers, err := lm.layers()
+	if err != nil {
+		return nil, fmt.Errorf("read the layers of the state machine of the life: %w", err)
+	}
+	out := &lifeRecord{Live: &state, Layers: &layers}
 
 	for i, data := range spec.Foreign {
 		lsn, err := l.Append(ctx, data)
@@ -261,7 +265,7 @@ func readLife(ctx context.Context, l loglayer.Log) (_ *lifeRecord, err error) {
 			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
 		}
 	}()
-	r := &restart{m: m}
+	r := &restart{m: m.Machine}
 	run := startRun(ctx, l, r)
 	target := l.CommittedLSN()
 	werr := r.progress.wait(ctx, target, run.done)
@@ -275,7 +279,11 @@ func readLife(ctx context.Context, l loglayer.Log) (_ *lifeRecord, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the state of the replay: %w", err)
 	}
-	return &lifeRecord{Commits: r.commits, Replay: &Replay{Path: PathEmpty, State: state}}, nil
+	layers, err := m.layers()
+	if err != nil {
+		return nil, fmt.Errorf("read the layers of the replay: %w", err)
+	}
+	return &lifeRecord{Commits: r.commits, Replay: &Replay{Path: PathEmpty, State: state}, Layers: &layers}, nil
 }
 
 // restart is the State Machine of a life that reads back the committed

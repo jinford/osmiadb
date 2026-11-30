@@ -129,6 +129,9 @@ type lifeRecord struct {
 	// Commits and Replay are what a life without Load read back.
 	Commits []Commit `json:"commits,omitempty"`
 	Replay  *Replay  `json:"replay,omitempty"`
+	// Layers is the content of the two layers of the State Machine of the
+	// life, in the state Live or in the state of Replay.
+	Layers *Model `json:"layers,omitempty"`
 	// Cut is where the harness cuts the write of the last entry of a life
 	// with TornTail.
 	Cut *tailCut `json:"cut,omitempty"`
@@ -218,11 +221,15 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 	}
 	historyPath := filepath.Join(dir, fileHistory)
 	var (
-		// live is the state of the life with Load, when it ended.
-		live *State
+		// live is the state of the life with Load, when it ended, and
+		// liveLayers is the content of its layers.
+		live       *State
+		liveLayers *Model
+		liveLife   int
 		// read is the record of the last life that read back the entries
 		// and ended.
-		read *lifeRecord
+		read     *lifeRecord
+		readLife int
 		// stopSet says that res.Stop holds the stop of a life.
 		stopSet bool
 	)
@@ -241,10 +248,7 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 			return err
 		}
 		stop.Want = life.Want
-		for _, v := range CheckStop(stop) {
-			v.Message = fmt.Sprintf("life %d: %s", i, v.Message)
-			res.Violations = append(res.Violations, v)
-		}
+		res.Violations = append(res.Violations, lifeViolations(i, CheckStop(stop))...)
 		if !stopSet && (life.Want != "" || stop.Stopped || i == len(cfg.Lives)-1) {
 			res.Stop, stopSet = stop, true
 		}
@@ -252,10 +256,10 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 			continue
 		}
 		if !life.Load {
-			read = rec
+			read, readLife = rec, i
 			continue
 		}
-		live = rec.Live
+		live, liveLayers, liveLife = rec.Live, rec.Layers, i
 		if rec.Cut != nil {
 			if err := os.Truncate(filepath.Join(dataDir, rec.Cut.Name), rec.Cut.Size); err != nil {
 				return fmt.Errorf("cut the write of the last entry of life %d: %w", i, err)
@@ -290,13 +294,24 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		res.Violations = append(res.Violations, hv...)
 		if live != nil {
 			res.Violations = append(res.Violations, CheckReplay(*live, res.Replays)...)
+			res.Layers = *liveLayers
+			res.Violations = append(res.Violations, lifeViolations(liveLife, CheckModel(res.Commits, *live, *liveLayers))...)
 		}
+		res.Violations = append(res.Violations, lifeViolations(readLife, CheckModel(res.Commits, read.Replay.State, *read.Layers))...)
 		res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
 	} else if live != nil {
-		res.Live = *live
+		res.Live, res.Layers = *live, *liveLayers
 	}
 	res.Scenes = CountScenes(res.History, res.Commits)
 	return nil
+}
+
+// lifeViolations returns vs with the life i named in each message.
+func lifeViolations(i int, vs []Violation) []Violation {
+	for k := range vs {
+		vs[k].Message = fmt.Sprintf("life %d: %s", i, vs[k].Message)
+	}
+	return vs
 }
 
 // readHistoryFile reads the history that a life with Load wrote. It returns
@@ -379,7 +394,7 @@ func runChild(ctx context.Context, dir string, i int, spec childSpec) (Stop, *li
 	if err := json.Unmarshal(out, &rec); err != nil {
 		return fail("decode the record of the life: %v", err)
 	}
-	if spec.Load && rec.Live == nil || !spec.Load && (rec.Replay == nil || rec.Live != nil) {
+	if rec.Layers == nil || spec.Load && rec.Live == nil || !spec.Load && (rec.Replay == nil || rec.Live != nil) {
 		return fail("the record of the life does not have the states of a life with Load %t", spec.Load)
 	}
 	return stop, &rec, nil

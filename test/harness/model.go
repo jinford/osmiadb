@@ -14,10 +14,10 @@ import (
 // in a form that needs no State Machine.
 type Model struct {
 	// Tables maps each key of the Table / State layer to its value.
-	Tables map[string]string
+	Tables map[string]string `json:"tables"`
 	// Streams holds the events of each stream that has at least one event,
 	// in the order of their positions.
-	Streams map[statemachine.StreamID][]string
+	Streams map[statemachine.StreamID][]string `json:"streams"`
 }
 
 // ReadLayers reads every key and value of tables and every event of
