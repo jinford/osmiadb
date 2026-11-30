@@ -326,6 +326,11 @@ name = 'jobId'
 milestone = 21
 
 [[item]]
+kind = 'metadata'
+name = 'sqlOffset'
+milestone = 3
+
+[[item]]
 kind = 'event'
 name = 'server_started'
 milestone = 1

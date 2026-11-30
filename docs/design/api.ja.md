@@ -463,9 +463,12 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
 | `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event` | `SIZE_LIMIT_EXCEEDED` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
+| `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
 <!-- defgen end: defs/reasons.txtpb#metadata_fields -->
 
 * 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。
+* `sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。
+* `SQL_SYNTAX` の `message` は、位置にあるトークンの種類を書き、トークンの文字列は書かない（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。CLI と公式 SDK は、自分が持つ文の写しと `sqlOffset` から、位置を示す。
 * `ErrorInfo` の `domain` は、常に `osmiadb` とする。
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
 * 公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。

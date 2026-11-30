@@ -290,3 +290,9 @@ metadata_fields {
   description: "The ID of the job that holds the slot"
   reasons: "JOB_IN_PROGRESS"
 }
+metadata_fields {
+  name: "sqlOffset"
+  description: "The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0"
+  reasons: "SQL_SYNTAX"
+  reasons: "TYPE_MISMATCH"
+}

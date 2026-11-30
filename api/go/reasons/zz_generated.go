@@ -150,6 +150,7 @@ var (
 	MetadataLeaderAddress   = MetadataField{9}  // leaderAddress
 	MetadataLimit           = MetadataField{10} // limit
 	MetadataJobId           = MetadataField{11} // jobId
+	MetadataSqlOffset       = MetadataField{12} // sqlOffset
 )
 
 type errorEntry struct {
@@ -256,14 +257,16 @@ var errorTable = [...]errorEntry{
 		metadata: []MetadataField{MetadataObjectType, MetadataObjectName},
 	},
 	{
-		reason: "SQL_SYNTAX",
-		code:   3, // INVALID_ARGUMENT
-		retry:  RetryNever,
+		reason:   "SQL_SYNTAX",
+		code:     3, // INVALID_ARGUMENT
+		retry:    RetryNever,
+		metadata: []MetadataField{MetadataSqlOffset},
 	},
 	{
-		reason: "TYPE_MISMATCH",
-		code:   3, // INVALID_ARGUMENT
-		retry:  RetryNever,
+		reason:   "TYPE_MISMATCH",
+		code:     3, // INVALID_ARGUMENT
+		retry:    RetryNever,
+		metadata: []MetadataField{MetadataSqlOffset},
 	},
 	{
 		reason: "TENANT_MISMATCH",
@@ -373,4 +376,5 @@ var fieldTable = [...]fieldEntry{
 	{name: "leaderAddress"},
 	{name: "limit", values: []string{"row", "request", "response", "event"}},
 	{name: "jobId"},
+	{name: "sqlOffset"},
 }
