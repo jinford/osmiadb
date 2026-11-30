@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/testport"
 )
 
@@ -41,34 +43,121 @@ func stallLimit() time.Duration {
 // not return within StallLimit, Watch calls its function stalled with an
 // error that wraps ErrStalled. The call itself goes on, and Watch returns its
 // result when it returns. Watch passes the other operations to the other FS.
+//
+// One goroutine of the Watch, the watchdog, runs while a call is in flight.
+// It sleeps until the earliest time at which a call in flight passes the
+// limit, and then reports each call that passed it. A call itself starts no
+// timer, so a write or a sync that returns in time costs only the record of
+// its start.
 type Watch struct {
 	fs      FS
 	stalled func(err error)
+
+	mu sync.Mutex
+	// calls holds the calls in flight, by the number that begin gave them.
+	calls map[uint64]flight
+	// next is the number of the next call.
+	next uint64
+	// watching is true while the watchdog runs.
+	watching bool
+}
+
+// flight is a write or a sync in flight.
+type flight struct {
+	op, path string
+	// deadline is the time at which the call passes its limit.
+	deadline time.Time
+	limit    time.Duration
+	// reported is true when the watchdog has reported the call.
+	reported bool
 }
 
 // NewWatch returns a Watch that passes the operations to fsys, and calls
 // stalled from its own goroutine for each write or sync that does not return
 // within StallLimit.
 func NewWatch(fsys FS, stalled func(err error)) *Watch {
-	return &Watch{fs: fsys, stalled: stalled}
+	return &Watch{fs: fsys, stalled: stalled, calls: map[uint64]flight{}}
 }
 
-// measure runs call, the operation op on the path. It calls stalled when
-// call does not return within the limit.
-func (w *Watch) measure(op, path string, call func() error) error {
+// begin records the start of the operation op on the path, and returns the
+// number of the call. The caller passes the number to end when the call
+// returns.
+func (w *Watch) begin(op, path string) uint64 {
 	limit := stallLimit()
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	stop := context.AfterFunc(ctx, func() {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			w.stalled(pathError(op, path, fmt.Errorf("%w within %s", ErrStalled, limit)))
-		}
-	})
-	defer stop()
+	w.mu.Lock()
+	id := w.next
+	w.next++
+	w.calls[id] = flight{op: op, path: path, deadline: clock.Real{}.Now().Add(limit), limit: limit}
+	start := !w.watching
+	w.watching = true
+	w.mu.Unlock()
+	if start {
+		go w.watchdog()
+	}
 	if testport.Enabled && testport.Fault(testport.Disk, faultStall) {
 		select {}
 	}
-	return call()
+	return id
+}
+
+// end records that the call id returned.
+func (w *Watch) end(id uint64) {
+	w.mu.Lock()
+	delete(w.calls, id)
+	w.mu.Unlock()
+}
+
+// watchdog reports the calls that pass their limit. It returns when no call
+// in flight is left to report. Each call has the same limit, so a call that
+// begins while the watchdog sleeps passes its limit after the deadline for
+// which the watchdog sleeps.
+func (w *Watch) watchdog() {
+	for {
+		w.mu.Lock()
+		deadline, ok := w.earliest()
+		if !ok {
+			w.watching = false
+			w.mu.Unlock()
+			return
+		}
+		w.mu.Unlock()
+		sleepUntil(deadline)
+
+		w.mu.Lock()
+		now := clock.Real{}.Now()
+		var errs []error
+		for id, f := range w.calls {
+			if !f.reported && !now.Before(f.deadline) {
+				f.reported = true
+				w.calls[id] = f
+				errs = append(errs, pathError(f.op, f.path, fmt.Errorf("%w within %s", ErrStalled, f.limit)))
+			}
+		}
+		w.mu.Unlock()
+		for _, err := range errs {
+			w.stalled(err)
+		}
+	}
+}
+
+// earliest returns the earliest deadline of the calls in flight that are not
+// reported. It reports false when there is no such call. w.mu must be held.
+func (w *Watch) earliest() (time.Time, bool) {
+	var deadline time.Time
+	found := false
+	for _, f := range w.calls {
+		if !f.reported && (!found || f.deadline.Before(deadline)) {
+			deadline, found = f.deadline, true
+		}
+	}
+	return deadline, found
+}
+
+// sleepUntil returns at the time t.
+func sleepUntil(t time.Time) {
+	ctx, cancel := context.WithDeadline(context.Background(), t)
+	defer cancel()
+	<-ctx.Done()
 }
 
 func (w *Watch) Create(name string) (File, error) {
@@ -130,25 +219,25 @@ func (f *watchFile) Read(p []byte) (int, error) { return f.file.Read(p) }
 
 func (f *watchFile) ReadAt(p []byte, off int64) (int, error) { return f.file.ReadAt(p, off) }
 
-func (f *watchFile) Write(p []byte) (n int, err error) {
-	err = f.w.measure("write", f.path, func() error {
-		n, err = f.file.Write(p)
-		return err
-	})
-	return n, err
+func (f *watchFile) Write(p []byte) (int, error) {
+	id := f.w.begin("write", f.path)
+	defer f.w.end(id)
+	return f.file.Write(p)
 }
 
-func (f *watchFile) WriteAt(p []byte, off int64) (n int, err error) {
-	err = f.w.measure("write", f.path, func() error {
-		n, err = f.file.WriteAt(p, off)
-		return err
-	})
-	return n, err
+func (f *watchFile) WriteAt(p []byte, off int64) (int, error) {
+	id := f.w.begin("write", f.path)
+	defer f.w.end(id)
+	return f.file.WriteAt(p, off)
 }
 
 func (f *watchFile) Truncate(size int64) error { return f.file.Truncate(size) }
 
-func (f *watchFile) Sync() error { return f.w.measure("sync", f.path, f.file.Sync) }
+func (f *watchFile) Sync() error {
+	id := f.w.begin("sync", f.path)
+	defer f.w.end(id)
+	return f.file.Sync()
+}
 
 func (f *watchFile) Stat() (fs.FileInfo, error) { return f.file.Stat() }
 
@@ -161,6 +250,10 @@ type watchDir struct {
 	path string
 }
 
-func (d *watchDir) Sync() error { return d.w.measure("sync", d.path, d.dir.Sync) }
+func (d *watchDir) Sync() error {
+	id := d.w.begin("sync", d.path)
+	defer d.w.end(id)
+	return d.dir.Sync()
+}
 
 func (d *watchDir) Close() error { return d.dir.Close() }

@@ -178,3 +178,50 @@ func TestWatchReturnsTheFailureOfTheCall(t *testing.T) {
 		})
 	}
 }
+
+func TestWatchReportsEachCallInFlightAtItsOwnLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &blocker{class: vfs.ClassWrite, release: make(chan struct{})}
+		s := &stalls{}
+		f, _ := openWatched(t, b.inject, s)
+		done := make(chan error, 2)
+		write := func() {
+			_, err := f.Write([]byte("x"))
+			done <- err
+		}
+		go write()
+		const later = 10 * time.Second
+		sleep(t, later)
+		// The second call begins while the watchdog waits for the limit of
+		// the first.
+		go write()
+
+		sleep(t, vfs.StallLimit-later)
+		synctest.Wait()
+		if got := s.got(); len(got) != 1 {
+			t.Fatalf("at the limit of the first call, the Watch reported %v, want one report", got)
+		}
+		sleep(t, later-time.Nanosecond)
+		synctest.Wait()
+		if got := s.got(); len(got) != 1 {
+			t.Fatalf("before the limit of the second call, the Watch reported %v, want one report", got)
+		}
+		sleep(t, time.Nanosecond)
+		synctest.Wait()
+		if got := s.got(); len(got) != 2 {
+			t.Fatalf("at the limit of the second call, the Watch reported %v, want two reports", got)
+		}
+
+		close(b.release)
+		for range 2 {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+		sleep(t, 2*vfs.StallLimit)
+		synctest.Wait()
+		if got := s.got(); len(got) != 2 {
+			t.Errorf("after the calls returned, the Watch reported %v, want the two reports only", got)
+		}
+	})
+}
