@@ -9694,8 +9694,57 @@ text = '送るベースのスナップショットと WAL のセグメントは�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = '9b100e9b2e10'
-text = '`osmia restore` で作った DB は、新しい ID を持つ。復元した時点より後の変更は、元の DB とは別の歴史になるためである。'
+hash = 'e99069b1d020'
+text = '`osmia restore` で作った DB は、新しい ID を持つ。復元した時点より後の変更は、元の DB とは別の歴史になるためである。復元した DB を起動するときは、元の DB と別の送り先を `--backup-url` に指定する。元の DB の送り先では、起動しない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'd253fa6713f5'
+text = '1 つの送り先は、1 つの DB だけが使う。送り先には、それを使う DB の ID を持つ印のファイルを置く。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '25e374403cce'
+text = 'サーバーは、起動のときに、印を読む。印がなければ、ないときだけ作る条件付きの作成で、自分の DB の ID の印を作る。S3 では `If-None-Match: *` を付けた `PUT` で、`file://` では、ないときだけ作る排他的な作成で作る。2 つの DB が同時に起動しても、印を作れるのは一方だけである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'b1c180966ec7'
+text = '印が他の DB の ID を持つ場合は、起動しない。終了コードは `3` である（終了コード）。エラーには、自分の DB の ID と、印の ID を書き、別の送り先を指定するように書く。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'fd98e5613486'
+text = '送り先に届かず、起動のときに印を読めなかった場合は、起動する。印を確かめるまでは、何も送らない。送るのに失敗したときと同じく、WAL はローカルに残り、`backup_failing` を出す。後で読んだ印が他の DB の ID を持っていた場合は、`backup_destination_in_use` を出し、その送り先には何も送らない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '209f56b5109e'
+text = 'ないときだけ作る条件付きの作成ができない送り先は、使えない。2 つの DB がどちらも印を作れてしまい、1 つの DB だけが使うことを確かめられないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'fb2ea09da57d'
+text = '保持の期間を過ぎたファイルを消すときは、自分の DB の ID を持つファイルだけを消す。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '516d14f7dd62'
+text = '理由：`--backup-retention` は古いファイルを消すので、2 つの DB が 1 つの送り先を使うと、互いのバックアップを消しうる。よくある経路は、`osmia restore` で新しい ID の DB を作り、同じ `--backup-url` で起動することである。混ざったことは、復元するときに初めて分かり、そのときには遅い。バックアップは永続性の保証の一部なので、バックアップなしで動くより、起動しないほうが安全である。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
