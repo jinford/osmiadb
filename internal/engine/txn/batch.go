@@ -9,29 +9,35 @@ import (
 	"github.com/osmiadb/osmia/internal/types"
 )
 
-// Step is one statement of a batch: its SQL, and the values of its
-// parameters.
+// Step is one statement of a batch: its SQL, the values of its parameters,
+// and the condition on its count.
 type Step struct {
 	SQL    string
 	Params []types.Value
+	Assert Assertion
 }
 
 // ExecuteTx runs steps as one batch transaction, and returns the result of
 // each step, in the order of steps. It returns after the State Machine
 // applied the entry of the batch, so a later transaction reads its writes.
-// When a step fails, the batch commits nothing, and ExecuteTx returns the
-// error alone.
+// When a step fails, or its count does not meet its assertion, the batch
+// commits nothing, and ExecuteTx returns the error alone, with the index of
+// the step in the metadata.
+//
+// When fit is not nil, ExecuteTx calls it with the results after the last
+// step and before the commit. When fit fails, the batch commits nothing, and
+// ExecuteTx returns the error of fit.
 //
 // ExecuteTx parses and checks every step before it takes its snapshot. Then
 // it runs the batch at the same time as the other batches. When the batch
 // conflicts, it runs the batch again alone, from a new snapshot, and returns
 // the results of that run.
-func (l *Leader) ExecuteTx(ctx context.Context, steps []Step) ([]exec.Result, error) {
+func (l *Leader) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Result) error) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
 		p, err := parse(s.SQL, len(s.Params), exec.EntryTransaction)
 		if err != nil {
-			return nil, err
+			return nil, AtStep(i, err)
 		}
 		parsed[i] = p
 	}
@@ -39,10 +45,11 @@ func (l *Leader) ExecuteTx(ctx context.Context, steps []Step) ([]exec.Result, er
 		return nil, err
 	}
 	defer l.end()
-	results, err := l.runConcurrent(ctx, parsed, steps)
+	b := batchRun{parsed: parsed, steps: steps, fit: fit}
+	results, err := l.runConcurrent(ctx, b)
 	if errors.Is(err, errConflict) {
 		l.metrics.TxConflicted(kindBatch)
-		results, err = l.runAlone(ctx, parsed, steps)
+		results, err = l.runAlone(ctx, b)
 	}
 	if err != nil {
 		return nil, err
@@ -51,16 +58,24 @@ func (l *Leader) ExecuteTx(ctx context.Context, steps []Step) ([]exec.Result, er
 	return results, nil
 }
 
-// runConcurrent runs the batch of the steps parsed on the last committed
-// state, at the same time as the other batches, and commits it. It fails
-// with errConflict when the batch conflicts.
-func (l *Leader) runConcurrent(ctx context.Context, parsed []*syntax.Parsed, steps []Step) ([]exec.Result, error) {
+// batchRun is a batch that ExecuteTx runs: its steps, the steps parsed,
+// and the check of its results before the commit, or nil.
+type batchRun struct {
+	parsed []*syntax.Parsed
+	steps  []Step
+	fit    func([]exec.Result) error
+}
+
+// runConcurrent runs the batch b on the last committed state, at the same
+// time as the other batches, and commits it. It fails with errConflict when
+// the batch conflicts.
+func (l *Leader) runConcurrent(ctx context.Context, b batchRun) ([]exec.Result, error) {
 	view, snap, err := l.snapshot(ctx, l.log.CommittedLSN())
 	if err != nil {
 		return nil, err
 	}
 	tx := newTx(view, snap, l.snapshots)
-	results, err := run(ctx, tx, parsed, steps)
+	results, err := run(ctx, tx, b)
 	if err != nil {
 		return nil, abort(tx, err)
 	}
@@ -71,10 +86,10 @@ func (l *Leader) runConcurrent(ctx context.Context, parsed []*syntax.Parsed, ste
 	return results, nil
 }
 
-// runAlone runs the batch of the steps parsed alone, from its snapshot to
-// the append of its entry, and commits it. No other entry comes between its
-// snapshot and its entry, so it does not conflict.
-func (l *Leader) runAlone(ctx context.Context, parsed []*syntax.Parsed, steps []Step) ([]exec.Result, error) {
+// runAlone runs the batch b alone, from its snapshot to the append of its
+// entry, and commits it. No other entry comes between its snapshot and its
+// entry, so it does not conflict.
+func (l *Leader) runAlone(ctx context.Context, b batchRun) ([]exec.Result, error) {
 	if err := l.lock(ctx); err != nil {
 		return nil, err
 	}
@@ -89,7 +104,7 @@ func (l *Leader) runAlone(ctx context.Context, parsed []*syntax.Parsed, steps []
 		return nil, err
 	}
 	tx := newTx(view, snap, l.snapshots)
-	results, err := run(ctx, tx, parsed, steps)
+	results, err := run(ctx, tx, b)
 	if err != nil {
 		return nil, abort(tx, err)
 	}
@@ -108,20 +123,30 @@ func (l *Leader) runAlone(ctx context.Context, parsed []*syntax.Parsed, steps []
 	return results, nil
 }
 
-// run runs the steps parsed in tx, and returns the result of each step. When
-// a step fails, run returns its error.
-func run(ctx context.Context, tx *Tx, parsed []*syntax.Parsed, steps []Step) ([]exec.Result, error) {
-	results := make([]exec.Result, len(steps))
-	for i, s := range steps {
+// run runs the steps of the batch b in tx, checks the assertion of each
+// step, and returns the result of each step. Then it checks the results with
+// the fit of b. When a step fails, run returns its error with the index of
+// the step.
+func run(ctx context.Context, tx *Tx, b batchRun) ([]exec.Result, error) {
+	results := make([]exec.Result, len(b.steps))
+	for i, s := range b.steps {
 		tx.step = i
-		res, err := exec.Execute(ctx, tx, parsed[i], s.Params)
+		res, err := exec.Execute(ctx, tx, b.parsed[i], s.Params)
 		if err == nil {
 			err = tx.failed()
 		}
+		if err == nil {
+			err = s.Assert.check(res)
+		}
 		if err != nil {
-			return nil, err
+			return nil, AtStep(i, err)
 		}
 		results[i] = res
+	}
+	if b.fit != nil {
+		if err := b.fit(results); err != nil {
+			return nil, err
+		}
 	}
 	return results, nil
 }

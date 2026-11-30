@@ -90,12 +90,3 @@ func notFound(objectType, name string) error {
 		//msgcheck:allow the name of an object is allowed in an error
 		dberr.Field(reasons.MetadataObjectName, name))
 }
-
-// columns returns the columns of the rows of the table t.
-func columns(t *catalog.Table) []Column {
-	cols := make([]Column, len(t.Columns))
-	for i, c := range t.Columns {
-		cols[i] = Column{Name: c.Name, Type: c.Type}
-	}
-	return cols
-}

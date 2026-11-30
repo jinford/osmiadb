@@ -1,0 +1,60 @@
+package txn
+
+import (
+	"fmt"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/sql/exec"
+)
+
+// Condition is the kind of the condition of an Assertion.
+type Condition uint8
+
+// The conditions of an Assertion.
+const (
+	// NoCondition is the condition of a statement with no assert. It always
+	// holds.
+	NoCondition Condition = iota
+	// CountEq holds when the count is N.
+	CountEq
+	// CountMin holds when the count is N or more.
+	CountMin
+	// CountMax holds when the count is N or less.
+	CountMax
+)
+
+// Assertion is a condition on the count of a statement. The zero Assertion
+// has no condition.
+type Assertion struct {
+	Condition Condition
+	N         uint64
+}
+
+// check returns nil when the result res of a statement meets a. It returns
+// INVALID_REQUEST when a has a condition and the statement has no count, and
+// ASSERTION_FAILED when the count does not meet the condition.
+func (a Assertion) check(res exec.Result) error {
+	if a.Condition != NoCondition && !res.HasCount {
+		return dberr.New(reasons.InvalidRequest, "the statement has assert, and has no count; assert is a condition on the count of a statement")
+	}
+	var holds bool
+	var want string
+	switch a.Condition {
+	case NoCondition:
+		return nil
+	case CountEq:
+		holds, want = res.Count == a.N, "exactly"
+	case CountMin:
+		holds, want = res.Count >= a.N, "at least"
+	case CountMax:
+		holds, want = res.Count <= a.N, "at most"
+	default:
+		return dberr.Internal(fmt.Errorf("the assertion has the condition %d, which has no meaning", a.Condition))
+	}
+	if holds {
+		return nil
+	}
+	//msgcheck:allow the message holds the count of the statement and the number of the condition, which are counts and not data values
+	return dberr.New(reasons.AssertionFailed, fmt.Sprintf("the statement has the count %d, and assert wants %s %d", res.Count, want, a.N))
+}

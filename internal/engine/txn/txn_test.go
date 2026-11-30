@@ -97,7 +97,7 @@ func step(sql string, params ...types.Value) Step { return Step{SQL: sql, Params
 // batch runs the steps as one batch, and fails the test on an error.
 func batch(t *testing.T, l *Leader, steps ...Step) []exec.Result {
 	t.Helper()
-	res, err := l.ExecuteTx(t.Context(), steps)
+	res, err := l.ExecuteTx(t.Context(), steps, nil)
 	if err != nil {
 		t.Fatalf("ExecuteTx: %v", err)
 	}
@@ -364,11 +364,11 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"too many values of parameters", []Step{step("SELECT * FROM t", i64(1))}, reasons.InvalidRequest},
 		{"a statement of operational control", []Step{step("PAUSE JOB j")}, reasons.InvalidRequest},
 		{"BEGIN", []Step{step("BEGIN")}, reasons.InvalidRequest},
-		{"UPDATE", []Step{step("UPDATE t SET name = 'b'")}, reasons.Unimplemented},
-		{"DELETE", []Step{step("DELETE FROM t")}, reasons.Unimplemented},
+		{"UPDATE with RETURNING", []Step{step("UPDATE t SET name = 'b' RETURNING id")}, reasons.Unimplemented},
+		{"DELETE with RETURNING", []Step{step("DELETE FROM t RETURNING id")}, reasons.Unimplemented},
 		{"DROP TABLE", []Step{step("DROP TABLE t")}, reasons.Unimplemented},
 		{"ALTER TABLE", []Step{step("ALTER TABLE t ADD COLUMN c INT64")}, reasons.Unimplemented},
-		{"SELECT with WHERE", []Step{step("SELECT * FROM t WHERE id = 1")}, reasons.Unimplemented},
+		{"SELECT DISTINCT", []Step{step("SELECT DISTINCT * FROM t")}, reasons.Unimplemented},
 		{"a missing table", []Step{step("SELECT * FROM missing")}, reasons.ObjectNotFound},
 		{"a missing namespace", []Step{step("SELECT * FROM nowhere.t")}, reasons.ObjectNotFound},
 		{"a table that exists", []Step{step("CREATE TABLE t (id INT64, PRIMARY KEY (id))")}, reasons.ObjectAlreadyExists},
@@ -390,7 +390,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := e.log.CommittedLSN()
-			_, err := l.ExecuteTx(t.Context(), c.steps)
+			_, err := l.ExecuteTx(t.Context(), c.steps, nil)
 			wantReason(t, "ExecuteTx", err, c.want)
 			if after := e.log.CommittedLSN(); after != before {
 				t.Errorf("the batch committed the entries from LSN %d up to LSN %d, want none", before+1, after)
@@ -470,7 +470,7 @@ func TestADrainedLeaderRefusesBatchesAndQueries(t *testing.T) {
 	if err := l.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, err := l.ExecuteTx(t.Context(), []Step{step("SELECT * FROM t")})
+	_, err := l.ExecuteTx(t.Context(), []Step{step("SELECT * FROM t")}, nil)
 	wantReason(t, "ExecuteTx after Drain", err, reasons.LeaderUnavailable)
 	_, err = l.Query(t.Context(), "SELECT * FROM t", nil)
 	wantReason(t, "Query after Drain", err, reasons.LeaderUnavailable)

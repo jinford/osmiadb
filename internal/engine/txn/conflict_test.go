@@ -55,7 +55,7 @@ func parseSteps(t *testing.T, steps []Step) []*syntax.Parsed {
 // runIn runs the steps in tx, and fails the test on an error.
 func runIn(t *testing.T, tx *Tx, steps ...Step) []exec.Result {
 	t.Helper()
-	res, err := run(t.Context(), tx, parseSteps(t, steps), steps)
+	res, err := run(t.Context(), tx, batchRun{parsed: parseSteps(t, steps), steps: steps})
 	if err != nil {
 		t.Fatalf("run %v: %v", steps, err)
 	}
@@ -150,9 +150,10 @@ func TestTheRecordKeepsEachReadWithItsStatementAndObject(t *testing.T) {
 
 // TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead runs each
 // transaction A of the cases, commits a transaction B, and then commits A.
-// A conflicts when B wrote into a range that A read: the range that SELECT
-// scanned, the key that INSERT read as absent, and the name that CREATE
-// TABLE read as unused. A that only reads never conflicts.
+// A conflicts when B wrote into a range that A read: the range that SELECT,
+// UPDATE, or DELETE scanned, narrowed by a condition on the primary key, the
+// key that INSERT read as absent, and the name that CREATE TABLE read as
+// unused. A that only reads never conflicts.
 func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -165,6 +166,11 @@ func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 		{"an insert, and an insert of another key", []Step{step("INSERT INTO t VALUES (5, 'a')")}, []Step{step("INSERT INTO t VALUES (6, 'b')")}, false},
 		{"a create, and a create of its name", []Step{step("CREATE TABLE x (id INT64, PRIMARY KEY (id))")}, []Step{step("CREATE TABLE x (k STRING, PRIMARY KEY (k))")}, true},
 		{"a create, and an insert", []Step{step("CREATE TABLE x (id INT64, PRIMARY KEY (id))")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
+		{"a scan by the primary key, and an insert of another key", []Step{step("SELECT * FROM t WHERE id = 1"), step("INSERT INTO u VALUES (1)")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
+		{"an update by the primary key, and an update of its row", []Step{step("UPDATE t SET name = 'x' WHERE id = 1")}, []Step{step("UPDATE t SET name = 'y' WHERE id = 1")}, true},
+		{"an update by the primary key, and an insert of another key", []Step{step("UPDATE t SET name = 'x' WHERE id = 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
+		{"a delete of a range, and an insert into the range", []Step{step("DELETE FROM t WHERE id >= 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, true},
+		{"a delete by the primary key, and an insert of another key", []Step{step("DELETE FROM t WHERE id = 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
 		{"only reads, and an insert into its table", []Step{step("SELECT * FROM t")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -202,7 +208,7 @@ func TestAConflictingBatchRunsAgainAlone(t *testing.T) {
 	if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
-	res, err := l.runAlone(t.Context(), parseSteps(t, steps), steps)
+	res, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps})
 	if err != nil {
 		t.Fatalf("the run of A alone: %v", err)
 	}
@@ -227,7 +233,7 @@ func TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice(t *testing.T) {
 	if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
-	if _, err := l.runAlone(t.Context(), parseSteps(t, steps), steps); err != nil {
+	if _, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps}); err != nil {
 		t.Fatal(err)
 	}
 	if x, y := tableOf(t, l, "x").ID, tableOf(t, l, "y").ID; x == y {

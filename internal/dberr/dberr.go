@@ -2,6 +2,7 @@
 package dberr
 
 import (
+	"slices"
 	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
@@ -146,4 +147,11 @@ func cut(s string, n int) string {
 		end--
 	}
 	return s[:end] + ellipsis
+}
+
+// With returns a copy of e that also has the fields of the metadata.
+func (e *Error) With(fields ...FieldValue) *Error {
+	c := *e
+	c.metadata = append(slices.Clip(e.metadata), fields...)
+	return &c
 }
