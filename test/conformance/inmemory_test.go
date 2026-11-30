@@ -77,10 +77,10 @@ func TestInMemoryRefusesSettingsThatPersist(t *testing.T) {
 	} {
 		t.Run(flag, func(t *testing.T) {
 			p := startOsmia(t, []string{"--in-memory", "--listen", listenAnyPort, flag + "=" + value}, nil)
-			if code := p.wait(t); code != 2 {
-				t.Errorf("osmia exited with %d, want 2", code)
+			if code := p.wait(t); code != 3 {
+				t.Errorf("osmia exited with %d, want 3", code)
 			}
-			t.Logf("covers server_exit_code 2")
+			t.Logf("covers server_exit_code 3")
 			lines := p.logLines()
 			if !slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "startup_failed" }) {
 				t.Errorf("no log line of startup_failed: %q", lines)

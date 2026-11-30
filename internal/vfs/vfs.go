@@ -6,6 +6,8 @@
 //
 //   - OS, the disk of the operating system,
 //   - Mem, a disk in memory, for a server that does not persist its data,
+//   - Watch, which reports each write and each sync of another FS that does
+//     not return within a fixed time,
 //   - Fault, which makes reads, writes, and syncs of another FS fail on demand,
 //   - Recording, a disk in memory that records each change and each sync, and
 //     rebuilds the disk that a crash at any point between them leaves.

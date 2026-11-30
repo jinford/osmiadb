@@ -2501,8 +2501,15 @@ text = '`1` | 実行エラーまたはサーバーエラー'
 file = 'docs/design/cli.ja.md'
 section = ['CLI', '安全規則と終了コード']
 kind = 'table_row'
-hash = 'cd389a6d3b53'
-text = '`2` | コマンドライン引数や設定の誤り'
+hash = '5bac3f1c0d33'
+text = '`2` | Go のランタイムがプロセスを終わらせた（終了コード）'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '安全規則と終了コード']
+kind = 'table_row'
+hash = '35aa4f35fc84'
+text = '`3` | コマンドライン引数や設定の誤り'
 
 [[item]]
 file = 'docs/design/consumers.ja.md'
@@ -3627,6 +3634,14 @@ text = '書き込みを、ディスクに確定できなかった。`fsync` の�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
+hash = '0104e7c1926c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn']
+text = '書き込みか `fsync` が、時間内に返らなかった（ディスクの空きと書き込みの失敗） | `write_stalled` | WAL から、状態を作り直す。ディスクが止まったままなら、また止まる'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合']
+kind = 'table_row'
 hash = '909d191eafb0'
 test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる'
@@ -3654,6 +3669,14 @@ kind = 'list_item'
 hash = '3e985d235a95'
 test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnCorruptedData']
 text = '止める前に、理由を `error` のログに 1 行出す。その行は、上の表の `event` を持つ。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合']
+kind = 'list_item'
+hash = '6371a84290bf'
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopExitsWith4WhenTheLineOfTheStopBlocks', 'github.com/osmiadb/osmia/internal/halt.TestStopExitsWith4WithoutTheLine']
+text = 'その行を書くのを待つのは、5 秒までである。5 秒たっても書き終わらない場合と、書くのに失敗した場合は、その行なしで、終了コード `4` で止まる。理由：止めることはデータを守り、行は運用者を助けるだけである。そのため、ログの出力先が止まっても、プロセスは止まる。運用者は、行を失ったことを、終了コードで知る。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3739,9 +3762,9 @@ text = '`INTERNAL` の `message` には、内部の詳細を書かない。詳�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
 kind = 'list_item'
-hash = 'd71867bf5a45'
-test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
-text = '終了コード `1` で止まる理由は、プロセスを止める場合の表にあるものである。'
+hash = 'ba993f43214e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/osmiadb/osmia/test/conformance.TestStopExitsWith4WhenTheLineOfTheStopBlocks']
+text = '終了コード `1` と `4` で止まる理由は、プロセスを止める場合の表にあるものである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -3750,6 +3773,14 @@ kind = 'list_item'
 hash = '9234c0941d1f'
 test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesInvalidValues', 'github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart']
 text = '起動しなかった場合も、理由を `error` のログに 1 行出す。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
+kind = 'list_item'
+hash = '667a1362ef15'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownLeavesSIGQUITToTheGoRuntime', 'github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart']
+text = '終了コード `2` は、Go のランタイムだけが使う。サーバーと CLI は、他の場合に `2` を使わない（安全規則と終了コード）。理由：監視の仕組みが、終了コードだけで、設定の誤りとランタイムのクラッシュを見分けられるようにするためである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -4046,6 +4077,14 @@ kind = 'list_item'
 hash = '757fcabf562a'
 later = 12
 text = '監査イベントの行を書けなかった場合は、例外で、終了コード `1` で止まる（プロセスを止める場合）。監査イベントは、失ってはならないためである。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'ログ', 'ログを書けなかったとき']
+kind = 'list_item'
+hash = '1c7046dec230'
+not_a_rule = 'pointer'
+text = 'プロセスを止める前の行を、書けなかった場合と、時間内に書き終わらなかった場合は、プロセスを止める場合にある。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -9170,9 +9209,9 @@ text = '同じフラグを 2 回以上渡すと、エラーとする。'
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
-hash = '5a69933c706c'
+hash = '422847600246'
 test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesUnknownArguments']
-text = 'コマンドラインの書き方の誤りでは、起動しない。終了コードは `2` である（終了コード）。'
+text = 'コマンドラインの書き方の誤りでは、起動しない。終了コードは `3` である（終了コード）。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9261,6 +9300,30 @@ kind = 'list_item'
 hash = '6e3fc7f9bb3f'
 later = 26
 text = '高可用性構成のリーダーは、可能ならフォロワーへリーダー権限を移譲してから終了する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '5034dfca6a97'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownTreatsSIGINTAsSIGTERM']
+text = '`SIGINT` は、`SIGTERM` と同じに扱う。端末の Ctrl-C でも、`SIGINT` を送るプロセスの管理の仕組みでも、同じ止まり方にするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '189973949feb'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownEndsAtOnceOnASecondSignal']
+text = '止まる途中で、2 回目の `SIGTERM` か `SIGINT` を受けたら、待たずに、すぐにプロセスを終える。プロセスは、そのシグナルで終わり、終了コードを持たない。残ったリクエストの接続は切れる。WAL を書き切る処理と、チェックポイントは、行わない。それでもデータは失わない。コミットは、応答を返す前に永続化しているためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '83a7fb7cef70'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownLeavesSIGQUITToTheGoRuntime']
+text = '`SIGQUIT` は、Go のランタイムの振る舞いのままにする。ランタイムは、goroutine のスタックを `stderr` に書き、終了コード `2` でプロセスを終える（終了コード）。止まらなくなった Go のプロセスのスタックを取る、標準の手段を残すためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9501,6 +9564,30 @@ kind = 'list_item'
 hash = '915a01d4d529'
 invariant = 'EL-3'
 text = '`fsync` が失敗した場合は、再試行せずにプロセスを止める。OS のページキャッシュから未書き込みデータが破棄されることがあり、再試行が成功しても永続化が保証できないためである。再起動して WAL から復旧する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'ディスクの空きと書き込みの失敗']
+kind = 'list_item'
+hash = 'f070e90d7498'
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn', 'github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/internal/vfs.TestWatchDoesNotReportACallThatReturnsWithinTheLimit']
+text = '書き込みと `fsync` が、60 秒たっても返らない場合も、プロセスを止める。止まったディスクでは、エラーが返らず、コミットが終わらないまま待つためである。`fsync` の失敗と同じく、データが永続化したかを知れないので、動き続けない。止まれば、プロセスを管理する仕組みが再起動でき、高可用性構成では他のノードがリーダーになれる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'ディスクの空きと書き込みの失敗']
+kind = 'list_item'
+hash = 'b7309b2d51bb'
+test = ['github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit']
+text = '60 秒は、固定の値で、設定はない。Linux のブロック層は、ディスクへの 1 回の命令を、既定で 30 秒で時間切れにする。60 秒は、その時間切れを 1 回やり直しても返らない長さである。遅いが正常なディスクで、再起動を起こさないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'ディスクの空きと書き込みの失敗']
+kind = 'list_item'
+hash = '6fe5fbef5675'
+test = ['github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn']
+text = '時間は、VFS で測る（テストでの差し替えと検査基盤）。WAL、Stream 層、Table / State 層のすべてのファイルに、同じ規則が当たる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'

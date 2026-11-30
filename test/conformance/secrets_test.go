@@ -59,8 +59,8 @@ func TestSecretsAdminTokenStaysOutOfTheLog(t *testing.T) {
 				args = append(args, "--config", configFile(t, tc.file))
 			}
 			p := startOsmia(t, args, tc.env)
-			if code := p.wait(t); code != 2 {
-				t.Errorf("osmia exited with %d, want 2", code)
+			if code := p.wait(t); code != 3 {
+				t.Errorf("osmia exited with %d, want 3", code)
 			}
 			lines := p.logLines()
 			if len(lines) == 0 || lines[len(lines)-1].fields["event"] != "startup_failed" {
@@ -69,7 +69,7 @@ func TestSecretsAdminTokenStaysOutOfTheLog(t *testing.T) {
 			secretsCheckLines(t, p)
 			t.Logf("covers server_flag --admin-token")
 			t.Logf("covers event startup_failed")
-			t.Logf("covers server_exit_code 2")
+			t.Logf("covers server_exit_code 3")
 		})
 	}
 }

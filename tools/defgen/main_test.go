@@ -766,14 +766,14 @@ func TestRejectsABrokenSource(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, "defs/serverexitcodes.txtpb", "meaning: \"The server did not start", "meaning: \"\"\n  # \"The server did not start")
 			},
-			want: "defs/serverexitcodes.txtpb: item 3: the exit code 2 has no meaning",
+			want: "defs/serverexitcodes.txtpb: item 4: the exit code 3 has no meaning",
 		},
 		{
 			name: "a schema of exit codes with a code that is a string",
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, "proto/osmia/defs/v1/serverexitcodes.proto", "uint32 code = 1;", "string code = 1;")
 			},
-			want: "defs/serverexitcodes.txtpb: the message osmia.defs.v1.ServerExitCode must have exactly these fields, in this order: uint32 code; string meaning",
+			want: "defs/serverexitcodes.txtpb: the message osmia.defs.v1.ServerExitCode must have exactly these fields, in this order: uint32 code; string meaning; bool go_runtime",
 		},
 		{
 			name: "a server flag with no kind",

@@ -19,7 +19,6 @@ import (
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/version"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Deps is what the server needs from the process.
@@ -59,7 +58,10 @@ func Run(ctx context.Context, d Deps) error {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
-	store, err := openStorage(ctx, vfs.OS{}, d.Config, d.Halt)
+	fsys := disk(d.Halt)
+	// The storage writes nothing after Run returns.
+	defer fsys.Close()
+	store, err := openStorage(ctx, fsys, d.Config, d.Halt)
 	if err != nil {
 		return err
 	}
