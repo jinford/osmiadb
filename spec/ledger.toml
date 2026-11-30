@@ -1135,6 +1135,46 @@ text = '理由：直す単位を、インスタンスの全体ではなく、1 �
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '2d43d54d0930'
+later = 24
+text = '新しい版へ移るジョブは、`ALTER INDEX <索引> ON <テーブル> REBUILD` と `ALTER TABLE <テーブル> REBUILD CONSTRAINT <制約>` で登録する（変更できるもの）。DB は、このジョブを自分では始めない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '7c21e87ba226'
+not_a_rule = 'reason'
+text = '理由：作り直しは、索引の全体を書き直し、しばらくの間、2 つ分の領域を使う。そのため、いつ行うかは、運用者が選ぶ（明示的であり、驚かせない、運用を設計の一部に含める）。新しい索引を作って古い索引を消す方法では、名前が変わる。宣言的なマイグレーションの `diff` は、それを別の索引と見る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '2b4486db7bdb'
+later = 24
+text = '作り直しの用途は、新しい版へ移ることだけである。このストレージでは、作り直しに、ほかの利点はない。そのため、運用者が定期的に実行するものではない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '10d6eaeb9da0'
+later = 24
+text = '索引またはユニーク制約が、すでに最新の版を持っていても、文は同じように作り直す。特別な扱いはない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = 'b498425ff2b8'
+later = 24
+text = '索引とユニーク制約の版は、`system.indexes` と `system.constraints` で見られる。キーの符号化の不具合を直すリリースは、影響を受ける索引とユニーク制約を、リリースノートに書く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
 kind = 'list_item'
 hash = 'd500275eebe6'
@@ -10124,9 +10164,25 @@ text = '`DROP CONSTRAINT <名前>` | ユニーク制約または `CHECK` 制約�
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
+kind = 'table_row'
+hash = '57751ae9ff2d'
+later = 24
+text = '`REBUILD CONSTRAINT <名前>` | ユニーク制約を、最新のキーの符号化の版で作り直す'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
 kind = 'list_item'
 hash = 'f65e107ff196'
 text = '1 つの `ALTER TABLE` に書ける操作は 1 つとする。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = 'fcb521953358'
+later = 24
+text = '`ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、キーの符号化の版にある。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10218,6 +10274,14 @@ section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
 hash = '0d6f94e7bf03'
 text = ' | `AUTO_INCREMENT` の列の追加 | 既存の行に、主キーの順に番号を振る。`TENANT BY` を宣言したテーブルでは、テナントごとに振る。ジョブの間に挿入した行の番号が、間に入ることがある'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'table_row'
+hash = '141272552d21'
+later = 24
+text = ' | 索引とユニーク制約の作り直し | 作り直しの間も、テーブルへの読み書きは止まらない。成功したときに、古いものと入れ替える（キーの符号化の版）'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -11196,8 +11260,8 @@ text = 'インスタンス | `CREATE SCHEMA`（名前空間を作る）、`PURGE
 file = 'docs/design/security.ja.md'
 section = ['認証と権限', '権限']
 kind = 'table_row'
-hash = 'e0cb1bd60c77'
-text = '名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する。索引の作成と削除を含む）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限）'
+hash = '54ef96f04b0a'
+text = '名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する。索引の作成、作り直し、削除と、ユニーク制約の作り直しを含む）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限）'
 
 [[item]]
 file = 'docs/design/security.ja.md'
@@ -11574,8 +11638,8 @@ text = 'Stream / Consumer 操作（DML） | `EMIT`、`CANCEL`、`ACK` / `NAK` / 
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧']
 kind = 'table_row'
-hash = '1726a07949c7'
-text = 'DDL | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（DDL とトランザクション） | オブジェクトと名前空間、テーブル、Stream、Consumer、スキーマの変更'
+hash = '3d4e6888f1db'
+text = 'DDL | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / ALTER / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（DDL とトランザクション） | オブジェクトと名前空間、テーブル、Stream、Consumer、スキーマの変更'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -13546,6 +13610,14 @@ text = '`multi_valued` | `BOOL` | `Array(T)` の multi-valued index か'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'テーブル・スキーマ', '`system.indexes`']
+kind = 'table_row'
+hash = '176363547ade'
+later = 24
+text = '`key_encoding_version` | `UINT64` | 索引のエントリのキーの符号化の版（キーの符号化の版）'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
 section = ['システムビュー', 'テーブル・スキーマ', '`system.constraints`']
 kind = 'paragraph'
 hash = 'b2ee6dc7e2f2'
@@ -13585,6 +13657,14 @@ section = ['システムビュー', 'テーブル・スキーマ', '`system.cons
 kind = 'table_row'
 hash = 'a3113a7143ce'
 text = '`definition` | `STRING` | 対象の列の並び、または `CHECK` の条件式'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'テーブル・スキーマ', '`system.constraints`']
+kind = 'table_row'
+hash = '773aa0ddb884'
+later = 24
+text = '`key_encoding_version` | `Nullable(UINT64)` | キーの符号化の版（キーの符号化の版）。主キーでは、テーブルの行の版。ユニーク制約では、そのエントリの版。`CHECK` 制約では `NULL`'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'

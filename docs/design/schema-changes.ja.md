@@ -39,6 +39,7 @@ DDL と認証・権限の文は、トランザクションの中の普通の文�
 
 ```sql
 ALTER TABLE <テーブル> <操作> [IN BACKGROUND];
+ALTER INDEX <索引> ON <テーブル> REBUILD [IN BACKGROUND];
 DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 ```
 
@@ -55,8 +56,10 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | `ADD [CONSTRAINT <名前>] UNIQUE (<列>, ...)` | ユニーク制約を足す |
 | `ADD [CONSTRAINT <名前>] CHECK (<条件>)` | `CHECK` 制約を足す |
 | `DROP CONSTRAINT <名前>` | ユニーク制約または `CHECK` 制約を消す |
+| `REBUILD CONSTRAINT <名前>` | ユニーク制約を、最新のキーの符号化の版で作り直す |
 
 * 1 つの `ALTER TABLE` に書ける操作は 1 つとする。
+* `ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
 * `IN BACKGROUND` は、バックグラウンドで処理する操作にだけ書ける。それ以外の操作に書いた場合はエラー（`INVALID_REQUEST`）とする。
 
 すべての変更はオンラインで行い、書き込みを止めない。
@@ -74,6 +77,7 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | | `NULL` を許さないように変える、`CHECK` 制約の追加 | 既存の行を検証する。違反があれば取り消して、エラー（`NOT_NULL_VIOLATION` または `CHECK_VIOLATION`）を返す |
 | | `uuidv7()` か `uuidv4()` を既定値にした列の追加、生成列の追加 | 既存の行に値を埋める |
 | | `AUTO_INCREMENT` の列の追加 | 既存の行に、主キーの順に番号を振る。`TENANT BY` を宣言したテーブルでは、テナントごとに振る。ジョブの間に挿入した行の番号が、間に入ることがある |
+| | 索引とユニーク制約の作り直し | 作り直しの間も、テーブルへの読み書きは止まらない。成功したときに、古いものと入れ替える（[キーの符号化の版](architecture.ja.md#キーの符号化の版)） |
 | できない | 主キーの変更、`TENANT BY` の変更 | 変える操作は、持たない（[主キーと `TENANT BY`](#主キーと-tenant-by)） |
 | | 上記以外の型の変更 | 直接には、変えられない。生成列を使って、新しい列に変換する（[列の値を変換する](#列の値を変換する)） |
 | | `NULL` を許さず、既定値も、生成の式も、`AUTO_INCREMENT` も持たない列の追加 | テーブルが空でも、足せない。`DEFAULT` を付けて足す。既定値を残さない場合は、後で `DROP DEFAULT` を実行する |
