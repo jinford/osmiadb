@@ -58,7 +58,10 @@ func Run(ctx context.Context, d Deps) error {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
-	store, err := openStorage(ctx, disk(d.Halt), d.Config, d.Halt)
+	fsys := disk(d.Halt)
+	// The storage writes nothing after Run returns.
+	defer fsys.Close()
+	store, err := openStorage(ctx, fsys, d.Config, d.Halt)
 	if err != nil {
 		return err
 	}

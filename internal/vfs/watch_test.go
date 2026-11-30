@@ -86,6 +86,7 @@ func openWatched(t *testing.T, inject vfs.Injector, s *stalls) (vfs.File, vfs.Di
 	mem := vfs.NewMem()
 	writeFile(t, mem, "/f", "abc", true)
 	w := vfs.NewWatch(vfs.NewFault(mem, inject), vfs.StallLimit, clock.Real{}.Now, s.stalled)
+	t.Cleanup(w.Close)
 	f, err := w.OpenReadWrite("/f")
 	must(t, err)
 	t.Cleanup(func() { closeFile(t, f) })
@@ -223,6 +224,34 @@ func TestWatchReportsEachCallInFlightAtItsOwnLimit(t *testing.T) {
 		synctest.Wait()
 		if got := s.got(); len(got) != 2 {
 			t.Errorf("after the calls returned, the Watch reported %v, want the two reports only", got)
+		}
+	})
+}
+
+func TestWatchReportsNothingAfterClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := &blocker{class: vfs.ClassSync, release: make(chan struct{})}
+		s := &stalls{}
+		mem := vfs.NewMem()
+		writeFile(t, mem, "/f", "abc", true)
+		w := vfs.NewWatch(vfs.NewFault(mem, b.inject), vfs.StallLimit, clock.Real{}.Now, s.stalled)
+		f, err := w.OpenReadWrite("/f")
+		must(t, err)
+		defer closeFile(t, f)
+		done := make(chan error, 1)
+		go func() { done <- f.Sync() }()
+		synctest.Wait()
+
+		// Close ends the watchdog, which waits for the limit of the sync.
+		w.Close()
+		sleep(t, 2*vfs.StallLimit)
+		synctest.Wait()
+		if got := s.got(); len(got) != 0 {
+			t.Errorf("the Watch reported %v after Close", got)
+		}
+		close(b.release)
+		if err := <-done; err != nil {
+			t.Error(err)
 		}
 	})
 }

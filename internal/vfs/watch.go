@@ -29,7 +29,7 @@ var ErrStalled = errors.New("the call did not return")
 // It sleeps until the earliest time at which a call in flight passes the
 // limit, and then reports each call that passed it. A call itself starts no
 // timer, so a write or a sync that returns in time costs only the record of
-// its start.
+// its start. Close ends the watchdog.
 type Watch struct {
 	fs      FS
 	limit   time.Duration
@@ -43,6 +43,13 @@ type Watch struct {
 	next uint64
 	// watching is true while the watchdog runs.
 	watching bool
+	// closed is true after Close. Then no watchdog starts.
+	closed bool
+
+	// done is closed by Close, and ends the sleep of the watchdog.
+	done chan struct{}
+	// watchdogs counts the watchdog that runs.
+	watchdogs sync.WaitGroup
 }
 
 // flight is a write or a sync in flight.
@@ -58,7 +65,17 @@ type flight struct {
 // stalled from its own goroutine for each write or sync that does not return
 // within limit. The server passes StallLimit. now reads the time.
 func NewWatch(fsys FS, limit time.Duration, now func() time.Time, stalled func(err error)) *Watch {
-	return &Watch{fs: fsys, limit: limit, now: now, stalled: stalled, calls: map[uint64]flight{}}
+	return &Watch{fs: fsys, limit: limit, now: now, stalled: stalled, calls: map[uint64]flight{}, done: make(chan struct{})}
+}
+
+// Close ends the watchdog, and waits until it has returned. After Close, the
+// Watch reports no call. The Watch must not be closed twice.
+func (w *Watch) Close() {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	close(w.done)
+	w.watchdogs.Wait()
 }
 
 // begin records the start of the operation op on the path, and returns the
@@ -69,8 +86,11 @@ func (w *Watch) begin(op, path string) uint64 {
 	id := w.next
 	w.next++
 	w.calls[id] = flight{op: op, path: path, deadline: w.now().Add(w.limit)}
-	start := !w.watching
-	w.watching = true
+	start := !w.watching && !w.closed
+	if start {
+		w.watching = true
+		w.watchdogs.Add(1)
+	}
 	w.mu.Unlock()
 	if start {
 		go w.watchdog()
@@ -90,16 +110,19 @@ func (w *Watch) end(id uint64) {
 // begins while the watchdog sleeps passes its limit after the deadline for
 // which the watchdog sleeps.
 func (w *Watch) watchdog() {
+	defer w.watchdogs.Done()
 	for {
 		w.mu.Lock()
 		deadline, ok := w.earliest()
-		if !ok {
+		if !ok || w.closed {
 			w.watching = false
 			w.mu.Unlock()
 			return
 		}
 		w.mu.Unlock()
-		sleepUntil(deadline)
+		if !w.sleepUntil(deadline) {
+			continue
+		}
 
 		w.mu.Lock()
 		now := w.now()
@@ -131,11 +154,17 @@ func (w *Watch) earliest() (time.Time, bool) {
 	return deadline, found
 }
 
-// sleepUntil returns at the time t.
-func sleepUntil(t time.Time) {
+// sleepUntil returns true at the time t, or false when Close ends the sleep
+// before t.
+func (w *Watch) sleepUntil(t time.Time) bool {
 	ctx, cancel := context.WithDeadline(context.Background(), t)
 	defer cancel()
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+		return true
+	case <-w.done:
+		return false
+	}
 }
 
 func (w *Watch) Create(name string) (File, error) {
