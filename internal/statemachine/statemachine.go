@@ -424,8 +424,16 @@ func (m *Machine) checkpoint() error {
 	if m.dir == "" {
 		return nil
 	}
-	return writeCheckpoint(m.fsys, m.dir, checkpoint{lsn: m.applied, leaderTime: m.leaderTime, segments: m.streams.Segments()})
+	if err := writeCheckpoint(m.fsys, m.dir, checkpoint{lsn: m.applied, leaderTime: m.leaderTime, segments: m.streams.Segments()}); err != nil {
+		return err
+	}
+	testport.Scene(sceneCheckpointWritten)
+	return nil
 }
+
+// sceneCheckpointWritten is the scene of a checkpoint file that a Machine
+// made durable.
+const sceneCheckpointWritten = "checkpoint_written"
 
 // Snapshot makes a checkpoint, as Checkpoint does, and returns the snapshot
 // of all the state at its LSN. The caller passes it to Log.SaveSnapshot, so

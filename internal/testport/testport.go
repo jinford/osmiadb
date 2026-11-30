@@ -1,11 +1,13 @@
 // Package testport holds the ports of the test-only build of osmia. The
-// test-only build is the build with the osmiatest build tag. It has three
+// test-only build is the build with the osmiatest build tag. It has four
 // ports:
 //
 //   - fault injection, which makes the disk, the clock, or the network fail at
 //     a named point, or stall there until the test turns the fault off,
 //   - scene counters, which count how many times a named scene happened,
-//   - defect switches, which turn on a named defect on purpose.
+//   - defect switches, which turn on a named defect on purpose,
+//   - small thresholds, which make internal sizes small, so that a short run
+//     reaches the paths that these sizes start.
 //
 // The release build has none of them. In the release build, each function of
 // this package does nothing and returns the zero value. The compiler inlines
@@ -23,10 +25,11 @@
 // gets one response line. A request has the member "op". A response has the
 // member "error" when the request failed.
 //
-//	{"op":"ports"}                                   {"ports":["fault","scene","defect"],"fault_kinds":["disk","clock","network"]}
+//	{"op":"ports"}                                   {"ports":["fault","scene","defect","threshold"],"fault_kinds":["disk","clock","network"]}
 //	{"op":"fault","kind":"disk","name":"n","on":true} {}
 //	{"op":"defect","name":"n","on":true}             {}
 //	{"op":"scene","name":"n"}                        {"count":0}
+//	{"op":"threshold","on":true}                     {}
 //	{"op":"resume"}                                  {}
 package testport
 

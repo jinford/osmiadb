@@ -16,6 +16,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/osmiadb/osmia/internal/gen/defs/testports"
 	"github.com/osmiadb/osmia/internal/leakcheck"
 )
 
@@ -55,6 +56,9 @@ func stateLeft() string {
 			left = append(left, fmt.Sprintf("the scene %s has the count %d", name, n))
 		}
 	}
+	if smallThresholds {
+		left = append(left, "the small thresholds are on")
+	}
 	slices.Sort(left)
 	return strings.Join(left, "; ")
 }
@@ -66,12 +70,22 @@ func keepState(t *testing.T) {
 	t.Helper()
 	mu.Lock()
 	defer mu.Unlock()
-	f, s, d := maps.Clone(faults), maps.Clone(scenes), maps.Clone(defects)
+	f, s, d, small := maps.Clone(faults), maps.Clone(scenes), maps.Clone(defects), smallThresholds
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
-		faults, scenes, defects = f, s, d
+		faults, scenes, defects, smallThresholds = f, s, d, small
 	})
+}
+
+// useNames makes the ports take the names of m, and not the names of the
+// list, until the test ends. A test of the ports uses names of its own, so
+// that the check that a test uses each name of the list does not count it.
+func useNames(t *testing.T, m map[string]testports.Port) {
+	t.Helper()
+	before := names
+	names = m
+	t.Cleanup(func() { names = before })
 }
 
 // listen listens on a new Unix domain socket, and sets ControlEnv to its path.
@@ -112,6 +126,13 @@ func startAsync() <-chan error {
 
 func TestRequestsChangeAndReadThePorts(t *testing.T) {
 	keepState(t)
+	useNames(t, map[string]testports.Port{
+		"sync":  testports.PortDiskFault,
+		"skip":  testports.PortDefect,
+		"other": testports.PortDefect,
+		"split": testports.PortScene,
+		"never": testports.PortScene,
+	})
 	ln := listen(t)
 	started := startAsync()
 	conn, err := ln.Accept()
@@ -141,7 +162,7 @@ func TestRequestsChangeAndReadThePorts(t *testing.T) {
 
 	send(`{"op":"fault","kind":"disk","name":"sync","on":true}`)
 	send(`{"op":"defect","name":"skip","on":true}`)
-	if !Fault(Disk, "sync") || Fault(Network, "sync") || !Defect("skip") || Defect("other") {
+	if !Fault(Disk, "sync") || !Defect("skip") || Defect("other") {
 		t.Error("the requests did not turn on exactly the fault and the defect they name")
 	}
 	send(`{"op":"defect","name":"skip","on":false}`)
@@ -155,6 +176,20 @@ func TestRequestsChangeAndReadThePorts(t *testing.T) {
 	}
 	if got := send(`{"op":"scene","name":"never"}`); got["count"] != 0.0 {
 		t.Errorf("scene count of a scene that did not happen = %v, want 0", got["count"])
+	}
+	if got := SceneCount("split"); got != 2 {
+		t.Errorf("SceneCount = %d, want 2", got)
+	}
+	if got := Threshold(100, 1); got != 100 {
+		t.Errorf("Threshold before the threshold request = %d, want the release size 100", got)
+	}
+	send(`{"op":"threshold","on":true}`)
+	if got := Threshold(100, 1); got != 1 {
+		t.Errorf("Threshold after the threshold request = %d, want the small size 1", got)
+	}
+	send(`{"op":"threshold","on":false}`)
+	if got := Threshold(100, 1); got != 100 {
+		t.Errorf("Threshold after the request that turns the small thresholds off = %d, want 100", got)
 	}
 
 	select {
@@ -223,6 +258,7 @@ func TestTheProcessResumesOnlyAfterTheAnswerToResume(t *testing.T) {
 }
 
 func TestBadRequestsGetAnError(t *testing.T) {
+	useNames(t, map[string]testports.Port{"slow": testports.PortClockFault, "skip": testports.PortDefect, "split": testports.PortScene})
 	for _, req := range []string{
 		`not json`,
 		`{"op":"ports","extra":1}`,
@@ -231,6 +267,13 @@ func TestBadRequestsGetAnError(t *testing.T) {
 		`{"op":"fault","kind":"disk","on":true}`,
 		`{"op":"defect","on":true}`,
 		`{"op":"scene"}`,
+		`{"op":"fault","kind":"disk","name":"sycn","on":true}`,
+		`{"op":"fault","kind":"disk","name":"slow","on":true}`,
+		`{"op":"fault","kind":"network","name":"skip","on":true}`,
+		`{"op":"defect","name":"skpi","on":true}`,
+		`{"op":"defect","name":"split","on":true}`,
+		`{"op":"scene","name":"splti"}`,
+		`{"op":"scene","name":"skip"}`,
 	} {
 		resp := handle([]byte(req), func() { t.Errorf("%s resumed the process", req) })
 		if resp.Error == "" {
@@ -290,10 +333,56 @@ func TestStartFailsWhenARequestIsTooLong(t *testing.T) {
 	}
 }
 
+// TestAnUnknownNameGetsAnErrorThatNamesTheKnownNames checks the error of a
+// request with a name that is not in the list. It names the names of the
+// port, so that the author of the test sees the right spelling.
+func TestAnUnknownNameGetsAnErrorThatNamesTheKnownNames(t *testing.T) {
+	useNames(t, map[string]testports.Port{"skip": testports.PortDefect, "drop": testports.PortDefect})
+	resp := handle([]byte(`{"op":"defect","name":"skpi","on":true}`), func() { t.Error("the request resumed the process") })
+	if want := `the defect "skpi" is not in the list of names; the names are drop, skip`; resp.Error != want {
+		t.Errorf("the error is %q, want %q", resp.Error, want)
+	}
+	resp = handle([]byte(`{"op":"scene","name":"split"}`), func() { t.Error("the request resumed the process") })
+	if want := `the scene "split" is not in the list of names; that port takes no name`; resp.Error != want {
+		t.Errorf("the error is %q, want %q", resp.Error, want)
+	}
+}
+
+// TestACallWithAnUnknownNamePanics checks each function that the code of the
+// process calls with a name. A name that is not in the list is a defect in
+// that code, so the function stops the process.
+func TestACallWithAnUnknownNamePanics(t *testing.T) {
+	keepState(t)
+	useNames(t, map[string]testports.Port{"slow": testports.PortClockFault, "skip": testports.PortDefect, "split": testports.PortScene})
+	for name, call := range map[string]func(){
+		"Fault with an unknown name":  func() { Fault(Clock, "slwo") },
+		"Fault of another kind":       func() { Fault(Disk, "slow") },
+		"Scene with an unknown name":  func() { Scene("splti") },
+		"SceneCount of a defect":      func() { SceneCount("skip") },
+		"Defect with an unknown name": func() { Defect("skpi") },
+		"SetDefect with a scene":      func() { SetDefect("split", true) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r == nil {
+					t.Error("the call did not panic")
+				}
+			}()
+			call()
+		})
+	}
+	// The names of the list do not panic.
+	Fault(Clock, "slow")
+	Scene("split")
+	Defect("skip")
+	SetDefect("skip", false)
+}
+
 // A stall waits while its fault is on, and ends when the test turns the
 // fault off, or when the control connection ends.
 func TestStallWaitsWhileTheFaultIsOn(t *testing.T) {
 	keepState(t)
+	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault, "other": testports.PortDiskFault})
 	synctest.Test(t, func(t *testing.T) {
 		test, port := net.Pipe()
 		resumed := make(chan struct{})

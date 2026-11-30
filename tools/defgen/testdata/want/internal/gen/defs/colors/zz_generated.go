@@ -50,6 +50,11 @@ func (v ColorShade) String() string {
 	return ""
 }
 
+// All returns every item, in the order of the list.
+func All() []Item {
+	return []Item{Red, LightBlue}
+}
+
 // The items of the list, in the order of the list.
 var (
 	Red       = Item{f: fields{Name: "red", Description: "The color of a ripe tomato | or of a fire truck", Shade: ColorShadeDark, Aliases: []string{"scarlet", "a|b"}}}

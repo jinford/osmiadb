@@ -12,6 +12,7 @@ package leakcheck
 
 import (
 	"bytes"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -39,6 +40,15 @@ var allowed = []entry{
 		creator:  "github.com/osmiadb/osmia/internal/storage/kv_test.TestAFailedFlushTellsTheOwnerWhileAWriteWaits",
 		reason:   "the test checks that the owner of the store hears of a failed flush while a Write waits for that flush; the Write never returns",
 	},
+}
+
+// fuzzing allows the goroutine that the fuzzing engine of the testing
+// package leaves. With -test.fuzz, the engine calls signal.NotifyContext for
+// an interrupt, and the goroutine of os/signal then remains. It applies to
+// every binary, and only with -test.fuzz.
+var fuzzing = entry{
+	creator: "os/signal.Notify",
+	reason:  "with -test.fuzz, the fuzzing engine of the testing package waits for an interrupt through os/signal, and that goroutine remains",
 }
 
 // brokenStores are the packages whose tests break a key-value store on
@@ -80,7 +90,11 @@ func Run(m *testing.M) int {
 	if code != 0 {
 		return code
 	}
-	return check(os.Stderr, stacks, allowedIn(packageOf(runtime.FuncForPC(pc).Name())), wait)
+	entries := allowedIn(packageOf(runtime.FuncForPC(pc).Name()))
+	if f := flag.Lookup("test.fuzz"); f != nil && f.Value.String() != "" {
+		entries = append(entries, fuzzing)
+	}
+	return check(os.Stderr, stacks, entries, wait)
 }
 
 // packageOf returns the import path of the package of the function fn, as

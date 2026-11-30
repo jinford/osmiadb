@@ -141,7 +141,7 @@ func readEvents(root fs.FS, p string, files *protoregistry.Files) (source, error
 	if err != nil {
 		return nil, err
 	}
-	listFields, err := checkFields(md, fieldSpec{"repeated Event events", "events", protoreflect.MessageKind, true})
+	listFields, err := checkFields(md, fieldSpec{"repeated Event events", "events", protoreflect.MessageKind, true}, retiredSpec)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}

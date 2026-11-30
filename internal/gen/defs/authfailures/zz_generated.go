@@ -20,6 +20,11 @@ func (i Item) Name() string { return i.f.Name }
 // Description returns the field description of the item.
 func (i Item) Description() string { return i.f.Description }
 
+// All returns every item, in the order of the list.
+func All() []Item {
+	return []Item{TokenMissing, TokenMalformed, TokenUnknown, TokenExpired, IssuerUnknown, IssuerKeysUnavailable, KeyUnknown, SignatureInvalid, ClaimInvalid, JwtExpired, JwtNotYetValid, AudienceMismatch, RoleUnknown}
+}
+
 // The items of the list, in the order of the list.
 var (
 	TokenMissing          = Item{f: fields{Name: "token_missing", Description: "The request has no `Authorization: Bearer` header"}}

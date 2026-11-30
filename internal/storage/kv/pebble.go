@@ -8,6 +8,7 @@ import (
 	"github.com/cockroachdb/pebble/v2"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -32,6 +33,8 @@ type pebbleStore struct {
 	dir string
 	// g holds the error that broke the store.
 	g *guard
+	// flushes is the number of calls of Flush that run.
+	flushes *atomic.Int32
 
 	closed atomic.Bool
 }
@@ -54,18 +57,38 @@ type Options struct {
 	OnBroken func(err error)
 }
 
+// The sizes of a memtable of Pebble: the size that the release build uses,
+// and the size with the small thresholds of the test-only build.
+const (
+	memTableSize      = 4 << 20
+	smallMemTableSize = 4 << 10
+)
+
+// sceneMemTableFlushed is the scene of a flush of a memtable that became
+// full, while no call of Flush runs.
+const sceneMemTableFlushed = "memtable_flushed"
+
 // Open opens the Store in the directory dir on fsys, and makes the directory
 // when it does not exist. A Store that opens finds every batch that a Flush
 // or a Close made durable before. Only one Store can be open on a directory
 // at a time.
 func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 	g := newGuard(dir)
+	// flushes is the number of calls of Flush that run. A flush that begins
+	// while none runs is a flush of a full memtable.
+	flushes := new(atomic.Int32)
 	opts := &pebble.Options{
 		FS:                 pebbleFS{fs: fsys, g: g},
 		DisableWAL:         true,
 		FormatMajorVersion: formatMajorVersion,
+		MemTableSize:       uint64(testport.Threshold(memTableSize, smallMemTableSize)),
 		Logger:             quietLogger{},
 		EventListener: &pebble.EventListener{
+			FlushBegin: func(pebble.FlushInfo) {
+				if flushes.Load() == 0 {
+					testport.Scene(sceneMemTableFlushed)
+				}
+			},
 			BackgroundError: func(err error) {
 				g.fail(fmt.Errorf("the key-value store in %s failed to write its data in the background: %w", dir, err))
 			},
@@ -95,7 +118,7 @@ func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 			return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(res.err))
 		}
 		if g.listen(o.OnBroken) {
-			return &pebbleStore{db: res.db, dir: dir, g: g}, nil
+			return &pebbleStore{db: res.db, dir: dir, g: g, flushes: flushes}, nil
 		}
 	case <-g.broken:
 	}
@@ -259,6 +282,8 @@ func (s *pebbleStore) Flush() error {
 // breaks. Any failure of the flush breaks the store, so that every later call
 // returns it.
 func (s *pebbleStore) flush() error {
+	s.flushes.Add(1)
+	defer s.flushes.Add(-1)
 	if err := s.wait(s.db.Flush); err != nil {
 		s.g.fail(fmt.Errorf("flush the key-value store in %s: %w", s.dir, err))
 	}

@@ -2111,8 +2111,43 @@ text = 'ネットワークの差し替え： Raft ノード間通信（gRPC の�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
 kind = 'list_item'
-hash = 'dad7a116d308'
-text = 'ファズテスト： SQL のパーサ、`JSON`・`DECIMAL`・`UUID`・`TIMESTAMP` のパース、`cron` のパーサ、WAL とセグメントの読み込みに、Go 標準のファズテストを置く。見つかった入力は、テストデータとして残す。'
+hash = '67ec61e14879'
+text = 'ファズテスト： SQL のパーサ、`JSON`・`DECIMAL`・`UUID`・`TIMESTAMP` のパース、`cron` のパーサ、WAL とセグメントの読み込みに、Go 標準のファズテストを置く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '693221f140d8'
+text = 'ディスクのバイト列を読む復号の対象は、次の 2 つの性質を確かめる。1 つ目は、受け付けたバイト列を符号化し直すと、同じバイト列になることである。この版が読み飛ばす拡張の部分を持つ入力は、1 つ目の性質から除く。2 つ目は、復号が割り当てるメモリが、入力の 1 バイトあたりの上限に収まることである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '4cd2071e4a5a'
+text = '理由：ディスクのバイト列は、壊れることがある。入力の中の長さで割り当てる復号は、数バイトの破損から、すべてのメモリを使い切る。そのときプロセスは、`data_corrupted` で止まる代わりに、メモリ不足で落ちる。1 つの値に 2 つのバイト列を受け付ける復号は、同じ内容を持つ 2 つのストアのバイト列を、違うものにする。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = 'a35c7a020afc'
+text = '定期のジョブ（`.github/workflows/fuzz.yml`）が、毎日、それぞれの対象を決まった時間だけ動かす。このジョブは、必須のチェックではない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '2d3b95687db5'
+text = '理由：CI のテストは、残した入力だけを流す。残した入力は、一度見つけたものを再生するだけで、新しい入力を探さない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '4710079561d7'
+text = '対象を壊す入力を見つけたジョブは、失敗し、その入力を実行の成果物に残す。不具合を直す変更は、その入力を、その対象の `testdata/fuzz` に足す。以後のテストの実行は、毎回それを再生する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2176,6 +2211,22 @@ section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
 kind = 'list_item'
 hash = '832d74408a73'
 text = '生成する前に、型で表せない規則を確かめる。名前が一意であること、一覧どうしの参照（`reason` が使う `metadata` の項目など）が解決すること、一覧の全体に当てはまる規則（指標の名前の付け方、1 つの `reason` を常に同じ gRPC コードで返すこと、など）である。従わない場合は、何も生成しない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
+hash = '1261cb928bfd'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenSource']
+text = '一覧のメッセージは、退役した名前のフィールド（`repeated string retired`）を持つ。退役した名前とは、一覧から消した項目が持っていた名前である。終了コードの一覧では、名前の代わりに、10 進数の終了コードを書く。一覧から項目を消すときは、その名前を、このフィールドに移す。`tools/defgen` は、退役した名前を持つ項目を拒む。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
+hash = 'c34546267a02'
+not_a_rule = 'reason'
+text = '理由：消した名前を別の意味で使い直すと、古いクライアント、アラート、ダッシュボードが、新しい項目を古い意味で読む。道具から見ると、使い直した名前は新しい名前なので、他の検査は通る。名前を持つ定義ファイルに退役した名前も置き、生成のときに拒めば、この誤りは通らない（誤用できない構造にする）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2328,6 +2379,13 @@ text = '`statemachine` は、`sql`、`engine`、`loglayer` より下の層に置
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
+hash = '0ea4f67697ee'
+text = '`gen` は、`testport` より下の層に置く。`testport` は、口が受け付ける名前の一覧を、生成したコードから読む（テスト専用のビルド）。生成したコードは、`internal/` の他のパッケージを使わない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
 hash = '7a6140fcab68'
 text = '番号が 8 以上の層のパッケージは、どの層からも使える。'
 
@@ -2398,8 +2456,15 @@ text = '9 | `clock`'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'f9191148e1a4'
-text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`、`memlimit`'
+hash = '5fccf175ba64'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '7fb16cc4c851'
+text = '11 | `gen`'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'

@@ -24,8 +24,12 @@ const (
 // AuthFailureList holds the causes of a failed authentication, in the order
 // in which the server checks them.
 type AuthFailureList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Causes        []*AuthFailure         `protobuf:"bytes,1,rep,name=causes,proto3" json:"causes,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Causes []*AuthFailure         `protobuf:"bytes,1,rep,name=causes,proto3" json:"causes,omitempty"`
+	// The names that items of the list had before, and that no item can take
+	// again. An old program, an alert, or a dashboard would read a new item
+	// with such a name with the meaning of the old item.
+	Retired       []string `protobuf:"bytes,2,rep,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -63,6 +67,13 @@ func (*AuthFailureList) Descriptor() ([]byte, []int) {
 func (x *AuthFailureList) GetCauses() []*AuthFailure {
 	if x != nil {
 		return x.Causes
+	}
+	return nil
+}
+
+func (x *AuthFailureList) GetRetired() []string {
+	if x != nil {
+		return x.Retired
 	}
 	return nil
 }
@@ -127,9 +138,10 @@ var File_osmia_defs_v1_authfailures_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_authfailures_proto_rawDesc = "" +
 	"\n" +
-	" osmia/defs/v1/authfailures.proto\x12\rosmia.defs.v1\"E\n" +
+	" osmia/defs/v1/authfailures.proto\x12\rosmia.defs.v1\"_\n" +
 	"\x0fAuthFailureList\x122\n" +
-	"\x06causes\x18\x01 \x03(\v2\x1a.osmia.defs.v1.AuthFailureR\x06causes\"C\n" +
+	"\x06causes\x18\x01 \x03(\v2\x1a.osmia.defs.v1.AuthFailureR\x06causes\x12\x18\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"C\n" +
 	"\vAuthFailure\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescriptionB\xb8\x01\n" +

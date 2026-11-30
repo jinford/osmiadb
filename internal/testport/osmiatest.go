@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/testports"
 )
 
 // Enabled reports whether this build has the ports. It is true in the
@@ -22,9 +24,53 @@ const Enabled = true
 // The names of the ports, and the kinds of faults, as the ports request
 // returns them.
 var (
-	portNames  = []string{"fault", "scene", "defect"}
+	portNames  = []string{"fault", "scene", "defect", "threshold"}
 	faultKinds = []FaultKind{Disk, Clock, Network}
 )
+
+// faultPorts maps each kind of fault to the port of its names.
+var faultPorts = map[FaultKind]testports.Port{
+	Disk:    testports.PortDiskFault,
+	Clock:   testports.PortClockFault,
+	Network: testports.PortNetworkFault,
+}
+
+// names maps each name of the list of names to the port that takes it.
+var names = func() map[string]testports.Port {
+	m := map[string]testports.Port{}
+	for _, item := range testports.All() {
+		m[item.Name()] = item.Port()
+	}
+	return m
+}()
+
+// checkName returns an error when the port p does not take name. what names
+// the port in the error, such as "the defect".
+func checkName(p testports.Port, what, name string) error {
+	if names[name] == p {
+		return nil
+	}
+	var known []string
+	for n, port := range names {
+		if port == p {
+			known = append(known, n)
+		}
+	}
+	slices.Sort(known)
+	if len(known) == 0 {
+		return fmt.Errorf("%s %q is not in the list of names; that port takes no name", what, name)
+	}
+	return fmt.Errorf("%s %q is not in the list of names; the names are %s", what, name, strings.Join(known, ", "))
+}
+
+// mustName stops the process when the port p does not take name. A call in
+// the process with a name that is not in the list is a defect in the code
+// that calls it.
+func mustName(p testports.Port, what, name string) {
+	if err := checkName(p, what, name); err != nil {
+		panic("testport: " + err.Error())
+	}
+}
 
 // faultPoint is a point in the code where a fault of one kind can happen.
 type faultPoint struct {
@@ -38,6 +84,9 @@ var (
 	faults  = map[faultPoint]bool{}
 	scenes  = map[string]uint64{}
 	defects = map[string]bool{}
+	// smallThresholds reports that the test turned on the small
+	// thresholds.
+	smallThresholds bool
 	// released is true after the control connection ended. Then no stall
 	// waits, because the test can no longer turn a fault off. A process has
 	// one control connection, so serve sets it to false when it starts.
@@ -47,9 +96,42 @@ var (
 	changed = sync.NewCond(&mu)
 )
 
+// Threshold returns small when the test has turned on the small thresholds,
+// and release otherwise. The code of the DB calls it for an internal size
+// when it opens the part that has the size.
+func Threshold(release, small int64) int64 {
+	mu.Lock()
+	defer mu.Unlock()
+	if smallThresholds {
+		return small
+	}
+	return release
+}
+
+// SetSmallThresholds turns the small thresholds on or off, as the threshold
+// request does. It is for a test that runs the code of the DB in its own
+// process. A part that is open keeps the size that it opened with.
+func SetSmallThresholds(on bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	smallThresholds = on
+}
+
+// SceneCount returns the count of the scene name, as the scene request does.
+// It is for a test that runs the code of the DB in its own process. It
+// panics when name is not a scene in the list of names.
+func SceneCount(name string) uint64 {
+	mustName(testports.PortScene, "the scene", name)
+	mu.Lock()
+	defer mu.Unlock()
+	return scenes[name]
+}
+
 // Fault reports whether the test has turned on the fault of the kind at the
-// point name.
+// point name. It panics when name is not a fault of the kind in the list of
+// names.
 func Fault(kind FaultKind, name string) bool {
+	mustName(faultPorts[kind], "the "+string(kind)+" fault", name)
 	mu.Lock()
 	defer mu.Unlock()
 	return faults[faultPoint{kind, name}]
@@ -57,8 +139,10 @@ func Fault(kind FaultKind, name string) bool {
 
 // Stall waits while the test has the fault of the kind at the point name
 // on, as a disk or a network that does not answer would. It returns when the
-// test turns the fault off, or when the control connection ends.
+// test turns the fault off, or when the control connection ends. It panics
+// when name is not a fault of the kind in the list of names.
 func Stall(kind FaultKind, name string) {
+	mustName(faultPorts[kind], "the "+string(kind)+" fault", name)
 	mu.Lock()
 	defer mu.Unlock()
 	for faults[faultPoint{kind, name}] && !released {
@@ -66,15 +150,19 @@ func Stall(kind FaultKind, name string) {
 	}
 }
 
-// Scene adds one to the counter of the scene name.
+// Scene adds one to the counter of the scene name. It panics when name is
+// not a scene in the list of names.
 func Scene(name string) {
+	mustName(testports.PortScene, "the scene", name)
 	mu.Lock()
 	defer mu.Unlock()
 	scenes[name]++
 }
 
-// Defect reports whether the test has turned on the defect name.
+// Defect reports whether the test has turned on the defect name. It panics
+// when name is not a defect in the list of names.
 func Defect(name string) bool {
+	mustName(testports.PortDefect, "the defect", name)
 	mu.Lock()
 	defer mu.Unlock()
 	return defects[name]
@@ -82,8 +170,10 @@ func Defect(name string) bool {
 
 // SetDefect turns the defect name on or off, as the defect request does. It
 // is for a test that runs the code of the DB in its own process, and so has
-// no control connection.
+// no control connection. It panics when name is not a defect in the list of
+// names.
 func SetDefect(name string, on bool) {
+	mustName(testports.PortDefect, "the defect", name)
 	mu.Lock()
 	defer mu.Unlock()
 	defects[name] = on
@@ -194,6 +284,9 @@ func handle(b []byte, resume func()) response {
 		if req.Name == "" {
 			return response{Error: "the fault request has no name"}
 		}
+		if err := checkName(faultPorts[req.Kind], "the "+string(req.Kind)+" fault", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		faults[faultPoint{req.Kind, req.Name}] = req.On
@@ -203,6 +296,9 @@ func handle(b []byte, resume func()) response {
 		if req.Name == "" {
 			return response{Error: "the defect request has no name"}
 		}
+		if err := checkName(testports.PortDefect, "the defect", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		defects[req.Name] = req.On
@@ -211,15 +307,23 @@ func handle(b []byte, resume func()) response {
 		if req.Name == "" {
 			return response{Error: "the scene request has no name"}
 		}
+		if err := checkName(testports.PortScene, "the scene", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		n := scenes[req.Name]
 		return response{Count: &n}
+	case "threshold":
+		mu.Lock()
+		defer mu.Unlock()
+		smallThresholds = req.On
+		return response{}
 	case "resume":
 		resume()
 		return response{}
 	default:
-		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, defect, scene, resume", req.Op)}
+		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, defect, scene, threshold, resume", req.Op)}
 	}
 }
 

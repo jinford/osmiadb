@@ -141,7 +141,7 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 	p := startOsmiaTest(t, []string{badFlag}, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)
 	r := bufio.NewScanner(conn)
-	send := func(req string) map[string]any {
+	request := func(req string) map[string]any {
 		t.Helper()
 		if _, err := conn.Write([]byte(req + "\n")); err != nil {
 			t.Fatalf("send %s: %v", req, err)
@@ -153,6 +153,11 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 		if err := json.Unmarshal(r.Bytes(), &resp); err != nil {
 			t.Fatalf("decode the response to %s: %v", req, err)
 		}
+		return resp
+	}
+	send := func(req string) map[string]any {
+		t.Helper()
+		resp := request(req)
 		if resp["error"] != nil {
 			t.Errorf("%s failed: %v", req, resp["error"])
 		}
@@ -160,18 +165,30 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 	}
 
 	resp := send(`{"op":"ports"}`)
-	if got, want := resp["ports"], []any{"fault", "scene", "defect"}; !jsonEqual(got, want) {
+	if got, want := resp["ports"], []any{"fault", "scene", "defect", "threshold"}; !jsonEqual(got, want) {
 		t.Errorf("ports = %v, want %v", got, want)
 	}
 	if got, want := resp["fault_kinds"], []any{"disk", "clock", "network"}; !jsonEqual(got, want) {
 		t.Errorf("fault kinds = %v, want %v", got, want)
 	}
-	for _, kind := range []string{"disk", "clock", "network"} {
-		send(`{"op":"fault","kind":"` + kind + `","name":"any","on":true}`)
-	}
-	send(`{"op":"defect","name":"any","on":true}`)
-	if got := send(`{"op":"scene","name":"any"}`)["count"]; got != 0.0 {
+	send(`{"op":"fault","kind":"clock","name":"stop_wait","on":false}`)
+	send(`{"op":"defect","name":"serve_twice","on":false}`)
+	send(`{"op":"threshold","on":true}`)
+	if got := send(`{"op":"scene","name":"checkpoint_written"}`)["count"]; got != 0.0 {
 		t.Errorf("scene count = %v, want 0", got)
+	}
+	// A name that is not in the list of names gets an error, so a test that
+	// spells a name wrong does not pass with no fault, defect, or scene.
+	for _, req := range []string{
+		`{"op":"fault","kind":"clock","name":"stop_wiat","on":true}`,
+		`{"op":"fault","kind":"disk","name":"stop_wait","on":true}`,
+		`{"op":"defect","name":"serve_twcie","on":true}`,
+		`{"op":"scene","name":"serve_twice"}`,
+	} {
+		resp := request(req)
+		if msg, _ := resp["error"].(string); !strings.Contains(msg, "is not in the list of names") {
+			t.Errorf("%s got %v, want an error that says that the name is not in the list of names", req, resp)
+		}
 	}
 	select {
 	case <-p.exited:

@@ -11,6 +11,10 @@ message ReasonList {
   repeated Reason errors = 1;
   // The fields of the metadata of google.rpc.ErrorInfo.
   repeated MetadataField metadata_fields = 2;
+  // The names that items of the list had before, and that no item can take
+  // again. An old program, an alert, or a dashboard would read a new item
+  // with such a name with the meaning of the old item.
+  repeated string retired = 3;
 }
 
 // Reason is one error that the server returns.

@@ -23,3 +23,12 @@ func Defect(string) bool { return false }
 
 // SetDefect does nothing in the release build.
 func SetDefect(string, bool) {}
+
+// Threshold returns release in the release build.
+func Threshold(release, _ int64) int64 { return release }
+
+// SetSmallThresholds does nothing in the release build.
+func SetSmallThresholds(bool) {}
+
+// SceneCount returns 0 in the release build.
+func SceneCount(string) uint64 { return 0 }

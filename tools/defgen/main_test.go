@@ -882,6 +882,11 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: `defs/colors.txtpb: item 1: the name "item" gives the Go identifier Item, which the type Item also gives`,
 		},
 		{
+			name: "a list with a name that gives the identifier of the function All",
+			edit: func(t *testing.T, dir string) { replace(t, dir, colorsList, `name: "red"`, `name: "all"`) },
+			want: `defs/colors.txtpb: item 1: the name "all" gives the Go identifier All, which the function All also gives`,
+		},
+		{
 			name: "a list with a name that is not a Go package name",
 			edit: func(t *testing.T, dir string) {
 				writeFile(t, dir, "defs/light_colors.txtpb", readFile(t, filepath.Join(dir, colorsList)))
@@ -889,11 +894,53 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: "defs/light_colors.txtpb: the name of a list must be lowercase letters and digits",
 		},
 		{
-			name: "a schema with two fields in the list message",
+			name: "a schema with three fields in the list message",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, colorsSchema, "repeated Color colors = 1;", "repeated Color colors = 1;\n  string title = 2;")
+				replace(t, dir, colorsSchema, "repeated Color colors = 1;", "repeated Color colors = 1;\n  string title = 3;")
 			},
-			want: "defs/colors.txtpb: the message osmia.defs.v1.ColorList must have exactly one field, a repeated message that holds the items",
+			want: `defs/colors.txtpb: the message osmia.defs.v1.ColorList must have exactly two fields: a repeated message that holds the items, and then "repeated string retired"`,
+		},
+		{
+			name: "a schema with no retired names",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, eventsSchema, "repeated string retired = 2;", "")
+			},
+			want: `defs/events.txtpb: the message osmia.defs.v1.EventList must have exactly these fields, in this order: repeated Event events; repeated string retired`,
+		},
+		{
+			name: "a list with an item whose name is retired",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsList, "colors {", "retired: \"light_blue\"\ncolors {")
+			},
+			want: `defs/colors.txtpb: item 2 of colors: the name "light_blue" is retired`,
+		},
+		{
+			name: "a list of errors with a metadata field whose name is retired",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/reasons.txtpb", "errors {", "retired: \"stepIndex\"\nerrors {")
+			},
+			want: `of metadata_fields: the name "stepIndex" is retired`,
+		},
+		{
+			name: "a list of exit codes with a retired code",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/serverexitcodes.txtpb", "exit_codes {", "retired: \"2\"\nexit_codes {")
+			},
+			want: `defs/serverexitcodes.txtpb: item 3 of exit_codes: the name "2" is retired`,
+		},
+		{
+			name: "a list of the causes of a failed authentication with a retired name",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/authfailures.txtpb", "causes {", "retired: \"token_malformed\"\ncauses {")
+			},
+			want: `defs/authfailures.txtpb: item 2 of causes: the name "token_malformed" is retired`,
+		},
+		{
+			name: "a retired name that is not unique",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, colorsList, "colors {", "retired: \"green\"\nretired: \"green\"\ncolors {")
+			},
+			want: `defs/colors.txtpb: the retired name "green" is not unique`,
 		},
 		{
 			name: "a schema whose item does not begin with the name",
@@ -1236,9 +1283,9 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a schema of events with another field in the list message",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, eventsSchema, "repeated Event events = 1;", "repeated Event events = 1;\n  string title = 2;")
+				replace(t, dir, eventsSchema, "repeated Event events = 1;", "repeated Event events = 1;\n  string title = 3;")
 			},
-			want: "defs/events.txtpb: the message osmia.defs.v1.EventList must have exactly these fields, in this order: repeated Event events",
+			want: "defs/events.txtpb: the message osmia.defs.v1.EventList must have exactly these fields, in this order: repeated Event events; repeated string retired",
 		},
 		{
 			name: "a schema of events with another field in a field",

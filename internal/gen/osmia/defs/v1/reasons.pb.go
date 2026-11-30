@@ -91,8 +91,12 @@ type ReasonList struct {
 	Errors []*Reason `protobuf:"bytes,1,rep,name=errors,proto3" json:"errors,omitempty"`
 	// The fields of the metadata of google.rpc.ErrorInfo.
 	MetadataFields []*MetadataField `protobuf:"bytes,2,rep,name=metadata_fields,json=metadataFields,proto3" json:"metadata_fields,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The names that items of the list had before, and that no item can take
+	// again. An old program, an alert, or a dashboard would read a new item
+	// with such a name with the meaning of the old item.
+	Retired       []string `protobuf:"bytes,3,rep,name=retired,proto3" json:"retired,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReasonList) Reset() {
@@ -135,6 +139,13 @@ func (x *ReasonList) GetErrors() []*Reason {
 func (x *ReasonList) GetMetadataFields() []*MetadataField {
 	if x != nil {
 		return x.MetadataFields
+	}
+	return nil
+}
+
+func (x *ReasonList) GetRetired() []string {
+	if x != nil {
+		return x.Retired
 	}
 	return nil
 }
@@ -302,11 +313,12 @@ var File_osmia_defs_v1_reasons_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_reasons_proto_rawDesc = "" +
 	"\n" +
-	"\x1bosmia/defs/v1/reasons.proto\x12\rosmia.defs.v1\x1a\x15google/rpc/code.proto\"\x82\x01\n" +
+	"\x1bosmia/defs/v1/reasons.proto\x12\rosmia.defs.v1\x1a\x15google/rpc/code.proto\"\x9c\x01\n" +
 	"\n" +
 	"ReasonList\x12-\n" +
 	"\x06errors\x18\x01 \x03(\v2\x15.osmia.defs.v1.ReasonR\x06errors\x12E\n" +
-	"\x0fmetadata_fields\x18\x02 \x03(\v2\x1c.osmia.defs.v1.MetadataFieldR\x0emetadataFields\"\x8c\x01\n" +
+	"\x0fmetadata_fields\x18\x02 \x03(\v2\x1c.osmia.defs.v1.MetadataFieldR\x0emetadataFields\x12\x18\n" +
+	"\aretired\x18\x03 \x03(\tR\aretired\"\x8c\x01\n" +
 	"\x06Reason\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12$\n" +
 	"\x04code\x18\x02 \x01(\x0e2\x10.google.rpc.CodeR\x04code\x12\x1c\n" +

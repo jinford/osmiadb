@@ -5,6 +5,10 @@ package osmia.defs.v1;
 // KeyKindList is the list of the kinds of keys of the Table / State layer.
 message KeyKindList {
   repeated KeyKind kinds = 1;
+  // The names that items of the list had before, and that no item can take
+  // again. An old program, an alert, or a dashboard would read a new item
+  // with such a name with the meaning of the old item.
+  repeated string retired = 2;
 }
 
 // KeyKind is one kind of keys of the Table / State layer.

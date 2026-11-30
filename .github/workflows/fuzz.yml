@@ -1,0 +1,77 @@
+name: fuzz
+
+# The fuzz run looks for new inputs that break a fuzz target. The tests of
+# ci.yml run only the saved inputs of each target, in testdata/fuzz. This
+# workflow runs each target for a fixed time. No pull request waits for it.
+#
+# A job that fails here found an input that breaks a target. Go writes the
+# input to testdata/fuzz of the package of the target. The job keeps these
+# files as an artifact of the run. The fix of the defect adds the input to
+# testdata/fuzz, so that every later run of the tests replays it.
+on:
+  schedule:
+    # Once a day, at a minute when few workflows start.
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One fuzz run of a branch runs at a time, and a newer one waits for it.
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # With this shell, a step fails when a command before a pipe fails.
+    shell: bash
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The time for which each target runs.
+      FUZZTIME: 5m
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/go
+        with:
+          kind: test-release
+          save: "false"
+      - name: Run each fuzz target for a fixed time
+        run: |
+          # The packages whose test files have a fuzz target.
+          dirs=$(grep -rl --include='*_test.go' '^func Fuzz' . | xargs -r -n 1 dirname | sort -u)
+          if [ -z "$dirs" ]; then
+            echo "no test file has a function whose name begins with Fuzz"
+            exit 1
+          fi
+          status=0
+          for dir in $dirs; do
+            # go test takes a directory as a package only after "./".
+            dir="./${dir#./}"
+            for target in $(go test -list '^Fuzz' "$dir" | grep '^Fuzz'); do
+              echo "::group::$dir $target"
+              go test -run '^$' -fuzz "^$target\$" -fuzztime "$FUZZTIME" "$dir" || status=1
+              echo "::endgroup::"
+            done
+          done
+          exit "$status"
+      - name: List the inputs that broke a target
+        if: failure()
+        run: |
+          {
+            echo '```'
+            git ls-files --others --exclude-standard -- '*/testdata/fuzz/*'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the inputs that broke a target
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-inputs
+          path: "**/testdata/fuzz/**"
+          if-no-files-found: ignore
+          retention-days: 30
