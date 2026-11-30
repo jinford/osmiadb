@@ -525,9 +525,9 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 * `ExecuteTx` と `Query`（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[文の送り方](design/sql.ja.md#文の送り方)）。
 * 最小の SQL。範囲は、次のとおりである。
-  * 文：列と主キーだけの `CREATE TABLE`、`DROP TABLE`、`INSERT ... VALUES`、`SELECT`（`WHERE`、`ORDER BY`、`LIMIT`）、`UPDATE`、`DELETE`。
-  * 型：`INT64`、`STRING`、`BOOL` と、それぞれの `Nullable`（[`NULL`](design/types.ja.md#null)）。
-  * 式：列、リテラル、パラメータ、比較、`AND`、`OR`、`NOT`、整数の `+` と `-`。
+  * 文：列と主キーだけの `CREATE TABLE`、`DROP TABLE`、`INSERT ... VALUES`、`SELECT`（`WHERE`、`ORDER BY`、`LIMIT`）、`UPDATE`、`DELETE`（[字句規則](design/sql.ja.md#字句規則)、[`CREATE TABLE`](design/tables.ja.md#create-table)、[主キー](design/tables.ja.md#主キー)、[制約](design/tables.ja.md#制約)、[実行規則](design/sql.ja.md#実行規則)、[行の順序](design/sql.ja.md#行の順序)、[索引の選び方](design/sql.ja.md#索引の選び方)）。
+  * 型：`INT64`、`STRING`、`BOOL` と、それぞれの `Nullable`（[`NULL`](design/types.ja.md#null)、[暗黙の型変換の禁止](design/types.ja.md#暗黙の型変換の禁止)、[定数リテラルの型](design/types.ja.md#定数リテラルの型)、[整数と浮動小数点](design/types.ja.md#整数と浮動小数点int64uint64float64)、[文字列とバイト列](design/types.ja.md#文字列とバイト列stringbytes)）。
+  * 式：列、リテラル、パラメータ、比較、`AND`、`OR`、`NOT`、整数の `+` と `-`（[算術・比較・論理](design/expressions.ja.md#算術比較論理)、[優先順位](design/expressions.ja.md#優先順位)）。
 * Table / State 層のキーの種類の定義ファイルと、種類が重ならないことの検査（[Table / State 層の符号化](design/architecture.ja.md#table--state-層の符号化)）。
 * スナップショットからの読み取り、書き込みの溜め込み、コミットの検証（[トランザクション](design/transactions.ja.md)、[競合の条件](design/transactions.ja.md#競合の条件)、[スナップショットと範囲の削除](design/architecture.ja.md#スナップショットと範囲の削除)）。
 * 一括トランザクションのやり直しと、直列の実行への切り替え（[一括トランザクションのやり直し](design/transactions.ja.md#一括トランザクションのやり直し)）。
@@ -535,7 +535,8 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 * 文の結果と `assert`（[文の結果](design/sql.ja.md#文の結果)、[`assert`](design/sql.ja.md#assert)）。
 * DDL をトランザクションの文として扱う仕組み（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。これ以後に足す DDL は、この仕組みに乗る。
 * テーブルの削除と、それをまたいで実行していたトランザクションの扱い（[削除](design/schema-changes.ja.md#削除)、[実行中のトランザクションへの影響](design/schema-changes.ja.md#実行中のトランザクションへの影響)）。
-* 行、トランザクションの書き込み、リクエストと応答、SQL の文、スナップショットを保持できる時間の上限（[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
+* 行、主キーのキー、トランザクションの書き込み、リクエストと応答、SQL の文、1 つの文の作業メモリ、スナップショットを保持できる時間の上限（[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
+* オブジェクトの名前の規則（[名前の規則](design/limits.ja.md#名前の規則)）。
 * `SIGTERM` を受けたときに、実行中のトランザクションを待つ動き。
 
 **後に回すもの**
@@ -678,7 +679,6 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 索引の自動の選択、索引についての `EXPLAIN` の表示、索引で狭まる読んだ範囲（[実行規則](design/sql.ja.md#実行規則)、[競合の条件](design/transactions.ja.md#競合の条件)）。
 * 名前空間と、名前の一意性（[インスタンスと名前空間](design/objects.ja.md#インスタンスと名前空間)、[名前の一意性](design/objects.ja.md#名前の一意性)）。名前空間の削除を含む（[削除](design/schema-changes.ja.md#削除)）。
 * upsert と、`last_insert_value()`（[upsert](design/sql.ja.md#upsert)、[直前の挿入値の取得](design/expressions.ja.md#直前の挿入値の取得)）。
-* オブジェクトの名前の規則と、キーの大きさの上限（[名前の規則](design/limits.ja.md#名前の規則)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
 * システムビューの枠組みと、定義のビュー（[`system.server`](design/system-views.ja.md#systemserver)、[テーブル・スキーマ](design/system-views.ja.md#テーブルスキーマ)）。
 
 **後に回すもの**
