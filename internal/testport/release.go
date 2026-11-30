@@ -17,3 +17,6 @@ func Scene(string) {}
 
 // Defect reports false in the release build.
 func Defect(string) bool { return false }
+
+// SetDefect does nothing in the release build.
+func SetDefect(string, bool) {}

@@ -36,6 +36,7 @@ import (
 	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/loglayer"
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/testport"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -361,6 +362,19 @@ func (l *Log) write() {
 	}
 }
 
+// The defect switches of the WAL. Each one makes the writer commit a group
+// whose frame is not durable.
+const (
+	// defectCommitWithoutFsync makes the writer commit each group after the
+	// write of its frame, without the sync of the segment. A crash that
+	// loses what is not durable then loses committed entries.
+	defectCommitWithoutFsync = "commit_without_fsync"
+	// defectIgnoreFailedFsync makes the writer ignore a failed sync of the
+	// segment after the write of a frame, and commit the group. So the
+	// process does not stop after the failed sync.
+	defectIgnoreFailedFsync = "ignore_failed_fsync"
+)
+
 // writeFrame appends the frame to the last segment seg with one write, and
 // syncs the segment. Only the writer calls it, so seg.end does not change
 // while it runs.
@@ -368,7 +382,13 @@ func (l *Log) writeFrame(seg *segment, frame []byte) error {
 	if _, err := l.file.WriteAt(frame, seg.end); err != nil {
 		return writeFailed(fmt.Errorf("write a frame of %d bytes at offset %d of the WAL segment %s: %w", len(frame), seg.end, seg.path, err))
 	}
+	if testport.Enabled && testport.Defect(defectCommitWithoutFsync) {
+		return nil
+	}
 	if err := l.file.Sync(); err != nil {
+		if testport.Enabled && testport.Defect(defectIgnoreFailedFsync) {
+			return nil
+		}
 		return writeFailed(fmt.Errorf("sync the WAL segment %s: %w", seg.path, err))
 	}
 	return nil

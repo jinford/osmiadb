@@ -284,6 +284,9 @@ const (
 	// defectWrongStreamEvent writes each event of a StreamAppend with one
 	// more byte at its end.
 	defectWrongStreamEvent = "wrong_stream_event"
+	// defectEventsWithoutTableChanges writes only the events of an entry
+	// that has an event, and drops the table changes of the entry.
+	defectEventsWithoutTableChanges = "events_without_table_changes"
 )
 
 // wrong returns b with one more byte at its end, in a new slice.
@@ -292,16 +295,23 @@ func wrong(b []byte) []byte { return append(append([]byte{}, b...), 0) }
 // write writes the effects of e to the two layers. It writes the events
 // first, and then the batch of the table changes, which carries record.
 func (m *Machine) write(e Entry, record []byte) error {
+	dropTables := testport.Enabled && testport.Defect(defectEventsWithoutTableChanges) && hasEvent(e)
 	var b kv.Batch
 	for _, eff := range e.Effects {
 		switch eff := eff.(type) {
 		case TablePut:
+			if dropTables {
+				continue
+			}
 			value := eff.Value
 			if testport.Enabled && testport.Defect(defectWrongTableValue) {
 				value = wrong(value)
 			}
 			b.Set(eff.Key, value)
 		case TableDelete:
+			if dropTables {
+				continue
+			}
 			b.Delete(eff.Key)
 		case StreamAppend:
 			if len(eff.Events) > 0 {
@@ -320,6 +330,16 @@ func (m *Machine) write(e Entry, record []byte) error {
 	}
 	b.SetApplied(record)
 	return m.tables.Write(&b)
+}
+
+// hasEvent reports whether e appends an event to a stream.
+func hasEvent(e Entry) bool {
+	for _, eff := range e.Effects {
+		if a, ok := eff.(StreamAppend); ok && len(a.Events) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // check reports why e cannot follow the state, before Apply changes the

@@ -152,6 +152,9 @@ type ProcessConfig struct {
 	Root string
 	// Lives are the lives of the DB, in order.
 	Lives []Life
+	// Defects names the defect switches of the test-only build that each
+	// child process turns on before its life starts.
+	Defects []string
 }
 
 // childEnv names the environment variable that makes a test binary run one
@@ -176,6 +179,7 @@ type childSpec struct {
 	Disk       []DiskFault `json:"disk,omitempty"`
 	Checkpoint int         `json:"checkpoint,omitzero"`
 	Kill       *childKill  `json:"kill,omitzero"`
+	Defects    []string    `json:"defects,omitempty"`
 	// State is the directory of the layers of the State Machine, or "" for
 	// layers in memory.
 	State string `json:"state,omitempty"`
@@ -226,6 +230,9 @@ type tailCut struct {
 func (cfg ProcessConfig) check() error {
 	if len(cfg.Lives) == 0 {
 		return errors.New("a run in child processes needs at least one life")
+	}
+	if err := checkDefects(cfg.Defects); err != nil {
+		return err
 	}
 	for i, life := range cfg.Lives {
 		if life.Load && i > 0 {
@@ -351,7 +358,7 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		}
 		spec := childSpec{
 			Seed: cfg.Seed, Data: dataDir, Load: life.Load, Foreign: life.Foreign, TornTail: life.TornTail, Disk: life.Disk,
-			Checkpoint: life.Checkpoint, History: historyPath,
+			Checkpoint: life.Checkpoint, Defects: cfg.Defects, History: historyPath,
 			Trace: filepath.Join(dir, fmt.Sprintf("life-%d.trace", i)), Out: filepath.Join(dir, fmt.Sprintf("life-%d.json", i)),
 		}
 		if k := life.Kill; k != nil {
