@@ -220,7 +220,7 @@ func (u *untilApplied) Apply(lsn statemachine.LSN, data []byte) error {
 }
 
 func (u *untilApplied) check() {
-	if u.Machine.AppliedLSN() >= u.target {
+	if u.AppliedLSN() >= u.target {
 		u.done()
 	}
 }
