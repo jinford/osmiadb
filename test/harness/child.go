@@ -14,6 +14,7 @@ import (
 	"github.com/jinford/osmiadb/internal/halt"
 	"github.com/jinford/osmiadb/internal/logging"
 	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/loglayer/wal"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/testport"
@@ -284,11 +285,11 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stat
 		}
 	}()
 	live := &liveMachine{m: lm.Machine, every: spec.Checkpoint}
-	liveRun := startRun(ctx, l, live)
+	liveRun := logtest.Start(ctx, l, live)
 	ld := newLeader(l, newSeedClock(spec.Seed), rec)
 	plan := newLoad(spec.Seed)
 	if err := runWorkers(ctx, ld, plan); err != nil {
-		if serr := liveRun.stop(); serr != nil {
+		if serr := stopRun(liveRun); serr != nil {
 			err = errors.Join(err, fmt.Errorf("the state machine of the life stopped: %w", serr))
 		}
 		return nil, err
@@ -299,13 +300,13 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stat
 	}
 	if last > 0 {
 		if err := l.WaitCommitted(ctx, last); err != nil {
-			return nil, errors.Join(err, liveRun.stop())
+			return nil, errors.Join(err, stopRun(liveRun))
 		}
 	}
-	if err := live.progress.wait(ctx, last, liveRun.done); err != nil {
-		return nil, errors.Join(fmt.Errorf("the state machine of the life did not apply the entries up to LSN %d: %w", last, err), liveRun.stop())
+	if err := liveRun.WaitApplied(ctx, last); err != nil {
+		return nil, errors.Join(fmt.Errorf("the state machine of the life did not apply the entries up to LSN %d: %w", last, err), stopRun(liveRun))
 	}
-	if err := liveRun.stop(); err != nil {
+	if err := stopRun(liveRun); err != nil {
 		return nil, fmt.Errorf("the state machine of the life stopped: %w", err)
 	}
 	finished = true
@@ -434,9 +435,9 @@ func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ 
 	r := &restart{m: m.Machine, from: m.AppliedLSN()}
 	target := l.CommittedLSN()
 	if m.AppliedLSN() < target {
-		run := startRun(ctx, l, r)
-		werr := r.progress.wait(ctx, target, run.done)
-		if err := run.stop(); err != nil {
+		run := logtest.Start(ctx, l, r)
+		werr := run.WaitApplied(ctx, target)
+		if err := stopRun(run); err != nil {
 			return nil, State{}, Model{}, fmt.Errorf("the replay of the data directory stopped: %w", err)
 		}
 		if werr != nil {
@@ -455,8 +456,7 @@ func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ 
 // entries. It records each entry, and applies it. Unlike a tap, it fails on
 // an entry that the Machine refuses.
 type restart struct {
-	m        *statemachine.Machine
-	progress progress
+	m *statemachine.Machine
 	// from is the LSN of the state of the Machine when it opened.
 	from statemachine.LSN
 	// The goroutine of Run writes commits. The life reads it after Run
@@ -474,9 +474,5 @@ func (r *restart) Restore(s statemachine.Snapshot) error {
 
 func (r *restart) Apply(lsn statemachine.LSN, data []byte) error {
 	r.commits = append(r.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
-	if err := r.m.Apply(lsn, data); err != nil {
-		return err
-	}
-	r.progress.set(lsn)
-	return nil
+	return r.m.Apply(lsn, data)
 }

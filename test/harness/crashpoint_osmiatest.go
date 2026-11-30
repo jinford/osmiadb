@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/loglayer/wal"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
@@ -76,7 +77,7 @@ func recordScenario(ctx context.Context, s Seed) (_ *scenario, err error) {
 		return nil, fmt.Errorf("open the state machine: %w", err)
 	}
 	live := &liveMachine{m: m.Machine, every: checkpointEvery(s.Rand(StreamFaults))}
-	liveRun := startRun(ctx, l, live)
+	liveRun := logtest.Start(ctx, l, live)
 	ld := newLeader(l, newSeedClock(s), sc.rec)
 	werr := runWorkers(ctx, ld, crashLoad(s))
 	var last statemachine.LSN
@@ -87,9 +88,9 @@ func recordScenario(ctx context.Context, s Seed) (_ *scenario, err error) {
 		werr = l.WaitCommitted(ctx, last)
 	}
 	if werr == nil {
-		werr = live.progress.wait(ctx, last, liveRun.done)
+		werr = liveRun.WaitApplied(ctx, last)
 	}
-	werr = errors.Join(werr, liveRun.stop(), m.Close())
+	werr = errors.Join(werr, stopRun(liveRun), m.Close())
 	if werr != nil {
 		return nil, werr
 	}
@@ -281,7 +282,7 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 		}
 	}
 	c := &collector{}
-	if err := runUntil(ctx, l, c, &c.progress); err != nil {
+	if err := runUntil(ctx, l, c); err != nil {
 		return stopped("the WAL did not pass its committed entries after the crash: %v", err)
 	}
 	m, err := openMachine(disk, crashState)
@@ -291,7 +292,7 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 	r := &restart{m: m.Machine}
 	rerr := error(nil)
 	if m.AppliedLSN() < l.CommittedLSN() {
-		rerr = runUntil(ctx, l, r, &r.progress)
+		rerr = runUntil(ctx, l, r)
 	}
 	state, serr := stateOf(m.Machine)
 	layers, lerr := m.layers()
@@ -319,7 +320,6 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 // collector is a State Machine that records each committed entry, and keeps
 // no state.
 type collector struct {
-	progress progress
 	// The goroutine of Run writes these fields. The run reads them after Run
 	// returns.
 	applied statemachine.LSN
@@ -337,20 +337,19 @@ func (c *collector) Restore(s statemachine.Snapshot) error {
 func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
 	c.commits = append(c.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
 	c.applied = lsn
-	c.progress.set(lsn)
 	return nil
 }
 
-// runUntil runs l on sm until p, the progress of sm, reaches the last
-// committed entry of l. It returns an error when Run stops before it.
-func runUntil(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine, p *progress) error {
+// runUntil runs l on sm until sm has the entries up to the last committed
+// entry of l. It returns an error when Run stops before it.
+func runUntil(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine) error {
 	target := l.CommittedLSN()
 	if sm.AppliedLSN() >= target {
 		return nil
 	}
-	r := startRun(ctx, l, sm)
-	werr := p.wait(ctx, target, r.done)
-	if err := r.stop(); err != nil {
+	r := logtest.Start(ctx, l, sm)
+	werr := r.WaitApplied(ctx, target)
+	if err := stopRun(r); err != nil {
 		return err
 	}
 	if werr != nil {

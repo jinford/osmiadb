@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
 
 	"github.com/jinford/osmiadb/internal/clock"
 	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/loglayer/mem"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
@@ -72,10 +71,6 @@ type Config struct {
 	// Faults injects the faults. A nil Faults injects none.
 	Faults Faults
 }
-
-// waitLimit is the longest time that a run waits for the Log Layer to pass
-// the committed entries to a State Machine.
-const waitLimit = 30 * time.Second
 
 // Result is the record of a run: what the checkers read, and what they
 // found.
@@ -178,13 +173,13 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		}
 	}()
 	live := &liveMachine{m: lm.Machine}
-	liveRun := startRun(ctx, l, live)
+	liveRun := logtest.Start(ctx, l, live)
 	rec := &recorder{}
 	ld := newLeader(l, cfg.Faults.Clock(newSeedClock(cfg.Seed)), rec)
 	workersErr := runWorkers(ctx, ld, newLoad(cfg.Seed))
 	res.History = rec.history()
 	if err := workersErr; err != nil {
-		if serr := liveRun.stop(); serr != nil {
+		if serr := stopRun(liveRun); serr != nil {
 			err = errors.Join(err, fmt.Errorf("the state machine of the run stopped: %w", serr))
 		}
 		return err
@@ -193,12 +188,12 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	var stops []error
 	var lag *Violation
 	target := l.CommittedLSN()
-	switch err := live.progress.wait(ctx, target, liveRun.done); {
-	case errors.Is(err, errStopped):
+	switch err := liveRun.WaitApplied(ctx, target); {
+	case errors.Is(err, logtest.ErrStopped):
 	case err != nil:
 		lag = &Violation{Check: CheckNameHistory, Invariant: "TX-1", Message: fmt.Sprintf("the log layer did not pass the committed entries up to LSN %d to the state machine of the run: %v", target, err)}
 	}
-	if err := liveRun.stop(); err != nil {
+	if err := stopRun(liveRun); err != nil {
 		stops = append(stops, fmt.Errorf("the state machine of the run stopped: %w", err))
 	}
 	if res.Live, err = stateOf(live.m); err != nil {
@@ -297,61 +292,10 @@ func (res *Result) check(lag *Violation) error {
 	return nil
 }
 
-// progress is the LSN of the last entry that a State Machine applied. Its
-// methods are safe for concurrent use.
-type progress struct {
-	mu      sync.Mutex
-	lsn     statemachine.LSN
-	changed chan struct{}
-}
-
-// set records that the State Machine applied the entries up to lsn.
-func (p *progress) set(lsn statemachine.LSN) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.lsn = lsn
-	if p.changed != nil {
-		close(p.changed)
-		p.changed = nil
-	}
-}
-
-// errStopped says that Run returned before the State Machine applied the
-// entries that a wait waits for.
-var errStopped = errors.New("the log layer stopped passing entries to the state machine")
-
-// wait waits until the State Machine applied the entries up to lsn. It
-// returns errStopped when done closes first, and an error after waitLimit.
-func (p *progress) wait(ctx context.Context, lsn statemachine.LSN, done <-chan struct{}) error {
-	ctx, cancel := context.WithTimeout(ctx, waitLimit)
-	defer cancel()
-	for {
-		p.mu.Lock()
-		got := p.lsn
-		if p.changed == nil {
-			p.changed = make(chan struct{})
-		}
-		changed := p.changed
-		p.mu.Unlock()
-		if got >= lsn {
-			return nil
-		}
-		select {
-		case <-changed:
-		case <-done:
-			return errStopped
-		case <-ctx.Done():
-			return fmt.Errorf("the state machine applied the entries up to LSN %d: %w", got, ctx.Err())
-		}
-	}
-}
-
 // liveMachine is the State Machine of a run. It passes each call to its
-// Machine, and records the progress, so that the run can wait for it without
-// reading the Machine from another goroutine.
+// Machine.
 type liveMachine struct {
-	m        *statemachine.Machine
-	progress progress
+	m *statemachine.Machine
 	// every, when it is not 0, makes the Machine make a checkpoint after
 	// each entry whose LSN is a multiple of every.
 	every int
@@ -360,11 +304,7 @@ type liveMachine struct {
 func (s *liveMachine) AppliedLSN() statemachine.LSN { return s.m.AppliedLSN() }
 
 func (s *liveMachine) Restore(snap statemachine.Snapshot) error {
-	if err := s.m.Restore(snap); err != nil {
-		return err
-	}
-	s.progress.set(s.m.AppliedLSN())
-	return nil
+	return s.m.Restore(snap)
 }
 
 func (s *liveMachine) Apply(lsn statemachine.LSN, data []byte) error {
@@ -376,7 +316,6 @@ func (s *liveMachine) Apply(lsn statemachine.LSN, data []byte) error {
 			return err
 		}
 	}
-	s.progress.set(lsn)
 	return nil
 }
 
@@ -384,8 +323,7 @@ func (s *liveMachine) Apply(lsn statemachine.LSN, data []byte) error {
 // committed entry, and replays it into a new Machine. It accepts every entry,
 // also after the Machine refuses one, so that the record has every commit.
 type tap struct {
-	m        *statemachine.Machine
-	progress progress
+	m *statemachine.Machine
 	// restores says that the tap passes a snapshot to its Machine. A tap
 	// that records every commit refuses a snapshot.
 	restores bool
@@ -413,7 +351,6 @@ func (t *tap) Restore(s statemachine.Snapshot) error {
 		}
 	}
 	t.applied = s.LSN
-	t.progress.set(s.LSN)
 	return nil
 }
 
@@ -425,7 +362,6 @@ func (t *tap) Apply(lsn statemachine.LSN, data []byte) error {
 		}
 	}
 	t.applied = lsn
-	t.progress.set(lsn)
 	return nil
 }
 
@@ -441,10 +377,10 @@ func readBack(ctx context.Context, l loglayer.Log, m *statemachine.Machine) (*ta
 // runTap runs l on t until t has every committed entry. It returns an error
 // when Run stops before the last committed entry.
 func runTap(ctx context.Context, l loglayer.Log, t *tap) error {
-	r := startRun(ctx, l, t)
+	r := logtest.Start(ctx, l, t)
 	target := l.CommittedLSN()
-	werr := t.progress.wait(ctx, target, r.done)
-	if err := r.stop(); err != nil {
+	werr := r.WaitApplied(ctx, target)
+	if err := stopRun(r); err != nil {
 		return err
 	}
 	if werr != nil {
@@ -505,29 +441,11 @@ func replayFromSnapshot(ctx context.Context, l loglayer.Log, commits []Commit) (
 	return replay, nil
 }
 
-// running is one call of Run in its own goroutine.
-type running struct {
-	done chan struct{}
-	stop func() error
-}
-
-// startRun calls l.Run(ctx, sm) in a new goroutine. stop ends it, and
-// returns the error of Run, or nil when Run ended because stop canceled it.
-func startRun(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine) *running {
-	ctx, cancel := context.WithCancel(ctx)
-	r := &running{done: make(chan struct{})}
-	var err error
-	go func() {
-		defer close(r.done)
-		err = l.Run(ctx, sm)
-	}()
-	r.stop = sync.OnceValue(func() error {
-		cancel()
-		<-r.done
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
+// stopRun stops r. It returns the error of Run, or nil when Run ended because
+// its context ended.
+func stopRun(r *logtest.Run) error {
+	if err := r.Stop(); !errors.Is(err, context.Canceled) {
 		return err
-	})
-	return r
+	}
+	return nil
 }
