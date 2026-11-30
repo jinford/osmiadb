@@ -1,0 +1,144 @@
+name: stress
+
+# The stress run looks for the failures that only some runs of a test show.
+# The checks of ci.yml run each test one time. This workflow runs each test
+# many times, with one CPU and with four, and in a random order. Most of its
+# parts have the race detector. No pull request waits for it.
+#
+# A job that fails here found a defect, in the code or in a test. The output
+# of the job is an artifact of the run.
+on:
+  schedule:
+    # Four times a day, at a minute when few workflows start.
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One stress run of a branch runs at a time, and a newer one waits for it.
+concurrency:
+  group: stress-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # With this shell, a step fails when a command before a pipe fails.
+    shell: bash
+
+jobs:
+  stress:
+    name: stress (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # kind is the kind of job of ci.yml whose cache has what the part
+        # builds. The parts only read these caches.
+        include:
+          - part: units
+            kind: race-rest
+          - part: recovery
+            kind: race-rest
+          - part: harness-a
+            kind: race-harness
+          - part: harness-b
+            kind: race-harness
+          - part: conformance-release
+            kind: test-release
+          - part: conformance-osmiatest
+            kind: test-osmiatest
+          - part: conformance-race-release
+            kind: race-rest
+          - part: conformance-race-osmiatest
+            kind: race-rest
+          - part: early-connection
+            kind: test-release
+    env:
+      # One part runs the tests of the harness whose names match the pattern,
+      # and the other skips them, as the race jobs of ci.yml do.
+      HARNESS_A: ^Test[A-R]
+      # The one conformance test that connects before the line of
+      # server_started.
+      EARLY_CONNECTION: TestEndpointsCountLogLinesThatCannotBeWritten
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/go
+        with:
+          kind: ${{ matrix.kind }}
+          save: "false"
+      - name: Run the tests many times
+        run: |
+          output="$RUNNER_TEMP/stress.txt"
+          # stress runs go test with the arguments, shows its output, and
+          # keeps it. -cpu 1,4 runs each test with one CPU and then with
+          # four, so a count of 50 is 100 runs of each test.
+          stress() {
+            go test -cpu 1,4 -shuffle=on "$@" 2>&1 | tee -a "$output"
+          }
+          case "${{ matrix.part }}" in
+            units)
+              packages=$(go list -tags osmiatest ./... | grep -v -e '/tools/' -e '/test/conformance$' -e '/test/harness$' -e '/test/recovery$' -e '/internal/storage/kv$')
+              stress -race -count=50 -tags osmiatest $packages
+              # A test of this package that breaks a store keeps the memory of
+              # the store until the test binary ends. So the package runs
+              # fewer times, and alone.
+              stress -race -count=5 -tags osmiatest ./internal/storage/kv ;;
+            recovery)
+              stress -race -count=5 -tags osmiatest ./test/recovery ;;
+            harness-a)
+              stress -race -count=2 -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
+            harness-b)
+              stress -race -count=2 -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
+            conformance-release)
+              stress -count=8 ./test/conformance ;;
+            conformance-osmiatest)
+              stress -count=8 -tags osmiatest ./test/conformance ;;
+            # With the race detector in the tests, the conformance tests build
+            # osmia with the race detector too. So these two parts check the
+            # server process, which no job of ci.yml does. A server with the
+            # race detector is slow, so they run the tests 2 times.
+            conformance-race-release)
+              stress -race -count=1 ./test/conformance ;;
+            conformance-race-osmiatest)
+              stress -race -count=1 -tags osmiatest ./test/conformance ;;
+            early-connection)
+              # Every other conformance test waits for the line of
+              # server_started before it connects, so it cannot see a server
+              # that answers before it wrote the line. This test can. It sees
+              # such a server only in some runs: in the ones where the server
+              # waits for a CPU at the wrong moment. That happens most often
+              # with about half of the CPUs busy. So the test runs 10,000
+              # times, beside loops that keep half of the CPUs busy.
+              for i in $(seq $(( $(nproc) / 2 ))); do
+                (while :; do :; done) > /dev/null 2>&1 &
+              done
+              trap 'kill $(jobs -p) 2> /dev/null' EXIT
+              go test -count=10000 -cpu 4 -run "^$EARLY_CONNECTION\$" ./test/conformance 2>&1 | tee -a "$output"
+              # A test with another name would pass here with no run.
+              if grep -q 'no tests to run' "$output"; then
+                echo "no test has the name $EARLY_CONNECTION"
+                exit 1
+              fi ;;
+          esac
+        env:
+          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
+      - name: Show what failed
+        if: failure()
+        run: |
+          {
+            echo '```'
+            # A part that failed before it ran a test has no such line.
+            grep -E -e '^(--- FAIL|FAIL|panic:)' -e '-test\.shuffle' -e 'DATA RACE' "$RUNNER_TEMP/stress.txt" | sort | uniq -c | sort -rn | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the output of the tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/stress.txt
+            ${{ runner.temp }}/harness
+          if-no-files-found: ignore

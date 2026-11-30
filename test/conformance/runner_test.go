@@ -37,7 +37,11 @@ func TestRunnerBuildsOsmia(t *testing.T) {
 		for _, s := range info.Settings {
 			settings[s.Key] = s.Value
 		}
-		for key, want := range map[string]string{"CGO_ENABLED": "0", "-trimpath": "true", "-tags": tags} {
+		wantSettings := map[string]string{"CGO_ENABLED": "0", "-trimpath": "true", "-tags": tags, "-race": ""}
+		if raceDetector {
+			wantSettings["CGO_ENABLED"], wantSettings["-race"] = "1", "true"
+		}
+		for key, want := range wantSettings {
 			if got := settings[key]; got != want {
 				t.Errorf("%s: build setting %s = %q, want %q", path, key, got, want)
 			}
