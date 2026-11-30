@@ -9792,6 +9792,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '82e58135d8cb'
+later = 3
 text = '上限を過ぎた時点で Log Layer の確定を待っているコミットには、接続を閉じる前に、`COMMIT_RESULT_UNKNOWN` を返す。Log Layer がエントリを受け取った後なので、確定したかどうかが分からないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
 
 [[item]]
