@@ -19,6 +19,7 @@ import (
 	"github.com/jinford/osmiadb/internal/logging"
 	"github.com/jinford/osmiadb/internal/metrics"
 	"github.com/jinford/osmiadb/internal/version"
+	"github.com/jinford/osmiadb/internal/vfs"
 )
 
 // Deps is what the server needs from the process.
@@ -58,22 +59,24 @@ func Run(ctx context.Context, d Deps) error {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
-	store, err := openStorage(ctx, d.Config, d.Halt)
+	store, err := openStorage(ctx, vfs.OS{}, d.Config, d.Halt)
 	if err != nil {
 		return err
 	}
 	ln, err := net.Listen("tcp", d.Config.Listen)
 	if err != nil {
 		err = fmt.Errorf("listen on %s: %w", d.Config.Listen, err)
-		if cerr := store.close(); cerr != nil {
+		if cerr := store.close(false); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
 		return &StartupError{err}
 	}
 	err = serve(ctx, d, reg, st, ln, store.failed)
 	// The server writes out the WAL after it stopped serving, also when it
-	// stops itself.
-	if cerr := store.close(); cerr != nil {
+	// stops itself. After a stop that SIGTERM began, it also makes a
+	// checkpoint of the State Machine. A server that stops itself makes
+	// none, because its state can be wrong.
+	if cerr := store.close(err == nil); cerr != nil {
 		if err != nil {
 			return errors.Join(err, cerr)
 		}
