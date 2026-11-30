@@ -98,8 +98,10 @@ type Options struct {
 	// disk in its own goroutines, so it can break while no method of the
 	// Machine runs. The goroutine of the layer that finds the failure calls
 	// OnBroken, once. The Machine does not call it. Each later method of the
-	// Machine that uses the layer returns the error. A server passes a
-	// function that stops the process.
+	// Machine that uses the layer returns the error. An Apply or a Restore
+	// that waits in a write to the layer when the layer breaks does not
+	// return, so OnBroken is the only way in which the owner learns of that
+	// break. A server passes a function that stops the process.
 	//
 	// OnBroken must not call the Machine. The layer does not call it for a
 	// failure while the layer opens: Open returns that error. OnBroken can
@@ -246,6 +248,10 @@ func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 // Apply also fails when a write to a layer fails. Then the layers can hold a
 // part of the entry, so the Machine refuses every later entry. A Machine
 // that starts again from a point before the entry builds the state again.
+//
+// The Table / State layer makes a write wait while it has too much data to
+// flush. When the layer breaks during that wait, Apply does not return, and
+// the layer calls OnBroken of the Options.
 func (m *Machine) Apply(lsn LSN, data []byte) error {
 	if m.failed != nil {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, m.stopped())
@@ -477,7 +483,8 @@ func (m *Machine) encodeState() ([]byte, error) {
 // two layers, and then makes the checkpoint at s.LSN. So after a crash in
 // between, Open starts at the empty state, and the Log Layer passes the
 // snapshot again. When a write fails, the Machine stops, as after a failed
-// Apply.
+// Apply. When the Table / State layer breaks while it makes the write of
+// Restore wait, Restore does not return, as an Apply.
 func (m *Machine) Restore(s Snapshot) error {
 	if m.failed != nil {
 		return fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, m.stopped())

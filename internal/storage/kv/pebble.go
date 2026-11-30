@@ -42,9 +42,11 @@ type Options struct {
 	// error that broke it. A Store writes its data to the disk in its own
 	// goroutines, so it can break while none of its methods runs. Then no
 	// method returns the error before the next call. The goroutine that
-	// finds the failure calls OnBroken, once. A method that waits for Pebble
-	// returns the error after OnBroken returned. A server passes a function
-	// that stops the process.
+	// finds the failure calls OnBroken, once. A Flush that waits returns the
+	// error after OnBroken returned. A Write that waits for a flush when the
+	// Store breaks does not return, so OnBroken is the only way in which the
+	// owner learns of that break. A server passes a function that stops the
+	// process.
 	//
 	// OnBroken must not call the Store, because the goroutine can hold a
 	// lock of Pebble. The Store does not call it for a failure while Open
@@ -110,7 +112,7 @@ func (s *pebbleStore) check() error {
 	return s.g.failure()
 }
 
-// wait runs call, a call of Pebble that can wait for a flush, in a new
+// wait runs call, a call of Pebble that waits for a flush, in a new
 // goroutine, and returns its error. When the store breaks first, wait returns
 // the error that broke it: after a failed write, the flush waits in the write
 // until the process ends, and call never returns.
@@ -194,19 +196,20 @@ func (s *pebbleStore) Write(b *Batch) error {
 		}
 		return err
 	}
-	// Pebble makes a write wait while it has too much data to flush. The
-	// call of Pebble runs in its own goroutine, so that Write returns when the
-	// flush that the call waits for fails.
-	return s.wait(func() error {
-		var err error
-		if aerr := s.db.Apply(pb, pebble.NoSync); aerr != nil {
-			err = fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, aerr)
-		}
-		if cerr := pb.Close(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, cerr))
-		}
-		return err
-	})
+	// Pebble applies the batch in the goroutine of the caller, so that a
+	// Write hands nothing to another goroutine. Pebble makes a write wait
+	// while it has too much data to flush. When that flush fails, the flush
+	// waits in the guard until the process ends, and the write waits with
+	// it: the call of Pebble does not return. The goroutine that met the
+	// failure tells the owner of the store, who stops the process.
+	var err error
+	if aerr := s.db.Apply(pb, pebble.NoSync); aerr != nil {
+		err = fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, aerr)
+	}
+	if cerr := pb.Close(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, cerr))
+	}
+	return err
 }
 
 // fill puts the writes of b in pb.

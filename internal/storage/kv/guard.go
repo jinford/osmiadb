@@ -27,7 +27,8 @@ import (
 // process ends. Each later write of the broken Store waits in the same way. No
 // write reaches the disk after the failure, and no job of Pebble keeps a CPU
 // busy with its tries. The goroutine that breaks the Store tells its owner,
-// and the callers of the Store get the error. The owner stops the process.
+// and each call of the Store that returns gets the error. The owner stops
+// the process.
 //
 // Pebble writes in the goroutine of its caller while it closes, and its Close
 // waits for its jobs. During that time, the guard returns the error of each
