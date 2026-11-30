@@ -87,6 +87,7 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 | `issuer` | `10` | unspecified parts | The settings of the token issuer | One token issuer |
 | `token_hash` | `11` | hash of the value of a token | The token ID | The token that has the hash. Authentication uses it to find the token of the value that a request sends |
 | `reclaim` | `12` | LSN of the entry that made the ranges unneeded | The ranges of keys to delete | The ranges of keys that one entry made unneeded, such as the keys of a dropped table |
+| `cluster_state` | `13` | None | The disk format that the cluster writes, and how far the data migrations have gone | The result of finalize that all the nodes share. The instance has one key of this kind |
 <!-- defgen end: defs/keys.txtpb -->
 
 * Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
