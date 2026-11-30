@@ -220,7 +220,7 @@ func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 		}
 	})
 	addr := freeAddress(t)
-	cmd := exec.Command(osmiaPath, "--in-memory", "--listen", addr)
+	cmd := exec.Command(osmiaPath(t), "--in-memory", "--listen", addr)
 	cmd.Dir = t.TempDir()
 	cmd.Env = []string{}
 	cmd.Stdout = full

@@ -72,6 +72,7 @@ func checkServerInfo(t *testing.T, s *osmiaServer, e entryPoint, want string) {
 // the release build does, and gives it the version v at build time.
 func buildWithVersion(t *testing.T, out, v string) {
 	t.Helper()
+	dependOnSources(t)
 	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", "-X "+versionVariable+"="+v, "-o", out, osmiaPackage)
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, err := cmd.CombinedOutput(); err != nil {

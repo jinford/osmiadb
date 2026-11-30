@@ -25,10 +25,10 @@ const testportPackage = "github.com/jinford/osmiadb/internal/testport"
 const controlEnv = "OSMIA_TEST_CONTROL"
 
 func TestRunnerOnlyTheTestOnlyBuildHasThePorts(t *testing.T) {
-	if got := testportSymbols(t, osmiaPath); len(got) != 0 {
+	if got := testportSymbols(t, osmiaPath(t)); len(got) != 0 {
 		t.Errorf("the release binary has %d symbols of %s, want none: %q", len(got), testportPackage, got)
 	}
-	got := testportSymbols(t, osmiaTestPath)
+	got := testportSymbols(t, osmiaTestPath(t))
 	for _, port := range []string{"faults", "scenes", "defects"} {
 		if !slices.Contains(got, testportPackage+"."+port) {
 			t.Errorf("the test-only binary has no symbol %s.%s", testportPackage, port)
