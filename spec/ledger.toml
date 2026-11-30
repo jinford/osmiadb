@@ -1225,6 +1225,20 @@ text = '索引またはユニーク制約が、すでに最新の版を持って
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
+hash = '125552ba4b66'
+text = 'テーブルの行のキーは、新しい版へ移らない。テーブルは、作ったときの版を持ち続ける。新しい版の行のキーを使うには、新しいテーブルを作り、`INSERT ... SELECT` で行を写す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '690dc76fef4a'
+text = '理由：DB は、どの版のキーも正しく読み書きできるので、移さなくても誤りは起きない。索引とユニーク制約のエントリは、行の主キーを含む。そのため、行のキーを移すと、そのテーブルのすべての索引とユニーク制約も書き直すことになる。めったに要らない、最も重い操作を、文として約束しない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
 hash = 'b498425ff2b8'
 later = 24
 text = '索引とユニーク制約の版は、`system.indexes` と `system.constraints` で見られる。キーの符号化の不具合を直すリリースは、影響を受ける索引とユニーク制約を、リリースノートに書く。'
