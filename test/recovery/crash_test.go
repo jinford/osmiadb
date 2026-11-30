@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
+	"runtime/debug"
 	"sync/atomic"
 	"testing"
 
@@ -113,6 +114,14 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 			return randomFate(rand.New(rand.NewPCG(uint64(b), seed)))
 		}})
 	}
+	// The check of one disk opens three Machines. Their Table / State
+	// layers allocate about 6 MB, and the check keeps nothing of it. With the
+	// default setting, the garbage collector then runs one time or more for
+	// each disk, and takes up to half of the time of the test. So the heap
+	// can grow further between two collections while the checks run.
+	gcPercent := debug.SetGCPercent(checkGCPercent)
+	defer debug.SetGCPercent(gcPercent)
+
 	// Each crash gets a disk of its own from the recording, and the check
 	// opens a WAL and Machines of its own on it. So the boundaries do not
 	// depend on each other, and they run on several goroutines.
@@ -210,6 +219,11 @@ func randomFate(r *rand.Rand) vfs.Crash {
 
 // machineDirs are the directories of the Machines of the recording.
 var machineDirs = []string{"live", "new", "behind"}
+
+// checkGCPercent is the setting of the garbage collector while the test
+// checks the disks: the heap can grow to 5 times the memory in use before a
+// collection starts. The default is 2 times.
+const checkGCPercent = 400
 
 // tearHalf keeps the first half of each write that is not durable, and loses
 // the other operations.
