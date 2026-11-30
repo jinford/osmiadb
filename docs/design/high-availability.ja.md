@@ -75,6 +75,10 @@ osmia finalize
 * これらの文は、`admin` のロールを持つ認証情報だけが実行できる。運用制御の文であり、`Control` RPC で送る（[文の送り方](sql.ja.md#文の送り方)）。
 * `osmia cluster add`、`osmia cluster remove`、`osmia cluster transfer-leader`、`osmia finalize` は、それぞれ上の文を実行する。
 * `ALTER CLUSTER FINALIZE UPGRADE` は、新しいディスクフォーマットへ切り替える（[アップグレード](operations.ja.md#アップグレード)）。すべてのノードが新しいバイナリで動いているときだけ成功する。そうでなければ、エラー（`INVALID_STATE`）とする。
+* 各ノードは、ほかのノードにつなぐとき、自分のバイナリのバージョンと、扱えるフォーマットを伝える。リーダーは、これで finalize の条件を確かめる。途中のフォーマットへ自動で切り替えるのも、すべてのノードがそのフォーマットを扱えるときだけである。
+* ログの末尾のフォーマット（最後の finalize のエントリが切り替えたフォーマット）を扱えないノードは、クラスタに入れない。finalize の後に、古いバイナリのノードが、扱えないエントリやスナップショットを受け取るのを防ぐためである。
+  * そのノードを足す `ALTER CLUSTER ADD NODE` は、エラー（`INVALID_STATE`）とする。
+  * 構成に入っているノードが、そのバイナリでつないできた場合は、リーダーは、エントリもスナップショットも送らずに断る。断られたノードは、起動しない。
 
 * クラスタの状態は `system.cluster` で確認できる（[`system.cluster`](system-views.ja.md#systemcluster)）。
 * ノードの追加と削除は 1 台ずつ行い、過半数を割る操作はサーバーが拒否する（`INVALID_STATE`）。

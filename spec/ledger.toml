@@ -619,6 +619,14 @@ text = '自動採番の値、`event_id`・`emitted_at`、リース期限切れ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
+hash = 'e6305c47b16f'
+later = 24
+text = 'フォーマットの切り替えとデータの移行も、リーダーが確定エントリとして生成する（アップグレード）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
 hash = '80a1d3446d21'
 test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'トランザクションは、リーダーがスナップショット（MVCC）に対して並行に実行する。コミットの検証（競合の条件）と `LSN` の採番だけを直列に行い、確定した書き込みの結果を Log Layer へ渡す。State Machine は SQL を再実行せず、書き込みの結果を適用するだけにする。これにより、フォロワーが SQL の再実行で遅れるのを防ぎ、バージョンの異なるノードが混在しても、古い WAL を新しいバージョンで復元しても、状態が一致する。'
@@ -882,9 +890,9 @@ text = '位置づけ：規範'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'paragraph'
-hash = '8eca389be2bf'
+hash = '3e303032831c'
 test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheSnapshotAndTheWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot']
-text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計・最後の照合の時刻のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
+text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計・最後の照合の時刻・フォーマットの版と移行の進み具合のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -5251,6 +5259,34 @@ text = '`ALTER CLUSTER FINALIZE UPGRADE` は、新しいディスクフォーマ
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
 kind = 'list_item'
+hash = '4720babbcceb'
+text = '各ノードは、ほかのノードにつなぐとき、自分のバイナリのバージョンと、扱えるフォーマットを伝える。リーダーは、これで finalize の条件を確かめる。途中のフォーマットへ自動で切り替えるのも、すべてのノードがそのフォーマットを扱えるときだけである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
+hash = '06cbcce6357d'
+text = 'ログの末尾のフォーマット（最後の finalize のエントリが切り替えたフォーマット）を扱えないノードは、クラスタに入れない。finalize の後に、古いバイナリのノードが、扱えないエントリやスナップショットを受け取るのを防ぐためである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
+hash = 'c6b5a907cdb6'
+text = 'そのノードを足す `ALTER CLUSTER ADD NODE` は、エラー（`INVALID_STATE`）とする。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
+hash = '00a515072693'
+text = '構成に入っているノードが、そのバイナリでつないできた場合は、リーダーは、エントリもスナップショットも送らずに断る。断られたノードは、起動しない。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
+kind = 'list_item'
 hash = 'a47840280a16'
 text = 'クラスタの状態は `system.cluster` で確認できる（`system.cluster`）。'
 
@@ -9156,9 +9192,9 @@ text = '手順は、バイナリを差し替えて再起動するだけとする
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '4ca1f09b91a7'
+hash = '0336ded4c6da'
 later = 24
-text = '過去のすべてのリリースから最新のリリースへ直接アップグレードできることを目指す。データ移行の手順は残し、起動時に自動でつなげて実行する。CI で過去リリースのデータから移行できることを検証する。'
+text = '過去のすべてのリリースから最新のリリースへ直接アップグレードできることを目指す。データ移行の手順は残し、自動でつなげて実行する。CI で過去リリースのデータから移行できることを検証する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -9191,6 +9227,70 @@ kind = 'list_item'
 hash = '48bc1b48bab3'
 later = 24
 text = '戻せるのは、直前のフォーマットを扱えるリリースまでとする。古いリリースから一気に上げた場合、途中のフォーマットへの切り替えは自動で済ませる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'ba6f73979e6f'
+later = 24
+text = 'フォーマットの切り替えと、データの移行は、リーダーが作るエントリで行う。どちらも Log Layer を通して、すべてのノードに同じ位置で届く（レイヤ分離）。各ノードが自分でデータを書き換えると、書き換える位置と結果が、ノードによって違いうるためである（不変条件の OP-3）。単一ノード構成でも、同じ形で行う。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '074807baacbb'
+later = 24
+text = 'フォーマットの切り替えは、finalize のエントリで行う。新しいフォーマットは、そのエントリの位置から始まる。`osmia finalize` のときも、途中のフォーマットへ自動で切り替えるときも、同じである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '00b4115ebf76'
+later = 24
+text = '前からあるデータを新しいフォーマットへ書き換える移行は、finalize のエントリの後に、リーダーが移行のエントリを作って行う。移行のエントリは、トランザクションの書き込みの上限に収まる塊に分ける。塊ごとに、トランザクションと同じくコミットの検証を通してから、Log Layer へ渡す。移行と並行に書いた値を、古い値で上書きしないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '6b3e9f5f1dc3'
+later = 24
+text = '移行の間も、読み書きは止めない。finalize は、移行のエントリがすべて確定したときに終わる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '5d25b875604e'
+later = 24
+text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。スナップショットに入り、WAL から再生される。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '411423f702f4'
+later = 24
+text = 'スナップショットから始めるノードは、スナップショットにあるフォーマットと移行の進み具合から、続きのエントリを適用する。互換モードの間のスナップショットは古いフォーマットで書くので、古いバイナリのノードも受け取れる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '4800c5e1076f'
+later = 24
+text = '復元は、finalize と移行のエントリを、WAL のその位置で再生する。finalize のエントリより前の時点へ復元すると、古いフォーマットの DB になる。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '24e24e7e619e'
+later = 24
+text = 'finalize のエントリが切り替えるフォーマットを扱えないバイナリは、そのエントリを適用しない。そのエントリを持つデータディレクトリでは、起動しない。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
