@@ -198,6 +198,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `writes_resumed` | `info` | `writes resumed` | The server resumed writes | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
 | `backup_failing` | `warn` | `backup is failing` | Sending the backup began to fail | `backup_pending_wal_bytes` (unsigned integer) |
 | `backup_recovered` | `info` | `backup recovered` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
+| `backup_destination_in_use` | `error` | `backup destination is used by another database` | The marker file at the backup destination holds the ID of another DB. The server sends nothing to the destination. It does not start again with the same destination | `database_id` (string; the ID of the DB of this server), `destination_database_id` (string; the ID of the DB in the marker file of the destination) |
 | `jwks_fetch_failing` | `warn` | `fetching JWKS is failing` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
 | `jwks_fetch_recovered` | `info` | `fetching JWKS recovered` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
 | `leader_changed` | `info` | `leader changed` | The leader changed | `node_id` (string; the new leader) |

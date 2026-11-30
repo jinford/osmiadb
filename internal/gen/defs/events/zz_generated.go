@@ -233,6 +233,19 @@ func BackupRecovered(backupPendingWalBytes uint64) Record {
 	return Record{event: "backup_recovered", level: slog.LevelInfo, message: "backup recovered", fields: []slog.Attr{{Key: "backup_pending_wal_bytes", Value: slog.Uint64Value(backupPendingWalBytes)}}}
 }
 
+// BackupDestinationInUse returns a record of the event backup_destination_in_use, at the level error.
+//
+// When: The marker file at the backup destination holds the ID of another DB. The server sends nothing to the destination. It does not start again with the same destination.
+//
+// Message: "backup destination is used by another database".
+//
+// Field database_id (string): the ID of the DB of this server.
+//
+// Field destination_database_id (string): the ID of the DB in the marker file of the destination.
+func BackupDestinationInUse(databaseID, destinationDatabaseID string) Record {
+	return Record{event: "backup_destination_in_use", level: slog.LevelError, message: "backup destination is used by another database", fields: []slog.Attr{{Key: "database_id", Value: slog.StringValue(databaseID)}, {Key: "destination_database_id", Value: slog.StringValue(destinationDatabaseID)}}}
+}
+
 // JwksFetchFailing returns a record of the event jwks_fetch_failing, at the level warn.
 //
 // When: Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has.

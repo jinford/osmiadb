@@ -54,6 +54,7 @@ func definedEvents(t *testing.T) map[string]logEvent {
 		{events.WritesResumed(0, 0), events.WritesResumed(0, 0)},
 		{events.BackupFailing(0), events.BackupFailing(0)},
 		{events.BackupRecovered(0), events.BackupRecovered(0)},
+		{events.BackupDestinationInUse("", ""), events.BackupDestinationInUse("", "")},
 		{events.JwksFetchFailing(""), events.JwksFetchFailing("")},
 		{events.JwksFetchRecovered(""), events.JwksFetchRecovered("")},
 		{events.LeaderChanged(""), events.LeaderChanged("")},

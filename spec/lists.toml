@@ -422,6 +422,11 @@ milestone = 11
 
 [[item]]
 kind = 'event'
+name = 'backup_destination_in_use'
+milestone = 11
+
+[[item]]
+kind = 'event'
 name = 'jwks_fetch_failing'
 milestone = 13
 
