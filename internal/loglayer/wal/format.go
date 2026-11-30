@@ -210,6 +210,12 @@ func decodeFrame(b []byte) (frameHeader, [][]byte, error) {
 		return frameHeader{}, nil, errors.New("the checksum of the frame payload does not match")
 	}
 	payload := body[h.ext:]
+	// Each entry has at least the bytes of its size. The check comes before
+	// the allocation of the entries, so that a count in damaged bytes cannot
+	// take all the memory.
+	if uint64(h.count) > uint64(len(payload))/entryHeaderSize {
+		return frameHeader{}, nil, fmt.Errorf("the frame has %d entries, and its payload of %d bytes holds at most %d", h.count, len(payload), len(payload)/entryHeaderSize)
+	}
 	entries := make([][]byte, 0, h.count)
 	for i := range h.count {
 		if len(payload) < entryHeaderSize {

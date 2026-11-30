@@ -131,3 +131,22 @@ func TestPackageOfAFunction(t *testing.T) {
 		}
 	}
 }
+
+// TestTheFuzzingEntryAllowsTheGoroutineOfTheFuzzingEngine checks the entry
+// that Run adds with -test.fuzz against the stack of the goroutine that the
+// fuzzing engine leaves.
+func TestTheFuzzingEntryAllowsTheGoroutineOfTheFuzzingEngine(t *testing.T) {
+	const stack = `goroutine 20 [syscall]:
+os/signal.signal_recv()
+	/go/src/runtime/sigqueue.go:152 +0x98
+os/signal.loop()
+	/go/src/os/signal/signal_unix.go:23 +0x13
+created by os/signal.Notify.func2.1 in goroutine 33
+	/go/src/os/signal/signal.go:164 +0x1f`
+	if !isAllowed(stack, []entry{fuzzing}) {
+		t.Error("the entry of fuzzing does not allow the goroutine of os/signal")
+	}
+	if isAllowed(stack, allowedIn("github.com/osmiadb/osmia/internal/server")) {
+		t.Error("the entries of a binary allow the goroutine of os/signal without -test.fuzz")
+	}
+}

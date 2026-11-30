@@ -1793,8 +1793,43 @@ text = 'ネットワークの差し替え： Raft ノード間通信（gRPC の�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
 kind = 'list_item'
-hash = 'dad7a116d308'
-text = 'ファズテスト： SQL のパーサ、`JSON`・`DECIMAL`・`UUID`・`TIMESTAMP` のパース、`cron` のパーサ、WAL とセグメントの読み込みに、Go 標準のファズテストを置く。見つかった入力は、テストデータとして残す。'
+hash = '67ec61e14879'
+text = 'ファズテスト： SQL のパーサ、`JSON`・`DECIMAL`・`UUID`・`TIMESTAMP` のパース、`cron` のパーサ、WAL とセグメントの読み込みに、Go 標準のファズテストを置く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '693221f140d8'
+text = 'ディスクのバイト列を読む復号の対象は、次の 2 つの性質を確かめる。1 つ目は、受け付けたバイト列を符号化し直すと、同じバイト列になることである。この版が読み飛ばす拡張の部分を持つ入力は、1 つ目の性質から除く。2 つ目は、復号が割り当てるメモリが、入力の 1 バイトあたりの上限に収まることである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '4cd2071e4a5a'
+text = '理由：ディスクのバイト列は、壊れることがある。入力の中の長さで割り当てる復号は、数バイトの破損から、すべてのメモリを使い切る。そのときプロセスは、`data_corrupted` で止まる代わりに、メモリ不足で落ちる。1 つの値に 2 つのバイト列を受け付ける復号は、同じ内容を持つ 2 つのストアのバイト列を、違うものにする。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = 'a35c7a020afc'
+text = '定期のジョブ（`.github/workflows/fuzz.yml`）が、毎日、それぞれの対象を決まった時間だけ動かす。このジョブは、必須のチェックではない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '2d3b95687db5'
+text = '理由：CI のテストは、残した入力だけを流す。残した入力は、一度見つけたものを再生するだけで、新しい入力を探さない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
+kind = 'list_item'
+hash = '4710079561d7'
+text = '対象を壊す入力を見つけたジョブは、失敗し、その入力を実行の成果物に残す。不具合を直す変更は、その入力を、その対象の `testdata/fuzz` に足す。以後のテストの実行は、毎回それを再生する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
