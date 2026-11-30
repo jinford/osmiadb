@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
@@ -22,7 +23,7 @@ import (
 // checkpoint. A new Machine, and a Machine with a checkpoint before the
 // snapshot, then restore the snapshot. The test crashes the disk at each
 // boundary of the recording, with several fates of what the disk did not
-// make durable.
+// make durable, and checks each disk that these crashes leave.
 //
 // After each crash, the WAL and the Machines open, and the WAL passes them
 // the entries after their checkpoints, or the snapshot and the entries after
@@ -112,14 +113,12 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 			return randomFate(rand.New(rand.NewPCG(uint64(b), seed)))
 		}})
 	}
-	// A crash point is a boundary with a fate. Each one gets a disk of its
-	// own from the recording, and opens a WAL and Machines of its own on it.
-	// So the crash points do not depend on each other, and they run on
-	// several goroutines. They are in the order of the boundaries, and then
-	// of the fates.
+	// Each crash gets a disk of its own from the recording, and the check
+	// opens a WAL and Machines of its own on it. So the boundaries do not
+	// depend on each other, and they run on several goroutines.
 	ctx := t.Context()
-	err = testworkers.Each((len(ops)+1)*len(crashes), func(point int) error {
-		b, c := point/len(crashes), crashes[point%len(crashes)]
+	var disks atomic.Int64
+	err = testworkers.Each(len(ops)+1, func(b int) error {
 		mustHave := behindAt
 		for i, a := range acked {
 			if a <= b {
@@ -133,18 +132,40 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 		for dir, at := range restoredAt {
 			noRestore[dir] = at <= b
 		}
-		disk, err := rec.Crash(b, c.crash(b))
-		if err != nil {
-			return fmt.Errorf("Crash at boundary %d: %w", b, err)
-		}
-		if err := checkRecovery(ctx, disk, mustHave, digests, noRestore); err != nil {
-			return fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", b, len(ops), opBefore(ops, b), c.name, err)
+		// Two crashes at one boundary that decide the same fate for each
+		// operation leave the same disk, and the check depends only on the
+		// disk. So the check runs one time for them. At a boundary where
+		// every operation is durable, for example, each crash leaves the
+		// same disk.
+		checked := map[string]bool{}
+		for _, c := range crashes {
+			// fates holds each fate that the crash decides, with the index
+			// of its operation.
+			var fates []byte
+			decide := c.crash(b)
+			disk, err := rec.Crash(b, func(i int, op vfs.Op) vfs.Fate {
+				f := decide(i, op)
+				fates = fmt.Appendf(fates, "%d %+v\n", i, f)
+				return f
+			})
+			if err != nil {
+				return fmt.Errorf("Crash at boundary %d: %w", b, err)
+			}
+			if checked[string(fates)] {
+				continue
+			}
+			checked[string(fates)] = true
+			disks.Add(1)
+			if err := checkRecovery(ctx, disk, mustHave, digests, noRestore); err != nil {
+				return fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", b, len(ops), opBefore(ops, b), c.name, err)
+			}
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("the test checked %d disks for %d crashes", disks.Load(), (len(ops)+1)*len(crashes))
 	// Each entry has a table difference, and some have events too. Every
 	// crash kept each committed entry, and kept every entry whole or not at
 	// all.
