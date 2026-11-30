@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"path/filepath"
 	"strconv"
 
 	"github.com/jinford/osmiadb/internal/statemachine"
@@ -129,16 +130,22 @@ type machine struct {
 // their layers, so the layers need no disk, and the faults of a run do not
 // reach them.
 func newMachine() (*machine, error) {
-	disk := vfs.NewMem()
-	tables, err := kv.Open(disk, "state/kv")
+	return openMachine(vfs.NewMem(), "state", statemachine.Start{})
+}
+
+// openMachine opens the two layers in the directory dir on disk, as
+// statemachine.Open does, and returns a Machine on them whose state starts
+// at at.
+func openMachine(disk vfs.FS, dir string, at statemachine.Start) (*machine, error) {
+	tables, err := kv.Open(disk, filepath.Join(dir, "kv"))
 	if err != nil {
 		return nil, err
 	}
-	streams, err := stream.Open(disk, "state/streams", stream.Options{})
+	streams, err := stream.Open(disk, filepath.Join(dir, "streams"), stream.Options{})
 	if err != nil {
 		return nil, errors.Join(err, tables.Close())
 	}
-	m, err := statemachine.New(tables, streams, statemachine.Start{})
+	m, err := statemachine.New(tables, streams, at)
 	if err != nil {
 		return nil, errors.Join(err, streams.Close(), tables.Close())
 	}
