@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/jinford/osmiadb/internal/gen/defs/events"
 )
 
 // A run in child processes runs the DB on the WAL in child processes of the
@@ -56,8 +59,26 @@ type Life struct {
 	// layers on the disk of the life, in a new directory of its own. Without
 	// it, the layers are in memory. At its end, the life closes the State
 	// Machine, which makes the layers durable, opens it again on the layers,
-	// and reads the state of the life from them.
+	// and reads the state of the life from them. A life without Load first
+	// replays every committed entry into a State Machine in memory, and then
+	// starts the State Machine on the disk, as a server does when it starts.
 	StateOnDisk bool
+	// KeepState says that the State Machine of the life opens the layers
+	// that the life before it left on the disk, at their last checkpoint,
+	// and not a new directory. The life and the life before it need
+	// StateOnDisk.
+	KeepState bool
+	// Checkpoint, when it is not 0, makes the State Machine of a life with
+	// Load and StateOnDisk make a checkpoint after each entry whose LSN is a
+	// multiple of Checkpoint.
+	Checkpoint int
+	// Kill, when it is not nil, ends the child process of a life with Load
+	// with SIGKILL at the point of the kill. The life never ends by itself:
+	// when it finishes before the point, the kill lands after its end.
+	Kill *Kill
+	// Flip changes one bit of a committed WAL frame before the life starts.
+	// The frames are the frames that the first life wrote, which needs Load.
+	Flip *Flip
 	// Disk holds the faults of the disk of the life: of the WAL, and of the
 	// layers of a life with StateOnDisk. They need the test-only build.
 	Disk []DiskFault
@@ -67,6 +88,38 @@ type Life struct {
 	// Want is the event of the case where the DB stops in this life, or ""
 	// when the life must end without a stop.
 	Want string
+}
+
+// Kill is the point at which the harness ends the child process of a life
+// with SIGKILL. The child process sends the signal to itself, so that the
+// point does not depend on how fast the parent sees the child.
+//
+// At most one of the fields is not zero. A Kill with only zero fields kills
+// at the start of the life.
+type Kill struct {
+	// After is the time from the start of the life to the kill.
+	After time.Duration
+	// Events, when it is not 0, kills the process when the history of the
+	// load has this many events. The other goroutines of the process run on
+	// meanwhile, so the kill lands at a point in the load that does not
+	// depend on how fast the disk is.
+	Events int
+	// FrameSync, when it is not 0, kills the process at the start of the
+	// sync of the WAL frame with this number, from 1: after the write of
+	// the frame, and before its sync.
+	FrameSync int
+}
+
+// Flip is a change of one bit of a committed WAL frame. The harness picks
+// the frame, the byte, and the bit with the random numbers of Seed.
+type Flip struct {
+	// Last picks the last frame of the last segment. Otherwise the harness
+	// picks a frame before it. In the last frame, the harness picks only a
+	// change after which a crash cannot explain the frame: the frame does
+	// not end in a zero, and no sector after the first sector of the frame
+	// reads as zeros.
+	Last bool
+	Seed uint64
 }
 
 // The classes of the operations of a DiskFault.
@@ -115,20 +168,31 @@ const childLimit = 2 * time.Minute
 
 // childSpec is what a child process runs. The parent writes it to a file.
 type childSpec struct {
-	Seed     Seed        `json:"seed"`
-	Data     string      `json:"data"`
-	Load     bool        `json:"load"`
-	Foreign  [][]byte    `json:"foreign,omitempty"`
-	TornTail bool        `json:"torn_tail,omitempty"`
-	Disk     []DiskFault `json:"disk,omitempty"`
+	Seed       Seed        `json:"seed"`
+	Data       string      `json:"data"`
+	Load       bool        `json:"load"`
+	Foreign    [][]byte    `json:"foreign,omitempty"`
+	TornTail   bool        `json:"torn_tail,omitempty"`
+	Disk       []DiskFault `json:"disk,omitempty"`
+	Checkpoint int         `json:"checkpoint,omitzero"`
+	Kill       *childKill  `json:"kill,omitzero"`
 	// State is the directory of the layers of the State Machine, or "" for
 	// layers in memory.
 	State string `json:"state,omitempty"`
-	// History is the file of the history, which a life with Load writes
-	// when it ends or stops.
+	// History is the file of the history, which a life with Load writes as
+	// it runs.
 	History string `json:"history"`
+	// Trace is the file of the trace of the disk.
+	Trace string `json:"trace"`
 	// Out is the file of the record of a life that ends.
 	Out string `json:"out"`
+}
+
+// childKill is a Kill in a childSpec.
+type childKill struct {
+	After     int64 `json:"after_ns,omitzero"`
+	Events    int   `json:"events,omitzero"`
+	FrameSync int   `json:"frame_sync,omitzero"`
 }
 
 // lifeRecord is the record of a life that ended without a stop.
@@ -141,6 +205,11 @@ type lifeRecord struct {
 	// Layers is the content of the two layers of the State Machine of the
 	// life, in the state Live or in the state of Replay.
 	Layers *Model `json:"layers,omitempty"`
+	// Checkpoint is the state of the State Machine on the disk of a life
+	// without Load and with StateOnDisk, and CheckpointLayers is the content
+	// of its layers.
+	Checkpoint       *Replay `json:"checkpoint,omitempty"`
+	CheckpointLayers *Model  `json:"checkpoint_layers,omitempty"`
 	// Cut is where the harness cuts the write of the last entry of a life
 	// with TornTail.
 	Cut *tailCut `json:"cut,omitempty"`
@@ -175,6 +244,26 @@ func (cfg ProcessConfig) check() error {
 		}
 		if life.Want != "" && !stopEvents[life.Want] {
 			return fmt.Errorf("life %d expects a stop with the event %q, which is not the event of a case where the DB stops", i, life.Want)
+		}
+		if life.KeepState && (i == 0 || !life.StateOnDisk || !cfg.Lives[i-1].StateOnDisk) {
+			return fmt.Errorf("life %d has KeepState, which needs StateOnDisk in the life and in the life before it", i)
+		}
+		if life.Checkpoint < 0 || life.Checkpoint > 0 && (!life.Load || !life.StateOnDisk) {
+			return fmt.Errorf("life %d makes a checkpoint after each %d entries; a checkpoint is after a positive number of entries, and needs Load and StateOnDisk", i, life.Checkpoint)
+		}
+		if k := life.Kill; k != nil {
+			points := 0
+			for _, set := range []bool{k.After != 0, k.Events != 0, k.FrameSync != 0} {
+				if set {
+					points++
+				}
+			}
+			if !life.Load || life.Want != "" || k.After < 0 || k.Events < 0 || k.FrameSync < 0 || points > 1 {
+				return fmt.Errorf("life %d has the kill %+v; a kill needs Load, no Want, and at most one point, which is not negative", i, *k)
+			}
+		}
+		if life.Flip != nil && (i == 0 || !cfg.Lives[0].Load || cfg.Lives[0].Kill != nil) {
+			return fmt.Errorf("life %d has Flip, which needs a first life with Load and without a kill", i)
 		}
 	}
 	return nil
@@ -229,6 +318,7 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		return fmt.Errorf("make the data directory: %w", err)
 	}
 	historyPath := filepath.Join(dir, fileHistory)
+	res.Scenes = Scenes{}
 	var (
 		// live is the state of the life with Load, when it ended, and
 		// liveLayers is the content of its layers.
@@ -241,6 +331,12 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		readLife int
 		// stopSet says that res.Stop holds the stop of a life.
 		stopSet bool
+		// killed says that a kill ended the life with Load.
+		killed bool
+		// frames are the frames that the first life wrote.
+		frames []frameWrite
+		// stateDir is the directory of the layers of the life before.
+		stateDir string
 	)
 	for i, life := range cfg.Lives {
 		if life.Before != nil {
@@ -248,19 +344,54 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 				return fmt.Errorf("change the data directory before life %d: %w", i, err)
 			}
 		}
+		if life.Flip != nil {
+			if err := flipFrame(dataDir, frames, *life.Flip); err != nil {
+				return fmt.Errorf("change a bit of a committed WAL frame before life %d: %w", i, err)
+			}
+		}
 		spec := childSpec{
 			Seed: cfg.Seed, Data: dataDir, Load: life.Load, Foreign: life.Foreign, TornTail: life.TornTail, Disk: life.Disk,
-			History: historyPath, Out: filepath.Join(dir, fmt.Sprintf("life-%d.json", i)),
+			Checkpoint: life.Checkpoint, History: historyPath,
+			Trace: filepath.Join(dir, fmt.Sprintf("life-%d.trace", i)), Out: filepath.Join(dir, fmt.Sprintf("life-%d.json", i)),
+		}
+		if k := life.Kill; k != nil {
+			spec.Kill = &childKill{After: int64(k.After), Events: k.Events, FrameSync: k.FrameSync}
 		}
 		if life.StateOnDisk {
-			spec.State = filepath.Join(dir, fmt.Sprintf("state-%d", i))
+			if !life.KeepState {
+				stateDir = filepath.Join(dir, fmt.Sprintf("state-%d", i))
+			}
+			spec.State = stateDir
 		}
 		stop, rec, err := runChild(ctx, dir, i, spec)
 		if err != nil {
 			return err
 		}
 		stop.Want = life.Want
-		res.Violations = append(res.Violations, lifeViolations(i, CheckStop(stop))...)
+		sv := lifeViolations(i, CheckStop(stop))
+		res.Violations = append(res.Violations, sv...)
+		if len(sv) == 0 && stop.Stopped {
+			for _, name := range stopScenes(life) {
+				res.Scenes[name]++
+			}
+		}
+		trace, err := readTrace(spec.Trace)
+		if err != nil {
+			return fmt.Errorf("life %d: %w", i, err)
+		}
+		if cutTornTail(trace) {
+			res.Scenes[SceneTornTailCut]++
+		}
+		if stop.Killed {
+			killed = true
+			res.Killed++
+			if killedInGroupCommit(trace) {
+				res.Scenes[SceneKillInGroupCommit]++
+			}
+		}
+		if i == 0 {
+			frames = frameWrites(trace)
+		}
 		if !stopSet && (life.Want != "" || stop.Stopped || i == len(cfg.Lives)-1) {
 			res.Stop, stopSet = stop, true
 		}
@@ -280,7 +411,7 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 	}
 
 	if cfg.Lives[0].Load {
-		h, err := readHistoryFile(historyPath)
+		h, err := readHistoryFile(historyPath, killed)
 		if err != nil {
 			return err
 		}
@@ -289,8 +420,11 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 	if read != nil {
 		res.Commits = read.Commits
 		res.Replays = []Replay{*read.Replay}
-		// After a stop of the life with Load, the state of the run is the
-		// state that the restart built.
+		if read.Checkpoint != nil {
+			res.Replays = append(res.Replays, *read.Checkpoint)
+		}
+		// After a stop or a kill of the life with Load, the state of the run
+		// is the state that the replay from the empty state built.
 		state := read.Replay.State
 		if live != nil {
 			res.Live, state = *live, *live
@@ -308,14 +442,113 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 			res.Violations = append(res.Violations, CheckReplay(*live, res.Replays)...)
 			res.Layers = *liveLayers
 			res.Violations = append(res.Violations, lifeViolations(liveLife, CheckModel(res.Commits, *live, *liveLayers))...)
+		} else {
+			res.Violations = append(res.Violations, CheckReplay(state, res.Replays[1:])...)
 		}
 		res.Violations = append(res.Violations, lifeViolations(readLife, CheckModel(res.Commits, read.Replay.State, *read.Layers))...)
+		if read.Checkpoint != nil {
+			res.Violations = append(res.Violations, lifeViolations(readLife, CheckModel(res.Commits, read.Checkpoint.State, *read.CheckpointLayers))...)
+		}
 		res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
 	} else if live != nil {
 		res.Live, res.Layers = *live, *liveLayers
 	}
-	res.Scenes = CountScenes(res.History, res.Commits)
+	res.Scenes.Add(CountScenes(res.History, res.Commits))
 	return nil
+}
+
+// stopScenes returns the scenes of a life that stopped as it expects, after
+// the faults that it injects.
+func stopScenes(life Life) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(name string) {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	switch life.Want {
+	case events.WriteFailed("").Event():
+		for _, f := range life.Disk {
+			switch {
+			case f.Op == DiskSync:
+				add(SceneStopOnFailedSync)
+			case f.Op == DiskWrite && f.Errno == syscall.EIO:
+				add(SceneStopOnWriteError)
+			}
+		}
+	case events.DataCorrupted("").Event():
+		for _, f := range life.Disk {
+			if f.Op == DiskRead {
+				add(SceneStopOnReadError)
+			}
+		}
+		if life.Flip != nil {
+			add(SceneStopOnChecksum)
+		}
+	}
+	return out
+}
+
+// sectorSize is the unit that a disk writes whole.
+const sectorSize = 512
+
+// flipFrame changes one bit of a frame in frames, in the data directory dir,
+// as f picks it. frames are the frames that the first life wrote, in order.
+func flipFrame(dir string, frames []frameWrite, f Flip) error {
+	if len(frames) < 2 {
+		return fmt.Errorf("the first life wrote %d WAL frames, and the change of a bit needs at least 2", len(frames))
+	}
+	r := rand.New(rand.NewPCG(f.Seed, 0))
+	fr := frames[len(frames)-1]
+	if !f.Last {
+		fr = frames[r.IntN(len(frames)-1)]
+	}
+	path := filepath.Join(dir, fr.File)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	end := fr.Off + fr.Len
+	switch {
+	case end > int64(len(data)):
+		return fmt.Errorf("the frame at offset %d of %s has %d bytes, and the segment has %d bytes", fr.Off, fr.File, fr.Len, len(data))
+	case f.Last && end != int64(len(data)):
+		return fmt.Errorf("the last frame of %s ends at offset %d, and the segment has %d bytes", fr.File, end, len(data))
+	}
+	// A change of a bit can make a byte zero. In the last frame, a crash
+	// then explains a frame that ends in zeros, or that has a sector of
+	// zeros, so the harness picks another change.
+	for range 64 {
+		i := fr.Off + r.Int64N(fr.Len)
+		bit := byte(1) << r.IntN(8)
+		data[i] ^= bit
+		if !f.Last || !crashExplains(data[fr.Off:end], fr.Off) {
+			return os.WriteFile(path, data, 0o600)
+		}
+		data[i] ^= bit
+	}
+	return fmt.Errorf("found no change of a bit of the last frame of %s that a crash cannot explain", fr.File)
+}
+
+// crashExplains reports whether a crash can explain the last frame of a
+// segment, which starts at offset off: the frame ends in a zero, or a sector
+// after the first sector of the frame reads as zeros up to the end of the
+// frame. The first sector holds the start of the write, which a crash that
+// keeps any part of the write keeps.
+func crashExplains(frame []byte, off int64) bool {
+	if len(frame) == 0 || frame[len(frame)-1] == 0 {
+		return true
+	}
+	end := off + int64(len(frame))
+	for s := (off/sectorSize + 1) * sectorSize; s < end; s += sectorSize {
+		part := frame[max(s, off)-off : min(s+sectorSize, end)-off]
+		if len(bytes.Trim(part, "\x00")) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // lifeViolations returns vs with the life i named in each message.
@@ -327,19 +560,23 @@ func lifeViolations(i int, vs []Violation) []Violation {
 }
 
 // readHistoryFile reads the history that a life with Load wrote. It returns
-// no events when the life wrote none, such as after a crash.
-func readHistoryFile(path string) ([]Event, error) {
-	f, err := os.Open(path)
+// no events when the life wrote none. A kill can end the history in the
+// middle of a line, so when killed is true, readHistoryFile drops a last line
+// without its end. A start that it drops is of an operation that did not
+// append its entry, because the life writes the start before it appends the
+// entry. An end that it drops leaves the outcome of its operation unknown.
+func readHistoryFile(path string, killed bool) ([]Event, error) {
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the history of the run: %w", err)
 	}
-	h, err := ReadHistory(f)
-	if cerr := f.Close(); cerr != nil {
-		err = errors.Join(err, cerr)
+	if killed {
+		data = data[:bytes.LastIndexByte(data, '\n')+1]
 	}
+	h, err := ReadHistory(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("read the history of the run: %w", err)
 	}
@@ -365,10 +602,10 @@ func runChild(ctx context.Context, dir string, i int, spec childSpec) (Stop, *li
 	if err != nil {
 		return fail("find the test binary: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, childLimit)
+	limit, cancel := context.WithTimeout(ctx, childLimit)
 	defer cancel()
 	// A test binary whose TestMain does not call ChildMain runs no test.
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^$")
+	cmd := exec.CommandContext(limit, exe, "-test.run=^$")
 	cmd.Env = append(os.Environ(), childEnv+"="+specPath)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -378,10 +615,15 @@ func runChild(ctx context.Context, dir string, i int, spec childSpec) (Stop, *li
 			return fail("keep the %s of the child process: %v", name, err)
 		}
 	}
-	code := 0
+	code, killed := 0, false
 	if runErr != nil {
 		ee, ok := errors.AsType[*exec.ExitError](runErr)
-		if !ok || ee.ExitCode() < 0 {
+		if !ok || limit.Err() != nil {
+			return fail("the child process did not exit: %v; its stderr: %s", runErr, stderr.String())
+		}
+		ws, isStatus := ee.Sys().(syscall.WaitStatus)
+		killed = spec.Kill != nil && isStatus && ws.Signaled() && ws.Signal() == syscall.SIGKILL
+		if !killed && ee.ExitCode() < 0 {
 			return fail("the child process did not exit: %v; its stderr: %s", runErr, stderr.String())
 		}
 		code = ee.ExitCode()
@@ -392,6 +634,12 @@ func runChild(ctx context.Context, dir string, i int, spec childSpec) (Stop, *li
 	lines, err := ParseLogLines(stdout.Bytes())
 	if err != nil {
 		return fail("the stdout of the child process is not log lines; the TestMain of the test binary must call harness.ChildMain: %v", err)
+	}
+	if killed {
+		return Stop{Killed: true, Lines: lines}, nil, nil
+	}
+	if code == 0 && spec.Kill != nil {
+		return fail("the child process of a life with a kill exited with the code 0, and such a life does not end by itself")
 	}
 	stop := Stop{Stopped: code != 0, ExitCode: code, Lines: lines}
 	if code != 0 {

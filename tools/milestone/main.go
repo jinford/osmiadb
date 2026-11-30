@@ -54,13 +54,6 @@ const (
 	stateMachinePackage = module + "/internal/statemachine"
 )
 
-// The size of the completion run of the verification harness: the number of
-// kills of the process, and the number of each other fault.
-const (
-	completionKills  = 10000
-	completionFaults = 1000
-)
-
 // steps holds the completion conditions that each milestone adds. A milestone
 // also runs the conditions of every milestone before it.
 var steps = [][]step{
@@ -116,15 +109,15 @@ var steps = [][]step{
 		{name: "check that the State Machine recovers from the snapshot and the WAL", check: passed(recoveryPackage, "TestRecoversFromTheSnapshotAndTheWAL")},
 		{name: "check that the leader time does not go back across a clock that goes back and a restart (TX-7)", check: passed(leaderTimePackage, "TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts")},
 		{name: "check that a build skips a field of the encoding that it does not know and builds the same state", check: passed(stateMachinePackage, "TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState")},
-		// The completion run of the verification harness. The flags give
-		// TestCompletionRun of the harness the size of the run: the number
-		// of kills of the process, and the number of each other fault. The
-		// test checks that the checkers find no violation and that every
-		// scene happened at least once. A skip of the test, or a run without
-		// it, fails the next step.
+		// The completion run of the verification harness. With the flag
+		// -completion, TestCompletionRun runs a new seed with the faults of
+		// the completion size of the harness. The test checks that the
+		// checkers find no violation and that every scene happened at least
+		// once. Without the flag, the test is skipped. A skip of the test, or
+		// a run without it, fails the next step.
 		{name: "run the completion run of the verification harness", argv: []string{
 			"go", "test", "-json", "-tags", "osmiatest", "-count", "1", "-timeout", "0", "-run", "^TestCompletionRun$", "./test/harness",
-			"-args", "-completion-kills", strconv.Itoa(completionKills), "-completion-faults", strconv.Itoa(completionFaults),
+			"-args", "-completion",
 		}, results: true},
 		{name: "check that the completion run passed", check: passed(harnessPackage, "TestCompletionRun")},
 	},

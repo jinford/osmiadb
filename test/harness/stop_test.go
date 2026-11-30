@@ -175,11 +175,21 @@ func TestRunProcessReportsAStopThatTheFaultsDoNotExplain(t *testing.T) {
 // run in child processes refuses before it starts a child process.
 func TestRunProcessRefusesALifeThatItCannotRun(t *testing.T) {
 	cases := map[string][]harness.Life{
-		"no life":                      nil,
-		"a load after the first life":  {{Load: true}, {Load: true}},
-		"a torn tail without the load": {{TornTail: true}},
-		"a fault of an unknown class":  {{Load: true, Disk: []harness.DiskFault{{Op: "rename"}}}},
-		"an event that is not a stop":  {{Load: true, Want: "server_started"}},
+		"no life":                                           nil,
+		"a load after the first life":                       {{Load: true}, {Load: true}},
+		"a torn tail without the load":                      {{TornTail: true}},
+		"a fault of an unknown class":                       {{Load: true, Disk: []harness.DiskFault{{Op: "rename"}}}},
+		"an event that is not a stop":                       {{Load: true, Want: "server_started"}},
+		"a kept state in the first life":                    {{Load: true, StateOnDisk: true, KeepState: true}},
+		"a kept state without the state on the disk before": {{Load: true}, {StateOnDisk: true, KeepState: true}},
+		"a checkpoint without the state on the disk":        {{Load: true, Checkpoint: 3}},
+		"a checkpoint without the load":                     {{Load: true}, {StateOnDisk: true, Checkpoint: 3}},
+		"a kill without the load":                           {{Load: true}, {Kill: &harness.Kill{}}},
+		"a kill of a life that expects a stop":              {{Load: true, Kill: &harness.Kill{}, Want: "write_failed"}},
+		"a kill at two points":                              {{Load: true, Kill: &harness.Kill{Events: 3, FrameSync: 2}}},
+		"a kill at a negative time":                         {{Load: true, Kill: &harness.Kill{After: -1}}},
+		"a change of a bit in the first life":               {{Load: true, Flip: &harness.Flip{}}},
+		"a change of a bit after a kill":                    {{Load: true, Kill: &harness.Kill{}}, {Flip: &harness.Flip{}}},
 	}
 	for name, lives := range cases {
 		t.Run(name, func(t *testing.T) {

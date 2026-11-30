@@ -244,6 +244,42 @@ type recorder struct {
 	mu     sync.Mutex
 	events []Event
 	ops    int
+	// sink, when it is not nil, gets each event as one line of JSON, with
+	// one write, when the recorder records the event. So the sink holds
+	// every event that the recorder recorded before the process ended, also
+	// when SIGKILL ended it.
+	sink io.Writer
+	// sinkErr is the first error of a write to sink.
+	sinkErr error
+	// mark, when it is not nil, returns the mark of each event, which the
+	// recorder keeps in marks. The marks do not go down.
+	mark  func() int
+	marks []int
+	// killAt, when it is not 0, is the number of events after which the
+	// recorder calls kill, which ends the process.
+	killAt int
+	kill   func()
+}
+
+// add records ev at the end of the history. It runs with mu held.
+func (r *recorder) add(ev Event) {
+	ev.Index = len(r.events)
+	r.events = append(r.events, ev)
+	if r.mark != nil {
+		r.marks = append(r.marks, r.mark())
+	}
+	if r.sink != nil && r.sinkErr == nil {
+		b, err := json.Marshal(ev)
+		if err == nil {
+			_, err = r.sink.Write(append(b, '\n'))
+		}
+		if err != nil {
+			r.sinkErr = fmt.Errorf("write event %d of the history: %w", ev.Index, err)
+		}
+	}
+	if r.killAt > 0 && len(r.events) == r.killAt {
+		r.kill()
+	}
 }
 
 // start records the start of an operation of worker that sends e, and
@@ -257,11 +293,15 @@ func (r *recorder) start(worker int, e statemachine.Entry) (int, error) {
 	defer r.mu.Unlock()
 	op := r.ops
 	r.ops++
-	r.events = append(r.events, Event{Index: len(r.events), Op: op, Worker: worker, Type: typeInvoke, Entry: rec})
+	r.add(Event{Op: op, Worker: worker, Type: typeInvoke, Entry: rec})
+	if r.sinkErr != nil {
+		return 0, r.sinkErr
+	}
 	return op, nil
 }
 
-// end records the end of the operation op of worker.
+// end records the end of the operation op of worker. An error of the sink
+// stays in the recorder, and err returns it.
 func (r *recorder) end(op, worker int, o Outcome, lsn statemachine.LSN, err error) {
 	ev := Event{Op: op, Worker: worker, Type: string(o), LSN: lsn}
 	if err != nil {
@@ -269,8 +309,7 @@ func (r *recorder) end(op, worker int, o Outcome, lsn statemachine.LSN, err erro
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	ev.Index = len(r.events)
-	r.events = append(r.events, ev)
+	r.add(ev)
 }
 
 // history returns the events so far.
@@ -278,6 +317,13 @@ func (r *recorder) history() []Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]Event(nil), r.events...)
+}
+
+// err returns the first error of a write to the sink, or nil.
+func (r *recorder) err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sinkErr
 }
 
 // errNoWait is why the outcome of an operation whose worker did not wait for
