@@ -10,13 +10,24 @@ import (
 
 // TestRunFaultsRefusesTheFaultsOfTheTestOnlyBuild checks that this build
 // refuses the crash points and the write failures, which need the disk of
-// the test-only build, before it runs anything.
+// the test-only build, and the defect switches, which only the test-only
+// build has, before it runs anything.
 func TestRunFaultsRefusesTheFaultsOfTheTestOnlyBuild(t *testing.T) {
-	for _, size := range []harness.Size{{CrashPoints: 1}, {WriteFailures: 1}} {
-		root := t.TempDir()
-		if rep, err := harness.RunFaults(t.Context(), harness.FaultConfig{Seed: 1, Root: root, Size: size}); err == nil {
-			t.Fatalf("RunFaults(%+v) = %+v, want an error", size, rep)
+	for _, cfg := range []harness.FaultConfig{
+		{Size: harness.Size{CrashPoints: 1}},
+		{Size: harness.Size{WriteFailures: 1}},
+		{Size: harness.Size{Kills: 1}, Defects: []string{"events_without_table_changes"}},
+	} {
+		cfg.Seed, cfg.Root = 1, t.TempDir()
+		if rep, err := harness.RunFaults(t.Context(), cfg); err == nil {
+			t.Fatalf("RunFaults(%+v) = %+v, want an error", cfg, rep)
 		}
-		emptyDir(t, root)
+		emptyDir(t, cfg.Root)
 	}
+	root := t.TempDir()
+	cfg := harness.ProcessConfig{Seed: 1, Root: root, Lives: []harness.Life{{Load: true}}, Defects: []string{"events_without_table_changes"}}
+	if res, err := harness.RunProcess(t.Context(), cfg); err == nil {
+		t.Fatalf("RunProcess(%+v) = %+v, want an error", cfg, res)
+	}
+	emptyDir(t, root)
 }

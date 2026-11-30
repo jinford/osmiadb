@@ -14,6 +14,7 @@ import (
 	"github.com/jinford/osmiadb/internal/clock"
 	"github.com/jinford/osmiadb/internal/gen/defs/events"
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/testport"
 )
 
 // The faults that a run of the faults injects.
@@ -135,6 +136,21 @@ type FaultConfig struct {
 	// Root is the directory that holds the directories of the runs.
 	Root string
 	Size Size
+	// Defects names the defect switches of the test-only build that the
+	// runs turn on. RunFaults turns them on in this process while it runs,
+	// for the runs in this process, and turns them off before it returns.
+	// Each child process turns them on too. Any other code of the DB that
+	// runs in this process meanwhile has them on as well.
+	Defects []string
+}
+
+// checkDefects returns an error when this build cannot turn on the defect
+// switches names.
+func checkDefects(names []string) error {
+	if len(names) > 0 && !testport.Enabled {
+		return fmt.Errorf("the defect switches %q need the test-only build; run the tests with -tags osmiatest", names)
+	}
+	return nil
 }
 
 // FaultReport is the record of a run of the faults.
@@ -180,6 +196,17 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 	if err := cfg.Size.check(); err != nil {
 		return nil, err
 	}
+	if err := checkDefects(cfg.Defects); err != nil {
+		return nil, err
+	}
+	for _, name := range cfg.Defects {
+		testport.SetDefect(name, true)
+	}
+	defer func() {
+		for _, name := range cfg.Defects {
+			testport.SetDefect(name, false)
+		}
+	}()
 	parallel := cfg.Size.Parallel
 	if parallel == 0 {
 		parallel = runtime.GOMAXPROCS(0)
@@ -231,7 +258,7 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 				if errs[w] != nil || ctx.Err() != nil {
 					continue
 				}
-				res, injected, err := fr.run(ctx, cfg.Root)
+				res, injected, err := fr.run(ctx, cfg.Root, cfg.Defects)
 				if err != nil {
 					errs[w] = fmt.Errorf("run the %s: %w", fr, err)
 					continue
@@ -253,8 +280,9 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 }
 
 // run runs the run of the fault, and returns its record, and the number of
-// times that it injected its fault.
-func (fr faultRun) run(ctx context.Context, root string) (*Result, int, error) {
+// times that it injected its fault. Each child process of the run turns on
+// the defect switches defects.
+func (fr faultRun) run(ctx context.Context, root string, defects []string) (*Result, int, error) {
 	if fr.fault == FaultClock {
 		faults := newClockFaults(fr.seed)
 		res, err := Run(ctx, Config{Seed: fr.seed, LogLayer: Mem, Root: root, Faults: faults})
@@ -274,7 +302,7 @@ func (fr faultRun) run(ctx context.Context, root string) (*Result, int, error) {
 	default:
 		return nil, 0, fmt.Errorf("the harness has no run of the fault %q", fr.fault)
 	}
-	res, err := RunProcess(ctx, ProcessConfig{Seed: fr.seed, Root: root, Lives: lives})
+	res, err := RunProcess(ctx, ProcessConfig{Seed: fr.seed, Root: root, Lives: lives, Defects: defects})
 	if err != nil {
 		return nil, 0, err
 	}

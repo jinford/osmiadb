@@ -9,7 +9,7 @@ import (
 	"github.com/jinford/osmiadb/test/harness"
 )
 
-var seedFlag = flag.String("seed", "", "run the short run with only this seed, in decimal, instead of the fixed seeds and one new seed")
+var seedFlag = flag.String("seed", "", "the seed, in decimal: the short run runs only this seed instead of the fixed seeds and one new seed, and the completion run and the runs with a defect switch run it instead of a new seed")
 
 // keepEnv names the environment variable that holds the directory for the
 // runs that find a violation. Without it, the runs go to the directory
