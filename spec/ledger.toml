@@ -627,6 +627,30 @@ text = 'トランザクションは、リーダーがスナップショット（
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
+hash = '038484a26206'
+later = 26
+text = 'リーダーは、エントリを、Log Layer へ 1 回だけ渡す。確定を返さなかったエントリを、渡し直さない。エントリの書き込みは絶対値である（適用の冪等性）。渡し直したエントリが、同じキーに書いた別のエントリより後に確定すると、新しい値を古い値で上書きする。すべてのノードが同じ誤った状態になるので、ノードの状態を比べても見つからない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = 'fdc78030b601'
+later = 26
+text = 'Log Layer がエントリを受け取らなかった場合は、そのエントリは確定しない。リーダーは、エントリを作り直してよい。トランザクションでは、コミットを、検証からやり直してよい。Log Layer がエントリを受け取った後に確定を返さなかった場合は、確定したかどうかが分からない。そのトランザクションには、`COMMIT_RESULT_UNKNOWN` を返す。公式 SDK は、冪等キーで結果を確かめてからやり直す（冪等キー）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = '0c0183084874'
+later = 26
+text = '新しいリーダーは、リーダーになってから最初のエントリが確定し、それより前のエントリをすべて適用してから、コミットの検証を始める。リーダーになった後に適用したエントリは、前のリーダーが作ったものも、確定した書き込みの履歴に入れる。前のリーダーのエントリは、新しいリーダーのログにあっても、まだ確定していないことがあるためである。それらが確定するかどうかは、新しいリーダーの最初のエントリが確定するまでに決まる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
 hash = '3ed7c5fd95f4'
 not_a_rule = 'label'
 text = 'Log Layer（単一 WAL ＋ グループコミット）'
@@ -678,6 +702,14 @@ kind = 'list_item'
 hash = 'a93313aa8aa5'
 test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt']
 text = 'エントリに、受け取った順に `LSN` を採番する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+kind = 'list_item'
+hash = 'b7151c7a4d67'
+later = 26
+text = 'エントリを受け取らなかった場合は、そのことを、渡した側に返す。受け取らなかったエントリは、確定しない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1289,6 +1321,20 @@ section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
 kind = 'list_item'
 hash = '259c59ed8cae'
 text = 'WAL のアーカイブ： 高可用性構成では、リーダーが確定したエントリだけをアーカイブする（バックアップとアップグレード）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+kind = 'list_item'
+hash = '67e87082b989'
+text = '捨てられた提案： `etcd/raft` の `Propose` がエラーを返したエントリは、ログに入っていない。これが、Log Layer が受け取らなかったエントリである。ログに入った後にリーダーが替わったエントリが確定するかどうかは、新しいリーダーのログに残るかどうかで決まる。前のリーダーには、どちらになるかが分からない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+kind = 'list_item'
+hash = '4de653830ebf'
+text = 'リーダーになってから最初のエントリ： `etcd/raft` が、リーダーになったときに足す空のエントリである。これが確定すると、それより前のエントリもすべて確定する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -5084,6 +5130,13 @@ section = ['高可用性構成（Raft）', 'リーダーが替わるとき']
 kind = 'list_item'
 hash = '44d5ece22246'
 text = '進行中の対話型トランザクションは、アボートする。コミットを送った後だった場合は、`COMMIT_RESULT_UNKNOWN` になる。公式 SDK は、冪等キーで結果を確かめてからやり直す（冪等キー）。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', 'リーダーが替わるとき']
+kind = 'list_item'
+hash = 'efaf34ec7fe4'
+text = '確定しなかったエントリの扱いと、新しいリーダーがコミットの検証を始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
