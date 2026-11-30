@@ -56,3 +56,23 @@ names {
   port: PORT_DEFECT
   description: "The State Machine writes only the events of an entry that has an event, and drops its table changes"
 }
+names {
+  name: "wal_segment_started"
+  port: PORT_SCENE
+  description: "The WAL starts a new segment, because the last segment reached the segment size"
+}
+names {
+  name: "stream_segment_started"
+  port: PORT_SCENE
+  description: "The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment"
+}
+names {
+  name: "memtable_flushed"
+  port: PORT_SCENE
+  description: "The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs"
+}
+names {
+  name: "checkpoint_written"
+  port: PORT_SCENE
+  description: "The State Machine makes a checkpoint file durable"
+}

@@ -43,12 +43,21 @@ import (
 	"syscall"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // DefaultSegmentSize is the size at which a segment ends, when Options does
 // not give one.
 const DefaultSegmentSize = 64 << 20
+
+// smallSegmentSize is the size at which a segment ends, when Options does
+// not set it, with the small thresholds of the test-only build.
+const smallSegmentSize = 1 << 10
+
+// sceneSegmentStarted is the scene of a new segment of a stream that starts
+// because the next event does not fit in the last segment.
+const sceneSegmentStarted = "stream_segment_started"
 
 // Options are the options of a Store.
 type Options struct {
@@ -133,7 +142,7 @@ func (st *stream) length() uint64 {
 func Open(fsys vfs.FS, dir string, opts Options) (*Store, error) {
 	s := &Store{fs: fsys, dir: dir, segmentSize: opts.SegmentSize, streams: map[uint64]*stream{}}
 	if s.segmentSize <= 0 {
-		s.segmentSize = DefaultSegmentSize
+		s.segmentSize = testport.Threshold(DefaultSegmentSize, smallSegmentSize)
 	}
 	if err := makeDir(fsys, dir); err != nil {
 		return nil, fmt.Errorf("open the stream store in %s: %w", dir, err)
@@ -279,6 +288,7 @@ func (s *Store) appendable(st *stream, next int64) (*segment, error) {
 			}
 			return last, nil
 		}
+		testport.Scene(sceneSegmentStarted)
 		// A segment that waits for Sync stays open, so that Sync can sync
 		// it.
 		if !last.dirty && last.file != nil {

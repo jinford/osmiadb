@@ -56,6 +56,9 @@ func stateLeft() string {
 			left = append(left, fmt.Sprintf("the scene %s has the count %d", name, n))
 		}
 	}
+	if smallThresholds {
+		left = append(left, "the small thresholds are on")
+	}
 	slices.Sort(left)
 	return strings.Join(left, "; ")
 }
@@ -67,11 +70,11 @@ func keepState(t *testing.T) {
 	t.Helper()
 	mu.Lock()
 	defer mu.Unlock()
-	f, s, d := maps.Clone(faults), maps.Clone(scenes), maps.Clone(defects)
+	f, s, d, small := maps.Clone(faults), maps.Clone(scenes), maps.Clone(defects), smallThresholds
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
-		faults, scenes, defects = f, s, d
+		faults, scenes, defects, smallThresholds = f, s, d, small
 	})
 }
 
@@ -173,6 +176,20 @@ func TestRequestsChangeAndReadThePorts(t *testing.T) {
 	}
 	if got := send(`{"op":"scene","name":"never"}`); got["count"] != 0.0 {
 		t.Errorf("scene count of a scene that did not happen = %v, want 0", got["count"])
+	}
+	if got := SceneCount("split"); got != 2 {
+		t.Errorf("SceneCount = %d, want 2", got)
+	}
+	if got := Threshold(100, 1); got != 100 {
+		t.Errorf("Threshold before the threshold request = %d, want the release size 100", got)
+	}
+	send(`{"op":"threshold","on":true}`)
+	if got := Threshold(100, 1); got != 1 {
+		t.Errorf("Threshold after the threshold request = %d, want the small size 1", got)
+	}
+	send(`{"op":"threshold","on":false}`)
+	if got := Threshold(100, 1); got != 100 {
+		t.Errorf("Threshold after the request that turns the small thresholds off = %d, want 100", got)
 	}
 
 	select {
@@ -341,6 +358,7 @@ func TestACallWithAnUnknownNamePanics(t *testing.T) {
 		"Fault with an unknown name":  func() { Fault(Clock, "slwo") },
 		"Fault of another kind":       func() { Fault(Disk, "slow") },
 		"Scene with an unknown name":  func() { Scene("splti") },
+		"SceneCount of a defect":      func() { SceneCount("skip") },
 		"Defect with an unknown name": func() { Defect("skpi") },
 		"SetDefect with a scene":      func() { SetDefect("split", true) },
 	} {

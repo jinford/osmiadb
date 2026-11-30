@@ -43,6 +43,9 @@ import (
 const (
 	// defaultSegmentSize is the segment size when Options does not set it.
 	defaultSegmentSize = 64 << 20
+	// smallSegmentSize is the segment size when Options does not set it,
+	// with the small thresholds of the test-only build.
+	smallSegmentSize = 4 << 10
 	// maxEntrySize is the largest entry that Append takes. It leaves room
 	// for the frame in the uint32 size of a payload.
 	maxEntrySize = 1 << 30
@@ -164,7 +167,7 @@ func Open(fsys vfs.FS, dir string, opts Options) (*Log, error) {
 		writerDone:  make(chan struct{}),
 	}
 	if l.segmentSize <= 0 {
-		l.segmentSize = defaultSegmentSize
+		l.segmentSize = testport.Threshold(defaultSegmentSize, smallSegmentSize)
 	}
 	if l.maxEntry <= 0 {
 		l.maxEntry = maxEntrySize
@@ -347,6 +350,7 @@ func (l *Log) write() {
 				l.fail(err)
 				return
 			}
+			testport.Scene(sceneSegmentStarted)
 		}
 		sealFrame(g.buf, g.first, g.count)
 		if err := l.writeFrame(seg, g.buf); err != nil {
@@ -361,6 +365,10 @@ func (l *Log) write() {
 		l.mu.Unlock()
 	}
 }
+
+// sceneSegmentStarted is the scene of a new segment that the writer starts,
+// because the last segment reached the segment size.
+const sceneSegmentStarted = "wal_segment_started"
 
 // The defect switches of the WAL. Each one makes the writer commit a group
 // whose frame is not durable.

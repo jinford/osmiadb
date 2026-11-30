@@ -24,7 +24,7 @@ const Enabled = true
 // The names of the ports, and the kinds of faults, as the ports request
 // returns them.
 var (
-	portNames  = []string{"fault", "scene", "defect"}
+	portNames  = []string{"fault", "scene", "defect", "threshold"}
 	faultKinds = []FaultKind{Disk, Clock, Network}
 )
 
@@ -84,7 +84,41 @@ var (
 	faults  = map[faultPoint]bool{}
 	scenes  = map[string]uint64{}
 	defects = map[string]bool{}
+	// smallThresholds reports that the test turned on the small
+	// thresholds.
+	smallThresholds bool
 )
+
+// Threshold returns small when the test has turned on the small thresholds,
+// and release otherwise. The code of the DB calls it for an internal size
+// when it opens the part that has the size.
+func Threshold(release, small int64) int64 {
+	mu.Lock()
+	defer mu.Unlock()
+	if smallThresholds {
+		return small
+	}
+	return release
+}
+
+// SetSmallThresholds turns the small thresholds on or off, as the threshold
+// request does. It is for a test that runs the code of the DB in its own
+// process. A part that is open keeps the size that it opened with.
+func SetSmallThresholds(on bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	smallThresholds = on
+}
+
+// SceneCount returns the count of the scene name, as the scene request does.
+// It is for a test that runs the code of the DB in its own process. It
+// panics when name is not a scene in the list of names.
+func SceneCount(name string) uint64 {
+	mustName(testports.PortScene, "the scene", name)
+	mu.Lock()
+	defer mu.Unlock()
+	return scenes[name]
+}
 
 // Fault reports whether the test has turned on the fault of the kind at the
 // point name. It panics when name is not a fault of the kind in the list of
@@ -249,11 +283,16 @@ func handle(b []byte, resume func()) response {
 		defer mu.Unlock()
 		n := scenes[req.Name]
 		return response{Count: &n}
+	case "threshold":
+		mu.Lock()
+		defer mu.Unlock()
+		smallThresholds = req.On
+		return response{}
 	case "resume":
 		resume()
 		return response{}
 	default:
-		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, defect, scene, resume", req.Op)}
+		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, defect, scene, threshold, resume", req.Op)}
 	}
 }
 

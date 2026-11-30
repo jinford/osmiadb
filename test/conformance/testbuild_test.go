@@ -165,7 +165,7 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 	}
 
 	resp := send(`{"op":"ports"}`)
-	if got, want := resp["ports"], []any{"fault", "scene", "defect"}; !jsonEqual(got, want) {
+	if got, want := resp["ports"], []any{"fault", "scene", "defect", "threshold"}; !jsonEqual(got, want) {
 		t.Errorf("ports = %v, want %v", got, want)
 	}
 	if got, want := resp["fault_kinds"], []any{"disk", "clock", "network"}; !jsonEqual(got, want) {
@@ -173,6 +173,10 @@ func TestRunnerTestOnlyBuildServesThePorts(t *testing.T) {
 	}
 	send(`{"op":"fault","kind":"clock","name":"stop_wait","on":false}`)
 	send(`{"op":"defect","name":"serve_twice","on":false}`)
+	send(`{"op":"threshold","on":true}`)
+	if got := send(`{"op":"scene","name":"checkpoint_written"}`)["count"]; got != 0.0 {
+		t.Errorf("scene count = %v, want 0", got)
+	}
 	// A name that is not in the list of names gets an error, so a test that
 	// spells a name wrong does not pass with no fault, defect, or scene.
 	for _, req := range []string{

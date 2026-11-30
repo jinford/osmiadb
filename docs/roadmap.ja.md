@@ -125,15 +125,16 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 
 ### テスト専用のビルド
 
-検証の手段は、テスト専用のビルドを使ってよい。テスト専用のビルドは、次の 3 つを持つ。
+検証の手段は、テスト専用のビルドを使ってよい。テスト専用のビルドは、次の 4 つを持つ。
 
 * 障害を注入する口。ディスク、時計、ネットワークの障害を起こす。
 * 場面を数える口。外からは見えない状況が起きた回数を返す。
 * 欠陥を仕込むスイッチ。決まった不具合を、わざと起こす。
+* 内部の閾値を小さくする口。WAL のセグメント、Stream のセグメント、Pebble の memtable の大きさを、小さな値にする。公開しているフラグではない。
 
 これらは、リリースするバイナリに含めない。公開している RPC にも、足さない。プロセスの強制終了と、ディスク上のデータの書き換えは、外から行えるので、リリースするバイナリに対しても行う。
 
-3 つの口が受け付ける名前は、次の表のものだけである。
+障害、場面、欠陥の口が受け付ける名前は、次の表のものだけである。
 
 * 口は、表にない名前を拒む。外のプロセスからの要求には、エラーを返す。プロセスの中の呼び出しでは、プロセスを止める。
   * 理由：名前を書き間違えたテストは、何も注入せず、起きない場面を数える。それでも、テストは通ることがある。閉じた一覧にすれば、この誤りは、最初の要求でエラーになる。
@@ -154,7 +155,16 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `wrong_table_value` | defect | The State Machine writes each value of a table change with one more byte at its end |
 | `wrong_stream_event` | defect | The State Machine writes each event with one more byte at its end |
 | `events_without_table_changes` | defect | The State Machine writes only the events of an entry that has an event, and drops its table changes |
+| `wal_segment_started` | scene | The WAL starts a new segment, because the last segment reached the segment size |
+| `stream_segment_started` | scene | The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment |
+| `memtable_flushed` | scene | The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs |
+| `checkpoint_written` | scene | The State Machine makes a checkpoint file durable |
 <!-- defgen end: defs/testports.txtpb -->
+
+閾値を小さくする口は、名前を受け付けない。口を開くと、すべての閾値が小さくなる。
+
+* 閾値を小さくした実行を、変更のたびに行う。検証ハーネスの負荷を、WAL の上で流す。閾値が始める経路の場面（WAL のセグメントの切り替え、Stream のセグメントの切り替え、満杯になった memtable のフラッシュ、チェックポイント）が、それぞれ 1 回以上起きる。起きない場面があると、実行は失敗する。
+  * 理由：既定の大きさでは、短い実行は、これらの経路にほとんど届かない。復旧が難しいのは、これらの経路である。口をテスト専用のビルドに置けば、リリースするバイナリとそのフラグは変わらない。場面を数えれば、「小さな値で動かした」ことを、実行が確かめられる事実にできる。
 
 ### 文書の検査
 

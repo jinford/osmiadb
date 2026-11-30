@@ -57,7 +57,7 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges}
+	return []Item{StopWait, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
 }
 
 // The items of the list, in the order of the list.
@@ -73,4 +73,8 @@ var (
 	WrongTableValue           = Item{f: fields{Name: "wrong_table_value", Port: PortDefect, Description: "The State Machine writes each value of a table change with one more byte at its end"}}
 	WrongStreamEvent          = Item{f: fields{Name: "wrong_stream_event", Port: PortDefect, Description: "The State Machine writes each event with one more byte at its end"}}
 	EventsWithoutTableChanges = Item{f: fields{Name: "events_without_table_changes", Port: PortDefect, Description: "The State Machine writes only the events of an entry that has an event, and drops its table changes"}}
+	WalSegmentStarted         = Item{f: fields{Name: "wal_segment_started", Port: PortScene, Description: "The WAL starts a new segment, because the last segment reached the segment size"}}
+	StreamSegmentStarted      = Item{f: fields{Name: "stream_segment_started", Port: PortScene, Description: "The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment"}}
+	MemtableFlushed           = Item{f: fields{Name: "memtable_flushed", Port: PortScene, Description: "The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs"}}
+	CheckpointWritten         = Item{f: fields{Name: "checkpoint_written", Port: PortScene, Description: "The State Machine makes a checkpoint file durable"}}
 )
