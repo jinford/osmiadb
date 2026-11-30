@@ -51,6 +51,7 @@ func checkDataDir(t *testing.T, dir string) {
 // directory of the operating system, and it writes no warning that it does
 // not persist the data.
 func TestDataDirDefaultIsInTheWorkingDirectory(t *testing.T) {
+	parallel(t)
 	tmp := t.TempDir()
 	s := startDiskServer(t, nil, []string{"TMPDIR=" + tmp})
 	checkDataDir(t, filepath.Join(s.p.dir, "osmia-data"))
@@ -70,6 +71,7 @@ func TestDataDirDefaultIsInTheWorkingDirectory(t *testing.T) {
 // and its missing parents. A server that stopped starts again on the same
 // data directory. Two servers do not run on one data directory.
 func TestDataDirNamesTheDirectory(t *testing.T) {
+	parallel(t)
 	for name, src := range map[string]func(dir string) (args, env []string){
 		"flag":                 func(dir string) ([]string, []string) { return []string{"--data-dir", dir}, nil },
 		"environment variable": func(dir string) ([]string, []string) { return nil, []string{"OSMIA_DATA_DIR=" + dir} },
@@ -95,6 +97,7 @@ func TestDataDirNamesTheDirectory(t *testing.T) {
 // The server does not start when the data directory is a file that is not a
 // directory.
 func TestDataDirRefusesAFile(t *testing.T) {
+	parallel(t)
 	path := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
 		t.Fatalf("write the file: %v", err)
@@ -107,6 +110,7 @@ func TestDataDirRefusesAFile(t *testing.T) {
 // server that keeps its data on the disk refuses its requests with
 // INVALID_STATE.
 func TestTestServiceRefusesAServerWithoutInMemory(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -126,6 +130,7 @@ func TestTestServiceRefusesAServerWithoutInMemory(t *testing.T) {
 // After SIGTERM, the server writes out the WAL, and then exits with 0. The
 // next server on the same data directory opens the WAL that it left.
 func TestShutdownWritesOutTheWALBeforeExit(t *testing.T) {
+	parallel(t)
 	dir := t.TempDir()
 	for range 3 {
 		s := startDiskServer(t, []string{"--data-dir", dir}, nil)

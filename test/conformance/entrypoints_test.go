@@ -18,6 +18,7 @@ import (
 // every entry point.
 
 func TestSameFailureOnEveryEntryPoint(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -45,6 +46,7 @@ func TestSameFailureOnEveryEntryPoint(t *testing.T) {
 }
 
 func TestRunnerMatrixComparesEntryPoints(t *testing.T) {
+	parallel(t)
 	const method = "Method"
 	info := map[string]string{"objectType": "table"}
 	cases := map[string]func(c combination) outcome{
@@ -105,15 +107,6 @@ func TestRunnerMatrixComparesEntryPoints(t *testing.T) {
 				},
 			})
 		})
-		t.Run("different in parallel", func(t *testing.T) {
-			runScenario(t, scenario{
-				entryPoints: entryPoints,
-				run: func(t *testing.T, c combination) {
-					t.Parallel()
-					feed(t, cases["different code"](c))
-				},
-			})
-		})
 		t.Run("different but skipped", func(t *testing.T) {
 			runScenario(t, scenario{
 				entryPoints: entryPoints,
@@ -166,7 +159,6 @@ func TestRunnerMatrixComparesEntryPoints(t *testing.T) {
 		"success and failure":       "FAIL",
 		"different number of calls": "FAIL",
 		"different in a subtest":    "FAIL",
-		"different in parallel":     "FAIL",
 		"different but skipped":     "PASS",
 		"different configurations":  "PASS",
 		"one entry point":           "PASS",

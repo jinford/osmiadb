@@ -23,6 +23,7 @@ const shutdownHeldRequest = "POST /osmia.v1.DatabaseService/GetServerInfo HTTP/1
 	"\r\n"
 
 func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	var d net.Dialer
 	held, err := d.DialContext(t.Context(), "tcp", s.addr)
@@ -103,6 +104,7 @@ func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
 }
 
 func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
+	parallel(t)
 	taken := takenAddress(t)
 	for _, tc := range []struct {
 		name string
@@ -136,6 +138,7 @@ func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
 }
 
 func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
+	parallel(t)
 	ln, path := listenControl(t)
 	p := startOsmiaTest(t, []string{"--in-memory", "--listen", listenAnyPort}, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)

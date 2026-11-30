@@ -74,6 +74,7 @@ func channelsRequests(t *testing.T, s *osmiaServer, labels map[string]string) fl
 const channelsFailures = 3
 
 func TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -120,6 +121,7 @@ func TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine(t *testing.T) {
 }
 
 func TestChannelsServerEventsAreLogLinesWithNoPeriodicLine(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -176,6 +178,7 @@ var channelsTraceID = regexp.MustCompile(`[0-9a-f]{32}`)
 var channelsInternals = []string{"\n", "goroutine ", ".go:", "github.com/", "runtime.", "main.", "panic", "0x", "osmiadb/internal"}
 
 func TestChannelsInternalErrorIsAlsoAnErrorLogLine(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -227,6 +230,7 @@ func TestChannelsInternalErrorIsAlsoAnErrorLogLine(t *testing.T) {
 }
 
 func TestChannelsSuccessHasNoWarning(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {

@@ -21,6 +21,7 @@ const grpcInvalidArgument = 3
 // request. It fails with INVALID_ARGUMENT and the reason INVALID_REQUEST,
 // not with UNIMPLEMENTED, because the RPC is implemented.
 func TestUnaryRequestWithNoMessageIsInvalidRequest(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)

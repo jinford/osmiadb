@@ -16,6 +16,7 @@ import (
 const versionVariable = "github.com/osmiadb/osmia/internal/version.version"
 
 func TestGetServerInfoOfABuildWithoutAVersion(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory},
@@ -29,6 +30,7 @@ func TestGetServerInfoOfABuildWithoutAVersion(t *testing.T) {
 }
 
 func TestGetServerInfoOfAReleaseBuild(t *testing.T) {
+	parallel(t)
 	path := filepath.Join(t.TempDir(), "osmia-release")
 	buildWithVersion(t, path, "26.2")
 	runScenario(t, scenario{

@@ -10,6 +10,7 @@ import (
 // the server not start. No character of the value appears in the output: the
 // error gives only the position, and the key when it is a setting.
 func TestConfigSyntaxErrorDoesNotShowTheValue(t *testing.T) {
+	parallel(t)
 	// The characters of the marker do not appear in any other output. The
 	// parser names a character by its first byte, so they are ASCII.
 	const marker = "~^|"

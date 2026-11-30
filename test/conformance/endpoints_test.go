@@ -77,6 +77,7 @@ func endpointsLabels(m *dto.Metric) map[string]string {
 }
 
 func TestEndpointsServeEverythingOnTheListenPort(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -98,6 +99,7 @@ func TestEndpointsServeEverythingOnTheListenPort(t *testing.T) {
 }
 
 func TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	for _, p := range []string{"/healthz", "/readyz"} {
 		res := endpointsGet(t, s, p)
@@ -109,6 +111,7 @@ func TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus(t *testing.T) {
 }
 
 func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -183,6 +186,7 @@ func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
 }
 
 func TestEndpointsMetricsHaveNoTenantLabel(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	for _, e := range entryPoints {
 		newClient(t, s, e).getServerInfo(t)
@@ -212,6 +216,8 @@ func TestEndpointsMetricsHaveNoTenantLabel(t *testing.T) {
 // connection. So it also finds a server that answers before it tried to write
 // the line.
 func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
+	parallel(t)
+	useDefaultAddress(t)
 	// /dev/full fails every write, so the server cannot write any log line.
 	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
 	if err != nil {
@@ -247,6 +253,7 @@ func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 }
 
 func TestEndpointsListenOnlyOnLoopback(t *testing.T) {
+	parallel(t)
 	for _, host := range []string{"0.0.0.0", "", "[::]"} {
 		t.Run("host="+host, func(t *testing.T) {
 			addr := host + ":0"
