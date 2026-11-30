@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/bufbuild/protocompile"
+	"github.com/osmiadb/osmia/internal/leakcheck"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -93,7 +94,7 @@ func setUpAndRun(m *testing.M, dir string) int {
 		fmt.Fprintf(os.Stderr, "set up the tests of defgen: %v\n", err)
 		return 1
 	}
-	return m.Run()
+	return leakcheck.Run(m)
 }
 
 // setUp makes a tree under dir, and runs the Protobuf tools in it one time.

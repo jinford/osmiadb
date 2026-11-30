@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/leakcheck"
 	"github.com/osmiadb/osmia/test/harness"
 )
 
@@ -11,5 +12,5 @@ import (
 // such a child process, and runs the tests otherwise.
 func TestMain(m *testing.M) {
 	harness.ChildMain()
-	os.Exit(m.Run())
+	os.Exit(leakcheck.Run(m))
 }

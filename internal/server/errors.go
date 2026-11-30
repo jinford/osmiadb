@@ -54,7 +54,9 @@ func sizedError(n int) *dberr.Error {
 	// the bytes that are left. An odd byte goes to the message.
 	name := strings.Repeat("n", (n-used)/2)
 	message := prefix + name + strings.Repeat("n", (n-used)%2) + suffix
+	//msgcheck:allow the message holds a run of the letter n that the test-only defect makes to reach a size, and no data value
 	return dberr.New(reasons.ObjectNotFound, message,
+		//msgcheck:allow the name is a run of the letter n that the test-only defect makes to reach a size, and no data value
 		dberr.Field(reasons.MetadataObjectType, objectType), dberr.Field(reasons.MetadataObjectName, name))
 }
 
@@ -78,6 +80,7 @@ func errorsInterceptor(d Deps) connect.ServerInterceptor {
 			traceID, _ := logging.TraceID(ctx)
 			if ce, ok := errors.AsType[*connect.Error](err); ok && ce.Code() == connect.CodeUnimplemented {
 				if handlerRan(spec, rs) {
+					//msgcheck:allow the generated handler of a method that the server does not implement says only that the method is not implemented, with the name of the method
 					return dberr.New(reasons.Unimplemented, ce.Message()).Wire(traceID)
 				}
 				// Connect reports a unary request with no message as
@@ -86,6 +89,7 @@ func errorsInterceptor(d Deps) connect.ServerInterceptor {
 			}
 			e := toListed(ctx, err)
 			if e.Reason() == reasons.Internal {
+				//msgcheck:allow the line has the trace ID that the DB issued, the name of the method, and the error of the defect for the operator; the code of the DB builds its errors from names, positions, and sizes, and not from data values
 				d.Logger.Log(ctx, events.InternalError(traceID, methodName(spec), detail(e)))
 			}
 			return e.Wire(traceID)

@@ -15,6 +15,9 @@ linters:
         statemachine:
           files:
             - "**/internal/statemachine/**"
+            # TestMain ends the test binary with os.Exit. It runs no code of
+            # the state machine.
+            - "!**/internal/statemachine/testmain_test.go"
           deny:
             - pkg: os
               desc: the state machine must be deterministic
@@ -56,3 +59,10 @@ linters:
         linters:
           - forbidigo
         text: time\.Now
+      # The goroutines that remain after the tests end on the clock of the
+      # operating system, such as a goroutine that waits for the network. So
+      # the check of them waits on that clock.
+      - path: internal/leakcheck/leakcheck\.go
+        linters:
+          - forbidigo
+        text: time\.(Now|Since|Sleep)
