@@ -67,3 +67,14 @@ The behavior of errors and logs is in `docs/design/errors-and-logs.ja.md`. The r
 * Write `message` in this style. Say what failed and why. Include the kind and the name of the object, the position, the limit, and the actual size. If there is only one way to fix the problem, say it. Start with a lowercase letter. Do not end with a period.
 * Do not pass secrets or data values to the code that builds errors and logs. Do not rely on removing them later.
 * Decide the log level by what the operator must do.
+
+## Rules for limits
+
+The rules below are for the people and agents who write the code and the specification. The way to choose the value of a limit is in `docs/design/limits.ja.md`.
+
+* Every quantity that grows with the input or the data has a limit in the specification. Such quantities are memory, disk, the WAL, time, depth, and counts.
+* For each limit, the specification also gives these points.
+  1. The owner of the limit: one statement, one tenant, or the whole instance.
+  2. The behavior at the limit, with the `reason` that reports it.
+  3. A metric that shows how close the quantity is to the limit. The metric is in `/metrics` or in a system view.
+* When you add a feature, check each quantity that the feature makes grow. If the specification has no limit for one, report it as a gap in the specification.
