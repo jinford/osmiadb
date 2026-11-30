@@ -50,6 +50,7 @@ type listReader func(root fs.FS, p string, files *protoregistry.Files) (source, 
 // other list.
 var listReaders = map[string]listReader{
 	"events":  readEvents,
+	"keys":    readKeys,
 	"metrics": readMetrics,
 	"reasons": func(root fs.FS, p string, files *protoregistry.Files) (source, error) {
 		return readReasons(root, p, files)
