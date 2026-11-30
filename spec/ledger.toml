@@ -11290,8 +11290,8 @@ text = '広く定着した形との違い（広く定着した標準に従う）
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'paragraph'
-hash = '4bd3df423e69'
-text = '文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルの索引である。'
+hash = 'e3e9aa9bcb83'
+text = '文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引である。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11332,8 +11332,8 @@ text = 'キーごとに、先頭の列から順に、等しい条件のある列
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
-hash = '6dba4e222eda'
-text = '`range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キーを選ぶ。その中に主キーがない場合は、索引の名前がバイト順で最も前の索引を選ぶ。'
+hash = '0a93ef716011'
+text = '`range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キー、ユニーク制約、索引の順に選ぶ。ユニーク制約どうしと索引どうしでは、名前がバイト順で最も前のものを選ぶ。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11346,13 +11346,6 @@ text = '`range_columns` が空になるキーしかない場合は、主キー�
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
-hash = '8aa27a67e774'
-text = 'ユニーク制約のキーは、候補にしない。ユニーク制約の列で読む場合は、同じ列に索引を作る。'
-
-[[item]]
-file = 'docs/design/sql.ja.md'
-section = ['SQL', '実行規則', '索引の選び方']
-kind = 'list_item'
 hash = '86e51c86ff3d'
 text = '選ぶキーは、文の字面とスキーマだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下でのどの実行とも同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（競合の条件）。'
 
@@ -11360,15 +11353,15 @@ text = '選ぶキーは、文の字面とスキーマだけで決まる。パラ
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
-hash = '9744ef65ee57'
-text = '索引を作ったり消したりすると、すでにある文が使うキーが変わることがある。文が返す行の集合は、変わらない（索引）。行の順序は、変わることがある（行の順序）。'
+hash = 'c1ead5b3ca19'
+text = '索引やユニーク制約を作ったり消したりすると、すでにある文が使うキーが変わることがある。文が返す行の集合は、変わらない（索引）。行の順序は、変わることがある（行の順序）。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '`EXPLAIN`']
 kind = 'paragraph'
-hash = 'f7203240eef1'
-text = '`EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使う索引と、競合の判定に入る、読む範囲が分かる（競合の条件）。'
+hash = '3f8372626d9d'
+text = '`EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使うキーと、競合の判定に入る、読む範囲が分かる（競合の条件）。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11444,8 +11437,15 @@ text = '`object_name` | `STRING` | 対象の名前'
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '`EXPLAIN`']
 kind = 'table_row'
-hash = 'e1238bbefac6'
-text = '`index_name` | `Nullable(STRING)` | 読むのに使う索引の名前。主キーで読む場合と、Stream では `NULL`'
+hash = '6ad3b708bf4d'
+text = "`key_type` | `Nullable(STRING)` | 読むのに使うキーの種類。`'PRIMARY KEY'`、`'UNIQUE'`（ユニーク制約）、`'INDEX'`（索引）のどれか。Stream では `NULL`"
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '`EXPLAIN`']
+kind = 'table_row'
+hash = 'a2e4ff717894'
+text = '`key_name` | `Nullable(STRING)` | 読むのに使うユニーク制約か索引の名前。主キーで読む場合と、Stream では `NULL`'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11458,8 +11458,8 @@ text = '`range_columns` | `Array(STRING)` | 読む範囲を狭めている列の
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '`EXPLAIN`']
 kind = 'list_item'
-hash = '8339fdbe64a0'
-text = 'テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`index_name` の索引か、主キーである。'
+hash = 'a806825b1bbb'
+text = 'テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
