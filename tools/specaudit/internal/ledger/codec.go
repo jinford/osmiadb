@@ -20,7 +20,7 @@ const header = `# The rule ledger. "go run ./tools/specaudit write" writes this 
 #                                            content of a definition file
 #   invariant = "TX-1"                       the verification harness checks it
 #   later = 3                                a later milestone builds its feature
-#   not_a_rule = "reason"                    "reason", "example", "pointer", or "reference"
+#   not_a_rule = "reason"                    "reason", "example", "pointer", "label", or "reference"
 
 `
 
