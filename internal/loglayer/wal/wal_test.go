@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -31,70 +31,86 @@ func TestGroupCommitWritesAndSyncsOncePerGroup(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			var mu sync.Mutex
-			counts := map[string]int{}
-			armed, blocked := false, false
-			inSync, release := make(chan struct{}), make(chan struct{})
-			fsys := &hookFS{FS: vfs.NewMem(), hook: func(op, _ string) error {
-				mu.Lock()
-				if !armed {
+			// The test runs in a bubble. synctest.Wait returns when every
+			// other goroutine of the bubble waits. So the test knows, with
+			// no wait on time, that the Log is in its first sync, and that
+			// nothing is committed while that sync waits.
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				counts := map[string]int{}
+				armed, blocked := false, false
+				release := make(chan struct{})
+				// When the test fails, the sync must not wait on.
+				endSync := sync.OnceFunc(func() { close(release) })
+				defer endSync()
+				fsys := &hookFS{FS: vfs.NewMem(), hook: func(op, _ string) error {
+					mu.Lock()
+					if !armed {
+						mu.Unlock()
+						return nil
+					}
+					counts[op]++
+					block := op == opSync && !blocked
+					blocked = blocked || block
 					mu.Unlock()
+					if block {
+						// The first sync waits, and the entries after the
+						// first arrive meanwhile.
+						<-release
+					}
 					return nil
-				}
-				counts[op]++
-				block := op == opSync && !blocked
-				blocked = blocked || block
+				}}
+				l := mustOpen(t, fsys, c.opts)
+				mu.Lock()
+				armed = true
 				mu.Unlock()
-				if block {
-					// The first sync waits, and the entries after the first
-					// arrive meanwhile.
-					close(inSync)
-					<-release
-				}
-				return nil
-			}}
-			l := mustOpen(t, fsys, c.opts)
-			mu.Lock()
-			armed = true
-			mu.Unlock()
 
-			mustAppend(t, l, payload(1))
-			//testcheck:allow the limit fails the test when the Log does not sync the first entry
-			wait, stop := context.WithTimeout(t.Context(), waitLimit)
-			defer stop()
-			//testcheck:allow the second case is only the limit of the wait
-			select {
-			case <-inSync:
-			case <-wait.Done():
-				t.Fatal("the Log did not sync the first entry")
-			}
-			for i := 2; i <= 10; i++ {
-				mustAppend(t, l, payload(i))
-			}
-			//testcheck:allow the test waits 20 ms of real time to see that the Log commits nothing
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			if err := l.WaitCommitted(ctx, 1); !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("WaitCommitted(1) while the sync waits = %v, want %v", err, context.DeadlineExceeded)
-			}
-			if got := l.CommittedLSN(); got != 0 {
-				t.Errorf("CommittedLSN while the sync waits = %d, want 0", got)
-			}
-			close(release)
-			if err := l.WaitCommitted(t.Context(), 10); err != nil {
-				t.Fatalf("WaitCommitted(10): %v", err)
-			}
-			mu.Lock()
-			armed = false
-			writes, syncs := counts[opWrite], counts[opSync]
-			mu.Unlock()
-			if writes != len(c.want) || syncs != len(c.want) {
-				t.Errorf("the Log wrote %d times and synced %d times, want %d of each, one for each group", writes, syncs, len(c.want))
-			}
-			if got := frameCounts(t, fsys, segmentPath(1)); !slices.Equal(got, c.want) {
-				t.Errorf("the frames hold %v entries, want %v", got, c.want)
-			}
-			checkCollected(t, collect(t, l), 0, nil, payloads(1, 10))
+				mustAppend(t, l, payload(1))
+				synctest.Wait()
+				mu.Lock()
+				inSync := blocked
+				mu.Unlock()
+				if !inSync {
+					t.Fatal("the Log did not sync the first entry")
+				}
+				for i := 2; i <= 10; i++ {
+					mustAppend(t, l, payload(i))
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				waited := make(chan error, 1)
+				go func() { waited <- l.WaitCommitted(ctx, 1) }()
+				synctest.Wait()
+				select {
+				case err := <-waited:
+					t.Fatalf("WaitCommitted(1) while the sync waits = %v, want a call that waits", err)
+				default:
+				}
+				if got := l.CommittedLSN(); got != 0 {
+					t.Errorf("CommittedLSN while the sync waits = %d, want 0", got)
+				}
+				// The call still waits for the commit, so it ends with its
+				// context.
+				cancel()
+				if err := <-waited; !errors.Is(err, context.Canceled) {
+					t.Errorf("WaitCommitted(1) after the end of its context = %v, want %v", err, context.Canceled)
+				}
+				endSync()
+				if err := l.WaitCommitted(t.Context(), 10); err != nil {
+					t.Fatalf("WaitCommitted(10): %v", err)
+				}
+				mu.Lock()
+				armed = false
+				writes, syncs := counts[opWrite], counts[opSync]
+				mu.Unlock()
+				if writes != len(c.want) || syncs != len(c.want) {
+					t.Errorf("the Log wrote %d times and synced %d times, want %d of each, one for each group", writes, syncs, len(c.want))
+				}
+				if got := frameCounts(t, fsys, segmentPath(1)); !slices.Equal(got, c.want) {
+					t.Errorf("the frames hold %v entries, want %v", got, c.want)
+				}
+				checkCollected(t, collect(t, l), 0, nil, payloads(1, 10))
+			})
 		})
 	}
 }
