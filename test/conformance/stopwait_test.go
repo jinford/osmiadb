@@ -2,7 +2,6 @@ package conformance
 
 import (
 	"bufio"
-	"context"
 	"net"
 	"net/http"
 	"slices"
@@ -65,11 +64,7 @@ func TestStopWaitClosesTheRequestsInProgressAfterTheLimit(t *testing.T) {
 	if err := p.proc.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("send SIGTERM to osmia: %v", err)
 	}
-	patience, cancel := context.WithTimeout(t.Context(), stopWaitPatience)
-	defer cancel()
-	select {
-	case <-p.exited:
-	case <-patience.Done():
+	if !p.exitsWithin(stopWaitPatience) {
 		t.Fatalf("osmia did not exit within %s after the limit of the wait passed", stopWaitPatience)
 	}
 	if code := p.wait(t); code != 0 {

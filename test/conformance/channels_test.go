@@ -1,7 +1,6 @@
 package conformance
 
 import (
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"maps"
@@ -144,9 +143,7 @@ func TestChannelsServerEventsAreLogLinesWithNoPeriodicLine(t *testing.T) {
 			// The server stays in the same state: it is idle on the clock of
 			// the operating system, on the virtual clock when it serves one,
 			// and while it answers requests.
-			idle, cancel := context.WithTimeout(t.Context(), time.Second)
-			<-idle.Done()
-			cancel()
+			pause(t, time.Second)
 			res, err := cl.test.AdvanceClock(t.Context(), &osmiav1.AdvanceClockRequest{Delta: durationpb.New(idleHours * time.Hour)})
 			// The time in the response depends on when the call ran, so the runner
 			// does not compare it over the entry points.

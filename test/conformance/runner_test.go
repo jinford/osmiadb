@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The tests in this file check the runner itself: the build of osmia, the
@@ -257,6 +258,41 @@ func TestRunnerProcessAwaitsLogLines(t *testing.T) {
 		case <-p.exited:
 			t.Errorf("the child exited with %d, want a child that still runs", p.wait(t))
 		default:
+		}
+	})
+}
+
+// TestRunnerProcessExitsWithin checks the wait for the exit of a process
+// that has a limit of real time.
+func TestRunnerProcessExitsWithin(t *testing.T) {
+	const noExit = "no exit"
+	if runsAsChild(t) {
+		if flag.Arg(0) == noExit {
+			// Wait for a signal that never comes, until the parent kills the
+			// child.
+			c := make(chan os.Signal, 1)
+			signal.Notify(c, os.Interrupt)
+			<-c
+		}
+		return
+	}
+
+	path, argv, env := childCommand(t)
+	t.Run("a process that exits", func(t *testing.T) {
+		p := startProgram(t, path, argv, env)
+		// The limit is far away, so the exit of the child ends the wait.
+		if !p.exitsWithin(time.Hour) {
+			t.Errorf("exitsWithin reports no exit of a child that exits")
+		}
+		// The child has exited, so the limit does not matter.
+		if !p.exitsWithin(0) {
+			t.Errorf("exitsWithin with no time reports no exit of a child that has exited")
+		}
+	})
+	t.Run("a process that still runs", func(t *testing.T) {
+		p := startProgram(t, path, append(slices.Clone(argv), noExit), env)
+		if p.exitsWithin(time.Millisecond) {
+			t.Errorf("exitsWithin reports the exit of a child that still runs, with the exit code %d", p.wait(t))
 		}
 	})
 }

@@ -3,6 +3,7 @@ package conformance
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // process is a process that a test started. The test observes it only through
@@ -23,10 +25,12 @@ type process struct {
 	dir  string
 	proc *os.Process
 
-	// exited is closed when the process has exited and its stdout and its
-	// stderr have been read to the end. state and err are set before it is
-	// closed.
-	exited chan struct{}
+	// life ends when the process has exited and its stdout and its stderr
+	// have been read to the end. end ends it, and exited is its channel.
+	// state and err are set before life ends.
+	life   context.Context
+	end    context.CancelFunc
+	exited <-chan struct{}
 	state  *os.ProcessState
 	err    error
 
@@ -36,7 +40,7 @@ type process struct {
 	changed *sync.Cond
 	stdout  []outputLine
 	stderr  []outputLine
-	// gone says that exited is closed.
+	// gone says that life has ended.
 	gone bool
 }
 
@@ -83,7 +87,9 @@ func startProgramTo(t *testing.T, path string, args, env []string, out *os.File)
 	t.Helper()
 	// The directory is removed by a cleanup that t.TempDir registers here.
 	// Cleanups run in reverse order, so the process stops before that.
-	p := &process{dir: t.TempDir(), exited: make(chan struct{})}
+	p := &process{dir: t.TempDir()}
+	p.life, p.end = context.WithCancel(context.Background())
+	p.exited = p.life.Done()
 	p.changed = sync.NewCond(&p.mu)
 	cmd := exec.Command(path, args...)
 	cmd.Dir = p.dir
@@ -108,6 +114,7 @@ func startProgramTo(t *testing.T, path string, args, env []string, out *os.File)
 		t.Fatalf("start %s: %v", path, err)
 	}
 	p.proc = cmd.Process
+	//testcheck:allow the helper waits for the exit of the process while the test runs
 	go p.collect(cmd, stdout, stderr)
 	t.Cleanup(func() {
 		p.stop(t)
@@ -119,10 +126,10 @@ func startProgramTo(t *testing.T, path string, args, env []string, out *os.File)
 // collect reads stdout and stderr line by line until the process closes
 // them, and then waits for the process to exit.
 func (p *process) collect(cmd *exec.Cmd, stdout, stderr io.Reader) {
-	errs := make(chan error, 2)
-	go func() { errs <- p.read(stdout, &p.stdout, "stdout") }()
+	errs := make(chan error, 1)
+	//testcheck:allow the helper reads the two streams of the process at the same time
 	go func() { errs <- p.read(stderr, &p.stderr, "stderr") }()
-	readErr := errors.Join(<-errs, <-errs)
+	readErr := errors.Join(p.read(stdout, &p.stdout, "stdout"), <-errs)
 	waitErr := cmd.Wait()
 	if _, ok := errors.AsType[*exec.ExitError](waitErr); ok {
 		waitErr = nil
@@ -132,7 +139,7 @@ func (p *process) collect(cmd *exec.Cmd, stdout, stderr io.Reader) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.gone = true
-	close(p.exited)
+	p.end()
 	p.changed.Broadcast()
 }
 
@@ -211,6 +218,17 @@ func (p *process) awaitLines(done func(lines []outputLine) bool) ([]outputLine, 
 		}
 		p.changed.Wait()
 	}
+}
+
+// exitsWithin waits until the process has exited, for at most d of real
+// time. It reports whether the process has exited. So a process that exits at
+// the end of d has exited.
+func (p *process) exitsWithin(d time.Duration) bool {
+	//testcheck:allow the process runs outside the test, so the limit of the wait is real time
+	limit, cancel := context.WithTimeout(p.life, d)
+	defer cancel()
+	<-limit.Done()
+	return p.life.Err() != nil
 }
 
 // wait waits for the process to exit, and returns its exit code. The exit code

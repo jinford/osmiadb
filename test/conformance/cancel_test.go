@@ -135,6 +135,7 @@ func holdGRPCRequest(t *testing.T, s *osmiaServer, timeout time.Duration) func()
 		req.Header.Set("Grpc-Timeout", strconv.FormatInt(timeout.Milliseconds(), 10)+"m")
 	}
 	done := make(chan error, 1)
+	//testcheck:allow the request does not return until the test ends it
 	go func() {
 		res, err := (&http.Client{Transport: tr}).Do(req)
 		if err == nil {
