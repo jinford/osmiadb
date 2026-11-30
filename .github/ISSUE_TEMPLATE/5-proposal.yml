@@ -6,20 +6,59 @@ body:
     attributes:
       value: |
         Do not start work until a maintainer adds the accepted label. Do not give this issue a GitHub milestone.
+        A reader has only this issue. Write what the reader needs to judge the change without the discussion that led to it.
+  - type: textarea
+    id: when
+    attributes:
+      label: When it happens
+      description: One or more concrete cases. For each case, say who does what, at what moment, and what that person wants to know or to do.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What the specification has today
+      description: Links to the relevant parts of the specification, the code, or the repository, and what each part gives for the cases above.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or wrong for the cases above, and what it costs.
+    validations:
+      required: true
   - type: textarea
     id: proposal
     attributes:
       label: Proposal
-      description: What to change, with links to the relevant parts of the specification, the code, or the repository.
+      description: What to change.
     validations:
       required: true
   - type: textarea
-    id: reason
+    id: why
     attributes:
-      label: Reason
-      description: Why this change is needed.
+      label: Why this proposal
+      description: Why this form, and which design principles it follows. If it does not agree with a principle, write the reason.
     validations:
       required: true
+  - type: textarea
+    id: considered
+    attributes:
+      label: Considered, and not in this proposal
+      description: The other forms that were considered, with the reason against each one. Write "None" if there are none.
+    validations:
+      required: true
+  - type: textarea
+    id: to-decide
+    attributes:
+      label: To decide
+      description: The points that the pull request or a maintainer must decide.
+  - type: textarea
+    id: agreed-direction
+    attributes:
+      label: Agreed direction
+      description: Fill this only when a maintainer agreed before the issue was created. Say what the maintainer agreed on.
   - type: input
     id: closing-condition
     attributes:

@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         Give this issue the GitHub milestone of the broken condition.
+        A reader has only this issue. Write what the reader needs to judge the problem.
   - type: textarea
     id: where
     attributes:
@@ -18,6 +19,20 @@ body:
     attributes:
       label: Problem
       description: What does not agree, or what is missing.
+    validations:
+      required: true
+  - type: textarea
+    id: when
+    attributes:
+      label: When it happens
+      description: A concrete case in which the problem shows. Say who does what, and at what moment.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: What goes wrong in that case, and for whom. Name the guarantee, the invariant, or the principle that is at risk, if there is one.
     validations:
       required: true
   - type: input
