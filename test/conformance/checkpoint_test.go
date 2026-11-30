@@ -116,6 +116,7 @@ func checkpointState(t *testing.T, dir string) (statemachine.LSN, statemachine.D
 // only the segments after the checkpoint. The next server starts at the
 // checkpoint, and has the same state.
 func TestShutdownMakesACheckpoint(t *testing.T) {
+	parallel(t)
 	const n = 30
 	dir := t.TempDir()
 	entries := checkpointEntries(t, n)

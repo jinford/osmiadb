@@ -166,7 +166,7 @@ errors {
 errors {
   name: "TX_TOO_LARGE"
   code: RESOURCE_EXHAUSTED
-  situation: "The writes of the transaction exceeded the limit"
+  situation: "The writes of the transaction, or the record of the ranges that it read, exceeded the limit"
   retry: RETRY_NEVER
 }
 errors {
@@ -178,7 +178,7 @@ errors {
 errors {
   name: "SIZE_LIMIT_EXCEEDED"
   code: RESOURCE_EXHAUSTED
-  situation: "A row, a request, a response, or an event exceeded its size limit"
+  situation: "A row, a request, a response, an event, or the working memory of a statement exceeded its size limit"
   retry: RETRY_NEVER
 }
 errors {
@@ -284,9 +284,16 @@ metadata_fields {
   values: "request"
   values: "response"
   values: "event"
+  values: "statement_memory"
 }
 metadata_fields {
   name: "jobId"
   description: "The ID of the job that holds the slot"
   reasons: "JOB_IN_PROGRESS"
+}
+metadata_fields {
+  name: "sqlOffset"
+  description: "The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0"
+  reasons: "SQL_SYNTAX"
+  reasons: "TYPE_MISMATCH"
 }

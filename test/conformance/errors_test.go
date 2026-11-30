@@ -150,6 +150,7 @@ func checkListed(t *testing.T, w wireError, want reasons.Error) {
 }
 
 func TestErrorsUndecodableRequestIsInvalidRequest(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -162,6 +163,7 @@ func TestErrorsUndecodableRequestIsInvalidRequest(t *testing.T) {
 }
 
 func TestErrorsDefectFailsTheRequestWithInternal(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -253,6 +255,7 @@ func postJSON(t *testing.T, s *osmiaServer, method, body string) (status int, co
 }
 
 func TestErrorsHTTPStatusFollowsTheConnectTable(t *testing.T) {
+	parallel(t)
 	t.Run("invalid_argument", func(t *testing.T) {
 		s := startServer(t)
 		status, code := postJSON(t, s, "GetServerInfo", "not json")
@@ -272,6 +275,7 @@ func TestErrorsHTTPStatusFollowsTheConnectTable(t *testing.T) {
 }
 
 func TestErrorsMessageDoesNotDependOnTheLanguage(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {

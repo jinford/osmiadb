@@ -89,6 +89,41 @@ text = 'リクエストには、`traceparent` ヘッダ（W3C Trace Context）�
 
 [[item]]
 file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'paragraph'
+hash = '388746c061b9'
+text = '`Query` は、1 つのスナップショットを読み、行を分けて返す。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = '37fcac48c9be'
+text = '行の後にエラーが届いた場合、それまでに届いた行は、そのスナップショットの結果の先頭の部分である。結果は、完全ではない。例は、`SNAPSHOT_EXPIRED`、`QUERY_KILLED`、後の行の評価のエラー、接続の切断である。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = '8fd7de51e673'
+text = 'サーバーは、送った行を取り消せない。続きが要る場合は、アプリが、受け取った最後のキーから新しいクエリを始める。新しいクエリは、別のスナップショットを読む。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = 'd65dac4217e6'
+text = 'サーバーは、gRPC のフロー制御に従う。クライアントが読むのを止めると、サーバーは走査を止める。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = '7455f2737116'
+text = '公式 SDK がやり直す時点は、自動やり直しと冪等性にある。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
 section = ['API', '`tag`']
 kind = 'paragraph'
 hash = '0407316b8d94'
@@ -472,6 +507,22 @@ kind = 'list_item'
 hash = '38231e749b11'
 later = 5
 text = '対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
+hash = '121ab2e99296'
+later = 3
+text = '`sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
+hash = 'fa8b9e1fae8f'
+later = 3
+text = '`SQL_SYNTAX` の `message` は、位置にあるトークンの種類を書き、トークンの文字列は書かない（エラーとログに書かないもの）。CLI と公式 SDK は、自分が持つ文の写しと `sqlOffset` から、位置を示す。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -1433,6 +1484,13 @@ text = '`internal/statemachine` で、`map` の巡回順に依存する処理、
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
 kind = 'list_item'
+hash = '01ab93a8d712'
+text = 'エラーとログを組み立てる呼び出し（`dberr.New`、`dberr.Field`、`logging` の `Debug`、生成した `event` の関数）で、`message` を定数に限り、引数を定数と整数・浮動小数点数・真偽値の型に限る（自作の analyzer `tools/msgcheck`）。データの値が入らないことを、テストが通らない経路も含めて確かめるためである（エラーとログに書かないもの）。名前など書いてよい値を渡す場所には、理由を添えた印（`//msgcheck:allow`）を付ける。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
+kind = 'list_item'
 hash = '3e7e7ffff339'
 text = 'パッケージの依存方向は、自作の検査（`tools/archcheck`）で強制する。`go list -deps` の結果を、ディレクトリ構成の依存方向と照合する。`depguard` は許可と禁止の一覧であり、層の方向を表しにくいためである。'
 
@@ -1581,8 +1639,36 @@ text = '大容量行とメモリの予算管理： 一括トランザクショ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '610f82e3354c'
-text = '書き込みの帯域： 大きな値は、WAL に 1 回、Pebble のフラッシュで blob ファイルに 1 回、合わせて 2 回書く。トランザクションの書き込みの上限が見積もる待ち時間は WAL の直列の書き込みだけだが、フラッシュも同じディスクの帯域を使う。フラッシュとコンパクションの I/O は、Pebble の速度の制限で WAL の書き込みを圧迫しないように抑える。'
+hash = '2c14c15a3ac4'
+text = '書き込みの帯域： 大きな値は、WAL に 1 回、Pebble のフラッシュで blob ファイルに 1 回、合わせて 2 回書く。トランザクションの書き込みの上限が見積もる待ち時間は WAL の直列の書き込みだけだが、フラッシュも同じディスクの帯域を使う。固定した版の Pebble には、フラッシュとコンパクションの書き込みの速さを制限する設定がない。そのため、次の設定で、フラッシュとコンパクションが WAL の書き込みを圧迫するのを和らげる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '436bbedb1813'
+text = '`BytesPerSync`：Pebble は、データのファイル（SST と blob）を書く途中で、このバイト数ごとに同期する。OS がたまった書き込みをまとめて書き戻し、ディスクを長く占めるのを防ぐ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '302ab6288af7'
+text = '`CompactionConcurrencyRange`：同時に走るコンパクションの数を抑える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '2402249285df'
+text = '`TargetByteDeletionRate`：Pebble が古い SST ファイルを消す速さを抑える。まとめて消すと、SSD の遅延が増えることがあるためである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '3a0052dadf39'
+text = 'これらは、帯域の上限ではない。大きな値のフラッシュの間は、コミットの待ち時間が、上限が見積もる待ち時間より長くなりうる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1660,6 +1746,20 @@ section = ['内部アーキテクチャ', '技術選定', '整合性・性能・
 kind = 'list_item'
 hash = 'be96eb6ddb7d'
 text = '依存の管理： CI で、すべての依存のライセンスを許可の一覧と照合する。リリースのときに、SBOM を作ってバイナリに添える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '7597249fe2b4'
+text = 'ワークフローは、リポジトリの外の action を、コミットのハッシュで指定し、同じ行のコメントにタグを書く。タグは、action の持ち主が別のコードへ動かせるためである。動いたコードは、ワークフローの権限で CI の中で動く。CI は、`tools/pincheck` で、ハッシュのない指定を拒む。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '9033ab091f57'
+text = 'CI で、`govulncheck` を使い、リポジトリの各モジュールの依存を、既知の脆弱性の一覧と照合する。依存の版は、ワークスペースではなく、各モジュールの `go.mod` から読む。利用者は、その版でモジュールをビルドするためである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1838,6 +1938,20 @@ text = 'Protobuf の互換性： `buf breaking` で、直前のリリースの�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
+hash = '353ee72970fb'
+text = '内部の符号化（`proto/internal`）は、ディスクに残るデータである。古いバイナリと新しいバイナリが、同じデータを読む（アップグレード）。CI は、変更のたびに、`buf breaking` の WIRE の規則で、変更の前の定義と比べる。フィールドの番号を使い直す変更と、フィールドの型を変える変更は、失敗する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
+hash = '7688c7c62baa'
+text = '変更の前からあるメッセージに足すフィールドには、コメントに `Skip:` で始まる行を書く。この行は、古いバイナリがそのフィールドを読み飛ばしても何も失わない理由を述べる。フィールドを足す人が、状態を変えないかという問いに答え、レビューする人が差分でその答えを読むためである。CI は、`tools/protonote` で、この行があることを確かめる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
 hash = 'f0154f786703'
@@ -1854,43 +1968,127 @@ text = '`sdk/go` は独立した `go.mod` とし、利用者のアプリへサ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'b6228995c363'
-text = '`internal/` の依存方向は、次のとおりとする。`tools/archcheck` で強制する。'
+hash = 'bc4a06c3f7e1'
+text = '`internal/` の依存方向は、次の表のとおりとする。`tools/archcheck` は、`go list -deps` の結果をこの表と照合し、表に合わない依存があると失敗する。照合するのは、テストのファイルを除くコードである。通常のビルドと `osmiatest` のビルドの両方を照合する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'a98cca252a9c'
-text = '`server` / `cli` → `engine` / `backup` / `config` → `loglayer` / `statemachine` → `storage` → `types` / `vfs`'
+hash = '85140e19cb92'
+text = 'パッケージは、自分より番号の大きい層のパッケージだけを使う。同じ層のパッケージどうしは、互いに使わない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '46650ebfabbf'
-text = '`engine` は、`sql` と `cron` を使う。`sql` と `cron` は、`types` と `tzdata` を使う。'
+hash = 'fa3d0e9c7d60'
+text = '表のパッケージの下にあるパッケージ（例：`loglayer/wal`）は、そのパッケージと同じ層に属する。同じパッケージの下にあるパッケージどうしは、互いに使える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '694ee4d9d635'
-text = '`statemachine` は、`sql`、`engine`、`loglayer` を使わない。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。'
+hash = '0b69706e9c21'
+text = '層が「テスト」のパッケージは、テストのファイルからだけ使う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '8bb4d267c081'
-text = '`vfs`、`clock`、`dberr`、`logging`、`metrics`、`tzdata` は、どの層からも使える。これらは、`internal/` の他のパッケージを使わない。'
+hash = '4bb24125d6f8'
+text = '表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '81de19c04217'
-text = '`testctl` は、`osmiatest` のビルドタグを付けたファイルからだけ使う。'
+hash = 'cdae636e9044'
+text = '`statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
+hash = '7a6140fcab68'
+text = '番号が 8 以上の層のパッケージは、どの層からも使える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'f9c5515338d1'
+text = '1 | `server`、`cli`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '871647c7d21d'
+text = '2 | `engine`、`backup`、`config`、`halt`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '7e8b3d3eccf6'
+text = '3 | `sql`、`cron`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '614075ef4041'
+text = '4 | `loglayer`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'fb33c774381c'
+text = '5 | `statemachine`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '5d1999f19097'
+text = '6 | `storage`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'b897d3e0d5dc'
+text = '7 | `types`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '7352ea5f8472'
+text = '8 | `dberr`、`logging`、`metrics`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '54e8f2a65735'
+text = '9 | `clock`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '3ca77d22a8a0'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'cbaa6ee74911'
+text = 'テスト | `testworkers`、`leakcheck`'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
@@ -4128,6 +4326,14 @@ text = 'この規則は、`debug` を含むすべてのレベルに当てはめ�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
+hash = '91785638e0f0'
+not_a_rule = 'pointer'
+text = 'エラーとログを組み立てる呼び出しがこの規則に従うことは、CI の静的解析で確かめる（実装言語と最初の公式 SDK）。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'エラーとログに書かないもの']
+kind = 'list_item'
 hash = 'd658062af504'
 later = 9
 text = '広く定着した形との違い（広く定着した標準に従う）： PostgreSQL や CockroachDB は、一意制約の違反のエラーに、衝突したキーの値を含める。OsmiaDB は含めない。エラーの文面は、アプリのログや利用者の画面にそのまま出ることが多く、そこに個人のデータが残るのを、既定で防ぐためである。どの制約に違反したかは、`metadata` で分かる。'
@@ -5034,6 +5240,83 @@ section = ['式と関数', 'スカラー関数', 'ID の生成']
 kind = 'list_item'
 hash = '2d9bc8d05d5d'
 text = '一括トランザクションをサーバーがやり直した場合は、やり直すたびに新しい値になる。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'paragraph'
+hash = 'fdf07bd34a5e'
+text = '文は、関数を呼ぶ場所ごとに、次の回数だけ評価する。評価するたびに、新しい値を返す。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'f1da6d8d8bd0'
+text = '列の `DEFAULT` | 既定値を使う行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'b1dcd2d2b45b'
+text = '`INSERT ... VALUES` の値 | `VALUES` の行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = '3ed39b989180'
+text = '`SELECT` の選択リスト（`INSERT ... SELECT` を含む）、`RETURNING` | 文が出す行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = '5c66ccca4418'
+text = '`UPDATE` の `SET` | 変える行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'bcace0a83657'
+text = '`EMIT` の句 | 出すイベントごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'f4b33c307556'
+text = '`uuidv7()` か `uuidv4()` を既定値にした列を足す `ALTER TABLE` | 値を埋める既存の行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = '89f7cc31da67'
+text = '上にない場所（`WHERE`、`JOIN ... ON`、集計関数の引数など） | その式を評価する行ごとに 1 回。評価するかどうかは、評価の順に従う'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'list_item'
+hash = '9b0e0923c59f'
+text = 'サブクエリの中の呼び出しは、サブクエリを外側の行ごとに評価したものとして数える。外側のクエリの列を参照しないサブクエリでも、同じである。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'list_item'
+hash = '2541cdda5019'
+text = '1 つの文に書いた複数の呼び出しは、同じ行でも、それぞれ別の値を返す。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'list_item'
+hash = '41f7be010e8f'
+text = '呼び出しを、計画の段階で一度だけ評価して定数に置き換えることはしない。置き換えると、多くの行に同じ値が入り、主キーでは違反になり、一意でない列では誤りが黙って残るためである。'
 
 [[item]]
 file = 'docs/design/expressions.ja.md'
@@ -6236,6 +6519,13 @@ text = 'トランザクションの書き込み（索引への書き込みを含
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
+hash = 'a4603dda5580'
+text = 'トランザクションが読んだ範囲の記録 | 4 MiB | リーダーのメモリ（競合を確かめるため、コミットまで記録を持つ） | 1 つのキーの読み取りは、およそキー 1 つの大きさになる。走査は、行の数によらず 1 つの範囲になる。典型的なキーはキーの上限よりずっと小さいので、1 件ずつの読み取りを数万回できる。後から上げることはできても下げられないので、低く始める'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'table_row'
 hash = '906ddcc281f8'
 text = 'リクエストと応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
 
@@ -6243,8 +6533,22 @@ text = 'リクエストと応答（`Query` を除く） | 64 MiB | メモリ | �
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
+hash = '141fd14dea84'
+text = '1 つの文の作業メモリ | 64 MiB | サーバーのメモリ（すべてのテナントが共有する） | 大きな値は出力の直前まで参照のままなので、並べ替えが持つのはキーと小さな列である。1 行が 100〜200 バイトなら、数十万行が入る。索引のないそれより大きな並べ替えは、このユースケースでは索引が足りないことを示す。リクエストやトランザクションの書き込みと同じ数にして、利用者が覚える数を 1 つにする'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'table_row'
 hash = 'c08b986a063e'
 text = 'SQL の文 | 1 MiB | パーサのメモリ | 大きなデータはパラメータで渡すので、文が 1 MiB を超えるのは誤った使い方のときだけである'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'table_row'
+hash = '0b967e3f8360'
+text = 'SQL の文の入れ子 | 1000 段 | 文を解析し、その木をたどる処理のスタック。Go でスタックがあふれると、プロセスが止まり、`recover` では受け止められない | 人やツールが書く SQL の入れ子は、これよりずっと浅い。項ごとにかっこで囲むクエリビルダでも、千ほどの項が入る'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -6313,8 +6617,43 @@ text = 'エラー 1 つ（`message` と `metadata` の合計） | 2 KiB | エラ
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
+hash = '16cdf5ff363e'
+text = 'SQL の文の入れ子は、かっこ、サブクエリ、関数の引数、単項演算子の段を、1 つの数で数える。入れ子の種類ごとに別の上限を設けないのは、利用者に説明する数を 1 つにするためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '55bb39eb9374'
+text = '`AND`、`OR`、`||` の連なりは、多くの項を持つ 1 つのまとまりとして扱い、入れ子に数えない。連なりの長さは、SQL の文の上限で抑える。生成した SQL では、`AND` や `OR` の長い連なりが普通にあり、それは意味の上で入れ子ではないためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
 hash = 'f18bc1d66601'
 text = '理由が上限を超えた場合は、エラー（`INVALID_VALUE`）とする。公式 SDK は、送る前に理由を上限まで切り詰める。理由は、失敗を処理する途中で付けることが多く、そこでトランザクションがアボートすると、決着がつかないまま再配信が続くためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '1b550088cec3'
+text = '文の作業メモリは、並べ替え、`GROUP BY`、`DISTINCT`、索引を使えないサブクエリの集合のように、行を集めて持つ場所で、持つ行のバイト数を数えて測る。Go のヒープの使用量では測らない。ヒープはガベージコレクタで変わり、同じ文でも実行ごとに結果が変わるためである。数えたバイト数は、文とそれが読むデータだけで決まり、他の文の影響を受けない。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'db364a3efa9b'
+text = '作業メモリが上限を超えても、ディスクに書き出して続けることはしない。エラーとする。書き出すには、一時ファイルと、その上限と、その失敗の規則が要るためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '8079501efb52'
+text = 'トランザクションが読んだ範囲は、より広い範囲にまとめて記録を小さくすることをしない。まとめると、競合の条件にない競合が起き、`EXPLAIN` が示す読む範囲と合わなくなるためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -6341,15 +6680,15 @@ text = '対話型トランザクションは、クライアントとの接続が
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
-hash = 'a6640867b560'
-text = '行、リクエスト、応答、イベントが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みが上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
+hash = 'f44fe4191df0'
+text = '行、リクエスト、応答、イベント、1 つの文の作業メモリが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みか、読んだ範囲の記録が上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
-hash = 'd8e63a8f37e3'
-text = '入力の構造や形式の上限を超えた場合（SQL の文、主キーと索引のキー、ヘッダ、理由、JSON の入れ子、名前の長さと文字）は、`INVALID_VALUE` を返す。'
+hash = '220cfb12a58a'
+text = '入力の構造や形式の上限を超えた場合（SQL の文とその入れ子、主キーと索引のキー、ヘッダ、理由、JSON の入れ子、名前の長さと文字）は、`INVALID_VALUE` を返す。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -10090,6 +10429,13 @@ text = 'gRPC コードと `reason` の組がエラーの表にない場合は、
 file = 'docs/design/sdk.ja.md'
 section = ['公式 SDK の契約', '自動やり直しと冪等性']
 kind = 'list_item'
+hash = '8831ffbc4a0a'
+text = '`Query` は、最初の行をアプリに渡す前にだけ、やり直す。行を渡した後のエラーは、やり直さずにアプリに返す。やり直すと別のスナップショットを読むので、アプリが同じ行を 2 回受け取ったり、2 つのスナップショットの行が混ざったりするためである。やり直しのために結果をすべてメモリに持つことは、しない。結果の大きさには上限がないためである（`Query` の結果）。'
+
+[[item]]
+file = 'docs/design/sdk.ja.md'
+section = ['公式 SDK の契約', '自動やり直しと冪等性']
+kind = 'list_item'
 hash = '86710a7770a4'
 text = 'やり直しにはゆらぎ付きの指数バックオフを用い、呼び出し元のコンテキストやタイムアウト期限を尊重して打ち切る。'
 
@@ -11252,8 +11598,8 @@ text = '塊に分けて実行する、原子的でない更新、削除、挿入
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
-hash = 'df0c6f2f18f7'
-text = '`JOIN` は書いた順に結合する。コストに基づいて結合順を並べ替えるオプティマイザは持たず、索引は自動で選ぶ。実行計画を予測できるようにするためである。結合するテーブルの数に上限は設けない。'
+hash = '6e3b6009238d'
+text = '`JOIN` は書いた順に結合する。コストに基づいて結合順を並べ替えるオプティマイザは持たず、索引は索引の選び方の規則で自動で選ぶ。実行計画を予測できるようにするためである。結合するテーブルの数に上限は設けない。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11278,10 +11624,115 @@ text = '句に書く値は式であり、型の規則に従う。文字列リテ
 
 [[item]]
 file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = '8cc254e966f2'
+text = '`ORDER BY` のない文が返す行の順序は、決めない。同じ文でも、索引を足すと順序が変わることがある。主キーの順のような順序を決めると、索引を使うたびに並べ替えが要るためである。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = 'e39068d952fc'
+text = '`ORDER BY` のキーが等しい行どうしの順序も、決めない。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = '9e29754eff94'
+text = '`LIMIT` は、`ORDER BY` がなくても書ける。返す行の集合は、決めない。行があるかどうかを確かめる場合や、どれでもよい N 行を読む場合に使う。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = '9a02129e1da1'
+text = '`OFFSET` は、`ORDER BY` がなければ書けない。書いた場合はエラー（`INVALID_REQUEST`）とする。順序のない `OFFSET` では、次のページが前のページの行を返したり、行を飛ばしたりするため、正しい使い方がない。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = 'bed6cf684627'
+text = '広く定着した形との違い（広く定着した標準に従う）： 多くの DB は、`ORDER BY` のない `OFFSET` を受け付ける。OsmiaDB は受け付けない。誤った使い方を、テストでは見えず、データが増えたり索引を足したりした後に初めて現れる誤りにしないためである（誤用できない構造にする）。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'paragraph'
+hash = 'e3e9aa9bcb83'
+text = '文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引である。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'd550aa495f22'
+text = '範囲を狭める条件は、`WHERE` と、そのテーブルを結合する `JOIN ... ON` の条件のうち、一番外側で `AND` でつながった、次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。前に結合したテーブルの列、外側のクエリの列、パラメータ、リテラルを含められる。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'dbc88b96ca90'
+text = '等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'd3f1d0dc6b5f'
+text = '範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '3dad086d86c5'
+text = '`LEFT JOIN` の右のテーブルでは、`ON` の条件だけを使う。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'ea09209c327c'
+text = 'キーごとに、先頭の列から順に、等しい条件のある列を数える。その次の列に範囲の条件があれば、その列も数える。数えた列が、`EXPLAIN` の `range_columns` になる。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '0a93ef716011'
+text = '`range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キー、ユニーク制約、索引の順に選ぶ。ユニーク制約どうしと索引どうしでは、名前がバイト順で最も前のものを選ぶ。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'e238f80485a8'
+text = '`range_columns` が空になるキーしかない場合は、主キーで全件を走査する。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '86e51c86ff3d'
+text = '選ぶキーは、文の字面とスキーマだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下でのどの実行とも同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（競合の条件）。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = 'c1ead5b3ca19'
+text = '索引やユニーク制約を作ったり消したりすると、すでにある文が使うキーが変わることがある。文が返す行の集合は、変わらない（索引）。行の順序は、変わることがある（行の順序）。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
 section = ['SQL', '`EXPLAIN`']
 kind = 'paragraph'
-hash = 'f7203240eef1'
-text = '`EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使う索引と、競合の判定に入る、読む範囲が分かる（競合の条件）。'
+hash = '3f8372626d9d'
+text = '`EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使うキーと、競合の判定に入る、読む範囲が分かる（競合の条件）。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11357,8 +11808,15 @@ text = '`object_name` | `STRING` | 対象の名前'
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '`EXPLAIN`']
 kind = 'table_row'
-hash = 'e1238bbefac6'
-text = '`index_name` | `Nullable(STRING)` | 読むのに使う索引の名前。主キーで読む場合と、Stream では `NULL`'
+hash = '6ad3b708bf4d'
+text = "`key_type` | `Nullable(STRING)` | 読むのに使うキーの種類。`'PRIMARY KEY'`、`'UNIQUE'`（ユニーク制約）、`'INDEX'`（索引）のどれか。Stream では `NULL`"
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '`EXPLAIN`']
+kind = 'table_row'
+hash = 'a2e4ff717894'
+text = '`key_name` | `Nullable(STRING)` | 読むのに使うユニーク制約か索引の名前。主キーで読む場合と、Stream では `NULL`'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -11371,8 +11829,8 @@ text = '`range_columns` | `Array(STRING)` | 読む範囲を狭めている列の
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '`EXPLAIN`']
 kind = 'list_item'
-hash = '8339fdbe64a0'
-text = 'テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`index_name` の索引か、主キーである。'
+hash = 'a806825b1bbb'
+text = 'テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -12449,8 +12907,8 @@ text = 'テナント ID を指定したトランザクションでは、その�
 file = 'docs/design/streams.ja.md'
 section = ['Stream', 'Stream を読む']
 kind = 'list_item'
-hash = '0a3f974e5c4f'
-text = '並び順は保証しない。順番に読むときは `ORDER BY seq` を書く。'
+hash = 'dde53533a6b0'
+text = '並び順は、行の順序に従う。順番に読むときは `ORDER BY seq` を書く。'
 
 [[item]]
 file = 'docs/design/streams.ja.md'
@@ -14360,8 +14818,8 @@ text = '索引は、読み取りの結果を変えない。索引を使った読
 file = 'docs/design/tables.ja.md'
 section = ['テーブル', '索引']
 kind = 'list_item'
-hash = '61f7f920c215'
-text = '使う索引はクエリの実行時に自動で選ぶ。索引を指定するヒント構文は持たない（SQL のスコープ）。'
+hash = 'd1c23973e09e'
+text = '使う索引は、文の字面とスキーマから自動で選ぶ。選び方は、索引の選び方にある。索引を指定するヒント構文は持たない（SQL のスコープ）。'
 
 [[item]]
 file = 'docs/design/tables.ja.md'

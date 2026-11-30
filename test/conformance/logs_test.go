@@ -184,6 +184,7 @@ func eventLine(name string) func(outputLine) bool {
 }
 
 func TestLogLinesHaveTheShapeOfTheEventsDefinition(t *testing.T) {
+	parallel(t)
 	defined := definedEvents(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
@@ -213,6 +214,7 @@ func TestLogLinesHaveTheShapeOfTheEventsDefinition(t *testing.T) {
 }
 
 func TestLogMessageIsFixedForEachEvent(t *testing.T) {
+	parallel(t)
 	first := startServer(t)
 	// A server at the level warn writes no line of server_started. It writes
 	// the line of in_memory_mode when it has started.
@@ -250,6 +252,7 @@ func TestLogMessageIsFixedForEachEvent(t *testing.T) {
 }
 
 func TestLogLevelsOfStartAndStop(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
@@ -271,6 +274,7 @@ func TestLogLevelsOfStartAndStop(t *testing.T) {
 }
 
 func TestLogHasNoDebugLinesByDefault(t *testing.T) {
+	parallel(t)
 	debugLine := func(l outputLine) bool { return l.fields["level"] == "debug" }
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
@@ -292,6 +296,7 @@ func TestLogHasNoDebugLinesByDefault(t *testing.T) {
 }
 
 func TestStartupLineHasTheEffectiveSettings(t *testing.T) {
+	parallel(t)
 	// Each setting comes from a different source: --in-memory and --config
 	// from the flags, --listen from the environment, and --log-level from the
 	// configuration file.
@@ -328,6 +333,7 @@ func TestStartupLineHasTheEffectiveSettings(t *testing.T) {
 }
 
 func TestStartupFailedHasTheErrorAtTheLevelError(t *testing.T) {
+	parallel(t)
 	p := startOsmia(t, []string{badFlag}, nil)
 	if code := p.wait(t); code != 2 {
 		t.Fatalf("osmia exited with %d, want 2", code)
@@ -345,6 +351,7 @@ func TestStartupFailedHasTheErrorAtTheLevelError(t *testing.T) {
 }
 
 func TestEventFieldNamesFollowTheRules(t *testing.T) {
+	parallel(t)
 	for name, e := range definedEvents(t) {
 		for _, k := range slices.Concat(e.required, e.optional) {
 			if !fieldName.MatchString(k) {

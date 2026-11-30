@@ -64,6 +64,7 @@ func logsGetStatus(t *testing.T, addr, path string) int {
 }
 
 func TestLogWriteFailureIsCountedAndTheServerKeepsRunning(t *testing.T) {
+	parallel(t)
 	// The test closes the read end of the pipe of stdout after the server has
 	// started. Then every write of a log line fails.
 	r, w, err := os.Pipe()

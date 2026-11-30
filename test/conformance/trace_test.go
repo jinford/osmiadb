@@ -66,6 +66,7 @@ func requestLine(l outputLine) bool {
 }
 
 func TestTraceparentSetsTheTraceIDOfTheRequest(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -98,6 +99,7 @@ func TestTraceparentSetsTheTraceIDOfTheRequest(t *testing.T) {
 }
 
 func TestEveryLogLineAboutARequestHasItsTraceID(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {

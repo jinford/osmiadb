@@ -65,6 +65,7 @@ func flipCommittedByte(t *testing.T, dir string) {
 // server with data_corrupted when it starts. The server does not skip or
 // repair the frame, so it stops again at the next start.
 func TestStopsWithDataCorruptedWhenACommittedFrameDoesNotMatchItsChecksum(t *testing.T) {
+	parallel(t)
 	dir := t.TempDir()
 	writeWAL(t, dir, checkpointEntries(t, 30))
 	flipCommittedByte(t, dir)
@@ -83,6 +84,7 @@ func TestStopsWithDataCorruptedWhenACommittedFrameDoesNotMatchItsChecksum(t *tes
 // with write_failed, and not with the exit code 0. The next start builds the
 // state again from the WAL, and stops in order.
 func TestStopsWithWriteFailedWhenTheCheckpointAtTheStopCannotBeWritten(t *testing.T) {
+	parallel(t)
 	if os.Geteuid() == 0 {
 		t.Skip("the permissions of a directory do not stop root from writing in it")
 	}

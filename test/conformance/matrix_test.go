@@ -115,11 +115,15 @@ func supported[V comparable](all, declared []V) []V {
 }
 
 // runScenario runs the scenario once for each of its combinations, each in a
-// subtest with the name of the combination. It does not run, and does not
-// report, the combinations that the scenario does not support. When no axis
-// applies, it runs the scenario once in t. It fails t when the scenario has
-// no combination to run. It also fails t when two combinations that differ
-// only in the entry point give different outcomes.
+// parallel subtest with the name of the combination. It does not run, and
+// does not report, the combinations that the scenario does not support. When
+// no axis applies, it runs the scenario once in t. It fails t when the
+// scenario has no combination to run. It also fails t when two combinations
+// that differ only in the entry point give different outcomes.
+//
+// The subtests start after the function of t returns, so that function
+// checks nothing after runScenario. The combinations run at the same time,
+// so they share no server and no other state.
 func runScenario(t *testing.T, s scenario) {
 	t.Helper()
 	cs := s.combinations()
@@ -133,6 +137,7 @@ func runScenario(t *testing.T, s scenario) {
 			continue
 		}
 		t.Run(c.name(), func(t *testing.T) {
+			t.Parallel()
 			ec.track(t, c)
 			s.run(t, c)
 		})

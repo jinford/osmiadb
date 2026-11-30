@@ -7,6 +7,10 @@
 // startOsmia and startOsmiaTest, and run one scenario across combinations of entry point,
 // configuration, and send mode with runScenario. The tests whose names start
 // with TestRunner check these helpers, not a rule.
+//
+// Each test calls parallel first, and runs at the same time as the other
+// tests. runScenario runs the combinations at the same time too. So a test
+// starts its own servers, and changes nothing that another test uses.
 package conformance
 
 import (
@@ -20,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/osmiadb/osmia/internal/leakcheck"
 )
 
 // osmiaPackage is the import path of the osmia command.
@@ -44,7 +50,7 @@ const childEnv = "CONFORMANCE_CHILD"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(childEnv) != "" {
-		os.Exit(m.Run())
+		os.Exit(leakcheck.Run(m))
 	}
 	code, err := runWithOsmia(m)
 	if err != nil {
@@ -79,7 +85,7 @@ func runWithOsmia(m *testing.M) (code int, err error) {
 	if sources, err = osmiaSources(); err != nil {
 		return 0, err
 	}
-	return m.Run(), nil
+	return leakcheck.Run(m), nil
 }
 
 // osmiaPath returns the path of the release binary. The result of the test

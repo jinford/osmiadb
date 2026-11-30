@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectproto"
@@ -27,6 +28,8 @@ import (
 //
 // A violation fails the test that caused it. TestOutputCheckOfEveryTest runs
 // after the other tests, and reports what the check found over all of them.
+// The tests run in parallel. Each test that starts osmia or gets an error
+// calls parallel, and the report waits until every such test has ended.
 
 // The marker values that the tests use for secrets and data values. Each one
 // is a string that the server has no reason to write.
@@ -139,12 +142,17 @@ func processViolations(defined map[string]logEvent, stdout, stderr []outputLine)
 }
 
 // outputCheck is the output check of the test run.
-var outputCheck = &outputChecker{watched: map[*process]bool{}}
+var outputCheck = newOutputChecker()
 
 // outputChecker collects what the output check found since the last
 // summary.
 type outputChecker struct {
 	mu sync.Mutex
+	// ended tells the wait of summary that a test in running has ended.
+	ended *sync.Cond
+	// running holds the names of the top-level tests that called parallel
+	// and have not ended.
+	running map[string]bool
 	// watched holds the osmia processes whose output is not checked yet.
 	watched map[*process]bool
 	// processes and errors count the processes and the errors that the check
@@ -153,6 +161,46 @@ type outputChecker struct {
 	// violations are the violations that the check found, each with the name
 	// of the test that caused it.
 	violations []string
+}
+
+// newOutputChecker returns an output check that has found nothing.
+func newOutputChecker() *outputChecker {
+	c := &outputChecker{running: map[string]bool{}, watched: map[*process]bool{}}
+	c.ended = sync.NewCond(&c.mu)
+	return c
+}
+
+// parallel makes the top-level test t run in parallel with the other parallel
+// tests. TestOutputCheckOfEveryTest reports after every test that called
+// parallel has ended, with its subtests and its cleanups. So a test that
+// starts osmia, or that gets an error, calls parallel before anything else.
+// The output check fails a test that did not.
+func parallel(t *testing.T) {
+	t.Helper()
+	name := t.Name()
+	if strings.Contains(name, "/") {
+		t.Fatalf("parallel is for a top-level test, and %s is a subtest", name)
+	}
+	outputCheck.start(name)
+	// The cleanup that t.Cleanup registers first runs last, after the
+	// cleanups that check the output of the processes of t.
+	t.Cleanup(func() { outputCheck.end(name) })
+	t.Parallel()
+}
+
+// start adds the top-level test name to the tests that summary waits for.
+func (c *outputChecker) start(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.running[name] = true
+}
+
+// end tells summary that the top-level test name has ended.
+func (c *outputChecker) end(name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.running, name)
+	c.ended.Broadcast()
 }
 
 // watch makes the check check the output of the osmia process p when the
@@ -199,37 +247,69 @@ func (c *outputChecker) checkError(t *testing.T, method string, ce *connect.Erro
 	c.report(t, vs, 0, 1)
 }
 
-// report records what one check of t found, and fails t for each violation.
+// report records what one check of t found, and fails t for each problem
+// that record returns.
 func (c *outputChecker) report(t *testing.T, vs []outputViolation, processes, errs int) {
 	t.Helper()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.processes += processes
-	c.errors += errs
-	for _, v := range vs {
-		t.Errorf("output check: %v", v)
-		c.violations = append(c.violations, t.Name()+": "+v.String())
+	for _, p := range c.record(t.Name(), vs, processes, errs) {
+		t.Errorf("output check: %s", p)
 	}
 }
 
-// summary returns what the check found since the last summary, and starts
-// the next summary from nothing.
+// record records what one check of the test name found. It returns the
+// problems of that test: each violation, and a top-level test that is not
+// running after a call of parallel.
+func (c *outputChecker) record(name string, vs []outputViolation, processes, errs int) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var problems []string
+	if top, _, _ := strings.Cut(name, "/"); !c.running[top] {
+		problems = append(problems, fmt.Sprintf("%s does not call parallel first, so the report of TestOutputCheckOfEveryTest can come before this check", top))
+	}
+	c.processes += processes
+	c.errors += errs
+	for _, v := range vs {
+		problems = append(problems, v.String())
+		c.violations = append(c.violations, name+": "+v.String())
+	}
+	return problems
+}
+
+// summary waits until every test that called parallel has ended. It then
+// returns what the check found since the last summary, and starts the next
+// summary from nothing.
 func (c *outputChecker) summary() (processes, errs int, violations []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for len(c.running) > 0 {
+		c.ended.Wait()
+	}
 	processes, errs, violations = c.processes, c.errors, c.violations
 	c.processes, c.errors, c.violations = 0, 0, nil
 	return processes, errs, violations
 }
 
 // TestOutputCheckOfEveryTest reports what the output check found over every
-// test. It is a parallel top-level test, so it runs after every top-level test
-// that is not parallel has ended, with its subtests and its cleanups.
+// test. It is a parallel top-level test, so it starts after every top-level
+// test that is not parallel has ended. Its subtest waits until every test
+// that called parallel has ended.
+//
+// The wait takes no place from the tests that it waits for, even with
+// -parallel 1. While a test waits for its parallel subtests, the testing
+// package does not count it among the tests that run at the same time. A test
+// that is not parallel runs its cleanups in that time: after its parallel
+// subtests have ended, and before it counts again. So the subtest has a
+// parallel subtest, and waits in a cleanup.
 func TestOutputCheckOfEveryTest(t *testing.T) {
 	t.Parallel()
-	processes, errs, violations := outputCheck.summary()
+	var processes, errs int
+	var violations []string
+	t.Run("wait for every other test", func(t *testing.T) {
+		t.Run("give up the place", func(t *testing.T) { t.Parallel() })
+		t.Cleanup(func() { processes, errs, violations = outputCheck.summary() })
+	})
 	if processes == 0 {
-		t.Skip("no test before this one started osmia")
+		t.Skip("no other test started osmia")
 	}
 	for _, v := range violations {
 		t.Errorf("output check: %s", v)
@@ -249,6 +329,7 @@ func TestOutputCheckOfEveryTest(t *testing.T) {
 // breaks each invariant, and checks that it reports the violation. It also
 // gives it output that breaks none, and checks that it reports nothing.
 func TestRunnerOutputCheckReportsViolations(t *testing.T) {
+	parallel(t)
 	defined := definedEvents(t)
 	// line decodes text as the runner decodes each line that a process writes.
 	line := func(text string) outputLine { return decodeLine([]byte(text)) }
@@ -315,5 +396,68 @@ func TestRunnerOutputCheckReportsViolations(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRunnerOutputCheckWaitsForEveryParallelTest checks that the summary of a
+// check waits until every test that called parallel has ended, and that it
+// holds what those tests found before they ended.
+func TestRunnerOutputCheckWaitsForEveryParallelTest(t *testing.T) {
+	parallel(t)
+	synctest.Test(t, func(t *testing.T) {
+		c := newOutputChecker()
+		c.start("TestA")
+		c.start("TestB")
+		var processes int
+		var violations []string
+		done := make(chan struct{})
+		go func() {
+			processes, _, violations = c.summary()
+			close(done)
+		}()
+		summarized := func() bool {
+			synctest.Wait()
+			select {
+			case <-done:
+				return true
+			default:
+				return false
+			}
+		}
+		if summarized() {
+			t.Fatal("the summary returned while TestA and TestB run")
+		}
+		c.record("TestA/sub", []outputViolation{{"EL-1", "a leak"}}, 1, 0)
+		c.end("TestA")
+		if summarized() {
+			t.Fatal("the summary returned while TestB runs")
+		}
+		c.record("TestB", nil, 1, 0)
+		c.end("TestB")
+		if !summarized() {
+			t.Fatal("the summary did not return after every test ended")
+		}
+		if want := []string{"TestA/sub: EL-1: a leak"}; processes != 2 || !slices.Equal(violations, want) {
+			t.Errorf("the summary has %d processes and the violations %q, want 2 and %q", processes, violations, want)
+		}
+	})
+}
+
+// TestRunnerOutputCheckFailsATestWithoutParallel checks that the output
+// check fails a test whose top-level test is not running after a call of
+// parallel. The summary does not wait for such a test.
+func TestRunnerOutputCheckFailsATestWithoutParallel(t *testing.T) {
+	parallel(t)
+	c := newOutputChecker()
+	if got := c.record("TestA/sub", nil, 1, 0); len(got) != 1 || !strings.Contains(got[0], "TestA does not call parallel") {
+		t.Errorf("the check of a test that did not call parallel reports %q, want that TestA does not call parallel", got)
+	}
+	c.start("TestA")
+	if got := c.record("TestA/sub", nil, 1, 0); len(got) != 0 {
+		t.Errorf("the check of a test that called parallel reports %q, want nothing", got)
+	}
+	c.end("TestA")
+	if got := c.record("TestA", nil, 1, 0); len(got) != 1 {
+		t.Errorf("the check of a test that ended reports %q, want that TestA does not call parallel", got)
 	}
 }

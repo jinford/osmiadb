@@ -11,6 +11,7 @@ import (
 // UNIMPLEMENTED. The error has no reason, so it has no google.rpc.ErrorInfo,
 // and /metrics counts it with the gRPC code and an empty reason.
 func TestRPCThatTheServerDoesNotBuildFailsWithUnimplemented(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {

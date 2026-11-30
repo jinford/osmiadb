@@ -29,6 +29,7 @@ const quickLifetime = 5 * time.Second
 // A server with --in-memory starts and stops in a short time. It writes one
 // warn line, which says that it does not persist data, and it writes no file.
 func TestInMemoryStartsQuicklyWarnsAndWritesNoFiles(t *testing.T) {
+	parallel(t)
 	start := osClock.Now()
 	s := startServer(t)
 	if code := s.stop(t); code != 0 {
@@ -69,6 +70,7 @@ func TestInMemoryStartsQuicklyWarnsAndWritesNoFiles(t *testing.T) {
 // A server with --in-memory does not start with a setting that needs data
 // that persists.
 func TestInMemoryRefusesSettingsThatPersist(t *testing.T) {
+	parallel(t)
 	for flag, value := range map[string]string{
 		"--backup-url":  "s3://bucket/path",
 		"--raft-listen": "127.0.0.1:7601",
@@ -143,6 +145,7 @@ func pause(t *testing.T, d time.Duration) {
 // The virtual clock starts at the time of the operating system. It moves
 // with real time, and AdvanceClock moves it forward.
 func TestAdvanceClockMovesTheVirtualClock(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -187,6 +190,7 @@ func refuseDeltas(t *testing.T, e entryPoint, refused map[string]*osmiav1.Advanc
 // clock cannot advance that far. The clock does not move, so it cannot move
 // back.
 func TestAdvanceClockRefusesDeltasThatAreNotPositive(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
@@ -206,6 +210,7 @@ func TestAdvanceClockRefusesDeltasThatAreNotPositive(t *testing.T) {
 // google.protobuf.Duration. Only gRPC can send such a value: the JSON form of
 // Duration cannot express it.
 func TestAdvanceClockRefusesDeltasThatAreNotDurations(t *testing.T) {
+	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: []entryPoint{entryGRPC},
 		run: func(t *testing.T, c combination) {
@@ -221,6 +226,7 @@ func TestAdvanceClockRefusesDeltasThatAreNotDurations(t *testing.T) {
 // TestService has no RPC that sets the virtual clock or moves it back. The
 // server answers a call of such an RPC with UNIMPLEMENTED.
 func TestServiceHasNoRPCThatSetsOrMovesBackTheClock(t *testing.T) {
+	parallel(t)
 	s := startServer(t)
 	for _, name := range []string{"SetClock", "SetTime", "ResetClock", "RewindClock", "MoveClockBack"} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost,

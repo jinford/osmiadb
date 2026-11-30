@@ -12,3 +12,13 @@ modules:
         # which is the default behavior. The API keeps this name.
         ENUM_ZERO_VALUE_SUFFIX:
           - proto/osmia/v1/database_service.proto
+    # The internal encoding is the data on the disk. An old binary and a new
+    # binary read the same data, so a change keeps the number and the type of
+    # each field. The wire rules check that against the base of the change.
+    # osmia.v1 and osmia.defs.v1 are not under these rules. CI compares
+    # osmia.v1 with the latest release under its own rules.
+    breaking:
+      use:
+        - WIRE
+      ignore:
+        - proto/osmia

@@ -4,12 +4,27 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 )
 
 // defaultAddress is the address on which the server listens with no
 // --listen.
 const defaultAddress = "127.0.0.1:7600"
+
+// defaultAddressUser is held by the test that uses defaultAddress.
+var defaultAddressUser sync.Mutex
+
+// useDefaultAddress waits until no other test uses defaultAddress, and keeps
+// the address for t until t ends. A test calls it before it starts a server
+// on the address: the cleanups of t then stop the server before they give
+// the address up. Two servers cannot listen on one address, and a test that
+// connects to the address must find its own server.
+func useDefaultAddress(t *testing.T) {
+	t.Helper()
+	defaultAddressUser.Lock()
+	t.Cleanup(defaultAddressUser.Unlock)
+}
 
 // configServer starts osmia with args and env, which give the server the
 // address listen, and waits for the line of server_started. It then stops the
@@ -81,6 +96,8 @@ func configFile(t *testing.T, content string) string {
 // The release binary is named osmia, and with no --listen it listens on
 // 127.0.0.1:7600.
 func TestConfigDefaultListenAddress(t *testing.T) {
+	parallel(t)
+	useDefaultAddress(t)
 	configServer(t, []string{"--in-memory"}, nil, defaultAddress)
 	t.Logf("covers server_flag --listen")
 	t.Logf("covers server_flag --in-memory")
@@ -89,6 +106,7 @@ func TestConfigDefaultListenAddress(t *testing.T) {
 // With no arguments, osmia starts the server. The environment variables
 // OSMIA_<FLAG> give the settings.
 func TestConfigNoArgumentsStartsTheServer(t *testing.T) {
+	parallel(t)
 	configServer(t, nil, []string{"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + listenAnyPort}, listenAnyPort)
 	t.Logf("covers server_flag --listen")
 	t.Logf("covers server_flag --in-memory")
@@ -102,6 +120,7 @@ func TestConfigNoArgumentsStartsTheServer(t *testing.T) {
 // gives an address on which the test listens. A server that takes the address
 // of another source does not start.
 func TestConfigOrderOfPrecedence(t *testing.T) {
+	parallel(t)
 	taken := takenAddress(t)
 	wins := configFile(t, "in-memory = true\nlisten = \""+listenAnyPort+"\"\n")
 	loses := configFile(t, "in-memory = true\nlisten = \""+taken+"\"\n")
@@ -132,6 +151,7 @@ func TestConfigOrderOfPrecedence(t *testing.T) {
 // string. An unknown key, the key config, and a value of another type make
 // the server not start.
 func TestConfigFileRefusesWhatItDoesNotDefine(t *testing.T) {
+	parallel(t)
 	cases := map[string]string{
 		"unknown key":           "in-memory = true\nno-such-key = \"x\"\n",
 		"key with underscores":  "in_memory = true\n",
@@ -162,6 +182,7 @@ func TestConfigFileRefusesWhatItDoesNotDefine(t *testing.T) {
 // An empty environment variable sets the empty value, which is an error for
 // a flag that needs a value. A bool variable takes only true and false.
 func TestConfigEnvironmentValues(t *testing.T) {
+	parallel(t)
 	cases := map[string][]string{
 		"empty listen":    {"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN="},
 		"empty log level": {"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + listenAnyPort, "OSMIA_LOG_LEVEL="},
@@ -188,6 +209,7 @@ func TestConfigEnvironmentValues(t *testing.T) {
 
 // The server takes only the flags in its list, and only in the form --name.
 func TestConfigRefusesUnknownArguments(t *testing.T) {
+	parallel(t)
 	base := []string{"--in-memory", "--listen", listenAnyPort}
 	for _, extra := range [][]string{
 		{"--no-such-flag"},
@@ -208,6 +230,7 @@ func TestConfigRefusesUnknownArguments(t *testing.T) {
 // A setting that is out of range or not valid makes the server not start.
 // The server does not change the value and start with a warning.
 func TestConfigRefusesInvalidValues(t *testing.T) {
+	parallel(t)
 	for name, args := range map[string][]string{
 		"port out of range":  {"--listen", "127.0.0.1:70000"},
 		"negative port":      {"--listen", "127.0.0.1:-1"},
@@ -231,6 +254,7 @@ func TestConfigRefusesInvalidValues(t *testing.T) {
 // The server does not implement authentication, so it does not listen on an
 // address other than a loopback address.
 func TestConfigRefusesAnAddressOtherThanLoopback(t *testing.T) {
+	parallel(t)
 	for _, addr := range []string{"0.0.0.0:7600", "[::]:7600", ":7600", "192.0.2.1:7600"} {
 		t.Run(addr, func(t *testing.T) {
 			configRefused(t, []string{"--in-memory", "--listen", addr}, nil)
@@ -242,6 +266,7 @@ func TestConfigRefusesAnAddressOtherThanLoopback(t *testing.T) {
 // A setting of a feature that the server does not implement makes the server
 // not start, from each of the three sources. The server never ignores it.
 func TestConfigRefusesUnimplementedFeatures(t *testing.T) {
+	parallel(t)
 	base := []string{"--in-memory", "--listen", listenAnyPort}
 	flags := map[string]string{
 		"--tls-cert":         "cert.pem",
