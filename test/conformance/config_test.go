@@ -62,8 +62,8 @@ func configServer(t *testing.T, args, env []string, listen string) []outputLine 
 func configRefused(t *testing.T, args, env []string) {
 	t.Helper()
 	p := startOsmia(t, args, env)
-	if code := p.wait(t); code != 2 {
-		t.Errorf("osmia %q with %q exited with %d, want 2", args, env, code)
+	if code := p.wait(t); code != 3 {
+		t.Errorf("osmia %q with %q exited with %d, want 3", args, env, code)
 	}
 	lines := p.logLines()
 	if slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "server_started" }) {
@@ -80,7 +80,7 @@ func configRefused(t *testing.T, args, env []string) {
 		t.Errorf("the last log line of osmia %q with %q is not startup_failed with an error: %q", args, env, lines)
 	}
 	t.Logf("covers event startup_failed")
-	t.Logf("covers server_exit_code 2")
+	t.Logf("covers server_exit_code 3")
 }
 
 // configFile writes content to a new TOML file, and returns its path.

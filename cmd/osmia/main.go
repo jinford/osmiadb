@@ -34,7 +34,7 @@ func run() serverexitcodes.Item {
 		if _, werr := fmt.Fprintln(os.Stderr, "osmia: "+err.Error()); werr != nil {
 			return serverexitcodes.Code1
 		}
-		return serverexitcodes.Code2
+		return serverexitcodes.Code3
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
@@ -64,5 +64,5 @@ func run() serverexitcodes.Item {
 // because of err, and returns the exit code for it.
 func startupFailed(ctx context.Context, logger *logging.Logger, err error) serverexitcodes.Item {
 	logger.Log(ctx, events.StartupFailed(err.Error()))
-	return serverexitcodes.Code2
+	return serverexitcodes.Code3
 }

@@ -100,7 +100,8 @@ func (in Input) Judge() []string {
 		if _, ok := in.Impl.unresolved[k]; ok {
 			continue
 		}
-		if !in.Impl.used[k] {
+		// No code uses an exit code that the Go runtime sets.
+		if !in.Impl.used[k] && !slices.Contains(it.Attrs, lists.GoRuntime) {
 			out = append(out, fmt.Sprintf("%s: is not in the implementation: no non-generated code under cmd/ or internal/ uses it", at))
 		}
 		if !in.covered(k) {

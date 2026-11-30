@@ -24,5 +24,6 @@ func (i Item) Meaning() string { return i.f.meaning }
 var (
 	Code0 = Item{f: fields{code: 0, meaning: "The server stopped because it was told to stop (`SIGTERM`)"}}
 	Code1 = Item{f: fields{code: 1, meaning: "The server stopped itself for one of the reasons in the table of the cases where it stops"}}
-	Code2 = Item{f: fields{code: 2, meaning: "The server did not start, because of an error in the settings or in a condition for starting"}}
+	Code2 = Item{f: fields{code: 2, meaning: "The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT`"}}
+	Code3 = Item{f: fields{code: 3, meaning: "The server did not start, because of an error in the settings or in a condition for starting"}}
 )

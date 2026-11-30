@@ -70,11 +70,13 @@
 | --- | --- |
 | `0` | The server stopped because it was told to stop (`SIGTERM`) |
 | `1` | The server stopped itself for one of the reasons in the table of the cases where it stops |
-| `2` | The server did not start, because of an error in the settings or in a condition for starting |
+| `2` | The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT` |
+| `3` | The server did not start, because of an error in the settings or in a condition for starting |
 <!-- defgen end: defs/serverexitcodes.txtpb -->
 
 * 終了コード `1` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
 * 起動しなかった場合も、理由を `error` のログに 1 行出す。
+* 終了コード `2` は、Go のランタイムだけが使う。サーバーと CLI は、他の場合に `2` を使わない（[安全規則と終了コード](cli.ja.md#安全規則と終了コード)）。理由：監視の仕組みが、終了コードだけで、設定の誤りとランタイムのクラッシュを見分けられるようにするためである。
 
 ### 止まり続けるときの復旧
 

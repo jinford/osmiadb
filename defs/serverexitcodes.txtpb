@@ -11,5 +11,10 @@ exit_codes {
 }
 exit_codes {
   code: 2
+  meaning: "The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT`"
+  go_runtime: true
+}
+exit_codes {
+  code: 3
   meaning: "The server did not start, because of an error in the settings or in a condition for starting"
 }

@@ -115,10 +115,10 @@ func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := startOsmia(t, tc.args, nil)
-			if code := p.wait(t); code != 2 {
-				t.Errorf("osmia exited with %d, want 2", code)
+			if code := p.wait(t); code != 3 {
+				t.Errorf("osmia exited with %d, want 3", code)
 			} else {
-				t.Logf("covers server_exit_code 2")
+				t.Logf("covers server_exit_code 3")
 			}
 			lines := p.logLines()
 			if len(lines) != 1 {
@@ -198,5 +198,28 @@ func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
 	}
 	if connects(t, addr) {
 		t.Errorf("%s accepts connections after osmia stopped", addr)
+	}
+}
+
+// The server leaves SIGQUIT to the Go runtime. The runtime writes the stacks
+// of the goroutines to stderr, and ends the process with the exit code 2. The
+// server does not stop in order, so it writes no line of server_stopping.
+func TestShutdownLeavesSIGQUITToTheGoRuntime(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	if err := s.p.proc.Signal(syscall.SIGQUIT); err != nil {
+		t.Fatalf("send SIGQUIT to osmia: %v", err)
+	}
+	if code := s.p.wait(t); code != 2 {
+		t.Fatalf("osmia exited with %d after SIGQUIT, want 2", code)
+	}
+	t.Logf("covers server_exit_code 2")
+	if lines := s.p.stderrLines(); len(lines) == 0 || lines[0].text != "SIGQUIT: quit" {
+		t.Errorf("osmia wrote %q to stderr after SIGQUIT, want the stacks of the Go runtime", lines)
+	}
+	for _, l := range s.p.logLines() {
+		if e := l.fields["event"]; e == "server_stopping" || e == "server_stopped" {
+			t.Errorf("osmia wrote the line of %v after SIGQUIT: %s", e, l.text)
+		}
 	}
 }

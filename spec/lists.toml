@@ -3071,6 +3071,11 @@ name = '2'
 milestone = 1
 
 [[item]]
+kind = 'server_exit_code'
+name = '3'
+milestone = 1
+
+[[item]]
 kind = 'cli_command'
 name = 'osmia sql'
 milestone = 5
@@ -3228,6 +3233,11 @@ milestone = 5
 [[item]]
 kind = 'cli_exit_code'
 name = '2'
+milestone = 5
+
+[[item]]
+kind = 'cli_exit_code'
+name = '3'
 milestone = 5
 
 [[item]]

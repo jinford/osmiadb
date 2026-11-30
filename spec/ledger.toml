@@ -2058,8 +2058,15 @@ text = '`1` | 実行エラーまたはサーバーエラー'
 file = 'docs/design/cli.ja.md'
 section = ['CLI', '安全規則と終了コード']
 kind = 'table_row'
-hash = 'cd389a6d3b53'
-text = '`2` | コマンドライン引数や設定の誤り'
+hash = '5bac3f1c0d33'
+text = '`2` | Go のランタイムがプロセスを終わらせた（終了コード）'
+
+[[item]]
+file = 'docs/design/cli.ja.md'
+section = ['CLI', '安全規則と終了コード']
+kind = 'table_row'
+hash = '35aa4f35fc84'
+text = '`3` | コマンドライン引数や設定の誤り'
 
 [[item]]
 file = 'docs/design/consumers.ja.md'
@@ -3299,6 +3306,14 @@ kind = 'list_item'
 hash = '9234c0941d1f'
 test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesInvalidValues', 'github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart']
 text = '起動しなかった場合も、理由を `error` のログに 1 行出す。'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
+kind = 'list_item'
+hash = '667a1362ef15'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownLeavesSIGQUITToTheGoRuntime', 'github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart']
+text = '終了コード `2` は、Go のランタイムだけが使う。サーバーと CLI は、他の場合に `2` を使わない（安全規則と終了コード）。理由：監視の仕組みが、終了コードだけで、設定の誤りとランタイムのクラッシュを見分けられるようにするためである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -8443,9 +8458,9 @@ text = '同じフラグを 2 回以上渡すと、エラーとする。'
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
-hash = '5a69933c706c'
+hash = '422847600246'
 test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesUnknownArguments']
-text = 'コマンドラインの書き方の誤りでは、起動しない。終了コードは `2` である（終了コード）。'
+text = 'コマンドラインの書き方の誤りでは、起動しない。終了コードは `3` である（終了コード）。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
