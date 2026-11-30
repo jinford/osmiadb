@@ -122,19 +122,15 @@ func stallStartup() {
 	}
 }
 
-// requestMaxBytes is the limit of the size of one request message. A larger
-// request fails with SIZE_LIMIT_EXCEEDED.
-const requestMaxBytes = 64 << 20
-
 // newHTTPServer returns the server of gRPC, Connect, /metrics, /healthz,
 // /readyz, and /leaderz. db serves DatabaseService.
 func newHTTPServer(d Deps, reg *metrics.Registry, st *state, db *databaseService) *http.Server {
 	// The first interceptor is the outermost one.
-	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), startingInterceptor(st))
+	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), startingInterceptor(st), sizeInterceptor())
 	osmiav1connect.RegisterDatabaseServiceHandler(rpc, db)
 	osmiav1connect.RegisterTestServiceHandler(rpc, newTestService(d))
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, rpc, connecthttp.WithReadMaxBytes(requestMaxBytes))
+	connecthttp.Mount(mux, rpc, connecthttp.WithReadMaxBytes(readMaxBytes))
 	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", st.healthz)
 	mux.HandleFunc("GET /readyz", st.readyz)
