@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 
@@ -164,8 +163,7 @@ func toListed(ctx context.Context, err error) *dberr.Error {
 		case ce.Code() == connect.CodeInvalidArgument:
 			return dberr.New(reasons.InvalidRequest, "the request message cannot be decoded")
 		case ce.Code() == connect.CodeResourceExhausted:
-			return dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("the request message is larger than the limit of %d MiB", requestMaxBytes>>20),
-				dberr.Field(reasons.MetadataLimit, "request"))
+			return requestTooLarge()
 		}
 	}
 	return dberr.Internal(err)
