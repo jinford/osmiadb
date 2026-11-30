@@ -10307,6 +10307,22 @@ text = ' | `NULL` を許さず、既定値も、生成の式も、`AUTO_INCREMEN
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = '533a79a36063'
+later = 20
+text = '列を足したときにあった行は、足したときの既定値を、その列の値として返す。カタログは、この既定値を、列の定義に持つ。`SET DEFAULT` と `DROP DEFAULT` は、既存の行の値を変えない。変わるのは、その後に挿入する行の既定値だけである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = '905025660ce1'
+not_a_rule = 'reason'
+text = '理由：行が今の既定値を返すと、`DROP DEFAULT` の後、`NULL` を許さない列で、古い行が値を持たなくなる。`SET DEFAULT` の後は、古い行の値が、書き込みなしに一度に変わる。競合も起きず、前のスナップショットでの読み取りと食い違う（明示的であり、驚かせない）。足したときの既定値を持つことは、列の追加をすぐ終わらせ、行の値を変えない、ただ 1 つの方法である。既定値を変えるたびにすべての行を書き直す方法は、すぐ終わる変更を、バックグラウンドのジョブにする。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
 kind = 'paragraph'
 hash = '07bc707f8c4c'
 text = 'バックグラウンドで処理する操作は、書き方によって、次のように振る舞う。'
