@@ -5,12 +5,70 @@ package testport
 import (
 	"bufio"
 	"encoding/json/v2"
+	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// TestMain fails the run when the tests left a fault on, a defect on, or a
+// count of a scene. The state of the ports belongs to the process, so a test
+// that leaves it changed changes the result of the tests that run after it.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if left := stateLeft(); left != "" && code == 0 {
+		code = 1
+		if _, err := fmt.Fprintf(os.Stderr, "testport: a test left the state of the ports changed: %s\n", left); err != nil {
+			code = 2
+		}
+	}
+	os.Exit(code)
+}
+
+// stateLeft names each fault that is on, each defect that is on, and each
+// scene that has a count. It returns "" when the state of the ports is the
+// state of a new process.
+func stateLeft() string {
+	mu.Lock()
+	defer mu.Unlock()
+	var left []string
+	for p, on := range faults {
+		if on {
+			left = append(left, fmt.Sprintf("the %s fault %s is on", p.kind, p.name))
+		}
+	}
+	for name, on := range defects {
+		if on {
+			left = append(left, fmt.Sprintf("the defect %s is on", name))
+		}
+	}
+	for name, n := range scenes {
+		if n != 0 {
+			left = append(left, fmt.Sprintf("the scene %s has the count %d", name, n))
+		}
+	}
+	slices.Sort(left)
+	return strings.Join(left, "; ")
+}
+
+// keepState puts the state of the ports back, when the test ends, to what it
+// is now. A test that changes the state calls it first. So the test that
+// runs after it finds the state that this test found.
+func keepState(t *testing.T) {
+	t.Helper()
+	mu.Lock()
+	defer mu.Unlock()
+	f, s, d := maps.Clone(faults), maps.Clone(scenes), maps.Clone(defects)
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		faults, scenes, defects = f, s, d
+	})
+}
 
 // listen listens on a new Unix domain socket, and sets ControlEnv to its path.
 func listen(t *testing.T) net.Listener {
@@ -49,6 +107,7 @@ func startAsync() <-chan error {
 }
 
 func TestRequestsChangeAndReadThePorts(t *testing.T) {
+	keepState(t)
 	ln := listen(t)
 	started := startAsync()
 	conn, err := ln.Accept()
