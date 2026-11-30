@@ -506,6 +506,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '525d1a304c25'
+not_a_rule = 'reason'
 text = '列の `objectName` に名前空間を付けないのは、文の中で列を `<テーブル>.<列>` の形で指すためである。'
 
 [[item]]
