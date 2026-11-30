@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
-	"github.com/jinford/osmiadb/internal/storage/kv"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // open opens a Store in the directory "kv" on fsys. It closes the Store at

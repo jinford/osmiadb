@@ -121,8 +121,8 @@ const file_osmia_v1_test_service_proto_rawDesc = "" +
 	"\x14AdvanceClockResponse\x12,\n" +
 	"\x03now\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x03now2\\\n" +
 	"\vTestService\x12M\n" +
-	"\fAdvanceClock\x12\x1d.osmia.v1.AdvanceClockRequest\x1a\x1e.osmia.v1.AdvanceClockResponseB\x95\x01\n" +
-	"\fcom.osmia.v1B\x10TestServiceProtoP\x01Z2github.com/jinford/osmiadb/api/go/osmia/v1;osmiav1\xa2\x02\x03OXX\xaa\x02\bOsmia.V1\xca\x02\bOsmia\\V1\xe2\x02\x14Osmia\\V1\\GPBMetadata\xea\x02\tOsmia::V1b\x06proto3"
+	"\fAdvanceClock\x12\x1d.osmia.v1.AdvanceClockRequest\x1a\x1e.osmia.v1.AdvanceClockResponseB\x93\x01\n" +
+	"\fcom.osmia.v1B\x10TestServiceProtoP\x01Z0github.com/osmiadb/osmia/api/go/osmia/v1;osmiav1\xa2\x02\x03OXX\xaa\x02\bOsmia.V1\xca\x02\bOsmia\\V1\xe2\x02\x14Osmia\\V1\\GPBMetadata\xea\x02\tOsmia::V1b\x06proto3"
 
 var (
 	file_osmia_v1_test_service_proto_rawDescOnce sync.Once

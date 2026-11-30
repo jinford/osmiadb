@@ -10,7 +10,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 
 // readConfigFile reads the TOML configuration file at path. The key of a

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // CheckHistory checks TX-1 and TX-2 at the unit of an entry. ops is the

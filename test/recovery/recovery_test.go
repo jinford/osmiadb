@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/loglayer/wal"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // walOptions makes segments small, so that the entries fill many segments,

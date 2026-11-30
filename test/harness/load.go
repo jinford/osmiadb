@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // load is the load of a run: the operations of each worker. The seed decides

@@ -3,15 +3,15 @@ package server
 import (
 	"context"
 
-	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
-	"github.com/jinford/osmiadb/api/go/osmia/v1/osmiav1connect"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/dberr"
-	"github.com/jinford/osmiadb/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 )
 
 // testService serves TestService. A method that it does not define returns

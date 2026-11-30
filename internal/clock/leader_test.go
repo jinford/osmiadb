@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/clock"
+	"github.com/osmiadb/osmia/internal/clock"
 )
 
 // setClock is a clock that a test sets to any time, also to an earlier one.

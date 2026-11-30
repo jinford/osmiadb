@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
 )
 
 func TestLogWritesOneJSONLine(t *testing.T) {

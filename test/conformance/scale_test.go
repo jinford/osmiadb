@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	osmiav1 "github.com/jinford/osmiadb/api/go/osmia/v1"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 

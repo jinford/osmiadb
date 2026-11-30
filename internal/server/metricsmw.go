@@ -9,8 +9,8 @@ import (
 	"connectrpc.com/connect/v2/connectproto"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
-	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/metrics"
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/metrics"
 )
 
 // metricsInterceptor returns the interceptor that records the metrics of each

@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
-	"github.com/jinford/osmiadb/internal/storage/stream"
-	"github.com/jinford/osmiadb/internal/version"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/version"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // ErrDataCorrupted is in the chain of an error of the State Machine that

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 var seedFlag = flag.String("seed", "", "the seed, in decimal: the short run runs only this seed instead of the fixed seeds and one new seed, and the completion run and the runs with a defect switch run it instead of a new seed")

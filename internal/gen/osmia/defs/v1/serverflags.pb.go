@@ -251,8 +251,8 @@ const file_osmia_defs_v1_serverflags_proto_rawDesc = "" +
 	"\bKIND_URL\x10\x06\x12\x11\n" +
 	"\rKIND_INTERVAL\x10\a\x12\x0e\n" +
 	"\n" +
-	"KIND_PEERS\x10\bB\xb9\x01\n" +
-	"\x11com.osmia.defs.v1B\x10ServerflagsProtoP\x01Z<github.com/jinford/osmiadb/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
+	"KIND_PEERS\x10\bB\xb7\x01\n" +
+	"\x11com.osmia.defs.v1B\x10ServerflagsProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
 	file_osmia_defs_v1_serverflags_proto_rawDescOnce sync.Once

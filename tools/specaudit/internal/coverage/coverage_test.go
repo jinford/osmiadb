@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/lists"
 )
 
 // fixture is a module with stand-ins for the generated packages, and with

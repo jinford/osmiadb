@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/loglayer/wal"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // The server keeps the WAL in the directory wal of the data directory, and

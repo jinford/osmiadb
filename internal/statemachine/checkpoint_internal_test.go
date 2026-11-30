@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/storage/stream"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 func TestCheckpointEncodingKeepsEachField(t *testing.T) {

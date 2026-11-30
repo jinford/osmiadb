@@ -13,22 +13,22 @@ managed:
   override:
     - file_option: go_package_prefix
       path: osmia/v1
-      value: github.com/jinford/osmiadb/api/go
+      value: github.com/osmiadb/osmia/api/go
     - file_option: go_package_prefix
       path: osmia/defs/v1
-      value: github.com/jinford/osmiadb/internal/gen
+      value: github.com/osmiadb/osmia/internal/gen
     - file_option: go_package
       path: internal/v1
-      value: github.com/jinford/osmiadb/internal/gen/internalv1
+      value: github.com/osmiadb/osmia/internal/gen/internalv1
 # The option "module" writes each file at the path of its Go package, from the
 # root of the repository.
 plugins:
   - local: [go, tool, protoc-gen-go]
     out: .
-    opt: module=github.com/jinford/osmiadb
+    opt: module=github.com/osmiadb/osmia
   - local: [go, tool, protoc-gen-connect-go]
     out: .
-    opt: module=github.com/jinford/osmiadb
+    opt: module=github.com/osmiadb/osmia
 inputs:
   - directory: proto
     paths:

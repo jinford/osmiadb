@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/storage/kv"
-	"github.com/jinford/osmiadb/internal/storage/stream"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // entry is one entry that a test applies: a leader time and the effects.

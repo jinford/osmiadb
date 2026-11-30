@@ -10,8 +10,8 @@ import (
 	"connectrpc.com/connect/v2/connectproto"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
-	"github.com/jinford/osmiadb/internal/dberr"
-	"github.com/jinford/osmiadb/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 )
 
 func TestToListed(t *testing.T) {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // Log is a Log Layer that passes each call to another Log Layer, and stops

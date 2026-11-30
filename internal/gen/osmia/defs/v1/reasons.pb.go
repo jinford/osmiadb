@@ -323,8 +323,8 @@ const file_osmia_defs_v1_reasons_proto_rawDesc = "" +
 	"\fRETRY_ALWAYS\x10\x01\x12\x1c\n" +
 	"\x18RETRY_IF_IDEMPOTENCY_KEY\x10\x02\x12\x18\n" +
 	"\x14RETRY_WITH_NEW_TOKEN\x10\x03\x12\x0f\n" +
-	"\vRETRY_NEVER\x10\x04B\xb5\x01\n" +
-	"\x11com.osmia.defs.v1B\fReasonsProtoP\x01Z<github.com/jinford/osmiadb/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
+	"\vRETRY_NEVER\x10\x04B\xb3\x01\n" +
+	"\x11com.osmia.defs.v1B\fReasonsProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
 	file_osmia_defs_v1_reasons_proto_rawDescOnce sync.Once

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/metrics"
+	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
 )
 
 // Registry holds the metrics that the server records. The generated package

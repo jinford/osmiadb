@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/loglayer/logtest"
-	"github.com/jinford/osmiadb/internal/loglayer/mem"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/logtest"
+	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // collector is a State Machine that collects the data of every entry.

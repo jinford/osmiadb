@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 
 // Load reads the settings from the command-line arguments args, the

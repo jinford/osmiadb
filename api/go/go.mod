@@ -1,4 +1,4 @@
-module github.com/jinford/osmiadb/api/go
+module github.com/osmiadb/osmia/api/go
 
 go 1.27
 

@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/events"
-	"github.com/jinford/osmiadb/internal/testport"
-	"github.com/jinford/osmiadb/internal/version"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/version"
 )
 
 // phase is the phase of the life of the server.

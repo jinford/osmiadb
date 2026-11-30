@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/mdoc"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/mdoc"
 )
 
 var (

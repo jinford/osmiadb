@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // A child process traces the writes, the truncates, and the syncs of the WAL

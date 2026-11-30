@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/config"
-	"github.com/jinford/osmiadb/internal/halt"
-	"github.com/jinford/osmiadb/internal/logging"
-	"github.com/jinford/osmiadb/internal/loglayer/wal"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/config"
+	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logging"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Close of the storage writes out every entry that the Log Layer received,

@@ -7,14 +7,14 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/jinford/osmiadb/internal/config"
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
-	"github.com/jinford/osmiadb/internal/halt"
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/loglayer/mem"
-	"github.com/jinford/osmiadb/internal/loglayer/wal"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/config"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // The directories in the data directory.

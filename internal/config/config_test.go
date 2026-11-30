@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 
 func TestEveryFlagHasAField(t *testing.T) {

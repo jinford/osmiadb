@@ -55,9 +55,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/coverage"
-	"github.com/jinford/osmiadb/tools/specaudit/internal/ledger"
-	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/coverage"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/ledger"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/lists"
 )
 
 const (

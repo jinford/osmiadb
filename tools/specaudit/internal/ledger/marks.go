@@ -53,7 +53,7 @@ type TestID struct{ pkg, name string }
 var testName = regexp.MustCompile(`^Test([^a-z].*)?$`)
 
 // ParseTestID reads a test ID such as
-// "github.com/jinford/osmiadb/test/conformance.TestServerInfo".
+// "github.com/osmiadb/osmia/test/conformance.TestServerInfo".
 func ParseTestID(s string) (TestID, error) {
 	i := strings.LastIndex(s, ".")
 	if i <= 0 || i == len(s)-1 {
