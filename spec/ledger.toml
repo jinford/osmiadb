@@ -3073,7 +3073,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '失敗の分け方']
 kind = 'table_row'
 hash = '506ee169b93a'
-later = 2
+invariant = 'EL-3'
 text = 'DB の不具合と、データの破損 | 不変条件の違反、チェックサムの不一致 | プロセスを止める場合'
 
 [[item]]

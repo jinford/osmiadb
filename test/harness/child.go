@@ -79,11 +79,12 @@ func runLife(path string) error {
 		return fmt.Errorf("open the WAL: %w", err)
 	}
 	l := halt.NewLog(w, h)
+	machines := stateMachines{h: h, disk: disk, dir: spec.State}
 	var out *lifeRecord
 	if spec.Load {
-		out, err = loadLife(ctx, spec, l, rec)
+		out, err = loadLife(ctx, spec, l, machines, rec)
 	} else {
-		out, err = readLife(ctx, l)
+		out, err = readLife(ctx, l, machines)
 	}
 	if err != nil {
 		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
@@ -124,6 +125,62 @@ func (r *recorder) freeze() []Event {
 	return append([]Event(nil), r.events...)
 }
 
+// stateMachines opens the State Machines of a life: on new layers in memory,
+// or on new layers in the directory dir of the disk of the life. Each error
+// of a State Machine stops the process through h, as the server stops.
+type stateMachines struct {
+	h    *halt.Halter
+	disk vfs.FS
+	// dir is the directory of the layers on the disk, or "" for layers in
+	// memory.
+	dir string
+}
+
+// stop stops the process because of the error err of what.
+func (sm stateMachines) stop(ctx context.Context, what string, err error) error {
+	return sm.h.Stop(ctx, fmt.Errorf("%s: %w", what, err))
+}
+
+// open opens a State Machine with the empty state.
+func (sm stateMachines) open(ctx context.Context) (*statemachine.Machine, error) {
+	open := newMachine
+	if sm.dir != "" {
+		open = func() (*statemachine.Machine, error) {
+			return statemachine.Open(sm.disk, sm.dir, statemachine.Start{})
+		}
+	}
+	m, err := open()
+	if err != nil {
+		return nil, sm.stop(ctx, "open the state machine", err)
+	}
+	return m, nil
+}
+
+// finish returns the state of m, and closes m. A Machine on the disk closes
+// first, which makes its layers durable. Then the state is the state of a
+// Machine that opens the layers again, as a restart does, so that the layers
+// are read back from the disk.
+func (sm stateMachines) finish(ctx context.Context, m *statemachine.Machine) (State, error) {
+	if sm.dir != "" {
+		at := statemachine.Start{LSN: m.AppliedLSN(), LeaderTime: m.LeaderTime()}
+		if err := m.Close(); err != nil {
+			return State{}, sm.stop(ctx, "close the state machine", err)
+		}
+		var err error
+		if m, err = statemachine.Open(sm.disk, sm.dir, at); err != nil {
+			return State{}, sm.stop(ctx, fmt.Sprintf("open the state machine again at LSN %d", at.LSN), err)
+		}
+	}
+	state, err := stateOf(m)
+	if err != nil {
+		return State{}, errors.Join(sm.stop(ctx, "read the state of the state machine", err), m.Close())
+	}
+	if err := m.Close(); err != nil {
+		return State{}, sm.stop(ctx, "close the state machine", err)
+	}
+	return state, nil
+}
+
 // errCut is why the outcome of the entry of a life with TornTail is unknown.
 var errCut = errors.New("the harness cuts the write of the entry in the middle, as a crash during the write does")
 
@@ -131,12 +188,16 @@ var errCut = errors.New("the harness cuts the write of the entry in the middle, 
 // After the load, it waits until every entry that got an LSN is committed,
 // and the State Machine of the life applied it. Then it appends the foreign
 // entries and the entry of a torn tail.
-func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, rec *recorder) (_ *lifeRecord, err error) {
-	lm, err := newMachine()
+func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stateMachines, rec *recorder) (_ *lifeRecord, err error) {
+	lm, err := machines.open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("open the state machine of the life: %w", err)
+		return nil, err
 	}
+	finished := false
 	defer func() {
+		if finished {
+			return
+		}
 		if cerr := lm.Close(); cerr != nil {
 			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
 		}
@@ -166,9 +227,10 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, rec *recorder
 	if err := liveRun.stop(); err != nil {
 		return nil, fmt.Errorf("the state machine of the life stopped: %w", err)
 	}
-	state, err := stateOf(live.m)
+	finished = true
+	state, err := machines.finish(ctx, lm)
 	if err != nil {
-		return nil, fmt.Errorf("read the state of the state machine of the life: %w", err)
+		return nil, err
 	}
 	out := &lifeRecord{Live: &state}
 
@@ -251,12 +313,16 @@ func fileSizes(dir string) (map[string]int64, error) {
 // readLife reads back every committed entry of l, and applies the entries to
 // a new State Machine, as a server does when it starts. A refused entry stops
 // the process, because the Run of l then fails.
-func readLife(ctx context.Context, l loglayer.Log) (_ *lifeRecord, err error) {
-	m, err := newMachine()
+func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ *lifeRecord, err error) {
+	m, err := machines.open(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("open the state machine of the life: %w", err)
+		return nil, err
 	}
+	finished := false
 	defer func() {
+		if finished {
+			return
+		}
 		if cerr := m.Close(); cerr != nil {
 			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
 		}
@@ -271,9 +337,10 @@ func readLife(ctx context.Context, l loglayer.Log) (_ *lifeRecord, err error) {
 	if werr != nil {
 		return nil, fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
 	}
-	state, err := stateOf(r.m)
+	finished = true
+	state, err := machines.finish(ctx, m)
 	if err != nil {
-		return nil, fmt.Errorf("read the state of the replay: %w", err)
+		return nil, err
 	}
 	return &lifeRecord{Commits: r.commits, Replay: &Replay{Path: PathEmpty, State: state}}, nil
 }

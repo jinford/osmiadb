@@ -64,8 +64,8 @@ func ParseLogLines(out []byte) ([]LogLine, error) {
 // SIGTERM asks for.
 var (
 	stopEvents = map[string]bool{
-		events.DataCorrupted().Event():    true,
-		events.WriteFailed().Event():      true,
+		events.DataCorrupted("").Event():  true,
+		events.WriteFailed("").Event():    true,
 		events.BugDetected("").Event():    true,
 		events.AuditWriteFailed().Event(): true,
 	}

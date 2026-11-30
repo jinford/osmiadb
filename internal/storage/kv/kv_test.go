@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/storage/kv"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
@@ -317,5 +320,60 @@ func TestOnlyOneStoreOpensADirectory(t *testing.T) {
 			t.Errorf("Close: %v", cerr)
 		}
 		t.Fatal("a second Open of the directory succeeded, want an error")
+	}
+}
+
+// TestAChangedByteIsCorruptedData changes a byte in the middle of the file
+// of the tables after a Close. A checksum of the file does not match, so a
+// Store that opens again on the file fails, or fails to read the keys, with
+// the mark of corrupted data.
+func TestAChangedByteIsCorruptedData(t *testing.T) {
+	fsys := vfs.NewMem()
+	s := open(t, fsys)
+	var b kv.Batch
+	for i := range 100 {
+		b.Set(fmt.Appendf(nil, "key %03d", i), bytes.Repeat([]byte{byte(i)}, 100))
+	}
+	write(t, s, &b)
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	names, err := fsys.List("kv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(names, func(n string) bool { return strings.HasSuffix(n, ".sst") })
+	if i < 0 {
+		t.Fatalf("the store has the files %v, and none of tables", names)
+	}
+	path := filepath.Join("kv", names[i])
+	data, err := vfs.ReadFile(fsys, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := fsys.OpenReadWrite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte{data[len(data)/4] ^ 0xff}, int64(len(data)/4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	corrupted := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
+			t.Fatalf("%s returned %v, want an error with the mark of corrupted data", what, err)
+		}
+	}
+	s, err = kv.Open(fsys, "kv")
+	if err != nil {
+		corrupted("Open", err)
+		return
+	}
+	corrupted("Scan", s.Scan(nil, nil, func([]byte, []byte) error { return nil }))
+	if err := s.Close(); err != nil && !errors.Is(err, diskerr.ErrDataCorrupted) {
+		t.Errorf("Close: %v", err)
 	}
 }
