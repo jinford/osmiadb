@@ -1,0 +1,285 @@
+package harness
+
+import (
+	"bufio"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/jinford/osmiadb/internal/statemachine"
+)
+
+// Outcome is how an operation ended, as its worker saw it.
+type Outcome string
+
+const (
+	// OK says that Append gave the entry an LSN, and that WaitCommitted
+	// reported the commit. The effects of the entry must stay.
+	OK Outcome = "ok"
+	// Fail says that Append returned an error. The entry got no LSN, and the
+	// Log Layer never commits it. The effects of the entry must not appear.
+	Fail Outcome = "fail"
+	// Unknown says that the worker does not know whether the entry is
+	// committed. The effects of the entry appear all together, or not at all.
+	Unknown Outcome = "unknown"
+)
+
+// typeInvoke is the type of the event that starts an operation.
+const typeInvoke = "invoke"
+
+// Event is one event of the history: the start of an operation, or its end.
+// The history holds the events in the order in which they happened. Each
+// event is one line of JSON in a kept history.
+type Event struct {
+	// Index is the position of the event in the history, from 0.
+	Index int `json:"index"`
+	// Op names the operation. The operations get the numbers 0, 1, 2, and so
+	// on, in the order of their starts.
+	Op int `json:"op"`
+	// Worker is the worker of the load that ran the operation.
+	Worker int `json:"worker"`
+	// Type is "invoke" for the start, and the Outcome for the end.
+	Type string `json:"type"`
+	// Entry is the entry that the operation sent to the Log Layer. Only the
+	// start has it.
+	Entry *EntryRecord `json:"entry,omitempty"`
+	// LSN is the LSN that Append gave the entry. It is 0 when Append gave
+	// none.
+	LSN statemachine.LSN `json:"lsn,omitzero"`
+	// Error is the error that ended the operation, or why its outcome is
+	// unknown.
+	Error string `json:"error,omitempty"`
+}
+
+// EntryRecord is an entry in the history. The keys, the values, and the
+// events of the load are text, so that a kept history is readable.
+type EntryRecord struct {
+	LeaderTime time.Time      `json:"leader_time"`
+	Effects    []EffectRecord `json:"effects"`
+}
+
+// EffectRecord is one effect of an entry. Exactly one of its members is set.
+type EffectRecord struct {
+	Put    *PutRecord    `json:"put,omitempty"`
+	Delete *DeleteRecord `json:"delete,omitempty"`
+	Append *AppendRecord `json:"append,omitempty"`
+}
+
+// PutRecord is a statemachine.TablePut.
+type PutRecord struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// DeleteRecord is a statemachine.TableDelete.
+type DeleteRecord struct {
+	Key string `json:"key"`
+}
+
+// AppendRecord is a statemachine.StreamAppend.
+type AppendRecord struct {
+	Stream   statemachine.StreamID `json:"stream"`
+	Position uint64                `json:"position"`
+	Events   []string              `json:"events"`
+}
+
+// recordOf returns the record of e. It fails when an effect is not one of
+// the effects of the statemachine package.
+func recordOf(e statemachine.Entry) (*EntryRecord, error) {
+	r := &EntryRecord{LeaderTime: e.LeaderTime, Effects: make([]EffectRecord, len(e.Effects))}
+	for i, eff := range e.Effects {
+		switch eff := eff.(type) {
+		case statemachine.TablePut:
+			r.Effects[i].Put = &PutRecord{Key: string(eff.Key), Value: string(eff.Value)}
+		case statemachine.TableDelete:
+			r.Effects[i].Delete = &DeleteRecord{Key: string(eff.Key)}
+		case statemachine.StreamAppend:
+			a := &AppendRecord{Stream: eff.Stream, Position: eff.Position, Events: make([]string, len(eff.Events))}
+			for j, ev := range eff.Events {
+				a.Events[j] = string(ev)
+			}
+			r.Effects[i].Append = a
+		default:
+			return nil, fmt.Errorf("effect %d of %d has the type %T, which the history cannot record", i, len(e.Effects), eff)
+		}
+	}
+	return r, nil
+}
+
+// entry returns the entry of r. It fails when an effect does not have
+// exactly one member.
+func (r *EntryRecord) entry() (statemachine.Entry, error) {
+	e := statemachine.Entry{LeaderTime: r.LeaderTime, Effects: make([]statemachine.Effect, len(r.Effects))}
+	for i, eff := range r.Effects {
+		set := 0
+		if eff.Put != nil {
+			set++
+			e.Effects[i] = statemachine.TablePut{Key: []byte(eff.Put.Key), Value: []byte(eff.Put.Value)}
+		}
+		if eff.Delete != nil {
+			set++
+			e.Effects[i] = statemachine.TableDelete{Key: []byte(eff.Delete.Key)}
+		}
+		if eff.Append != nil {
+			set++
+			a := statemachine.StreamAppend{Stream: eff.Append.Stream, Position: eff.Append.Position, Events: make([][]byte, len(eff.Append.Events))}
+			for j, ev := range eff.Append.Events {
+				a.Events[j] = []byte(ev)
+			}
+			e.Effects[i] = a
+		}
+		if set != 1 {
+			return statemachine.Entry{}, fmt.Errorf("effect %d of %d has %d of the members put, delete, and append, and an effect has exactly 1", i, len(r.Effects), set)
+		}
+	}
+	return e, nil
+}
+
+// Op is one operation of the history: its start and its end together.
+type Op struct {
+	ID     int
+	Worker int
+	// Entry is the entry that the operation sent to the Log Layer.
+	Entry   statemachine.Entry
+	Outcome Outcome
+	// LSN is the LSN that Append gave the entry, or 0 when it gave none.
+	LSN statemachine.LSN
+	// Error is the error that ended the operation, or why its outcome is
+	// unknown.
+	Error string
+}
+
+// errNoEnd is the reason for the unknown outcome of an operation that has
+// no end in the history.
+const errNoEnd = "the history has no end of the operation"
+
+// Ops returns the operations of the history h, in the order of their starts.
+// An operation that has no end has the outcome Unknown. Ops fails when h is
+// not a history that the harness records: when an event is out of order,
+// when an operation starts twice or ends twice, or when an end has no start.
+func Ops(h []Event) ([]Op, error) {
+	var ops []Op
+	ended := map[int]bool{}
+	for i, ev := range h {
+		if ev.Index != i {
+			return nil, fmt.Errorf("event %d of the history has the index %d", i, ev.Index)
+		}
+		if ev.Type == typeInvoke {
+			if ev.Op != len(ops) {
+				return nil, fmt.Errorf("event %d starts operation %d, and the next operation to start is %d", i, ev.Op, len(ops))
+			}
+			if ev.Entry == nil {
+				return nil, fmt.Errorf("event %d starts operation %d, and has no entry", i, ev.Op)
+			}
+			e, err := ev.Entry.entry()
+			if err != nil {
+				return nil, fmt.Errorf("event %d starts operation %d: %w", i, ev.Op, err)
+			}
+			ops = append(ops, Op{ID: ev.Op, Worker: ev.Worker, Entry: e, Outcome: Unknown, Error: errNoEnd})
+			continue
+		}
+		switch o := Outcome(ev.Type); o {
+		case OK, Fail, Unknown:
+			if ev.Op < 0 || ev.Op >= len(ops) {
+				return nil, fmt.Errorf("event %d ends operation %d, which has not started", i, ev.Op)
+			}
+			if ended[ev.Op] {
+				return nil, fmt.Errorf("event %d ends operation %d, which has ended", i, ev.Op)
+			}
+			if ev.Worker != ops[ev.Op].Worker {
+				return nil, fmt.Errorf("event %d ends operation %d of worker %d, and operation %d is of worker %d", i, ev.Op, ev.Worker, ev.Op, ops[ev.Op].Worker)
+			}
+			ended[ev.Op] = true
+			op := &ops[ev.Op]
+			op.Outcome, op.LSN, op.Error = o, ev.LSN, ev.Error
+		default:
+			return nil, fmt.Errorf("event %d has the type %q; the types are invoke, ok, fail, and unknown", i, ev.Type)
+		}
+	}
+	return ops, nil
+}
+
+// WriteHistory writes h to w, one event on each line.
+func WriteHistory(w io.Writer, h []Event) error {
+	bw := bufio.NewWriter(w)
+	for _, ev := range h {
+		b, err := json.Marshal(ev)
+		if err != nil {
+			return fmt.Errorf("encode event %d of the history: %w", ev.Index, err)
+		}
+		if _, err := bw.Write(append(b, '\n')); err != nil {
+			return fmt.Errorf("write event %d of the history: %w", ev.Index, err)
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		return fmt.Errorf("write the history: %w", err)
+	}
+	return nil
+}
+
+// ReadHistory reads a history that WriteHistory wrote.
+func ReadHistory(r io.Reader) ([]Event, error) {
+	var h []Event
+	s := bufio.NewScanner(r)
+	s.Buffer(nil, 64<<20)
+	for n := 1; s.Scan(); n++ {
+		var ev Event
+		if err := json.Unmarshal(s.Bytes(), &ev, json.RejectUnknownMembers(true)); err != nil {
+			return nil, fmt.Errorf("line %d of the history is not an event: %w", n, err)
+		}
+		h = append(h, ev)
+	}
+	if err := s.Err(); err != nil {
+		return nil, fmt.Errorf("read the history: %w", err)
+	}
+	return h, nil
+}
+
+// recorder records the history of a run. Its methods are safe for
+// concurrent use.
+type recorder struct {
+	mu     sync.Mutex
+	events []Event
+	ops    int
+}
+
+// start records the start of an operation of worker that sends e, and
+// returns the number of the operation.
+func (r *recorder) start(worker int, e statemachine.Entry) (int, error) {
+	rec, err := recordOf(e)
+	if err != nil {
+		return 0, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	op := r.ops
+	r.ops++
+	r.events = append(r.events, Event{Index: len(r.events), Op: op, Worker: worker, Type: typeInvoke, Entry: rec})
+	return op, nil
+}
+
+// end records the end of the operation op of worker.
+func (r *recorder) end(op, worker int, o Outcome, lsn statemachine.LSN, err error) {
+	ev := Event{Op: op, Worker: worker, Type: string(o), LSN: lsn}
+	if err != nil {
+		ev.Error = err.Error()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ev.Index = len(r.events)
+	r.events = append(r.events, ev)
+}
+
+// history returns the events so far.
+func (r *recorder) history() []Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]Event(nil), r.events...)
+}
+
+// errNoWait is why the outcome of an operation whose worker did not wait for
+// the commit is unknown.
+var errNoWait = errors.New("the worker did not wait for the commit")

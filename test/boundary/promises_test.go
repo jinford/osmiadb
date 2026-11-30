@@ -184,6 +184,9 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 			if got := mustAppend(t, l, payload(1)); got != 1 {
 				t.Fatalf("Append after the refused entry returned LSN %d, want 1", got)
 			}
+			if err := l.WaitCommitted(t.Context(), 1); err != nil {
+				t.Fatalf("WaitCommitted(1): %v", err)
+			}
 			if got := l.CommittedLSN(); got != 1 {
 				t.Errorf("CommittedLSN = %d, want 1", got)
 			}
