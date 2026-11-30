@@ -70,7 +70,7 @@ kinds {
   name: "descriptor"
   tag: "08"
   parts: "object ID"
-  value: "The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions"
+  value: "The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions. The definition of a Consumer holds whether it is paused"
   description: "The definition of one namespace, table, Stream, or Consumer"
 }
 kinds {
@@ -86,4 +86,13 @@ kinds {
   tag: "0a"
   value: "The highest object ID that the instance gave"
   description: "The counter of the object IDs. The instance has one key of this kind"
+}
+kinds {
+  name: "consumer_state"
+  tag: "0b"
+  parts: "consumer ID"
+  parts: "tenant ID (empty for state that belongs to no tenant)"
+  parts: "unspecified parts"
+  value: "One part of the state of the Consumer"
+  description: "The state of one Consumer: the positions of the events, the receipts, and the DLQ"
 }
