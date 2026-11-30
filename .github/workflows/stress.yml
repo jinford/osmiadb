@@ -6,7 +6,8 @@ name: stress
 # parts have the race detector. No pull request waits for it.
 #
 # A job that fails here found a defect, in the code or in a test. The output
-# of the job is an artifact of the run.
+# of the job is an artifact of the run. The job report opens a bug issue for
+# the tests that failed, or adds a comment to the open issue of a test.
 on:
   schedule:
     # Four times a day, at a minute when few workflows start.
@@ -134,6 +135,45 @@ jobs:
             grep -E -e '^(--- FAIL|FAIL|panic:)' -e '-test\.shuffle' -e 'DATA RACE' "$RUNNER_TEMP/stress.txt" | sort | uniq -c | sort -rn | head -40 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # The job report reads this file. It has a line for each test that
+      # failed: the name of the test, its package, and the number of its runs
+      # that failed. A package that failed with no failed test, such as a
+      # package that did not build, has a line with "-" as the name.
+      - name: Name the tests that failed
+        if: failure()
+        run: |
+          touch "$RUNNER_TEMP/stress.txt"
+          awk '
+            # The line of a test that failed. The line of a subtest starts
+            # with spaces.
+            /^--- FAIL: / { failures[$3]++; next }
+            # A test binary that timed out names the tests that were running.
+            /^\trunning tests:$/ { running = 1; next }
+            running && /^\t\t/ {
+              name = $1
+              sub(/\/.*/, "", name)
+              if (!(name in timedOut)) { timedOut[name] = 1; failures[name]++ }
+              next
+            }
+            { running = 0 }
+            # The line that ends the output of a package.
+            /^(ok|FAIL) *\t/ {
+              if ($1 == "FAIL") {
+                named = 0
+                for (name in failures) { print name "\t" $2 "\t" failures[name]; named = 1 }
+                if (!named) print "-\t" $2 "\t1"
+              }
+              split("", failures)
+              split("", timedOut)
+            }
+          ' "$RUNNER_TEMP/stress.txt" | sort > "$RUNNER_TEMP/failed-${{ matrix.part }}.tsv"
+      - name: Keep the names of the tests that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-${{ matrix.part }}
+          path: ${{ runner.temp }}/failed-${{ matrix.part }}.tsv
+          retention-days: 7
       - name: Keep the output of the tests
         if: failure()
         uses: actions/upload-artifact@v4
@@ -144,3 +184,117 @@ jobs:
             ${{ runner.temp }}/harness
             ${{ runner.temp }}/recovery
           if-no-files-found: ignore
+
+  # report runs after a round with a job that did not pass. It opens one bug
+  # issue for the tests that failed, with a link to the run. A test that has
+  # an open issue gets a comment on that issue instead. The open issue of a
+  # test is one that this job opened for it, or one whose title has the name
+  # of the test. When a call to GitHub fails, the job fails. Only this job can
+  # write issues.
+  report:
+    needs: stress
+    # The condition holds after a job that failed and after a job that ran
+    # out of time, but not in a run that a person cancelled.
+    if: ${{ !cancelled() && needs.stress.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # To find the jobs of the run that did not pass.
+      actions: read
+      issues: write
+    steps:
+      - name: Get the names of the tests that failed
+        uses: actions/download-artifact@v4
+        with:
+          pattern: failed-*
+          path: ${{ runner.temp }}/failed
+          merge-multiple: true
+      - name: Open an issue, or add a comment to the open issue of each test
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: the stress run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }} of `${{ github.ref_name }}` at ${{ github.sha }}
+        run: |
+          dir="$RUNNER_TEMP/report"
+          mkdir -p "$dir"
+          # rows has a line for each failure: the key of its issue, the test,
+          # the package, the part, and the number of failed runs. The key is
+          # the name of the test. It is the package when no test of the
+          # package failed, and the name of the job when no package of the
+          # part failed, as when the job ran out of time.
+          gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --paginate \
+            --jq '.jobs[] | select(.name | startswith("stress (")) | select(.conclusion != "success") | .name' |
+            while IFS= read -r job; do
+              part=${job#"stress ("}
+              part=${part%")"}
+              failed="$RUNNER_TEMP/failed/failed-$part.tsv"
+              if [ -s "$failed" ]; then
+                awk -F '\t' -v OFS='\t' -v part="$part" '{ print ($1 == "-" ? $2 : $1), $1, $2, part, $3 }' "$failed"
+              else
+                printf '%s\t-\t-\t%s\t1\n' "$job" "$part"
+              fi
+            done > "$dir/rows"
+          if [ ! -s "$dir/rows" ]; then
+            echo 'the jobs stress did not pass, and the run has no job named "stress (<part>)" that did not pass'
+            exit 1
+          fi
+          # issues has a line for each open issue: its number, its title, and
+          # the key of each test that this job wrote in it.
+          gh issue list --state open --limit 1000 --json number,title,body \
+            --jq '.[] | [.number, .title] + [(.body // "") | scan("<!-- stress-failure: (.+?) -->") | .[0]] | @tsv' > "$dir/issues"
+          # plan has each line of rows after the number of the open issue of
+          # its key, or after "new". A key in the marks of an issue comes
+          # before a name in a title.
+          awk -F '\t' -v OFS='\t' '
+            FILENAME == ARGV[1] {
+              for (i = 3; i <= NF; i++) if (!($i in marked)) marked[$i] = $1
+              n = split($2, words, /[^A-Za-z0-9_]+/)
+              for (i = 1; i <= n; i++) if (words[i] ~ /^Test/ && !(words[i] in titled)) titled[words[i]] = $1
+              next
+            }
+            { print ($1 in marked ? marked[$1] : $1 in titled ? titled[$1] : "new"), $0 }
+          ' "$dir/issues" "$dir/rows" > "$dir/plan"
+          # table writes the table of the lines of plan for the issue $1.
+          table() {
+            printf '| Test | Package | Part | Failed runs |\n| --- | --- | --- | --- |\n'
+            awk -F '\t' -v issue="$1" '
+              function code(s) { return s == "-" ? s : "`" s "`" }
+              $1 == issue { printf "| %s | %s | %s | %s |\n", code($3), code($4), $5, $6 }
+            ' "$dir/plan"
+          }
+          for issue in $(awk -F '\t' '$1 != "new" { print $1 }' "$dir/plan" | sort -un); do
+            { printf '%s failed again:\n\n' "${RUN^}"; table "$issue"; } > "$dir/comment"
+            gh issue comment "$issue" --body-file "$dir/comment"
+          done
+          keys=$(awk -F '\t' '$1 == "new" && !seen[$2]++ { print $2 }' "$dir/plan")
+          if [ -z "$keys" ]; then
+            exit 0
+          fi
+          # The title names a test, when one failed.
+          first=$(grep -m 1 '^Test' <<< "$keys" || head -n 1 <<< "$keys")
+          more=$(( $(wc -l <<< "$keys") - 1 ))
+          title="$first fails in the stress run"
+          if [ "$more" -gt 0 ]; then
+            title="$first and $more more fail in the stress run"
+          fi
+          {
+            printf '%s failed. The output of each part that failed is an artifact of the run.\n\n' "${RUN^}"
+            table new
+            if awk -F '\t' '$1 == "new" && $3 == "-" { found = 1 } END { exit !found }' "$dir/plan"; then
+              printf '\nA line with no test is a package that failed with no failed test, or a part that failed with no failed package.\n'
+            fi
+            printf '\nClosing condition: `main` has a fix of the cause of each failure, and a later stress run of `main` has no failure of these tests.\n\n'
+            # The marks give the keys of the issue to a later run of this job.
+            while IFS= read -r key; do
+              printf '<!-- stress-failure: %s -->\n' "$key"
+            done <<< "$keys"
+          } > "$dir/issue"
+          # A bug issue has the GitHub milestone of the current milestone,
+          # which is the one open GitHub milestone. With none open, or more
+          # than one, a person chooses it.
+          milestones=$(gh api "repos/$GH_REPO/milestones?state=open" --jq '.[].title')
+          milestone=()
+          if [ -n "$milestones" ] && [ "$(wc -l <<< "$milestones")" -eq 1 ]; then
+            milestone=(--milestone "$milestones")
+          fi
+          gh issue create --title "$title" --body-file "$dir/issue" --label bug --label needs-decision "${milestone[@]}"

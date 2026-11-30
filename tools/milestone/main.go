@@ -111,9 +111,28 @@ type tests struct {
 // argv returns the command of the run. The command has -count=1, so that "go
 // test" runs each test, and gives no result from its cache. A result from the
 // cache is the result of an earlier tree when a test has an input that "go
-// test" does not see, such as a binary that the test builds.
+// test" does not see, such as a binary that the test builds. The command also
+// has -shuffle=on, so that each test binary runs its tests in a random order.
+// The test binary writes the seed of the order to the output of its package.
 func (t tests) argv() []string {
-	argv := []string{"go", "test", "-json", "-count=1"}
+	return t.command(true, "on")
+}
+
+// repeat returns the command that runs the tests of the package pkg of the
+// run again, in the order that seed gives, with the output for a person.
+func (t tests) repeat(pkg, seed string) string {
+	t.packages = []string{pkg}
+	return strings.Join(t.command(false, seed), " ")
+}
+
+// command returns the command of the run, with the output of go test -json
+// when jsonOutput is true, and with shuffle as the value of -shuffle.
+func (t tests) command(jsonOutput bool, shuffle string) []string {
+	argv := []string{"go", "test"}
+	if jsonOutput {
+		argv = append(argv, "-json")
+	}
+	argv = append(argv, "-count=1", "-shuffle="+shuffle)
 	if t.tags != "" {
 		argv = append(argv, "-tags", t.tags)
 	}
@@ -488,7 +507,7 @@ func (r *runner) runStep(m int, s step) error {
 	}
 	if err != nil {
 		if s.tests != nil {
-			return fmt.Errorf("milestone %d condition %q failed: %w%s", m, s.name, err, failedTests(r.resultsFile(s.group)))
+			return fmt.Errorf("milestone %d condition %q failed: %w%s", m, s.name, err, failedTests(r.resultsFile(s.group), *s.tests))
 		}
 		return fmt.Errorf("milestone %d condition %q failed: %w", m, s.name, err)
 	}
@@ -746,21 +765,42 @@ func tooSlow(limit float64, slow []slowTest) func(*testResults) []string {
 }
 
 // failedTests returns the output of the tests and of the packages that
-// failed in the file of the results at path, for the message of the error. It
+// failed in the file of the results of the run at path, for the message of
+// the error. After the output of a package with the seed of the order of its
+// tests, a line gives the command that runs them again in that order. It
 // returns "" when it cannot read the file.
-func failedTests(path string) string {
+func failedTests(path string, run tests) string {
 	r, err := readTestResults(path)
 	if err != nil {
 		return ""
 	}
-	var b strings.Builder
+	var failed []testID
 	for id, outcome := range r.outcome {
-		if outcome != "fail" {
-			continue
+		if outcome == "fail" {
+			failed = append(failed, id)
 		}
+	}
+	slices.SortFunc(failed, func(a, b testID) int { return strings.Compare(a.String(), b.String()) })
+	var b strings.Builder
+	for _, id := range failed {
 		fmt.Fprintf(&b, "\n--- FAIL: %s\n%s", id, strings.Join(r.output[id], ""))
+		if seed := shuffleSeed(r.output[id]); id.name == "" && seed != "" {
+			fmt.Fprintf(&b, "to run the tests of %s again in the same order: %s\n", id.pkg, run.repeat(id.pkg, seed))
+		}
 	}
 	return b.String()
+}
+
+// shuffleSeed returns the seed of the order of the tests in output, the output
+// of a package. The test binary writes the seed on a line of its own when
+// -shuffle is on. shuffleSeed returns "" when output has no such line.
+func shuffleSeed(output []string) string {
+	for _, line := range output {
+		if seed, ok := strings.CutPrefix(strings.TrimSpace(line), "-test.shuffle "); ok {
+			return seed
+		}
+	}
+	return ""
 }
 
 // requireCleanTree fails when tracked or untracked files differ from HEAD.
