@@ -108,6 +108,10 @@ func (x *extraction) serverFlagNames() (map[string]bool, bool) {
 // the root.
 const exitCodesFile = "defs/serverexitcodes.txtpb"
 
+// GoRuntime is the attribute of an exit code that the Go runtime sets. No
+// code of the server uses it.
+var GoRuntime = Attr{"set_by", "go_runtime"}
+
 // exitCodeList adds each exit code of the definition file.
 func exitCodeList(x *extraction) {
 	var list defsv1.ServerExitCodeList
@@ -117,7 +121,11 @@ func exitCodeList(x *extraction) {
 	}
 	for _, c := range list.GetExitCodes() {
 		code := strconv.FormatUint(uint64(c.GetCode()), 10)
-		x.addDefAt(exitCodesFile, lines, "code: "+code, "server_exit_code", code)
+		var attrs []Attr
+		if c.GetGoRuntime() {
+			attrs = append(attrs, GoRuntime)
+		}
+		x.addDefAt(exitCodesFile, lines, "code: "+code, "server_exit_code", code, attrs...)
 	}
 }
 

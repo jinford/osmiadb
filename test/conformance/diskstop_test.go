@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,4 +121,42 @@ func TestStopsWithWriteFailedWhenTheCheckpointAtTheStopCannotBeWritten(t *testin
 	if want := wantDigest(t, entries); lsn != n || got != want {
 		t.Errorf("after the next stop, the checkpoint is at LSN %d with the state digest %s, want LSN %d and %s", lsn, got, n, want)
 	}
+}
+
+// A sync on the disk that does not return stops the server with
+// write_stalled. The disk fault makes each sync block for ever, and the clock
+// fault makes the limit pass at once. The server stalls when it makes the WAL
+// in the new data directory.
+func TestStopsWithWriteStalledWhenASyncDoesNotReturn(t *testing.T) {
+	parallel(t)
+	ln, path := listenControl(t)
+	p := startOsmiaTest(t, []string{"--listen", listenAnyPort, "--data-dir", t.TempDir()}, []string{controlEnv + "=" + path})
+	conn := acceptFrom(t, ln, p)
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	r := bufio.NewScanner(conn)
+	for _, req := range []string{
+		`{"op":"fault","kind":"disk","name":"stall","on":true}`,
+		`{"op":"fault","kind":"clock","name":"disk_stall","on":true}`,
+		`{"op":"resume"}`,
+	} {
+		if _, err := conn.Write([]byte(req + "\n")); err != nil {
+			t.Fatalf("send %s: %v", req, err)
+		}
+		if !r.Scan() {
+			t.Fatalf("no response to %s: %v", req, r.Err())
+		}
+		if r.Text() != "{}" {
+			t.Fatalf("the response to %s is %s, want {}", req, r.Text())
+		}
+	}
+	wantStopLine(t, p, "write_stalled")
+	if t.Failed() {
+		return
+	}
+	t.Logf("covers event write_stalled")
+	t.Logf("covers server_exit_code 1")
 }

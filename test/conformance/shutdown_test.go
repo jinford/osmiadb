@@ -115,10 +115,10 @@ func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := startOsmia(t, tc.args, nil)
-			if code := p.wait(t); code != 2 {
-				t.Errorf("osmia exited with %d, want 2", code)
+			if code := p.wait(t); code != 3 {
+				t.Errorf("osmia exited with %d, want 3", code)
 			} else {
-				t.Logf("covers server_exit_code 2")
+				t.Logf("covers server_exit_code 3")
 			}
 			lines := p.logLines()
 			if len(lines) != 1 {
@@ -198,5 +198,129 @@ func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
 	}
 	if connects(t, addr) {
 		t.Errorf("%s accepts connections after osmia stopped", addr)
+	}
+}
+
+// The server leaves SIGQUIT to the Go runtime. The runtime writes the stacks
+// of the goroutines to stderr, and ends the process with the exit code 2. The
+// server does not stop in order, so it writes no line of server_stopping.
+func TestShutdownLeavesSIGQUITToTheGoRuntime(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	if err := s.p.proc.Signal(syscall.SIGQUIT); err != nil {
+		t.Fatalf("send SIGQUIT to osmia: %v", err)
+	}
+	if code := s.p.wait(t); code != 2 {
+		t.Fatalf("osmia exited with %d after SIGQUIT, want 2", code)
+	}
+	t.Logf("covers server_exit_code 2")
+	if lines := s.p.stderrLines(); len(lines) == 0 || lines[0].text != "SIGQUIT: quit" {
+		t.Errorf("osmia wrote %q to stderr after SIGQUIT, want the stacks of the Go runtime", lines)
+	}
+	for _, l := range s.p.logLines() {
+		if e := l.fields["event"]; e == "server_stopping" || e == "server_stopped" {
+			t.Errorf("osmia wrote the line of %v after SIGQUIT: %s", e, l.text)
+		}
+	}
+}
+
+// holdBodyRequest sends the head of a request to the server at addr, and waits
+// for the answer 100. The request then stays in progress until the test
+// sends its body on the connection.
+func holdBodyRequest(t *testing.T, addr string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	var d net.Dialer
+	held, err := d.DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatalf("connect to %s: %v", addr, err)
+	}
+	t.Cleanup(func() {
+		if err := held.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := held.Write([]byte(shutdownHeldRequest)); err != nil {
+		t.Fatalf("send the head of a request: %v", err)
+	}
+	br := bufio.NewReader(held)
+	res, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read the answer to the head of the request: %v", err)
+	}
+	if res.StatusCode != http.StatusContinue {
+		t.Fatalf("the answer to the head of the request is %d, want 100", res.StatusCode)
+	}
+	return held, br
+}
+
+// SIGINT stops the server as SIGTERM does: the server waits for the request
+// in progress, and exits with 0.
+func TestShutdownTreatsSIGINTAsSIGTERM(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	held, br := holdBodyRequest(t, s.addr)
+	if err := s.p.proc.Signal(syscall.SIGINT); err != nil {
+		t.Fatalf("send SIGINT to osmia: %v", err)
+	}
+	s.p.await(t, "the log line of server_stopping", func(lines []outputLine) bool {
+		return slices.ContainsFunc(lines, eventLine("server_stopping"))
+	})
+	select {
+	case <-s.p.exited:
+		t.Fatalf("osmia exited with %d before the request in progress ended", s.p.wait(t))
+	default:
+	}
+	if _, err := held.Write([]byte("{}")); err != nil {
+		t.Fatalf("send the body of the request: %v", err)
+	}
+	res, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatalf("read the response of the request in progress: %v", err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	if code := s.p.wait(t); code != 0 {
+		t.Errorf("osmia exited with %d after SIGINT, want 0", code)
+	}
+	t.Logf("covers server_exit_code 0")
+	if !slices.ContainsFunc(s.p.logLines(), eventLine("server_stopped")) {
+		t.Errorf("osmia wrote no line of server_stopped after SIGINT: %q", s.p.logLines())
+	}
+}
+
+// A second SIGTERM or SIGINT during the stop ends the process at once, by
+// that signal. The server does not wait for the request in progress.
+func TestShutdownEndsAtOnceOnASecondSignal(t *testing.T) {
+	parallel(t)
+	for _, c := range []struct{ first, second syscall.Signal }{
+		{syscall.SIGTERM, syscall.SIGTERM},
+		{syscall.SIGINT, syscall.SIGINT},
+		{syscall.SIGTERM, syscall.SIGINT},
+	} {
+		t.Run(c.first.String()+" then "+c.second.String(), func(t *testing.T) {
+			s := startServer(t)
+			_, br := holdBodyRequest(t, s.addr)
+			if err := s.p.proc.Signal(c.first); err != nil {
+				t.Fatalf("send %v to osmia: %v", c.first, err)
+			}
+			s.p.await(t, "the log line of server_stopping", func(lines []outputLine) bool {
+				return slices.ContainsFunc(lines, eventLine("server_stopping"))
+			})
+			if err := s.p.proc.Signal(c.second); err != nil {
+				t.Fatalf("send %v to osmia: %v", c.second, err)
+			}
+			<-s.p.exited
+			ws, ok := s.p.state.Sys().(syscall.WaitStatus)
+			if !ok || !ws.Signaled() || ws.Signal() != c.second {
+				t.Fatalf("osmia ended with %v after a second signal, want the end by %v", s.p.state, c.second)
+			}
+			if res, err := http.ReadResponse(br, nil); err == nil {
+				t.Errorf("the request in progress got the response %d, want a closed connection", res.StatusCode)
+			}
+			if slices.ContainsFunc(s.p.logLines(), eventLine("server_stopped")) {
+				t.Errorf("osmia wrote the line of server_stopped after a second signal: %q", s.p.logLines())
+			}
+		})
 	}
 }

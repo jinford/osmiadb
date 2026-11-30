@@ -19,7 +19,6 @@ import (
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Deps is what the server needs from the process.
@@ -70,7 +69,10 @@ func Run(ctx context.Context, d Deps) error {
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 	stallStartup()
-	store, err := openStorage(ctx, vfs.OS{}, d.Config, d.Halt)
+	fsys := disk(d.Halt)
+	// The storage writes nothing after Run returns.
+	defer fsys.Close()
+	store, err := openStorage(ctx, fsys, d.Config, d.Halt)
 	if err != nil {
 		if cerr := closeHTTP(hs, served, d.Config.Listen); cerr != nil {
 			err = errors.Join(err, cerr)

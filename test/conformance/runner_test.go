@@ -92,8 +92,8 @@ func TestRunnerStartsOsmia(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := start(t, []string{badFlag}, nil)
-			if code := p.wait(t); code != 2 {
-				t.Errorf("osmia with an unknown flag exited with %d, want 2", code)
+			if code := p.wait(t); code != 3 {
+				t.Errorf("osmia with an unknown flag exited with %d, want 3", code)
 			}
 			lines := p.logLines()
 			if len(lines) != 1 || lines[0].fields["event"] != "startup_failed" {

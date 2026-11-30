@@ -95,6 +95,7 @@ func (s *state) serving(ctx context.Context, addr string) {
 	if s.d.Config.InMemory {
 		s.d.Logger.Log(ctx, events.InMemoryMode())
 	}
+	//msgcheck:allow the version, the address of the node, and the settings and their values are what the rule allows in a log line
 	s.d.Logger.Log(ctx, events.ServerStarted(version.String(), addr, s.d.Config.Settings()))
 	s.started.Store(true)
 	if testport.Enabled && testport.Defect(defectServeTwice) {

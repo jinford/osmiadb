@@ -14,7 +14,7 @@ events {
   name: "server_stopping"
   level: LEVEL_INFO
   message: "server stopping"
-  description: "The server received `SIGTERM` and began to stop"
+  description: "The server received `SIGTERM` or `SIGINT` and began to stop"
 }
 events {
   name: "server_stopped"
@@ -55,6 +55,13 @@ events {
   message: "write could not be made durable"
   description: "The server could not make a write durable on the disk. After this line, the server stops"
   fields { name: "error" type: TYPE_STRING note: "what failed, where, and why" }
+}
+events {
+  name: "write_stalled"
+  level: LEVEL_ERROR
+  message: "write or sync did not return"
+  description: "A write or an `fsync` on the disk did not return within the time limit. After this line, the server stops"
+  fields { name: "error" type: TYPE_STRING note: "the call, the file, and the time limit" }
 }
 events {
   name: "bug_detected"
