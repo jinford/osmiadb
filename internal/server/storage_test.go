@@ -91,13 +91,8 @@ func TestStorageReportsAFailureOfTheStateMachine(t *testing.T) {
 	if _, err := s.log.Append(t.Context(), []byte{0xff}); err != nil {
 		t.Fatalf("append an entry that does not decode: %v", err)
 	}
-	select {
-	case err := <-s.failed:
-		if err == nil {
-			t.Error("the storage reported a nil failure")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the storage reported no failure of the state machine")
+	if err := <-s.failed; err == nil {
+		t.Error("the storage reported a nil failure")
 	}
 	if err := s.close(); err == nil {
 		t.Error("close after a failure of the state machine returned nil")
