@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/loglayer/mem"
 	"github.com/jinford/osmiadb/internal/loglayer/wal"
 	"github.com/jinford/osmiadb/internal/statemachine"
@@ -99,9 +99,6 @@ func (ll logLayer) openLog(t *testing.T) loglayer.Log {
 	return l
 }
 
-// waitLimit is the longest time that a test waits for the Log Layer.
-const waitLimit = 30 * time.Second
-
 func payload(i int) []byte { return fmt.Appendf(nil, "entry %d", i) }
 
 func mustAppend(t *testing.T, l loglayer.Log, data []byte) statemachine.LSN {
@@ -176,7 +173,6 @@ type recorder struct {
 	failAt statemachine.LSN
 
 	mu      sync.Mutex
-	changed chan struct{}
 	applied statemachine.LSN
 	events  []event
 }
@@ -187,7 +183,7 @@ var errApply = errors.New("the recorder fails the entry on purpose")
 // newRecorder returns a recorder whose state has the entries up to LSN
 // applied.
 func newRecorder(t *testing.T, l loglayer.Log, applied statemachine.LSN) *recorder {
-	return &recorder{t: t, log: l, applied: applied, changed: make(chan struct{})}
+	return &recorder{t: t, log: l, applied: applied}
 }
 
 func (r *recorder) AppliedLSN() statemachine.LSN {
@@ -201,7 +197,6 @@ func (r *recorder) Restore(s statemachine.Snapshot) error {
 	defer r.mu.Unlock()
 	r.events = append(r.events, restored(s.LSN, bytes.Clone(s.Data)))
 	r.applied = s.LSN
-	r.notify()
 	return nil
 }
 
@@ -223,13 +218,7 @@ func (r *recorder) Apply(lsn statemachine.LSN, data []byte) error {
 	}
 	r.events = append(r.events, applied(lsn, bytes.Clone(data)))
 	r.applied = lsn
-	r.notify()
 	return nil
-}
-
-func (r *recorder) notify() {
-	close(r.changed)
-	r.changed = make(chan struct{})
 }
 
 // calls returns the events so far.
@@ -240,30 +229,15 @@ func (r *recorder) calls() []event {
 }
 
 // run is one call of Run in its own goroutine.
-type run struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
-	stop   func() error
-}
+type run struct{ *logtest.Run }
 
-// start calls l.Run(ctx, r) in a new goroutine. Call stop to end it. The
-// test ends it at its end, when it did not stop it.
-func start(t *testing.T, l loglayer.Log, r *recorder) *run {
+// start calls l.Run(ctx, r) in a new goroutine. The test ends the call at
+// its end, when it did not stop it.
+func start(t *testing.T, l loglayer.Log, r *recorder) run {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	ru := &run{cancel: cancel, done: make(chan struct{})}
-	go func() {
-		defer close(ru.done)
-		ru.err = l.Run(ctx, r)
-	}()
-	ru.stop = sync.OnceValue(func() error {
-		cancel()
-		<-ru.done
-		return ru.err
-	})
+	ru := run{logtest.Start(t.Context(), l, r)}
 	t.Cleanup(func() {
-		if err := ru.stop(); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, loglayer.ErrClosed) {
+		if err := ru.Stop(); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, loglayer.ErrClosed) {
 			t.Errorf("Run: %v", err)
 		}
 	})
@@ -272,48 +246,19 @@ func start(t *testing.T, l loglayer.Log, r *recorder) *run {
 
 // stopCanceled stops the run, and fails the test unless Run returned the
 // error of its context.
-func (ru *run) stopCanceled(t *testing.T) {
+func (ru run) stopCanceled(t *testing.T) {
 	t.Helper()
-	if err := ru.stop(); !errors.Is(err, context.Canceled) {
+	if err := ru.Stop(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run returned %v after its context ended, want %v", err, context.Canceled)
 	}
 }
 
-// returned waits until Run returns by itself, and returns its error. It
-// fails the test after waitLimit.
-func (ru *run) returned(t *testing.T) error {
+// wait waits until the state machine of the run has the entries up to LSN
+// lsn. It fails the test when Run returns before that, or after 30 seconds.
+func (ru run) wait(t *testing.T, lsn statemachine.LSN) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
-	defer cancel()
-	select {
-	case <-ru.done:
-		return ru.err
-	case <-ctx.Done():
-		t.Fatalf("Run did not return after %s", waitLimit)
-		return nil
-	}
-}
-
-// wait waits until the recorder has the entries up to LSN lsn. It fails the
-// test when Run returns first, or after waitLimit.
-func (r *recorder) wait(t *testing.T, ru *run, lsn statemachine.LSN) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
-	defer cancel()
-	for {
-		r.mu.Lock()
-		got, changed := r.applied, r.changed
-		r.mu.Unlock()
-		if got >= lsn {
-			return
-		}
-		select {
-		case <-changed:
-		case <-ru.done:
-			t.Fatalf("Run returned %v before the state machine got the entry at LSN %d; it has the entries up to LSN %d", ru.err, lsn, got)
-		case <-ctx.Done():
-			t.Fatalf("the state machine has the entries up to LSN %d after %s, want up to LSN %d", got, waitLimit, lsn)
-		}
+	if err := ru.WaitApplied(t.Context(), lsn); err != nil {
+		t.Fatal(err)
 	}
 }
 

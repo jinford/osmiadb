@@ -7,19 +7,16 @@ package recovery_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
-
-// waitLimit is the longest time that a test waits for the Log Layer.
-const waitLimit = 30 * time.Second
 
 // t0 is the leader time of the first entry.
 var t0 = time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
@@ -67,59 +64,27 @@ func appendCommitted(t testing.TB, l loglayer.Log, entries ...[]byte) {
 	}
 }
 
-// errPastTarget is the error of tracked for an entry after its target.
-var errPastTarget = errors.New("the entry is after the target of the run")
-
-// tracked is a Machine that the Log Layer runs. It records the snapshots
-// that it restores, stops the run when it reaches its target LSN, and refuses
-// the entries after the target.
-type tracked struct {
-	m *statemachine.Machine
-	// stop ends the context of the run.
-	stop func()
+// restoring passes the calls of the Log Layer to its Machine, and records the
+// snapshots that the Machine restores.
+type restoring struct {
+	*statemachine.Machine
 
 	mu       sync.Mutex
-	target   statemachine.LSN
-	reached  bool
 	restored []statemachine.LSN
 }
 
-func (s *tracked) AppliedLSN() statemachine.LSN { return s.m.AppliedLSN() }
-
-func (s *tracked) Restore(snap statemachine.Snapshot) error {
-	if err := s.m.Restore(snap); err != nil {
+func (s *restoring) Restore(snap statemachine.Snapshot) error {
+	if err := s.Machine.Restore(snap); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.restored = append(s.restored, snap.LSN)
-	s.mu.Unlock()
-	s.check()
-	return nil
-}
-
-func (s *tracked) Apply(lsn statemachine.LSN, data []byte) error {
-	if lsn > s.target {
-		return errPastTarget
-	}
-	if err := s.m.Apply(lsn, data); err != nil {
-		return err
-	}
-	s.check()
-	return nil
-}
-
-// check records that the Machine reached the target, and stops the run.
-func (s *tracked) check() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.reached && s.m.AppliedLSN() >= s.target {
-		s.reached = true
-		s.stop()
-	}
+	s.restored = append(s.restored, snap.LSN)
+	return nil
 }
 
-// runTo runs l on m until m has the entries up to target, and returns the
-// LSNs of the snapshots that m restored.
+// runTo runs l on m until m has the entries up to target, and no entry after
+// it. It returns the LSNs of the snapshots that m restored.
 func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target statemachine.LSN) []statemachine.LSN {
 	t.Helper()
 	restored, err := tryRunTo(t.Context(), l, m, target)
@@ -130,29 +95,14 @@ func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target statema
 }
 
 // tryRunTo is runTo that returns its error.
-//
-// It decides only after Run returned. Run can pass the entry after the target
-// before it sees the end of its context, and then it returns errPastTarget.
-// Whether the Machine reached the target tells that case from a Run that
-// stopped too early.
 func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, target statemachine.LSN) ([]statemachine.LSN, error) {
-	if m.AppliedLSN() >= target {
-		return nil, nil
+	s := &restoring{Machine: m}
+	if err := logtest.RunTo(ctx, l, s, target); err != nil {
+		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, waitLimit)
-	defer cancel()
-	s := &tracked{m: m, stop: cancel, target: target}
-	err := l.Run(ctx, s)
 	s.mu.Lock()
-	reached, restored := s.reached, s.restored
-	s.mu.Unlock()
-	if !reached {
-		return nil, fmt.Errorf("Run returned before the state machine reached LSN %d; it has the entries up to LSN %d: %w", target, m.AppliedLSN(), err)
-	}
-	if !errors.Is(err, context.Canceled) && !errors.Is(err, errPastTarget) {
-		return nil, fmt.Errorf("Run returned after the state machine reached LSN %d: %w", target, err)
-	}
-	return restored, nil
+	defer s.mu.Unlock()
+	return s.restored, nil
 }
 
 // openMachine opens the Machine in dir on disk.
