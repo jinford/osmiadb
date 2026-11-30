@@ -32,24 +32,19 @@ func TestFlagsTakeAValueInBothForms(t *testing.T) {
 // A bool flag is --name, --name=true, or --name=false. --name alone is true.
 // The flag does not take its value as the next argument.
 func TestFlagsBoolForms(t *testing.T) {
-	for _, flag := range []string{"--in-memory", "--in-memory=true"} {
+	for flag, want := range map[string]bool{"--in-memory": true, "--in-memory=true": true, "--in-memory=false": false} {
 		t.Run(flag, func(t *testing.T) {
 			addr := freeAddress(t)
 			lines := configServer(t, []string{flag, "--listen", addr}, nil, addr)
 			if !slices.ContainsFunc(lines, func(l outputLine) bool {
 				settings, _ := l.fields["settings"].(map[string]any)
-				return l.fields["event"] == "server_started" && settings["in_memory"] == true
+				return l.fields["event"] == "server_started" && settings["in_memory"] == want
 			}) {
-				t.Errorf("no line of server_started with the setting in_memory true: %q", lines)
+				t.Errorf("no line of server_started with the setting in_memory %t: %q", want, lines)
 			}
 			t.Logf("covers server_flag --in-memory")
 		})
 	}
-	// --in-memory=false is a valid form. The server does not start, because it
-	// has no storage on disk, and the startup line is never written.
-	t.Run("--in-memory=false", func(t *testing.T) {
-		configRefused(t, []string{"--in-memory=false", "--listen", freeAddress(t)}, nil)
-	})
 	for _, args := range [][]string{
 		{"--in-memory", "true", "--listen"},
 		{"--in-memory=True", "--listen"},

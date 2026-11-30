@@ -11,7 +11,7 @@ import (
 // implementedFlags are the flags whose features the server implements. A
 // setting of any other flag makes the server not start, because the server
 // would ignore it.
-var implementedFlags = []serverflags.Item{serverflags.Config, serverflags.Listen, serverflags.LogLevel, serverflags.InMemory}
+var implementedFlags = []serverflags.Item{serverflags.Config, serverflags.DataDir, serverflags.Listen, serverflags.LogLevel, serverflags.InMemory}
 
 // implemented reports whether the server implements the feature of the flag.
 func implemented(it serverflags.Item) bool {
