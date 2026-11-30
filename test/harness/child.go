@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"bufio"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -10,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/jinford/osmiadb/internal/halt"
 	"github.com/jinford/osmiadb/internal/logging"
@@ -58,11 +58,29 @@ func runLife(path string) error {
 	}
 	ctx := context.Background()
 	rec := &recorder{}
+	// The files of the history and of the trace get each line with one
+	// write as the life runs, so that they have every line when SIGKILL ends
+	// the process.
+	var files []*os.File
+	if spec.Load {
+		f, err := os.Create(spec.History)
+		if err != nil {
+			return fmt.Errorf("make the file of the history: %w", err)
+		}
+		rec.sink = f
+		files = append(files, f)
+	}
+	trace, err := os.Create(spec.Trace)
+	if err != nil {
+		return fmt.Errorf("make the file of the trace of the disk: %w", err)
+	}
+	files = append(files, trace)
+	t := &tracer{out: trace, kill: killSelf}
 	h := halt.New(logging.New(os.Stdout, slog.LevelDebug), func(code int) {
 		// The history keeps every operation that can reach the WAL before
 		// the process ends: an operation records its start before it
 		// appends its entry, and no operation starts after the freeze.
-		if err := writeLifeHistory(spec, rec.freeze()); err != nil {
+		if err := errors.Join(rec.freeze(), t.failed()); err != nil {
 			failChild(fmt.Errorf("after the stop: %w", err))
 		}
 		os.Exit(code)
@@ -70,6 +88,11 @@ func runLife(path string) error {
 	disk, err := faultDisk(vfs.OS{}, spec.Disk)
 	if err != nil {
 		return err
+	}
+	disk = traceDisk{FS: disk, t: t}
+	var kill *killer
+	if spec.Load && spec.Kill != nil {
+		kill = startKill(*spec.Kill, t, rec)
 	}
 	w, err := wal.Open(disk, spec.Data, wal.Options{})
 	if err != nil {
@@ -95,8 +118,17 @@ func runLife(path string) error {
 	if err := l.Close(); err != nil {
 		return fmt.Errorf("close the WAL: %w", err)
 	}
-	if err := writeLifeHistory(spec, rec.history()); err != nil {
-		return err
+	errs := []error{rec.err(), t.failed()}
+	for _, f := range files {
+		errs = append(errs, f.Close())
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("write the history and the trace of the life: %w", err)
+	}
+	if kill != nil {
+		// A life with a kill does not end by itself. The kill lands at its
+		// time, or now when the life did not reach its point.
+		kill.wait()
 	}
 	b, err = json.Marshal(out, jsontext.WithIndent("  "))
 	if err != nil {
@@ -108,21 +140,61 @@ func runLife(path string) error {
 	return nil
 }
 
-// writeLifeHistory writes the history h to the file of the history, for a
-// life with Load.
-func writeLifeHistory(spec childSpec, h []Event) error {
-	if !spec.Load {
-		return nil
-	}
-	return writeFile(spec.History, func(w *bufio.Writer) error { return WriteHistory(w, h) })
+// freeze stops the recording, and returns the first error of a write to
+// the sink. Each later start and end waits until the process ends. A child
+// process calls it just before it ends.
+func (r *recorder) freeze() error {
+	r.mu.Lock()
+	return r.sinkErr
 }
 
-// freeze stops the recording, and returns the events. Each later start and
-// end waits until the process ends. A child process calls it just before it
-// ends.
-func (r *recorder) freeze() []Event {
-	r.mu.Lock()
-	return append([]Event(nil), r.events...)
+// killSelf ends the process with SIGKILL, as the operating system or an
+// operator ends a server. It does not return.
+func killSelf() {
+	if err := sigkill(); err != nil {
+		failChild(fmt.Errorf("kill the process with SIGKILL: %w", err))
+	}
+	select {}
+}
+
+// killer kills the process at the point of a Kill.
+type killer struct {
+	// timed says that the kill is at a time.
+	timed bool
+}
+
+// startKill starts the kill k. A kill at a time starts its time now. A kill
+// at the sync of a frame waits in t, and a kill at an event of the history
+// in rec.
+func startKill(k childKill, t *tracer, rec *recorder) *killer {
+	switch {
+	case k.FrameSync > 0:
+		t.mu.Lock()
+		t.killAt = k.FrameSync
+		t.mu.Unlock()
+		return &killer{}
+	case k.Events > 0:
+		rec.mu.Lock()
+		rec.killAt, rec.kill = k.Events, killSelf
+		rec.mu.Unlock()
+		return &killer{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(k.After))
+	go func() {
+		<-ctx.Done()
+		cancel()
+		killSelf()
+	}()
+	return &killer{timed: true}
+}
+
+// wait waits for a kill at a time, and kills the process at once for a kill
+// at a point that the life did not reach. It does not return.
+func (kl *killer) wait() {
+	if !kl.timed {
+		killSelf()
+	}
+	select {}
 }
 
 // stateMachines opens the State Machines of a life: on new layers in memory,
@@ -207,7 +279,7 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stat
 			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
 		}
 	}()
-	live := &liveMachine{m: lm.Machine}
+	live := &liveMachine{m: lm.Machine, every: spec.Checkpoint}
 	liveRun := startRun(ctx, l, live)
 	ld := newLeader(l, newSeedClock(spec.Seed), rec)
 	plan := newLoad(spec.Seed)
@@ -316,12 +388,35 @@ func fileSizes(dir string) (map[string]int64, error) {
 }
 
 // readLife reads back every committed entry of l, and applies the entries to
-// a new State Machine, as a server does when it starts. A refused entry stops
-// the process, because the Run of l then fails.
-func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ *lifeRecord, err error) {
-	m, err := machines.open(ctx)
+// a new State Machine in memory: the replay from the empty state. A life
+// whose State Machine keeps its layers on the disk then starts it, as a
+// server does when it starts: the State Machine opens its layers at their
+// last checkpoint, and l passes it the entries after the checkpoint. A
+// refused entry stops the process, because the Run of l then fails.
+func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (*lifeRecord, error) {
+	r, state, layers, err := replayLife(ctx, l, stateMachines{h: machines.h})
 	if err != nil {
 		return nil, err
+	}
+	out := &lifeRecord{Commits: r.commits, Replay: &Replay{Path: PathEmpty, State: state}, Layers: &layers}
+	if machines.dir == "" {
+		return out, nil
+	}
+	r, state, layers, err = replayLife(ctx, l, machines)
+	if err != nil {
+		return nil, err
+	}
+	out.Checkpoint = &Replay{Path: PathCheckpoint, From: r.from, State: state}
+	out.CheckpointLayers = &layers
+	return out, nil
+}
+
+// replayLife opens a State Machine of machines, runs l on it up to the last
+// committed entry, and returns what it applied, its state, and its layers.
+func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ *restart, _ State, _ Model, err error) {
+	m, err := machines.open(ctx)
+	if err != nil {
+		return nil, State{}, Model{}, err
 	}
 	finished := false
 	defer func() {
@@ -332,22 +427,24 @@ func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ *l
 			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
 		}
 	}()
-	r := &restart{m: m.Machine}
-	run := startRun(ctx, l, r)
+	r := &restart{m: m.Machine, from: m.AppliedLSN()}
 	target := l.CommittedLSN()
-	werr := r.progress.wait(ctx, target, run.done)
-	if err := run.stop(); err != nil {
-		return nil, fmt.Errorf("the replay of the data directory stopped: %w", err)
-	}
-	if werr != nil {
-		return nil, fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
+	if m.AppliedLSN() < target {
+		run := startRun(ctx, l, r)
+		werr := r.progress.wait(ctx, target, run.done)
+		if err := run.stop(); err != nil {
+			return nil, State{}, Model{}, fmt.Errorf("the replay of the data directory stopped: %w", err)
+		}
+		if werr != nil {
+			return nil, State{}, Model{}, fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
+		}
 	}
 	finished = true
 	state, layers, err := machines.finish(ctx, m)
 	if err != nil {
-		return nil, err
+		return nil, State{}, Model{}, err
 	}
-	return &lifeRecord{Commits: r.commits, Replay: &Replay{Path: PathEmpty, State: state}, Layers: &layers}, nil
+	return r, state, layers, nil
 }
 
 // restart is the State Machine of a life that reads back the committed
@@ -356,6 +453,8 @@ func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ *l
 type restart struct {
 	m        *statemachine.Machine
 	progress progress
+	// from is the LSN of the state of the Machine when it opened.
+	from statemachine.LSN
 	// The goroutine of Run writes commits. The life reads it after Run
 	// returns.
 	commits []Commit

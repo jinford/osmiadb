@@ -1,0 +1,35 @@
+package harness_test
+
+import (
+	"flag"
+	"testing"
+
+	"github.com/jinford/osmiadb/test/harness"
+)
+
+var completionFlag = flag.Bool("completion", false, "run the completion run of the faults, with a new seed or the seed of the flag -seed")
+
+// TestCompletionRun is the completion run: the faults of the completion size,
+// with a new seed. It needs the test-only build, and runs only with the flag
+// -completion. It passes when the checkers find no violation, when the run
+// injects each fault as many times as the size says, and when each scene of
+// the faults happens.
+func TestCompletionRun(t *testing.T) {
+	if !*completionFlag {
+		t.Skip("the completion run runs only with the flag -completion")
+	}
+	seed := harness.NewSeed()
+	if *seedFlag != "" {
+		s, err := harness.ParseSeed(*seedFlag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed = s
+	}
+	t.Logf("the seed is %s; run it again with: go test -tags osmiatest ./test/harness -run TestCompletionRun -completion -seed=%s", seed, seed)
+	size := harness.CompletionSize
+	rep := runFaults(t, seed, size)
+	t.Logf("faults that the completion run injected: %v", rep.Injected)
+	t.Logf("scenes of the completion run: %v", rep.Scenes)
+	checkFaults(t, size, 1, rep.Injected, rep.Scenes)
+}

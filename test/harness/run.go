@@ -94,7 +94,11 @@ type Result struct {
 	Layers  Model
 	Replays []Replay
 	Stop    Stop
-	Scenes  Scenes
+	// Killed is the number of lives that a kill ended.
+	Killed int
+	Scenes Scenes
+	// Fault describes the fault of a run of the faults.
+	Fault string
 	// Violations are what the checkers found.
 	Violations []Violation
 	// Kept is the directory that keeps the run, or "" when the run found no
@@ -256,7 +260,19 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	if err := errors.Join(stops...); err != nil {
 		res.Stop.Cause = err.Error()
 	}
-	return res.check(lag)
+	if err := res.check(lag); err != nil {
+		return err
+	}
+	if sc, ok := cfg.Faults.(sceneCounter); ok {
+		res.Scenes.Add(sc.Scenes())
+	}
+	return nil
+}
+
+// sceneCounter is a Faults that counts the scenes of what it injects.
+type sceneCounter interface {
+	// Scenes returns the scenes of the run, after the run.
+	Scenes() Scenes
 }
 
 // check runs the checkers on the record, and counts the scenes.
@@ -336,6 +352,9 @@ func (p *progress) wait(ctx context.Context, lsn statemachine.LSN, done <-chan s
 type liveMachine struct {
 	m        *statemachine.Machine
 	progress progress
+	// every, when it is not 0, makes the Machine make a checkpoint after
+	// each entry whose LSN is a multiple of every.
+	every int
 }
 
 func (s *liveMachine) AppliedLSN() statemachine.LSN { return s.m.AppliedLSN() }
@@ -351,6 +370,11 @@ func (s *liveMachine) Restore(snap statemachine.Snapshot) error {
 func (s *liveMachine) Apply(lsn statemachine.LSN, data []byte) error {
 	if err := s.m.Apply(lsn, data); err != nil {
 		return err
+	}
+	if s.every > 0 && uint64(lsn)%uint64(s.every) == 0 {
+		if err := s.m.Checkpoint(); err != nil {
+			return err
+		}
 	}
 	s.progress.set(lsn)
 	return nil

@@ -3281,6 +3281,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '8de854c87259'
+test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenReportsCorruptedData', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnAChangedBitOfACommittedFrame']
 text = 'WAL の最後のフレームが、クラッシュでは説明できない形で壊れている場合は、破損として扱う。クラッシュで説明できる形とは、ファイルがフレームの途中で終わっている場合、ある位置からファイルの終わりまでが 0 の場合、フレームの中に 0 だけのセクタがある場合である。理由：確定したデータを、黙って捨てないためである。'
 
 [[item]]

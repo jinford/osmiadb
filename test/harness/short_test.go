@@ -44,7 +44,10 @@ func shortRunSeeds(t *testing.T) []harness.Seed {
 }
 
 // TestShortRun is the short run: the load of every fixed seed and of one new
-// seed, on every Log Layer. It passes when the checkers find no violation.
+// seed, on every Log Layer, and the faults of the short size with each of
+// these seeds. It passes when the checkers find no violation, when the run
+// injects each fault of the size, and when each scene of the faults of the
+// size happens.
 func TestShortRun(t *testing.T) {
 	seeds := shortRunSeeds(t)
 	total := harness.Scenes{}
@@ -67,5 +70,60 @@ func TestShortRun(t *testing.T) {
 			})
 		}
 	}
+	size := harness.ShortSize()
+	faults := harness.Scenes{}
+	injected := map[string]int{}
+	for _, seed := range seeds {
+		t.Run("faults/seed="+seed.String(), func(t *testing.T) {
+			rep := runFaults(t, seed, size)
+			faults.Add(rep.Scenes)
+			for name, n := range rep.Injected {
+				injected[name] += n
+			}
+		})
+	}
 	t.Logf("scenes of the short run: %v", total)
+	t.Logf("scenes of the faults of the short run, with the size %+v: %v", size, faults)
+	t.Logf("faults that the short run injected: %v", injected)
+	checkFaults(t, size, len(seeds), injected, faults)
+}
+
+// runFaults runs the faults of size with the seed, and fails the test on
+// each violation.
+func runFaults(t *testing.T, seed harness.Seed, size harness.Size) *harness.FaultReport {
+	t.Helper()
+	rep, err := harness.RunFaults(t.Context(), harness.FaultConfig{Seed: seed, Root: keepRoot(), Size: size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d runs, faults %v, scenes %v", rep.Runs, rep.Injected, rep.Scenes)
+	for _, res := range rep.Failed {
+		for _, v := range res.Violations {
+			t.Errorf("%s: %v", res.Fault, v)
+		}
+		t.Errorf("the run of the %s found %d violations, and is kept in %s; after the fix, add the seed %s of the run of the faults to the fixed seeds", res.Fault, len(res.Violations), res.Kept, seed)
+	}
+	return rep
+}
+
+// checkFaults fails the test unless the runs of the faults of size with n
+// seeds injected each fault of the size n times, and unless each scene of
+// the faults of the size happened.
+func checkFaults(t *testing.T, size harness.Size, n int, injected map[string]int, scenes harness.Scenes) {
+	t.Helper()
+	want := map[string]int{
+		harness.FaultKill:       size.Kills,
+		harness.FaultCrashPoint: size.CrashPoints,
+		harness.FaultWrite:      size.WriteFailures,
+		harness.FaultCorruption: size.Corruptions,
+		harness.FaultClock:      size.ClockJumps,
+	}
+	for _, name := range harness.FaultNames {
+		if got := injected[name]; got < want[name]*n {
+			t.Errorf("the runs of the faults injected the fault %s %d times, want at least %d", name, got, want[name]*n)
+		}
+	}
+	if missing := scenes.Missing(size.Scenes()); len(missing) > 0 {
+		t.Errorf("the scenes %v of the faults did not happen", missing)
+	}
 }

@@ -18,6 +18,9 @@ type Stop struct {
 	Want string `json:"want,omitempty"`
 	// Stopped says that the DB stopped by itself.
 	Stopped bool `json:"stopped"`
+	// Killed says that the harness ended the process with SIGKILL. A kill
+	// is not a stop.
+	Killed bool `json:"killed,omitempty"`
 	// ExitCode is the exit code of the process. It has a meaning only when
 	// Stopped is true and the DB ran in its own process.
 	ExitCode int `json:"exit_code,omitzero"`
