@@ -115,6 +115,112 @@ func TestPassedOnEachNeedsEachTestToPassOnEachName(t *testing.T) {
 	}
 }
 
+func TestNotSlowWantsEachTestOverTheLimitInTheList(t *testing.T) {
+	const pkg, other = "github.com/osmiadb/osmia/test/sample", "github.com/osmiadb/osmia/test/other"
+	event := func(pkg, action, test string, seconds float64) string {
+		return fmt.Sprintf(`{"Action":%q,"Package":%q,"Test":%q,"Elapsed":%g}`+"\n", action, pkg, test, seconds)
+	}
+	list := []slowTest{{pkg, "TestSlow", "it has a reason"}}
+	base := event(pkg, "pass", "TestSlow", 9) + event(pkg, "pass", "TestFast", 0.5) + event(pkg, "pass", "", 9.5)
+	for _, tc := range []struct {
+		name    string
+		results string
+		// want holds a part of the message of each failure. The check
+		// passes when it is empty.
+		want []string
+	}{
+		{"each test over the limit is in the list", base, nil},
+		{"a test at the limit", base + event(pkg, "pass", "TestAtTheLimit", 5), nil},
+		{"a subtest of a test in the list", base + event(pkg, "pass", "TestSlow/part", 8), nil},
+		{
+			"a test over the limit that is not in the list",
+			base + event(pkg, "pass", "TestNew", 5.5),
+			[]string{"the test " + pkg + ".TestNew took 5.5 s, and a test that is not in the list of the slow tests takes 5 s at most; make it faster, or add " + pkg + ".TestNew to slowTests with the reason"},
+		},
+		{
+			"a subtest over the limit of a test that is not",
+			base + event(pkg, "pass", "TestNew/a", 1) + event(pkg, "pass", "TestNew/b", 7.5) + event(pkg, "pass", "TestNew", 0),
+			[]string{"the test " + pkg + ".TestNew/b took 7.5 s, and a test that is not in the list of the slow tests takes 5 s at most; make it faster, or add " + pkg + ".TestNew to slowTests with the reason"},
+		},
+		{
+			"a test over the limit with a subtest over the limit",
+			base + event(pkg, "pass", "TestNew/a", 6) + event(pkg, "pass", "TestNew", 6.5),
+			[]string{"the test " + pkg + ".TestNew took 6.5 s"},
+		},
+		{
+			"a test that two runs have",
+			base + event(pkg, "pass", "TestTwice", 6) + event(pkg, "pass", "TestTwice", 1),
+			[]string{"the test " + pkg + ".TestTwice took 6.0 s"},
+		},
+		{
+			"a test over the limit that failed",
+			base + event(pkg, "fail", "TestNew", 6),
+			[]string{"the test " + pkg + ".TestNew took 6.0 s"},
+		},
+		{
+			"two tests over the limit",
+			base + event(pkg, "pass", "TestB", 6) + event(pkg, "pass", "TestA", 7),
+			[]string{"the test " + pkg + ".TestA took 7.0 s", "the test " + pkg + ".TestB took 6.0 s"},
+		},
+		{
+			"a test of another package with the name of a test in the list",
+			base + event(other, "pass", "TestSlow", 9),
+			[]string{"the test " + other + ".TestSlow took 9.0 s"},
+		},
+		{
+			"a test in the list that the results do not have",
+			event(pkg, "pass", "TestFast", 0.5),
+			[]string{"the list of the slow tests names " + pkg + ".TestSlow, and the results have no such test"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := parseTestResults(strings.NewReader(tc.results))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = notSlow(5, list)(r)
+			if len(tc.want) == 0 {
+				if err != nil {
+					t.Errorf("notSlow = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("notSlow = nil, want an error with %q", tc.want)
+			}
+			failures := strings.Split(err.Error(), "\n")
+			if len(failures) != len(tc.want) {
+				t.Errorf("notSlow reports %d failures, want %d:\n%v", len(failures), len(tc.want), err)
+			}
+			for i, want := range tc.want {
+				if i < len(failures) && !strings.Contains(failures[i], want) {
+					t.Errorf("failure %d is %q, want it to have %q", i, failures[i], want)
+				}
+			}
+		})
+	}
+}
+
+// TestEachSlowTestHasAReason checks the list of the slow tests of the
+// conditions: each entry names a test, not a subtest, one time, and gives
+// the reason.
+func TestEachSlowTestHasAReason(t *testing.T) {
+	seen := map[testID]bool{}
+	for _, s := range slowTests {
+		id := testID{pkg: s.pkg, name: s.name}
+		if !strings.HasPrefix(s.pkg, module+"/") || !strings.HasPrefix(s.name, "Test") || strings.Contains(s.name, "/") {
+			t.Errorf("the entry %s of slowTests does not name a test of the repository, without a subtest", id)
+		}
+		if seen[id] {
+			t.Errorf("slowTests has %s two times", id)
+		}
+		seen[id] = true
+		if len(strings.Fields(s.reason)) < 3 {
+			t.Errorf("the entry %s of slowTests has the reason %q, want a sentence that says why the test is slow", id, s.reason)
+		}
+	}
+}
+
 func TestParseTestResultsFailsOnALineThatIsNotAnEvent(t *testing.T) {
 	if _, err := parseTestResults(strings.NewReader("ok\tp\t0.1s\n")); err == nil {
 		t.Error("parseTestResults of the text output = nil, want an error")

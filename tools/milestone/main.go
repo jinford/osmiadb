@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,7 +147,27 @@ const (
 	leaderTimePackage   = module + "/test/leadertime"
 	walPackage          = module + "/internal/loglayer/wal"
 	stateMachinePackage = module + "/internal/statemachine"
+	defgenPackage       = module + "/tools/defgen"
+	milestonePackage    = module + "/tools/milestone"
 )
+
+// slowLimit is the longest time of a test that is not in slowTests, in
+// seconds. The runs of the tests of the conditions have no race detector.
+const slowLimit = 5
+
+// slowTests are the tests that can take more than slowLimit seconds on a
+// runner of CI, each with the reason. An entry also stands for the subtests
+// of its test. A test that takes about slowLimit seconds is in the list too,
+// because its time changes with the load of the runner.
+var slowTests = []slowTest{
+	{harnessPackage, "TestShortRun", "it is the short run of the verification harness: the load and the faults of each fixed seed and of one new seed"},
+	{harnessPackage, "TestCompletionRun", "it is the completion run of the verification harness"},
+	{harnessPackage, "TestRunFaultsReportsAnIgnoredFailedFsync", "it runs 40 write failures, each with child processes, because less than a quarter of them meet the defect"},
+	{defgenPackage, "TestGenerateFreshTree", "it runs defgen as a program, and one run starts go tool four times"},
+	{defgenPackage, "TestCheckFailsWhenAProtoFileChanges", "it runs defgen as a program, and one run starts go tool four times"},
+	{milestonePackage, "TestTheTestOnlyBuildChangesNoPackageThatItsRunLeavesOut", "it runs go list five times on every package of the repository"},
+	{milestonePackage, "TestTheGroupsTogetherRunEveryStep", "it runs go test three times, one after the other"},
+}
 
 // steps holds the completion conditions that each milestone adds. A milestone
 // also runs the conditions of every milestone before it.
@@ -182,6 +203,10 @@ var steps = [][]step{
 		// runs after every other conformance test, on the output of all of
 		// them.
 		{name: "check the output of every test", group: groupCheck, check: passed(conformancePackage, "TestOutputCheckOfEveryTest")},
+		// A test that takes more than slowLimit seconds is in slowTests with
+		// the reason. The check reads the times of the tests of the two
+		// builds, so it runs after both runs.
+		{name: "check that each slow test has its reason in the list of the slow tests", group: groupCheck, check: notSlow(slowLimit, slowTests)},
 	},
 	2: {
 		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "2", "-test-results", resultsArg}},
@@ -445,12 +470,14 @@ func (r *runner) runStep(m int, s step) error {
 	return nil
 }
 
-// testEvent is one line of the output of "go test -json".
+// testEvent is one line of the output of "go test -json". Elapsed is the time
+// of a test that ended, in seconds.
 type testEvent struct {
-	Action  string `json:"Action"`
-	Package string `json:"Package"`
-	Test    string `json:"Test"`
-	Output  string `json:"Output"`
+	Action  string  `json:"Action"`
+	Package string  `json:"Package"`
+	Test    string  `json:"Test"`
+	Output  string  `json:"Output"`
+	Elapsed float64 `json:"Elapsed"`
 }
 
 // testID names a test by its package and its name. The name is empty for the
@@ -464,10 +491,13 @@ func (id testID) String() string {
 	return id.pkg + "." + id.name
 }
 
-// testResults holds the outcome of each test, and the output of each test.
+// testResults holds the outcome of each test, the output of each test, and
+// the time of each test in seconds. When the results have a test more than
+// one time, the time is the longest one.
 type testResults struct {
 	outcome map[testID]string
 	output  map[testID][]string
+	seconds map[testID]float64
 }
 
 // readTestResults reads the file of the results of the tests.
@@ -486,7 +516,7 @@ func readTestResults(path string) (*testResults, error) {
 // parseTestResults reads the output of "go test -json". It fails on a line
 // that is not a test event.
 func parseTestResults(rd io.Reader) (*testResults, error) {
-	r := &testResults{outcome: map[testID]string{}, output: map[testID][]string{}}
+	r := &testResults{outcome: map[testID]string{}, output: map[testID][]string{}, seconds: map[testID]float64{}}
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for n := 1; sc.Scan(); n++ {
@@ -504,6 +534,7 @@ func parseTestResults(rd io.Reader) (*testResults, error) {
 		switch ev.Action {
 		case "pass", "fail", "skip":
 			r.outcome[id] = ev.Action
+			r.seconds[id] = max(r.seconds[id], ev.Elapsed)
 		case "output":
 			r.output[id] = append(r.output[id], ev.Output)
 		}
@@ -567,6 +598,58 @@ func (r *testResults) wantPass(id testID) error {
 		return fmt.Errorf("the test %s did not run", id)
 	default:
 		return fmt.Errorf("the test %s ended with %s, want pass", id, got)
+	}
+}
+
+// slowTest is a test that can take more than the limit of the time of a
+// test, with the reason.
+type slowTest struct {
+	pkg, name string
+	reason    string
+}
+
+// notSlow returns a check that passes when no test took more than limit
+// seconds, other than the tests of slow and their subtests. So a test that
+// is slow has a reason that a reader can find. The check also fails when
+// slow names a test that the results do not have, so that the list holds no
+// name of a test that is gone.
+//
+// The time of a test with subtests that run one after the other has their
+// times. So the check reports a test and its subtests one time, with the
+// part that took the longest.
+func notSlow(limit float64, slow []slowTest) func(*testResults) error {
+	return func(r *testResults) error {
+		listed := map[testID]bool{}
+		var errs []error
+		for _, s := range slow {
+			id := testID{pkg: s.pkg, name: s.name}
+			listed[id] = true
+			if _, ok := r.outcome[id]; !ok {
+				errs = append(errs, fmt.Errorf("the list of the slow tests names %s, and the results have no such test; remove it from slowTests, or give it the new name of the test", id))
+			}
+		}
+		// slowest holds, for each test that is not in the list, its part that
+		// took the longest: the test, or one of its subtests.
+		slowest := map[testID]testID{}
+		for id, seconds := range r.seconds {
+			if id.name == "" || seconds <= limit {
+				continue
+			}
+			top, _, _ := strings.Cut(id.name, "/")
+			test := testID{pkg: id.pkg, name: top}
+			if listed[test] {
+				continue
+			}
+			if was, ok := slowest[test]; !ok || seconds > r.seconds[was] || seconds == r.seconds[was] && id.name < was.name {
+				slowest[test] = id
+			}
+		}
+		tests := slices.SortedFunc(maps.Keys(slowest), func(a, b testID) int { return strings.Compare(a.String(), b.String()) })
+		for _, test := range tests {
+			part := slowest[test]
+			errs = append(errs, fmt.Errorf("the test %s took %.1f s, and a test that is not in the list of the slow tests takes %g s at most; make it faster, or add %s to slowTests with the reason", part, r.seconds[part], limit, test))
+		}
+		return errors.Join(errs...)
 	}
 }
 
