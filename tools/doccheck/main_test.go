@@ -140,7 +140,7 @@ docs/z.md:1: link "../e.md": e.md does not exist
 
 func TestUsage(t *testing.T) {
 	code, stdout, stderr := runDoccheck("a", "b")
-	if code != exitError || stdout != "" || stderr != "doccheck: usage: doccheck [root]\n" {
+	if code != exitError || stdout != "" || stderr != "doccheck: usage: doccheck [-sql -milestone N] [root]\n" {
 		t.Errorf("doccheck = %d, stdout %q, stderr %q; want %d and the usage", code, stdout, stderr, exitError)
 	}
 }

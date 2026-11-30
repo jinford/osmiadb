@@ -1,17 +1,28 @@
-// Command doccheck checks the links in every Markdown file of the repository.
+// Command doccheck checks the links in every Markdown file of the repository,
+// or, with -sql, the SQL examples in them.
 //
 // A relative link must point to a file or a directory that exists. A link
 // with a fragment must point to a heading of a Markdown file, with the anchor
 // that GitHub gives that heading. Links with the http, https, or mailto scheme
 // are not fetched. Directories named .git or testdata are not searched.
 //
-// Each broken link is printed to standard output as "file:line: message". The
-// exit code is 0 when every link is valid, 1 when a link is broken, and 2 when
+// With -sql, doccheck parses the SQL examples instead of the links. It reads
+// each fenced code block with the language sql, splits it at each ';' outside
+// quotes and comments, and parses each statement whose kind has a milestone
+// from 1 to the milestone of -milestone in spec/lists.toml. A statement that
+// is not parsed in full fails the check. The check leaves out a statement that
+// holds "...", which leaves out a part. It also leaves out the syntax of a
+// statement, which holds a placeholder such as <table> or a choice such as
+// { A | B }, the notation that only the syntax uses.
+//
+// Each problem is printed to standard output as "file:line: message". The
+// exit code is 0 when there is no problem, 1 when there is one, and 2 when
 // the check cannot run.
 //
 // Usage:
 //
 //	go run ./tools/doccheck [root]
+//	go run ./tools/doccheck -sql -milestone N [root]
 //
 // The root is the repository directory. It defaults to the current directory.
 package main
@@ -19,6 +30,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -43,15 +55,29 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+var errUsage = errors.New("usage: doccheck [-sql -milestone N] [root]")
+
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 1 {
-		return fail(stderr, errors.New("usage: doccheck [root]"))
+	fs := flag.NewFlagSet("doccheck", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sql := fs.Bool("sql", false, "check the SQL examples instead of the links")
+	milestone := fs.Int("milestone", -1, "with -sql, check the statements of this milestone and the ones before it")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *sql != (*milestone >= 0) {
+		return fail(stderr, errUsage)
 	}
 	root := "."
-	if len(args) == 1 {
-		root = args[0]
+	if fs.NArg() == 1 {
+		root = fs.Arg(0)
 	}
-	problems, err := check(root)
+	what := "broken links"
+	var problems []problem
+	var err error
+	if *sql {
+		what = "SQL examples that fail"
+		problems, err = checkSQL(root, *milestone)
+	} else {
+		problems, err = check(root)
+	}
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -63,7 +89,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(problems) == 0 {
 		return 0
 	}
-	if _, err := fmt.Fprintf(stderr, "doccheck: broken links: %d\n", len(problems)); err != nil {
+	if _, err := fmt.Fprintf(stderr, "doccheck: %s: %d\n", what, len(problems)); err != nil {
 		return exitError
 	}
 	return exitBroken
@@ -75,7 +101,7 @@ func fail(stderr io.Writer, err error) int {
 	return exitError
 }
 
-// problem is one broken link. The file is relative to the root and uses
+// problem is one broken link or one SQL example that fails. The file is relative to the root and uses
 // slashes.
 type problem struct {
 	file string

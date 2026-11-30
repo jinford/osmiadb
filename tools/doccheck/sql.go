@@ -1,0 +1,307 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+
+	"github.com/osmiadb/osmia/internal/sql/syntax"
+)
+
+// listsPath is the slash-separated path of the file that gives the milestone
+// of each list item, relative to the root.
+const listsPath = "spec/lists.toml"
+
+// placeholder matches a part that the reader replaces, such as <table> or
+// <tenant ID>. The syntax of a statement has them, and an example does not.
+// "<>", "<=", and a "<" followed by a space are operators.
+var placeholder = regexp.MustCompile(`<[^\s<>=](?:[^<>\n]*[^\s<>=])?>`)
+
+// statementMilestones reads the milestone from which each kind of statement
+// is checked. A kind without a milestone maps to 0. It fails when the file
+// has no item for a kind that the parser knows, so that a kind is never left
+// out without notice.
+func statementMilestones(root string) (map[syntax.StatementKind]int, error) {
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(listsPath)))
+	if err != nil {
+		return nil, err
+	}
+	var f struct {
+		Item []struct {
+			Kind      string `toml:"kind"`
+			Name      string `toml:"name"`
+			Milestone int    `toml:"milestone"`
+		} `toml:"item"`
+	}
+	if err := toml.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", listsPath, err)
+	}
+	byName := map[string]int{}
+	for _, it := range f.Item {
+		if it.Kind == "statement" {
+			byName[it.Name] = it.Milestone
+		}
+	}
+	out := map[syntax.StatementKind]int{}
+	for _, k := range syntax.AllKinds() {
+		m, ok := byName[k.String()]
+		if !ok {
+			return nil, fmt.Errorf("%s has no statement item %q, which the parser knows", listsPath, k)
+		}
+		out[k] = m
+	}
+	return out, nil
+}
+
+// checkSQL parses the SQL examples of the Markdown files under root. It
+// checks each statement of a fenced code block with the language sql whose
+// kind has a milestone from 1 to the given milestone. It does not check a
+// statement that holds "...", which leaves out a part, nor the syntax of a
+// statement, which holds a placeholder such as <table> or a choice such as
+// { A | B }. It does not check a statement that begins with no keyword of a
+// kind, such as a column definition shown alone.
+func checkSQL(root string, milestone int) ([]problem, error) {
+	milestones, err := statementMilestones(root)
+	if err != nil {
+		return nil, err
+	}
+	files, err := markdownFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	var problems []problem
+	for _, file := range files {
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range sqlBlocks(src) {
+			for _, s := range splitStatements(b.text) {
+				msg, at := checkStatement(s, milestones, milestone)
+				if msg != "" {
+					problems = append(problems, problem{file: file, line: b.line(s.start + at), msg: msg})
+				}
+			}
+		}
+	}
+	return problems, nil
+}
+
+// checkStatement returns why the statement fails the check, with the offset
+// in the statement that the reason points to, or "" when it passes or is not
+// checked.
+func checkStatement(s statement, milestones map[syntax.StatementKind]int, milestone int) (string, int) {
+	if strings.Contains(s.text, "...") || placeholder.MatchString(s.prose) || strings.Contains(s.code, "{") {
+		return "", 0
+	}
+	parsed, perr := syntax.Parse(s.text)
+	kind := leadingKind(s.code)
+	if perr == nil {
+		kind = parsed.Statement.Kind()
+	}
+	if m := milestones[kind]; kind == 0 || m == 0 || m > milestone {
+		return "", 0
+	}
+	if perr != nil {
+		at, ok := perr.Offset()
+		if !ok {
+			at = s.first
+		}
+		return fmt.Sprintf("the %s example does not parse: %s", kind, perr.Error()), at
+	}
+	if _, ok := parsed.Statement.(*syntax.Unparsed); ok {
+		return fmt.Sprintf("the parser reads only the first keywords of the %s example", kind), s.first
+	}
+	return "", 0
+}
+
+// leadingKind returns the kind that the first keywords of the statement name,
+// or 0. The code has its comments and the contents of its quotes blanked. It
+// serves a statement that does not parse, which has no kind from the parser.
+func leadingKind(code string) syntax.StatementKind {
+	words := wordsOf(strings.ToUpper(code), 3)
+	if len(words) == 0 {
+		if strings.HasPrefix(strings.TrimSpace(code), "(") {
+			return syntax.KindSelect
+		}
+		return 0
+	}
+	if words[0] == "WITH" {
+		return syntax.KindSelect
+	}
+	var best syntax.StatementKind
+	bestLen := 0
+	for _, k := range syntax.AllKinds() {
+		name := wordsOf(k.String(), 3)
+		if len(name) > bestLen && len(name) <= len(words) && equalWords(name, words[:len(name)]) {
+			best, bestLen = k, len(name)
+		}
+	}
+	return best
+}
+
+// wordsOf returns up to n words at the start of s. A word is a run of
+// letters, digits, and underscores. Only white space may come between two
+// words; another character ends the list.
+func wordsOf(s string, n int) []string {
+	var out []string
+	i := 0
+	for len(out) < n {
+		for i < len(s) && isSpace(s[i]) {
+			i++
+		}
+		j := i
+		for j < len(s) && isWordByte(s[j]) {
+			j++
+		}
+		if j == i {
+			break
+		}
+		out = append(out, s[i:j])
+		i = j
+		if i < len(s) && !isSpace(s[i]) {
+			break
+		}
+	}
+	return out
+}
+
+func equalWords(a, b []string) bool {
+	for i := range a {
+		if !strings.EqualFold(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+}
+
+// sqlBlock is the text of a fenced code block with the language sql.
+type sqlBlock struct {
+	text string
+	// starts holds the offset in text where each line begins, and lines the
+	// number of that line in the file.
+	starts []int
+	lines  []int
+}
+
+// line returns the number of the line in the file of an offset in the text.
+func (b sqlBlock) line(off int) int {
+	i := len(b.starts) - 1
+	for i > 0 && b.starts[i] > off {
+		i--
+	}
+	return b.lines[i]
+}
+
+func sqlBlocks(src []byte) []sqlBlock {
+	var blocks []sqlBlock
+	tree := markdown.Parser().Parse(text.NewReader(src))
+	// The walk returns no error, because the function returns none.
+	_ = ast.Walk(tree, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		cb, ok := n.(*ast.FencedCodeBlock)
+		if !entering || !ok || string(cb.Language(src)) != "sql" {
+			return ast.WalkContinue, nil
+		}
+		var b sqlBlock
+		var sb strings.Builder
+		for i := 0; i < cb.Lines().Len(); i++ {
+			seg := cb.Lines().At(i)
+			b.starts = append(b.starts, sb.Len())
+			b.lines = append(b.lines, bytes.Count(src[:seg.Start], []byte("\n"))+1)
+			sb.Write(seg.Value(src))
+		}
+		b.text = sb.String()
+		if len(b.starts) > 0 {
+			blocks = append(blocks, b)
+		}
+		return ast.WalkSkipChildren, nil
+	})
+	return blocks
+}
+
+// statement is one statement of a block.
+type statement struct {
+	// start is the offset of the statement in the block, and first the offset
+	// in the statement of its first character that is not white space or a
+	// comment.
+	start, first int
+	// text is the statement without its ';'. prose is the text with its
+	// comments blanked, and code is prose with the contents of its quotes
+	// blanked as well. Blanking keeps the offsets.
+	text, prose, code string
+}
+
+// splitStatements splits a block at each ';' outside quotes and comments. It
+// drops the parts that hold only white space and comments.
+func splitStatements(block string) []statement {
+	prose := []byte(block)
+	code := []byte(block)
+	blank := func(b []byte, from, to int) {
+		for k := from; k < to; k++ {
+			if b[k] != '\n' {
+				b[k] = ' '
+			}
+		}
+	}
+	var out []statement
+	start := 0
+	keep := func(end int) {
+		c := string(code[start:end])
+		if t := strings.TrimSpace(c); t != "" {
+			out = append(out, statement{
+				start: start,
+				first: strings.Index(c, t[:1]),
+				text:  block[start:end],
+				prose: string(prose[start:end]),
+				code:  c,
+			})
+		}
+	}
+	for i := 0; i < len(block); i++ {
+		switch {
+		case block[i] == '\'' || block[i] == '"':
+			// A doubled quote inside a quote ends it and begins it again, so
+			// the scan stays in step.
+			end := len(block)
+			if j := strings.IndexByte(block[i+1:], block[i]); j >= 0 {
+				end = i + 1 + j
+			}
+			blank(code, i+1, end)
+			i = end
+		case strings.HasPrefix(block[i:], "--"):
+			end := len(block)
+			if j := strings.IndexByte(block[i:], '\n'); j >= 0 {
+				end = i + j
+			}
+			blank(prose, i, end)
+			blank(code, i, end)
+			i = end - 1
+		case strings.HasPrefix(block[i:], "/*"):
+			end := len(block)
+			if j := strings.Index(block[i+2:], "*/"); j >= 0 {
+				end = i + 2 + j + 2
+			}
+			blank(prose, i, end)
+			blank(code, i, end)
+			i = end - 1
+		case block[i] == ';':
+			keep(i)
+			start = i + 1
+		}
+	}
+	keep(len(block))
+	return out
+}
