@@ -10,7 +10,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/jinford/osmiadb/internal/gen/internalv1"
-	"github.com/jinford/osmiadb/internal/statemachine"
 )
 
 // testOnlyField is the number of the test-only field. A build that writes it
@@ -98,18 +97,18 @@ func TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState(t *testing.T) {
 		}
 	}
 
-	want := statemachine.New()
+	want := newMachine(t)
 	if err := want.Apply(1, plain); err != nil {
 		t.Fatalf("Apply the entry without the test-only field: %v", err)
 	}
-	got := statemachine.New()
+	got := newMachine(t)
 	if err := got.Apply(1, withField); err != nil {
 		t.Fatalf("Apply the entry with the test-only field: %v", err)
 	}
-	if got.Digest() != want.Digest() {
-		t.Errorf("the state digest from the entry with the test-only field is %s, want %s", got.Digest(), want.Digest())
+	if g, w := digest(t, got), digest(t, want); g != w {
+		t.Errorf("the state digest from the entry with the test-only field is %s, want %s", g, w)
 	}
-	if want.Digest() == statemachine.New().Digest() {
+	if digest(t, want) == digest(t, newMachine(t)) {
 		t.Error("the entry did not change the state, so the digests show nothing")
 	}
 }

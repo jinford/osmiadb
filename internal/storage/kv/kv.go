@@ -1,0 +1,82 @@
+// Package kv is the Table / State layer: a sorted key-value store. Store is
+// the abstraction, and Open gives a Store on Pebble that reaches the disk
+// through an internal/vfs FS. A Store on vfs.Mem keeps nothing on a disk,
+// for a server that does not persist its data.
+//
+// The State Machine writes each entry as one Batch. Each batch carries an
+// applied record: opaque bytes that name the entry. The Store keeps the
+// applied record of the last batch apart from the keys, so that Get and Scan
+// never show it.
+//
+// Write does not make a batch durable. Pebble runs without its own
+// write-ahead log, because the Log Layer keeps the entries. Pebble writes the
+// batches to the disk when it flushes, which it does when its memory fills up
+// and when Flush or Close asks for it. So after a crash, the Store can hold
+// any prefix of the batches that it got after the last Flush.
+package kv
+
+import "errors"
+
+// Store is a sorted key-value store. The keys and the values are byte
+// strings, and an empty key and an empty value are valid. The keys are in the
+// order of bytes.Compare.
+//
+// When the Store finds that it cannot keep its data, for example when a
+// flush fails, it breaks. Then every method returns the error that broke it.
+type Store interface {
+	// Get returns the value at key. found is false when key has no value.
+	Get(key []byte) (value []byte, found bool, err error)
+	// Scan calls fn with each key from lower up to upper and its value, in
+	// the order of the keys. lower is in the range, and upper is not. A nil
+	// upper is after every key. fn must not keep key or value after it
+	// returns. Scan stops at the first error of fn, and returns it.
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	// Write makes all the writes of b at once, in the order of b. A later
+	// write to a key replaces an earlier one, also in the same batch. When b
+	// has an applied record, it replaces the applied record of the Store.
+	Write(b *Batch) error
+	// Applied returns the applied record of the last batch that had one, or
+	// nil when no batch had one.
+	Applied() ([]byte, error)
+	// Flush makes every batch that Write made durable.
+	Flush() error
+	// Close flushes, and then closes the Store. After Close, every method
+	// returns ErrClosed. Close must not run at the same time as another
+	// method.
+	Close() error
+}
+
+// ErrClosed is the error of a Store after Close.
+var ErrClosed = errors.New("the key-value store is closed")
+
+// Batch is a list of writes that a Store makes at once. The zero Batch has no
+// writes. A Batch keeps its own copy of each key and value.
+type Batch struct {
+	ops     []op
+	applied []byte
+}
+
+// op is one write of a Batch. A delete has a nil value.
+type op struct {
+	key    []byte
+	value  []byte
+	delete bool
+}
+
+// Set writes value at key. It replaces the value that key has.
+func (b *Batch) Set(key, value []byte) {
+	b.ops = append(b.ops, op{key: clone(key), value: clone(value)})
+}
+
+// Delete removes key. A key that has no value stays without one.
+func (b *Batch) Delete(key []byte) {
+	b.ops = append(b.ops, op{key: clone(key), delete: true})
+}
+
+// SetApplied gives the batch the applied record. The Store keeps the record
+// of the last batch that has one.
+func (b *Batch) SetApplied(record []byte) { b.applied = clone(record) }
+
+// clone returns a copy of b that is not nil, so that an empty key or value
+// stays apart from no value.
+func clone(b []byte) []byte { return append([]byte{}, b...) }

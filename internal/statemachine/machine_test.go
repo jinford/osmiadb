@@ -1,10 +1,14 @@
 package statemachine_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/storage/kv"
+	"github.com/jinford/osmiadb/internal/storage/stream"
+	"github.com/jinford/osmiadb/internal/vfs"
 )
 
 // entry is one entry that a test applies: a leader time and the effects.
@@ -13,18 +17,50 @@ type entry struct {
 	effects []statemachine.Effect
 }
 
+// newMachine returns a Machine on new empty layers in memory. It closes the
+// Machine at the end of the test.
+func newMachine(t *testing.T) *statemachine.Machine {
+	t.Helper()
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Start{})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := m.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return m
+}
+
 // build applies the entries at the LSNs 1, 2, 3, and so on, to a new
 // Machine.
 func build(t *testing.T, entries ...entry) *statemachine.Machine {
 	t.Helper()
-	m := statemachine.New()
+	m := newMachine(t)
+	applyAll(t, m, entries...)
+	return m
+}
+
+// applyAll applies the entries to m, at the LSNs after the last one of m.
+func applyAll(t *testing.T, m *statemachine.Machine, entries ...entry) {
+	t.Helper()
 	for _, e := range entries {
 		lsn := m.AppliedLSN() + 1
 		if err := m.Apply(lsn, mustEncode(t, statemachine.Entry{LeaderTime: e.at, Effects: e.effects})); err != nil {
 			t.Fatalf("Apply the entry at LSN %d: %v", lsn, err)
 		}
 	}
-	return m
+}
+
+// digest returns the state digest of m.
+func digest(t *testing.T, m *statemachine.Machine) statemachine.Digest {
+	t.Helper()
+	d, err := m.Digest()
+	if err != nil {
+		t.Fatalf("Digest: %v", err)
+	}
+	return d
 }
 
 func put(k, v string) statemachine.Effect {
@@ -41,6 +77,49 @@ func emit(stream statemachine.StreamID, position uint64, events ...string) state
 	return a
 }
 
+// layers are the two layers of a Machine, which a test opens itself so that
+// it can read them.
+type layers struct {
+	tables  kv.Store
+	streams *stream.Store
+}
+
+// smallSegments makes a segment end after about two events, so that the
+// tests write many segments.
+var smallSegments = stream.Options{SegmentSize: 40}
+
+// openLayers opens the two layers on fsys.
+func openLayers(t *testing.T, fsys vfs.FS, opts stream.Options) layers {
+	t.Helper()
+	tables, err := kv.Open(fsys, "kv")
+	if err != nil {
+		t.Fatalf("kv.Open: %v", err)
+	}
+	streams, err := stream.Open(fsys, "streams", opts)
+	if err != nil {
+		t.Fatalf("stream.Open: %v", err)
+	}
+	return layers{tables: tables, streams: streams}
+}
+
+// start returns a Machine on l whose state starts at at. It closes the
+// Machine at the end of the test.
+func (l layers) start(t *testing.T, at statemachine.Start) *statemachine.Machine {
+	t.Helper()
+	m, err := statemachine.New(l.tables, l.streams, at)
+	if err != nil {
+		t.Fatalf("New at LSN %d: %v", at.LSN, err)
+	}
+	t.Cleanup(func() {
+		// A test that closes the Machine itself makes this Close fail
+		// with ErrClosed of both layers.
+		if err := m.Close(); err != nil && (!errors.Is(err, kv.ErrClosed) || !errors.Is(err, stream.ErrClosed)) {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return m
+}
+
 func TestApplyKeepsTheLSNAndTheLeaderTime(t *testing.T) {
 	m := build(t, entry{at: t0}, entry{at: t0.Add(time.Second)})
 	if got := m.AppliedLSN(); got != 2 {
@@ -49,7 +128,7 @@ func TestApplyKeepsTheLSNAndTheLeaderTime(t *testing.T) {
 	if got := m.LeaderTime(); !got.Equal(t0.Add(time.Second)) {
 		t.Errorf("LeaderTime = %s, want %s", got, t0.Add(time.Second))
 	}
-	empty := statemachine.New()
+	empty := newMachine(t)
 	if empty.AppliedLSN() != 0 || !empty.LeaderTime().IsZero() {
 		t.Errorf("a new Machine has the LSN %d and the leader time %s, want 0 and the zero time", empty.AppliedLSN(), empty.LeaderTime())
 	}
@@ -59,10 +138,10 @@ func TestApplyKeepsTheLSNAndTheLeaderTime(t *testing.T) {
 // different paths. The state digest is the same, because each effect writes
 // an absolute value.
 func TestApplyBuildsTheSameStateFromAbsoluteWrites(t *testing.T) {
-	want := build(t,
+	want := digest(t, build(t,
 		entry{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}},
 		entry{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
-	)
+	))
 	paths := []struct {
 		name    string
 		entries []entry
@@ -86,8 +165,8 @@ func TestApplyBuildsTheSameStateFromAbsoluteWrites(t *testing.T) {
 	}
 	for _, p := range paths {
 		t.Run(p.name, func(t *testing.T) {
-			if got := build(t, p.entries...).Digest(); got != want.Digest() {
-				t.Errorf("Digest = %s, want %s", got, want.Digest())
+			if got := digest(t, build(t, p.entries...)); got != want {
+				t.Errorf("Digest = %s, want %s", got, want)
 			}
 		})
 	}
@@ -109,21 +188,44 @@ func TestDigestCoversAllState(t *testing.T) {
 		{"a value", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "3"), emit(1, 0, "x", "y")}}, base[1]}},
 		{"a key", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("c", "2"), emit(1, 0, "x", "y")}}, base[1]}},
 		{"an empty value", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), put("c", ""), emit(1, 0, "x", "y")}}, base[1]}},
+		{"an empty key", []entry{{at: t0, effects: []statemachine.Effect{put("", ""), put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}}, base[1]}},
 		{"a key and a value that split the same bytes", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b2", ""), emit(1, 0, "x", "y")}}, base[1]}},
 		{"an event", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "w")}}, base[1]}},
 		{"the order of the events", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "y", "x")}}, base[1]}},
 		{"the events that split the same bytes", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "xy")}}, base[1]}},
+		{"an empty event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(2, 0, "z", "")}}}},
 		{"the stream of an event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(3, 0, "z")}}}},
 		{"one more event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(2, 0, "z", "z")}}}},
 	}
-	want := build(t, base...).Digest()
+	want := digest(t, build(t, base...))
 	seen := map[statemachine.Digest]string{want: "the base state"}
 	for _, v := range variants {
-		got := build(t, v.entries...).Digest()
+		got := digest(t, build(t, v.entries...))
 		if other, ok := seen[got]; ok {
 			t.Errorf("the state that differs in %s has the digest %s of %s", v.name, got, other)
 		}
 		seen[got] = "the state that differs in " + v.name
+	}
+}
+
+// TestDigestDoesNotDependOnTheSegments builds one state on segments of
+// different sizes. The digest is the same, because the files are not part
+// of the state.
+func TestDigestDoesNotDependOnTheSegments(t *testing.T) {
+	entries := []entry{
+		{at: t0, effects: []statemachine.Effect{put("a", "1"), emit(1, 0, "first", "second", "third")}},
+		{at: t0, effects: []statemachine.Effect{emit(1, 3, "fourth"), emit(2, 0, "fifth")}},
+	}
+	var digests []statemachine.Digest
+	for _, size := range []int64{1, 40, stream.DefaultSegmentSize} {
+		m := openLayers(t, vfs.NewMem(), stream.Options{SegmentSize: size}).start(t, statemachine.Start{})
+		applyAll(t, m, entries...)
+		digests = append(digests, digest(t, m))
+	}
+	for i := 1; i < len(digests); i++ {
+		if digests[i] != digests[0] {
+			t.Errorf("the digests on segments of different sizes are %v, want all equal", digests)
+		}
 	}
 }
 
@@ -148,13 +250,15 @@ func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			m := build(t, before...)
-			want := m.Digest()
+			want := digest(t, m)
 			if err := m.Apply(c.lsn, c.data(t)); err == nil {
 				t.Fatal("Apply succeeded, want an error")
 			}
-			if got := m.Digest(); got != want {
+			if got := digest(t, m); got != want {
 				t.Errorf("the failed Apply changed the state digest from %s to %s", want, got)
 			}
+			// The refused entry did not stop the Machine.
+			applyAll(t, m, entry{at: t0, effects: []statemachine.Effect{emit(1, 1, "y")}})
 		})
 	}
 }
@@ -174,11 +278,11 @@ func TestApplyTakesALeaderTimeEqualToTheLastOne(t *testing.T) {
 
 func TestRestoreFailsAndKeepsTheState(t *testing.T) {
 	m := build(t, entry{at: t0, effects: []statemachine.Effect{put("a", "1")}})
-	want := m.Digest()
+	want := digest(t, m)
 	if err := m.Restore(statemachine.Snapshot{LSN: 5, Data: []byte("state")}); err == nil {
 		t.Fatal("Restore succeeded, want an error")
 	}
-	if got := m.Digest(); got != want || m.AppliedLSN() != 1 {
+	if got := digest(t, m); got != want || m.AppliedLSN() != 1 {
 		t.Errorf("after the failed Restore, the state digest is %s at LSN %d, want %s at LSN 1", got, m.AppliedLSN(), want)
 	}
 }
