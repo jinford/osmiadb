@@ -88,7 +88,10 @@ type Result struct {
 	Commits []Commit
 	// Live is the state that the State Machine of the run built while the
 	// load ran.
-	Live    State
+	Live State
+	// Layers is the content of the two layers of the State Machine of the
+	// run, in the state Live.
+	Layers  Model
 	Replays []Replay
 	Stop    Stop
 	Scenes  Scenes
@@ -170,7 +173,7 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 			err = errors.Join(err, fmt.Errorf("close the state machine of the run: %w", cerr))
 		}
 	}()
-	live := &liveMachine{m: lm}
+	live := &liveMachine{m: lm.Machine}
 	liveRun := startRun(ctx, l, live)
 	rec := &recorder{}
 	ld := newLeader(l, cfg.Faults.Clock(newSeedClock(cfg.Seed)), rec)
@@ -197,6 +200,9 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	if res.Live, err = stateOf(live.m); err != nil {
 		return fmt.Errorf("read the state of the state machine of the run: %w", err)
 	}
+	if res.Layers, err = lm.layers(); err != nil {
+		return fmt.Errorf("read the layers of the state machine of the run: %w", err)
+	}
 
 	if cfg.LogLayer.Reopen != nil {
 		if err := cfg.Faults.BeforeReopen(disk, dataDir); err != nil {
@@ -214,11 +220,11 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		if err != nil {
 			return fmt.Errorf("open the state machine of the replay: %w", err)
 		}
-		t, rerr := readBack(ctx, open, replayed)
+		t, rerr := readBack(ctx, open, replayed.Machine)
 		if rerr != nil {
 			stops = append(stops, fmt.Errorf("the replay of the data directory stopped: %w", rerr))
 		}
-		state, err := stateOf(replayed)
+		state, err := stateOf(replayed.Machine)
 		if cerr := replayed.Close(); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
@@ -260,6 +266,7 @@ func (res *Result) check(lag *Violation) error {
 		return fmt.Errorf("check the history: %w", err)
 	}
 	res.Violations = append(res.Violations, hv...)
+	res.Violations = append(res.Violations, CheckModel(res.Commits, res.Live, res.Layers)...)
 	res.Violations = append(res.Violations, CheckReplay(res.Live, res.Replays)...)
 	res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
 	res.Violations = append(res.Violations, CheckStop(res.Stop)...)

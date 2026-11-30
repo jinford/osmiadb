@@ -62,6 +62,15 @@ func Defect(name string) bool {
 	return defects[name]
 }
 
+// SetDefect turns the defect name on or off, as the defect request does. It
+// is for a test that runs the code of the DB in its own process, and so has
+// no control connection.
+func SetDefect(name string, on bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	defects[name] = on
+}
+
 // Start opens the control connection when the environment variable that
 // ControlEnv names is set. It connects to the Unix domain socket at that path,
 // and returns after the test sends the resume request. It returns an error

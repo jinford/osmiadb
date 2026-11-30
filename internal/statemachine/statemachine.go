@@ -22,6 +22,7 @@ import (
 	"github.com/jinford/osmiadb/internal/gen/internalv1"
 	"github.com/jinford/osmiadb/internal/storage/kv"
 	"github.com/jinford/osmiadb/internal/storage/stream"
+	"github.com/jinford/osmiadb/internal/testport"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -165,6 +166,22 @@ func (m *Machine) Apply(lsn LSN, data []byte) error {
 	return nil
 }
 
+// The defect switches of the State Machine. Each one makes every Machine of
+// the process write the same wrong state, so a replay through a Machine
+// builds that wrong state too, and only a check that does not use a Machine
+// sees it.
+const (
+	// defectWrongTableValue writes each value of a TablePut with one more
+	// byte at its end.
+	defectWrongTableValue = "wrong_table_value"
+	// defectWrongStreamEvent writes each event of a StreamAppend with one
+	// more byte at its end.
+	defectWrongStreamEvent = "wrong_stream_event"
+)
+
+// wrong returns b with one more byte at its end, in a new slice.
+func wrong(b []byte) []byte { return append(append([]byte{}, b...), 0) }
+
 // write writes the effects of e to the two layers. It writes the events
 // first, and then the batch of the table changes, which carries record.
 func (m *Machine) write(e Entry, record []byte) error {
@@ -172,12 +189,23 @@ func (m *Machine) write(e Entry, record []byte) error {
 	for _, eff := range e.Effects {
 		switch eff := eff.(type) {
 		case TablePut:
-			b.Set(eff.Key, eff.Value)
+			value := eff.Value
+			if testport.Enabled && testport.Defect(defectWrongTableValue) {
+				value = wrong(value)
+			}
+			b.Set(eff.Key, value)
 		case TableDelete:
 			b.Delete(eff.Key)
 		case StreamAppend:
 			if len(eff.Events) > 0 {
-				if err := m.streams.Append(uint64(eff.Stream), eff.Position, eff.Events); err != nil {
+				events := eff.Events
+				if testport.Enabled && testport.Defect(defectWrongStreamEvent) {
+					events = make([][]byte, len(eff.Events))
+					for i, ev := range eff.Events {
+						events[i] = wrong(ev)
+					}
+				}
+				if err := m.streams.Append(uint64(eff.Stream), eff.Position, events); err != nil {
 					return err
 				}
 			}

@@ -125,7 +125,7 @@ func buildStates(commits []Commit, order []int, encoded [][]byte) (_ State, _ []
 			err = errors.Join(err, cerr)
 		}
 	}()
-	s, err := stateOf(m)
+	s, err := stateOf(m.Machine)
 	if err != nil {
 		return State{}, nil, err
 	}
@@ -134,7 +134,7 @@ func buildStates(commits []Commit, order []int, encoded [][]byte) (_ State, _ []
 		if err := m.Apply(commits[k].LSN, encoded[i]); err != nil {
 			return State{}, nil, err
 		}
-		s, err := stateOf(m)
+		s, err := stateOf(m.Machine)
 		if err != nil {
 			return State{}, nil, err
 		}
