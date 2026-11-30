@@ -16,6 +16,7 @@ import (
 	"github.com/jinford/osmiadb/internal/loglayer"
 	"github.com/jinford/osmiadb/internal/loglayer/wal"
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/testport"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -55,6 +56,9 @@ func runLife(path string) error {
 	var spec childSpec
 	if err := json.Unmarshal(b, &spec, json.RejectUnknownMembers(true)); err != nil {
 		return fmt.Errorf("decode the life: %w", err)
+	}
+	for _, name := range spec.Defects {
+		testport.SetDefect(name, true)
 	}
 	ctx := context.Background()
 	rec := &recorder{}

@@ -3,6 +3,8 @@ package clock
 import (
 	"sync"
 	"time"
+
+	"github.com/jinford/osmiadb/internal/testport"
 )
 
 // Leader is the clock of the leader. Its time never goes back. Now returns
@@ -37,6 +39,11 @@ func NewLeader(base Clock, floor time.Time) *Leader {
 	return &Leader{base: base, last: wall(floor)}
 }
 
+// defectLeaderTimeGoesBack is the defect switch that makes Now return the
+// time of the clock under the Leader, also when that time is before the last
+// time that Now returned. The leader time then goes back with that clock.
+const defectLeaderTimeGoesBack = "leader_time_goes_back"
+
 // Now returns the time of the clock under the Leader, or the last time that
 // Now returned when that time is later. Before the first call, the floor
 // stands for the last time.
@@ -44,7 +51,8 @@ func (l *Leader) Now() time.Time {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t := wall(l.base.Now())
-	if t.Before(l.last) {
+	goesBack := testport.Enabled && testport.Defect(defectLeaderTimeGoesBack)
+	if t.Before(l.last) && !goesBack {
 		return l.last
 	}
 	l.last = t

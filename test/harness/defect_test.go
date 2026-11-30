@@ -3,6 +3,7 @@
 package harness_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,4 +59,86 @@ func TestModelCheckReportsADefectThatEveryStateMachineRepeats(t *testing.T) {
 			}
 		})
 	}
+}
+
+// runDefect runs the faults of size with the defect switch defect on, with a
+// new seed or the seed of the flag -seed. It fails the test unless a run
+// reports a violation of the invariant, and unless each run with a violation
+// is kept.
+func runDefect(t *testing.T, defect, invariant string, size harness.Size) {
+	t.Helper()
+	seed := harness.NewSeed()
+	if *seedFlag != "" {
+		s, err := harness.ParseSeed(*seedFlag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed = s
+	}
+	t.Logf("the seed is %s; run it again with: go test -tags osmiatest ./test/harness -run '^%s$' -seed=%s", seed, t.Name(), seed)
+	rep, err := harness.RunFaults(t.Context(), harness.FaultConfig{Seed: seed, Root: t.TempDir(), Size: size, Defects: []string{defect}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, res := range rep.Failed {
+		if res.Kept == "" {
+			t.Errorf("the run of the %s found %d violations, and was not kept", res.Fault, len(res.Violations))
+		}
+		if slices.ContainsFunc(res.Violations, func(v harness.Violation) bool { return v.Invariant == invariant }) {
+			found++
+		}
+	}
+	t.Logf("with the defect %s, %d of the %d runs of the faults %+v found violations, and %d of them a violation of %s", defect, len(rep.Failed), rep.Runs, size, found, invariant)
+	if found == 0 {
+		t.Errorf("with the defect %s, no run of the faults %+v reported a violation of %s", defect, size, invariant)
+	}
+}
+
+// TestRunFaultsReportsACommitWithoutFsync runs the crash points of the
+// completion size with a defect of the WAL: the WAL commits each group
+// without the sync of its frame. A crash that loses what is not durable then
+// loses the entries of operations that succeeded, and the harness reports
+// TX-1. A scenario reaches the defect with such a crash after an operation
+// succeeded and before the WAL starts its second segment. After that, a crash
+// that loses the frames leaves a segment with no frame before the next
+// segment, and the WAL does not open. Most scenarios have such a crash, and
+// the size runs several scenarios.
+func TestRunFaultsReportsACommitWithoutFsync(t *testing.T) {
+	runDefect(t, "commit_without_fsync", "TX-1", harness.Size{CrashPoints: harness.CompletionSize.CrashPoints})
+}
+
+// TestRunFaultsReportsEventsWithoutTableChanges runs kills with a defect of
+// the State Machine: it writes the events of an entry with an event, and
+// drops the table changes of the entry. Every State Machine has the defect,
+// in this process and in the child processes, so the replay and the history
+// check build the same state, and the model check reports TX-2. A kill run
+// reaches the defect when an entry with an event and a table change commits
+// before the kill. A kill early in the life can land before that, so the
+// size runs each variant of the kill three times.
+func TestRunFaultsReportsEventsWithoutTableChanges(t *testing.T) {
+	runDefect(t, "events_without_table_changes", "TX-2", harness.Size{Kills: 9})
+}
+
+// TestRunFaultsReportsALeaderTimeThatGoesBack runs clock jumps with a defect
+// of the leader clock: the leader time goes back when the clock under it goes
+// back. Each run of a clock jump makes that clock go back by at least one
+// second while the load runs, so the leader times of the committed entries go
+// back, and the harness reports TX-7. The State Machine refuses the entry
+// whose leader time goes back, so the run also reports the stop and the
+// replay that ended there. A run misses the defect only when no entry
+// commits after the jump back, so the size runs ten of them.
+func TestRunFaultsReportsALeaderTimeThatGoesBack(t *testing.T) {
+	runDefect(t, "leader_time_goes_back", "TX-7", harness.Size{ClockJumps: 10})
+}
+
+// TestRunFaultsReportsAnIgnoredFailedFsync runs write failures with a defect
+// of the WAL: the WAL ignores a failed sync of a frame, and commits the
+// group. The child process then does not stop after the failed sync, and the
+// harness reports EL-3. Half of the write failures make a sync fail. Less
+// than half of those fail the sync of a WAL frame. The others fail the sync
+// of the header of a WAL segment, or of a file of a layer of the State
+// Machine, and the DB still stops. So the size runs 40 failed syncs.
+func TestRunFaultsReportsAnIgnoredFailedFsync(t *testing.T) {
+	runDefect(t, "ignore_failed_fsync", "EL-3", harness.Size{WriteFailures: 80})
 }
