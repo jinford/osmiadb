@@ -468,7 +468,9 @@ type clockJump struct {
 }
 
 // clockPlan returns the jumps of the clock of a run of the load plan with
-// the seed s: 2 to 6 jumps, at least one forward and one back.
+// the seed s: 2 to 6 jumps, at least one forward and one back. A jump back
+// is at least one second, so that the reading after it is before the
+// reading before it.
 func clockPlan(s Seed, plan load) []clockJump {
 	r := s.Rand(StreamFaults)
 	n := 2 + r.IntN(5)
@@ -481,7 +483,7 @@ func clockPlan(s Seed, plan load) []clockJump {
 		if forward {
 			jumps[i].By = time.Duration(1 + r.Int64N(int64(2*time.Hour)))
 		} else {
-			jumps[i].By = -time.Duration(1 + r.Int64N(int64(48*time.Hour)))
+			jumps[i].By = -(time.Second + time.Duration(r.Int64N(int64(48*time.Hour))))
 		}
 	}
 	sort.SliceStable(jumps, func(i, j int) bool { return jumps[i].At < jumps[j].At })

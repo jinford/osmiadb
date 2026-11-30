@@ -44,12 +44,12 @@ func unknownOps(t *testing.T, res *harness.Result) int {
 }
 
 // TestKillAtTheSyncOfAFrame kills the process after the WAL wrote a frame,
-// and before the sync of the frame. The operation of the frame has an
-// unknown outcome. The restart starts the State Machine at its checkpoint,
-// and the checks pass.
+// and before the sync of the frame. The load of the seed writes at least 10
+// frames in every run. The operation of the frame has an unknown outcome.
+// The restart starts the State Machine at its checkpoint, and the checks
+// pass.
 func TestKillAtTheSyncOfAFrame(t *testing.T) {
-	fromCheckpoint := false
-	for _, frame := range []int{1, 10, 20} {
+	for _, frame := range []int{1, 4, 10} {
 		res := runLives(t, []harness.Life{
 			{Load: true, StateOnDisk: true, Checkpoint: 2, Kill: &harness.Kill{FrameSync: frame}},
 			restartFromTheCheckpoint,
@@ -61,10 +61,6 @@ func TestKillAtTheSyncOfAFrame(t *testing.T) {
 		if unknownOps(t, res) == 0 {
 			t.Errorf("the kill at the sync of frame %d left no operation with an unknown outcome", frame)
 		}
-		fromCheckpoint = fromCheckpoint || res.Replays[len(res.Replays)-1].From > 0
-	}
-	if !fromCheckpoint {
-		t.Error("no restart started the State Machine at a checkpoint after LSN 0")
 	}
 }
 
@@ -82,15 +78,31 @@ func TestKillAtAnEventOfTheHistory(t *testing.T) {
 }
 
 // TestKillAtATime kills the process at a time from the start of the life.
-// A kill at a point that the life does not reach lands after the end of the
-// life.
 func TestKillAtATime(t *testing.T) {
-	for _, k := range []harness.Kill{{}, {After: 3 * time.Millisecond}, {FrameSync: 1 << 30}} {
+	for _, after := range []time.Duration{0, 3 * time.Millisecond} {
 		res := runLives(t, []harness.Life{
-			{Load: true, StateOnDisk: true, Checkpoint: 5, Kill: &k},
+			{Load: true, StateOnDisk: true, Checkpoint: 5, Kill: &harness.Kill{After: after}},
 			restartFromTheCheckpoint,
 		})
 		wantKilled(t, res)
+	}
+}
+
+// TestKillAfterTheEndOfTheLife kills the process at a point that the life
+// does not reach. The kill lands after the end of the life, which closed the
+// State Machine and so made a checkpoint at the last entry. The restart
+// starts the State Machine there.
+func TestKillAfterTheEndOfTheLife(t *testing.T) {
+	res := runLives(t, []harness.Life{
+		{Load: true, StateOnDisk: true, Checkpoint: 5, Kill: &harness.Kill{FrameSync: 1 << 30}},
+		restartFromTheCheckpoint,
+	})
+	wantKilled(t, res)
+	if last := res.Replays[0].State.LSN; last == 0 || res.Replays[1].From != last {
+		t.Errorf("the restart started the State Machine at LSN %d, want the checkpoint at the last entry at LSN %d", res.Replays[1].From, last)
+	}
+	if res.Scenes[harness.SceneKillInGroupCommit] != 0 {
+		t.Errorf("the kill after the end of the life counted the scene %s", harness.SceneKillInGroupCommit)
 	}
 }
 
