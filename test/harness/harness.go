@@ -27,6 +27,7 @@ import (
 	"strconv"
 
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/vfs"
 )
 
 // Seed decides the load of a run and the plan of its faults. Two runs with
@@ -101,8 +102,19 @@ type State struct {
 func (s State) String() string { return fmt.Sprintf("LSN %d, digest %s", s.LSN, s.Digest) }
 
 // stateOf returns the state of m.
-func stateOf(m *statemachine.Machine) State {
-	return State{LSN: m.AppliedLSN(), Digest: m.Digest()}
+func stateOf(m *statemachine.Machine) (State, error) {
+	d, err := m.Digest()
+	if err != nil {
+		return State{}, err
+	}
+	return State{LSN: m.AppliedLSN(), Digest: d}, nil
+}
+
+// newMachine returns a Machine on new empty layers in memory. The checkers
+// compare the states of Machines by their digests, so the layers need no
+// disk, and the faults of a run do not reach them.
+func newMachine() (*statemachine.Machine, error) {
+	return statemachine.Open(vfs.NewMem(), "state", statemachine.Start{})
 }
 
 // The checks that report violations.

@@ -113,20 +113,22 @@ func (c *seedClock) Now() time.Time {
 // the LSNs is the order of the leader times, of the positions, and of the
 // starts in the history.
 type leader struct {
-	log     loglayer.Log
-	clock   clock.Clock
+	log loglayer.Log
+	// clock gives the leader times. They do not go back, also when the
+	// clock of the run goes back.
+	clock   *clock.Leader
 	history *recorder
 
 	mu sync.Mutex
-	// last is the leader time of the last entry that Append took.
-	last time.Time
 	// lengths holds the number of events of each stream in the entries
 	// that Append took.
 	lengths map[statemachine.StreamID]uint64
 }
 
+// newLeader returns the leader of a run with the empty state, on the clock c
+// of the run.
 func newLeader(l loglayer.Log, c clock.Clock, h *recorder) *leader {
-	return &leader{log: l, clock: c, history: h, lengths: map[statemachine.StreamID]uint64{}}
+	return &leader{log: l, clock: clock.NewLeader(c, time.Time{}), history: h, lengths: map[statemachine.StreamID]uint64{}}
 }
 
 // appendEntry makes the entry of the effects, records the start of the
@@ -136,11 +138,7 @@ func newLeader(l loglayer.Log, c clock.Clock, h *recorder) *leader {
 func (ld *leader) appendEntry(ctx context.Context, worker int, effects []statemachine.Effect) (op int, lsn statemachine.LSN, appendErr, err error) {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
-	t := ld.clock.Now()
-	if t.Before(ld.last) {
-		t = ld.last
-	}
-	e := statemachine.Entry{LeaderTime: t, Effects: make([]statemachine.Effect, len(effects))}
+	e := statemachine.Entry{LeaderTime: ld.clock.Now(), Effects: make([]statemachine.Effect, len(effects))}
 	// lengths holds the lengths of the streams that this entry appends to.
 	lengths := map[statemachine.StreamID]uint64{}
 	for i, eff := range effects {
@@ -169,7 +167,6 @@ func (ld *leader) appendEntry(ctx context.Context, worker int, effects []statema
 	if appendErr != nil {
 		return op, 0, appendErr, nil
 	}
-	ld.last = t
 	for s, n := range lengths {
 		ld.lengths[s] = n
 	}

@@ -4,49 +4,67 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"hash"
-	"maps"
-	"slices"
 )
 
 // Digest is the state digest: a SHA-256 hash of all state of a Machine. Two
 // Machines with the same state have the same digest, whatever entries built
-// the state. A change to any part of the state changes the digest.
+// the state and however the layers split it into files. A change to any part
+// of the state changes the digest.
 type Digest [sha256.Size]byte
 
 // String returns the digest in lowercase hexadecimal.
 func (d Digest) String() string { return hex.EncodeToString(d[:]) }
 
-// Digest returns the state digest of m. It hashes the applied LSN, the
-// leader time, each key and value of the Table / State layer in the order of
-// the keys, and each event of each stream of the Stream layer in the order of
-// the streams. Every byte string has its length before it, so that two
-// different states never hash the same bytes.
-func (m *Machine) Digest() Digest {
+// Digest returns the state digest of m. It reads the two layers, and hashes
+// the applied LSN, the leader time, each key and value of the Table / State
+// layer in the order of the keys, and each event of each stream of the Stream
+// layer in the order of the streams. Every byte string has its length before
+// it, and each item of a list has a mark before it, so that two different
+// states never hash the same bytes. Digest fails when a layer cannot be read,
+// and after a failed write.
+func (m *Machine) Digest() (Digest, error) {
+	if m.failed != nil {
+		return Digest{}, fmt.Errorf("compute the state digest: the state machine stopped, because a write of the entry at LSN %d failed: %w", m.applied+1, m.failed)
+	}
 	w := digestWriter{h: sha256.New()}
 	w.uint(uint64(m.applied))
 	w.uint(uint64(m.leaderTime.Unix()))
 	w.uint(uint64(m.leaderTime.Nanosecond()))
-	keys := slices.Sorted(maps.Keys(m.table))
-	w.uint(uint64(len(keys)))
-	for _, k := range keys {
-		w.bytes([]byte(k))
-		w.bytes(m.table[k])
+	err := m.tables.Scan(nil, nil, func(key, value []byte) error {
+		w.uint(itemMark)
+		w.bytes(key)
+		w.bytes(value)
+		return nil
+	})
+	if err != nil {
+		return Digest{}, fmt.Errorf("compute the state digest: %w", err)
 	}
-	ids := slices.Sorted(maps.Keys(m.streams))
-	w.uint(uint64(len(ids)))
-	for _, id := range ids {
-		events := m.streams[id]
-		w.uint(uint64(id))
-		w.uint(uint64(len(events)))
-		for _, ev := range events {
-			w.bytes(ev)
+	w.uint(endMark)
+	for _, id := range m.streams.Streams() {
+		w.uint(itemMark)
+		w.uint(id)
+		w.uint(m.streams.Len(id))
+		if err := m.streams.Scan(id, func(event []byte) error {
+			w.bytes(event)
+			return nil
+		}); err != nil {
+			return Digest{}, fmt.Errorf("compute the state digest: %w", err)
 		}
 	}
+	w.uint(endMark)
 	var d Digest
 	w.h.Sum(d[:0])
-	return d
+	return d, nil
 }
+
+// The marks in a list of the digest: itemMark comes before each item, and
+// endMark after the last one.
+const (
+	endMark  = 0
+	itemMark = 1
+)
 
 // digestWriter writes the parts of the state to a hash.
 type digestWriter struct {

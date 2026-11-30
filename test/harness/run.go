@@ -161,7 +161,16 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		}
 	}()
 
-	live := &liveMachine{m: statemachine.New()}
+	lm, err := newMachine()
+	if err != nil {
+		return fmt.Errorf("open the state machine of the run: %w", err)
+	}
+	defer func() {
+		if cerr := lm.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the state machine of the run: %w", cerr))
+		}
+	}()
+	live := &liveMachine{m: lm}
 	liveRun := startRun(ctx, l, live)
 	rec := &recorder{}
 	ld := newLeader(l, cfg.Faults.Clock(newSeedClock(cfg.Seed)), rec)
@@ -185,7 +194,9 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	if err := liveRun.stop(); err != nil {
 		stops = append(stops, fmt.Errorf("the state machine of the run stopped: %w", err))
 	}
-	res.Live = stateOf(live.m)
+	if res.Live, err = stateOf(live.m); err != nil {
+		return fmt.Errorf("read the state of the state machine of the run: %w", err)
+	}
 
 	if cfg.LogLayer.Reopen != nil {
 		if err := cfg.Faults.BeforeReopen(disk, dataDir); err != nil {
@@ -199,11 +210,26 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		open = reopened
 	}
 	if open != nil {
-		commits, replay, err := readBack(ctx, open)
+		replayed, err := newMachine()
 		if err != nil {
-			stops = append(stops, fmt.Errorf("the replay of the data directory stopped: %w", err))
+			return fmt.Errorf("open the state machine of the replay: %w", err)
 		}
-		res.Commits = commits
+		t, rerr := readBack(ctx, open, replayed)
+		if rerr != nil {
+			stops = append(stops, fmt.Errorf("the replay of the data directory stopped: %w", rerr))
+		}
+		state, err := stateOf(replayed)
+		if cerr := replayed.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		if err != nil {
+			return fmt.Errorf("read the state of the replay: %w", err)
+		}
+		replay := Replay{Path: PathEmpty, State: state}
+		if t.refused != nil {
+			replay.Error = t.refused.Error()
+		}
+		res.Commits = t.commits
 		res.Replays = []Replay{replay}
 		cerr := open.Close()
 		open = nil
@@ -351,26 +377,22 @@ func (t *tap) Apply(lsn statemachine.LSN, data []byte) error {
 	return nil
 }
 
-// readBack reads every committed entry of l, and replays the entries from
-// the empty state. It returns an error when Run stops before the last
-// committed entry. Then the commits and the replay hold what Run passed.
-func readBack(ctx context.Context, l loglayer.Log) ([]Commit, Replay, error) {
-	t := &tap{m: statemachine.New()}
+// readBack reads every committed entry of l, and replays the entries into
+// m, which has the empty state. The tap that it returns holds the commits,
+// and why m refused an entry. readBack returns an error when Run stops before
+// the last committed entry. Then the tap holds what Run passed.
+func readBack(ctx context.Context, l loglayer.Log, m *statemachine.Machine) (*tap, error) {
+	t := &tap{m: m}
 	r := startRun(ctx, l, t)
 	target := l.CommittedLSN()
 	werr := t.progress.wait(ctx, target, r.done)
-	rerr := r.stop()
-	replay := Replay{Path: PathEmpty, State: stateOf(t.m)}
-	if t.refused != nil {
-		replay.Error = t.refused.Error()
+	if err := r.stop(); err != nil {
+		return t, err
 	}
-	switch {
-	case rerr != nil:
-		return t.commits, replay, rerr
-	case werr != nil:
-		return t.commits, replay, fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
+	if werr != nil {
+		return t, fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
 	}
-	return t.commits, replay, nil
+	return t, nil
 }
 
 // running is one call of Run in its own goroutine.
