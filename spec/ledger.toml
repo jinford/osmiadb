@@ -1277,9 +1277,9 @@ text = '名前空間、テーブル、列、索引、制約、Stream、Consumer�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = '9fffde0f430a'
+hash = 'c7e2447318ef'
 not_a_rule = 'reason'
-text = '理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。どの場合も、エラーにはならない。'
+text = '理由：行は、値を列の ID の下に持つ。削除した列の値は、その行を次に書くまで、行に残る（領域の回収）。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。どの場合も、エラーにはならない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -11366,8 +11366,8 @@ text = 'すぐ終わる | `Nullable` の列の追加、定数または `NOW()` �
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = '0ec056dc23fb'
-text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する（領域の回収）。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、ID の規則にある'
+hash = '5181b6a8b1ef'
+text = ' | 列の削除 | すぐに見えなくなる。行に残る値の扱いは、領域の回収にある。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、ID の規則にある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -11843,7 +11843,48 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = 'ea033e9cd3cd'
+later = 20
 text = '削除した列の値は、行の中にあり、範囲を持たない。そのため、列の削除が消す範囲は、`AUTO_INCREMENT` の列のカウンタだけである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '690138101899'
+later = 20
+text = '削除した列の値は、その行を次に書くまで、行に残る。行を書くときは、テーブルにある列の値だけを書く。そのため、削除した列の値は、その書き込みで消える。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '34c358bceb78'
+not_a_rule = 'reason'
+text = '理由：列の削除を、テーブルの大きさによらず、すぐ終わらせるためである（変更できるもの）。値をすぐに消すには、すべての行を書き直すことになる。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '1cbfb6e071c2'
+later = 20
+text = '行を読むときは、読み取りが使う定義にない列の ID の値を、読み飛ばす。ID は使い直さないので（ID の規則）、残った値が、別の列の値として現れることはない。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '29e627e1547a'
+later = 20
+text = '削除した列の値は、行の上限（大きさと時間の上限）に数えない。行の上限は、書き込む行の、テーブルにある列の値で確かめる。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '16d67baff653'
+not_a_rule = 'reason'
+text = '理由：数えると、削除した列の値を持つ行で、テーブルにある列の値が上限に収まる書き込みが、失敗しうる。利用者は、削除した列の値を読むことも、消すこともできないので、その失敗を直せない。数えなければ、既存の行への書き込みが、削除した列のために失敗することはない。行の大きさも、最後に書いたときの大きさを超えないので、行の上限が守るメモリも守られる。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'
