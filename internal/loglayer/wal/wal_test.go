@@ -59,8 +59,10 @@ func TestGroupCommitWritesAndSyncsOncePerGroup(t *testing.T) {
 			mu.Unlock()
 
 			mustAppend(t, l, payload(1))
+			//testcheck:allow the limit fails the test when the Log does not sync the first entry
 			wait, stop := context.WithTimeout(t.Context(), waitLimit)
 			defer stop()
+			//testcheck:allow the second case is only the limit of the wait
 			select {
 			case <-inSync:
 			case <-wait.Done():
@@ -69,6 +71,7 @@ func TestGroupCommitWritesAndSyncsOncePerGroup(t *testing.T) {
 			for i := 2; i <= 10; i++ {
 				mustAppend(t, l, payload(i))
 			}
+			//testcheck:allow the test waits 20 ms of real time to see that the Log commits nothing
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			defer cancel()
 			if err := l.WaitCommitted(ctx, 1); !errors.Is(err, context.DeadlineExceeded) {

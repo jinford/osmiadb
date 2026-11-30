@@ -146,6 +146,7 @@ func TestAFailedFlushTellsTheOwnerWhileAWriteWaits(t *testing.T) {
 	// Pebble has too much data to flush now, so it makes the next large
 	// batch wait for the flush. The test does not wait for that Write.
 	stalled := writeStalls()
+	//testcheck:allow this Write waits for the flush, and the test goes on while it waits
 	go func() { _ = s.Write(largeBatch(3 << 20)) }()
 	for writeStalls() == stalled {
 		runtime.Gosched()
