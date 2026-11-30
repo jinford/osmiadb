@@ -35,15 +35,14 @@ type Assertion struct {
 // INVALID_REQUEST when a has a condition and the statement has no count, and
 // ASSERTION_FAILED when the count does not meet the condition.
 func (a Assertion) check(res exec.Result) error {
-	if a.Condition == NoCondition {
-		return nil
-	}
-	if !res.HasCount {
+	if a.Condition != NoCondition && !res.HasCount {
 		return dberr.New(reasons.InvalidRequest, "the statement has assert, and has no count; assert is a condition on the count of a statement")
 	}
 	var holds bool
 	var want string
 	switch a.Condition {
+	case NoCondition:
+		return nil
 	case CountEq:
 		holds, want = res.Count == a.N, "exactly"
 	case CountMin:
