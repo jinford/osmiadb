@@ -3,14 +3,18 @@
 package recovery_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
+	"runtime/debug"
+	"sync/atomic"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -20,7 +24,7 @@ import (
 // checkpoint. A new Machine, and a Machine with a checkpoint before the
 // snapshot, then restore the snapshot. The test crashes the disk at each
 // boundary of the recording, with several fates of what the disk did not
-// make durable.
+// make durable, and checks each disk that these crashes leave.
 //
 // After each crash, the WAL and the Machines open, and the WAL passes them
 // the entries after their checkpoints, or the snapshot and the entries after
@@ -110,7 +114,20 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 			return randomFate(rand.New(rand.NewPCG(uint64(b), seed)))
 		}})
 	}
-	for b := 0; b <= len(ops); b++ {
+	// The check of one disk opens three Machines. Their Table / State
+	// layers allocate about 6 MB, and the check keeps nothing of it. With the
+	// default setting, the garbage collector then runs one time or more for
+	// each disk, and takes up to half of the time of the test. So the heap
+	// can grow further between two collections while the checks run.
+	gcPercent := debug.SetGCPercent(checkGCPercent)
+	defer debug.SetGCPercent(gcPercent)
+
+	// Each crash gets a disk of its own from the recording, and the check
+	// opens a WAL and Machines of its own on it. So the boundaries do not
+	// depend on each other, and they run on several goroutines.
+	ctx := t.Context()
+	var disks atomic.Int64
+	err = testworkers.Each(len(ops)+1, func(b int) error {
 		mustHave := behindAt
 		for i, a := range acked {
 			if a <= b {
@@ -124,16 +141,40 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 		for dir, at := range restoredAt {
 			noRestore[dir] = at <= b
 		}
+		// Two crashes at one boundary that decide the same fate for each
+		// operation leave the same disk, and the check depends only on the
+		// disk. So the check runs one time for them. At a boundary where
+		// every operation is durable, for example, each crash leaves the
+		// same disk.
+		checked := map[string]bool{}
 		for _, c := range crashes {
-			disk, err := rec.Crash(b, c.crash(b))
+			// fates holds each fate that the crash decides, with the index
+			// of its operation.
+			var fates []byte
+			decide := c.crash(b)
+			disk, err := rec.Crash(b, func(i int, op vfs.Op) vfs.Fate {
+				f := decide(i, op)
+				fates = fmt.Appendf(fates, "%d %+v\n", i, f)
+				return f
+			})
 			if err != nil {
-				t.Fatalf("Crash at boundary %d: %v", b, err)
+				return fmt.Errorf("Crash at boundary %d: %w", b, err)
 			}
-			if err := checkRecovery(t, disk, mustHave, digests, noRestore); err != nil {
-				t.Fatalf("crash at boundary %d of %d, after %v, with the fate %q: %v", b, len(ops), opBefore(ops, b), c.name, err)
+			if checked[string(fates)] {
+				continue
+			}
+			checked[string(fates)] = true
+			disks.Add(1)
+			if err := checkRecovery(ctx, disk, mustHave, digests, noRestore); err != nil {
+				return fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", b, len(ops), opBefore(ops, b), c.name, err)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Logf("the test checked %d disks for %d crashes", disks.Load(), (len(ops)+1)*len(crashes))
 	// Each entry has a table difference, and some have events too. Every
 	// crash kept each committed entry, and kept every entry whole or not at
 	// all.
@@ -179,6 +220,11 @@ func randomFate(r *rand.Rand) vfs.Crash {
 // machineDirs are the directories of the Machines of the recording.
 var machineDirs = []string{"live", "new", "behind"}
 
+// checkGCPercent is the setting of the garbage collector while the test
+// checks the disks: the heap can grow to 5 times the memory in use before a
+// collection starts. The default is 2 times.
+const checkGCPercent = 400
+
 // tearHalf keeps the first half of each write that is not durable, and loses
 // the other operations.
 func tearHalf(_ int, op vfs.Op) vfs.Fate {
@@ -201,13 +247,19 @@ func opBefore(ops []vfs.Op, b int) string {
 // have the entries up to LSN mustHave, and each Machine the digest of the
 // replay of the committed entries from the empty state. The Machines of
 // noRestore must not need the snapshot.
-func checkRecovery(t *testing.T, disk *vfs.Mem, mustHave int, digests []statemachine.Digest, noRestore map[string]bool) error {
-	t.Helper()
+//
+// checkRecovery runs on a goroutine that is not the one of the test. So it
+// returns each failure, and fails no test.
+func checkRecovery(ctx context.Context, disk *vfs.Mem, mustHave int, digests []statemachine.Digest, noRestore map[string]bool) (err error) {
 	l, err := openWALOn(disk)
 	if err != nil {
 		return err
 	}
-	defer closeWAL(t, l)
+	defer func() {
+		if cerr := l.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("Close the WAL: %w", cerr))
+		}
+	}()
 	committed := l.CommittedLSN()
 	if int(committed) < mustHave || int(committed) >= len(digests) {
 		return fmt.Errorf("the WAL has the entries up to LSN %d, want from LSN %d to LSN %d", committed, mustHave, len(digests)-1)
@@ -217,7 +269,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, mustHave int, digests []statemac
 		if err != nil {
 			return fmt.Errorf("open the state machine in %s: %w", dir, err)
 		}
-		restored, err := tryRunTo(t.Context(), l, m, committed)
+		restored, err := tryRunTo(ctx, l, m, committed)
 		if err != nil {
 			return errors.Join(fmt.Errorf("run the state machine in %s: %w", dir, err), m.Close())
 		}
