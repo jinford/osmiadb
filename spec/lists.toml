@@ -328,7 +328,7 @@ milestone = 15
 [[item]]
 kind = 'metadata_value'
 name = 'limit=statement_memory'
-milestone = 8
+milestone = 3
 
 [[item]]
 kind = 'metadata'
@@ -2773,7 +2773,7 @@ milestone = 3
 [[item]]
 kind = 'limit'
 name = '主キーと索引のキー'
-milestone = 9
+milestone = 3
 
 [[item]]
 kind = 'limit'
@@ -2793,7 +2793,7 @@ milestone = 3
 [[item]]
 kind = 'limit'
 name = '1 つの文の作業メモリ'
-milestone = 8
+milestone = 3
 
 [[item]]
 kind = 'limit'
@@ -2943,7 +2943,7 @@ milestone = 6
 [[item]]
 kind = 'name_rule'
 name = 'オブジェクトの名前（名前空間、テーブル、Stream、Consumer、列、索引、制約、ロール、トークン）'
-milestone = 9
+milestone = 3
 
 [[item]]
 kind = 'name_rule'
