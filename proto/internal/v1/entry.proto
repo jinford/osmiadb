@@ -30,6 +30,10 @@ message Effect {
     TablePut table_put = 1;
     TableDelete table_delete = 2;
     StreamAppend stream_append = 3;
+    // Skip: an old binary does not skip this kind. It finds an effect with
+    // no kind that it knows, and refuses the entry, so it never builds
+    // another state.
+    TableDeleteRange table_delete_range = 4;
   }
 }
 
@@ -44,6 +48,14 @@ message TablePut {
 // exist stays absent.
 message TableDelete {
   bytes key = 1;
+}
+
+// TableDeleteRange removes the keys of the Table / State layer from a lower
+// key up to an upper key. The lower key is in the range, and the upper key is
+// not. The lower key is before the upper key.
+message TableDeleteRange {
+  bytes lower = 1;
+  bytes upper = 2;
 }
 
 // StreamAppend adds events to a stream of the Stream layer, at a fixed

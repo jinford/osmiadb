@@ -28,13 +28,11 @@ import "errors"
 // through the function OnBroken of its Options, and the owner stops the
 // process.
 type Store interface {
-	// Get returns the value at key. found is false when key has no value.
-	Get(key []byte) (value []byte, found bool, err error)
-	// Scan calls fn with each key from lower up to upper and its value, in
-	// the order of the keys. lower is in the range, and upper is not. A nil
-	// upper is after every key. fn must not keep key or value after it
-	// returns. Scan stops at the first error of fn, and returns it.
-	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	Reader
+	// View returns a View of the Store as it is now. The View reads every
+	// batch that a Write made before, and no batch that a Write makes after.
+	// The caller must close the View.
+	View() (View, error)
 	// Write makes all the writes of b at once, in the order of b. A later
 	// write to a key replaces an earlier one, also in the same batch. When b
 	// has an applied record, it replaces the applied record of the Store.
@@ -45,9 +43,43 @@ type Store interface {
 	Applied() ([]byte, error)
 	// Flush makes every batch that Write made durable.
 	Flush() error
-	// Close flushes, and then closes the Store. After Close, every method
-	// returns ErrClosed. Close must not run at the same time as another
-	// method, except a Write that does not return after the Store broke.
+	// Close flushes, and then closes the Store and each View of it that is
+	// open. After Close, every method of the Store and of its Views returns
+	// ErrClosed. Close must not run at the same time as another method of the
+	// Store or of a View, except a Write that does not return after the Store
+	// broke, View, and Close of a View.
+	Close() error
+}
+
+// Reader reads the keys of a Store or of a View.
+type Reader interface {
+	// Get returns the value at key. found is false when key has no value.
+	Get(key []byte) (value []byte, found bool, err error)
+	// Scan calls fn with each key from lower up to upper and its value, in
+	// the order of the keys. lower is in the range, and upper is not. A nil
+	// upper is after every key. fn must not keep key or value after it
+	// returns. Scan stops at the first error of fn, and returns it.
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+}
+
+// View reads a Store as it was when Store.View returned it: the keys, their
+// values, and the applied record. A later Write does not change what the View
+// reads. This holds for a delete of a range too: the View reads the keys of
+// the range as they were before the delete. A View is a snapshot of Pebble,
+// and the Store uses no operation of Pebble that changes what a snapshot
+// reads, such as an excise.
+//
+// Get, Scan, and Applied are safe for concurrent use, also while the Store
+// writes. Close must not run at the same time as another method of the View.
+// A View that stays open keeps the data that later batches replaced or
+// deleted on the disk, so the caller closes it when it no longer reads.
+type View interface {
+	Reader
+	// Applied returns the applied record of the last batch that had one
+	// before the View, or nil when no batch had one.
+	Applied() ([]byte, error)
+	// Close releases the View. After Close, every method of the View returns
+	// ErrClosed.
 	Close() error
 }
 

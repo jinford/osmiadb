@@ -21,9 +21,10 @@ import (
 // t0 is the leader time of the first entry.
 var t0 = time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 
-// entries returns n entries. They put and delete keys, append to three
-// streams, and move the leader time, so that their state depends on their
-// order.
+// entries returns n entries. They put and delete keys, delete a range of
+// keys, append to three streams, and move the leader time, so that their
+// state depends on their order. An entry that deletes the range writes a key
+// in it again after the delete.
 func entries(t testing.TB, n int) [][]byte {
 	t.Helper()
 	lengths := map[statemachine.StreamID]uint64{}
@@ -33,6 +34,11 @@ func entries(t testing.TB, n int) [][]byte {
 		effects := []statemachine.Effect{statemachine.TablePut{Key: key, Value: fmt.Appendf(nil, "v%d", i)}}
 		if i%3 == 0 {
 			effects = append(effects, statemachine.TableDelete{Key: []byte(fmt.Sprintf("k%d", (i+2)%7))})
+		}
+		if i%5 == 0 {
+			effects = append(effects,
+				statemachine.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")},
+				statemachine.TablePut{Key: []byte("k3"), Value: fmt.Appendf(nil, "r%d", i)})
 		}
 		if i%2 == 1 {
 			s := statemachine.StreamID(1 + i%3)

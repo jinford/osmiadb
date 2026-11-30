@@ -18,8 +18,8 @@ var errDisk = errors.New("the disk failed on purpose")
 
 // TestApplyStopsAfterAFailedWrite makes a write to one layer fail. The Apply
 // fails with a failed write, which stops the process, and the Machine refuses
-// every later entry and the digest, because the layers can hold a part of the
-// entry.
+// every later entry, the digest, and a View, because the layers can hold a
+// part of the entry. A channel of Wait for the entry closes.
 func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 	cases := []struct {
 		name string
@@ -46,6 +46,7 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 				t.Fatalf("New: %v", err)
 			}
 			applyAll(t, m, history[0])
+			waits := m.Views().Wait(2)
 			failing.Store(true)
 			if err := c.meet(l); err != nil && !errors.Is(err, errDisk) {
 				t.Fatalf("the layer failed with %v, want %v", err, errDisk)
@@ -55,6 +56,15 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 			}
 			if m.AppliedLSN() != 1 {
 				t.Errorf("AppliedLSN = %d after the failed Apply, want 1", m.AppliedLSN())
+			}
+			if !isClosed(waits) {
+				t.Error("the channel of Wait(2) is open after the failed Apply, want it closed")
+			}
+			if v, err := m.Views().View(); !errors.Is(err, errDisk) {
+				if err == nil {
+					closeView(t, v)
+				}
+				t.Errorf("View after the failed Apply returned %v, want %v", err, errDisk)
 			}
 			failing.Store(false)
 			if err := m.Apply(2, mustEncode(t, statemachine.Entry{LeaderTime: history[1].at})); !errors.Is(err, errDisk) {

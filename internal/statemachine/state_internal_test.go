@@ -81,6 +81,7 @@ var stateItems = []stateItem{
 // why.
 var notState = map[string]string{
 	"written": "the Table / State layer can hold the writes of entries after the applied LSN; the applied LSN is the state",
+	"views":   "the Views read the Table / State layer, which is an item of the state",
 	"fsys":    "the disk of the checkpoint file",
 	"dir":     "the directory of the checkpoint file",
 	"failed":  "a Machine with a failed write has no digest and no snapshot",

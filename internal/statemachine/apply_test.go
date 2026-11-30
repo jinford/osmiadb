@@ -18,7 +18,9 @@ import (
 
 // history is a list of committed entries in LSN order. Later entries replace
 // and remove the values of earlier ones, and append to the same streams, so
-// that only the LSN order builds the state of the end.
+// that only the LSN order builds the state of the end. A range deletion
+// removes keys that earlier entries wrote, and the same entry and a later one
+// write keys in the range again.
 var history = []entry{
 	{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "1"), emit(1, 0, "e0", "e1")}},
 	{at: t0.Add(time.Second), effects: []statemachine.Effect{put("a", "2"), del("b"), emit(1, 2, "e2"), emit(2, 0, "f0")}},
@@ -26,6 +28,8 @@ var history = []entry{
 	{at: t0.Add(2 * time.Second), effects: []statemachine.Effect{put("a", "4"), put("a", "5"), emit(1, 4), emit(1, 4, "e4", "e5", "e6")}},
 	{at: t0.Add(3 * time.Second), effects: []statemachine.Effect{del("c"), del("never"), put("", "empty key"), emit(3, 0, "")}},
 	{at: t0.Add(3 * time.Second), effects: []statemachine.Effect{put("b", ""), emit(2, 3, "f3"), emit(3, 1, "g1")}},
+	{at: t0.Add(4 * time.Second), effects: []statemachine.Effect{put("c", "7"), delRange("a", "c"), put("a\x00", "7"), delRange("x", "y"), emit(1, 7, "e7")}},
+	{at: t0.Add(4 * time.Second), effects: []statemachine.Effect{put("b", "8"), delRange("", "a\x00"), put("a", "8")}},
 }
 
 // model is the state that a list of entries builds, applied in LSN order.
@@ -46,6 +50,10 @@ func (md *model) apply(e entry) {
 			md.tables[string(eff.Key)] = string(eff.Value)
 		case statemachine.TableDelete:
 			delete(md.tables, string(eff.Key))
+		case statemachine.TableDeleteRange:
+			maps.DeleteFunc(md.tables, func(k, _ string) bool {
+				return k >= string(eff.Lower) && k < string(eff.Upper)
+			})
 		case statemachine.StreamAppend:
 			for _, ev := range eff.Events {
 				md.streams[uint64(eff.Stream)] = append(md.streams[uint64(eff.Stream)], string(ev))
