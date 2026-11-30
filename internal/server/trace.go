@@ -32,6 +32,7 @@ func traceInterceptor(d Deps) connect.ServerInterceptor {
 			}
 			ctx = logging.WithTraceID(ctx, requestTraceID(header))
 			err := next(ctx, spec, stream)
+			//msgcheck:allow the name of the method of the service and the name of the gRPC code are names that the server defines
 			d.Logger.Debug(ctx, "request ended", slog.String("method", rpcName(spec.Procedure)), slog.String("grpc_code", grpcCode(err)))
 			return err
 		}

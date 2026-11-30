@@ -67,6 +67,7 @@ func run() serverexitcodes.Item {
 // startupFailed writes the line that says that the server did not start
 // because of err, and returns the exit code for it.
 func startupFailed(ctx context.Context, logger *logging.Logger, err error) serverexitcodes.Item {
+	//msgcheck:allow the error of the start names settings and their values, paths, and addresses, which the rule allows, and the errors of the operating system
 	logger.Log(ctx, events.StartupFailed(err.Error()))
 	return serverexitcodes.Code2
 }
