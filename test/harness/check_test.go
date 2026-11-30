@@ -50,7 +50,7 @@ type record struct {
 // closes at the end of the test.
 func newRecord(t *testing.T) *record {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state")
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
 	if err != nil {
 		t.Fatalf("Open the state machine: %v", err)
 	}

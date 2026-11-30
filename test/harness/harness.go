@@ -128,14 +128,15 @@ type machine struct {
 // their layers, so the layers need no disk, and the faults of a run do not
 // reach them.
 func newMachine() (*machine, error) {
-	return openMachine(vfs.NewMem(), "state")
+	return openMachine(vfs.NewMem(), "state", nil)
 }
 
 // openMachine opens the Machine in the directory dir on disk with
 // statemachine.Open, so that its state starts at its last checkpoint, and
-// keeps its two layers.
-func openMachine(disk vfs.FS, dir string) (*machine, error) {
-	m, err := statemachine.Open(disk, dir)
+// keeps its two layers. The Table / State layer calls onBroken when it
+// breaks. onBroken can be nil.
+func openMachine(disk vfs.FS, dir string, onBroken func(err error)) (*machine, error) {
+	m, err := statemachine.Open(disk, dir, statemachine.Options{OnBroken: onBroken})
 	if err != nil {
 		return nil, err
 	}

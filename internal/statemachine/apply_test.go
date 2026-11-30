@@ -186,7 +186,7 @@ func streamLengths(e entry, before map[uint64]uint64) map[uint64]uint64 {
 // next entry.
 func TestOpenStartsAgainAtTheCheckpointOfAClosedMachine(t *testing.T) {
 	fsys := vfs.NewMem()
-	first, err := statemachine.Open(fsys, "state")
+	first, err := statemachine.Open(fsys, "state", statemachine.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestOpenStartsAgainAtTheCheckpointOfAClosedMachine(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	second, err := statemachine.Open(fsys, "state")
+	second, err := statemachine.Open(fsys, "state", statemachine.Options{})
 	if err != nil {
 		t.Fatalf("Open again: %v", err)
 	}

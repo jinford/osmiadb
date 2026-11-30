@@ -85,7 +85,7 @@ func TestAFailedFlushBreaksTheStore(t *testing.T) {
 				}
 				return nil
 			})
-			s, err := kv.Open(fsys, "kv")
+			s, err := kv.Open(fsys, "kv", kv.Options{})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -117,8 +117,9 @@ func TestAFailedFlushBreaksTheStore(t *testing.T) {
 }
 
 // TestAWriteThatWaitsForAFailedFlushFails makes a Write wait for a flush, and
-// then makes the flush fail. The Write fails with the error of the flush. It
-// does not wait with no end for a flush that is not tried again.
+// then makes the flush fail. The goroutine that meets the failure tells the
+// owner of the Store, once. Then the Write fails with the error of the flush.
+// It does not wait with no end for a flush that is not tried again.
 func TestAWriteThatWaitsForAFailedFlushFails(t *testing.T) {
 	release := make(chan struct{})
 	var failing atomic.Bool
@@ -129,7 +130,8 @@ func TestAWriteThatWaitsForAFailedFlushFails(t *testing.T) {
 		}
 		return nil
 	})
-	s, err := kv.Open(fsys, "kv")
+	told := make(chan error, 8)
+	s, err := kv.Open(fsys, "kv", kv.Options{OnBroken: func(err error) { told <- err }})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -153,6 +155,86 @@ func TestAWriteThatWaitsForAFailedFlushFails(t *testing.T) {
 	close(release)
 	if err := <-done; !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
 		t.Errorf("the Write that waited for the flush returned %v, want %v with the mark of a failed write", err, errDisk)
+	}
+	select {
+	case err := <-told:
+		if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+			t.Errorf("the Store told its owner of %v, want %v with the mark of a failed write", err, errDisk)
+		}
+	default:
+		t.Error("the Write returned the error before the Store told its owner")
+	}
+	if n := len(told); n != 0 {
+		t.Errorf("the Store told its owner %d times, want 1", 1+n)
+	}
+}
+
+// TestAFailedFlushInTheBackgroundTellsTheOwner makes a flush that Pebble
+// starts on its own fail, while no method of the Store runs. No method
+// returns the error then, so the Store tells its owner: the goroutine that
+// meets the failure calls OnBroken, once, with the mark of a failed write.
+// The disk fails only that one operation.
+func TestAFailedFlushInTheBackgroundTellsTheOwner(t *testing.T) {
+	cases := []struct {
+		name  string
+		class vfs.Class
+		// file is in the paths of the operations that fail.
+		file string
+	}{
+		{"a write", vfs.ClassWrite, ".sst"},
+		{"a sync", vfs.ClassSync, ".sst"},
+		{"a write of the MANIFEST", vfs.ClassWrite, "MANIFEST"},
+		{"a sync of the MANIFEST", vfs.ClassSync, "MANIFEST"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// The first operation of the case waits in the disk until
+			// release closes, and then fails.
+			started, release := make(chan struct{}), make(chan struct{})
+			var failing atomic.Bool
+			var failed atomic.Int64
+			fsys := vfs.NewFault(vfs.NewMem(), func(class vfs.Class, path string) error {
+				if failing.Load() && class == c.class && strings.Contains(path, c.file) {
+					if failed.Add(1) == 1 {
+						close(started)
+					}
+					<-release
+					return errDisk
+				}
+				return nil
+			})
+			told := make(chan error, 8)
+			s, err := kv.Open(fsys, "kv", kv.Options{OnBroken: func(err error) { told <- err }})
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			failing.Store(true)
+			// Pebble flushes on its own when it has 2 MiB to flush, which
+			// the first three batches give it. It makes a write wait only
+			// when it has 8 MiB, so each Write of the four batches returns.
+			for range 4 {
+				write(t, s, largeBatch(1<<20))
+			}
+			<-started
+			select {
+			case err := <-told:
+				t.Fatalf("the Store told its owner of %v before the disk failed", err)
+			default:
+			}
+			close(release)
+			if err := <-told; !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+				t.Errorf("the Store told its owner of %v, want %v with the mark of a failed write", err, errDisk)
+			}
+			if err := s.Close(); !errors.Is(err, errDisk) {
+				t.Errorf("Close after the failed flush returned %v, want %v", err, errDisk)
+			}
+			if n := len(told); n != 0 {
+				t.Errorf("the Store told its owner %d times, want 1", 1+n)
+			}
+			if n := failed.Load(); n != 1 {
+				t.Errorf("the disk failed %d operations, want 1: the Store tried the failed operation again", n)
+			}
+		})
 	}
 }
 
@@ -197,7 +279,7 @@ func TestAFailedReadIsCorruptedData(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 	failing.Store(true)
-	s, err := kv.Open(fsys, "kv")
+	s, err := kv.Open(fsys, "kv", kv.Options{})
 	if err != nil {
 		if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrDataCorrupted) {
 			t.Fatalf("Open returned %v, want %v with the mark of corrupted data", err, errDisk)
@@ -220,10 +302,11 @@ func TestAFailedReadIsCorruptedData(t *testing.T) {
 // the mark of a failed write after a failed write or sync, and with the mark
 // of corrupted data after a failed read. Pebble panics after some of these
 // failures, so the test also checks that nothing panics: a panic ends the
-// process without the line of the stop.
+// process without the line of the stop. Open returns the error of such a
+// failure, and the store does not also tell its owner of it.
 func TestAFailureOfTheDiskWhileTheStoreOpens(t *testing.T) {
 	rec := vfs.NewRecording(vfs.NewMem())
-	s, err := kv.Open(rec, "kv")
+	s, err := kv.Open(rec, "kv", kv.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -291,7 +374,7 @@ func opsOfOpen(t *testing.T, disk *vfs.Mem, class vfs.Class) int {
 		return nil
 	})
 	opening.Store(true)
-	s, err := kv.Open(fsys, "kv")
+	s, err := kv.Open(fsys, "kv", kv.Options{})
 	opening.Store(false)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -316,9 +399,13 @@ func failOpen(t *testing.T, disk *vfs.Mem, class vfs.Class, k int, mark error) {
 		}
 		return nil
 	})
+	var told atomic.Int64
 	opening.Store(true)
-	s, err := kv.Open(fsys, "kv")
+	s, err := kv.Open(fsys, "kv", kv.Options{OnBroken: func(error) { told.Add(1) }})
 	opening.Store(false)
+	if err != nil && told.Load() != 0 {
+		t.Errorf("with a failed %s number %d, Open returned %v, and the store also told its owner", class, k, err)
+	}
 	if err == nil {
 		err = s.Close()
 	}

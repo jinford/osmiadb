@@ -59,13 +59,21 @@ type storage struct {
 // openStorage also stops the process through h. Any other failure to open
 // returns a *StartupError.
 //
+// The Table / State layer writes its data to the disk in its own goroutines.
+// When one of them meets a failure, that goroutine stops the process through
+// h. So the stop does not wait for the next entry that the Log Layer passes
+// to the State Machine.
+//
 // The State Machine starts at its last checkpoint, and the Log Layer passes
 // it the entries after the checkpoint.
 //
 // Without --in-memory, the storage keeps its data on fsys.
 func openStorage(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halter) (*storage, error) {
+	// Stop returns the error of the stop. The goroutine of the layer has no
+	// caller that could get it.
+	opts := statemachine.Options{OnBroken: func(err error) { _ = h.Stop(context.Background(), err) }}
 	if c.InMemory {
-		m, err := statemachine.Open(vfs.NewMem(), stateDir)
+		m, err := statemachine.Open(vfs.NewMem(), stateDir, opts)
 		if err != nil {
 			return nil, openFailed(ctx, h, fmt.Errorf("open the state machine in memory: %w", err))
 		}
@@ -78,7 +86,7 @@ func openStorage(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halt
 	if err != nil {
 		return nil, openFailed(ctx, h, fmt.Errorf("open the data directory %s (%s): %w", c.DataDir, serverflags.DataDir.Name(), err))
 	}
-	m, err := statemachine.Open(fsys, filepath.Join(c.DataDir, stateDir))
+	m, err := statemachine.Open(fsys, filepath.Join(c.DataDir, stateDir), opts)
 	if err != nil {
 		err = fmt.Errorf("open the data directory %s (%s): %w", c.DataDir, serverflags.DataDir.Name(), err)
 		if cerr := l.Close(); cerr != nil {

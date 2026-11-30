@@ -36,11 +36,27 @@ type pebbleStore struct {
 	closed atomic.Bool
 }
 
+// Options are the options of Open. The zero Options are valid.
+type Options struct {
+	// OnBroken is the function that the Store calls when it breaks, with the
+	// error that broke it. A Store writes its data to the disk in its own
+	// goroutines, so it can break while none of its methods runs. Then no
+	// method returns the error before the next call. The goroutine that
+	// finds the failure calls OnBroken, once. A method that waits for Pebble
+	// returns the error after OnBroken returned. A server passes a function
+	// that stops the process.
+	//
+	// OnBroken must not call the Store, because the goroutine can hold a
+	// lock of Pebble. The Store does not call it for a failure while Open
+	// runs: Open returns that error. OnBroken can be nil.
+	OnBroken func(err error)
+}
+
 // Open opens the Store in the directory dir on fsys, and makes the directory
 // when it does not exist. A Store that opens finds every batch that a Flush
 // or a Close made durable before. Only one Store can be open on a directory
 // at a time.
-func Open(fsys vfs.FS, dir string) (Store, error) {
+func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 	g := newGuard(dir)
 	opts := &pebble.Options{
 		FS:                 pebbleFS{fs: fsys, g: g},
@@ -69,15 +85,15 @@ func Open(fsys vfs.FS, dir string) (Store, error) {
 		done <- opened{db, err}
 	}()
 	select {
-	case o := <-done:
-		if o.err != nil {
+	case res := <-done:
+		if res.err != nil {
 			if err := g.failure(); err != nil {
 				return nil, err
 			}
-			return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(o.err))
+			return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(res.err))
 		}
-		if g.failure() == nil {
-			return &pebbleStore{db: o.db, dir: dir, g: g}, nil
+		if g.listen(o.OnBroken) {
+			return &pebbleStore{db: res.db, dir: dir, g: g}, nil
 		}
 	case <-g.broken:
 	}

@@ -19,7 +19,7 @@ var checkpointFile = filepath.Join("state", "checkpoint.meta")
 // Machine at the end of the test, unless the test closed it.
 func openDir(t *testing.T, fsys vfs.FS) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(fsys, "state")
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestOpenRefusesADirectoryThatLostDurableData(t *testing.T) {
 			applyAll(t, m, history...)
 			mustClose(t, m)
 			c.change(t, fsys)
-			if _, err := statemachine.Open(fsys, "state"); !errors.Is(err, statemachine.ErrDataCorrupted) {
+			if _, err := statemachine.Open(fsys, "state", statemachine.Options{}); !errors.Is(err, statemachine.ErrDataCorrupted) {
 				t.Fatalf("Open returned %v, want an error with %v", err, statemachine.ErrDataCorrupted)
 			}
 		})
@@ -176,7 +176,7 @@ func TestOpenRefusesADirectoryThatLostDurableData(t *testing.T) {
 			bad := append([]byte(nil), good...)
 			bad[i] ^= 0x10
 			writeFile(t, fsys, checkpointFile, bad)
-			if _, err := statemachine.Open(fsys, "state"); !errors.Is(err, statemachine.ErrDataCorrupted) {
+			if _, err := statemachine.Open(fsys, "state", statemachine.Options{}); !errors.Is(err, statemachine.ErrDataCorrupted) {
 				t.Fatalf("Open with byte %d of %d changed returned %v, want an error with %v", i, len(good), err, statemachine.ErrDataCorrupted)
 			}
 		}

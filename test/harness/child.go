@@ -204,7 +204,9 @@ func (kl *killer) wait() {
 
 // stateMachines opens the State Machines of a life: on new layers in memory,
 // or on new layers in the directory dir of the disk of the life. Each error
-// of a State Machine stops the process through h, as the server stops.
+// of a State Machine stops the process through h, as the server stops. So
+// does a break of the Table / State layer on the disk in one of its own
+// goroutines.
 type stateMachines struct {
 	h    *halt.Halter
 	disk vfs.FS
@@ -218,12 +220,19 @@ func (sm stateMachines) stop(ctx context.Context, what string, err error) error 
 	return sm.h.Stop(ctx, fmt.Errorf("%s: %w", what, err))
 }
 
+// onBroken stops the process because the Table / State layer broke with err.
+// The goroutine of the layer that found the failure calls it, and it has no
+// caller that could get the error of the stop.
+func (sm stateMachines) onBroken(err error) {
+	_ = sm.h.Stop(context.Background(), err)
+}
+
 // open opens a State Machine with the empty state.
 func (sm stateMachines) open(ctx context.Context) (*machine, error) {
 	open := newMachine
 	if sm.dir != "" {
 		open = func() (*machine, error) {
-			return openMachine(sm.disk, sm.dir)
+			return openMachine(sm.disk, sm.dir, sm.onBroken)
 		}
 	}
 	m, err := open()
@@ -245,7 +254,7 @@ func (sm stateMachines) finish(ctx context.Context, m *machine) (State, Model, e
 			return State{}, Model{}, sm.stop(ctx, "close the state machine", err)
 		}
 		var err error
-		if m, err = openMachine(sm.disk, sm.dir); err != nil {
+		if m, err = openMachine(sm.disk, sm.dir, sm.onBroken); err != nil {
 			return State{}, Model{}, sm.stop(ctx, fmt.Sprintf("open the state machine again at LSN %d", lsn), err)
 		}
 	}

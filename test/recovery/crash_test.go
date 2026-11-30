@@ -213,7 +213,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, mustHave int, digests []statemac
 		return fmt.Errorf("the WAL has the entries up to LSN %d, want from LSN %d to LSN %d", committed, mustHave, len(digests)-1)
 	}
 	for _, dir := range machineDirs {
-		m, err := statemachine.Open(disk, dir)
+		m, err := statemachine.Open(disk, dir, statemachine.Options{})
 		if err != nil {
 			return fmt.Errorf("open the state machine in %s: %w", dir, err)
 		}

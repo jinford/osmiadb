@@ -117,7 +117,7 @@ func TestRestoreRefusesDataThatIsNotASnapshot(t *testing.T) {
 func TestRestoredStateIsDurable(t *testing.T) {
 	s := snapshot(t, build(t, history[:4]...))
 	fsys := vfs.NewMem()
-	m, err := statemachine.Open(fsys, "state")
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestRestoredStateIsDurable(t *testing.T) {
 	if err := m.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	again, err := statemachine.Open(fsys, "state")
+	again, err := statemachine.Open(fsys, "state", statemachine.Options{})
 	if err != nil {
 		t.Fatalf("Open again: %v", err)
 	}

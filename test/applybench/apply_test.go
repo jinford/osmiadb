@@ -56,7 +56,7 @@ func entries(b *testing.B, puts int) [][]byte {
 // closes the Machine at the end of the benchmark.
 func machine(b *testing.B) *statemachine.Machine {
 	b.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state")
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
 	if err != nil {
 		b.Fatalf("Open: %v", err)
 	}
