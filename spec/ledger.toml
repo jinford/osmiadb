@@ -1287,7 +1287,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = '094a7d794e9c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownMakesACheckpoint', 'github.com/jinford/osmiadb/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/jinford/osmiadb/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData', 'github.com/jinford/osmiadb/internal/statemachine.TestCheckpointStopsAfterAFailedWrite']
+test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownMakesACheckpoint', 'github.com/jinford/osmiadb/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/jinford/osmiadb/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
 text = '2 系統ストレージのチェックポイントと復旧： Pebble の自動フラッシュは、いつでも起こる。そのため、Pebble の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → Pebble のフラッシュ → `checkpoint.meta`（`checkpoint_lsn`、`checkpoint_lsn` のエントリのリーダーの時刻、各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。Pebble の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。リーダーの時刻が戻らないことの検査は、`checkpoint.meta` のリーダーの時刻から始める。WAL の該当するセグメントは消えていることがあり、Pebble の状態はチェックポイントより先に進んでいることがあるためである。Pebble の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。'
 
 [[item]]
