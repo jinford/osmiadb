@@ -14,6 +14,10 @@
 // to which both layers are durable. Open starts the state again at the last
 // checkpoint, and the Log Layer then passes the entries after it. Snapshot
 // writes all the state at one LSN, and Restore replaces the state with it.
+//
+// The goroutines that run transactions and queries read the state through
+// the Views of a Machine, while the Log Layer applies entries. A View reads
+// the Table / State layer at the LSN of one entry.
 package statemachine
 
 import (
@@ -63,12 +67,15 @@ type Start struct {
 }
 
 // Machine is the State Machine. A Machine is not safe for concurrent use. The
-// Log Layer calls it from one goroutine.
+// Log Layer calls it from one goroutine. Other goroutines read the state
+// through Views.
 type Machine struct {
 	tables     kv.Store
 	streams    *stream.Store
 	applied    LSN
 	leaderTime time.Time
+	// views gives the state to other goroutines.
+	views *Views
 	// written is the LSN of the last entry whose writes the Table / State
 	// layer can hold. It is after applied while the Machine applies again
 	// the entries that the layer held when the Machine started. The state is
@@ -205,23 +212,23 @@ func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start the state machine at LSN %d: %w", at.LSN, err)
 	}
-	var written LSN
-	if record != nil {
-		var msg internalv1.AppliedRecord
-		if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(record, &msg); err != nil {
-			return nil, diskerr.Corrupted(fmt.Errorf("start the state machine at LSN %d: the applied record of the table / state layer is not valid: %w", at.LSN, err))
-		}
-		written = LSN(msg.GetLsn())
+	written, err := recordLSN(record)
+	if err != nil {
+		return nil, fmt.Errorf("start the state machine at LSN %d: %w", at.LSN, err)
 	}
 	if written < at.LSN {
 		return nil, diskerr.Corrupted(fmt.Errorf("start the state machine at LSN %d: the table / state layer has the writes of the entries up to LSN %d, so it lost writes", at.LSN, written))
 	}
-	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime, written: written}, nil
+	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime, views: newViews(tables, at.LSN, written), written: written}, nil
 }
 
 // Layers returns the two layers of m, so that a check can read them without
 // the Machine. The caller must not write to them or close them.
 func (m *Machine) Layers() (kv.Store, *stream.Store) { return m.tables, m.streams }
+
+// Views returns the Views of m, through which other goroutines read the
+// state while m applies entries.
+func (m *Machine) Views() *Views { return m.views }
 
 // AppliedLSN returns the LSN of the last entry that the Machine applied, or
 // 0 before the first entry.
@@ -237,11 +244,13 @@ func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 // one batch, with an applied record, and the events to the Stream layer. The
 // record names lsn, or the last entry whose writes the layer held when the
 // Machine started, when that entry is after lsn. So the record never goes
-// back, and a later start knows that the layer can hold those writes.
+// back, and a later start knows that the layer can hold those writes. When
+// the record names lsn, Apply then publishes lsn to the Views.
 //
 // Apply fails, and leaves the state as it is, when lsn does not follow, when
 // data is not an entry that this build can apply, when the leader time goes
-// back, or when a StreamAppend does not start at the end of its stream. Each
+// back, when a TableDeleteRange does not have Lower before Upper, or when a
+// StreamAppend does not start at the end of its stream. Each
 // of these is a defect in the leader or in the Log Layer, or data that the
 // disk did not keep.
 //
@@ -272,13 +281,23 @@ func (m *Machine) Apply(lsn LSN, data []byte) error {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
 	if err := m.write(e, record); err != nil {
-		m.failed = fmt.Errorf("write the entry at LSN %d: %w", lsn, err)
+		m.fail(fmt.Errorf("write the entry at LSN %d: %w", lsn, err))
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
 	m.applied = lsn
 	m.leaderTime = e.LeaderTime
 	m.written = written
+	if lsn == written {
+		m.views.publish(lsn)
+	}
 	return nil
+}
+
+// fail stops m after err, a failed write. The layers can then hold a part of
+// an entry, so m applies no more entries, and Views gives no more Views.
+func (m *Machine) fail(err error) {
+	m.failed = err
+	m.views.stop(m.stopped())
 }
 
 // appliedRecord returns the applied record that names lsn.
@@ -335,6 +354,11 @@ func (m *Machine) write(e Entry, record []byte) error {
 				continue
 			}
 			b.Delete(eff.Key)
+		case TableDeleteRange:
+			if dropTables {
+				continue
+			}
+			b.DeleteRange(eff.Lower, eff.Upper)
 		case StreamAppend:
 			if len(eff.Events) > 0 {
 				events := eff.Events
@@ -376,6 +400,10 @@ func (m *Machine) check(e Entry) error {
 	for i, eff := range e.Effects {
 		switch eff := eff.(type) {
 		case TablePut, TableDelete:
+		case TableDeleteRange:
+			if err := checkRange(i, len(e.Effects), eff); err != nil {
+				return err
+			}
 		case StreamAppend:
 			n, ok := lengths[eff.Stream]
 			if !ok {
@@ -407,7 +435,7 @@ func (m *Machine) Checkpoint() error {
 		return fmt.Errorf("make a checkpoint at LSN %d: %w", m.applied, m.stopped())
 	}
 	if err := m.checkpoint(); err != nil {
-		m.failed = fmt.Errorf("make a checkpoint at LSN %d: %w", m.applied, err)
+		m.fail(fmt.Errorf("make a checkpoint at LSN %d: %w", m.applied, err))
 		return m.failed
 	}
 	return nil
@@ -502,7 +530,7 @@ func (m *Machine) Restore(s Snapshot) error {
 		return fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, err)
 	}
 	if err := m.restore(s.LSN, e); err != nil {
-		m.failed = fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, err)
+		m.fail(fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, err))
 		return m.failed
 	}
 	return nil
@@ -541,6 +569,7 @@ func (m *Machine) restore(lsn LSN, e Entry) error {
 		return err
 	}
 	m.applied, m.leaderTime, m.written = lsn, e.LeaderTime, lsn
+	m.views.publish(lsn)
 	return m.checkpoint()
 }
 
@@ -584,7 +613,8 @@ func decodeSnapshot(s Snapshot) (Entry, error) {
 
 // Close makes a checkpoint, as Checkpoint does, and closes the two layers.
 // After a failed write, it only closes the layers, and returns the error of
-// the write.
+// the write. Views gives no View after Close, and each View that is open
+// then fails, because its layer closed.
 func (m *Machine) Close() error {
 	var err error
 	switch {
@@ -595,5 +625,6 @@ func (m *Machine) Close() error {
 		err = m.Checkpoint()
 	}
 	m.closed = true
+	m.views.stop(ErrClosed)
 	return errors.Join(err, m.streams.Close(), m.tables.Close())
 }

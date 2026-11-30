@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
@@ -68,6 +71,10 @@ func put(k, v string) statemachine.Effect {
 }
 
 func del(k string) statemachine.Effect { return statemachine.TableDelete{Key: []byte(k)} }
+
+func delRange(lower, upper string) statemachine.Effect {
+	return statemachine.TableDeleteRange{Lower: []byte(lower), Upper: []byte(upper)}
+}
 
 func emit(stream statemachine.StreamID, position uint64, events ...string) statemachine.Effect {
 	a := statemachine.StreamAppend{Stream: stream, Position: position}
@@ -158,6 +165,10 @@ func TestApplyBuildsTheSameStateFromAbsoluteWrites(t *testing.T) {
 			{at: t0, effects: []statemachine.Effect{put("a", "1"), put("c", "3"), emit(1, 0, "x")}},
 			{at: t0, effects: []statemachine.Effect{del("c"), put("b", "2"), del("never"), emit(1, 1, "y"), emit(2, 0, "z")}},
 		}},
+		{"keys that a later range deletion removes", []entry{
+			{at: t0, effects: []statemachine.Effect{put("a", "0"), put("a\x00", "0"), put("c", "3"), emit(1, 0, "x")}},
+			{at: t0, effects: []statemachine.Effect{delRange("a", "d"), put("a", "1"), put("b", "2"), emit(1, 1, "y"), emit(2, 0, "z")}},
+		}},
 		{"the events in two appends of one entry", []entry{
 			{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x"), emit(1, 1, "y")}},
 			{at: t0, effects: []statemachine.Effect{emit(2, 0), emit(2, 0, "z")}},
@@ -246,6 +257,9 @@ func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
 		{"an append to a new stream after position 0", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(9, 1, "y")}})},
 		{"a second append of one entry at the position of the first", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(1, 1, "y"), emit(1, 1, "z")}})},
 		{"a bad append after a good effect", 2, encoded(entry{at: t0, effects: []statemachine.Effect{put("a", "2"), del("a"), emit(2, 0, "w"), emit(1, 5, "y")}})},
+		{"a range deletion whose lower key is its upper key", 2, rangeEntry("a", "a")},
+		{"a range deletion whose lower key is after its upper key", 2, rangeEntry("b", "a")},
+		{"a range deletion with two empty keys", 2, rangeEntry("", "")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -260,6 +274,18 @@ func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
 			// The refused entry did not stop the Machine.
 			applyAll(t, m, entry{at: t0, effects: []statemachine.Effect{emit(1, 1, "y")}})
 		})
+	}
+}
+
+// rangeEntry returns the encoding of an entry at t0 with one range deletion
+// from lower up to upper. EncodeEntry refuses such an entry when lower is not
+// before upper, so rangeEntry encodes the message itself.
+func rangeEntry(lower, upper string) func(t *testing.T) []byte {
+	return func(t *testing.T) []byte {
+		r := &internalv1.TableDeleteRange{Lower: []byte(lower), Upper: []byte(upper)}
+		return marshal(t, &internalv1.Entry{LeaderTime: timestamppb.New(t0), Effects: []*internalv1.Effect{
+			{Kind: &internalv1.Effect_TableDeleteRange{TableDeleteRange: r}},
+		}})
 	}
 }
 

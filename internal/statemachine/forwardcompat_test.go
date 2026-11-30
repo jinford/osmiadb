@@ -37,10 +37,12 @@ func testOnlyFields() protoreflect.RawFields {
 func entryMessage(testOnly bool) *internalv1.Entry {
 	put := &internalv1.TablePut{Key: []byte("k1"), Value: []byte("v1")}
 	del := &internalv1.TableDelete{Key: []byte("k2")}
+	delRange := &internalv1.TableDeleteRange{Lower: []byte("k0"), Upper: []byte("k1")}
 	app := &internalv1.StreamAppend{StreamId: 7, Position: 0, Events: [][]byte{[]byte("e1"), []byte("e2")}}
 	entry := &internalv1.Entry{LeaderTime: timestamppb.New(t0), Effects: []*internalv1.Effect{
 		{Kind: &internalv1.Effect_TablePut{TablePut: put}},
 		{Kind: &internalv1.Effect_TableDelete{TableDelete: del}},
+		{Kind: &internalv1.Effect_TableDeleteRange{TableDeleteRange: delRange}},
 		{Kind: &internalv1.Effect_StreamAppend{StreamAppend: app}},
 	}}
 	if testOnly {
@@ -62,6 +64,8 @@ func entryParts(e *internalv1.Entry) []proto.Message {
 			parts = append(parts, k.TablePut)
 		case *internalv1.Effect_TableDelete:
 			parts = append(parts, k.TableDelete)
+		case *internalv1.Effect_TableDeleteRange:
+			parts = append(parts, k.TableDeleteRange)
 		case *internalv1.Effect_StreamAppend:
 			parts = append(parts, k.StreamAppend)
 		}
@@ -84,8 +88,8 @@ func TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState(t *testing.T) {
 		t.Fatalf("proto.Unmarshal: %v", err)
 	}
 	parts := entryParts(&read)
-	if len(parts) != 7 {
-		t.Fatalf("the entry has %d messages, want 7", len(parts))
+	if len(parts) != 9 {
+		t.Fatalf("the entry has %d messages, want 9", len(parts))
 	}
 	for _, m := range parts {
 		r := m.ProtoReflect()

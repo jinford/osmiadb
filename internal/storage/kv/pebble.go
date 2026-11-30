@@ -3,6 +3,7 @@ package kv
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -37,6 +38,11 @@ type pebbleStore struct {
 	flushes *atomic.Int32
 
 	closed atomic.Bool
+
+	// mu guards views, and the change of closed of each View.
+	mu sync.Mutex
+	// views holds the Views that are open.
+	views map[*pebbleView]struct{}
 }
 
 // Options are the options of Open. The zero Options are valid.
@@ -118,7 +124,7 @@ func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 			return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(res.err))
 		}
 		if g.listen(o.OnBroken) {
-			return &pebbleStore{db: res.db, dir: dir, g: g, flushes: flushes}, nil
+			return &pebbleStore{db: res.db, dir: dir, g: g, flushes: flushes, views: map[*pebbleView]struct{}{}}, nil
 		}
 	case <-g.broken:
 	}
@@ -154,12 +160,12 @@ func (s *pebbleStore) Get(key []byte) ([]byte, bool, error) {
 	if err := s.check(); err != nil {
 		return nil, false, err
 	}
-	return s.get(dataKey(key))
+	return s.get(s.db, dataKey(key))
 }
 
-// get returns the value at the key k of Pebble.
-func (s *pebbleStore) get(k []byte) ([]byte, bool, error) {
-	v, closer, err := s.db.Get(k)
+// get returns the value at the key k of Pebble that r reads.
+func (s *pebbleStore) get(r pebble.Reader, k []byte) ([]byte, bool, error) {
+	v, closer, err := r.Get(k)
 	if errors.Is(err, pebble.ErrNotFound) {
 		return nil, false, nil
 	}
@@ -173,15 +179,21 @@ func (s *pebbleStore) get(k []byte) ([]byte, bool, error) {
 	return value, true, nil
 }
 
-func (s *pebbleStore) Scan(lower, upper []byte, fn func(key, value []byte) error) (err error) {
+func (s *pebbleStore) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	if err := s.check(); err != nil {
 		return err
 	}
+	return s.scan(s.db, lower, upper, fn)
+}
+
+// scan calls fn with each key of the Store that r reads from lower up to
+// upper, and its value, as Scan does.
+func (s *pebbleStore) scan(r pebble.Reader, lower, upper []byte, fn func(key, value []byte) error) (err error) {
 	bounds := &pebble.IterOptions{LowerBound: dataKey(lower), UpperBound: []byte{dataPrefix + 1}}
 	if upper != nil {
 		bounds.UpperBound = dataKey(upper)
 	}
-	iter, err := s.db.NewIter(bounds)
+	iter, err := r.NewIter(bounds)
 	if err != nil {
 		return fmt.Errorf("scan the key-value store in %s: %w", s.dir, err)
 	}
@@ -267,8 +279,100 @@ func (s *pebbleStore) Applied() ([]byte, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	v, _, err := s.get(appliedKey)
+	v, _, err := s.get(s.db, appliedKey)
 	return v, err
+}
+
+func (s *pebbleStore) View() (View, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Close marks the Store closed before it takes mu to close the Views,
+	// and closes Pebble after that. So a View that passes this check is open
+	// before Close closes the Views, and Close closes it.
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	v := &pebbleView{s: s, snap: s.db.NewSnapshot()}
+	s.views[v] = struct{}{}
+	return v, nil
+}
+
+// closeViews marks each open View as closed. With release, it also releases
+// the snapshots of the Views, which must not remain open when Pebble closes.
+// Without release, Pebble stays open after the Store broke, and closeViews
+// does not call it.
+func (s *pebbleStore) closeViews(release bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var err error
+	for v := range s.views {
+		v.closed.Store(true)
+		if release {
+			if cerr := v.snap.Close(); cerr != nil {
+				err = errors.Join(err, fmt.Errorf("close a view of the key-value store in %s: %w", s.dir, cerr))
+			}
+		}
+	}
+	clear(s.views)
+	return err
+}
+
+// pebbleView is a View on a snapshot of Pebble.
+type pebbleView struct {
+	s    *pebbleStore
+	snap *pebble.Snapshot
+	// closed is true after the View or its Store closed it.
+	closed atomic.Bool
+}
+
+// check returns the error that every method of the View returns now, or nil.
+func (v *pebbleView) check() error {
+	if v.closed.Load() {
+		return ErrClosed
+	}
+	return v.s.check()
+}
+
+func (v *pebbleView) Get(key []byte) ([]byte, bool, error) {
+	if err := v.check(); err != nil {
+		return nil, false, err
+	}
+	return v.s.get(v.snap, dataKey(key))
+}
+
+func (v *pebbleView) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	if err := v.check(); err != nil {
+		return err
+	}
+	return v.s.scan(v.snap, lower, upper, fn)
+}
+
+func (v *pebbleView) Applied() ([]byte, error) {
+	if err := v.check(); err != nil {
+		return nil, err
+	}
+	record, _, err := v.s.get(v.snap, appliedKey)
+	return record, err
+}
+
+// Close does not release the snapshot after the Store broke, because Pebble
+// stays open then, and the process stops.
+func (v *pebbleView) Close() error {
+	s := v.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v.closed.Load() {
+		return ErrClosed
+	}
+	v.closed.Store(true)
+	delete(s.views, v)
+	if err := s.g.failure(); err != nil {
+		return err
+	}
+	if err := v.snap.Close(); err != nil {
+		return fmt.Errorf("close a view of the key-value store in %s: %w", s.dir, err)
+	}
+	return nil
 }
 
 func (s *pebbleStore) Flush() error {
@@ -303,10 +407,11 @@ func (s *pebbleStore) Close() error {
 		err = s.flush()
 	}
 	if err != nil || !s.g.close() {
-		return errors.Join(s.g.failure(), s.g.unlock())
+		return errors.Join(s.closeViews(false), s.g.failure(), s.g.unlock())
 	}
+	err = s.closeViews(true)
 	if cerr := s.db.Close(); cerr != nil {
-		err = fmt.Errorf("close the key-value store in %s: %w", s.dir, cerr)
+		err = errors.Join(err, fmt.Errorf("close the key-value store in %s: %w", s.dir, cerr))
 	}
 	// A job of Pebble in the background, such as the one that reads the
 	// stats of a new file of the tables, can break the store until Pebble

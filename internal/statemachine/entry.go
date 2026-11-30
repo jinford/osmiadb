@@ -43,6 +43,16 @@ type TableDelete struct {
 	Key []byte
 }
 
+// TableDeleteRange removes every key of the Table / State layer from Lower up
+// to Upper. Lower is in the range, and Upper is not. Lower must be before
+// Upper. A later effect of the entry, and a later entry, can write a key in
+// the range again. A View taken before the entry still reads the keys of the
+// range.
+type TableDeleteRange struct {
+	Lower []byte
+	Upper []byte
+}
+
 // StreamID identifies a stream of the Stream layer.
 type StreamID uint64
 
@@ -56,6 +66,7 @@ type StreamAppend struct {
 	Events   [][]byte
 }
 
-func (TablePut) isEffect()     {}
-func (TableDelete) isEffect()  {}
-func (StreamAppend) isEffect() {}
+func (TablePut) isEffect()         {}
+func (TableDelete) isEffect()      {}
+func (TableDeleteRange) isEffect() {}
+func (StreamAppend) isEffect()     {}

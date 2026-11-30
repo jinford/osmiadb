@@ -36,7 +36,11 @@ func TestEncodeEntryAndDecodeEntryKeepTheEntry(t *testing.T) {
 		{"every kind of effect", statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{
 			statemachine.TablePut{Key: []byte("k1"), Value: []byte("v1")},
 			statemachine.TableDelete{Key: []byte("k2")},
+			statemachine.TableDeleteRange{Lower: []byte("k3"), Upper: []byte("k4")},
 			statemachine.StreamAppend{Stream: 7, Position: 3, Events: [][]byte{[]byte("e1"), []byte("e2")}},
+		}}},
+		{"a range deletion from the empty key", statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{
+			statemachine.TableDeleteRange{Upper: []byte{0}},
 		}}},
 		{"the earliest leader time", statemachine.Entry{LeaderTime: time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)}},
 		{"the latest leader time", statemachine.Entry{LeaderTime: time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)}},
@@ -71,6 +75,9 @@ func TestEncodeEntryRefusesAnEntryThatItCannotEncode(t *testing.T) {
 	}{
 		{"a nil effect", statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{nil}}},
 		{"a pointer to an effect", statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{&statemachine.TablePut{Key: []byte("k")}}}},
+		{"a range deletion whose lower key is its upper key", statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte("k"), Upper: []byte("k")}}}},
+		{"a range deletion whose lower key is after its upper key", statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte("l"), Upper: []byte("k")}}}},
+		{"a range deletion with no upper key", statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte("k")}}}},
 		{"a leader time before the year 1", statemachine.Entry{LeaderTime: time.Date(0, 12, 31, 23, 59, 59, 0, time.UTC)}},
 		{"a leader time after the year 9999", statemachine.Entry{LeaderTime: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}},
 	}

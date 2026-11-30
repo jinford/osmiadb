@@ -97,6 +97,7 @@ type Effect struct {
 	//	*Effect_TablePut
 	//	*Effect_TableDelete
 	//	*Effect_StreamAppend
+	//	*Effect_TableDeleteRange
 	Kind          isEffect_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -166,6 +167,15 @@ func (x *Effect) GetStreamAppend() *StreamAppend {
 	return nil
 }
 
+func (x *Effect) GetTableDeleteRange() *TableDeleteRange {
+	if x != nil {
+		if x, ok := x.Kind.(*Effect_TableDeleteRange); ok {
+			return x.TableDeleteRange
+		}
+	}
+	return nil
+}
+
 type isEffect_Kind interface {
 	isEffect_Kind()
 }
@@ -182,11 +192,20 @@ type Effect_StreamAppend struct {
 	StreamAppend *StreamAppend `protobuf:"bytes,3,opt,name=stream_append,json=streamAppend,proto3,oneof"`
 }
 
+type Effect_TableDeleteRange struct {
+	// Skip: an old binary does not skip this kind. It finds an effect with
+	// no kind that it knows, and refuses the entry, so it never builds
+	// another state.
+	TableDeleteRange *TableDeleteRange `protobuf:"bytes,4,opt,name=table_delete_range,json=tableDeleteRange,proto3,oneof"`
+}
+
 func (*Effect_TablePut) isEffect_Kind() {}
 
 func (*Effect_TableDelete) isEffect_Kind() {}
 
 func (*Effect_StreamAppend) isEffect_Kind() {}
+
+func (*Effect_TableDeleteRange) isEffect_Kind() {}
 
 // TablePut writes a value at a key of the Table / State layer. It replaces
 // the value that the key has.
@@ -288,6 +307,61 @@ func (x *TableDelete) GetKey() []byte {
 	return nil
 }
 
+// TableDeleteRange removes the keys of the Table / State layer from a lower
+// key up to an upper key. The lower key is in the range, and the upper key is
+// not. The lower key is before the upper key.
+type TableDeleteRange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Lower         []byte                 `protobuf:"bytes,1,opt,name=lower,proto3" json:"lower,omitempty"`
+	Upper         []byte                 `protobuf:"bytes,2,opt,name=upper,proto3" json:"upper,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TableDeleteRange) Reset() {
+	*x = TableDeleteRange{}
+	mi := &file_internal_v1_entry_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TableDeleteRange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TableDeleteRange) ProtoMessage() {}
+
+func (x *TableDeleteRange) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v1_entry_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TableDeleteRange.ProtoReflect.Descriptor instead.
+func (*TableDeleteRange) Descriptor() ([]byte, []int) {
+	return file_internal_v1_entry_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *TableDeleteRange) GetLower() []byte {
+	if x != nil {
+		return x.Lower
+	}
+	return nil
+}
+
+func (x *TableDeleteRange) GetUpper() []byte {
+	if x != nil {
+		return x.Upper
+	}
+	return nil
+}
+
 // StreamAppend adds events to a stream of the Stream layer, at a fixed
 // position.
 type StreamAppend struct {
@@ -305,7 +379,7 @@ type StreamAppend struct {
 
 func (x *StreamAppend) Reset() {
 	*x = StreamAppend{}
-	mi := &file_internal_v1_entry_proto_msgTypes[4]
+	mi := &file_internal_v1_entry_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -317,7 +391,7 @@ func (x *StreamAppend) String() string {
 func (*StreamAppend) ProtoMessage() {}
 
 func (x *StreamAppend) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v1_entry_proto_msgTypes[4]
+	mi := &file_internal_v1_entry_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -330,7 +404,7 @@ func (x *StreamAppend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamAppend.ProtoReflect.Descriptor instead.
 func (*StreamAppend) Descriptor() ([]byte, []int) {
-	return file_internal_v1_entry_proto_rawDescGZIP(), []int{4}
+	return file_internal_v1_entry_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *StreamAppend) GetStreamId() uint64 {
@@ -362,17 +436,21 @@ const file_internal_v1_entry_proto_rawDesc = "" +
 	"\x05Entry\x12;\n" +
 	"\vleader_time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"leaderTime\x12-\n" +
-	"\aeffects\x18\x02 \x03(\v2\x13.internal.v1.EffectR\aeffects\"\xc7\x01\n" +
+	"\aeffects\x18\x02 \x03(\v2\x13.internal.v1.EffectR\aeffects\"\x96\x02\n" +
 	"\x06Effect\x124\n" +
 	"\ttable_put\x18\x01 \x01(\v2\x15.internal.v1.TablePutH\x00R\btablePut\x12=\n" +
 	"\ftable_delete\x18\x02 \x01(\v2\x18.internal.v1.TableDeleteH\x00R\vtableDelete\x12@\n" +
-	"\rstream_append\x18\x03 \x01(\v2\x19.internal.v1.StreamAppendH\x00R\fstreamAppendB\x06\n" +
+	"\rstream_append\x18\x03 \x01(\v2\x19.internal.v1.StreamAppendH\x00R\fstreamAppend\x12M\n" +
+	"\x12table_delete_range\x18\x04 \x01(\v2\x1d.internal.v1.TableDeleteRangeH\x00R\x10tableDeleteRangeB\x06\n" +
 	"\x04kind\"2\n" +
 	"\bTablePut\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value\"\x1f\n" +
 	"\vTableDelete\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\fR\x03key\"_\n" +
+	"\x03key\x18\x01 \x01(\fR\x03key\">\n" +
+	"\x10TableDeleteRange\x12\x14\n" +
+	"\x05lower\x18\x01 \x01(\fR\x05lower\x12\x14\n" +
+	"\x05upper\x18\x02 \x01(\fR\x05upper\"_\n" +
 	"\fStreamAppend\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\x04R\bstreamId\x12\x1a\n" +
 	"\bposition\x18\x02 \x01(\x04R\bposition\x12\x16\n" +
@@ -392,26 +470,28 @@ func file_internal_v1_entry_proto_rawDescGZIP() []byte {
 	return file_internal_v1_entry_proto_rawDescData
 }
 
-var file_internal_v1_entry_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_internal_v1_entry_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_internal_v1_entry_proto_goTypes = []any{
 	(*Entry)(nil),                 // 0: internal.v1.Entry
 	(*Effect)(nil),                // 1: internal.v1.Effect
 	(*TablePut)(nil),              // 2: internal.v1.TablePut
 	(*TableDelete)(nil),           // 3: internal.v1.TableDelete
-	(*StreamAppend)(nil),          // 4: internal.v1.StreamAppend
-	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
+	(*TableDeleteRange)(nil),      // 4: internal.v1.TableDeleteRange
+	(*StreamAppend)(nil),          // 5: internal.v1.StreamAppend
+	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
 }
 var file_internal_v1_entry_proto_depIdxs = []int32{
-	5, // 0: internal.v1.Entry.leader_time:type_name -> google.protobuf.Timestamp
+	6, // 0: internal.v1.Entry.leader_time:type_name -> google.protobuf.Timestamp
 	1, // 1: internal.v1.Entry.effects:type_name -> internal.v1.Effect
 	2, // 2: internal.v1.Effect.table_put:type_name -> internal.v1.TablePut
 	3, // 3: internal.v1.Effect.table_delete:type_name -> internal.v1.TableDelete
-	4, // 4: internal.v1.Effect.stream_append:type_name -> internal.v1.StreamAppend
-	5, // [5:5] is the sub-list for method output_type
-	5, // [5:5] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	5, // 4: internal.v1.Effect.stream_append:type_name -> internal.v1.StreamAppend
+	4, // 5: internal.v1.Effect.table_delete_range:type_name -> internal.v1.TableDeleteRange
+	6, // [6:6] is the sub-list for method output_type
+	6, // [6:6] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_internal_v1_entry_proto_init() }
@@ -423,6 +503,7 @@ func file_internal_v1_entry_proto_init() {
 		(*Effect_TablePut)(nil),
 		(*Effect_TableDelete)(nil),
 		(*Effect_StreamAppend)(nil),
+		(*Effect_TableDeleteRange)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -430,7 +511,7 @@ func file_internal_v1_entry_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_v1_entry_proto_rawDesc), len(file_internal_v1_entry_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
