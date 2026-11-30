@@ -1,18 +1,3 @@
-// Package kv is the Table / State layer: a sorted key-value store. Store is
-// the abstraction, and Open gives a Store on Pebble that reaches the disk
-// through an internal/vfs FS. A Store on vfs.Mem keeps nothing on a disk,
-// for a server that does not persist its data.
-//
-// The State Machine writes each entry as one Batch. Each batch carries an
-// applied record: opaque bytes that name the entry. The Store keeps the
-// applied record of the last batch apart from the keys, so that Get and Scan
-// never show it.
-//
-// Write does not make a batch durable. Pebble runs without its own
-// write-ahead log, because the Log Layer keeps the entries. Pebble writes the
-// batches to the disk when it flushes, which it does when its memory fills up
-// and when Flush or Close asks for it. So after a crash, the Store can hold
-// any prefix of the batches that it got after the last Flush.
 package kv
 
 import "errors"
