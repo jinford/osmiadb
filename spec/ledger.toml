@@ -857,6 +857,43 @@ text = '理由：テーブルの数は、スキーマで決まり、運用者が
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'ca9af5335b8c'
+text = 'テーブル、列、索引、制約は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'e5ea51aba482'
+not_a_rule = 'reason'
+text = '理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。索引、制約、テーブルの ID も、そのキーを回収するまでは、同じである。どの場合も、エラーにはならない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'dc83c106cc08'
+text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。テーブルの ID については、インスタンスが、テーブルに与えた最大の ID を持つ。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'fd5e1e3c05a6'
+not_a_rule = 'reason'
+text = '理由：次の ID を、使っている ID の最大に 1 を足して決めると、最後の列を削除した後に、その列の ID をもう一度与える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = '206b829cbb4e'
+text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'ルーティング・公平スケジューラ・領域回収（GC）']
 kind = 'paragraph'
 hash = 'dbfc01e928ed'
@@ -1438,8 +1475,8 @@ text = 'Stream の回収とスナップショット： `Query` とトランザ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = 'cfbb6b66e862'
-text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
+hash = '31dd35bcb212'
+text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。キーと値の符号化の規則は、Table / State 層の符号化にある。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -9534,8 +9571,8 @@ text = 'すぐ終わる | `Nullable` の列の追加、定数または `NOW()` �
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = '9c64dd494a57'
-text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する。参照されている列の規則は、参照されている列にある'
+hash = 'b4b9d65642b0'
+text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、テーブル、列、索引、制約の IDにある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
