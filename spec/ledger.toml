@@ -522,7 +522,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '121ab2e99296'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '`sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。'
 
 [[item]]
@@ -530,7 +530,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'fa8b9e1fae8f'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '`SQL_SYNTAX` の `message` は、位置にあるトークンの種類を書き、トークンの文字列は書かない（エラーとログに書かないもの）。CLI と公式 SDK は、自分が持つ文の写しと `sqlOffset` から、位置を示す。'
 
 [[item]]
@@ -5061,7 +5061,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = 'e06a434a9019'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '位置：文の番号、パラメータの番号、SQL の中の位置'
 
 [[item]]
@@ -5344,6 +5344,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'list_item'
 hash = '329b7e7b8b5a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '「結合しない」演算子は、かっこなしで続けて書けない。`a < b < c` はエラー（`SQL_SYNTAX`）とする。'
 
 [[item]]
@@ -7453,6 +7454,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c08b986a063e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheSizeLimitFails']
 text = 'SQL の文 | 1 MiB | パーサのメモリ | 大きなデータはパラメータで渡すので、文が 1 MiB を超えるのは誤った使い方のときだけである'
 
 [[item]]
@@ -7460,6 +7462,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '0b967e3f8360'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheNestingLimitFails']
 text = 'SQL の文の入れ子 | 1000 段 | 文を解析し、その木をたどる処理のスタック。Go でスタックがあふれると、プロセスが止まり、`recover` では受け止められない | 人やツールが書く SQL の入れ子は、これよりずっと浅い。項ごとにかっこで囲むクエリビルダでも、千ほどの項が入る'
 
 [[item]]
@@ -7536,6 +7539,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '16cdf5ff363e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheNestingLimitFails']
 text = 'SQL の文の入れ子は、かっこ、サブクエリ、関数の引数、単項演算子の段を、1 つの数で数える。入れ子の種類ごとに別の上限を設けないのは、利用者に説明する数を 1 つにするためである。'
 
 [[item]]
@@ -7543,6 +7547,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '55bb39eb9374'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheNestingLimitFails']
 text = '`AND`、`OR`、`||` の連なりは、多くの項を持つ 1 つのまとまりとして扱い、入れ子に数えない。連なりの長さは、SQL の文の上限で抑える。生成した SQL では、`AND` や `OR` の長い連なりが普通にあり、それは意味の上で入れ子ではないためである。'
 
 [[item]]
@@ -17934,6 +17939,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション']
 kind = 'list_item'
 hash = 'f00f8db003bf'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '分離レベルの選択肢は持たない。'
 
 [[item]]
