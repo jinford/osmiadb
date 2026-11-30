@@ -3,8 +3,10 @@
 package kv_test
 
 import (
+	"bytes"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,13 +58,29 @@ var errDisk = errors.New("the disk failed on purpose")
 
 // TestAFailedFlushBreaksTheStore makes the writes or the syncs of the disk
 // fail during a Flush. The Flush fails, and every later call returns the same
-// error, because the Store no longer knows what the disk holds.
+// error, because the Store no longer knows what the disk holds. The disk
+// fails only one operation: the Store does not try it again, because a second
+// try of a failed sync can succeed and still lose the data.
 func TestAFailedFlushBreaksTheStore(t *testing.T) {
-	for _, class := range []vfs.Class{vfs.ClassWrite, vfs.ClassSync} {
-		t.Run(string(class), func(t *testing.T) {
+	cases := []struct {
+		name  string
+		class vfs.Class
+		// file is in the paths of the operations that fail. An empty file
+		// is in every path.
+		file string
+	}{
+		{"a write", vfs.ClassWrite, ""},
+		{"a sync", vfs.ClassSync, ""},
+		{"a write of the MANIFEST", vfs.ClassWrite, "MANIFEST"},
+		{"a sync of the MANIFEST", vfs.ClassSync, "MANIFEST"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
 			var failing atomic.Bool
-			fsys := vfs.NewFault(vfs.NewMem(), func(c vfs.Class, _ string) error {
-				if failing.Load() && c == class {
+			var failed atomic.Int64
+			fsys := vfs.NewFault(vfs.NewMem(), func(class vfs.Class, path string) error {
+				if failing.Load() && class == c.class && strings.Contains(path, c.file) {
+					failed.Add(1)
 					return errDisk
 				}
 				return nil
@@ -91,7 +109,72 @@ func TestAFailedFlushBreaksTheStore(t *testing.T) {
 					t.Errorf("%s after the failed Flush returned %v, want %v", name, err, errDisk)
 				}
 			}
+			if n := failed.Load(); n != 1 {
+				t.Errorf("the disk failed %d operations, want 1: the Store tried the failed operation again", n)
+			}
 		})
+	}
+}
+
+// TestAWriteThatWaitsForAFailedFlushFails makes a Write wait for a flush, and
+// then makes the flush fail. The Write fails with the error of the flush. It
+// does not wait with no end for a flush that is not tried again.
+func TestAWriteThatWaitsForAFailedFlushFails(t *testing.T) {
+	release := make(chan struct{})
+	var failing atomic.Bool
+	fsys := vfs.NewFault(vfs.NewMem(), func(c vfs.Class, path string) error {
+		if failing.Load() && c == vfs.ClassWrite && strings.HasSuffix(path, ".sst") {
+			<-release
+			return errDisk
+		}
+		return nil
+	})
+	s, err := kv.Open(fsys, "kv")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() {
+		if err := s.Close(); !errors.Is(err, errDisk) {
+			t.Errorf("Close after the failed flush returned %v, want %v", err, errDisk)
+		}
+	}()
+	failing.Store(true)
+	// Pebble flushes a batch that is larger than half of its memory for
+	// writes on its own. The flush waits in the disk until release closes.
+	write(t, s, largeBatch(9<<20))
+	// Pebble has too much data to flush now, so it makes the next large
+	// batch wait for the flush.
+	stalled := writeStalls()
+	done := make(chan error, 1)
+	go func() { done <- s.Write(largeBatch(3 << 20)) }()
+	for writeStalls() == stalled {
+		runtime.Gosched()
+	}
+	close(release)
+	if err := <-done; !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+		t.Errorf("the Write that waited for the flush returned %v, want %v with the mark of a failed write", err, errDisk)
+	}
+}
+
+// largeBatch returns a batch of about size bytes.
+func largeBatch(size int) *kv.Batch {
+	var b kv.Batch
+	b.Set([]byte("large"), bytes.Repeat([]byte{'v'}, size))
+	return &b
+}
+
+// writeStalls returns the number of goroutines that wait in Pebble with a
+// write until Pebble has less data to flush. Pebble does not report the
+// wait, so writeStalls finds the function of the wait in the stacks of the
+// goroutines.
+func writeStalls() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return bytes.Count(buf[:n], []byte(").maybeInduceWriteStall("))
+		}
+		buf = make([]byte, 2*len(buf))
 	}
 }
 

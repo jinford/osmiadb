@@ -30,12 +30,10 @@ const formatMajorVersion = pebble.FormatValueSeparation
 type pebbleStore struct {
 	db  *pebble.DB
 	dir string
+	// g holds the error that broke the store.
+	g *guard
 
 	closed atomic.Bool
-	// broken holds the error that broke the store. brokenCh closes when
-	// broken gets it.
-	broken   atomic.Pointer[error]
-	brokenCh chan struct{}
 }
 
 // Open opens the Store in the directory dir on fsys, and makes the directory
@@ -43,18 +41,18 @@ type pebbleStore struct {
 // or a Close made durable before. Only one Store can be open on a directory
 // at a time.
 func Open(fsys vfs.FS, dir string) (Store, error) {
-	s := &pebbleStore{dir: dir, brokenCh: make(chan struct{})}
+	g := newGuard(dir)
 	opts := &pebble.Options{
-		FS:                 pebbleFS{fs: fsys},
+		FS:                 pebbleFS{fs: fsys, g: g},
 		DisableWAL:         true,
 		FormatMajorVersion: formatMajorVersion,
 		Logger:             quietLogger{},
 		EventListener: &pebble.EventListener{
 			BackgroundError: func(err error) {
-				s.fail(fmt.Errorf("the key-value store in %s failed to write its data in the background: %w", dir, err))
+				g.fail(fmt.Errorf("the key-value store in %s failed to write its data in the background: %w", dir, err))
 			},
 			DataCorruption: func(info pebble.DataCorruptionInfo) {
-				s.fail(diskerr.Corrupted(fmt.Errorf("the key-value store in %s found corrupted data in %s: %w", dir, info.Path, info.Details)))
+				g.fail(diskerr.Corrupted(fmt.Errorf("the key-value store in %s found corrupted data in %s: %w", dir, info.Path, info.Details)))
 			},
 		},
 	}
@@ -62,15 +60,8 @@ func Open(fsys vfs.FS, dir string) (Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(err))
 	}
-	s.db = db
-	return s, nil
-}
-
-// fail breaks the store with err, unless an earlier error broke it.
-func (s *pebbleStore) fail(err error) {
-	if s.broken.CompareAndSwap(nil, &err) {
-		close(s.brokenCh)
-	}
+	g.opened()
+	return &pebbleStore{db: db, dir: dir, g: g}, nil
 }
 
 // check returns the error that every method returns now, or nil.
@@ -78,10 +69,22 @@ func (s *pebbleStore) check() error {
 	if s.closed.Load() {
 		return ErrClosed
 	}
-	if err := s.broken.Load(); err != nil {
-		return *err
+	return s.g.failure()
+}
+
+// wait runs call, a call of Pebble that can wait for a flush, in a new
+// goroutine, and returns its error. When the store breaks first, wait returns
+// the error that broke it: after a failed write, the flush waits in the write
+// until the process ends, and call never returns.
+func (s *pebbleStore) wait(call func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- call() }()
+	select {
+	case err := <-done:
+		return err
+	case <-s.g.broken:
+		return s.g.failure()
 	}
-	return nil
 }
 
 func (s *pebbleStore) Get(key []byte) ([]byte, bool, error) {
@@ -139,7 +142,7 @@ func (s *pebbleStore) Scan(lower, upper []byte, fn func(key, value []byte) error
 	return nil
 }
 
-func (s *pebbleStore) Write(b *Batch) (err error) {
+func (s *pebbleStore) Write(b *Batch) error {
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -147,11 +150,29 @@ func (s *pebbleStore) Write(b *Batch) (err error) {
 		return nil
 	}
 	pb := s.db.NewBatch()
-	defer func() {
+	if err := s.fill(pb, b); err != nil {
 		if cerr := pb.Close(); cerr != nil {
 			err = errors.Join(err, fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, cerr))
 		}
-	}()
+		return err
+	}
+	// Pebble makes a write wait while it has too much data to flush. The
+	// call of Pebble runs in its own goroutine, so that Write returns when the
+	// flush that the call waits for fails.
+	return s.wait(func() error {
+		var err error
+		if aerr := s.db.Apply(pb, pebble.NoSync); aerr != nil {
+			err = fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, aerr)
+		}
+		if cerr := pb.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, cerr))
+		}
+		return err
+	})
+}
+
+// fill puts the writes of b in pb.
+func (s *pebbleStore) fill(pb *pebble.Batch, b *Batch) error {
 	for _, o := range b.ops {
 		var err error
 		switch {
@@ -175,9 +196,6 @@ func (s *pebbleStore) Write(b *Batch) (err error) {
 			return fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, err)
 		}
 	}
-	if err := s.db.Apply(pb, pebble.NoSync); err != nil {
-		return fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, err)
-	}
 	return nil
 }
 
@@ -197,42 +215,38 @@ func (s *pebbleStore) Flush() error {
 }
 
 // flush asks Pebble to flush, and waits until the flush ends or the store
-// breaks. Pebble tries a failed flush again and again, so a flush that fails
-// never ends. A failed flush breaks the store, which ends the wait.
+// breaks. Any failure of the flush breaks the store, so that every later call
+// returns it.
 func (s *pebbleStore) flush() error {
-	done, err := s.db.AsyncFlush()
-	if err != nil {
-		s.fail(fmt.Errorf("flush the key-value store in %s: %w", s.dir, err))
-		return *s.broken.Load()
+	if err := s.wait(s.db.Flush); err != nil {
+		s.g.fail(fmt.Errorf("flush the key-value store in %s: %w", s.dir, err))
 	}
-	select {
-	case <-done:
-	case <-s.brokenCh:
-	}
-	if err := s.broken.Load(); err != nil {
-		return *err
-	}
-	return nil
+	return s.g.failure()
 }
 
+// Close leaves Pebble open after the store broke, because a goroutine of
+// Pebble can wait in a failed write, and the Close of Pebble would wait for
+// it. Then Close gives up only the lock of the directory. The process stops
+// after the error, which ends Pebble.
 func (s *pebbleStore) Close() error {
 	if s.closed.Swap(true) {
 		return ErrClosed
 	}
-	var err error
-	if broken := s.broken.Load(); broken != nil {
-		err = *broken
-	} else {
+	err := s.g.failure()
+	if err == nil {
 		err = s.flush()
 	}
+	if err != nil || !s.g.close() {
+		return errors.Join(s.g.failure(), s.g.unlock())
+	}
 	if cerr := s.db.Close(); cerr != nil {
-		err = errors.Join(err, fmt.Errorf("close the key-value store in %s: %w", s.dir, cerr))
+		err = fmt.Errorf("close the key-value store in %s: %w", s.dir, cerr)
 	}
 	// A job of Pebble in the background, such as the one that reads the
 	// stats of a new file of the tables, can break the store until Pebble
 	// closes.
-	if broken := s.broken.Load(); err == nil && broken != nil {
-		err = *broken
+	if broken := s.g.failure(); err == nil && broken != nil {
+		err = broken
 	}
 	return err
 }
