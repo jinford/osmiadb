@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -114,14 +115,30 @@ func CheckHistory(ops []Op, commits []Commit, state State) ([]Violation, error) 
 // commit order. order holds the index in encoded of the entry of each commit.
 // It returns the state after the last entry, and the state after each
 // entry before it, from the last to the first.
-func buildStates(commits []Commit, order []int, encoded [][]byte) (State, []State, error) {
-	m := statemachine.New()
-	prefixes := []State{stateOf(m)}
+func buildStates(commits []Commit, order []int, encoded [][]byte) (_ State, _ []State, err error) {
+	m, err := newMachine()
+	if err != nil {
+		return State{}, nil, err
+	}
+	defer func() {
+		if cerr := m.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}()
+	s, err := stateOf(m)
+	if err != nil {
+		return State{}, nil, err
+	}
+	prefixes := []State{s}
 	for k, i := range order {
 		if err := m.Apply(commits[k].LSN, encoded[i]); err != nil {
 			return State{}, nil, err
 		}
-		prefixes = append(prefixes, stateOf(m))
+		s, err := stateOf(m)
+		if err != nil {
+			return State{}, nil, err
+		}
+		prefixes = append(prefixes, s)
 	}
 	want := prefixes[len(prefixes)-1]
 	prefixes = prefixes[:len(prefixes)-1]

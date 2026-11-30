@@ -140,7 +140,7 @@ func TestCountScenes(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("CountScenes returned %v, want %v", got, want)
 	}
-	r2 := newRecord()
+	r2 := newRecord(t)
 	r2.commit(t, entryB)
 	r2.commit(t, statemachine.Entry{LeaderTime: entryB.LeaderTime, Effects: []statemachine.Effect{put("k9", "x")}})
 	if n := harness.CountScenes(nil, r2.commits)[harness.SceneSameLeaderTime]; n != 1 {
