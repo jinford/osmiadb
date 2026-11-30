@@ -7561,6 +7561,41 @@ text = '作業メモリが上限を超えても、ディスクに書き出して
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
+hash = 'd312f4a49cc5'
+text = '行の大きさは、符号化した行の値のバイト数で数える。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '3a5cc1146e85'
+text = 'トランザクションの書き込みの大きさは、書き込みごとの、キーのバイト数と値のバイト数の合計で数える。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'cbf485669bff'
+text = 'トランザクションが読んだ範囲の記録の大きさは、1 つのキーの読み取りごとのキーのバイト数と、範囲ごとの開始キーと終了キーのバイト数の合計で数える。範囲の記録が持つのは両端のキーだけで、その間のキーは持たないためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'bc2f68455bc6'
+text = 'リクエストと応答の大きさは、Protobuf で符号化したメッセージのバイト数で数える。これは、gRPC と HTTP/JSON のどちらの入り口でも同じである。HTTP/JSON のリクエストは、Protobuf のメッセージに変換してから数える。HTTP/JSON の応答は、JSON に変換する前の Protobuf のメッセージで数える。JSON の大きさは空白、エスケープ、数の書き方で変わるので、JSON で数えると、同じリクエストが入り口によって違う結果になるためである（どの入り口でも同じに見せる）。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '6e6519e96776'
+text = '行、書き込み、読んだ範囲の記録の大きさを、型ごとに決めた論理的な大きさでは数えない。上限が守るメモリと WAL が持つのは、符号化したバイトだからである。どの数え方も、サーバーが 1 か所で計算する大きさの合計なので、テストは上限ちょうどの値と、それより 1 バイト大きい値を作れる。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
 hash = '8079501efb52'
 text = 'トランザクションが読んだ範囲は、より広い範囲にまとめて記録を小さくすることをしない。まとめると、競合の条件にない競合が起き、`EXPLAIN` が示す読む範囲と合わなくなるためである。'
 
@@ -13417,13 +13452,6 @@ section = ['SQL', '字句規則', '予約語']
 kind = 'paragraph'
 hash = '39a9f79e9e9e'
 text = '次の語は予約語であり、引用符で囲まなければ名前に使えない。'
-
-[[item]]
-file = 'docs/design/sql.ja.md'
-section = ['SQL', '字句規則', '予約語']
-kind = 'paragraph'
-hash = '02bdcf2e497a'
-text = '`ALL`、`AND`、`ARRAY`、`AS`、`ASC`、`CASE`、`CAST`、`CHECK`、`CONSTRAINT`、`CREATE`、`CROSS`、`DEFAULT`、`DESC`、`DISTINCT`、`DO`、`ELSE`、`END`、`FALSE`、`FOR`、`FROM`、`GRANT`、`GROUP`、`HAVING`、`IN`、`INNER`、`INTO`、`IS`、`JOIN`、`LEFT`、`LIKE`、`LIMIT`、`NOT`、`NULL`、`OFFSET`、`ON`、`OR`、`ORDER`、`PRIMARY`、`RETURNING`、`SELECT`、`TABLE`、`THEN`、`TO`、`TRUE`、`UNION`、`UNIQUE`、`WHEN`、`WHERE`、`WITH`'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
