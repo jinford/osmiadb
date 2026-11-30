@@ -1,0 +1,68 @@
+# proto-file: osmia/defs/v1/keys.proto
+# proto-message: osmia.defs.v1.KeyKindList
+
+kinds {
+  name: "table_row"
+  tag: "01"
+  parts: "table ID"
+  parts: "tenant ID"
+  parts: "primary key"
+  value: "The row"
+  description: "One row of a table"
+}
+kinds {
+  name: "index_entry"
+  tag: "02"
+  parts: "table ID"
+  parts: "index ID"
+  parts: "tenant ID"
+  parts: "indexed values"
+  parts: "primary key"
+  value: "Empty"
+  description: "One entry of an index: the values of the indexed columns of one row, and the primary key of the row"
+}
+kinds {
+  name: "unique_entry"
+  tag: "03"
+  parts: "table ID"
+  parts: "constraint ID"
+  parts: "tenant ID"
+  parts: "constrained values"
+  value: "The primary key of the row"
+  description: "One entry of a unique constraint: the values of the constrained columns of one row"
+}
+kinds {
+  name: "auto_increment"
+  tag: "04"
+  parts: "table ID"
+  parts: "column ID"
+  parts: "tenant ID"
+  value: "The counter of the column"
+  description: "The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant"
+}
+kinds {
+  name: "idempotency_key"
+  tag: "05"
+  parts: "tenant ID (empty for a transaction with no tenant ID)"
+  parts: "idempotency key"
+  value: "The hash of the request, the commit time, and the first response"
+  description: "One idempotency key that a committed transaction recorded"
+}
+kinds {
+  name: "job"
+  tag: "06"
+  parts: "job ID"
+  value: "The statement, the state, and the progress of the job"
+  description: "One registered job"
+}
+kinds {
+  name: "statement_stats"
+  tag: "07"
+  parts: "start of the period"
+  parts: "tag"
+  parts: "fingerprint"
+  parts: "gRPC code"
+  parts: "reason"
+  value: "The counts and the times of the row"
+  description: "One row of the statement statistics"
+}

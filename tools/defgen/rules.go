@@ -20,6 +20,16 @@ type listRule struct {
 // listRules maps the name of a list to its rules. A list that is not in the
 // map has only the generic rules.
 var listRules = map[string]listRule{
+	"keys": {
+		fields: []field{
+			{name: "name", kind: stringField},
+			{name: "tag", kind: stringField},
+			{name: "parts", kind: stringsField},
+			{name: "value", kind: stringField},
+			{name: "description", kind: stringField},
+		},
+		check: checkKeys,
+	},
 	"metrics": {
 		fields: []field{
 			{name: "name", kind: stringField},
