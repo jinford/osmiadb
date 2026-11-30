@@ -63,6 +63,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '設計方針']
 kind = 'list_item'
 hash = 'c66c7a333f44'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEachRPCSendsOnlyItsClassesOfStatements']
 text = '`Query` RPC は、読み取り専用である。どの文をどの RPC で送れるかは、文の送り方にある。'
 
 [[item]]
@@ -345,7 +346,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'dcdb38e480e4'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestEachRPCSendsOnlyItsClassesOfStatements']
 text = '各仕様書が「できない」「使えない」「書けない」と定めたことを、文やリクエストに書いた場合は、`INVALID_REQUEST` を返す。別の `reason` を返す場合は、その場所に書く。'
 
 [[item]]
@@ -7429,6 +7430,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '906ddcc281f8'
+test = ['github.com/osmiadb/osmia/test/conformance.TestARequestOverTheSizeLimitFails']
 text = 'リクエストと応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
 
 [[item]]
@@ -13552,6 +13554,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧', '文の送り方']
 kind = 'table_row'
 hash = '48c510ca4444'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEachRPCSendsOnlyItsClassesOfStatements']
 text = 'クエリ | 送れる | 送れる | 送れない'
 
 [[item]]
@@ -13559,6 +13562,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧', '文の送り方']
 kind = 'table_row'
 hash = '3cab7d5c7ba3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEachRPCSendsOnlyItsClassesOfStatements']
 text = 'テーブル DML、Stream / Consumer 操作、DDL、認証・権限 | 送れない | 送れる | 送れない'
 
 [[item]]
@@ -13574,6 +13578,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧', '文の送り方']
 kind = 'list_item'
 hash = 'b88ad2ffd0e7'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEachRPCSendsOnlyItsClassesOfStatements']
 text = '送れない組み合わせは、エラー（`INVALID_REQUEST`）とする。'
 
 [[item]]
@@ -13739,6 +13744,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = '881698abb161'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAnEmptyBatchAndAWrongNumberOfValuesAreInvalidRequests']
 text = '送ったパラメータの数が、文の中の `?` の数と違う場合は、エラー（`INVALID_REQUEST`）とする。文の構文は正しく、リクエストの形が誤っているためである。'
 
 [[item]]
@@ -18204,6 +18210,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '一括トランザクションの結果']
 kind = 'list_item'
 hash = '288bf2f06458'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAnEmptyBatchAndAWrongNumberOfValuesAreInvalidRequests']
 text = '`statements`、`emits`、`settlements` のどれも持たない一括は、エラー（`INVALID_REQUEST`）とする。空の一括は、クライアントの誤りであることが多いためである。'
 
 [[item]]
