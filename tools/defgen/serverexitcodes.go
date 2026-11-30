@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"path"
 	"strconv"
 
@@ -26,8 +27,8 @@ type exitCodeList struct {
 }
 
 // readExitCodes reads the list of the exit codes of the server.
-func readExitCodes(p string, files *protoregistry.Files) (source, error) {
-	data, md, err := readSource(p, files)
+func readExitCodes(root fs.FS, p string, files *protoregistry.Files) (source, error) {
+	data, md, err := readSource(root, p, files)
 	if err != nil {
 		return nil, err
 	}

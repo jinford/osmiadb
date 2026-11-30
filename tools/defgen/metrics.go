@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"strconv"
@@ -24,8 +25,8 @@ type metricList struct {
 var metricBodyNames = map[string]bool{"m": true, "n": true, "v": true, "r": true, "f": true, "prometheus": true}
 
 // readMetrics reads the list of metrics.
-func readMetrics(p string, files *protoregistry.Files) (source, error) {
-	l, err := readList(p, files)
+func readMetrics(root fs.FS, p string, files *protoregistry.Files) (source, error) {
+	l, err := readList(root, p, files)
 	if err != nil {
 		return nil, err
 	}

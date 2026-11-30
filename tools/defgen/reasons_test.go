@@ -1,7 +1,6 @@
 package main
 
 import (
-	"maps"
 	"strings"
 	"testing"
 )
@@ -15,21 +14,21 @@ func TestChangeInTheListOfErrors(t *testing.T) {
 	t.Parallel()
 	dir := generatedTree(t)
 	replace(t, dir, reasonsPath, "The slots for jobs are full", "Every slot for jobs is in use")
-	code, out := runDefgen(t, dir, "-check")
+	code, out := check(t, dir)
 	want := "defgen: docs/design/api.ja.md differs from a fresh generation\n" +
 		"defgen: run \"go run ./tools/defgen\" to regenerate the outputs\n"
 	if code != exitFailure || out != want {
-		t.Errorf("defgen -check exited with %d:\n%s\nwant:\n%s", code, out, want)
+		t.Errorf("the check gave the exit code %d:\n%s\nwant:\n%s", code, out, want)
 	}
 
 	replace(t, dir, reasonsPath, "code: ABORTED", "code: UNAVAILABLE")
-	code, out = runDefgen(t, dir, "-check")
+	code, out = check(t, dir)
 	want = "defgen: api/go/reasons/zz_generated.go differs from a fresh generation\n" +
 		"defgen: docs/design/api.ja.md differs from a fresh generation\n" +
 		"defgen: internal/gen/defs/reasons/zz_generated.go differs from a fresh generation\n" +
 		"defgen: run \"go run ./tools/defgen\" to regenerate the outputs\n"
 	if code != exitFailure || out != want {
-		t.Errorf("defgen -check exited with %d:\n%s\nwant:\n%s", code, out, want)
+		t.Errorf("the check gave the exit code %d:\n%s\nwant:\n%s", code, out, want)
 	}
 }
 
@@ -248,20 +247,9 @@ func TestRejectsABrokenListOfErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			dir := newTree(t)
+			dir := sourceTree(t)
 			tt.edit(t, dir)
-			before := snapshot(t, dir)
-
-			code, out := runDefgen(t, dir)
-			if code != exitFailure {
-				t.Errorf("defgen exited with %d, want %d:\n%s", code, exitFailure, out)
-			}
-			if !strings.Contains(out, tt.want) {
-				t.Errorf("the output does not contain %q:\n%s", tt.want, out)
-			}
-			if !maps.Equal(before, snapshot(t, dir)) {
-				t.Error("defgen changed the tree")
-			}
+			wantRefused(t, dir, tt.want)
 		})
 	}
 }

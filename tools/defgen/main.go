@@ -38,10 +38,13 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
 const (
@@ -93,20 +96,22 @@ func run(args []string, out *strings.Builder) int {
 // generateChanges makes every output, and compares the outputs with the files
 // on disk.
 func generateChanges() ([]change, error) {
-	want, err := generate()
+	// The Protobuf tools run in the current directory, so it is the root.
+	root := os.DirFS(".")
+	want, err := generate(root)
 	if err != nil {
 		return nil, err
 	}
-	return changes(want)
+	return changes(root, want)
 }
 
 // outputs maps the slash-separated path of each output, from the root, to the
 // content that the file must have.
 type outputs map[string][]byte
 
-// generate makes every output in memory. It writes only to a temporary
-// directory, which it removes.
-func generate() (_ outputs, err error) {
+// generate makes every output in memory, from the sources in root. It writes
+// only to a temporary directory, which it removes.
+func generate(root fs.FS) (_ outputs, err error) {
 	tmp, err := os.MkdirTemp("", "defgen-")
 	if err != nil {
 		return nil, err
@@ -117,12 +122,27 @@ func generate() (_ outputs, err error) {
 		}
 	}()
 
-	lists, err := readLists(tmp)
+	want, err := listOutputs(root, func() (*protoregistry.Files, error) { return buildSchemas(tmp) })
+	if err != nil {
+		return nil, err
+	}
+	if err := bufGenerate(tmp, want); err != nil {
+		return nil, err
+	}
+	return want, nil
+}
+
+// listOutputs reads and checks every list and every document of root. It
+// returns the outputs that they give: each document that has a generated
+// range, and the Go code of each list. When root has a list, listOutputs
+// calls schemas for the compiled Protobuf files of the buf workspace.
+func listOutputs(root fs.FS, schemas func() (*protoregistry.Files, error)) (outputs, error) {
+	lists, err := readLists(root, schemas)
 	if err != nil {
 		return nil, err
 	}
 	want := outputs{}
-	if err := renderDocs(lists, want); err != nil {
+	if err := renderDocs(root, lists, want); err != nil {
 		return nil, err
 	}
 	for _, l := range lists {
@@ -131,9 +151,6 @@ func generate() (_ outputs, err error) {
 			return nil, err
 		}
 		maps.Copy(want, files)
-	}
-	if err := bufGenerate(tmp, want); err != nil {
-		return nil, err
 	}
 	return want, nil
 }
@@ -181,11 +198,11 @@ type change struct {
 	stale bool   // no source generates the file, so it must be removed
 }
 
-// changes compares want with the files on disk.
-func changes(want outputs) ([]change, error) {
+// changes compares want with the files of root.
+func changes(root fs.FS, want outputs) ([]change, error) {
 	var cs []change
 	for _, p := range slices.Sorted(maps.Keys(want)) {
-		have, err := os.ReadFile(filepath.FromSlash(p))
+		have, err := fs.ReadFile(root, p)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
@@ -194,23 +211,22 @@ func changes(want outputs) ([]change, error) {
 		}
 	}
 	for _, dir := range generatedDirs {
-		err := filepath.WalkDir(filepath.FromSlash(dir), func(p string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) && p == filepath.FromSlash(dir) {
+		err := fs.WalkDir(root, dir, func(p string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && p == dir {
 				return fs.SkipAll
 			}
-			if err != nil || d.IsDir() || filepath.Ext(p) != ".go" {
+			if err != nil || d.IsDir() || path.Ext(p) != ".go" {
 				return err
 			}
-			slash := filepath.ToSlash(p)
-			if _, ok := want[slash]; ok {
+			if _, ok := want[p]; ok {
 				return nil
 			}
-			data, err := os.ReadFile(p)
+			data, err := fs.ReadFile(root, p)
 			if err != nil {
 				return err
 			}
 			if isGenerated(data) {
-				cs = append(cs, change{path: slash, stale: true})
+				cs = append(cs, change{path: p, stale: true})
 			}
 			return nil
 		})

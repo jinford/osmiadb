@@ -3,9 +3,7 @@ package main
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -18,24 +16,23 @@ const markerPrefix = "<!-- defgen"
 // markerRE matches the line that begins or ends a generated range.
 var markerRE = regexp.MustCompile(`^<!-- defgen (begin|end): (\S+) -->$`)
 
-// renderDocs adds to want each Markdown file under docsDir that has a
+// renderDocs adds to want each Markdown file under docsDir of root that has a
 // generated range, with every range made again from its source.
-func renderDocs(lists map[string]source, want outputs) error {
-	return filepath.WalkDir(docsDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(p) != ".md" {
+func renderDocs(root fs.FS, lists map[string]source, want outputs) error {
+	return fs.WalkDir(root, docsDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || path.Ext(p) != ".md" {
 			return err
 		}
-		doc, err := os.ReadFile(p)
+		doc, err := fs.ReadFile(root, p)
 		if err != nil {
 			return err
 		}
-		slash := filepath.ToSlash(p)
-		out, err := renderDoc(slash, string(doc), lists)
+		out, err := renderDoc(root, p, string(doc), lists)
 		if err != nil {
 			return err
 		}
 		if out != "" {
-			want[slash] = []byte(out)
+			want[p] = []byte(out)
 		}
 		return nil
 	})
@@ -43,7 +40,7 @@ func renderDocs(lists map[string]source, want outputs) error {
 
 // renderDoc returns doc with every generated range made again from its
 // source. It returns "" when doc has no generated range.
-func renderDoc(name, doc string, lists map[string]source) (string, error) {
+func renderDoc(root fs.FS, name, doc string, lists map[string]source) (string, error) {
 	var (
 		out    []string
 		body   []string // the lines of the open range
@@ -77,7 +74,7 @@ func renderDoc(name, doc string, lists map[string]source) (string, error) {
 		case m[2] != source:
 			return "", fmt.Errorf("%s:%d: the range for %s that begins on line %d ends with the source %s", name, n, source, begin, m[2])
 		default:
-			gen, err := renderRange(source, body, lists)
+			gen, err := renderRange(root, source, body, lists)
 			if err != nil {
 				return "", fmt.Errorf("%s:%d: %w", name, begin, err)
 			}
@@ -98,14 +95,14 @@ func renderDoc(name, doc string, lists map[string]source) (string, error) {
 // renderRange returns the lines of the range for src. body holds the lines
 // that the range has now. src is the path of a file, and for a table of a
 // list other than its main table, "#" and the name of the table.
-func renderRange(src string, body []string, lists map[string]source) ([]string, error) {
+func renderRange(root fs.FS, src string, body []string, lists map[string]source) ([]string, error) {
 	file, table, _ := strings.Cut(src, "#")
 	switch path.Ext(file) {
 	case ".proto":
 		if table != "" {
 			return nil, fmt.Errorf("the source %s names a table, but %s is not a list", src, file)
 		}
-		data, err := os.ReadFile(filepath.FromSlash(file))
+		data, err := fs.ReadFile(root, file)
 		if err != nil {
 			return nil, err
 		}

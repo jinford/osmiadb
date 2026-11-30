@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"path"
 	"regexp"
 	"strconv"
@@ -135,8 +136,8 @@ func checkFields(md protoreflect.MessageDescriptor, specs ...fieldSpec) ([]proto
 
 // readEvents reads the list of log events. Its Go package has one function
 // for each event, whose parameters are the fields of the event.
-func readEvents(p string, files *protoregistry.Files) (source, error) {
-	data, md, err := readSource(p, files)
+func readEvents(root fs.FS, p string, files *protoregistry.Files) (source, error) {
+	data, md, err := readSource(root, p, files)
 	if err != nil {
 		return nil, err
 	}
