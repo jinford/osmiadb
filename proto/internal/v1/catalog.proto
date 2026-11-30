@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package internal.v1;
+
+// The messages of this file are the values of the keys of the catalog in the
+// Table / State layer. The keys themselves are not Protobuf: each begins with
+// the tag of its kind, and the parts after the tag keep the order of their
+// values.
+
+// Descriptor is the value of a descriptor key: the definition of one object.
+// The key holds the ID of the object, so the value does not. The name of the
+// object is in a name key, so that a rename writes only that key.
+//
+// A build that finds a kind that it does not know refuses the value.
+message Descriptor {
+  oneof kind {
+    NamespaceDescriptor namespace = 1;
+    TableDescriptor table = 2;
+  }
+}
+
+// NamespaceDescriptor is the definition of a namespace.
+message NamespaceDescriptor {}
+
+// TableDescriptor is the definition of a table.
+message TableDescriptor {
+  // The columns, in the order of the table.
+  repeated ColumnDescriptor columns = 1;
+  // The primary key.
+  PrimaryKeyDescriptor primary_key = 2;
+  // The version of the encoding of the keys of the rows. A build that does
+  // not know the version refuses the descriptor.
+  uint32 key_version = 3;
+  // The highest ID that the table gave to a column, to an index, and to a
+  // constraint. Each only grows, so that an ID that the table gave once goes
+  // to no other column, index, or constraint of the table. 0 is the value
+  // before the table gives the first ID.
+  uint32 max_column_id = 4;
+  uint32 max_index_id = 5;
+  uint32 max_constraint_id = 6;
+}
+
+// ColumnDescriptor is the definition of one column of a table.
+message ColumnDescriptor {
+  // The ID of the column in its table. It is 1 or more.
+  uint32 id = 1;
+  string name = 2;
+  ColumnType type = 3;
+}
+
+// ColumnType is the type of a column.
+message ColumnType {
+  TypeKind kind = 1;
+  // Whether the column allows NULL: the type is Nullable(kind).
+  bool nullable = 2;
+}
+
+// TypeKind is a type without Nullable. A build that finds a kind that it
+// does not know refuses the descriptor.
+enum TypeKind {
+  TYPE_KIND_UNSPECIFIED = 0;
+  TYPE_KIND_INT64 = 1;
+  TYPE_KIND_STRING = 2;
+  TYPE_KIND_BOOL = 3;
+}
+
+// PrimaryKeyDescriptor is the primary key of a table. The primary key is a
+// constraint, so it has a constraint ID and a name.
+message PrimaryKeyDescriptor {
+  // The ID of the constraint in its table. It is 1 or more.
+  uint32 constraint_id = 1;
+  string name = 2;
+  // The IDs of the columns of the key, in the order of the key.
+  repeated uint32 column_ids = 3;
+}
+
+// NameTarget is the value of a name key: the kind and the ID of the object
+// that has the name.
+message NameTarget {
+  ObjectKind kind = 1;
+  uint64 id = 2;
+}
+
+// ObjectKind is the kind of an object that has a name. A build that finds a
+// kind that it does not know refuses the value.
+enum ObjectKind {
+  OBJECT_KIND_UNSPECIFIED = 0;
+  OBJECT_KIND_NAMESPACE = 1;
+  OBJECT_KIND_TABLE = 2;
+}
+
+// IdCounter is the value of the id_counter key.
+message IdCounter {
+  // The highest object ID that the instance gave. A new object ID is higher.
+  uint64 highest_id = 1;
+}
