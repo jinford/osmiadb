@@ -1,0 +1,106 @@
+// Package halt stops the process in the cases where the server stops itself:
+// a write that could not be made durable, committed data that could not be
+// read correctly, and a defect in the DB. Before it stops the process, it
+// writes one error line with the event of the case. Then it ends the process
+// with the exit code 1. It does not try the failed operation again, and it
+// does not restart the process.
+//
+// The server and the child processes of the verification harness stop
+// through a Halter. Log wraps a Log Layer, so that each failure of the Log
+// Layer in one of these cases stops the process.
+//
+// No setting turns a stop off. A check that finds one of these cases always
+// stops the process: a process that keeps running after it would turn the
+// defect into wrong data.
+package halt
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+
+	"github.com/jinford/osmiadb/internal/gen/defs/events"
+	"github.com/jinford/osmiadb/internal/gen/defs/serverexitcodes"
+	"github.com/jinford/osmiadb/internal/logging"
+	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/statemachine"
+)
+
+// Halter stops the process once. Its methods are safe for concurrent use.
+type Halter struct {
+	logger *logging.Logger
+	exit   func(code int)
+
+	mu sync.Mutex
+	// stopped is the error of the first stop, or nil before it.
+	stopped *Error
+}
+
+// New returns a Halter that writes the line to logger, and ends the process
+// with exit. A process passes os.Exit. A test passes a function that records
+// the code.
+func New(logger *logging.Logger, exit func(code int)) *Halter {
+	return &Halter{logger: logger, exit: exit}
+}
+
+// Stop writes the line of the case of err, and calls exit with the exit code
+// 1. Only the first call writes a line. A call while the first one runs
+// waits for it, and a later call writes nothing. With os.Exit, Stop does not
+// return. When exit returns, Stop returns the *Error of the first call.
+func (h *Halter) Stop(ctx context.Context, err error) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopped != nil {
+		return h.stopped
+	}
+	ctx = context.WithoutCancel(ctx)
+	r := Record(err)
+	if r.Event() != events.BugDetected("").Event() {
+		// The line of the case has no field for the details.
+		h.logger.Debug(ctx, "the cause of the stop", slog.String("error", err.Error()))
+	}
+	h.logger.Log(ctx, r)
+	h.stopped = &Error{Event: r.Event(), err: err}
+	h.exit(serverexitcodes.Code1.Code())
+	return h.stopped
+}
+
+// Error is the error of a stop whose line is written.
+type Error struct {
+	// Event is the event of the line.
+	Event string
+	err   error
+}
+
+func (e *Error) Error() string { return e.err.Error() }
+
+func (e *Error) Unwrap() error { return e.err }
+
+// Record returns the line of the case of err: data_corrupted for committed
+// data that could not be read correctly, write_failed for a write that could
+// not be made durable, and bug_detected for any other error, which is a
+// defect in the DB.
+func Record(err error) events.Record {
+	switch {
+	case corrupted(err):
+		return events.DataCorrupted()
+	case errors.Is(err, loglayer.ErrWriteFailed):
+		return events.WriteFailed()
+	}
+	return events.BugDetected(err.Error())
+}
+
+// Fatal reports whether err is a write that could not be made durable, or
+// committed data that could not be read correctly. The process must stop
+// after such an error, and must not try the operation again.
+func Fatal(err error) bool {
+	return corrupted(err) || errors.Is(err, loglayer.ErrWriteFailed)
+}
+
+// corrupted reports whether err is committed data that could not be read
+// correctly: a checksum that does not match, a read with an I/O error, or an
+// effect of a kind that this build does not know.
+func corrupted(err error) bool {
+	return errors.Is(err, loglayer.ErrDataCorrupted) || errors.Is(err, statemachine.ErrUnknownEffect)
+}

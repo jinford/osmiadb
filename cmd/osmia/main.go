@@ -14,6 +14,7 @@ import (
 	"github.com/jinford/osmiadb/internal/config"
 	"github.com/jinford/osmiadb/internal/gen/defs/events"
 	"github.com/jinford/osmiadb/internal/gen/defs/serverexitcodes"
+	"github.com/jinford/osmiadb/internal/halt"
 	"github.com/jinford/osmiadb/internal/logging"
 	"github.com/jinford/osmiadb/internal/server"
 	"github.com/jinford/osmiadb/internal/testport"
@@ -46,11 +47,14 @@ func run() serverexitcodes.Item {
 	// A failed write of a log line does not change the exit code. The server
 	// keeps running when it cannot write a log line, and the logger records
 	// the failure.
-	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}})
+	halter := halt.New(logger, os.Exit)
+	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter})
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
 	} else if err != nil {
-		// The server stopped itself, and has written the line of the reason.
+		// The server stopped itself through the halter, which writes the
+		// line of the reason once. With os.Exit, the process ends there.
+		_ = halter.Stop(ctx, err)
 		return serverexitcodes.Code1
 	}
 	return serverexitcodes.Code0
