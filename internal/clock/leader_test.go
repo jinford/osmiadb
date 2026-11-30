@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
 // setClock is a clock that a test sets to any time, also to an earlier one.
@@ -99,19 +100,18 @@ func TestLeaderTimesFollowTheOrderOfTheCalls(t *testing.T) {
 		mu    sync.Mutex
 		times []time.Time
 	)
-	var wg sync.WaitGroup
-	for range callers {
-		wg.Go(func() {
-			for range each {
-				// The lock makes the order of the slice the order of the
-				// calls.
-				mu.Lock()
-				times = append(times, l.Now())
-				mu.Unlock()
-			}
-		})
+	calls := testworkers.Start(callers, func(int) error {
+		for range each {
+			// The lock makes the order of the slice the order of the calls.
+			mu.Lock()
+			times = append(times, l.Now())
+			mu.Unlock()
+		}
+		return nil
+	})
+	if err := calls.Wait(); err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
 	for i := 1; i < len(times); i++ {
 		if times[i].Before(times[i-1]) {
 			t.Fatalf("call %d of Now returned %s, which is before %s of call %d", i, times[i], times[i-1], i-1)

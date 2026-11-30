@@ -32,6 +32,9 @@ var limits = []string{"WithTimeout", "WithTimeoutCause", "WithDeadline", "WithDe
 // function in a bubble.
 var bubbles = []string{"Test"}
 
+// noGoroutine is the message for a place that starts a goroutine.
+const noGoroutine = "test code starts no goroutine outside a bubble of testing/synctest, because a wait that a test writes for a goroutine can decide from an old state"
+
 // place is a line of a file.
 type place struct {
 	file string
@@ -84,7 +87,7 @@ func run(pass *analysis.Pass) (any, error) {
 		switch n := n.(type) {
 		case *ast.GoStmt:
 			if !inBubble(pass, stack) {
-				report(n, "test code starts no goroutine outside a bubble of testing/synctest, because a wait that a test writes for a goroutine can decide from an old state")
+				report(n, noGoroutine)
 			}
 		case *ast.SelectStmt:
 			channels := 0
@@ -97,8 +100,16 @@ func run(pass *analysis.Pass) (any, error) {
 				report(n, "test code has no select with two or more channel cases, because select picks among the ready cases at random")
 			}
 		case *ast.Ident:
-			if isFunc(pass, n, "context", limits) && !inBubble(pass, stack) {
-				report(n, "test code gives no context a time limit outside a bubble of testing/synctest, because a test does not wait on real time")
+			var msg string
+			switch {
+			case isFunc(pass, n, "context", limits):
+				msg = "test code gives no context a time limit outside a bubble of testing/synctest, because a test does not wait on real time"
+			case isMethod(pass, n, "sync", "WaitGroup", "Go"):
+				// The method starts a goroutine, as a go statement does.
+				msg = noGoroutine
+			}
+			if msg != "" && !inBubble(pass, stack) {
+				report(n, msg)
 			}
 		}
 		return true
@@ -190,4 +201,19 @@ func isFunc(pass *analysis.Pass, id *ast.Ident, pkg string, names []string) bool
 	}
 	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
 	return ok && fn.Pkg() != nil && fn.Pkg().Path() == pkg && slices.Contains(names, fn.Name())
+}
+
+// isMethod reports whether id refers to the method name of the type recv of
+// the standard package with the path pkg, or of a pointer to that type.
+func isMethod(pass *analysis.Pass, id *ast.Ident, pkg, recv, name string) bool {
+	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
+	if !ok || fn.Name() != name || fn.Signature().Recv() == nil {
+		return false
+	}
+	t := fn.Signature().Recv().Type()
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	named, ok := t.(*types.Named)
+	return ok && named.Obj().Name() == recv && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == pkg
 }

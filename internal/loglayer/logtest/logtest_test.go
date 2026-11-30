@@ -3,6 +3,7 @@ package logtest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
 // errEnd is the error with which a script ends its Run by itself.
@@ -222,16 +224,17 @@ func TestWaitAppliedWaitsForTheEntriesThatCommitWhileRunRuns(t *testing.T) {
 	}
 	// Each of the callers waits for another entry, and the entries commit
 	// while they wait.
-	var wg sync.WaitGroup
-	for lsn := statemachine.LSN(3); lsn <= 10; lsn++ {
-		wg.Go(func() {
-			if err := r.WaitApplied(t.Context(), lsn); err != nil {
-				t.Errorf("WaitApplied(%d) = %v, want nil", lsn, err)
-			}
-		})
-	}
+	waits := testworkers.Start(8, func(i int) error {
+		lsn := statemachine.LSN(3 + i)
+		if err := r.WaitApplied(t.Context(), lsn); err != nil {
+			return fmt.Errorf("WaitApplied(%d) = %w, want nil", lsn, err)
+		}
+		return nil
+	})
 	appendCommitted(t, l, 8)
-	wg.Wait()
+	if err := waits.Wait(); err != nil {
+		t.Error(err)
+	}
 	if got := m.AppliedLSN(); got != 10 {
 		t.Errorf("the state machine has the entries up to LSN %d, want LSN 10", got)
 	}

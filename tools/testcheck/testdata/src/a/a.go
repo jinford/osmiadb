@@ -3,11 +3,14 @@ package a
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
 func helper(a, b chan int) {
 	go func() {}()
+	var wg sync.WaitGroup
+	wg.Go(func() {})
 	select {
 	case <-a:
 	case <-b:

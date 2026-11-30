@@ -21,6 +21,7 @@ import (
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
 // exits records the calls of the exit function of a Halter.
@@ -148,14 +149,14 @@ func TestStopWritesTheLineOfTheCaseAndExitsWith1(t *testing.T) {
 func TestStopWritesOnlyTheFirstLine(t *testing.T) {
 	var b bytes.Buffer
 	h, e := newHalter(&b)
-	var wg sync.WaitGroup
 	errs := make([]error, 8)
-	for i := range errs {
-		wg.Go(func() {
-			errs[i] = h.Stop(t.Context(), fmt.Errorf("read %d: %w", i, loglayer.ErrDataCorrupted))
-		})
+	calls := testworkers.Start(len(errs), func(i int) error {
+		errs[i] = h.Stop(t.Context(), fmt.Errorf("read %d: %w", i, loglayer.ErrDataCorrupted))
+		return nil
+	})
+	if err := calls.Wait(); err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
 	later := h.Stop(t.Context(), fmt.Errorf("sync: %w", loglayer.ErrWriteFailed))
 	if got := e.got(); len(got) != 1 {
 		t.Fatalf("9 calls of Stop called exit %v, want once", got)

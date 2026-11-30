@@ -10,6 +10,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
 // TestAssignsLSNsInTheOrderOfReceipt checks that the Log Layer gives the
@@ -37,23 +38,17 @@ func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 			// order of its calls.
 			got := make([][]statemachine.LSN, callers)
 			data := func(c, i int) []byte { return fmt.Appendf(nil, "caller %d entry %d", c, i) }
-			var wg sync.WaitGroup
-			errs := make(chan error, callers)
-			for c := range callers {
-				wg.Go(func() {
-					for i := range each {
-						lsn, err := l.Append(t.Context(), data(c, i))
-						if err != nil {
-							errs <- fmt.Errorf("caller %d: Append of entry %d: %w", c, i, err)
-							return
-						}
-						got[c] = append(got[c], lsn)
+			appends := testworkers.Start(callers, func(c int) error {
+				for i := range each {
+					lsn, err := l.Append(t.Context(), data(c, i))
+					if err != nil {
+						return fmt.Errorf("caller %d: Append of entry %d: %w", c, i, err)
 					}
-				})
-			}
-			wg.Wait()
-			close(errs)
-			for err := range errs {
+					got[c] = append(got[c], lsn)
+				}
+				return nil
+			})
+			if err := appends.Wait(); err != nil {
 				t.Fatal(err)
 			}
 			// want holds the data of each LSN. Each caller gets increasing
@@ -146,23 +141,22 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 			ru := start(t, l, r)
 			var mu sync.Mutex
 			want := make(map[statemachine.LSN][]byte)
-			var wg sync.WaitGroup
-			for c := range callers {
-				wg.Go(func() {
-					for i := range each {
-						data := fmt.Appendf(nil, "caller %d entry %d", c, i)
-						lsn, err := l.Append(t.Context(), data)
-						if err != nil {
-							t.Errorf("caller %d: Append of entry %d: %v", c, i, err)
-							return
-						}
-						mu.Lock()
-						want[lsn] = data
-						mu.Unlock()
+			appends := testworkers.Start(callers, func(c int) error {
+				for i := range each {
+					data := fmt.Appendf(nil, "caller %d entry %d", c, i)
+					lsn, err := l.Append(t.Context(), data)
+					if err != nil {
+						return fmt.Errorf("caller %d: Append of entry %d: %w", c, i, err)
 					}
-				})
+					mu.Lock()
+					want[lsn] = data
+					mu.Unlock()
+				}
+				return nil
+			})
+			if err := appends.Wait(); err != nil {
+				t.Fatal(err)
 			}
-			wg.Wait()
 			last := statemachine.LSN(3 + callers*each)
 			ru.wait(t, last)
 			ru.stopCanceled(t)

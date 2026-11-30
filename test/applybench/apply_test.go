@@ -18,12 +18,12 @@ package applybench_test
 import (
 	"fmt"
 	"runtime"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -99,14 +99,14 @@ func BenchmarkApplyBusy(b *testing.B) {
 	m := machine(b)
 	encoded := entries(b, 1)
 	var stop atomic.Bool
-	var busy sync.WaitGroup
-	for range runtime.GOMAXPROCS(0) - 1 {
-		busy.Go(func() {
-			for !stop.Load() {
-			}
-		})
-	}
+	busy := testworkers.Start(runtime.GOMAXPROCS(0)-1, func(int) error {
+		for !stop.Load() {
+		}
+		return nil
+	})
 	apply(b, m, encoded)
 	stop.Store(true)
-	busy.Wait()
+	if err := busy.Wait(); err != nil {
+		b.Fatal(err)
+	}
 }

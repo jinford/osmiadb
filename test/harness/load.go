@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
 // load is the load of a run: the operations of each worker. The seed decides
@@ -179,16 +180,13 @@ func (ld *leader) appendEntry(ctx context.Context, worker int, effects []statema
 func runWorkers(ctx context.Context, ld *leader, plan load) error {
 	errs := make([]error, len(plan.workers))
 	begin := make(chan struct{})
-	var wg sync.WaitGroup
-	for w, ops := range plan.workers {
-		wg.Go(func() {
-			<-begin
-			errs[w] = runWorker(ctx, ld, w, ops)
-		})
-	}
+	workers := testworkers.Start(len(plan.workers), func(w int) error {
+		<-begin
+		errs[w] = runWorker(ctx, ld, w, plan.workers[w])
+		return nil
+	})
 	close(begin)
-	wg.Wait()
-	return errors.Join(errs...)
+	return errors.Join(append(errs, workers.Wait())...)
 }
 
 // runWorker runs the operations of worker w, and records the end of each.
