@@ -4,7 +4,7 @@
 //
 // Usage:
 //
-//	go run ./tools/milestone [-group <group>] [-results <directory>] <number>
+//	go run ./tools/milestone [-group <group>] [-results <directory>] [-untimed] <number>
 //
 // Each condition is in one group. Without -group, the command runs every
 // condition, and so decides whether the milestone is complete. With -group,
@@ -22,11 +22,18 @@
 // runs tests writes its results to a file in the directory, and a later run
 // of another group reads them there. Without -results, the results go to a
 // temporary directory, which the command removes.
+//
+// -untimed says that the machine has no cache of the build. The tests then
+// run while the packages build, and take longer. So the times of the tests
+// of this run do not count for the condition that limits the time of a test.
+// A run of the tests with -untimed marks its results in the directory, for
+// the group that reads them.
 package main
 
 import (
 	"bufio"
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"flag"
@@ -263,13 +270,14 @@ func main() {
 }
 
 // usage is the message for arguments that the command does not take.
-const usage = "usage: go run ./tools/milestone [-group <group>] [-results <directory>] <number>"
+const usage = "usage: go run ./tools/milestone [-group <group>] [-results <directory>] [-untimed] <number>"
 
 func run(args []string) (err error) {
 	flags := flag.NewFlagSet("milestone", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	groupName := flags.String("group", "", "")
 	results := flags.String("results", "", "")
+	untimed := flags.Bool("untimed", false, "")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 1 {
 		return errors.New(usage)
 	}
@@ -298,7 +306,7 @@ func run(args []string) (err error) {
 	if err := os.MkdirAll(*results, 0o755); err != nil {
 		return fmt.Errorf("make the directory of the results of the tests: %w", err)
 	}
-	r := &runner{steps: steps, results: *results, scratch: scratch, clean: requireCleanTree, stdout: os.Stdout, stderr: os.Stderr}
+	r := &runner{steps: steps, results: *results, scratch: scratch, untimed: *untimed, clean: requireCleanTree, stdout: os.Stdout, stderr: os.Stderr}
 	ran, err := r.run(n, g)
 	if err != nil {
 		return err
@@ -323,6 +331,12 @@ type runner struct {
 	// scratch is a directory for the file that gathers the results for one
 	// step.
 	scratch string
+	// untimed says that the times of the tests of the runs of this runner
+	// do not count. A run of the tests then marks its results.
+	untimed bool
+	// told holds the groups whose untimed results the runner has reported
+	// on stderr.
+	told map[group]bool
 	// clean returns an error when the working tree is not clean. when says
 	// at which point of the run, for the message.
 	clean func(when string) error
@@ -342,8 +356,10 @@ func (r *runner) run(n int, g group) (int, error) {
 		// A run of every step reads only the results of its own runs of
 		// the tests.
 		for _, tg := range groups {
-			if err := os.Remove(r.resultsFile(tg)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return 0, fmt.Errorf("remove the results of an earlier run: %w", err)
+			for _, file := range []string{r.resultsFile(tg), r.untimedFile(tg)} {
+				if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return 0, fmt.Errorf("remove the results of an earlier run: %w", err)
+				}
 			}
 		}
 	}
@@ -371,10 +387,29 @@ func (r *runner) resultsFile(g group) string {
 	return filepath.Join(r.results, string(g)+".json")
 }
 
+// untimedFile returns the path of the file that marks the results of the run
+// of the tests of the group g: the times of its tests do not count.
+func (r *runner) untimedFile(g group) string {
+	return filepath.Join(r.results, string(g)+".untimed")
+}
+
+// markTimes makes the mark of the results of the group g say whether the
+// times of the tests of its run count.
+func (r *runner) markTimes(g group) error {
+	if !r.untimed {
+		if err := os.Remove(r.untimedFile(g)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return os.WriteFile(r.untimedFile(g), []byte("The run of these tests had no cache of the build, so the times of its tests do not count.\n"), 0o600)
+}
+
 // gather writes the results of every run of the tests to one file, in the
 // order of the runs in the steps, and returns its path. It leaves out a run
 // that has no results in the directory of the results. It fails when no run
-// has results.
+// has results. The events of a run whose results are marked as untimed have
+// no times in the file.
 func (r *runner) gather() (_ string, err error) {
 	path := filepath.Join(r.scratch, "tests.json")
 	out, err := os.Create(path)
@@ -397,6 +432,9 @@ func (r *runner) gather() (_ string, err error) {
 				continue
 			}
 			if err == nil {
+				b, err = r.timesOf(s.group, b)
+			}
+			if err == nil {
 				_, err = out.Write(b)
 			}
 			if err != nil {
@@ -409,6 +447,55 @@ func (r *runner) gather() (_ string, err error) {
 		return "", fmt.Errorf("the directory %s has no results of the tests; run the groups of the tests with -results and the same directory first", r.results)
 	}
 	return path, nil
+}
+
+// timesOf returns the results b of the run of the tests of the group g as
+// the steps read them: with no times when the results are marked as untimed.
+func (r *runner) timesOf(g group, b []byte) ([]byte, error) {
+	if _, err := os.Stat(r.untimedFile(g)); errors.Is(err, fs.ErrNotExist) {
+		return b, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if !r.told[g] {
+		if _, err := fmt.Fprintf(r.stderr, "milestone: the run of the tests of the group %s had no cache of the build, so the times of its tests do not count\n", g); err != nil {
+			return nil, err
+		}
+		if r.told == nil {
+			r.told = map[group]bool{}
+		}
+		r.told[g] = true
+	}
+	return withoutTimes(b)
+}
+
+// withoutTimes returns the events of the output of "go test -json" in
+// results, each one without the time of its test.
+func withoutTimes(results []byte) ([]byte, error) {
+	var out bytes.Buffer
+	sc := bufio.NewScanner(bytes.NewReader(results))
+	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for n := 1; sc.Scan(); n++ {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var ev map[string]jsontext.Value
+		if err := json.Unmarshal(line, &ev); err != nil {
+			return nil, fmt.Errorf("line %d of the results is not a test event of go test -json: %w", n, err)
+		}
+		delete(ev, "Elapsed")
+		b, err := json.Marshal(ev, json.Deterministic(true))
+		if err != nil {
+			return nil, err
+		}
+		out.Write(b)
+		out.WriteByte('\n')
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("read the results of the tests: %w", err)
+	}
+	return out.Bytes(), nil
 }
 
 // runStep runs the step s of milestone m.
@@ -449,6 +536,9 @@ func (r *runner) runStep(m int, s step) error {
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	var f *os.File
 	if s.tests != nil {
+		if err := r.markTimes(s.group); err != nil {
+			return fmt.Errorf("milestone %d condition %q: mark the results: %w", m, s.name, err)
+		}
 		var err error
 		if f, err = os.OpenFile(r.resultsFile(s.group), os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0o600); err != nil {
 			return fmt.Errorf("milestone %d condition %q: open the file of the results: %w", m, s.name, err)
