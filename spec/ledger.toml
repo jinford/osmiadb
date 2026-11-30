@@ -544,6 +544,13 @@ text = 'ストレージ投影の2系統 | 参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ']
 kind = 'table_row'
+hash = 'fbc9d71c303e'
+text = 'Table / State 層の符号化 | 規範'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ']
+kind = 'table_row'
 hash = '9c899a2dbcce'
 text = 'ルーティング・公平スケジューラ・領域回収（GC） | 参考'
 
@@ -730,8 +737,8 @@ text = '位置づけ：参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'ストレージ投影の2系統']
 kind = 'table_row'
-hash = 'fe1b392911de'
-text = 'Table / State 層 | ソート済み KV へのエンコード。行は `row/{tid}/{テナント ID}/{pk} -> row_bytes`、索引は `idx/{tid}/{iid}/{テナント ID}/{vals}/{pk} -> ∅`。テナント ID の後には、どのテナント ID にも現れない終わりの印を置く。`TENANT BY` を宣言していないテーブルのキーは、テナント ID を持たない。 | テーブルをテナント ID より前に置くことで、1 つのテーブルの行、1 つの索引のエントリ、その中の 1 つのテナントの分が、それぞれ 1 つの範囲になる。テーブルへの操作が使う範囲の数は、カタログにあるテーブルと索引の数で決まり、テナントの数によらない。`DROP TABLE`、`DROP INDEX`、索引の作成、`FOR TENANT` のない `TRUNCATE`、テナント ID を指定していないトランザクションの走査が、これに当たる。`PURGE TENANT` は、`TENANT BY` を宣言したテーブルと、その索引ごとに 1 つの範囲を使う。`system.table_tenants` の 1 行は、そのテーブルと、その索引ごとに 1 つの範囲を使う。終わりの印があるので、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
+hash = '5032856a5138'
+text = 'Table / State 層 | ソート済み KV へのエンコード。キーの種類と形は、キーの種類にある。 | トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -739,6 +746,114 @@ section = ['内部アーキテクチャ', 'ストレージ投影の2系統']
 kind = 'table_row'
 hash = '64ec14604400'
 text = 'Stream 層 | Stream 別の追記専用セグメントファイル（`.seg`）＋ メタデータ | ペイロード本体はアプリヒープに展開せず、不透明なバイト列のまま OS ページキャッシュを活用して運ぶ（gRPC・TLS・フィルタリングと両立しない `sendfile` は使わない）。過去ログの大量読み取り時は `posix_fadvise(DONTNEED)` 等で OLTP キャッシュの汚染を防ぐ。セグメント単位の独立 RW ロックと同時 I/O 上限で、バックグラウンド I/O が OLTP を圧迫しないようにする。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化']
+kind = 'paragraph'
+hash = '19c00960ffa0'
+not_a_rule = 'label'
+text = 'Table / State 層の、キーと値の符号化を定める。符号化は、ディスク上のフォーマットの一部である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '0e4df3405ffc'
+text = 'Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '74ffaeff3fcc'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys', 'github.com/osmiadb/osmia/tools/defgen.TestAcceptsTagsThatBeginWithTheSameByte', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestKindOfFindsTheKindOfEachKey']
+text = 'どのタグも、他のタグの先頭の部分ではない。そのため、キーの種類は、キーの先頭のバイト列で決まる。利用者が選ぶ値は、タグの後にだけ現れるので、キーの種類を変えない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '3e85bfef73ca'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys', 'github.com/osmiadb/osmia/tools/defgen.TestGeneratesTheTagAndTheEndOfEachKind', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestKindOfFindsTheKindOfEachKey', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestTheEndOfAKindIsNoKeyOfTheKind']
+text = 'どのタグも、`ff` でないバイトを持つ。そのため、1 つの種類のキーの範囲には、上限のキーがある。1 つの種類のキーを読む走査と、消す範囲の削除は、上限を持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '8d75074fa35d'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
+text = '`tools/defgen` は、上の 2 つの規則を破る定義ファイルから、生成しない（定義ファイル）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '046b5f06bbcf'
+not_a_rule = 'reason'
+text = '理由：2 つの種類のキーが重なると、1 つの種類の走査が別の種類のキーを返し、範囲の削除が別の種類のキーを消す。エラーにはならない。重なりが一部の値でだけ起きる場合は、レビューでも見つけられない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'b218da512faf'
+text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '101d6789e7d4'
+later = 4
+text = 'テナント ID の符号化は、終わりの印で終わる。終わりの印は、テナント ID の中には現れない。そのため、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'fe33fb22709d'
+later = 4
+text = '`TENANT BY` を宣言していないテーブルのキーは、テナント ID の部分を持たない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '9f9bf95fe40a'
+text = 'キーは、テーブル、索引またはユニーク制約、テナント ID の順に絞れる。そのため、1 つのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタは、それぞれ 1 つの範囲である。1 つの索引のエントリと、1 つのユニーク制約のエントリも、それぞれ 1 つの範囲である。1 つのテーブルの行、1 つの索引のエントリ、1 つのユニーク制約のエントリのうち、1 つのテナントの分も、それぞれ 1 つの範囲である。テーブルへの操作が使う範囲の数は、カタログにあるテーブル、索引、ユニーク制約、`AUTO_INCREMENT` の列の数で決まり、テナントの数によらない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'cce0e18a134c'
+text = '`DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作成、ユニーク制約の追加、`FOR TENANT` のない `TRUNCATE TABLE`、テナント ID を指定していないトランザクションの走査、`system.table_tenants` の 1 行が、これに当たる。`DROP TABLE` は、そのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタの 4 つの範囲を消す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '07ac6f96a2dd'
+later = 4
+text = '`PURGE TENANT` は、`TENANT BY` を宣言したテーブルごとに、行、索引、ユニーク制約、`AUTO_INCREMENT` の列のそれぞれについて、そのテナントの範囲を 1 つ使う。冪等キーについては、そのテナントの範囲を 1 つ使う。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '44278fb69063'
+not_a_rule = 'reason'
+text = '理由：テーブルの数は、スキーマで決まり、運用者が管理する。テナントの数は、データで決まり、上限がない。上限のない単位をキーの先頭に置くと、1 つのテーブルへの操作の費用が、データベースの全体のテナントの数に比例する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -14984,8 +15099,8 @@ text = 'システムビューに見えるテナント | システムビューの
 file = 'docs/design/tenants.ja.md'
 section = ['テナント', 'テナントが関わる仕様']
 kind = 'table_row'
-hash = 'cc72d0423897'
-text = 'テナント ID をテーブルの後に置くキーの配置 | ストレージ投影の2系統'
+hash = '3ca235bed555'
+text = 'テナント ID をテーブルの後に置くキーの配置 | キーの種類'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'
@@ -15159,8 +15274,8 @@ text = '走査したキーの範囲は、索引で絞り込めば狭くなる。
 file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
-hash = '2eb290ea2b6f'
-text = 'テナント ID を指定したトランザクションが `TENANT BY` を宣言したテーブルで読む範囲は、全件を走査しても、索引で読んでも、そのテナントのキーの中に収まる。そのため、テナント ID が異なるトランザクションどうしは、`TENANT BY` を宣言したテーブルの読み書きでは競合しない（ストレージ投影の2系統）。'
+hash = '6136d0431dd9'
+text = 'テナント ID を指定したトランザクションが `TENANT BY` を宣言したテーブルで読む範囲は、全件を走査しても、索引で読んでも、そのテナントのキーの中に収まる。そのため、テナント ID が異なるトランザクションどうしは、`TENANT BY` を宣言したテーブルの読み書きでは競合しない（キーの種類）。'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'

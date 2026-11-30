@@ -9,6 +9,7 @@
 | --- | --- |
 | [レイヤ分離と「決定論的ステートマシン」境界](#レイヤ分離と決定論的ステートマシン境界) | 規範 |
 | [ストレージ投影の2系統](#ストレージ投影の2系統) | 参考 |
+| [Table / State 層の符号化](#table--state-層の符号化) | 規範 |
 | [ルーティング・公平スケジューラ・領域回収（GC）](#ルーティング公平スケジューラ領域回収gc) | 参考 |
 | [バックアップ・復旧・スナップショット統一](#バックアップ復旧スナップショット統一) | 規範 |
 | [不変条件](#不変条件) | 規範 |
@@ -47,8 +48,41 @@
 
 | 投影先 | 物理構造 | 設計規律と最適化 |
 | --- | --- | --- |
-| **Table / State 層** | ソート済み KV へのエンコード。行は `row/{tid}/{テナント ID}/{pk} -> row_bytes`、索引は `idx/{tid}/{iid}/{テナント ID}/{vals}/{pk} -> ∅`。テナント ID の後には、どのテナント ID にも現れない終わりの印を置く。`TENANT BY` を宣言していないテーブルのキーは、テナント ID を持たない。 | テーブルをテナント ID より前に置くことで、1 つのテーブルの行、1 つの索引のエントリ、その中の 1 つのテナントの分が、それぞれ 1 つの範囲になる。テーブルへの操作が使う範囲の数は、カタログにあるテーブルと索引の数で決まり、テナントの数によらない。`DROP TABLE`、`DROP INDEX`、索引の作成、`FOR TENANT` のない `TRUNCATE`、テナント ID を指定していないトランザクションの走査が、これに当たる。`PURGE TENANT` は、`TENANT BY` を宣言したテーブルと、その索引ごとに 1 つの範囲を使う。`system.table_tenants` の 1 行は、そのテーブルと、その索引ごとに 1 つの範囲を使う。終わりの印があるので、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。 |
+| **Table / State 層** | ソート済み KV へのエンコード。キーの種類と形は、[キーの種類](#キーの種類)にある。 | トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。 |
 | **Stream 層** | Stream 別の追記専用セグメントファイル（`.seg`）＋ メタデータ | ペイロード本体はアプリヒープに展開せず、不透明なバイト列のまま OS ページキャッシュを活用して運ぶ（gRPC・TLS・フィルタリングと両立しない `sendfile` は使わない）。過去ログの大量読み取り時は `posix_fadvise(DONTNEED)` 等で OLTP キャッシュの汚染を防ぐ。セグメント単位の独立 RW ロックと同時 I/O 上限で、バックグラウンド I/O が OLTP を圧迫しないようにする。 |
+
+## Table / State 層の符号化
+
+位置づけ：規範
+
+Table / State 層の、キーと値の符号化を定める。符号化は、ディスク上のフォーマットの一部である。
+
+### キーの種類
+
+<!-- defgen begin: defs/keys.txtpb -->
+| 種類 | タグ | タグの後の部分 | 値 | 内容 |
+| --- | --- | --- | --- | --- |
+| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table |
+| `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty | One entry of an index: the values of the indexed columns of one row, and the primary key of the row |
+| `unique_entry` | `03` | table ID, constraint ID, tenant ID, constrained values | The primary key of the row | One entry of a unique constraint: the values of the constrained columns of one row |
+| `auto_increment` | `04` | table ID, column ID, tenant ID | The counter of the column | The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant |
+| `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, and the first response | One idempotency key that a committed transaction recorded |
+| `job` | `06` | job ID | The statement, the state, and the progress of the job | One registered job |
+| `statement_stats` | `07` | start of the period, tag, fingerprint, gRPC code, reason | The counts and the times of the row | One row of the statement statistics |
+<!-- defgen end: defs/keys.txtpb -->
+
+* Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
+* どのタグも、他のタグの先頭の部分ではない。そのため、キーの種類は、キーの先頭のバイト列で決まる。利用者が選ぶ値は、タグの後にだけ現れるので、キーの種類を変えない。
+* どのタグも、`ff` でないバイトを持つ。そのため、1 つの種類のキーの範囲には、上限のキーがある。1 つの種類のキーを読む走査と、消す範囲の削除は、上限を持つ。
+* `tools/defgen` は、上の 2 つの規則を破る定義ファイルから、生成しない（[定義ファイル](#定義ファイル)）。
+  * 理由：2 つの種類のキーが重なると、1 つの種類の走査が別の種類のキーを返し、範囲の削除が別の種類のキーを消す。エラーにはならない。重なりが一部の値でだけ起きる場合は、レビューでも見つけられない。
+* 部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。
+* テナント ID の符号化は、終わりの印で終わる。終わりの印は、テナント ID の中には現れない。そのため、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。
+* `TENANT BY` を宣言していないテーブルのキーは、テナント ID の部分を持たない。
+* キーは、テーブル、索引またはユニーク制約、テナント ID の順に絞れる。そのため、1 つのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタは、それぞれ 1 つの範囲である。1 つの索引のエントリと、1 つのユニーク制約のエントリも、それぞれ 1 つの範囲である。1 つのテーブルの行、1 つの索引のエントリ、1 つのユニーク制約のエントリのうち、1 つのテナントの分も、それぞれ 1 つの範囲である。テーブルへの操作が使う範囲の数は、カタログにあるテーブル、索引、ユニーク制約、`AUTO_INCREMENT` の列の数で決まり、テナントの数によらない。
+  * `DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作成、ユニーク制約の追加、`FOR TENANT` のない `TRUNCATE TABLE`、テナント ID を指定していないトランザクションの走査、`system.table_tenants` の 1 行が、これに当たる。`DROP TABLE` は、そのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタの 4 つの範囲を消す。
+  * `PURGE TENANT` は、`TENANT BY` を宣言したテーブルごとに、行、索引、ユニーク制約、`AUTO_INCREMENT` の列のそれぞれについて、そのテナントの範囲を 1 つ使う。冪等キーについては、そのテナントの範囲を 1 つ使う。
+  * 理由：テーブルの数は、スキーマで決まり、運用者が管理する。テナントの数は、データで決まり、上限がない。上限のない単位をキーの先頭に置くと、1 つのテーブルへの操作の費用が、データベースの全体のテナントの数に比例する。
 
 ## ルーティング・公平スケジューラ・領域回収（GC）
 
