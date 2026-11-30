@@ -124,6 +124,7 @@ jobs:
           esac
         env:
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
+          OSMIA_RECOVERY_KEEP: ${{ runner.temp }}/recovery
       - name: Show what failed
         if: failure()
         run: |
@@ -141,4 +142,5 @@ jobs:
           path: |
             ${{ runner.temp }}/stress.txt
             ${{ runner.temp }}/harness
+            ${{ runner.temp }}/recovery
           if-no-files-found: ignore
