@@ -131,8 +131,17 @@ var errCut = errors.New("the harness cuts the write of the entry in the middle, 
 // After the load, it waits until every entry that got an LSN is committed,
 // and the State Machine of the life applied it. Then it appends the foreign
 // entries and the entry of a torn tail.
-func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, rec *recorder) (*lifeRecord, error) {
-	live := &liveMachine{m: statemachine.New()}
+func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, rec *recorder) (_ *lifeRecord, err error) {
+	lm, err := newMachine()
+	if err != nil {
+		return nil, fmt.Errorf("open the state machine of the life: %w", err)
+	}
+	defer func() {
+		if cerr := lm.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
+		}
+	}()
+	live := &liveMachine{m: lm}
 	liveRun := startRun(ctx, l, live)
 	ld := newLeader(l, newSeedClock(spec.Seed), rec)
 	plan := newLoad(spec.Seed)
@@ -157,7 +166,10 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, rec *recorder
 	if err := liveRun.stop(); err != nil {
 		return nil, fmt.Errorf("the state machine of the life stopped: %w", err)
 	}
-	state := stateOf(live.m)
+	state, err := stateOf(live.m)
+	if err != nil {
+		return nil, fmt.Errorf("read the state of the state machine of the life: %w", err)
+	}
 	out := &lifeRecord{Live: &state}
 
 	for i, data := range spec.Foreign {
@@ -239,8 +251,17 @@ func fileSizes(dir string) (map[string]int64, error) {
 // readLife reads back every committed entry of l, and applies the entries to
 // a new State Machine, as a server does when it starts. A refused entry stops
 // the process, because the Run of l then fails.
-func readLife(ctx context.Context, l loglayer.Log) (*lifeRecord, error) {
-	r := &restart{m: statemachine.New()}
+func readLife(ctx context.Context, l loglayer.Log) (_ *lifeRecord, err error) {
+	m, err := newMachine()
+	if err != nil {
+		return nil, fmt.Errorf("open the state machine of the life: %w", err)
+	}
+	defer func() {
+		if cerr := m.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
+		}
+	}()
+	r := &restart{m: m}
 	run := startRun(ctx, l, r)
 	target := l.CommittedLSN()
 	werr := r.progress.wait(ctx, target, run.done)
@@ -250,7 +271,11 @@ func readLife(ctx context.Context, l loglayer.Log) (*lifeRecord, error) {
 	if werr != nil {
 		return nil, fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
 	}
-	return &lifeRecord{Commits: r.commits, Replay: &Replay{Path: PathEmpty, State: stateOf(r.m)}}, nil
+	state, err := stateOf(r.m)
+	if err != nil {
+		return nil, fmt.Errorf("read the state of the replay: %w", err)
+	}
+	return &lifeRecord{Commits: r.commits, Replay: &Replay{Path: PathEmpty, State: state}}, nil
 }
 
 // restart is the State Machine of a life that reads back the committed
