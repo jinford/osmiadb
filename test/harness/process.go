@@ -609,6 +609,7 @@ func runChild(ctx context.Context, dir string, i int, spec childSpec) (Stop, *li
 	if err != nil {
 		return fail("find the test binary: %v", err)
 	}
+	//testcheck:allow the limit ends a child process that hangs
 	limit, cancel := context.WithTimeout(ctx, childLimit)
 	defer cancel()
 	// A test binary whose TestMain does not call ChildMain runs no test.

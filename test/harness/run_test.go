@@ -15,6 +15,7 @@ import (
 
 	"github.com/jinford/osmiadb/internal/clock"
 	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/logtest"
 	"github.com/jinford/osmiadb/internal/loglayer/mem"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
@@ -23,9 +24,7 @@ import (
 
 // collector is a State Machine that collects the data of every entry.
 type collector struct {
-	target statemachine.LSN
-	cancel context.CancelFunc
-	data   [][]byte
+	data [][]byte
 }
 
 func (c *collector) AppliedLSN() statemachine.LSN { return statemachine.LSN(len(c.data)) }
@@ -36,22 +35,13 @@ func (c *collector) Restore(s statemachine.Snapshot) error {
 
 func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
 	c.data = append(c.data, bytes.Clone(data))
-	if lsn >= c.target {
-		c.cancel()
-	}
 	return nil
 }
 
 // entriesOf returns the data of every committed entry of l.
 func entriesOf(l loglayer.Log) ([][]byte, error) {
-	target := l.CommittedLSN()
-	if target == 0 {
-		return nil, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	c := &collector{target: target, cancel: cancel}
-	if err := l.Run(ctx, c); !errors.Is(err, context.Canceled) {
+	c := &collector{}
+	if err := logtest.RunTo(context.Background(), l, c, l.CommittedLSN()); err != nil {
 		return nil, err
 	}
 	return c.data, nil

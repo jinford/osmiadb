@@ -17,6 +17,7 @@ import (
 func TestToListed(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	//testcheck:allow the deadline is in the past, so the context has ended and the test waits for nothing
 	expired, cancelExpired := context.WithDeadline(context.Background(), time.Unix(0, 0))
 	defer cancelExpired()
 	listed := dberr.New(reasons.ObjectNotFound, "table app.users does not exist")

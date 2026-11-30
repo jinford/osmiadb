@@ -131,6 +131,7 @@ func checkClock(t *testing.T, c *client, delta, total time.Duration) time.Time {
 // pause waits for d of real time.
 func pause(t *testing.T, d time.Duration) {
 	t.Helper()
+	//testcheck:allow the server runs outside the test, so the test waits on real time
 	ctx, cancel := context.WithTimeout(t.Context(), d)
 	defer cancel()
 	<-ctx.Done()

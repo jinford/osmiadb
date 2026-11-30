@@ -184,12 +184,12 @@ func startKill(k childKill, t *tracer, rec *recorder) *killer {
 		rec.mu.Unlock()
 		return &killer{}
 	}
+	//testcheck:allow a kill at a time waits on real time, as a server is killed at any time
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(k.After))
-	go func() {
-		<-ctx.Done()
+	context.AfterFunc(ctx, func() {
 		cancel()
 		killSelf()
-	}()
+	})
 	return &killer{timed: true}
 }
 

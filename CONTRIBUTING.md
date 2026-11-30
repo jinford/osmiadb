@@ -66,6 +66,8 @@ Create one problem issue for each problem that you find during work. The [table 
 * When a maintainer approves the change, remove the `needs-decision` label.
 * If the approved change belongs to a later milestone, make the issue a deferred issue.
 * Fix a regression before other work in the current milestone. The completion conditions of earlier milestones must keep passing.
+* When a job of CI fails and you want to run it again without a change, first create a bug issue with a link to the failed run. A job that fails and then passes without a change shows a defect, in the code or in a test.
+* Do not make CI run a failed test or a failed job again by itself.
 
 ### Deferred issues
 

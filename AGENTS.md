@@ -29,6 +29,16 @@ These rules apply to code, comments, tests, names, and messages in the code. The
 * Do not mention milestones or the roadmap. Do not write "not yet", "for now", "later", or "until X is done". If a feature is not implemented, say what is not implemented, not when it will be.
 * Do not refer to sections, headings, or files of the specification in the code. They move and change names. Write the reason in the code itself, or leave it out.
 
+The rules below are for tests. They keep the result of a test the same from run to run.
+
+* Test code starts no goroutine, has no `select` with two or more channel cases, and gives no context a time limit. Test code is the files `*_test.go` and the packages under `test/`. A helper package does these things for the tests. `tools/testcheck` checks this rule.
+* A goroutine and a time limit are allowed in a bubble of `testing/synctest`. In another place that needs one of the three, write `//testcheck:allow` and the reason on the line above.
+* To run a Log Layer for a test, use `internal/loglayer/logtest`. Its `RunTo` calls `Run` in the goroutine of the test, stops it from the State Machine, and decides after `Run` returns.
+* A conformance test starts the server on the port 0, and waits for the line of `server_started`, which has the address. The process helper wakes the test on each line.
+* The fix of a race adds a test that forces the order with a pipe, a hook, or a bubble. A count of runs is not a test.
+* A test of code in the process waits on virtual time, in a bubble of `testing/synctest`.
+* Every test passes two times in one process, and in a random order.
+
 ## Language
 
 * Write the documents in `docs/` in the language that `docs/README.md` states.

@@ -1,0 +1,34 @@
+// Command testcheck checks that test code does not run something beside a
+// test, or wait for it, by hand. A helper package does that for the tests,
+// such as internal/loglayer/logtest. Test code is every file whose name ends
+// in _test.go, and every file of a package under test/. In test code,
+// testcheck reports:
+//
+//   - a go statement, because a wait that a test writes for a goroutine can
+//     decide from an old state,
+//   - a select statement with two or more channel cases, because select
+//     picks among the ready cases at random,
+//   - a use of context.WithTimeout, context.WithDeadline, or one of their
+//     forms with a cause, because a test does not wait on real time.
+//
+// It does not report a go statement or a time limit in the function literal
+// that testing/synctest.Test runs. In that bubble, the test waits for its
+// goroutines without a race, and on virtual time.
+//
+// A place that needs one of the three has a comment that begins with
+// //testcheck:allow and gives the reason. The comment is on the line above
+// the place, or at the end of its line. testcheck reports such a comment that
+// gives no reason, or that allows nothing.
+//
+// It checks every package that it gets:
+//
+//	go run ./tools/testcheck ./... ./api/go/... ./sdk/go/...
+//
+// To check the files of the test-only build, set GOFLAGS=-tags=osmiatest.
+// The exit code is 0 when it finds nothing, 3 when it reports a finding, and
+// 1 when it cannot check the packages.
+package main
+
+import "golang.org/x/tools/go/analysis/singlechecker"
+
+func main() { singlechecker.Main(Analyzer) }

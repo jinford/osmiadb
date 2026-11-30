@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"bufio"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"net"
@@ -170,32 +171,28 @@ func listenControl(t *testing.T) (*net.UnixListener, string) {
 }
 
 // acceptFrom returns the connection that the process p makes to ln. It fails
-// the test when p exits first.
+// the test when p exits and ln has no connection for the test.
 func acceptFrom(t *testing.T, ln *net.UnixListener, p *process) net.Conn {
 	t.Helper()
-	type result struct {
-		conn net.Conn
-		err  error
+	// The exit of the process closes the listener, and that ends the Accept
+	// below. So the test waits in Accept only, and it looks at the exit after
+	// Accept returned.
+	closed := make(chan error, 1)
+	stop := context.AfterFunc(p.life, func() { closed <- ln.Close() })
+	conn, err := ln.Accept()
+	if !stop() {
+		// The process has exited, and its exit closes the listener.
+		if cerr := <-closed; cerr != nil {
+			t.Errorf("close the listener of the control socket: %v", cerr)
+		}
 	}
-	c := make(chan result, 1)
-	go func() {
-		conn, err := ln.Accept()
-		c <- result{conn, err}
-	}()
-	select {
-	case r := <-c:
-		if r.err != nil {
-			t.Fatalf("accept: %v", r.err)
-		}
-		return r.conn
-	case <-p.exited:
-		// Closing the listener ends the Accept above.
-		if err := ln.Close(); err != nil {
-			t.Error(err)
-		}
+	if err != nil && p.life.Err() != nil {
 		t.Fatalf("the process exited with %d before it connected to the control socket", p.wait(t))
-		return nil
 	}
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	return conn
 }
 
 // jsonEqual reports whether a decoded JSON value equals want.

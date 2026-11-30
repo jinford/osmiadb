@@ -26,8 +26,8 @@ jobs:
   # completion conditions of tools/milestone group by group, at the same time,
   # without the completion run of the verification harness. They also run what
   # is not a completion condition: the linter, the check of the determinism of
-  # the State Machine, and the race detector. The job milestone needs them
-  # all.
+  # the State Machine, the check of the waits of the test code, and the race
+  # detector. The job milestone needs them all.
   #
   # These jobs run for every event except a push to main. A commit that a push
   # brings to main is a change that passed them before.
@@ -47,6 +47,12 @@ jobs:
         run: go run ./tools/detcheck ./internal/statemachine/...
       - name: Check that the state machine of the test-only build is deterministic
         run: go run ./tools/detcheck ./internal/statemachine/...
+        env:
+          GOFLAGS: -tags=osmiatest
+      - name: Check that test code writes no wait by hand
+        run: go run ./tools/testcheck ./... ./api/go/... ./sdk/go/...
+      - name: Check that the test code of the test-only build writes no wait by hand
+        run: go run ./tools/testcheck ./... ./api/go/... ./sdk/go/...
         env:
           GOFLAGS: -tags=osmiatest
       # The cache of the linter is a part of the cache of this kind of job, so

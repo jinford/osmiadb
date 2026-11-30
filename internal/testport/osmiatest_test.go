@@ -43,6 +43,7 @@ func listen(t *testing.T) net.Listener {
 // result.
 func startAsync() <-chan error {
 	c := make(chan error, 1)
+	//testcheck:allow Start waits for the requests of the test, so it runs beside the test
 	go func() { c <- Start() }()
 	return c
 }
@@ -165,6 +166,7 @@ func TestStartFailsWhenARequestIsTooLong(t *testing.T) {
 			t.Error(err)
 		}
 	}()
+	//testcheck:allow the write waits until Start reads the request or closes the connection
 	go func() {
 		// The write fails when Start closes the connection first.
 		_, _ = conn.Write([]byte(strings.Repeat("x", bufio.MaxScanTokenSize+1)))
