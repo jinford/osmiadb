@@ -1365,8 +1365,36 @@ text = '大容量行とメモリの予算管理： 一括トランザクショ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '610f82e3354c'
-text = '書き込みの帯域： 大きな値は、WAL に 1 回、Pebble のフラッシュで blob ファイルに 1 回、合わせて 2 回書く。トランザクションの書き込みの上限が見積もる待ち時間は WAL の直列の書き込みだけだが、フラッシュも同じディスクの帯域を使う。フラッシュとコンパクションの I/O は、Pebble の速度の制限で WAL の書き込みを圧迫しないように抑える。'
+hash = '2c14c15a3ac4'
+text = '書き込みの帯域： 大きな値は、WAL に 1 回、Pebble のフラッシュで blob ファイルに 1 回、合わせて 2 回書く。トランザクションの書き込みの上限が見積もる待ち時間は WAL の直列の書き込みだけだが、フラッシュも同じディスクの帯域を使う。固定した版の Pebble には、フラッシュとコンパクションの書き込みの速さを制限する設定がない。そのため、次の設定で、フラッシュとコンパクションが WAL の書き込みを圧迫するのを和らげる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '436bbedb1813'
+text = '`BytesPerSync`：Pebble は、データのファイル（SST と blob）を書く途中で、このバイト数ごとに同期する。OS がたまった書き込みをまとめて書き戻し、ディスクを長く占めるのを防ぐ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '302ab6288af7'
+text = '`CompactionConcurrencyRange`：同時に走るコンパクションの数を抑える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '2402249285df'
+text = '`TargetByteDeletionRate`：Pebble が古い SST ファイルを消す速さを抑える。まとめて消すと、SSD の遅延が増えることがあるためである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '3a0052dadf39'
+text = 'これらは、帯域の上限ではない。大きな値のフラッシュの間は、コミットの待ち時間が、上限が見積もる待ち時間より長くなりうる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
