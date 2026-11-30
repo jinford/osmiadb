@@ -22,6 +22,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// clientReadMaxBytes is the limit of the size of a response message that a
+// client reads. A response of ExecuteTx has up to 64 MiB in Protobuf, and its
+// JSON takes more bytes.
+const clientReadMaxBytes = 256 << 20
+
 // client is a client of one entry point of a server.
 type client struct {
 	db   osmiav1connect.DatabaseServiceClient
@@ -30,11 +35,12 @@ type client struct {
 
 // newClient returns a client that sends requests to s through the entry
 // point e. gRPC uses HTTP/2 without TLS. HTTP/JSON uses the Connect protocol
-// with JSON over HTTP/1.1.
+// with JSON over HTTP/1.1. The client reads a response message of up to
+// clientReadMaxBytes.
 func newClient(t *testing.T, s *osmiaServer, e entryPoint) *client {
 	t.Helper()
 	var protocols http.Protocols
-	var opts []connecthttp.Option
+	opts := []connecthttp.Option{connecthttp.WithReadMaxBytes(clientReadMaxBytes)}
 	switch e {
 	case entryGRPC:
 		protocols.SetUnencryptedHTTP2(true)

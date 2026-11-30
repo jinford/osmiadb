@@ -50,6 +50,8 @@ func TestARequestOverTheSizeLimitFails(t *testing.T) {
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		run: func(t *testing.T, c combination) {
+			largeMessages.Lock()
+			defer largeMessages.Unlock()
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: createAccounts}}}); got.code != 0 {

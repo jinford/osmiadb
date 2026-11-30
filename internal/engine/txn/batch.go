@@ -9,27 +9,33 @@ import (
 	"github.com/osmiadb/osmia/internal/types"
 )
 
-// Step is one statement of a batch: its SQL, and the values of its
-// parameters.
+// Step is one statement of a batch: its SQL, the values of its parameters,
+// and the condition on its count.
 type Step struct {
 	SQL    string
 	Params []types.Value
+	Assert Assertion
 }
 
 // ExecuteTx runs steps as one batch transaction, and returns the result of
 // each step, in the order of steps. It returns after the State Machine
 // applied the entry of the batch, so a later transaction reads its writes.
-// When a step fails, the batch commits nothing, and ExecuteTx returns the
-// error alone.
+// When a step fails, or its count does not meet its assertion, the batch
+// commits nothing, and ExecuteTx returns the error alone, with the index of
+// the step in the metadata.
+//
+// When fit is not nil, ExecuteTx calls it with the results after the last
+// step and before the commit. When fit fails, the batch commits nothing, and
+// ExecuteTx returns the error of fit.
 //
 // ExecuteTx parses and checks every step before it takes its snapshot. Then
 // it runs the batch alone.
-func (l *Leader) ExecuteTx(ctx context.Context, steps []Step) ([]exec.Result, error) {
+func (l *Leader) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Result) error) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
 		p, err := parse(s.SQL, len(s.Params), exec.EntryTransaction)
 		if err != nil {
-			return nil, err
+			return nil, AtStep(i, err)
 		}
 		parsed[i] = p
 	}
@@ -50,10 +56,18 @@ func (l *Leader) ExecuteTx(ctx context.Context, steps []Step) ([]exec.Result, er
 	for i, s := range steps {
 		tx.step = i
 		res, err := exec.Execute(ctx, tx, parsed[i], s.Params)
+		if err == nil {
+			err = s.Assert.check(res)
+		}
 		if err != nil {
-			return nil, abort(tx, err)
+			return nil, abort(tx, AtStep(i, err))
 		}
 		results[i] = res
+	}
+	if fit != nil {
+		if err := fit(results); err != nil {
+			return nil, abort(tx, err)
+		}
 	}
 	if err := l.commit(ctx, tx); err != nil {
 		return nil, err

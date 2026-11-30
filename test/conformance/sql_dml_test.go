@@ -3,6 +3,7 @@ package conformance
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -48,10 +49,18 @@ func checkFailure(t *testing.T, what string, got outcome, want failure) {
 }
 
 // fails runs the statements steps in one batch, and fails the test when the
-// batch does not fail with want.
+// batch does not fail with want at its last statement. An error with a
+// reason has the number of that statement in stepIndex.
 func (c *client) fails(t *testing.T, want failure, steps ...*osmiav1.SqlStep) {
 	t.Helper()
 	got := c.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: steps})
+	if want.reason != "" {
+		want.metadata = maps.Clone(want.metadata)
+		if want.metadata == nil {
+			want.metadata = map[string]string{}
+		}
+		want.metadata["stepIndex"] = strconv.Itoa(len(steps) - 1)
+	}
 	checkFailure(t, "ExecuteTx of "+steps[len(steps)-1].GetSql(), got, want)
 }
 
