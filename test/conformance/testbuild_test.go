@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -12,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // The tests in this file check that the ports for tests are in the test-only
@@ -65,19 +65,70 @@ func TestRunnerReleaseBuildIgnoresTheControlSocket(t *testing.T) {
 		t.Errorf("osmia exited with %d, want 2", code)
 	}
 	// The process has exited, so a connection that it made waits in the
-	// queue of the listener. A deadline in the past makes Accept return at
-	// once when the queue is empty.
-	if err := ln.SetDeadline(time.Unix(1, 0)); err != nil {
-		t.Fatal(err)
-	}
-	conn, err := ln.Accept()
-	if err == nil {
+	// queue of the listener.
+	if !firstToConnect(t, ln, path) {
 		t.Error("the release binary connected to the control socket")
-		if err := conn.Close(); err != nil {
-			t.Error(err)
+	}
+}
+
+// firstToConnect connects to the control socket at path, and reports whether
+// that connection is the first one that ln has. The listener gives its
+// connections in the order in which they came. So firstToConnect reports
+// false when another connection waits in the queue of the listener. It reads
+// the first connection to its end, so the client of an earlier connection
+// must have closed it.
+func firstToConnect(t *testing.T, ln *net.UnixListener, path string) bool {
+	t.Helper()
+	const mark = "the connection of the test"
+	own, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatalf("connect to the control socket: %v", err)
+	}
+	defer func() {
+		if err := own.Close(); err != nil {
+			t.Errorf("close the connection of the test to the control socket: %v", err)
 		}
-	} else if ne, ok := errors.AsType[net.Error](err); !ok || !ne.Timeout() {
+	}()
+	if _, err := own.Write([]byte(mark)); err != nil {
+		t.Fatalf("write to the control socket: %v", err)
+	}
+	// The end of the writes ends the read of the mark below.
+	if err := own.CloseWrite(); err != nil {
+		t.Fatalf("end the writes to the control socket: %v", err)
+	}
+	first, err := ln.Accept()
+	if err != nil {
 		t.Fatalf("accept: %v", err)
+	}
+	defer func() {
+		if err := first.Close(); err != nil {
+			t.Errorf("close the first connection of the control socket: %v", err)
+		}
+	}()
+	got, err := io.ReadAll(first)
+	if err != nil {
+		t.Fatalf("read the first connection of the control socket: %v", err)
+	}
+	return string(got) == mark
+}
+
+// TestRunnerSeesAConnectionThatCameBeforeItsOwn checks firstToConnect with a
+// connection of a client that connected and went away, as a process does that
+// connects and exits.
+func TestRunnerSeesAConnectionThatCameBeforeItsOwn(t *testing.T) {
+	ln, path := listenControl(t)
+	if !firstToConnect(t, ln, path) {
+		t.Error("firstToConnect reports another connection on a listener that has none")
+	}
+	earlier, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatalf("connect to the control socket: %v", err)
+	}
+	if err := earlier.Close(); err != nil {
+		t.Fatalf("close the earlier connection: %v", err)
+	}
+	if firstToConnect(t, ln, path) {
+		t.Error("firstToConnect reports no other connection, and one came before the connection of the test")
 	}
 }
 
@@ -193,6 +244,39 @@ func acceptFrom(t *testing.T, ln *net.UnixListener, p *process) net.Conn {
 		t.Fatalf("accept: %v", err)
 	}
 	return conn
+}
+
+// TestRunnerAcceptFromFailsTheTestWhenTheProcessExits runs acceptFrom in a
+// child of the test binary, with a process that exits and makes no
+// connection. acceptFrom then fails the test of the child, and does not wait
+// for a connection.
+func TestRunnerAcceptFromFailsTheTestWhenTheProcessExits(t *testing.T) {
+	const want = "before it connected to the control socket"
+	if runsAsChild(t) {
+		ln, _ := listenControl(t)
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatalf("find the test binary: %v", err)
+		}
+		// A test binary that runs no test exits at once, and it connects to
+		// no socket.
+		p := startProgram(t, exe, []string{"-test.run=^$"}, []string{childEnv + "=" + t.Name()})
+		conn := acceptFrom(t, ln, p)
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+		t.Fatal("acceptFrom returned a connection of a process that makes none")
+	}
+
+	path, argv, env := childCommand(t)
+	p := startProgram(t, path, argv, env)
+	if code := p.wait(t); code != 1 {
+		t.Errorf("the child exited with %d, want 1 for a test that failed", code)
+	}
+	lines := p.stdoutLines()
+	if !slices.ContainsFunc(lines, func(l outputLine) bool { return strings.Contains(l.text, want) }) {
+		t.Errorf("the child did not report that the process exited %s: %q", want, lines)
+	}
 }
 
 // jsonEqual reports whether a decoded JSON value equals want.
