@@ -23,17 +23,45 @@ import (
 )
 
 // step is one completion condition. A step with argv passes when its command
-// exits with 0. A step with check passes when check passes on the results of
-// the tests.
+// exits with 0. A step with tests passes when the tests pass. A step with
+// check passes when check passes on the results of the tests.
 type step struct {
-	name string
-	argv []string
-	// results says that the command writes the output of "go test -json" of
-	// the tests to its stdout. The output goes to the end of the file of the
-	// results. A later step reads the file through resultsArg or check. When
-	// two steps run the same test, the outcome of the later step counts.
-	results bool
-	check   func(*testResults) error
+	name  string
+	argv  []string
+	tests *tests
+	check func(*testResults) error
+}
+
+// tests is one run of the tests of some packages. The run writes its results
+// to the end of the file of the results, as "go test -json" writes them. A
+// later step reads the file through resultsArg or check. When two steps run
+// the same test, the outcome of the later step counts.
+type tests struct {
+	// tags is the value of -tags. It is "" for the release build.
+	tags string
+	// packages are the patterns of the packages.
+	packages []string
+	// flags are more flags of "go test".
+	flags []string
+	// args are the flags of the test binaries.
+	args []string
+}
+
+// argv returns the command of the run. The command has -count=1, so that "go
+// test" runs each test, and gives no result from its cache. A result from the
+// cache is the result of an earlier tree when a test has an input that "go
+// test" does not see, such as a binary that the test builds.
+func (t tests) argv() []string {
+	argv := []string{"go", "test", "-json", "-count=1"}
+	if t.tags != "" {
+		argv = append(argv, "-tags", t.tags)
+	}
+	argv = append(argv, t.flags...)
+	argv = append(argv, t.packages...)
+	if len(t.args) > 0 {
+		argv = append(append(argv, "-args"), t.args...)
+	}
+	return argv
 }
 
 // resultsArg stands in argv for the path of the file of the results of the
@@ -42,6 +70,21 @@ const resultsArg = "{test-results}"
 
 // module is the path of the Go module.
 const module = "github.com/jinford/osmiadb"
+
+// testOnlyTag is the build tag of the test-only build.
+const testOnlyTag = "osmiatest"
+
+// The packages of the two runs of the tests.
+var (
+	// everyPackage names the packages of each Go module of the repository.
+	everyPackage = []string{"./...", "./api/go/...", "./sdk/go/..."}
+	// taggedPackages names the packages whose tests the test-only build
+	// builds from other files than the release build. The run of the tests
+	// of the test-only build runs only them: the tests of every other
+	// package are the same tests in both builds, and the run of the release
+	// build has run them.
+	taggedPackages = []string{"./cmd/...", "./internal/...", "./test/..."}
+)
 
 // The packages whose tests the checks of the steps name.
 const (
@@ -67,18 +110,18 @@ var steps = [][]step{
 		{name: "extract the items of every list", argv: []string{"go", "run", "./tools/specaudit", "lists"}},
 		{name: "check the rule ledger", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}},
 		{name: "check the list items against the implementation", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "0"}},
-		{name: "run the tests", argv: []string{"go", "test", "./...", "./api/go/...", "./sdk/go/..."}},
+		{name: "run the tests", tests: &tests{packages: everyPackage}},
 	},
 	1: {
 		// The rule ledger names the conformance tests and other tests of
-		// the module, such as the boundary tests. So the results hold every
-		// test of the module. specaudit tells the conformance tests by their
-		// package. The ledger also names tests that inject faults through
-		// the ports of the test-only build, so the results hold the tests of
-		// both builds. The test-only build has every test of the release
-		// build, and its outcomes count.
-		{name: "run the tests of the module, with the conformance tests", argv: []string{"go", "test", "-json", "./..."}, results: true},
-		{name: "run the tests of the test-only build", argv: []string{"go", "test", "-json", "-tags", "osmiatest", "./..."}, results: true},
+		// the repository, such as the boundary tests and the tests of the
+		// tools. The run of the tests of milestone 0 gives the results of
+		// every test of the release build. specaudit tells the conformance
+		// tests by their package. The ledger also names tests that inject
+		// faults through the ports of the test-only build, so the results
+		// hold the tests of that build too. Where a test runs in both
+		// builds, the outcome of the test-only build counts.
+		{name: "run the tests of the test-only build", tests: &tests{tags: testOnlyTag, packages: taggedPackages}},
 		{name: "check the rule ledger with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "1", "-test-results", resultsArg}},
 		{name: "check the list items with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "1", "-test-results", resultsArg}},
 		// The scale check: the number of log lines at info or higher does not
@@ -124,10 +167,12 @@ var steps = [][]step{
 		// checkers find no violation and that every scene happened at least
 		// once. Without the flag, the test is skipped. A skip of the test, or
 		// a run without it, fails the next step.
-		{name: "run the completion run of the verification harness", argv: []string{
-			"go", "test", "-json", "-tags", "osmiatest", "-count", "1", "-timeout", "0", "-run", "^TestCompletionRun$", "./test/harness",
-			"-args", "-completion",
-		}, results: true},
+		{name: "run the completion run of the verification harness", tests: &tests{
+			tags:     testOnlyTag,
+			packages: []string{"./test/harness"},
+			flags:    []string{"-timeout", "0", "-run", "^TestCompletionRun$"},
+			args:     []string{"-completion"},
+		}},
 		{name: "check that the completion run passed", check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
@@ -194,16 +239,20 @@ func runStep(m int, s step, results string) error {
 		}
 		return nil
 	}
-	argv := make([]string, len(s.argv))
-	for i, a := range s.argv {
-		argv[i] = strings.ReplaceAll(a, resultsArg, results)
+	var argv []string
+	if s.tests != nil {
+		argv = s.tests.argv()
+	} else {
+		for _, a := range s.argv {
+			argv = append(argv, strings.ReplaceAll(a, resultsArg, results))
+		}
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	var f *os.File
-	if s.results {
+	if s.tests != nil {
 		var err error
 		if f, err = os.OpenFile(results, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
 			return fmt.Errorf("milestone %d condition %q: open the file of the results: %w", m, s.name, err)
@@ -217,7 +266,7 @@ func runStep(m int, s step, results string) error {
 		}
 	}
 	if err != nil {
-		if s.results {
+		if s.tests != nil {
 			return fmt.Errorf("milestone %d condition %q failed: %w%s", m, s.name, err, failedTests(results))
 		}
 		return fmt.Errorf("milestone %d condition %q failed: %w", m, s.name, err)
