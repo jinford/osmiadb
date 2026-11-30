@@ -27,6 +27,7 @@
 | `backup_pending_wal_bytes` | `UINT64` | バックアップ未送信の WAL の量（バイト） |
 | `backup_lag` | `Nullable(INTERVAL)` | 最後にバックアップ送信が完了してからの遅れ。バックアップ未設定なら `NULL` |
 | `in_memory` | `BOOL` | `--in-memory` で起動したか（[開発とテスト](operations.ja.md#開発とテスト)） |
+| `memory_limit_bytes` | `Nullable(UINT64)` | Go のランタイムのメモリの上限（バイト）（[メモリの上限](operations.ja.md#メモリの上限)）。上限がなければ `NULL` |
 
 ### `system.cluster`
 

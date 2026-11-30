@@ -327,6 +327,12 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
+  name: "osmia_memory_limit_bytes"
+  type: METRIC_TYPE_GAUGE
+  description: "The memory limit of the Go runtime of the server"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
   name: "process_start_time_seconds"
   type: METRIC_TYPE_GAUGE
   description: "The time when the process started, in seconds since the Unix epoch"

@@ -1358,8 +1358,8 @@ text = '保持する期間は、スナップショットを保持できる時間
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '8571d4ac1484'
-text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、`GOMEMLIMIT` は OS ページキャッシュ用に余白を残して設定する。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
+hash = '3e216cce210a'
+text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、Go のランタイムのメモリの上限は、OS ページキャッシュ用に余白を残して決める（メモリの上限）。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -8636,6 +8636,75 @@ text = 'サーバーが自分でプロセスを止める場合と、終了コー
 
 [[item]]
 file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '5a8aab577ec4'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitIsAShareOfTheUsableMemory']
+text = 'サーバーは、起動するときに、Go のランタイムのメモリの上限を決める。上限は、使えるメモリの 75% である。残りは、OS のページキャッシュと、Go のヒープの外のメモリに残す。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'c3737ab0fa47'
+test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsable']
+text = '使えるメモリは、プロセスの cgroup と、その親の cgroup のメモリの上限のうち、最も小さいものである。cgroup の版 2 と、版 1 のメモリのコントローラを読む。どの cgroup にも上限がない場合と、ホストのメモリの方が小さい場合は、ホストのメモリとする。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'e7b4fa37e271'
+not_a_rule = 'reason'
+text = '理由：Go のランタイムは、cgroup のメモリの上限を読まない。コンテナでメモリの上限だけを設定すると、ヒープが上限を超え、カーネルがプロセスを止める。何も設定しない状態で安全にするためである（既定値を有用かつ安全にする）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '4b8b5967f6fe'
+text = '75% は、決まった値である。設定項目にしない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '9cc61c24d01a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitKeepsGOMEMLIMIT']
+text = '環境変数 `GOMEMLIMIT` がある場合は、その値を上限とし、サーバーは上限を変えない。Go の標準の操作を、そのまま使えるようにするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'dce164b1d35d'
+text = '上限を決めるのは、Linux だけである。他の OS では、`GOMEMLIMIT` がなければ、上限を設けない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'e3dfdeb95824'
+test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsableFailsOnAFileThatItCannotRead']
+text = 'cgroup やホストのメモリを読めない場合は、起動しない（`startup_failed`、終了コード `2`）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = 'c928dc332764'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMemoryLimitKeepsGOMEMLIMIT']
+text = '運用者は、上限を `osmia_memory_limit_bytes`（監視指標）と `system.server` の `memory_limit_bytes`（`system.server`）で読める。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'メモリの上限']
+kind = 'list_item'
+hash = '7207520c54ad'
+text = '作業用のメモリの予算は、この上限から決める。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'paragraph'
 hash = '4f973bd9da1f'
@@ -12560,6 +12629,13 @@ section = ['システムビュー', 'サーバー・クラスタ', '`system.serv
 kind = 'table_row'
 hash = '47be97804821'
 text = '`in_memory` | `BOOL` | `--in-memory` で起動したか（開発とテスト）'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'サーバー・クラスタ', '`system.server`']
+kind = 'table_row'
+hash = '63b8089a63cc'
+text = '`memory_limit_bytes` | `Nullable(UINT64)` | Go のランタイムのメモリの上限（バイト）（メモリの上限）。上限がなければ `NULL`'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'

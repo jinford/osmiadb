@@ -66,6 +66,18 @@
   * 高可用性構成のリーダーは、可能ならフォロワーへリーダー権限を移譲してから終了する。
 * サーバーが自分でプロセスを止める場合と、終了コードは、[プロセスを止める場合](errors-and-logs.ja.md#プロセスを止める場合)にある。
 
+## メモリの上限
+
+* サーバーは、起動するときに、Go のランタイムのメモリの上限を決める。上限は、使えるメモリの 75% である。残りは、OS のページキャッシュと、Go のヒープの外のメモリに残す。
+* 使えるメモリは、プロセスの cgroup と、その親の cgroup のメモリの上限のうち、最も小さいものである。cgroup の版 2 と、版 1 のメモリのコントローラを読む。どの cgroup にも上限がない場合と、ホストのメモリの方が小さい場合は、ホストのメモリとする。
+  * 理由：Go のランタイムは、cgroup のメモリの上限を読まない。コンテナでメモリの上限だけを設定すると、ヒープが上限を超え、カーネルがプロセスを止める。何も設定しない状態で安全にするためである（[既定値を有用かつ安全にする](../principles.ja.md#既定値を有用かつ安全にする)）。
+* 75% は、決まった値である。設定項目にしない。
+* 環境変数 `GOMEMLIMIT` がある場合は、その値を上限とし、サーバーは上限を変えない。Go の標準の操作を、そのまま使えるようにするためである。
+* 上限を決めるのは、Linux だけである。他の OS では、`GOMEMLIMIT` がなければ、上限を設けない。
+* cgroup やホストのメモリを読めない場合は、起動しない（`startup_failed`、終了コード `2`）。
+* 運用者は、上限を `osmia_memory_limit_bytes`（[監視指標](#監視指標)）と `system.server` の `memory_limit_bytes`（[`system.server`](system-views.ja.md#systemserver)）で読める。
+* 作業用のメモリの予算は、この上限から決める。
+
 ## エンドポイントと認証
 
 1 つのポート（`--listen`）で、gRPC、HTTP/JSON（Connect プロトコル）、メトリクス、ヘルスチェックをすべて受ける。
@@ -143,6 +155,7 @@
 | `osmia_consumer_dead_letter_dropped_events_total` | counter | `schema_name`, `consumer_name` | The number of events that were deleted from the DLQ automatically | leader |
 | `osmia_consumer_redriven_events_total` | counter | `schema_name`, `consumer_name` | The number of redriven events | leader |
 | `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
+| `osmia_memory_limit_bytes` | gauge | — | The memory limit of the Go runtime of the server | all |
 | `process_start_time_seconds` | gauge | — | The time when the process started, in seconds since the Unix epoch | all |
 | `process_cpu_seconds_total` | counter | — | The CPU time that the process used, in user mode and in kernel mode | all |
 | `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |

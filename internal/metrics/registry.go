@@ -4,7 +4,9 @@ package metrics
 
 import (
 	"fmt"
+	"math"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
@@ -33,6 +35,13 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	build.Set(version.String(), version.Commit(), version.GoVersion(), 1)
 	if err := r.reg.RegisterOsmiaLogWriteFailuresTotalFunc(func() (float64, error) { return float64(logWriteFailures()), nil }); err != nil {
 		return nil, fmt.Errorf("register osmia_log_write_failures_total: %w", err)
+	}
+	// The server sets the limit once at startup. A runtime with no limit has
+	// no series.
+	if limit := debug.SetMemoryLimit(-1); limit != math.MaxInt64 {
+		if err := r.reg.RegisterOsmiaMemoryLimitBytesFunc(func() (float64, error) { return float64(limit), nil }); err != nil {
+			return nil, fmt.Errorf("register osmia_memory_limit_bytes: %w", err)
+		}
 	}
 	if r.rpcRequests, err = r.reg.RegisterOsmiaRpcRequestsTotal(); err != nil {
 		return nil, fmt.Errorf("register osmia_rpc_requests_total: %w", err)

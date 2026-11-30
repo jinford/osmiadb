@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -343,5 +344,68 @@ func TestEndpointsMetricsHaveTheProcessMetrics(t *testing.T) {
 	}
 	if limit := value("process_max_fds"); limit < open {
 		t.Errorf("process_max_fds = %v, want %v or more, the value of process_open_fds", limit, open)
+	}
+}
+
+// endpointsGauge returns the value of the gauge name without labels in
+// families. It fails the test when the gauge does not have one series.
+func endpointsGauge(t *testing.T, families map[string]*dto.MetricFamily, name string) float64 {
+	t.Helper()
+	ms := families[name].GetMetric()
+	if len(ms) != 1 {
+		t.Fatalf("%s = %v, want one series", name, ms)
+	}
+	return ms[0].GetGauge().GetValue()
+}
+
+// An operator who sets GOMEMLIMIT keeps the limit that it gives, and
+// osmia_memory_limit_bytes shows it.
+func TestEndpointsMemoryLimitKeepsGOMEMLIMIT(t *testing.T) {
+	parallel(t)
+	s := startServerWithEnv(t, []string{"GOMEMLIMIT=100MiB"})
+	if got := endpointsGauge(t, endpointsScrape(t, s), "osmia_memory_limit_bytes"); got != 100<<20 {
+		t.Errorf("osmia_memory_limit_bytes with GOMEMLIMIT=100MiB = %v, want %v", got, 100<<20)
+	}
+	t.Logf("covers metric osmia_memory_limit_bytes")
+}
+
+// Without GOMEMLIMIT, the server sets its memory limit to 75 percent of the
+// memory that it can use: the limit of its cgroup, or the memory of the host
+// when it is smaller.
+func TestEndpointsMemoryLimitIsAShareOfTheUsableMemory(t *testing.T) {
+	parallel(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("the server derives its memory limit only on Linux")
+	}
+	got := endpointsGauge(t, endpointsScrape(t, startServer(t)), "osmia_memory_limit_bytes")
+	t.Logf("covers metric osmia_memory_limit_bytes")
+
+	meminfo, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		t.Fatalf("read the memory of the host: %v", err)
+	}
+	var hostKB float64
+	for line := range strings.Lines(string(meminfo)) {
+		if rest, ok := strings.CutPrefix(line, "MemTotal:"); ok {
+			hostKB, err = strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(rest), " kB"), 64)
+			if err != nil {
+				t.Fatalf("parse MemTotal of /proc/meminfo: %v", err)
+			}
+		}
+	}
+	upper := hostKB * 1024 * 3 / 4
+	// The server runs in the cgroup of the test. On version 2, the limit of
+	// that cgroup bounds the limit of the server too.
+	if cgroup, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(string(cgroup)), "0::"); ok {
+			if max, err := os.ReadFile("/sys/fs/cgroup" + p + "/memory.max"); err == nil {
+				if n, err := strconv.ParseFloat(strings.TrimSpace(string(max)), 64); err == nil {
+					upper = min(upper, n*3/4)
+				}
+			}
+		}
+	}
+	if got <= 0 || got > upper {
+		t.Errorf("osmia_memory_limit_bytes = %v, want more than 0 and at most %v, 75 percent of the usable memory", got, upper)
 	}
 }
