@@ -10,13 +10,37 @@ import (
 
 	pvfs "github.com/cockroachdb/pebble/v2/vfs"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
 // pebbleFS gives Pebble an internal/vfs FS, so that Pebble reaches the disk
 // only through it.
+//
+// It marks each error of the disk: an operation that changes the disk fails
+// with diskerr.ErrWriteFailed, and an operation that reads it fails with
+// diskerr.ErrDataCorrupted. Pebble passes the errors of the disk on, so the
+// errors of the Store keep the marks. An error that a file does not exist
+// stays without a mark, because Pebble expects it, and handles it.
 type pebbleFS struct {
 	fs vfs.FS
+}
+
+// writeErr marks err of an operation that changes the disk.
+func writeErr(err error) error {
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return diskerr.WriteFailed(err)
+}
+
+// readErr marks err of an operation that reads the disk. The end of a file is
+// not an error of the disk.
+func readErr(err error) error {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return diskerr.Corrupted(err)
 }
 
 var _ pvfs.FS = pebbleFS{}
@@ -25,21 +49,21 @@ var _ pvfs.FS = pebbleFS{}
 // new file in its place.
 func (p pebbleFS) Create(name string, _ pvfs.DiskWriteCategory) (pvfs.File, error) {
 	if err := p.fs.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+		return nil, writeErr(err)
 	}
 	f, err := p.fs.Create(name)
 	if err != nil {
-		return nil, err
+		return nil, writeErr(err)
 	}
 	return pebbleFile{File: f}, nil
 }
 
-func (p pebbleFS) Link(oldname, newname string) error { return p.fs.Link(oldname, newname) }
+func (p pebbleFS) Link(oldname, newname string) error { return writeErr(p.fs.Link(oldname, newname)) }
 
 func (p pebbleFS) Open(name string, opts ...pvfs.OpenOption) (pvfs.File, error) {
 	f, err := p.fs.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, readErr(err)
 	}
 	file := pebbleFile{File: f}
 	for _, o := range opts {
@@ -56,7 +80,7 @@ func (p pebbleFS) OpenReadWrite(name string, _ pvfs.DiskWriteCategory, opts ...p
 		f, err = p.fs.Create(name)
 	}
 	if err != nil {
-		return nil, err
+		return nil, writeErr(err)
 	}
 	file := pebbleFile{File: f}
 	for _, o := range opts {
@@ -68,36 +92,41 @@ func (p pebbleFS) OpenReadWrite(name string, _ pvfs.DiskWriteCategory, opts ...p
 func (p pebbleFS) OpenDir(name string) (pvfs.File, error) {
 	d, err := p.fs.OpenDir(name)
 	if err != nil {
-		return nil, err
+		return nil, writeErr(err)
 	}
 	return pebbleDir{fs: p.fs, name: name, dir: d}, nil
 }
 
-func (p pebbleFS) Remove(name string) error { return p.fs.Remove(name) }
+func (p pebbleFS) Remove(name string) error { return writeErr(p.fs.Remove(name)) }
 
-func (p pebbleFS) RemoveAll(name string) error { return vfs.RemoveAll(p.fs, name) }
+func (p pebbleFS) RemoveAll(name string) error { return writeErr(vfs.RemoveAll(p.fs, name)) }
 
-func (p pebbleFS) Rename(oldname, newname string) error { return p.fs.Rename(oldname, newname) }
+func (p pebbleFS) Rename(oldname, newname string) error {
+	return writeErr(p.fs.Rename(oldname, newname))
+}
 
 // ReuseForWrite renames the file at oldname to newname, and opens it for
 // writing. It keeps the data of the file.
 func (p pebbleFS) ReuseForWrite(oldname, newname string, category pvfs.DiskWriteCategory) (pvfs.File, error) {
 	if err := p.fs.Rename(oldname, newname); err != nil {
-		return nil, err
+		return nil, writeErr(err)
 	}
 	return p.OpenReadWrite(newname, category)
 }
 
-func (p pebbleFS) MkdirAll(dir string, _ os.FileMode) error { return vfs.MkdirAll(p.fs, dir) }
+func (p pebbleFS) MkdirAll(dir string, _ os.FileMode) error { return writeErr(vfs.MkdirAll(p.fs, dir)) }
 
 func (p pebbleFS) Lock(name string) (io.Closer, error) { return p.fs.Lock(name) }
 
-func (p pebbleFS) List(dir string) ([]string, error) { return p.fs.List(dir) }
+func (p pebbleFS) List(dir string) ([]string, error) {
+	names, err := p.fs.List(dir)
+	return names, readErr(err)
+}
 
 func (p pebbleFS) Stat(name string) (pvfs.FileInfo, error) {
 	info, err := p.fs.Stat(name)
 	if err != nil {
-		return nil, err
+		return nil, readErr(err)
 	}
 	return fileInfo{FileInfo: info}, nil
 }
@@ -131,15 +160,37 @@ type pebbleFile struct {
 	vfs.File
 }
 
+func (f pebbleFile) Read(p []byte) (int, error) {
+	n, err := f.File.Read(p)
+	return n, readErr(err)
+}
+
+func (f pebbleFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := f.File.ReadAt(p, off)
+	return n, readErr(err)
+}
+
+func (f pebbleFile) Write(p []byte) (int, error) {
+	n, err := f.File.Write(p)
+	return n, writeErr(err)
+}
+
+func (f pebbleFile) WriteAt(p []byte, off int64) (int, error) {
+	n, err := f.File.WriteAt(p, off)
+	return n, writeErr(err)
+}
+
 func (pebbleFile) Preallocate(int64, int64) error { return nil }
 
 func (f pebbleFile) Stat() (pvfs.FileInfo, error) {
 	info, err := f.File.Stat()
 	if err != nil {
-		return nil, err
+		return nil, readErr(err)
 	}
 	return fileInfo{FileInfo: info}, nil
 }
+
+func (f pebbleFile) Sync() error { return writeErr(f.File.Sync()) }
 
 func (f pebbleFile) SyncTo(int64) (bool, error) { return true, f.Sync() }
 
@@ -177,11 +228,11 @@ func (d pebbleDir) Stat() (pvfs.FileInfo, error) {
 	return fileInfo{FileInfo: info}, nil
 }
 
-func (d pebbleDir) Sync() error { return d.dir.Sync() }
+func (d pebbleDir) Sync() error { return writeErr(d.dir.Sync()) }
 
 func (d pebbleDir) SyncTo(int64) (bool, error) { return false, nil }
 
-func (d pebbleDir) SyncData() error { return d.dir.Sync() }
+func (d pebbleDir) SyncData() error { return d.Sync() }
 
 func (pebbleDir) Prefetch(int64, int64) error { return nil }
 

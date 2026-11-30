@@ -33,6 +33,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/loglayer"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
@@ -140,21 +141,11 @@ type group struct {
 	buf []byte
 }
 
-// kindError is an error that matches a kind of error of loglayer, such as
-// loglayer.ErrWriteFailed, as well as its cause.
-type kindError struct {
-	kind error
-	err  error
-}
-
-func (e *kindError) Error() string   { return e.err.Error() }
-func (e *kindError) Unwrap() []error { return []error{e.kind, e.err} }
-
 // writeFailed marks err as a failed write or sync.
-func writeFailed(err error) error { return &kindError{kind: loglayer.ErrWriteFailed, err: err} }
+func writeFailed(err error) error { return diskerr.WriteFailed(err) }
 
 // corrupted marks err as committed data that could not be read correctly.
-func corrupted(err error) error { return &kindError{kind: loglayer.ErrDataCorrupted, err: err} }
+func corrupted(err error) error { return diskerr.Corrupted(err) }
 
 // Open opens the WAL in the directory dir of fsys, and recovers its entries
 // and its snapshot. It makes the directory when it does not exist. Its parent

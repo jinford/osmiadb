@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/storage/stream"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
@@ -104,8 +105,8 @@ func TestAFailedWriteBreaksTheStore(t *testing.T) {
 				mustAppend(t, s, 1, 1, "e1")
 			}
 			failing.Store(true)
-			if err := c.do(s); !errors.Is(err, errDisk) {
-				t.Fatalf("the call returned %v, want %v", err, errDisk)
+			if err := c.do(s); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) || errors.Is(err, diskerr.ErrDataCorrupted) {
+				t.Fatalf("the call returned %v, want %v with the mark of a failed write", err, errDisk)
 			}
 			calls := map[string]error{
 				"Append":   s.Append(3, 0, events("g0")),
@@ -121,4 +122,35 @@ func TestAFailedWriteBreaksTheStore(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAFailedReadIsCorruptedData makes the reads of the disk fail. Scan
+// fails, and so does an Open that reads the segments, with the mark of
+// corrupted data.
+func TestAFailedReadIsCorruptedData(t *testing.T) {
+	var failing atomic.Bool
+	fsys := vfs.NewFault(vfs.NewMem(), func(class vfs.Class, _ string) error {
+		if failing.Load() && class == vfs.ClassRead {
+			return errDisk
+		}
+		return nil
+	})
+	s := open(t, fsys, small)
+	mustAppend(t, s, 1, 0, "e0", "e1", "e2")
+	failing.Store(true)
+	corrupted := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
+			t.Errorf("%s returned %v, want %v with the mark of corrupted data", what, err, errDisk)
+		}
+	}
+	corrupted("Scan", s.Scan(1, func([]byte) error { return nil }))
+	failing.Store(false)
+	closeStore(t, s)
+	failing.Store(true)
+	reopened, err := stream.Open(fsys, "streams", small)
+	if err == nil {
+		closeStore(t, reopened)
+	}
+	corrupted("Open", err)
 }

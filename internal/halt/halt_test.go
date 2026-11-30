@@ -135,16 +135,11 @@ func TestStopWritesTheLineOfTheCaseAndExitsWith1(t *testing.T) {
 			if last := ls[len(ls)-1]; last["event"] != c.event {
 				t.Errorf("the last line is %v, want the line of %s", last, c.event)
 			}
-			if c.event == "bug_detected" {
-				if errorLines[0]["error"] != c.err.Error() {
-					t.Errorf("the line of bug_detected has the error %v, want %q", errorLines[0]["error"], c.err)
-				}
-				return
+			if len(ls) != 1 {
+				t.Errorf("Stop wrote %v, want only the line of %s", ls, c.event)
 			}
-			// The line of the case has no field for the details, so a debug
-			// line before it has them.
-			if len(ls) != 2 || ls[0]["level"] != "debug" || ls[0]["error"] != c.err.Error() {
-				t.Errorf("Stop wrote %v, want a debug line with the error before the line of %s", ls, c.event)
+			if errorLines[0]["error"] != c.err.Error() {
+				t.Errorf("the line of %s has the error %v, want %q", c.event, errorLines[0]["error"], c.err)
 			}
 		})
 	}

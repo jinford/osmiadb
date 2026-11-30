@@ -3,6 +3,7 @@
 package harness_test
 
 import (
+	"strings"
 	"syscall"
 	"testing"
 
@@ -60,6 +61,56 @@ func TestStopCheckOnFaultsOfTheDisk(t *testing.T) {
 				t.Error("the restart read back no commits")
 			}
 		})
+	}
+	if !t.Failed() {
+		t.Log("covers invariant EL-3")
+	}
+}
+
+// TestStopCheckOnFaultsOfTheStorageLayers checks EL-3 for the faults of the
+// disk under the State Machine. The State Machine of the life keeps its two
+// layers on the disk: the Table / State layer in the files of the tables of
+// Pebble, and the Stream layer in segments. Each fault fails one operation on
+// the files of one layer. The life writes the layers while it applies the
+// entries, syncs them when it closes the State Machine, and reads them when
+// it opens the State Machine again. The restart rebuilds the state from the
+// WAL, and the history check passes on it.
+func TestStopCheckOnFaultsOfTheStorageLayers(t *testing.T) {
+	layers := []struct {
+		name string
+		// file is in the names of the files of the layer.
+		file string
+		// writes is the number of writes of the layer that succeed before
+		// the one that fails.
+		writes int
+	}{
+		{name: "the Table / State layer", file: ".sst", writes: 0},
+		{name: "the Stream layer", file: ".seg", writes: 2},
+	}
+	faults := []struct {
+		name  string
+		op    string
+		after func(writes int) int
+		want  string
+	}{
+		{"a failed fsync", harness.DiskSync, func(int) int { return 0 }, "write_failed"},
+		{"a write with an I/O error", harness.DiskWrite, func(w int) int { return w }, "write_failed"},
+		{"a read with an I/O error", harness.DiskRead, func(int) int { return 0 }, "data_corrupted"},
+	}
+	for _, layer := range layers {
+		for _, f := range faults {
+			t.Run(layer.name+"/"+f.name, func(t *testing.T) {
+				fault := harness.DiskFault{Op: f.op, File: layer.file, After: f.after(layer.writes), Errno: syscall.EIO}
+				res := runLives(t, []harness.Life{
+					{Load: true, StateOnDisk: true, Disk: []harness.DiskFault{fault}, Want: f.want},
+					{StateOnDisk: true},
+				})
+				wantStop(t, res, f.want)
+				if got := res.Stop.Lines[len(res.Stop.Lines)-1].Text; !strings.Contains(got, layer.file) {
+					t.Errorf("the line of the stop is %s, want the error of a file %s in its field error", got, layer.file)
+				}
+			})
+		}
 	}
 	if !t.Failed() {
 		t.Log("covers invariant EL-3")
