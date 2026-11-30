@@ -56,6 +56,30 @@ type pipeAddr struct{}
 func (pipeAddr) Network() string { return "pipe" }
 func (pipeAddr) String() string  { return "pipe" }
 
+// pipeGetServerInfo calls GetServerInfo with the Connect protocol on a new
+// connection to ln, and returns the HTTP status of the answer.
+func pipeGetServerInfo(t *testing.T, ln *pipeListener) int {
+	t.Helper()
+	conn := ln.dial()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close the connection: %v", err)
+		}
+	}()
+	req := "POST /osmia.v1.DatabaseService/GetServerInfo HTTP/1.1\r\nHost: osmia\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatalf("send GetServerInfo: %v", err)
+	}
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read the answer to GetServerInfo: %v", err)
+	}
+	if err := res.Body.Close(); err != nil {
+		t.Fatalf("close the body of GetServerInfo: %v", err)
+	}
+	return res.StatusCode
+}
+
 // pipeGet sends GET p on a new connection to ln, and returns the status of
 // the answer.
 func pipeGet(t *testing.T, ln *pipeListener, p string) int {
@@ -81,8 +105,10 @@ func pipeGet(t *testing.T, ln *pipeListener, p string) int {
 
 // TestServeIsReadyOnlyAfterTheLineOfServerStarted checks the order of the
 // start. While the server starts, /healthz answers 200 and /readyz answers
-// 503. The server writes the line of server_started, and only then /readyz
-// answers 200. A client that gets 200 then knows that the line is written.
+// 503. The server serves RPCs before it writes the line of server_started,
+// so a client that read the line finds them served. Only after the line,
+// /readyz answers 200, so a client that gets 200 knows that the line is
+// written.
 //
 // The log of the server is a pipe, which passes the bytes of a write only to
 // a read. So the server waits in the write of the line until the test reads
@@ -125,6 +151,11 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 		synctest.Wait()
 		if got := pipeGet(t, ln, "/readyz"); got != http.StatusServiceUnavailable {
 			t.Fatalf("GET /readyz before the line of server_started = %d, want 503", got)
+		}
+		// A client that reads the line can send an RPC at once, so the
+		// server serves RPCs before it writes the line.
+		if got := pipeGetServerInfo(t, ln); got != http.StatusOK {
+			t.Fatalf("GetServerInfo while the server writes the line of server_started = %d, want 200", got)
 		}
 
 		log := bufio.NewReader(logRead)

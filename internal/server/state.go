@@ -63,6 +63,9 @@ func stopWait() time.Duration {
 type state struct {
 	d     Deps
 	phase atomic.Int32
+	// started is true after the server tried to write the line of
+	// server_started.
+	started atomic.Bool
 	// bugs receives the error of the stop for the first defect that a check
 	// found while the server serves, when the exit function of the Halter
 	// returns. Run then stops serving.
@@ -81,22 +84,19 @@ func (s *state) move(from, to phase) error {
 }
 
 // serving records that the server accepts requests on the address addr. It
-// writes the line of server_started before it moves to the phase serving, so
-// the server answers no request as serving before that line.
+// moves to the phase serving before it writes the line of server_started, so
+// a client that read the line finds RPCs served. It marks the line as
+// written after that, and /readyz answers 200 only then.
 func (s *state) serving(ctx context.Context, addr string) {
-	if p := phase(s.phase.Load()); p != phaseStarting {
-		s.found(ctx, fmt.Errorf("the server cannot move to the phase %s from the phase %s; it moves to %s only from %s", phaseServing, p, phaseServing, phaseStarting))
+	if err := s.move(phaseStarting, phaseServing); err != nil {
+		s.found(ctx, err)
 		return
 	}
 	if s.d.Config.InMemory {
 		s.d.Logger.Log(ctx, events.InMemoryMode())
 	}
-	//msgcheck:allow the version, the address of the node, and the settings and their values are what the rule allows in a log line
 	s.d.Logger.Log(ctx, events.ServerStarted(version.String(), addr, s.d.Config.Settings()))
-	if err := s.move(phaseStarting, phaseServing); err != nil {
-		s.found(ctx, err)
-		return
-	}
+	s.started.Store(true)
 	if testport.Enabled && testport.Defect(defectServeTwice) {
 		s.serving(ctx, addr)
 	}
@@ -134,9 +134,10 @@ func (s *state) healthz(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// readyz answers 200 while the server accepts requests, and 503 otherwise.
+// readyz answers 200 while the server accepts requests and has tried to
+// write the line of server_started, and 503 otherwise.
 func (s *state) readyz(w http.ResponseWriter, _ *http.Request) {
-	if phase(s.phase.Load()) != phaseServing {
+	if phase(s.phase.Load()) != phaseServing || !s.started.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
