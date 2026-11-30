@@ -18,6 +18,12 @@ jobs:
           go-version-file: go.mod
       - name: Build, generate, and check every completion condition
         run: go run ./tools/milestone 1
+        env:
+          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
+      - name: Run the short run of the verification harness
+        run: go test -count=1 -v -run '^TestShortRun$' ./test/harness
+        env:
+          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
       - name: Lint
         uses: golangci/golangci-lint-action@v8
         with:
@@ -34,3 +40,10 @@ jobs:
         run: go run ./tools/detcheck ./internal/statemachine/...
         env:
           GOFLAGS: -tags=osmiatest
+      - name: Keep the runs of the verification harness that found a violation
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-runs
+          path: ${{ runner.temp }}/harness
+          if-no-files-found: ignore

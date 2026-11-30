@@ -1,0 +1,133 @@
+// Package harness is the verification harness. It runs a load that a seed
+// decides against the DB, records the history of the operations and their
+// responses, and checks the invariants on the history, on the committed
+// entries, and on the state.
+//
+// The load runs in the process, at the boundary between the Log Layer and
+// the State Machine: a leader appends encoded entries to a loglayer.Log, and
+// the Log Layer passes the committed entries to a statemachine.Machine. The
+// harness runs on any Log Layer that a LogLayer opens.
+//
+// The checkers are functions of the record of a run, so that a test can give
+// each checker a record that breaks its invariant:
+//
+//   - CheckHistory checks TX-1 and TX-2 at the unit of an entry.
+//   - CheckReplay checks that a replay of the committed entries builds the
+//     state of the run.
+//   - CheckLeaderTime checks TX-7 on the committed entries.
+//   - CheckStop checks EL-3 on a recorded stop.
+//
+// A run that finds a violation keeps its seed, its history, and its data
+// directory.
+package harness
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strconv"
+
+	"github.com/jinford/osmiadb/internal/statemachine"
+)
+
+// Seed decides the load of a run and the plan of its faults. Two runs with
+// the same seed run the same operations. The order in which concurrent
+// workers reach the Log Layer is not part of the seed.
+type Seed uint64
+
+// String returns the seed in decimal.
+func (s Seed) String() string { return strconv.FormatUint(uint64(s), 10) }
+
+// ParseSeed parses a seed in decimal.
+func ParseSeed(text string) (Seed, error) {
+	v, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse the seed %q: a seed is an unsigned decimal integer of 64 bits: %w", text, err)
+	}
+	return Seed(v), nil
+}
+
+// The streams of random numbers that a seed gives. Each part of a run reads
+// its own stream, so that a change to one part does not change the others.
+const (
+	// streamShape decides the shape of the load.
+	streamShape uint64 = iota
+	// streamClock moves the clock of the leader.
+	streamClock
+	// StreamFaults is the stream for the plan of the faults.
+	StreamFaults
+	// streamWorker is the stream of worker 0. Worker w reads streamWorker + w.
+	streamWorker
+)
+
+// Rand returns the stream of random numbers with the number stream.
+func (s Seed) Rand(stream uint64) *rand.Rand {
+	return rand.New(rand.NewPCG(uint64(s), stream))
+}
+
+// fixedSeeds are the seeds that the short run always runs. A seed that found
+// a violation stays in this list after the fix, with a comment that names the
+// violation.
+var fixedSeeds = []Seed{
+	1,
+	2,
+	3,
+	0x5eed,
+	20261130,
+	0xdeadbeefcafe,
+}
+
+// FixedSeeds returns the fixed seeds, in the order of the list.
+func FixedSeeds() []Seed { return append([]Seed(nil), fixedSeeds...) }
+
+// NewSeed returns a seed that the fixed seeds do not decide. It comes from a
+// random source that the process seeds.
+func NewSeed() Seed { return Seed(rand.Uint64()) }
+
+// Commit is one committed entry, as the Log Layer passed it to a State
+// Machine.
+type Commit struct {
+	LSN  statemachine.LSN
+	Data []byte
+}
+
+// State is a state of the State Machine, as its digest shows it.
+type State struct {
+	// LSN is the LSN of the last entry in the state.
+	LSN statemachine.LSN
+	// Digest is the state digest.
+	Digest statemachine.Digest
+}
+
+func (s State) String() string { return fmt.Sprintf("LSN %d, digest %s", s.LSN, s.Digest) }
+
+// stateOf returns the state of m.
+func stateOf(m *statemachine.Machine) State {
+	return State{LSN: m.AppliedLSN(), Digest: m.Digest()}
+}
+
+// The checks that report violations.
+const (
+	CheckNameHistory = "history"
+	CheckNameReplay  = "replay"
+	CheckNameState   = "state"
+	CheckNameStop    = "stop"
+)
+
+// Violation is one violation that a checker found.
+type Violation struct {
+	// Check is the check that found the violation.
+	Check string `json:"check"`
+	// Invariant is the invariant that the violation breaks. It is empty for
+	// a stop that the design does not define, which counts as a violation of
+	// no single invariant.
+	Invariant string `json:"invariant,omitempty"`
+	// Message says what the checker found.
+	Message string `json:"message"`
+}
+
+func (v Violation) String() string {
+	if v.Invariant == "" {
+		return fmt.Sprintf("%s check: %s", v.Check, v.Message)
+	}
+	return fmt.Sprintf("%s check, %s: %s", v.Check, v.Invariant, v.Message)
+}

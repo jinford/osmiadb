@@ -94,7 +94,8 @@ func Start() error {
 var errClosed = errors.New("the test closed the connection")
 
 // serve answers the requests on conn until conn ends, and then closes conn.
-// It closes resumed at the first resume request. It returns why conn ended.
+// It closes resumed after it answers the first resume request. It returns
+// why conn ended.
 func serve(conn io.ReadWriteCloser, resumed chan<- struct{}) (err error) {
 	defer func() {
 		if cerr := conn.Close(); cerr != nil {
@@ -102,15 +103,20 @@ func serve(conn io.ReadWriteCloser, resumed chan<- struct{}) (err error) {
 		}
 	}()
 	var once sync.Once
-	resume := func() { once.Do(func() { close(resumed) }) }
 	s := bufio.NewScanner(conn)
 	for s.Scan() {
-		b, err := json.Marshal(handle(s.Bytes(), resume))
+		resume := false
+		b, err := json.Marshal(handle(s.Bytes(), func() { resume = true }))
 		if err != nil {
 			return fmt.Errorf("encode a response: %w", err)
 		}
 		if _, err := conn.Write(append(b, '\n')); err != nil {
 			return fmt.Errorf("write a response: %w", err)
+		}
+		// The process resumes only after the response is written, because a
+		// resumed process can stop at once and close conn.
+		if resume {
+			once.Do(func() { close(resumed) })
 		}
 	}
 	if err := s.Err(); err != nil {
