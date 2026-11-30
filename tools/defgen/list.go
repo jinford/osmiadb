@@ -55,6 +55,7 @@ var listReaders = map[string]listReader{
 	"reasons": func(root fs.FS, p string, files *protoregistry.Files) (source, error) {
 		return readReasons(root, p, files)
 	},
+	"reservedwords":   readReservedWords,
 	"serverexitcodes": readExitCodes,
 	"serverflags":     readServerFlags,
 }
