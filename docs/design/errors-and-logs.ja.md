@@ -49,6 +49,7 @@
 | 監査イベントの行を、書けなかった（[ログを書けなかったとき](#ログを書けなかったとき)） | `audit_write_failed` | そのまま動く。ログの出力先の障害が続いていれば、次の監査イベントで、また止まる |
 
 * 止める前に、理由を `error` のログに 1 行出す。その行は、上の表の `event` を持つ。
+* その行を書くのを待つのは、5 秒までである。5 秒たっても書き終わらない場合と、書くのに失敗した場合は、その行なしで、終了コード `4` で止まる。理由：止めることはデータを守り、行は運用者を助けるだけである。そのため、ログの出力先が止まっても、プロセスは止まる。運用者は、行を失ったことを、終了コードで知る。
 * 止まった時点で進行中のリクエストは、接続が切れて終わる。コミットを送った後だった場合は、結果が分からない。公式 SDK は、冪等キーで結果を確かめてから、やり直す（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。
 * 成功を返したトランザクションの効果は、再起動の後も残る。
 * サーバーは、自分を再起動する仕組みを持たない。再起動は、プロセスを管理する仕組み（systemd や Kubernetes など）が行う。
@@ -72,9 +73,10 @@
 | `1` | The server stopped itself for one of the reasons in the table of the cases where it stops |
 | `2` | The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT` |
 | `3` | The server did not start, because of an error in the settings or in a condition for starting |
+| `4` | The server stopped itself for one of the reasons in the table of the cases where it stops, and did not write the line of the reason |
 <!-- defgen end: defs/serverexitcodes.txtpb -->
 
-* 終了コード `1` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
+* 終了コード `1` と `4` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
 * 起動しなかった場合も、理由を `error` のログに 1 行出す。
 * 終了コード `2` は、Go のランタイムだけが使う。サーバーと CLI は、他の場合に `2` を使わない（[安全規則と終了コード](cli.ja.md#安全規則と終了コード)）。理由：監視の仕組みが、終了コードだけで、設定の誤りとランタイムのクラッシュを見分けられるようにするためである。
 
@@ -155,6 +157,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 * ログの行を書けなかった場合は、動き続ける。書けなかった行の数を、`osmia_log_write_failures_total` で数える（[監視指標](operations.ja.md#監視指標)）。止めると、運用者のログの経路の障害で、DB が使えなくなるためである。
 * 監査イベントの行を書けなかった場合は、例外で、終了コード `1` で止まる（[プロセスを止める場合](#プロセスを止める場合)）。監査イベントは、失ってはならないためである。
+* プロセスを止める前の行を、書けなかった場合と、時間内に書き終わらなかった場合は、[プロセスを止める場合](#プロセスを止める場合)にある。
 
 ### レベル
 

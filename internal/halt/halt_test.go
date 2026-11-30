@@ -7,15 +7,18 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
@@ -144,6 +147,52 @@ func TestStopWritesTheLineOfTheCaseAndExitsWith1(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failingWriter is an output whose writes fail.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, syscall.EIO }
+
+func TestStopExitsWith4WithoutTheLine(t *testing.T) {
+	cause := fmt.Errorf("sync: %w", loglayer.ErrWriteFailed)
+	t.Run("an output that blocks", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// Nothing reads the pipe, so the write of the line blocks.
+			r, w := io.Pipe()
+			e := &exits{}
+			h := halt.New(logging.New(w, slog.LevelDebug), e.exit)
+			start := clock.Real{}.Now()
+			err := h.Stop(t.Context(), cause)
+			if waited := (clock.Real{}).Now().Sub(start); waited != halt.LineLimit {
+				t.Errorf("Stop waited %s for the line, want %s", waited, halt.LineLimit)
+			}
+			if got := e.got(); len(got) != 1 || got[0] != 4 {
+				t.Errorf("Stop called exit with %v, want exit(4) once", got)
+			}
+			if he, ok := errors.AsType[*halt.Error](err); !ok || he.Event != "write_failed" {
+				t.Errorf("Stop returned %v, want the *halt.Error of write_failed", err)
+			}
+			// The write fails then, and its goroutine ends.
+			if err := r.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+	t.Run("an output that fails", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			e := &exits{}
+			h := halt.New(logging.New(failingWriter{}, slog.LevelDebug), e.exit)
+			start := clock.Real{}.Now()
+			_ = h.Stop(t.Context(), cause)
+			if waited := (clock.Real{}).Now().Sub(start); waited != 0 {
+				t.Errorf("Stop waited %s after the write of the line failed, want no wait", waited)
+			}
+			if got := e.got(); len(got) != 1 || got[0] != 4 {
+				t.Errorf("Stop called exit with %v, want exit(4) once", got)
+			}
+		})
+	})
 }
 
 func TestStopWritesOnlyTheFirstLine(t *testing.T) {

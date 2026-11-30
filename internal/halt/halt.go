@@ -2,8 +2,9 @@
 // a write that could not be made durable, committed data that could not be
 // read correctly, and a defect in the DB. Before it stops the process, it
 // writes one error line with the event of the case. Then it ends the process
-// with the exit code 1. It does not try the failed operation again, and it
-// does not restart the process.
+// with the exit code 1. When the line is not written within LineLimit, or
+// its write fails, it ends the process with the exit code 4 instead. It does
+// not try the failed operation again, and it does not restart the process.
 //
 // The server and the child processes of the verification harness stop
 // through a Halter. Log wraps a Log Layer, so that each failure of the Log
@@ -21,13 +22,31 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testport"
 )
+
+// LineLimit is the longest time for which Stop waits for the write of the
+// line. The exit protects the data, and the line only helps the operator, so
+// an output that blocks does not keep the process from its exit.
+const LineLimit = 5 * time.Second
+
+// faultLineLimit is the clock fault that makes LineLimit pass at once.
+const faultLineLimit = "stop_line"
+
+// lineLimit returns how long Stop waits for the write of the line.
+func lineLimit() time.Duration {
+	if testport.Enabled && testport.Fault(testport.Clock, faultLineLimit) {
+		return 0
+	}
+	return LineLimit
+}
 
 // Halter stops the process once. Its methods are safe for concurrent use.
 type Halter struct {
@@ -47,7 +66,8 @@ func New(logger *logging.Logger, exit func(code int)) *Halter {
 }
 
 // Stop writes the line of the case of err, and calls exit with the exit code
-// 1. Only the first call writes a line. A call while the first one runs
+// 1. When the line is not written within LineLimit, or its write fails, Stop
+// calls exit with the exit code 4. Only the first call writes a line. A call while the first one runs
 // waits for it, and a later call writes nothing. With os.Exit, Stop does not
 // return. When exit returns, Stop returns the *Error of the first call.
 func (h *Halter) Stop(ctx context.Context, err error) error {
@@ -57,10 +77,29 @@ func (h *Halter) Stop(ctx context.Context, err error) error {
 		return h.stopped
 	}
 	r := Record(err)
-	h.logger.Log(context.WithoutCancel(ctx), r)
+	code := serverexitcodes.Code1
+	if !h.writeLine(context.WithoutCancel(ctx), r) {
+		code = serverexitcodes.Code4
+	}
 	h.stopped = &Error{Event: r.Event(), err: err}
-	h.exit(serverexitcodes.Code1.Code())
+	h.exit(code.Code())
 	return h.stopped
+}
+
+// writeLine writes the line r, and reports whether it was written within the
+// limit. A write that does not return keeps its goroutine until the process
+// ends.
+func (h *Halter) writeLine(ctx context.Context, r events.Record) bool {
+	written := make(chan bool, 1)
+	go func() { written <- h.logger.TryLog(ctx, r) }()
+	limit, cancel := context.WithTimeout(context.Background(), lineLimit())
+	defer cancel()
+	select {
+	case ok := <-written:
+		return ok
+	case <-limit.Done():
+		return false
+	}
 }
 
 // Error is the error of a stop whose line is written.
