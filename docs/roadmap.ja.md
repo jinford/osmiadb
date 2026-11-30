@@ -95,6 +95,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 監視指標と、その種類とラベル | [監視指標](design/operations.ja.md#監視指標) | 1 |
 | サーバーのフラグと、その既定値 | [起動と設定](design/operations.ja.md#起動と設定) | 1 |
 | サーバーの終了コード | [終了コード](design/errors-and-logs.ja.md#終了コード) | 1 |
+| Table / State 層のキーの種類 | [キーの種類](design/architecture.ja.md#キーの種類) | 3 |
 | CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 5 |
 | 予約語 | [予約語](design/sql.ja.md#予約語) | 8 |
 | システムビューと、その列 | [システムビュー](design/system-views.ja.md) | 9 |
@@ -487,6 +488,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
   * 文：列と主キーだけの `CREATE TABLE`、`DROP TABLE`、`INSERT ... VALUES`、`SELECT`（`WHERE`、`ORDER BY`、`LIMIT`）、`UPDATE`、`DELETE`。
   * 型：`INT64`、`STRING`、`BOOL`。
   * 式：列、リテラル、パラメータ、比較、`AND`、`OR`、`NOT`、整数の `+` と `-`。
+* Table / State 層のキーの種類の定義ファイルと、種類が重ならないことの検査（[Table / State 層の符号化](design/architecture.ja.md#table--state-層の符号化)）。
 * スナップショットからの読み取り、書き込みの溜め込み、コミットの検証（[トランザクション](design/transactions.ja.md)、[競合の条件](design/transactions.ja.md#競合の条件)）。
 * 一括トランザクションのやり直しと、直列の実行への切り替え（[一括トランザクションのやり直し](design/transactions.ja.md#一括トランザクションのやり直し)）。
 * 読み取りの一貫性と、一括トランザクションの結果（[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)、[一括トランザクションの結果](design/transactions.ja.md#一括トランザクションの結果)）。
