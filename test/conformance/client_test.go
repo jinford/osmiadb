@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -272,6 +273,40 @@ func (c *client) executeTx(t *testing.T, req *osmiav1.ExecuteTxRequest) outcome 
 	t.Helper()
 	res, err := c.db.ExecuteTx(t.Context(), req)
 	return record(t, "ExecuteTx", res, err)
+}
+
+// query calls Query with req, and reads every part of its result. The
+// outcome and the response hold the parts as one QueryResponse: the columns
+// of the first part, and the rows of every part, in order. When the call
+// fails, the outcome has the error, and the response has the parts before
+// the error.
+func (c *client) query(t *testing.T, req *osmiav1.QueryRequest) (outcome, *osmiav1.QueryResponse) {
+	t.Helper()
+	all := &osmiav1.QueryResponse{}
+	stream, err := c.db.Query(t.Context(), req)
+	if err != nil {
+		return record(t, "Query", nil, err), all
+	}
+	for first := true; ; first = false {
+		part, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			if cerr := stream.Close(); cerr != nil {
+				t.Fatalf("close the stream of Query: %v", cerr)
+			}
+			return record(t, "Query", nil, err), all
+		}
+		if first {
+			all.Columns = part.GetColumns()
+		}
+		all.Rows = append(all.Rows, part.GetRows()...)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatalf("close the stream of Query: %v", err)
+	}
+	return record(t, "Query", all, nil), all
 }
 
 // settle calls Settle with req.

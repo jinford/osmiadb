@@ -16,6 +16,12 @@ type osmiaServer struct {
 	p *process
 	// addr is the address on which the server listens.
 	addr string
+	// dataDir is the data directory of a server that startIn started for
+	// the configuration configSingleNode, and args are the arguments after
+	// the settings of the configuration. dataDir is "" for any other
+	// server.
+	dataDir string
+	args    []string
 }
 
 // listenAnyPort is the value of --listen with the port 0. The operating
@@ -29,6 +35,40 @@ const listenAnyPort = "127.0.0.1:0"
 func startServer(t *testing.T, args ...string) *osmiaServer {
 	t.Helper()
 	return awaitServer(t, startOsmia(t, append([]string{"--in-memory", "--listen", listenAnyPort}, args...), nil))
+}
+
+// startIn starts the osmia binary for the configuration cf, on a port of
+// 127.0.0.1 that the operating system chooses, with args after the settings
+// of cf. configInMemory runs the server with --in-memory. configSingleNode
+// runs it with --data-dir and a new directory of the test. See awaitServer.
+func startIn(t *testing.T, cf configuration, args ...string) *osmiaServer {
+	t.Helper()
+	switch cf {
+	case configInMemory:
+		return startServer(t, args...)
+	case configSingleNode:
+		dir := t.TempDir()
+		s := startDiskServer(t, append([]string{"--data-dir", dir}, args...), nil)
+		s.dataDir, s.args = dir, args
+		return s
+	case configHighAvailability:
+	}
+	t.Fatalf("startIn has no server for the configuration %q", cf)
+	return nil
+}
+
+// restart stops the server s with SIGTERM, and starts a new server on its
+// data directory, with the same arguments. It fails the test when s did not
+// start for configSingleNode, and when s does not stop with 0.
+func (s *osmiaServer) restart(t *testing.T) *osmiaServer {
+	t.Helper()
+	if s.dataDir == "" {
+		t.Fatal("the server keeps no data on the disk, so a restart does not keep its data")
+	}
+	stopDiskServer(t, s)
+	next := startDiskServer(t, append([]string{"--data-dir", s.dataDir}, s.args...), nil)
+	next.dataDir, next.args = s.dataDir, s.args
+	return next
 }
 
 // awaitServer returns the server of the osmia process p when the server has

@@ -15,6 +15,16 @@
 //   - An endpoint that is a path is in the implementation when a string
 //     constant of that code is the path, or ends with a space and the path, as
 //     a pattern of http.ServeMux does.
+//   - A statement, a type, and an operator are in the implementation when
+//     code outside the parser uses an identifier of the parser for it: the
+//     constant of the kind of a statement or the type of its node, the
+//     constant of the kind of a type, and the constant of an operator or the
+//     type of the node that an operator makes. The parser itself does not
+//     count, because a statement that the parser accepts and nothing runs is
+//     not in the implementation.
+//   - A value of a field of the metadata is in the implementation when one
+//     call gets both the generated identifier of the field and the value as
+//     a string constant, as a call that makes the field of an error does.
 //   - A bound, such as a limit, and an invariant have no identifier in the
 //     code. A passing test of a value beyond the bound shows that the code
 //     enforces the bound. A passing check of an invariant shows that the code
@@ -102,7 +112,7 @@ func (in Input) Judge() []string {
 		}
 		// No code uses an exit code that the Go runtime sets.
 		if !in.Impl.used[k] && !slices.Contains(it.Attrs, lists.GoRuntime) {
-			out = append(out, fmt.Sprintf("%s: is not in the implementation: no non-generated code under cmd/ or internal/ uses it", at))
+			out = append(out, fmt.Sprintf("%s: is not in the implementation: %s", at, notUsed(k)))
 		}
 		if !in.covered(k) {
 			out = append(out, fmt.Sprintf("%s: no conformance test that passed wrote the log line %q", at, coversPrefix+k.Kind+" "+k.Name))
@@ -116,6 +126,19 @@ func (in Input) Judge() []string {
 		}
 	}
 	return append(out, in.Impl.Reverse...)
+}
+
+// notUsed says what the check did not find in the code for an item that
+// the implementation does not have.
+func notUsed(k Key) string {
+	switch k.Kind {
+	case "statement", "type", "operator":
+		return "no non-generated code under cmd/ or internal/ outside the parser uses the identifier of the parser for it"
+	case "metadata_value":
+		field, value, _ := strings.Cut(k.Name, "=")
+		return fmt.Sprintf("no call of non-generated code under cmd/ or internal/ gets both the generated identifier of the field %s and the constant %q", field, value)
+	}
+	return "no non-generated code under cmd/ or internal/ uses it"
 }
 
 // covered tells whether a passing test covers the item. A test covers a

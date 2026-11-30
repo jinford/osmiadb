@@ -408,8 +408,8 @@ func TestCoverageChecksOnlyTheItemsOfTheMilestone(t *testing.T) {
 func TestCoverageFailsOnAProblem(t *testing.T) {
 	scope, results := coverageFiles(t, `
 [[item]]
-kind = "statement"
-name = "SELECT"
+kind = "view"
+name = "system.server"
 milestone = 1
 
 [[item]]
@@ -420,7 +420,7 @@ milestone = 1
 	r := coverageOf(scope, results)
 	for _, want := range []string{
 		"specaudit: the scope names reason NOT_IN_A_LIST, and no list has that item\n",
-		`statement SELECT: the check cannot find an item of the kind "statement" in the implementation`,
+		`view system.server: the check cannot find an item of the kind "view" in the implementation`,
 		"specaudit: github.com/osmiadb/osmia/test/conformance.TestA covers reason MADE_UP, and no list has that item\n",
 		"specaudit: the list items do not pass the coverage check of milestone 1: 3 problems\n",
 	} {
