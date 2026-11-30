@@ -45,10 +45,13 @@
 | --- | --- | --- |
 | 確定済みのデータを、正しく読めなかった。チェックサムの不一致、読み取りの I/O エラー、知らない種類の効果（[アップグレード](operations.ja.md#アップグレード)）である | `data_corrupted` | 同じ場所を読むと、また止まる。復旧が要る（[止まり続けるときの復旧](#止まり続けるときの復旧)） |
 | 書き込みを、ディスクに確定できなかった。`fsync` の失敗と、書き込みの I/O エラーである（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | `write_failed` | WAL から、状態を作り直す。ディスクの障害が続いていれば、また止まる |
+| 書き込みか `fsync` が、時間内に返らなかった（[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)） | `write_stalled` | WAL から、状態を作り直す。ディスクが止まったままなら、また止まる |
 | DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる |
 | 監査イベントの行を、書けなかった（[ログを書けなかったとき](#ログを書けなかったとき)） | `audit_write_failed` | そのまま動く。ログの出力先の障害が続いていれば、次の監査イベントで、また止まる |
+| 高可用性構成で、自分の状態の要約が、正しい要約と違った。または、過半数で一致する要約がなかった（[状態の照合](high-availability.ja.md#状態の照合)） | `state_diverged` | 起動しない。データディレクトリは、原因を調べるために、そのまま残る。復旧が要る（[止まり続けるときの復旧](#止まり続けるときの復旧)） |
 
 * 止める前に、理由を `error` のログに 1 行出す。その行は、上の表の `event` を持つ。
+* その行を書くのを待つのは、5 秒までである。5 秒たっても書き終わらない場合と、書くのに失敗した場合は、その行なしで、終了コード `4` で止まる。理由：止めることはデータを守り、行は運用者を助けるだけである。そのため、ログの出力先が止まっても、プロセスは止まる。運用者は、行を失ったことを、終了コードで知る。
 * 止まった時点で進行中のリクエストは、接続が切れて終わる。コミットを送った後だった場合は、結果が分からない。公式 SDK は、冪等キーで結果を確かめてから、やり直す（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。
 * 成功を返したトランザクションの効果は、再起動の後も残る。
 * サーバーは、自分を再起動する仕組みを持たない。再起動は、プロセスを管理する仕組み（systemd や Kubernetes など）が行う。
@@ -68,13 +71,16 @@
 <!-- defgen begin: defs/serverexitcodes.txtpb -->
 | 終了コード | 意味 |
 | --- | --- |
-| `0` | The server stopped because it was told to stop (`SIGTERM`) |
+| `0` | The server stopped because it was told to stop (`SIGTERM` or `SIGINT`) |
 | `1` | The server stopped itself for one of the reasons in the table of the cases where it stops |
-| `2` | The server did not start, because of an error in the settings or in a condition for starting |
+| `2` | The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT` |
+| `3` | The server did not start, because of an error in the settings or in a condition for starting |
+| `4` | The server stopped itself for one of the reasons in the table of the cases where it stops, and did not write the line of the reason |
 <!-- defgen end: defs/serverexitcodes.txtpb -->
 
-* 終了コード `1` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
+* 終了コード `1` と `4` で止まる理由は、[プロセスを止める場合](#プロセスを止める場合)の表にあるものである。
 * 起動しなかった場合も、理由を `error` のログに 1 行出す。
+* 終了コード `2` は、Go のランタイムだけが使う。サーバーと CLI は、他の場合に `2` を使わない（[安全規則と終了コード](cli.ja.md#安全規則と終了コード)）。理由：監視の仕組みが、終了コードだけで、設定の誤りとランタイムのクラッシュを見分けられるようにするためである。
 
 ### 止まり続けるときの復旧
 
@@ -82,7 +88,10 @@
 | --- | --- | --- |
 | データの破損 | 単一ノード | バックアップから、新しいディレクトリへ復元して、起動する（[バックアップと復元](operations.ja.md#バックアップと復元)）。失うのは、まだ送れていなかった WAL の分である |
 | データの破損 | 高可用性構成 | 止まったノードを外し、空のディレクトリで起動した新しいノードを足す（[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)）。データは失わない |
+| 状態の不一致 | 高可用性構成 | データの破損と同じである。止まったノードのデータディレクトリは、原因を調べるまで残しておける |
 | DB の不具合 | どちらも | 不具合を直したリリースへ上げる |
+
+* 状態の照合で、すべてのノードが止まった場合は、バックアップから、新しいディレクトリへ復元する（[過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧)）。止まったノードのデータからは、どれが正しいかが分からないためである。
 
 * バックアップを設定していない単一ノードでは、破損したデータを戻す手段がない。破損していない部分を読み出す手段も、持たない。単一ノードの永続性は、ディスクの故障までは保証しない（[原子性・分離性・永続性](../guarantees.ja.md#原子性分離性永続性)）。
 * 破損したデータを、自動で読み飛ばしたり、直したりしない。
@@ -153,6 +162,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 * ログの行を書けなかった場合は、動き続ける。書けなかった行の数を、`osmia_log_write_failures_total` で数える（[監視指標](operations.ja.md#監視指標)）。止めると、運用者のログの経路の障害で、DB が使えなくなるためである。
 * 監査イベントの行を書けなかった場合は、例外で、終了コード `1` で止まる（[プロセスを止める場合](#プロセスを止める場合)）。監査イベントは、失ってはならないためである。
+* プロセスを止める前の行を、書けなかった場合と、時間内に書き終わらなかった場合は、[プロセスを止める場合](#プロセスを止める場合)にある。
 
 ### レベル
 
@@ -178,13 +188,14 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `event` | レベル | `message` | 出すとき | フィールド |
 | --- | --- | --- | --- | --- |
 | `server_started` | `info` | `server started` | The server started and began to accept requests | `version` (string), `address` (string; the address on which the server listens; when `--listen` has the port 0, it has the port that the operating system chose), `settings` (object) |
-| `server_stopping` | `info` | `server stopping` | The server received `SIGTERM` and began to stop | — |
+| `server_stopping` | `info` | `server stopping` | The server received `SIGTERM` or `SIGINT` and began to stop | — |
 | `server_stopped` | `info` | `server stopped` | The server finished stopping. After this line, the process ends with the exit code `0` | — |
 | `startup_failed` | `error` | `server did not start` | The server did not start, because of an error in the settings or in a condition of the startup | `error` (string; the reason why the server did not start) |
 | `in_memory_mode` | `warn` | `server runs in memory and does not persist data` | The server started with `--in-memory` | — |
 | `admin_token_created` | `info` | `first admin token created` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
 | `data_corrupted` | `error` | `committed data could not be read correctly` | The server could not read committed data correctly. After this line, the server stops | `error` (string; what failed, where, and why) |
 | `write_failed` | `error` | `write could not be made durable` | The server could not make a write durable on the disk. After this line, the server stops | `error` (string; what failed, where, and why) |
+| `write_stalled` | `error` | `write or sync did not return` | A write or an `fsync` on the disk did not return within the time limit. After this line, the server stops | `error` (string; the call, the file, and the time limit) |
 | `bug_detected` | `error` | `defect in the database detected` | The server found a defect in the DB. After this line, the server stops | `error` (string; the details of the defect) |
 | `audit_write_failed` | `error` | `audit line could not be written` | The server could not write an audit line. After this line, the server stops | — |
 | `internal_error` | `error` | `internal error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string), `error` (string; the details of the defect) |
@@ -194,6 +205,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `writes_resumed` | `info` | `writes resumed` | The server resumed writes | `disk_free_bytes` (unsigned integer), `disk_write_stop_bytes` (unsigned integer) |
 | `backup_failing` | `warn` | `backup is failing` | Sending the backup began to fail | `backup_pending_wal_bytes` (unsigned integer) |
 | `backup_recovered` | `info` | `backup recovered` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
+| `backup_destination_in_use` | `error` | `backup destination is used by another database` | The marker file at the backup destination holds the ID of another DB. The server sends nothing to the destination. It does not start again with the same destination | `database_id` (string; the ID of the DB of this server), `destination_database_id` (string; the ID of the DB in the marker file of the destination) |
 | `jwks_fetch_failing` | `warn` | `fetching JWKS is failing` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
 | `jwks_fetch_recovered` | `info` | `fetching JWKS recovered` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
 | `leader_changed` | `info` | `leader changed` | The leader changed | `node_id` (string; the new leader) |
@@ -201,6 +213,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `member_removed` | `info` | `member removed` | A node was removed from the configuration | `node_id` (string) |
 | `node_unreachable` | `warn` | `node unreachable` | The server can no longer communicate with another node | `node_id` (string) |
 | `node_reachable` | `info` | `node reachable` | The server can communicate with the other node again | `node_id` (string) |
+| `state_diverged` | `error` | `state differs between nodes` | In a high availability configuration, the state digest of this node differs from the digest that a majority of the nodes reported, or no digest has a majority. After this line, the server stops, and it does not start again from the same data directory | `error` (string; the position of the comparison, and the digest that each node reported) |
 | `upgrade_finalized` | `info` | `upgrade finalized` | The server switched to the new disk format | `format_version` (unsigned integer), `feature_level` (unsigned integer) |
 | `job_state_changed` | `info` | `job state changed` | The state of a job changed, except when the job became `FAILED` | `job_id` (string), `kind` (string), `state` (string) |
 | `job_failed` | `warn` | `job failed` | A job became `FAILED` | `job_id` (string), `kind` (string) |

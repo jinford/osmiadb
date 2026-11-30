@@ -39,6 +39,7 @@ func readExitCodes(root fs.FS, p string, files *protoregistry.Files) (source, er
 	cf, err := checkFields(listFields[0].Message(),
 		fieldSpec{"uint32 code", "code", protoreflect.Uint32Kind, false},
 		fieldSpec{"string meaning", "meaning", protoreflect.StringKind, false},
+		fieldSpec{"bool go_runtime", "go_runtime", protoreflect.BoolKind, false},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)

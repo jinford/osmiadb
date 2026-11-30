@@ -75,7 +75,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 
 * まだ作っていない機能を使うリクエストは、gRPC の `UNIMPLEMENTED` で断る。`reason` は付けない。黙って無視しない。別の動きも、しない。
 * まだ作っていない機能の設定を渡した場合は、起動しない。既定値と同じ値を渡した場合も、渡したとする（例：`--auth=false`）。
-* ディスク上のストレージをまだ作っていない版は、`--in-memory` なしでは起動しない。終了コードは `2` である（[終了コード](design/errors-and-logs.ja.md#終了コード)）。
+* ディスク上のストレージをまだ作っていない版は、`--in-memory` なしでは起動しない。終了コードは `3` である（[終了コード](design/errors-and-logs.ja.md#終了コード)）。
 * `UNIMPLEMENTED` は、途中の版だけが返す。断ることは、完了の条件にしない。[Milestone 28](#milestone-28全体の検証) で、これを返す場所が残っていないことを確かめる。
 * 認証を作る Milestone（[Milestone 12](#milestone-12認証と権限)）まで、`localhost` 以外では待ち受けない（[既定値を有用かつ安全にする](principles.ja.md#既定値を有用かつ安全にする)）。
 * 最初のリリースは、[Milestone 24](#milestone-24バージョンとアップグレード) の後に出す。ディスク上のデータの自動の移行を、最初のリリースから守るためである（[互換性](design/operations.ja.md#互換性)）。
@@ -145,6 +145,9 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 名前 | 口 | 内容 |
 | --- | --- | --- |
 | `stop_wait` | clock_fault | The wait for the requests in progress after `SIGTERM` passes its limit at once |
+| `stop_line` | clock_fault | The limit of the time for which a stop waits for the write of its log line passes at once |
+| `disk_stall` | clock_fault | The limit of a write or a sync on the disk passes at once |
+| `stall` | disk_fault | Each sync on the disk blocks for ever, as on a disk that stalls |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |
 | `internal_error` | defect | Each request fails with an `INTERNAL` error, as a defect in a handler would |
 | `error_at_size_limit` | defect | Each request fails with an error whose message and metadata have exactly the largest size |
@@ -332,7 +335,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 停止の照合 | 止めると定めた障害を注入した後に、プロセスが止まること、終了コード、ログの `event` を確かめる。再起動の後に、他の照合が通ることを確かめる | EL-3 |
 | 出力の照合 | すべてのエラーとログを調べる。秘密とデータの値には、目印になる値を使い、それが出力に現れないことを確かめる | EL-1、EL-2、EL-4 |
 
-* 状態の要約は、スナップショットが含むすべての状態から計算する値である。2 つの状態が同じであれば、同じ値になる。
+* 状態の要約は、[バックアップ・復旧・スナップショット統一](design/architecture.ja.md#バックアップ復旧スナップショット統一)にある。
 
 合格の基準は、次のとおりである。
 
@@ -996,6 +999,7 @@ Log Layer を、Raft に差し替える。エンジンの本体は、変えな�
 * リーダーだけが行う、バックアップの送信（[バックアップとアップグレード](design/high-availability.ja.md#バックアップとアップグレード)）。
 * 公式 SDK の、リーダーへの切り替え（[接続・認証・機能レベル](design/sdk.ja.md#接続認証機能レベル)）。
 * クラスタの状態（[`system.cluster`](design/system-views.ja.md#systemcluster)）。
+* ノードの状態の照合（[状態の照合](design/high-availability.ja.md#状態の照合)）。
 
 **完了の条件**
 

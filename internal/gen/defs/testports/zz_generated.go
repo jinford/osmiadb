@@ -57,12 +57,15 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
+	return []Item{StopWait, StopLine, DiskStall, Stall, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
 }
 
 // The items of the list, in the order of the list.
 var (
 	StopWait                  = Item{f: fields{Name: "stop_wait", Port: PortClockFault, Description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"}}
+	StopLine                  = Item{f: fields{Name: "stop_line", Port: PortClockFault, Description: "The limit of the time for which a stop waits for the write of its log line passes at once"}}
+	DiskStall                 = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
+	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks for ever, as on a disk that stalls"}}
 	ServeTwice                = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}
 	InternalError             = Item{f: fields{Name: "internal_error", Port: PortDefect, Description: "Each request fails with an `INTERNAL` error, as a defect in a handler would"}}
 	ErrorAtSizeLimit          = Item{f: fields{Name: "error_at_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have exactly the largest size"}}

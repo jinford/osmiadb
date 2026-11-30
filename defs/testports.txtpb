@@ -7,6 +7,21 @@ names {
   description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"
 }
 names {
+  name: "stop_line"
+  port: PORT_CLOCK_FAULT
+  description: "The limit of the time for which a stop waits for the write of its log line passes at once"
+}
+names {
+  name: "disk_stall"
+  port: PORT_CLOCK_FAULT
+  description: "The limit of a write or a sync on the disk passes at once"
+}
+names {
+  name: "stall"
+  port: PORT_DISK_FAULT
+  description: "Each sync on the disk blocks for ever, as on a disk that stalls"
+}
+names {
   name: "serve_twice"
   port: PORT_DEFECT
   description: "The server begins to serve a second time after it began to serve"

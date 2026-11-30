@@ -17,4 +17,7 @@ message ServerExitCode {
   uint32 code = 1;
   // When the server exits with this code.
   string meaning = 2;
+  // The Go runtime, and no code of the server, ends the process with this
+  // code.
+  bool go_runtime = 3;
 }
