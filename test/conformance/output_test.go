@@ -251,12 +251,7 @@ func TestOutputCheckOfEveryTest(t *testing.T) {
 func TestRunnerOutputCheckReportsViolations(t *testing.T) {
 	defined := definedEvents(t)
 	// line decodes text as the runner decodes each line that a process writes.
-	line := func(text string) outputLine {
-		var p process
-		var lines []outputLine
-		p.addLine(&lines, []byte(text))
-		return lines[0]
-	}
+	line := func(text string) outputLine { return decodeLine([]byte(text)) }
 	started := `{"time":"2026-11-30T01:23:45Z","level":"info","event":"server_started","message":"server started"}`
 	cases := []struct {
 		name   string

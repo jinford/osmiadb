@@ -1,7 +1,7 @@
 package conformance
 
 import (
-	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -161,33 +161,21 @@ func checkLogLine(t *testing.T, defined map[string]logEvent, l outputLine) {
 	}
 }
 
-// awaitLogLines returns the log lines of p once n of them match, or fails
-// the test when p exits first.
+// awaitLogLines returns the log lines of p that match, once n of them match.
+// It fails the test when p exits and fewer than n of its log lines match.
 func awaitLogLines(t *testing.T, p *process, n int, match func(outputLine) bool) []outputLine {
 	t.Helper()
-	for {
-		lines := p.logLines()
-		var got []outputLine
+	var got []outputLine
+	p.await(t, fmt.Sprintf("%d matching log lines", n), func(lines []outputLine) bool {
+		got = nil
 		for _, l := range lines {
 			if match(l) {
 				got = append(got, l)
 			}
 		}
-		if len(got) >= n {
-			return got
-		}
-		pause, cancel := context.WithTimeout(t.Context(), retryPause)
-		select {
-		case <-p.exited:
-			cancel()
-			t.Fatalf("osmia exited before it wrote %d matching log lines: %q", n, lines)
-		case <-pause.Done():
-			cancel()
-		}
-		if t.Context().Err() != nil {
-			t.Fatalf("osmia did not write %d matching log lines: %q", n, lines)
-		}
-	}
+		return len(got) >= n
+	})
+	return got
 }
 
 // eventLine reports whether l is a line of the event name.
