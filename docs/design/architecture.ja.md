@@ -162,6 +162,7 @@ Go の型検査では防げない誤りを抑えるため、CI の静的解析�
 * 時計の抽象を通さない時刻の取得と待ち（`time.Now`、`time.Since`、`time.Until`、`time.After`、`time.AfterFunc`、`time.NewTimer`、`time.NewTicker`、`time.Tick`、`time.Sleep`）と、`fmt.Print*` を禁止する（`forbidigo`）。`time.Time` と `time.Duration` の型は使ってよい。
 * `internal/statemachine` で、UUID の生成（`uuid.New*`）を禁止する（`forbidigo`）。生成はリーダーの前処理で行う。
 * `internal/statemachine` で、`map` の巡回順に依存する処理、goroutine の起動、`select` を禁止する。`map` を巡回するときは、キーを並べ替えてから巡回する。Go の `map` の巡回順と `select` の選択は実行ごとに変わり、`golangci-lint` の既存の検査では防げないため、自作の analyzer（`tools/detcheck`）で検査する。
+* エラーとログを組み立てる呼び出し（`dberr.New`、`dberr.Field`、`logging` の `Debug`、生成した `event` の関数）で、`message` を定数に限り、引数を定数と整数・浮動小数点数・真偽値の型に限る（自作の analyzer `tools/msgcheck`）。データの値が入らないことを、テストが通らない経路も含めて確かめるためである（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。名前など書いてよい値を渡す場所には、理由を添えた印（`//msgcheck:allow`）を付ける。
 * パッケージの依存方向は、自作の検査（`tools/archcheck`）で強制する。`go list -deps` の結果を、[ディレクトリ構成](#ディレクトリ構成)の依存方向と照合する。`depguard` は許可と禁止の一覧であり、層の方向を表しにくいためである。
 
 ### 主要な部品
@@ -307,9 +308,24 @@ osmiadb/
 
 * 公開 `osmia.v1` の生成コードは、`api/go` の 1 か所だけに置く。サーバーと `sdk/go` は、どちらも `api/go` に依存する。同じ proto の型を 2 か所に生成すると、両方を読み込むプロセス（検証ハーネスなど）で、型の登録が衝突して起動に失敗するためである。
 * `sdk/go` は独立した `go.mod` とし、利用者のアプリへサーバー側の依存を引き込まない。開発中は `go.work` で 3 つのモジュールを束ね、`replace` は使わない。リリースでは、`api/go` を先にタグ付けし、本体と `sdk/go` はそのタグを参照する。
-* `internal/` の依存方向は、次のとおりとする。`tools/archcheck` で強制する。
-  * `server` / `cli` → `engine` / `backup` / `config` → `loglayer` / `statemachine` → `storage` → `types` / `vfs`
-  * `engine` は、`sql` と `cron` を使う。`sql` と `cron` は、`types` と `tzdata` を使う。
-  * `statemachine` は、`sql`、`engine`、`loglayer` を使わない。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。
-  * `vfs`、`clock`、`dberr`、`logging`、`metrics`、`tzdata` は、どの層からも使える。これらは、`internal/` の他のパッケージを使わない。
-  * `testctl` は、`osmiatest` のビルドタグを付けたファイルからだけ使う。
+* `internal/` の依存方向は、次の表のとおりとする。`tools/archcheck` は、`go list -deps` の結果をこの表と照合し、表に合わない依存があると失敗する。照合するのは、テストのファイルを除くコードである。通常のビルドと `osmiatest` のビルドの両方を照合する。
+  * パッケージは、自分より番号の大きい層のパッケージだけを使う。同じ層のパッケージどうしは、互いに使わない。
+  * 表のパッケージの下にあるパッケージ（例：`loglayer/wal`）は、そのパッケージと同じ層に属する。同じパッケージの下にあるパッケージどうしは、互いに使える。
+  * 層が「テスト」のパッケージは、テストのファイルからだけ使う。
+  * 表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。
+  * `statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。
+  * 番号が 8 以上の層のパッケージは、どの層からも使える。
+
+| 層 | パッケージ |
+| --- | --- |
+| 1 | `server`、`cli` |
+| 2 | `engine`、`backup`、`config`、`halt` |
+| 3 | `sql`、`cron` |
+| 4 | `loglayer` |
+| 5 | `statemachine` |
+| 6 | `storage` |
+| 7 | `types` |
+| 8 | `dberr`、`logging`、`metrics` |
+| 9 | `clock` |
+| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen` |
+| テスト | `testworkers`、`leakcheck` |

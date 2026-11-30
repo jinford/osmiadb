@@ -45,6 +45,7 @@ func (s *testService) AdvanceClock(_ context.Context, req *osmiav1.AdvanceClockR
 	}
 	now, err := s.clock.Advance(d)
 	if err != nil {
+		//msgcheck:allow the error of the virtual clock names only durations
 		return nil, dberr.New(reasons.InvalidValue, err.Error())
 	}
 	return &osmiav1.AdvanceClockResponse{Now: timestamppb.New(now)}, nil

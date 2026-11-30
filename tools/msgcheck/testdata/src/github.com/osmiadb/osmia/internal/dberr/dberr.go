@@ -1,0 +1,10 @@
+// Package dberr is a stub of the package of the errors of the server.
+package dberr
+
+type Error struct{}
+
+type FieldValue struct{}
+
+func New(e int, message string, fields ...FieldValue) *Error { return nil }
+
+func Field(f int, v string) FieldValue { return FieldValue{} }

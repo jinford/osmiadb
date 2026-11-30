@@ -15,13 +15,15 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/osmiadb/osmia/internal/leakcheck"
 )
 
 // TestMain fails the run when the tests left a fault on, a defect on, or a
 // count of a scene. The state of the ports belongs to the process, so a test
 // that leaves it changed changes the result of the tests that run after it.
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := leakcheck.Run(m)
 	if left := stateLeft(); left != "" && code == 0 {
 		code = 1
 		if _, err := fmt.Fprintf(os.Stderr, "testport: a test left the state of the ports changed: %s\n", left); err != nil {

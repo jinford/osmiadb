@@ -312,6 +312,15 @@ message DeliveredMessage {
 ```
 <!-- defgen end: proto/osmia/v1/database_service.proto -->
 
+## `Query` の結果
+
+`Query` は、1 つのスナップショットを読み、行を分けて返す。
+
+* 行の後にエラーが届いた場合、それまでに届いた行は、そのスナップショットの結果の先頭の部分である。結果は、完全ではない。例は、`SNAPSHOT_EXPIRED`、`QUERY_KILLED`、後の行の評価のエラー、接続の切断である。
+* サーバーは、送った行を取り消せない。続きが要る場合は、アプリが、受け取った最後のキーから新しいクエリを始める。新しいクエリは、別のスナップショットを読む。
+* サーバーは、gRPC のフロー制御に従う。クライアントが読むのを止めると、サーバーは走査を止める。
+* 公式 SDK がやり直す時点は、[自動やり直しと冪等性](sdk.ja.md#自動やり直しと冪等性)にある。
+
 ## `tag`
 
 `tag` は、アプリのどの処理が送ったリクエストかを表す名前である（例：`checkout.create_order`）。文の統計と、実行中のクエリの一覧で、絞り込みと集計に使う（[文の統計](system-views.ja.md#文の統計)）。
@@ -416,9 +425,9 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `STREAM_FULL` | `RESOURCE_EXHAUSTED` | The stream reached its `max_size` | Does not retry |
 | `TENANT_QUOTA_EXCEEDED` | `RESOURCE_EXHAUSTED` | The tenant reached the `max_size_per_tenant` of the stream | Does not retry |
 | `DISK_FULL` | `RESOURCE_EXHAUSTED` | The disk does not have enough free space | Does not retry |
-| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction exceeded the limit | Does not retry |
+| `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction, or the record of the ranges that it read, exceeded the limit | Does not retry |
 | `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | The snapshot was held longer than the time that the server can hold a snapshot | Does not retry |
-| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, or an event exceeded its size limit | Does not retry |
+| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, an event, or the working memory of a statement exceeded its size limit | Does not retry |
 | — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
 | — | `CANCELLED` | The client canceled the request | Does not retry |
 | — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
@@ -461,11 +470,14 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION` |
 | `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
-| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event` | `SIZE_LIMIT_EXCEEDED` |
+| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory` | `SIZE_LIMIT_EXCEEDED` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
+| `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
 <!-- defgen end: defs/reasons.txtpb#metadata_fields -->
 
 * 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。
+* `sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。
+* `SQL_SYNTAX` の `message` は、位置にあるトークンの種類を書き、トークンの文字列は書かない（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。CLI と公式 SDK は、自分が持つ文の写しと `sqlOffset` から、位置を示す。
 * `ErrorInfo` の `domain` は、常に `osmiadb` とする。
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
 * 公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。
