@@ -71,14 +71,16 @@ func appendCommitted(t testing.TB, l loglayer.Log, entries ...[]byte) {
 var errPastTarget = errors.New("the entry is after the target of the run")
 
 // tracked is a Machine that the Log Layer runs. It records the snapshots
-// that it restores, tells when it reaches its target LSN, and refuses the
-// entries after the target.
+// that it restores, stops the run when it reaches its target LSN, and refuses
+// the entries after the target.
 type tracked struct {
 	m *statemachine.Machine
+	// stop ends the context of the run.
+	stop func()
 
 	mu       sync.Mutex
 	target   statemachine.LSN
-	reached  chan struct{}
+	reached  bool
 	restored []statemachine.LSN
 }
 
@@ -106,13 +108,13 @@ func (s *tracked) Apply(lsn statemachine.LSN, data []byte) error {
 	return nil
 }
 
-// check closes reached when the Machine reached the target.
+// check records that the Machine reached the target, and stops the run.
 func (s *tracked) check() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.reached != nil && s.m.AppliedLSN() >= s.target {
-		close(s.reached)
-		s.reached = nil
+	if !s.reached && s.m.AppliedLSN() >= s.target {
+		s.reached = true
+		s.stop()
 	}
 }
 
@@ -128,26 +130,29 @@ func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target statema
 }
 
 // tryRunTo is runTo that returns its error.
+//
+// It decides only after Run returned. Run can pass the entry after the target
+// before it sees the end of its context, and then it returns errPastTarget.
+// Whether the Machine reached the target tells that case from a Run that
+// stopped too early.
 func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, target statemachine.LSN) ([]statemachine.LSN, error) {
-	s := &tracked{m: m, target: target, reached: make(chan struct{})}
 	if m.AppliedLSN() >= target {
 		return nil, nil
 	}
-	reached := s.reached
 	ctx, cancel := context.WithTimeout(ctx, waitLimit)
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- l.Run(ctx, s) }()
-	select {
-	case <-reached:
-		cancel()
-		if err := <-done; !errors.Is(err, context.Canceled) && !errors.Is(err, errPastTarget) {
-			return nil, fmt.Errorf("Run returned after the state machine reached LSN %d: %w", target, err)
-		}
-	case err := <-done:
+	s := &tracked{m: m, stop: cancel, target: target}
+	err := l.Run(ctx, s)
+	s.mu.Lock()
+	reached, restored := s.reached, s.restored
+	s.mu.Unlock()
+	if !reached {
 		return nil, fmt.Errorf("Run returned before the state machine reached LSN %d; it has the entries up to LSN %d: %w", target, m.AppliedLSN(), err)
 	}
-	return s.restored, nil
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, errPastTarget) {
+		return nil, fmt.Errorf("Run returned after the state machine reached LSN %d: %w", target, err)
+	}
+	return restored, nil
 }
 
 // openMachine opens the Machine in dir on disk.
