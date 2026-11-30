@@ -98,18 +98,27 @@ func (l *Logger) Log(ctx context.Context, r events.Record) {
 	l.exit(serverexitcodes.Code1.Code())
 }
 
+// TryLog writes the line of the record r, which must not be an audit line,
+// and reports whether the line was written. It reports false for a line
+// below the minimum level.
+func (l *Logger) TryLog(ctx context.Context, r events.Record) bool {
+	attrs := append([]slog.Attr{slog.String(keyEvent, r.Event())}, r.Fields()...)
+	return l.write(ctx, r.Level(), r.Message(), attrs)
+}
+
 // Debug writes a line at the level debug. A line at this level has no event.
 // When ctx has a trace ID, the line gets it.
 func (l *Logger) Debug(ctx context.Context, msg string, attrs ...slog.Attr) {
 	l.write(ctx, slog.LevelDebug, msg, attrs)
 }
 
-// write writes one line, when its level is enabled.
-func (l *Logger) write(ctx context.Context, level slog.Level, msg string, attrs []slog.Attr) {
+// write writes one line, when its level is enabled. It reports whether it
+// wrote the line.
+func (l *Logger) write(ctx context.Context, level slog.Level, msg string, attrs []slog.Attr) bool {
 	if !l.h.Enabled(ctx, level) {
-		return
+		return false
 	}
-	l.handle(ctx, level, msg, attrs)
+	return l.handle(ctx, level, msg, attrs)
 }
 
 // handle writes one line at any level. It adds the trace ID of ctx when attrs

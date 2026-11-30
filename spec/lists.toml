@@ -377,6 +377,11 @@ milestone = 2
 
 [[item]]
 kind = 'event'
+name = 'write_stalled'
+milestone = 2
+
+[[item]]
+kind = 'event'
 name = 'bug_detected'
 milestone = 1
 
@@ -3096,6 +3101,16 @@ name = '2'
 milestone = 1
 
 [[item]]
+kind = 'server_exit_code'
+name = '3'
+milestone = 1
+
+[[item]]
+kind = 'server_exit_code'
+name = '4'
+milestone = 2
+
+[[item]]
 kind = 'cli_command'
 name = 'osmia sql'
 milestone = 5
@@ -3253,6 +3268,11 @@ milestone = 5
 [[item]]
 kind = 'cli_exit_code'
 name = '2'
+milestone = 5
+
+[[item]]
+kind = 'cli_exit_code'
+name = '3'
 milestone = 5
 
 [[item]]
