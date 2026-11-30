@@ -355,11 +355,10 @@ func (r *run) compileFold(e *syntax.Fold, sc *scope) (*expr, error) {
 	// The last step is the outermost operator of the chain, so its error
 	// comes first.
 	for i := len(e.Steps) - 1; i >= 0; i-- {
-		switch e.Steps[i].Op {
-		case syntax.OpAdd, syntax.OpSub:
-		case syntax.OpIndex:
+		switch op := e.Steps[i].Op; {
+		case op == syntax.OpIndex:
 			return nil, notBuilt("this server does not build arrays")
-		default:
+		case op != syntax.OpAdd && op != syntax.OpSub:
 			return nil, notBuilt(notBuiltBinary)
 		}
 	}
