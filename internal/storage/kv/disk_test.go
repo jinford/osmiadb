@@ -3,8 +3,10 @@
 package kv_test
 
 import (
+	"bytes"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,13 +58,29 @@ var errDisk = errors.New("the disk failed on purpose")
 
 // TestAFailedFlushBreaksTheStore makes the writes or the syncs of the disk
 // fail during a Flush. The Flush fails, and every later call returns the same
-// error, because the Store no longer knows what the disk holds.
+// error, because the Store no longer knows what the disk holds. The disk
+// fails only one operation: the Store does not try it again, because a second
+// try of a failed sync can succeed and still lose the data.
 func TestAFailedFlushBreaksTheStore(t *testing.T) {
-	for _, class := range []vfs.Class{vfs.ClassWrite, vfs.ClassSync} {
-		t.Run(string(class), func(t *testing.T) {
+	cases := []struct {
+		name  string
+		class vfs.Class
+		// file is in the paths of the operations that fail. An empty file
+		// is in every path.
+		file string
+	}{
+		{"a write", vfs.ClassWrite, ""},
+		{"a sync", vfs.ClassSync, ""},
+		{"a write of the MANIFEST", vfs.ClassWrite, "MANIFEST"},
+		{"a sync of the MANIFEST", vfs.ClassSync, "MANIFEST"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
 			var failing atomic.Bool
-			fsys := vfs.NewFault(vfs.NewMem(), func(c vfs.Class, _ string) error {
-				if failing.Load() && c == class {
+			var failed atomic.Int64
+			fsys := vfs.NewFault(vfs.NewMem(), func(class vfs.Class, path string) error {
+				if failing.Load() && class == c.class && strings.Contains(path, c.file) {
+					failed.Add(1)
 					return errDisk
 				}
 				return nil
@@ -91,7 +109,72 @@ func TestAFailedFlushBreaksTheStore(t *testing.T) {
 					t.Errorf("%s after the failed Flush returned %v, want %v", name, err, errDisk)
 				}
 			}
+			if n := failed.Load(); n != 1 {
+				t.Errorf("the disk failed %d operations, want 1: the Store tried the failed operation again", n)
+			}
 		})
+	}
+}
+
+// TestAWriteThatWaitsForAFailedFlushFails makes a Write wait for a flush, and
+// then makes the flush fail. The Write fails with the error of the flush. It
+// does not wait with no end for a flush that is not tried again.
+func TestAWriteThatWaitsForAFailedFlushFails(t *testing.T) {
+	release := make(chan struct{})
+	var failing atomic.Bool
+	fsys := vfs.NewFault(vfs.NewMem(), func(c vfs.Class, path string) error {
+		if failing.Load() && c == vfs.ClassWrite && strings.HasSuffix(path, ".sst") {
+			<-release
+			return errDisk
+		}
+		return nil
+	})
+	s, err := kv.Open(fsys, "kv")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() {
+		if err := s.Close(); !errors.Is(err, errDisk) {
+			t.Errorf("Close after the failed flush returned %v, want %v", err, errDisk)
+		}
+	}()
+	failing.Store(true)
+	// Pebble flushes a batch that is larger than half of its memory for
+	// writes on its own. The flush waits in the disk until release closes.
+	write(t, s, largeBatch(9<<20))
+	// Pebble has too much data to flush now, so it makes the next large
+	// batch wait for the flush.
+	stalled := writeStalls()
+	done := make(chan error, 1)
+	go func() { done <- s.Write(largeBatch(3 << 20)) }()
+	for writeStalls() == stalled {
+		runtime.Gosched()
+	}
+	close(release)
+	if err := <-done; !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+		t.Errorf("the Write that waited for the flush returned %v, want %v with the mark of a failed write", err, errDisk)
+	}
+}
+
+// largeBatch returns a batch of about size bytes.
+func largeBatch(size int) *kv.Batch {
+	var b kv.Batch
+	b.Set([]byte("large"), bytes.Repeat([]byte{'v'}, size))
+	return &b
+}
+
+// writeStalls returns the number of goroutines that wait in Pebble with a
+// write until Pebble has less data to flush. Pebble does not report the
+// wait, so writeStalls finds the function of the wait in the stacks of the
+// goroutines.
+func writeStalls() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return bytes.Count(buf[:n], []byte(").maybeInduceWriteStall("))
+		}
+		buf = make([]byte, 2*len(buf))
 	}
 }
 
@@ -128,5 +211,122 @@ func TestAFailedReadIsCorruptedData(t *testing.T) {
 	}()
 	if _, _, err := s.Get([]byte("a")); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
 		t.Errorf("Get returned %v, want %v with the mark of corrupted data", err, errDisk)
+	}
+}
+
+// TestAFailureOfTheDiskWhileTheStoreOpens makes one operation of the disk
+// fail while Open runs: each write, each sync, and each read of the open, one
+// at a time, on a new store and on a store with tables. The store fails with
+// the mark of a failed write after a failed write or sync, and with the mark
+// of corrupted data after a failed read. Pebble panics after some of these
+// failures, so the test also checks that nothing panics: a panic ends the
+// process without the line of the stop.
+func TestAFailureOfTheDiskWhileTheStoreOpens(t *testing.T) {
+	rec := vfs.NewRecording(vfs.NewMem())
+	s, err := kv.Open(rec, "kv")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	for i := range 3 {
+		var b kv.Batch
+		b.Set([]byte{byte(i)}, []byte("value"))
+		b.SetApplied([]byte{byte(i)})
+		write(t, s, &b)
+		if err := s.Flush(); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	disks := []struct {
+		name string
+		disk func(t *testing.T) *vfs.Mem
+	}{
+		{"a new store", func(*testing.T) *vfs.Mem { return vfs.NewMem() }},
+		{"a store with tables", func(t *testing.T) *vfs.Mem {
+			t.Helper()
+			disk, err := rec.Crash(len(rec.Ops()), vfs.KeepUnsynced)
+			if err != nil {
+				t.Fatalf("copy the disk: %v", err)
+			}
+			return disk
+		}},
+	}
+	classes := []struct {
+		class vfs.Class
+		mark  error
+	}{
+		{vfs.ClassWrite, diskerr.ErrWriteFailed},
+		{vfs.ClassSync, diskerr.ErrWriteFailed},
+		{vfs.ClassRead, diskerr.ErrDataCorrupted},
+	}
+	for _, d := range disks {
+		for _, c := range classes {
+			t.Run(d.name+"/"+string(c.class), func(t *testing.T) {
+				n := opsOfOpen(t, d.disk(t), c.class)
+				if n == 0 && c.class != vfs.ClassRead {
+					t.Fatalf("the open made no operation of the class %s", c.class)
+				}
+				for k := 1; k <= n; k++ {
+					failOpen(t, d.disk(t), c.class, k, c.mark)
+				}
+			})
+		}
+	}
+}
+
+// opsOfOpen returns the number of the operations of the class that Open makes
+// on disk. It does not count the lock of the directory: Lock fails when
+// another Store holds the directory, which is not a failure of the disk, as in
+// the WAL.
+func opsOfOpen(t *testing.T, disk *vfs.Mem, class vfs.Class) int {
+	t.Helper()
+	var opening atomic.Bool
+	var n atomic.Int64
+	fsys := vfs.NewFault(disk, func(c vfs.Class, path string) error {
+		if opening.Load() && c == class && filepath.Base(path) != "LOCK" {
+			n.Add(1)
+		}
+		return nil
+	})
+	opening.Store(true)
+	s, err := kv.Open(fsys, "kv")
+	opening.Store(false)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	return int(n.Load())
+}
+
+// failOpen makes the operation number k of the class fail while Open runs on
+// disk. Open fails with an error with mark, or the store fails with it when
+// it closes.
+func failOpen(t *testing.T, disk *vfs.Mem, class vfs.Class, k int, mark error) {
+	t.Helper()
+	var opening, failed atomic.Bool
+	var seen atomic.Int64
+	fsys := vfs.NewFault(disk, func(c vfs.Class, path string) error {
+		if opening.Load() && c == class && filepath.Base(path) != "LOCK" && seen.Add(1) == int64(k) {
+			failed.Store(true)
+			return errDisk
+		}
+		return nil
+	})
+	opening.Store(true)
+	s, err := kv.Open(fsys, "kv")
+	opening.Store(false)
+	if err == nil {
+		err = s.Close()
+	}
+	switch {
+	case !failed.Load():
+		// The open made fewer operations this time, so this one did not
+		// run.
+	case !errors.Is(err, errDisk) || !errors.Is(err, mark):
+		t.Errorf("with a failed %s number %d, the store returned %v, want an error with %v and %v", class, k, err, errDisk, mark)
 	}
 }
