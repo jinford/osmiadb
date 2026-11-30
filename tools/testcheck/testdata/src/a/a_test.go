@@ -3,6 +3,7 @@ package a
 import (
 	"context"
 	. "context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +12,31 @@ import (
 func TestGoroutine(t *testing.T) {
 	go func() {}()      // want `starts no goroutine`
 	go helper(nil, nil) // want `starts no goroutine`
+}
+
+// group has the methods of a WaitGroup.
+type group struct{ sync.WaitGroup }
+
+// other has a method Go that starts no goroutine.
+type other struct{}
+
+func (other) Go(f func()) { f() }
+
+func TestWaitGroupGo(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Go(func() {})    // want `starts no goroutine`
+	(&wg).Go(func() {}) // want `starts no goroutine`
+	start := wg.Go      // want `starts no goroutine`
+	start(func() {})
+	var g group
+	g.Go(func() {}) // want `starts no goroutine`
+	// The other methods of a WaitGroup start no goroutine.
+	wg.Add(1)
+	wg.Done()
+	wg.Wait()
+	g.Wait()
+	// Nor does a method Go of another type.
+	other{}.Go(func() {})
 }
 
 func TestSelect(t *testing.T) {
@@ -71,6 +97,9 @@ func TestBubble(t *testing.T) {
 		case <-done:
 		case <-ctx.Done():
 		}
+		var wg sync.WaitGroup
+		wg.Go(func() {})
+		wg.Wait()
 	})
 	// A function literal that is no argument of synctest.Test is no bubble.
 	func() {
@@ -84,6 +113,10 @@ func TestAllowed(t *testing.T) {
 	//testcheck:allow the call does not return until the test ends it
 	go func() {}()
 	go func() {}() //testcheck:allow the call does not return until the test ends it
+	var wg sync.WaitGroup
+	//testcheck:allow the callers of the test run at the same time
+	wg.Go(func() {})
+	wg.Go(func() {}) //testcheck:allow the callers of the test run at the same time
 	//testcheck:allow the test waits for a process outside the test
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()

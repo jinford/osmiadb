@@ -4,16 +4,16 @@
 // in _test.go, and every file of a package under test/. In test code,
 // testcheck reports:
 //
-//   - a go statement, because a wait that a test writes for a goroutine can
-//     decide from an old state,
+//   - a go statement and a use of sync.WaitGroup.Go, because a wait that a
+//     test writes for a goroutine can decide from an old state,
 //   - a select statement with two or more channel cases, because select
 //     picks among the ready cases at random,
 //   - a use of context.WithTimeout, context.WithDeadline, or one of their
 //     forms with a cause, because a test does not wait on real time.
 //
-// It does not report a go statement or a time limit in the function literal
-// that testing/synctest.Test runs. In that bubble, the test waits for its
-// goroutines without a race, and on virtual time.
+// It does not report a start of a goroutine or a time limit in the function
+// literal that testing/synctest.Test runs. In that bubble, the test waits for
+// its goroutines without a race, and on virtual time.
 //
 // A place that needs one of the three has a comment that begins with
 // //testcheck:allow and gives the reason. The comment is on the line above

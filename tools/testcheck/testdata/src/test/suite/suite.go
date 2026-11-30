@@ -3,12 +3,15 @@ package suite
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
 func wait(a, b chan int) {
 	go func() {}() // want `starts no goroutine`
-	select {       // want `no select with two or more channel cases`
+	var wg sync.WaitGroup
+	wg.Go(func() {}) // want `starts no goroutine`
+	select {         // want `no select with two or more channel cases`
 	case <-a:
 	case <-b:
 	}
