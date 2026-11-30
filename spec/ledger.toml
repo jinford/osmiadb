@@ -964,8 +964,8 @@ text = '理由：キーが Stream の名前を持つと、同じ名前で作り�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
-hash = 'ac24aa8092d9'
-text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義である。カタログのキーの種類は、`descriptor`、`name`、`id_counter` である。どれも、テナント ID の部分を持たない。'
+hash = '5f9874e31315'
+text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、`descriptor`、`name`、`id_counter`、`role`、`grant`、`token`、`issuer`、`token_hash` である。どれも、テナント ID の部分を持たない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1020,6 +1020,38 @@ kind = 'list_item'
 hash = '6d5fb1d0bedb'
 not_a_rule = 'reason'
 text = '理由：止めた状態は、再起動、リーダーの交代、復元の後も変わらない。カタログは、Table / State 層の状態なので、これを満たす。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '9ad7720006e8'
+later = 12
+text = 'ロール、権限、トークン、トークンの発行元は、カタログの一部である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'b21f06bf1e46'
+not_a_rule = 'reason'
+text = '理由：これらは、トランザクションの中の文で変わる。定義と同じキーの空間に置くと、`REVOKE` と、同じ権限を変える、または確かめる並行の文は、普通の競合の条件で競合する（競合の条件）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'e2a74595ccaf'
+later = 12
+text = 'DB が発行したトークンは、値のハッシュから、`token_hash` のキーで引く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'f281c5f99fa2'
+not_a_rule = 'reason'
+text = '理由：認証は、リクエストごとに行い、メモリにキャッシュする。キャッシュにないときは、リクエストが送った値から、トークンを引くキーが要る。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1089,8 +1121,8 @@ text = '理由：`DECIMAL` の全体の桁数を広げる変更を、テーブ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'f0db53e7d124'
-text = '名前空間、テーブル、列、索引、制約、Stream、Consumer は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
+hash = '34da6ee42c5f'
+text = '名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1104,8 +1136,8 @@ text = '理由：行は、値を列の ID の下に持つ。削除した列の�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'fa2cd4759524'
-text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer の ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
+hash = 'fdc2242aff77'
+text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'

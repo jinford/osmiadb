@@ -74,6 +74,11 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 | `id_counter` | `0a` | None | The highest object ID that the instance gave | The counter of the object IDs. The instance has one key of this kind |
 | `consumer_state` | `0b` | consumer ID, tenant ID (empty for state that belongs to no tenant), unspecified parts | One part of the state of the Consumer | The state of one Consumer: the positions of the events, the receipts, and the DLQ |
 | `stream_state` | `0c` | stream ID | The last scheduled time of the cron that the DB counted | The state of one Stream that the Table / State layer keeps |
+| `role` | `0d` | unspecified parts | The definition of the role | One role |
+| `grant` | `0e` | unspecified parts | The privileges or the role that the grant gives | One grant of privileges or of a role to a role |
+| `token` | `0f` | token ID | The definition of the token: its name, its role, its expiry, and the hash of its value | One token that the DB issued |
+| `issuer` | `10` | unspecified parts | The settings of the token issuer | One token issuer |
+| `token_hash` | `11` | hash of the value of a token | The token ID | The token that has the hash. Authentication uses it to find the token of the value that a request sends |
 <!-- defgen end: defs/keys.txtpb -->
 
 * Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
@@ -98,7 +103,7 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 
 ### カタログ
 
-* カタログは、名前空間、テーブル、Stream、Consumer の定義である。カタログのキーの種類は、`descriptor`、`name`、`id_counter` である。どれも、テナント ID の部分を持たない。
+* カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、`descriptor`、`name`、`id_counter`、`role`、`grant`、`token`、`issuer`、`token_hash` である。どれも、テナント ID の部分を持たない。
   * 理由：カタログは、どのテナントにも属さない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。
 * 名前空間、テーブル、Stream、Consumer の定義は、`descriptor` のキーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。
   * 理由：DDL は、DML と混ぜたトランザクションで動く。DML は、読み書きするテーブルの定義を、自分のスナップショットで読む。定義を行と同じ KV のキーに置くと、定義の変更は、行の変更と同じエントリでコミットする。同じ定義を変える 2 つのトランザクションは、普通の競合の条件で競合する（[競合の条件](transactions.ja.md#競合の条件)）。特別な仕組みは要らない。
@@ -106,6 +111,10 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
   * 理由：名前を定義とは別のキーにすると、名前の変更は、小さな書き込み 1 つで済む。行と索引のエントリのキーは、名前ではなく ID を持つので、変わらない。テーブル、Stream、Consumer は、1 つの名前空間の中で、名前を共有する（[名前の一意性](objects.ja.md#名前の一意性)）。そのため、名前の種類は 1 つでよい。
 * Consumer の定義は、止めているかどうかを持つ（[一時停止](consumers.ja.md#一時停止)）。
   * 理由：止めた状態は、再起動、リーダーの交代、復元の後も変わらない。カタログは、Table / State 層の状態なので、これを満たす。
+* ロール、権限、トークン、トークンの発行元は、カタログの一部である。
+  * 理由：これらは、トランザクションの中の文で変わる。定義と同じキーの空間に置くと、`REVOKE` と、同じ権限を変える、または確かめる並行の文は、普通の競合の条件で競合する（[競合の条件](transactions.ja.md#競合の条件)）。
+* DB が発行したトークンは、値のハッシュから、`token_hash` のキーで引く。
+  * 理由：認証は、リクエストごとに行い、メモリにキャッシュする。キャッシュにないときは、リクエストが送った値から、トークンを引くキーが要る。
 
 ### キーの符号化の版
 
@@ -123,9 +132,9 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 
 ### ID の規則
 
-* 名前空間、テーブル、列、索引、制約、Stream、Consumer は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。
+* 名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。
   * 理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。索引、制約、テーブルの ID も、そのキーを回収するまでは、同じである。どの場合も、エラーにはならない。
-* テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer の ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。
+* テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。
   * 理由：次の ID を、使っている ID の最大に 1 を足して決めると、最後の列を削除した後に、その列の ID をもう一度与える。
 * これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。
 

@@ -103,3 +103,38 @@ kinds {
   value: "The last scheduled time of the cron that the DB counted"
   description: "The state of one Stream that the Table / State layer keeps"
 }
+kinds {
+  name: "role"
+  tag: "0d"
+  parts: "unspecified parts"
+  value: "The definition of the role"
+  description: "One role"
+}
+kinds {
+  name: "grant"
+  tag: "0e"
+  parts: "unspecified parts"
+  value: "The privileges or the role that the grant gives"
+  description: "One grant of privileges or of a role to a role"
+}
+kinds {
+  name: "token"
+  tag: "0f"
+  parts: "token ID"
+  value: "The definition of the token: its name, its role, its expiry, and the hash of its value"
+  description: "One token that the DB issued"
+}
+kinds {
+  name: "issuer"
+  tag: "10"
+  parts: "unspecified parts"
+  value: "The settings of the token issuer"
+  description: "One token issuer"
+}
+kinds {
+  name: "token_hash"
+  tag: "11"
+  parts: "hash of the value of a token"
+  value: "The token ID"
+  description: "The token that has the hash. Authentication uses it to find the token of the value that a request sends"
+}
