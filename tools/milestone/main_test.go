@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -478,139 +477,6 @@ func TestARunOfTheTestsReplacesTheResultsOfItsGroup(t *testing.T) {
 	}
 }
 
-// TestARunOfTheTestsWithoutACacheMarksItsResults runs the tests of a group
-// as untimed.
-func TestARunOfTheTestsWithoutACacheMarksItsResults(t *testing.T) {
-	t.Parallel()
-	r, _ := sampleRunner(t, sampleSteps())
-	r.untimed = true
-	if _, err := r.run(0, groupTestRelease); err != nil {
-		t.Fatalf("the run without a cache: %v", err)
-	}
-	if _, err := os.Stat(r.untimedFile(groupTestRelease)); err != nil {
-		t.Errorf("after a run of the tests without a cache, the results have no mark: %v", err)
-	}
-}
-
-// TestARunOfTheTestsWithACacheTakesTheMarkAway checks what a run of the
-// tests does with the mark before it starts its command: a run with a cache
-// removes the mark of an earlier run, and leaves a directory with no mark as
-// it is.
-func TestARunOfTheTestsWithACacheTakesTheMarkAway(t *testing.T) {
-	r, _ := sampleRunner(t, sampleSteps())
-	mark := r.untimedFile(groupTestRelease)
-	r.untimed = true
-	if err := r.markTimes(groupTestRelease); err != nil {
-		t.Fatalf("mark the results of a run without a cache: %v", err)
-	}
-	if _, err := os.Stat(mark); err != nil {
-		t.Fatalf("the results of a run without a cache have no mark: %v", err)
-	}
-	r.untimed = false
-	for range 2 {
-		if err := r.markTimes(groupTestRelease); err != nil {
-			t.Fatalf("mark the results of a run with a cache: %v", err)
-		}
-		if _, err := os.Stat(mark); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("after a run of the tests with a cache, Stat of the mark = %v, want that it does not exist", err)
-		}
-	}
-}
-
-// TestARunOfEveryStepRemovesTheMarksOfEarlierRuns leaves the mark of an
-// earlier run of a group that the run does not reach.
-func TestARunOfEveryStepRemovesTheMarksOfEarlierRuns(t *testing.T) {
-	t.Parallel()
-	r, _ := sampleRunner(t, sampleSteps())
-	mark := r.untimedFile(groupTestOnly)
-	if err := os.WriteFile(mark, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.run(0, ""); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if _, err := os.Stat(mark); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("after a run of every step, Stat of the mark of an earlier run = %v, want that it does not exist", err)
-	}
-}
-
-// TestTheTimesOfARunWithoutACacheDoNotCount gives the steps the results of
-// two runs. Both have a test that took 9 s. The results of one run are
-// marked as untimed, and the step does not get the time of its test.
-func TestTheTimesOfARunWithoutACacheDoNotCount(t *testing.T) {
-	const output = "a line with a tab\tand a quote \"\n"
-	results := func(test string) []byte {
-		return fmt.Appendf(nil, `{"Action":"output","Package":%q,"Test":%q,"Output":%q}`+"\n"+`{"Action":"pass","Package":%q,"Test":%q,"Elapsed":9}`+"\n",
-			samplePackage, test, output, samplePackage, test)
-	}
-	table := [][]step{{
-		{name: "tests of the release build", group: groupTestRelease, tests: &tests{}},
-		{name: "tests of the test-only build", group: groupTestOnly, tests: &tests{}},
-	}}
-	for _, tc := range []struct {
-		name string
-		// untimed holds the groups whose results are marked.
-		untimed []group
-		want    map[string]float64
-	}{
-		{"both runs had a cache", nil, map[string]float64{"TestOfRelease": 9, "TestOfTestOnly": 9}},
-		{"the run of the release build had no cache", []group{groupTestRelease}, map[string]float64{"TestOfRelease": 0, "TestOfTestOnly": 9}},
-		{"no run had a cache", []group{groupTestRelease, groupTestOnly}, map[string]float64{"TestOfRelease": 0, "TestOfTestOnly": 0}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r, _ := sampleRunner(t, table)
-			for g, test := range map[group]string{groupTestRelease: "TestOfRelease", groupTestOnly: "TestOfTestOnly"} {
-				if err := os.WriteFile(r.resultsFile(g), results(test), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, g := range tc.untimed {
-				if err := os.WriteFile(r.untimedFile(g), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			path, err := r.gather()
-			if err != nil {
-				t.Fatalf("gather: %v", err)
-			}
-			res, err := readTestResults(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for test, want := range tc.want {
-				id := testID{pkg: samplePackage, name: test}
-				if got := res.seconds[id]; got != want {
-					t.Errorf("the step gets %g s for %s, want %g s", got, test, want)
-				}
-				// The other fields of the events are the same.
-				if res.outcome[id] != "pass" || !slices.Equal(res.output[id], []string{output}) {
-					t.Errorf("the step gets the outcome %q and the output %q for %s, want pass and %q", res.outcome[id], res.output[id], test, output)
-				}
-			}
-			// The check of the slow tests reads these times.
-			err = notSlow(5, nil)(res)
-			if slow := len(tc.want) - len(tc.untimed); slow == 0 && err != nil {
-				t.Errorf("notSlow = %v, want nil, because no time counts", err)
-			} else if slow > 0 && (err == nil || len(strings.Split(err.Error(), "\n")) != slow) {
-				t.Errorf("notSlow = %v, want %d failures", err, slow)
-			}
-		})
-	}
-}
-
-func TestGatherFailsOnUntimedResultsThatAreNotEvents(t *testing.T) {
-	r, _ := sampleRunner(t, [][]step{{{name: "tests", group: groupTestRelease, tests: &tests{}}}})
-	if err := os.WriteFile(r.resultsFile(groupTestRelease), []byte("ok\tp\t0.1s\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(r.untimedFile(groupTestRelease), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.gather(); err == nil || !strings.Contains(err.Error(), "line 1 of the results is not a test event") {
-		t.Errorf("gather = %v, want an error that line 1 is not a test event", err)
-	}
-}
-
 func TestAStepThatReadsResultsFailsWithoutARunOfTheTests(t *testing.T) {
 	t.Parallel()
 	r, names := sampleRunner(t, sampleSteps())
@@ -696,7 +562,6 @@ func TestRunRefusesArgumentsThatItDoesNotTake(t *testing.T) {
 		{"a milestone that is not a number", []string{"one"}, `milestone "one" has no completion conditions`},
 		{"a milestone after the last one", []string{"99"}, `milestone "99" has no completion conditions`},
 		{"a group that does not exist", []string{"-group", "tests", "1"}, `"tests" is not a group of completion conditions; the groups are [static test-release test-osmiatest check completion]`},
-		{"a group that does not exist, after the flag of a run without a cache", []string{"-untimed", "-group", "tests", "1"}, `"tests" is not a group of completion conditions`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := run(tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {

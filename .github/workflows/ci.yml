@@ -84,15 +84,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/go
-        id: go
         with:
           kind: test-${{ matrix.build }}
       - name: Run the tests of the build
-        run: go run ./tools/milestone -group "test-${{ matrix.build }}" -results "$RUNNER_TEMP/results" $UNTIMED "$MILESTONE"
+        run: go run ./tools/milestone -group "test-${{ matrix.build }}" -results "$RUNNER_TEMP/results" "$MILESTONE"
         env:
-          # Without a cache, the packages build while the tests run, and the
-          # tests take longer. The job check then does not read their times.
-          UNTIMED: ${{ steps.go.outputs.cache-hit != 'true' && '-untimed' || '' }}
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
           OSMIA_RECOVERY_KEEP: ${{ runner.temp }}/recovery
       - name: Keep the results of the tests for the job check
@@ -226,15 +222,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/go
-        id: go
         with:
           kind: judge
       - name: Check every completion condition
-        run: go run ./tools/milestone $UNTIMED "$MILESTONE"
+        run: go run ./tools/milestone "$MILESTONE"
         env:
-          # Without a cache, the times of the tests do not count, as in the
-          # job test.
-          UNTIMED: ${{ steps.go.outputs.cache-hit != 'true' && '-untimed' || '' }}
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
           OSMIA_RECOVERY_KEEP: ${{ runner.temp }}/recovery
       - name: Keep the runs of the verification harness that found a violation
