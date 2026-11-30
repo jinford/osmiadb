@@ -962,6 +962,38 @@ text = '理由：キーが Stream の名前を持つと、同じ名前で作り�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'd92cb5b45cba'
+later = 9
+text = 'ユニーク制約のエントリのキーは、索引のエントリと同じく、行の主キーで終わる。そのため、制約の列に `NULL` を持つ行も、1 つのエントリを持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'd404019f713f'
+later = 9
+text = '一意性は、制約の列の値がどれも `NULL` でない行についてだけ確かめる。確かめることは、その値の範囲に、その行のエントリのほかにエントリがないことである。値の範囲は、タグ、テーブルの ID、制約の ID、テナント ID、制約の列の値で決まる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'c0927d1b78ba'
+not_a_rule = 'reason'
+text = '理由：`NULL` を持つ行は、特別な扱いのない 1 つのエントリになる。値の範囲の読み取りは、競合の判定に使う、読んだ範囲でもある（競合の条件）。そのため、同じ値の並行の挿入は、競合する。費用は、1 回のシークである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'de4a58423b73'
+not_a_rule = 'reason'
+text = '`NULL` を持つ行をユニーク制約のエントリに入れない設計は、とらない。索引の選び方は、`IS NULL` を等しい条件として数える。そのため、制約を使った読み取りが、`NULL` を持つ行を読み落とし、不変条件の TX-5 を破る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = '5f9874e31315'
@@ -15910,8 +15942,8 @@ text = '`UPDATE`、`DELETE` | `WHERE` で走査したキーの範囲'
 file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
-hash = '365805ae4db5'
-text = '`INSERT` | 主キーとユニーク制約のキー。そのキーがまだないことを読んだとみなす'
+hash = '3aa84d52a17f'
+text = '`INSERT` | 主キーのキーと、挿入する行の制約の列の値がどれも `NULL` でないユニーク制約の、その値の範囲（キーの種類）。そこにキーがまだないことを読んだとみなす'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'

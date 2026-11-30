@@ -28,8 +28,9 @@ kinds {
   parts: "constraint ID"
   parts: "tenant ID"
   parts: "constrained values"
-  value: "The primary key of the row"
-  description: "One entry of a unique constraint: the values of the constrained columns of one row"
+  parts: "primary key"
+  value: "Empty"
+  description: "One entry of a unique constraint: the values of the constrained columns of one row, and the primary key of the row"
 }
 kinds {
   name: "auto_increment"

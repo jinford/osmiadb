@@ -64,7 +64,7 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 | --- | --- | --- | --- | --- |
 | `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table |
 | `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty | One entry of an index: the values of the indexed columns of one row, and the primary key of the row |
-| `unique_entry` | `03` | table ID, constraint ID, tenant ID, constrained values | The primary key of the row | One entry of a unique constraint: the values of the constrained columns of one row |
+| `unique_entry` | `03` | table ID, constraint ID, tenant ID, constrained values, primary key | Empty | One entry of a unique constraint: the values of the constrained columns of one row, and the primary key of the row |
 | `auto_increment` | `04` | table ID, column ID, tenant ID | The counter of the column | The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant |
 | `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, and the first response | One idempotency key that a committed transaction recorded |
 | `job` | `06` | job ID | The statement, the state, and the progress of the job | One registered job |
@@ -100,6 +100,10 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
   * 理由：状態のキーが Consumer の名前を持つと、同じ名前で作り直した Consumer が、古い状態を読む。Consumer の ID を先頭に置くと、`DROP CONSUMER` が 1 つの範囲で済む。テナント ID を次に置くと、`PURGE TENANT` が 1 つの Consumer に 1 つの範囲で済む。テーブルのキーと同じ考え方である。
 * Stream の最後に数えた予定の時刻（[出す規則](streams.ja.md#出す規則)）は、`stream_state` のキーに、Stream の ID で持つ。
   * 理由：キーが Stream の名前を持つと、同じ名前で作り直した Stream が、古い Stream の時刻を引き継ぐ。CR-3 は、その Stream に `cron` を設定している間の予定の時刻を、1 回ずつ数える。古い時刻を引き継ぐと、新しい Stream が、古い Stream の予定の時刻を数える。
+* ユニーク制約のエントリのキーは、索引のエントリと同じく、行の主キーで終わる。そのため、制約の列に `NULL` を持つ行も、1 つのエントリを持つ。
+* 一意性は、制約の列の値がどれも `NULL` でない行についてだけ確かめる。確かめることは、その値の範囲に、その行のエントリのほかにエントリがないことである。値の範囲は、タグ、テーブルの ID、制約の ID、テナント ID、制約の列の値で決まる。
+  * 理由：`NULL` を持つ行は、特別な扱いのない 1 つのエントリになる。値の範囲の読み取りは、競合の判定に使う、読んだ範囲でもある（[競合の条件](transactions.ja.md#競合の条件)）。そのため、同じ値の並行の挿入は、競合する。費用は、1 回のシークである。
+  * `NULL` を持つ行をユニーク制約のエントリに入れない設計は、とらない。[索引の選び方](sql.ja.md#索引の選び方)は、`IS NULL` を等しい条件として数える。そのため、制約を使った読み取りが、`NULL` を持つ行を読み落とし、[不変条件](#不変条件)の TX-5 を破る。
 
 ### カタログ
 
