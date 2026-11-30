@@ -16,7 +16,6 @@ import (
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
-	"github.com/osmiadb/osmia/internal/version"
 )
 
 // pipeListener is a listener whose connections are pipes in memory. A
@@ -79,7 +78,7 @@ func TestServeAnswersNoRequestBeforeTheLineOfServerStarted(t *testing.T) {
 		}()
 		h, _, _ := testHalter()
 		d := Deps{Config: config.Config{Listen: "pipe"}, Logger: logging.New(logWrite, slog.LevelInfo), Clock: clock.Real{}, Halt: h}
-		reg, err := metrics.NewRegistry(version.String(), d.Logger.WriteFailures)
+		reg, err := metrics.NewRegistry(d.Logger.WriteFailures)
 		if err != nil {
 			t.Fatalf("make the registry of the metrics: %v", err)
 		}

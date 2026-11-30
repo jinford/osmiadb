@@ -3201,6 +3201,11 @@ name = 'osmia migrate validate'
 milestone = 23
 
 [[item]]
+kind = 'cli_command'
+name = 'osmia version'
+milestone = 5
+
+[[item]]
 kind = 'cli_flag'
 name = '--addr'
 milestone = 5

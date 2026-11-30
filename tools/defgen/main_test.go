@@ -994,7 +994,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 		},
 		{
 			name: "a metric with no description",
-			edit: metricEdit(`description: "Always 1"`, `description: ""`),
+			edit: metricEdit(`description: "Always 1. The labels describe the build of the binary"`, `description: ""`),
 			want: `defs/metrics.txtpb: item 1: the metric "osmia_build_info" has no description`,
 		},
 		{

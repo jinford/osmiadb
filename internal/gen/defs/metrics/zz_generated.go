@@ -81,7 +81,7 @@ func (v MetricNodes) String() string {
 
 // The items of the list, in the order of the list.
 var (
-	OsmiaBuildInfo                            = Item{f: fields{Name: "osmia_build_info", Type: MetricTypeGauge, Labels: []string{"version"}, Description: "Always 1", Nodes: MetricNodesAll}}
+	OsmiaBuildInfo                            = Item{f: fields{Name: "osmia_build_info", Type: MetricTypeGauge, Labels: []string{"version", "commit", "go_version"}, Description: "Always 1. The labels describe the build of the binary", Nodes: MetricNodesAll}}
 	OsmiaLogWriteFailuresTotal                = Item{f: fields{Name: "osmia_log_write_failures_total", Type: MetricTypeCounter, Labels: nil, Description: "The number of log lines that the server could not write", Nodes: MetricNodesAll}}
 	OsmiaDiskFreeBytes                        = Item{f: fields{Name: "osmia_disk_free_bytes", Type: MetricTypeGauge, Labels: nil, Description: "The free space of the data directory", Nodes: MetricNodesAll}}
 	OsmiaDiskWriteStopBytes                   = Item{f: fields{Name: "osmia_disk_write_stop_bytes", Type: MetricTypeGauge, Labels: nil, Description: "The threshold at which the server refuses writes", Nodes: MetricNodesAll}}

@@ -100,7 +100,7 @@
 <!-- defgen begin: defs/metrics.txtpb -->
 | 指標 | 種類 | ラベル | 内容 | 返すノード |
 | --- | --- | --- | --- | --- |
-| `osmia_build_info` | gauge | `version` | Always 1 | all |
+| `osmia_build_info` | gauge | `version`, `commit`, `go_version` | Always 1. The labels describe the build of the binary | all |
 | `osmia_log_write_failures_total` | counter | — | The number of log lines that the server could not write | all |
 | `osmia_disk_free_bytes` | gauge | — | The free space of the data directory | all |
 | `osmia_disk_write_stop_bytes` | gauge | — | The threshold at which the server refuses writes | all |
@@ -150,6 +150,7 @@
 | `process_max_fds` | gauge | — | The largest number of file descriptors that the process can open | all |
 <!-- defgen end: defs/metrics.txtpb -->
 
+* `osmia_build_info` のラベルは、[`osmia version`](cli.ja.md#osmia-version) の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。
 * `method` の値は、RPC の名前である（`ExecuteTx` など）。
 * `state`、`action`、`dead_letter_reason` の値は、システムビューと SQL での書き方と同じである。

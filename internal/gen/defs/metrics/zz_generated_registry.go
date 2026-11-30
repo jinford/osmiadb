@@ -64,7 +64,7 @@ type OsmiaBuildInfoMetric struct {
 // RegisterOsmiaBuildInfo registers the gauge osmia_build_info in r.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaBuildInfo() (*OsmiaBuildInfoMetric, error) {
-	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_build_info", Help: "Always 1"}, []string{"version"})
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_build_info", Help: "Always 1. The labels describe the build of the binary"}, []string{"version", "commit", "go_version"})
 	if err := r.reg.Register(v); err != nil {
 		return nil, err
 	}
@@ -72,7 +72,9 @@ func (r *Registry) RegisterOsmiaBuildInfo() (*OsmiaBuildInfoMetric, error) {
 }
 
 // Set sets the series with the labels to n.
-func (m *OsmiaBuildInfoMetric) Set(version string, n float64) { m.v.WithLabelValues(version).Set(n) }
+func (m *OsmiaBuildInfoMetric) Set(version, commit, goVersion string, n float64) {
+	m.v.WithLabelValues(version, commit, goVersion).Set(n)
+}
 
 // OsmiaLogWriteFailuresTotalMetric is the counter osmia_log_write_failures_total in a Registry.
 type OsmiaLogWriteFailuresTotalMetric struct {

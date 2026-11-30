@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"debug/buildinfo"
 	"io"
 	"maps"
 	"net/http"
@@ -155,9 +156,22 @@ func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
 					version, _ = l.fields["version"].(string)
 				}
 			}
+			// The Go toolchain records the commit and its own version in the
+			// binary. The test reads them from the file of the binary.
+			info, err := buildinfo.ReadFile(osmiaPath(t))
+			if err != nil {
+				t.Fatalf("read the build information of osmia: %v", err)
+			}
+			commit := "unknown"
+			for _, s := range info.Settings {
+				if s.Key == "vcs.revision" && s.Value != "" {
+					commit = s.Value
+				}
+			}
+			wantBuild := map[string]string{"version": version, "commit": commit, "go_version": info.GoVersion}
 			build := families["osmia_build_info"].GetMetric()
-			if len(build) != 1 || build[0].GetGauge().GetValue() != 1 || endpointsLabels(build[0])["version"] != version {
-				t.Errorf("osmia_build_info = %v, want one series with the value 1 and the version %q of server_started", build, version)
+			if len(build) != 1 || build[0].GetGauge().GetValue() != 1 || !maps.Equal(endpointsLabels(build[0]), wantBuild) {
+				t.Errorf("osmia_build_info = %v, want one series with the value 1 and the labels %v: the version of server_started, and the commit and the version of Go of the binary", build, wantBuild)
 			}
 			t.Logf("covers metric osmia_build_info")
 

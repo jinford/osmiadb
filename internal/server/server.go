@@ -18,7 +18,6 @@ import (
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
-	"github.com/osmiadb/osmia/internal/version"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -54,7 +53,7 @@ func Run(ctx context.Context, d Deps) error {
 	if err := checkLoopback(ctx, d.Config.Listen); err != nil {
 		return &StartupError{err}
 	}
-	reg, err := metrics.NewRegistry(version.String(), d.Logger.WriteFailures)
+	reg, err := metrics.NewRegistry(d.Logger.WriteFailures)
 	if err != nil {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}

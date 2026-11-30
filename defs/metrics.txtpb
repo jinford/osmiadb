@@ -5,7 +5,9 @@ metrics {
   name: "osmia_build_info"
   type: METRIC_TYPE_GAUGE
   labels: "version"
-  description: "Always 1"
+  labels: "commit"
+  labels: "go_version"
+  description: "Always 1. The labels describe the build of the binary"
   nodes: METRIC_NODES_ALL
 }
 metrics {

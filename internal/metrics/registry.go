@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
+	"github.com/osmiadb/osmia/internal/version"
 )
 
 // Registry holds the metrics that the server records. The generated package
@@ -21,15 +22,15 @@ type Registry struct {
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
-// version is the version of the build. logWriteFailures returns the number
+// logWriteFailures returns the number
 // of log lines that the server could not write.
-func NewRegistry(version string, logWriteFailures func() uint64) (*Registry, error) {
+func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	r := &Registry{reg: metrics.NewRegistry()}
 	build, err := r.reg.RegisterOsmiaBuildInfo()
 	if err != nil {
 		return nil, fmt.Errorf("register osmia_build_info: %w", err)
 	}
-	build.Set(version, 1)
+	build.Set(version.String(), version.Commit(), version.GoVersion(), 1)
 	if err := r.reg.RegisterOsmiaLogWriteFailuresTotalFunc(func() (float64, error) { return float64(logWriteFailures()), nil }); err != nil {
 		return nil, fmt.Errorf("register osmia_log_write_failures_total: %w", err)
 	}
