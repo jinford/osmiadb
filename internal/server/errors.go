@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -156,10 +157,15 @@ func toListed(ctx context.Context, err error) *dberr.Error {
 		return dberr.New(reasons.Cancelled, "the client canceled the request")
 	}
 	if re, ok := errors.AsType[*receiveError](err); ok {
-		if ce, ok := errors.AsType[*connect.Error](re); ok && ce.Code() == connect.CodeInvalidArgument {
-			// The message of ce can quote the request, so the error does not
-			// include it.
+		// The message of a receive error can quote the request, so the error
+		// does not include it.
+		switch ce, _ := errors.AsType[*connect.Error](re); {
+		case ce == nil:
+		case ce.Code() == connect.CodeInvalidArgument:
 			return dberr.New(reasons.InvalidRequest, "the request message cannot be decoded")
+		case ce.Code() == connect.CodeResourceExhausted:
+			return dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("the request message is larger than the limit of %d MiB", requestMaxBytes>>20),
+				dberr.Field(reasons.MetadataLimit, "request"))
 		}
 	}
 	return dberr.Internal(err)

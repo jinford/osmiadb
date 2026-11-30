@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -67,8 +68,10 @@ type Views struct {
 	mu sync.Mutex
 	// ready is true after the Machine published the first LSN.
 	ready bool
-	// published is the last LSN that the Machine published.
-	published LSN
+	// published is the last LSN that the Machine published, and leaderTime
+	// is the leader time of the entry at that LSN.
+	published  LSN
+	leaderTime time.Time
 	// replay is the LSN of the last entry whose writes the Table / State
 	// layer held when the Machine started.
 	replay LSN
@@ -93,12 +96,12 @@ var closedChan = func() chan struct{} {
 	return c
 }()
 
-// newViews returns the Views of a Machine on tables that starts at the LSN
-// start, while tables holds the writes of the entries up to written.
-func newViews(tables kv.Store, start, written LSN) *Views {
+// newViews returns the Views of a Machine on tables that starts at start,
+// while tables holds the writes of the entries up to written.
+func newViews(tables kv.Store, start Start, written LSN) *Views {
 	v := &Views{tables: tables, replay: written}
-	if start == written {
-		v.ready, v.published = true, start
+	if start.LSN == written {
+		v.ready, v.published, v.leaderTime = true, start.LSN, start.LeaderTime
 	}
 	return v
 }
@@ -171,12 +174,23 @@ func (v *Views) Applied() (LSN, error) {
 	return v.published, v.stopped
 }
 
-// publish publishes lsn, the LSN of the state that the Table / State layer
-// holds, and closes the channels of Wait up to lsn.
-func (v *Views) publish(lsn LSN) {
+// LeaderTime returns the leader time of the entry at the LSN that Applied
+// returns: the time that the next entry must not go back from. It returns
+// the zero time for the empty state, and before the Machine published an
+// LSN.
+func (v *Views) LeaderTime() time.Time {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.ready, v.published = true, lsn
+	return v.leaderTime
+}
+
+// publish publishes lsn, the LSN of the state that the Table / State layer
+// holds, with at, the leader time of the entry at lsn. It closes the channels
+// of Wait up to lsn.
+func (v *Views) publish(lsn LSN, at time.Time) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.ready, v.published, v.leaderTime = true, lsn, at
 	n := 0
 	for n < len(v.waiters) && v.waiters[n].lsn <= lsn {
 		close(v.waiters[n].done)

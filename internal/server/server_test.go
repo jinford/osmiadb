@@ -151,7 +151,7 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 
 		ln := newPipeListener()
 		st := newState(d)
-		hs := newHTTPServer(d, reg, st)
+		hs := newHTTPServer(d, reg, st, newDatabaseService(d))
 		served := make(chan error, 1)
 		go func() { served <- hs.Serve(ln) }()
 		for p, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusServiceUnavailable, "/leaderz": http.StatusServiceUnavailable} {

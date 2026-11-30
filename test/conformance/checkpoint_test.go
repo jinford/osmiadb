@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -19,21 +20,30 @@ const (
 	stateDir = "state"
 )
 
-// checkpointEntries returns n entries, each with one put and one event of a
-// stream.
+// checkpointEntries returns n entries. The first one starts the catalog, as
+// the first start of a server does, so a server that starts on them appends
+// no entry. Each other entry has one put and one event of a stream.
 func checkpointEntries(t *testing.T, n int) [][]byte {
 	t.Helper()
-	var out [][]byte
-	for i := range n {
+	effects, err := catalog.Bootstrap()
+	if err != nil {
+		t.Fatalf("the effects of the catalog: %v", err)
+	}
+	first, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: time.Unix(1_700_000_000, 0), Effects: effects})
+	if err != nil {
+		t.Fatalf("encode the entry of the catalog: %v", err)
+	}
+	out := [][]byte{first}
+	for i := range n - 1 {
 		data, err := statemachine.EncodeEntry(statemachine.Entry{
-			LeaderTime: time.Unix(int64(1_700_000_000+i), 0),
+			LeaderTime: time.Unix(int64(1_700_000_001+i), 0),
 			Effects: []statemachine.Effect{
 				statemachine.TablePut{Key: fmt.Appendf(nil, "k%03d", i), Value: fmt.Appendf(nil, "v%d", i)},
 				statemachine.StreamAppend{Stream: 1, Position: uint64(i), Events: [][]byte{fmt.Appendf(nil, "e%d", i)}},
 			},
 		})
 		if err != nil {
-			t.Fatalf("encode entry %d: %v", i, err)
+			t.Fatalf("encode entry %d: %v", i+2, err)
 		}
 		out = append(out, data)
 	}
