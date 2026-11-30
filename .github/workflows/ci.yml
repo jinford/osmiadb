@@ -72,6 +72,20 @@ jobs:
           exit "$status"
         env:
           GOVULNCHECK: v1.10.0
+      # The base is the commit that the change goes on: the base of the pull
+      # request, or the base of the entry of the merge queue.
+      - name: Check that the internal encoding keeps each field, and that each added field has a note
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          base="$RUNNER_TEMP/base"
+          mkdir "$base"
+          git archive "$BASE" proto buf.yaml buf.lock | tar -x -C "$base"
+          status=0
+          go tool buf breaking --against "$base" || status=1
+          go run ./tools/protonote "$base" || status=1
+          exit "$status"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
       # The cache of the linter is a part of the cache of this kind of job, so
       # the action of the linter keeps no cache of its own.
       - name: Lint

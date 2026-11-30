@@ -1636,6 +1636,20 @@ text = 'Protobuf の互換性： `buf breaking` で、直前のリリースの�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
+hash = '353ee72970fb'
+text = '内部の符号化（`proto/internal`）は、ディスクに残るデータである。古いバイナリと新しいバイナリが、同じデータを読む（アップグレード）。CI は、変更のたびに、`buf breaking` の WIRE の規則で、変更の前の定義と比べる。フィールドの番号を使い直す変更と、フィールドの型を変える変更は、失敗する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
+hash = '7688c7c62baa'
+text = '変更の前からあるメッセージに足すフィールドには、コメントに `Skip:` で始まる行を書く。この行は、古いバイナリがそのフィールドを読み飛ばしても何も失わない理由を述べる。フィールドを足す人が、状態を変えないかという問いに答え、レビューする人が差分でその答えを読むためである。CI は、`tools/protonote` で、この行があることを確かめる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
 hash = 'f0154f786703'
