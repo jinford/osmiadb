@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/lists"
 )
 
 const repoRoot = "../.."
@@ -374,8 +374,8 @@ func coverageFiles(t *testing.T, scope, results string) (string, string) {
 	return filepath.Join(dir, "scope.toml"), filepath.Join(dir, "results.json")
 }
 
-const conformanceOutput = `{"Action":"output","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA","Output":"    a_test.go:1: covers reason MADE_UP\n"}
-{"Action":"pass","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA"}
+const conformanceOutput = `{"Action":"output","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestA","Output":"    a_test.go:1: covers reason MADE_UP\n"}
+{"Action":"pass","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestA"}
 `
 
 func TestCoverageMilestoneZero(t *testing.T) {
@@ -421,7 +421,7 @@ milestone = 1
 	for _, want := range []string{
 		"specaudit: the scope names reason NOT_IN_A_LIST, and no list has that item\n",
 		`statement SELECT: the check cannot find an item of the kind "statement" in the implementation`,
-		"specaudit: github.com/jinford/osmiadb/test/conformance.TestA covers reason MADE_UP, and no list has that item\n",
+		"specaudit: github.com/osmiadb/osmia/test/conformance.TestA covers reason MADE_UP, and no list has that item\n",
 		"specaudit: the list items do not pass the coverage check of milestone 1: 3 problems\n",
 	} {
 		if !strings.Contains(r.stderr, want) {

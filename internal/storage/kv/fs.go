@@ -10,8 +10,8 @@ import (
 
 	pvfs "github.com/cockroachdb/pebble/v2/vfs"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // pebbleFS gives Pebble an internal/vfs FS, so that Pebble reaches the disk

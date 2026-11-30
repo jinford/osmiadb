@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/lists"
 )
 
 func readScope(t *testing.T, s string) *Scope {

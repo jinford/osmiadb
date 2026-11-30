@@ -3,8 +3,8 @@ package harness_test
 import (
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 // goodModel returns the content of the layers of goodRecord, written by

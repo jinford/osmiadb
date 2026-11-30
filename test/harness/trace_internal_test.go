@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // writeLines writes data to a new file in a directory of the test.

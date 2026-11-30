@@ -11,10 +11,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/gen/defs/events"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/testport"
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // The faults that a run of the faults injects.

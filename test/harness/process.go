@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
 )
 
 // A run in child processes runs the DB on the WAL in child processes of the

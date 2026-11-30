@@ -12,11 +12,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/loglayer/logtest"
-	"github.com/jinford/osmiadb/internal/loglayer/wal"
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/logtest"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // A crash point run records a scenario on a disk in memory that records each

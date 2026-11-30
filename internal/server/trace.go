@@ -10,7 +10,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/jinford/osmiadb/internal/logging"
+	"github.com/osmiadb/osmia/internal/logging"
 )
 
 // traceparentHeader is the header of W3C Trace Context that carries the trace

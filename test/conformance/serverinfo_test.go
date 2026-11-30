@@ -13,7 +13,7 @@ import (
 
 // versionVariable is the variable that a release build sets at build time to
 // give the binary its version.
-const versionVariable = "github.com/jinford/osmiadb/internal/version.version"
+const versionVariable = "github.com/osmiadb/osmia/internal/version.version"
 
 func TestGetServerInfoOfABuildWithoutAVersion(t *testing.T) {
 	runScenario(t, scenario{

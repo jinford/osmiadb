@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/mdoc"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/mdoc"
 )
 
 func fixture(t *testing.T, files map[string]string) string {
@@ -104,7 +104,7 @@ func item(file, section, text string, mark Mark) Item {
 }
 
 func TestEncodeDecode(t *testing.T) {
-	test, err := NewTestMark([]TestID{mustTestID(t, "github.com/jinford/osmiadb/test/conformance.TestServerInfo")})
+	test, err := NewTestMark([]TestID{mustTestID(t, "github.com/osmiadb/osmia/test/conformance.TestServerInfo")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestEncodeDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, line := range []string{
-		"test = ['github.com/jinford/osmiadb/test/conformance.TestServerInfo']",
+		"test = ['github.com/osmiadb/osmia/test/conformance.TestServerInfo']",
 		"invariant = 'TX-1'",
 		"later = 3",
 		"not_a_rule = 'example'",
@@ -149,7 +149,7 @@ func TestEncodeDecode(t *testing.T) {
 	if string(again) != string(data) {
 		t.Errorf("decoding and encoding changed the ledger:\n%s\n---\n%s", data, again)
 	}
-	if m, ok := back[1].Mark.(TestMark); !ok || m.IDs()[0].Package() != "github.com/jinford/osmiadb/test/conformance" || m.IDs()[0].Name() != "TestServerInfo" {
+	if m, ok := back[1].Mark.(TestMark); !ok || m.IDs()[0].Package() != "github.com/osmiadb/osmia/test/conformance" || m.IDs()[0].Name() != "TestServerInfo" {
 		t.Errorf("test mark = %#v", back[1].Mark)
 	}
 	if back[1].Text != items[1].Text {

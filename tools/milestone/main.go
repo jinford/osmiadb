@@ -120,7 +120,7 @@ func (t tests) argv() []string {
 const resultsArg = "{test-results}"
 
 // module is the path of the Go module.
-const module = "github.com/jinford/osmiadb"
+const module = "github.com/osmiadb/osmia"
 
 // testOnlyTag is the build tag of the test-only build.
 const testOnlyTag = "osmiatest"

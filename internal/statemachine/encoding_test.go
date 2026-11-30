@@ -11,8 +11,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/jinford/osmiadb/internal/gen/internalv1"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // t0 is the leader time of the first entry of the tests.

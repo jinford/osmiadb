@@ -42,8 +42,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // DefaultSegmentSize is the size at which a segment ends, when Options does

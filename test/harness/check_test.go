@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/vfs"
-	"github.com/jinford/osmiadb/test/harness"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/test/harness"
 )
 
 var start = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)

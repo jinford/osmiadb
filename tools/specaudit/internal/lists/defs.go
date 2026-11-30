@@ -10,7 +10,7 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 
-	defsv1 "github.com/jinford/osmiadb/internal/gen/osmia/defs/v1"
+	defsv1 "github.com/osmiadb/osmia/internal/gen/osmia/defs/v1"
 )
 
 // metricsFile is the definition file of the metrics, from the root.

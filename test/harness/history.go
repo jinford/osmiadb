@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // Outcome is how an operation ended, as its worker saw it.

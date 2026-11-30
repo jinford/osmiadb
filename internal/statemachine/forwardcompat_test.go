@@ -9,7 +9,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/jinford/osmiadb/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/gen/internalv1"
 )
 
 // testOnlyField is the number of the test-only field. A build that writes it

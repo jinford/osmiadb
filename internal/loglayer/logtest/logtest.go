@@ -24,8 +24,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // waitLimit is the longest time that a wait of this package waits. A Log

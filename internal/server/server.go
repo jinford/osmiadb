@@ -11,15 +11,15 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/jinford/osmiadb/api/go/osmia/v1/osmiav1connect"
+	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
 
-	"github.com/jinford/osmiadb/internal/clock"
-	"github.com/jinford/osmiadb/internal/config"
-	"github.com/jinford/osmiadb/internal/halt"
-	"github.com/jinford/osmiadb/internal/logging"
-	"github.com/jinford/osmiadb/internal/metrics"
-	"github.com/jinford/osmiadb/internal/version"
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/config"
+	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logging"
+	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/version"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Deps is what the server needs from the process.

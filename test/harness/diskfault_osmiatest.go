@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // diskFaultsBuilt says whether this build can inject the faults of the disk.

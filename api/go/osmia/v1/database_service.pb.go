@@ -2950,8 +2950,8 @@ const file_osmia_v1_database_service_proto_rawDesc = "" +
 	"\aConsume\x12\x18.osmia.v1.ConsumeRequest\x1a\x19.osmia.v1.ConsumeResponse(\x010\x01\x12;\n" +
 	"\x06Settle\x12\x17.osmia.v1.SettleRequest\x1a\x18.osmia.v1.SettleResponse\x12>\n" +
 	"\aControl\x12\x18.osmia.v1.ControlRequest\x1a\x19.osmia.v1.ControlResponse\x12P\n" +
-	"\rGetServerInfo\x12\x1e.osmia.v1.GetServerInfoRequest\x1a\x1f.osmia.v1.GetServerInfoResponseB\x99\x01\n" +
-	"\fcom.osmia.v1B\x14DatabaseServiceProtoP\x01Z2github.com/jinford/osmiadb/api/go/osmia/v1;osmiav1\xa2\x02\x03OXX\xaa\x02\bOsmia.V1\xca\x02\bOsmia\\V1\xe2\x02\x14Osmia\\V1\\GPBMetadata\xea\x02\tOsmia::V1b\x06proto3"
+	"\rGetServerInfo\x12\x1e.osmia.v1.GetServerInfoRequest\x1a\x1f.osmia.v1.GetServerInfoResponseB\x97\x01\n" +
+	"\fcom.osmia.v1B\x14DatabaseServiceProtoP\x01Z0github.com/osmiadb/osmia/api/go/osmia/v1;osmiav1\xa2\x02\x03OXX\xaa\x02\bOsmia.V1\xca\x02\bOsmia\\V1\xe2\x02\x14Osmia\\V1\\GPBMetadata\xea\x02\tOsmia::V1b\x06proto3"
 
 var (
 	file_osmia_v1_database_service_proto_rawDescOnce sync.Once

@@ -5,7 +5,7 @@ import (
 	"net"
 	"slices"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 
 // implementedFlags are the flags whose features the server implements. A

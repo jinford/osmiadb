@@ -8,7 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/jinford/osmiadb/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/gen/internalv1"
 )
 
 // EncodeEntry encodes the leader time and the effects of e. It does not

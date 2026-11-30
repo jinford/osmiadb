@@ -5,9 +5,9 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/jinford/osmiadb/internal/statemachine"
-	"github.com/jinford/osmiadb/internal/storage/kv"
-	"github.com/jinford/osmiadb/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/stream"
 )
 
 // Model is the content of the Table / State layer and of the Stream layer,

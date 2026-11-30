@@ -21,8 +21,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // Log is a Log Layer. Its methods are safe for concurrent use.

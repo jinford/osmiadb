@@ -17,7 +17,7 @@ import (
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 
-	"github.com/jinford/osmiadb/tools/specaudit/internal/lists"
+	"github.com/osmiadb/osmia/tools/specaudit/internal/lists"
 )
 
 // The packages that the check reads, relative to the module path of the

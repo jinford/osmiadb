@@ -8,7 +8,7 @@ import (
 	"connectrpc.com/connect/v2/connectproto"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
-	"github.com/jinford/osmiadb/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 )
 
 // domain is the domain of every google.rpc.ErrorInfo that the server

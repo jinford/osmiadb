@@ -70,7 +70,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '設計方針']
 kind = 'list_item'
 hash = 'a0fe6c176ece'
-test = ['github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfABuildWithoutAVersion']
+test = ['github.com/osmiadb/osmia/test/conformance.TestGetServerInfoOfABuildWithoutAVersion']
 text = 'HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。'
 
 [[item]]
@@ -141,7 +141,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'テスト用サービス']
 kind = 'paragraph'
 hash = '7957504f4936'
-test = ['github.com/jinford/osmiadb/test/conformance.TestTestServiceRefusesAServerWithoutInMemory']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTestServiceRefusesAServerWithoutInMemory']
 text = '`--in-memory` で起動したインスタンスでのみ有効になるテスト専用サービスを提供する（開発とテスト）。通常起動のサーバーでは拒否する（`INVALID_STATE`）。'
 
 [[item]]
@@ -149,7 +149,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'テスト用サービス']
 kind = 'list_item'
 hash = 'e5ae1f6c0d51'
-test = ['github.com/jinford/osmiadb/test/conformance.TestAdvanceClockRefusesDeltasThatAreNotPositive', 'github.com/jinford/osmiadb/test/conformance.TestAdvanceClockRefusesDeltasThatAreNotDurations']
+test = ['github.com/osmiadb/osmia/test/conformance.TestAdvanceClockRefusesDeltasThatAreNotPositive', 'github.com/osmiadb/osmia/test/conformance.TestAdvanceClockRefusesDeltasThatAreNotDurations']
 text = '`delta` が 0 以下の場合、ない場合、`google.protobuf.Duration` として正しくない場合、仮想時計を timestamp の範囲の外まで進める場合は、エラー（`INVALID_VALUE`）とする。'
 
 [[item]]
@@ -262,7 +262,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'paragraph'
 hash = 'c7eafe1290ea'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
 text = 'gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて返す（Google AIP-193 の方式）。'
 
 [[item]]
@@ -270,7 +270,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'bcb5625c8243'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal', 'github.com/jinford/osmiadb/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsDefectFailsTheRequestWithInternal', 'github.com/osmiadb/osmia/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
 text = 'サーバーが返すエラーは、下の表にある `reason` のどれかを持つ。`reason` が「—」の行は、gRPC コードだけで見分ける。その行のエラーには、`google.rpc.ErrorInfo` を添えない。'
 
 [[item]]
@@ -278,7 +278,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'ef8cfb1bbd98'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal', 'github.com/jinford/osmiadb/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsDefectFailsTheRequestWithInternal', 'github.com/osmiadb/osmia/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
 text = '1 つの `reason` は、常に同じ gRPC コードで返す。対応はこの表だけに書く。他の仕様書は、エラーを `reason` で示す。'
 
 [[item]]
@@ -446,7 +446,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '5b1dd6da5e63'
-test = ['github.com/jinford/osmiadb/test/conformance.TestRPCThatTheServerDoesNotBuildFailsWithUnimplemented']
+test = ['github.com/osmiadb/osmia/test/conformance.TestRPCThatTheServerDoesNotBuildFailsWithUnimplemented']
 text = '`UNIMPLEMENTED`：途中の版の規則'
 
 [[item]]
@@ -462,7 +462,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'paragraph'
 hash = 'aee4ac1a7caa'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
 text = '`metadata` の項目は次のとおりである。値はすべて文字列で、番号は 10 進数で書く。当てはまらない項目は付けない。'
 
 [[item]]
@@ -478,7 +478,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'd798687c6c19'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest']
 text = '`ErrorInfo` の `domain` は、常に `osmiadb` とする。'
 
 [[item]]
@@ -502,7 +502,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '082a0872988d'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsHTTPStatusFollowsTheConnectTable']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsHTTPStatusFollowsTheConnectTable']
 text = 'HTTP/JSON の補助口では、Connect の標準の対応表に従って HTTP のステータスに変換する。'
 
 [[item]]
@@ -588,7 +588,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'paragraph'
 hash = '785f28e86cf2'
-test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries', 'github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/jinford/osmiadb/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = '単一ノードのローカル WAL と高可用性構成の分散 Raft を、エンジン本体を変えずに差し替えられるようにするため、合意・永続化層（Log Layer）と状態適用層（State Machine）を厳密に分離する。'
 
 [[item]]
@@ -620,7 +620,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '80a1d3446d21'
-test = ['github.com/jinford/osmiadb/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'トランザクションは、リーダーがスナップショット（MVCC）に対して並行に実行する。コミットの検証（競合の条件）と `LSN` の採番だけを直列に行い、確定した書き込みの結果を Log Layer へ渡す。State Machine は SQL を再実行せず、書き込みの結果を適用するだけにする。これにより、フォロワーが SQL の再実行で遅れるのを防ぎ、バージョンの異なるノードが混在しても、古い WAL を新しいバージョンで復元しても、状態が一致する。'
 
 [[item]]
@@ -636,7 +636,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '5758207e5d8c'
-test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenReportsCorruptedData']
+test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenReportsCorruptedData']
 text = '複数トランザクションの「Table 差分＋Stream イベント群＋決着・`SEEK` 操作＋冪等キー＋定義の変更」を束ね、CRC チェックサム付きで 1 回のシーケンシャル `write` と明示的 `fsync` で確定させ、グローバル `LSN` を採番する。非同期フラッシュによる永続性の欠損は許容しない。'
 
 [[item]]
@@ -644,7 +644,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'd871c6f7603c'
-test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestSaveSnapshotRemovesSegments']
+test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestSaveSnapshotRemovesSegments']
 text = '単一ノード構成： ローカル WAL セグメントに書き込み、オブジェクトストレージへ非同期で WAL をアーカイブする（バックアップと復元）。'
 
 [[item]]
@@ -660,7 +660,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '11a72e97a445'
-test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries', 'github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/jinford/osmiadb/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = '`--in-memory`： 永続化しない Log Layer を使う。プロセスが動いている間は、下の約束を守る（開発とテスト）。'
 
 [[item]]
@@ -668,7 +668,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '9a1c8a8e1d21'
-test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries', 'github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/jinford/osmiadb/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = 'Log Layer は、どの構成でも、次のことを約束する。'
 
 [[item]]
@@ -676,7 +676,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'a93313aa8aa5'
-test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt']
 text = 'エントリに、受け取った順に `LSN` を採番する。'
 
 [[item]]
@@ -684,7 +684,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '6a43ef0de13c'
-test = ['github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries']
+test = ['github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries']
 text = '確定を返したエントリを、失わない。再起動の後も、リーダーが替わった後も、同じである。'
 
 [[item]]
@@ -692,7 +692,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '9870aedec85a'
-test = ['github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce']
+test = ['github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce']
 text = 'State Machine には、確定したエントリだけを、`LSN` の順に、1 回ずつ渡す。確定しなかったエントリは、渡さない。'
 
 [[item]]
@@ -700,7 +700,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '63ac1a36ee66'
-test = ['github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot']
+test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot']
 text = '再起動した State Machine と、新しいノードの State Machine には、スナップショットと、それより後のエントリを、同じ順で渡す。'
 
 [[item]]
@@ -716,7 +716,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '6bf97bc79e21'
-test = ['github.com/jinford/osmiadb/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/jinford/osmiadb/internal/statemachine.TestApplyingEntriesASecondTimeLeavesTheSameDigest']
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyingEntriesASecondTimeLeavesTheSameDigest']
 text = 'Log Layer から確定済みエントリを `LSN` 順に受け取り、副作用なく完全に決定論的に、Table / State 層と Stream 層の 2 系統へ反映する。'
 
 [[item]]
@@ -851,7 +851,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'paragraph'
 hash = '51576658f190'
-test = ['github.com/jinford/osmiadb/test/recovery.TestRecoversFromTheSnapshotAndTheWAL', 'github.com/jinford/osmiadb/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot']
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheSnapshotAndTheWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot']
 text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
 
 [[item]]
@@ -1302,7 +1302,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = '094a7d794e9c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownMakesACheckpoint', 'github.com/jinford/osmiadb/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/jinford/osmiadb/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
 text = '2 系統ストレージのチェックポイントと復旧： Pebble の自動フラッシュは、いつでも起こる。そのため、Pebble の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → Pebble のフラッシュ → `checkpoint.meta`（`checkpoint_lsn`、`checkpoint_lsn` のエントリのリーダーの時刻、各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。Pebble の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。リーダーの時刻が戻らないことの検査は、`checkpoint.meta` のリーダーの時刻から始める。WAL の該当するセグメントは消えていることがあり、Pebble の状態はチェックポイントより先に進んでいることがあるためである。Pebble の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。'
 
 [[item]]
@@ -2969,7 +2969,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'paragraph'
 hash = 'a8017efdbe5f'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
 text = '知らせたいことの種類ごとに、手段を 1 つに決める（やり方はひとつだけ）。'
 
 [[item]]
@@ -2977,7 +2977,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'table_row'
 hash = 'a3bad104451e'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
 text = 'リクエストが失敗した理由 | 呼び出し側 | エラー'
 
 [[item]]
@@ -2985,7 +2985,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'table_row'
 hash = '681b4762cb6f'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsServerEventsAreLogLinesWithNoPeriodicLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsServerEventsAreLogLinesWithNoPeriodicLine']
 text = 'サーバーで起きた出来事 | 運用者 | ログ'
 
 [[item]]
@@ -3017,7 +3017,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'table_row'
 hash = 'd5ac35910cdb'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
 text = '量と、その推移 | 監視の仕組み | `/metrics`（監視指標）'
 
 [[item]]
@@ -3025,7 +3025,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'list_item'
 hash = 'f4b85d7f90cb'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine', 'github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine', 'github.com/osmiadb/osmia/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
 text = '呼び出し側に返したエラーは、`info` 以上のログに出さない。件数を、`/metrics` でエラーの種類ごとに数える。呼び出し側は理由をすでに受け取っており、運用者に要るのは件数の推移だからである。'
 
 [[item]]
@@ -3033,7 +3033,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'list_item'
 hash = 'f1faf86d35a6'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
 text = '`INTERNAL` は例外で、`error` のログにも出す。DB の不具合であり、運用者と開発者が調べるものだからである。'
 
 [[item]]
@@ -3041,7 +3041,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'list_item'
 hash = '678a438e9a4b'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsServerEventsAreLogLinesWithNoPeriodicLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsServerEventsAreLogLinesWithNoPeriodicLine']
 text = 'ログには、状態が変わった時点と、その理由を残す。今の状態と量は、システムビューと `/metrics` で見る。'
 
 [[item]]
@@ -3049,7 +3049,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'list_item'
 hash = '1f7b49d985fd'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsServerEventsAreLogLinesWithNoPeriodicLine', 'github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsServerEventsAreLogLinesWithNoPeriodicLine', 'github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = 'ログは、DB が動いていないときにも読めなければならない。そのため、`stdout` に出し、テーブルには入れない。'
 
 [[item]]
@@ -3057,7 +3057,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'list_item'
 hash = '5f37e3fa542b'
-test = ['github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = 'SQL の文ごとの記録は、文を含み、量がリクエストの数に比例する。そのため、ログには出さない。文の形ごとに集計し、DB の権限が及ぶシステムビューに置く。'
 
 [[item]]
@@ -3065,7 +3065,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '失敗の分け方']
 kind = 'paragraph'
 hash = '3e0dbd72d034'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
 text = '失敗は、原因のある場所で 3 つに分ける。'
 
 [[item]]
@@ -3073,7 +3073,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '失敗の分け方']
 kind = 'table_row'
 hash = 'b8b361deb878'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine']
 text = 'リクエストの誤りと、仕様どおりの拒否 | 文法の誤り、制約の違反、競合、上限の超過 | エラーを返す'
 
 [[item]]
@@ -3129,7 +3129,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = '909d191eafb0'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる'
 
 [[item]]
@@ -3145,7 +3145,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '3e985d235a95'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnCorruptedData']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnCorruptedData']
 text = '止める前に、理由を `error` のログに 1 行出す。その行は、上の表の `event` を持つ。'
 
 [[item]]
@@ -3169,7 +3169,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '5da342e5c7be'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'サーバーは、自分を再起動する仕組みを持たない。再起動は、プロセスを管理する仕組み（systemd や Kubernetes など）が行う。'
 
 [[item]]
@@ -3201,7 +3201,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = 'f174c972278b'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsDefectFailsTheRequestWithInternal']
 text = 'そのリクエストを `INTERNAL` で失敗させて、動き続ける。影響が、そのリクエストの中に収まる場合である。'
 
 [[item]]
@@ -3209,7 +3209,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = 'b80cbd877bf8'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'プロセスを止める。確定済みのデータや、他のリクエストに影響しうる場合と、影響の範囲が分からない場合である。'
 
 [[item]]
@@ -3217,7 +3217,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = '24d5431e717c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal', 'github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsDefectFailsTheRequestWithInternal', 'github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'どちらになるかは、実装が決める。動き続ける場合も、不変条件は破らない。'
 
 [[item]]
@@ -3225,7 +3225,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = '6ee702a43a01'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
 text = '`INTERNAL` の `message` には、内部の詳細を書かない。詳細は `internal_error` の行の `error` に出し、trace ID で突き合わせる。'
 
 [[item]]
@@ -3233,7 +3233,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
 kind = 'list_item'
 hash = 'd71867bf5a45'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = '終了コード `1` で止まる理由は、プロセスを止める場合の表にあるものである。'
 
 [[item]]
@@ -3241,7 +3241,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '終了コード']
 kind = 'list_item'
 hash = '9234c0941d1f'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigRefusesInvalidValues', 'github.com/jinford/osmiadb/test/conformance.TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesInvalidValues', 'github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart']
 text = '起動しなかった場合も、理由を `error` のログに 1 行出す。'
 
 [[item]]
@@ -3289,7 +3289,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '983cd77659a3'
-test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/jinford/osmiadb/test/harness.TestStopCheckDoesNotStopOnATornTail']
+test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/osmiadb/osmia/test/harness.TestStopCheckDoesNotStopOnATornTail']
 text = 'クラッシュで書きかけになった WAL の末尾は、確定していないデータであり、破損として扱わない。'
 
 [[item]]
@@ -3297,7 +3297,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '8de854c87259'
-test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenReportsCorruptedData', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnAChangedBitOfACommittedFrame']
+test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenReportsCorruptedData', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnAChangedBitOfACommittedFrame']
 text = 'WAL の最後のフレームが、クラッシュでは説明できない形で壊れている場合は、破損として扱う。クラッシュで説明できる形とは、ファイルがフレームの途中で終わっている場合、ある位置からファイルの終わりまでが 0 の場合、フレームの中に 0 だけのセクタがある場合である。理由：確定したデータを、黙って捨てないためである。'
 
 [[item]]
@@ -3305,7 +3305,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '警告を返さない']
 kind = 'list_item'
 hash = 'f72db5ef9bdf'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsSuccessHasNoWarning']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsSuccessHasNoWarning']
 text = '成功の応答に、警告を付けない。受け付けられないものは、エラーで断る。'
 
 [[item]]
@@ -3313,7 +3313,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '警告を返さない']
 kind = 'list_item'
 hash = '539c708f80f3'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsSuccessHasNoWarning', 'github.com/jinford/osmiadb/test/conformance.TestConfigRefusesInvalidValues']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsSuccessHasNoWarning', 'github.com/osmiadb/osmia/test/conformance.TestConfigRefusesInvalidValues']
 text = '値を変えて受け付けたうえで、警告で知らせることはしない（明示的であり、驚かせない）。警告は、読まれないまま本番まで進むためである。'
 
 [[item]]
@@ -3321,7 +3321,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '`message`']
 kind = 'list_item'
 hash = 'e15e061d7020'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsMessageDoesNotDependOnTheLanguage']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsMessageDoesNotDependOnTheLanguage']
 text = '`message` は、人が読むための文である。英語で書く。翻訳はしない。'
 
 [[item]]
@@ -3337,7 +3337,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '`message`']
 kind = 'list_item'
 hash = '9df5486eabf4'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
 text = '利用者に見えている名前だけを使う。内部の ID、ストレージのキー、関数の名前、スタックトレースは書かない（外から説明でき、内部を漏らさない）。'
 
 [[item]]
@@ -3345,7 +3345,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '`message`']
 kind = 'list_item'
 hash = '005c921dd06e'
-test = ['github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = 'データの値は、書かない（エラーとログに書かないもの）。'
 
 [[item]]
@@ -3361,7 +3361,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '大きさ']
 kind = 'list_item'
 hash = '4f47e56b8bca'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsSizeLimitAtItsBoundary']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsSizeLimitAtItsBoundary']
 text = 'エラー 1 つの `message` と `metadata` の合計には、上限がある（大きさと時間の上限）。'
 
 [[item]]
@@ -3377,7 +3377,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', 'どの入り口でも同じに見せる']
 kind = 'list_item'
 hash = '53356d163ccd'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest', 'github.com/jinford/osmiadb/test/conformance.TestSameFailureOnEveryEntryPoint']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsUndecodableRequestIsInvalidRequest', 'github.com/osmiadb/osmia/test/conformance.TestSameFailureOnEveryEntryPoint']
 text = '同じ失敗は、gRPC と HTTP/JSON のどちらから見ても、同じ `reason` で見える。'
 
 [[item]]
@@ -3401,7 +3401,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'paragraph'
 hash = '2f80a48f7af4'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = 'ログは、1 行に 1 つの JSON で出す（ログ）。行は、次のキーを持つ。'
 
 [[item]]
@@ -3409,7 +3409,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = '49be9ce70edc'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = '`time` | 時刻。RFC 3339 の形で、UTC で書く。常に OS の時計の時刻である'
 
 [[item]]
@@ -3417,7 +3417,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = '2c1f28d05d67'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = '`level` | `debug`、`info`、`warn`、`error` のどれか（レベル）'
 
 [[item]]
@@ -3425,7 +3425,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = 'd04fee3ecabd'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = '`event` | 出来事の名前（`event` の一覧）。`info` 以上の行は、必ず持つ'
 
 [[item]]
@@ -3433,7 +3433,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = '022b37c4832c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogMessageIsFixedForEachEvent']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogMessageIsFixedForEachEvent']
 text = '`message` | 人が読むための、固定の英語の文。変わる値は、埋め込まない。`event` を持つ行では、`event` の一覧にある文である'
 
 [[item]]
@@ -3441,7 +3441,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = 'f2908c7da915'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = '`category` | 監査イベント以外の行は、持たない'
 
 [[item]]
@@ -3449,7 +3449,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = '84eca5231e9b'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEveryLogLineAboutARequestHasItsTraceID']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEveryLogLineAboutARequestHasItsTraceID']
 text = '`trace_id` | リクエストについての行が持つ（エラーとログの突き合わせ）'
 
 [[item]]
@@ -3457,7 +3457,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'table_row'
 hash = 'e2663b64c350'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = 'その他 | `event` ごとのフィールド'
 
 [[item]]
@@ -3481,7 +3481,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'list_item'
 hash = '0656a16d2026'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEventFieldNamesFollowTheRules']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEventFieldNamesFollowTheRules']
 text = 'フィールドの名前は、小文字と `_` で書く。同じものには、システムビューの列と同じ名前を使う（例：`node_id`、`schema_name`）。'
 
 [[item]]
@@ -3489,7 +3489,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'list_item'
 hash = '7f12fa270ff3'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEventFieldNamesFollowTheRules']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEventFieldNamesFollowTheRules']
 text = '大きさのフィールドは、名前に単位を付ける（例：`disk_free_bytes`）。'
 
 [[item]]
@@ -3505,7 +3505,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'list_item'
 hash = '36f00dc199fb'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogTimeStaysTheOSClockAfterTheVirtualClockMoves']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogTimeStaysTheOSClockAfterTheVirtualClockMoves']
 text = '`time` は、`--in-memory` で仮想時計を進めた後も、OS の時計の時刻である（開発とテスト）。仮想時計が動かすのは、DB の時間駆動の遷移だけである。ログの行を、他のログと、実際の順に並べられるようにするためである。'
 
 [[item]]
@@ -3513,7 +3513,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'ログを書けなかったとき']
 kind = 'list_item'
 hash = 'e606fc62d4d1'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogWriteFailureIsCountedAndTheServerKeepsRunning']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogWriteFailureIsCountedAndTheServerKeepsRunning']
 text = 'ログの行を書けなかった場合は、動き続ける。書けなかった行の数を、`osmia_log_write_failures_total` で数える（監視指標）。止めると、運用者のログの経路の障害で、DB が使えなくなるためである。'
 
 [[item]]
@@ -3537,7 +3537,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'レベル']
 kind = 'table_row'
 hash = '61135f95fac6'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsDefectFailsTheRequestWithInternal']
 text = '`error` | 保証や機能が損なわれている。運用者の対応が要る | DB の不具合、プロセスを止める異常、書き込みを断り始めた'
 
 [[item]]
@@ -3545,7 +3545,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'レベル']
 kind = 'table_row'
 hash = 'a1e5ed2d6663'
-test = ['github.com/jinford/osmiadb/test/conformance.TestInMemoryStartsQuicklyWarnsAndWritesNoFiles', 'github.com/jinford/osmiadb/test/conformance.TestLogLevelsOfStartAndStop']
+test = ['github.com/osmiadb/osmia/test/conformance.TestInMemoryStartsQuicklyWarnsAndWritesNoFiles', 'github.com/osmiadb/osmia/test/conformance.TestLogLevelsOfStartAndStop']
 text = '`warn` | 今は動いている。ただし、放置すると `error` になるか、保証の弱い設定で動いている | ディスクの空きが閾値に近づいている、`--in-memory` で起動した'
 
 [[item]]
@@ -3553,7 +3553,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'レベル']
 kind = 'table_row'
 hash = 'ae5826b4903c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLevelsOfStartAndStop']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLevelsOfStartAndStop']
 text = '`info` | 状態の変化。運用者が、後から経緯をたどるのに使う | 起動と停止、リーダーの交代、メンバーの変更、ジョブの状態の変化'
 
 [[item]]
@@ -3561,7 +3561,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'レベル']
 kind = 'table_row'
 hash = 'fbff728e9818'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogHasNoDebugLinesByDefault']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogHasNoDebugLinesByDefault']
 text = '`debug` | 開発者が不具合を調べるための詳細。既定では出さない | —'
 
 [[item]]
@@ -3569,7 +3569,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '量']
 kind = 'list_item'
 hash = 'b32c5319a853'
-test = ['github.com/jinford/osmiadb/test/conformance.TestScaleLogLinesDoNotGrowWithRequests']
+test = ['github.com/osmiadb/osmia/test/conformance.TestScaleLogLinesDoNotGrowWithRequests']
 text = '`info` 以上のログの量を、リクエストの数に比例させない。リクエストごとの事実は、`/metrics` とシステムビューで見る。負荷が高いときほどログが増えると、ログの出力が負荷になり、読むべき行が埋もれるためである。'
 
 [[item]]
@@ -3585,7 +3585,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'paragraph'
 hash = '1c1019aae678'
-test = ['github.com/jinford/osmiadb/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
+test = ['github.com/osmiadb/osmia/test/conformance.TestLogLinesHaveTheShapeOfTheEventsDefinition']
 text = '`info` 以上の行の `event` は、次の表のどれかである。表にない `event` は、`info` 以上では出さない。'
 
 [[item]]
@@ -3593,7 +3593,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'f47d3e56e953'
-test = ['github.com/jinford/osmiadb/test/conformance.TestStartupLineHasTheEffectiveSettings']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStartupLineHasTheEffectiveSettings']
 text = '`settings` は、有効な設定である。'
 
 [[item]]
@@ -3601,7 +3601,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = '05a594747ac1'
-test = ['github.com/jinford/osmiadb/test/conformance.TestStartupLineHasTheEffectiveSettings']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStartupLineHasTheEffectiveSettings']
 text = '`settings` は、秘密の値（`--admin-token`）を含めない。'
 
 [[item]]
@@ -3609,7 +3609,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = '4854629c1b13'
-test = ['github.com/jinford/osmiadb/test/conformance.TestStartupFailedHasTheErrorAtTheLevelError']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStartupFailedHasTheErrorAtTheLevelError']
 text = '`startup_failed` の `error` は、エラーの `message` と同じ規則で書く（`message`）。'
 
 [[item]]
@@ -3617,7 +3617,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'e03e0848d6d8'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine', 'github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/jinford/osmiadb/test/conformance.TestOutputCheckOfEveryTest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine', 'github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/osmiadb/osmia/test/conformance.TestOutputCheckOfEveryTest']
 text = '`internal_error` と `bug_detected` の `error` は、内部の詳細を含む。秘密とデータの値は、含めない（エラーとログに書かないもの）。'
 
 [[item]]
@@ -3625,7 +3625,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = '6db67303d89a'
-test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal']
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsDefectFailsTheRequestWithInternal']
 text = '`method` は、RPC の名前である。'
 
 [[item]]
@@ -3729,7 +3729,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'エラーとログの突き合わせ']
 kind = 'list_item'
 hash = 'e39cbbde3482'
-test = ['github.com/jinford/osmiadb/test/conformance.TestTraceparentSetsTheTraceIDOfTheRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTraceparentSetsTheTraceIDOfTheRequest']
 text = 'リクエストには、`traceparent` ヘッダ（W3C Trace Context）を付けられる。gRPC ではメタデータ、HTTP/JSON ではヘッダである。'
 
 [[item]]
@@ -3737,7 +3737,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'エラーとログの突き合わせ']
 kind = 'list_item'
 hash = '7aad7909d02c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestTraceparentSetsTheTraceIDOfTheRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTraceparentSetsTheTraceIDOfTheRequest']
 text = 'ヘッダがない場合と、形式が正しくない場合は、サーバーが trace ID を作る。形式は、W3C Trace Context の trace ID と同じである（小文字の 16 進数で 32 桁）。'
 
 [[item]]
@@ -3745,7 +3745,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'エラーとログの突き合わせ']
 kind = 'list_item'
 hash = '5e1fd9cb568c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestTraceparentSetsTheTraceIDOfTheRequest']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTraceparentSetsTheTraceIDOfTheRequest']
 text = '原則の例外（明示的であり、驚かせない）： 形式が正しくないヘッダを、エラーにしない。このヘッダは、アプリではなく、トレースの道具や途中のプロキシが付けることが多い。DB と関係のない道具の誤りで、リクエストを断らないためである。`tag` は、アプリが付ける値なので、エラーにする。'
 
 [[item]]
@@ -3753,7 +3753,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'エラーとログの突き合わせ']
 kind = 'list_item'
 hash = '1ca941962bf9'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEveryLogLineAboutARequestHasItsTraceID']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEveryLogLineAboutARequestHasItsTraceID']
 text = 'リクエストについて出すログの行には、`trace_id` を付ける。'
 
 [[item]]
@@ -3761,7 +3761,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'エラーとログの突き合わせ']
 kind = 'list_item'
 hash = '0f49e8720e49'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
 text = '`INTERNAL` の `message` には、trace ID を含める。利用者の報告と、サーバーのログの行を、1 つの ID で突き合わせるためである。サーバーが作った ID を、利用者が知る手段は、これだけである。'
 
 [[item]]
@@ -3785,7 +3785,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'table_row'
 hash = 'dc6df53c9698'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigSyntaxErrorDoesNotShowTheValue', 'github.com/jinford/osmiadb/test/conformance.TestSecretsAdminTokenStaysOutOfTheLog', 'github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigSyntaxErrorDoesNotShowTheValue', 'github.com/osmiadb/osmia/test/conformance.TestSecretsAdminTokenStaysOutOfTheLog', 'github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = '秘密 | トークン、鍵、`Authorization` ヘッダ、`receipt`'
 
 [[item]]
@@ -3793,7 +3793,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'table_row'
 hash = 'f4246efa7797'
-test = ['github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = 'データの値 | 行の値、イベントのペイロードとヘッダの値、DML と問い合わせのパラメータとリテラル'
 
 [[item]]
@@ -3833,7 +3833,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = 'b8586bebde5c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
 text = 'DB が発行した ID：ジョブ ID、実行 ID、`event_id`、`seq`、trace ID'
 
 [[item]]
@@ -3881,7 +3881,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '1229e5dc4cbe'
-test = ['github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = 'アプリが決める次の値は、データの値として扱い、書かない。`NAMED` の名前、順序キー、冪等キーである。業務の ID を含むことが多いためである。'
 
 [[item]]
@@ -3889,7 +3889,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '1ace0f27cce8'
-test = ['github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = '`receipt` は、秘密として扱う。持っていれば、決着に使えるためである。'
 
 [[item]]
@@ -3897,7 +3897,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '4bbfabdcb49f'
-test = ['github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = 'DML と問い合わせの文は、ログに書かない。リテラルにデータの値が入るためである。'
 
 [[item]]
@@ -3905,7 +3905,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '8b1960dc7aac'
-test = ['github.com/jinford/osmiadb/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
 text = 'この規則は、`debug` を含むすべてのレベルに当てはめる。`debug` のログも、不具合の報告に貼られて外へ出るためである。'
 
 [[item]]
@@ -8212,7 +8212,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'table_row'
 hash = '7626c28a13f6'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigDefaultListenAddress']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigDefaultListenAddress']
 text = 'コマンド | `osmia`'
 
 [[item]]
@@ -8220,7 +8220,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'table_row'
 hash = 'b5c5e44c9fb7'
-test = ['github.com/jinford/osmiadb/test/conformance.TestDataDirDefaultIsInTheWorkingDirectory']
+test = ['github.com/osmiadb/osmia/test/conformance.TestDataDirDefaultIsInTheWorkingDirectory']
 text = 'データディレクトリの既定値 | `./osmia-data`'
 
 [[item]]
@@ -8228,7 +8228,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'table_row'
 hash = '4a047916e12e'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigDefaultListenAddress']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigDefaultListenAddress']
 text = '待ち受けアドレスの既定値 | `127.0.0.1:7600`'
 
 [[item]]
@@ -8236,7 +8236,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'table_row'
 hash = '8d6749d6dfa7'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigNoArgumentsStartsTheServer']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigNoArgumentsStartsTheServer']
 text = '環境変数の接頭辞 | `OSMIA_`（例：`--data-dir` は `OSMIA_DATA_DIR`）'
 
 [[item]]
@@ -8244,7 +8244,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'table_row'
 hash = 'ed98c3e084b4'
-test = ['github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfABuildWithoutAVersion']
+test = ['github.com/osmiadb/osmia/test/conformance.TestGetServerInfoOfABuildWithoutAVersion']
 text = 'gRPC のパッケージ | `osmia.v1`'
 
 [[item]]
@@ -8260,7 +8260,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '615dcd57164b'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigNoArgumentsStartsTheServer']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigNoArgumentsStartsTheServer']
 text = '引数なしで実行すると、サーバーとして起動する。CLI の操作は、`osmia sql` や `osmia restore` のようにサブコマンドで行う。'
 
 [[item]]
@@ -8292,7 +8292,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '058a9a553380'
-test = ['github.com/jinford/osmiadb/test/conformance.TestDataDirDefaultIsInTheWorkingDirectory']
+test = ['github.com/osmiadb/osmia/test/conformance.TestDataDirDefaultIsInTheWorkingDirectory']
 text = 'データディレクトリの既定値はカレントディレクトリの `./osmia-data` とし、OS の一時ディレクトリは使わない。'
 
 [[item]]
@@ -8300,7 +8300,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'b07551f084c4'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigOrderOfPrecedence']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigOrderOfPrecedence']
 text = '設定は、コマンドラインのフラグ、環境変数、設定ファイルで渡せる。優先順位はフラグ、環境変数、設定ファイルの順とする。'
 
 [[item]]
@@ -8308,7 +8308,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '1ad0ac0f2e67'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigFileRefusesWhatItDoesNotDefine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigFileRefusesWhatItDoesNotDefine']
 text = '設定ファイルは `--config <パス>` で指定したときだけ読み込む。形式は TOML とし、フラグと同じ項目を同じ名前で書く。知らない項目はエラーとする（暗黙の型変換を起こす形式は使わない）。'
 
 [[item]]
@@ -8316,7 +8316,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '4c3059b3f1fc'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigOrderOfPrecedence']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigOrderOfPrecedence']
 text = '`--config` は、環境変数 `OSMIA_CONFIG` でも渡せる。設定ファイルには、`config` の項目を書けない。書いた場合は、エラーとする。'
 
 [[item]]
@@ -8324,7 +8324,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'd6cff2ffcd9c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigFileRefusesWhatItDoesNotDefine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigFileRefusesWhatItDoesNotDefine']
 text = '設定ファイルの項目の名前は、フラグの名前から `--` を除いたものである（例：`--data-dir` は `data-dir`）。'
 
 [[item]]
@@ -8332,7 +8332,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '6b6063c5d6ed'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigFileRefusesWhatItDoesNotDefine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigFileRefusesWhatItDoesNotDefine']
 text = '設定ファイルの値の型は、厳密に合わせる。`bool` の項目は、TOML の真偽値で書く。それ以外の項目は、TOML の文字列で書く。型が合わない値は、エラーとする。'
 
 [[item]]
@@ -8340,7 +8340,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '5f36bb42c52c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigEnvironmentValues']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigEnvironmentValues']
 text = '空の環境変数は、空の値を設定する。空の値がそのフラグで有効でない場合は、エラーとする。'
 
 [[item]]
@@ -8348,7 +8348,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'f7135f5cdf24'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigEnvironmentValues']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigEnvironmentValues']
 text = '`bool` のフラグの環境変数は、`true` か `false` だけを受け付ける。それ以外の値は、エラーとする。'
 
 [[item]]
@@ -8356,7 +8356,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '26157664e5ec'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigRefusesUnknownArguments']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesUnknownArguments']
 text = 'コマンドラインのフラグは、`--` で始める。`-name` のように `-` 1 つで始まる引数は、フラグではない。フラグでない引数は、エラーとする。'
 
 [[item]]
@@ -8364,7 +8364,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'f84ad65f0afd'
-test = ['github.com/jinford/osmiadb/test/conformance.TestFlagsTakeAValueInBothForms']
+test = ['github.com/osmiadb/osmia/test/conformance.TestFlagsTakeAValueInBothForms']
 text = '`bool` 以外のフラグの値は、`--name value` と `--name=value` のどちらの形でも書ける。'
 
 [[item]]
@@ -8372,7 +8372,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '3e68538b104b'
-test = ['github.com/jinford/osmiadb/test/conformance.TestFlagsBoolForms']
+test = ['github.com/osmiadb/osmia/test/conformance.TestFlagsBoolForms']
 text = '`bool` のフラグは、`--name`、`--name=true`、`--name=false` のどれかで書く。`--name` だけのときは、`true` とする。それ以外の書き方は、エラーとする。'
 
 [[item]]
@@ -8380,7 +8380,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '411efa37128f'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigRefusesUnknownArguments']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesUnknownArguments']
 text = '同じフラグを 2 回以上渡すと、エラーとする。'
 
 [[item]]
@@ -8388,7 +8388,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '5a69933c706c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigRefusesUnknownArguments']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesUnknownArguments']
 text = 'コマンドラインの書き方の誤りでは、起動しない。終了コードは `2` である（終了コード）。'
 
 [[item]]
@@ -8396,7 +8396,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '4469d05f9ec0'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigEnvironmentValues']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigEnvironmentValues']
 text = '値は、すべての出所のものを確かめる。優先順位の高い出所が上書きした値も、確かめる。有効でない値が 1 つでもあれば、起動しない（例：`--in-memory` と、`OSMIA_IN_MEMORY=yes`）。'
 
 [[item]]
@@ -8404,7 +8404,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'b0a74823bbbd'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigRefusesInvalidValues']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesInvalidValues']
 text = '`--listen` のホストは、IP アドレスで書く。`localhost` のような名前は、エラーとする。'
 
 [[item]]
@@ -8412,7 +8412,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '0271e8c92095'
-test = ['github.com/jinford/osmiadb/test/conformance.TestConfigRefusesUnknownArguments']
+test = ['github.com/osmiadb/osmia/test/conformance.TestConfigRefusesUnknownArguments']
 text = 'Stream や Consumer などの設定はすべて DDL で行う。サーバーの設定項目は次のものに限る。'
 
 [[item]]
@@ -8436,7 +8436,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '4814d0e9e481'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownRefusesNewRequestsOnSIGTERM']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownRefusesNewRequestsOnSIGTERM']
 text = '`SIGTERM` を受けたら、新しいリクエストを断ってから、終了する。'
 
 [[item]]
@@ -8452,7 +8452,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '7ba870b2ebc4'
-test = ['github.com/jinford/osmiadb/test/conformance.TestStopWaitClosesTheRequestsInProgressAfterTheLimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopWaitClosesTheRequestsInProgressAfterTheLimit']
 text = 'トランザクションでない実行中のリクエストも、同じ上限まで待つ。上限を過ぎたら、残った接続を閉じて、終了コード `0` で終了する。'
 
 [[item]]
@@ -8468,7 +8468,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'f8440a9d980c'
-test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownWritesOutTheWALBeforeExit', 'github.com/jinford/osmiadb/internal/server.TestStorageCloseWritesOutTheEntriesThatWait', 'github.com/jinford/osmiadb/test/conformance.TestShutdownMakesACheckpoint']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOutTheWALBeforeExit', 'github.com/osmiadb/osmia/internal/server.TestStorageCloseWritesOutTheEntriesThatWait', 'github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint']
 text = '`Consume` ストリームを閉じた後、WAL を書き切ってから終了する。'
 
 [[item]]
@@ -8492,7 +8492,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'paragraph'
 hash = '4f973bd9da1f'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEndpointsServeEverythingOnTheListenPort']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsServeEverythingOnTheListenPort']
 text = '1 つのポート（`--listen`）で、gRPC、HTTP/JSON（Connect プロトコル）、メトリクス、ヘルスチェックをすべて受ける。'
 
 [[item]]
@@ -8508,7 +8508,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = '3700e8201c7d'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEndpointsMetricsIsPrometheusText']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsIsPrometheusText']
 text = '`/metrics` | 表の下に書く | Prometheus 形式の監視指標'
 
 [[item]]
@@ -8516,7 +8516,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = '2707b6514bef'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
 text = '`/healthz` | 不要 | プロセスの生存確認（ステータスコードのみ返す）'
 
 [[item]]
@@ -8524,7 +8524,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = '360e03708fc7'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
 text = '`/readyz` | 不要 | リクエスト受付可否（受け付けるときは `200`。ステータスコードのみ返す）'
 
 [[item]]
@@ -8540,7 +8540,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
 hash = 'c9c35208d14b'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus']
 text = '`/healthz` と `/readyz` はロードバランサやオーケストレータから認証なしで呼び出せるよう、内部情報を返さずステータスコードだけで応答する。'
 
 [[item]]
@@ -8556,7 +8556,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
 hash = '367ca02e1204'
-test = ['github.com/jinford/osmiadb/test/conformance.TestEndpointsMetricsHaveNoTenantLabel']
+test = ['github.com/osmiadb/osmia/test/conformance.TestEndpointsMetricsHaveNoTenantLabel']
 text = '`/metrics` は全体集計の指標だけを出力し、テナント ID をラベルに含めない（テナント数が増えたときのカーディナリティ爆発を防ぐため）。テナント別の監視指標は `system.table_tenants`、`system.stream_tenants`、`system.consumer_tenants` で参照する（システムビュー）。'
 
 [[item]]
@@ -8732,7 +8732,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '55ee2e7c9f15'
-test = ['github.com/jinford/osmiadb/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint']
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint']
 text = 'データディレクトリを置くファイルシステムは、同じディレクトリの中の名前の変更（作成、削除、名前の変更）を、行った順に残すものとする。クラッシュの後に、前の変更が消えて後の変更だけが残ることはない。ext4 や XFS のように、名前の変更をジャーナルに書くファイルシステムは、この条件を満たす。理由：組み込みのストレージエンジン（Pebble）が、この順を前提にするためである。'
 
 [[item]]
@@ -8740,7 +8740,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '25553631532c'
-test = ['github.com/jinford/osmiadb/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary']
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary']
 text = 'DB が自分で書くファイル（WAL、Stream のセグメント、`checkpoint.meta`）は、この順に頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
 
 [[item]]
@@ -8839,7 +8839,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'バージョンの付け方']
 kind = 'list_item'
 hash = '300a2de36ad6'
-test = ['github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfABuildWithoutAVersion', 'github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfAReleaseBuild']
+test = ['github.com/osmiadb/osmia/test/conformance.TestGetServerInfoOfABuildWithoutAVersion', 'github.com/osmiadb/osmia/test/conformance.TestGetServerInfoOfAReleaseBuild']
 text = 'リリースのビルドは、ビルドのときにバージョンを受け取る。それ以外のビルドは、バージョン `0.0` と、機能レベル `0` を返す。'
 
 [[item]]
@@ -8895,7 +8895,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'cc52adbbf0be'
-test = ['github.com/jinford/osmiadb/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState']
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState']
 text = 'フォーマットを変えるリリース自体を減らすため、WAL・スナップショット・KV の符号化は、後から項目を足しても古いバイナリが読み飛ばせる前方互換な形式とする。項目追加程度の変更ではフォーマットの切り替えも finalize も要らない。'
 
 [[item]]
@@ -8903,7 +8903,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'cade8f79fafa'
-test = ['github.com/jinford/osmiadb/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnCorruptedData']
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnCorruptedData']
 text = '古いバイナリが読み飛ばしてよいのは、State Machine が書く状態を変えない項目だけである。状態を変える項目（新しい種類の効果など）を足すことは、フォーマットを変えることであり、finalize するまで書かない。同じ WAL から、バイナリの版によって違う状態ができるのを防ぐためである（不変条件の OP-3）。'
 
 [[item]]
@@ -8943,7 +8943,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'dd1ca23bba4e'
-test = ['github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfABuildWithoutAVersion', 'github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfAReleaseBuild']
+test = ['github.com/osmiadb/osmia/test/conformance.TestGetServerInfoOfABuildWithoutAVersion', 'github.com/osmiadb/osmia/test/conformance.TestGetServerInfoOfAReleaseBuild']
 text = 'クライアントは `GetServerInfo` でサーバーのバージョンと機能レベルを取得できる。公式 SDK は接続時にこれを取得し、サーバーが対応していない機能が呼ばれた場合は送信前にエラーを返す。互換モードの間は古いレベルを返すため、finalize 前のサーバーで新しい機能を使ってしまうことはない。'
 
 [[item]]
@@ -9105,7 +9105,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '7c3d1cbf3b66'
-test = ['github.com/jinford/osmiadb/test/conformance.TestInMemoryStartsQuicklyWarnsAndWritesNoFiles']
+test = ['github.com/osmiadb/osmia/test/conformance.TestInMemoryStartsQuicklyWarnsAndWritesNoFiles']
 text = '軽量な起動と破棄： `--in-memory` や一時ディレクトリ指定で短時間に起動・破棄でき、結合テストで実 DB をそのまま動かせる。'
 
 [[item]]
@@ -9113,7 +9113,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '6c2ca6d0184d'
-test = ['github.com/jinford/osmiadb/test/conformance.TestInMemoryRefusesSettingsThatPersist', 'github.com/jinford/osmiadb/test/conformance.TestInMemoryStartsQuicklyWarnsAndWritesNoFiles']
+test = ['github.com/osmiadb/osmia/test/conformance.TestInMemoryRefusesSettingsThatPersist', 'github.com/osmiadb/osmia/test/conformance.TestInMemoryStartsQuicklyWarnsAndWritesNoFiles']
 text = '`--in-memory` の振る舞い： DB のデータを一切永続化せず、`fsync` も行わず、プロセス終了でデータは消える。起動時に永続化しないことをログで警告する。`--backup-url` との組み合わせはエラーとする。`--raft-listen` との組み合わせも、エラーとする。永続化しないノードは、再起動のたびに、Raft が前提にする記録を失うためである。それ以外の振る舞いは通常起動と同一とする。'
 
 [[item]]
@@ -9129,7 +9129,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '21d0559b66c6'
-test = ['github.com/jinford/osmiadb/test/conformance.TestAdvanceClockMovesTheVirtualClock', 'github.com/jinford/osmiadb/test/conformance.TestTestServiceRefusesAServerWithoutInMemory']
+test = ['github.com/osmiadb/osmia/test/conformance.TestAdvanceClockMovesTheVirtualClock', 'github.com/osmiadb/osmia/test/conformance.TestTestServiceRefusesAServerWithoutInMemory']
 text = '仮想時計とテスト支援： テスト専用の gRPC サービス `osmia.v1.TestService`（テスト用サービス）で仮想時計を進められる。時刻指定イベントや `ack_wait` の期限切れを実時間を待たずに検証できる。仮想時計の操作は `--in-memory` で起動したインスタンスでのみ許可し、通常起動のサーバーでは拒否する（`INVALID_STATE`）。'
 
 [[item]]
@@ -9137,7 +9137,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '00d54024acbb'
-test = ['github.com/jinford/osmiadb/test/conformance.TestAdvanceClockMovesTheVirtualClock']
+test = ['github.com/osmiadb/osmia/test/conformance.TestAdvanceClockMovesTheVirtualClock']
 text = '仮想時計の時刻は、OS の時計に、進めた分を足した時刻である。起動した時点では、OS の時計と同じである。実時間とともに進む。'
 
 [[item]]
@@ -9145,7 +9145,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '1b72b957509e'
-test = ['github.com/jinford/osmiadb/test/conformance.TestAdvanceClockRefusesDeltasThatAreNotPositive', 'github.com/jinford/osmiadb/test/conformance.TestServiceHasNoRPCThatSetsOrMovesBackTheClock']
+test = ['github.com/osmiadb/osmia/test/conformance.TestAdvanceClockRefusesDeltasThatAreNotPositive', 'github.com/osmiadb/osmia/test/conformance.TestServiceHasNoRPCThatSetsOrMovesBackTheClock']
 text = '仮想時計は、進めることだけができる。戻す操作と、時刻を指定して合わせる操作は、持たない。'
 
 [[item]]
@@ -15275,7 +15275,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '4afbb521927d'
-test = ['github.com/jinford/osmiadb/internal/clock.TestLeaderDoesNotGoBackWhenTheClockGoesBack', 'github.com/jinford/osmiadb/internal/clock.TestLeaderStartsAtTheFloor', 'github.com/jinford/osmiadb/internal/clock.TestLeaderGivesWallClockTimes', 'github.com/jinford/osmiadb/test/leadertime.TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts']
+test = ['github.com/osmiadb/osmia/internal/clock.TestLeaderDoesNotGoBackWhenTheClockGoesBack', 'github.com/osmiadb/osmia/internal/clock.TestLeaderStartsAtTheFloor', 'github.com/osmiadb/osmia/internal/clock.TestLeaderGivesWallClockTimes', 'github.com/osmiadb/osmia/test/leadertime.TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts']
 text = 'リーダーの時刻は戻らない。OS の時計が後ろに飛んでも、前回の値と現在の時計の大きいほうを使う。これにより `uuidv7()` の単調性も守る。リーダーが替わっても戻らない。新しいリーダーは、前のリーダーが最後に使った時刻より前の時刻を使わない。'
 
 [[item]]

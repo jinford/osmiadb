@@ -6,7 +6,7 @@ import (
 
 	pvfs "github.com/cockroachdb/pebble/v2/vfs"
 
-	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // noStatfs is a disk that cannot read its space, as on an operating system

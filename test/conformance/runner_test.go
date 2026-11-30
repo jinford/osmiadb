@@ -66,7 +66,7 @@ func TestRunnerListsTheSourcesOfOsmia(t *testing.T) {
 
 func TestRunnerReportsBuildFailure(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "osmia")
-	if err := build("github.com/jinford/osmiadb/cmd/missing", out, ""); err == nil {
+	if err := build("github.com/osmiadb/osmia/cmd/missing", out, ""); err == nil {
 		t.Fatal("build of a package that does not exist returned no error")
 	}
 	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {

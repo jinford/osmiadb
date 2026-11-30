@@ -5,7 +5,7 @@ package version
 // version is the version of a release build. The release build sets it at
 // build time with
 //
-//	-ldflags "-X github.com/jinford/osmiadb/internal/version.version=<version>"
+//	-ldflags "-X github.com/osmiadb/osmia/internal/version.version=<version>"
 //
 // Any other build leaves it empty.
 var version string

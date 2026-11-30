@@ -1,4 +1,4 @@
-module github.com/jinford/osmiadb
+module github.com/osmiadb/osmia
 
 go 1.27
 
@@ -121,7 +121,7 @@ tool (
 
 require (
 	connectrpc.com/connect/v2 v2.0.2
-	github.com/jinford/osmiadb/api/go v0.0.0
+	github.com/osmiadb/osmia/api/go v0.0.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
@@ -134,4 +134,4 @@ require (
 	google.golang.org/protobuf v1.36.12
 )
 
-replace github.com/jinford/osmiadb/api/go => ./api/go
+replace github.com/osmiadb/osmia/api/go => ./api/go

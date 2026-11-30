@@ -8,7 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/diskerr"
 )
 
 // guard holds the error that breaks a Store, and keeps Pebble from trying a

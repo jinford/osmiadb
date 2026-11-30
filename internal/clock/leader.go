@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jinford/osmiadb/internal/testport"
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // Leader is the clock of the leader. Its time never goes back. Now returns

@@ -78,9 +78,9 @@ const file_internal_v1_state_proto_rawDesc = "" +
 	"\n" +
 	"\x17internal/v1/state.proto\x12\vinternal.v1\"!\n" +
 	"\rAppliedRecord\x12\x10\n" +
-	"\x03lsn\x18\x01 \x01(\x04R\x03lsnB\x9e\x01\n" +
+	"\x03lsn\x18\x01 \x01(\x04R\x03lsnB\x9c\x01\n" +
 	"\x0fcom.internal.v1B\n" +
-	"StateProtoP\x01Z2github.com/jinford/osmiadb/internal/gen/internalv1\xa2\x02\x03IXX\xaa\x02\vInternal.V1\xca\x02\vInternal\\V1\xe2\x02\x17Internal\\V1\\GPBMetadata\xea\x02\fInternal::V1b\x06proto3"
+	"StateProtoP\x01Z0github.com/osmiadb/osmia/internal/gen/internalv1\xa2\x02\x03IXX\xaa\x02\vInternal.V1\xca\x02\vInternal\\V1\xe2\x02\x17Internal\\V1\\GPBMetadata\xea\x02\fInternal::V1b\x06proto3"
 
 var (
 	file_internal_v1_state_proto_rawDescOnce sync.Once

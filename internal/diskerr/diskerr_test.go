@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/diskerr"
 )
 
 func TestAMarkKeepsTheErrorAndItsCauses(t *testing.T) {

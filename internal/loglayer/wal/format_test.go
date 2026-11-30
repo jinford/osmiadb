@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // buildSegment returns the data of a segment whose first entry has the LSN

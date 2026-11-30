@@ -35,15 +35,15 @@ func TestMain(m *testing.M) {
 	os.Exit(0)
 }
 
-const results = `{"Action":"start","Package":"github.com/jinford/osmiadb/test/conformance"}
-{"Action":"run","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA"}
-{"Action":"output","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA","Output":"ok\n"}
-{"Action":"pass","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA"}
-{"Action":"skip","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestB"}
-{"Action":"output","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestC","Output":"broken\n"}
-{"Action":"fail","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestC"}
-{"Action":"fail","Package":"github.com/jinford/osmiadb/test/conformance"}
-{"Action":"pass","Package":"github.com/jinford/osmiadb/test/other","Test":"TestE"}
+const results = `{"Action":"start","Package":"github.com/osmiadb/osmia/test/conformance"}
+{"Action":"run","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestA"}
+{"Action":"output","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestA","Output":"ok\n"}
+{"Action":"pass","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestA"}
+{"Action":"skip","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestB"}
+{"Action":"output","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestC","Output":"broken\n"}
+{"Action":"fail","Package":"github.com/osmiadb/osmia/test/conformance","Test":"TestC"}
+{"Action":"fail","Package":"github.com/osmiadb/osmia/test/conformance"}
+{"Action":"pass","Package":"github.com/osmiadb/osmia/test/other","Test":"TestE"}
 `
 
 func TestPassedNeedsEachTestToPass(t *testing.T) {
@@ -67,19 +67,19 @@ func TestPassedNeedsEachTestToPass(t *testing.T) {
 
 func TestFailedTestsHasTheOutputOfAPackageThatDoesNotStart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tests.json")
-	const out = `{"Action":"output","Package":"github.com/jinford/osmiadb/test/harness","Output":"flag provided but not defined: -completion-kills\n"}
-{"Action":"fail","Package":"github.com/jinford/osmiadb/test/harness"}
+	const out = `{"Action":"output","Package":"github.com/osmiadb/osmia/test/harness","Output":"flag provided but not defined: -completion-kills\n"}
+{"Action":"fail","Package":"github.com/osmiadb/osmia/test/harness"}
 `
 	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := failedTests(path); !strings.Contains(got, "FAIL: github.com/jinford/osmiadb/test/harness\n") || !strings.Contains(got, "-completion-kills") {
+	if got := failedTests(path); !strings.Contains(got, "FAIL: github.com/osmiadb/osmia/test/harness\n") || !strings.Contains(got, "-completion-kills") {
 		t.Errorf("failedTests = %q, want the package and its output", got)
 	}
 }
 
 func TestPassedOnEachNeedsEachTestToPassOnEachName(t *testing.T) {
-	const pkg = "github.com/jinford/osmiadb/test/boundary"
+	const pkg = "github.com/osmiadb/osmia/test/boundary"
 	event := func(action, test string) string {
 		return `{"Action":"` + action + `","Package":"` + pkg + `","Test":"` + test + `"}` + "\n"
 	}

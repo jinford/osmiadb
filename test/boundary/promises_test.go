@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jinford/osmiadb/internal/loglayer"
-	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // TestAssignsLSNsInTheOrderOfReceipt checks that the Log Layer gives the
