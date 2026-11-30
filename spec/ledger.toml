@@ -913,6 +913,28 @@ text = '理由：2 つの種類のキーが重なると、1 つの種類の走�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
+hash = '665ec4d05f1f'
+text = '部分が `None` の種類は、タグだけでできたキーを 1 つだけ持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '654e20448512'
+text = '一覧は、どの種類についても、少なくともタグと先頭の部分を決める。先頭の部分とは、オブジェクトの ID と、テナント ID である。表の `unspecified parts` は、その後の、決めていない部分である。この部分は、その機能を作る Milestone で決め、そのときに定義ファイルに足す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '1703a1705315'
+not_a_rule = 'reason'
+text = '理由：一覧が今守らなければならないことは、2 つだけである。種類が重ならないことと、`DROP` と `PURGE TENANT` が 1 つのオブジェクトに 1 つの範囲を使うことである。どちらも、タグと先頭の部分で決まる。Consumer と認証の中の状態の形は、まだ設計していない。今それを決めると、それらの設計を早く決めることになる。一方、定義ファイルを正本にする規則は、一覧のすべての項目を一度に移す（定義ファイルを正本にする一覧）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
 hash = 'b218da512faf'
 text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
 
@@ -964,6 +986,163 @@ text = '理由：テーブルの数は、スキーマで決まり、運用者が
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '40a2d8d2c644'
+later = 17
+text = 'Consumer の状態のキーは、Consumer の ID、テナント ID の順に絞れる。そのため、1 つの Consumer の状態は、1 つの範囲である。そのうち、1 つのテナントの分も、1 つの範囲である。`DROP CONSUMER` は、その Consumer の範囲を 1 つ消す。`PURGE TENANT` は、Consumer ごとに、そのテナントの範囲を 1 つ使う。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '2c3aa16e988e'
+not_a_rule = 'reason'
+text = '理由：状態のキーが Consumer の名前を持つと、同じ名前で作り直した Consumer が、古い状態を読む。Consumer の ID を先頭に置くと、`DROP CONSUMER` が 1 つの範囲で済む。テナント ID を次に置くと、`PURGE TENANT` が 1 つの Consumer に 1 つの範囲で済む。テーブルのキーと同じ考え方である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '70969f3dabda'
+later = 19
+text = 'Stream の最後に数えた予定の時刻（出す規則）は、`stream_state` のキーに、Stream の ID で持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '19dd0412e7c9'
+not_a_rule = 'reason'
+text = '理由：キーが Stream の名前を持つと、同じ名前で作り直した Stream が、古い Stream の時刻を引き継ぐ。CR-3 は、その Stream に `cron` を設定している間の予定の時刻を、1 回ずつ数える。古い時刻を引き継ぐと、新しい Stream が、古い Stream の予定の時刻を数える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'd92cb5b45cba'
+later = 9
+text = 'ユニーク制約のエントリのキーは、索引のエントリと同じく、行の主キーで終わる。そのため、制約の列に `NULL` を持つ行も、1 つのエントリを持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'd404019f713f'
+later = 9
+text = '一意性は、制約の列の値がどれも `NULL` でない行についてだけ確かめる。確かめることは、その値の範囲に、その行のエントリのほかにエントリがないことである。値の範囲は、タグ、テーブルの ID、制約の ID、テナント ID、制約の列の値で決まる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'c0927d1b78ba'
+not_a_rule = 'reason'
+text = '理由：`NULL` を持つ行は、特別な扱いのない 1 つのエントリになる。値の範囲の読み取りは、競合の判定に使う、読んだ範囲でもある（競合の条件）。そのため、同じ値の並行の挿入は、競合する。費用は、1 回のシークである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'de4a58423b73'
+not_a_rule = 'reason'
+text = '`NULL` を持つ行をユニーク制約のエントリに入れない設計は、とらない。索引の選び方は、`IS NULL` を等しい条件として数える。そのため、制約を使った読み取りが、`NULL` を持つ行を読み落とし、不変条件の TX-5 を破る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '5f9874e31315'
+text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、`descriptor`、`name`、`id_counter`、`role`、`grant`、`token`、`issuer`、`token_hash` である。どれも、テナント ID の部分を持たない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'def549b2b9fc'
+not_a_rule = 'reason'
+text = '理由：カタログは、どのテナントにも属さない（DDL とトランザクション）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '2f28c7f192f1'
+text = '名前空間、テーブル、Stream、Consumer の定義は、`descriptor` のキーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'd5a84f66d415'
+not_a_rule = 'reason'
+text = '理由：DDL は、DML と混ぜたトランザクションで動く。DML は、読み書きするテーブルの定義を、自分のスナップショットで読む。定義を行と同じ KV のキーに置くと、定義の変更は、行の変更と同じエントリでコミットする。同じ定義を変える 2 つのトランザクションは、普通の競合の条件で競合する（競合の条件）。特別な仕組みは要らない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '3ddefdec14ad'
+text = '名前は、`name` のキーに持つ。キーは、名前空間の ID と名前である。値は、オブジェクトの種類と ID である。名前空間の名前は、名前空間の ID の部分が空のキーに持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'ca04f33a3575'
+not_a_rule = 'reason'
+text = '理由：名前を定義とは別のキーにすると、名前の変更は、小さな書き込み 1 つで済む。行と索引のエントリのキーは、名前ではなく ID を持つので、変わらない。テーブル、Stream、Consumer は、1 つの名前空間の中で、名前を共有する（名前の一意性）。そのため、名前の種類は 1 つでよい。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'd61703e41d09'
+later = 19
+text = 'Consumer の定義は、止めているかどうかを持つ（一時停止）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '6d5fb1d0bedb'
+not_a_rule = 'reason'
+text = '理由：止めた状態は、再起動、リーダーの交代、復元の後も変わらない。カタログは、Table / State 層の状態なので、これを満たす。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = '9ad7720006e8'
+later = 12
+text = 'ロール、権限、トークン、トークンの発行元は、カタログの一部である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'b21f06bf1e46'
+not_a_rule = 'reason'
+text = '理由：これらは、トランザクションの中の文で変わる。定義と同じキーの空間に置くと、`REVOKE` と、同じ権限を変える、または確かめる並行の文は、普通の競合の条件で競合する（競合の条件）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'e2a74595ccaf'
+later = 12
+text = 'DB が発行したトークンは、値のハッシュから、`token_hash` のキーで引く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'f281c5f99fa2'
+not_a_rule = 'reason'
+text = '理由：認証は、リクエストごとに行い、メモリにキャッシュする。キャッシュにないときは、リクエストが送った値から、トークンを引くキーが要る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '5dff75adef25'
@@ -1012,6 +1191,46 @@ text = '理由：直す単位を、インスタンスの全体ではなく、1 �
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '2d43d54d0930'
+later = 24
+text = '新しい版へ移るジョブは、`ALTER INDEX <索引> ON <テーブル> REBUILD` と `ALTER TABLE <テーブル> REBUILD CONSTRAINT <制約>` で登録する（変更できるもの）。DB は、このジョブを自分では始めない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '7c21e87ba226'
+not_a_rule = 'reason'
+text = '理由：作り直しは、索引の全体を書き直し、しばらくの間、2 つ分の領域を使う。そのため、いつ行うかは、運用者が選ぶ（明示的であり、驚かせない、運用を設計の一部に含める）。新しい索引を作って古い索引を消す方法では、名前が変わる。宣言的なマイグレーションの `diff` は、それを別の索引と見る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '2b4486db7bdb'
+later = 24
+text = '作り直しの用途は、新しい版へ移ることだけである。このストレージでは、作り直しに、ほかの利点はない。そのため、運用者が定期的に実行するものではない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '10d6eaeb9da0'
+later = 24
+text = '索引またはユニーク制約が、すでに最新の版を持っていても、文は同じように作り直す。特別な扱いはない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = 'b498425ff2b8'
+later = 24
+text = '索引とユニーク制約の版は、`system.indexes` と `system.constraints` で見られる。キーの符号化の不具合を直すリリースは、影響を受ける索引とユニーク制約を、リリースノートに書く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
 kind = 'list_item'
 hash = 'd500275eebe6'
@@ -1028,14 +1247,14 @@ text = '理由：`DECIMAL` の全体の桁数を広げる変更を、テーブ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'ca9af5335b8c'
-text = 'テーブル、列、索引、制約は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
+hash = '34da6ee42c5f'
+text = '名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'e5ea51aba482'
 not_a_rule = 'reason'
@@ -1043,14 +1262,14 @@ text = '理由：行は、値を列の ID の下に持つ。削除した列の�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
-hash = 'dc83c106cc08'
-text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。テーブルの ID については、インスタンスが、テーブルに与えた最大の ID を持つ。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
+hash = 'fdc2242aff77'
+text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fd5e1e3c05a6'
 not_a_rule = 'reason'
@@ -1058,7 +1277,7 @@ text = '理由：次の ID を、使っている ID の最大に 1 を足して�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '206b829cbb4e'
 text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
@@ -10457,9 +10676,25 @@ text = '`DROP CONSTRAINT <名前>` | ユニーク制約または `CHECK` 制約�
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
+kind = 'table_row'
+hash = '57751ae9ff2d'
+later = 24
+text = '`REBUILD CONSTRAINT <名前>` | ユニーク制約を、最新のキーの符号化の版で作り直す'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
 kind = 'list_item'
 hash = 'f65e107ff196'
 text = '1 つの `ALTER TABLE` に書ける操作は 1 つとする。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = 'fcb521953358'
+later = 24
+text = '`ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、キーの符号化の版にある。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10486,8 +10721,8 @@ text = 'すぐ終わる | `Nullable` の列の追加、定数または `NOW()` �
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = 'b4b9d65642b0'
-text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、テーブル、列、索引、制約の IDにある'
+hash = '0ec056dc23fb'
+text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する（領域の回収）。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、ID の規則にある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10556,6 +10791,14 @@ text = ' | `AUTO_INCREMENT` の列の追加 | 既存の行に、主キーの順�
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
+hash = '141272552d21'
+later = 24
+text = ' | 索引とユニーク制約の作り直し | 作り直しの間も、テーブルへの読み書きは止まらない。成功したときに、古いものと入れ替える（キーの符号化の版）'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'table_row'
 hash = '322461d881bc'
 text = 'できない | 主キーの変更、`TENANT BY` の変更 | 変える操作は、持たない（主キーと `TENANT BY`）'
 
@@ -10572,6 +10815,22 @@ section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
 hash = 'b4cad6f440f5'
 text = ' | `NULL` を許さず、既定値も、生成の式も、`AUTO_INCREMENT` も持たない列の追加 | テーブルが空でも、足せない。`DEFAULT` を付けて足す。既定値を残さない場合は、後で `DROP DEFAULT` を実行する'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = '533a79a36063'
+later = 20
+text = '列を足したときにあった行は、足したときの既定値を、その列の値として返す。カタログは、この既定値を、列の定義に持つ。`SET DEFAULT` と `DROP DEFAULT` は、既存の行の値を変えない。変わるのは、その後に挿入する行の既定値だけである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '変更できるもの']
+kind = 'list_item'
+hash = '905025660ce1'
+not_a_rule = 'reason'
+text = '理由：行が今の既定値を返すと、`DROP DEFAULT` の後、`NULL` を許さない列で、古い行が値を持たなくなる。`SET DEFAULT` の後は、古い行の値が、書き込みなしに一度に変わる。競合も起きず、前のスナップショットでの読み取りと食い違う（明示的であり、驚かせない）。足したときの既定値を持つことは、列の追加をすぐ終わらせ、行の値を変えない、ただ 1 つの方法である。既定値を変えるたびにすべての行を書き直す方法は、すぐ終わる変更を、バックグラウンドのジョブにする。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10880,6 +11139,94 @@ section = ['スキーマの変更', '削除']
 kind = 'list_item'
 hash = '63240b119a01'
 text = '削除したものを取り消す仕組みは持たない。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'paragraph'
+hash = '54048b918903'
+text = 'DDL が不要にしたキーの範囲は、その DDL のエントリでは消さず、後で消す。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '8cef6cf379e8'
+text = '不要になる範囲は、次のとおりである。範囲は、キーの種類にある。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '966ed9728bcd'
+text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '61e633b5d77f'
+later = 24
+text = '作り直しが入れ替えた、古い索引と古いユニーク制約のエントリ（キーの符号化の版）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '77d42a113141'
+later = 21
+text = '失敗または強制終了した DDL のジョブが作っていた、索引とユニーク制約のエントリ（ジョブの種類）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '03e12ab5d324'
+text = '範囲を不要にしたエントリは、その範囲の記録を、`reclaim` のキーに書く。キーは、そのエントリの `LSN` である。そのため、記録は、範囲を不要にした変更と同じエントリで確定する。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '54bebb110448'
+not_a_rule = 'reason'
+text = '理由：削除と、回収する義務が、1 つのエントリにあるので、どちらも現れるか、どちらも現れないかになる（不変条件の TX-2）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = 'b8555d88db3c'
+text = 'リーダーは、記録の `LSN` より前のスナップショットがすべて解放された後に、範囲を消すエントリを生成する（レイヤ分離と「決定論的ステートマシン」境界）。このエントリは、範囲のキーと、記録のキーを、一緒に消す。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '0b03ead3530f'
+not_a_rule = 'reason'
+text = '理由：古いスナップショットを持つトランザクションと `Query` は、削除の前の定義で、そのキーを読む。先に消すと、実行中のトランザクションから、行が消える。リーダーが生成したエントリで消すので、すべてのノードが、同じ位置で消す（不変条件の OP-3）。古いスナップショットを待つ規則は、Stream の回収と同じである（整合性・性能・運用を支える内部設計と周辺部品）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '0fbb0c6604fa'
+text = '待つ時間は、長くても、スナップショットを保持できる時間までである。その時間を過ぎたスナップショットは、使えなくなるためである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '33d971a8cb38'
+text = '記録は、Table / State 層の状態なので、再起動、リーダーの交代、復元の後も残る。再起動の後と、リーダーが替わった後は、リーダーに、記録より前のスナップショットはない。そのため、リーダーは、残っている記録の範囲を消すエントリを生成する。バックアップから復元した DB も、同じである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '2752bbb539be'
+text = '削除した列の値は、行の中にあり、範囲を持たない。そのため、列の削除が記録する範囲は、`AUTO_INCREMENT` の列のカウンタだけである。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'
@@ -11529,8 +11876,8 @@ text = 'インスタンス | `CREATE SCHEMA`（名前空間を作る）、`PURGE
 file = 'docs/design/security.ja.md'
 section = ['認証と権限', '権限']
 kind = 'table_row'
-hash = 'e0cb1bd60c77'
-text = '名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する。索引の作成と削除を含む）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限）'
+hash = '54ef96f04b0a'
+text = '名前空間 | `CREATE`（その中にテーブル、Stream、Consumer を作る）、`ALTER`（その中のオブジェクトを変更する。索引の作成、作り直し、削除と、ユニーク制約の作り直しを含む）、`DROP`（その中のオブジェクトを削除する）、`ALL`（その中の全オブジェクトへの全権限）'
 
 [[item]]
 file = 'docs/design/security.ja.md'
@@ -11907,8 +12254,8 @@ text = 'Stream / Consumer 操作（DML） | `EMIT`、`CANCEL`、`ACK` / `NAK` / 
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧']
 kind = 'table_row'
-hash = '1726a07949c7'
-text = 'DDL | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（DDL とトランザクション） | オブジェクトと名前空間、テーブル、Stream、Consumer、スキーマの変更'
+hash = '3d4e6888f1db'
+text = 'DDL | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / ALTER / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（DDL とトランザクション） | オブジェクトと名前空間、テーブル、Stream、Consumer、スキーマの変更'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -13879,6 +14226,14 @@ text = '`multi_valued` | `BOOL` | `Array(T)` の multi-valued index か'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'テーブル・スキーマ', '`system.indexes`']
+kind = 'table_row'
+hash = '176363547ade'
+later = 24
+text = '`key_encoding_version` | `UINT64` | 索引のエントリのキーの符号化の版（キーの符号化の版）'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
 section = ['システムビュー', 'テーブル・スキーマ', '`system.constraints`']
 kind = 'paragraph'
 hash = 'b2ee6dc7e2f2'
@@ -13918,6 +14273,14 @@ section = ['システムビュー', 'テーブル・スキーマ', '`system.cons
 kind = 'table_row'
 hash = 'a3113a7143ce'
 text = '`definition` | `STRING` | 対象の列の並び、または `CHECK` の条件式'
+
+[[item]]
+file = 'docs/design/system-views.ja.md'
+section = ['システムビュー', 'テーブル・スキーマ', '`system.constraints`']
+kind = 'table_row'
+hash = '773aa0ddb884'
+later = 24
+text = '`key_encoding_version` | `Nullable(UINT64)` | キーの符号化の版（キーの符号化の版）。主キーでは、テーブルの行の版。ユニーク制約では、そのエントリの版。`CHECK` 制約では `NULL`'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'
@@ -16275,8 +16638,8 @@ text = '`UPDATE`、`DELETE` | `WHERE` で走査したキーの範囲'
 file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
-hash = '365805ae4db5'
-text = '`INSERT` | 主キーとユニーク制約のキー。そのキーがまだないことを読んだとみなす'
+hash = '3aa84d52a17f'
+text = '`INSERT` | 主キーのキーと、挿入する行の制約の列の値がどれも `NULL` でないユニーク制約の、その値の範囲（キーの種類）。そこにキーがまだないことを読んだとみなす'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'

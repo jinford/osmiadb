@@ -49,7 +49,18 @@ var (
 	IdempotencyKey = Kind{f: fields{name: "idempotency_key", tag: "\x05", end: "\x06"}}
 	Job            = Kind{f: fields{name: "job", tag: "\x06", end: "\a"}}
 	StatementStats = Kind{f: fields{name: "statement_stats", tag: "\a", end: "\b"}}
+	Descriptor     = Kind{f: fields{name: "descriptor", tag: "\b", end: "\t"}}
+	Name           = Kind{f: fields{name: "name", tag: "\t", end: "\n"}}
+	IdCounter      = Kind{f: fields{name: "id_counter", tag: "\n", end: "\v"}}
+	ConsumerState  = Kind{f: fields{name: "consumer_state", tag: "\v", end: "\f"}}
+	StreamState    = Kind{f: fields{name: "stream_state", tag: "\f", end: "\r"}}
+	Role           = Kind{f: fields{name: "role", tag: "\r", end: "\x0e"}}
+	Grant          = Kind{f: fields{name: "grant", tag: "\x0e", end: "\x0f"}}
+	Token          = Kind{f: fields{name: "token", tag: "\x0f", end: "\x10"}}
+	Issuer         = Kind{f: fields{name: "issuer", tag: "\x10", end: "\x11"}}
+	TokenHash      = Kind{f: fields{name: "token_hash", tag: "\x11", end: "\x12"}}
+	Reclaim        = Kind{f: fields{name: "reclaim", tag: "\x12", end: "\x13"}}
 )
 
 // kinds are the kinds of the list, in its order.
-var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats}
+var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, Reclaim}

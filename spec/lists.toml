@@ -1011,6 +1011,11 @@ name = 'system.indexes.multi_valued'
 milestone = 9
 
 [[item]]
+kind = 'column'
+name = 'system.indexes.key_encoding_version'
+milestone = 24
+
+[[item]]
 kind = 'view'
 name = 'system.constraints'
 milestone = 9
@@ -1039,6 +1044,11 @@ milestone = 9
 kind = 'column'
 name = 'system.constraints.definition'
 milestone = 9
+
+[[item]]
+kind = 'column'
+name = 'system.constraints.key_encoding_version'
+milestone = 24
 
 [[item]]
 kind = 'view'
@@ -1834,6 +1844,11 @@ milestone = 3
 kind = 'statement'
 name = 'CREATE INDEX'
 milestone = 9
+
+[[item]]
+kind = 'statement'
+name = 'ALTER INDEX'
+milestone = 24
 
 [[item]]
 kind = 'statement'

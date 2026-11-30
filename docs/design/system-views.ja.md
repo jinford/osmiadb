@@ -116,6 +116,7 @@
 | `index_name` | `STRING` | 索引名 |
 | `columns` | `Array(STRING)` | 索引の列の並び（降順列には `DESC` を含む） |
 | `multi_valued` | `BOOL` | `Array(T)` の multi-valued index か |
+| `key_encoding_version` | `UINT64` | 索引のエントリのキーの符号化の版（[キーの符号化の版](architecture.ja.md#キーの符号化の版)） |
 
 ### `system.constraints`
 
@@ -128,6 +129,7 @@
 | `constraint_name` | `STRING` | 制約名 |
 | `constraint_type` | `STRING` | `'PRIMARY_KEY'`、`'UNIQUE'`、または `'CHECK'` |
 | `definition` | `STRING` | 対象の列の並び、または `CHECK` の条件式 |
+| `key_encoding_version` | `Nullable(UINT64)` | キーの符号化の版（[キーの符号化の版](architecture.ja.md#キーの符号化の版)）。主キーでは、テーブルの行の版。ユニーク制約では、そのエントリの版。`CHECK` 制約では `NULL` |
 
 ## Stream・Consumer
 
