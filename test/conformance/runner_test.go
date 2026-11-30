@@ -22,7 +22,7 @@ import (
 // process helper, and the matrix.
 
 func TestRunnerBuildsOsmia(t *testing.T) {
-	for path, tags := range map[string]string{osmiaPath: "", osmiaTestPath: testBuildTag} {
+	for path, tags := range map[string]string{osmiaPath(t): "", osmiaTestPath(t): testBuildTag} {
 		info, err := buildinfo.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read the build information of %s: %v", path, err)
@@ -38,6 +38,27 @@ func TestRunnerBuildsOsmia(t *testing.T) {
 			if got := settings[key]; got != want {
 				t.Errorf("%s: build setting %s = %q, want %q", path, key, got, want)
 			}
+		}
+	}
+}
+
+// TestRunnerListsTheSourcesOfOsmia checks that the sources hold the
+// directories of packages that osmia imports, in the main module and in the
+// module of the public API, and the files that give the versions of the other
+// packages.
+func TestRunnerListsTheSourcesOfOsmia(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"cmd/osmia", "internal/server", "internal/testport", "api/go/osmia/v1", "go.mod", "go.sum", "api/go/go.mod", "go.work"} {
+		if path := filepath.Join(root, filepath.FromSlash(name)); !slices.Contains(sources, path) {
+			t.Errorf("the sources of osmia do not hold %s: %q", path, sources)
+		}
+	}
+	for _, path := range sources {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("a source of osmia does not exist: %v", err)
 		}
 	}
 }

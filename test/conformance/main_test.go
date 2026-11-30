@@ -12,9 +12,13 @@ package conformance
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,9 +28,14 @@ const osmiaPackage = "github.com/jinford/osmiadb/cmd/osmia"
 // testBuildTag is the build tag of the test-only build.
 const testBuildTag = "osmiatest"
 
-// osmiaPath and osmiaTestPath are the paths of the release binary and of the
-// test-only binary that TestMain builds.
-var osmiaPath, osmiaTestPath string
+// releasePath and testOnlyPath are the paths of the release binary and of the
+// test-only binary that TestMain builds. A test gets them from osmiaPath and
+// osmiaTestPath.
+var releasePath, testOnlyPath string
+
+// sources are the directories and the files of the repository that the osmia
+// binaries are built from. See osmiaSources.
+var sources []string
 
 // childEnv names the environment variable that makes the test binary run as
 // the child process of a self-test. Its value is the name of that self-test.
@@ -59,15 +68,140 @@ func runWithOsmia(m *testing.M) (code int, err error) {
 			err = errors.Join(err, fmt.Errorf("remove the directory of the osmia binary: %w", rerr))
 		}
 	}()
-	osmiaPath = filepath.Join(dir, "osmia")
-	if err := build(osmiaPackage, osmiaPath, ""); err != nil {
+	releasePath = filepath.Join(dir, "osmia")
+	if err := build(osmiaPackage, releasePath, ""); err != nil {
 		return 0, err
 	}
-	osmiaTestPath = filepath.Join(dir, "osmia-test")
-	if err := build(osmiaPackage, osmiaTestPath, testBuildTag); err != nil {
+	testOnlyPath = filepath.Join(dir, "osmia-test")
+	if err := build(osmiaPackage, testOnlyPath, testBuildTag); err != nil {
+		return 0, err
+	}
+	if sources, err = osmiaSources(); err != nil {
 		return 0, err
 	}
 	return m.Run(), nil
+}
+
+// osmiaPath returns the path of the release binary. The result of the test
+// then depends on the sources of osmia: see dependOnSources.
+func osmiaPath(t *testing.T) string {
+	t.Helper()
+	dependOnSources(t)
+	return releasePath
+}
+
+// osmiaTestPath returns the path of the test-only binary. The result of the
+// test then depends on the sources of osmia: see dependOnSources.
+func osmiaTestPath(t *testing.T) string {
+	t.Helper()
+	dependOnSources(t)
+	return testOnlyPath
+}
+
+// dependOnSources makes the result of the test depend on the sources of
+// osmia. "go test" keeps the result of a run of the tests. It gives that
+// result again while the test binary, and each file and directory of the
+// repository that the tests opened, are the same. The test binary does not
+// import the packages of osmia: the tests build osmia with "go build". So a
+// test that uses an osmia binary opens the sources here. After a change of
+// the sources, "go test" then runs the tests, and does not give the result
+// of the osmia before the change.
+func dependOnSources(t *testing.T) {
+	t.Helper()
+	if err := openSources(); err != nil {
+		t.Fatalf("open the sources of osmia: %v", err)
+	}
+}
+
+// openSources opens each of the sources once in the test binary.
+var openSources = sync.OnceValue(func() error {
+	for _, path := range sources {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
+})
+
+// osmiaSources returns the directories and the files of the repository that
+// the osmia binaries are built from: the directory of each package of the
+// repository that osmia imports, in either build, and the files that give
+// the versions of the packages from other repositories.
+func osmiaSources() ([]string, error) {
+	var out []string
+	add := func(path string) {
+		if !slices.Contains(out, path) {
+			out = append(out, path)
+		}
+	}
+	// The directory of each package of the modules of the repository, and
+	// the go.mod file of its module.
+	const format = `{{with .Module}}{{if .Main}}{{$.Dir}}{{"\n"}}{{.GoMod}}{{end}}{{end}}`
+	for _, tags := range []string{"", testBuildTag} {
+		lines, err := goOutput("list", "-deps", "-tags", tags, "-f", format, osmiaPackage)
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range lines {
+			add(line)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("go list names no package of the repository that %s imports", osmiaPackage)
+	}
+	// The file of the workspace, and the files with checksums: one next to
+	// the file of the workspace, and one next to each go.mod file. A file
+	// with checksums exists only when the workspace or the module needs a
+	// package from another repository.
+	work, err := goOutput("env", "GOWORK")
+	if err != nil {
+		return nil, err
+	}
+	var more []string
+	for _, path := range work {
+		more = append(more, path, path+".sum")
+	}
+	for _, path := range out {
+		if dir, ok := strings.CutSuffix(path, "go.mod"); ok {
+			more = append(more, dir+"go.sum")
+		}
+	}
+	for _, path := range more {
+		// GOWORK is "off", and not a path, when the workspace is off.
+		if !filepath.IsAbs(path) {
+			continue
+		}
+		if _, err := os.Stat(path); err == nil {
+			add(path)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// goOutput runs the go command with args, and returns the lines of its
+// output that are not empty.
+func goOutput(args ...string) ([]string, error) {
+	output, err := exec.Command("go", args...).Output()
+	if err != nil {
+		var stderr []byte
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			stderr = ee.Stderr
+		}
+		return nil, fmt.Errorf("go %s: %w\n%s", strings.Join(args, " "), err, stderr)
+	}
+	var lines []string
+	for _, line := range strings.Split(string(output), "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
 }
 
 // build builds the Go package pkg into the file out, without cgo, as the

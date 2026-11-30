@@ -74,7 +74,7 @@ func TestLogWriteFailureIsCountedAndTheServerKeepsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := freeAddress(t)
-	cmd := exec.Command(osmiaPath, "--in-memory", "--listen", addr, "--log-level", "debug")
+	cmd := exec.Command(osmiaPath(t), "--in-memory", "--listen", addr, "--log-level", "debug")
 	cmd.Dir = t.TempDir()
 	cmd.Env = []string{}
 	cmd.Stdout = w
