@@ -134,6 +134,11 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 			}
 		}
 	}
+	// Each entry has a table difference, and some have events too. Every
+	// crash kept each committed entry, and kept every entry whole or not at
+	// all.
+	t.Log("covers invariant TX-1")
+	t.Log("covers invariant TX-2")
 }
 
 // randomFate keeps, loses, or tears each operation at random, except that it

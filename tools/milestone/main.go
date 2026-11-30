@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,8 +29,9 @@ type step struct {
 	name string
 	argv []string
 	// results says that the command writes the output of "go test -json" of
-	// the tests to its stdout. The output goes to the file of the results. A
-	// later step reads the file through resultsArg or check.
+	// the tests to its stdout. The output goes to the end of the file of the
+	// results. A later step reads the file through resultsArg or check. When
+	// two steps run the same test, the outcome of the later step counts.
 	results bool
 	check   func(*testResults) error
 }
@@ -38,8 +40,19 @@ type step struct {
 // tests.
 const resultsArg = "{test-results}"
 
-// conformancePackage is the package of the conformance tests.
-const conformancePackage = "github.com/jinford/osmiadb/test/conformance"
+// module is the path of the Go module.
+const module = "github.com/jinford/osmiadb"
+
+// The packages whose tests the checks of the steps name.
+const (
+	conformancePackage  = module + "/test/conformance"
+	boundaryPackage     = module + "/test/boundary"
+	harnessPackage      = module + "/test/harness"
+	recoveryPackage     = module + "/test/recovery"
+	leaderTimePackage   = module + "/test/leadertime"
+	walPackage          = module + "/internal/loglayer/wal"
+	stateMachinePackage = module + "/internal/statemachine"
+)
 
 // steps holds the completion conditions that each milestone adds. A milestone
 // also runs the conditions of every milestone before it.
@@ -60,18 +73,62 @@ var steps = [][]step{
 		// The rule ledger names the conformance tests and other tests of
 		// the module, such as the boundary tests. So the results hold every
 		// test of the module. specaudit tells the conformance tests by their
-		// package.
+		// package. The ledger also names tests that inject faults through
+		// the ports of the test-only build, so the results hold the tests of
+		// both builds. The test-only build has every test of the release
+		// build, and its outcomes count.
 		{name: "run the tests of the module, with the conformance tests", argv: []string{"go", "test", "-json", "./..."}, results: true},
+		{name: "run the tests of the test-only build", argv: []string{"go", "test", "-json", "-tags", "osmiatest", "./..."}, results: true},
 		{name: "check the rule ledger with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "1", "-test-results", resultsArg}},
 		{name: "check the list items with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "1", "-test-results", resultsArg}},
-		{name: "run the tests of the test-only build", argv: []string{"go", "test", "-tags", "osmiatest", "./..."}},
 		// The scale check: the number of log lines at info or higher does not
 		// grow with the number of requests, and an idle server repeats no line.
-		{name: "check the scale", check: passed("TestScaleLogLinesDoNotGrowWithRequests", "TestScaleIdleServerDoesNotRepeatLogLines")},
+		{name: "check the scale", check: passed(conformancePackage, "TestScaleLogLinesDoNotGrowWithRequests", "TestScaleIdleServerDoesNotRepeatLogLines")},
 		// The output check of EL-1, EL-2, and EL-4 is a conformance test that
 		// runs after every other conformance test, on the output of all of
 		// them.
-		{name: "check the output of every test", check: passed("TestOutputCheckOfEveryTest")},
+		{name: "check the output of every test", check: passed(conformancePackage, "TestOutputCheckOfEveryTest")},
+	},
+	2: {
+		{name: "check the rule ledger with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "2", "-test-results", resultsArg}},
+		{name: "check the list items with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "2", "-test-results", resultsArg}},
+		{name: "check that the boundary tests pass on both Log Layers", check: passedOnEach(boundaryPackage, "mem", "wal")},
+		// The stops at every boundary of the writes and the syncs of a fixed
+		// scenario. Each entry of the scenario has a table difference, and
+		// some have events. Every stop keeps each committed entry (TX-1),
+		// and keeps each entry whole or not at all (TX-2).
+		{name: "check TX-1 and TX-2 per entry at every point of a stop", check: passed(recoveryPackage, "TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint")},
+		{name: "check that the WAL keeps its committed entries at every point of a stop", check: passed(walPackage, "TestRecoversFromACrashAtEveryBoundary")},
+		// The stop check of EL-3, after a failed write and after corrupted
+		// data. One of the tests checks a torn tail, which is not
+		// corrupted data.
+		{name: "run the stop check", check: passed(harnessPackage, "TestStopCheckOnCorruptedData", "TestStopCheckDoesNotStopOnATornTail", "TestStopCheckOnFaultsOfTheDisk", "TestStopCheckOnFaultsOfTheStorageLayers")},
+		// The replay check: the state from the empty state and from a
+		// snapshot has the state digest of the run.
+		{name: "run the replay check", check: passed(harnessPackage, "TestShortRun", "TestRunReplaysFromASnapshot")},
+		{name: "check that the State Machine recovers from the snapshot and the WAL", check: passed(recoveryPackage, "TestRecoversFromTheSnapshotAndTheWAL")},
+		{name: "check that the leader time does not go back across a clock that goes back and a restart (TX-7)", check: passed(leaderTimePackage, "TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts")},
+		{name: "check that a build skips a field of the encoding that it does not know and builds the same state", check: passed(stateMachinePackage, "TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState")},
+		// The check of the verification harness itself: with a defect of the
+		// test-only build that breaks one invariant, the harness reports a
+		// violation of that invariant under the load of the completion run.
+		{name: "check that the verification harness reports a defect of each invariant", check: passed(harnessPackage,
+			"TestRunFaultsReportsACommitWithoutFsync",       // TX-1
+			"TestRunFaultsReportsEventsWithoutTableChanges", // TX-2
+			"TestRunFaultsReportsALeaderTimeThatGoesBack",   // TX-7
+			"TestRunFaultsReportsAnIgnoredFailedFsync",      // EL-3
+		)},
+		// The completion run of the verification harness. With the flag
+		// -completion, TestCompletionRun runs a new seed with the faults of
+		// the completion size of the harness. The test checks that the
+		// checkers find no violation and that every scene happened at least
+		// once. Without the flag, the test is skipped. A skip of the test, or
+		// a run without it, fails the next step.
+		{name: "run the completion run of the verification harness", argv: []string{
+			"go", "test", "-json", "-tags", "osmiatest", "-count", "1", "-timeout", "0", "-run", "^TestCompletionRun$", "./test/harness",
+			"-args", "-completion",
+		}, results: true},
+		{name: "check that the completion run passed", check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
 
@@ -148,8 +205,8 @@ func runStep(m int, s step, results string) error {
 	var f *os.File
 	if s.results {
 		var err error
-		if f, err = os.Create(results); err != nil {
-			return fmt.Errorf("milestone %d condition %q: create the file of the results: %w", m, s.name, err)
+		if f, err = os.OpenFile(results, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
+			return fmt.Errorf("milestone %d condition %q: open the file of the results: %w", m, s.name, err)
 		}
 		cmd.Stdout = f
 	}
@@ -176,10 +233,16 @@ type testEvent struct {
 	Output  string `json:"Output"`
 }
 
-// testID names a test by its package and its name.
+// testID names a test by its package and its name. The name is empty for the
+// package itself.
 type testID struct{ pkg, name string }
 
-func (id testID) String() string { return id.pkg + "." + id.name }
+func (id testID) String() string {
+	if id.name == "" {
+		return id.pkg
+	}
+	return id.pkg + "." + id.name
+}
 
 // testResults holds the outcome of each test, and the output of each test.
 type testResults struct {
@@ -215,9 +278,8 @@ func parseTestResults(rd io.Reader) (*testResults, error) {
 		if err := json.Unmarshal(line, &ev); err != nil {
 			return nil, fmt.Errorf("line %d of the results is not a test event of go test -json: %w", n, err)
 		}
-		if ev.Test == "" {
-			continue
-		}
+		// An event without a test is an event of the package, such as the
+		// output of a test binary that does not start.
 		id := testID{pkg: ev.Package, name: ev.Test}
 		switch ev.Action {
 		case "pass", "fail", "skip":
@@ -232,27 +294,65 @@ func parseTestResults(rd io.Reader) (*testResults, error) {
 	return r, nil
 }
 
-// passed returns a check that passes when each named conformance test
+// passed returns a check that passes when each named test of the package pkg
 // passed. A test that was skipped or did not run fails the check.
-func passed(names ...string) func(*testResults) error {
+func passed(pkg string, names ...string) func(*testResults) error {
 	return func(r *testResults) error {
 		var errs []error
 		for _, name := range names {
-			switch got := r.outcome[testID{pkg: conformancePackage, name: name}]; got {
-			case "pass":
-			case "":
-				errs = append(errs, fmt.Errorf("the conformance test %s did not run", name))
-			default:
-				errs = append(errs, fmt.Errorf("the conformance test %s ended with %s, want pass", name, got))
+			if err := r.wantPass(testID{pkg: pkg, name: name}); err != nil {
+				errs = append(errs, err)
 			}
 		}
 		return errors.Join(errs...)
 	}
 }
 
-// failedTests returns the output of the tests that failed in the
-// file of the results at path, for the message of the error. It returns ""
-// when it cannot read the file.
+// passedOnEach returns a check that passes when the package pkg has a test,
+// and each test of pkg passed with a subtest for each of names that passed.
+// The boundary tests have a subtest for each Log Layer.
+func passedOnEach(pkg string, names ...string) func(*testResults) error {
+	return func(r *testResults) error {
+		var tests []string
+		for id := range r.outcome {
+			if id.pkg == pkg && id.name != "" && !strings.Contains(id.name, "/") {
+				tests = append(tests, id.name)
+			}
+		}
+		if len(tests) == 0 {
+			return fmt.Errorf("no test of %s ran", pkg)
+		}
+		slices.Sort(tests)
+		var errs []error
+		for _, test := range tests {
+			if err := r.wantPass(testID{pkg: pkg, name: test}); err != nil {
+				errs = append(errs, err)
+			}
+			for _, name := range names {
+				if err := r.wantPass(testID{pkg: pkg, name: test + "/" + name}); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+		return errors.Join(errs...)
+	}
+}
+
+// wantPass returns an error unless the test id passed.
+func (r *testResults) wantPass(id testID) error {
+	switch got := r.outcome[id]; got {
+	case "pass":
+		return nil
+	case "":
+		return fmt.Errorf("the test %s did not run", id)
+	default:
+		return fmt.Errorf("the test %s ended with %s, want pass", id, got)
+	}
+}
+
+// failedTests returns the output of the tests and of the packages that
+// failed in the file of the results at path, for the message of the error. It
+// returns "" when it cannot read the file.
 func failedTests(path string) string {
 	r, err := readTestResults(path)
 	if err != nil {

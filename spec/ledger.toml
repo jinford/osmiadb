@@ -580,6 +580,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'paragraph'
 hash = '07495dce54bd'
+not_a_rule = 'pointer'
 text = '位置づけ：規範'
 
 [[item]]
@@ -587,6 +588,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'paragraph'
 hash = '785f28e86cf2'
+test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries', 'github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/jinford/osmiadb/test/boundary.TestFailsAsTheInterfaceSays']
 text = '単一ノードのローカル WAL と高可用性構成の分散 Raft を、エンジン本体を変えずに差し替えられるようにするため、合意・永続化層（Log Layer）と状態適用層（State Machine）を厳密に分離する。'
 
 [[item]]
@@ -594,6 +596,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '351fdfd1c640'
+not_a_rule = 'pointer'
 text = 'Client / Leader 前処理層'
 
 [[item]]
@@ -601,6 +604,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'a129ebc02f39'
+later = 7
 text = 'クライアント要求を受け、SQL 内の非決定要素（`NOW()`、`uuidv7()`、`uuidv4()` など）を確定値へ解決する。'
 
 [[item]]
@@ -608,6 +612,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '2a2b390c529d'
+later = 9
 text = '自動採番の値、`event_id`・`emitted_at`、リース期限切れ、時刻指定イベントの可視化、cron による合図の発行といった時間駆動の遷移も、すべてリーダー側で確定エントリ（leader entry）として生成する。'
 
 [[item]]
@@ -615,6 +620,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '80a1d3446d21'
+test = ['github.com/jinford/osmiadb/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'トランザクションは、リーダーがスナップショット（MVCC）に対して並行に実行する。コミットの検証（競合の条件）と `LSN` の採番だけを直列に行い、確定した書き込みの結果を Log Layer へ渡す。State Machine は SQL を再実行せず、書き込みの結果を適用するだけにする。これにより、フォロワーが SQL の再実行で遅れるのを防ぎ、バージョンの異なるノードが混在しても、古い WAL を新しいバージョンで復元しても、状態が一致する。'
 
 [[item]]
@@ -622,6 +628,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '3ed7c5fd95f4'
+not_a_rule = 'pointer'
 text = 'Log Layer（単一 WAL ＋ グループコミット）'
 
 [[item]]
@@ -637,6 +644,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'd871c6f7603c'
+test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestSaveSnapshotRemovesSegments']
 text = '単一ノード構成： ローカル WAL セグメントに書き込み、オブジェクトストレージへ非同期で WAL をアーカイブする（バックアップと復元）。'
 
 [[item]]
@@ -644,6 +652,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '2956d0697dd6'
+later = 26
 text = '高可用性構成： 単一の Raft グループ（3 台または 5 台）に差し替える。Table とすべての Stream を 1 本の Raft ログで複製し、2 相コミット（2PC）の発生を構造的に防ぐ（高可用性構成）。'
 
 [[item]]
@@ -651,6 +660,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '11a72e97a445'
+test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries', 'github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/jinford/osmiadb/test/boundary.TestFailsAsTheInterfaceSays']
 text = '`--in-memory`： 永続化しない Log Layer を使う。プロセスが動いている間は、下の約束を守る（開発とテスト）。'
 
 [[item]]
@@ -658,6 +668,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '9a1c8a8e1d21'
+test = ['github.com/jinford/osmiadb/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/jinford/osmiadb/test/boundary.TestKeepsCommittedEntries', 'github.com/jinford/osmiadb/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/jinford/osmiadb/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/jinford/osmiadb/test/boundary.TestFailsAsTheInterfaceSays']
 text = 'Log Layer は、どの構成でも、次のことを約束する。'
 
 [[item]]
@@ -697,6 +708,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '7b57b39b75e5'
+not_a_rule = 'pointer'
 text = 'Deterministic State Machine（二股投影）'
 
 [[item]]
@@ -831,6 +843,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'paragraph'
 hash = '07495dce54bd'
+not_a_rule = 'pointer'
 text = '位置づけ：規範'
 
 [[item]]
@@ -846,6 +859,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'list_item'
 hash = 'bf13063f48c6'
+later = 11
 text = '単一ノード構成（PITR）： 定期ベーススナップショットと確定済み WAL セグメントのオブジェクトストレージ退避により、任意時点への復元を実現する。'
 
 [[item]]
@@ -853,6 +867,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'list_item'
 hash = '1ef968b8c3f6'
+later = 26
 text = '高可用性構成（Raft）： 同一のスナップショット機構を Raft の `InstallSnapshot` にそのまま用いる。'
 
 [[item]]
@@ -3090,7 +3105,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'paragraph'
 hash = '62a0b2550b13'
-later = 2
+invariant = 'EL-3'
 text = '回復できない異常は、隠さず止める（明示的であり、驚かせない）。サーバーが自分でプロセスを止めるのは、次の場合だけである。'
 
 [[item]]
@@ -3114,7 +3129,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = '909d191eafb0'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'DB の不具合を見つけた。確定済みのデータや、他のリクエストに影響しうる場合である | `bug_detected` | WAL から、状態を作り直す。同じ操作で再び起きれば、また止まる'
 
 [[item]]
@@ -3146,7 +3161,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = 'fb6fcaa7482d'
-later = 2
+invariant = 'TX-1'
 text = '成功を返したトランザクションの効果は、再起動の後も残る。'
 
 [[item]]
@@ -3162,7 +3177,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = 'cc8893fb9039'
-later = 2
+invariant = 'EL-3'
 text = '異常を見つける検査は、無効にできない。検査で止まれば、不具合は可用性の問題で済む。検査がなければ、同じ不具合がデータの誤りになる（性能より整合性と安全性）。'
 
 [[item]]
@@ -3178,7 +3193,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = '3db7d949f521'
-later = 2
+not_a_rule = 'pointer'
 text = '振る舞いは、次のどちらかである。'
 
 [[item]]
@@ -3186,7 +3201,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = 'f174c972278b'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal']
 text = 'そのリクエストを `INTERNAL` で失敗させて、動き続ける。影響が、そのリクエストの中に収まる場合である。'
 
 [[item]]
@@ -3194,7 +3209,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = 'b80cbd877bf8'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'プロセスを止める。確定済みのデータや、他のリクエストに影響しうる場合と、影響の範囲が分からない場合である。'
 
 [[item]]
@@ -3202,7 +3217,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = '24d5431e717c'
-later = 2
+test = ['github.com/jinford/osmiadb/test/conformance.TestErrorsDefectFailsTheRequestWithInternal', 'github.com/jinford/osmiadb/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect']
 text = 'どちらになるかは、実装が決める。動き続ける場合も、不変条件は破らない。'
 
 [[item]]
@@ -3210,6 +3225,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', 'DB の不具合を見つけたとき']
 kind = 'list_item'
 hash = '6ee702a43a01'
+test = ['github.com/jinford/osmiadb/test/conformance.TestChannelsInternalErrorIsAlsoAnErrorLogLine']
 text = '`INTERNAL` の `message` には、内部の詳細を書かない。詳細は `internal_error` の行の `error` に出し、trace ID で突き合わせる。'
 
 [[item]]
@@ -3281,7 +3297,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '8de854c87259'
-test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenReportsCorruptedData', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnAChangedBitOfACommittedFrame']
+test = ['github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenReportsCorruptedData', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnAChangedBitOfACommittedFrame']
 text = 'WAL の最後のフレームが、クラッシュでは説明できない形で壊れている場合は、破損として扱う。クラッシュで説明できる形とは、ファイルがフレームの途中で終わっている場合、ある位置からファイルの終わりまでが 0 の場合、フレームの中に 0 だけのセクタがある場合である。理由：確定したデータを、黙って捨てないためである。'
 
 [[item]]
@@ -8660,6 +8676,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '700d0ea81a49'
+later = 10
 text = '空き容量が「ストレージエンジンが最悪の場合に一時的に使う量（コンパクションの作業領域など）に、トランザクションの上限（64 MiB）を足した量」を下回ったら、書き込みを `DISK_FULL` で断る。具体的な値はストレージエンジンで決まる。本当に満杯になってからでは、コンパクションや WAL の書き込みが途中で失敗し復旧が難しくなるためである。'
 
 [[item]]
@@ -8667,6 +8684,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '588ebd3f885d'
+later = 10
 text = 'その状態でも、容量を空ける操作（`DELETE`、`TRUNCATE`、`DROP`、`PURGE TENANT`）と、`ACK` / `NAK` / `TERM` は受け付ける。読み取りも止めない。'
 
 [[item]]
@@ -8674,6 +8692,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '5915a42ba846'
+later = 10
 text = '空き容量が戻ったら、自動で書き込みを再開する。'
 
 [[item]]
@@ -8681,6 +8700,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'fe6b33ddf3f9'
+later = 26
 text = '高可用性構成での判定は、ディスクの空きにある。'
 
 [[item]]
@@ -8688,6 +8708,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'e35720c71fae'
+later = 10
 text = '空き容量を監視の指標に出す。現在の増え方が続くと 72 時間以内に書き込みを断る閾値に達する見込みになったら、ログに警告を出す。この見込みは、`system.server` の `disk_space_low` でも見られる。週末（約 64 時間）をまたいでも次の営業日に対応すれば間に合うようにするためである。'
 
 [[item]]
@@ -8711,6 +8732,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '55ee2e7c9f15'
+test = ['github.com/jinford/osmiadb/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint']
 text = 'データディレクトリを置くファイルシステムは、同じディレクトリの中の名前の変更（作成、削除、名前の変更）を、行った順に残すものとする。クラッシュの後に、前の変更が消えて後の変更だけが残ることはない。ext4 や XFS のように、名前の変更をジャーナルに書くファイルシステムは、この条件を満たす。理由：組み込みのストレージエンジン（Pebble）が、この順を前提にするためである。'
 
 [[item]]
@@ -8718,6 +8740,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '25553631532c'
+test = ['github.com/jinford/osmiadb/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/jinford/osmiadb/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary']
 text = 'DB が自分で書くファイル（WAL、Stream のセグメント、`checkpoint.meta`）は、この順に頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
 
 [[item]]
@@ -8824,6 +8847,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '1b00cd836ddf'
+later = 24
 text = '手順は、バイナリを差し替えて再起動するだけとする。単一ノードで止まるのは再起動の数秒で、公式 SDK は `UNAVAILABLE` を受けたら自動でやり直す（エラー）。'
 
 [[item]]
@@ -8831,6 +8855,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '4ca1f09b91a7'
+later = 24
 text = '過去のすべてのリリースから最新のリリースへ直接アップグレードできることを目指す。データ移行の手順は残し、起動時に自動でつなげて実行する。CI で過去リリースのデータから移行できることを検証する。'
 
 [[item]]
@@ -8838,6 +8863,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'a9145f9d016b'
+later = 24
 text = 'ディスク上のフォーマットを変えないリリースは、古いバイナリへ自由に戻せる。'
 
 [[item]]
@@ -8845,6 +8871,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'c9909c47135a'
+later = 24
 text = 'フォーマットを変えるリリースは、起動後しばらくは古いフォーマットで書き続ける（互換モード / compatibility mode）。この間は古いバイナリへ戻せる。`osmia finalize` を実行するか、次にフォーマットを変えるリリースへ上げたときに、新しいフォーマットへ切り替わる。`osmia finalize` は、稼働中のサーバーに対して `ALTER CLUSTER FINALIZE UPGRADE` を実行する（メンバー変更とリーダー移譲）。'
 
 [[item]]
@@ -8852,6 +8879,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '4a045da96b5c'
+later = 24
 text = '新しいフォーマットを前提にした機能は、finalize するまで使えない。使おうとした場合は、finalize が必要であることをエラー（`INVALID_STATE`）で伝える。互換モードの間に新しいフォーマットで書いてしまい、古いバイナリへ戻せなくなるのを防ぐためである。'
 
 [[item]]
@@ -8859,6 +8887,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '48bc1b48bab3'
+later = 24
 text = '戻せるのは、直前のフォーマットを扱えるリリースまでとする。古いリリースから一気に上げた場合、途中のフォーマットへの切り替えは自動で済ませる。'
 
 [[item]]
@@ -8874,6 +8903,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'cade8f79fafa'
+test = ['github.com/jinford/osmiadb/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState', 'github.com/jinford/osmiadb/test/harness.TestStopCheckOnCorruptedData']
 text = '古いバイナリが読み飛ばしてよいのは、State Machine が書く状態を変えない項目だけである。状態を変える項目（新しい種類の効果など）を足すことは、フォーマットを変えることであり、finalize するまで書かない。同じ WAL から、バイナリの版によって違う状態ができるのを防ぐためである（不変条件の OP-3）。'
 
 [[item]]
@@ -8889,6 +8919,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '63a78de0393d'
+later = 24
 text = '現在のフォーマット、finalize の状態、戻せるリリースは `system.server`（`system.server`）と `osmia status` で確認できる。'
 
 [[item]]
@@ -8896,6 +8927,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'd2dce51f0e68'
+later = 24
 text = '`osmia upgrade-check` で、新しいバイナリで移行できるかをデータを変えずに事前に確かめられる。'
 
 [[item]]
@@ -8903,6 +8935,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'f1ee3de73ad9'
+later = 24
 text = '使える機能のレベルはインスタンス全体で 1 つとする。すべてのテーブルと Stream が 1 本の WAL を共有してトランザクションを確定するため、オブジェクトごとに別バージョンは持たない。'
 
 [[item]]
@@ -8910,6 +8943,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'dd1ca23bba4e'
+test = ['github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfABuildWithoutAVersion', 'github.com/jinford/osmiadb/test/conformance.TestGetServerInfoOfAReleaseBuild']
 text = 'クライアントは `GetServerInfo` でサーバーのバージョンと機能レベルを取得できる。公式 SDK は接続時にこれを取得し、サーバーが対応していない機能が呼ばれた場合は送信前にエラーを返す。互換モードの間は古いレベルを返すため、finalize 前のサーバーで新しい機能を使ってしまうことはない。'
 
 [[item]]
@@ -15217,6 +15251,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '57868c739924'
+later = 7
 text = '各トランザクションは、開始した時点の時刻（トランザクション時刻）を持つ。`NOW()`はこの時刻を返し、同じトランザクションの中では何度呼んでも同じ値になる。'
 
 [[item]]
@@ -15224,6 +15259,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '3deed1d049e7'
+later = 7
 text = '一括トランザクションをサーバーがやり直す場合は、やり直すたびに、その試行を始めた時刻になる。'
 
 [[item]]
@@ -15247,6 +15283,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = 'fb30b6ea86b2'
+later = 7
 text = 'テストで仮想時計（開発とテスト）を進めると、トランザクション時刻とコミット時刻も進む。'
 
 [[item]]
