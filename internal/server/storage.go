@@ -62,7 +62,8 @@ type storage struct {
 // The Table / State layer writes its data to the disk in its own goroutines.
 // When one of them meets a failure, that goroutine stops the process through
 // h. So the stop does not wait for the next entry that the Log Layer passes
-// to the State Machine.
+// to the State Machine, or for an Apply that waits in the layer and does not
+// return.
 //
 // The State Machine starts at its last checkpoint, and the Log Layer passes
 // it the entries after the checkpoint.

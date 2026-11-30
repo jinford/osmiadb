@@ -5,12 +5,14 @@
 // an Apply, and not a disk. They encode the entries before the timer starts,
 // and their loop has only the call of Apply.
 //
-// The cost depends on what the other CPUs do. When they have no work, each
-// goroutine that becomes runnable during an Apply can make the Go scheduler
-// wake a thread, and one wake-up can take longer than the Apply itself.
-// BenchmarkApply measures that case with more than one CPU, and
-// BenchmarkApplyBusy measures the case of CPUs that all have work. Run both
-// with -cpu=1,4,8.
+// An Apply runs in the goroutine of its caller. The two benchmarks show when
+// that changes: the cost of an Apply that hands work to another goroutine
+// depends on what the other CPUs do. When they have no work, each goroutine
+// that becomes runnable can make the Go scheduler wake a thread, and one
+// wake-up can take longer than the Apply itself. BenchmarkApply measures that
+// case with more than one CPU, and BenchmarkApplyBusy measures the case of
+// CPUs that all have work. Run both with -cpu=1,4,8. The numbers of the two
+// are close to each other while an Apply hands nothing over.
 package applybench_test
 
 import (
