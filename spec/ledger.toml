@@ -7781,6 +7781,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'd51058f72795'
+later = 14
 text = '`TYPE`、`tag` | 小文字の英字、数字、`_`、`-` を `.` で区切る。空の階層は不可。`*` と `#` は、`TYPE` のフィルタ専用。`_` で始まる `TYPE` は、DB が予約する | 255バイト以内、16階層まで'
 
 [[item]]
@@ -7788,6 +7789,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'd88d6b71956f'
+later = 15
 text = 'ヘッダのキー | 小文字の英字、数字、`-`、`_`。`_` で始まるものは DB が予約する | 64バイト以内'
 
 [[item]]
@@ -7795,6 +7797,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'da39d63000c0'
+later = 4
 text = 'テナント ID | 英数字と `.`、`_`、`:`、`-`。空文字は不可 | 1〜128バイト'
 
 [[item]]
@@ -7802,6 +7805,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = '66059ef812d2'
+later = 16
 text = '`NAMED` の名前 | 制御文字を除く UTF-8 | 255バイト以内'
 
 [[item]]
@@ -7809,6 +7813,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = '1f156d097733'
+later = 15
 text = '順序キー | 制御文字を除く UTF-8 | 255バイト以内'
 
 [[item]]
@@ -7816,6 +7821,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = '5210e4ec09d4'
+later = 5
 text = '`idempotency_key` | 表示できる ASCII 文字 | 1〜255バイト'
 
 [[item]]
@@ -7837,6 +7843,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = '144239d15eff'
+later = 9
 text = '名前空間の名前として、`public`（既定の名前空間）と `system`（システムビュー用の読み取り専用名前空間）は予約されている（オブジェクトと名前空間）。'
 
 [[item]]
@@ -7851,6 +7858,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = '83ddbc437db5'
+later = 4
 text = 'テナントキーにした `STRING` の列に、テナント ID の規則を満たさない値を入れようとした場合はエラー（`INVALID_VALUE`）とする。'
 
 [[item]]
