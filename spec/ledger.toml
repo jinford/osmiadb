@@ -631,6 +631,13 @@ text = '技術選定 | 参考'
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ']
+kind = 'table_row'
+hash = '3a7c93d2dc88'
+text = '外部の部品の障害 | 参考'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ']
 kind = 'list_item'
 hash = 'ac7999531162'
 text = '参考の節には、振る舞いの説明も出てくる（公平な配信、保持の上限など）。振る舞いを定めるのは、各設計書である。食い違う場合は、各設計書が正しい。'
@@ -2605,6 +2612,97 @@ section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構
 kind = 'table_row'
 hash = 'cbaa6ee74911'
 text = 'テスト | `testworkers`、`leakcheck`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'paragraph'
+hash = '817ac2831578'
+text = 'この節は、DB が組み込む外部の部品が失敗に出会ったときに、DB の振る舞いをどう守るかを示す。外部の部品とは、Pebble のように、DB のプロセスの中で動き、ディスクに書くライブラリである。失敗したときの DB の振る舞いは、プロセスを止める場合とディスクの空きと書き込みの失敗が定める。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = '3cd16d9cc749'
+text = '部品が、失敗した書き込みをエラーとして返すことに頼らない。部品には、失敗した書き込みをやり直すものと、panic するものがある。たとえば Pebble は、失敗したフラッシュとコンパクションを、すぐに、終わりなくやり直す。MANIFEST の書き込みに失敗すると、ロガーの `Fatalf` を呼ぶ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = 'e2486bec1785'
+text = '理由：やり直した `fsync` が成功しても、データが永続化したとは限らない。panic は、止まる理由の行を書かずに、プロセスを終わらせる。どちらの場合も、プロセスは `write_failed` で止まらない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = '975a2f0b2e99'
+text = 'そのため、ディスクに書く部品は、それぞれ包む。部品は、包みを通してだけディスクに触れる。最初の書き込みか `fsync` が失敗すると、包みは部品を壊れた状態にする。包みは、失敗を部品へ返さない。部品の goroutine は、その操作の中で、プロセスが終わるまで待つ。以後の書き込みも、同じく待つ。そのため、失敗の後は、ディスクに書き込みが届かない。失敗を見つけた goroutine が持ち主に伝え、持ち主はプロセスを `write_failed` で止める。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = 'ac868dbbb1a1'
+text = '部品を開く間の書き込みも、包みを通す。開く間の失敗は、開く関数がエラーとして返す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = 'a0ecdffc2ebb'
+text = '部品ごとに、DB が頼る部品の性質を、包みの契約として、コードの文書に書く。契約には、少なくとも次のことを書く。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = '247ef7223d39'
+text = 'データが永続化する時点'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = '746bdb30eae9'
+text = '書き込みが失敗した後に起きること'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = 'fa1db02273b2'
+text = '消したデータの領域が戻る時点'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = '1dd15a4ca4f7'
+text = 'チェックポイント（ある時点のファイルの写し）が持つもの'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = 'fdb417ba6d13'
+text = '契約の性質は、それぞれ、本物の部品に対する契約テストで確かめる。部品の版を上げて性質が変わると、契約テストが失敗する。そのため、変わった性質は、データに届く前に見つかる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '外部の部品の障害']
+kind = 'list_item'
+hash = '7a8a8360e2e3'
+text = 'Table / State 層の `KVStore` の契約は、`internal/storage/kv` のパッケージの文書にある。契約テストは、同じパッケージにあり、Pebble に対して動く。'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
