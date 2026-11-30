@@ -15,6 +15,7 @@ func TestRendersTheListOfKeys(t *testing.T) {
 	for _, row := range []string{
 		"| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table |\n",
 		"| `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty |",
+		"| `id_counter` | `0a` | None | ",
 	} {
 		if !strings.Contains(got, row) {
 			t.Errorf("%s has no row %q", doc, row)
@@ -34,7 +35,7 @@ func TestGeneratesTheTagAndTheEndOfEachKind(t *testing.T) {
 	for _, line := range []string{
 		`= Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02"}}`,
 		`= Kind{f: fields{name: "index_entry", tag: "\x02\xff", end: "\x03"}}`,
-		"var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats}",
+		"var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter}",
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q:\n%s", line, src)
@@ -118,11 +119,6 @@ func TestRejectsABrokenListOfKeys(t *testing.T) {
 			name: "a tag with uppercase digits",
 			edit: edit(`tag: "01"`, `tag: "0A"`),
 			want: `defs/keys.txtpb: item 1: the tag "0A" must be two lowercase hexadecimal digits for each byte, with at least one byte`,
-		},
-		{
-			name: "a kind with no part",
-			edit: edit("  parts: \"table ID\"\n  parts: \"tenant ID\"\n  parts: \"primary key\"\n", ""),
-			want: `defs/keys.txtpb: item 1: the kind "table_row" has no part after the tag`,
 		},
 		{
 			name: "a kind with no value",

@@ -69,6 +69,9 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 | `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, and the first response | One idempotency key that a committed transaction recorded |
 | `job` | `06` | job ID | The statement, the state, and the progress of the job | One registered job |
 | `statement_stats` | `07` | start of the period, tag, fingerprint, gRPC code, reason | The counts and the times of the row | One row of the statement statistics |
+| `descriptor` | `08` | object ID | The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions | The definition of one namespace, table, Stream, or Consumer |
+| `name` | `09` | namespace ID (empty for the name of a namespace), name | The kind and the ID of the object | One name of a namespace, table, Stream, or Consumer |
+| `id_counter` | `0a` | None | The highest object ID that the instance gave | The counter of the object IDs. The instance has one key of this kind |
 <!-- defgen end: defs/keys.txtpb -->
 
 * Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
@@ -76,6 +79,7 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 * どのタグも、`ff` でないバイトを持つ。そのため、1 つの種類のキーの範囲には、上限のキーがある。1 つの種類のキーを読む走査と、消す範囲の削除は、上限を持つ。
 * `tools/defgen` は、上の 2 つの規則を破る定義ファイルから、生成しない（[定義ファイル](#定義ファイル)）。
   * 理由：2 つの種類のキーが重なると、1 つの種類の走査が別の種類のキーを返し、範囲の削除が別の種類のキーを消す。エラーにはならない。重なりが一部の値でだけ起きる場合は、レビューでも見つけられない。
+* 部分が `None` の種類は、タグだけでできたキーを 1 つだけ持つ。
 * 部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。
 * テナント ID の符号化は、終わりの印で終わる。終わりの印は、テナント ID の中には現れない。そのため、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。
 * `TENANT BY` を宣言していないテーブルのキーは、テナント ID の部分を持たない。
@@ -83,6 +87,15 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
   * `DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作成、ユニーク制約の追加、`FOR TENANT` のない `TRUNCATE TABLE`、テナント ID を指定していないトランザクションの走査、`system.table_tenants` の 1 行が、これに当たる。`DROP TABLE` は、そのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタの 4 つの範囲を消す。
   * `PURGE TENANT` は、`TENANT BY` を宣言したテーブルごとに、行、索引、ユニーク制約、`AUTO_INCREMENT` の列のそれぞれについて、そのテナントの範囲を 1 つ使う。冪等キーについては、そのテナントの範囲を 1 つ使う。
   * 理由：テーブルの数は、スキーマで決まり、運用者が管理する。テナントの数は、データで決まり、上限がない。上限のない単位をキーの先頭に置くと、1 つのテーブルへの操作の費用が、データベースの全体のテナントの数に比例する。
+
+### カタログ
+
+* カタログは、名前空間、テーブル、Stream、Consumer の定義である。カタログのキーの種類は、`descriptor`、`name`、`id_counter` である。どれも、テナント ID の部分を持たない。
+  * 理由：カタログは、どのテナントにも属さない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。
+* 名前空間、テーブル、Stream、Consumer の定義は、`descriptor` のキーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。
+  * 理由：DDL は、DML と混ぜたトランザクションで動く。DML は、読み書きするテーブルの定義を、自分のスナップショットで読む。定義を行と同じ KV のキーに置くと、定義の変更は、行の変更と同じエントリでコミットする。同じ定義を変える 2 つのトランザクションは、普通の競合の条件で競合する（[競合の条件](transactions.ja.md#競合の条件)）。特別な仕組みは要らない。
+* 名前は、`name` のキーに持つ。キーは、名前空間の ID と名前である。値は、オブジェクトの種類と ID である。名前空間の名前は、名前空間の ID の部分が空のキーに持つ。
+  * 理由：名前を定義とは別のキーにすると、名前の変更は、小さな書き込み 1 つで済む。行と索引のエントリのキーは、名前ではなく ID を持つので、変わらない。テーブル、Stream、Consumer は、1 つの名前空間の中で、名前を共有する（[名前の一意性](objects.ja.md#名前の一意性)）。そのため、名前の種類は 1 つでよい。
 
 ### キーの符号化の版
 
@@ -98,11 +111,11 @@ Table / State 層の、キーと値の符号化を定める。符号化は、デ
 * `DECIMAL` の値の符号化は、キーでも行でも、小数点以下の桁数が同じであれば、宣言した全体の桁数によらず同じである。
   * 理由：`DECIMAL` の全体の桁数を広げる変更を、テーブルの大きさによらず、すぐ終わらせるためである（[変更できるもの](schema-changes.ja.md#変更できるもの)）。符号化が全体の桁数を持つと、この変更は、すべての行と索引のエントリの書き直しになる。
 
-### テーブル、列、索引、制約の ID
+### ID の規則
 
-* テーブル、列、索引、制約は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。
+* 名前空間、テーブル、列、索引、制約は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。
   * 理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。索引、制約、テーブルの ID も、そのキーを回収するまでは、同じである。どの場合も、エラーにはならない。
-* テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。テーブルの ID については、インスタンスが、テーブルに与えた最大の ID を持つ。これらの値は、増えるだけである。新しい ID は、この値より大きい。
+* テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間とテーブルの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。
   * 理由：次の ID を、使っている ID の最大に 1 を足して決めると、最後の列を削除した後に、その列の ID をもう一度与える。
 * これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。
 

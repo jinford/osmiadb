@@ -66,3 +66,24 @@ kinds {
   value: "The counts and the times of the row"
   description: "One row of the statement statistics"
 }
+kinds {
+  name: "descriptor"
+  tag: "08"
+  parts: "object ID"
+  value: "The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions"
+  description: "The definition of one namespace, table, Stream, or Consumer"
+}
+kinds {
+  name: "name"
+  tag: "09"
+  parts: "namespace ID (empty for the name of a namespace)"
+  parts: "name"
+  value: "The kind and the ID of the object"
+  description: "One name of a namespace, table, Stream, or Consumer"
+}
+kinds {
+  name: "id_counter"
+  tag: "0a"
+  value: "The highest object ID that the instance gave"
+  description: "The counter of the object IDs. The instance has one key of this kind"
+}

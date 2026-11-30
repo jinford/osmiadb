@@ -49,7 +49,10 @@ var (
 	IdempotencyKey = Kind{f: fields{name: "idempotency_key", tag: "\x05", end: "\x06"}}
 	Job            = Kind{f: fields{name: "job", tag: "\x06", end: "\a"}}
 	StatementStats = Kind{f: fields{name: "statement_stats", tag: "\a", end: "\b"}}
+	Descriptor     = Kind{f: fields{name: "descriptor", tag: "\b", end: "\t"}}
+	Name           = Kind{f: fields{name: "name", tag: "\t", end: "\n"}}
+	IdCounter      = Kind{f: fields{name: "id_counter", tag: "\n", end: "\v"}}
 )
 
 // kinds are the kinds of the list, in its order.
-var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats}
+var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter}
