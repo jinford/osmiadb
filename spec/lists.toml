@@ -2687,6 +2687,11 @@ milestone = 3
 
 [[item]]
 kind = 'limit'
+name = 'SQL の文の入れ子'
+milestone = 3
+
+[[item]]
+kind = 'limit'
 name = 'スナップショットを保持できる時間（一括トランザクション、対話型トランザクション、Query）'
 milestone = 3
 

@@ -6034,6 +6034,13 @@ text = 'SQL の文 | 1 MiB | パーサのメモリ | 大きなデータはパラ
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
+hash = '0b967e3f8360'
+text = 'SQL の文の入れ子 | 1000 段 | 文を解析し、その木をたどる処理のスタック。Go でスタックがあふれると、プロセスが止まり、`recover` では受け止められない | 人やツールが書く SQL の入れ子は、これよりずっと浅い。項ごとにかっこで囲むクエリビルダでも、千ほどの項が入る'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'table_row'
 hash = '54657c8ceffd'
 text = 'スナップショットを保持できる時間（一括トランザクション、対話型トランザクション、`Query`） | 5分 | 消せない古い版のデータの量（およそ、書き込みの速さ × 時間 × 1件の大きさ） | 毎秒1000件 × 300秒 × 1 KB ≒ 300 MB で、数百 GB の DB に対して許容できること。人が CLI で対話型トランザクションを操作でき、エクスポートのような読み取りもできること'
 
@@ -6097,6 +6104,20 @@ text = 'エラー 1 つ（`message` と `metadata` の合計） | 2 KiB | エラ
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
+hash = '16cdf5ff363e'
+text = 'SQL の文の入れ子は、かっこ、サブクエリ、関数の引数、単項演算子の段を、1 つの数で数える。入れ子の種類ごとに別の上限を設けないのは、利用者に説明する数を 1 つにするためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '55bb39eb9374'
+text = '`AND`、`OR`、`||` の連なりは、多くの項を持つ 1 つのまとまりとして扱い、入れ子に数えない。連なりの長さは、SQL の文の上限で抑える。生成した SQL では、`AND` や `OR` の長い連なりが普通にあり、それは意味の上で入れ子ではないためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
 hash = 'f18bc1d66601'
 text = '理由が上限を超えた場合は、エラー（`INVALID_VALUE`）とする。公式 SDK は、送る前に理由を上限まで切り詰める。理由は、失敗を処理する途中で付けることが多く、そこでトランザクションがアボートすると、決着がつかないまま再配信が続くためである。'
 
@@ -6132,8 +6153,8 @@ text = '行、リクエスト、応答、イベントが大きさの上限を超
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
-hash = 'd8e63a8f37e3'
-text = '入力の構造や形式の上限を超えた場合（SQL の文、主キーと索引のキー、ヘッダ、理由、JSON の入れ子、名前の長さと文字）は、`INVALID_VALUE` を返す。'
+hash = '220cfb12a58a'
+text = '入力の構造や形式の上限を超えた場合（SQL の文とその入れ子、主キーと索引のキー、ヘッダ、理由、JSON の入れ子、名前の長さと文字）は、`INVALID_VALUE` を返す。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
