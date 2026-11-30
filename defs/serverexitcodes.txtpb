@@ -3,7 +3,7 @@
 
 exit_codes {
   code: 0
-  meaning: "The server stopped because it was told to stop (`SIGTERM`)"
+  meaning: "The server stopped because it was told to stop (`SIGTERM` or `SIGINT`)"
 }
 exit_codes {
   code: 1

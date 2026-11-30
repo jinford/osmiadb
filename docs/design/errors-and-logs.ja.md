@@ -70,7 +70,7 @@
 <!-- defgen begin: defs/serverexitcodes.txtpb -->
 | 終了コード | 意味 |
 | --- | --- |
-| `0` | The server stopped because it was told to stop (`SIGTERM`) |
+| `0` | The server stopped because it was told to stop (`SIGTERM` or `SIGINT`) |
 | `1` | The server stopped itself for one of the reasons in the table of the cases where it stops |
 | `2` | The Go runtime ended the process: a panic that nothing recovers, a fatal error of the runtime, or `SIGQUIT` |
 | `3` | The server did not start, because of an error in the settings or in a condition for starting |
@@ -184,7 +184,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `event` | レベル | `message` | 出すとき | フィールド |
 | --- | --- | --- | --- | --- |
 | `server_started` | `info` | `server started` | The server started and began to accept requests | `version` (string), `address` (string; the address on which the server listens; when `--listen` has the port 0, it has the port that the operating system chose), `settings` (object) |
-| `server_stopping` | `info` | `server stopping` | The server received `SIGTERM` and began to stop | — |
+| `server_stopping` | `info` | `server stopping` | The server received `SIGTERM` or `SIGINT` and began to stop | — |
 | `server_stopped` | `info` | `server stopped` | The server finished stopping. After this line, the process ends with the exit code `0` | — |
 | `startup_failed` | `error` | `server did not start` | The server did not start, because of an error in the settings or in a condition of the startup | `error` (string; the reason why the server did not start) |
 | `in_memory_mode` | `warn` | `server runs in memory and does not persist data` | The server started with `--in-memory` | — |

@@ -8578,6 +8578,30 @@ text = '高可用性構成のリーダーは、可能ならフォロワーへリ
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
+hash = '5034dfca6a97'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownTreatsSIGINTAsSIGTERM']
+text = '`SIGINT` は、`SIGTERM` と同じに扱う。端末の Ctrl-C でも、`SIGINT` を送るプロセスの管理の仕組みでも、同じ止まり方にするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '189973949feb'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownEndsAtOnceOnASecondSignal']
+text = '止まる途中で、2 回目の `SIGTERM` か `SIGINT` を受けたら、待たずに、すぐにプロセスを終える。プロセスは、そのシグナルで終わり、終了コードを持たない。残ったリクエストの接続は切れる。WAL を書き切る処理と、チェックポイントは、行わない。それでもデータは失わない。コミットは、応答を返す前に永続化しているためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
+hash = '83a7fb7cef70'
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownLeavesSIGQUITToTheGoRuntime']
+text = '`SIGQUIT` は、Go のランタイムの振る舞いのままにする。ランタイムは、goroutine のスタックを `stderr` に書き、終了コード `2` でプロセスを終える（終了コード）。止まらなくなった Go のプロセスのスタックを取る、標準の手段を残すためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '起動と設定']
+kind = 'list_item'
 hash = '2e22224c57b6'
 not_a_rule = 'pointer'
 text = 'サーバーが自分でプロセスを止める場合と、終了コードは、プロセスを止める場合にある。'

@@ -36,7 +36,7 @@ func run() serverexitcodes.Item {
 		}
 		return serverexitcodes.Code3
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	ctx, stop := untilStopSignal()
 	defer stop()
 
 	cfg, err := config.Load(os.Args[1:], os.LookupEnv, os.ReadFile)
@@ -58,6 +58,32 @@ func run() serverexitcodes.Item {
 		return serverexitcodes.Code1
 	}
 	return serverexitcodes.Code0
+}
+
+// stopSignals are the signals that ask the server to stop.
+var stopSignals = []os.Signal{syscall.SIGTERM, syscall.SIGINT}
+
+// untilStopSignal returns a context that ends at the first signal of
+// stopSignals, and a function that releases it. Before the context ends, the
+// process gets back the default behavior of these signals. So a second
+// signal during the stop ends the process at once, by that signal. The Go
+// runtime keeps its own behavior for the other signals, such as SIGQUIT.
+func untilStopSignal() (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, stopSignals...)
+	go func() {
+		select {
+		case <-signals:
+			signal.Reset(stopSignals...)
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel()
+	}
 }
 
 // startupFailed writes the line that says that the server did not start

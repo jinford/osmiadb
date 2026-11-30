@@ -51,7 +51,7 @@ func ServerStarted(version, address string, settings []slog.Attr) Record {
 
 // ServerStopping returns a record of the event server_stopping, at the level info.
 //
-// When: The server received `SIGTERM` and began to stop.
+// When: The server received `SIGTERM` or `SIGINT` and began to stop.
 //
 // Message: "server stopping".
 func ServerStopping() Record {

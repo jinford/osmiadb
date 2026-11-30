@@ -14,7 +14,7 @@ events {
   name: "server_stopping"
   level: LEVEL_INFO
   message: "server stopping"
-  description: "The server received `SIGTERM` and began to stop"
+  description: "The server received `SIGTERM` or `SIGINT` and began to stop"
 }
 events {
   name: "server_stopped"
