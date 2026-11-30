@@ -7,11 +7,13 @@ import (
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/engine/txn"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/version"
 )
 
@@ -43,28 +45,65 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 	}
 	steps := make([]txn.Step, len(req.GetStatements()))
 	for i, st := range req.GetStatements() {
-		if st.GetAssert() != nil {
-			return nil, dberr.New(reasons.Unimplemented, fmt.Sprintf("the statement %d has assert, which this server does not build", i+1))
-		}
 		ps, err := params(st.GetParams(), fmt.Sprintf("the statement %d", i+1))
 		if err != nil {
-			return nil, err
+			return nil, txn.AtStep(i, err)
 		}
-		steps[i] = txn.Step{SQL: st.GetSql(), Params: ps}
+		a, err := assertion(st.GetAssert(), i)
+		if err != nil {
+			return nil, txn.AtStep(i, err)
+		}
+		steps[i] = txn.Step{SQL: st.GetSql(), Params: ps, Assert: a}
 	}
 	l, err := s.running()
 	if err != nil {
 		return nil, err
 	}
-	results, err := l.ExecuteTx(ctx, steps)
-	if err != nil {
+	var res *osmiav1.ExecuteTxResponse
+	fit := func(results []exec.Result) error {
+		res = &osmiav1.ExecuteTxResponse{Results: make([]*osmiav1.StepResult, len(results))}
+		for i, r := range results {
+			res.Results[i] = stepResult(r)
+		}
+		return fitResponse(res)
+	}
+	if _, err := l.ExecuteTx(ctx, steps, fit); err != nil {
 		return nil, s.failed(ctx, err)
 	}
-	res := &osmiav1.ExecuteTxResponse{Results: make([]*osmiav1.StepResult, len(results))}
-	for i, r := range results {
-		res.Results[i] = stepResult(r)
-	}
 	return res, nil
+}
+
+// assertion returns a, the assert of the statement at index step, as the
+// leader checks it. A nil a has no condition. An a with no condition fails
+// with INVALID_REQUEST, as an assert has one condition.
+func assertion(a *osmiav1.Assertion, step int) (txn.Assertion, error) {
+	switch c := a.GetCondition().(type) {
+	case *osmiav1.Assertion_CountEq:
+		return txn.Assertion{Condition: txn.CountEq, N: c.CountEq}, nil
+	case *osmiav1.Assertion_CountMin:
+		return txn.Assertion{Condition: txn.CountMin, N: c.CountMin}, nil
+	case *osmiav1.Assertion_CountMax:
+		return txn.Assertion{Condition: txn.CountMax, N: c.CountMax}, nil
+	case nil:
+		if a == nil {
+			return txn.Assertion{}, nil
+		}
+	}
+	return txn.Assertion{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the assert of the statement %d has no condition; set one of count_eq, count_min, and count_max", step+1))
+}
+
+// responseMaxBytes is the limit of the size of the response of ExecuteTx,
+// counted in the bytes of its Protobuf encoding on every entry point.
+const responseMaxBytes = 64 << 20
+
+// fitResponse returns SIZE_LIMIT_EXCEEDED when the Protobuf encoding of res
+// is larger than responseMaxBytes.
+func fitResponse(res *osmiav1.ExecuteTxResponse) error {
+	if n := proto.Size(res); n > responseMaxBytes {
+		return dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("the response message has %d bytes in Protobuf, more than the limit of %d bytes; read many rows with Query", n, responseMaxBytes),
+			dberr.Field(reasons.MetadataLimit, "response"))
+	}
+	return nil
 }
 
 // refuseUnbuiltTxFields returns UNIMPLEMENTED when the request sets a field
