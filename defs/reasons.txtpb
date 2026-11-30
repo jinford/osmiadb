@@ -20,6 +20,12 @@ errors {
   retry: RETRY_ALWAYS
 }
 errors {
+  name: "ISSUER_KEYS_UNAVAILABLE"
+  code: UNAVAILABLE
+  situation: "A JWT came from an issuer whose public keys (JWKS) the server has never fetched. A new token does not help"
+  retry: RETRY_ALWAYS
+}
+errors {
   name: "COMMIT_RESULT_UNKNOWN"
   code: UNKNOWN
   situation: "It is not known whether the transaction was committed"

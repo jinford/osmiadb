@@ -88,6 +88,33 @@ CREATE TOKEN ISSUER company_auth (
 * 認証なしで動かしている場合は、すべての接続を、1 つの同じ認証情報とする。
 * システムビューと監査イベントでは、認証情報を、`token_name`、`token_issuer_name`、`subject` で表す（[`system.queries`](system-views.ja.md#systemqueries-と-kill-query)）。
 
+### 認証の失敗
+
+* 認証の失敗は、原因ごとに `osmia_auth_failures_total` で数える（[監視指標](operations.ja.md#監視指標)）。クライアントへのエラーにも、ログにも、原因を書かないため（[監査](errors-and-logs.ja.md#監査)）、運用者が原因を知る手段は、この指標だけである。
+* 原因は、次の表のどれかである。サーバーは、表の上から順に確かめ、最初に当てはまった原因で 1 回だけ数える。表にない原因では、数えない。
+
+<!-- defgen begin: defs/authfailures.txtpb -->
+| 原因 | 当てはまるとき |
+| --- | --- |
+| `token_missing` | The request has no `Authorization: Bearer` header |
+| `token_malformed` | The token is neither a token that the DB issued nor a JWT that can be parsed |
+| `token_unknown` | The token has the form of a token that the DB issued, but no token of the DB has this value. A dropped token is also unknown |
+| `token_expired` | The token that the DB issued is past its `EXPIRES AT` |
+| `issuer_unknown` | No token issuer has the `iss` of the JWT |
+| `issuer_keys_unavailable` | The server has never fetched the public keys of the issuer |
+| `key_unknown` | The public keys of the issuer have no key with the `kid` of the JWT, also after a new fetch |
+| `signature_invalid` | The algorithm is not accepted, does not match the key, or the signature does not verify |
+| `claim_invalid` | A claim that the JWT must have is missing, or a claim has a value of the wrong type or form |
+| `jwt_expired` | The time of `exp` of the JWT has come |
+| `jwt_not_yet_valid` | The time of `nbf` of the JWT, less the allowance, has not come |
+| `audience_mismatch` | No value of `aud` of the JWT is the `audience` of the issuer |
+| `role_unknown` | The JWT names no role that the DB has |
+<!-- defgen end: defs/authfailures.txtpb -->
+
+* `cause` のほかに、ラベルを持たない。発行元の名前、`kid`、`sub` のような、クライアントが決める値をラベルにすると、クライアントが系列の数を際限なく増やせるためである。
+* 発行元の公開鍵を一度も取得できていない間に、その発行元の JWT が来た場合は、`UNAUTHENTICATED` ではなく、`ISSUER_KEYS_UNAVAILABLE`（`UNAVAILABLE`）を返す（[エラー](api.ja.md#エラー)）。新しいトークンを取り直しても解決せず、鍵を取得できれば同じトークンが通るためである。公式 SDK は、やり直す。
+* 一度でも取得できた発行元では、取り直しに失敗していても、手元の鍵で検証する。その場合の失敗は、他の原因で数える。
+
 ### 最初の管理者
 
 * 認証が有効な状態で起動したとき、`admin` のロールを持つトークンが 1 つもなければ、サーバーが、最初の `admin` のトークンを登録する。トークンの名前は、`admin` である。

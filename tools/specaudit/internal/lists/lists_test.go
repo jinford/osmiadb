@@ -44,8 +44,8 @@ func attr(it Item, key string) []string {
 
 func TestEveryListYieldsItems(t *testing.T) {
 	all := extractRepo(t)
-	if len(all) != 15 {
-		t.Errorf("got %d lists, want the 15 rows of the table of lists", len(all))
+	if len(all) != 16 {
+		t.Errorf("got %d lists, want the 16 rows of the table of lists", len(all))
 	}
 	for _, l := range all {
 		if len(l.Items) == 0 {

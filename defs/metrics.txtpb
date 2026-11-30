@@ -333,6 +333,13 @@ metrics {
   nodes: METRIC_NODES_ALL
 }
 metrics {
+  name: "osmia_auth_failures_total"
+  type: METRIC_TYPE_COUNTER
+  labels: "cause"
+  description: "The number of failed authentications. `cause` is a cause of the list of the causes of a failed authentication"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
   name: "process_start_time_seconds"
   type: METRIC_TYPE_GAUGE
   description: "The time when the process started, in seconds since the Unix epoch"

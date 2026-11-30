@@ -44,42 +44,43 @@ func (f MetadataField) Values() []string { return slices.Clone(fieldTable[f.i].v
 
 // The errors of the list, in the order of the list.
 var (
-	TxConflict           = Error{1}  // TX_CONFLICT
-	NotLeader            = Error{2}  // NOT_LEADER
-	LeaderUnavailable    = Error{3}  // LEADER_UNAVAILABLE
-	CommitResultUnknown  = Error{4}  // COMMIT_RESULT_UNKNOWN
-	QueryKilled          = Error{5}  // QUERY_KILLED
-	AssertionFailed      = Error{6}  // ASSERTION_FAILED
-	ReceiptInvalid       = Error{7}  // RECEIPT_INVALID
-	IdempotencyKeyReused = Error{8}  // IDEMPOTENCY_KEY_REUSED
-	CheckViolation       = Error{9}  // CHECK_VIOLATION
-	NotNullViolation     = Error{10} // NOT_NULL_VIOLATION
-	DependentsExist      = Error{11} // DEPENDENTS_EXIST
-	JobInProgress        = Error{12} // JOB_IN_PROGRESS
-	InvalidState         = Error{13} // INVALID_STATE
-	UniqueViolation      = Error{14} // UNIQUE_VIOLATION
-	NamedEventExists     = Error{15} // NAMED_EVENT_EXISTS
-	ObjectAlreadyExists  = Error{16} // OBJECT_ALREADY_EXISTS
-	ObjectNotFound       = Error{17} // OBJECT_NOT_FOUND
-	SqlSyntax            = Error{18} // SQL_SYNTAX
-	TypeMismatch         = Error{19} // TYPE_MISMATCH
-	TenantMismatch       = Error{20} // TENANT_MISMATCH
-	InvalidRequest       = Error{21} // INVALID_REQUEST
-	InvalidValue         = Error{22} // INVALID_VALUE
-	ValueOutOfRange      = Error{23} // VALUE_OUT_OF_RANGE
-	DivisionByZero       = Error{24} // DIVISION_BY_ZERO
-	StreamFull           = Error{25} // STREAM_FULL
-	TenantQuotaExceeded  = Error{26} // TENANT_QUOTA_EXCEEDED
-	DiskFull             = Error{27} // DISK_FULL
-	TxTooLarge           = Error{28} // TX_TOO_LARGE
-	SnapshotExpired      = Error{29} // SNAPSHOT_EXPIRED
-	SizeLimitExceeded    = Error{30} // SIZE_LIMIT_EXCEEDED
-	DeadlineExceeded     = Error{31} // no reason, DEADLINE_EXCEEDED
-	Cancelled            = Error{32} // no reason, CANCELLED
-	PermissionDenied     = Error{33} // no reason, PERMISSION_DENIED
-	Unauthenticated      = Error{34} // no reason, UNAUTHENTICATED
-	Unimplemented        = Error{35} // no reason, UNIMPLEMENTED
-	Internal             = Error{36} // no reason, INTERNAL
+	TxConflict            = Error{1}  // TX_CONFLICT
+	NotLeader             = Error{2}  // NOT_LEADER
+	LeaderUnavailable     = Error{3}  // LEADER_UNAVAILABLE
+	IssuerKeysUnavailable = Error{4}  // ISSUER_KEYS_UNAVAILABLE
+	CommitResultUnknown   = Error{5}  // COMMIT_RESULT_UNKNOWN
+	QueryKilled           = Error{6}  // QUERY_KILLED
+	AssertionFailed       = Error{7}  // ASSERTION_FAILED
+	ReceiptInvalid        = Error{8}  // RECEIPT_INVALID
+	IdempotencyKeyReused  = Error{9}  // IDEMPOTENCY_KEY_REUSED
+	CheckViolation        = Error{10} // CHECK_VIOLATION
+	NotNullViolation      = Error{11} // NOT_NULL_VIOLATION
+	DependentsExist       = Error{12} // DEPENDENTS_EXIST
+	JobInProgress         = Error{13} // JOB_IN_PROGRESS
+	InvalidState          = Error{14} // INVALID_STATE
+	UniqueViolation       = Error{15} // UNIQUE_VIOLATION
+	NamedEventExists      = Error{16} // NAMED_EVENT_EXISTS
+	ObjectAlreadyExists   = Error{17} // OBJECT_ALREADY_EXISTS
+	ObjectNotFound        = Error{18} // OBJECT_NOT_FOUND
+	SqlSyntax             = Error{19} // SQL_SYNTAX
+	TypeMismatch          = Error{20} // TYPE_MISMATCH
+	TenantMismatch        = Error{21} // TENANT_MISMATCH
+	InvalidRequest        = Error{22} // INVALID_REQUEST
+	InvalidValue          = Error{23} // INVALID_VALUE
+	ValueOutOfRange       = Error{24} // VALUE_OUT_OF_RANGE
+	DivisionByZero        = Error{25} // DIVISION_BY_ZERO
+	StreamFull            = Error{26} // STREAM_FULL
+	TenantQuotaExceeded   = Error{27} // TENANT_QUOTA_EXCEEDED
+	DiskFull              = Error{28} // DISK_FULL
+	TxTooLarge            = Error{29} // TX_TOO_LARGE
+	SnapshotExpired       = Error{30} // SNAPSHOT_EXPIRED
+	SizeLimitExceeded     = Error{31} // SIZE_LIMIT_EXCEEDED
+	DeadlineExceeded      = Error{32} // no reason, DEADLINE_EXCEEDED
+	Cancelled             = Error{33} // no reason, CANCELLED
+	PermissionDenied      = Error{34} // no reason, PERMISSION_DENIED
+	Unauthenticated       = Error{35} // no reason, UNAUTHENTICATED
+	Unimplemented         = Error{36} // no reason, UNIMPLEMENTED
+	Internal              = Error{37} // no reason, INTERNAL
 )
 
 // The fields of the metadata, in the order of the list.
@@ -117,6 +118,10 @@ var errorTable = [...]errorEntry{
 	},
 	{
 		reason: "LEADER_UNAVAILABLE",
+		code:   14, // UNAVAILABLE
+	},
+	{
+		reason: "ISSUER_KEYS_UNAVAILABLE",
 		code:   14, // UNAVAILABLE
 	},
 	{

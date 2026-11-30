@@ -22,6 +22,11 @@ milestone = 3
 
 [[item]]
 kind = 'reason'
+name = 'ISSUER_KEYS_UNAVAILABLE'
+milestone = 13
+
+[[item]]
+kind = 'reason'
 name = 'COMMIT_RESULT_UNKNOWN'
 milestone = 3
 
@@ -684,6 +689,11 @@ milestone = 19
 kind = 'metric'
 name = 'osmia_memory_limit_bytes'
 milestone = 1
+
+[[item]]
+kind = 'metric'
+name = 'osmia_auth_failures_total'
+milestone = 12
 
 [[item]]
 kind = 'metric'
@@ -3008,6 +3018,71 @@ milestone = 12
 [[item]]
 kind = 'builtin_role'
 name = 'monitor'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'token_missing'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'token_malformed'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'token_unknown'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'token_expired'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'issuer_unknown'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'issuer_keys_unavailable'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'key_unknown'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'signature_invalid'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'claim_invalid'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'jwt_expired'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'jwt_not_yet_valid'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'audience_mismatch'
+milestone = 12
+
+[[item]]
+kind = 'auth_failure'
+name = 'role_unknown'
 milestone = 12
 
 [[item]]

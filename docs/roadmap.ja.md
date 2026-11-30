@@ -95,6 +95,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 監視指標と、その種類とラベル | [監視指標](design/operations.ja.md#監視指標) | 1 |
 | サーバーのフラグと、その既定値 | [起動と設定](design/operations.ja.md#起動と設定) | 1 |
 | サーバーの終了コード | [終了コード](design/errors-and-logs.ja.md#終了コード) | 1 |
+| 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) | 12 |
 | CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 5 |
 | 予約語 | [予約語](design/sql.ja.md#予約語) | 8 |
 | システムビューと、その列 | [システムビュー](design/system-views.ja.md) | 9 |
@@ -162,6 +163,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | Stream、Consumer、トークンの発行元の設定項目 | [`CREATE STREAM`](design/streams.ja.md#create-stream)、[`CREATE CONSUMER`](design/consumers.ja.md#create-consumer)、[外部の認証基盤が発行する JWT](design/security.ja.md#外部の認証基盤が発行する-jwt) |
 | 上限、設定値の範囲、名前の規則 | [上限と名前の規則](design/limits.ja.md) |
 | 権限と、組み込みのロール | [権限](design/security.ja.md#権限)、[組み込みのロール](design/security.ja.md#組み込みのロール) |
+| 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) |
 | サーバーのフラグと、終了コード | [起動と設定](design/operations.ja.md#起動と設定)、[終了コード](design/errors-and-logs.ja.md#終了コード) |
 | CLI のコマンド、フラグ、終了コード、`--format json` の出力の項目 | [CLI](design/cli.ja.md)、[マイグレーション](design/migrations.ja.md)、[バックアップと復元](design/operations.ja.md#バックアップと復元)、[再投入](design/consumers.ja.md#再投入)、[削除](design/consumers.ja.md#削除) |
 | RPC と、メッセージの項目 | [gRPC サービス定義](design/api.ja.md#grpc-サービス定義) |

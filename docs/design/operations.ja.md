@@ -177,6 +177,7 @@
 | `osmia_consumer_redriven_events_total` | counter | `schema_name`, `consumer_name` | The number of redriven events | leader |
 | `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
 | `osmia_memory_limit_bytes` | gauge | — | The memory limit of the Go runtime of the server | all |
+| `osmia_auth_failures_total` | counter | `cause` | The number of failed authentications. `cause` is a cause of the list of the causes of a failed authentication | all |
 | `process_start_time_seconds` | gauge | — | The time when the process started, in seconds since the Unix epoch | all |
 | `process_cpu_seconds_total` | counter | — | The CPU time that the process used, in user mode and in kernel mode | all |
 | `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |

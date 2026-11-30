@@ -3867,9 +3867,9 @@ text = '`subject` は、アプリが決める値ではなく、認証基盤が�
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
-hash = '32869fec7628'
+hash = 'c4d096b46178'
 later = 12
-text = '拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（量）。'
+text = '拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。認証の失敗は、原因ごとに数える（認証の失敗）。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（量）。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -10708,6 +10708,41 @@ section = ['認証と権限', '認証の方式', '認証情報の見分け方']
 kind = 'list_item'
 hash = 'a8db9d17ff87'
 text = 'システムビューと監査イベントでは、認証情報を、`token_name`、`token_issuer_name`、`subject` で表す（`system.queries`）。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = 'c2b0659a810c'
+text = '認証の失敗は、原因ごとに `osmia_auth_failures_total` で数える（監視指標）。クライアントへのエラーにも、ログにも、原因を書かないため（監査）、運用者が原因を知る手段は、この指標だけである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '8fe96f9cddb6'
+text = '原因は、次の表のどれかである。サーバーは、表の上から順に確かめ、最初に当てはまった原因で 1 回だけ数える。表にない原因では、数えない。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = 'c57bec505447'
+text = '`cause` のほかに、ラベルを持たない。発行元の名前、`kid`、`sub` のような、クライアントが決める値をラベルにすると、クライアントが系列の数を際限なく増やせるためである。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '536d32435d4a'
+text = '発行元の公開鍵を一度も取得できていない間に、その発行元の JWT が来た場合は、`UNAUTHENTICATED` ではなく、`ISSUER_KEYS_UNAVAILABLE`（`UNAVAILABLE`）を返す（エラー）。新しいトークンを取り直しても解決せず、鍵を取得できれば同じトークンが通るためである。公式 SDK は、やり直す。'
+
+[[item]]
+file = 'docs/design/security.ja.md'
+section = ['認証と権限', '認証の方式', '認証の失敗']
+kind = 'list_item'
+hash = '7db411df45dc'
+text = '一度でも取得できた発行元では、取り直しに失敗していても、手元の鍵で検証する。その場合の失敗は、他の原因で数える。'
 
 [[item]]
 file = 'docs/design/security.ja.md'

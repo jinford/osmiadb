@@ -238,7 +238,7 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 
 * `role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の列と同じである。
 * `subject` は、アプリが決める値ではなく、認証基盤が実行者を見分けるために付ける ID である。監査の目的は、誰が変えたかを残すことなので、監査イベントには書く。監査イベント以外のログの行には、書かない。
-* 拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（[量](#量)）。
+* 拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。認証の失敗は、原因ごとに数える（[認証の失敗](security.ja.md#認証の失敗)）。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（[量](#量)）。
 
 ### エラーとログの突き合わせ
 

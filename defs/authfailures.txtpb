@@ -1,0 +1,55 @@
+# proto-file: osmia/defs/v1/authfailures.proto
+# proto-message: osmia.defs.v1.AuthFailureList
+
+causes {
+  name: "token_missing"
+  description: "The request has no `Authorization: Bearer` header"
+}
+causes {
+  name: "token_malformed"
+  description: "The token is neither a token that the DB issued nor a JWT that can be parsed"
+}
+causes {
+  name: "token_unknown"
+  description: "The token has the form of a token that the DB issued, but no token of the DB has this value. A dropped token is also unknown"
+}
+causes {
+  name: "token_expired"
+  description: "The token that the DB issued is past its `EXPIRES AT`"
+}
+causes {
+  name: "issuer_unknown"
+  description: "No token issuer has the `iss` of the JWT"
+}
+causes {
+  name: "issuer_keys_unavailable"
+  description: "The server has never fetched the public keys of the issuer"
+}
+causes {
+  name: "key_unknown"
+  description: "The public keys of the issuer have no key with the `kid` of the JWT, also after a new fetch"
+}
+causes {
+  name: "signature_invalid"
+  description: "The algorithm is not accepted, does not match the key, or the signature does not verify"
+}
+causes {
+  name: "claim_invalid"
+  description: "A claim that the JWT must have is missing, or a claim has a value of the wrong type or form"
+}
+causes {
+  name: "jwt_expired"
+  description: "The time of `exp` of the JWT has come"
+}
+causes {
+  name: "jwt_not_yet_valid"
+  description: "The time of `nbf` of the JWT, less the allowance, has not come"
+}
+causes {
+  name: "audience_mismatch"
+  description: "No value of `aud` of the JWT is the `audience` of the issuer"
+}
+causes {
+  name: "role_unknown"
+  description: "The JWT names no role that the DB has"
+}
