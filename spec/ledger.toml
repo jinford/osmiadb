@@ -8845,8 +8845,92 @@ text = '既定で 14 日分を残す（`--backup-retention`）。この期間の
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = 'b20711b0adbc'
-text = '復元は `osmia restore --from <URL> [--to-time <時刻>] --data-dir <新しいディレクトリ>` で行う。時刻を省略すると最新の状態に戻す。新しいディレクトリに復元するため、既存のデータは壊さない。'
+hash = 'b14d20bcfae6'
+text = '復元は `osmia restore --from <URL> [--to-time <時刻>] --data-dir <新しいディレクトリ>` で行う。時刻を省略すると、送り先にある最後のエントリまでを戻す。新しいディレクトリに復元するため、既存のデータは壊さない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '2caf7a24f0bf'
+text = '時刻 `T` への復元は、時刻が `T` 以前のエントリを、すべて適用した状態を作る。エントリの時刻は、そのエントリのリーダーの時刻である（トランザクションの時刻）。ベースのスナップショットの時刻は、その位置のエントリの時刻である。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'a222194e9c55'
+text = '復元は、時刻が `T` 以前のベースのスナップショットのうち、最も新しいものから始める。その後のエントリを、`T` まで再生する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '600466f0a415'
+text = '戻せる時刻の範囲は、送り先にある最も古いベースのスナップショットの時刻から、最後のエントリの時刻の前までである。最後のエントリの時刻は、範囲に含めない。同じ時刻を持つ次のエントリが、まだ送れていないことがあるためである。最後のエントリまで戻すには、時刻を省略する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'bfcf4d62b354'
+text = '送るベースのスナップショットと WAL のセグメントは、どれも、DB の ID を持つ。DB の ID は、空のデータディレクトリで DB を作ったときに決まる。高可用性構成では、すべてのノードが同じ ID を持つ。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '9b100e9b2e10'
+text = '`osmia restore` で作った DB は、新しい ID を持つ。復元した時点より後の変更は、元の DB とは別の歴史になるためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '4b66dc17d2bb'
+text = '`osmia restore` は、次のことを確かめる。1 つでも満たさなければ、終了コード `1` で失敗する（安全規則と終了コード）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'table_row'
+hash = '08b9582bbd2c'
+text = '送り先のファイルが、1 つの DB のものである | ファイルが、2 つ以上の DB の ID を持つ | 見つけた DB の ID と、ID ごとの、戻せる時刻の範囲'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'table_row'
+hash = 'b8c2651ef622'
+text = '戻す時刻が、戻せる範囲の中にある | `--to-time` が、戻せる範囲の外にある | 指定した時刻と、戻せる時刻の範囲'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'table_row'
+hash = 'b8f7e1e5f37b'
+text = '再生するエントリが、抜けずにそろっている | 始めるベースのスナップショットの次から、戻す時刻までのエントリで、`LSN` に抜けがある | 抜けている `LSN` の範囲と、その前後のエントリの時刻'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = '42eb6d860459'
+text = '読んだファイルのチェックサムが合わない場合も、終了コード `1` で失敗する。エラーには、ファイルと、その中の位置を書く。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'dd8a80169e7d'
+text = '失敗した復元は、サーバーが起動できるデータを、`--data-dir` に残さない。頼んだ時点と違う状態で、サーバーが起動するのを防ぐためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バックアップと復元']
+kind = 'list_item'
+hash = 'e3302f1018c2'
+text = '理由：違う DB のファイル、欠けたエントリ、送り先にない時刻から、黙って別の時点の状態を作ると、OP-2（不変条件）を破る。復元は、急ぐ場面で人が行う。運用者はその結果を正しいと思って使い、失ったことに気づくのは、WAL が保持の期間を過ぎた後になる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
