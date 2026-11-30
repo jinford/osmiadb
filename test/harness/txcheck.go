@@ -24,23 +24,31 @@ import (
 //
 // A batch that writes has a marker: the key of the row that it inserts into
 // markerTable. The marker in a committed entry names the batch of the entry.
+// The statements of the batch run on the state before the entry, as the
+// server runs them, and give the writes that the entry must have.
 //
 //   - TX-1: the marker of a batch that succeeded is committed. A read after a
 //     restart sees the effects of the batches that succeeded before it.
 //   - TX-2: the marker of a batch that failed is not committed, and no
 //     marker is committed twice. A committed entry has the marker of one
-//     batch, and exactly the writes of the statements of that batch. An entry
-//     without a marker writes no table and no name of a table.
+//     batch, and a write at each key and only at the keys that the
+//     statements of the batch write. An entry without a marker writes no
+//     table and no name of a table.
 //   - TX-4: each read sees the state at one LSN, which is not before the
 //     commit of any batch that succeeded before the read started. A read is
 //     a SELECT of a batch that succeeded, a Query that succeeded, and a
 //     Query that found no table.
 //
-// An error with the code INTERNAL is a violation of no single invariant.
+// A committed batch whose statement fails on the state before its entry, or
+// whose entry writes another value than its statements, is a violation of
+// TX-3: the batch does not give the result of the run of the batches one at
+// a time, in the commit order. An error with the code INTERNAL is a
+// violation of no single invariant.
 //
 // CheckTransactions returns an error when it cannot read the history or the
 // commits: when a request is not a request of the load, when two batches
-// have the same marker, or when an entry cannot be decoded.
+// have the same marker, when an entry cannot be decoded, or when a statement
+// or an expression has a form that the checks do not run.
 func CheckTransactions(ops []Op, commits []Commit) ([]Violation, error) {
 	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]statemachine.LSN{}}
 	if err := c.readRequests(); err != nil {
@@ -165,8 +173,8 @@ func (c *txChecker) apply(cm Commit) error {
 		}
 		c.committed[i] = append(c.committed[i], cm.LSN)
 		c.commitOp[cm.LSN] = i
-		for _, m := range c.footprint(i, ch) {
-			c.add("TX-2", "the committed entry at LSN %d of the batch of operation %d %s", cm.LSN, c.ops[i].ID, m)
+		if err := c.checkEntry(cm.LSN, i, ch); err != nil {
+			return err
 		}
 	default:
 		if names := ch.tableEffects(); len(names) > 0 {
@@ -203,100 +211,84 @@ func describeError(op Op) string {
 	return "the code " + op.Code
 }
 
-// footprint checks that the entry with the changes ch has exactly the writes
-// of the statements of the batch of operation i, on the state before the
-// entry. It returns what is wrong.
-func (c *txChecker) footprint(i int, ch *entryChanges) []string {
-	var wrong []string
-	// rows holds the value of each row that the statements write, by its
-	// key, and created the names that the statements create.
-	rows := map[string][]byte{}
-	created := map[string]*syntax.CreateTable{}
+// checkEntry checks the entry at lsn with the changes ch against the
+// statements of the batch of operation i, which run on the state before the
+// entry. The entry has exactly the writes of the statements: a write that
+// the entry lacks or has more is a violation of TX-2. A statement that fails
+// on that state, and a write of another value, are violations of TX-3: the
+// batch does not give the result of the run of the batches one at a time, in
+// the commit order. checkEntry returns an error for a statement that the
+// checks do not run.
+func (c *txChecker) checkEntry(lsn statemachine.LSN, i int, ch *entryChanges) error {
+	op := c.ops[i]
+	add := func(invariant, format string, args ...any) {
+		c.add(invariant, "the committed entry at LSN %d of the batch of operation %d %s", lsn, op.ID, fmt.Sprintf(format, args...))
+	}
+	b := newBatchRun(c.model, ch)
 	for j, s := range c.statements[i] {
-		params := c.ops[i].Request.Steps[j].Params
-		switch s := s.(type) {
-		case *syntax.Query:
-		case *syntax.CreateTable:
-			name := s.Name.Name.Name
-			if _, ok := ch.names[name]; ok {
-				created[name] = s
-			} else if _, exists := c.model.names[name]; !exists || !s.IfNotExists {
-				wrong = append(wrong, fmt.Sprintf("does not create the table %s of its statement %d", name, j))
-			}
-		case *syntax.Insert:
-			t, err := c.insertTable(s, ch)
-			if err != nil {
-				wrong = append(wrong, fmt.Sprintf("has no table for its statement %d: %v", j, err))
-				continue
-			}
-			for k, kv := range insertRows(t, s, params) {
-				if kv.err != nil {
-					wrong = append(wrong, fmt.Sprintf("has a row %d of its statement %d that the table %s cannot hold: %v", k, j, s.Table.Name.Name, kv.err))
-					continue
-				}
-				rows[string(kv.key)] = kv.value
-			}
-		default:
-			wrong = append(wrong, fmt.Sprintf("has the statement %d of the kind %T, which the check does not know", j, s))
+		err := b.run(s, op.Request.Steps[j].Params)
+		if errors.Is(err, errNotRun) {
+			return fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
+		}
+		if err != nil {
+			add("TX-3", "has its statement %d, which fails on the state before the entry: %v", j, err)
+			return nil
 		}
 	}
+	for _, w := range b.wrong {
+		add("TX-2", "%s", w)
+	}
 	for name, id := range ch.names {
-		s, ok := created[name]
+		s, ok := b.created[name]
 		if !ok {
-			wrong = append(wrong, fmt.Sprintf("changes the name of the table %s, which no statement of the batch creates", name))
+			add("TX-2", "changes the name of the table %s, which no statement of the batch creates", name)
 			continue
 		}
 		if err := sameDefinition(s, ch.tables[id]); err != nil {
-			wrong = append(wrong, fmt.Sprintf("creates the table %s with another definition than its statement: %v", name, err))
+			add("TX-2", "creates the table %s with another definition than its statement: %v", name, err)
 		}
 	}
 	for id := range ch.tables {
 		if !slices.Contains(slices.Collect(maps.Values(ch.names)), id) {
-			wrong = append(wrong, fmt.Sprintf("writes the descriptor of the object %d, which has no name of the entry", id))
+			add("TX-2", "writes the descriptor of the object %d, which has no name of the entry", id)
 		}
 	}
-	if ch.counter && len(created) == 0 {
-		wrong = append(wrong, "writes the id_counter, and no statement of the batch creates a table")
+	if ch.counter && len(b.created) == 0 {
+		add("TX-2", "writes the id_counter, and no statement of the batch creates a table")
 	}
 	if ch.system {
-		wrong = append(wrong, "writes the catalog of a namespace, which no statement of the batch writes")
+		add("TX-2", "writes the catalog of a namespace, which no statement of the batch writes")
 	}
-	for key, value := range ch.puts {
-		want, ok := rows[key]
-		switch {
-		case !ok:
-			wrong = append(wrong, fmt.Sprintf("writes the row %x, which no statement of the batch writes", key))
-		case !bytes.Equal(value, want):
-			wrong = append(wrong, fmt.Sprintf("writes the row %x with the value %x, and its statements write %x", key, value, want))
-		}
-	}
-	for key := range rows {
-		if _, ok := ch.puts[key]; !ok {
-			wrong = append(wrong, fmt.Sprintf("does not write the row %x of its statements", key))
-		}
-	}
+	deletes := map[string]bool{}
 	for _, key := range ch.deletes {
-		wrong = append(wrong, fmt.Sprintf("deletes the key %x, which no statement of the batch deletes", key))
+		deletes[string(key)] = true
+	}
+	for _, key := range slices.Sorted(maps.Keys(b.writes)) {
+		w := b.writes[key]
+		value, put := ch.puts[key]
+		switch {
+		case w.deleted && !deletes[key]:
+			add("TX-2", "does not delete the row %x of its statements", key)
+		case !w.deleted && !put:
+			add("TX-2", "does not write the row %x of its statements", key)
+		case !w.deleted && !bytes.Equal(value, w.value):
+			add("TX-3", "writes the row %x with the value %x, and its statements write %x on the state before the entry", key, value, w.value)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(ch.puts)) {
+		if w, ok := b.writes[key]; !ok || w.deleted {
+			add("TX-2", "writes the row %x, which no statement of the batch writes", key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(deletes)) {
+		if w, ok := b.writes[key]; !ok || !w.deleted {
+			add("TX-2", "deletes the key %x, which no statement of the batch deletes", key)
+		}
 	}
 	for _, key := range ch.other {
-		wrong = append(wrong, fmt.Sprintf("writes the key %x, which no statement of the batch writes", key))
+		add("TX-2", "writes the key %x, which no statement of the batch writes", key)
 	}
-	slices.Sort(wrong)
-	return wrong
-}
-
-// insertTable returns the table into which s inserts: the table of the name
-// in the entry with the changes ch, or before the entry.
-func (c *txChecker) insertTable(s *syntax.Insert, ch *entryChanges) (*catalog.Table, error) {
-	name := s.Table.Name.Name
-	if id, ok := ch.names[name]; ok {
-		return ch.tables[id], nil
-	}
-	id, ok := c.model.names[name]
-	if !ok {
-		return nil, fmt.Errorf("the state before the entry has no table %s", name)
-	}
-	return c.model.tables[id], nil
+	return nil
 }
 
 // keyValue is a row that a statement writes, or why the row cannot be
@@ -328,7 +320,7 @@ func insertRows(t *catalog.Table, s *syntax.Insert, params []Value) []keyValue {
 			}
 			p, ok := e.(*syntax.Param)
 			if !ok {
-				err = errors.New("a value is not a parameter")
+				err = fmt.Errorf("%w: a value of an insert that is not a parameter", errNotRun)
 				break
 			}
 			if row[col], err = params[p.Index].typed(); err != nil {
@@ -399,10 +391,14 @@ func typeOf(typ *syntax.Type) (types.Type, error) {
 	return types.Type{Kind: k, Nullable: nullable}, nil
 }
 
-// observation is what one read saw: the rows of a table, or that the table
-// does not exist.
+// observation is what one read saw: the rows of a table for which a
+// condition holds, or that the table does not exist.
 type observation struct {
-	table  string
+	table string
+	// where is the condition of the read, or nil, and params are the
+	// parameters of its statement.
+	where  syntax.Expr
+	params []Value
 	exists bool
 	rows   []string
 }
@@ -416,34 +412,23 @@ func (c *txChecker) observations(i int) ([]observation, error) {
 		if !ok {
 			continue
 		}
-		name, err := tableOf(q)
+		name, where, err := readOf(q)
 		if err != nil {
 			return nil, fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
 		}
+		o := observation{table: name, where: where, params: op.Request.Steps[j].Params}
 		switch {
 		case op.Outcome == OK:
 			if op.Response == nil || len(op.Response.Results) != len(c.statements[i]) {
 				return nil, fmt.Errorf("operation %d succeeded with no result for each of its %d statements", op.ID, len(c.statements[i]))
 			}
-			out = append(out, observation{table: name, exists: true, rows: rowSet(op.Response.Results[j].Rows)})
+			o.exists, o.rows = true, rowSet(op.Response.Results[j].Rows)
+			out = append(out, o)
 		case op.Request.Method == MethodQuery && op.Outcome == Fail && op.Reason == reasons.ObjectNotFound.Reason():
-			out = append(out, observation{table: name})
+			out = append(out, o)
 		}
 	}
 	return out, nil
-}
-
-// tableOf returns the table that the query q reads: the load reads only
-// SELECT * FROM <table>.
-func tableOf(q *syntax.Query) (string, error) {
-	if len(q.Selects) != 1 || q.Selects[0].From == nil || q.Selects[0].Where != nil {
-		return "", errors.New("the query is not SELECT * FROM <table>")
-	}
-	t, ok := q.Selects[0].From.First.(*syntax.TableName)
-	if !ok {
-		return "", errors.New("the query does not read a table")
-	}
-	return t.Name.Name.Name, nil
 }
 
 // checkReads checks each read against the states of the commits.
@@ -481,14 +466,22 @@ func (c *txChecker) checkReads() error {
 		if lower > upper {
 			upper = lower
 		}
-		if c.matchIn(obs, lower, upper) {
+		found, err := c.matchIn(obs, lower, upper)
+		if err != nil {
+			return fmt.Errorf("operation %d: %w", op.ID, err)
+		}
+		if found {
 			continue
 		}
 		invariant := "TX-4"
 		if last >= 0 && c.ops[last].Request.Life < op.Request.Life {
 			invariant = "TX-1"
 		}
-		if seen, ok := c.matchBefore(obs, lower); ok {
+		seen, ok, err := c.matchBefore(obs, lower)
+		if err != nil {
+			return fmt.Errorf("operation %d: %w", op.ID, err)
+		}
+		if ok {
 			c.add(invariant, "the reads of operation %d see the state at LSN %d, and operation %d succeeded before operation %d started, with its commit at LSN %d", op.ID, seen, c.ops[last].ID, op.ID, lower)
 			continue
 		}
@@ -517,28 +510,28 @@ func (c *txChecker) upper(i int) statemachine.LSN {
 
 // matchIn reports whether the observations are the state at one LSN from
 // lower to upper.
-func (c *txChecker) matchIn(obs []observation, lower, upper statemachine.LSN) bool {
+func (c *txChecker) matchIn(obs []observation, lower, upper statemachine.LSN) (bool, error) {
 	for _, lsn := range c.model.changes(obs, lower, upper) {
-		if c.model.matches(obs, lsn) {
-			return true
+		if ok, err := c.model.matches(obs, lsn); ok || err != nil {
+			return ok, err
 		}
 	}
-	return false
+	return false, nil
 }
 
 // matchBefore returns the last LSN before lower whose state the observations
 // are.
-func (c *txChecker) matchBefore(obs []observation, lower statemachine.LSN) (statemachine.LSN, bool) {
+func (c *txChecker) matchBefore(obs []observation, lower statemachine.LSN) (statemachine.LSN, bool, error) {
 	if lower == 0 {
-		return 0, false
+		return 0, false, nil
 	}
 	lsns := c.model.changes(obs, 0, lower-1)
 	for k := len(lsns) - 1; k >= 0; k-- {
-		if c.model.matches(obs, lsns[k]) {
-			return lsns[k], true
+		if ok, err := c.model.matches(obs, lsns[k]); ok || err != nil {
+			return lsns[k], ok, err
 		}
 	}
-	return 0, false
+	return 0, false, nil
 }
 
 // describeObservations returns the observations in a form for a message.
@@ -548,11 +541,14 @@ func describeObservations(obs []observation) string {
 		if k > 0 {
 			b.WriteString("; ")
 		}
-		if !o.exists {
+		switch {
+		case !o.exists:
 			fmt.Fprintf(&b, "no table %s", o.table)
-			continue
+		case o.where != nil:
+			fmt.Fprintf(&b, "%d rows of %s with a condition", len(o.rows), o.table)
+		default:
+			fmt.Fprintf(&b, "%d rows of %s", len(o.rows), o.table)
 		}
-		fmt.Fprintf(&b, "%d rows of %s", len(o.rows), o.table)
 	}
 	return b.String()
 }
@@ -565,22 +561,25 @@ type txModel struct {
 	tables map[catalog.ObjectID]*catalog.Table
 	names  map[string]catalog.ObjectID
 	// rows holds the rows of each table, by their keys.
-	rows map[catalog.ObjectID]map[string][]Value
+	rows map[catalog.ObjectID]map[string][]types.Value
 	// versions holds the states of each name, in LSN order, after each
 	// commit that changed it. Before its first version, a name has no
 	// table.
 	versions map[string][]tableVersion
 }
 
-// tableVersion is the state of a name from LSN up to the next version.
+// tableVersion is the state of a name from LSN up to the next version: the
+// table of the name and its rows, or no table.
 type tableVersion struct {
-	lsn    statemachine.LSN
-	exists bool
-	rows   []string
+	lsn   statemachine.LSN
+	table *catalog.Table
+	rows  [][]types.Value
+	// all is the set of the texts of all the rows.
+	all []string
 }
 
 func newTxModel() *txModel {
-	return &txModel{tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string][]Value{}, versions: map[string][]tableVersion{}}
+	return &txModel{tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string][]types.Value{}, versions: map[string][]tableVersion{}}
 }
 
 // entryChanges are the changes of one entry to the catalog and the rows.
@@ -772,16 +771,10 @@ func (m *txModel) apply(lsn statemachine.LSN, ch *entryChanges) error {
 		if err != nil {
 			return fmt.Errorf("decode a row of the table %d at LSN %d: %w", t.ID, lsn, err)
 		}
-		vs := make([]Value, len(row))
-		for i, v := range row {
-			if vs[i], err = valueOf(v); err != nil {
-				return err
-			}
-		}
 		if m.rows[t.ID] == nil {
-			m.rows[t.ID] = map[string][]Value{}
+			m.rows[t.ID] = map[string][]types.Value{}
 		}
-		m.rows[t.ID][key] = vs
+		m.rows[t.ID][key] = row
 		tableChanged(t.ID)
 	}
 	for name := range changed {
@@ -791,7 +784,11 @@ func (m *txModel) apply(lsn statemachine.LSN, ch *entryChanges) error {
 			continue
 		}
 		rows := slices.Collect(maps.Values(m.rows[id]))
-		m.versions[name] = append(m.versions[name], tableVersion{lsn: lsn, exists: true, rows: rowSet(rows)})
+		all, err := typedRowSet(rows)
+		if err != nil {
+			return fmt.Errorf("the rows of the table %s at LSN %d: %w", name, lsn, err)
+		}
+		m.versions[name] = append(m.versions[name], tableVersion{lsn: lsn, table: m.tables[id], rows: rows, all: all})
 	}
 	return nil
 }
@@ -825,12 +822,50 @@ func (m *txModel) changes(obs []observation, lower, upper statemachine.LSN) []st
 
 // matches reports whether each observation is the state of its table at
 // lsn.
-func (m *txModel) matches(obs []observation, lsn statemachine.LSN) bool {
+func (m *txModel) matches(obs []observation, lsn statemachine.LSN) (bool, error) {
 	for _, o := range obs {
 		v := m.version(o.table, lsn)
-		if v.exists != o.exists || o.exists && !slices.Equal(v.rows, o.rows) {
-			return false
+		if (v.table != nil) != o.exists {
+			return false, nil
+		}
+		if !o.exists {
+			continue
+		}
+		want := v.all
+		if o.where != nil {
+			var rows [][]types.Value
+			for _, row := range v.rows {
+				ok, err := holds(o.where, v.table, row, o.params)
+				if errors.Is(err, errNotRun) {
+					return false, err
+				}
+				if ok && err == nil {
+					rows = append(rows, row)
+				}
+			}
+			var err error
+			if want, err = typedRowSet(rows); err != nil {
+				return false, err
+			}
+		}
+		if !slices.Equal(want, o.rows) {
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
+}
+
+// typedRowSet returns the rowSet of rows of the Table / State layer.
+func typedRowSet(rows [][]types.Value) ([]string, error) {
+	out := make([][]Value, len(rows))
+	for i, row := range rows {
+		out[i] = make([]Value, len(row))
+		for j, v := range row {
+			var err error
+			if out[i][j], err = valueOf(v); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return rowSet(out), nil
 }

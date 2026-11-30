@@ -19,7 +19,9 @@
 //
 //   - CheckHistory checks TX-1 and TX-2 at the unit of an entry.
 //   - CheckTransactions checks TX-1 and TX-2 at the unit of a transaction,
-//     and TX-4, on the history of the requests to a server.
+//     and TX-4, on the history of the requests to a server. It also checks
+//     the writes of each committed batch against its statements, which run
+//     on the state before its entry (TX-3).
 //   - CheckModel checks TX-2 at the unit of an entry, without a State
 //     Machine: it compares the two layers with a model of the committed
 //     entries.
