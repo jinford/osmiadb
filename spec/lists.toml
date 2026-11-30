@@ -321,6 +321,11 @@ name = 'limit=event'
 milestone = 15
 
 [[item]]
+kind = 'metadata_value'
+name = 'limit=statement_memory'
+milestone = 8
+
+[[item]]
 kind = 'metadata'
 name = 'jobId'
 milestone = 21
@@ -2689,6 +2694,11 @@ milestone = 3
 kind = 'limit'
 name = 'リクエストと応答（Query を除く）'
 milestone = 3
+
+[[item]]
+kind = 'limit'
+name = '1 つの文の作業メモリ'
+milestone = 8
 
 [[item]]
 kind = 'limit'

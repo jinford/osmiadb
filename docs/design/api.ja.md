@@ -427,7 +427,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `DISK_FULL` | `RESOURCE_EXHAUSTED` | The disk does not have enough free space | Does not retry |
 | `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction, or the record of the ranges that it read, exceeded the limit | Does not retry |
 | `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | The snapshot was held longer than the time that the server can hold a snapshot | Does not retry |
-| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, or an event exceeded its size limit | Does not retry |
+| `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, an event, or the working memory of a statement exceeded its size limit | Does not retry |
 | — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
 | — | `CANCELLED` | The client canceled the request | Does not retry |
 | — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
@@ -470,7 +470,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION` |
 | `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
-| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event` | `SIZE_LIMIT_EXCEEDED` |
+| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory` | `SIZE_LIMIT_EXCEEDED` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
 <!-- defgen end: defs/reasons.txtpb#metadata_fields -->
