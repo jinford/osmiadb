@@ -857,6 +857,22 @@ text = '理由：テーブルの数は、スキーマで決まり、運用者が
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
+kind = 'list_item'
+hash = 'd500275eebe6'
+later = 6
+text = '`DECIMAL` の値の符号化は、キーでも行でも、小数点以下の桁数が同じであれば、宣言した全体の桁数によらず同じである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
+kind = 'list_item'
+hash = 'dadc957cb938'
+not_a_rule = 'reason'
+text = '理由：`DECIMAL` の全体の桁数を広げる変更を、テーブルの大きさによらず、すぐ終わらせるためである（変更できるもの）。符号化が全体の桁数を持つと、この変更は、すべての行と索引のエントリの書き直しになる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
 kind = 'list_item'
 hash = 'ca9af5335b8c'
@@ -9592,8 +9608,8 @@ text = ' | `NULL` を許すように変える（`STRING` を `Nullable(STRING)` 
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = '2549a424fb43'
-text = ' | `DECIMAL` の桁を広げる（`DECIMAL(12, 2)` を `DECIMAL(18, 2)` にする） | 小数点以下の桁数は変えられない'
+hash = '77e780c149d5'
+text = ' | `DECIMAL` の桁を広げる（`DECIMAL(12, 2)` を `DECIMAL(18, 2)` にする） | 小数点以下の桁数は変えられない。行と索引を書き直さないための符号化の規則は、値の符号化にある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
