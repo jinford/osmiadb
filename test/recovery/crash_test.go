@@ -18,6 +18,12 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
+// The scenario of the crash test. The WAL gets crashEntries entries. Before
+// the recording, the live Machine and the Machine behind have the entries up
+// to crashBehindAt. In the recording, the live Machine makes a checkpoint at
+// crashCheckpointAt and a snapshot at crashSnapAt.
+const crashBehindAt, crashCheckpointAt, crashSnapAt, crashEntries = 3, 6, 12, 18
+
 // TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint records three
 // Machines on the WAL. The live Machine applies entries, makes a checkpoint,
 // writes a snapshot that the WAL then keeps, and closes, which makes one more
@@ -34,10 +40,56 @@ import (
 // because the WAL drops only the entries up to its checkpoint. Nor does a
 // Machine after its Restore returned. No crash leaves data that Open reports
 // as corrupted.
+//
+// The stores of the Machines write in goroutines of their own, so the
+// recording is not the same in each run. When a check fails, the test keeps
+// the recording and the crash in a file. TestRecoversFromAKeptCrash checks
+// the crash of such a file again.
 func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
-	const behindAt, checkpointAt, snapAt, last = 3, 6, 12, 18
+	sc := recordScenario(t)
+	t.Logf("the recording has %d operations", len(sc.ops))
+	disks, err := sc.checkEveryCrash(t.Context())
+	if err != nil {
+		if failed, ok := errors.AsType[*crashFailure](err); ok {
+			path, kerr := keepCrash(keepRoot(), sc.kept(failed))
+			if kerr != nil {
+				t.Errorf("keep the recording of the crash: %v", kerr)
+			} else {
+				t.Logf("the recording and the crash are in %s; check the crash again with: go test -tags osmiatest ./test/recovery -run '^TestRecoversFromAKeptCrash$' -recording=%s", path, path)
+			}
+		}
+		t.Fatal(err)
+	}
+	t.Logf("the test checked %d disks for %d crashes", disks, (len(sc.ops)+1)*len(crashes))
+	// Each entry has a table difference, and some have events too. Every
+	// crash kept each committed entry, and kept every entry whole or not at
+	// all.
+	t.Log("covers invariant TX-1")
+	t.Log("covers invariant TX-2")
+}
+
+// scenario is one recording of the scenario of the crash test, with what the
+// check of a crash needs from it.
+type scenario struct {
+	rec *vfs.Recording
+	ops []vfs.Op
+	// acked[i] is the boundary at which the entry at LSN crashBehindAt+i+1
+	// was committed.
+	acked []int
+	// restoredAt holds, for each Machine that restores, the boundary after
+	// which its Restore returned. After it, the restore is durable.
+	restoredAt map[string]int
+	// digests[n] is the state digest after the first n entries.
+	digests []statemachine.Digest
+}
+
+// recordScenario runs the scenario of the crash test on a new disk, and
+// returns its recording.
+func recordScenario(t *testing.T) *scenario {
+	t.Helper()
+	const behindAt, checkpointAt, snapAt, last = crashBehindAt, crashCheckpointAt, crashSnapAt, crashEntries
 	all := entries(t, last)
-	digests := replayDigests(t, all)
+	sc := &scenario{digests: replayDigests(t, all), restoredAt: map[string]int{}}
 
 	// The recording starts after the first Open of each, so that its
 	// boundaries are the boundaries of the checkpoints and of the restores.
@@ -53,16 +105,14 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 	}
 	closeWAL(t, l)
 	rec := vfs.NewRecording(start)
+	sc.rec = rec
 
 	l = openWAL(t, rec)
 	live := openMachine(t, rec, "live")
-	// acked[i] is the boundary at which the entry at LSN behindAt+i+1 was
-	// committed.
-	var acked []int
 	appendAll := func(entries [][]byte) {
 		for _, data := range entries {
 			appendCommitted(t, l, data)
-			acked = append(acked, len(rec.Ops()))
+			sc.acked = append(sc.acked, len(rec.Ops()))
 		}
 	}
 	appendAll(all[behindAt:checkpointAt])
@@ -82,38 +132,96 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 	appendAll(all[snapAt:])
 	runTo(t, l, live, last)
 	closeMachine(t, live)
-	// restoredAt holds, for each Machine that restores, the boundary after
-	// which its Restore returned. After it, the restore is durable.
-	restoredAt := map[string]int{}
 	for _, dir := range []string{"new", "behind"} {
 		m := openMachine(t, rec, dir)
 		if restored := runTo(t, l, m, snapAt); len(restored) != 1 {
 			t.Fatalf("the Machine in %s restored %d snapshots, want 1", dir, len(restored))
 		}
-		restoredAt[dir] = len(rec.Ops())
+		sc.restoredAt[dir] = len(rec.Ops())
 		runTo(t, l, m, last)
 		closeMachine(t, m)
 	}
 	closeWAL(t, l)
+	sc.ops = rec.Ops()
+	return sc
+}
 
-	ops := rec.Ops()
-	t.Logf("the recording has %d operations", len(ops))
-	crashes := []struct {
-		name  string
-		crash func(boundary int) vfs.Crash
-	}{
+// crashes are the crashes of each boundary: a name, and the fates of the
+// operations that are not durable at the boundary.
+var crashes = func() []namedCrash {
+	cs := []namedCrash{
 		{"lose what is not durable", func(int) vfs.Crash { return vfs.LoseUnsynced }},
 		{"keep what is not durable", func(int) vfs.Crash { return vfs.KeepUnsynced }},
 		{"keep each write in half, and lose the names", func(int) vfs.Crash { return tearHalf }},
 	}
 	for seed := range uint64(3) {
-		crashes = append(crashes, struct {
-			name  string
-			crash func(boundary int) vfs.Crash
-		}{fmt.Sprintf("keep, lose, or tear at random with the seed %d", seed), func(b int) vfs.Crash {
+		cs = append(cs, namedCrash{fmt.Sprintf("keep, lose, or tear at random with the seed %d", seed), func(b int) vfs.Crash {
 			return randomFate(rand.New(rand.NewPCG(uint64(b), seed)))
 		}})
 	}
+	return cs
+}()
+
+// namedCrash is a crash of the test. crash returns the Crash for a boundary.
+type namedCrash struct {
+	name  string
+	crash func(boundary int) vfs.Crash
+}
+
+// decidedFate is the fate that a crash decided for the operation at the
+// index Op of the recording.
+type decidedFate struct {
+	Op   int      `json:"op"`
+	Fate vfs.Fate `json:"fate"`
+}
+
+// crashFailure is the failure of the check of the disk that one crash left.
+// Its message is the message of err.
+type crashFailure struct {
+	boundary int
+	// crash is the name of the crash, and fates are the fates that it
+	// decided.
+	crash string
+	fates []decidedFate
+	// mustHave and noRestore are what the check wanted of the disk.
+	mustHave  int
+	noRestore map[string]bool
+	err       error
+}
+
+func (f *crashFailure) Error() string { return f.err.Error() }
+
+func (f *crashFailure) Unwrap() error { return f.err }
+
+// mustHave returns the LSN of the last entry that the WAL reported as
+// committed before the boundary b.
+func (sc *scenario) mustHave(b int) int {
+	lsn := crashBehindAt
+	for i, a := range sc.acked {
+		if a <= b {
+			lsn = crashBehindAt + i + 1
+		}
+	}
+	return lsn
+}
+
+// noRestore returns the Machines that must start after the snapshot at the
+// boundary b: the live Machine, which wrote the snapshot after its
+// checkpoint, and each Machine whose Restore returned.
+func (sc *scenario) noRestore(b int) map[string]bool {
+	no := map[string]bool{"live": true}
+	for dir, at := range sc.restoredAt {
+		no[dir] = at <= b
+	}
+	return no
+}
+
+// checkEveryCrash crashes the recording at each boundary with each of
+// crashes, and checks the recovery from each disk that they leave. It
+// returns the number of the disks that it checked. Its error is the
+// *crashFailure of the first crash that fails the check, in the order of the
+// boundaries and then of crashes.
+func (sc *scenario) checkEveryCrash(ctx context.Context) (int64, error) {
 	// The check of one disk opens three Machines. Their Table / State
 	// layers allocate about 6 MB, and the check keeps nothing of it. With the
 	// default setting, the garbage collector then runs one time or more for
@@ -125,22 +233,9 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 	// Each crash gets a disk of its own from the recording, and the check
 	// opens a WAL and Machines of its own on it. So the boundaries do not
 	// depend on each other, and they run on several goroutines.
-	ctx := t.Context()
 	var disks atomic.Int64
-	err = testworkers.Each(len(ops)+1, func(b int) error {
-		mustHave := behindAt
-		for i, a := range acked {
-			if a <= b {
-				mustHave = behindAt + i + 1
-			}
-		}
-		// noRestore holds the Machines that must start after the snapshot:
-		// the live Machine, which wrote the snapshot after its checkpoint,
-		// and each Machine whose Restore returned.
-		noRestore := map[string]bool{"live": true}
-		for dir, at := range restoredAt {
-			noRestore[dir] = at <= b
-		}
+	err := testworkers.Each(len(sc.ops)+1, func(b int) error {
+		mustHave, noRestore := sc.mustHave(b), sc.noRestore(b)
 		// Two crashes at one boundary that decide the same fate for each
 		// operation leave the same disk, and the check depends only on the
 		// disk. So the check runs one time for them. At a boundary where
@@ -148,38 +243,33 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 		// same disk.
 		checked := map[string]bool{}
 		for _, c := range crashes {
-			// fates holds each fate that the crash decides, with the index
-			// of its operation.
-			var fates []byte
+			var fates []decidedFate
 			decide := c.crash(b)
-			disk, err := rec.Crash(b, func(i int, op vfs.Op) vfs.Fate {
+			disk, err := sc.rec.Crash(b, func(i int, op vfs.Op) vfs.Fate {
 				f := decide(i, op)
-				fates = fmt.Appendf(fates, "%d %+v\n", i, f)
+				fates = append(fates, decidedFate{Op: i, Fate: f})
 				return f
 			})
 			if err != nil {
 				return fmt.Errorf("Crash at boundary %d: %w", b, err)
 			}
-			if checked[string(fates)] {
+			// The key has every field of each fate.
+			key := fmt.Sprintf("%+v", fates)
+			if checked[key] {
 				continue
 			}
-			checked[string(fates)] = true
+			checked[key] = true
 			disks.Add(1)
-			if err := checkRecovery(ctx, disk, mustHave, digests, noRestore); err != nil {
-				return fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", b, len(ops), opBefore(ops, b), c.name, err)
+			if err := checkRecovery(ctx, disk, mustHave, sc.digests, noRestore); err != nil {
+				return &crashFailure{
+					boundary: b, crash: c.name, fates: fates, mustHave: mustHave, noRestore: noRestore,
+					err: fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", b, len(sc.ops), opBefore(sc.ops, b), c.name, err),
+				}
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("the test checked %d disks for %d crashes", disks.Load(), (len(ops)+1)*len(crashes))
-	// Each entry has a table difference, and some have events too. Every
-	// crash kept each committed entry, and kept every entry whole or not at
-	// all.
-	t.Log("covers invariant TX-1")
-	t.Log("covers invariant TX-2")
+	return disks.Load(), err
 }
 
 // randomFate keeps, loses, or tears each operation at random, except that it

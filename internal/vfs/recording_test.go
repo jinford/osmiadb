@@ -3,6 +3,8 @@
 package vfs_test
 
 import (
+	"bytes"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -312,4 +314,121 @@ func TestRecordingRejectsABoundaryOrAFateThatDoesNotFit(t *testing.T) {
 	}
 	_, err := r.Crash(now(r), func(int, vfs.Op) vfs.Fate { return vfs.Fate{Keep: true, Torn: 1} })
 	fails(t, "a torn creation", err)
+}
+
+// TestRecordingFromItsJSONGivesTheSameCrashes writes a Recording with each
+// kind of operation as JSON, and reads it into a new Recording. The new one
+// has the same operations, and rebuilds the same disk for each crash at each
+// boundary.
+func TestRecordingFromItsJSONGivesTheSameCrashes(t *testing.T) {
+	start := vfs.NewMem()
+	writeFile(t, start, "/start", "start", false)
+	must(t, vfs.MkdirAll(start, "/a"))
+	must(t, start.Link("/start", "/a/second"))
+	r := vfs.NewRecording(start)
+	must(t, vfs.MkdirAll(r, "/a/b"))
+	writeFile(t, r, "/a/b/f", "0123456789", true)
+	syncDir(t, r, "/a/b")
+	must(t, r.Link("/a/b/f", "/a/g"))
+	f, err := r.OpenReadWrite("/a/g")
+	must(t, err)
+	_, err = f.WriteAt([]byte("xy"), 12)
+	must(t, err)
+	must(t, f.Truncate(13))
+	closeFile(t, f)
+	// A write through one name of the file of the start changes its other
+	// name too.
+	f, err = r.OpenReadWrite("/a/second")
+	must(t, err)
+	_, err = f.WriteAt([]byte("S"), 0)
+	must(t, err)
+	must(t, f.Sync())
+	closeFile(t, f)
+	must(t, r.Rename("/a/b", "/c"))
+	must(t, r.Remove("/start"))
+	writeFile(t, r, "/start", "again", false)
+
+	data, err := json.Marshal(r)
+	must(t, err)
+	var again vfs.Recording
+	must(t, json.Unmarshal(data, &again))
+
+	describe := func(ops []vfs.Op) []string {
+		var out []string
+		for _, op := range ops {
+			out = append(out, fmt.Sprintf("%s %q", op, op.Data))
+		}
+		return out
+	}
+	if got, want := describe(again.Ops()), describe(r.Ops()); !slices.Equal(got, want) {
+		t.Fatalf("the Recording from the JSON has the operations\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	kinds := map[vfs.OpKind]bool{}
+	for _, op := range r.Ops() {
+		kinds[op.Kind] = true
+	}
+	if len(kinds) != 9 {
+		t.Fatalf("the recording has %d kinds of operations, want each of the 9 kinds", len(kinds))
+	}
+	tearAll := func(_ int, op vfs.Op) vfs.Fate {
+		if op.Kind == vfs.OpWrite && len(op.Data) > 1 {
+			return vfs.Fate{Keep: true, Torn: 1}
+		}
+		return vfs.Fate{Keep: true}
+	}
+	for b := 0; b <= now(r); b++ {
+		for name, c := range map[string]vfs.Crash{"power loss": vfs.LoseUnsynced, "process crash": vfs.KeepUnsynced, "torn writes": tearAll} {
+			wantTree(t, fmt.Sprintf("%s at boundary %d of the Recording from the JSON", name, b), crash(t, &again, b, c), tree(t, crash(t, r, b, c)))
+		}
+	}
+	wantTree(t, "the disk of the Recording from the JSON", &again, tree(t, r))
+
+	// The same Recording gives the same bytes, and so does the one from the
+	// JSON.
+	for what, rec := range map[string]*vfs.Recording{"the Recording": r, "the Recording from the JSON": &again} {
+		got, err := json.Marshal(rec)
+		must(t, err)
+		if !bytes.Equal(got, data) {
+			t.Errorf("the JSON of %s differs from the first JSON:\n%s\nwant\n%s", what, got, data)
+		}
+	}
+
+	// A disk from a crash of the Recording from the JSON gives a new file a
+	// number that no file of the disk has. A second recording, on that disk,
+	// tells its files by their numbers.
+	disk := crash(t, &again, now(r), vfs.KeepUnsynced)
+	want := tree(t, disk)
+	second := vfs.NewRecording(disk)
+	writeFile(t, second, "/fresh", "fresh", true)
+	syncDir(t, second, "/")
+	want["/fresh"] = "fresh"
+	wantTree(t, "a crash of a recording on a disk of the Recording from the JSON", crash(t, second, now(second), vfs.LoseUnsynced), want)
+
+	// The Recording from the JSON records what comes after.
+	writeFile(t, &again, "/later", "later", false)
+	if got := now(&again); got != now(r)+2 {
+		t.Errorf("after a new file, the Recording from the JSON has %d operations, want %d", got, now(r)+2)
+	}
+	wantTree(t, "a crash before the new file", crash(t, &again, now(r), vfs.KeepUnsynced), tree(t, r))
+}
+
+func TestRecordingRejectsJSONThatIsNotARecording(t *testing.T) {
+	for name, tc := range map[string]struct{ data, want string }{
+		"a root that is not a number":      {`{"root":"one"}`, "read a recording"},
+		"two nodes with one number":        {`{"root":1,"nodes":[{"id":1,"dir":true},{"id":1,"dir":true}]}`, "two nodes with the number 1"},
+		"a file with names":                {`{"root":1,"nodes":[{"id":1,"dir":true},{"id":2,"entries":{"f":1}}]}`, "the node 2 is a file, and it has names"},
+		"a name of a node that is missing": {`{"root":1,"nodes":[{"id":1,"dir":true,"entries":{"f":7}}]}`, `the name "f" in the directory 1 holds the node 7`},
+		"no root":                          {`{"root":3,"nodes":[{"id":1,"dir":true}]}`, "the root 3 is not a directory"},
+		"a root that is a file":            {`{"root":1,"nodes":[{"id":1}]}`, "the root 1 is not a directory"},
+		"an operation of an unknown kind":  {`{"root":1,"nodes":[{"id":1,"dir":true}],"ops":[{"kind":"chmod","path":"/f","node":2}]}`, `operation 0 has the unknown kind "chmod"`},
+		"a write at an offset less than 0": {`{"root":1,"nodes":[{"id":1,"dir":true}],"ops":[{"kind":"write","path":"/f","node":2,"offset":-1,"data":"AA=="}]}`, "operation 0 has the offset -1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var r vfs.Recording
+			err := json.Unmarshal([]byte(tc.data), &r)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Unmarshal = %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
 }

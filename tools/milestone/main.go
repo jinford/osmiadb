@@ -22,6 +22,12 @@
 // runs tests writes its results to a file in the directory, and a later run
 // of another group reads them there. Without -results, the results go to a
 // temporary directory, which the command removes.
+//
+// A condition can give a warning, which does not fail the command: a test
+// that took more than 5 seconds and is not in the list of the slow tests. The
+// command writes each warning as a line to the standard error. In a job of
+// GitHub Actions the line is a workflow command, which makes an annotation of
+// the job, and the command adds a line to the job summary too.
 package main
 
 import (
@@ -33,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,13 +50,16 @@ import (
 
 // step is one completion condition. A step with argv passes when its command
 // exits with 0. A step with tests passes when the tests pass. A step with
-// check passes when check passes on the results of the tests.
+// check passes when check passes on the results of the tests. A step with
+// check can have warn too. warn returns the warnings of the step: what the
+// results tell a person, and what does not fail the step.
 type step struct {
 	name  string
 	group group
 	argv  []string
 	tests *tests
 	check func(*testResults) error
+	warn  func(*testResults) []string
 }
 
 // readsResults reports whether the step reads the results of the tests.
@@ -146,7 +156,28 @@ const (
 	leaderTimePackage   = module + "/test/leadertime"
 	walPackage          = module + "/internal/loglayer/wal"
 	stateMachinePackage = module + "/internal/statemachine"
+	defgenPackage       = module + "/tools/defgen"
+	milestonePackage    = module + "/tools/milestone"
 )
+
+// slowLimit is the limit of the time of a test that is not in slowTests, in
+// seconds. A test over the limit gives a warning. The runs of the tests of
+// the conditions have no race detector.
+const slowLimit = 5
+
+// slowTests are the tests that can take more than slowLimit seconds on a
+// runner of CI, each with the reason. An entry also stands for the subtests
+// of its test. A test that takes about slowLimit seconds is in the list too,
+// because its time changes with the load of the runner.
+var slowTests = []slowTest{
+	{harnessPackage, "TestShortRun", "it is the short run of the verification harness: the load and the faults of each fixed seed and of one new seed"},
+	{harnessPackage, "TestCompletionRun", "it is the completion run of the verification harness"},
+	{harnessPackage, "TestRunFaultsReportsAnIgnoredFailedFsync", "it runs 40 write failures, each with child processes, because less than a quarter of them meet the defect"},
+	{defgenPackage, "TestGenerateFreshTree", "it runs defgen as a program, and one run starts go tool four times"},
+	{defgenPackage, "TestCheckFailsWhenAProtoFileChanges", "it runs defgen as a program, and one run starts go tool four times"},
+	{milestonePackage, "TestTheTestOnlyBuildChangesNoPackageThatItsRunLeavesOut", "it runs go list five times on every package of the repository"},
+	{milestonePackage, "TestTheGroupsTogetherRunEveryStep", "it runs go test three times, one after the other"},
+}
 
 // steps holds the completion conditions that each milestone adds. A milestone
 // also runs the conditions of every milestone before it.
@@ -182,6 +213,13 @@ var steps = [][]step{
 		// runs after every other conformance test, on the output of all of
 		// them.
 		{name: "check the output of every test", group: groupCheck, check: passed(conformancePackage, "TestOutputCheckOfEveryTest")},
+		// The list of the slow tests. A name in slowTests that no test has
+		// fails the step. A test that took more than slowLimit seconds and is
+		// not in slowTests gives a warning, and does not fail the step: the
+		// time of one test is several times longer in one run than in another,
+		// with the load of the runner. The step reads the times of the tests
+		// of the two builds, so it runs after both runs.
+		{name: "check the list of the slow tests", group: groupCheck, check: resultsHave(slowTests), warn: tooSlow(slowLimit, slowTests)},
 	},
 	2: {
 		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "2", "-test-results", resultsArg}},
@@ -273,7 +311,7 @@ func run(args []string) (err error) {
 	if err := os.MkdirAll(*results, 0o755); err != nil {
 		return fmt.Errorf("make the directory of the results of the tests: %w", err)
 	}
-	r := &runner{steps: steps, results: *results, scratch: scratch, clean: requireCleanTree, stdout: os.Stdout, stderr: os.Stderr}
+	r := &runner{steps: steps, results: *results, scratch: scratch, clean: requireCleanTree, stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv}
 	ran, err := r.run(n, g)
 	if err != nil {
 		return err
@@ -302,8 +340,11 @@ type runner struct {
 	// at which point of the run, for the message.
 	clean func(when string) error
 	// stdout and stderr get the output of the commands of the steps. stderr
-	// also gets the name of each step.
+	// also gets the name of each step, and each warning.
 	stdout, stderr io.Writer
+	// getenv returns the value of a variable of the environment. The
+	// variables of GitHub Actions say in which form a warning goes out.
+	getenv func(string) string
 }
 
 // run runs the steps of milestones 0 to n, in their order: the steps of the
@@ -405,6 +446,15 @@ func (r *runner) runStep(m int, s step) error {
 		if err != nil {
 			return fmt.Errorf("milestone %d condition %q: %w", m, s.name, err)
 		}
+		// The warnings go out before the check, so that a check that fails
+		// does not hide them.
+		if s.warn != nil {
+			for _, message := range s.warn(res) {
+				if err := r.warn(message); err != nil {
+					return fmt.Errorf("milestone %d condition %q: %w", m, s.name, err)
+				}
+			}
+		}
 		if err := s.check(res); err != nil {
 			return fmt.Errorf("milestone %d condition %q failed: %w", m, s.name, err)
 		}
@@ -445,12 +495,71 @@ func (r *runner) runStep(m int, s step) error {
 	return nil
 }
 
-// testEvent is one line of the output of "go test -json".
+// warn tells a person what does not fail the run. It writes message as a line
+// to stderr.
+//
+// In a job of GitHub Actions, where GITHUB_ACTIONS is "true", the line is the
+// workflow command of a warning. GitHub shows it as an annotation of the job.
+// When GITHUB_STEP_SUMMARY names the file of the job summary, warn also adds
+// a line with message to that file.
+func (r *runner) warn(message string) (err error) {
+	line := "milestone: warning: " + message
+	if r.getenv("GITHUB_ACTIONS") == "true" {
+		line = "::warning::" + commandData(message)
+	}
+	if _, err := fmt.Fprintln(r.stderr, line); err != nil {
+		return err
+	}
+	summary := r.getenv("GITHUB_STEP_SUMMARY")
+	if summary == "" {
+		return nil
+	}
+	f, err := os.OpenFile(summary, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("add the warning to the job summary: %w", err)
+	}
+	defer func() {
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("add the warning to the job summary: %w", cerr))
+		}
+	}()
+	if _, err := fmt.Fprintf(f, "- warning: %s\n", markdownText(message)); err != nil {
+		return fmt.Errorf("add the warning to the job summary: %w", err)
+	}
+	return nil
+}
+
+// commandData returns s as the data of a workflow command of GitHub Actions.
+// The data is one line, and "%" starts an escape in it.
+func commandData(s string) string {
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(s)
+}
+
+// markdownText returns the Markdown that shows s as it is, on one line. A
+// backslash before a punctuation character of ASCII takes the meaning that
+// the character has in Markdown away.
+func markdownText(s string) string {
+	var b strings.Builder
+	for _, c := range s {
+		switch {
+		case c == '\n' || c == '\r':
+			c = ' '
+		case strings.ContainsRune("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", c):
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+// testEvent is one line of the output of "go test -json". Elapsed is the time
+// of a test that ended, in seconds.
 type testEvent struct {
-	Action  string `json:"Action"`
-	Package string `json:"Package"`
-	Test    string `json:"Test"`
-	Output  string `json:"Output"`
+	Action  string  `json:"Action"`
+	Package string  `json:"Package"`
+	Test    string  `json:"Test"`
+	Output  string  `json:"Output"`
+	Elapsed float64 `json:"Elapsed"`
 }
 
 // testID names a test by its package and its name. The name is empty for the
@@ -464,10 +573,13 @@ func (id testID) String() string {
 	return id.pkg + "." + id.name
 }
 
-// testResults holds the outcome of each test, and the output of each test.
+// testResults holds the outcome of each test, the output of each test, and
+// the time of each test in seconds. When the results have a test more than
+// one time, the time is the longest one.
 type testResults struct {
 	outcome map[testID]string
 	output  map[testID][]string
+	seconds map[testID]float64
 }
 
 // readTestResults reads the file of the results of the tests.
@@ -486,7 +598,7 @@ func readTestResults(path string) (*testResults, error) {
 // parseTestResults reads the output of "go test -json". It fails on a line
 // that is not a test event.
 func parseTestResults(rd io.Reader) (*testResults, error) {
-	r := &testResults{outcome: map[testID]string{}, output: map[testID][]string{}}
+	r := &testResults{outcome: map[testID]string{}, output: map[testID][]string{}, seconds: map[testID]float64{}}
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for n := 1; sc.Scan(); n++ {
@@ -504,6 +616,7 @@ func parseTestResults(rd io.Reader) (*testResults, error) {
 		switch ev.Action {
 		case "pass", "fail", "skip":
 			r.outcome[id] = ev.Action
+			r.seconds[id] = max(r.seconds[id], ev.Elapsed)
 		case "output":
 			r.output[id] = append(r.output[id], ev.Output)
 		}
@@ -567,6 +680,68 @@ func (r *testResults) wantPass(id testID) error {
 		return fmt.Errorf("the test %s did not run", id)
 	default:
 		return fmt.Errorf("the test %s ended with %s, want pass", id, got)
+	}
+}
+
+// slowTest is a test that can take more than the limit of the time of a
+// test, with the reason.
+type slowTest struct {
+	pkg, name string
+	reason    string
+}
+
+// resultsHave returns a check that passes when the results have each test of
+// slow. So the list of the slow tests holds no name of a test that is gone.
+func resultsHave(slow []slowTest) func(*testResults) error {
+	return func(r *testResults) error {
+		var errs []error
+		for _, s := range slow {
+			id := testID{pkg: s.pkg, name: s.name}
+			if _, ok := r.outcome[id]; !ok {
+				errs = append(errs, fmt.Errorf("the list of the slow tests names %s, and the results have no such test; remove it from slowTests, or give it the new name of the test", id))
+			}
+		}
+		return errors.Join(errs...)
+	}
+}
+
+// tooSlow returns the warnings of a step: one for each test that took more
+// than limit seconds, other than the tests of slow and their subtests. So a
+// person learns that a test is slow, and the reason of a slow test is in the
+// list.
+//
+// The time of a test with subtests that run one after the other has their
+// times. So a test and its subtests give one warning, with the part that
+// took the longest.
+func tooSlow(limit float64, slow []slowTest) func(*testResults) []string {
+	return func(r *testResults) []string {
+		listed := map[testID]bool{}
+		for _, s := range slow {
+			listed[testID{pkg: s.pkg, name: s.name}] = true
+		}
+		// slowest holds, for each test that is not in the list, its part that
+		// took the longest: the test, or one of its subtests.
+		slowest := map[testID]testID{}
+		for id, seconds := range r.seconds {
+			if id.name == "" || seconds <= limit {
+				continue
+			}
+			top, _, _ := strings.Cut(id.name, "/")
+			test := testID{pkg: id.pkg, name: top}
+			if listed[test] {
+				continue
+			}
+			if was, ok := slowest[test]; !ok || seconds > r.seconds[was] || seconds == r.seconds[was] && id.name < was.name {
+				slowest[test] = id
+			}
+		}
+		tests := slices.SortedFunc(maps.Keys(slowest), func(a, b testID) int { return strings.Compare(a.String(), b.String()) })
+		var warnings []string
+		for _, test := range tests {
+			part := slowest[test]
+			warnings = append(warnings, fmt.Sprintf("the test %s took %.1f s, and the limit of a test that is not in the list of the slow tests is %g s; if most runs are over the limit, make the test faster, or add %s to slowTests of tools/milestone with the reason", part, r.seconds[part], limit, test))
+		}
+		return warnings
 	}
 }
 

@@ -115,6 +115,161 @@ func TestPassedOnEachNeedsEachTestToPassOnEachName(t *testing.T) {
 	}
 }
 
+// slowEvent returns the event of a test that ended, with its time in seconds.
+func slowEvent(pkg, action, test string, seconds float64) string {
+	return fmt.Sprintf(`{"Action":%q,"Package":%q,"Test":%q,"Elapsed":%g}`+"\n", action, pkg, test, seconds)
+}
+
+func TestTooSlowWarnsOfEachTestOverTheLimitThatIsNotInTheList(t *testing.T) {
+	const pkg, other = "github.com/osmiadb/osmia/test/sample", "github.com/osmiadb/osmia/test/other"
+	event := slowEvent
+	list := []slowTest{{pkg, "TestSlow", "it has a reason"}}
+	base := event(pkg, "pass", "TestSlow", 9) + event(pkg, "pass", "TestFast", 0.5) + event(pkg, "pass", "", 9.5)
+	for _, tc := range []struct {
+		name    string
+		results string
+		// want holds a part of each warning.
+		want []string
+	}{
+		{"each test over the limit is in the list", base, nil},
+		{"a test at the limit", base + event(pkg, "pass", "TestAtTheLimit", 5), nil},
+		{"a subtest of a test in the list", base + event(pkg, "pass", "TestSlow/part", 8), nil},
+		{
+			"a test over the limit that is not in the list",
+			base + event(pkg, "pass", "TestNew", 5.5),
+			[]string{"the test " + pkg + ".TestNew took 5.5 s, and the limit of a test that is not in the list of the slow tests is 5 s; if most runs are over the limit, make the test faster, or add " + pkg + ".TestNew to slowTests of tools/milestone with the reason"},
+		},
+		{
+			"a subtest over the limit of a test that is not",
+			base + event(pkg, "pass", "TestNew/a", 1) + event(pkg, "pass", "TestNew/b", 7.5) + event(pkg, "pass", "TestNew", 0),
+			[]string{"the test " + pkg + ".TestNew/b took 7.5 s, and the limit of a test that is not in the list of the slow tests is 5 s; if most runs are over the limit, make the test faster, or add " + pkg + ".TestNew to slowTests of tools/milestone with the reason"},
+		},
+		{
+			"a test over the limit with a subtest over the limit",
+			base + event(pkg, "pass", "TestNew/a", 6) + event(pkg, "pass", "TestNew", 6.5),
+			[]string{"the test " + pkg + ".TestNew took 6.5 s"},
+		},
+		{
+			"a test that two runs have",
+			base + event(pkg, "pass", "TestTwice", 6) + event(pkg, "pass", "TestTwice", 1),
+			[]string{"the test " + pkg + ".TestTwice took 6.0 s"},
+		},
+		{
+			"a test over the limit that failed",
+			base + event(pkg, "fail", "TestNew", 6),
+			[]string{"the test " + pkg + ".TestNew took 6.0 s"},
+		},
+		{
+			"two tests over the limit",
+			base + event(pkg, "pass", "TestB", 6) + event(pkg, "pass", "TestA", 7),
+			[]string{"the test " + pkg + ".TestA took 7.0 s", "the test " + pkg + ".TestB took 6.0 s"},
+		},
+		{
+			"a test of another package with the name of a test in the list",
+			base + event(other, "pass", "TestSlow", 9),
+			[]string{"the test " + other + ".TestSlow took 9.0 s"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := parseTestResults(strings.NewReader(tc.results))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := tooSlow(5, list)(r)
+			if len(got) != len(tc.want) {
+				t.Fatalf("tooSlow gives %d warnings, want %d with %q:\n%s", len(got), len(tc.want), tc.want, strings.Join(got, "\n"))
+			}
+			for i, want := range tc.want {
+				if !strings.Contains(got[i], want) {
+					t.Errorf("warning %d is %q, want it to have %q", i, got[i], want)
+				}
+			}
+		})
+	}
+}
+
+func TestResultsHaveWantsATestForEachNameOfTheList(t *testing.T) {
+	const pkg, other = "github.com/osmiadb/osmia/test/sample", "github.com/osmiadb/osmia/test/other"
+	event := slowEvent
+	list := []slowTest{{pkg, "TestSlow", "it has a reason"}, {pkg, "TestSlower", "it has a reason too"}}
+	both := event(pkg, "pass", "TestSlow", 9) + event(pkg, "pass", "TestSlower", 20)
+	for _, tc := range []struct {
+		name    string
+		results string
+		// want holds a part of the message of each failure. The check
+		// passes when it is empty.
+		want []string
+	}{
+		{"each test of the list passed", both, nil},
+		// The time of a test of the list is not a failure, and no time of
+		// another test is.
+		{"a test that is not in the list took long", both + event(pkg, "pass", "TestNew", 600), nil},
+		{"a test of the list was skipped", event(pkg, "skip", "TestSlow", 0) + event(pkg, "pass", "TestSlower", 20), nil},
+		{"a test of the list failed", event(pkg, "fail", "TestSlow", 9) + event(pkg, "pass", "TestSlower", 20), nil},
+		{
+			"the results do not have one test of the list",
+			event(pkg, "pass", "TestSlow", 9) + event(pkg, "pass", "TestFast", 0.5),
+			[]string{"the list of the slow tests names " + pkg + ".TestSlower, and the results have no such test; remove it from slowTests, or give it the new name of the test"},
+		},
+		{
+			"the results have only a subtest and a test of another package with the name",
+			event(pkg, "pass", "TestSlow/part", 9) + event(other, "pass", "TestSlow", 9) + event(pkg, "pass", "TestSlower", 20),
+			[]string{"the list of the slow tests names " + pkg + ".TestSlow, and the results have no such test"},
+		},
+		{
+			"the results have no test of the list",
+			event(pkg, "pass", "TestFast", 0.5),
+			[]string{"names " + pkg + ".TestSlow, and", "names " + pkg + ".TestSlower, and"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := parseTestResults(strings.NewReader(tc.results))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = resultsHave(list)(r)
+			if len(tc.want) == 0 {
+				if err != nil {
+					t.Errorf("resultsHave = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("resultsHave = nil, want an error with %q", tc.want)
+			}
+			failures := strings.Split(err.Error(), "\n")
+			if len(failures) != len(tc.want) {
+				t.Errorf("resultsHave reports %d failures, want %d:\n%v", len(failures), len(tc.want), err)
+			}
+			for i, want := range tc.want {
+				if i < len(failures) && !strings.Contains(failures[i], want) {
+					t.Errorf("failure %d is %q, want it to have %q", i, failures[i], want)
+				}
+			}
+		})
+	}
+}
+
+// TestEachSlowTestHasAReason checks the list of the slow tests of the
+// conditions: each entry names a test, not a subtest, one time, and gives
+// the reason.
+func TestEachSlowTestHasAReason(t *testing.T) {
+	seen := map[testID]bool{}
+	for _, s := range slowTests {
+		id := testID{pkg: s.pkg, name: s.name}
+		if !strings.HasPrefix(s.pkg, module+"/") || !strings.HasPrefix(s.name, "Test") || strings.Contains(s.name, "/") {
+			t.Errorf("the entry %s of slowTests does not name a test of the repository, without a subtest", id)
+		}
+		if seen[id] {
+			t.Errorf("slowTests has %s two times", id)
+		}
+		seen[id] = true
+		if len(strings.Fields(s.reason)) < 3 {
+			t.Errorf("the entry %s of slowTests has the reason %q, want a sentence that says why the test is slow", id, s.reason)
+		}
+	}
+}
+
 func TestParseTestResultsFailsOnALineThatIsNotAnEvent(t *testing.T) {
 	if _, err := parseTestResults(strings.NewReader("ok\tp\t0.1s\n")); err == nil {
 		t.Error("parseTestResults of the text output = nil, want an error")
@@ -144,7 +299,9 @@ func TestARunOfTheTestsWritesJSONAndTakesNoResultFromTheCache(t *testing.T) {
 
 // TestEachStepIsACommandARunOfTheTestsOrACheck checks that each step has
 // one way to pass, and that no step has a command of "go test" of its own.
-// Such a command could take a result from the cache of "go test".
+// Such a command could take a result from the cache of "go test". Only a
+// step with a check has warnings, because the run asks for them where it
+// runs the check.
 func TestEachStepIsACommandARunOfTheTestsOrACheck(t *testing.T) {
 	for m, ss := range steps {
 		for _, s := range ss {
@@ -159,6 +316,9 @@ func TestEachStepIsACommandARunOfTheTestsOrACheck(t *testing.T) {
 			}
 			if len(s.argv) > 1 && s.argv[0] == "go" && s.argv[1] == "test" {
 				t.Errorf("the step %q of milestone %d has the command %q, want a run of the tests", s.name, m, s.argv)
+			}
+			if s.warn != nil && s.check == nil {
+				t.Errorf("the step %q of milestone %d has warnings and no check, so the run never asks for the warnings", s.name, m)
 			}
 		}
 	}
@@ -261,6 +421,7 @@ func sampleRunner(t *testing.T, table [][]step) (r *runner, names func() []strin
 		clean:   func(string) error { return nil },
 		stdout:  io.Discard,
 		stderr:  &stderr,
+		getenv:  func(string) string { return "" },
 	}
 	return r, func() []string {
 		var out []string
@@ -408,6 +569,150 @@ func TestAFailedStepEndsTheRun(t *testing.T) {
 				t.Errorf("the run passed %d steps and started %q, want %d and %q", ran, names(), len(want)-1, want)
 			}
 		})
+	}
+}
+
+// warnSteps returns a table with a run of the tests, a step that reads its
+// results, gives each of warnings, and ends its check with failure, and a
+// step after it.
+func warnSteps(warnings []string, failure error) [][]step {
+	return [][]step{{
+		{name: "tests", group: groupTestRelease, tests: &tests{packages: []string{"./testdata/sample"}}},
+		{name: "the step that warns", group: groupCheck, check: func(*testResults) error { return failure }, warn: func(*testResults) []string { return warnings }},
+		{name: "the step after it", group: groupCheck, check: func(*testResults) error { return nil }},
+	}}
+}
+
+// runChecks runs the group of the checks of table on the results events,
+// which it writes as the results of the run of the tests of the release
+// build. The run has the variables env in its environment. runChecks returns
+// the number of steps that passed, the lines that the run wrote to stderr,
+// and the error of the run.
+func runChecks(t *testing.T, table [][]step, events string, env map[string]string) (ran int, lines []string, err error) {
+	t.Helper()
+	r, _ := sampleRunner(t, table)
+	var stderr bytes.Buffer
+	r.stderr = &stderr
+	r.getenv = func(name string) string { return env[name] }
+	if err := os.WriteFile(r.resultsFile(groupTestRelease), []byte(events), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ran, err = r.run(len(table)-1, groupCheck)
+	return ran, strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n"), err
+}
+
+func TestAWarningIsALineOfStderrAndDoesNotFailItsStep(t *testing.T) {
+	ran, lines, err := runChecks(t, warnSteps([]string{"the first warning", "the second warning"}, nil), results, nil)
+	if err != nil || ran != 2 {
+		t.Fatalf("the run passed %d steps and returned %v, want 2 steps and no error", ran, err)
+	}
+	want := []string{
+		"milestone 0: the step that warns",
+		"milestone: warning: the first warning",
+		"milestone: warning: the second warning",
+		"milestone 0: the step after it",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the run wrote the lines %q, want %q", lines, want)
+	}
+}
+
+// TestAWarningInAJobOfGitHubActionsIsAnAnnotationAndALineOfTheJobSummary
+// runs a step with two warnings in the environment of a job of GitHub
+// Actions. The second warning has characters that mean something in a
+// workflow command and in Markdown.
+func TestAWarningInAJobOfGitHubActionsIsAnAnnotationAndALineOfTheJobSummary(t *testing.T) {
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	if err := os.WriteFile(summary, []byte("a line of a step before\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": summary}
+	warnings := []string{"the first warning", "50% of <b>TestA/a_b*</b> took `1.5` s\r\nand more"}
+	ran, lines, err := runChecks(t, warnSteps(warnings, nil), results, env)
+	if err != nil || ran != 2 {
+		t.Fatalf("the run passed %d steps and returned %v, want 2 steps and no error", ran, err)
+	}
+	want := []string{
+		"milestone 0: the step that warns",
+		"::warning::the first warning",
+		"::warning::50%25 of <b>TestA/a_b*</b> took `1.5` s%0D%0Aand more",
+		"milestone 0: the step after it",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the run wrote the lines %q, want %q", lines, want)
+	}
+	got, err := os.ReadFile(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantSummary = "a line of a step before\n" +
+		"- warning: the first warning\n" +
+		"- warning: 50\\% of \\<b\\>TestA\\/a\\_b\\*\\<\\/b\\> took \\`1\\.5\\` s  and more\n"
+	if string(got) != wantSummary {
+		t.Errorf("the job summary is %q, want %q", got, wantSummary)
+	}
+}
+
+func TestAStepThatFailsGivesItsWarningsFirst(t *testing.T) {
+	ran, lines, err := runChecks(t, warnSteps([]string{"the warning"}, errors.New("the check found a defect")), results, nil)
+	if err == nil || !strings.Contains(err.Error(), `milestone 0 condition "the step that warns" failed: the check found a defect`) || ran != 0 {
+		t.Errorf("the run passed %d steps and returned %v, want 0 steps and the error of the check", ran, err)
+	}
+	if want := []string{"milestone 0: the step that warns", "milestone: warning: the warning"}; !slices.Equal(lines, want) {
+		t.Errorf("the run wrote the lines %q, want %q", lines, want)
+	}
+}
+
+// TestARunFailsWhenItCannotAddAWarningToTheJobSummary gives the run a
+// directory as the file of the job summary.
+func TestARunFailsWhenItCannotAddAWarningToTheJobSummary(t *testing.T) {
+	dir := t.TempDir()
+	ran, lines, err := runChecks(t, warnSteps([]string{"the warning"}, nil), results, map[string]string{"GITHUB_STEP_SUMMARY": dir})
+	if err == nil || !strings.Contains(err.Error(), `milestone 0 condition "the step that warns": add the warning to the job summary: `) || !strings.Contains(err.Error(), dir) || ran != 0 {
+		t.Errorf("the run passed %d steps and returned %v, want 0 steps and an error that names the job summary and %s", ran, err, dir)
+	}
+	if want := []string{"milestone 0: the step that warns", "milestone: warning: the warning"}; !slices.Equal(lines, want) {
+		t.Errorf("the run wrote the lines %q, want %q", lines, want)
+	}
+}
+
+// TestTheStepOfTheSlowTestsWarnsOfATimeAndFailsOnANameThatNoTestHas runs the
+// step of the list of the slow tests of the conditions. The results have a
+// test that took long and is not in the list. The step passes with a
+// warning. Without a test of the list in the results, the step fails.
+func TestTheStepOfTheSlowTestsWarnsOfATimeAndFailsOnANameThatNoTestHas(t *testing.T) {
+	const name = "check the list of the slow tests"
+	i := slices.IndexFunc(steps[1], func(s step) bool { return s.name == name })
+	if i < 0 {
+		t.Fatalf("milestone 1 has no step %q", name)
+	}
+	table := [][]step{{
+		{name: "tests", group: groupTestRelease, tests: &tests{packages: []string{"./testdata/sample"}}},
+		steps[1][i],
+	}}
+	// Each test of the list took a minute, which gives no warning.
+	var listed []string
+	for _, s := range slowTests {
+		listed = append(listed, slowEvent(s.pkg, "pass", s.name, 60))
+	}
+	long := slowEvent(harnessPackage, "pass", "TestThatIsNotInTheList", 60)
+	warning := "the test " + harnessPackage + ".TestThatIsNotInTheList took 60.0 s, and the limit of a test that is not in the list of the slow tests is 5 s"
+
+	ran, lines, err := runChecks(t, table, strings.Join(listed, "")+long, nil)
+	if err != nil || ran != 1 {
+		t.Errorf("with a test that took long, the run passed %d steps and returned %v, want 1 step and no error", ran, err)
+	}
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], "milestone: warning: "+warning) {
+		t.Errorf("with a test that took long, the run wrote the lines %q, want the name of the step and one warning with %q", lines, warning)
+	}
+
+	gone := testID{pkg: slowTests[0].pkg, name: slowTests[0].name}
+	ran, lines, err = runChecks(t, table, strings.Join(listed[1:], "")+long, nil)
+	if want := "the list of the slow tests names " + gone.String() + ", and the results have no such test"; err == nil || !strings.Contains(err.Error(), want) || ran != 0 {
+		t.Errorf("without a test of the list, the run passed %d steps and returned %v, want 0 steps and an error with %q", ran, err, want)
+	}
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], "milestone: warning: "+warning) {
+		t.Errorf("without a test of the list, the run wrote the lines %q, want the name of the step and one warning with %q", lines, warning)
 	}
 }
 
