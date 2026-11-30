@@ -4870,6 +4870,83 @@ text = '一括トランザクションをサーバーがやり直した場合は
 
 [[item]]
 file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'paragraph'
+hash = 'fdf07bd34a5e'
+text = '文は、関数を呼ぶ場所ごとに、次の回数だけ評価する。評価するたびに、新しい値を返す。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'f1da6d8d8bd0'
+text = '列の `DEFAULT` | 既定値を使う行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'b1dcd2d2b45b'
+text = '`INSERT ... VALUES` の値 | `VALUES` の行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = '3ed39b989180'
+text = '`SELECT` の選択リスト（`INSERT ... SELECT` を含む）、`RETURNING` | 文が出す行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = '5c66ccca4418'
+text = '`UPDATE` の `SET` | 変える行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'bcace0a83657'
+text = '`EMIT` の句 | 出すイベントごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = 'f4b33c307556'
+text = '`uuidv7()` か `uuidv4()` を既定値にした列を足す `ALTER TABLE` | 値を埋める既存の行ごとに 1 回'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'table_row'
+hash = '89f7cc31da67'
+text = '上にない場所（`WHERE`、`JOIN ... ON`、集計関数の引数など） | その式を評価する行ごとに 1 回。評価するかどうかは、評価の順に従う'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'list_item'
+hash = '9b0e0923c59f'
+text = 'サブクエリの中の呼び出しは、サブクエリを外側の行ごとに評価したものとして数える。外側のクエリの列を参照しないサブクエリでも、同じである。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'list_item'
+hash = '2541cdda5019'
+text = '1 つの文に書いた複数の呼び出しは、同じ行でも、それぞれ別の値を返す。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
+section = ['式と関数', 'スカラー関数', 'ID の生成']
+kind = 'list_item'
+hash = '41f7be010e8f'
+text = '呼び出しを、計画の段階で一度だけ評価して定数に置き換えることはしない。置き換えると、多くの行に同じ値が入り、主キーでは違反になり、一意でない列では誤りが黙って残るためである。'
+
+[[item]]
+file = 'docs/design/expressions.ja.md'
 section = ['式と関数', 'スカラー関数', '直前の挿入値の取得']
 kind = 'list_item'
 hash = 'a0163cb67b31'
