@@ -65,7 +65,8 @@ func Run(ctx context.Context, d Deps) error {
 	if err != nil {
 		return &StartupError{fmt.Errorf("listen on %s: %w", d.Config.Listen, err)}
 	}
-	hs := newHTTPServer(d, reg, st)
+	db := newDatabaseService(d)
+	hs := newHTTPServer(d, reg, st, db)
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 	stallStartup()
@@ -79,7 +80,20 @@ func Run(ctx context.Context, d Deps) error {
 		}
 		return err
 	}
-	err = serve(ctx, d, st, hs, served, ln.Addr().String(), store.failed)
+	lead, err := startLeader(ctx, d, store)
+	if err == nil {
+		db.leader.Store(lead)
+		err = serve(ctx, d, st, hs, served, ln.Addr().String(), store.failed)
+		// Close of the HTTP server ends the requests in progress, and does not
+		// wait for their handlers. A handler that still runs ends when its
+		// request ends. The storage must not close while a transaction or a
+		// query reads it.
+		if derr := lead.Drain(context.WithoutCancel(ctx)); derr != nil {
+			err = errors.Join(err, derr)
+		}
+	} else {
+		err = stopStarting(ctx, d, st, hs, served, err)
+	}
 	// The server writes out the WAL after it stopped serving, also when it
 	// stops itself. After a stop that SIGTERM began, it also makes a
 	// checkpoint of the State Machine. A server that stops itself makes
@@ -109,14 +123,14 @@ func stallStartup() {
 }
 
 // newHTTPServer returns the server of gRPC, Connect, /metrics, /healthz,
-// /readyz, and /leaderz.
-func newHTTPServer(d Deps, reg *metrics.Registry, st *state) *http.Server {
+// /readyz, and /leaderz. db serves DatabaseService.
+func newHTTPServer(d Deps, reg *metrics.Registry, st *state, db *databaseService) *http.Server {
 	// The first interceptor is the outermost one.
-	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), startingInterceptor(st))
-	osmiav1connect.RegisterDatabaseServiceHandler(rpc, newDatabaseService(d))
+	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), startingInterceptor(st), sizeInterceptor())
+	osmiav1connect.RegisterDatabaseServiceHandler(rpc, db)
 	osmiav1connect.RegisterTestServiceHandler(rpc, newTestService(d))
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, rpc)
+	connecthttp.Mount(mux, rpc, connecthttp.WithReadMaxBytes(readMaxBytes))
 	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", st.healthz)
 	mux.HandleFunc("GET /readyz", st.readyz)
@@ -137,6 +151,26 @@ func closeHTTP(hs *http.Server, served <-chan error, listen string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("close the listener on %s: %w", listen, err)
+	}
+	return nil
+}
+
+// stopStarting stops the server whose leader did not start, because its
+// start failed with err, and returns the error of the stop. When err is the
+// end of ctx, SIGTERM began the stop: the server closes its port, and
+// stopStarting returns nil. Otherwise the start failed, and stopStarting
+// stops the process.
+func stopStarting(ctx context.Context, d Deps, st *state, hs *http.Server, served <-chan error, err error) error {
+	stopCtx := context.WithoutCancel(ctx)
+	if ctx.Err() == nil || !errors.Is(err, ctx.Err()) {
+		if cerr := closeHTTP(hs, served, d.Config.Listen); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+		return d.Halt.Stop(stopCtx, err)
+	}
+	st.stopping(stopCtx)
+	if err := closeHTTP(hs, served, d.Config.Listen); err != nil {
+		return st.bug(stopCtx, err)
 	}
 	return nil
 }

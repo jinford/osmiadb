@@ -318,3 +318,47 @@ func checkWholeEntry(views *statemachine.Views, lsn, last statemachine.LSN, keys
 	}
 	return v.LSN() == last, nil
 }
+
+// TestViewsGiveTheLeaderTimeOfThePublishedEntry checks that the leader time
+// of the Views follows the LSN that it publishes: after an entry, after a
+// restore, and at a start whose layers hold the writes of later entries.
+func TestViewsGiveTheLeaderTimeOfThePublishedEntry(t *testing.T) {
+	m := newMachine(t)
+	if at := m.Views().LeaderTime(); !at.IsZero() {
+		t.Errorf("LeaderTime of the empty state = %v, want the zero time", at)
+	}
+	applyAll(t, m, history[:4]...)
+	if at := m.Views().LeaderTime(); !at.Equal(history[3].at) {
+		t.Errorf("LeaderTime after LSN 4 = %v, want %v", at, history[3].at)
+	}
+	restore(t, m, snapshot(t, build(t, history[:7]...)))
+	if at := m.Views().LeaderTime(); !at.Equal(history[6].at) {
+		t.Errorf("LeaderTime after the restore of LSN 7 = %v, want %v", at, history[6].at)
+	}
+
+	const start = 2
+	fsys := vfs.NewMem()
+	held := openLayers(t, fsys, smallSegments).start(t, statemachine.Start{})
+	applyAll(t, held, history[:3]...)
+	if err := held.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	lengths := map[uint64]uint64{}
+	for _, e := range history[:start] {
+		lengths = streamLengths(e, lengths)
+	}
+	l := openLayers(t, fsys, smallSegments)
+	for _, id := range l.streams.Streams() {
+		if err := l.streams.Truncate(id, lengths[id]); err != nil {
+			t.Fatalf("Truncate stream %d: %v", id, err)
+		}
+	}
+	held = l.start(t, statemachine.Start{LSN: start, LeaderTime: history[start-1].at})
+	if at := held.Views().LeaderTime(); !at.IsZero() {
+		t.Errorf("LeaderTime while the Machine applies again the entries that the layer held = %v, want the zero time", at)
+	}
+	applyAll(t, held, history[start])
+	if at := held.Views().LeaderTime(); !at.Equal(history[start].at) {
+		t.Errorf("LeaderTime after the entries that the layer held = %v, want %v", at, history[start].at)
+	}
+}

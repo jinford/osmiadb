@@ -219,7 +219,7 @@ func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
 	if written < at.LSN {
 		return nil, diskerr.Corrupted(fmt.Errorf("start the state machine at LSN %d: the table / state layer has the writes of the entries up to LSN %d, so it lost writes", at.LSN, written))
 	}
-	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime, views: newViews(tables, at.LSN, written), written: written}, nil
+	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime, views: newViews(tables, at, written), written: written}, nil
 }
 
 // Layers returns the two layers of m, so that a check can read them without
@@ -288,7 +288,7 @@ func (m *Machine) Apply(lsn LSN, data []byte) error {
 	m.leaderTime = e.LeaderTime
 	m.written = written
 	if lsn == written {
-		m.views.publish(lsn)
+		m.views.publish(lsn, e.LeaderTime)
 	}
 	return nil
 }
@@ -569,7 +569,7 @@ func (m *Machine) restore(lsn LSN, e Entry) error {
 		return err
 	}
 	m.applied, m.leaderTime, m.written = lsn, e.LeaderTime, lsn
-	m.views.publish(lsn)
+	m.views.publish(lsn, e.LeaderTime)
 	return m.checkpoint()
 }
 
