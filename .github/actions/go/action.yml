@@ -17,11 +17,17 @@ inputs:
       With "true", the action only finds out whether the cache exists. It
       installs nothing, restores nothing, and saves nothing.
     default: "false"
+  save:
+    description: >
+      With "false", the action restores the cache of the kind, and never
+      saves one. This is for a job that builds other things than the jobs of
+      the kind: its cache would be the wrong one for them.
+    default: "true"
 
 outputs:
   cache-hit:
     description: '"true" when the cache of the kind exists.'
-    value: ${{ steps.restore.outputs.cache-hit || steps.lookup.outputs.cache-hit }}
+    value: ${{ steps.restore.outputs.cache-hit || steps.restore-only.outputs.cache-hit || steps.lookup.outputs.cache-hit }}
 
 runs:
   using: composite
@@ -37,11 +43,20 @@ runs:
       shell: bash
       # The files that give the version of Go and of every module.
       run: echo "key=go-${{ inputs.kind }}-${{ hashFiles('go.mod', 'go.sum', 'go.work', 'go.work.sum', 'api/go/go.mod', 'api/go/go.sum', 'sdk/go/go.mod', 'sdk/go/go.sum') }}" >> "$GITHUB_OUTPUT"
-    # The two steps below name the same paths: the paths are a part of the
+    # The three steps below name the same paths: the paths are a part of the
     # identity of a cache.
-    - if: inputs.lookup != 'true'
+    - if: inputs.lookup != 'true' && inputs.save != 'false'
       id: restore
       uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+          ~/.cache/golangci-lint
+        key: ${{ steps.key.outputs.key }}
+    - if: inputs.lookup != 'true' && inputs.save == 'false'
+      id: restore-only
+      uses: actions/cache/restore@v4
       with:
         path: |
           ~/.cache/go-build
