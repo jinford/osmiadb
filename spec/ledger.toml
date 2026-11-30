@@ -15188,6 +15188,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '614c494abf95'
+invariant = 'TX-7'
 text = '各トランザクションは、コミットした時点の時刻（コミット時刻）も持つ。コミット時刻は、コミット順に並べたとき、前のトランザクションより早くならない。'
 
 [[item]]

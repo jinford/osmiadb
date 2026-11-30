@@ -1,0 +1,243 @@
+package harness_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jinford/osmiadb/internal/clock"
+	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/loglayer/mem"
+	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/vfs"
+	"github.com/jinford/osmiadb/test/harness"
+)
+
+// collector is a State Machine that collects the data of every entry.
+type collector struct {
+	target statemachine.LSN
+	cancel context.CancelFunc
+	data   [][]byte
+}
+
+func (c *collector) AppliedLSN() statemachine.LSN { return statemachine.LSN(len(c.data)) }
+
+func (c *collector) Restore(s statemachine.Snapshot) error {
+	return errors.New("the collector has no snapshot")
+}
+
+func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
+	c.data = append(c.data, bytes.Clone(data))
+	if lsn >= c.target {
+		c.cancel()
+	}
+	return nil
+}
+
+// entriesOf returns the data of every committed entry of l.
+func entriesOf(l loglayer.Log) ([][]byte, error) {
+	target := l.CommittedLSN()
+	if target == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c := &collector{target: target, cancel: cancel}
+	if err := l.Run(ctx, c); !errors.Is(err, context.Canceled) {
+		return nil, err
+	}
+	return c.data, nil
+}
+
+// restartable is a Log Layer that keeps its entries across a restart. It
+// stands in for a Log Layer on a disk. On a restart, it loses its last lose
+// entries. It writes the file "log" in its data directory.
+func restartable(lose int) harness.LogLayer {
+	return harness.LogLayer{
+		Name: "restartable",
+		Open: func(disk vfs.FS, dir string) (loglayer.Log, error) {
+			f, err := disk.Create(filepath.Join(dir, "log"))
+			if err != nil {
+				return nil, err
+			}
+			if err := f.Close(); err != nil {
+				return nil, err
+			}
+			return mem.New(), nil
+		},
+		Reopen: func(l loglayer.Log, _ vfs.FS, _ string) (loglayer.Log, error) {
+			entries, err := entriesOf(l)
+			if err != nil {
+				return nil, err
+			}
+			if err := l.Close(); err != nil {
+				return nil, err
+			}
+			n := mem.New()
+			for _, data := range entries[:max(0, len(entries)-lose)] {
+				if _, err := n.Append(context.Background(), data); err != nil {
+					return nil, err
+				}
+			}
+			return n, nil
+		},
+	}
+}
+
+// backClock goes back by an hour from the reading after the tenth reading
+// of its base clock.
+type backClock struct {
+	base clock.Clock
+
+	mu    sync.Mutex
+	reads int
+}
+
+func (c *backClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reads++
+	if c.reads > 10 {
+		return c.base.Now().Add(-time.Hour)
+	}
+	return c.base.Now()
+}
+
+// recordedFaults records the calls of the run, and makes the clock of the
+// leader go back.
+type recordedFaults struct {
+	disks   int
+	clocks  int
+	reopens []string
+}
+
+func (f *recordedFaults) Disk(disk vfs.FS) vfs.FS { f.disks++; return disk }
+
+func (f *recordedFaults) Clock(c clock.Clock) clock.Clock {
+	f.clocks++
+	return &backClock{base: c}
+}
+
+func (f *recordedFaults) BeforeReopen(_ vfs.FS, dir string) error {
+	f.reopens = append(f.reopens, dir)
+	return nil
+}
+
+func (f *recordedFaults) Stop() string { return "" }
+
+// emptyDir fails the test unless dir has no entries.
+func emptyDir(t *testing.T, dir string) {
+	t.Helper()
+	names, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) > 0 {
+		t.Errorf("%s holds %v after a run without violations, want nothing", dir, names)
+	}
+}
+
+func TestRunReadsTheDataDirectoryAfterARestart(t *testing.T) {
+	root := t.TempDir()
+	faults := &recordedFaults{}
+	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: restartable(0), Root: root, Faults: faults})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Violations) > 0 {
+		t.Errorf("the run found violations: %v", res.Violations)
+	}
+	if res.Kept != "" {
+		t.Errorf("the run without violations is kept in %s", res.Kept)
+	}
+	emptyDir(t, root)
+	if faults.disks != 1 || faults.clocks != 1 || len(faults.reopens) != 1 || filepath.Base(faults.reopens[0]) != "data" {
+		t.Errorf("the run called Disk %d times, Clock %d times, and BeforeReopen with %q, want once each, with the data directory", faults.disks, faults.clocks, faults.reopens)
+	}
+	if len(res.Commits) == 0 || res.Replays[0].State != res.Live {
+		t.Errorf("the run read %d commits, and the replay built %v, want the commits and the state %v", len(res.Commits), res.Replays, res.Live)
+	}
+}
+
+func TestRunKeepsTheSeedTheHistoryAndTheDataDirectoryOfARunWithAViolation(t *testing.T) {
+	root := t.TempDir()
+	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: restartable(1), Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range res.Violations {
+		t.Logf("found: %v", v)
+	}
+	if !slices.ContainsFunc(res.Violations, func(v harness.Violation) bool {
+		return v.Check == harness.CheckNameReplay && v.Invariant == "TX-1"
+	}) {
+		t.Errorf("the run that lost a committed entry found %v, want a violation of TX-1 in the replay check", res.Violations)
+	}
+	if res.Kept == "" || filepath.Dir(res.Kept) != root {
+		t.Fatalf("the run with violations is kept in %q, want a directory in %s", res.Kept, root)
+	}
+	for _, name := range []string{"run.json", "history.jsonl", "commits.jsonl", filepath.Join("data", "log")} {
+		if _, err := os.Stat(filepath.Join(res.Kept, name)); err != nil {
+			t.Errorf("the kept run has no %s: %v", name, err)
+		}
+	}
+	run, err := os.ReadFile(filepath.Join(res.Kept, "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(run), `"seed": 7`) || !strings.Contains(string(run), "TX-1") {
+		t.Errorf("run.json does not have the seed 7 and the violations:\n%s", run)
+	}
+	f, err := os.Open(filepath.Join(res.Kept, "history.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	h, err := harness.ReadHistory(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(h, res.History) {
+		t.Error("the kept history is not the history of the run")
+	}
+}
+
+// stoppingLog is a Log Layer whose Run stops at once.
+type stoppingLog struct {
+	*mem.Log
+}
+
+var errDiskFailed = errors.New("the disk failed")
+
+func (stoppingLog) Run(context.Context, loglayer.StateMachine) error { return errDiskFailed }
+
+func TestRunReportsAStopThatNoFaultCauses(t *testing.T) {
+	ll := harness.LogLayer{
+		Name: "stopping",
+		Open: func(vfs.FS, string) (loglayer.Log, error) { return stoppingLog{mem.New()}, nil },
+	}
+	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Stop.Stopped || !strings.Contains(res.Stop.Cause, errDiskFailed.Error()) {
+		t.Errorf("the run recorded the stop %+v, want a stop because %v", res.Stop, errDiskFailed)
+	}
+	if !slices.ContainsFunc(res.Violations, func(v harness.Violation) bool {
+		return v.Check == harness.CheckNameStop && v.Invariant == ""
+	}) {
+		t.Errorf("the run found %v, want a violation of the stop check", res.Violations)
+	}
+}
