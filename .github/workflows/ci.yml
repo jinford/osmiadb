@@ -17,7 +17,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Build, generate, and check every completion condition
-        run: go run ./tools/milestone 1
+        run: go run ./tools/milestone 2
         env:
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
       - name: Run the short run of the verification harness
