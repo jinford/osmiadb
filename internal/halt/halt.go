@@ -123,12 +123,15 @@ func (e *Error) Unwrap() error { return e.err }
 func Record(err error) events.Record {
 	switch {
 	case corrupted(err):
+		//msgcheck:allow the line of a stop carries the error that stopped the server, for the operator; the layers that keep data build these errors from paths, positions, sizes, and the errors of the disk, and not from data values
 		return events.DataCorrupted(err.Error())
 	case errors.Is(err, loglayer.ErrWriteFailed):
+		//msgcheck:allow the line of a stop carries the error that stopped the server, for the operator; the layers that keep data build these errors from paths, positions, sizes, and the errors of the disk, and not from data values
 		return events.WriteFailed(err.Error())
 	case errors.Is(err, vfs.ErrStalled):
 		return events.WriteStalled(err.Error())
 	}
+	//msgcheck:allow the line of a defect carries the error of the defect, for the operator; the code of the DB builds its errors from names, positions, and sizes, and not from data values
 	return events.BugDetected(err.Error())
 }
 
