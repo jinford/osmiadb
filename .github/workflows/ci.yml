@@ -86,6 +86,32 @@ jobs:
           exit "$status"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+      # Within v1, the API only gets additions. The step compares osmia.v1
+      # with the latest release, which is the tag with the highest version.
+      # The rules of PACKAGE fail on a deletion, a rename, and a change of a
+      # type or of a JSON name. They allow a definition to move to another
+      # file of the package. The config of the step replaces buf.yaml, which
+      # holds the rules of the internal encoding.
+      - name: Check that osmia.v1 only adds to the latest release
+        run: |
+          release=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-version:refname origin 'refs/tags/v[0-9]*' | sed -n '1s|.*refs/tags/||p')
+          if [ -z "$release" ]; then
+            echo "no tag matches v[0-9]*, so there is no release to compare osmia.v1 with"
+            exit 0
+          fi
+          echo "compare osmia.v1 with the release $release"
+          git fetch --no-tags --depth=1 origin "refs/tags/$release:refs/tags/$release"
+          go tool buf breaking --config "$CONFIG" --path proto/osmia/v1 --against ".git#tag=$release"
+        env:
+          CONFIG: |
+            version: v2
+            deps:
+              - buf.build/googleapis/googleapis
+            modules:
+              - path: proto
+                breaking:
+                  use:
+                    - PACKAGE
       # The cache of the linter is a part of the cache of this kind of job, so
       # the action of the linter keeps no cache of its own.
       - name: Lint
