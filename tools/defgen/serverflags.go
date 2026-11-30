@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/url"
 	"path"
@@ -58,8 +59,8 @@ type serverFlagList struct {
 }
 
 // readServerFlags reads the list of server flags.
-func readServerFlags(p string, files *protoregistry.Files) (source, error) {
-	data, md, err := readSource(p, files)
+func readServerFlags(root fs.FS, p string, files *protoregistry.Files) (source, error) {
+	data, md, err := readSource(root, p, files)
 	if err != nil {
 		return nil, err
 	}

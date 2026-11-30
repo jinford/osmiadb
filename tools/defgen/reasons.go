@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"path"
 	"slices"
 	"strconv"
@@ -104,9 +105,10 @@ var codeFallbacks = []struct{ code, retry string }{
 // name.
 const otherCodeFallback = "RETRY_NEVER"
 
-// readReasons reads and checks the list of errors in the .txtpb file at p.
-func readReasons(p string, files *protoregistry.Files) (*reasons, error) {
-	data, md, err := readSource(p, files)
+// readReasons reads and checks the list of errors in the .txtpb file at p of
+// root.
+func readReasons(root fs.FS, p string, files *protoregistry.Files) (*reasons, error) {
+	data, md, err := readSource(root, p, files)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -41,15 +42,18 @@ type source interface {
 }
 
 // listReader reads a list whose items need more than one cell of a table for
-// each field, or whose Go code is more than the items.
-type listReader func(p string, files *protoregistry.Files) (source, error)
+// each field, or whose Go code is more than the items. The list is the file
+// at p of root, which is the root of the repository.
+type listReader func(root fs.FS, p string, files *protoregistry.Files) (source, error)
 
 // listReaders maps the name of a list to its reader. readList reads every
 // other list.
 var listReaders = map[string]listReader{
-	"events":          readEvents,
-	"metrics":         readMetrics,
-	"reasons":         func(p string, files *protoregistry.Files) (source, error) { return readReasons(p, files) },
+	"events":  readEvents,
+	"metrics": readMetrics,
+	"reasons": func(root fs.FS, p string, files *protoregistry.Files) (source, error) {
+		return readReasons(root, p, files)
+	},
 	"serverexitcodes": readExitCodes,
 	"serverflags":     readServerFlags,
 }
@@ -106,25 +110,27 @@ var (
 	itemNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$`)
 )
 
-// readLists reads and checks every list in defsDir. It compiles the schemas
-// with "buf build" into tmp.
-func readLists(tmp string) (map[string]source, error) {
-	paths, err := filepath.Glob(filepath.Join(defsDir, "*.txtpb"))
+// readLists reads and checks every list in defsDir of root. When root has a
+// list, it calls schemas for the compiled Protobuf files of the buf
+// workspace.
+func readLists(root fs.FS, schemas func() (*protoregistry.Files, error)) (map[string]source, error) {
+	paths, err := fs.Glob(root, path.Join(defsDir, "*.txtpb"))
 	if err != nil || len(paths) == 0 {
 		return nil, err
 	}
-	files, err := buildSchemas(tmp)
+	files, err := schemas()
 	if err != nil {
 		return nil, err
 	}
 	lists := map[string]source{}
 	for _, p := range paths {
-		p = filepath.ToSlash(p)
 		read, ok := listReaders[strings.TrimSuffix(path.Base(p), ".txtpb")]
 		if !ok {
-			read = func(p string, files *protoregistry.Files) (source, error) { return readList(p, files) }
+			read = func(root fs.FS, p string, files *protoregistry.Files) (source, error) {
+				return readList(root, p, files)
+			}
 		}
-		l, err := read(p, files)
+		l, err := read(root, p, files)
 		if err != nil {
 			return nil, err
 		}
@@ -150,10 +156,10 @@ func buildSchemas(tmp string) (*protoregistry.Files, error) {
 	return protodesc.NewFiles(&set)
 }
 
-// readList reads the list in the .txtpb file at p. The header comments of
-// the file name the schema.
-func readList(p string, files *protoregistry.Files) (*list, error) {
-	data, md, err := readSource(p, files)
+// readList reads the list in the .txtpb file at p of root. The header
+// comments of the file name the schema.
+func readList(root fs.FS, p string, files *protoregistry.Files) (*list, error) {
+	data, md, err := readSource(root, p, files)
 	if err != nil {
 		return nil, err
 	}
@@ -193,13 +199,13 @@ func readList(p string, files *protoregistry.Files) (*list, error) {
 	return l, nil
 }
 
-// readSource reads the .txtpb file at p, and returns its content and the
-// message that its header comments name.
-func readSource(p string, files *protoregistry.Files) ([]byte, protoreflect.MessageDescriptor, error) {
+// readSource reads the .txtpb file at p of root, and returns its content and
+// the message that its header comments name.
+func readSource(root fs.FS, p string, files *protoregistry.Files) ([]byte, protoreflect.MessageDescriptor, error) {
 	if name := strings.TrimSuffix(path.Base(p), ".txtpb"); !listNameRE.MatchString(name) {
 		return nil, nil, fmt.Errorf("%s: the name of a list must be lowercase letters and digits, because it is the name of a Go package", p)
 	}
-	data, err := os.ReadFile(filepath.FromSlash(p))
+	data, err := fs.ReadFile(root, p)
 	if err != nil {
 		return nil, nil, err
 	}

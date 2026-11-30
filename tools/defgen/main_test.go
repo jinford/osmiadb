@@ -2,21 +2,75 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/bufbuild/protocompile"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
-// defgenBin is the path of the defgen binary that the tests run.
-var defgenBin string
+// The tests check defgen in two ways.
+//
+// Most tests call the code of defgen in the test binary, on a tree: a copy of
+// the repository and of the fixture in testdata/tree. The code reads the tree
+// through a file system, and gives the outputs and the errors as values.
+// These tests do not run the Protobuf tools. setUp runs the tools one time,
+// and the tests use what the tools gave.
+//
+// A few tests run defgen as a program on a tree. They check what the other
+// tests do not reach: the run of the tools, the files that defgen writes, the
+// exit code, and the output.
+
+// runMainEnv names the environment variable that makes the test binary run
+// defgen, and no test. A test that runs defgen as a program runs the test
+// binary with this variable.
+const runMainEnv = "DEFGEN_TEST_RUN_MAIN"
+
+// protoDir is the directory of the module of the buf workspace. A Protobuf
+// file imports another file by its path from this directory.
+const protoDir = "proto"
+
+var (
+	// repoDir is the root of the repository, from the directory of the tests.
+	repoDir = filepath.Join("..", "..")
+	// fixtureDir holds the fixture. It adds the list defs/colors.txtpb, its
+	// schema, and docs/colors.md to a tree.
+	fixtureDir = filepath.Join("testdata", "tree")
+)
+
+// setUp sets these variables. The tests only read them.
+var (
+	// repoSchemas holds the compiled Protobuf files of a tree, as "buf build"
+	// gives them.
+	repoSchemas *protoregistry.Files
+	// repoProtos holds the Protobuf files that repoSchemas is compiled from:
+	// the path of each file from protoDir, and its content.
+	repoProtos map[string][]byte
+	// bufOutputs holds the files that "buf generate" makes from repoProtos.
+	bufOutputs outputs
+	// freshDir is a tree in which every output is fresh.
+	freshDir string
+)
 
 func TestMain(m *testing.M) {
+	if os.Getenv(runMainEnv) != "" {
+		main()
+		return
+	}
 	os.Exit(testMain(m))
 }
 
@@ -26,7 +80,7 @@ func testMain(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	code := buildAndRun(m, dir)
+	code := setUpAndRun(m, dir)
 	if err := os.RemoveAll(dir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -34,39 +88,111 @@ func testMain(m *testing.M) int {
 	return code
 }
 
-func buildAndRun(m *testing.M, dir string) int {
-	defgenBin = filepath.Join(dir, "defgen")
-	if out, err := exec.Command("go", "build", "-o", defgenBin, ".").CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build defgen: %v\n%s", err, out)
+func setUpAndRun(m *testing.M, dir string) int {
+	if err := setUp(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "set up the tests of defgen: %v\n", err)
 		return 1
 	}
 	return m.Run()
 }
 
-// newTree returns a new directory that holds a copy of the repository and the
-// fixture in testdata/tree. The fixture adds the list defs/colors.txtpb, its
-// schema, and docs/colors.md.
+// setUp makes a tree under dir, and runs the Protobuf tools in it one time.
+// It keeps what the tools gave, and it makes every output of the tree fresh.
+func setUp(dir string) (err error) {
+	freshDir = filepath.Join(dir, "fresh")
+	if err := copyTree(freshDir); err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "tools")
+	if err := os.Mkdir(tmp, 0o755); err != nil {
+		return err
+	}
+	// The Protobuf tools and apply work in the current directory.
+	back, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if err := os.Chdir(freshDir); err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := os.Chdir(back); err == nil {
+			err = cerr
+		}
+	}()
+
+	root := os.DirFS(freshDir)
+	if repoProtos, err = protoFiles(root); err != nil {
+		return err
+	}
+	if repoSchemas, err = buildSchemas(tmp); err != nil {
+		return err
+	}
+	bufOutputs = outputs{}
+	if err := bufGenerate(tmp, bufOutputs); err != nil {
+		return err
+	}
+	want, err := listOutputs(root, func() (*protoregistry.Files, error) { return repoSchemas, nil })
+	if err != nil {
+		return err
+	}
+	maps.Copy(want, bufOutputs)
+	cs, err := changes(root, want)
+	if err != nil {
+		return err
+	}
+	var out strings.Builder
+	return apply(cs, &out)
+}
+
+// newTree returns a new tree: a directory that holds a copy of the repository
+// and of the fixture. The outputs of the fixture are not in it.
 func newTree(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	copyDir(t, filepath.Join("..", ".."), dir)
-	copyDir(t, filepath.Join("testdata", "tree"), dir)
-	return dir
-}
-
-// generatedTree returns a new tree in which defgen has generated every output.
-func generatedTree(t *testing.T) string {
-	t.Helper()
-	dir := newTree(t)
-	if code, out := runDefgen(t, dir); code != 0 {
-		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	if err := copyTree(dir); err != nil {
+		t.Fatal(err)
 	}
 	return dir
 }
 
-func copyDir(t *testing.T, src, dst string) {
+// sourceTree returns a new directory that holds only the sources of a new
+// tree: the lists, the documents, and the Protobuf files. The code of defgen
+// reads no other file when it checks the sources.
+func sourceTree(t *testing.T) string {
 	t.Helper()
-	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+	dir := t.TempDir()
+	for _, sub := range []string{defsDir, docsDir, protoDir} {
+		if err := copyDir(filepath.Join(repoDir, sub), filepath.Join(dir, sub)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := copyDir(fixtureDir, dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// generatedTree returns a new tree in which every output is fresh.
+func generatedTree(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := copyDir(freshDir, dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// copyTree copies the repository and the fixture into dst.
+func copyTree(dst string) error {
+	if err := copyDir(repoDir, dst); err != nil {
+		return err
+	}
+	return copyDir(fixtureDir, dst)
+}
+
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -90,20 +216,164 @@ func copyDir(t *testing.T, src, dst string) {
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
+}
+
+// protoFiles returns the Protobuf files of the tree root: the path of each
+// file from protoDir, and its content.
+func protoFiles(root fs.FS) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	err := fs.WalkDir(root, protoDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || path.Ext(p) != ".proto" {
+			return err
+		}
+		data, err := fs.ReadFile(root, p)
+		if err != nil {
+			return err
+		}
+		files[strings.TrimPrefix(p, protoDir+"/")] = data
+		return nil
+	})
+	return files, err
+}
+
+// schemasOf returns the compiled Protobuf files of the tree in dir. It also
+// reports whether the tree has the Protobuf files that repoSchemas is
+// compiled from. When it has, the result is repoSchemas, from "buf build".
+// When a test changed a Protobuf file, schemasOf compiles the files of the
+// tree with compile.
+func schemasOf(t *testing.T, dir string) (_ *protoregistry.Files, ofRepo bool) {
+	t.Helper()
+	protos, err := protoFiles(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if maps.EqualFunc(protos, repoProtos, bytes.Equal) {
+		return repoSchemas, true
+	}
+	files, err := compile(t.Context(), protos)
+	if err != nil {
+		t.Fatalf("compile the Protobuf files of the tree: %v", err)
+	}
+	return files, false
 }
 
-// runDefgen runs defgen in dir, and returns its exit code and its output.
+// compile compiles Protobuf files in the test binary, so that a test of a
+// changed schema does not run "buf build". protos holds the path of each file
+// from protoDir, and its content. A file that they import, and that protos
+// does not hold, is a file of a dependency of the buf workspace: compile
+// takes it from repoSchemas. As the output of "buf build", the result has
+// every compiled file with its comments, and every file that they import.
+//
+// compile is another compiler than the one of "buf build".
+// TestCompileGivesWhatBufBuildGives compares the two.
+func compile(ctx context.Context, protos map[string][]byte) (*protoregistry.Files, error) {
+	compiler := protocompile.Compiler{
+		Resolver: protocompile.ResolverFunc(func(p string) (protocompile.SearchResult, error) {
+			if src, ok := protos[p]; ok {
+				return protocompile.SearchResult{Source: bytes.NewReader(src)}, nil
+			}
+			fd, err := repoSchemas.FindFileByPath(p)
+			if err != nil {
+				return protocompile.SearchResult{}, err
+			}
+			return protocompile.SearchResult{Desc: fd}, nil
+		}),
+		SourceInfoMode: protocompile.SourceInfoStandard,
+	}
+	files, err := compiler.Compile(ctx, slices.Sorted(maps.Keys(protos))...)
+	if err != nil {
+		return nil, err
+	}
+	var set descriptorpb.FileDescriptorSet
+	seen := map[string]bool{}
+	var add func(fd protoreflect.FileDescriptor)
+	add = func(fd protoreflect.FileDescriptor) {
+		if seen[fd.Path()] {
+			return
+		}
+		seen[fd.Path()] = true
+		imports := fd.Imports()
+		for i := range imports.Len() {
+			add(imports.Get(i).FileDescriptor)
+		}
+		set.File = append(set.File, protodesc.ToFileDescriptorProto(fd))
+	}
+	for _, fd := range files {
+		add(fd)
+	}
+	// buildSchemas reads the output of "buf build" in the same way.
+	return protodesc.NewFiles(&set)
+}
+
+// listOutputsOf calls the code of defgen that reads and checks the lists and
+// the documents of the tree in dir. It returns the outputs that they give,
+// or the error.
+func listOutputsOf(t *testing.T, dir string) (outputs, error) {
+	t.Helper()
+	return listOutputs(os.DirFS(dir), func() (*protoregistry.Files, error) {
+		files, _ := schemasOf(t, dir)
+		return files, nil
+	})
+}
+
+// wantRefused fails the test unless the code of defgen refuses the sources of
+// the tree in dir with an error that contains want.
+func wantRefused(t *testing.T, dir, want string) {
+	t.Helper()
+	_, err := listOutputsOf(t, dir)
+	if err == nil {
+		t.Fatalf("defgen accepted the sources, want an error that contains %q", want)
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("the error does not contain %q:\n%v", want, err)
+	}
+}
+
+// changesOf returns the changes that defgen finds in the tree in dir: the
+// outputs that differ from a fresh generation. It takes the outputs of "buf
+// generate" in a fresh generation from bufOutputs. So the tree must have the
+// Protobuf files that bufOutputs is made from.
+func changesOf(t *testing.T, dir string) []change {
+	t.Helper()
+	if _, ofRepo := schemasOf(t, dir); !ofRepo {
+		t.Fatal("the tree has a changed Protobuf file, and only buf generate makes its Go code; run defgen as a program on this tree")
+	}
+	want, err := listOutputsOf(t, dir)
+	if err != nil {
+		t.Fatalf("defgen refused the sources: %v", err)
+	}
+	maps.Copy(want, bufOutputs)
+	cs, err := changes(os.DirFS(dir), want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+// check returns the exit code and the output that "defgen -check" gives for
+// the changes of the tree in dir. See changesOf.
+func check(t *testing.T, dir string) (int, string) {
+	t.Helper()
+	var out strings.Builder
+	code := report(changesOf(t, dir), &out)
+	return code, out.String()
+}
+
+// runDefgen runs defgen as a program in dir, and returns its exit code and
+// its output. The program is the test binary: see runMainEnv.
 func runDefgen(t *testing.T, dir string, args ...string) (int, string) {
 	t.Helper()
-	cmd := exec.Command(defgenBin, args...)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("find the test binary: %v", err)
+	}
+	cmd := exec.Command(exe, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), runMainEnv+"=1")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	err := cmd.Run()
+	err = cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -181,21 +451,25 @@ func TestGenerateFreshTree(t *testing.T) {
 			t.Errorf("%s:\ngot:\n%s\nwant:\n%s", name, got, want)
 		}
 	}
-	vet := exec.Command("go", "vet", "./internal/gen/defs/...")
-	vet.Dir = dir
-	if out, err := vet.CombinedOutput(); err != nil {
-		t.Errorf("go vet on the generated Go code of the list: %v\n%s", err, out)
-	}
 
-	before := snapshot(t, dir)
-	if code, out := runDefgen(t, dir, "-check"); code != 0 || out != "" {
-		t.Errorf("defgen -check on a fresh tree exited with %d:\n%s", code, out)
+	// The program wrote what the Protobuf tools gave in its run. The check
+	// compares the tree with what the tools gave in setUp. So a tree that
+	// passes has the outputs of two runs that agree, and a second run of
+	// defgen has nothing to write.
+	if code, out := check(t, dir); code != 0 || out != "" {
+		t.Errorf("the check of the tree that defgen generated gave the exit code %d:\n%s", code, out)
 	}
-	if code, out := runDefgen(t, dir); code != 0 || out != "" {
-		t.Errorf("defgen on a fresh tree exited with %d:\n%s", code, out)
-	}
-	if !maps.Equal(before, snapshot(t, dir)) {
-		t.Error("defgen changed a fresh tree")
+}
+
+// TestGeneratedGoCodeOfTheListsPassesVet runs "go vet" on the Go code of
+// every list, in the tree in which every output is fresh. The fixture is the
+// one list whose Go code is only the items.
+func TestGeneratedGoCodeOfTheListsPassesVet(t *testing.T) {
+	t.Parallel()
+	vet := exec.Command("go", "vet", "./internal/gen/defs/...")
+	vet.Dir = freshDir
+	if out, err := vet.CombinedOutput(); err != nil {
+		t.Errorf("go vet on the generated Go code of the lists: %v\n%s", err, out)
 	}
 }
 
@@ -242,16 +516,6 @@ func TestCheckFailsWhenAnOutputDiffers(t *testing.T) {
 			want: []string{"api/go/osmia/v1/removed.pb.go is generated code that no source generates"},
 		},
 		{
-			name: "a change in a proto file",
-			edit: func(t *testing.T, dir string) {
-				replace(t, dir, "proto/osmia/v1/test_service.proto", "A positive duration.", "A duration that is more than zero.")
-			},
-			want: []string{
-				"api/go/osmia/v1/test_service.pb.go differs from a fresh generation",
-				"docs/design/api.ja.md differs from a fresh generation",
-			},
-		},
-		{
 			name: "a change in a list",
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, "defs/colors.txtpb", "The color of a clear sky", "The color of the sea")
@@ -267,11 +531,10 @@ func TestCheckFailsWhenAnOutputDiffers(t *testing.T) {
 			t.Parallel()
 			dir := generatedTree(t)
 			tt.edit(t, dir)
-			before := snapshot(t, dir)
 
-			code, out := runDefgen(t, dir, "-check")
+			code, out := check(t, dir)
 			if code != exitFailure {
-				t.Errorf("defgen -check exited with %d, want %d", code, exitFailure)
+				t.Errorf("the check gave the exit code %d, want %d", code, exitFailure)
 			}
 			var want strings.Builder
 			for _, w := range tt.want {
@@ -279,19 +542,57 @@ func TestCheckFailsWhenAnOutputDiffers(t *testing.T) {
 			}
 			want.WriteString("defgen: run \"go run ./tools/defgen\" to regenerate the outputs\n")
 			if out != want.String() {
-				t.Errorf("defgen -check wrote:\n%s\nwant:\n%s", out, want.String())
-			}
-			if !maps.Equal(before, snapshot(t, dir)) {
-				t.Error("defgen -check changed the tree")
-			}
-
-			if code, out := runDefgen(t, dir); code != 0 {
-				t.Fatalf("defgen exited with %d:\n%s", code, out)
-			}
-			if code, out := runDefgen(t, dir, "-check"); code != 0 {
-				t.Errorf("defgen -check after defgen exited with %d:\n%s", code, out)
+				t.Errorf("the check wrote:\n%s\nwant:\n%s", out, want.String())
 			}
 		})
+	}
+}
+
+// TestApplyMakesTheTreeFresh calls apply on a tree with each kind of change:
+// a document and a Go file that differ, and a generated Go file that no
+// source generates. apply writes in the current directory. So the test
+// changes the directory, and does not run in parallel.
+func TestApplyMakesTheTreeFresh(t *testing.T) {
+	const stale = "api/go/osmia/v1/removed.pb.go"
+	dir := generatedTree(t)
+	replace(t, dir, "docs/colors.md", "The color of a clear sky", "The color of the sea")
+	replace(t, dir, "internal/gen/defs/colors/zz_generated.go", `"red"`, `"blue"`)
+	writeFile(t, dir, stale, "// Code generated by protoc-gen-go. DO NOT EDIT.\n\npackage osmiav1\n")
+	cs := changesOf(t, dir)
+
+	t.Chdir(dir)
+	var out strings.Builder
+	if err := apply(cs, &out); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out.String())
+	}
+	want := "defgen: wrote docs/colors.md\n" +
+		"defgen: wrote internal/gen/defs/colors/zz_generated.go\n" +
+		"defgen: removed " + stale + "\n"
+	if out.String() != want {
+		t.Errorf("apply wrote:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if code, out := check(t, dir); code != 0 || out != "" {
+		t.Errorf("the check after apply gave the exit code %d:\n%s", code, out)
+	}
+}
+
+// TestCheckFailsWhenAProtoFileChanges runs defgen as a program, because only
+// "buf generate" makes the Go code of a changed Protobuf file.
+func TestCheckFailsWhenAProtoFileChanges(t *testing.T) {
+	t.Parallel()
+	dir := generatedTree(t)
+	replace(t, dir, "proto/osmia/v1/test_service.proto", "A positive duration.", "A duration that is more than zero.")
+	before := snapshot(t, dir)
+
+	code, out := runDefgen(t, dir, "-check")
+	want := "defgen: api/go/osmia/v1/test_service.pb.go differs from a fresh generation\n" +
+		"defgen: docs/design/api.ja.md differs from a fresh generation\n" +
+		"defgen: run \"go run ./tools/defgen\" to regenerate the outputs\n"
+	if code != exitFailure || out != want {
+		t.Errorf("defgen -check exited with %d:\n%s\nwant:\n%s", code, out, want)
+	}
+	if !maps.Equal(before, snapshot(t, dir)) {
+		t.Error("defgen -check changed the tree")
 	}
 }
 
@@ -930,9 +1231,36 @@ func TestRejectsABrokenSource(t *testing.T) {
 			},
 			want: "defs/events.txtpb: the message osmia.defs.v1.Field must have exactly these fields, in this order: string name; string note; Type type; bool optional",
 		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := sourceTree(t)
+			tt.edit(t, dir)
+			wantRefused(t, dir, tt.want)
+		})
+	}
+}
+
+// TestWritesNothingWhenASourceIsBroken runs defgen as a program on a source
+// that the code of defgen refuses, and on a schema that "buf build" refuses.
+func TestWritesNothingWhenASourceIsBroken(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		edit func(t *testing.T, dir string)
+		want string
+	}{
+		{
+			name: "a list with a name that is not valid",
+			edit: func(t *testing.T, dir string) { replace(t, dir, "defs/colors.txtpb", `name: "red"`, `name: "red-"`) },
+			want: `defgen: defs/colors.txtpb: item 1: the name "red-" must be letters and digits`,
+		},
 		{
 			name: "a schema that does not compile",
-			edit: func(t *testing.T, dir string) { replace(t, dir, colorsSchema, "message Color {", "message Color") },
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "proto/osmia/defs/v1/colors.proto", "message Color {", "message Color")
+			},
 			want: "defgen: go tool buf build --as-file-descriptor-set --output",
 		},
 	}
@@ -959,16 +1287,19 @@ func TestRejectsABrokenSource(t *testing.T) {
 
 func TestEventFieldsThatAreGoKeywords(t *testing.T) {
 	t.Parallel()
-	dir := generatedTree(t)
+	const name = "internal/gen/defs/events/zz_generated.go"
+	dir := newTree(t)
 	replace(t, dir, "defs/events.txtpb", `fields { name: "kind" type: TYPE_STRING }`, `fields { name: "type" type: TYPE_STRING }`)
 	replace(t, dir, "defs/events.txtpb", `fields { name: "state" type: TYPE_STRING }`, `fields { name: "r" type: TYPE_STRING }`)
-	if code, out := runDefgen(t, dir); code != 0 {
-		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	want, err := listOutputsOf(t, dir)
+	if err != nil {
+		t.Fatalf("defgen refused the sources: %v", err)
 	}
-	got := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "events", "zz_generated.go"))
+	got := string(want[name])
 	if want := "func JobStateChanged(jobID, type_, r_ string) Record {"; !strings.Contains(got, want) {
 		t.Errorf("the generated Go code does not contain %q:\n%s", want, got)
 	}
+	writeFile(t, dir, name, got)
 	vet := exec.Command("go", "vet", "./internal/gen/defs/events")
 	vet.Dir = dir
 	if out, err := vet.CombinedOutput(); err != nil {
@@ -991,12 +1322,13 @@ func TestRejectsAnUnknownArgument(t *testing.T) {
 
 func TestAcceptsTheLargestExitCode(t *testing.T) {
 	t.Parallel()
-	dir := newTree(t)
+	dir := sourceTree(t)
 	replace(t, dir, "defs/serverexitcodes.txtpb", "code: 2\n", "code: 255\n")
-	if code, out := runDefgen(t, dir); code != 0 {
-		t.Fatalf("defgen exited with %d:\n%s", code, out)
+	want, err := listOutputsOf(t, dir)
+	if err != nil {
+		t.Fatalf("defgen refused the sources: %v", err)
 	}
-	src := readFile(t, filepath.Join(dir, "internal", "gen", "defs", "serverexitcodes", "zz_generated.go"))
+	src := string(want["internal/gen/defs/serverexitcodes/zz_generated.go"])
 	if !strings.Contains(src, "Code255 = Item{f: fields{code: 255, ") {
 		t.Errorf("the generated Go code has no item for the exit code 255:\n%s", src)
 	}
@@ -1004,11 +1336,73 @@ func TestAcceptsTheLargestExitCode(t *testing.T) {
 
 func TestDefaultFromAFlagWhoseDefaultIsFromAnotherFlag(t *testing.T) {
 	t.Parallel()
-	dir := newTree(t)
+	dir := sourceTree(t)
 	replace(t, dir, "defs/serverflags.txtpb", "name: \"--raft-listen\"\n  kind: KIND_ADDRESS\n", "name: \"--raft-listen\"\n  kind: KIND_ADDRESS\n  default_same_as: \"--listen\"\n")
-	code, out := runDefgen(t, dir)
-	want := `defs/serverflags.txtpb: item 14: the default of the flag "--raft-advertise" is the value of "--raft-listen", whose default is the value of another flag; name that flag`
-	if code != exitFailure || !strings.Contains(out, want) {
-		t.Errorf("defgen exited with %d, and the output does not contain %q:\n%s", code, want, out)
+	wantRefused(t, dir, `defs/serverflags.txtpb: item 14: the default of the flag "--raft-advertise" is the value of "--raft-listen", whose default is the value of another flag; name that flag`)
+}
+
+// TestCompileGivesWhatBufBuildGives checks compile, with which the tests
+// compile a changed schema. compile is another compiler than the one of "buf
+// build". For the Protobuf files of the repository, the two must give the
+// same descriptors, with the same comments.
+//
+// The test accepts the two points in which the compilers differ. They put the
+// source locations of a file in different orders. And "buf build" leaves out
+// the line break at the end of a trailing comment.
+func TestCompileGivesWhatBufBuildGives(t *testing.T) {
+	t.Parallel()
+	if len(repoProtos) == 0 {
+		t.Fatal("the tree has no Protobuf file")
 	}
+	files, err := compile(t.Context(), repoProtos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range repoProtos {
+		compiled, err := files.FindFileByPath(name)
+		if err != nil {
+			t.Errorf("compile: %v", err)
+			continue
+		}
+		built, err := repoSchemas.FindFileByPath(name)
+		if err != nil {
+			t.Errorf("buf build: %v", err)
+			continue
+		}
+		got, want := protodesc.ToFileDescriptorProto(compiled), protodesc.ToFileDescriptorProto(built)
+		gotLocations, wantLocations := takeLocations(got), takeLocations(want)
+		if !proto.Equal(got, want) {
+			t.Errorf("%s: the descriptor of compile differs from the one of buf build", name)
+		}
+		if len(gotLocations) != len(wantLocations) {
+			t.Errorf("%s: compile gives %d source locations, and buf build gives %d", name, len(gotLocations), len(wantLocations))
+			continue
+		}
+		for i, got := range gotLocations {
+			if want := wantLocations[i]; !proto.Equal(got, want) {
+				t.Errorf("%s: a source location of compile differs from the one of buf build:\ngot:  %v\nwant: %v", name, got, want)
+				break
+			}
+		}
+	}
+}
+
+// takeLocations removes the source locations from fd, and returns them in the
+// order of their paths and spans. A trailing comment in the result has no
+// line break at its end.
+func takeLocations(fd *descriptorpb.FileDescriptorProto) []*descriptorpb.SourceCodeInfo_Location {
+	locations := fd.GetSourceCodeInfo().GetLocation()
+	fd.SourceCodeInfo = nil
+	for _, l := range locations {
+		if l.TrailingComments != nil {
+			l.TrailingComments = proto.String(strings.TrimSuffix(l.GetTrailingComments(), "\n"))
+		}
+	}
+	slices.SortFunc(locations, func(a, b *descriptorpb.SourceCodeInfo_Location) int {
+		if c := slices.Compare(a.GetPath(), b.GetPath()); c != 0 {
+			return c
+		}
+		return slices.Compare(a.GetSpan(), b.GetSpan())
+	})
+	return locations
 }
