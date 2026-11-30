@@ -139,6 +139,21 @@ events {
   fields { name: "token_issuer_name" type: TYPE_STRING }
 }
 events {
+  name: "tls_reload_failing"
+  level: LEVEL_WARN
+  message: "reloading a TLS file is failing"
+  description: "The server found a changed certificate file that it could not use. The server keeps using the files that it has"
+  fields { name: "certificate" type: TYPE_STRING }
+  fields { name: "error" type: TYPE_STRING }
+}
+events {
+  name: "tls_reload_recovered"
+  level: LEVEL_INFO
+  message: "reloading a TLS file recovered"
+  description: "The server could use the changed certificate files again"
+  fields { name: "certificate" type: TYPE_STRING }
+}
+events {
   name: "leader_changed"
   level: LEVEL_INFO
   message: "leader changed"

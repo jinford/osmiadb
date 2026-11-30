@@ -340,6 +340,13 @@ metrics {
   nodes: METRIC_NODES_ALL
 }
 metrics {
+  name: "osmia_tls_certificate_expiry_timestamp_seconds"
+  type: METRIC_TYPE_GAUGE
+  labels: "certificate"
+  description: "The time when the certificate in use expires, in seconds since the Unix epoch"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
   name: "process_start_time_seconds"
   type: METRIC_TYPE_GAUGE
   description: "The time when the process started, in seconds since the Unix epoch"

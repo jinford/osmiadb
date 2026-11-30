@@ -255,6 +255,30 @@ func JwksFetchRecovered(tokenIssuerName string) Record {
 	return Record{event: "jwks_fetch_recovered", level: slog.LevelInfo, message: "fetching JWKS recovered", fields: []slog.Attr{{Key: "token_issuer_name", Value: slog.StringValue(tokenIssuerName)}}}
 }
 
+// TlsReloadFailing returns a record of the event tls_reload_failing, at the level warn.
+//
+// When: The server found a changed certificate file that it could not use. The server keeps using the files that it has.
+//
+// Message: "reloading a TLS file is failing".
+//
+// Field certificate (string).
+//
+// Field error (string).
+func TlsReloadFailing(certificate, error_ string) Record {
+	return Record{event: "tls_reload_failing", level: slog.LevelWarn, message: "reloading a TLS file is failing", fields: []slog.Attr{{Key: "certificate", Value: slog.StringValue(certificate)}, {Key: "error", Value: slog.StringValue(error_)}}}
+}
+
+// TlsReloadRecovered returns a record of the event tls_reload_recovered, at the level info.
+//
+// When: The server could use the changed certificate files again.
+//
+// Message: "reloading a TLS file recovered".
+//
+// Field certificate (string).
+func TlsReloadRecovered(certificate string) Record {
+	return Record{event: "tls_reload_recovered", level: slog.LevelInfo, message: "reloading a TLS file recovered", fields: []slog.Attr{{Key: "certificate", Value: slog.StringValue(certificate)}}}
+}
+
 // LeaderChanged returns a record of the event leader_changed, at the level info.
 //
 // When: The leader changed.

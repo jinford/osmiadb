@@ -78,6 +78,19 @@
 * 運用者は、上限を `osmia_memory_limit_bytes`（[監視指標](#監視指標)）と `system.server` の `memory_limit_bytes`（[`system.server`](system-views.ja.md#systemserver)）で読める。
 * 作業用のメモリの予算は、この上限から決める。
 
+## 証明書の入れ替え
+
+* サーバーは、`--tls-cert`、`--tls-key`、`--raft-ca` のファイルを、1 分ごとに読み直す。証明書を入れ替える道具は、人の手を介さずに、ファイルを書き直すためである。入れ替えのたびに再起動すると、高可用性構成では、リーダーが替わる。
+  * 理由：接続ごとにファイルを読むと、すべてのクライアントの経路で、ディスクを読むことになる。間隔は、設定項目にしない。
+* 中身が前に読んだものと同じファイルは、使い直さない。
+* `--tls-cert` と `--tls-key` は、組で使う。新しい証明書を読めて、その公開鍵が新しい鍵と組になる場合に限り、新しい組を使う。そうでない場合は、前の組を使い続ける。道具は 2 つのファイルを順に書くため、サーバーが、新しい証明書と古い鍵を同時に見ることがあるためである。
+* `--raft-ca` は、新しいファイルを CA の証明書として読める場合に限り、新しいものを使う。そうでない場合は、前のものを使い続ける。
+* 新しい組と CA は、その後に張る接続から使う。すでに張られている接続は、そのまま続ける。
+* クライアント向けの待ち受けと、ノード間通信（[起動と通信](high-availability.ja.md#起動と通信)）で、同じ規則に従う。どちらも、同じ組を使う。
+* 読み直しが失敗し始めたら、`tls_reload_failing` の行を出す。失敗が続く間は、行を出し直さない。読み直しが成功したら、`tls_reload_recovered` の行を出す（[`event` の一覧](errors-and-logs.ja.md#event-の一覧)）。`certificate` は、`server`（`--tls-cert` と `--tls-key`）か `raft_ca`（`--raft-ca`）である。
+* 使っている証明書の期限は、`osmia_tls_certificate_expiry_timestamp_seconds` で読める（[監視指標](#監視指標)）。ラベルの `certificate` の値は、行と同じである。TLS を使っていない場合は、系列を出さない。期限の前に警告を出せるようにするためである。
+* 起動のときに、これらのファイルを使えない場合は、起動しない（終了コード `2`）。
+
 ## エンドポイントと認証
 
 1 つのポート（`--listen`）で、gRPC、HTTP/JSON（Connect プロトコル）、メトリクス、ヘルスチェックをすべて受ける。
@@ -178,6 +191,7 @@
 | `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
 | `osmia_memory_limit_bytes` | gauge | — | The memory limit of the Go runtime of the server | all |
 | `osmia_auth_failures_total` | counter | `cause` | The number of failed authentications. `cause` is a cause of the list of the causes of a failed authentication | all |
+| `osmia_tls_certificate_expiry_timestamp_seconds` | gauge | `certificate` | The time when the certificate in use expires, in seconds since the Unix epoch | all |
 | `process_start_time_seconds` | gauge | — | The time when the process started, in seconds since the Unix epoch | all |
 | `process_cpu_seconds_total` | counter | — | The CPU time that the process used, in user mode and in kernel mode | all |
 | `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |

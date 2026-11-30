@@ -427,6 +427,16 @@ milestone = 13
 
 [[item]]
 kind = 'event'
+name = 'tls_reload_failing'
+milestone = 12
+
+[[item]]
+kind = 'event'
+name = 'tls_reload_recovered'
+milestone = 12
+
+[[item]]
+kind = 'event'
 name = 'leader_changed'
 milestone = 26
 
@@ -693,6 +703,11 @@ milestone = 1
 [[item]]
 kind = 'metric'
 name = 'osmia_auth_failures_total'
+milestone = 12
+
+[[item]]
+kind = 'metric'
+name = 'osmia_tls_certificate_expiry_timestamp_seconds'
 milestone = 12
 
 [[item]]

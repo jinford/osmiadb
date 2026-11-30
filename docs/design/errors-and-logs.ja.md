@@ -196,6 +196,8 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `backup_recovered` | `info` | `backup recovered` | Sending the backup succeeded again | `backup_pending_wal_bytes` (unsigned integer) |
 | `jwks_fetch_failing` | `warn` | `fetching JWKS is failing` | Fetching the public keys (JWKS) began to fail. The server keeps verifying with the keys that it has | `token_issuer_name` (string) |
 | `jwks_fetch_recovered` | `info` | `fetching JWKS recovered` | Fetching the public keys succeeded again | `token_issuer_name` (string) |
+| `tls_reload_failing` | `warn` | `reloading a TLS file is failing` | The server found a changed certificate file that it could not use. The server keeps using the files that it has | `certificate` (string), `error` (string) |
+| `tls_reload_recovered` | `info` | `reloading a TLS file recovered` | The server could use the changed certificate files again | `certificate` (string) |
 | `leader_changed` | `info` | `leader changed` | The leader changed | `node_id` (string; the new leader) |
 | `member_added` | `info` | `member added` | A node was added to the configuration | `node_id` (string) |
 | `member_removed` | `info` | `member removed` | A node was removed from the configuration | `node_id` (string) |
