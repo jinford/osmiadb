@@ -4,48 +4,263 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new commit of a pull request ends the run of the commit before it. No
+# other run is ended. Of the runs of pushes to main, one runs at a time: a
+# newer push waits, and takes the place of an older push that waits.
+concurrency:
+  group: ${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The milestone whose completion conditions the jobs check, with the
+  # conditions of every milestone before it.
+  MILESTONE: 2
+
 jobs:
-  milestone:
+  # The jobs static, test, check, and race check a change. They run the
+  # completion conditions of tools/milestone group by group, at the same time,
+  # without the completion run of the verification harness. They also run what
+  # is not a completion condition: the linter, the check of the determinism of
+  # the State Machine, and the race detector. The job milestone needs them
+  # all.
+  #
+  # These jobs run for every event except a push to main. A commit that a push
+  # brings to main is a change that passed them before.
+
+  static:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-      - name: Build, generate, and check every completion condition
-        run: go run ./tools/milestone 1
-        env:
-          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
-      - name: Run the short run of the verification harness
-        run: go test -count=1 -v -run '^TestShortRun$' ./test/harness
-        env:
-          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
-      - name: Run the tests with the race detector
-        run: go test -race -count=1 ./... && go test -race -count=1 -tags osmiatest ./...
-      - name: Lint
-        uses: golangci/golangci-lint-action@v8
-        with:
-          version: v2.15.0
-          args: ./... ./api/go/... ./sdk/go/...
-      - name: Lint the test-only build
-        uses: golangci/golangci-lint-action@v8
-        with:
-          version: v2.15.0
-          args: --build-tags osmiatest ./...
+          kind: static
+      - name: Build, generate, and check the completion conditions that need no test
+        run: go run ./tools/milestone -group static "$MILESTONE"
       - name: Check that the state machine is deterministic
         run: go run ./tools/detcheck ./internal/statemachine/...
       - name: Check that the state machine of the test-only build is deterministic
         run: go run ./tools/detcheck ./internal/statemachine/...
         env:
           GOFLAGS: -tags=osmiatest
+      # The cache of the linter is a part of the cache of this kind of job, so
+      # the action of the linter keeps no cache of its own.
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+          args: ./... ./api/go/... ./sdk/go/...
+          skip-cache: true
+      - name: Lint the test-only build
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+          args: --build-tags osmiatest ./...
+          skip-cache: true
+
+  test:
+    name: test (${{ matrix.build }})
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [release, osmiatest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/go
+        with:
+          kind: test-${{ matrix.build }}
+      - name: Run the tests of the build
+        run: go run ./tools/milestone -group "test-${{ matrix.build }}" -results "$RUNNER_TEMP/results" "$MILESTONE"
+        env:
+          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
+      - name: Keep the results of the tests for the job check
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.build }}
+          path: ${{ runner.temp }}/results
+          retention-days: 7
       - name: Keep the runs of the verification harness that found a violation
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: harness-runs
+          name: harness-runs-test-${{ matrix.build }}
           path: ${{ runner.temp }}/harness
           if-no-files-found: ignore
+
+  check:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/go
+        with:
+          kind: check
+      - name: Get the results of the tests of both builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: ${{ runner.temp }}/results
+          merge-multiple: true
+      - name: Check the completion conditions that read the results of the tests
+        run: go run ./tools/milestone -group check -results "$RUNNER_TEMP/results" "$MILESTONE"
+
+  # race runs the tests of the test-only build with the race detector, in
+  # three shards. It leaves out the tools, which are no part of the database,
+  # and the conformance tests: they build osmia without the race detector, so
+  # the race detector would see only the tests.
+  race:
+    name: race (${{ matrix.shard }})
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: harness-a
+            kind: race-harness
+          - shard: harness-b
+            kind: race-harness
+          - shard: rest
+            kind: race-rest
+    env:
+      # One shard runs the tests of the harness whose names match the
+      # pattern, and the other skips them. So each test of the harness runs
+      # in one of the two.
+      HARNESS_A: ^Test[A-R]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/go
+        with:
+          kind: ${{ matrix.kind }}
+      - name: Run the tests with the race detector
+        run: |
+          case "${{ matrix.shard }}" in
+            harness-a)
+              go test -race -count=1 -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
+            harness-b)
+              go test -race -count=1 -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
+            rest)
+              packages=$(go list -tags osmiatest ./... | grep -v -e '/tools/' -e '/test/conformance$' -e '/test/harness$')
+              go test -race -count=1 -tags osmiatest $packages ;;
+          esac
+        env:
+          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
+      - name: Keep the runs of the verification harness that found a violation
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-runs-race-${{ matrix.shard }}
+          path: ${{ runner.temp }}/harness
+          if-no-files-found: ignore
+
+  # milestone is the check that a pull request needs to merge. It passes when
+  # every job of the change passed. It runs when one of them failed, or did
+  # not run, too: a job that is skipped counts as passed for a pull request.
+  milestone:
+    if: ${{ always() && github.event_name != 'push' }}
+    needs: [static, test, check, race]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every job of the change passed
+        run: |
+          echo "static: $STATIC, test: $TEST, check: $CHECK, race: $RACE"
+          [ "$STATIC $TEST $CHECK $RACE" = "success success success success" ]
+        env:
+          STATIC: ${{ needs.static.result }}
+          TEST: ${{ needs.test.result }}
+          CHECK: ${{ needs.check.result }}
+          RACE: ${{ needs.race.result }}
+
+  # The jobs judge and caches run for a push to main.
+
+  # judge runs every completion condition from a clean tree, with the
+  # completion run of the verification harness. It is the command that decides
+  # whether a milestone is complete.
+  judge:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/go
+        with:
+          kind: judge
+      - name: Check every completion condition
+        run: go run ./tools/milestone "$MILESTONE"
+        env:
+          OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness
+      - name: Keep the runs of the verification harness that found a violation
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-runs-judge
+          path: ${{ runner.temp }}/harness
+          if-no-files-found: ignore
+
+  # caches finds out whether main has the cache of each kind of job of a
+  # change. A pull request reads the caches of main. When main has no cache of
+  # a kind, caches starts a run of this workflow on main. That run is not a
+  # push, so it runs the jobs of a change, and they save their caches.
+  caches:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: static
+        uses: ./.github/actions/go
+        with:
+          kind: static
+          lookup: true
+      - id: test-release
+        uses: ./.github/actions/go
+        with:
+          kind: test-release
+          lookup: true
+      - id: test-osmiatest
+        uses: ./.github/actions/go
+        with:
+          kind: test-osmiatest
+          lookup: true
+      - id: check
+        uses: ./.github/actions/go
+        with:
+          kind: check
+          lookup: true
+      - id: race-harness
+        uses: ./.github/actions/go
+        with:
+          kind: race-harness
+          lookup: true
+      - id: race-rest
+        uses: ./.github/actions/go
+        with:
+          kind: race-rest
+          lookup: true
+      - name: Start a run that saves the caches that main does not have
+        if: >-
+          ${{ !(steps.static.outputs.cache-hit == 'true'
+          && steps.test-release.outputs.cache-hit == 'true'
+          && steps.test-osmiatest.outputs.cache-hit == 'true'
+          && steps.check.outputs.cache-hit == 'true'
+          && steps.race-harness.outputs.cache-hit == 'true'
+          && steps.race-rest.outputs.cache-hit == 'true') }}
+        run: gh workflow run ci.yml --ref "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
