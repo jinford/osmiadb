@@ -10209,8 +10209,8 @@ text = 'すぐ終わる | `Nullable` の列の追加、定数または `NOW()` �
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = '14e21cd9411a'
-text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、ID の規則にある'
+hash = '0ec056dc23fb'
+text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する（領域の回収）。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、ID の規則にある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10627,6 +10627,94 @@ section = ['スキーマの変更', '削除']
 kind = 'list_item'
 hash = '63240b119a01'
 text = '削除したものを取り消す仕組みは持たない。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'paragraph'
+hash = '54048b918903'
+text = 'DDL が不要にしたキーの範囲は、その DDL のエントリでは消さず、後で消す。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '8cef6cf379e8'
+text = '不要になる範囲は、次のとおりである。範囲は、キーの種類にある。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '966ed9728bcd'
+text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '61e633b5d77f'
+later = 24
+text = '作り直しが入れ替えた、古い索引と古いユニーク制約のエントリ（キーの符号化の版）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '77d42a113141'
+later = 21
+text = '失敗または強制終了した DDL のジョブが作っていた、索引とユニーク制約のエントリ（ジョブの種類）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '03e12ab5d324'
+text = '範囲を不要にしたエントリは、その範囲の記録を、`reclaim` のキーに書く。キーは、そのエントリの `LSN` である。そのため、記録は、範囲を不要にした変更と同じエントリで確定する。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '54bebb110448'
+not_a_rule = 'reason'
+text = '理由：削除と、回収する義務が、1 つのエントリにあるので、どちらも現れるか、どちらも現れないかになる（不変条件の TX-2）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = 'b8555d88db3c'
+text = 'リーダーは、記録の `LSN` より前のスナップショットがすべて解放された後に、範囲を消すエントリを生成する（レイヤ分離と「決定論的ステートマシン」境界）。このエントリは、範囲のキーと、記録のキーを、一緒に消す。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '0b03ead3530f'
+not_a_rule = 'reason'
+text = '理由：古いスナップショットを持つトランザクションと `Query` は、削除の前の定義で、そのキーを読む。先に消すと、実行中のトランザクションから、行が消える。リーダーが生成したエントリで消すので、すべてのノードが、同じ位置で消す（不変条件の OP-3）。古いスナップショットを待つ規則は、Stream の回収と同じである（整合性・性能・運用を支える内部設計と周辺部品）。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '0fbb0c6604fa'
+text = '待つ時間は、長くても、スナップショットを保持できる時間までである。その時間を過ぎたスナップショットは、使えなくなるためである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '33d971a8cb38'
+text = '記録は、Table / State 層の状態なので、再起動、リーダーの交代、復元の後も残る。再起動の後と、リーダーが替わった後は、リーダーに、記録より前のスナップショットはない。そのため、リーダーは、残っている記録の範囲を消すエントリを生成する。バックアップから復元した DB も、同じである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '削除', '領域の回収']
+kind = 'list_item'
+hash = '2752bbb539be'
+text = '削除した列の値は、行の中にあり、範囲を持たない。そのため、列の削除が記録する範囲は、`AUTO_INCREMENT` の列のカウンタだけである。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'

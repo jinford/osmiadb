@@ -139,3 +139,10 @@ kinds {
   value: "The token ID"
   description: "The token that has the hash. Authentication uses it to find the token of the value that a request sends"
 }
+kinds {
+  name: "reclaim"
+  tag: "12"
+  parts: "LSN of the entry that made the ranges unneeded"
+  value: "The ranges of keys to delete"
+  description: "The ranges of keys that one entry made unneeded, such as the keys of a dropped table"
+}
