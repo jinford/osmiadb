@@ -1,0 +1,110 @@
+// Package applybench_test measures the cost of one Apply of the State
+// Machine: the time that the State Machine needs for each committed entry.
+//
+// The layers keep their data in memory, so the benchmarks measure the path of
+// an Apply, and not a disk. They encode the entries before the timer starts,
+// and their loop has only the call of Apply.
+//
+// The cost depends on what the other CPUs do. When they have no work, each
+// goroutine that becomes runnable during an Apply can make the Go scheduler
+// wake a thread, and one wake-up can take longer than the Apply itself.
+// BenchmarkApply measures that case with more than one CPU, and
+// BenchmarkApplyBusy measures the case of CPUs that all have work. Run both
+// with -cpu=1,4,8.
+package applybench_test
+
+import (
+	"fmt"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/vfs"
+)
+
+// keys is the number of entries that a benchmark applies in turn. Each entry
+// replaces the values of its own keys.
+const keys = 4096
+
+// leaderTime is the leader time of each entry.
+var leaderTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// entries returns one encoded entry for each key. An entry has puts table
+// changes, each with a value of 100 bytes.
+func entries(b *testing.B, puts int) [][]byte {
+	b.Helper()
+	value := make([]byte, 100)
+	encoded := make([][]byte, keys)
+	for i := range encoded {
+		e := statemachine.Entry{LeaderTime: leaderTime}
+		for p := range puts {
+			e.Effects = append(e.Effects, statemachine.TablePut{Key: fmt.Appendf(nil, "key %06d %02d", i, p), Value: value})
+		}
+		data, err := statemachine.EncodeEntry(e)
+		if err != nil {
+			b.Fatalf("EncodeEntry: %v", err)
+		}
+		encoded[i] = data
+	}
+	return encoded
+}
+
+// machine returns a Machine with the empty state on a disk in memory. It
+// closes the Machine at the end of the benchmark.
+func machine(b *testing.B) *statemachine.Machine {
+	b.Helper()
+	m, err := statemachine.Open(vfs.NewMem(), "state")
+	if err != nil {
+		b.Fatalf("Open: %v", err)
+	}
+	b.Cleanup(func() {
+		if err := m.Close(); err != nil {
+			b.Errorf("Close: %v", err)
+		}
+	})
+	return m
+}
+
+// apply applies b.N entries to m, and times only that.
+func apply(b *testing.B, m *statemachine.Machine, encoded [][]byte) {
+	b.Helper()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := m.Apply(statemachine.LSN(i+1), encoded[i%keys]); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.StopTimer()
+}
+
+// BenchmarkApply measures one Apply while no other goroutine of the process
+// has work.
+func BenchmarkApply(b *testing.B) {
+	for _, puts := range []int{1, 10} {
+		b.Run(fmt.Sprintf("puts=%d", puts), func(b *testing.B) {
+			apply(b, machine(b), entries(b, puts))
+		})
+	}
+}
+
+// BenchmarkApplyBusy measures one Apply while each other CPU runs a goroutine
+// that never waits, as on a server whose CPUs all have work.
+func BenchmarkApplyBusy(b *testing.B) {
+	m := machine(b)
+	encoded := entries(b, 1)
+	var stop atomic.Bool
+	var busy sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) - 1 {
+		busy.Go(func() {
+			for !stop.Load() {
+			}
+		})
+	}
+	apply(b, m, encoded)
+	stop.Store(true)
+	busy.Wait()
+}
