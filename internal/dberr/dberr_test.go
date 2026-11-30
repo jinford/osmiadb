@@ -108,3 +108,28 @@ func TestWireCutsAnErrorWithoutReason(t *testing.T) {
 			len(ce.Message()), ce.Code(), len(ce.Details()))
 	}
 }
+
+// metadata returns the metadata of the ErrorInfo of ce.
+func metadata(t *testing.T, ce *connect.Error) map[string]string {
+	t.Helper()
+	m, err := connectproto.UnmarshalErrorDetail(ce.Details()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.(*errdetails.ErrorInfo).GetMetadata()
+}
+
+func TestWithAddsFieldsToACopy(t *testing.T) {
+	e := New(reasons.ObjectNotFound, "table t does not exist", Field(reasons.MetadataObjectType, "table"))
+	a := e.With(Field(reasons.MetadataStepIndex, "1"))
+	b := e.With(Field(reasons.MetadataStepIndex, "2"))
+	if got := metadata(t, a.Wire("t")); got["objectType"] != "table" || got["stepIndex"] != "1" || a.Reason() != reasons.ObjectNotFound || a.Error() != e.Error() {
+		t.Errorf("With(stepIndex=1) has the metadata %v, want objectType=table and stepIndex=1 with the reason and the message of e", got)
+	}
+	if got := metadata(t, b.Wire("t")); got["stepIndex"] != "2" {
+		t.Errorf("a second With has the metadata %v, want stepIndex=2", got)
+	}
+	if got := metadata(t, e.Wire("t")); len(got) != 1 {
+		t.Errorf("e has the metadata %v after With, want objectType alone", got)
+	}
+}

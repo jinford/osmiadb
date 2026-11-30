@@ -1,0 +1,291 @@
+package conformance
+
+import (
+	"fmt"
+	"maps"
+	"strings"
+	"sync"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+// The tests in this file check the results of the statements of a batch:
+// the count and the rows of each statement, in the order sent, and the error
+// alone when the batch fails.
+
+// sqlSteps returns a step for each statement, with no parameter.
+func sqlSteps(sqls ...string) []*osmiav1.SqlStep {
+	out := make([]*osmiav1.SqlStep, len(sqls))
+	for i, s := range sqls {
+		out[i] = &osmiav1.SqlStep{Sql: s}
+	}
+	return out
+}
+
+// wantError fails the test when got is not the error with the code, the
+// reason, and the metadata want.
+func wantError(t *testing.T, what string, got outcome, code connect.Code, reason string, want map[string]string) {
+	t.Helper()
+	if got.code != code || got.reason != reason || !maps.Equal(got.metadata, want) {
+		t.Errorf("%s = %v, want %s with %s and the metadata %v", what, got, code, reason, want)
+	}
+}
+
+// wantStepError fails the test when got is not the error with the code and
+// the reason, and the stepIndex step. It does not look at the other fields
+// of the metadata.
+func wantStepError(t *testing.T, what string, got outcome, code connect.Code, reason, step string) {
+	t.Helper()
+	if got.code != code || got.reason != reason || got.metadata["stepIndex"] != step {
+		t.Errorf("%s = %v, want %s with %s and stepIndex=%s", what, got, code, reason, step)
+	}
+}
+
+// The third row of the table accounts that the tests of results insert.
+var thirdAccount = &osmiav1.Row{Values: []*osmiav1.Value{int64Value(3), stringValue(markerSQLLiteral), boolValue(false)}}
+
+// Each statement of a batch returns its count, and a SELECT also returns its
+// rows with the names and the types of the columns. The results come in the
+// order of the statements. A SELECT reads the writes of the earlier
+// statements of the batch, and not those of the later ones. DDL returns the
+// count 0 and no rows, and INSERT returns no rows.
+func TestEachStatementOfABatchReturnsItsCountAndRows(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			steps := sqlSteps(
+				createAccounts,
+				"SELECT * FROM accounts",
+				"INSERT INTO accounts VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)",
+				"SELECT * FROM accounts",
+				"INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)",
+				"SELECT * FROM accounts",
+			)
+			steps[2].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
+			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: steps})
+			if got.code != 0 || len(res.GetResults()) != len(steps) {
+				t.Fatalf("ExecuteTx = %v, want %d results", got, len(steps))
+			}
+			r := res.GetResults()
+			if !proto.Equal(r[0], &osmiav1.StepResult{}) {
+				t.Errorf("the result of CREATE TABLE is %v, want the count 0 and no rows", r[0])
+			}
+			for i, want := range map[int]uint64{2: 2, 4: 1} {
+				if !proto.Equal(r[i], &osmiav1.StepResult{Count: want}) {
+					t.Errorf("the result of the INSERT at %d is %v, want the count %d and no rows", i, r[i], want)
+				}
+			}
+			for i, want := range map[int][]*osmiav1.Row{1: nil, 3: accountsRows, 5: append(accountsRows[:2:2], thirdAccount)} {
+				if r[i].GetCount() != uint64(len(want)) {
+					t.Errorf("the result of the SELECT at %d has the count %d, want %d", i, r[i].GetCount(), len(want))
+				}
+				checkRows(t, fmt.Sprintf("the SELECT at %d", i), r[i].GetRows().GetColumns(), r[i].GetRows().GetRows(), want)
+			}
+			for _, item := range []string{"statement INSERT", "statement SELECT", "statement CREATE TABLE"} {
+				t.Logf("covers %s", item)
+			}
+		},
+	})
+}
+
+// manyStatements is the number of the statements of the batch that shows
+// that a batch has no limit on the number of its statements. It is far more
+// than a batch of an application has.
+const manyStatements = 10000
+
+// A batch has no limit on the number of its statements: a batch of many
+// statements returns a result for each one, in the order sent.
+func TestABatchOfManyStatementsReturnsEachResult(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			steps := sqlSteps(createAccounts)
+			for i := range manyStatements {
+				steps = append(steps, &osmiav1.SqlStep{
+					Sql:    "INSERT INTO accounts VALUES (?, '" + markerSQLLiteral + "', NULL)",
+					Params: []*osmiav1.Value{int64Value(int64(i))},
+				})
+			}
+			steps = append(steps, &osmiav1.SqlStep{Sql: "SELECT * FROM accounts", Assert: countEq(manyStatements)})
+			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: steps})
+			if got.code != 0 || len(res.GetResults()) != len(steps) {
+				t.Fatalf("ExecuteTx of %d statements = %d results, %v, want %d results", len(steps), len(res.GetResults()), got.code, len(steps))
+			}
+			for i, r := range res.GetResults()[1 : len(steps)-1] {
+				if !proto.Equal(r, &osmiav1.StepResult{Count: 1}) {
+					t.Fatalf("the result of the INSERT at %d is %v, want the count 1 and no rows", i+1, r)
+				}
+			}
+			if n := res.GetResults()[len(steps)-1].GetCount(); n != manyStatements {
+				t.Errorf("the SELECT after the INSERTs counts %d rows, want %d", n, manyStatements)
+			}
+		},
+	})
+}
+
+// A batch that fails returns the error alone, with the number of the
+// statement that failed in stepIndex. It applies nothing: not the DDL, and
+// not the rows that its statements before the failure wrote.
+func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			setup := sqlSteps(createAccounts, "INSERT INTO accounts VALUES (?, ?, ?), (1, '"+markerSQLLiteral+"', ?)")
+			setup[1].Params = []*osmiav1.Value{int64Value(2), stringValue(markerParameter), boolValue(true), nullValue()}
+			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
+				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)
+			}
+			badValue := sqlSteps("SELECT * FROM accounts", "SELECT * FROM accounts", "INSERT INTO accounts VALUES (?, ?, ?)")
+			badValue[2].Params = []*osmiav1.Value{int64Value(4), {}, nullValue()}
+			for _, c := range []struct {
+				name   string
+				steps  []*osmiav1.SqlStep
+				code   connect.Code
+				reason string
+				step   string
+			}{
+				{
+					"a primary key that exists",
+					sqlSteps(
+						"CREATE TABLE others (id INT64, PRIMARY KEY (id))",
+						"INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)",
+						"SELECT * FROM accounts",
+						"INSERT INTO accounts VALUES (1, '"+markerSQLLiteral+"', NULL)",
+						"SELECT * FROM accounts",
+					),
+					connect.CodeAlreadyExists, "UNIQUE_VIOLATION", "3",
+				},
+				{"a syntax error", sqlSteps("INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELEC * FROM accounts"), connect.CodeInvalidArgument, "SQL_SYNTAX", "1"},
+				{"a missing table", sqlSteps("INSERT INTO accounts VALUES (3, '"+markerSQLLiteral+"', FALSE)", "SELECT * FROM missing"), connect.CodeNotFound, "OBJECT_NOT_FOUND", "1"},
+				{"a parameter with no value", badValue, connect.CodeInvalidArgument, "INVALID_REQUEST", "2"},
+			} {
+				got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: c.steps})
+				wantStepError(t, "ExecuteTx with "+c.name, got, c.code, c.reason, c.step)
+				if res != nil {
+					t.Errorf("ExecuteTx with %s returned the response %v, want the error alone", c.name, res)
+				}
+			}
+			checkQuery(t, "Query after the failed batches", cl)
+			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM others"})
+			wantError(t, "Query of the table that a failed batch created", got, connect.CodeNotFound, "OBJECT_NOT_FOUND", map[string]string{"objectType": "table", "objectName": "public.others"})
+			t.Logf("covers metadata stepIndex")
+		},
+	})
+}
+
+// largeMessages lets one combination at a time send and receive messages
+// near the limit of their size, so that the tests of the limits do not hold
+// several of them in memory at once.
+var largeMessages sync.Mutex
+
+// responseMaxBytes is the limit of the size of the response of ExecuteTx,
+// counted in the bytes of its Protobuf encoding.
+const responseMaxBytes = 64 << 20
+
+// The tables of the test of the response size: big has one row with a long
+// value, and small gets one row whose value makes the size of the response
+// exact.
+const (
+	createBig      = "CREATE TABLE big (id INT64, v STRING, PRIMARY KEY (id))"
+	createSmall    = "CREATE TABLE small (id INT64, v STRING, PRIMARY KEY (id))"
+	bigCopies      = 4
+	bigValueBytes  = responseMaxBytes/bigCopies - 1<<10
+	sizedPadLength = 1 << 9
+)
+
+// sizedResponse returns the request and its response, whose Protobuf
+// encoding has n bytes: the batch inserts a row into small, reads the row of
+// big bigCopies times, and reads small. big holds the row (1, big).
+func sizedResponse(t *testing.T, big string, n int) (*osmiav1.ExecuteTxRequest, *osmiav1.ExecuteTxResponse) {
+	t.Helper()
+	columns := []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "v", Type: "STRING"}}
+	result := func(v string) *osmiav1.StepResult {
+		return &osmiav1.StepResult{Count: 1, Rows: &osmiav1.ResultSet{
+			Columns: columns,
+			Rows:    []*osmiav1.Row{{Values: []*osmiav1.Value{int64Value(1), stringValue(v)}}},
+		}}
+	}
+	res := &osmiav1.ExecuteTxResponse{Results: []*osmiav1.StepResult{{Count: 1}}}
+	for range bigCopies {
+		res.Results = append(res.Results, result(big))
+	}
+	small := result("")
+	res.Results = append(res.Results, small)
+	pad := sizedPadLength
+	for size := 0; size != n; size = proto.Size(res) {
+		if size != 0 {
+			pad -= size - n
+		}
+		if pad < 0 {
+			t.Fatalf("no response of %d bytes: the row of small cannot lose %d bytes", n, size-n)
+		}
+		small.Rows.Rows[0].Values[1] = stringValue(strings.Repeat("s", pad))
+	}
+	steps := []*osmiav1.SqlStep{{Sql: "INSERT INTO small VALUES (1, ?)", Params: []*osmiav1.Value{small.Rows.Rows[0].Values[1]}}}
+	for range bigCopies {
+		steps = append(steps, &osmiav1.SqlStep{Sql: "SELECT * FROM big"})
+	}
+	steps = append(steps, &osmiav1.SqlStep{Sql: "SELECT * FROM small"})
+	return &osmiav1.ExecuteTxRequest{Statements: steps}, res
+}
+
+// A response of ExecuteTx whose Protobuf encoding has exactly 64 MiB comes
+// back. A batch whose response would have a byte more fails with
+// SIZE_LIMIT_EXCEEDED and limit=response, and applies nothing, on both entry
+// points, as both count the Protobuf encoding.
+func TestAResponseOverTheSizeLimitFails(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			largeMessages.Lock()
+			defer largeMessages.Unlock()
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			big := strings.Repeat("b", bigValueBytes)
+			setup := sqlSteps(createBig, createSmall, "INSERT INTO big VALUES (1, ?)")
+			setup[2].Params = []*osmiav1.Value{stringValue(big)}
+			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: setup}); got.code != 0 {
+				t.Fatalf("ExecuteTx of the setup = %v, want a response", got)
+			}
+
+			over, _ := sizedResponse(t, big, responseMaxBytes+1)
+			got := cl.executeTx(t, over)
+			wantError(t, "ExecuteTx with a response of a byte over the limit", got, connect.CodeResourceExhausted, "SIZE_LIMIT_EXCEEDED", map[string]string{"limit": "response"})
+			got, rows := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM small"})
+			if got.code != 0 || len(rows.GetRows()) != 0 {
+				t.Errorf("Query of small after the refused batch = %v with %d rows, want no row", got, len(rows.GetRows()))
+			}
+			t.Logf("covers metadata_value limit=response")
+			t.Logf("covers limit/over リクエストと応答（Query を除く）")
+
+			// The response of 64 MiB is not recorded: the comparison of the
+			// entry points would hold its JSON for each combination.
+			at, want := sizedResponse(t, big, responseMaxBytes)
+			res, err := cl.db.ExecuteTx(t.Context(), at)
+			if err != nil {
+				t.Fatalf("ExecuteTx with a response of %d bytes = %v, want the response", responseMaxBytes, err)
+			}
+			if n := proto.Size(res); n != responseMaxBytes || !proto.Equal(res, want) {
+				t.Errorf("ExecuteTx with a response of %d bytes returned a response of %d bytes that differs from the one wanted: %t", responseMaxBytes, n, !proto.Equal(res, want))
+			}
+			t.Logf("covers limit/at リクエストと応答（Query を除く）")
+		},
+	})
+}
