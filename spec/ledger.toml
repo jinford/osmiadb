@@ -595,6 +595,13 @@ text = 'ストレージ投影の2系統 | 参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ']
 kind = 'table_row'
+hash = 'fbc9d71c303e'
+text = 'Table / State 層の符号化 | 規範'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ']
+kind = 'table_row'
 hash = '9c899a2dbcce'
 text = 'ルーティング・公平スケジューラ・領域回収（GC） | 参考'
 
@@ -781,8 +788,8 @@ text = '位置づけ：参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'ストレージ投影の2系統']
 kind = 'table_row'
-hash = 'c2c62a04c35b'
-text = 'Table / State 層 | ソート済み KV へのエンコード。行は `{テナント ID}/table/{tid}/row/{pk} -> row_bytes`、索引は `{テナント ID}/table/{tid}/idx/{iid}/{vals}/{pk} -> ∅`。テナントなしのデータには専用の接頭辞を使う。 | テナント ID を先頭に置くことで 1 つのテナントのデータが連続して並び、テナント単位の削除や容量集計を範囲操作として実行できる。トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
+hash = '5032856a5138'
+text = 'Table / State 層 | ソート済み KV へのエンコード。キーの種類と形は、キーの種類にある。 | トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -790,6 +797,215 @@ section = ['内部アーキテクチャ', 'ストレージ投影の2系統']
 kind = 'table_row'
 hash = '64ec14604400'
 text = 'Stream 層 | Stream 別の追記専用セグメントファイル（`.seg`）＋ メタデータ | ペイロード本体はアプリヒープに展開せず、不透明なバイト列のまま OS ページキャッシュを活用して運ぶ（gRPC・TLS・フィルタリングと両立しない `sendfile` は使わない）。過去ログの大量読み取り時は `posix_fadvise(DONTNEED)` 等で OLTP キャッシュの汚染を防ぐ。セグメント単位の独立 RW ロックと同時 I/O 上限で、バックグラウンド I/O が OLTP を圧迫しないようにする。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化']
+kind = 'paragraph'
+hash = '19c00960ffa0'
+not_a_rule = 'label'
+text = 'Table / State 層の、キーと値の符号化を定める。符号化は、ディスク上のフォーマットの一部である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '0e4df3405ffc'
+text = 'Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '74ffaeff3fcc'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys', 'github.com/osmiadb/osmia/tools/defgen.TestAcceptsTagsThatBeginWithTheSameByte', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestKindOfFindsTheKindOfEachKey']
+text = 'どのタグも、他のタグの先頭の部分ではない。そのため、キーの種類は、キーの先頭のバイト列で決まる。利用者が選ぶ値は、タグの後にだけ現れるので、キーの種類を変えない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '3e85bfef73ca'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys', 'github.com/osmiadb/osmia/tools/defgen.TestGeneratesTheTagAndTheEndOfEachKind', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestKindOfFindsTheKindOfEachKey', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestTheEndOfAKindIsNoKeyOfTheKind']
+text = 'どのタグも、`ff` でないバイトを持つ。そのため、1 つの種類のキーの範囲には、上限のキーがある。1 つの種類のキーを読む走査と、消す範囲の削除は、上限を持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '8d75074fa35d'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
+text = '`tools/defgen` は、上の 2 つの規則を破る定義ファイルから、生成しない（定義ファイル）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '046b5f06bbcf'
+not_a_rule = 'reason'
+text = '理由：2 つの種類のキーが重なると、1 つの種類の走査が別の種類のキーを返し、範囲の削除が別の種類のキーを消す。エラーにはならない。重なりが一部の値でだけ起きる場合は、レビューでも見つけられない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'b218da512faf'
+text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '101d6789e7d4'
+later = 4
+text = 'テナント ID の符号化は、終わりの印で終わる。終わりの印は、テナント ID の中には現れない。そのため、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'fe33fb22709d'
+later = 4
+text = '`TENANT BY` を宣言していないテーブルのキーは、テナント ID の部分を持たない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '9f9bf95fe40a'
+text = 'キーは、テーブル、索引またはユニーク制約、テナント ID の順に絞れる。そのため、1 つのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタは、それぞれ 1 つの範囲である。1 つの索引のエントリと、1 つのユニーク制約のエントリも、それぞれ 1 つの範囲である。1 つのテーブルの行、1 つの索引のエントリ、1 つのユニーク制約のエントリのうち、1 つのテナントの分も、それぞれ 1 つの範囲である。テーブルへの操作が使う範囲の数は、カタログにあるテーブル、索引、ユニーク制約、`AUTO_INCREMENT` の列の数で決まり、テナントの数によらない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = 'cce0e18a134c'
+text = '`DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作成、ユニーク制約の追加、`FOR TENANT` のない `TRUNCATE TABLE`、テナント ID を指定していないトランザクションの走査、`system.table_tenants` の 1 行が、これに当たる。`DROP TABLE` は、そのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタの 4 つの範囲を消す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '07ac6f96a2dd'
+later = 4
+text = '`PURGE TENANT` は、`TENANT BY` を宣言したテーブルごとに、行、索引、ユニーク制約、`AUTO_INCREMENT` の列のそれぞれについて、そのテナントの範囲を 1 つ使う。冪等キーについては、そのテナントの範囲を 1 つ使う。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+kind = 'list_item'
+hash = '44278fb69063'
+not_a_rule = 'reason'
+text = '理由：テーブルの数は、スキーマで決まり、運用者が管理する。テナントの数は、データで決まり、上限がない。上限のない単位をキーの先頭に置くと、1 つのテーブルへの操作の費用が、データベースの全体のテナントの数に比例する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '5dff75adef25'
+later = 24
+text = 'キーの符号化には、版がある。テーブル、索引、ユニーク制約は、そのキーの符号化の版を、定義に持つ。版は、カタログの一部である。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = 'f221a355cb76'
+later = 24
+text = 'DB は、テーブルの行、索引のエントリ、ユニーク制約のエントリのキーを、そのテーブル、索引、ユニーク制約の定義が持つ版で読み書きする。リリースが変わっても、既存のテーブル、索引、ユニーク制約の版は変わらない。そのため、DB は、それらが持つ、すべての版を読み書きできる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '9d718607dc99'
+not_a_rule = 'reason'
+text = '理由：キーの符号化の不具合を直すと、すでにあるキーのバイト列が変わる。古い形のキーは、新しい形のキーと正しく並ばない。新しい形で探すと、古い形のキーは見つからない。索引を使った読み取りが、使わない読み取りより少ない行を返す。ユニーク制約は、重複を見逃す。どちらも、不変条件の TX-5 を破る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '45aafbf94064'
+later = 24
+text = '新しい版でキーを書くことは、フォーマットを変えることである。新しい版は、finalize の後に作るテーブル、索引、ユニーク制約から使う（アップグレード）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = '5c23fe947bed'
+later = 24
+text = '既存の索引とユニーク制約は、DDL のジョブで新しい版に移る。ジョブは、同じ定義の索引またはユニーク制約を新しい版で作り、成功したときに、古いものと入れ替える。入れ替えは、名前と定義を変えない。ジョブが失敗した場合と、強制終了した場合は、古いものが、古い版のまま残る（ジョブの種類）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+kind = 'list_item'
+hash = 'deebf800a87d'
+not_a_rule = 'reason'
+text = '理由：直す単位を、インスタンスの全体ではなく、1 つの索引またはユニーク制約にするためである。インスタンスに 1 つのフォーマットの版だけで直すと、すべてのテーブルのすべてのキーを、一度に変換することになる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
+kind = 'list_item'
+hash = 'd500275eebe6'
+later = 6
+text = '`DECIMAL` の値の符号化は、キーでも行でも、小数点以下の桁数が同じであれば、宣言した全体の桁数によらず同じである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
+kind = 'list_item'
+hash = 'dadc957cb938'
+not_a_rule = 'reason'
+text = '理由：`DECIMAL` の全体の桁数を広げる変更を、テーブルの大きさによらず、すぐ終わらせるためである（変更できるもの）。符号化が全体の桁数を持つと、この変更は、すべての行と索引のエントリの書き直しになる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'ca9af5335b8c'
+text = 'テーブル、列、索引、制約は、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'e5ea51aba482'
+not_a_rule = 'reason'
+text = '理由：行は、値を列の ID の下に持つ。削除した列の値は、すぐには消えず、領域を後で回収する。新しい列が同じ ID を受け取ると、古い値が、新しい列の値として現れる。型が違えば、古いバイト列を、新しい列の型で読む。索引、制約、テーブルの ID も、そのキーを回収するまでは、同じである。どの場合も、エラーにはならない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'dc83c106cc08'
+text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。テーブルの ID については、インスタンスが、テーブルに与えた最大の ID を持つ。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = 'fd5e1e3c05a6'
+not_a_rule = 'reason'
+text = '理由：次の ID を、使っている ID の最大に 1 を足して決めると、最後の列を削除した後に、その列の ID をもう一度与える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'テーブル、列、索引、制約の ID']
+kind = 'list_item'
+hash = '206b829cbb4e'
+text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1381,8 +1597,8 @@ text = 'Stream の回収とスナップショット： `Query` とトランザ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = 'cfbb6b66e862'
-text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
+hash = '31dd35bcb212'
+text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。キーと値の符号化の規則は、Table / State 層の符号化にある。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -9671,9 +9887,9 @@ text = '`osmia upgrade-check` で、新しいバイナリで移行できるか�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = 'f1ee3de73ad9'
+hash = 'd58be8f650a1'
 later = 24
-text = '使える機能のレベルはインスタンス全体で 1 つとする。すべてのテーブルと Stream が 1 本の WAL を共有してトランザクションを確定するため、オブジェクトごとに別バージョンは持たない。'
+text = '使える機能のレベルはインスタンス全体で 1 つとする。すべてのテーブルと Stream が 1 本の WAL を共有してトランザクションを確定するため、オブジェクトごとに別バージョンは持たない。キーの符号化の版は、これとは別に、テーブル、索引、ユニーク制約ごとに持つ（キーの符号化の版）。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -10156,8 +10372,8 @@ text = 'すぐ終わる | `Nullable` の列の追加、定数または `NOW()` �
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = '9c64dd494a57'
-text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する。参照されている列の規則は、参照されている列にある'
+hash = 'b4b9d65642b0'
+text = ' | 列の削除 | すぐに見えなくなる。領域は後で回収する。参照されている列の規則は、参照されている列にある。削除した列の ID の扱いは、テーブル、列、索引、制約の IDにある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -10177,8 +10393,8 @@ text = ' | `NULL` を許すように変える（`STRING` を `Nullable(STRING)` 
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
-hash = '2549a424fb43'
-text = ' | `DECIMAL` の桁を広げる（`DECIMAL(12, 2)` を `DECIMAL(18, 2)` にする） | 小数点以下の桁数は変えられない'
+hash = '77e780c149d5'
+text = ' | `DECIMAL` の桁を広げる（`DECIMAL(12, 2)` を `DECIMAL(18, 2)` にする） | 小数点以下の桁数は変えられない。行と索引を書き直さないための符号化の規則は、値の符号化にある'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -15938,8 +16154,8 @@ text = 'システムビューに見えるテナント | システムビューの
 file = 'docs/design/tenants.ja.md'
 section = ['テナント', 'テナントが関わる仕様']
 kind = 'table_row'
-hash = '84e181d7796b'
-text = 'キーの先頭にテナント ID を置く物理配置 | ストレージ投影の2系統'
+hash = '3ca235bed555'
+text = 'テナント ID をテーブルの後に置くキーの配置 | キーの種類'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'
@@ -16113,8 +16329,8 @@ text = '走査したキーの範囲は、索引で絞り込めば狭くなる。
 file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
-hash = 'b0c768b5533b'
-text = 'テナント ID を指定したトランザクションが `TENANT BY` を宣言したテーブルで読む範囲は、全件を走査しても、そのテナントの行の中に収まる。そのため、テナント ID が異なるトランザクションどうしは、`TENANT BY` を宣言したテーブルの読み書きでは競合しない（ストレージ投影の2系統）。'
+hash = '6136d0431dd9'
+text = 'テナント ID を指定したトランザクションが `TENANT BY` を宣言したテーブルで読む範囲は、全件を走査しても、索引で読んでも、そのテナントのキーの中に収まる。そのため、テナント ID が異なるトランザクションどうしは、`TENANT BY` を宣言したテーブルの読み書きでは競合しない（キーの種類）。'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'
