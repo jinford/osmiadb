@@ -86,6 +86,8 @@ jobs:
           exit "$status"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+      - name: Check the direction of the dependencies between the packages under internal
+        run: go run ./tools/archcheck
       # The cache of the linter is a part of the cache of this kind of job, so
       # the action of the linter keeps no cache of its own.
       - name: Lint

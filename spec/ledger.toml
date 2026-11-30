@@ -1694,43 +1694,127 @@ text = '`sdk/go` は独立した `go.mod` とし、利用者のアプリへサ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'b6228995c363'
-text = '`internal/` の依存方向は、次のとおりとする。`tools/archcheck` で強制する。'
+hash = 'bc4a06c3f7e1'
+text = '`internal/` の依存方向は、次の表のとおりとする。`tools/archcheck` は、`go list -deps` の結果をこの表と照合し、表に合わない依存があると失敗する。照合するのは、テストのファイルを除くコードである。通常のビルドと `osmiatest` のビルドの両方を照合する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'a98cca252a9c'
-text = '`server` / `cli` → `engine` / `backup` / `config` → `loglayer` / `statemachine` → `storage` → `types` / `vfs`'
+hash = '85140e19cb92'
+text = 'パッケージは、自分より番号の大きい層のパッケージだけを使う。同じ層のパッケージどうしは、互いに使わない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '46650ebfabbf'
-text = '`engine` は、`sql` と `cron` を使う。`sql` と `cron` は、`types` と `tzdata` を使う。'
+hash = 'fa3d0e9c7d60'
+text = '表のパッケージの下にあるパッケージ（例：`loglayer/wal`）は、そのパッケージと同じ層に属する。同じパッケージの下にあるパッケージどうしは、互いに使える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '694ee4d9d635'
-text = '`statemachine` は、`sql`、`engine`、`loglayer` を使わない。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。'
+hash = '0b69706e9c21'
+text = '層が「テスト」のパッケージは、テストのファイルからだけ使う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '8bb4d267c081'
-text = '`vfs`、`clock`、`dberr`、`logging`、`metrics`、`tzdata` は、どの層からも使える。これらは、`internal/` の他のパッケージを使わない。'
+hash = '4bb24125d6f8'
+text = '表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '81de19c04217'
-text = '`testctl` は、`osmiatest` のビルドタグを付けたファイルからだけ使う。'
+hash = 'cdae636e9044'
+text = '`statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
+hash = '7a6140fcab68'
+text = '番号が 8 以上の層のパッケージは、どの層からも使える。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'f9c5515338d1'
+text = '1 | `server`、`cli`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '871647c7d21d'
+text = '2 | `engine`、`backup`、`config`、`halt`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '7e8b3d3eccf6'
+text = '3 | `sql`、`cron`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '614075ef4041'
+text = '4 | `loglayer`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'fb33c774381c'
+text = '5 | `statemachine`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '5d1999f19097'
+text = '6 | `storage`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'b897d3e0d5dc'
+text = '7 | `types`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '7352ea5f8472'
+text = '8 | `dberr`、`logging`、`metrics`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '54e8f2a65735'
+text = '9 | `clock`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '3ca77d22a8a0'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`gen`'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'cbaa6ee74911'
+text = 'テスト | `testworkers`、`leakcheck`'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
