@@ -10,13 +10,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jinford/osmiadb/internal/loglayer"
 	"github.com/jinford/osmiadb/internal/loglayer/mem"
+	"github.com/jinford/osmiadb/internal/loglayer/wal"
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/vfs"
 )
 
 // logLayer is a Log Layer that the boundary tests run on.
@@ -34,7 +37,46 @@ type logLayer struct {
 var logLayers = []logLayer{{
 	name: "mem",
 	open: func(*testing.T) loglayer.Log { return mem.New() },
+}, {
+	name: "wal",
+	open: func(t *testing.T) loglayer.Log {
+		return openWAL(t, filepath.Join(t.TempDir(), "wal"))
+	},
+	restart: func(t *testing.T, l loglayer.Log) loglayer.Log {
+		dir, ok := walDirs.Load(l)
+		if !ok {
+			t.Fatalf("restart of a log layer that openWAL did not open")
+		}
+		if err := l.Close(); err != nil {
+			t.Fatalf("Close before the restart: %v", err)
+		}
+		next := openWAL(t, dir.(string))
+		t.Cleanup(func() {
+			if err := next.Close(); err != nil && !errors.Is(err, loglayer.ErrClosed) {
+				t.Errorf("Close after the restart: %v", err)
+			}
+		})
+		return next
+	},
 }}
+
+// walSegmentSize is the segment size of the WAL in the boundary tests. It is
+// small, so that the tests cross segments, and SaveSnapshot removes some.
+const walSegmentSize = 128
+
+// walDirs holds the directory of each WAL that openWAL opened.
+var walDirs sync.Map
+
+// openWAL opens the WAL in dir on the disk of the operating system.
+func openWAL(t *testing.T, dir string) loglayer.Log {
+	t.Helper()
+	l, err := wal.Open(vfs.OS{}, dir, wal.Options{SegmentSize: walSegmentSize})
+	if err != nil {
+		t.Fatalf("open the WAL in %s: %v", dir, err)
+	}
+	walDirs.Store(l, dir)
+	return l
+}
 
 // forEachLogLayer runs f on each Log Layer, in a subtest with the name of the
 // Log Layer.
