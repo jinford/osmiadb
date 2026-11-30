@@ -96,14 +96,20 @@ func (r *Recording) Crash(boundary int, c Crash) (*Mem, error) {
 	if boundary < 0 || boundary > len(ops) {
 		return nil, fmt.Errorf("boundary %d is not in the recording, which has the boundaries 0 to %d", boundary, len(ops))
 	}
-	ops = ops[:boundary]
+	return crashed(r.start, ops[:boundary], nextID, c)
+}
+
+// crashed returns the disk that a crash after the operations ops leaves, from
+// the disk start. The new disk gives the numbers from nextID to its new
+// nodes. Nothing changes start while crashed runs.
+func crashed(start *Mem, ops []Op, nextID uint64, c Crash) (*Mem, error) {
 	b := &rebuild{ops: ops, lastSync: map[uint64]int{}, nodes: map[uint64]*node{}, crash: c}
 	for i, op := range ops {
 		if op.Kind == OpSync || op.Kind == OpSyncDir {
 			b.lastSync[op.node] = i
 		}
 	}
-	disk := r.start.clone()
+	disk := start.clone()
 	disk.nextID = nextID
 	b.index(disk.root)
 	for i, op := range ops {
