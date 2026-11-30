@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jinford/osmiadb/internal/statemachine"
+	"github.com/jinford/osmiadb/internal/vfs"
 	"github.com/jinford/osmiadb/test/harness"
 )
 
@@ -45,7 +46,21 @@ type record struct {
 	m       *statemachine.Machine
 }
 
-func newRecord() *record { return &record{m: statemachine.New()} }
+// newRecord returns an empty record. Its Machine is on layers in memory, and
+// closes at the end of the test.
+func newRecord(t *testing.T) *record {
+	t.Helper()
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Start{})
+	if err != nil {
+		t.Fatalf("Open the state machine: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := m.Close(); err != nil {
+			t.Errorf("Close the state machine: %v", err)
+		}
+	})
+	return &record{m: m}
+}
 
 // op adds an operation to the history, and returns its index.
 func (r *record) op(o harness.Outcome, lsn statemachine.LSN, e statemachine.Entry) int {
@@ -71,8 +86,13 @@ func (r *record) commitOnly(t *testing.T, e statemachine.Entry) {
 	r.commits = append(r.commits, harness.Commit{LSN: statemachine.LSN(len(r.commits) + 1), Data: encode(t, e)})
 }
 
-func (r *record) state() harness.State {
-	return harness.State{LSN: r.m.AppliedLSN(), Digest: r.m.Digest()}
+func (r *record) state(t *testing.T) harness.State {
+	t.Helper()
+	d, err := r.m.Digest()
+	if err != nil {
+		t.Fatalf("Digest: %v", err)
+	}
+	return harness.State{LSN: r.m.AppliedLSN(), Digest: d}
 }
 
 // The entries of a history that keeps the invariants.
@@ -88,7 +108,7 @@ var (
 // of each outcome: A and E succeed, B fails, C has an unknown outcome and is
 // committed, and D has an unknown outcome and is not committed.
 func goodRecord(t *testing.T) *record {
-	r := newRecord()
+	r := newRecord(t)
 	r.op(harness.OK, 1, entryA)
 	r.op(harness.Fail, 0, entryB)
 	r.op(harness.Unknown, 2, entryC)
@@ -130,31 +150,31 @@ func checkHistory(t *testing.T, r *record, state harness.State) []harness.Violat
 
 func TestCheckHistoryPassesAHistoryThatKeepsTheInvariants(t *testing.T) {
 	r := goodRecord(t)
-	if vs := checkHistory(t, r, r.state()); len(vs) > 0 {
+	if vs := checkHistory(t, r, r.state(t)); len(vs) > 0 {
 		t.Errorf("CheckHistory found violations in a history that keeps the invariants: %v", vs)
 	}
 	// An operation whose outcome is unknown, and whose LSN Append did not
 	// return, can be committed.
-	r = newRecord()
+	r = newRecord(t)
 	r.op(harness.Unknown, 0, entryA)
 	r.commit(t, entryA)
-	if vs := checkHistory(t, r, r.state()); len(vs) > 0 {
+	if vs := checkHistory(t, r, r.state(t)); len(vs) > 0 {
 		t.Errorf("CheckHistory found violations in a commit of an operation whose outcome is unknown: %v", vs)
 	}
 }
 
 func TestCheckHistoryReportsALostEntryOfASucceededOperation(t *testing.T) {
-	r := newRecord()
+	r := newRecord(t)
 	r.op(harness.OK, 1, entryA)
 	r.op(harness.OK, 2, entryB)
 	r.commit(t, entryA)
-	wantViolations(t, checkHistory(t, r, r.state()), "operation 1 succeeded at LSN 2", "TX-1")
+	wantViolations(t, checkHistory(t, r, r.state(t)), "operation 1 succeeded at LSN 2", "TX-1")
 }
 
 func TestCheckHistoryReportsACommittedEntryOfAFailedOperation(t *testing.T) {
 	r := goodRecord(t)
 	r.commitOnly(t, entryB)
-	wantViolations(t, checkHistory(t, r, r.state()), "operation 1 failed", "TX-2")
+	wantViolations(t, checkHistory(t, r, r.state(t)), "operation 1 failed", "TX-2")
 }
 
 func TestCheckHistoryReportsAPartOfAnEntry(t *testing.T) {
@@ -168,69 +188,69 @@ func TestCheckHistoryReportsAPartOfAnEntry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// An operation whose outcome is unknown may be committed or
 			// not, and never in part.
-			r := newRecord()
+			r := newRecord(t)
 			r.op(harness.Unknown, 1, entryA)
 			r.commit(t, tc.part)
-			wantViolations(t, checkHistory(t, r, r.state()), "not the whole entry of any operation", "TX-2")
+			wantViolations(t, checkHistory(t, r, r.state(t)), "not the whole entry of any operation", "TX-2")
 		})
 	}
 }
 
 func TestCheckHistoryReportsAnEntryThatIsCommittedTwice(t *testing.T) {
-	r := newRecord()
+	r := newRecord(t)
 	r.op(harness.OK, 1, entryB)
 	r.commit(t, entryB)
 	r.commit(t, entryB)
-	wantViolations(t, checkHistory(t, r, r.state()), "committed twice", "TX-2")
+	wantViolations(t, checkHistory(t, r, r.state(t)), "committed twice", "TX-2")
 }
 
 func TestCheckHistoryReportsAnEntryAtAnotherLSN(t *testing.T) {
-	r := newRecord()
+	r := newRecord(t)
 	r.op(harness.OK, 1, entryB)
 	r.op(harness.OK, 2, entryD)
 	r.commitOnly(t, entryD)
 	r.commitOnly(t, entryB)
-	wantViolations(t, checkHistory(t, r, r.state()), "Append gave the entry of operation", "TX-1", "TX-1")
+	wantViolations(t, checkHistory(t, r, r.state(t)), "Append gave the entry of operation", "TX-1", "TX-1")
 }
 
 func TestCheckHistoryReportsBytesThatAreNotAnEntry(t *testing.T) {
-	r := newRecord()
+	r := newRecord(t)
 	r.op(harness.Unknown, 1, entryB)
 	r.commits = append(r.commits, harness.Commit{LSN: 1, Data: []byte{0xff, 0xff, 0xff}})
-	wantViolations(t, checkHistory(t, r, r.state()), "is not the entry of any operation", "TX-2")
+	wantViolations(t, checkHistory(t, r, r.state(t)), "is not the entry of any operation", "TX-2")
 }
 
 func TestCheckHistoryReportsAStateWithAPartOfAnEntry(t *testing.T) {
 	r := goodRecord(t)
 	// The state applied the entry of E without its events.
-	part := newRecord()
+	part := newRecord(t)
 	part.commit(t, entryA)
 	part.commit(t, entryC)
 	part.commit(t, statemachine.Entry{LeaderTime: entryE.LeaderTime, Effects: entryE.Effects[:1]})
-	wantViolations(t, checkHistory(t, r, part.state()), "state of no prefix of the committed entries", "TX-2")
+	wantViolations(t, checkHistory(t, r, part.state(t)), "state of no prefix of the committed entries", "TX-2")
 }
 
 func TestCheckHistoryReportsAStateThatLostCommittedEntries(t *testing.T) {
 	r := goodRecord(t)
-	before := newRecord()
+	before := newRecord(t)
 	before.commit(t, entryA)
-	wantViolations(t, checkHistory(t, r, before.state()), "the state of the entries up to LSN 1", "TX-1")
+	wantViolations(t, checkHistory(t, r, before.state(t)), "the state of the entries up to LSN 1", "TX-1")
 }
 
 func TestCheckHistoryFailsWhenTwoOperationsSendTheSameEntry(t *testing.T) {
-	r := newRecord()
+	r := newRecord(t)
 	r.op(harness.OK, 1, entryB)
 	r.op(harness.Unknown, 0, entryB)
 	r.commit(t, entryB)
-	if _, err := harness.CheckHistory(r.ops, r.commits, r.state()); err == nil {
+	if _, err := harness.CheckHistory(r.ops, r.commits, r.state(t)); err == nil {
 		t.Error("CheckHistory returned no error for two operations that send the same entry")
 	}
 }
 
 func TestCheckReplay(t *testing.T) {
 	r := goodRecord(t)
-	live := r.state()
-	other := newRecord()
+	live := r.state(t)
+	other := newRecord(t)
 	other.commit(t, entryA)
 	other.commit(t, entryC)
 	other.commit(t, entryD)
@@ -240,7 +260,7 @@ func TestCheckReplay(t *testing.T) {
 		want   []string
 	}{
 		{"the same state", harness.Replay{Path: harness.PathEmpty, State: live}, nil},
-		{"another digest at the same LSN", harness.Replay{Path: harness.PathEmpty, State: other.state()}, []string{"TX-1"}},
+		{"another digest at the same LSN", harness.Replay{Path: harness.PathEmpty, State: other.state(t)}, []string{"TX-1"}},
 		{"the same digest at another LSN", harness.Replay{Path: harness.PathEmpty, State: harness.State{LSN: live.LSN + 1, Digest: live.Digest}}, []string{"TX-1"}},
 		{"a replay that stopped", harness.Replay{Path: harness.PathEmpty, State: live, Error: "the entry at LSN 3 does not apply"}, []string{"TX-1"}},
 	} {
