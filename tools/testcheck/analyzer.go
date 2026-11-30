@@ -52,8 +52,21 @@ type allowance struct {
 	used bool
 }
 
+// helper is the function that runs the tests of a test binary, and checks
+// the goroutines that remain after them.
+const helper = "github.com/osmiadb/osmia/internal/leakcheck.Run"
+
+// module is the module whose test binaries run their tests through the
+// helper. The other modules of the repository cannot import its internal
+// packages without a dependency on the server.
+const module = "github.com/osmiadb/osmia"
+
 func run(pass *analysis.Pass) (any, error) {
 	insp := pass.ResultOf[inspect.Analyzer].(*inspector.Inspector)
+	if pass.Pkg.Name() == "main" && strings.HasSuffix(pass.Pkg.Path(), ".test") {
+		checkTestMain(pass)
+		return nil, nil
+	}
 	// The packages under test/ hold only test code.
 	suite := slices.Contains(strings.Split(pass.Pkg.Path(), "/"), "test")
 	allowed, err := allowances(pass)
@@ -107,6 +120,8 @@ func run(pass *analysis.Pass) (any, error) {
 			case isMethod(pass, n, "sync", "WaitGroup", "Go"):
 				// The method starts a goroutine, as a go statement does.
 				msg = noGoroutine
+			case isMethod(pass, n, "testing", "M", "Run"):
+				report(n, "test code runs the tests through "+helper+", because it checks that no goroutine remains after them")
 			}
 			if msg != "" && !inBubble(pass, stack) {
 				report(n, msg)
@@ -121,6 +136,34 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 	}
 	return nil, nil
+}
+
+// checkTestMain checks the generated main package of a test binary. It
+// reports a test binary without TestMain, because only TestMain can run the
+// tests through the helper. It reports at the first test of the binary.
+func checkTestMain(pass *analysis.Pass) {
+	if pass.Module != nil && pass.Module.Path != "" && pass.Module.Path != module {
+		return
+	}
+	at := token.NoPos
+	for _, f := range pass.Files {
+		for id, obj := range pass.TypesInfo.Uses {
+			fn, ok := obj.(*types.Func)
+			if !ok || fn.Pkg() == nil || fn.Pkg() == pass.Pkg || id.Pos() < f.Pos() || id.Pos() > f.End() {
+				continue
+			}
+			if fn.Name() == "TestMain" {
+				return
+			}
+			if strings.HasSuffix(pass.Fset.Position(fn.Pos()).Filename, "_test.go") && (at == token.NoPos || fn.Pos() < at) {
+				at = fn.Pos()
+			}
+		}
+	}
+	if at == token.NoPos && len(pass.Files) > 0 {
+		at = pass.Files[0].Package
+	}
+	pass.Reportf(at, "the tests of %s have no TestMain; write func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }, because %s checks that no goroutine remains after the tests", strings.TrimSuffix(pass.Pkg.Path(), ".test"), helper)
 }
 
 // allowances returns the comments of the package that begin with the

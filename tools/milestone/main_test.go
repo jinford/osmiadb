@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/osmiadb/osmia/internal/leakcheck"
 )
 
 // helperArg is the first argument that makes the test binary run as a command
@@ -24,7 +26,7 @@ const helperArg = "milestone-test-helper"
 // that passed.
 func TestMain(m *testing.M) {
 	if len(os.Args) < 2 || os.Args[1] != helperArg {
-		os.Exit(m.Run())
+		os.Exit(leakcheck.Run(m))
 	}
 	r, err := readTestResults(os.Args[len(os.Args)-1])
 	if err == nil {
