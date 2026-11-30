@@ -60,12 +60,28 @@ var fixtureItems = []struct {
 	{item("field", "QueryResponse.rows"), false},
 	{item("field", "Value.null", lists.Attr{Key: "oneof", Value: "kind"}), false},
 	{item("enum_value", "EmitMutation.OnConflict.ON_CONFLICT_IGNORE", lists.Attr{Key: "number", Value: "1"}), false},
-	{item("service", "DatabaseService"), true},       // the handler is registered
-	{item("message", "GetServerInfoRequest"), true},  // the request of an implemented RPC
-	{item("message", "GetServerInfoResponse"), true}, // the response of an implemented RPC
-	{item("message", "Value"), true},                 // the code makes one
-	{item("message", "QueryResponse"), false},        // the response of an RPC that is not implemented
-	{item("statement", "SELECT"), false},             // a kind that the check does not find in the code
+	{item("service", "DatabaseService"), true},              // the handler is registered
+	{item("message", "GetServerInfoRequest"), true},         // the request of an implemented RPC
+	{item("message", "GetServerInfoResponse"), true},        // the response of an implemented RPC
+	{item("message", "Value"), true},                        // the code makes one
+	{item("message", "QueryResponse"), false},               // the response of an RPC that is not implemented
+	{item("view", "system.server"), false},                  // a kind that the check does not find in the code
+	{item("statement", "SELECT"), false},                    // only the parser uses its kind
+	{item("statement", "INSERT"), false},                    // only the parser uses its kind
+	{item("statement", "DELETE"), true},                     // the type of its node
+	{item("statement", "DELETE FROM dead_letters()"), true}, // the type of its node, whose Kind method can return it
+	{item("statement", "DROP TABLE"), true},                 // the constant of its kind
+	{item("type", "BOOL"), true},
+	{item("type", "INT64"), false},                     // only the parser uses it
+	{item("type", "DECIMAL(p, s)"), false},             // nothing outside the parser uses it
+	{item("type", "Array(T)"), false},                  // nothing outside the parser uses it
+	{item("operator", "+"), true},                      // a constant
+	{item("operator", "-"), false},                     // only the parser uses it
+	{item("operator", "IS [NOT] DISTINCT FROM"), true}, // one of its two constants
+	{item("operator", "[NOT] IN"), true},               // the type of its node
+	{item("operator", "[NOT] LIKE"), false},            // only the parser uses it
+	{item("metadata_value", "limit=row"), true},        // a named constant in the same call as the field
+	{item("metadata_value", "limit=request"), false},   // the constant is not in the call that gets the field
 }
 
 func allFixtureItems() []lists.Item {
@@ -93,8 +109,8 @@ func TestLoadFindsTheItemsThatTheCodeUses(t *testing.T) {
 	if len(impl.Unimplemented) != 1 || !strings.Contains(impl.Unimplemented[0], filepath.Join("internal", "server", "server.go")) {
 		t.Errorf("Unimplemented = %q, want the one place in internal/server/server.go", impl.Unimplemented)
 	}
-	if impl.supported["statement"] || !impl.supported["rpc"] {
-		t.Errorf("supported = %v, want rpc and not statement", impl.supported)
+	if impl.supported["view"] || !impl.supported["rpc"] || !impl.supported["statement"] {
+		t.Errorf("supported = %v, want rpc and statement, and not view", impl.supported)
 	}
 	if impl.Module != "example.com/fx" {
 		t.Errorf("Module = %q, want example.com/fx", impl.Module)
@@ -171,6 +187,12 @@ func TestLoadReportsAnItemWithoutGeneratedIdentifier(t *testing.T) {
 		{item("rpc", "UnimplementedDatabaseService.Query"), "is not an interface"},
 		{item("grpc_code", "NOT_A_CODE"), "has no identifier NotACode"},
 		{item("field", "GetServerInfoResponse.state"), "has no field with the Protobuf name state"},
+		{item("statement", "NO SUCH"), `has no statement with the name "NO SUCH"`},
+		{item("type", "Nullable(T)"), `has no type with the name "NULLABLE"`},
+		{item("operator", "<=>"), `has no identifier of the parser for the operator "<=>"`},
+		{item("operator", "<"), "has no identifier OpLt"},
+		{item("metadata_value", "limit"), "is not <field>=<value>"},
+		{item("metadata_value", "noSuch=x"), "has no identifier MetadataNoSuch"},
 		{item("server_flag", "--in-memory"), ""},
 		{item("endpoint", "/no-such"), ""},
 	}
@@ -205,6 +227,20 @@ func TestLoadFailures(t *testing.T) {
 	writeFile(t, noModule, "go.mod", "go 1.27\n")
 	if _, err := Load(noModule, nil); err == nil || !strings.Contains(err.Error(), "has no module line") {
 		t.Errorf("Load of a go.mod without a module line returned %v, want an error about the module line", err)
+	}
+
+	noParser := t.TempDir()
+	writeFile(t, noParser, "go.mod", "module example.com/noparser\n\ngo 1.27\n")
+	writeFile(t, noParser, "cmd/a/main.go", "package main\n\nfunc main() {}\n")
+	writeFile(t, noParser, "internal/a/a.go", "package a\n")
+	impl, err := Load(noParser, []lists.Item{item("statement", "SELECT"), item("operator", "+")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []Key{{"statement", "SELECT"}, {"operator", "+"}} {
+		if got := impl.unresolved[k]; !strings.Contains(got, "the package example.com/noparser/internal/sql/syntax does not exist") {
+			t.Errorf("unresolved[%s] = %q, want an error about the missing parser", k, got)
+		}
 	}
 
 	broken := t.TempDir()

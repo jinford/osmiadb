@@ -23,4 +23,5 @@ var (
 	Internal       = Error{3}
 
 	MetadataObjectName = MetadataField{1}
+	MetadataLimit      = MetadataField{2}
 )
