@@ -4,7 +4,24 @@
 //
 // Usage:
 //
-//	go run ./tools/milestone <number>
+//	go run ./tools/milestone [-group <group>] [-results <directory>] <number>
+//
+// Each condition is in one group. Without -group, the command runs every
+// condition, and so decides whether the milestone is complete. With -group,
+// it runs only the conditions of that group. The groups can then run at the
+// same time, each on its own machine. The groups are:
+//
+//	static          the conditions that need no test
+//	test-release    the tests of the release build
+//	test-osmiatest  the tests of the test-only build
+//	check           the conditions that read the results of these tests
+//	completion      the completion run of the verification harness, and the
+//	                condition that reads its result
+//
+// -results names the directory of the results of the tests. A group that
+// runs tests writes its results to a file in the directory, and a later run
+// of another group reads them there. Without -results, the results go to a
+// temporary directory, which the command removes.
 package main
 
 import (
@@ -12,8 +29,10 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,15 +46,47 @@ import (
 // check passes when check passes on the results of the tests.
 type step struct {
 	name  string
+	group group
 	argv  []string
 	tests *tests
 	check func(*testResults) error
 }
 
+// readsResults reports whether the step reads the results of the tests.
+func (s step) readsResults() bool {
+	return s.check != nil || slices.ContainsFunc(s.argv, func(a string) bool { return strings.Contains(a, resultsArg) })
+}
+
+// group names a part of the steps that runs without the other parts. Only
+// the group of the checks needs something from other groups: the results of
+// the tests of the two builds.
+type group string
+
+// The groups. Each step is in one of them.
+const (
+	// groupStatic holds the steps that need no result of a test.
+	groupStatic group = "static"
+	// groupTestRelease holds the run of the tests of the release build.
+	groupTestRelease group = "test-release"
+	// groupTestOnly holds the run of the tests of the test-only build.
+	groupTestOnly group = "test-osmiatest"
+	// groupCheck holds the steps that read the results of the tests of the
+	// two builds.
+	groupCheck group = "check"
+	// groupCompletion holds the completion run of the verification harness,
+	// and the step that reads its result.
+	groupCompletion group = "completion"
+)
+
+// groups holds every group.
+var groups = []group{groupStatic, groupTestRelease, groupTestOnly, groupCheck, groupCompletion}
+
 // tests is one run of the tests of some packages. The run writes its results
-// to the end of the file of the results, as "go test -json" writes them. A
-// later step reads the file through resultsArg or check. When two steps run
-// the same test, the outcome of the later step counts.
+// to the file of its group in the directory of the results, as "go test
+// -json" writes them. A group has one run at most. A step with resultsArg or
+// check reads the results of every run, in the order of the runs in the
+// steps. When two runs have the same test, the outcome of the later run
+// counts.
 type tests struct {
 	// tags is the value of -tags. It is "" for the release build.
 	tags string
@@ -101,16 +152,16 @@ const (
 // also runs the conditions of every milestone before it.
 var steps = [][]step{
 	0: {
-		{name: "build the osmia binary", argv: []string{"go", "build", "-trimpath", "-o", "bin/osmia", "./cmd/osmia"}},
-		{name: "lint the Protobuf files", argv: []string{"go", "tool", "buf", "lint"}},
-		{name: "build the Protobuf files", argv: []string{"go", "tool", "buf", "build"}},
-		{name: "build the public Go code", argv: []string{"go", "build", "./api/go/..."}},
-		{name: "check the generated outputs", argv: []string{"go", "run", "./tools/defgen", "-check"}},
-		{name: "check the links of the documents", argv: []string{"go", "run", "./tools/doccheck"}},
-		{name: "extract the items of every list", argv: []string{"go", "run", "./tools/specaudit", "lists"}},
-		{name: "check the rule ledger", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}},
-		{name: "check the list items against the implementation", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "0"}},
-		{name: "run the tests", tests: &tests{packages: everyPackage}},
+		{name: "build the osmia binary", group: groupStatic, argv: []string{"go", "build", "-trimpath", "-o", "bin/osmia", "./cmd/osmia"}},
+		{name: "lint the Protobuf files", group: groupStatic, argv: []string{"go", "tool", "buf", "lint"}},
+		{name: "build the Protobuf files", group: groupStatic, argv: []string{"go", "tool", "buf", "build"}},
+		{name: "build the public Go code", group: groupStatic, argv: []string{"go", "build", "./api/go/..."}},
+		{name: "check the generated outputs", group: groupStatic, argv: []string{"go", "run", "./tools/defgen", "-check"}},
+		{name: "check the links of the documents", group: groupStatic, argv: []string{"go", "run", "./tools/doccheck"}},
+		{name: "extract the items of every list", group: groupStatic, argv: []string{"go", "run", "./tools/specaudit", "lists"}},
+		{name: "check the rule ledger", group: groupStatic, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}},
+		{name: "check the list items against the implementation", group: groupStatic, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "0"}},
+		{name: "run the tests", group: groupTestRelease, tests: &tests{packages: everyPackage}},
 	},
 	1: {
 		// The rule ledger names the conformance tests and other tests of
@@ -121,41 +172,41 @@ var steps = [][]step{
 		// faults through the ports of the test-only build, so the results
 		// hold the tests of that build too. Where a test runs in both
 		// builds, the outcome of the test-only build counts.
-		{name: "run the tests of the test-only build", tests: &tests{tags: testOnlyTag, packages: taggedPackages}},
-		{name: "check the rule ledger with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "1", "-test-results", resultsArg}},
-		{name: "check the list items with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "1", "-test-results", resultsArg}},
+		{name: "run the tests of the test-only build", group: groupTestOnly, tests: &tests{tags: testOnlyTag, packages: taggedPackages}},
+		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "1", "-test-results", resultsArg}},
+		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "1", "-test-results", resultsArg}},
 		// The scale check: the number of log lines at info or higher does not
 		// grow with the number of requests, and an idle server repeats no line.
-		{name: "check the scale", check: passed(conformancePackage, "TestScaleLogLinesDoNotGrowWithRequests", "TestScaleIdleServerDoesNotRepeatLogLines")},
+		{name: "check the scale", group: groupCheck, check: passed(conformancePackage, "TestScaleLogLinesDoNotGrowWithRequests", "TestScaleIdleServerDoesNotRepeatLogLines")},
 		// The output check of EL-1, EL-2, and EL-4 is a conformance test that
 		// runs after every other conformance test, on the output of all of
 		// them.
-		{name: "check the output of every test", check: passed(conformancePackage, "TestOutputCheckOfEveryTest")},
+		{name: "check the output of every test", group: groupCheck, check: passed(conformancePackage, "TestOutputCheckOfEveryTest")},
 	},
 	2: {
-		{name: "check the rule ledger with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "2", "-test-results", resultsArg}},
-		{name: "check the list items with the results of the tests", argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "2", "-test-results", resultsArg}},
-		{name: "check that the boundary tests pass on both Log Layers", check: passedOnEach(boundaryPackage, "mem", "wal")},
+		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "2", "-test-results", resultsArg}},
+		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "2", "-test-results", resultsArg}},
+		{name: "check that the boundary tests pass on both Log Layers", group: groupCheck, check: passedOnEach(boundaryPackage, "mem", "wal")},
 		// The stops at every boundary of the writes and the syncs of a fixed
 		// scenario. Each entry of the scenario has a table difference, and
 		// some have events. Every stop keeps each committed entry (TX-1),
 		// and keeps each entry whole or not at all (TX-2).
-		{name: "check TX-1 and TX-2 per entry at every point of a stop", check: passed(recoveryPackage, "TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint")},
-		{name: "check that the WAL keeps its committed entries at every point of a stop", check: passed(walPackage, "TestRecoversFromACrashAtEveryBoundary")},
+		{name: "check TX-1 and TX-2 per entry at every point of a stop", group: groupCheck, check: passed(recoveryPackage, "TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint")},
+		{name: "check that the WAL keeps its committed entries at every point of a stop", group: groupCheck, check: passed(walPackage, "TestRecoversFromACrashAtEveryBoundary")},
 		// The stop check of EL-3, after a failed write and after corrupted
 		// data. One of the tests checks a torn tail, which is not
 		// corrupted data.
-		{name: "run the stop check", check: passed(harnessPackage, "TestStopCheckOnCorruptedData", "TestStopCheckDoesNotStopOnATornTail", "TestStopCheckOnFaultsOfTheDisk", "TestStopCheckOnFaultsOfTheStorageLayers")},
+		{name: "run the stop check", group: groupCheck, check: passed(harnessPackage, "TestStopCheckOnCorruptedData", "TestStopCheckDoesNotStopOnATornTail", "TestStopCheckOnFaultsOfTheDisk", "TestStopCheckOnFaultsOfTheStorageLayers")},
 		// The replay check: the state from the empty state and from a
 		// snapshot has the state digest of the run.
-		{name: "run the replay check", check: passed(harnessPackage, "TestShortRun", "TestRunReplaysFromASnapshot")},
-		{name: "check that the State Machine recovers from the snapshot and the WAL", check: passed(recoveryPackage, "TestRecoversFromTheSnapshotAndTheWAL")},
-		{name: "check that the leader time does not go back across a clock that goes back and a restart (TX-7)", check: passed(leaderTimePackage, "TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts")},
-		{name: "check that a build skips a field of the encoding that it does not know and builds the same state", check: passed(stateMachinePackage, "TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState")},
+		{name: "run the replay check", group: groupCheck, check: passed(harnessPackage, "TestShortRun", "TestRunReplaysFromASnapshot")},
+		{name: "check that the State Machine recovers from the snapshot and the WAL", group: groupCheck, check: passed(recoveryPackage, "TestRecoversFromTheSnapshotAndTheWAL")},
+		{name: "check that the leader time does not go back across a clock that goes back and a restart (TX-7)", group: groupCheck, check: passed(leaderTimePackage, "TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts")},
+		{name: "check that a build skips a field of the encoding that it does not know and builds the same state", group: groupCheck, check: passed(stateMachinePackage, "TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState")},
 		// The check of the verification harness itself: with a defect of the
 		// test-only build that breaks one invariant, the harness reports a
 		// violation of that invariant under the load of the completion run.
-		{name: "check that the verification harness reports a defect of each invariant", check: passed(harnessPackage,
+		{name: "check that the verification harness reports a defect of each invariant", group: groupCheck, check: passed(harnessPackage,
 			"TestRunFaultsReportsACommitWithoutFsync",       // TX-1
 			"TestRunFaultsReportsEventsWithoutTableChanges", // TX-2
 			"TestRunFaultsReportsALeaderTimeThatGoesBack",   // TX-7
@@ -167,13 +218,13 @@ var steps = [][]step{
 		// checkers find no violation and that every scene happened at least
 		// once. Without the flag, the test is skipped. A skip of the test, or
 		// a run without it, fails the next step.
-		{name: "run the completion run of the verification harness", tests: &tests{
+		{name: "run the completion run of the verification harness", group: groupCompletion, tests: &tests{
 			tags:     testOnlyTag,
 			packages: []string{"./test/harness"},
 			flags:    []string{"-timeout", "0", "-run", "^TestCompletionRun$"},
 			args:     []string{"-completion"},
 		}},
-		{name: "check that the completion run passed", check: passed(harnessPackage, "TestCompletionRun")},
+		{name: "check that the completion run passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
 
@@ -186,55 +237,175 @@ func main() {
 	}
 }
 
+// usage is the message for arguments that the command does not take.
+const usage = "usage: go run ./tools/milestone [-group <group>] [-results <directory>] <number>"
+
 func run(args []string) (err error) {
-	if len(args) != 1 {
-		return errors.New("usage: go run ./tools/milestone <number>")
+	flags := flag.NewFlagSet("milestone", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	groupName := flags.String("group", "", "")
+	results := flags.String("results", "", "")
+	if err := flags.Parse(args); err != nil || flags.NArg() != 1 {
+		return errors.New(usage)
 	}
-	n, err := strconv.Atoi(args[0])
+	n, err := strconv.Atoi(flags.Arg(0))
 	if err != nil || n < 0 || n >= len(steps) {
-		return fmt.Errorf("milestone %q has no completion conditions; the known milestones are 0 to %d", args[0], len(steps)-1)
+		return fmt.Errorf("milestone %q has no completion conditions; the known milestones are 0 to %d", flags.Arg(0), len(steps)-1)
 	}
-	if err := requireCleanTree("before the first condition"); err != nil {
-		return err
+	g := group(*groupName)
+	if g != "" && !slices.Contains(groups, g) {
+		return fmt.Errorf("%q is not a group of completion conditions; the groups are %v", *groupName, groups)
 	}
-	// The results are outside the working tree, so that they do not make it
-	// unclean.
-	dir, err := os.MkdirTemp("", "osmia-milestone-")
+	// The files that the command makes are outside the working tree, so that
+	// they do not make it unclean.
+	scratch, err := os.MkdirTemp("", "osmia-milestone-")
 	if err != nil {
-		return fmt.Errorf("make a directory for the results of the tests: %w", err)
+		return fmt.Errorf("make a directory for the files of the run: %w", err)
 	}
 	defer func() {
-		if rerr := os.RemoveAll(dir); rerr != nil {
-			err = errors.Join(err, fmt.Errorf("remove %s: %w", dir, rerr))
+		if rerr := os.RemoveAll(scratch); rerr != nil {
+			err = errors.Join(err, fmt.Errorf("remove %s: %w", scratch, rerr))
 		}
 	}()
-	results := filepath.Join(dir, "tests.json")
-	for m := 0; m <= n; m++ {
-		for _, s := range steps[m] {
-			if err := runStep(m, s, results); err != nil {
-				return err
-			}
-			if err := requireCleanTree("after " + strconv.Quote(s.name)); err != nil {
-				return err
-			}
-		}
+	if *results == "" {
+		*results = filepath.Join(scratch, "results")
 	}
-	_, err = fmt.Fprintf(os.Stderr, "milestone: every completion condition of milestones 0 to %d passed\n", n)
+	if err := os.MkdirAll(*results, 0o755); err != nil {
+		return fmt.Errorf("make the directory of the results of the tests: %w", err)
+	}
+	r := &runner{steps: steps, results: *results, scratch: scratch, clean: requireCleanTree, stdout: os.Stdout, stderr: os.Stderr}
+	ran, err := r.run(n, g)
+	if err != nil {
+		return err
+	}
+	switch {
+	case g == "":
+		_, err = fmt.Fprintf(os.Stderr, "milestone: every completion condition of milestones 0 to %d passed\n", n)
+	case ran == 0:
+		_, err = fmt.Fprintf(os.Stderr, "milestone: the group %s has no completion condition in milestones 0 to %d\n", g, n)
+	default:
+		_, err = fmt.Fprintf(os.Stderr, "milestone: every completion condition of the group %s of milestones 0 to %d passed\n", g, n)
+	}
 	return err
 }
 
-// runStep runs the step s of milestone m. results is the path of the file of
-// the results of the tests.
-func runStep(m int, s step, results string) error {
-	if _, err := fmt.Fprintf(os.Stderr, "milestone %d: %s\n", m, s.name); err != nil {
+// runner runs the steps of a table.
+type runner struct {
+	steps [][]step
+	// results is the directory of the results of the tests. The run of the
+	// tests of a group writes the file of the group there.
+	results string
+	// scratch is a directory for the file that gathers the results for one
+	// step.
+	scratch string
+	// clean returns an error when the working tree is not clean. when says
+	// at which point of the run, for the message.
+	clean func(when string) error
+	// stdout and stderr get the output of the commands of the steps. stderr
+	// also gets the name of each step.
+	stdout, stderr io.Writer
+}
+
+// run runs the steps of milestones 0 to n, in their order: the steps of the
+// group g, or every step when g is "". It returns the number of steps that
+// passed.
+func (r *runner) run(n int, g group) (int, error) {
+	if err := r.clean("before the first condition"); err != nil {
+		return 0, err
+	}
+	if g == "" {
+		// A run of every step reads only the results of its own runs of
+		// the tests.
+		for _, tg := range groups {
+			if err := os.Remove(r.resultsFile(tg)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return 0, fmt.Errorf("remove the results of an earlier run: %w", err)
+			}
+		}
+	}
+	ran := 0
+	for m := 0; m <= n; m++ {
+		for _, s := range r.steps[m] {
+			if g != "" && s.group != g {
+				continue
+			}
+			if err := r.runStep(m, s); err != nil {
+				return ran, err
+			}
+			ran++
+			if err := r.clean("after " + strconv.Quote(s.name)); err != nil {
+				return ran, err
+			}
+		}
+	}
+	return ran, nil
+}
+
+// resultsFile returns the path of the file that holds the results of the run
+// of the tests of the group g.
+func (r *runner) resultsFile(g group) string {
+	return filepath.Join(r.results, string(g)+".json")
+}
+
+// gather writes the results of every run of the tests to one file, in the
+// order of the runs in the steps, and returns its path. It leaves out a run
+// that has no results in the directory of the results. It fails when no run
+// has results.
+func (r *runner) gather() (_ string, err error) {
+	path := filepath.Join(r.scratch, "tests.json")
+	out, err := os.Create(path)
+	if err != nil {
+		return "", fmt.Errorf("gather the results of the tests: %w", err)
+	}
+	defer func() {
+		if cerr := out.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("gather the results of the tests: %w", cerr))
+		}
+	}()
+	found := false
+	for _, ss := range r.steps {
+		for _, s := range ss {
+			if s.tests == nil {
+				continue
+			}
+			b, err := os.ReadFile(r.resultsFile(s.group))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err == nil {
+				_, err = out.Write(b)
+			}
+			if err != nil {
+				return "", fmt.Errorf("gather the results of the tests: %w", err)
+			}
+			found = true
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("the directory %s has no results of the tests; run the groups of the tests with -results and the same directory first", r.results)
+	}
+	return path, nil
+}
+
+// runStep runs the step s of milestone m.
+func (r *runner) runStep(m int, s step) error {
+	if _, err := fmt.Fprintf(r.stderr, "milestone %d: %s\n", m, s.name); err != nil {
 		return err
 	}
+	// gathered is the path of the file with the results of the tests, for a
+	// step that reads them.
+	var gathered string
+	if s.readsResults() {
+		var err error
+		if gathered, err = r.gather(); err != nil {
+			return fmt.Errorf("milestone %d condition %q: %w", m, s.name, err)
+		}
+	}
 	if s.check != nil {
-		r, err := readTestResults(results)
+		res, err := readTestResults(gathered)
 		if err != nil {
 			return fmt.Errorf("milestone %d condition %q: %w", m, s.name, err)
 		}
-		if err := s.check(r); err != nil {
+		if err := s.check(res); err != nil {
 			return fmt.Errorf("milestone %d condition %q failed: %w", m, s.name, err)
 		}
 		return nil
@@ -244,17 +415,17 @@ func runStep(m int, s step, results string) error {
 		argv = s.tests.argv()
 	} else {
 		for _, a := range s.argv {
-			argv = append(argv, strings.ReplaceAll(a, resultsArg, results))
+			argv = append(argv, strings.ReplaceAll(a, resultsArg, gathered))
 		}
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	cmd.Stdout = r.stdout
+	cmd.Stderr = r.stderr
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	var f *os.File
 	if s.tests != nil {
 		var err error
-		if f, err = os.OpenFile(results, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
+		if f, err = os.OpenFile(r.resultsFile(s.group), os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0o600); err != nil {
 			return fmt.Errorf("milestone %d condition %q: open the file of the results: %w", m, s.name, err)
 		}
 		cmd.Stdout = f
@@ -267,7 +438,7 @@ func runStep(m int, s step, results string) error {
 	}
 	if err != nil {
 		if s.tests != nil {
-			return fmt.Errorf("milestone %d condition %q failed: %w%s", m, s.name, err, failedTests(results))
+			return fmt.Errorf("milestone %d condition %q failed: %w%s", m, s.name, err, failedTests(r.resultsFile(s.group)))
 		}
 		return fmt.Errorf("milestone %d condition %q failed: %w", m, s.name, err)
 	}
