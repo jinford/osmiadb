@@ -3094,9 +3094,9 @@ text = '回復できない異常は、隠さず止める（明示的であり、
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
-hash = 'fd9b39ff0d51'
+hash = 'ea6a705d0ac9'
 later = 2
-text = '確定済みのデータを、正しく読めなかった。チェックサムの不一致と、読み取りの I/O エラーである | `data_corrupted` | 同じ場所を読むと、また止まる。復旧が要る（止まり続けるときの復旧）'
+text = '確定済みのデータを、正しく読めなかった。チェックサムの不一致、読み取りの I/O エラー、知らない種類の効果（アップグレード）である | `data_corrupted` | 同じ場所を読むと、また止まる。復旧が要る（止まり続けるときの復旧）'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -8841,6 +8841,20 @@ kind = 'list_item'
 hash = 'cc52adbbf0be'
 test = ['github.com/jinford/osmiadb/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState']
 text = 'フォーマットを変えるリリース自体を減らすため、WAL・スナップショット・KV の符号化は、後から項目を足しても古いバイナリが読み飛ばせる前方互換な形式とする。項目追加程度の変更ではフォーマットの切り替えも finalize も要らない。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = 'cade8f79fafa'
+text = '古いバイナリが読み飛ばしてよいのは、State Machine が書く状態を変えない項目だけである。状態を変える項目（新しい種類の効果など）を足すことは、フォーマットを変えることであり、finalize するまで書かない。同じ WAL から、バイナリの版によって違う状態ができるのを防ぐためである（不変条件の OP-3）。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'バージョンとアップグレード', 'アップグレード']
+kind = 'list_item'
+hash = '5e965c146ecb'
+text = '古いバイナリは、知らない種類の効果を読んだ場合、データの破損として止まる（プロセスを止める場合）。扱えるより新しいフォーマットのデータディレクトリでは、起動しない。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -15189,6 +15203,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '614c494abf95'
+invariant = 'TX-7'
 text = '各トランザクションは、コミットした時点の時刻（コミット時刻）も持つ。コミット時刻は、コミット順に並べたとき、前のトランザクションより早くならない。'
 
 [[item]]

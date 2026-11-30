@@ -1,0 +1,207 @@
+package harness
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/jinford/osmiadb/internal/clock"
+	"github.com/jinford/osmiadb/internal/loglayer"
+	"github.com/jinford/osmiadb/internal/statemachine"
+)
+
+// load is the load of a run: the operations of each worker. The seed decides
+// it.
+type load struct {
+	workers [][]plannedOp
+}
+
+// plannedOp is one operation that a worker runs.
+type plannedOp struct {
+	// effects are the effects of the entry. The position of each
+	// StreamAppend is 0. The leader gives the positions.
+	effects []statemachine.Effect
+	// cancel says that the worker cancels the request before Append.
+	cancel bool
+	// noWait says that the worker does not wait for the commit, so the
+	// outcome of the operation is unknown to it.
+	noWait bool
+	// yield says that the worker lets the other workers run after Append,
+	// so that their operations start while this one waits.
+	yield bool
+}
+
+// newLoad returns the load that seed decides. Each value and each event names
+// the worker, the operation, and the effect, so that no two operations send
+// the same entry. Each entry starts with a TablePut or a StreamAppend, which
+// holds such a value.
+func newLoad(seed Seed) load {
+	shape := seed.Rand(streamShape)
+	workers := 2 + shape.IntN(5)
+	opsPerWorker := 10 + shape.IntN(31)
+	keys := 4 + shape.IntN(13)
+	streams := 1 + shape.IntN(3)
+	l := load{workers: make([][]plannedOp, workers)}
+	for w := range workers {
+		rng := seed.Rand(streamWorker + uint64(w))
+		ops := make([]plannedOp, opsPerWorker)
+		for i := range ops {
+			n := 1 + rng.IntN(5)
+			op := plannedOp{
+				effects: make([]statemachine.Effect, n),
+				cancel:  rng.IntN(100) < 4,
+				noWait:  rng.IntN(100) < 6,
+				yield:   rng.IntN(100) < 50,
+			}
+			for j := range n {
+				name := fmt.Sprintf("w%d.%d.%d", w, i, j)
+				key := []byte(fmt.Sprintf("k%02d", rng.IntN(keys)))
+				switch k := rng.IntN(100); {
+				case j == 0 && k < 50, j > 0 && k < 45:
+					op.effects[j] = statemachine.TablePut{Key: key, Value: []byte(name)}
+				case j > 0 && k < 65:
+					op.effects[j] = statemachine.TableDelete{Key: key}
+				default:
+					events := make([][]byte, 1+rng.IntN(3))
+					for e := range events {
+						events[e] = []byte(fmt.Sprintf("%s.e%d", name, e))
+					}
+					op.effects[j] = statemachine.StreamAppend{Stream: statemachine.StreamID(1 + rng.IntN(streams)), Events: events}
+				}
+			}
+			ops[i] = op
+		}
+		l.workers[w] = ops
+	}
+	return l
+}
+
+// clockStart is the time at which the clock of every run starts.
+var clockStart = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// seedClock is the clock of the leader of a run. It starts at clockStart.
+// Each reading moves it forward by 0 to 2 milliseconds, by the seed. So its
+// times depend only on the seed and on the number of readings.
+type seedClock struct {
+	mu  sync.Mutex
+	now time.Time
+	rng *rand.Rand
+}
+
+var _ clock.Clock = (*seedClock)(nil)
+
+func newSeedClock(seed Seed) *seedClock {
+	return &seedClock{now: clockStart, rng: seed.Rand(streamClock)}
+}
+
+// Now returns the time, and then moves the clock.
+func (c *seedClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := c.now
+	c.now = c.now.Add(time.Duration(c.rng.IntN(3)) * time.Millisecond)
+	return t
+}
+
+// leader stands in for the Client / Leader layer. It gives each entry its
+// leader time and the positions of its stream appends, records the start of
+// the operation, and appends the entry, all under one lock. So the order of
+// the LSNs is the order of the leader times, of the positions, and of the
+// starts in the history.
+type leader struct {
+	log     loglayer.Log
+	clock   clock.Clock
+	history *recorder
+
+	mu sync.Mutex
+	// last is the leader time of the last entry that Append took.
+	last time.Time
+	// lengths holds the number of events of each stream in the entries
+	// that Append took.
+	lengths map[statemachine.StreamID]uint64
+}
+
+func newLeader(l loglayer.Log, c clock.Clock, h *recorder) *leader {
+	return &leader{log: l, clock: c, history: h, lengths: map[statemachine.StreamID]uint64{}}
+}
+
+// appendEntry makes the entry of the effects, records the start of the
+// operation of worker, and appends the entry. It returns the number of the
+// operation, and what Append returned. It returns an error in err only when
+// it cannot make or record the entry, which is a defect in the harness.
+func (ld *leader) appendEntry(ctx context.Context, worker int, effects []statemachine.Effect) (op int, lsn statemachine.LSN, appendErr, err error) {
+	ld.mu.Lock()
+	defer ld.mu.Unlock()
+	t := ld.clock.Now()
+	if t.Before(ld.last) {
+		t = ld.last
+	}
+	e := statemachine.Entry{LeaderTime: t, Effects: make([]statemachine.Effect, len(effects))}
+	// lengths holds the lengths of the streams that this entry appends to.
+	lengths := map[statemachine.StreamID]uint64{}
+	for i, eff := range effects {
+		a, ok := eff.(statemachine.StreamAppend)
+		if !ok {
+			e.Effects[i] = eff
+			continue
+		}
+		n, ok := lengths[a.Stream]
+		if !ok {
+			n = ld.lengths[a.Stream]
+		}
+		a.Position = n
+		lengths[a.Stream] = n + uint64(len(a.Events))
+		e.Effects[i] = a
+	}
+	data, err := statemachine.EncodeEntry(e)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("worker %d: %w", worker, err)
+	}
+	op, err = ld.history.start(worker, e)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("worker %d: record the start of an operation: %w", worker, err)
+	}
+	lsn, appendErr = ld.log.Append(ctx, data)
+	if appendErr != nil {
+		return op, 0, appendErr, nil
+	}
+	ld.last = t
+	for s, n := range lengths {
+		ld.lengths[s] = n
+	}
+	return op, lsn, nil, nil
+}
+
+// runWorker runs the operations of worker w, and records the end of each.
+func runWorker(ctx context.Context, ld *leader, w int, ops []plannedOp) error {
+	for _, p := range ops {
+		opCtx := ctx
+		if p.cancel {
+			c, cancel := context.WithCancel(ctx)
+			cancel()
+			opCtx = c
+		}
+		op, lsn, appendErr, err := ld.appendEntry(opCtx, w, p.effects)
+		if p.yield {
+			runtime.Gosched()
+		}
+		switch {
+		case err != nil:
+			return err
+		case appendErr != nil:
+			ld.history.end(op, w, Fail, 0, appendErr)
+		case p.noWait:
+			ld.history.end(op, w, Unknown, lsn, errNoWait)
+		default:
+			if err := ld.log.WaitCommitted(opCtx, lsn); err != nil {
+				ld.history.end(op, w, Unknown, lsn, err)
+			} else {
+				ld.history.end(op, w, OK, lsn, nil)
+			}
+		}
+	}
+	return nil
+}
