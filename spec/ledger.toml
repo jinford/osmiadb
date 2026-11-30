@@ -11097,6 +11097,41 @@ text = '句に書く値は式であり、型の規則に従う。文字列リテ
 
 [[item]]
 file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = '8cc254e966f2'
+text = '`ORDER BY` のない文が返す行の順序は、決めない。同じ文でも、索引を足すと順序が変わることがある。主キーの順のような順序を決めると、索引を使うたびに並べ替えが要るためである。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = 'e39068d952fc'
+text = '`ORDER BY` のキーが等しい行どうしの順序も、決めない。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = '9e29754eff94'
+text = '`LIMIT` は、`ORDER BY` がなくても書ける。返す行の集合は、決めない。行があるかどうかを確かめる場合や、どれでもよい N 行を読む場合に使う。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = '9a02129e1da1'
+text = '`OFFSET` は、`ORDER BY` がなければ書けない。書いた場合はエラー（`INVALID_REQUEST`）とする。順序のない `OFFSET` では、次のページが前のページの行を返したり、行を飛ばしたりするため、正しい使い方がない。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = 'bed6cf684627'
+text = '広く定着した形との違い（広く定着した標準に従う）： 多くの DB は、`ORDER BY` のない `OFFSET` を受け付ける。OsmiaDB は受け付けない。誤った使い方を、テストでは見えず、データが増えたり索引を足したりした後に初めて現れる誤りにしないためである（誤用できない構造にする）。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
 section = ['SQL', '`EXPLAIN`']
 kind = 'paragraph'
 hash = 'f7203240eef1'
@@ -12268,8 +12303,8 @@ text = 'テナント ID を指定したトランザクションでは、その�
 file = 'docs/design/streams.ja.md'
 section = ['Stream', 'Stream を読む']
 kind = 'list_item'
-hash = '0a3f974e5c4f'
-text = '並び順は保証しない。順番に読むときは `ORDER BY seq` を書く。'
+hash = 'dde53533a6b0'
+text = '並び順は、行の順序に従う。順番に読むときは `ORDER BY seq` を書く。'
 
 [[item]]
 file = 'docs/design/streams.ja.md'
