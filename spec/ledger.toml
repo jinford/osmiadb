@@ -505,6 +505,14 @@ text = '`metadata` の項目は次のとおりである。値はすべて文字�
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
+hash = '525d1a304c25'
+not_a_rule = 'reason'
+text = '列の `objectName` に名前空間を付けないのは、文の中で列を `<テーブル>.<列>` の形で指すためである。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
 hash = '38231e749b11'
 later = 5
 text = '対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。'
@@ -7429,9 +7437,9 @@ text = 'トランザクションが読んだ範囲の記録 | 4 MiB | リーダ�
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
-hash = '906ddcc281f8'
+hash = '6ba6358f7509'
 test = ['github.com/osmiadb/osmia/test/conformance.TestARequestOverTheSizeLimitFails']
-text = 'リクエストと応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
+text = 'リクエスト（`Query` を含む）と応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7586,6 +7594,20 @@ section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'bc2f68455bc6'
 text = 'リクエストと応答の大きさは、Protobuf で符号化したメッセージのバイト数で数える。これは、gRPC と HTTP/JSON のどちらの入り口でも同じである。HTTP/JSON のリクエストは、Protobuf のメッセージに変換してから数える。HTTP/JSON の応答は、JSON に変換する前の Protobuf のメッセージで数える。JSON の大きさは空白、エスケープ、数の書き方で変わるので、JSON で数えると、同じリクエストが入り口によって違う結果になるためである（どの入り口でも同じに見せる）。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '0f434fcac828'
+text = '`Query` のリクエストに上限を設け、応答に設けないのは、応答はストリームで分けて返せるが、リクエストは 1 つのメッセージとしてまるごとメモリに読むためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'e7500419b5b9'
+text = 'HTTP/JSON のリクエストの本文は、256 MiB まで読む。それより長い本文は、Protobuf のメッセージに変換する前に、`SIZE_LIMIT_EXCEEDED`（`limit` は `request`）とする。変換には JSON の本文全体をメモリに持つ必要があり、JSON は同じメッセージの Protobuf の約 4 倍の大きさになりうるためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -9701,8 +9723,8 @@ text = 'テーブル、Stream、Consumer | 名前空間の中で一意。種類�
 file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
-hash = 'fef6994bb7f2'
-text = '索引、制約 | テーブルの中で一意'
+hash = 'f6e5f66fb49b'
+text = '列、索引、制約 | テーブルの中で一意'
 
 [[item]]
 file = 'docs/design/objects.ja.md'
@@ -9710,6 +9732,13 @@ section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
 hash = '52f23b20f393'
 text = 'ロール、トークン、トークンの発行元 | インスタンスの中で一意。名前空間には属さない'
+
+[[item]]
+file = 'docs/design/objects.ja.md'
+section = ['オブジェクトと名前空間', '名前の一意性']
+kind = 'list_item'
+hash = '5292ac33deba'
+text = '`CREATE TABLE` に同じ名前の列を 2 つ書いた場合は、エラー（`OBJECT_ALREADY_EXISTS`、`objectType` は `column`）とする。同じ名前のオブジェクトがすでにあるという点で、テーブルや索引の名前の重複と同じだからである。'
 
 [[item]]
 file = 'docs/design/objects.ja.md'
@@ -13746,6 +13775,13 @@ kind = 'list_item'
 hash = '881698abb161'
 test = ['github.com/osmiadb/osmia/test/conformance.TestAnEmptyBatchAndAWrongNumberOfValuesAreInvalidRequests']
 text = '送ったパラメータの数が、文の中の `?` の数と違う場合は、エラー（`INVALID_REQUEST`）とする。文の構文は正しく、リクエストの形が誤っているためである。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則']
+kind = 'list_item'
+hash = '686174c15588'
+text = '`INSERT ... VALUES` の 1 つの行の値の数が、挿入する列の数と違う場合は、エラー（`INVALID_REQUEST`）とする。値の数は文法では決まらず、文の形が列の数と合わないという誤りなので、パラメータの数の誤りと同じに扱う。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
