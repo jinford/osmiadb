@@ -139,7 +139,7 @@ func tableDefinition(id catalog.ObjectID, s *syntax.CreateTable, full string) (*
 	for i, c := range pk.Columns {
 		pos, ok := t.ColumnIndexByName(c.Name)
 		if !ok {
-			return nil, notFound("column", full+"."+c.Name)
+			return nil, notFound("column", s.Name.Name.Name+"."+c.Name)
 		}
 		col := t.Columns[pos]
 		switch {

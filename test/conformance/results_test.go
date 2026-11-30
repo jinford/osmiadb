@@ -95,6 +95,56 @@ func TestEachStatementOfABatchReturnsItsCountAndRows(t *testing.T) {
 	})
 }
 
+// UPDATE counts each row that its WHERE matched, also a row whose values do
+// not change, and DELETE counts each row that it deleted. Neither returns
+// rows. A count of 0 is a count, so assert can check it.
+func TestUpdateAndDeleteCountTheirRows(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			steps := sqlSteps(
+				createAccounts,
+				"INSERT INTO accounts VALUES (1, '"+markerSQLLiteral+"', NULL), (2, '"+markerSQLLiteral+"', TRUE), (3, '"+markerSQLLiteral+"', FALSE)",
+				// The row 2 already has TRUE, and is counted.
+				"UPDATE accounts SET active = TRUE WHERE id >= 2",
+				"UPDATE accounts SET active = TRUE WHERE id = 2",
+				"UPDATE accounts SET active = FALSE WHERE id = 9",
+				"DELETE FROM accounts WHERE id = 1",
+				"DELETE FROM accounts WHERE id = 1",
+				"SELECT * FROM accounts",
+				"DELETE FROM accounts",
+			)
+			steps[4].Assert = countEq(0)
+			got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: steps})
+			if got.code != 0 || len(res.GetResults()) != len(steps) {
+				t.Fatalf("ExecuteTx = %v, want %d results", got, len(steps))
+			}
+			for i, want := range map[int]uint64{2: 2, 3: 1, 4: 0, 5: 1, 6: 0, 8: 2} {
+				if r := res.GetResults()[i]; !proto.Equal(r, &osmiav1.StepResult{Count: want}) {
+					t.Errorf("the result of %q is %v, want the count %d and no rows", steps[i].GetSql(), r, want)
+				}
+			}
+			after := []*osmiav1.Row{
+				{Values: []*osmiav1.Value{int64Value(2), stringValue(markerSQLLiteral), boolValue(true)}},
+				{Values: []*osmiav1.Value{int64Value(3), stringValue(markerSQLLiteral), boolValue(true)}},
+			}
+			r := res.GetResults()[7]
+			checkRows(t, "the SELECT after UPDATE and DELETE", r.GetRows().GetColumns(), r.GetRows().GetRows(), after)
+			got, rows := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM accounts"})
+			if got.code != 0 || len(rows.GetRows()) != 0 {
+				t.Errorf("Query after the batch = %v with %d rows, want no row", got, len(rows.GetRows()))
+			}
+			for _, item := range []string{"statement UPDATE", "statement DELETE"} {
+				t.Logf("covers %s", item)
+			}
+		},
+	})
+}
+
 // manyStatements is the number of the statements of the batch that shows
 // that a batch has no limit on the number of its statements. It is far more
 // than a batch of an application has.

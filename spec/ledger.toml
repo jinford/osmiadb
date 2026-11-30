@@ -505,6 +505,14 @@ text = '`metadata` の項目は次のとおりである。値はすべて文字�
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
+hash = '525d1a304c25'
+not_a_rule = 'reason'
+text = '列の `objectName` に名前空間を付けないのは、文の中で列を `<テーブル>.<列>` の形で指すためである。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
 hash = '38231e749b11'
 later = 5
 text = '対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。'
@@ -514,7 +522,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '121ab2e99296'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement', 'github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '`sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。'
 
 [[item]]
@@ -522,7 +530,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'fa8b9e1fae8f'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '`SQL_SYNTAX` の `message` は、位置にあるトークンの種類を書き、トークンの文字列は書かない（エラーとログに書かないもの）。CLI と公式 SDK は、自分が持つ文の写しと `sqlOffset` から、位置を示す。'
 
 [[item]]
@@ -5005,7 +5013,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '99d1ff2a41c4'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestAMissingColumnIsNotFound', 'github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations']
 text = '名前：オブジェクト、列、制約、ロール、トークン、発行元、ノード、`tag`、イベントの `TYPE`'
 
 [[item]]
@@ -5053,7 +5061,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = 'e06a434a9019'
-test = ['github.com/osmiadb/osmia/test/conformance.TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing']
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement', 'github.com/osmiadb/osmia/test/conformance.TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing']
 text = '位置：文の番号、パラメータの番号、SQL の中の位置'
 
 [[item]]
@@ -5061,7 +5069,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '7f3dce32be6a'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestARowOverTheSizeLimitFails', 'github.com/osmiadb/osmia/test/conformance.TestASortOverTheWorkingMemoryLimitFails']
 text = '大きさと件数'
 
 [[item]]
@@ -5336,6 +5344,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'list_item'
 hash = '329b7e7b8b5a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '「結合しない」演算子は、かっこなしで続けて書けない。`a < b < c` はエラー（`SQL_SYNTAX`）とする。'
 
 [[item]]
@@ -7402,6 +7411,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '436a7e7970a4'
+test = ['github.com/osmiadb/osmia/test/conformance.TestARowOverTheSizeLimitFails']
 text = '行（全部の列の合計） | 32 MiB | メモリ（行はまるごと読み書きする） | 一般的な添付ファイル（25 MB 程度）とメタデータの列が1行に収まること'
 
 [[item]]
@@ -7429,15 +7439,16 @@ text = 'トランザクションが読んだ範囲の記録 | 4 MiB | リーダ�
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
-hash = '906ddcc281f8'
+hash = '6ba6358f7509'
 test = ['github.com/osmiadb/osmia/test/conformance.TestARequestOverTheSizeLimitFails', 'github.com/osmiadb/osmia/test/conformance.TestAResponseOverTheSizeLimitFails']
-text = 'リクエストと応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
+text = 'リクエスト（`Query` を含む）と応答（`Query` を除く） | 64 MiB | メモリ | 最大の行を書き込み、読み出せること'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '141fd14dea84'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASortOverTheWorkingMemoryLimitFails']
 text = '1 つの文の作業メモリ | 64 MiB | サーバーのメモリ（すべてのテナントが共有する） | 大きな値は出力の直前まで参照のままなので、並べ替えが持つのはキーと小さな列である。1 行が 100〜200 バイトなら、数十万行が入る。索引のないそれより大きな並べ替えは、このユースケースでは索引が足りないことを示す。リクエストやトランザクションの書き込みと同じ数にして、利用者が覚える数を 1 つにする'
 
 [[item]]
@@ -7445,6 +7456,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c08b986a063e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheSizeLimitFails']
 text = 'SQL の文 | 1 MiB | パーサのメモリ | 大きなデータはパラメータで渡すので、文が 1 MiB を超えるのは誤った使い方のときだけである'
 
 [[item]]
@@ -7452,6 +7464,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '0b967e3f8360'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheNestingLimitFails']
 text = 'SQL の文の入れ子 | 1000 段 | 文を解析し、その木をたどる処理のスタック。Go でスタックがあふれると、プロセスが止まり、`recover` では受け止められない | 人やツールが書く SQL の入れ子は、これよりずっと浅い。項ごとにかっこで囲むクエリビルダでも、千ほどの項が入る'
 
 [[item]]
@@ -7528,6 +7541,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '16cdf5ff363e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheNestingLimitFails']
 text = 'SQL の文の入れ子は、かっこ、サブクエリ、関数の引数、単項演算子の段を、1 つの数で数える。入れ子の種類ごとに別の上限を設けないのは、利用者に説明する数を 1 つにするためである。'
 
 [[item]]
@@ -7535,6 +7549,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '55bb39eb9374'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheNestingLimitFails']
 text = '`AND`、`OR`、`||` の連なりは、多くの項を持つ 1 つのまとまりとして扱い、入れ子に数えない。連なりの長さは、SQL の文の上限で抑える。生成した SQL では、`AND` や `OR` の長い連なりが普通にあり、それは意味の上で入れ子ではないためである。'
 
 [[item]]
@@ -7550,6 +7565,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '1b550088cec3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASortOverTheWorkingMemoryLimitFails']
 text = '文の作業メモリは、並べ替え、`GROUP BY`、`DISTINCT`、索引を使えないサブクエリの集合のように、行を集めて持つ場所で、持つ行のバイト数を数えて測る。Go のヒープの使用量では測らない。ヒープはガベージコレクタで変わり、同じ文でも実行ごとに結果が変わるためである。数えたバイト数は、文とそれが読むデータだけで決まり、他の文の影響を受けない。'
 
 [[item]]
@@ -7557,6 +7573,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'db364a3efa9b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASortOverTheWorkingMemoryLimitFails']
 text = '作業メモリが上限を超えても、ディスクに書き出して続けることはしない。エラーとする。書き出すには、一時ファイルと、その上限と、その失敗の規則が要るためである。'
 
 [[item]]
@@ -7564,6 +7581,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'd312f4a49cc5'
+test = ['github.com/osmiadb/osmia/test/conformance.TestARowOverTheSizeLimitFails']
 text = '行の大きさは、符号化した行の値のバイト数で数える。'
 
 [[item]]
@@ -7587,6 +7605,20 @@ kind = 'list_item'
 hash = 'bc2f68455bc6'
 test = ['github.com/osmiadb/osmia/test/conformance.TestARequestOverTheSizeLimitFails', 'github.com/osmiadb/osmia/test/conformance.TestAResponseOverTheSizeLimitFails']
 text = 'リクエストと応答の大きさは、Protobuf で符号化したメッセージのバイト数で数える。これは、gRPC と HTTP/JSON のどちらの入り口でも同じである。HTTP/JSON のリクエストは、Protobuf のメッセージに変換してから数える。HTTP/JSON の応答は、JSON に変換する前の Protobuf のメッセージで数える。JSON の大きさは空白、エスケープ、数の書き方で変わるので、JSON で数えると、同じリクエストが入り口によって違う結果になるためである（どの入り口でも同じに見せる）。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '0f434fcac828'
+text = '`Query` のリクエストに上限を設け、応答に設けないのは、応答はストリームで分けて返せるが、リクエストは 1 つのメッセージとしてまるごとメモリに読むためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'e7500419b5b9'
+text = 'HTTP/JSON のリクエストの本文は、256 MiB まで読む。それより長い本文は、Protobuf のメッセージに変換する前に、`SIZE_LIMIT_EXCEEDED`（`limit` は `request`）とする。変換には JSON の本文全体をメモリに持つ必要があり、JSON は同じメッセージの Protobuf の約 4 倍の大きさになりうるためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -9703,8 +9735,8 @@ text = 'テーブル、Stream、Consumer | 名前空間の中で一意。種類�
 file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
-hash = 'fef6994bb7f2'
-text = '索引、制約 | テーブルの中で一意'
+hash = 'f6e5f66fb49b'
+text = '列、索引、制約 | テーブルの中で一意'
 
 [[item]]
 file = 'docs/design/objects.ja.md'
@@ -9712,6 +9744,13 @@ section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
 hash = '52f23b20f393'
 text = 'ロール、トークン、トークンの発行元 | インスタンスの中で一意。名前空間には属さない'
+
+[[item]]
+file = 'docs/design/objects.ja.md'
+section = ['オブジェクトと名前空間', '名前の一意性']
+kind = 'list_item'
+hash = '5292ac33deba'
+text = '`CREATE TABLE` に同じ名前の列を 2 つ書いた場合は、エラー（`OBJECT_ALREADY_EXISTS`、`objectType` は `column`）とする。同じ名前のオブジェクトがすでにあるという点で、テーブルや索引の名前の重複と同じだからである。'
 
 [[item]]
 file = 'docs/design/objects.ja.md'
@@ -13739,6 +13778,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = 'e1ce195c1970'
+test = ['github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
 text = 'パラメータは `?` で位置指定する。'
 
 [[item]]
@@ -13753,6 +13793,13 @@ text = '送ったパラメータの数が、文の中の `?` の数と違う場�
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
+hash = '686174c15588'
+text = '`INSERT ... VALUES` の 1 つの行の値の数が、挿入する列の数と違う場合は、エラー（`INVALID_REQUEST`）とする。値の数は文法では決まらず、文の形が列の数と合わないという誤りなので、パラメータの数の誤りと同じに扱う。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則']
+kind = 'list_item'
 hash = 'ceb4ccc20dda'
 text = '1 つの `SqlStep` には 1 つの文だけを書ける。1 つの文字列に複数の文は書けない。'
 
@@ -13761,6 +13808,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = 'c932cfdf9827'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '句に書く値は式であり、型の規則に従う。文字列リテラルは、句が期待する型のリテラルとして扱う（定数リテラルの型）。'
 
 [[item]]
@@ -13782,6 +13830,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '行の順序']
 kind = 'list_item'
 hash = '9e29754eff94'
+test = ['github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
 text = '`LIMIT` は、`ORDER BY` がなくても書ける。返す行の集合は、決めない。行があるかどうかを確かめる場合や、どれでもよい N 行を読む場合に使う。'
 
 [[item]]
@@ -13789,6 +13838,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '行の順序']
 kind = 'list_item'
 hash = '9a02129e1da1'
+test = ['github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
 text = '`OFFSET` は、`ORDER BY` がなければ書けない。書いた場合はエラー（`INVALID_REQUEST`）とする。順序のない `OFFSET` では、次のページが前のページの行を返したり、行を飛ばしたりするため、正しい使い方がない。'
 
 [[item]]
@@ -14028,6 +14078,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果']
 kind = 'table_row'
 hash = '04f664f5f957'
+test = ['github.com/osmiadb/osmia/test/conformance.TestUpdateAndDeleteCountTheirRows']
 text = '`UPDATE` | `WHERE` に一致した行の数。値が変わらなかった行も数える | `RETURNING` の行'
 
 [[item]]
@@ -14035,6 +14086,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果']
 kind = 'table_row'
 hash = '6bbfa7e8701a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestUpdateAndDeleteCountTheirRows']
 text = '`DELETE` | 消した行の数。`dead_letters()` では、消したイベントの数 | `RETURNING` の行'
 
 [[item]]
@@ -14082,6 +14134,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果']
 kind = 'list_item'
 hash = 'ff486754d3f8'
+test = ['github.com/osmiadb/osmia/test/conformance.TestUpdateAndDeleteCountTheirRows']
 text = '`UPDATE` では、値が変わらなかった行も数える。`WHERE version = ?` のような条件で更新できたかどうかを、件数で確かめられるようにするためである。'
 
 [[item]]
@@ -17910,6 +17963,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション']
 kind = 'list_item'
 hash = 'f00f8db003bf'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement']
 text = '分離レベルの選択肢は持たない。'
 
 [[item]]
@@ -18549,6 +18603,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'list_item'
 hash = '8ad10d942d23'
+test = ['github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations']
 text = '列は既定で `NULL` を許さない。`NULL` を許す列は、`Nullable(STRING)` のように型を包んで宣言する。'
 
 [[item]]
@@ -18556,6 +18611,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'list_item'
 hash = 'ab35e892ce6f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations']
 text = '`NULL` を許さない列に `NULL` を入れようとした場合は、エラー（`NOT_NULL_VIOLATION`）とする。'
 
 [[item]]
@@ -18578,6 +18634,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = 'd7c8d27a5a92'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues']
 text = '比較演算（`=`、`!=`、`<`、`<=`、`>`、`>=`） | 片方でも `NULL` なら `UNKNOWN`（SQL の 3 値論理）。`NULL = NULL` は `UNKNOWN`'
 
 [[item]]
@@ -18593,6 +18650,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = '093ae2705963'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues']
 text = '論理演算（`AND`、`OR`、`NOT`） | SQL 標準の 3 値論理（`FALSE AND UNKNOWN` は `FALSE`、`TRUE OR UNKNOWN` は `TRUE`）'
 
 [[item]]
@@ -18600,6 +18658,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = '87ffaa9f0d54'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues']
 text = '`WHERE`、`HAVING` | `TRUE` の行だけを通す（`FALSE` と `UNKNOWN` は除く）'
 
 [[item]]
@@ -18615,6 +18674,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = 'a52db6ec7d9a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
 text = '`ORDER BY` | 既定では `ASC` で末尾（`NULLS LAST`）、`DESC` で先頭（`NULLS FIRST`）。`NULLS FIRST` / `NULLS LAST` で明示できる'
 
 [[item]]
@@ -18646,6 +18706,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '暗黙の型変換の禁止']
 kind = 'list_item'
 hash = '9408c2e7ec5f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '値どうしの暗黙の型変換は行わない。異なる型の列や式どうし（例：`INT64` と `UINT64`、`INT64` と `DECIMAL`）をそのまま比較・演算・代入するとエラー（`TYPE_MISMATCH`）とする。'
 
 [[item]]
@@ -18653,6 +18714,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = '4ef21709e4b0'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues']
 text = '数値リテラルは、小数点も指数部もなければ既定で `INT64`、小数点があれば既定で `DECIMAL`、指数部（`e` / `E`）があれば既定で `FLOAT64` とする。'
 
 [[item]]
@@ -18692,6 +18754,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = '23d770fc116d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues']
 text = "文字列リテラル `'...'` は、既定で `STRING` とする。"
 
 [[item]]
@@ -18763,6 +18826,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = 'f1a601cb0ce9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = 'これらの規則は、SQL に書いた定数リテラルにだけ働く。列、式、パラメータの値は、他の型へ変換しない（暗黙の型変換の禁止）。'
 
 [[item]]
@@ -19092,6 +19156,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '整数と浮動小数点（`INT64`、`UINT64`、`FLOAT64`）']
 kind = 'list_item'
 hash = 'a7e1bb708e44'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAnIntegerOutOfRangeFails']
 text = '整数の演算が範囲を超えた場合（`UINT64` で負になる場合を含む）は、エラー（`VALUE_OUT_OF_RANGE`）とする。'
 
 [[item]]
@@ -19209,6 +19274,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '文字列とバイト列（`STRING`、`BYTES`）']
 kind = 'list_item'
 hash = 'f8e1f3c23f41'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues']
 text = "文字列リテラル内のシングルクォートは `''` でエスケープする。バックスラッシュ（`\\`）は特別な意味を持たず、そのまま文字として扱う。"
 
 [[item]]
@@ -19216,6 +19282,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '文字列とバイト列（`STRING`、`BYTES`）']
 kind = 'list_item'
 hash = '92e45c58540e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
 text = '`STRING` の比較、並べ替え、索引、一意性の判定はすべて、バイト列としてそのまま行う。UTF-8 では、これは Unicode のコードポイントの順と一致する。言語ごとの照合順序（collation）は持たない。'
 
 [[item]]

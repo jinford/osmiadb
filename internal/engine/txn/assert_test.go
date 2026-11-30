@@ -10,6 +10,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/sql/exec"
+	"github.com/osmiadb/osmia/internal/types"
 )
 
 // TestAnAssertionChecksTheCountOfItsStatement checks each condition at the
@@ -69,7 +70,7 @@ func TestAFailedFitCommitsNothing(t *testing.T) {
 	if after := e.log.CommittedLSN(); after != before {
 		t.Errorf("the batch committed the entries from LSN %d up to LSN %d, want none", before+1, after)
 	}
-	checkRows(t, "SELECT after the refused batch", query(t, l, "SELECT * FROM t"), nil)
+	checkRows(t, "SELECT after the refused batch", query(t, l, "SELECT * FROM t"), [][]types.Value{})
 }
 
 // TestTheErrorOfAStatementHasItsIndex checks that the error of a statement
