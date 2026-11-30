@@ -61,6 +61,7 @@ func definedEvents(t *testing.T) map[string]logEvent {
 		{events.MemberRemoved(""), events.MemberRemoved("")},
 		{events.NodeUnreachable(""), events.NodeUnreachable("")},
 		{events.NodeReachable(""), events.NodeReachable("")},
+		{events.StateDiverged(""), events.StateDiverged("")},
 		{events.UpgradeFinalized(0, 0), events.UpgradeFinalized(0, 0)},
 		{events.JobStateChanged("", "", ""), events.JobStateChanged("", "", "")},
 		{events.JobFailed("", ""), events.JobFailed("", "")},

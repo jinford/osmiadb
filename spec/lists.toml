@@ -447,6 +447,11 @@ milestone = 26
 
 [[item]]
 kind = 'event'
+name = 'state_diverged'
+milestone = 26
+
+[[item]]
+kind = 'event'
 name = 'upgrade_finalized'
 milestone = 24
 

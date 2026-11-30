@@ -882,9 +882,9 @@ text = '位置づけ：規範'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'paragraph'
-hash = '51576658f190'
+hash = '8eca389be2bf'
 test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheSnapshotAndTheWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot']
-text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
+text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計・最後の照合の時刻のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -901,6 +901,14 @@ kind = 'list_item'
 hash = '1ef968b8c3f6'
 later = 26
 text = '高可用性構成（Raft）： 同一のスナップショット機構を Raft の `InstallSnapshot` にそのまま用いる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
+kind = 'list_item'
+hash = 'b1d6d933273f'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestDigestCoversAllState', 'github.com/osmiadb/osmia/internal/statemachine.TestDigestDoesNotDependOnTheSegments']
+text = '状態の要約： スナップショットが含むすべての状態から計算する値である。2 つの状態が同じであれば、同じ値になる。状態が違えば、違う値になる。検証ハーネスの照合と、高可用性構成のノードの照合（状態の照合）に使う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1335,6 +1343,13 @@ section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
 kind = 'list_item'
 hash = '4de653830ebf'
 text = 'リーダーになってから最初のエントリ： `etcd/raft` が、リーダーになったときに足す空のエントリである。これが確定すると、それより前のエントリもすべて確定する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+kind = 'list_item'
+hash = '5af4a77a0b6b'
+text = '状態の照合： 各ノードは、照合のエントリを適用した位置で、統一スナップショットを書き出し、そこから状態の要約を計算する（状態の照合）。計算は State Machine の外で行うので、適用は止まらない。計算を終えたら、書き出したスナップショットを消す。要約は、ノード間の gRPC でリーダーに伝える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3245,6 +3260,14 @@ text = '監査イベントの行を、書けなかった（ログを書けなか
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
+kind = 'table_row'
+hash = 'd92fc05d59cf'
+later = 26
+text = '高可用性構成で、自分の状態の要約が、正しい要約と違った。または、過半数で一致する要約がなかった（状態の照合） | `state_diverged` | 起動しない。データディレクトリは、原因を調べるために、そのまま残る。復旧が要る（止まり続けるときの復旧）'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '3e985d235a95'
 test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownStopsWithExitCode1WhenTheServerFindsADefect', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnCorruptedData']
@@ -3366,9 +3389,25 @@ text = 'データの破損 | 高可用性構成 | 止まったノードを外し
 file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'table_row'
+hash = '1b861e8b8907'
+later = 27
+text = '状態の不一致 | 高可用性構成 | データの破損と同じである。止まったノードのデータディレクトリは、原因を調べるまで残しておける'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
+kind = 'table_row'
 hash = '17555c272fa0'
 not_a_rule = 'reference'
 text = 'DB の不具合 | どちらも | 不具合を直したリリースへ上げる'
+
+[[item]]
+file = 'docs/design/errors-and-logs.ja.md'
+section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
+kind = 'list_item'
+hash = '1ec4478d0ca6'
+later = 27
+text = '状態の照合で、すべてのノードが止まった場合は、バックアップから、新しいディレクトリへ復元する（過半数喪失時の復旧）。止まったノードのデータからは、どれが正しいかが分からないためである。'
 
 [[item]]
 file = 'docs/design/errors-and-logs.ja.md'
@@ -5298,6 +5337,76 @@ section = ['高可用性構成（Raft）', 'ディスクの空き']
 kind = 'list_item'
 hash = '6066ee542c19'
 text = '運用者は、空きが尽きる前に、そのノードの `disk_space_low` のログと `osmia_disk_free_bytes` で気づける。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'paragraph'
+hash = '0ef8295d6bbe'
+text = '動いているクラスタで、すべてのノードの状態が同じであること（不変条件の OP-3）を確かめる。テストで注入しない障害（メモリのビットの反転、1 つのハードウェアだけで起きる不具合、運用者が変えたファイルなど）で、1 台の状態だけが違うことがあるためである。状態の違うノードがリーダーになると、その状態を返し、スナップショットとバックアップにも入れる。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = 'fdc80c852c81'
+text = 'リーダーは、前の照合のエントリの時刻から 24 時間たったら、照合のエントリを Log Layer へ渡す。照合のエントリがまだなければ、すぐに渡す。状態の要約の計算は、状態のすべてを読むので、間隔を 1 日にして負荷を抑える。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '8228a970051d'
+text = '照合のエントリは、その時刻を状態に記録する。それ以外の状態は、変えない。リーダーが替わっても、新しいリーダーは、記録した時刻から数える。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '0939ea947373'
+text = '各ノードは、照合のエントリを適用したら、その位置の状態の要約（バックアップ・復旧・スナップショット統一）を計算して、リーダーに伝える。計算の間も、後のエントリの適用は止めない。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '0f0517b7afeb'
+text = 'スナップショットを受け取って、照合のエントリの位置を飛ばしたノードは、その照合に加わらない。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '9de541867934'
+text = '過半数の計算に入るノードのうち、過半数が同じ要約を伝えたら、それを正しい要約とする。正しい要約と違う要約を伝えたノードは、止まる。リーダーも同じである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '84a570cad8c5'
+text = '過半数の計算に入るすべてのノードが伝えても、過半数で一致する要約がない場合は、どのノードの状態が正しいかが分からない。その場合は、伝えたすべてのノードが止まる。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = 'cd2a6fd199aa'
+text = '止まるノードは、止まる前に、そのことをデータディレクトリに記録する。記録のあるデータディレクトリでは、起動しない。起動すると、リーダーから受け取るスナップショットで状態が置き換わり、原因を調べるためのデータが残らないためである。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = '986c3737d93c'
+text = '止まり方と復旧の手順は、プロセスを止める場合と止まり続けるときの復旧にある。'
+
+[[item]]
+file = 'docs/design/high-availability.ja.md'
+section = ['高可用性構成（Raft）', '状態の照合']
+kind = 'list_item'
+hash = 'dc2847a0f67e'
+text = '単一ノード構成では、照合しない。比べる相手がないためである。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
