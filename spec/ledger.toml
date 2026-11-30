@@ -8706,6 +8706,20 @@ text = '書き込みの I/O エラーでも、プロセスを止める。空き�
 
 [[item]]
 file = 'docs/design/operations.ja.md'
+section = ['運用', 'ディスクの空きと書き込みの失敗']
+kind = 'list_item'
+hash = '55ee2e7c9f15'
+text = 'データディレクトリを置くファイルシステムは、同じディレクトリの中の名前の変更（作成、削除、名前の変更）を、行った順に残すものとする。クラッシュの後に、前の変更が消えて後の変更だけが残ることはない。ext4 や XFS のように、名前の変更をジャーナルに書くファイルシステムは、この条件を満たす。理由：組み込みのストレージエンジン（Pebble）が、この順を前提にするためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', 'ディスクの空きと書き込みの失敗']
+kind = 'list_item'
+hash = '25553631532c'
+text = 'DB が自分で書くファイル（WAL、Stream のセグメント、`checkpoint.meta`）は、この順に頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
 hash = 'df3c27a1dbeb'
