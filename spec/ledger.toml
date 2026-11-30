@@ -730,8 +730,8 @@ text = '位置づけ：参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'ストレージ投影の2系統']
 kind = 'table_row'
-hash = 'c2c62a04c35b'
-text = 'Table / State 層 | ソート済み KV へのエンコード。行は `{テナント ID}/table/{tid}/row/{pk} -> row_bytes`、索引は `{テナント ID}/table/{tid}/idx/{iid}/{vals}/{pk} -> ∅`。テナントなしのデータには専用の接頭辞を使う。 | テナント ID を先頭に置くことで 1 つのテナントのデータが連続して並び、テナント単位の削除や容量集計を範囲操作として実行できる。トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
+hash = 'fe1b392911de'
+text = 'Table / State 層 | ソート済み KV へのエンコード。行は `row/{tid}/{テナント ID}/{pk} -> row_bytes`、索引は `idx/{tid}/{iid}/{テナント ID}/{vals}/{pk} -> ∅`。テナント ID の後には、どのテナント ID にも現れない終わりの印を置く。`TENANT BY` を宣言していないテーブルのキーは、テナント ID を持たない。 | テーブルをテナント ID より前に置くことで、1 つのテーブルの行、1 つの索引のエントリ、その中の 1 つのテナントの分が、それぞれ 1 つの範囲になる。テーブルへの操作が使う範囲の数は、カタログにあるテーブルと索引の数で決まり、テナントの数によらない。`DROP TABLE`、`DROP INDEX`、索引の作成、`FOR TENANT` のない `TRUNCATE`、テナント ID を指定していないトランザクションの走査が、これに当たる。`PURGE TENANT` は、`TENANT BY` を宣言したテーブルと、その索引ごとに 1 つの範囲を使う。`system.table_tenants` の 1 行は、そのテーブルと、その索引ごとに 1 つの範囲を使う。終わりの印があるので、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -14984,8 +14984,8 @@ text = 'システムビューに見えるテナント | システムビューの
 file = 'docs/design/tenants.ja.md'
 section = ['テナント', 'テナントが関わる仕様']
 kind = 'table_row'
-hash = '84e181d7796b'
-text = 'キーの先頭にテナント ID を置く物理配置 | ストレージ投影の2系統'
+hash = 'cc72d0423897'
+text = 'テナント ID をテーブルの後に置くキーの配置 | ストレージ投影の2系統'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'
@@ -15159,8 +15159,8 @@ text = '走査したキーの範囲は、索引で絞り込めば狭くなる。
 file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
-hash = 'b0c768b5533b'
-text = 'テナント ID を指定したトランザクションが `TENANT BY` を宣言したテーブルで読む範囲は、全件を走査しても、そのテナントの行の中に収まる。そのため、テナント ID が異なるトランザクションどうしは、`TENANT BY` を宣言したテーブルの読み書きでは競合しない（ストレージ投影の2系統）。'
+hash = '2eb290ea2b6f'
+text = 'テナント ID を指定したトランザクションが `TENANT BY` を宣言したテーブルで読む範囲は、全件を走査しても、索引で読んでも、そのテナントのキーの中に収まる。そのため、テナント ID が異なるトランザクションどうしは、`TENANT BY` を宣言したテーブルの読み書きでは競合しない（ストレージ投影の2系統）。'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'
