@@ -23,8 +23,12 @@ const (
 
 // KeyKindList is the list of the kinds of keys of the Table / State layer.
 type KeyKindList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kinds         []*KeyKind             `protobuf:"bytes,1,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Kinds []*KeyKind             `protobuf:"bytes,1,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// The names that items of the list had before, and that no item can take
+	// again. An old program, an alert, or a dashboard would read a new item
+	// with such a name with the meaning of the old item.
+	Retired       []string `protobuf:"bytes,2,rep,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -62,6 +66,13 @@ func (*KeyKindList) Descriptor() ([]byte, []int) {
 func (x *KeyKindList) GetKinds() []*KeyKind {
 	if x != nil {
 		return x.Kinds
+	}
+	return nil
+}
+
+func (x *KeyKindList) GetRetired() []string {
+	if x != nil {
+		return x.Retired
 	}
 	return nil
 }
@@ -153,9 +164,10 @@ var File_osmia_defs_v1_keys_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_keys_proto_rawDesc = "" +
 	"\n" +
-	"\x18osmia/defs/v1/keys.proto\x12\rosmia.defs.v1\";\n" +
+	"\x18osmia/defs/v1/keys.proto\x12\rosmia.defs.v1\"U\n" +
 	"\vKeyKindList\x12,\n" +
-	"\x05kinds\x18\x01 \x03(\v2\x16.osmia.defs.v1.KeyKindR\x05kinds\"}\n" +
+	"\x05kinds\x18\x01 \x03(\v2\x16.osmia.defs.v1.KeyKindR\x05kinds\x12\x18\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"}\n" +
 	"\aKeyKind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x14\n" +

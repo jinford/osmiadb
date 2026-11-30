@@ -23,8 +23,12 @@ const (
 
 // ServerExitCodeList is the list of the exit codes of the server.
 type ServerExitCodeList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ExitCodes     []*ServerExitCode      `protobuf:"bytes,1,rep,name=exit_codes,json=exitCodes,proto3" json:"exit_codes,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ExitCodes []*ServerExitCode      `protobuf:"bytes,1,rep,name=exit_codes,json=exitCodes,proto3" json:"exit_codes,omitempty"`
+	// The exit codes that items of the list had before, in decimal, and that
+	// no item can take again. An old program would read a new item with such
+	// a code with the meaning of the old item.
+	Retired       []string `protobuf:"bytes,2,rep,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -62,6 +66,13 @@ func (*ServerExitCodeList) Descriptor() ([]byte, []int) {
 func (x *ServerExitCodeList) GetExitCodes() []*ServerExitCode {
 	if x != nil {
 		return x.ExitCodes
+	}
+	return nil
+}
+
+func (x *ServerExitCodeList) GetRetired() []string {
+	if x != nil {
+		return x.Retired
 	}
 	return nil
 }
@@ -125,10 +136,11 @@ var File_osmia_defs_v1_serverexitcodes_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_serverexitcodes_proto_rawDesc = "" +
 	"\n" +
-	"#osmia/defs/v1/serverexitcodes.proto\x12\rosmia.defs.v1\"R\n" +
+	"#osmia/defs/v1/serverexitcodes.proto\x12\rosmia.defs.v1\"l\n" +
 	"\x12ServerExitCodeList\x12<\n" +
 	"\n" +
-	"exit_codes\x18\x01 \x03(\v2\x1d.osmia.defs.v1.ServerExitCodeR\texitCodes\">\n" +
+	"exit_codes\x18\x01 \x03(\v2\x1d.osmia.defs.v1.ServerExitCodeR\texitCodes\x12\x18\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\">\n" +
 	"\x0eServerExitCode\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12\x18\n" +
 	"\ameaning\x18\x02 \x01(\tR\ameaningB\xbb\x01\n" +

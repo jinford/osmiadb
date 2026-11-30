@@ -6,6 +6,10 @@ package osmia.defs.v1;
 // table.
 message MetricList {
   repeated Metric metrics = 1;
+  // The names that items of the list had before, and that no item can take
+  // again. An old program, an alert, or a dashboard would read a new item
+  // with such a name with the meaning of the old item.
+  repeated string retired = 2;
 }
 
 // Metric is one metric that /metrics returns.

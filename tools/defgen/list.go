@@ -135,6 +135,9 @@ func readLists(root fs.FS, schemas func() (*protoregistry.Files, error)) (map[st
 		if err != nil {
 			return nil, err
 		}
+		if err := checkRetired(root, p, files); err != nil {
+			return nil, err
+		}
 		lists[p] = l
 	}
 	return lists, nil
@@ -338,14 +341,18 @@ func shortName(ev protoreflect.EnumValueDescriptor) string {
 }
 
 // checkShape checks that md has the shape of a list, and returns the field
-// that holds the items. A list has one field, a repeated message. The first
+// that holds the items. A list has two fields: a repeated message, and then
+// the retired names. The first
 // field of an item is "string name". Every field of an item is a string, a
 // repeated string, or an enum, because each field fills one cell of a table.
 // The name of each value of an enum begins with the prefix of the enum.
 func checkShape(md protoreflect.MessageDescriptor) (protoreflect.FieldDescriptor, error) {
 	fields := md.Fields()
-	if fields.Len() != 1 || !fields.Get(0).IsList() || fields.Get(0).Kind() != protoreflect.MessageKind {
-		return nil, fmt.Errorf("the message %s must have exactly one field, a repeated message that holds the items", md.FullName())
+	if fields.Len() != 2 || !fields.Get(0).IsList() || fields.Get(0).Kind() != protoreflect.MessageKind {
+		return nil, fmt.Errorf("the message %s must have exactly two fields: a repeated message that holds the items, and then %q", md.FullName(), retiredSpec.decl)
+	}
+	if f := fields.Get(1); string(f.Name()) != retiredField || f.Kind() != protoreflect.StringKind || !f.IsList() {
+		return nil, fmt.Errorf("the message %s must have exactly two fields: a repeated message that holds the items, and then %q", md.FullName(), retiredSpec.decl)
 	}
 	item := fields.Get(0).Message()
 	itemFields := item.Fields()

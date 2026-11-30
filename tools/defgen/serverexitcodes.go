@@ -32,7 +32,7 @@ func readExitCodes(root fs.FS, p string, files *protoregistry.Files) (source, er
 	if err != nil {
 		return nil, err
 	}
-	listFields, err := checkFields(md, fieldSpec{"repeated ServerExitCode exit_codes", "exit_codes", protoreflect.MessageKind, true})
+	listFields, err := checkFields(md, fieldSpec{"repeated ServerExitCode exit_codes", "exit_codes", protoreflect.MessageKind, true}, retiredSpec)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}

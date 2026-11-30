@@ -138,8 +138,12 @@ func (Field_Type) EnumDescriptor() ([]byte, []int) {
 // EventList is the list of the log events. A line at the level info or
 // higher has one of these events.
 type EventList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Events        []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Events []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	// The names that items of the list had before, and that no item can take
+	// again. An old program, an alert, or a dashboard would read a new item
+	// with such a name with the meaning of the old item.
+	Retired       []string `protobuf:"bytes,2,rep,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -177,6 +181,13 @@ func (*EventList) Descriptor() ([]byte, []int) {
 func (x *EventList) GetEvents() []*Event {
 	if x != nil {
 		return x.Events
+	}
+	return nil
+}
+
+func (x *EventList) GetRetired() []string {
+	if x != nil {
+		return x.Retired
 	}
 	return nil
 }
@@ -343,9 +354,10 @@ var File_osmia_defs_v1_events_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_events_proto_rawDesc = "" +
 	"\n" +
-	"\x1aosmia/defs/v1/events.proto\x12\rosmia.defs.v1\"9\n" +
+	"\x1aosmia/defs/v1/events.proto\x12\rosmia.defs.v1\"S\n" +
 	"\tEventList\x12,\n" +
-	"\x06events\x18\x01 \x03(\v2\x14.osmia.defs.v1.EventR\x06events\"\x88\x02\n" +
+	"\x06events\x18\x01 \x03(\v2\x14.osmia.defs.v1.EventR\x06events\x12\x18\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\x88\x02\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
 	"\x05level\x18\x02 \x01(\x0e2\x1a.osmia.defs.v1.Event.LevelR\x05level\x12\x18\n" +

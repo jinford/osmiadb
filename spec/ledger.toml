@@ -1863,6 +1863,22 @@ text = '生成する前に、型で表せない規則を確かめる。名前が
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
 kind = 'list_item'
+hash = '1261cb928bfd'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenSource']
+text = '一覧のメッセージは、退役した名前のフィールド（`repeated string retired`）を持つ。退役した名前とは、一覧から消した項目が持っていた名前である。終了コードの一覧では、名前の代わりに、10 進数の終了コードを書く。一覧から項目を消すときは、その名前を、このフィールドに移す。`tools/defgen` は、退役した名前を持つ項目を拒む。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
+hash = 'c34546267a02'
+not_a_rule = 'reason'
+text = '理由：消した名前を別の意味で使い直すと、古いクライアント、アラート、ダッシュボードが、新しい項目を古い意味で読む。道具から見ると、使い直した名前は新しい名前なので、他の検査は通る。名前を持つ定義ファイルに退役した名前も置き、生成のときに拒めば、この誤りは通らない（誤用できない構造にする）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '定義ファイル']
+kind = 'list_item'
 hash = 'cb319b1e7617'
 text = '生成したコードは、リポジトリに入れる。`go build` だけでビルドできるようにするためである。CI は、生成し直した結果に差分がないことを確かめる。'
 

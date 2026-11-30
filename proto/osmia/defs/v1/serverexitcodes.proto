@@ -5,6 +5,10 @@ package osmia.defs.v1;
 // ServerExitCodeList is the list of the exit codes of the server.
 message ServerExitCodeList {
   repeated ServerExitCode exit_codes = 1;
+  // The exit codes that items of the list had before, in decimal, and that
+  // no item can take again. An old program would read a new item with such
+  // a code with the meaning of the old item.
+  repeated string retired = 2;
 }
 
 // ServerExitCode is one exit code of the server.

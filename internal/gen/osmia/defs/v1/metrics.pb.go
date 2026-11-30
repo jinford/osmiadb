@@ -129,8 +129,12 @@ func (MetricNodes) EnumDescriptor() ([]byte, []int) {
 // MetricList holds the metrics that /metrics returns, in the order of the
 // table.
 type MetricList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Metrics       []*Metric              `protobuf:"bytes,1,rep,name=metrics,proto3" json:"metrics,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Metrics []*Metric              `protobuf:"bytes,1,rep,name=metrics,proto3" json:"metrics,omitempty"`
+	// The names that items of the list had before, and that no item can take
+	// again. An old program, an alert, or a dashboard would read a new item
+	// with such a name with the meaning of the old item.
+	Retired       []string `protobuf:"bytes,2,rep,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -168,6 +172,13 @@ func (*MetricList) Descriptor() ([]byte, []int) {
 func (x *MetricList) GetMetrics() []*Metric {
 	if x != nil {
 		return x.Metrics
+	}
+	return nil
+}
+
+func (x *MetricList) GetRetired() []string {
+	if x != nil {
+		return x.Retired
 	}
 	return nil
 }
@@ -258,10 +269,11 @@ var File_osmia_defs_v1_metrics_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_metrics_proto_rawDesc = "" +
 	"\n" +
-	"\x1bosmia/defs/v1/metrics.proto\x12\rosmia.defs.v1\"=\n" +
+	"\x1bosmia/defs/v1/metrics.proto\x12\rosmia.defs.v1\"W\n" +
 	"\n" +
 	"MetricList\x12/\n" +
-	"\ametrics\x18\x01 \x03(\v2\x15.osmia.defs.v1.MetricR\ametrics\"\xb7\x01\n" +
+	"\ametrics\x18\x01 \x03(\v2\x15.osmia.defs.v1.MetricR\ametrics\x12\x18\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\xb7\x01\n" +
 	"\x06Metric\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12-\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x19.osmia.defs.v1.MetricTypeR\x04type\x12\x16\n" +

@@ -100,8 +100,12 @@ func (ServerFlag_Kind) EnumDescriptor() ([]byte, []int) {
 
 // ServerFlagList is the list of the flags of the server.
 type ServerFlagList struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Flags         []*ServerFlag          `protobuf:"bytes,1,rep,name=flags,proto3" json:"flags,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Flags []*ServerFlag          `protobuf:"bytes,1,rep,name=flags,proto3" json:"flags,omitempty"`
+	// The names that items of the list had before, and that no item can take
+	// again. An old program, an alert, or a dashboard would read a new item
+	// with such a name with the meaning of the old item.
+	Retired       []string `protobuf:"bytes,2,rep,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -139,6 +143,13 @@ func (*ServerFlagList) Descriptor() ([]byte, []int) {
 func (x *ServerFlagList) GetFlags() []*ServerFlag {
 	if x != nil {
 		return x.Flags
+	}
+	return nil
+}
+
+func (x *ServerFlagList) GetRetired() []string {
+	if x != nil {
+		return x.Retired
 	}
 	return nil
 }
@@ -231,9 +242,10 @@ var File_osmia_defs_v1_serverflags_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_serverflags_proto_rawDesc = "" +
 	"\n" +
-	"\x1fosmia/defs/v1/serverflags.proto\x12\rosmia.defs.v1\"A\n" +
+	"\x1fosmia/defs/v1/serverflags.proto\x12\rosmia.defs.v1\"[\n" +
 	"\x0eServerFlagList\x12/\n" +
-	"\x05flags\x18\x01 \x03(\v2\x19.osmia.defs.v1.ServerFlagR\x05flags\"\xe8\x02\n" +
+	"\x05flags\x18\x01 \x03(\v2\x19.osmia.defs.v1.ServerFlagR\x05flags\x12\x18\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\xe8\x02\n" +
 	"\n" +
 	"ServerFlag\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x122\n" +
