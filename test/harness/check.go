@@ -161,9 +161,16 @@ type Replay struct {
 	Error string
 }
 
-// PathEmpty is the path of a replay of every committed entry from the empty
-// state.
-const PathEmpty = "replay from the empty state"
+// The paths of the replays.
+const (
+	// PathEmpty is the path of a replay of every committed entry from the
+	// empty state.
+	PathEmpty = "replay from the empty state"
+	// PathSnapshot is the path of a replay from a snapshot that the Log
+	// Layer keeps: the Log Layer passes the snapshot, and then the
+	// committed entries after it.
+	PathSnapshot = "replay from a snapshot"
+)
 
 // CheckReplay checks that each replay built the state ref, which the State
 // Machine of the run built while the load ran. Two states are the same when

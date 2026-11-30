@@ -21,7 +21,7 @@ type entry struct {
 // Machine at the end of the test.
 func newMachine(t *testing.T) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Start{})
+	m, err := statemachine.Open(vfs.NewMem(), "state")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -273,16 +273,5 @@ func TestApplyTakesALeaderTimeEqualToTheLastOne(t *testing.T) {
 	m := build(t, entry{at: t0}, entry{at: t0})
 	if !m.LeaderTime().Equal(t0) {
 		t.Errorf("LeaderTime = %s, want %s", m.LeaderTime(), t0)
-	}
-}
-
-func TestRestoreFailsAndKeepsTheState(t *testing.T) {
-	m := build(t, entry{at: t0, effects: []statemachine.Effect{put("a", "1")}})
-	want := digest(t, m)
-	if err := m.Restore(statemachine.Snapshot{LSN: 5, Data: []byte("state")}); err == nil {
-		t.Fatal("Restore succeeded, want an error")
-	}
-	if got := digest(t, m); got != want || m.AppliedLSN() != 1 {
-		t.Errorf("after the failed Restore, the state digest is %s at LSN %d, want %s at LSN 1", got, m.AppliedLSN(), want)
 	}
 }

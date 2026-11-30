@@ -154,9 +154,16 @@ func (s *pebbleStore) Write(b *Batch) (err error) {
 	}()
 	for _, o := range b.ops {
 		var err error
-		if o.delete {
+		switch {
+		case o.ranged:
+			end := []byte{dataPrefix + 1}
+			if o.end != nil {
+				end = dataKey(o.end)
+			}
+			err = pb.DeleteRange(dataKey(o.key), end, nil)
+		case o.delete:
 			err = pb.Delete(dataKey(o.key), nil)
-		} else {
+		default:
 			err = pb.Set(dataKey(o.key), o.value, nil)
 		}
 		if err != nil {

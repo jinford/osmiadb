@@ -50,12 +50,11 @@ type storage struct {
 // openStorage also stops the process through h. Any other failure to open
 // returns a *StartupError.
 //
-// The server keeps no checkpoint of the State Machine. So the State Machine
-// starts at the empty state, and the Log Layer passes it every entry that it
-// keeps.
+// The State Machine starts at its last checkpoint, and the Log Layer passes
+// it the entries after the checkpoint.
 func openStorage(ctx context.Context, c config.Config, h *halt.Halter) (*storage, error) {
 	if c.InMemory {
-		m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Start{})
+		m, err := statemachine.Open(vfs.NewMem(), stateDir)
 		if err != nil {
 			return nil, openFailed(ctx, h, fmt.Errorf("open the state machine in memory: %w", err))
 		}
@@ -69,7 +68,7 @@ func openStorage(ctx context.Context, c config.Config, h *halt.Halter) (*storage
 	if err != nil {
 		return nil, openFailed(ctx, h, fmt.Errorf("open the data directory %s (%s): %w", c.DataDir, serverflags.DataDir.Name(), err))
 	}
-	m, err := statemachine.Open(fsys, filepath.Join(c.DataDir, stateDir), statemachine.Start{})
+	m, err := statemachine.Open(fsys, filepath.Join(c.DataDir, stateDir))
 	if err != nil {
 		err = fmt.Errorf("open the data directory %s (%s): %w", c.DataDir, serverflags.DataDir.Name(), err)
 		if cerr := l.Close(); cerr != nil {

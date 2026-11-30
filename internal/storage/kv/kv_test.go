@@ -140,6 +140,63 @@ func TestScanGivesTheKeysInOrderFromLowerUpToUpper(t *testing.T) {
 	}
 }
 
+// TestDeleteRangeRemovesTheKeysFromLowerUpToUpper deletes ranges, and
+// writes keys in a deleted range after the delete in the same batch. The
+// range keeps the later writes, and the keys outside the range, and the
+// applied record.
+func TestDeleteRangeRemovesTheKeysFromLowerUpToUpper(t *testing.T) {
+	all := []string{"", "a", "a\x00", "ab", "b", "c", "\xff"}
+	cases := []struct {
+		name         string
+		lower, upper []byte
+		want         []string
+	}{
+		{"no bounds", nil, nil, nil},
+		{"a lower bound", []byte("ab"), nil, []string{"", "a", "a\x00"}},
+		{"an upper bound", nil, []byte("ab"), []string{"ab", "b", "c", "\xff"}},
+		{"both bounds", []byte("a"), []byte("b"), []string{"", "b", "c", "\xff"}},
+		{"an empty range", []byte("b"), []byte("b"), all},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := open(t, vfs.NewMem())
+			var b kv.Batch
+			for _, k := range all {
+				b.Set([]byte(k), []byte("v"+k))
+			}
+			b.SetApplied([]byte("first"))
+			write(t, s, &b)
+			var del kv.Batch
+			del.DeleteRange(c.lower, c.upper)
+			write(t, s, &del)
+			var keys []string
+			for _, p := range scan(t, s, nil, nil) {
+				keys = append(keys, p.key)
+			}
+			if !slices.Equal(keys, c.want) {
+				t.Errorf("after DeleteRange, Scan gave the keys %q, want %q", keys, c.want)
+			}
+			if got, err := s.Applied(); err != nil || string(got) != "first" {
+				t.Errorf("Applied = %q, %v after DeleteRange, want \"first\"", got, err)
+			}
+		})
+	}
+	t.Run("a write after the delete in the same batch", func(t *testing.T) {
+		s := open(t, vfs.NewMem())
+		var b kv.Batch
+		b.Set([]byte("a"), []byte("1"))
+		b.Set([]byte("b"), []byte("1"))
+		write(t, s, &b)
+		var again kv.Batch
+		again.DeleteRange(nil, nil)
+		again.Set([]byte("b"), []byte("2"))
+		write(t, s, &again)
+		if got, want := scan(t, s, nil, nil), []pair{{"b", "2"}}; !slices.Equal(got, want) {
+			t.Errorf("Scan gave %q, want %q", got, want)
+		}
+	})
+}
+
 func TestScanStopsAtTheErrorOfItsFunction(t *testing.T) {
 	s := open(t, vfs.NewMem())
 	var b kv.Batch

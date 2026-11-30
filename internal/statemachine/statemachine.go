@@ -9,16 +9,24 @@
 // The lint configuration and tools/detcheck check these rules. The two layers
 // do the I/O: the Table / State layer is a kv.Store, and the Stream layer is
 // a stream.Store.
+//
+// A Machine that Open opens keeps a checkpoint in its directory: the LSN up
+// to which both layers are durable. Open starts the state again at the last
+// checkpoint, and the Log Layer then passes the entries after it. Snapshot
+// writes all the state at one LSN, and Restore replaces the state with it.
 package statemachine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/gen/internalv1"
 	"github.com/jinford/osmiadb/internal/storage/kv"
 	"github.com/jinford/osmiadb/internal/storage/stream"
@@ -29,6 +37,14 @@ import (
 // Snapshot is the state at one LSN. The State Machine writes it. The Log
 // Layer keeps it, and passes it to a State Machine that starts before its
 // LSN.
+//
+// The Data that Machine.Snapshot writes is the encoding of one entry that
+// builds the state from the empty state: the leader time of the state, a
+// TablePut for each key of the Table / State layer in the order of the keys,
+// and then a StreamAppend at position 0 with all the events of each stream,
+// in the order of the streams. So a snapshot has the forward compatible
+// encoding of an entry: a build skips the fields that it does not know, and
+// refuses a kind of effect that it does not know.
 type Snapshot struct {
 	// LSN is the LSN of the last entry in the state.
 	LSN LSN
@@ -53,10 +69,20 @@ type Machine struct {
 	streams    *stream.Store
 	applied    LSN
 	leaderTime time.Time
+	// written is the LSN of the last entry whose writes the Table / State
+	// layer can hold. It is after applied while the Machine applies again
+	// the entries that the layer held when the Machine started. The state is
+	// then not the state at one LSN.
+	written LSN
+	// fsys and dir hold the checkpoint file of a Machine that Open opened.
+	// dir is "" for a Machine that New returned.
+	fsys vfs.FS
+	dir  string
 	// failed holds the error of a write to a layer that failed. The layers
 	// can then hold a part of an entry, so the Machine applies no more
 	// entries.
 	failed error
+	closed bool
 }
 
 // The directories of the two layers, in the directory that Open gets.
@@ -65,10 +91,41 @@ const (
 	streamsDir = "streams"
 )
 
-// Open opens the two layers in the directory dir on fsys, and returns a
-// Machine on them whose state starts at at, as New does. It makes the
-// layers when dir holds none.
-func Open(fsys vfs.FS, dir string, at Start) (*Machine, error) {
+// Open opens the Machine in the directory dir on fsys, and starts its state
+// at the last checkpoint. It makes the directory and an empty state when dir
+// holds no Machine.
+//
+// Open cuts each segment of the Stream layer back to its size at the
+// checkpoint, and removes the segments and the streams that the checkpoint
+// does not have. The Table / State layer can hold the writes of entries
+// after the checkpoint, as New says. The Log Layer then passes the entries
+// after the checkpoint. The leader time of the entry at the checkpoint is the
+// leader time that the next entry must not go back from.
+//
+// Open fails, with ErrDataCorrupted in the chain, when the disk does not hold
+// what the last checkpoint made durable: the checkpoint file is missing next
+// to the layers or fails its checksum, a segment is missing or is shorter
+// than its size at the checkpoint, or the applied record of the Table / State
+// layer names an entry before the checkpoint.
+func Open(fsys vfs.FS, dir string) (*Machine, error) {
+	m, err := open(fsys, dir)
+	if err != nil {
+		return nil, fmt.Errorf("open the state machine in %s: %w", dir, err)
+	}
+	return m, nil
+}
+
+func open(fsys vfs.FS, dir string) (*Machine, error) {
+	if err := makeDir(fsys, dir); err != nil {
+		return nil, err
+	}
+	cp, err := startCheckpoint(fsys, dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := stream.Cut(fsys, filepath.Join(dir, streamsDir), cp.segments); err != nil {
+		return nil, err
+	}
 	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir))
 	if err != nil {
 		return nil, err
@@ -77,11 +134,35 @@ func Open(fsys vfs.FS, dir string, at Start) (*Machine, error) {
 	if err != nil {
 		return nil, errors.Join(err, tables.Close())
 	}
-	m, err := New(tables, streams, at)
+	m, err := New(tables, streams, Start{LSN: cp.lsn, LeaderTime: cp.leaderTime})
 	if err != nil {
 		return nil, errors.Join(err, streams.Close(), tables.Close())
 	}
+	m.fsys, m.dir = fsys, dir
 	return m, nil
+}
+
+// startCheckpoint returns the last checkpoint in dir. A directory with no
+// layers and no checkpoint file gets the checkpoint of the empty state before
+// the layers exist. So a missing checkpoint file next to the layers means
+// that the disk lost it.
+func startCheckpoint(fsys vfs.FS, dir string) (checkpoint, error) {
+	if err := fsys.Remove(filepath.Join(dir, checkpointName+tmpSuffix)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return checkpoint{}, diskerr.WriteFailed(fmt.Errorf("remove the checkpoint file that a failed checkpoint left: %w", err))
+	}
+	cp, found, err := readCheckpoint(fsys, dir)
+	if err != nil || found {
+		return cp, err
+	}
+	for _, layer := range []string{tablesDir, streamsDir} {
+		switch _, err := fsys.Stat(filepath.Join(dir, layer)); {
+		case err == nil:
+			return checkpoint{}, diskerr.Corrupted(fmt.Errorf("the directory has the layer %s and no checkpoint file", layer))
+		case !errors.Is(err, fs.ErrNotExist):
+			return checkpoint{}, diskerr.Corrupted(err)
+		}
+	}
+	return checkpoint{}, writeCheckpoint(fsys, dir, checkpoint{})
 }
 
 // New returns a Machine on the two layers, whose state holds the entries up
@@ -95,8 +176,12 @@ func Open(fsys vfs.FS, dir string, at Start) (*Machine, error) {
 // second time. Each write gives an absolute value, so the second write leaves
 // the state that the first one left.
 //
-// New fails when the applied record of the Table / State layer names an
-// entry before at.LSN, because the layer then lost writes.
+// New fails, with ErrDataCorrupted in the chain, when the applied record of
+// the Table / State layer names an entry before at.LSN, because the layer
+// then lost writes, or when the record is not valid.
+//
+// A Machine that New returns has no directory, so it keeps no checkpoint
+// file: Checkpoint only makes the layers durable.
 func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
 	record, err := tables.Applied()
 	if err != nil {
@@ -106,15 +191,19 @@ func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
 	if record != nil {
 		var msg internalv1.AppliedRecord
 		if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(record, &msg); err != nil {
-			return nil, fmt.Errorf("start the state machine at LSN %d: the applied record of the table / state layer is not valid: %w", at.LSN, err)
+			return nil, diskerr.Corrupted(fmt.Errorf("start the state machine at LSN %d: the applied record of the table / state layer is not valid: %w", at.LSN, err))
 		}
 		written = LSN(msg.GetLsn())
 	}
 	if written < at.LSN {
-		return nil, fmt.Errorf("start the state machine at LSN %d: the table / state layer has the writes of the entries up to LSN %d, so it lost writes", at.LSN, written)
+		return nil, diskerr.Corrupted(fmt.Errorf("start the state machine at LSN %d: the table / state layer has the writes of the entries up to LSN %d, so it lost writes", at.LSN, written))
 	}
-	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime}, nil
+	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime, written: written}, nil
 }
+
+// Layers returns the two layers of m, so that a check can read them without
+// the Machine. The caller must not write to them or close them.
+func (m *Machine) Layers() (kv.Store, *stream.Store) { return m.tables, m.streams }
 
 // AppliedLSN returns the LSN of the last entry that the Machine applied, or
 // 0 before the first entry.
@@ -127,8 +216,10 @@ func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 // Apply applies the committed entry at lsn, which EncodeEntry encoded in
 // data. lsn must follow the LSN of the last entry that the Machine applied.
 // Apply writes the table changes of the entry to the Table / State layer as
-// one batch, with an applied record that names lsn, and the events to the
-// Stream layer.
+// one batch, with an applied record, and the events to the Stream layer. The
+// record names lsn, or the last entry whose writes the layer held when the
+// Machine started, when that entry is after lsn. So the record never goes
+// back, and a later start knows that the layer can hold those writes.
 //
 // Apply fails, and leaves the state as it is, when lsn does not follow, when
 // data is not an entry that this build can apply, when the leader time goes
@@ -141,7 +232,7 @@ func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 // that starts again from a point before the entry builds the state again.
 func (m *Machine) Apply(lsn LSN, data []byte) error {
 	if m.failed != nil {
-		return fmt.Errorf("apply the entry at LSN %d: the state machine stopped, because a write of the entry at LSN %d failed: %w", lsn, m.applied+1, m.failed)
+		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, m.stopped())
 	}
 	if lsn != m.applied+1 {
 		return fmt.Errorf("apply the entry at LSN %d: the state machine applied up to LSN %d, so the next entry is at LSN %d", lsn, m.applied, m.applied+1)
@@ -153,17 +244,33 @@ func (m *Machine) Apply(lsn LSN, data []byte) error {
 	if err := m.check(e); err != nil {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
-	record, err := proto.MarshalOptions{Deterministic: true}.Marshal(&internalv1.AppliedRecord{Lsn: uint64(lsn)})
+	written := max(lsn, m.written)
+	record, err := appliedRecord(written)
 	if err != nil {
-		return fmt.Errorf("apply the entry at LSN %d: encode the applied record: %w", lsn, err)
+		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
 	if err := m.write(e, record); err != nil {
-		m.failed = err
+		m.failed = fmt.Errorf("write the entry at LSN %d: %w", lsn, err)
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
 	m.applied = lsn
 	m.leaderTime = e.LeaderTime
+	m.written = written
 	return nil
+}
+
+// appliedRecord returns the applied record that names lsn.
+func appliedRecord(lsn LSN) ([]byte, error) {
+	record, err := proto.MarshalOptions{Deterministic: true}.Marshal(&internalv1.AppliedRecord{Lsn: uint64(lsn)})
+	if err != nil {
+		return nil, fmt.Errorf("encode the applied record: %w", err)
+	}
+	return record, nil
+}
+
+// stopped returns the error of a Machine that stopped after a failed write.
+func (m *Machine) stopped() error {
+	return fmt.Errorf("the state machine stopped after a failed write: %w", m.failed)
 }
 
 // The defect switches of the State Machine. Each one makes every Machine of
@@ -243,15 +350,199 @@ func (m *Machine) check(e Entry) error {
 	return nil
 }
 
-// Restore replaces the state with the state of s. It fails, and leaves the
-// state as it is, because this build has no encoding of the state in a
-// snapshot.
-func (m *Machine) Restore(s Snapshot) error {
-	return fmt.Errorf("restore the snapshot at LSN %d: the state machine has no encoding of the state in a snapshot", s.LSN)
+// Checkpoint makes the state durable at the LSN of the last entry that the
+// Machine applied. It syncs the Stream layer, then flushes the Table / State
+// layer, and then replaces the checkpoint file with the LSN, the leader time
+// of the entry at the LSN, and the size of each segment. Open starts again at
+// the last checkpoint. The Log Layer can drop the entries up to the LSN of a
+// checkpoint, and no others.
+//
+// When Checkpoint fails, the Machine stops, as after a failed Apply. A sync
+// that failed cannot be tried again, because the disk can have dropped the
+// data that the sync did not make durable.
+func (m *Machine) Checkpoint() error {
+	if m.failed != nil {
+		return fmt.Errorf("make a checkpoint at LSN %d: %w", m.applied, m.stopped())
+	}
+	if err := m.checkpoint(); err != nil {
+		m.failed = fmt.Errorf("make a checkpoint at LSN %d: %w", m.applied, err)
+		return m.failed
+	}
+	return nil
 }
 
-// Close closes the two layers. It makes their writes durable first: it syncs
-// the Stream layer, and then flushes the Table / State layer.
+// checkpoint makes the checkpoint at the LSN of the state.
+func (m *Machine) checkpoint() error {
+	if err := m.streams.Sync(); err != nil {
+		return err
+	}
+	if err := m.tables.Flush(); err != nil {
+		return err
+	}
+	if m.dir == "" {
+		return nil
+	}
+	return writeCheckpoint(m.fsys, m.dir, checkpoint{lsn: m.applied, leaderTime: m.leaderTime, segments: m.streams.Segments()})
+}
+
+// Snapshot makes a checkpoint, as Checkpoint does, and returns the snapshot
+// of all the state at its LSN. The caller passes it to Log.SaveSnapshot, so
+// that the Log Layer drops only the entries up to the checkpoint.
+//
+// Snapshot fails, and changes nothing, while the Machine applies again the
+// entries that the Table / State layer held when the Machine started. The
+// layer then holds writes of entries after the LSN of the state, so the
+// state is not the state at one LSN. It is again after the Machine applied
+// those entries.
+func (m *Machine) Snapshot() (Snapshot, error) {
+	if m.failed != nil {
+		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: %w", m.applied, m.stopped())
+	}
+	if m.applied < m.written {
+		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: the table / state layer can hold the writes of the entries up to LSN %d, so the state is not the state at one LSN until the state machine applies them", m.applied, m.written)
+	}
+	if err := m.Checkpoint(); err != nil {
+		return Snapshot{}, fmt.Errorf("write a snapshot: %w", err)
+	}
+	data, err := m.encodeState()
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: %w", m.applied, err)
+	}
+	return Snapshot{LSN: m.applied, Data: data}, nil
+}
+
+// encodeState returns the data of a snapshot of the state.
+func (m *Machine) encodeState() ([]byte, error) {
+	e := Entry{LeaderTime: m.leaderTime}
+	if err := m.tables.Scan(nil, nil, func(key, value []byte) error {
+		e.Effects = append(e.Effects, TablePut{Key: bytes.Clone(key), Value: bytes.Clone(value)})
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	for _, id := range m.streams.Streams() {
+		a := StreamAppend{Stream: StreamID(id)}
+		if err := m.streams.Scan(id, func(event []byte) error {
+			a.Events = append(a.Events, bytes.Clone(event))
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		e.Effects = append(e.Effects, a)
+	}
+	return EncodeEntry(e)
+}
+
+// Restore replaces the state with the state of the snapshot s, which
+// Snapshot wrote. It fails, and leaves the state as it is, when s.Data is not
+// the data of a snapshot that this build can restore.
+//
+// Restore first makes the checkpoint of the empty state, then replaces the
+// two layers, and then makes the checkpoint at s.LSN. So after a crash in
+// between, Open starts at the empty state, and the Log Layer passes the
+// snapshot again. When a write fails, the Machine stops, as after a failed
+// Apply.
+func (m *Machine) Restore(s Snapshot) error {
+	if m.failed != nil {
+		return fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, m.stopped())
+	}
+	e, err := decodeSnapshot(s)
+	if err != nil {
+		return fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, err)
+	}
+	if err := m.restore(s.LSN, e); err != nil {
+		m.failed = fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, err)
+		return m.failed
+	}
+	return nil
+}
+
+// restore replaces the two layers with the state of e at lsn.
+func (m *Machine) restore(lsn LSN, e Entry) error {
+	if m.dir != "" {
+		if err := writeCheckpoint(m.fsys, m.dir, checkpoint{}); err != nil {
+			return err
+		}
+	}
+	for _, id := range m.streams.Streams() {
+		if err := m.streams.Truncate(id, 0); err != nil {
+			return err
+		}
+	}
+	record, err := appliedRecord(lsn)
+	if err != nil {
+		return err
+	}
+	var b kv.Batch
+	b.DeleteRange(nil, nil)
+	for _, eff := range e.Effects {
+		switch eff := eff.(type) {
+		case TablePut:
+			b.Set(eff.Key, eff.Value)
+		case StreamAppend:
+			if err := m.streams.Append(uint64(eff.Stream), 0, eff.Events); err != nil {
+				return err
+			}
+		}
+	}
+	b.SetApplied(record)
+	if err := m.tables.Write(&b); err != nil {
+		return err
+	}
+	m.applied, m.leaderTime, m.written = lsn, e.LeaderTime, lsn
+	return m.checkpoint()
+}
+
+// decodeSnapshot decodes the data of s, and checks that it has the shape
+// that Snapshot writes: TablePut effects in the order of their keys, each key
+// once, and StreamAppend effects at position 0 with at least one event, in
+// the order of their streams, each stream once.
+func decodeSnapshot(s Snapshot) (Entry, error) {
+	e, err := DecodeEntry(s.LSN, s.Data)
+	if err != nil {
+		return Entry{}, err
+	}
+	var lastKey []byte
+	var lastStream StreamID
+	puts, appends := 0, 0
+	for i, eff := range e.Effects {
+		switch eff := eff.(type) {
+		case TablePut:
+			if puts > 0 && bytes.Compare(eff.Key, lastKey) <= 0 {
+				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot puts a key that is not after the key before it", i, len(e.Effects))
+			}
+			lastKey = eff.Key
+			puts++
+		case StreamAppend:
+			switch {
+			case eff.Position != 0:
+				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot appends to stream %d at position %d, and a snapshot appends at position 0", i, len(e.Effects), eff.Stream, eff.Position)
+			case len(eff.Events) == 0:
+				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot appends no event to stream %d", i, len(e.Effects), eff.Stream)
+			case appends > 0 && eff.Stream <= lastStream:
+				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot appends to stream %d, which is not after the stream %d before it", i, len(e.Effects), eff.Stream, lastStream)
+			}
+			lastStream = eff.Stream
+			appends++
+		default:
+			return Entry{}, fmt.Errorf("effect %d of %d of the snapshot has the type %T, and a snapshot has only TablePut and StreamAppend effects", i, len(e.Effects), eff)
+		}
+	}
+	return e, nil
+}
+
+// Close makes a checkpoint, as Checkpoint does, and closes the two layers.
+// After a failed write, it only closes the layers, and returns the error of
+// the write.
 func (m *Machine) Close() error {
-	return errors.Join(m.streams.Close(), m.tables.Close())
+	var err error
+	switch {
+	case m.closed:
+	case m.failed != nil:
+		err = m.stopped()
+	default:
+		err = m.Checkpoint()
+	}
+	m.closed = true
+	return errors.Join(err, m.streams.Close(), m.tables.Close())
 }

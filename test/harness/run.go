@@ -237,6 +237,13 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		}
 		res.Commits = t.commits
 		res.Replays = []Replay{replay}
+		if len(t.commits) > 0 {
+			fromSnapshot, err := replayFromSnapshot(ctx, open, t.commits)
+			if err != nil {
+				return fmt.Errorf("replay from a snapshot: %w", err)
+			}
+			res.Replays = append(res.Replays, fromSnapshot)
+		}
 		cerr := open.Close()
 		open = nil
 		// A Log Layer that stopped by itself can be closed already.
@@ -355,6 +362,9 @@ func (s *liveMachine) Apply(lsn statemachine.LSN, data []byte) error {
 type tap struct {
 	m        *statemachine.Machine
 	progress progress
+	// restores says that the tap passes a snapshot to its Machine. A tap
+	// that records every commit refuses a snapshot.
+	restores bool
 
 	// The goroutine of Run writes these fields. The run reads them after Run
 	// returns.
@@ -366,10 +376,21 @@ type tap struct {
 
 func (t *tap) AppliedLSN() statemachine.LSN { return t.applied }
 
-// Restore fails, because the commit order before a snapshot is not in the
+// Restore passes the snapshot to the Machine of a tap that restores. Any
+// other tap fails, because the commit order before a snapshot is not in the
 // data directory.
 func (t *tap) Restore(s statemachine.Snapshot) error {
-	return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
+	if !t.restores {
+		return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
+	}
+	if t.refused == nil {
+		if err := t.m.Restore(s); err != nil {
+			t.refused = err
+		}
+	}
+	t.applied = s.LSN
+	t.progress.set(s.LSN)
+	return nil
 }
 
 func (t *tap) Apply(lsn statemachine.LSN, data []byte) error {
@@ -390,16 +411,74 @@ func (t *tap) Apply(lsn statemachine.LSN, data []byte) error {
 // the last committed entry. Then the tap holds what Run passed.
 func readBack(ctx context.Context, l loglayer.Log, m *statemachine.Machine) (*tap, error) {
 	t := &tap{m: m}
+	return t, runTap(ctx, l, t)
+}
+
+// runTap runs l on t until t has every committed entry. It returns an error
+// when Run stops before the last committed entry.
+func runTap(ctx context.Context, l loglayer.Log, t *tap) error {
 	r := startRun(ctx, l, t)
 	target := l.CommittedLSN()
 	werr := t.progress.wait(ctx, target, r.done)
 	if err := r.stop(); err != nil {
-		return t, err
+		return err
 	}
 	if werr != nil {
-		return t, fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
+		return fmt.Errorf("read the committed entries up to LSN %d: %w", target, werr)
 	}
-	return t, nil
+	return nil
+}
+
+// replayFromSnapshot writes the snapshot at the middle of the commits, which
+// a Machine builds from the empty state, and gives it to l, which can then
+// drop the entries up to it. A new Machine then reads l, which passes the
+// snapshot and the entries after it. It returns an error only when it cannot
+// build the snapshot, which is a defect in the harness. The commits are in
+// the order in which the Log Layer passed them from the empty state.
+func replayFromSnapshot(ctx context.Context, l loglayer.Log, commits []Commit) (_ Replay, err error) {
+	replay := Replay{Path: PathSnapshot}
+	source, err := newMachine()
+	if err != nil {
+		return replay, err
+	}
+	for _, c := range commits[:(len(commits)+1)/2] {
+		if err := source.Apply(c.LSN, c.Data); err != nil {
+			replay.Error = fmt.Sprintf("the entry at LSN %d does not apply: %v", c.LSN, err)
+			return replay, source.Close()
+		}
+	}
+	snap, err := source.Snapshot()
+	if cerr := source.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
+	if err != nil {
+		return replay, err
+	}
+	if err := l.SaveSnapshot(snap); err != nil {
+		replay.Error = fmt.Sprintf("the log layer did not save the snapshot at LSN %d: %v", snap.LSN, err)
+		return replay, nil
+	}
+	m, err := newMachine()
+	if err != nil {
+		return replay, err
+	}
+	defer func() {
+		if cerr := m.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}()
+	t := &tap{m: m.Machine, restores: true}
+	rerr := runTap(ctx, l, t)
+	if replay.State, err = stateOf(m.Machine); err != nil {
+		return replay, err
+	}
+	switch {
+	case rerr != nil:
+		replay.Error = rerr.Error()
+	case t.refused != nil:
+		replay.Error = t.refused.Error()
+	}
+	return replay, nil
 }
 
 // running is one call of Run in its own goroutine.

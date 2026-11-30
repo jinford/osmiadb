@@ -16,7 +16,7 @@
 //     Machine: it compares the two layers with a model of the committed
 //     entries.
 //   - CheckReplay checks that a replay of the committed entries builds the
-//     state of the run.
+//     state of the run, from the empty state and from a snapshot.
 //   - CheckLeaderTime checks TX-7 on the committed entries.
 //   - CheckStop checks EL-3 on a recorded stop.
 //
@@ -25,10 +25,8 @@
 package harness
 
 import (
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"path/filepath"
 	"strconv"
 
 	"github.com/jinford/osmiadb/internal/statemachine"
@@ -130,25 +128,18 @@ type machine struct {
 // their layers, so the layers need no disk, and the faults of a run do not
 // reach them.
 func newMachine() (*machine, error) {
-	return openMachine(vfs.NewMem(), "state", statemachine.Start{})
+	return openMachine(vfs.NewMem(), "state")
 }
 
-// openMachine opens the two layers in the directory dir on disk, as
-// statemachine.Open does, and returns a Machine on them whose state starts
-// at at.
-func openMachine(disk vfs.FS, dir string, at statemachine.Start) (*machine, error) {
-	tables, err := kv.Open(disk, filepath.Join(dir, "kv"))
+// openMachine opens the Machine in the directory dir on disk with
+// statemachine.Open, so that its state starts at its last checkpoint, and
+// keeps its two layers.
+func openMachine(disk vfs.FS, dir string) (*machine, error) {
+	m, err := statemachine.Open(disk, dir)
 	if err != nil {
 		return nil, err
 	}
-	streams, err := stream.Open(disk, filepath.Join(dir, "streams"), stream.Options{})
-	if err != nil {
-		return nil, errors.Join(err, tables.Close())
-	}
-	m, err := statemachine.New(tables, streams, at)
-	if err != nil {
-		return nil, errors.Join(err, streams.Close(), tables.Close())
-	}
+	tables, streams := m.Layers()
 	return &machine{Machine: m, tables: tables, streams: streams}, nil
 }
 

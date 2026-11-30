@@ -167,6 +167,74 @@ func TestRunReadsTheDataDirectoryAfterARestart(t *testing.T) {
 	}
 }
 
+// otherSnapshotLog is a Log Layer that keeps, in place of each snapshot, the
+// snapshot of the empty state at the same LSN.
+type otherSnapshotLog struct {
+	*mem.Log
+}
+
+func (l otherSnapshotLog) SaveSnapshot(s statemachine.Snapshot) error {
+	empty, err := statemachine.EncodeEntry(statemachine.Entry{})
+	if err != nil {
+		return err
+	}
+	return l.Log.SaveSnapshot(statemachine.Snapshot{LSN: s.LSN, Data: empty})
+}
+
+// TestRunReplaysFromASnapshot checks the replay from a snapshot. On a Log
+// Layer that keeps the snapshot, both replays build the state of the run. On
+// a Log Layer that keeps another snapshot, only the replay from the empty
+// state does, and the replay check finds a violation of TX-1 on the path of
+// the snapshot.
+func TestRunReplaysFromASnapshot(t *testing.T) {
+	paths := func(rs []harness.Replay) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.Path)
+		}
+		return out
+	}
+	t.Run("a log layer that keeps the snapshot", func(t *testing.T) {
+		res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: harness.Mem, Root: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := paths(res.Replays), []string{harness.PathEmpty, harness.PathSnapshot}; !slices.Equal(got, want) {
+			t.Fatalf("the run replayed along %q, want %q", got, want)
+		}
+		for _, r := range res.Replays {
+			if r.State != res.Live || r.Error != "" {
+				t.Errorf("the %s built %v with the error %q, want the state %v", r.Path, r.State, r.Error, res.Live)
+			}
+		}
+		if len(res.Violations) > 0 {
+			t.Errorf("the run found violations: %v", res.Violations)
+		}
+	})
+	t.Run("a log layer that keeps another snapshot", func(t *testing.T) {
+		ll := harness.LogLayer{
+			Name: "other-snapshot",
+			Open: func(vfs.FS, string) (loglayer.Log, error) { return otherSnapshotLog{mem.New()}, nil },
+		}
+		res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Replays[0].State != res.Live {
+			t.Errorf("the %s built %v, want the state %v", res.Replays[0].Path, res.Replays[0].State, res.Live)
+		}
+		var found []harness.Violation
+		for _, v := range res.Violations {
+			if v.Check == harness.CheckNameReplay && v.Invariant == "TX-1" && strings.Contains(v.Message, harness.PathSnapshot) {
+				found = append(found, v)
+			}
+		}
+		if len(found) != 1 || len(res.Violations) != 1 {
+			t.Errorf("the run found %v, want one violation of TX-1 on the %s", res.Violations, harness.PathSnapshot)
+		}
+	})
+}
+
 func TestRunKeepsTheSeedTheHistoryAndTheDataDirectoryOfARunWithAViolation(t *testing.T) {
 	root := t.TempDir()
 	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: restartable(1), Root: root})

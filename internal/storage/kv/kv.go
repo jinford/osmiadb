@@ -56,11 +56,14 @@ type Batch struct {
 	applied []byte
 }
 
-// op is one write of a Batch. A delete has a nil value.
+// op is one write of a Batch. A delete has a nil value. A delete of a range
+// removes the keys from key up to end, and a nil end is after every key.
 type op struct {
 	key    []byte
 	value  []byte
 	delete bool
+	ranged bool
+	end    []byte
 }
 
 // Set writes value at key. It replaces the value that key has.
@@ -71,6 +74,16 @@ func (b *Batch) Set(key, value []byte) {
 // Delete removes key. A key that has no value stays without one.
 func (b *Batch) Delete(key []byte) {
 	b.ops = append(b.ops, op{key: clone(key), delete: true})
+}
+
+// DeleteRange removes every key from lower up to upper. lower is in the
+// range, and upper is not. A nil upper is after every key.
+func (b *Batch) DeleteRange(lower, upper []byte) {
+	o := op{key: clone(lower), delete: true, ranged: true}
+	if upper != nil {
+		o.end = clone(upper)
+	}
+	b.ops = append(b.ops, o)
 }
 
 // SetApplied gives the batch the applied record. The Store keeps the record

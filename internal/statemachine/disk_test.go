@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/statemachine"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
@@ -63,6 +64,136 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 			}
 			if err := m.Close(); !errors.Is(err, errDisk) {
 				t.Errorf("Close after the failed Apply returned %v, want %v", err, errDisk)
+			}
+		})
+	}
+}
+
+// TestCheckpointStopsAfterAFailedWrite makes one write or sync of a
+// checkpoint fail. The Checkpoint fails with a failed write, which stops the
+// process, and the Machine refuses every later
+// entry, checkpoint, and snapshot, because a failed sync cannot be tried
+// again. Open on the disk then starts at the checkpoint before, and the
+// entries after it build the state.
+func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
+	cases := []struct {
+		name  string
+		class vfs.Class
+		path  string
+	}{
+		{"a sync of the stream layer", vfs.ClassSync, "state/streams/"},
+		{"a write of the table / state layer", vfs.ClassWrite, "state/kv/"},
+		{"a write of the checkpoint file", vfs.ClassWrite, "state/checkpoint.meta.tmp"},
+		{"a sync of the checkpoint file", vfs.ClassSync, "state/checkpoint.meta.tmp"},
+		{"a sync of the directory", vfs.ClassSync, "state"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			disk := vfs.NewMem()
+			var failing atomic.Bool
+			fsys := vfs.NewFault(disk, func(class vfs.Class, path string) error {
+				// A path that ends in a slash names the files under it.
+				under := strings.HasSuffix(c.path, "/") && strings.HasPrefix(path, c.path)
+				if failing.Load() && class == c.class && (path == c.path || under) {
+					return errDisk
+				}
+				return nil
+			})
+			m, err := statemachine.Open(fsys, "state")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			applyAll(t, m, history[:2]...)
+			if err := m.Checkpoint(); err != nil {
+				t.Fatalf("Checkpoint: %v", err)
+			}
+			applyAll(t, m, history[2:4]...)
+			failing.Store(true)
+			if err := m.Checkpoint(); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+				t.Fatalf("Checkpoint returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
+			}
+			failing.Store(false)
+			if err := m.Apply(5, mustEncode(t, statemachine.Entry{LeaderTime: history[4].at, Effects: history[4].effects})); !errors.Is(err, errDisk) {
+				t.Errorf("Apply after the failed Checkpoint returned %v, want %v", err, errDisk)
+			}
+			if err := m.Checkpoint(); !errors.Is(err, errDisk) {
+				t.Errorf("Checkpoint after the failed Checkpoint returned %v, want %v", err, errDisk)
+			}
+			if _, err := m.Snapshot(); !errors.Is(err, errDisk) {
+				t.Errorf("Snapshot after the failed Checkpoint returned %v, want %v", err, errDisk)
+			}
+			if err := m.Close(); !errors.Is(err, errDisk) {
+				t.Errorf("Close after the failed Checkpoint returned %v, want %v", err, errDisk)
+			}
+			again, err := statemachine.Open(disk, "state")
+			if err != nil {
+				t.Fatalf("Open after the failed Checkpoint: %v", err)
+			}
+			defer func() {
+				if err := again.Close(); err != nil {
+					t.Errorf("Close: %v", err)
+				}
+			}()
+			if again.AppliedLSN() != 2 && again.AppliedLSN() != 4 {
+				t.Fatalf("Open after the failed Checkpoint started at LSN %d, want LSN 2 or LSN 4", again.AppliedLSN())
+			}
+			applyAll(t, again, history[again.AppliedLSN():]...)
+			if got, want := digest(t, again), digest(t, build(t, history...)); got != want {
+				t.Errorf("after the entries after the checkpoint, the state digest is %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// TestRestoreStopsAfterAFailedWrite makes a write of a Restore fail. The
+// Restore fails, and the Machine refuses every later entry. Open on the disk
+// then starts at the empty state, so the Log Layer passes the snapshot again.
+func TestRestoreStopsAfterAFailedWrite(t *testing.T) {
+	s := snapshot(t, build(t, history...))
+	for _, dir := range []string{"state/streams/", "state/kv/"} {
+		t.Run(dir, func(t *testing.T) {
+			disk := vfs.NewMem()
+			var failing atomic.Bool
+			fsys := vfs.NewFault(disk, func(class vfs.Class, path string) error {
+				if failing.Load() && (class == vfs.ClassWrite || class == vfs.ClassSync) && strings.HasPrefix(path, dir) {
+					return errDisk
+				}
+				return nil
+			})
+			m, err := statemachine.Open(fsys, "state")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			applyAll(t, m, history[:2]...)
+			failing.Store(true)
+			if err := m.Restore(s); !errors.Is(err, errDisk) {
+				t.Fatalf("Restore returned %v, want %v", err, errDisk)
+			}
+			failing.Store(false)
+			if err := m.Apply(3, mustEncode(t, statemachine.Entry{LeaderTime: history[2].at, Effects: history[2].effects})); !errors.Is(err, errDisk) {
+				t.Errorf("Apply after the failed Restore returned %v, want %v", err, errDisk)
+			}
+			if err := m.Restore(s); !errors.Is(err, errDisk) {
+				t.Errorf("Restore after the failed Restore returned %v, want %v", err, errDisk)
+			}
+			if err := m.Close(); !errors.Is(err, errDisk) {
+				t.Errorf("Close after the failed Restore returned %v, want %v", err, errDisk)
+			}
+			again, err := statemachine.Open(disk, "state")
+			if err != nil {
+				t.Fatalf("Open after the failed Restore: %v", err)
+			}
+			defer func() {
+				if err := again.Close(); err != nil {
+					t.Errorf("Close: %v", err)
+				}
+			}()
+			if again.AppliedLSN() != 0 {
+				t.Fatalf("Open after the failed Restore started at LSN %d, want LSN 0", again.AppliedLSN())
+			}
+			restore(t, again, s)
+			if got, want := digest(t, again), digest(t, build(t, history...)); got != want {
+				t.Errorf("after the second Restore, the state digest is %s, want %s", got, want)
 			}
 		})
 	}

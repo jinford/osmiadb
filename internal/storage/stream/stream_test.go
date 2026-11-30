@@ -3,6 +3,7 @@ package stream_test
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -356,5 +357,117 @@ func TestStoreFailsAfterClose(t *testing.T) {
 		if !errors.Is(err, stream.ErrClosed) {
 			t.Errorf("%s after Close returned %v, want %v", name, err, stream.ErrClosed)
 		}
+	}
+}
+
+func TestSegmentsListsEverySegmentWithTheSizeOfItsRecords(t *testing.T) {
+	s := open(t, vfs.NewMem(), small)
+	mustAppend(t, s, 2, 0, "f0")
+	mustAppend(t, s, 1, 0, "e0", "e1", "e2", "e3", "e4")
+	want := []stream.Segment{
+		{Stream: 1, First: 0, Size: 28},
+		{Stream: 1, First: 2, Size: 28},
+		{Stream: 1, First: 4, Size: 14},
+		{Stream: 2, First: 0, Size: 14},
+	}
+	if got := s.Segments(); !slices.Equal(got, want) {
+		t.Errorf("Segments = %v, want %v", got, want)
+	}
+}
+
+// TestCutGoesBackToTheValidSegments writes after the segments that Cut
+// keeps: more events, a part of a record, new segments, and a new stream.
+// Cut goes back to the valid segments, and the store opens with the events
+// that they hold.
+func TestCutGoesBackToTheValidSegments(t *testing.T) {
+	fsys := vfs.NewMem()
+	s := open(t, fsys, small)
+	mustAppend(t, s, 1, 0, "e0", "e1", "e2")
+	mustAppend(t, s, 2, 0, "f0")
+	if err := s.Sync(); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	valid := s.Segments()
+	mustAppend(t, s, 1, 3, "e3", "e4", "e5")
+	mustAppend(t, s, 2, 1, "f1")
+	mustAppend(t, s, 3, 0, "g0")
+	closeStore(t, s)
+	// A part of a record after the last whole event of a valid segment.
+	writeAt(t, fsys, filepath.Join(streamDir(2), segmentName(0)), []byte{0, 0, 0}, 28)
+
+	if err := stream.Cut(fsys, "streams", valid); err != nil {
+		t.Fatalf("Cut: %v", err)
+	}
+	again := open(t, fsys, small)
+	checkStream(t, again, 1, "e0", "e1", "e2")
+	checkStream(t, again, 2, "f0")
+	checkStream(t, again, 3)
+	if got := again.Segments(); !slices.Equal(got, valid) {
+		t.Errorf("after Cut, Segments = %v, want %v", got, valid)
+	}
+	if got, want := segments(t, fsys, 1), []string{segmentName(0), segmentName(2)}; !slices.Equal(got, want) {
+		t.Errorf("after Cut, stream 1 has the files %q, want %q", got, want)
+	}
+	if _, err := fsys.Stat(streamDir(3)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after Cut, the directory of stream 3 has Stat error %v, want %v", err, fs.ErrNotExist)
+	}
+	mustAppend(t, again, 1, 3, "e3")
+	checkStream(t, again, 1, "e0", "e1", "e2", "e3")
+}
+
+func TestCutOfNoSegmentsRemovesEveryStream(t *testing.T) {
+	t.Run("a store", func(t *testing.T) {
+		fsys := vfs.NewMem()
+		s := open(t, fsys, small)
+		mustAppend(t, s, 1, 0, "e0", "e1", "e2")
+		closeStore(t, s)
+		if err := stream.Cut(fsys, "streams", nil); err != nil {
+			t.Fatalf("Cut: %v", err)
+		}
+		if got := open(t, fsys, small).Streams(); len(got) != 0 {
+			t.Errorf("after Cut, the store has the streams %v, want none", got)
+		}
+	})
+	t.Run("no directory", func(t *testing.T) {
+		if err := stream.Cut(vfs.NewMem(), "streams", nil); err != nil {
+			t.Fatalf("Cut: %v", err)
+		}
+	})
+}
+
+// TestCutRefusesSegmentsThatLostData cuts back to segments that the disk
+// does not hold whole. The disk lost data that a sync made durable, so Cut
+// fails with ErrMissingData, and reports corrupted data.
+func TestCutRefusesSegmentsThatLostData(t *testing.T) {
+	seg := filepath.Join(streamDir(1), segmentName(2))
+	cases := []struct {
+		name   string
+		change func(t *testing.T, fsys *vfs.Mem)
+	}{
+		{"a shorter segment", func(t *testing.T, fsys *vfs.Mem) { truncate(t, fsys, seg, 13) }},
+		{"a missing segment", func(t *testing.T, fsys *vfs.Mem) { remove(t, fsys, seg) }},
+		{"a missing stream", func(t *testing.T, fsys *vfs.Mem) {
+			if err := vfs.RemoveAll(fsys, streamDir(1)); err != nil {
+				t.Fatalf("RemoveAll: %v", err)
+			}
+		}},
+		{"no directory", func(t *testing.T, fsys *vfs.Mem) {
+			if err := vfs.RemoveAll(fsys, "streams"); err != nil {
+				t.Fatalf("RemoveAll: %v", err)
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fsys := vfs.NewMem()
+			s := open(t, fsys, small)
+			mustAppend(t, s, 1, 0, "e0", "e1", "e2")
+			valid := s.Segments()
+			closeStore(t, s)
+			c.change(t, fsys)
+			if err := stream.Cut(fsys, "streams", valid); !errors.Is(err, stream.ErrMissingData) || !errors.Is(err, diskerr.ErrDataCorrupted) {
+				t.Fatalf("Cut returned %v, want an error with %v and %v", err, stream.ErrMissingData, diskerr.ErrDataCorrupted)
+			}
+		})
 	}
 }

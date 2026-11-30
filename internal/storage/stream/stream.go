@@ -40,6 +40,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/vfs"
@@ -328,6 +329,170 @@ func (s *Store) Scan(id uint64, fn func(event []byte) error) error {
 		}
 	}
 	return nil
+}
+
+// Segment is one segment file of a Store, and the size of the records in it.
+type Segment struct {
+	// Stream is the ID of the stream of the segment.
+	Stream uint64
+	// First is the position of the first event of the segment.
+	First uint64
+	// Size is the size in bytes of the records of the segment.
+	Size int64
+}
+
+// Segments returns the segments of every stream, in the order of the streams
+// and then of the positions. After Sync, each Size is durable.
+func (s *Store) Segments() []Segment {
+	var out []Segment
+	for _, id := range slices.Sorted(maps.Keys(s.streams)) {
+		for _, seg := range s.streams[id].segments {
+			out = append(out, Segment{Stream: id, First: seg.first, Size: seg.size})
+		}
+	}
+	return out
+}
+
+// ErrMissingData is in the chain of the error of Cut when a segment of the
+// valid list is not on the disk, or is shorter than its size. The disk then
+// lost data that a Sync made durable.
+var ErrMissingData = errors.New("a segment does not hold the data that a sync made durable")
+
+// Cut cuts the store in the directory dir on fsys back to valid, before Open.
+// valid lists segments that Segments returned after a Sync. Cut truncates each
+// segment of valid to its size, and removes every other segment, and every
+// stream that has no segment in valid. A crash can leave written bytes after
+// the size, and segments and streams that a later Sync did not make durable,
+// so Open would refuse the store without the cut. Cut syncs what it changes.
+//
+// Cut fails, with ErrMissingData and diskerr.ErrDataCorrupted in the chain,
+// when a segment of valid does not exist, or is shorter than its size. A
+// failed read has diskerr.ErrDataCorrupted, and a failed write or sync has
+// diskerr.ErrWriteFailed, as in the other methods. Cut leaves the names that
+// are not streams and segments to Open, which refuses them.
+func Cut(fsys vfs.FS, dir string, valid []Segment) error {
+	if err := cut(fsys, dir, valid); err != nil {
+		return fmt.Errorf("cut the stream store in %s back to %d segments: %w", dir, len(valid), err)
+	}
+	return nil
+}
+
+func cut(fsys vfs.FS, dir string, valid []Segment) error {
+	// keep holds the size of each segment of valid, by stream and by first
+	// position.
+	keep := map[uint64]map[uint64]int64{}
+	for _, seg := range valid {
+		if keep[seg.Stream] == nil {
+			keep[seg.Stream] = map[uint64]int64{}
+		}
+		keep[seg.Stream][seg.First] = seg.Size
+	}
+	var names []string
+	switch info, err := fsys.Stat(dir); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return diskerr.Corrupted(err)
+	case !info.IsDir():
+		return &fs.PathError{Op: "cut", Path: dir, Err: syscall.ENOTDIR}
+	default:
+		if names, err = fsys.List(dir); err != nil {
+			return diskerr.Corrupted(err)
+		}
+	}
+	rootDirty := false
+	for _, name := range names {
+		id, ok := parseNumber(name)
+		if !ok {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if keep[id] == nil {
+			if err := vfs.RemoveAll(fsys, path); err != nil {
+				return diskerr.WriteFailed(err)
+			}
+			rootDirty = true
+			continue
+		}
+		if err := cutStream(fsys, id, path, keep[id]); err != nil {
+			return err
+		}
+		delete(keep, id)
+	}
+	if len(keep) > 0 {
+		id := slices.Min(slices.Collect(maps.Keys(keep)))
+		first := slices.Min(slices.Collect(maps.Keys(keep[id])))
+		return diskerr.Corrupted(fmt.Errorf("segment %s of stream %d: %w: the stream does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData))
+	}
+	if rootDirty {
+		return diskerr.WriteFailed(syncDir(fsys, dir))
+	}
+	return nil
+}
+
+// cutStream cuts the segments of the stream id in the directory path back to
+// the sizes of keep, by first position.
+func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error {
+	names, err := fsys.List(path)
+	if err != nil {
+		return diskerr.Corrupted(err)
+	}
+	dirDirty := false
+	for _, name := range names {
+		digits, isSegment := strings.CutSuffix(name, segmentSuffix)
+		first, ok := parseNumber(digits)
+		if !isSegment || !ok {
+			continue
+		}
+		file := filepath.Join(path, name)
+		size, ok := keep[first]
+		if !ok {
+			if err := fsys.Remove(file); err != nil {
+				return diskerr.WriteFailed(err)
+			}
+			dirDirty = true
+			continue
+		}
+		delete(keep, first)
+		if err := cutFile(fsys, file, size); err != nil {
+			return fmt.Errorf("segment %s of stream %d: %w", name, id, err)
+		}
+	}
+	if len(keep) > 0 {
+		first := slices.Min(slices.Collect(maps.Keys(keep)))
+		return diskerr.Corrupted(fmt.Errorf("segment %s of stream %d: %w: the segment does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData))
+	}
+	if dirDirty {
+		return diskerr.WriteFailed(syncDir(fsys, path))
+	}
+	return nil
+}
+
+// cutFile truncates the file at path to size, and syncs it. It fails when
+// the file is shorter than size.
+func cutFile(fsys vfs.FS, path string, size int64) (err error) {
+	info, err := fsys.Stat(path)
+	if err != nil {
+		return diskerr.Corrupted(err)
+	}
+	switch have := info.Size(); {
+	case have < size:
+		return diskerr.Corrupted(fmt.Errorf("%w: the segment has %d bytes, and %d bytes were durable", ErrMissingData, have, size))
+	case have == size:
+		return nil
+	}
+	f, err := fsys.OpenReadWrite(path)
+	if err != nil {
+		return diskerr.WriteFailed(err)
+	}
+	defer func() {
+		if cerr := f.Close(); cerr != nil {
+			err = errors.Join(err, diskerr.WriteFailed(cerr))
+		}
+	}()
+	if err := f.Truncate(size); err != nil {
+		return diskerr.WriteFailed(err)
+	}
+	return diskerr.WriteFailed(f.Sync())
 }
 
 // Truncate keeps the first n events of the stream id, and removes the
