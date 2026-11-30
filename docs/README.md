@@ -38,7 +38,7 @@ Some tables are generated from definition files. For these tables, the definitio
 | [API](design/api.ja.md) | The design of the gRPC API, the service definition, `tag`, Protobuf type representations, and errors |
 | [Official SDK contract](design/sdk.ja.md) | Connection and leader routing, automatic retries, transaction APIs, the consumer runtime, and test helpers |
 | [Authentication and authorization](design/security.ja.md) | Tokens and JWTs, privileges, built-in roles, system view visibility, and auditing |
-| [Operations](design/operations.ja.md) | Startup and configuration, endpoints, metrics, logging, disks, backups, upgrades, and testing |
+| [Operations](design/operations.ja.md) | Startup and configuration, endpoints, metrics, logging, disks, backups, how long deleted data stays, upgrades, and testing |
 | [CLI](design/cli.ja.md) | Subcommands, shared options and environment variables, `osmia sql`, and safety rules |
 | [System views](design/system-views.ja.md) | Read-only views in the `system` namespace, `KILL QUERY`, and statement statistics |
 | [High availability](design/high-availability.ja.md) | Fault tolerance, Raft cluster setup, client routing, leader changes, read consistency, membership changes, and recovery |

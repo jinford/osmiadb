@@ -38,7 +38,7 @@
 | [API](design/api.ja.md) | gRPC の設計方針とサービス定義、`tag`、型の Protobuf 表現、エラー |
 | [公式 SDK の契約](design/sdk.ja.md) | 接続とリーダー追従、自動やり直し、トランザクション API、Consumer ランタイム、テスト支援 |
 | [認証と権限](design/security.ja.md) | トークンと JWT、権限、組み込みのロール、システムビューの閲覧範囲、監査 |
-| [運用](design/operations.ja.md) | 起動と設定、エンドポイント、監視指標、ログ、ディスク、バックアップ、アップグレード、テスト |
+| [運用](design/operations.ja.md) | 起動と設定、エンドポイント、監視指標、ログ、ディスク、バックアップ、消したデータが残る時間、アップグレード、テスト |
 | [CLI](design/cli.ja.md) | サブコマンド一覧、共通オプションと環境変数、`osmia sql`、安全規則 |
 | [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビュー、`KILL QUERY`、文の統計 |
 | [高可用性構成](design/high-availability.ja.md) | 耐えられる障害、Raft クラスタの起動、クライアント接続、リーダーの交代、読み取りの一貫性、メンバー変更、復旧 |
