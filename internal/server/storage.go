@@ -9,6 +9,7 @@ import (
 
 	"github.com/jinford/osmiadb/internal/config"
 	"github.com/jinford/osmiadb/internal/gen/defs/serverflags"
+	"github.com/jinford/osmiadb/internal/halt"
 	"github.com/jinford/osmiadb/internal/loglayer"
 	"github.com/jinford/osmiadb/internal/loglayer/mem"
 	"github.com/jinford/osmiadb/internal/loglayer/wal"
@@ -33,8 +34,8 @@ type storage struct {
 	machine *statemachine.Machine
 	// ran receives the error with which Run of the Log Layer returned.
 	ran chan error
-	// failed receives the error of Run when Run stops before close. The
-	// server then stops.
+	// failed receives the error of the stop when Run ends before close.
+	// The server then stops serving.
 	failed chan error
 }
 
@@ -43,24 +44,30 @@ type storage struct {
 // it in the data directory, on the disk of the operating system. openStorage
 // makes the data directory when it does not exist.
 //
+// The Log Layer stops the process through h when it could not make a write
+// durable, when it could not read committed data correctly, and when the
+// State Machine refuses a committed entry. When opening finds such a case,
+// openStorage also stops the process through h. Any other failure to open
+// returns a *StartupError.
+//
 // The server keeps no checkpoint of the State Machine. So the State Machine
 // starts at the empty state, and the Log Layer passes it every entry that it
 // keeps.
-func openStorage(c config.Config) (*storage, error) {
+func openStorage(ctx context.Context, c config.Config, h *halt.Halter) (*storage, error) {
 	if c.InMemory {
 		m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Start{})
 		if err != nil {
-			return nil, fmt.Errorf("open the state machine in memory: %w", err)
+			return nil, openFailed(ctx, h, fmt.Errorf("open the state machine in memory: %w", err))
 		}
-		return startStorage(mem.New(), m), nil
+		return startStorage(halt.NewLog(mem.New(), h), m), nil
 	}
 	fsys := vfs.OS{}
 	if err := makeDataDir(fsys, c.DataDir); err != nil {
-		return nil, err
+		return nil, openFailed(ctx, h, err)
 	}
 	l, err := wal.Open(fsys, filepath.Join(c.DataDir, walDir), wal.Options{})
 	if err != nil {
-		return nil, fmt.Errorf("open the data directory %s (%s): %w", c.DataDir, serverflags.DataDir.Name(), err)
+		return nil, openFailed(ctx, h, fmt.Errorf("open the data directory %s (%s): %w", c.DataDir, serverflags.DataDir.Name(), err))
 	}
 	m, err := statemachine.Open(fsys, filepath.Join(c.DataDir, stateDir), statemachine.Start{})
 	if err != nil {
@@ -68,12 +75,23 @@ func openStorage(c config.Config) (*storage, error) {
 		if cerr := l.Close(); cerr != nil {
 			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
 		}
-		return nil, err
+		return nil, openFailed(ctx, h, err)
 	}
-	return startStorage(l, m), nil
+	return startStorage(halt.NewLog(l, h), m), nil
 }
 
-// startStorage starts to pass the committed entries of l to m.
+// openFailed stops the process through h when err is a failed write or
+// corrupted data, and returns a *StartupError for err otherwise.
+func openFailed(ctx context.Context, h *halt.Halter, err error) error {
+	if halt.Fatal(err) {
+		return h.Stop(ctx, err)
+	}
+	return &StartupError{err}
+}
+
+// startStorage starts to pass the committed entries of l to m. When Run of l
+// ends before close, l has stopped the process, and failed receives the
+// error of that stop.
 func startStorage(l loglayer.Log, m *statemachine.Machine) *storage {
 	s := &storage{log: l, machine: m, ran: make(chan error, 1), failed: make(chan error, 1)}
 	go func() {

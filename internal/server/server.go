@@ -58,9 +58,9 @@ func Run(ctx context.Context, d Deps) error {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
-	store, err := openStorage(d.Config)
+	store, err := openStorage(ctx, d.Config, d.Halt)
 	if err != nil {
-		return &StartupError{err}
+		return err
 	}
 	ln, err := net.Listen("tcp", d.Config.Listen)
 	if err != nil {
@@ -77,7 +77,7 @@ func Run(ctx context.Context, d Deps) error {
 		if err != nil {
 			return errors.Join(err, cerr)
 		}
-		return st.storageFailed(context.WithoutCancel(ctx), cerr)
+		return d.Halt.Stop(ctx, cerr)
 	}
 	if err != nil {
 		return err
@@ -88,7 +88,7 @@ func Run(ctx context.Context, d Deps) error {
 
 // serve serves on the listener ln until ctx ends, and then stops serving. It
 // returns nil after a stop that SIGTERM began, and an error when the server
-// stops itself. failed receives the failure of the storage.
+// stops itself. failed receives the error of a stop that the storage made.
 func serve(ctx context.Context, d Deps, reg *metrics.Registry, st *state, ln net.Listener, failed <-chan error) error {
 	// The first interceptor is the outermost one.
 	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d))
@@ -120,7 +120,6 @@ func serve(ctx context.Context, d Deps, reg *metrics.Registry, st *state, ln net
 		}
 		return err
 	case err := <-failed:
-		err = st.storageFailed(ctx, err)
 		if cerr := hs.Close(); cerr != nil {
 			return errors.Join(err, fmt.Errorf("close the listener on %s: %w", d.Config.Listen, cerr))
 		}
