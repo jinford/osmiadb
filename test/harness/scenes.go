@@ -22,8 +22,40 @@ const (
 	SceneSameLeaderTime = "same_leader_time"
 )
 
+// The scenes of the faults. The harness counts them from what it injects,
+// and from the trace of the disk of a child process.
+const (
+	// SceneKillInGroupCommit is a kill with SIGKILL after the WAL wrote a
+	// frame, and before the sync of the frame returned.
+	SceneKillInGroupCommit = "kill_after_write_before_fsync"
+	// SceneTornTailCut is a start of the WAL that cuts the torn tail of its
+	// last segment.
+	SceneTornTailCut = "torn_wal_tail_cut"
+	// SceneStopOnFailedSync is a stop with write_failed after a sync that
+	// failed.
+	SceneStopOnFailedSync = "stop_on_failed_fsync"
+	// SceneStopOnWriteError is a stop with write_failed after a write with
+	// an I/O error.
+	SceneStopOnWriteError = "stop_on_write_io_error"
+	// SceneStopOnChecksum is a stop with data_corrupted after a change of a
+	// bit of a committed WAL frame, whose checksum then does not match.
+	SceneStopOnChecksum = "stop_on_checksum_mismatch"
+	// SceneStopOnReadError is a stop with data_corrupted after a read with
+	// an I/O error.
+	SceneStopOnReadError = "stop_on_read_io_error"
+	// SceneClockBack is a reading of the clock under the leader clock that
+	// is before the reading before it.
+	SceneClockBack = "os_clock_goes_back"
+)
+
 // SceneNames are the names of the scenes that CountScenes counts.
 var SceneNames = []string{SceneTableAndStream, SceneOverlap, SceneUnknown, SceneFail, SceneSameLeaderTime}
+
+// FaultSceneNames are the names of the scenes of the faults.
+var FaultSceneNames = []string{
+	SceneKillInGroupCommit, SceneTornTailCut, SceneStopOnFailedSync, SceneStopOnWriteError,
+	SceneStopOnChecksum, SceneStopOnReadError, SceneClockBack,
+}
 
 // Scenes holds the number of times that each scene happened in a run.
 type Scenes map[string]uint64

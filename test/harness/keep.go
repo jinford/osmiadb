@@ -14,8 +14,8 @@ import (
 
 // The files that keep a run, next to its data directory "data".
 const (
-	// fileRun holds the seed, the Log Layer, the states, the stop, the
-	// scenes, and the violations.
+	// fileRun holds the seed, the Log Layer, the states, the fault, the
+	// stop, the scenes, and the violations.
 	fileRun = "run.json"
 	// fileHistory holds the history, one event on each line.
 	fileHistory = "history.jsonl"
@@ -29,6 +29,7 @@ type keptRun struct {
 	LogLayer   string       `json:"log_layer"`
 	Live       keptState    `json:"live"`
 	Replays    []keptReplay `json:"replays"`
+	Fault      string       `json:"fault,omitempty"`
 	Stop       Stop         `json:"stop"`
 	Scenes     Scenes       `json:"scenes"`
 	Violations []Violation  `json:"violations"`
@@ -40,9 +41,10 @@ type keptState struct {
 }
 
 type keptReplay struct {
-	Path  string    `json:"path"`
-	State keptState `json:"state"`
-	Error string    `json:"error,omitempty"`
+	Path  string           `json:"path"`
+	From  statemachine.LSN `json:"from,omitzero"`
+	State keptState        `json:"state"`
+	Error string           `json:"error,omitempty"`
 }
 
 // keptCommit is one line of fileCommits. Entry is the decoded entry, when
@@ -59,9 +61,9 @@ func keepState(s State) keptState { return keptState{LSN: s.LSN, Digest: s.Diges
 // Keep writes the record of the run to the files of dir. The data directory
 // of the run is already in dir.
 func (r *Result) Keep(dir string) error {
-	k := keptRun{Seed: r.Seed, LogLayer: r.LogLayer, Live: keepState(r.Live), Stop: r.Stop, Scenes: r.Scenes, Violations: r.Violations}
+	k := keptRun{Seed: r.Seed, LogLayer: r.LogLayer, Live: keepState(r.Live), Fault: r.Fault, Stop: r.Stop, Scenes: r.Scenes, Violations: r.Violations}
 	for _, rp := range r.Replays {
-		k.Replays = append(k.Replays, keptReplay{Path: rp.Path, State: keepState(rp.State), Error: rp.Error})
+		k.Replays = append(k.Replays, keptReplay{Path: rp.Path, From: rp.From, State: keepState(rp.State), Error: rp.Error})
 	}
 	b, err := json.Marshal(k, jsontext.WithIndent("  "))
 	if err != nil {

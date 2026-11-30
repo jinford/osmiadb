@@ -3,6 +3,7 @@
 package harness
 
 import (
+	"context"
 	"errors"
 
 	"github.com/jinford/osmiadb/internal/vfs"
@@ -19,4 +20,10 @@ func faultDisk(disk vfs.FS, faults []DiskFault) (vfs.FS, error) {
 		return nil, errors.New("the faults of the disk need the test-only build; run the tests with -tags osmiatest")
 	}
 	return disk, nil
+}
+
+// runCrashPoints fails, because the crash points need the disk of the
+// test-only build that records each write and each sync.
+func runCrashPoints(context.Context, string, Seed, int) (*Result, int, error) {
+	return nil, 0, errors.New("the crash points need the test-only build; run the tests with -tags osmiatest")
 }

@@ -154,6 +154,9 @@ type Replay struct {
 	// Path names the path, such as a replay from the empty state or from a
 	// snapshot.
 	Path string
+	// From is the LSN of the state at which the path started: 0 from the
+	// empty state, or the LSN of a checkpoint or of a snapshot.
+	From statemachine.LSN
 	// State is the state that the path built.
 	State State
 	// Error says why the path stopped before the last committed entry. It is
@@ -170,6 +173,10 @@ const (
 	// Layer keeps: the Log Layer passes the snapshot, and then the
 	// committed entries after it.
 	PathSnapshot = "replay from a snapshot"
+	// PathCheckpoint is the path of a start of a State Machine that keeps
+	// its layers on the disk: it opens the layers at their last checkpoint,
+	// and the Log Layer passes the committed entries after it.
+	PathCheckpoint = "start from the checkpoint"
 )
 
 // CheckReplay checks that each replay built the state ref, which the State
