@@ -1,33 +1,42 @@
 package conformance
 
 import (
-	"context"
 	"errors"
 	"net"
 	"os"
 	"slices"
 	"syscall"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 )
 
-// osmiaServer is an osmia server that a test started with startServer.
+// osmiaServer is an osmia server that a test started.
 type osmiaServer struct {
-	p    *process
+	p *process
+	// addr is the address on which the server listens.
 	addr string
 }
 
-// startServer starts the osmia binary with --in-memory, on a free port of
-// 127.0.0.1, and with args after them. It returns when the port accepts
-// connections. When the test ends, it stops the server with SIGTERM, and
-// fails the test when the server does not exit with 0.
+// listenAnyPort is the value of --listen with the port 0. The operating
+// system then chooses the port, and the line of server_started has it. So a
+// test does not look for a port that is free.
+const listenAnyPort = "127.0.0.1:0"
+
+// startServer starts the osmia binary with --in-memory, on a port of
+// 127.0.0.1 that the operating system chooses, and with args after them. See
+// awaitServer.
 func startServer(t *testing.T, args ...string) *osmiaServer {
 	t.Helper()
-	addr := freeAddress(t)
-	s := &osmiaServer{addr: addr}
-	s.p = startOsmia(t, append([]string{"--in-memory", "--listen", addr}, args...), nil)
+	return awaitServer(t, startOsmia(t, append([]string{"--in-memory", "--listen", listenAnyPort}, args...), nil))
+}
+
+// awaitServer returns the server of the osmia process p when the server has
+// written the line of server_started. When the test ends, it stops the server
+// with SIGTERM, and fails the test when the server does not exit with 0.
+func awaitServer(t *testing.T, p *process) *osmiaServer {
+	t.Helper()
+	s := &osmiaServer{p: p}
 	t.Cleanup(func() {
 		select {
 		case <-s.p.exited:
@@ -38,53 +47,81 @@ func startServer(t *testing.T, args ...string) *osmiaServer {
 			t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
 		}
 	})
-	s.waitForPort(t)
+	s.addr = p.awaitStarted(t)
 	return s
 }
 
-// freeAddress returns an address of 127.0.0.1 with a port that no one
-// listens on.
-func freeAddress(t *testing.T) string {
+// awaitStarted waits until the process wrote the line of server_started, and
+// returns the address of the line. The server answers no request before it
+// wrote this line. So the line is the sign that the server is ready, and a
+// test does not try to connect before it.
+//
+// The line has the level info. A server with a higher log level does not
+// write it.
+func (p *process) awaitStarted(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("find a free port: %v", err)
-	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("close the listener of the free port: %v", err)
+	started := eventLine("server_started")
+	lines := p.await(t, "the log line of server_started", func(lines []outputLine) bool {
+		return slices.ContainsFunc(lines, started)
+	})
+	line := lines[slices.IndexFunc(lines, started)]
+	addr, _ := line.fields["address"].(string)
+	if addr == "" {
+		t.Fatalf("the line of server_started has no address: %s", line.text)
 	}
 	return addr
 }
 
-// retryPause is the time between two tries to connect to the server.
-const retryPause = 10 * time.Millisecond
+// listensOn reports whether addr is the address of a server whose setting
+// --listen is listen. With the port 0 in listen, addr has the host of listen
+// and the port that the operating system chose.
+func listensOn(addr, listen string) bool {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if port != "0" {
+		return addr == listen
+	}
+	gotHost, gotPort, err := net.SplitHostPort(addr)
+	return err == nil && gotHost == host && gotPort != "0"
+}
 
-// waitForPort returns when the port of the server accepts a connection. It
-// fails the test when the server exits first.
-func (s *osmiaServer) waitForPort(t *testing.T) {
+// takenAddress listens on a port of 127.0.0.1 that the operating system
+// chooses, until the test ends, and returns the address. A server with this
+// address in --listen does not start, because the port is in use.
+func takenAddress(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", listenAnyPort)
+	if err != nil {
+		t.Fatalf("listen on a port: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := ln.Close(); err != nil {
+			t.Errorf("close the listener on %s: %v", ln.Addr(), err)
+		}
+	})
+	return ln.Addr().String()
+}
+
+// connects reports whether the address addr accepts a connection now. No
+// listener refuses the connection. A listener that closes at this moment
+// resets the connection, and that is no connection too. connects fails the
+// test for any other error.
+func connects(t *testing.T, addr string) bool {
 	t.Helper()
 	var d net.Dialer
-	for {
-		conn, err := d.DialContext(t.Context(), "tcp", s.addr)
-		if err == nil {
-			if err := conn.Close(); err != nil {
-				t.Fatalf("close the connection to %s: %v", s.addr, err)
-			}
-			return
-		}
-		pause, cancel := context.WithTimeout(t.Context(), retryPause)
-		select {
-		case <-s.p.exited:
-			cancel()
-			t.Fatalf("osmia exited with %d before %s accepted a connection", s.p.wait(t), s.addr)
-		case <-pause.Done():
-			cancel()
-		}
-		if t.Context().Err() != nil {
-			t.Fatalf("%s did not accept a connection: %v", s.addr, err)
-		}
+	conn, err := d.DialContext(t.Context(), "tcp", addr)
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) {
+		return false
 	}
+	if err != nil {
+		t.Fatalf("connect to %s: %v", addr, err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close the connection to %s: %v", addr, err)
+	}
+	return true
 }
 
 // baseURL returns the URL of the server.
@@ -111,12 +148,13 @@ func TestServerAnswersAndStopsOnSIGTERM(t *testing.T) {
 			if code := s.stop(t); code != 0 {
 				t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
 			}
-			lines := s.p.logLines()
-			if !slices.ContainsFunc(lines, func(l outputLine) bool {
-				return l.fields["event"] == "server_started" && l.fields["address"] == s.addr
-			}) {
-				t.Errorf("no log line of server_started with the address %s: %q", s.addr, lines)
+			// The request above got its answer on the address of the line of
+			// server_started. --listen has the port 0, so the line has the
+			// port that the operating system chose.
+			if !listensOn(s.addr, listenAnyPort) {
+				t.Errorf("the line of server_started has the address %s, want the host of --listen %s and the port that the operating system chose", s.addr, listenAnyPort)
 			}
+			lines := s.p.logLines()
 			if len(lines) == 0 || lines[len(lines)-1].fields["event"] != "server_stopped" {
 				t.Errorf("the last log line is not server_stopped: %q", lines)
 			}

@@ -73,8 +73,7 @@ func TestLogWriteFailureIsCountedAndTheServerKeepsRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := freeAddress(t)
-	cmd := exec.Command(osmiaPath(t), "--in-memory", "--listen", addr, "--log-level", "debug")
+	cmd := exec.Command(osmiaPath(t), "--in-memory", "--listen", listenAnyPort, "--log-level", "debug")
 	cmd.Dir = t.TempDir()
 	cmd.Env = []string{}
 	cmd.Stdout = w
@@ -91,15 +90,20 @@ func TestLogWriteFailureIsCountedAndTheServerKeepsRunning(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// The test reads the log up to the line of server_started, which has the
+	// address of the server.
 	br := bufio.NewReader(r)
-	for {
+	var addr string
+	for addr == "" {
 		line, err := br.ReadBytes('\n')
 		if err != nil {
 			t.Fatalf("osmia did not write server_started: %v", err)
 		}
 		var fields map[string]any
 		if json.Unmarshal(line, &fields) == nil && fields["event"] == "server_started" {
-			break
+			if addr, _ = fields["address"].(string); addr == "" {
+				t.Fatalf("the line of server_started has no address: %s", line)
+			}
 		}
 	}
 	if err := r.Close(); err != nil {

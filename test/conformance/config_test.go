@@ -7,22 +7,34 @@ import (
 	"testing"
 )
 
-// configServer starts osmia with args and env, and waits until addr accepts
-// connections. It then stops the server, and returns the log lines. It fails
-// the test when the server does not exit with 0, or when no line of
-// server_started gives addr.
-func configServer(t *testing.T, args, env []string, addr string) []outputLine {
+// defaultAddress is the address on which the server listens with no
+// --listen.
+const defaultAddress = "127.0.0.1:7600"
+
+// configServer starts osmia with args and env, which give the server the
+// address listen, and waits for the line of server_started. It then stops the
+// server, and returns the log lines. It fails the test when the line does not
+// have listen as the setting, when the server does not accept a connection on
+// the address of the line, or when the server does not exit with 0.
+func configServer(t *testing.T, args, env []string, listen string) []outputLine {
 	t.Helper()
-	s := &osmiaServer{addr: addr, p: startOsmia(t, args, env)}
-	s.waitForPort(t)
+	s := &osmiaServer{p: startOsmia(t, args, env)}
+	s.addr = s.p.awaitStarted(t)
+	if !listensOn(s.addr, listen) {
+		t.Errorf("the line of server_started has the address %s, want the address of --listen %s", s.addr, listen)
+	}
+	if !connects(t, s.addr) {
+		t.Errorf("the server accepts no connection on %s", s.addr)
+	}
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
 	}
 	lines := s.p.logLines()
 	if !slices.ContainsFunc(lines, func(l outputLine) bool {
-		return l.fields["event"] == "server_started" && l.fields["address"] == addr
+		settings, _ := l.fields["settings"].(map[string]any)
+		return l.fields["event"] == "server_started" && settings["listen"] == listen
 	}) {
-		t.Fatalf("no log line of server_started with the address %s: %q", addr, lines)
+		t.Fatalf("no log line of server_started with the setting listen %s: %q", listen, lines)
 	}
 	t.Logf("covers event server_started")
 	t.Logf("covers server_exit_code 0")
@@ -69,7 +81,7 @@ func configFile(t *testing.T, content string) string {
 // The release binary is named osmia, and with no --listen it listens on
 // 127.0.0.1:7600.
 func TestConfigDefaultListenAddress(t *testing.T) {
-	configServer(t, []string{"--in-memory"}, nil, "127.0.0.1:7600")
+	configServer(t, []string{"--in-memory"}, nil, defaultAddress)
 	t.Logf("covers server_flag --listen")
 	t.Logf("covers server_flag --in-memory")
 }
@@ -77,8 +89,7 @@ func TestConfigDefaultListenAddress(t *testing.T) {
 // With no arguments, osmia starts the server. The environment variables
 // OSMIA_<FLAG> give the settings.
 func TestConfigNoArgumentsStartsTheServer(t *testing.T) {
-	addr := freeAddress(t)
-	configServer(t, nil, []string{"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + addr}, addr)
+	configServer(t, nil, []string{"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + listenAnyPort}, listenAnyPort)
 	t.Logf("covers server_flag --listen")
 	t.Logf("covers server_flag --in-memory")
 }
@@ -86,26 +97,29 @@ func TestConfigNoArgumentsStartsTheServer(t *testing.T) {
 // A flag beats its environment variable, and the environment variable beats
 // the configuration file. The flag --config and the variable OSMIA_CONFIG
 // both name the file.
+//
+// In each case, the source that wins gives the port 0, and each other source
+// gives an address on which the test listens. A server that takes the address
+// of another source does not start.
 func TestConfigOrderOfPrecedence(t *testing.T) {
-	fileAddr, envAddr, flagAddr := freeAddress(t), freeAddress(t), freeAddress(t)
-	file := configFile(t, "in-memory = true\nlisten = \""+fileAddr+"\"\n")
-	other := configFile(t, "in-memory = true\nlisten = \""+envAddr+"\"\n")
+	taken := takenAddress(t)
+	wins := configFile(t, "in-memory = true\nlisten = \""+listenAnyPort+"\"\n")
+	loses := configFile(t, "in-memory = true\nlisten = \""+taken+"\"\n")
 	cases := []struct {
 		name string
 		args []string
 		env  []string
-		want string
 	}{
-		{"file by flag", []string{"--config", file}, nil, fileAddr},
-		{"file by variable", nil, []string{"OSMIA_CONFIG=" + file}, fileAddr},
-		{"flag config beats variable", []string{"--config", file}, []string{"OSMIA_CONFIG=" + other}, fileAddr},
-		{"variable beats file", []string{"--config", file}, []string{"OSMIA_LISTEN=" + envAddr}, envAddr},
-		{"flag beats variable and file", []string{"--config", file, "--listen", flagAddr}, []string{"OSMIA_LISTEN=" + envAddr}, flagAddr},
-		{"flag form with equals", []string{"--config=" + file, "--listen=" + flagAddr}, nil, flagAddr},
+		{"file by flag", []string{"--config", wins}, nil},
+		{"file by variable", nil, []string{"OSMIA_CONFIG=" + wins}},
+		{"flag config beats variable", []string{"--config", wins}, []string{"OSMIA_CONFIG=" + loses}},
+		{"variable beats file", []string{"--config", loses}, []string{"OSMIA_LISTEN=" + listenAnyPort}},
+		{"flag beats variable and file", []string{"--config", loses, "--listen", listenAnyPort}, []string{"OSMIA_LISTEN=" + taken}},
+		{"flag form with equals", []string{"--config=" + loses, "--listen=" + listenAnyPort}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			configServer(t, tc.args, tc.env, tc.want)
+			configServer(t, tc.args, tc.env, listenAnyPort)
 		})
 	}
 	t.Logf("covers server_flag --config")
@@ -118,7 +132,6 @@ func TestConfigOrderOfPrecedence(t *testing.T) {
 // string. An unknown key, the key config, and a value of another type make
 // the server not start.
 func TestConfigFileRefusesWhatItDoesNotDefine(t *testing.T) {
-	addr := freeAddress(t)
 	cases := map[string]string{
 		"unknown key":           "in-memory = true\nno-such-key = \"x\"\n",
 		"key with underscores":  "in_memory = true\n",
@@ -134,14 +147,14 @@ func TestConfigFileRefusesWhatItDoesNotDefine(t *testing.T) {
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
-			configRefused(t, []string{"--config", configFile(t, content), "--listen", addr}, nil)
+			configRefused(t, []string{"--config", configFile(t, content), "--listen", listenAnyPort}, nil)
 		})
 	}
 	t.Run("missing file", func(t *testing.T) {
-		configRefused(t, []string{"--in-memory", "--listen", addr, "--config", filepath.Join(t.TempDir(), "none.toml")}, nil)
+		configRefused(t, []string{"--in-memory", "--listen", listenAnyPort, "--config", filepath.Join(t.TempDir(), "none.toml")}, nil)
 	})
 	t.Run("empty path", func(t *testing.T) {
-		configRefused(t, []string{"--in-memory", "--listen", addr, "--config="}, nil)
+		configRefused(t, []string{"--in-memory", "--listen", listenAnyPort, "--config="}, nil)
 	})
 	t.Logf("covers server_flag --config")
 }
@@ -149,15 +162,14 @@ func TestConfigFileRefusesWhatItDoesNotDefine(t *testing.T) {
 // An empty environment variable sets the empty value, which is an error for
 // a flag that needs a value. A bool variable takes only true and false.
 func TestConfigEnvironmentValues(t *testing.T) {
-	addr := freeAddress(t)
 	cases := map[string][]string{
 		"empty listen":    {"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN="},
-		"empty log level": {"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + addr, "OSMIA_LOG_LEVEL="},
-		"empty config":    {"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + addr, "OSMIA_CONFIG="},
-		"empty bool":      {"OSMIA_IN_MEMORY=", "OSMIA_LISTEN=" + addr},
-		"bool 1":          {"OSMIA_IN_MEMORY=1", "OSMIA_LISTEN=" + addr},
-		"bool yes":        {"OSMIA_IN_MEMORY=yes", "OSMIA_LISTEN=" + addr},
-		"bool TRUE":       {"OSMIA_IN_MEMORY=TRUE", "OSMIA_LISTEN=" + addr},
+		"empty log level": {"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + listenAnyPort, "OSMIA_LOG_LEVEL="},
+		"empty config":    {"OSMIA_IN_MEMORY=true", "OSMIA_LISTEN=" + listenAnyPort, "OSMIA_CONFIG="},
+		"empty bool":      {"OSMIA_IN_MEMORY=", "OSMIA_LISTEN=" + listenAnyPort},
+		"bool 1":          {"OSMIA_IN_MEMORY=1", "OSMIA_LISTEN=" + listenAnyPort},
+		"bool yes":        {"OSMIA_IN_MEMORY=yes", "OSMIA_LISTEN=" + listenAnyPort},
+		"bool TRUE":       {"OSMIA_IN_MEMORY=TRUE", "OSMIA_LISTEN=" + listenAnyPort},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -166,7 +178,7 @@ func TestConfigEnvironmentValues(t *testing.T) {
 	}
 	// The flag overrides the variable, and the variable is still checked.
 	t.Run("overridden by a flag", func(t *testing.T) {
-		configRefused(t, []string{"--in-memory", "--listen", addr}, []string{"OSMIA_IN_MEMORY=yes"})
+		configRefused(t, []string{"--in-memory", "--listen", listenAnyPort}, []string{"OSMIA_IN_MEMORY=yes"})
 	})
 	t.Logf("covers server_flag --in-memory")
 	t.Logf("covers server_flag --listen")
@@ -176,17 +188,16 @@ func TestConfigEnvironmentValues(t *testing.T) {
 
 // The server takes only the flags in its list, and only in the form --name.
 func TestConfigRefusesUnknownArguments(t *testing.T) {
-	addr := freeAddress(t)
-	base := []string{"--in-memory", "--listen", addr}
+	base := []string{"--in-memory", "--listen", listenAnyPort}
 	for _, extra := range [][]string{
 		{"--no-such-flag"},
 		{"--no-such-flag=x"},
-		{"-listen", addr},
+		{"-listen", listenAnyPort},
 		{"serve"},
 		{"--"},
 		{"--log-level"},
 		{"--in-memory=yes"},
-		{"--listen", addr},
+		{"--listen", listenAnyPort},
 	} {
 		t.Run(extra[0], func(t *testing.T) {
 			configRefused(t, append(slices.Clone(base), extra...), nil)
@@ -231,8 +242,7 @@ func TestConfigRefusesAnAddressOtherThanLoopback(t *testing.T) {
 // A setting of a feature that the server does not implement makes the server
 // not start, from each of the three sources. The server never ignores it.
 func TestConfigRefusesUnimplementedFeatures(t *testing.T) {
-	addr := freeAddress(t)
-	base := []string{"--in-memory", "--listen", addr}
+	base := []string{"--in-memory", "--listen", listenAnyPort}
 	flags := map[string]string{
 		"--tls-cert":         "cert.pem",
 		"--tls-key":          "key.pem",

@@ -36,8 +36,7 @@ func secretsCheckLines(t *testing.T, p *process) {
 }
 
 func TestSecretsAdminTokenStaysOutOfTheLog(t *testing.T) {
-	addr := freeAddress(t)
-	base := []string{"--in-memory", "--listen", addr}
+	base := []string{"--in-memory", "--listen", listenAnyPort}
 	cases := map[string]struct {
 		args []string
 		env  []string

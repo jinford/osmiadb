@@ -14,14 +14,13 @@ func TestFlagsTakeAValueInBothForms(t *testing.T) {
 		"--name=value": func(flag, value string) []string { return []string{flag + "=" + value} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			addr := freeAddress(t)
-			args := slices.Concat([]string{"--in-memory"}, form("--listen", addr), form("--log-level", "debug"))
-			lines := configServer(t, args, nil, addr)
+			args := slices.Concat([]string{"--in-memory"}, form("--listen", listenAnyPort), form("--log-level", "debug"))
+			lines := configServer(t, args, nil, listenAnyPort)
 			if !slices.ContainsFunc(lines, func(l outputLine) bool {
 				settings, _ := l.fields["settings"].(map[string]any)
-				return l.fields["event"] == "server_started" && settings["log_level"] == "debug" && settings["listen"] == addr
+				return l.fields["event"] == "server_started" && settings["log_level"] == "debug" && settings["listen"] == listenAnyPort
 			}) {
-				t.Errorf("no line of server_started with the settings log_level debug and listen %s: %q", addr, lines)
+				t.Errorf("no line of server_started with the settings log_level debug and listen %s: %q", listenAnyPort, lines)
 			}
 			t.Logf("covers server_flag --listen")
 			t.Logf("covers server_flag --log-level")
@@ -34,8 +33,7 @@ func TestFlagsTakeAValueInBothForms(t *testing.T) {
 func TestFlagsBoolForms(t *testing.T) {
 	for flag, want := range map[string]bool{"--in-memory": true, "--in-memory=true": true, "--in-memory=false": false} {
 		t.Run(flag, func(t *testing.T) {
-			addr := freeAddress(t)
-			lines := configServer(t, []string{flag, "--listen", addr}, nil, addr)
+			lines := configServer(t, []string{flag, "--listen", listenAnyPort}, nil, listenAnyPort)
 			if !slices.ContainsFunc(lines, func(l outputLine) bool {
 				settings, _ := l.fields["settings"].(map[string]any)
 				return l.fields["event"] == "server_started" && settings["in_memory"] == want
@@ -51,7 +49,7 @@ func TestFlagsBoolForms(t *testing.T) {
 		{"--in-memory=", "--listen"},
 	} {
 		t.Run(args[0]+" "+args[1], func(t *testing.T) {
-			configRefused(t, append(args, freeAddress(t)), nil)
+			configRefused(t, append(args, listenAnyPort), nil)
 		})
 	}
 }

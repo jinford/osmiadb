@@ -74,7 +74,7 @@ func TestInMemoryRefusesSettingsThatPersist(t *testing.T) {
 		"--raft-listen": "127.0.0.1:7601",
 	} {
 		t.Run(flag, func(t *testing.T) {
-			p := startOsmia(t, []string{"--in-memory", "--listen", freeAddress(t), flag + "=" + value}, nil)
+			p := startOsmia(t, []string{"--in-memory", "--listen", listenAnyPort, flag + "=" + value}, nil)
 			if code := p.wait(t); code != 2 {
 				t.Errorf("osmia exited with %d, want 2", code)
 			}

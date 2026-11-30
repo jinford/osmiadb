@@ -22,7 +22,7 @@ func TestConfigSyntaxErrorDoesNotShowTheValue(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := configFile(t, content)
-			p := startOsmia(t, []string{"--config", path, "--listen", freeAddress(t)}, nil)
+			p := startOsmia(t, []string{"--config", path, "--listen", listenAnyPort}, nil)
 			if code := p.wait(t); code != 2 {
 				t.Errorf("osmia exited with %d, want 2", code)
 			}

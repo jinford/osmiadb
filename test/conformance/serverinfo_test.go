@@ -84,20 +84,7 @@ func buildWithVersion(t *testing.T, out, v string) {
 // release build.
 func startServerAt(t *testing.T, path string) *osmiaServer {
 	t.Helper()
-	addr := freeAddress(t)
-	s := &osmiaServer{addr: addr}
-	s.p = startProgram(t, path, []string{"--in-memory", "--listen", addr}, nil)
-	outputCheck.watch(s.p)
-	t.Cleanup(func() {
-		select {
-		case <-s.p.exited:
-			return
-		default:
-		}
-		if code := s.stop(t); code != 0 {
-			t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
-		}
-	})
-	s.waitForPort(t)
-	return s
+	p := startProgram(t, path, []string{"--in-memory", "--listen", listenAnyPort}, nil)
+	outputCheck.watch(p)
+	return awaitServer(t, p)
 }

@@ -18,8 +18,7 @@ const stopWaitPatience = 10 * time.Second
 
 func TestStopWaitClosesTheRequestsInProgressAfterTheLimit(t *testing.T) {
 	ln, path := listenControl(t)
-	addr := freeAddress(t)
-	p := startOsmiaTest(t, []string{"--in-memory", "--listen", addr}, []string{controlEnv + "=" + path})
+	p := startOsmiaTest(t, []string{"--in-memory", "--listen", listenAnyPort}, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
@@ -38,8 +37,7 @@ func TestStopWaitClosesTheRequestsInProgressAfterTheLimit(t *testing.T) {
 			t.Fatalf("the response to %s is %s, want {}", req, r.Text())
 		}
 	}
-	s := &osmiaServer{p: p, addr: addr}
-	s.waitForPort(t)
+	addr := p.awaitStarted(t)
 
 	var d net.Dialer
 	held, err := d.DialContext(t.Context(), "tcp", addr)
