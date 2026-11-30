@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jinford/osmiadb/internal/diskerr"
 	"github.com/jinford/osmiadb/internal/storage/stream"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
@@ -258,11 +259,36 @@ func TestOpenRefusesFilesThatTheStoreDidNotWrite(t *testing.T) {
 			mustAppend(t, s, 1, 0, "e0", "e1", "e2", "e3", "e4")
 			closeStore(t, s)
 			c.change(t, fsys)
-			if s, err := stream.Open(fsys, "streams", small); err == nil {
+			s, err := stream.Open(fsys, "streams", small)
+			if err == nil {
 				closeStore(t, s)
 				t.Fatal("Open succeeded, want an error")
 			}
+			if !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
+				t.Errorf("Open returned %v, want an error with the mark of corrupted data", err)
+			}
 		})
+	}
+}
+
+// TestScanReportsCorruptedData changes a byte of an event after the Store
+// wrote it. Scan fails with the mark of corrupted data, and does not skip the
+// event.
+func TestScanReportsCorruptedData(t *testing.T) {
+	fsys := vfs.NewMem()
+	s := open(t, fsys, small)
+	mustAppend(t, s, 1, 0, "e0", "e1")
+	writeAt(t, fsys, filepath.Join(streamDir(1), segmentName(0)), []byte("X"), 12)
+	var got []string
+	err := s.Scan(1, func(ev []byte) error {
+		got = append(got, string(ev))
+		return nil
+	})
+	if !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
+		t.Errorf("Scan returned %v, want an error with the mark of corrupted data", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("Scan gave the events %q before the changed one, want none", got)
 	}
 }
 

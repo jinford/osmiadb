@@ -183,8 +183,8 @@ message:  unique constraint "users_email_key" on table "public.users" is violate
 | `startup_failed` | `error` | `server did not start` | The server did not start, because of an error in the settings or in a condition of the startup | `error` (string; the reason why the server did not start) |
 | `in_memory_mode` | `warn` | `server runs in memory and does not persist data` | The server started with `--in-memory` | — |
 | `admin_token_created` | `info` | `first admin token created` | The server registered the first token of `admin` | `path` (string; the line has it only when the server wrote the token to a file) |
-| `data_corrupted` | `error` | `committed data could not be read correctly` | The server could not read committed data correctly. After this line, the server stops | — |
-| `write_failed` | `error` | `write could not be made durable` | The server could not make a write durable on the disk. After this line, the server stops | — |
+| `data_corrupted` | `error` | `committed data could not be read correctly` | The server could not read committed data correctly. After this line, the server stops | `error` (string; what failed, where, and why) |
+| `write_failed` | `error` | `write could not be made durable` | The server could not make a write durable on the disk. After this line, the server stops | `error` (string; what failed, where, and why) |
 | `bug_detected` | `error` | `defect in the database detected` | The server found a defect in the DB. After this line, the server stops | `error` (string; the details of the defect) |
 | `audit_write_failed` | `error` | `audit line could not be written` | The server could not write an audit line. After this line, the server stops | — |
 | `internal_error` | `error` | `internal error` | The server found a defect in the DB. The request fails with `INTERNAL`, and the server keeps running | `trace_id` (string), `method` (string), `error` (string; the details of the defect) |
