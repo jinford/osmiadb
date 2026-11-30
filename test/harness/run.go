@@ -177,26 +177,9 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	liveRun := startRun(ctx, l, live)
 	rec := &recorder{}
 	ld := newLeader(l, cfg.Faults.Clock(newSeedClock(cfg.Seed)), rec)
-	plan := newLoad(cfg.Seed)
-	errs := make(chan error, len(plan.workers))
-	// The workers start together, so that their operations overlap.
-	begin := make(chan struct{})
-	var wg sync.WaitGroup
-	for w, ops := range plan.workers {
-		wg.Go(func() {
-			<-begin
-			errs <- runWorker(ctx, ld, w, ops)
-		})
-	}
-	close(begin)
-	wg.Wait()
-	close(errs)
+	workersErr := runWorkers(ctx, ld, newLoad(cfg.Seed))
 	res.History = rec.history()
-	var workerErrs []error
-	for err := range errs {
-		workerErrs = append(workerErrs, err)
-	}
-	if err := errors.Join(workerErrs...); err != nil {
+	if err := workersErr; err != nil {
 		if serr := liveRun.stop(); serr != nil {
 			err = errors.Join(err, fmt.Errorf("the state machine of the run stopped: %w", serr))
 		}

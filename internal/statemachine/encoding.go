@@ -1,6 +1,7 @@
 package statemachine
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -43,12 +44,31 @@ func EncodeEntry(e Entry) ([]byte, error) {
 	return data, nil
 }
 
+// ErrUnknownEffect is in the chain of the error of an entry with an effect of
+// a kind that this build does not know. A later build wrote the entry, so
+// this build cannot apply it, and skipping the effect would build another
+// state.
+var ErrUnknownEffect = errors.New("an effect has a kind that this build does not know")
+
+// unknownEffectError is the error of the effect i of n of the entry at lsn,
+// whose kind this build does not know.
+type unknownEffectError struct {
+	lsn  LSN
+	i, n int
+}
+
+func (e *unknownEffectError) Error() string {
+	return fmt.Sprintf("decode the entry at LSN %d: effect %d of %d has a kind that this build does not know", e.lsn, e.i, e.n)
+}
+
+func (e *unknownEffectError) Is(target error) bool { return target == ErrUnknownEffect }
+
 // DecodeEntry decodes the entry at lsn from data, which EncodeEntry made.
 // It skips the fields that it does not know, because a later build can add
 // fields that only add information. It fails when data is not an encoded
 // entry, when the entry has no valid leader time, or when an effect has a
-// kind that it does not know. A build cannot apply an effect that it does
-// not know, and skipping the effect would build another state.
+// kind that it does not know. The error of an unknown kind has
+// ErrUnknownEffect in its chain.
 func DecodeEntry(lsn LSN, data []byte) (Entry, error) {
 	var msg internalv1.Entry
 	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, &msg); err != nil {
@@ -74,7 +94,7 @@ func DecodeEntry(lsn LSN, data []byte) (Entry, error) {
 			a := kind.StreamAppend
 			e.Effects[i] = StreamAppend{Stream: StreamID(a.GetStreamId()), Position: a.GetPosition(), Events: a.GetEvents()}
 		default:
-			return Entry{}, fmt.Errorf("decode the entry at LSN %d: effect %d of %d has a kind that this build does not know", lsn, i, len(msg.Effects))
+			return Entry{}, &unknownEffectError{lsn: lsn, i: i, n: len(msg.Effects)}
 		}
 	}
 	return e, nil
