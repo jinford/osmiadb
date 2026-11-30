@@ -123,11 +123,11 @@ func TestStopsWithWriteFailedWhenTheCheckpointAtTheStopCannotBeWritten(t *testin
 	}
 }
 
-// A write or a sync on the disk that does not return stops the server with
-// write_stalled. The disk fault makes each write and each sync block for
-// ever, and the clock fault makes the limit pass at once. The server stalls
-// when it makes the WAL in the new data directory.
-func TestStopsWithWriteStalledWhenAWriteDoesNotReturn(t *testing.T) {
+// A sync on the disk that does not return stops the server with
+// write_stalled. The disk fault makes each sync block for ever, and the clock
+// fault makes the limit pass at once. The server stalls when it makes the WAL
+// in the new data directory.
+func TestStopsWithWriteStalledWhenASyncDoesNotReturn(t *testing.T) {
 	parallel(t)
 	ln, path := listenControl(t)
 	p := startOsmiaTest(t, []string{"--listen", listenAnyPort, "--data-dir", t.TempDir()}, []string{controlEnv + "=" + path})

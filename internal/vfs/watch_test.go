@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -84,7 +85,7 @@ func openWatched(t *testing.T, inject vfs.Injector, s *stalls) (vfs.File, vfs.Di
 	t.Helper()
 	mem := vfs.NewMem()
 	writeFile(t, mem, "/f", "abc", true)
-	w := vfs.NewWatch(vfs.NewFault(mem, inject), s.stalled)
+	w := vfs.NewWatch(vfs.NewFault(mem, inject), vfs.StallLimit, clock.Real{}.Now, s.stalled)
 	f, err := w.OpenReadWrite("/f")
 	must(t, err)
 	t.Cleanup(func() { closeFile(t, f) })

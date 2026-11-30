@@ -3334,7 +3334,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = '0104e7c1926c'
-test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenAWriteDoesNotReturn']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn']
 text = '書き込みか `fsync` が、時間内に返らなかった（ディスクの空きと書き込みの失敗） | `write_stalled` | WAL から、状態を作り直す。ディスクが止まったままなら、また止まる'
 
 [[item]]
@@ -9126,7 +9126,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'f070e90d7498'
-test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenAWriteDoesNotReturn', 'github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/internal/vfs.TestWatchDoesNotReportACallThatReturnsWithinTheLimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn', 'github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/internal/vfs.TestWatchDoesNotReportACallThatReturnsWithinTheLimit']
 text = '書き込みと `fsync` が、60 秒たっても返らない場合も、プロセスを止める。止まったディスクでは、エラーが返らず、コミットが終わらないまま待つためである。`fsync` の失敗と同じく、データが永続化したかを知れないので、動き続けない。止まれば、プロセスを管理する仕組みが再起動でき、高可用性構成では他のノードがリーダーになれる。'
 
 [[item]]
@@ -9142,7 +9142,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '6fe5fbef5675'
-test = ['github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenAWriteDoesNotReturn']
+test = ['github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn']
 text = '時間は、VFS で測る（テストでの差し替えと検査基盤）。WAL、Stream 層、Table / State 層のすべてのファイルに、同じ規則が当たる。'
 
 [[item]]

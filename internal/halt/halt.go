@@ -129,6 +129,7 @@ func Record(err error) events.Record {
 		//msgcheck:allow the line of a stop carries the error that stopped the server, for the operator; the layers that keep data build these errors from paths, positions, sizes, and the errors of the disk, and not from data values
 		return events.WriteFailed(err.Error())
 	case errors.Is(err, vfs.ErrStalled):
+		//msgcheck:allow the error of a stalled call holds only the operation, the path of the file, and the limit
 		return events.WriteStalled(err.Error())
 	}
 	//msgcheck:allow the line of a defect carries the error of the defect, for the operator; the code of the DB builds its errors from names, positions, and sizes, and not from data values

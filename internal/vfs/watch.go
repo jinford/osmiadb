@@ -8,9 +8,6 @@ import (
 	"io/fs"
 	"sync"
 	"time"
-
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // StallLimit is the longest time that a write or a sync on a Watch may take.
@@ -22,25 +19,9 @@ const StallLimit = 60 * time.Second
 // StallLimit.
 var ErrStalled = errors.New("the call did not return")
 
-// The faults of the test-only build. faultStall makes each write and each
-// sync on a Watch block for ever. faultStallLimit makes StallLimit pass at
-// once.
-const (
-	faultStall      = "stall"
-	faultStallLimit = "disk_stall"
-)
-
-// stallLimit returns how long a write or a sync on a Watch may take.
-func stallLimit() time.Duration {
-	if testport.Enabled && testport.Fault(testport.Clock, faultStallLimit) {
-		return 0
-	}
-	return StallLimit
-}
-
 // Watch is an FS that measures each write and each sync of another FS:
 // File.Write, File.WriteAt, File.Sync, and Dir.Sync. When one of them does
-// not return within StallLimit, Watch calls its function stalled with an
+// not return within its limit, Watch calls its function stalled with an
 // error that wraps ErrStalled. The call itself goes on, and Watch returns its
 // result when it returns. Watch passes the other operations to the other FS.
 //
@@ -51,6 +32,8 @@ func stallLimit() time.Duration {
 // its start.
 type Watch struct {
 	fs      FS
+	limit   time.Duration
+	now     func() time.Time
 	stalled func(err error)
 
 	mu sync.Mutex
@@ -67,35 +50,30 @@ type flight struct {
 	op, path string
 	// deadline is the time at which the call passes its limit.
 	deadline time.Time
-	limit    time.Duration
 	// reported is true when the watchdog has reported the call.
 	reported bool
 }
 
 // NewWatch returns a Watch that passes the operations to fsys, and calls
 // stalled from its own goroutine for each write or sync that does not return
-// within StallLimit.
-func NewWatch(fsys FS, stalled func(err error)) *Watch {
-	return &Watch{fs: fsys, stalled: stalled, calls: map[uint64]flight{}}
+// within limit. The server passes StallLimit. now reads the time.
+func NewWatch(fsys FS, limit time.Duration, now func() time.Time, stalled func(err error)) *Watch {
+	return &Watch{fs: fsys, limit: limit, now: now, stalled: stalled, calls: map[uint64]flight{}}
 }
 
 // begin records the start of the operation op on the path, and returns the
 // number of the call. The caller passes the number to end when the call
 // returns.
 func (w *Watch) begin(op, path string) uint64 {
-	limit := stallLimit()
 	w.mu.Lock()
 	id := w.next
 	w.next++
-	w.calls[id] = flight{op: op, path: path, deadline: clock.Real{}.Now().Add(limit), limit: limit}
+	w.calls[id] = flight{op: op, path: path, deadline: w.now().Add(w.limit)}
 	start := !w.watching
 	w.watching = true
 	w.mu.Unlock()
 	if start {
 		go w.watchdog()
-	}
-	if testport.Enabled && testport.Fault(testport.Disk, faultStall) {
-		select {}
 	}
 	return id
 }
@@ -124,13 +102,13 @@ func (w *Watch) watchdog() {
 		sleepUntil(deadline)
 
 		w.mu.Lock()
-		now := clock.Real{}.Now()
+		now := w.now()
 		var errs []error
 		for id, f := range w.calls {
 			if !f.reported && !now.Before(f.deadline) {
 				f.reported = true
 				w.calls[id] = f
-				errs = append(errs, pathError(f.op, f.path, fmt.Errorf("%w within %s", ErrStalled, f.limit)))
+				errs = append(errs, pathError(f.op, f.path, fmt.Errorf("%w within %s", ErrStalled, w.limit)))
 			}
 		}
 		w.mu.Unlock()

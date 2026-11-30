@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -30,7 +31,7 @@ func BenchmarkWrite(b *testing.B) {
 				name = filepath.Join(b.TempDir(), "f")
 			}
 			if c.watch {
-				fsys = vfs.NewWatch(fsys, func(err error) { b.Errorf("the Watch reported %v", err) })
+				fsys = vfs.NewWatch(fsys, vfs.StallLimit, clock.Real{}.Now, func(err error) { b.Errorf("the Watch reported %v", err) })
 			}
 			f, err := fsys.Create(name)
 			if err != nil {
