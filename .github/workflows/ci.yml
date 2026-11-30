@@ -59,6 +59,19 @@ jobs:
           GOFLAGS: -tags=osmiatest
       - name: Check that each action from outside the repository is pinned to a commit
         run: go run ./tools/pincheck
+      # govulncheck reads the versions of the dependencies from the go.mod of
+      # each module of the workspace, without the workspace: a user of a
+      # module builds it with those versions.
+      - name: Check the dependencies of each module for known vulnerabilities
+        run: |
+          status=0
+          for module in $(go list -m -f '{{.Dir}}'); do
+            echo "module $module"
+            GOWORK=off go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK" -C "$module" ./... || status=1
+          done
+          exit "$status"
+        env:
+          GOVULNCHECK: v1.10.0
       # The cache of the linter is a part of the cache of this kind of job, so
       # the action of the linter keeps no cache of its own.
       - name: Lint

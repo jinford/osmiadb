@@ -201,6 +201,7 @@ Go の型検査では防げない誤りを抑えるため、CI の静的解析�
   * CLI・設定：`github.com/spf13/cobra`、`github.com/pelletier/go-toml/v2`（`DisallowUnknownFields`）＋自前設定ローダー、`github.com/reeflective/readline`、`github.com/mattn/go-runewidth`。
 * **依存の管理：** CI で、すべての依存のライセンスを許可の一覧と照合する。リリースのときに、SBOM を作ってバイナリに添える。
   * ワークフローは、リポジトリの外の action を、コミットのハッシュで指定し、同じ行のコメントにタグを書く。タグは、action の持ち主が別のコードへ動かせるためである。動いたコードは、ワークフローの権限で CI の中で動く。CI は、`tools/pincheck` で、ハッシュのない指定を拒む。
+  * CI で、`govulncheck` を使い、リポジトリの各モジュールの依存を、既知の脆弱性の一覧と照合する。依存の版は、ワークスペースではなく、各モジュールの `go.mod` から読む。利用者は、その版でモジュールをビルドするためである。
 
 ### テストでの差し替えと検査基盤
 

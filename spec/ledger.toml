@@ -1454,6 +1454,13 @@ text = 'ワークフローは、リポジトリの外の action を、コミッ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '9033ab091f57'
+text = 'CI で、`govulncheck` を使い、リポジトリの各モジュールの依存を、既知の脆弱性の一覧と照合する。依存の版は、ワークスペースではなく、各モジュールの `go.mod` から読む。利用者は、その版でモジュールをビルドするためである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
 kind = 'paragraph'
 hash = '5ec34b8608f6'
