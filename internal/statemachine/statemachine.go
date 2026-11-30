@@ -30,6 +30,7 @@ import (
 	"github.com/jinford/osmiadb/internal/gen/internalv1"
 	"github.com/jinford/osmiadb/internal/storage/kv"
 	"github.com/jinford/osmiadb/internal/storage/stream"
+	"github.com/jinford/osmiadb/internal/testport"
 	"github.com/jinford/osmiadb/internal/vfs"
 )
 
@@ -200,6 +201,10 @@ func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
 	return &Machine{tables: tables, streams: streams, applied: at.LSN, leaderTime: at.LeaderTime, written: written}, nil
 }
 
+// Layers returns the two layers of m, so that a check can read them without
+// the Machine. The caller must not write to them or close them.
+func (m *Machine) Layers() (kv.Store, *stream.Store) { return m.tables, m.streams }
+
 // AppliedLSN returns the LSN of the last entry that the Machine applied, or
 // 0 before the first entry.
 func (m *Machine) AppliedLSN() LSN { return m.applied }
@@ -268,6 +273,22 @@ func (m *Machine) stopped() error {
 	return fmt.Errorf("the state machine stopped after a failed write: %w", m.failed)
 }
 
+// The defect switches of the State Machine. Each one makes every Machine of
+// the process write the same wrong state, so a replay through a Machine
+// builds that wrong state too, and only a check that does not use a Machine
+// sees it.
+const (
+	// defectWrongTableValue writes each value of a TablePut with one more
+	// byte at its end.
+	defectWrongTableValue = "wrong_table_value"
+	// defectWrongStreamEvent writes each event of a StreamAppend with one
+	// more byte at its end.
+	defectWrongStreamEvent = "wrong_stream_event"
+)
+
+// wrong returns b with one more byte at its end, in a new slice.
+func wrong(b []byte) []byte { return append(append([]byte{}, b...), 0) }
+
 // write writes the effects of e to the two layers. It writes the events
 // first, and then the batch of the table changes, which carries record.
 func (m *Machine) write(e Entry, record []byte) error {
@@ -275,12 +296,23 @@ func (m *Machine) write(e Entry, record []byte) error {
 	for _, eff := range e.Effects {
 		switch eff := eff.(type) {
 		case TablePut:
-			b.Set(eff.Key, eff.Value)
+			value := eff.Value
+			if testport.Enabled && testport.Defect(defectWrongTableValue) {
+				value = wrong(value)
+			}
+			b.Set(eff.Key, value)
 		case TableDelete:
 			b.Delete(eff.Key)
 		case StreamAppend:
 			if len(eff.Events) > 0 {
-				if err := m.streams.Append(uint64(eff.Stream), eff.Position, eff.Events); err != nil {
+				events := eff.Events
+				if testport.Enabled && testport.Defect(defectWrongStreamEvent) {
+					events = make([][]byte, len(eff.Events))
+					for i, ev := range eff.Events {
+						events[i] = wrong(ev)
+					}
+				}
+				if err := m.streams.Append(uint64(eff.Stream), eff.Position, events); err != nil {
 					return err
 				}
 			}

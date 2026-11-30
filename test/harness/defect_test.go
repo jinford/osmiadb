@@ -1,0 +1,61 @@
+//go:build osmiatest
+
+package harness_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jinford/osmiadb/internal/testport"
+	"github.com/jinford/osmiadb/test/harness"
+)
+
+// TestModelCheckReportsADefectThatEveryStateMachineRepeats runs the load of a
+// fixed seed with a defect of the State Machine in how it writes a layer.
+// Every State Machine of the process has the defect, so the replay and the
+// history check, which apply the entries through a State Machine, build the
+// same wrong state, and report nothing. The model check reports it.
+func TestModelCheckReportsADefectThatEveryStateMachineRepeats(t *testing.T) {
+	for _, tc := range []struct {
+		defect   string
+		contains string
+	}{
+		{"wrong_table_value", "the table / state layer has a value of"},
+		{"wrong_stream_event", "of the stream layer is not the event"},
+	} {
+		t.Run(tc.defect, func(t *testing.T) {
+			testport.SetDefect(tc.defect, true)
+			t.Cleanup(func() { testport.SetDefect(tc.defect, false) })
+			res, err := harness.Run(t.Context(), harness.Config{Seed: harness.FixedSeeds()[0], LogLayer: harness.Mem, Root: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ops, err := harness.Ops(res.History)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hv, err := harness.CheckHistory(ops, res.Commits, res.Live)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(hv) > 0 {
+				t.Errorf("the history check through the State Machine reported %v", hv)
+			}
+			if rv := harness.CheckReplay(res.Live, res.Replays); len(rv) > 0 {
+				t.Errorf("the replay check reported %v", rv)
+			}
+			mv := harness.CheckModel(res.Commits, res.Live, res.Layers)
+			if len(mv) == 0 {
+				t.Fatal("the model check reported no violation for the defect")
+			}
+			for _, v := range mv {
+				if v.Invariant != "TX-2" || !strings.Contains(v.Message, tc.contains) {
+					t.Errorf("violation %q is not of TX-2, or does not say %q", v, tc.contains)
+				}
+			}
+			if len(res.Violations) != len(mv) || res.Kept == "" {
+				t.Errorf("the run found %d violations and kept %q, want the %d violations of the model check and a kept run", len(res.Violations), res.Kept, len(mv))
+			}
+		})
+	}
+}
