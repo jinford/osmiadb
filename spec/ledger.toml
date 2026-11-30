@@ -89,6 +89,41 @@ text = 'リクエストには、`traceparent` ヘッダ（W3C Trace Context）�
 
 [[item]]
 file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'paragraph'
+hash = '388746c061b9'
+text = '`Query` は、1 つのスナップショットを読み、行を分けて返す。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = '37fcac48c9be'
+text = '行の後にエラーが届いた場合、それまでに届いた行は、そのスナップショットの結果の先頭の部分である。結果は、完全ではない。例は、`SNAPSHOT_EXPIRED`、`QUERY_KILLED`、後の行の評価のエラー、接続の切断である。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = '8fd7de51e673'
+text = 'サーバーは、送った行を取り消せない。続きが要る場合は、アプリが、受け取った最後のキーから新しいクエリを始める。新しいクエリは、別のスナップショットを読む。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = 'd65dac4217e6'
+text = 'サーバーは、gRPC のフロー制御に従う。クライアントが読むのを止めると、サーバーは走査を止める。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', '`Query` の結果']
+kind = 'list_item'
+hash = '7455f2737116'
+text = '公式 SDK がやり直す時点は、自動やり直しと冪等性にある。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
 section = ['API', '`tag`']
 kind = 'paragraph'
 hash = '0407316b8d94'
@@ -9904,6 +9939,13 @@ section = ['公式 SDK の契約', '自動やり直しと冪等性']
 kind = 'list_item'
 hash = '3059532abe9b'
 text = 'gRPC コードと `reason` の組がエラーの表にない場合は、gRPC コードだけでやり直しを決める。`ABORTED` と `UNAVAILABLE` は、やり直す。`UNKNOWN` と `DEADLINE_EXCEEDED` は、`idempotency_key` が付いているときだけやり直す。他のコードは、やり直さない。例は、`ErrorInfo` のないエラー、SDK が知らない `reason`、表と違う gRPC コードで届いた `reason` である。'
+
+[[item]]
+file = 'docs/design/sdk.ja.md'
+section = ['公式 SDK の契約', '自動やり直しと冪等性']
+kind = 'list_item'
+hash = '8831ffbc4a0a'
+text = '`Query` は、最初の行をアプリに渡す前にだけ、やり直す。行を渡した後のエラーは、やり直さずにアプリに返す。やり直すと別のスナップショットを読むので、アプリが同じ行を 2 回受け取ったり、2 つのスナップショットの行が混ざったりするためである。やり直しのために結果をすべてメモリに持つことは、しない。結果の大きさには上限がないためである（`Query` の結果）。'
 
 [[item]]
 file = 'docs/design/sdk.ja.md'
