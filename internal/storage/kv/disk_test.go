@@ -213,3 +213,120 @@ func TestAFailedReadIsCorruptedData(t *testing.T) {
 		t.Errorf("Get returned %v, want %v with the mark of corrupted data", err, errDisk)
 	}
 }
+
+// TestAFailureOfTheDiskWhileTheStoreOpens makes one operation of the disk
+// fail while Open runs: each write, each sync, and each read of the open, one
+// at a time, on a new store and on a store with tables. The store fails with
+// the mark of a failed write after a failed write or sync, and with the mark
+// of corrupted data after a failed read. Pebble panics after some of these
+// failures, so the test also checks that nothing panics: a panic ends the
+// process without the line of the stop.
+func TestAFailureOfTheDiskWhileTheStoreOpens(t *testing.T) {
+	rec := vfs.NewRecording(vfs.NewMem())
+	s, err := kv.Open(rec, "kv")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	for i := range 3 {
+		var b kv.Batch
+		b.Set([]byte{byte(i)}, []byte("value"))
+		b.SetApplied([]byte{byte(i)})
+		write(t, s, &b)
+		if err := s.Flush(); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	disks := []struct {
+		name string
+		disk func(t *testing.T) *vfs.Mem
+	}{
+		{"a new store", func(*testing.T) *vfs.Mem { return vfs.NewMem() }},
+		{"a store with tables", func(t *testing.T) *vfs.Mem {
+			t.Helper()
+			disk, err := rec.Crash(len(rec.Ops()), vfs.KeepUnsynced)
+			if err != nil {
+				t.Fatalf("copy the disk: %v", err)
+			}
+			return disk
+		}},
+	}
+	classes := []struct {
+		class vfs.Class
+		mark  error
+	}{
+		{vfs.ClassWrite, diskerr.ErrWriteFailed},
+		{vfs.ClassSync, diskerr.ErrWriteFailed},
+		{vfs.ClassRead, diskerr.ErrDataCorrupted},
+	}
+	for _, d := range disks {
+		for _, c := range classes {
+			t.Run(d.name+"/"+string(c.class), func(t *testing.T) {
+				n := opsOfOpen(t, d.disk(t), c.class)
+				if n == 0 && c.class != vfs.ClassRead {
+					t.Fatalf("the open made no operation of the class %s", c.class)
+				}
+				for k := 1; k <= n; k++ {
+					failOpen(t, d.disk(t), c.class, k, c.mark)
+				}
+			})
+		}
+	}
+}
+
+// opsOfOpen returns the number of the operations of the class that Open makes
+// on disk. It does not count the lock of the directory: Lock fails when
+// another Store holds the directory, which is not a failure of the disk, as in
+// the WAL.
+func opsOfOpen(t *testing.T, disk *vfs.Mem, class vfs.Class) int {
+	t.Helper()
+	var opening atomic.Bool
+	var n atomic.Int64
+	fsys := vfs.NewFault(disk, func(c vfs.Class, path string) error {
+		if opening.Load() && c == class && filepath.Base(path) != "LOCK" {
+			n.Add(1)
+		}
+		return nil
+	})
+	opening.Store(true)
+	s, err := kv.Open(fsys, "kv")
+	opening.Store(false)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	return int(n.Load())
+}
+
+// failOpen makes the operation number k of the class fail while Open runs on
+// disk. Open fails with an error with mark, or the store fails with it when
+// it closes.
+func failOpen(t *testing.T, disk *vfs.Mem, class vfs.Class, k int, mark error) {
+	t.Helper()
+	var opening, failed atomic.Bool
+	var seen atomic.Int64
+	fsys := vfs.NewFault(disk, func(c vfs.Class, path string) error {
+		if opening.Load() && c == class && filepath.Base(path) != "LOCK" && seen.Add(1) == int64(k) {
+			failed.Store(true)
+			return errDisk
+		}
+		return nil
+	})
+	opening.Store(true)
+	s, err := kv.Open(fsys, "kv")
+	opening.Store(false)
+	if err == nil {
+		err = s.Close()
+	}
+	switch {
+	case !failed.Load():
+		// The open made fewer operations this time, so this one did not
+		// run.
+	case !errors.Is(err, errDisk) || !errors.Is(err, mark):
+		t.Errorf("with a failed %s number %d, the store returned %v, want an error with %v and %v", class, k, err, errDisk, mark)
+	}
+}

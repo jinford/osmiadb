@@ -16,20 +16,22 @@ import (
 //
 // Pebble does not stop after a write or a sync fails. It tries a failed flush
 // or compaction again at once, and again, with no end. When a write of its
-// MANIFEST fails, it calls Fatalf of its logger, which panics. But after a
+// MANIFEST fails, it calls Fatalf of its logger, which panics. When the sync of
+// the directory fails while it moves a marker file, it panics. But after a
 // failed write or sync, the process must stop with no second try, because the
 // disk can drop the data that a failed sync did not make durable.
 //
-// So while the Store is open, a failed write does not go back to Pebble. The
-// goroutine of Pebble that made the write breaks the Store, and then waits
-// until the process ends. Each later write of the broken Store waits in the
-// same way. No write reaches the disk after the failure, and no job of Pebble
-// keeps a CPU busy with its tries. The callers of the Store get the error, and
-// stop the process.
+// So until the Store starts to close Pebble, a failed write does not go back
+// to Pebble. This includes the writes of the open of Pebble. The goroutine of
+// Pebble that made the write breaks the Store, and then waits until the
+// process ends. Each later write of the broken Store waits in the same way. No
+// write reaches the disk after the failure, and no job of Pebble keeps a CPU
+// busy with its tries. The callers of the Store get the error, and stop the
+// process.
 //
-// Pebble writes in the goroutine of its caller while it opens and while it
-// closes, and its Close waits for its jobs. During these times, the guard
-// returns the error of each write to Pebble.
+// Pebble writes in the goroutine of its caller while it closes, and its Close
+// waits for its jobs. During that time, the guard returns the error of each
+// write to Pebble.
 type guard struct {
 	dir string
 
@@ -39,15 +41,14 @@ type guard struct {
 	broken chan struct{}
 
 	mu sync.Mutex
-	// open is true from the end of the open of Pebble to the start of its
-	// close.
+	// open is true until the Store starts to close Pebble.
 	open bool
 	// lock is the lock of the directory of the Store.
-	lock io.Closer
+	lock *dirLock
 }
 
 func newGuard(dir string) *guard {
-	return &guard{dir: dir, broken: make(chan struct{})}
+	return &guard{dir: dir, broken: make(chan struct{}), open: true}
 }
 
 // fail breaks the Store with err, unless an earlier error broke it.
@@ -100,14 +101,6 @@ func (g *guard) stop(err error) error {
 	return err
 }
 
-// opened starts the time in which a failed write waits. Open calls it when
-// Pebble opened.
-func (g *guard) opened() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.open = true
-}
-
 // close ends the time in which a failed write waits, unless the Store broke.
 // It reports whether Pebble can close. After the Store broke, a goroutine of
 // Pebble can wait in a write, and the Close of Pebble would wait for it.
@@ -121,25 +114,39 @@ func (g *guard) close() bool {
 	return true
 }
 
-// locked keeps l, the lock of the directory of the Store.
-func (g *guard) locked(l io.Closer) {
+// locked keeps l, the lock of the directory of the Store, and returns the
+// lock that Pebble gets in its place.
+func (g *guard) locked(l io.Closer) io.Closer {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.lock = l
+	g.lock = &dirLock{l: l}
+	return g.lock
 }
 
 // unlock gives up the lock of the directory of a Store that leaves Pebble
 // open, so that a Store can open the directory again.
 func (g *guard) unlock() error {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.lock == nil {
+	l := g.lock
+	g.mu.Unlock()
+	if l == nil {
 		return nil
 	}
-	err := g.lock.Close()
-	g.lock = nil
-	if err != nil {
+	if err := l.Close(); err != nil {
 		return fmt.Errorf("give up the lock of the key-value store in %s: %w", g.dir, err)
 	}
 	return nil
+}
+
+// dirLock is the lock of the directory of a Store. Pebble and the guard can
+// both give it up, and only the first Close gives it up.
+type dirLock struct {
+	once sync.Once
+	l    io.Closer
+	err  error
+}
+
+func (d *dirLock) Close() error {
+	d.once.Do(func() { d.err = d.l.Close() })
+	return d.err
 }

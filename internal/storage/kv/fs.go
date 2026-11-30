@@ -151,8 +151,7 @@ func (p pebbleFS) Lock(name string) (io.Closer, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.g.locked(l)
-	return l, nil
+	return p.g.locked(l), nil
 }
 
 func (p pebbleFS) List(dir string) ([]string, error) {

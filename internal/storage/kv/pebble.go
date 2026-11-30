@@ -56,12 +56,34 @@ func Open(fsys vfs.FS, dir string) (Store, error) {
 			},
 		},
 	}
-	db, err := pebble.Open(dir, opts)
-	if err != nil {
-		return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(err))
+	// Pebble writes in the goroutine of its caller while it opens. pebble.Open
+	// runs in a new goroutine, so that a failed write of the open waits in the
+	// guard while Open returns the error.
+	type opened struct {
+		db  *pebble.DB
+		err error
 	}
-	g.opened()
-	return &pebbleStore{db: db, dir: dir, g: g}, nil
+	done := make(chan opened, 1)
+	go func() {
+		db, err := pebble.Open(dir, opts)
+		done <- opened{db, err}
+	}()
+	select {
+	case o := <-done:
+		if o.err != nil {
+			if err := g.failure(); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(o.err))
+		}
+		if g.failure() == nil {
+			return &pebbleStore{db: o.db, dir: dir, g: g}, nil
+		}
+	case <-g.broken:
+	}
+	// The open broke the store, so Pebble stays open, as after a failed write
+	// of an open Store.
+	return nil, errors.Join(g.failure(), g.unlock())
 }
 
 // check returns the error that every method returns now, or nil.
