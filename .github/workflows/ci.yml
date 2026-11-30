@@ -86,6 +86,10 @@ jobs:
       - uses: ./.github/actions/go
         with:
           kind: test-${{ matrix.build }}
+      # Each test binary runs its tests in a random order. When a test
+      # fails, the error at the end of the log of the step has the seed of the
+      # order, and the command that runs the tests of the package again in
+      # that order.
       - name: Run the tests of the build
         run: go run ./tools/milestone -group "test-${{ matrix.build }}" -results "$RUNNER_TEMP/results" "$MILESTONE"
         env:
@@ -136,7 +140,9 @@ jobs:
   # race runs the tests of the test-only build with the race detector, in
   # three shards. It leaves out the tools, which are no part of the database,
   # and the conformance tests: they build osmia without the race detector, so
-  # the race detector would see only the tests.
+  # the race detector would see only the tests. Each test binary runs its
+  # tests in a random order, as in the job test. The output of a package that
+  # failed starts with the line "-test.shuffle" and the seed of the order.
   race:
     name: race (${{ matrix.shard }})
     if: github.event_name != 'push'
@@ -166,12 +172,12 @@ jobs:
         run: |
           case "${{ matrix.shard }}" in
             harness-a)
-              go test -race -count=1 -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
+              go test -race -count=1 -shuffle=on -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
             harness-b)
-              go test -race -count=1 -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
+              go test -race -count=1 -shuffle=on -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
             rest)
               packages=$(go list -tags osmiatest ./... | grep -v -e '/tools/' -e '/test/conformance$' -e '/test/harness$')
-              go test -race -count=1 -tags osmiatest $packages ;;
+              go test -race -count=1 -shuffle=on -tags osmiatest $packages ;;
           esac
         env:
           OSMIA_HARNESS_KEEP: ${{ runner.temp }}/harness

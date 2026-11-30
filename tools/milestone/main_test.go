@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -74,8 +75,32 @@ func TestFailedTestsHasTheOutputOfAPackageThatDoesNotStart(t *testing.T) {
 	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := failedTests(path); !strings.Contains(got, "FAIL: github.com/osmiadb/osmia/test/harness\n") || !strings.Contains(got, "-completion-kills") {
+	if got := failedTests(path, tests{}); !strings.Contains(got, "FAIL: github.com/osmiadb/osmia/test/harness\n") || !strings.Contains(got, "-completion-kills") {
 		t.Errorf("failedTests = %q, want the package and its output", got)
+	}
+}
+
+func TestFailedTestsGivesTheCommandThatRepeatsTheOrderOfAFailedPackage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tests.json")
+	const out = `{"Action":"output","Package":"github.com/osmiadb/osmia/test/harness","Output":"-test.shuffle 1234\n"}
+{"Action":"output","Package":"github.com/osmiadb/osmia/test/harness","Test":"TestA","Output":"broken\n"}
+{"Action":"fail","Package":"github.com/osmiadb/osmia/test/harness","Test":"TestA"}
+{"Action":"fail","Package":"github.com/osmiadb/osmia/test/harness"}
+`
+	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := tests{tags: "osmiatest", packages: []string{"./test/..."}, flags: []string{"-run", "^TestA$"}, args: []string{"-completion"}}
+	const want = `
+--- FAIL: github.com/osmiadb/osmia/test/harness
+-test.shuffle 1234
+to run the tests of github.com/osmiadb/osmia/test/harness again in the same order: go test -count=1 -shuffle=1234 -tags osmiatest -run ^TestA$ github.com/osmiadb/osmia/test/harness -args -completion
+
+--- FAIL: github.com/osmiadb/osmia/test/harness.TestA
+broken
+`
+	if got := failedTests(path, run); got != want {
+		t.Errorf("failedTests = %q, want %q", got, want)
 	}
 }
 
@@ -276,17 +301,17 @@ func TestParseTestResultsFailsOnALineThatIsNotAnEvent(t *testing.T) {
 	}
 }
 
-func TestARunOfTheTestsWritesJSONAndTakesNoResultFromTheCache(t *testing.T) {
+func TestARunOfTheTestsWritesJSONTakesNoResultFromTheCacheAndShufflesTheTests(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		run  tests
 		want string
 	}{
-		{"the release build", tests{packages: []string{"./...", "./api/go/..."}}, "go test -json -count=1 ./... ./api/go/..."},
+		{"the release build", tests{packages: []string{"./...", "./api/go/..."}}, "go test -json -count=1 -shuffle=on ./... ./api/go/..."},
 		{
 			"the test-only build, with flags of go test and of the test binary",
 			tests{tags: "osmiatest", packages: []string{"./test/harness"}, flags: []string{"-run", "^TestA$"}, args: []string{"-completion"}},
-			"go test -json -count=1 -tags osmiatest -run ^TestA$ ./test/harness -args -completion",
+			"go test -json -count=1 -shuffle=on -tags osmiatest -run ^TestA$ ./test/harness -args -completion",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -562,8 +587,14 @@ func TestAFailedStepEndsTheRun(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), `milestone 1 condition "the step that fails" failed`) {
 				t.Fatalf("run = %v, want an error that names the step of milestone 1", err)
 			}
-			if name == "a run of the tests" && !strings.Contains(err.Error(), "--- FAIL: "+samplePackage+".TestFailsWithTheFlag") {
-				t.Errorf("the error does not name the test that failed: %v", err)
+			if name == "a run of the tests" {
+				if !strings.Contains(err.Error(), "--- FAIL: "+samplePackage+".TestFailsWithTheFlag") {
+					t.Errorf("the error does not name the test that failed: %v", err)
+				}
+				repeat := regexp.MustCompile(`\nto run the tests of ` + regexp.QuoteMeta(samplePackage) + ` again in the same order: go test -count=1 -shuffle=[0-9]+ ` + regexp.QuoteMeta(samplePackage) + ` -args -fail\n`)
+				if !repeat.MatchString(err.Error()) {
+					t.Errorf("the error does not give the command that runs the tests again in the same order: %v", err)
+				}
 			}
 			if want := append(stepNames(table, 0), table[1][0].name, s.name); ran != len(want)-1 || !slices.Equal(names(), want) {
 				t.Errorf("the run passed %d steps and started %q, want %d and %q", ran, names(), len(want)-1, want)
