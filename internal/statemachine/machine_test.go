@@ -1,0 +1,184 @@
+package statemachine_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jinford/osmiadb/internal/statemachine"
+)
+
+// entry is one entry that a test applies: a leader time and the effects.
+type entry struct {
+	at      time.Time
+	effects []statemachine.Effect
+}
+
+// build applies the entries at the LSNs 1, 2, 3, and so on, to a new
+// Machine.
+func build(t *testing.T, entries ...entry) *statemachine.Machine {
+	t.Helper()
+	m := statemachine.New()
+	for _, e := range entries {
+		lsn := m.AppliedLSN() + 1
+		if err := m.Apply(lsn, mustEncode(t, statemachine.Entry{LeaderTime: e.at, Effects: e.effects})); err != nil {
+			t.Fatalf("Apply the entry at LSN %d: %v", lsn, err)
+		}
+	}
+	return m
+}
+
+func put(k, v string) statemachine.Effect {
+	return statemachine.TablePut{Key: []byte(k), Value: []byte(v)}
+}
+
+func del(k string) statemachine.Effect { return statemachine.TableDelete{Key: []byte(k)} }
+
+func emit(stream statemachine.StreamID, position uint64, events ...string) statemachine.Effect {
+	a := statemachine.StreamAppend{Stream: stream, Position: position}
+	for _, ev := range events {
+		a.Events = append(a.Events, []byte(ev))
+	}
+	return a
+}
+
+func TestApplyKeepsTheLSNAndTheLeaderTime(t *testing.T) {
+	m := build(t, entry{at: t0}, entry{at: t0.Add(time.Second)})
+	if got := m.AppliedLSN(); got != 2 {
+		t.Errorf("AppliedLSN = %d, want 2", got)
+	}
+	if got := m.LeaderTime(); !got.Equal(t0.Add(time.Second)) {
+		t.Errorf("LeaderTime = %s, want %s", got, t0.Add(time.Second))
+	}
+	empty := statemachine.New()
+	if empty.AppliedLSN() != 0 || !empty.LeaderTime().IsZero() {
+		t.Errorf("a new Machine has the LSN %d and the leader time %s, want 0 and the zero time", empty.AppliedLSN(), empty.LeaderTime())
+	}
+}
+
+// TestApplyBuildsTheSameStateFromAbsoluteWrites builds the same state along
+// different paths. The state digest is the same, because each effect writes
+// an absolute value.
+func TestApplyBuildsTheSameStateFromAbsoluteWrites(t *testing.T) {
+	want := build(t,
+		entry{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}},
+		entry{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+	)
+	paths := []struct {
+		name    string
+		entries []entry
+	}{
+		{"keys in another order", []entry{
+			{at: t0, effects: []statemachine.Effect{put("b", "2"), emit(1, 0, "x", "y"), put("a", "1")}},
+			{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+		}},
+		{"a value that a later put replaces", []entry{
+			{at: t0, effects: []statemachine.Effect{put("a", "0"), put("b", "2"), put("a", "1"), emit(1, 0, "x", "y")}},
+			{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+		}},
+		{"a key that a later delete removes", []entry{
+			{at: t0, effects: []statemachine.Effect{put("a", "1"), put("c", "3"), emit(1, 0, "x")}},
+			{at: t0, effects: []statemachine.Effect{del("c"), put("b", "2"), del("never"), emit(1, 1, "y"), emit(2, 0, "z")}},
+		}},
+		{"the events in two appends of one entry", []entry{
+			{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x"), emit(1, 1, "y")}},
+			{at: t0, effects: []statemachine.Effect{emit(2, 0), emit(2, 0, "z")}},
+		}},
+	}
+	for _, p := range paths {
+		t.Run(p.name, func(t *testing.T) {
+			if got := build(t, p.entries...).Digest(); got != want.Digest() {
+				t.Errorf("Digest = %s, want %s", got, want.Digest())
+			}
+		})
+	}
+}
+
+// TestDigestCoversAllState changes one part of the state at a time. Each
+// change gives another digest.
+func TestDigestCoversAllState(t *testing.T) {
+	base := []entry{
+		{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}},
+		{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+	}
+	variants := []struct {
+		name    string
+		entries []entry
+	}{
+		{"the applied LSN", append(base[:2:2], entry{at: t0})},
+		{"the leader time", []entry{base[0], {at: t0.Add(time.Nanosecond), effects: base[1].effects}}},
+		{"a value", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "3"), emit(1, 0, "x", "y")}}, base[1]}},
+		{"a key", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("c", "2"), emit(1, 0, "x", "y")}}, base[1]}},
+		{"an empty value", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), put("c", ""), emit(1, 0, "x", "y")}}, base[1]}},
+		{"a key and a value that split the same bytes", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b2", ""), emit(1, 0, "x", "y")}}, base[1]}},
+		{"an event", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "w")}}, base[1]}},
+		{"the order of the events", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "y", "x")}}, base[1]}},
+		{"the events that split the same bytes", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "xy")}}, base[1]}},
+		{"the stream of an event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(3, 0, "z")}}}},
+		{"one more event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(2, 0, "z", "z")}}}},
+	}
+	want := build(t, base...).Digest()
+	seen := map[statemachine.Digest]string{want: "the base state"}
+	for _, v := range variants {
+		got := build(t, v.entries...).Digest()
+		if other, ok := seen[got]; ok {
+			t.Errorf("the state that differs in %s has the digest %s of %s", v.name, got, other)
+		}
+		seen[got] = "the state that differs in " + v.name
+	}
+}
+
+func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
+	before := []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), emit(1, 0, "x")}}}
+	cases := []struct {
+		name string
+		lsn  statemachine.LSN
+		data func(t *testing.T) []byte
+	}{
+		{"the same LSN again", 1, encoded(entry{at: t0})},
+		{"an LSN after the next one", 3, encoded(entry{at: t0})},
+		{"LSN 0", 0, encoded(entry{at: t0})},
+		{"data that is not an entry", 2, func(*testing.T) []byte { return []byte{0xff} }},
+		{"a leader time that goes back", 2, encoded(entry{at: t0.Add(-time.Nanosecond)})},
+		{"an append after the end of the stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(1, 2, "y")}})},
+		{"an append before the end of the stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(1, 0, "y")}})},
+		{"an append to a new stream after position 0", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(9, 1, "y")}})},
+		{"a second append of one entry at the position of the first", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(1, 1, "y"), emit(1, 1, "z")}})},
+		{"a bad append after a good effect", 2, encoded(entry{at: t0, effects: []statemachine.Effect{put("a", "2"), del("a"), emit(2, 0, "w"), emit(1, 5, "y")}})},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := build(t, before...)
+			want := m.Digest()
+			if err := m.Apply(c.lsn, c.data(t)); err == nil {
+				t.Fatal("Apply succeeded, want an error")
+			}
+			if got := m.Digest(); got != want {
+				t.Errorf("the failed Apply changed the state digest from %s to %s", want, got)
+			}
+		})
+	}
+}
+
+func encoded(e entry) func(t *testing.T) []byte {
+	return func(t *testing.T) []byte {
+		return mustEncode(t, statemachine.Entry{LeaderTime: e.at, Effects: e.effects})
+	}
+}
+
+func TestApplyTakesALeaderTimeEqualToTheLastOne(t *testing.T) {
+	m := build(t, entry{at: t0}, entry{at: t0})
+	if !m.LeaderTime().Equal(t0) {
+		t.Errorf("LeaderTime = %s, want %s", m.LeaderTime(), t0)
+	}
+}
+
+func TestRestoreFailsAndKeepsTheState(t *testing.T) {
+	m := build(t, entry{at: t0, effects: []statemachine.Effect{put("a", "1")}})
+	want := m.Digest()
+	if err := m.Restore(statemachine.Snapshot{LSN: 5, Data: []byte("state")}); err == nil {
+		t.Fatal("Restore succeeded, want an error")
+	}
+	if got := m.Digest(); got != want || m.AppliedLSN() != 1 {
+		t.Errorf("after the failed Restore, the state digest is %s at LSN %d, want %s at LSN 1", got, m.AppliedLSN(), want)
+	}
+}

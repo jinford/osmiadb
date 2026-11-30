@@ -1,0 +1,61 @@
+package statemachine
+
+import "time"
+
+// LSN is the log sequence number of a committed entry. The Log Layer gives
+// the entries the LSNs 1, 2, 3, and so on, in the order in which it receives
+// them. LSN 0 is the position before the first entry.
+type LSN uint64
+
+// Entry is a committed entry: the result of the writes of a transaction, or
+// of a transition that the leader decided, such as one that time drives. The
+// leader resolves every value that is not deterministic before it makes the
+// entry, so that the State Machine applies the effects and runs no SQL.
+type Entry struct {
+	// LSN is the position of the entry in the log. The Log Layer gives it.
+	LSN LSN
+	// LeaderTime is the time of the leader for the entry. The leader times of
+	// the entries in LSN order do not go back.
+	LeaderTime time.Time
+	// Effects are the absolute writes of the entry, in the order in which the
+	// State Machine applies them.
+	Effects []Effect
+}
+
+// Effect is one absolute write of an entry. An effect gives the value that
+// it writes, and never a change to the value that the state has, so that
+// applying an entry again builds the same state. The types of this package
+// are the only effects.
+type Effect interface {
+	isEffect()
+}
+
+// TablePut writes Value at Key in the Table / State layer. It replaces the
+// value that Key has.
+type TablePut struct {
+	Key   []byte
+	Value []byte
+}
+
+// TableDelete removes Key from the Table / State layer. A key that does not
+// exist stays absent.
+type TableDelete struct {
+	Key []byte
+}
+
+// StreamID identifies a stream of the Stream layer.
+type StreamID uint64
+
+// StreamAppend adds Events to the end of a stream of the Stream layer.
+// Position is the number of events that the stream got before the first of
+// Events, so that the append goes to a fixed position. Each event is opaque
+// bytes to the State Machine.
+type StreamAppend struct {
+	Stream   StreamID
+	Position uint64
+	Events   [][]byte
+}
+
+func (TablePut) isEffect()     {}
+func (TableDelete) isEffect()  {}
+func (StreamAppend) isEffect() {}

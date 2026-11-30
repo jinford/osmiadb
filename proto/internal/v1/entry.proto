@@ -1,0 +1,59 @@
+syntax = "proto3";
+
+package internal.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Entry is the encoding of one committed entry. The leader encodes it, the
+// Log Layer keeps the bytes, and the State Machine decodes them. The LSN of
+// the entry is not in the message, because the Log Layer gives the LSN when
+// it receives the bytes.
+//
+// The encoding is forward compatible. A build that does not know a field
+// skips it, so a field that only adds information keeps the disk format.
+// A field that changes what the State Machine writes is a new kind of Effect.
+// It is never a new field of Entry or of a message under Effect, because a
+// build that skips such a field builds another state.
+message Entry {
+  // The leader time of the entry. Entries in LSN order have leader times that
+  // do not go back.
+  google.protobuf.Timestamp leader_time = 1;
+  // The absolute writes of the entry, in the order in which the State Machine
+  // applies them.
+  repeated Effect effects = 2;
+}
+
+// Effect is one absolute write. A build that finds a kind that it does not
+// know refuses the entry.
+message Effect {
+  oneof kind {
+    TablePut table_put = 1;
+    TableDelete table_delete = 2;
+    StreamAppend stream_append = 3;
+  }
+}
+
+// TablePut writes a value at a key of the Table / State layer. It replaces
+// the value that the key has.
+message TablePut {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+// TableDelete removes a key of the Table / State layer. A key that does not
+// exist stays absent.
+message TableDelete {
+  bytes key = 1;
+}
+
+// StreamAppend adds events to a stream of the Stream layer, at a fixed
+// position.
+message StreamAppend {
+  // The stream that gets the events.
+  uint64 stream_id = 1;
+  // The position of the first event: the number of events that the stream
+  // got before it.
+  uint64 position = 2;
+  // The events, in order. Each event is opaque bytes to the State Machine.
+  repeated bytes events = 3;
+}

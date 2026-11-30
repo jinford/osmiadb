@@ -1,0 +1,91 @@
+// Package loglayer defines the Log Layer. The Log Layer gives each entry an
+// LSN, commits the entries, and passes the committed entries to the State
+// Machine. The bytes of an entry are opaque to it.
+//
+// Every Log Layer keeps the same promises, so that one Log Layer can replace
+// another without a change to the leader or to the State Machine:
+//
+//   - It gives the entries LSNs in the order in which it receives them.
+//   - It never loses an entry that it reported as committed, also across a
+//     restart and a change of the leader.
+//   - It passes to the State Machine only the committed entries, in LSN
+//     order, each one once.
+//   - It passes to a State Machine that starts the snapshot that it keeps,
+//     and the entries after the snapshot, in the same order.
+//
+// The boundary tests in test/boundary check these promises on every Log
+// Layer.
+package loglayer
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jinford/osmiadb/internal/statemachine"
+)
+
+// Log is a Log Layer. Its methods are safe for concurrent use.
+type Log interface {
+	// Append receives the entry with the bytes data. It gives the entry the
+	// LSN after the LSN of the entry that it received before, and returns
+	// the LSN. The LSNs are 1, 2, 3, and so on. Append does not wait for the
+	// commit. WaitCommitted waits for it.
+	//
+	// When Append returns an error, the entry got no LSN, and the Log Layer
+	// never commits it. Append does not keep data after it returns, so the
+	// caller can use data again.
+	Append(ctx context.Context, data []byte) (statemachine.LSN, error)
+
+	// WaitCommitted waits until the entry that Append gave lsn is committed,
+	// and returns nil. A committed entry is never lost. WaitCommitted
+	// returns an error when the Log Layer cannot commit the entry, when it
+	// cannot tell whether the entry is committed, or when ctx ends first.
+	WaitCommitted(ctx context.Context, lsn statemachine.LSN) error
+
+	// CommittedLSN returns the LSN of the last committed entry, or 0 when no
+	// entry is committed. The committed entries are the entries at this LSN
+	// and before it.
+	CommittedLSN() statemachine.LSN
+
+	// Run passes the committed entries to sm, in LSN order, each one once.
+	// It starts after sm.AppliedLSN(). When the Log Layer no longer has the
+	// entries after sm.AppliedLSN(), because a snapshot replaced them, Run
+	// first passes the snapshot to sm.Restore, and then the entries after
+	// the snapshot. Then Run passes each entry when it is committed.
+	//
+	// Run returns when ctx ends, with the error of ctx, when sm fails, with
+	// the error of sm, or when the Log Layer closes, with ErrClosed. Run does
+	// not hold a lock of the Log Layer while it calls sm, so sm can call the
+	// methods of the Log Layer. Only one Run runs at a time.
+	Run(ctx context.Context, sm StateMachine) error
+
+	// SaveSnapshot tells the Log Layer that s holds the state of every entry
+	// up to s.LSN. The Log Layer keeps s, and can drop the entries up to
+	// s.LSN. It fails when s.LSN is not after the LSN of the snapshot that
+	// the Log Layer keeps, or is after CommittedLSN.
+	SaveSnapshot(s statemachine.Snapshot) error
+
+	// Close stops the Log Layer. After Close, Run returns ErrClosed, and the
+	// other methods that return an error return ErrClosed. Close of a closed
+	// Log Layer returns ErrClosed.
+	Close() error
+}
+
+// StateMachine is the State Machine as the Log Layer sees it.
+// statemachine.Machine is one.
+type StateMachine interface {
+	// AppliedLSN returns the LSN of the last entry in the state, or 0 for
+	// the empty state.
+	AppliedLSN() statemachine.LSN
+	// Restore replaces the state with the state of the snapshot s. Restore
+	// must not change s.Data.
+	Restore(s statemachine.Snapshot) error
+	// Apply applies the committed entry at lsn with the bytes data. lsn
+	// follows AppliedLSN. Apply must not change data.
+	Apply(lsn statemachine.LSN, data []byte) error
+}
+
+var _ StateMachine = (*statemachine.Machine)(nil)
+
+// ErrClosed is the error of a Log Layer after Close.
+var ErrClosed = errors.New("the log layer is closed")

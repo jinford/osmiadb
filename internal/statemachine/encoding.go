@@ -1,0 +1,81 @@
+package statemachine
+
+import (
+	"fmt"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/jinford/osmiadb/internal/gen/internalv1"
+)
+
+// EncodeEntry encodes the leader time and the effects of e. It does not
+// encode e.LSN, because the Log Layer gives the LSN when it receives the
+// bytes. It fails when an effect is nil or a pointer, or when the leader time
+// is outside the years 1 to 9999.
+func EncodeEntry(e Entry) ([]byte, error) {
+	ts := timestamppb.New(e.LeaderTime)
+	if err := ts.CheckValid(); err != nil {
+		return nil, fmt.Errorf("encode the entry: the leader time %s is outside the years 1 to 9999: %w", e.LeaderTime.UTC().Format(time.RFC3339Nano), err)
+	}
+	msg := &internalv1.Entry{LeaderTime: ts, Effects: make([]*internalv1.Effect, len(e.Effects))}
+	for i, eff := range e.Effects {
+		var kind *internalv1.Effect
+		switch eff := eff.(type) {
+		case TablePut:
+			kind = &internalv1.Effect{Kind: &internalv1.Effect_TablePut{TablePut: &internalv1.TablePut{Key: eff.Key, Value: eff.Value}}}
+		case TableDelete:
+			kind = &internalv1.Effect{Kind: &internalv1.Effect_TableDelete{TableDelete: &internalv1.TableDelete{Key: eff.Key}}}
+		case StreamAppend:
+			kind = &internalv1.Effect{Kind: &internalv1.Effect_StreamAppend{StreamAppend: &internalv1.StreamAppend{StreamId: uint64(eff.Stream), Position: eff.Position, Events: eff.Events}}}
+		case nil:
+			return nil, fmt.Errorf("encode the entry: effect %d of %d is nil", i, len(e.Effects))
+		default:
+			return nil, fmt.Errorf("encode the entry: effect %d of %d has the type %T, and the effects are the types TablePut, TableDelete, and StreamAppend", i, len(e.Effects), eff)
+		}
+		msg.Effects[i] = kind
+	}
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	if err != nil {
+		return nil, fmt.Errorf("encode the entry: %w", err)
+	}
+	return data, nil
+}
+
+// DecodeEntry decodes the entry at lsn from data, which EncodeEntry made.
+// It skips the fields that it does not know, because a later build can add
+// fields that only add information. It fails when data is not an encoded
+// entry, when the entry has no valid leader time, or when an effect has a
+// kind that it does not know. A build cannot apply an effect that it does
+// not know, and skipping the effect would build another state.
+func DecodeEntry(lsn LSN, data []byte) (Entry, error) {
+	var msg internalv1.Entry
+	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, &msg); err != nil {
+		return Entry{}, fmt.Errorf("decode the entry at LSN %d: %w", lsn, err)
+	}
+	if msg.LeaderTime == nil {
+		return Entry{}, fmt.Errorf("decode the entry at LSN %d: the entry has no leader time", lsn)
+	}
+	if err := msg.LeaderTime.CheckValid(); err != nil {
+		return Entry{}, fmt.Errorf("decode the entry at LSN %d: the leader time is not valid: %w", lsn, err)
+	}
+	e := Entry{LSN: lsn, LeaderTime: msg.LeaderTime.AsTime()}
+	if len(msg.Effects) > 0 {
+		e.Effects = make([]Effect, len(msg.Effects))
+	}
+	for i, eff := range msg.Effects {
+		switch kind := eff.GetKind().(type) {
+		case *internalv1.Effect_TablePut:
+			e.Effects[i] = TablePut{Key: kind.TablePut.GetKey(), Value: kind.TablePut.GetValue()}
+		case *internalv1.Effect_TableDelete:
+			e.Effects[i] = TableDelete{Key: kind.TableDelete.GetKey()}
+		case *internalv1.Effect_StreamAppend:
+			a := kind.StreamAppend
+			e.Effects[i] = StreamAppend{Stream: StreamID(a.GetStreamId()), Position: a.GetPosition(), Events: a.GetEvents()}
+		default:
+			return Entry{}, fmt.Errorf("decode the entry at LSN %d: effect %d of %d has a kind that this build does not know", lsn, i, len(msg.Effects))
+		}
+	}
+	return e, nil
+}

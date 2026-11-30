@@ -5,14 +5,15 @@ import (
 	"testing"
 )
 
-const results = `{"Action":"start","Package":"p"}
-{"Action":"run","Package":"p","Test":"TestA"}
-{"Action":"output","Package":"p","Test":"TestA","Output":"ok\n"}
-{"Action":"pass","Package":"p","Test":"TestA"}
-{"Action":"skip","Package":"p","Test":"TestB"}
-{"Action":"output","Package":"p","Test":"TestC","Output":"broken\n"}
-{"Action":"fail","Package":"p","Test":"TestC"}
-{"Action":"fail","Package":"p"}
+const results = `{"Action":"start","Package":"github.com/jinford/osmiadb/test/conformance"}
+{"Action":"run","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA"}
+{"Action":"output","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA","Output":"ok\n"}
+{"Action":"pass","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestA"}
+{"Action":"skip","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestB"}
+{"Action":"output","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestC","Output":"broken\n"}
+{"Action":"fail","Package":"github.com/jinford/osmiadb/test/conformance","Test":"TestC"}
+{"Action":"fail","Package":"github.com/jinford/osmiadb/test/conformance"}
+{"Action":"pass","Package":"github.com/jinford/osmiadb/test/other","Test":"TestE"}
 `
 
 func TestPassedNeedsEachTestToPass(t *testing.T) {
@@ -23,12 +24,13 @@ func TestPassedNeedsEachTestToPass(t *testing.T) {
 	if err := passed("TestA")(r); err != nil {
 		t.Errorf("passed(TestA) = %v, want nil", err)
 	}
-	for _, name := range []string{"TestB", "TestC", "TestD"} {
+	// TestE passed, but it is not a conformance test.
+	for _, name := range []string{"TestB", "TestC", "TestD", "TestE"} {
 		if err := passed("TestA", name)(r); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("passed(TestA, %s) = %v, want an error that names %s", name, err, name)
 		}
 	}
-	if got := r.output["TestC"]; len(got) != 1 || got[0] != "broken\n" {
+	if got := r.output[testID{pkg: conformancePackage, name: "TestC"}]; len(got) != 1 || got[0] != "broken\n" {
 		t.Errorf("the output of TestC is %q, want the line broken", got)
 	}
 }
