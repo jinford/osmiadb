@@ -206,13 +206,22 @@ func goOutput(args ...string) ([]string, error) {
 
 // build builds the Go package pkg into the file out, without cgo, as the
 // release build does. When tags is not empty, it is the value of -tags.
+//
+// When the test binary has the race detector, build gives it to the package
+// too. The detector then checks the server, and not only the tests. The race
+// detector needs cgo.
 func build(pkg, out, tags string) error {
 	args := []string{"build", "-trimpath", "-o", out}
+	cgo := "0"
+	if raceDetector {
+		args = append(args, "-race")
+		cgo = "1"
+	}
 	if tags != "" {
 		args = append(args, "-tags", tags)
 	}
 	cmd := exec.Command("go", append(args, pkg)...)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED="+cgo)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("build %s: %w\n%s", pkg, err, output)
 	}
