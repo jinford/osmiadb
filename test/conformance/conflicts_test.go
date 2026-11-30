@@ -155,10 +155,11 @@ func wantReasonOf(code connect.Code, reason string) func(t *testing.T, got outco
 
 // Batch A conflicts when batch B commits between the snapshot and the
 // commit of A, and writes into a range that A read: the range that SELECT
-// scanned, which is the whole table with no condition, the primary key that
-// INSERT read as absent, and the name that CREATE TABLE read as unused. A
-// write elsewhere is no conflict, and a batch that only reads never
-// conflicts. The server runs a batch that conflicts again on the state with
+// scanned, which is the whole table with no condition, the range that the
+// WHERE of UPDATE and DELETE scanned, the primary key that INSERT read as
+// absent, and the name that CREATE TABLE read as unused. A condition on the
+// primary key narrows the range. A write elsewhere is no conflict, and a
+// batch that only reads never conflicts. The server runs a batch that conflicts again on the state with
 // the commit of B, so A returns the results of that run: a SELECT that
 // reads the row of B, or the error that the run meets. The metrics count
 // each conflict, each commit, and the time of each commit that wrote.
@@ -173,9 +174,30 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 			if got := cl.executeTx(t, sqlBatch(
 				"CREATE TABLE t (id INT64, PRIMARY KEY (id))",
 				"CREATE TABLE u (id INT64, PRIMARY KEY (id))",
+				"CREATE TABLE w (id INT64, n INT64, PRIMARY KEY (id))",
 				"INSERT INTO t VALUES (1)",
+				"INSERT INTO w VALUES (1, 0)",
 			)); got.code != 0 {
 				t.Fatalf("the batch that creates the tables = %v, want its results", got)
+			}
+			// wantW returns the check of a batch A that commits with the
+			// count count in its first result, after which the table w has
+			// the rows rows, each an id and its n.
+			wantW := func(count uint64, rows ...[2]int64) func(t *testing.T, got outcome, res *osmiav1.ExecuteTxResponse) {
+				return func(t *testing.T, got outcome, res *osmiav1.ExecuteTxResponse) {
+					t.Helper()
+					if got.code != 0 || res.GetResults()[0].GetCount() != count {
+						t.Fatalf("batch A = %v, want the count %d", got, count)
+					}
+					want := make([]*osmiav1.Row, len(rows))
+					for i, r := range rows {
+						want[i] = &osmiav1.Row{Values: []*osmiav1.Value{int64Value(r[0]), int64Value(r[1])}}
+					}
+					q, qres := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM w"})
+					if q.code != 0 || !slices.Equal(rowSet(t, qres.GetRows()), rowSet(t, want)) {
+						t.Errorf("w has the rows %v after batch A, want %v", qres.GetRows(), want)
+					}
+				}
 			}
 			want := txCounts{commits: 1, commitTimes: 1}
 			for _, cc := range []conflictCase{
@@ -219,11 +241,43 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 					check: wantCommit,
 				},
 				{
+					name:  "a scan narrowed by the primary key, and an insert of another key",
+					a:     sqlBatch("SELECT * FROM t WHERE id = 1", "INSERT INTO u VALUES (5)"),
+					b:     sqlBatch("INSERT INTO t VALUES (30)"),
+					check: wantSelect(1),
+				},
+				{
+					name:     "an update narrowed by the primary key, and an update of its row",
+					a:        sqlBatch("UPDATE w SET n = n + 1 WHERE id = 1"),
+					b:        sqlBatch("UPDATE w SET n = n + 10 WHERE id = 1"),
+					conflict: true,
+					check:    wantW(1, [2]int64{1, 11}),
+				},
+				{
+					name:  "an update narrowed by the primary key, and an insert of another key",
+					a:     sqlBatch("UPDATE w SET n = n + 1 WHERE id = 1"),
+					b:     sqlBatch("INSERT INTO w VALUES (2, 0)"),
+					check: wantW(1, [2]int64{1, 12}, [2]int64{2, 0}),
+				},
+				{
+					name:     "a delete of a range, and an insert into the range",
+					a:        sqlBatch("DELETE FROM w WHERE id >= 2"),
+					b:        sqlBatch("INSERT INTO w VALUES (11, 0)"),
+					conflict: true,
+					check:    wantW(2, [2]int64{1, 12}),
+				},
+				{
+					name:  "a delete narrowed by the primary key, and an insert of another key",
+					a:     sqlBatch("DELETE FROM w WHERE id = 1"),
+					b:     sqlBatch("INSERT INTO w VALUES (3, 0)"),
+					check: wantW(1, [2]int64{3, 0}),
+				},
+				{
 					name:     "a batch that only reads, and an insert into its table",
 					a:        sqlBatch("SELECT * FROM u"),
 					b:        sqlBatch("INSERT INTO u VALUES (4)"),
 					readOnly: true,
-					check:    wantSelect(1, 2, 3),
+					check:    wantSelect(1, 2, 3, 5),
 				},
 			} {
 				got, res := heldBatch(t, cl, control, cc.a, func() {

@@ -7591,6 +7591,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '3a5cc1146e85'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
 text = 'トランザクションの書き込みの大きさは、書き込みごとの、キーのバイト数と値のバイト数の合計で数える。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
 
 [[item]]
@@ -18062,6 +18063,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '9b17cb9e5901'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '`UPDATE`、`DELETE` | `WHERE` で走査したキーの範囲'
 
 [[item]]

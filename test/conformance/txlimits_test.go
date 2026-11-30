@@ -2,6 +2,8 @@ package conformance
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -111,8 +113,10 @@ func idsOfSize(t *testing.T, prefix string, n int, size func(id string) int) []s
 }
 
 // A batch whose writes have exactly 64 MiB commits. A batch whose writes
-// have one byte more fails with TX_TOO_LARGE. Each write counts the bytes
-// of its key and of its value.
+// have one byte more fails with TX_TOO_LARGE. Each write of a row counts the
+// bytes of its key and of its value, and each delete of a row counts the
+// bytes of its key. Each batch deletes rows of some KiB, and inserts rows up
+// to its size.
 func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -125,35 +129,61 @@ func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 				t.Fatalf("CREATE TABLE wide = %v, want its result", got)
 			}
 			tab := stringKeyTable(t, wideNullColumns)
-			for _, over := range []int{0, 1} {
-				ids := idsOfSize(t, fmt.Sprint(over), maxTxWriteBytes+over, func(id string) int {
+			// The rows that each batch deletes: those of d for the batch at
+			// the limit, and those of e for the one over it.
+			const deletes = 100
+			doomed := map[string][]string{}
+			for _, p := range []string{"d", "e"} {
+				for i := range deletes {
+					doomed[p] = append(doomed[p], fmt.Sprintf("%s%02d", p, i))
+				}
+			}
+			if got := cl.executeTx(t, sqlBatch(insertWide(append(slices.Clone(doomed["d"]), doomed["e"]...)))); got.code != 0 {
+				t.Fatalf("the INSERT of the rows to delete = %v, want its result", got)
+			}
+			for over, p := range []string{"d", "e"} {
+				deleted := 0
+				for _, id := range doomed[p] {
+					key, _ := rowBytes(t, tab, id)
+					deleted += key
+				}
+				ids := idsOfSize(t, fmt.Sprint(over), maxTxWriteBytes+over-deleted, func(id string) int {
 					_, all := rowBytes(t, tab, id)
 					return all
 				})
-				var sql strings.Builder
-				sql.WriteString("INSERT INTO wide (id) VALUES ")
-				for i, id := range ids {
-					if i > 0 {
-						sql.WriteString(", ")
-					}
-					fmt.Fprintf(&sql, "('%s')", id)
-				}
-				got, res := cl.executeTxResponse(t, sqlBatch(sql.String()))
+				got, res := cl.executeTxResponse(t, sqlBatch(
+					fmt.Sprintf("DELETE FROM wide WHERE id >= '%s' AND id < '%s'", p, p+"~"),
+					insertWide(ids),
+				))
 				if over == 0 {
-					if got.code != 0 || res.GetResults()[0].GetCount() != uint64(len(ids)) {
-						t.Fatalf("a batch whose writes have %d bytes = %v, want the count %d", maxTxWriteBytes, got, len(ids))
+					if got.code != 0 || res.GetResults()[0].GetCount() != deletes || res.GetResults()[1].GetCount() != uint64(len(ids)) {
+						t.Fatalf("a batch whose writes have %d bytes = %v, want the counts %d and %d", maxTxWriteBytes, got, deletes, len(ids))
 					}
 					t.Logf("covers limit/at トランザクションの書き込み（索引への書き込みを含む）")
 					continue
 				}
-				if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || len(got.metadata) != 0 {
-					t.Fatalf("a batch whose writes have %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and no metadata", maxTxWriteBytes+1, got)
+				if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1"}) {
+					t.Fatalf("a batch whose writes have %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE at the step 1", maxTxWriteBytes+1, got)
 				}
 				t.Logf("covers limit/over トランザクションの書き込み（索引への書き込みを含む）")
 				t.Logf("covers reason TX_TOO_LARGE")
 			}
 		},
 	})
+}
+
+// insertWide returns the INSERT of the rows of wide with the primary keys
+// ids, and NULL in each other column.
+func insertWide(ids []string) string {
+	var sql strings.Builder
+	sql.WriteString("INSERT INTO wide (id) VALUES ")
+	for i, id := range ids {
+		if i > 0 {
+			sql.WriteString(", ")
+		}
+		fmt.Fprintf(&sql, "('%s')", id)
+	}
+	return sql.String()
 }
 
 // A batch whose record of the reads has exactly 4 MiB commits. A batch
@@ -196,8 +226,8 @@ func TestTheRecordOfTheReadsOfATransactionHasALimit(t *testing.T) {
 					t.Logf("covers limit/at トランザクションが読んだ範囲の記録")
 					continue
 				}
-				if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || len(got.metadata) != 0 {
-					t.Fatalf("a batch whose record of the reads has %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and no metadata", maxTxReadBytes+1, got)
+				if last := fmt.Sprint(len(req.GetStatements()) - 1); got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": last}) {
+					t.Fatalf("a batch whose record of the reads has %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE at the step %s, the last", maxTxReadBytes+1, got, last)
 				}
 				t.Logf("covers limit/over トランザクションが読んだ範囲の記録")
 				t.Logf("covers reason TX_TOO_LARGE")
