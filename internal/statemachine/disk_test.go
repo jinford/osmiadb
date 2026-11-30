@@ -70,6 +70,27 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 	}
 }
 
+// TestOpenStopsAfterAFailedWriteOfTheTables makes the first MANIFEST of the
+// Table / State layer fail to sync while Open makes the layers. Open fails
+// with a failed write, which stops the process.
+func TestOpenStopsAfterAFailedWriteOfTheTables(t *testing.T) {
+	fsys := vfs.NewFault(vfs.NewMem(), func(class vfs.Class, path string) error {
+		if class == vfs.ClassSync && strings.HasPrefix(path, "state/kv/MANIFEST") {
+			return errDisk
+		}
+		return nil
+	})
+	m, err := statemachine.Open(fsys, "state")
+	if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+		t.Errorf("Open returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
+	}
+	if err == nil {
+		if err := m.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}
+}
+
 // TestCheckpointStopsAfterAFailedWrite makes one write or sync of a
 // checkpoint fail. The Checkpoint fails with a failed write, which stops the
 // process, and the Machine refuses every later
