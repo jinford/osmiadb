@@ -323,7 +323,7 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 				t.Errorf("Query of small after the refused batch = %v with %d rows, want no row", got, len(rows.GetRows()))
 			}
 			t.Logf("covers metadata_value limit=response")
-			t.Logf("covers limit/over リクエストと応答（Query を除く）")
+			t.Logf("covers limit/over リクエスト（Query を含む）と応答（Query を除く）")
 
 			// The response of 64 MiB is not recorded: the comparison of the
 			// entry points would hold its JSON for each combination.
@@ -335,7 +335,7 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 			if n := proto.Size(res); n != responseMaxBytes || !proto.Equal(res, want) {
 				t.Errorf("ExecuteTx with a response of %d bytes returned a response of %d bytes that differs from the one wanted: %t", responseMaxBytes, n, !proto.Equal(res, want))
 			}
-			t.Logf("covers limit/at リクエストと応答（Query を除く）")
+			t.Logf("covers limit/at リクエスト（Query を含む）と応答（Query を除く）")
 		},
 	})
 }
