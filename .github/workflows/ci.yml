@@ -2,6 +2,7 @@ name: ci
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -29,8 +30,9 @@ jobs:
   # the State Machine, the check of the waits of the test code, and the race
   # detector. The job milestone needs them all.
   #
-  # These jobs run for every event except a push to main. A commit that a push
-  # brings to main is a change that passed them before.
+  # These jobs run for every event except a push to main, so they also run for
+  # each entry of the merge queue. A commit that a push brings to main is a
+  # change that passed them before.
 
   static:
     if: github.event_name != 'push'
