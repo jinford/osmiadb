@@ -389,3 +389,29 @@ func TestRunWaitsForTheEntriesThatNoWorkerWaitsFor(t *testing.T) {
 		t.Errorf("the state of the run is at %v, want the state at LSN %d, the last LSN that Append gave", res.Live, last.LSN)
 	}
 }
+
+// uncommittingLog is a Log Layer whose WaitCommitted fails.
+type uncommittingLog struct {
+	*mem.Log
+}
+
+func (uncommittingLog) WaitCommitted(context.Context, statemachine.LSN) error { return errDiskFailed }
+
+func TestRunReportsAStopWhenTheLastEntryIsNotCommitted(t *testing.T) {
+	ll := harness.LogLayer{
+		Name: "uncommitting",
+		Open: func(vfs.FS, string) (loglayer.Log, error) { return uncommittingLog{mem.New()}, nil },
+	}
+	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Stop.Stopped || !strings.Contains(res.Stop.Cause, "the log layer did not commit the entry at LSN") || !strings.Contains(res.Stop.Cause, errDiskFailed.Error()) {
+		t.Errorf("the run recorded the stop %+v, want a stop because the log layer did not commit the last entry: %v", res.Stop, errDiskFailed)
+	}
+	if !slices.ContainsFunc(res.Violations, func(v harness.Violation) bool {
+		return v.Check == harness.CheckNameStop && v.Invariant == ""
+	}) {
+		t.Errorf("the run found %v, want a violation of the stop check", res.Violations)
+	}
+}
