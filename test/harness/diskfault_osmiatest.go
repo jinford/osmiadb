@@ -15,12 +15,13 @@ import (
 const diskFaultsBuilt = true
 
 // faultDisk returns a disk that passes each operation to disk, and makes the
-// operations of faults fail.
-func faultDisk(disk vfs.FS, faults []DiskFault) (vfs.FS, error) {
+// operations of faults fail. It calls injected, when it is not nil, before
+// each operation that it makes fail.
+func faultDisk(disk vfs.FS, faults []DiskFault, injected func()) (vfs.FS, error) {
 	if len(faults) == 0 {
 		return disk, nil
 	}
-	in := &injector{faults: faults, seen: make([]int, len(faults))}
+	in := &injector{faults: faults, seen: make([]int, len(faults)), injected: injected}
 	for _, f := range faults {
 		c, ok := diskClasses[f.Op]
 		if !ok {
@@ -41,8 +42,9 @@ var diskClasses = map[string]vfs.Class{
 // injector decides which operations of a Fault fail. Its method is safe for
 // concurrent use.
 type injector struct {
-	faults  []DiskFault
-	classes []vfs.Class
+	faults   []DiskFault
+	classes  []vfs.Class
+	injected func()
 
 	mu sync.Mutex
 	// seen holds the number of operations that each fault has seen.
@@ -58,6 +60,9 @@ func (in *injector) inject(class vfs.Class, path string) error {
 		}
 		in.seen[i]++
 		if in.seen[i] == f.After+1 {
+			if in.injected != nil {
+				in.injected()
+			}
 			return f.Errno
 		}
 	}

@@ -306,6 +306,9 @@ type recorder struct {
 	// recorder calls kill, which ends the process.
 	killAt int
 	kill   func()
+	// at, when it is not nil, runs after each event, with the number of the
+	// events so far. It runs with mu held.
+	at func(events int)
 }
 
 // add records ev at the end of the history. It runs with mu held.
@@ -326,6 +329,9 @@ func (r *recorder) add(ev Event) {
 	}
 	if r.killAt > 0 && len(r.events) == r.killAt {
 		r.kill()
+	}
+	if r.at != nil {
+		r.at(len(r.events))
 	}
 }
 

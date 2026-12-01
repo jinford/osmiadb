@@ -23,13 +23,41 @@ import (
 // segment at offset 0, and each frame with one write after the header. The
 // harness reads the trace after the process ends: to find where a kill
 // landed, to find the cut of a torn tail, and to find the committed frames.
+//
+// The trace also counts the operations of the checkpoints: the creates, the
+// writes, the syncs, and the renames of the files that only a checkpoint
+// writes (checkpointFiles), and the removes of the WAL segments. A process
+// that kills itself writes a line of the kill first, which names the file of
+// the operation at whose start the kill lands.
 
 // The operations of a traceLine.
 const (
 	traceWrite    = "write"
 	traceSync     = "sync"
 	traceTruncate = "truncate"
+	// traceKill is a kill at the start of the sync of a frame, and
+	// traceKillCheckpoint a kill at the start of an operation of a
+	// checkpoint. File names the file of the operation.
+	traceKill           = "kill"
+	traceKillCheckpoint = "kill_in_checkpoint"
 )
+
+// checkpointFiles are the names of the files that only a checkpoint writes,
+// without .tmp: the checkpoint file of the State Machine, and the snapshot
+// file of the WAL.
+var checkpointFiles = []string{"checkpoint.meta", "snapshot"}
+
+// checkpointFile reports whether the file at path is one of checkpointFiles,
+// also under its name that ends in .tmp.
+func checkpointFile(path string) bool {
+	name := strings.TrimSuffix(filepath.Base(path), ".tmp")
+	for _, f := range checkpointFiles {
+		if name == f {
+			return true
+		}
+	}
+	return false
+}
 
 // traceLine is one line of a trace: an operation on a WAL segment that
 // returned without an error.
@@ -45,6 +73,9 @@ type traceLine struct {
 
 // frame reports whether l is the write of a frame.
 func (l traceLine) frame() bool { return l.Op == traceWrite && l.Off > 0 }
+
+// kill reports whether l is the line of a kill.
+func (l traceLine) kill() bool { return l.Op == traceKill || l.Op == traceKillCheckpoint }
 
 // segmentName returns the name of the WAL segment at path, without .tmp, and
 // reports whether path is a WAL segment.
@@ -69,7 +100,12 @@ type tracer struct {
 	// killAt, when it is not 0, is the number of the sync of a frame at
 	// whose start kill runs.
 	killAt int
-	kill   func()
+	// checkpointOps is the number of the operations of the checkpoints so
+	// far, and killAtCheckpoint, when it is not 0, is the number of the
+	// operation at whose start kill runs.
+	checkpointOps    int
+	killAtCheckpoint int
+	kill             func()
 }
 
 // line writes l to the trace, with one write.
@@ -100,20 +136,39 @@ func (t *tracer) write(l traceLine) {
 	}
 }
 
-// beforeSync runs before a sync of a WAL segment. It kills the process at the
-// start of the sync of the frame number killAt.
-func (t *tracer) beforeSync() {
+// beforeSync runs before a sync of the WAL segment name. It kills the
+// process at the start of the sync of the frame number killAt.
+func (t *tracer) beforeSync(name string) {
 	t.mu.Lock()
 	if !t.pending {
 		t.mu.Unlock()
 		return
 	}
 	t.syncs++
-	kill := t.killAt != 0 && t.syncs == t.killAt
-	t.mu.Unlock()
-	if kill {
-		t.kill()
+	if t.killAt != 0 && t.syncs == t.killAt {
+		t.killAfter(traceLine{Op: traceKill, File: name})
 	}
+	t.mu.Unlock()
+}
+
+// beforeCheckpointOp runs before an operation of a checkpoint on the file at
+// path. It kills the process at the start of the operation number
+// killAtCheckpoint.
+func (t *tracer) beforeCheckpointOp(path string) {
+	t.mu.Lock()
+	t.checkpointOps++
+	if t.killAtCheckpoint != 0 && t.checkpointOps == t.killAtCheckpoint {
+		t.killAfter(traceLine{Op: traceKillCheckpoint, File: strings.TrimSuffix(filepath.Base(path), ".tmp")})
+	}
+	t.mu.Unlock()
+}
+
+// killAfter writes the line l of a kill, and runs kill, which ends the
+// process. It runs with mu held, and holds mu while kill runs, so that no
+// other goroutine of the process writes a line after the line of the kill.
+func (t *tracer) killAfter(l traceLine) {
+	t.write(l)
+	t.kill()
 }
 
 // failed returns the first error of a write to the trace, or nil.
@@ -134,6 +189,9 @@ func (d traceDisk) wrap(name string, f vfs.File, err error) (vfs.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	if checkpointFile(name) {
+		return &checkpointFileOps{File: f, t: d.t, path: name}, nil
+	}
 	seg, ok := segmentName(name)
 	if !ok {
 		return f, nil
@@ -142,8 +200,27 @@ func (d traceDisk) wrap(name string, f vfs.File, err error) (vfs.File, error) {
 }
 
 func (d traceDisk) Create(name string) (vfs.File, error) {
+	if checkpointFile(name) {
+		d.t.beforeCheckpointOp(name)
+	}
 	f, err := d.FS.Create(name)
 	return d.wrap(name, f, err)
+}
+
+func (d traceDisk) Rename(oldname, newname string) error {
+	if checkpointFile(oldname) {
+		d.t.beforeCheckpointOp(oldname)
+	}
+	return d.FS.Rename(oldname, newname)
+}
+
+// Remove removes the file at name. Only a checkpoint, or a start after a
+// checkpoint that a crash stopped, removes a WAL segment.
+func (d traceDisk) Remove(name string) error {
+	if strings.HasSuffix(name, walSuffix) {
+		d.t.beforeCheckpointOp(name)
+	}
+	return d.FS.Remove(name)
 }
 
 func (d traceDisk) Open(name string) (vfs.File, error) {
@@ -184,12 +261,35 @@ func (f *traceFile) Truncate(size int64) error {
 }
 
 func (f *traceFile) Sync() error {
-	f.t.beforeSync()
+	f.t.beforeSync(f.name)
 	err := f.File.Sync()
 	if err == nil {
 		f.t.line(traceLine{Op: traceSync, File: f.name})
 	}
 	return err
+}
+
+// checkpointFileOps is an open file of checkpointFiles on a traceDisk. Its
+// writes and its syncs are operations of a checkpoint.
+type checkpointFileOps struct {
+	vfs.File
+	t    *tracer
+	path string
+}
+
+func (f *checkpointFileOps) WriteAt(p []byte, off int64) (int, error) {
+	f.t.beforeCheckpointOp(f.path)
+	return f.File.WriteAt(p, off)
+}
+
+func (f *checkpointFileOps) Write(p []byte) (int, error) {
+	f.t.beforeCheckpointOp(f.path)
+	return f.File.Write(p)
+}
+
+func (f *checkpointFileOps) Sync() error {
+	f.t.beforeCheckpointOp(f.path)
+	return f.File.Sync()
 }
 
 // readTrace reads the trace in the file at path. A kill can end the trace in
@@ -221,9 +321,19 @@ func readTrace(path string) ([]traceLine, error) {
 
 // killedInGroupCommit reports whether a trace that a kill ended ends in the
 // write of a frame with no sync after it: the kill landed after the write
-// of the frame, and before its sync returned.
+// of the frame, and before its sync returned. A line of the kill at the end
+// is not an operation of the disk.
 func killedInGroupCommit(trace []traceLine) bool {
+	if len(trace) > 0 && trace[len(trace)-1].kill() {
+		trace = trace[:len(trace)-1]
+	}
 	return len(trace) > 0 && trace[len(trace)-1].frame()
+}
+
+// killedInCheckpoint reports whether a trace ends with the line of a kill at
+// an operation of a checkpoint.
+func killedInCheckpoint(trace []traceLine) bool {
+	return len(trace) > 0 && trace[len(trace)-1].Op == traceKillCheckpoint
 }
 
 // cutTornTail reports whether the trace has a truncate of a WAL segment.

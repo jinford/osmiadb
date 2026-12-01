@@ -483,7 +483,11 @@ func outcomeOf(err error) (o Outcome, code, reason string, _ error) {
 		return OK, "", "", nil
 	}
 	ce, ok := errors.AsType[*connect.Error](err)
-	if !ok {
+	if !ok || !ce.IsRemote() {
+		// The client made the error without an answer of the server: an
+		// error of the transport, the limit of the request, or a response
+		// that ends in the middle because the server process ended. The
+		// request can have run.
 		return Unknown, "", "", nil
 	}
 	reason, rerr := reasonOf(ce)
@@ -532,24 +536,33 @@ func sendAll(ctx context.Context, addr, entry string, life, w int, ops []txOp, r
 	}
 	defer c.close()
 	for _, p := range ops {
-		req := &Request{Method: p.method, EntryPoint: entry, Life: life, Steps: p.steps}
-		op, err := rec.request(w, req)
-		if err != nil {
-			return fmt.Errorf("worker %d: record the start of a request: %w", w, err)
+		if err := c.sendOp(ctx, life, w, p, rec); err != nil {
+			return err
 		}
-		opCtx, cancel := ctx, context.CancelFunc(func() {})
-		if p.limit > 0 {
-			//testcheck:allow the client gives up on the request at its limit, as a client of the DB does, so that the outcome is unknown
-			opCtx, cancel = context.WithTimeout(ctx, p.limit)
-		}
-		res, sendErr := c.send(opCtx, req)
-		cancel()
-		o, code, reason, err := outcomeOf(sendErr)
-		if err != nil {
-			return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
-		}
-		rec.answer(op, w, o, res, code, reason, sendErr)
 	}
+	return nil
+}
+
+// sendOp sends the request p as worker w of the life life, and records it in
+// rec, as sendAll does.
+func (c *serverClient) sendOp(ctx context.Context, life, w int, p txOp, rec *recorder) error {
+	req := &Request{Method: p.method, EntryPoint: c.entry, Life: life, Steps: p.steps}
+	op, err := rec.request(w, req)
+	if err != nil {
+		return fmt.Errorf("worker %d: record the start of a request: %w", w, err)
+	}
+	opCtx, cancel := ctx, context.CancelFunc(func() {})
+	if p.limit > 0 {
+		//testcheck:allow the client gives up on the request at its limit, as a client of the DB does, so that the outcome is unknown
+		opCtx, cancel = context.WithTimeout(ctx, p.limit)
+	}
+	res, sendErr := c.send(opCtx, req)
+	cancel()
+	o, code, reason, err := outcomeOf(sendErr)
+	if err != nil {
+		return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
+	}
+	rec.answer(op, w, o, res, code, reason, sendErr)
 	return nil
 }
 

@@ -46,6 +46,11 @@ const (
 	// SceneClockBack is a reading of the clock under the leader clock that
 	// is before the reading before it.
 	SceneClockBack = "os_clock_goes_back"
+	// SceneKillInCheckpoint is a kill with SIGKILL in the middle of a
+	// checkpoint: at a write, a sync, or a rename of the checkpoint file of
+	// the State Machine or of the snapshot file of the WAL, or at the
+	// removal of a WAL segment after the snapshot.
+	SceneKillInCheckpoint = "kill_in_checkpoint"
 )
 
 // SceneNames are the names of the scenes that CountScenes counts.
@@ -54,7 +59,7 @@ var SceneNames = []string{SceneTableAndStream, SceneOverlap, SceneUnknown, Scene
 // FaultSceneNames are the names of the scenes of the faults.
 var FaultSceneNames = []string{
 	SceneKillInGroupCommit, SceneTornTailCut, SceneStopOnFailedSync, SceneStopOnWriteError,
-	SceneStopOnChecksum, SceneStopOnReadError, SceneClockBack,
+	SceneStopOnChecksum, SceneStopOnReadError, SceneClockBack, SceneKillInCheckpoint,
 }
 
 // Scenes holds the number of times that each scene happened in a run.

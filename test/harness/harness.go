@@ -3,16 +3,19 @@
 // responses, and checks the invariants on the history, on the committed
 // entries, and on the state.
 //
-// Run, RunProcess, and RunFaults run the load in the process, at the boundary
-// between the Log Layer and the State Machine: a leader appends encoded
-// entries to a loglayer.Log, and the Log Layer passes the committed entries
-// to a statemachine.Machine. The harness runs on any Log Layer that a
-// LogLayer opens.
+// Run and RunProcess run the load in the process, at the boundary between
+// the Log Layer and the State Machine: a leader appends encoded entries to a
+// loglayer.Log, and the Log Layer passes the committed entries to a
+// statemachine.Machine. The harness runs on any Log Layer that a LogLayer
+// opens.
 //
 // RunServer runs the load through the public entries of a server: batches of
 // ExecuteTx and queries of Query, through gRPC and HTTP/JSON. The server runs
 // in child processes of the test binary, and keeps its data in a data
 // directory, from which the harness reads the committed entries.
+//
+// RunFaults injects each fault both ways: into the runs at the boundary, and
+// into the server processes of runs on a server.
 //
 // The checkers are functions of the record of a run, so that a test can give
 // each checker a record that breaks its invariant:
