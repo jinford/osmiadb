@@ -1,0 +1,89 @@
+package base
+
+import (
+	"math"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
+	"github.com/osmiadb/osmia/internal/testport"
+)
+
+// Fixed holds the fixed values of the storage engine. A size is in bytes, and
+// a speed is in bytes for each second. The storage engine reads them once,
+// with LoadFixed, when it opens.
+type Fixed struct {
+	MemtableSize              int64
+	MemtableRangeDeletionsMax int64
+	DataFileSizeTarget        int64
+	DataBlockSizeTarget       int64
+	FilterBitsPerKey          int64
+	BaseSize                  int64
+	LevelMultiplier           int64
+	Level0RunsMax             int64
+	Level0MergeRuns           int64
+	OverlapMax                int64
+	DataFileSlicesMax         int64
+	SlicesMax                 int64
+	LargeValueThreshold       int64
+	ValueSplitMin             int64
+	ValueFileSizeTarget       int64
+	ValueChunkSize            int64
+	RewriteStartAge           time.Duration
+	RewriteUrgentAge          time.Duration
+	SyncInterval              int64
+	BackgroundSpeed           int64
+	PinnedMemtableMemoryMax   int64
+	BlockCacheSize            int64
+	OpenFilesMax              int64
+	StepBytesWorst            int64
+}
+
+// NoMemoryLimit is the memory limit of the Go runtime when there is no
+// limit.
+const NoMemoryLimit = math.MaxInt64
+
+// LoadFixed returns the fixed values. memoryLimit is the memory limit of the
+// Go runtime, or NoMemoryLimit. The size of the block cache comes from it.
+//
+// In the test-only build, when a test turns the small thresholds on, the
+// sizes and the counts that grow with the data take small values, so that a
+// test reaches the behavior at each of them with little data. The small
+// values keep the ratios of the values: the base size is four memtables, and
+// the limit of the overlap is ten data files. The other values stay: the
+// counts that are already small, the filter, the multiplier, the times,
+// which a test moves with its clock, the background speed, and the worst
+// case of the bytes of a step, which stays a bound when the other values are
+// smaller.
+func LoadFixed(memoryLimit int64) Fixed {
+	small := testport.Threshold
+	cache := storagefixed.BlockCacheSizeWithoutMemoryLimit
+	if memoryLimit != NoMemoryLimit {
+		cache = memoryLimit / storagefixed.BlockCacheSizeMemoryLimitDivisor
+	}
+	return Fixed{
+		MemtableSize:              small(storagefixed.MemtableSize, 64<<10),
+		MemtableRangeDeletionsMax: small(storagefixed.MemtableRangeDeletionsMax, 4),
+		DataFileSizeTarget:        small(storagefixed.DataFileSizeTarget, 16<<10),
+		DataBlockSizeTarget:       small(storagefixed.DataBlockSizeTarget, 256),
+		FilterBitsPerKey:          storagefixed.FilterBitsPerKey,
+		BaseSize:                  small(storagefixed.BaseSize, 256<<10),
+		LevelMultiplier:           storagefixed.LevelMultiplier,
+		Level0RunsMax:             storagefixed.Level0RunsMax,
+		Level0MergeRuns:           storagefixed.Level0MergeRuns,
+		OverlapMax:                small(storagefixed.OverlapMax, 160<<10),
+		DataFileSlicesMax:         storagefixed.DataFileSlicesMax,
+		SlicesMax:                 small(storagefixed.SlicesMax, 64),
+		LargeValueThreshold:       small(storagefixed.LargeValueThreshold, 256),
+		ValueSplitMin:             small(storagefixed.ValueSplitMin, 8<<10),
+		ValueFileSizeTarget:       small(storagefixed.ValueFileSizeTarget, 64<<10),
+		ValueChunkSize:            small(storagefixed.ValueChunkSize, 1<<10),
+		RewriteStartAge:           storagefixed.RewriteStartAge,
+		RewriteUrgentAge:          storagefixed.RewriteUrgentAge,
+		SyncInterval:              small(storagefixed.SyncInterval, 4<<10),
+		BackgroundSpeed:           storagefixed.BackgroundSpeed,
+		PinnedMemtableMemoryMax:   small(storagefixed.PinnedMemtableMemoryMax, 256<<10),
+		BlockCacheSize:            small(cache, 64<<10),
+		OpenFilesMax:              small(storagefixed.OpenFilesMax, 8),
+		StepBytesWorst:            storagefixed.StepBytesWorst,
+	}
+}

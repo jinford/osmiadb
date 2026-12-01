@@ -58,6 +58,7 @@ var listReaders = map[string]listReader{
 	"reservedwords":   readReservedWords,
 	"serverexitcodes": readExitCodes,
 	"serverflags":     readServerFlags,
+	"storagefixed":    readStorageFixed,
 }
 
 // list is a list with one table, in which each field of an item fills one

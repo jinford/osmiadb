@@ -776,6 +776,97 @@ func TestRejectsABrokenSource(t *testing.T) {
 			want: "defs/serverexitcodes.txtpb: the message osmia.defs.v1.ServerExitCode must have exactly these fields, in this order: uint32 code; string meaning; bool go_runtime",
 		},
 		{
+			name: "a fixed value with a name that is not lowercase words",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "name: \"memtable_size\"", "name: \"Memtable_size\"")
+			},
+			want: "defs/storagefixed.txtpb: item 1: the name \"Memtable_size\" must be lowercase words joined by \"_\"",
+		},
+		{
+			name: "a fixed value with no description",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "description: \"The size of a memtable\"", "description: \"\"")
+			},
+			want: "defs/storagefixed.txtpb: item 1: the value memtable_size has no description",
+		},
+		{
+			name: "a fixed value with no unit",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "amount: 16\n  unit: UNIT_MIB\n", "amount: 16\n")
+			},
+			want: "defs/storagefixed.txtpb: item 1: the value memtable_size has no unit; set the field unit",
+		},
+		{
+			name: "a fixed value of 0",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "amount: 16\n  unit: UNIT_MIB\n", "amount: 0\n  unit: UNIT_MIB\n")
+			},
+			want: "defs/storagefixed.txtpb: item 1: the value memtable_size has the amount 0; a fixed value is larger than 0",
+		},
+		{
+			name: "a fixed value that an int64 does not hold",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "amount: 16\n  unit: UNIT_MIB\n", "amount: 9000000000000\n  unit: UNIT_MIB\n")
+			},
+			want: "defs/storagefixed.txtpb: item 1: the value memtable_size is 9000000000000 of UNIT_MIB, which is more than a Go int64 holds",
+		},
+		{
+			name: "a share of the memory limit that divides it by 1",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "memory_limit_divisor: 4", "memory_limit_divisor: 1")
+			},
+			want: "defs/storagefixed.txtpb: item 22: the value block_cache_size divides the memory limit by 1; a share of the memory limit divides it by 2 or more",
+		},
+		{
+			name: "a share of the memory limit that is not a size",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "amount: 1024\n  unit: UNIT_COUNT\n", "amount: 1024\n  unit: UNIT_COUNT\n  memory_limit_divisor: 4\n")
+			},
+			want: "defs/storagefixed.txtpb: item 2: the value memtable_range_deletions_max is a share of the memory limit, but its unit UNIT_COUNT is not a unit of bytes",
+		},
+		{
+			name: "a fixed value with a link",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "description: \"The size of a memtable\"", "description: \"The size of a [memtable](x.md)\"")
+			},
+			want: "defs/storagefixed.txtpb: item 1: the field description has a Markdown link",
+		},
+		{
+			name: "a fixed value with a name that is not unique",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "name: \"base_size\"", "name: \"memtable_size\"")
+			},
+			want: "defs/storagefixed.txtpb: item 6: the name \"memtable_size\" is not unique",
+		},
+		{
+			name: "a fixed value whose name gives the identifier of a share of the memory limit",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "name: \"open_files_max\"", "name: \"block_cache_size_without_memory_limit\"")
+			},
+			want: "gives the Go identifier BlockCacheSizeWithoutMemoryLimit",
+		},
+		{
+			name: "a schema of fixed values with an amount that is a string",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "proto/osmia/defs/v1/storagefixed.proto", "uint64 amount = 3;", "string amount = 3;")
+			},
+			want: "defs/storagefixed.txtpb: the message osmia.defs.v1.StorageFixedValue must have exactly these fields, in this order: string name; string description; uint64 amount; Unit unit; uint32 memory_limit_divisor",
+		},
+		{
+			name: "a schema of fixed values with no unit of hours",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "proto/osmia/defs/v1/storagefixed.proto", "UNIT_HOURS = 7;", "UNIT_HOUR = 7;")
+			},
+			want: "defs/storagefixed.txtpb: the enum osmia.defs.v1.StorageFixedValue.Unit has no value UNIT_HOURS",
+		},
+		{
+			name: "a fixed value with a retired name",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, "defs/storagefixed.txtpb", "values {", "retired: \"memtable_size\"\nvalues {")
+			},
+			want: `defs/storagefixed.txtpb: item 1 of values: the name "memtable_size" is retired`,
+		},
+		{
 			name: "a server flag with no kind",
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, "defs/serverflags.txtpb", "name: \"--config\"\n  kind: KIND_PATH\n", "name: \"--config\"\n")
