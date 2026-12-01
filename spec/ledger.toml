@@ -1912,9 +1912,9 @@ text = 'SE-4 | どのステップの後も、1 つのランの区間は、キー
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = 'a799873292ad'
+hash = 'ed013583a827'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt']
-text = 'SE-5 | 呼び出しが戻った時点で、ストレージエンジンのディレクトリのファイルは、マニフェスト、それが名前を挙げるファイル、スナップショットか写しが保持するファイル、排他のためのファイル、一時の領域のファイルの、どれかである。起動の後は、マニフェストと、それが名前を挙げるファイルと、排他のためのファイルだけである | ファイルを消す時点'
+text = 'SE-5 | 呼び出しが戻った時点で、ストレージエンジンのディレクトリのファイルは、マニフェスト、それが名前を挙げるファイル、スナップショットか写しが保持するファイル、排他のためのファイル、一時の領域のファイルの、どれかである。起動の後は、マニフェストと、それが名前を挙げるファイルと、排他のためのファイルと、空の一時の領域だけである | ファイルを消す時点'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -17142,9 +17142,17 @@ text = '起動は、次の順で行う。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '8ddb290b3929'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheStopTestFindsEachMissingSync']
-text = 'ストレージエンジンのディレクトリがなければ、作る。親のディレクトリを `fsync` する。'
+hash = '071ae560a9bd'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheStopTestFindsEachMissingSync']
+text = 'ストレージエンジンのディレクトリがなければ、作る。ディレクトリがすでにあっても、親のディレクトリを `fsync` する。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = '82049fdc22c3'
+not_a_rule = 'reason'
+text = '理由：前の起動の途中でプロセスが止まると、ディレクトリの名前が、永続していないことがある。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17174,9 +17182,25 @@ text = 'マニフェストが名前を挙げるファイルが、すべてあり
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '7ebe2a022039'
+hash = 'df0300bc31e1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAnOpenAfterAStopOfTheProcessMakesItsStateDurable', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheProcessStopTestFindsAnOpenThatDoesNotSync']
+text = 'ディレクトリを `fsync` する。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = 'dcb21e0331fa'
+not_a_rule = 'reason'
+text = '理由：入れ替えの手順の 5 と 6 の間でプロセスが止まると、マニフェストの名前は、永続していない。その名前が永続する前に、起動が前の世代のマニフェストを消すと、電源が落ちたときに、消したことが残り、名前の変更が残らないことがある。ストレージエンジンは、ファイルシステムが名前の変更を行った順に残すことに、頼らないからである。そのとき、マニフェストは、1 つも残らない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = '2cd88e569bdd'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
-text = 'マニフェストと、それが名前を挙げるファイルと、排他のためのファイルのほかを、すべて消す。一時の領域は、空にする。'
+text = 'マニフェストと、それが名前を挙げるファイルと、排他のためのファイルと、一時の領域のほかを、すべて消す。一時の領域は、中のファイルをすべて消して、ディレクトリを残す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
