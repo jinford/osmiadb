@@ -550,7 +550,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'a2f8a0aec228'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable']
 text = '削除されたテーブルに書き込んだトランザクションが、コミットで受け取る `OBJECT_NOT_FOUND`（実行中のトランザクションへの影響）には、`stepIndex` を付けない。このエラーは、文を実行したときではなく、すべての文を実行した後のコミットで起きるためである。そのテーブルに書いた文が、2 つ以上あることもある。'
 
 [[item]]
@@ -934,6 +934,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '0e4df3405ffc'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestEachKeyBeginsWithTheTagOfItsKind', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
 text = 'Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。'
 
 [[item]]
@@ -973,6 +974,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '665ec4d05f1f'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheIDCounterKeyIsItsTagAlone']
 text = '部分が `None` の種類は、タグだけでできたキーを 1 つだけ持つ。'
 
 [[item]]
@@ -980,6 +982,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '654e20448512'
+test = ['github.com/osmiadb/osmia/tools/defgen.TestGeneratesTheTagAndTheEndOfEachKind', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
 text = '一覧は、どの種類についても、少なくともタグと先頭の部分を決める。先頭の部分とは、オブジェクトの ID と、テナント ID である。表の `unspecified parts` は、その後の、決めていない部分である。この部分は、その機能を作る Milestone で決め、そのときに定義ファイルに足す。'
 
 [[item]]
@@ -995,6 +998,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'b218da512faf'
+test = ['github.com/osmiadb/osmia/internal/types/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/sql/catalog.TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt']
 text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
 
 [[item]]
@@ -1018,6 +1022,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '9f9bf95fe40a'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheSpansOfATableHoldOnlyTheKeysOfThatTable']
 text = 'キーは、テーブル、索引またはユニーク制約、テナント ID の順に絞れる。そのため、1 つのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタは、それぞれ 1 つの範囲である。1 つの索引のエントリと、1 つのユニーク制約のエントリも、それぞれ 1 つの範囲である。1 つのテーブルの行、1 つの索引のエントリ、1 つのユニーク制約のエントリのうち、1 つのテナントの分も、それぞれ 1 つの範囲である。テーブルへの操作が使う範囲の数は、カタログにあるテーブル、索引、ユニーク制約、`AUTO_INCREMENT` の列の数で決まり、テナントの数によらない。'
 
 [[item]]
@@ -1113,6 +1118,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = '5f9874e31315'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts']
 text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、`descriptor`、`name`、`id_counter`、`role`、`grant`、`token`、`issuer`、`token_hash` である。どれも、テナント ID の部分を持たない。'
 
 [[item]]
@@ -1128,6 +1134,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = '2f28c7f192f1'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestADescriptorDecodesToTheDefinitionThatWasEncoded']
 text = '名前空間、テーブル、Stream、Consumer の定義は、`descriptor` のキーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。'
 
 [[item]]
@@ -1143,6 +1150,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = '3ddefdec14ad'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheNamesOfOneNamespaceAreOneRange', 'github.com/osmiadb/osmia/internal/sql/catalog.TestANameTargetDecodesToWhatWasEncoded']
 text = '名前は、`name` のキーに持つ。キーは、名前空間の ID と名前である。値は、オブジェクトの種類と ID である。名前空間の名前は、名前空間の ID の部分が空のキーに持つ。'
 
 [[item]]
@@ -1358,6 +1366,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '206b829cbb4e'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot']
 text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
 
 [[item]]
@@ -1381,6 +1390,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '1dfe82c4bbff'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries', 'github.com/osmiadb/osmia/internal/statemachine.TestViewsGiveWholeEntriesWhileTheMachineApplies']
 text = 'トランザクションと `Query` のスナップショットは、Table / State 層のストレージのスナップショットである。リーダーは、スナップショットの `LSN` のエントリを適用した直後に、それを取る。'
 
 [[item]]
@@ -1403,6 +1413,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '995ddd27db5c'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'キーの範囲を消す操作は、ストレージの範囲の削除で、範囲を消す。範囲の削除は、その操作のエントリを State Machine が適用するときに行う。そのため、すべてのノードが、同じ位置で消す（不変条件の OP-3）。範囲を消す操作と、その操作のエントリは、`TRUNCATE` と `PURGE` と 領域の回収 にある。'
 
 [[item]]
@@ -1434,6 +1445,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '982168732138'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/kv.TestDeleteRangeRemovesTheKeysFromLowerUpToUpper']
 text = '範囲の削除は、それより後に書いたキーを消さない。後のエントリが書いたキーも、同じトランザクションの後の文が書いたキーも、消さない。'
 
 [[item]]
@@ -5181,6 +5193,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '算術・比較・論理']
 kind = 'table_row'
 hash = '0e6f998d2378'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/test/conformance.TestAnIntegerOutOfRangeFails', 'github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '算術 | `+`、`-`、`*`、`/`、単項 `-` | `INT64`、`UINT64`、`DECIMAL`、`FLOAT64`（単項 `-` は `UINT64` 不可）。日時・期間の演算を含む規則は型にある'
 
 [[item]]
@@ -5196,6 +5209,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '算術・比較・論理']
 kind = 'table_row'
 hash = 'e4b21de91551'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '等価比較 | `=`、`!=`（`<>`） | すべての型（`JSON`・`Array(T)` を含む）'
 
 [[item]]
@@ -5203,6 +5217,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '算術・比較・論理']
 kind = 'table_row'
 hash = '6130301fdd9c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '大小比較 | `<`、`<=`、`>`、`>=` | `JSON`・`Array(T)` を除くすべての型'
 
 [[item]]
@@ -5226,6 +5241,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '算術・比較・論理']
 kind = 'table_row'
 hash = '89373d101a8f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '論理 | `AND`、`OR`、`NOT` | `BOOL`（3 値論理）'
 
 [[item]]
@@ -5303,6 +5319,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'paragraph'
 hash = 'e36051776837'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
 text = '演算子は、次の表の上にあるものほど強く結び付く。同じ行の演算子は、結合の向きの順に適用する。'
 
 [[item]]
@@ -5334,6 +5351,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '277e5efa4af5'
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
 text = '`+`、`-` | 左'
 
 [[item]]
@@ -5357,6 +5375,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = 'ef9652c7612b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressionErrors']
 text = '`=`、`!=`（`<>`）、`<`、`<=`、`>`、`>=` | 結合しない'
 
 [[item]]
@@ -5372,6 +5391,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = 'ce3080eb35ee'
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
 text = '`NOT` | 右'
 
 [[item]]
@@ -5379,6 +5399,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '8b80c488437e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
 text = '`AND` | 左'
 
 [[item]]
@@ -5386,6 +5407,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '783d223ed3a2'
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
 text = '`OR` | 左'
 
 [[item]]
@@ -7612,6 +7634,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'ce347d7ef33e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestErrorsSizeLimitAtItsBoundary', 'github.com/osmiadb/osmia/test/conformance.TestALongNameIsCutInTheError']
 text = 'エラー 1 つ（`message` と `metadata` の合計） | 2 KiB | エラーが、クライアントに届くこと | gRPC は、エラーをトレーラで運ぶ。トレーラが受け手の上限を超えると、元のエラーは失われ、別のエラーに置き換わる。この上限は、多くの実装で既定が 8 KiB である。符号化で増える分と、他のトレーラの分を見込んで、その 4 分の 1 とする（大きさ）'
 
 [[item]]
@@ -7643,7 +7666,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'f5ebead46ec7'
-later = 3
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStackOfAChainAtTheStatementLimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestAStatementOfOneLongChainRunsInASmallStack']
 text = '実装は、このまとまりを木の 1 つの節として持つ。1 MiB の文で `a + a + ...` のような連なりを書いても深い木ができず、木をたどる処理のスタックが入れ子の上限で決まるようにするためである。'
 
 [[item]]
@@ -12140,6 +12163,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = 'e2d091d68066'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropDoesNotCountTheRowsThatItDeletes']
 text = '`DROP` がデータを消すために書く範囲の削除（領域の回収）も、書き込みの上限に数えない。範囲の削除が WAL に書くのは、消すオブジェクトごとに決まった数の範囲の両端のキーだけで、その大きさは消すデータの量によらず小さいためである。'
 
 [[item]]
@@ -13928,6 +13952,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則']
 kind = 'list_item'
 hash = 'b70efd4a5d9e'
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
 text = '組み込み関数の名前と型の名前は、キーワードと同じく、大文字と小文字を区別しない。'
 
 [[item]]
@@ -13935,6 +13960,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則']
 kind = 'list_item'
 hash = '12890dc81657'
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStatements']
 text = '文の終わりの `;` は、あってもなくてもよい。'
 
 [[item]]
@@ -13942,6 +13968,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則', '予約語']
 kind = 'paragraph'
 hash = '39a9f79e9e9e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '次の語は予約語であり、引用符で囲まなければ名前に使えない。'
 
 [[item]]
@@ -13949,6 +13976,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則', '予約語']
 kind = 'list_item'
 hash = '264fe6ae84f2'
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStatements', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
 text = '上にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。'
 
 [[item]]
@@ -13956,6 +13984,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則', '予約語']
 kind = 'list_item'
 hash = '6fec2ab6521f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '引用符で囲んだ名前は、キーワードとして扱わない。'
 
 [[item]]
@@ -14235,6 +14264,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = '686174c15588'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestARefusedOrFailedStatementCommitsNothing']
 text = '`INSERT ... VALUES` の 1 つの行の値の数が、挿入する列の数と違う場合は、エラー（`INVALID_REQUEST`）とする。値の数は文法では決まらず、文の形が列の数と合わないという誤りなので、パラメータの数の誤りと同じに扱う。'
 
 [[item]]
@@ -14242,6 +14272,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = 'ceb4ccc20dda'
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestMoreThanOneStatement']
 text = '1 つの `SqlStep` には 1 つの文だけを書ける。1 つの文字列に複数の文は書けない。'
 
 [[item]]
@@ -14257,6 +14288,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '行の順序']
 kind = 'list_item'
 hash = '8cc254e966f2'
+test = ['github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
 text = '`ORDER BY` のない文が返す行の順序は、決めない。同じ文でも、索引を足すと順序が変わることがある。主キーの順のような順序を決めると、索引を使うたびに並べ替えが要るためである。'
 
 [[item]]
@@ -14303,6 +14335,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'paragraph'
 hash = 'e3e9aa9bcb83'
+test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引である。'
 
 [[item]]
@@ -14310,6 +14343,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'd550aa495f22'
+test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '範囲を狭める条件は、`WHERE` と、そのテーブルを結合する `JOIN ... ON` の条件のうち、一番外側で `AND` でつながった、次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。前に結合したテーブルの列、外側のクエリの列、パラメータ、リテラルを含められる。'
 
 [[item]]
@@ -14317,6 +14351,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'dbc88b96ca90'
+test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`'
 
 [[item]]
@@ -14324,6 +14359,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'd3f1d0dc6b5f'
+test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`'
 
 [[item]]
@@ -14331,7 +14367,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = '1775693989c7'
-later = 3
+test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '`<式> = <列>` も、`<列> = <式>` と同じに範囲を狭める。`=` の結果は両辺の順によらないので、書き方によって読む範囲が変わらないようにするためである。'
 
 [[item]]
@@ -14347,6 +14383,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'ea09209c327c'
+test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = 'キーごとに、先頭の列から順に、等しい条件のある列を数える。その次の列に範囲の条件があれば、その列も数える。数えた列が、`EXPLAIN` の `range_columns` になる。'
 
 [[item]]
@@ -14362,6 +14399,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'e238f80485a8'
+test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '`range_columns` が空になるキーしかない場合は、主キーで全件を走査する。'
 
 [[item]]
@@ -14646,6 +14684,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果', '`assert`']
 kind = 'list_item'
 hash = 'db765196f529'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAssertOnAStatementWithNoCountIsAnInvalidRequest']
 text = '条件を持たない `assert` は、エラー（`INVALID_REQUEST`）とする。何も確かめない `assert` は、送り手の誤りであることが多いためである。'
 
 [[item]]
@@ -17389,6 +17428,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = 'e5517f1cdff3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestInsertUpdateAndDeleteChangeTheRows']
 text = '主キーの列の値自体は `UPDATE` で変更できる。ただし `TENANT BY` の列は変更できない（トランザクションとテナント）。'
 
 [[item]]
@@ -17412,6 +17452,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
 hash = '99afd403c352'
+test = ['github.com/osmiadb/osmia/test/conformance.TestInsertUpdateAndDeleteChangeTheRows', 'github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations']
 text = '制約は、文ごとに検証する。文が終わった時点の状態が制約を満たしていなければ、その文はエラーになる。文の途中の状態は検証しない。'
 
 [[item]]
@@ -17435,6 +17476,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
 hash = '66ea3f50d8c9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestInsertUpdateAndDeleteChangeTheRows', 'github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations']
 text = 'コミットまで検証を遅らせる仕組み（遅延制約）は持たない。2 つの行の値を入れ替える場合は、1 つの `UPDATE` 文で書く。'
 
 [[item]]
@@ -17465,6 +17507,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
 hash = '0668c30ea936'
+test = ['github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations']
 text = '主キーの違反は、エラー（`UNIQUE_VIOLATION`）とする。このエラーは、常に `constraint` を持つ（エラー）。'
 
 [[item]]
@@ -18491,6 +18534,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション']
 kind = 'paragraph'
 hash = '6de4b8715aa8'
+test = ['github.com/osmiadb/osmia/test/conformance.TestEachStatementOfABatchReturnsItsCountAndRows', 'github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML']
 text = 'テーブルへの書き込みは、同じトランザクションの中の後の文から読める。定義の変更も、後の文から見える（DDL とトランザクション）。一括トランザクションでも、対話型トランザクションでも同じである。Stream と Consumer への操作は、コミットするまで読み取りに現れない（Stream を読む）。'
 
 [[item]]
@@ -18842,6 +18886,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '一括トランザクションの結果']
 kind = 'list_item'
 hash = '2d63f6996ade'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAResponseOverTheSizeLimitFails']
 text = '応答が上限を超える一括は、コミットしない。何も反映しない。エラーを返したトランザクションの効果は現れないためである（原子性・分離性・永続性）。'
 
 [[item]]
@@ -19792,6 +19837,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '文字列とバイト列（`STRING`、`BYTES`）']
 kind = 'list_item'
 hash = '62abbf9cf44e'
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestLexerErrors', 'github.com/osmiadb/osmia/internal/sql/catalog.TestEncodeRowRefusesAValueThatDoesNotFitItsColumn']
 text = '`STRING` は、入力時に UTF-8 として正しいことを検証する。'
 
 [[item]]

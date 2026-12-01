@@ -19,9 +19,9 @@ func TestGetServerInfoOfABuildWithoutAVersion(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		run: func(t *testing.T, c combination) {
-			s := startServer(t)
+			s := startIn(t, c.configuration)
 			checkServerInfo(t, s, c.entryPoint, "0.0")
 			t.Logf("covers %s %s", "service", "DatabaseService")
 			t.Logf("covers %s %s", "rpc", "DatabaseService.GetServerInfo")
@@ -35,9 +35,9 @@ func TestGetServerInfoOfAReleaseBuild(t *testing.T) {
 	buildWithVersion(t, path, "26.2")
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		run: func(t *testing.T, c combination) {
-			s := startServerAt(t, path)
+			s := startServerAt(t, path, c.configuration)
 			checkServerInfo(t, s, c.entryPoint, "26.2")
 			t.Logf("covers %s %s", "service", "DatabaseService")
 			t.Logf("covers %s %s", "rpc", "DatabaseService.GetServerInfo")
@@ -82,11 +82,22 @@ func buildWithVersion(t *testing.T, out, v string) {
 	}
 }
 
-// startServerAt starts the osmia binary at path as startServer starts the
-// release build.
-func startServerAt(t *testing.T, path string) *osmiaServer {
+// startServerAt starts the osmia binary at path for the configuration cf, as
+// startIn starts the build of the tests.
+func startServerAt(t *testing.T, path string, cf configuration) *osmiaServer {
 	t.Helper()
-	p := startProgram(t, path, []string{"--in-memory", "--listen", listenAnyPort}, nil)
+	var args []string
+	switch cf {
+	case configInMemory:
+		args = []string{"--in-memory"}
+	case configSingleNode:
+		args = []string{"--data-dir", t.TempDir()}
+	case configHighAvailability:
+	}
+	if args == nil {
+		t.Fatalf("startServerAt has no server for the configuration %q", cf)
+	}
+	p := startProgram(t, path, append(args, "--listen", listenAnyPort), nil)
 	outputCheck.watch(p)
 	return awaitServer(t, p)
 }

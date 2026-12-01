@@ -142,6 +142,67 @@ func TestPassedOnEachNeedsEachTestToPassOnEachName(t *testing.T) {
 	}
 }
 
+func TestRanOnEachConfigurationNeedsEachScenarioToPassOnEachConfiguration(t *testing.T) {
+	const pkg = "github.com/osmiadb/osmia/test/conformance"
+	event := func(action, test string) string {
+		return `{"Action":"` + action + `","Package":"` + pkg + `","Test":"` + test + `"}` + "\n"
+	}
+	both := event("pass", "TestA/grpc,in-memory") + event("pass", "TestA/http-json,single-node") + event("pass", "TestA") +
+		event("pass", "TestB/cases/in-memory") + event("pass", "TestB/cases/single-node") + event("pass", "TestB/cases") + event("pass", "TestB") +
+		event("pass", "TestC/grpc,high-availability") + event("pass", "TestC") +
+		event("pass", "TestDisk/single-node") + event("pass", "TestDisk")
+	only := []oneConfigurationTest{{pkg, "TestDisk", "it reads the files of the data directory"}}
+	for _, tc := range []struct {
+		name    string
+		results string
+		want    string
+	}{
+		{"every scenario passed on each configuration", both, ""},
+		{"no scenario ran on a configuration", event("pass", "TestA/grpc") + event("pass", "TestDisk"), ""},
+		{"a scenario ran on one configuration", both + event("pass", "TestE/grpc,in-memory") + event("pass", "TestE/http-json,in-memory"), "TestE passed on [in-memory] and not on [single-node]"},
+		{"a scenario of a subtest ran on one configuration", both + event("pass", "TestF/cases/single-node"), "TestF/cases passed on [single-node] and not on [in-memory]"},
+		{"a scenario was skipped on a configuration", both + event("pass", "TestE/in-memory") + event("skip", "TestE/single-node"), "TestE passed on [in-memory] and not on [single-node]"},
+		{"a scenario failed on a configuration", both + event("pass", "TestE/in-memory") + event("fail", "TestE/single-node"), "TestE passed on [in-memory] and not on [single-node]"},
+		{"a test of the list is gone", strings.ReplaceAll(both, "TestDisk", "TestDisk2"), "names " + pkg + ".TestDisk, and the results have no such test"},
+		{"a test of another package ran on one configuration", both + strings.ReplaceAll(event("pass", "TestE/in-memory"), pkg, pkg+"/other"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := parseTestResults(strings.NewReader(tc.results))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = ranOnEachConfiguration(pkg, []string{"in-memory", "single-node"}, only)(r)
+			if tc.want == "" {
+				if err != nil {
+					t.Errorf("ranOnEachConfiguration = %v, want nil", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ranOnEachConfiguration = %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestEachTestOnOneConfigurationHasAReason checks the list of the scenarios
+// on one configuration: each entry names a conformance test, not a subtest,
+// one time, and gives the reason.
+func TestEachTestOnOneConfigurationHasAReason(t *testing.T) {
+	seen := map[testID]bool{}
+	for _, o := range oneConfiguration {
+		id := testID{pkg: o.pkg, name: o.name}
+		if o.pkg != conformancePackage || !strings.HasPrefix(o.name, "Test") || strings.Contains(o.name, "/") {
+			t.Errorf("the entry %s of oneConfiguration does not name a conformance test, without a subtest", id)
+		}
+		if seen[id] {
+			t.Errorf("oneConfiguration has %s two times", id)
+		}
+		seen[id] = true
+		if len(strings.Fields(o.reason)) < 3 {
+			t.Errorf("the entry %s of oneConfiguration has the reason %q, want a sentence that says why the scenario runs on one configuration", id, o.reason)
+		}
+	}
+}
+
 // slowEvent returns the event of a test that ended, with its time in seconds.
 func slowEvent(pkg, action, test string, seconds float64) string {
 	return fmt.Sprintf(`{"Action":%q,"Package":%q,"Test":%q,"Elapsed":%g}`+"\n", action, pkg, test, seconds)
