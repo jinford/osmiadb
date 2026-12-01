@@ -175,6 +175,7 @@ const (
 	leaderTimePackage   = module + "/test/leadertime"
 	walPackage          = module + "/internal/loglayer/wal"
 	stateMachinePackage = module + "/internal/statemachine"
+	txnPackage          = module + "/internal/engine/txn"
 	defgenPackage       = module + "/tools/defgen"
 	milestonePackage    = module + "/tools/milestone"
 )
@@ -192,6 +193,15 @@ var slowTests = []slowTest{
 	{harnessPackage, "TestShortRun", "it is the short run of the verification harness: the load and the faults of each fixed seed and of one new seed"},
 	{harnessPackage, "TestCompletionRun", "it is the completion run of the verification harness"},
 	{harnessPackage, "TestRunFaultsReportsAnIgnoredFailedFsync", "it runs 40 write failures, each with child processes, because less than a quarter of them meet the defect"},
+	{harnessPackage, "TestRunFaultsReportsASnapshotThatMissesTheLastCommit", "it runs 140 clock jumps, each on a server process, because about one run in four meets the defect"},
+	{conformancePackage, "TestOutputCheckOfEveryTest", "it waits for every other conformance test to end, and then checks their output"},
+	{conformancePackage, "TestRunnerMatrixNames", "its scenarios run in parallel subtests, which wait for a place among the other parallel conformance tests"},
+	{conformancePackage, "TestTheWritesOfATransactionHaveALimit", "it commits batches whose writes have 64 MiB, on each entry point and configuration"},
+	{conformancePackage, "TestTheHistoryOfTheCommittedWritesHasALimit", "it commits batches whose keys fill the history of the committed writes, two times on each configuration"},
+	{conformancePackage, "TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows", "it reads results of more than 64 MiB with Query, on each entry point and configuration"},
+	{conformancePackage, "TestARequestOverTheSizeLimitFails", "it sends requests of 64 MiB, on each entry point and configuration"},
+	{conformancePackage, "TestADropDoesNotCountTheRowsThatItDeletes", "it writes a table whose keys have more than 64 MiB before it drops the table"},
+	{conformancePackage, "TestABatchAtTheLimitOfTheWritesMakesACheckpoint", "it commits a batch whose writes have 64 MiB, and waits for the checkpoint after it"},
 	{defgenPackage, "TestGenerateFreshTree", "it runs defgen as a program, and one run starts go tool four times"},
 	{defgenPackage, "TestCheckFailsWhenAProtoFileChanges", "it runs defgen as a program, and one run starts go tool four times"},
 	{milestonePackage, "TestTheTestOnlyBuildChangesNoPackageThatItsRunLeavesOut", "it runs go list five times on every package of the repository"},
@@ -283,6 +293,62 @@ var steps = [][]step{
 		}},
 		{name: "check that the completion run passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
+	// The completion run of milestone 2 also runs the load of batches through
+	// the public entries, and fails when a scene of milestone 3 did not
+	// happen. So milestone 3 adds no run of its own.
+	3: {
+		{name: "check that the SQL examples of the documents parse", group: groupStatic, argv: []string{"go", "run", "./tools/doccheck", "-sql", "-milestone", "3"}},
+		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "3", "-test-results", resultsArg}},
+		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "3", "-test-results", resultsArg}},
+		{name: "check that each conformance scenario runs on --in-memory and on a single node that writes to disk", group: groupCheck, check: ranOnEachConfiguration(conformancePackage, configurations, oneConfiguration)},
+		// The short run sends batches to a server through its public entries,
+		// and checks the history and the state of each run with the checkers.
+		{name: "check TX-1 and TX-2 per transaction, TX-3, TX-4, and TX-5 on a server", group: groupCheck, check: passed(harnessPackage, "TestShortRun")},
+		// Each checker of milestone 3 gets a history or a state with a
+		// violation, and reports it.
+		{name: "check that each checker of milestone 3 reports a violation", group: groupCheck, check: passed(harnessPackage,
+			"TestCheckTransactionsReportsASuccessWhoseMarkerIsNotCommitted", // TX-1
+			"TestCheckTransactionsReportsAFailureWhoseMarkerIsCommitted",    // TX-2
+			"TestCheckTransactionsReportsAnEntryWithAPartOfItsBatch",        // TX-2
+			"TestCheckDroppedTablesReportsAKeyOfADroppedTable",              // TX-2
+			"TestCheckSerialReportsACommittedBatchWithAnotherResult",        // TX-3
+			"TestCheckSerialStateReportsARowThatTheSerialRunDoesNotWrite",   // TX-3
+			"TestCheckTransactionsReportsAReadThatMissesAnEarlierSuccess",   // TX-4
+			"TestCheckStateReportsANullInAColumnThatDoesNotAllowNull",       // TX-5
+			"TestCheckStateReportsARowWhoseKeyIsNotAPrimaryKey",             // TX-5
+		)},
+		// The check of the verification harness itself: with a defect of the
+		// test-only build that breaks one invariant of milestone 3, the
+		// harness reports a violation of that invariant under the load of
+		// the completion run.
+		{name: "check that the verification harness reports a defect of each invariant of milestone 3", group: groupCheck, check: passed(harnessPackage,
+			"TestRunFaultsReportsACommitWithoutAConflictCheck",       // TX-3
+			"TestRunFaultsReportsASnapshotThatMissesTheLastCommit",   // TX-4
+			"TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull", // TX-5
+		)},
+		{name: "check with the virtual clock that a snapshot held past its limit expires", group: groupCheck, check: passed(conformancePackage,
+			"TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired",
+			"TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows",
+		)},
+		// The scale check: a snapshot held for its whole limit while the
+		// writes go on keeps old versions, and their disk grows at most ten
+		// times when the writes are ten times faster.
+		{name: "check the scale of the old versions under a held snapshot", group: groupCheck, check: passed(txnPackage, "TestScaleOldVersionsUnderAHeldSnapshot")},
+		{name: "check that the space of a dropped table comes back", group: groupCheck, check: passed(conformancePackage, "TestScaleTheSpaceOfADroppedTableComesBack")},
+	},
+}
+
+// configurations are the names of the configurations that each conformance
+// scenario runs on: a server with --in-memory, and a single node that writes
+// to disk.
+var configurations = []string{"in-memory", "single-node"}
+
+// oneConfiguration are the conformance tests whose scenario runs on one of
+// configurations, each with the reason.
+var oneConfiguration = []oneConfigurationTest{
+	{conformancePackage, "TestABatchAtTheLimitOfTheWritesMakesACheckpoint", "a server with --in-memory makes no checkpoint"},
+	{conformancePackage, "TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself", "the server stops itself when it cannot write its checkpoint, which a server with --in-memory does not write"},
+	{conformancePackage, "TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit", "with --in-memory, the Log Layer commits each entry when it takes it, so no commit waits for it"},
 }
 
 func main() {
@@ -700,6 +766,74 @@ func (r *testResults) wantPass(id testID) error {
 	default:
 		return fmt.Errorf("the test %s ended with %s, want pass", id, got)
 	}
+}
+
+// oneConfigurationTest is a conformance test whose scenario runs on one
+// configuration, with the reason.
+type oneConfigurationTest struct {
+	pkg, name string
+	reason    string
+}
+
+// ranOnEachConfiguration returns a check that passes when each scenario of
+// the package pkg that passed on one of configs also passed on each other
+// one of them. A scenario runs once for each combination of the values of the axes
+// of the conformance tests, in a subtest whose name has the value of each
+// axis, joined by ",", such as "grpc,in-memory". The subtests of one parent
+// are one scenario. The check leaves out the scenarios of the tests of only.
+// A test of only that the results do not have fails the check, so that the
+// list holds no name of a test that is gone.
+func ranOnEachConfiguration(pkg string, configs []string, only []oneConfigurationTest) func(*testResults) error {
+	return func(r *testResults) error {
+		skip := map[string]bool{}
+		var errs []error
+		for _, o := range only {
+			skip[o.name] = true
+			if _, ok := r.outcome[testID{pkg: o.pkg, name: o.name}]; !ok {
+				errs = append(errs, fmt.Errorf("the list of the scenarios on one configuration names %s, and the results have no such test; remove it from oneConfiguration, or give it the new name of the test", testID{pkg: o.pkg, name: o.name}))
+			}
+		}
+		// ran holds, for each scenario, the configurations that it passed on.
+		ran := map[string]map[string]bool{}
+		for id := range r.outcome {
+			parent, sub, ok := cutLast(id.name, "/")
+			if id.pkg != pkg || !ok || r.outcome[id] != "pass" {
+				continue
+			}
+			top, _, _ := strings.Cut(id.name, "/")
+			if skip[top] {
+				continue
+			}
+			for _, value := range strings.Split(sub, ",") {
+				if slices.Contains(configs, value) {
+					if ran[parent] == nil {
+						ran[parent] = map[string]bool{}
+					}
+					ran[parent][value] = true
+				}
+			}
+		}
+		for _, scenario := range slices.Sorted(maps.Keys(ran)) {
+			var missing []string
+			for _, c := range configs {
+				if !ran[scenario][c] {
+					missing = append(missing, c)
+				}
+			}
+			if len(missing) > 0 {
+				errs = append(errs, fmt.Errorf("the scenario %s passed on %v and not on %v; declare each configuration in the scenario, or add the test to oneConfiguration of tools/milestone with the reason", testID{pkg: pkg, name: scenario}, slices.Sorted(maps.Keys(ran[scenario])), missing))
+			}
+		}
+		return errors.Join(errs...)
+	}
+}
+
+// cutLast slices s around the last instance of sep.
+func cutLast(s, sep string) (before, after string, found bool) {
+	if i := strings.LastIndex(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
 }
 
 // slowTest is a test that can take more than the limit of the time of a

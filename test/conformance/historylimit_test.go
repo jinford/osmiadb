@@ -86,7 +86,7 @@ func TestTheHistoryOfTheCommittedWritesHasALimit(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    []entryPoint{entryGRPC},
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		run: func(t *testing.T, c combination) {
 			tab := stringKeyTable(t, 0)
 			for over := range 2 {

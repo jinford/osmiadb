@@ -72,6 +72,14 @@ func TestShortRun(t *testing.T) {
 			}
 			t.Logf("%d events, %d commits, state at %s, scenes %v", len(res.History), len(res.Commits), res.Live, res.Scenes)
 			reportViolations(t, res)
+			// A run on a server checks the batches against a serial run, the
+			// reads against the earlier commits, and the rules of the
+			// committed state.
+			if !t.Failed() {
+				for _, inv := range []string{"TX-3", "TX-4", "TX-5"} {
+					t.Log("covers invariant " + inv)
+				}
+			}
 		})
 	}
 	size := harness.ShortSize()
