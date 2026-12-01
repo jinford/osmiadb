@@ -17311,6 +17311,20 @@ text = 'データファイルと値ファイルの数 | 下の説明 | — | `os
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'list_item'
+hash = '1eaf88112332'
+text = 'これらの上限は、どれも、インスタンス全体の上限である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標']
+kind = 'list_item'
+hash = '484a0e3cc74f'
+text = 'どの上限に達しても、エラーは返さず、`reason` もない。ストレージエンジンが、自分で量を減らすためである。その間、`Write` は待つことがある。待った時間は、`osmia_storage_write_stall_seconds_total` で分かる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標']
+kind = 'list_item'
 hash = '40d01d66a537'
 text = 'データファイルの数は、データの量を、データファイルの大きさの目標で割った数ほどである。値ファイルの数は、参照されている大きな値のバイト数を、分ける最小の量の半分で割った数を超えない。それより小さな値ファイルは、書き直しが、なくす。'
 
