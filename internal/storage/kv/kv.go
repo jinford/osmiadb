@@ -28,6 +28,11 @@ type Store interface {
 	Applied() ([]byte, error)
 	// Flush makes every batch that Write made durable.
 	Flush() error
+	// WaitingRanges returns the number of the ranges that a delete of a
+	// range removed and whose compaction waits, most often for a View from
+	// before the delete. The number is at most a limit: a delete past it
+	// joins the last range that waits.
+	WaitingRanges() int
 	// Close flushes, and then closes the Store and each View of it that is
 	// open. After Close, every method of the Store and of its Views returns
 	// ErrClosed. Close must not run at the same time as another method of the

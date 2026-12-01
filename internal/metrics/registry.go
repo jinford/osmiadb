@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
@@ -24,6 +25,10 @@ type Registry struct {
 	txCommits   *metrics.OsmiaTxCommitsTotalMetric
 	txConflicts *metrics.OsmiaTxConflictsTotalMetric
 	txDuration  *metrics.OsmiaTxCommitDurationSecondsMetric
+	// deletedRanges returns the number of the deleted ranges of the Table /
+	// State layer that wait for their compaction. It is nil until the server
+	// opened the storage.
+	deletedRanges atomic.Pointer[func() int]
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
@@ -61,10 +66,28 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	if r.txDuration, err = r.reg.RegisterOsmiaTxCommitDurationSeconds(); err != nil {
 		return nil, fmt.Errorf("register osmia_tx_commit_duration_seconds: %w", err)
 	}
+	if err := r.reg.RegisterOsmiaDeletedRangesWaitingFunc(r.waitingRanges); err != nil {
+		return nil, fmt.Errorf("register osmia_deleted_ranges_waiting: %w", err)
+	}
 	if err := registerProcess(r.reg); err != nil {
 		return nil, err
 	}
 	return r, nil
+}
+
+// WatchDeletedRanges makes osmia_deleted_ranges_waiting report waiting(): the
+// number of the deleted ranges of the Table / State layer that wait for
+// their compaction. The server calls it after it opened the storage. Before
+// that, the storage holds no range, and the gauge is 0.
+func (r *Registry) WatchDeletedRanges(waiting func() int) { r.deletedRanges.Store(&waiting) }
+
+// waitingRanges returns the value of osmia_deleted_ranges_waiting.
+func (r *Registry) waitingRanges() (float64, error) {
+	waiting := r.deletedRanges.Load()
+	if waiting == nil {
+		return 0, nil
+	}
+	return float64((*waiting)()), nil
 }
 
 // Handler returns the handler that serves the metrics in the text format of
