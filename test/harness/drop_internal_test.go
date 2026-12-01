@@ -16,24 +16,9 @@ import (
 	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
-// The operations that dropRequests adds after the operations of
-// scriptRequests.
-const (
-	// opDropC drops the table t1, which opCreateC created.
-	opDropC = opRangeQuery + 1 + iota
-	// opQueryDroppedC reads t1, and fails with OBJECT_NOT_FOUND.
-	opQueryDroppedC
-	// opInsertDroppedC inserts a row into t1, and fails with
-	// OBJECT_NOT_FOUND.
-	opInsertDroppedC
-	// opDropMissingC drops t1 with IF EXISTS, which changes nothing.
-	opDropMissingC
-	// opRecreateT0 drops t0 with IF EXISTS, creates it again, and inserts a
-	// row into it, in one batch.
-	opRecreateT0
-	// opQueryRecreatedT0 reads the table t0 that opRecreateT0 created.
-	opQueryRecreatedT0
-)
+// opDropC is the operation of dropRequests that drops the table t1, which
+// opCreateC created.
+const opDropC = opRangeQuery + 1
 
 // The markers of the batches of dropRequests that drop a table.
 const (
@@ -41,8 +26,11 @@ const (
 	markerRecreateT0 = 11
 )
 
-// dropRequests are the requests of scriptRequests, and then requests that
-// drop tables, read and write a dropped table, and create a table again.
+// dropRequests are the requests of scriptRequests, and then these requests:
+// a drop of t1; a Query of t1 and an insert into t1, which both fail with
+// OBJECT_NOT_FOUND; a drop of t1 with IF EXISTS, which changes nothing; a
+// batch that drops t0 with IF EXISTS, creates it again, and inserts a row
+// into it; and a Query of the new t0.
 func dropRequests() []txOp {
 	marked := func(m int64, steps ...Step) txOp {
 		marker := Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
@@ -194,22 +182,22 @@ func TestCheckTransactionsReportsADropThatTheEntryDoesNotDo(t *testing.T) {
 		{"a range", func(eff statemachine.Effect) bool {
 			r, ok := eff.(statemachine.TableDeleteRange)
 			return ok && bytes.Equal(r.Lower, catalog.RowSpan(c).Start)
-		}, []string{"operation 11", fmt.Sprintf("does not delete the range [%x, %x) of its statements", catalog.RowSpan(c).Start, catalog.RowSpan(c).End)}},
+		}, []string{fmt.Sprintf("does not delete the range [%x, %x) of its statements", catalog.RowSpan(c).Start, catalog.RowSpan(c).End)}},
 		{"the descriptor", func(eff statemachine.Effect) bool {
 			k, ok := eff.(statemachine.TableDelete)
 			return ok && bytes.Equal(k.Key, catalog.DescriptorKey(c))
-		}, []string{"operation 11", fmt.Sprintf("does not delete the key %x of its statements", catalog.DescriptorKey(c))}},
+		}, []string{fmt.Sprintf("does not delete the key %x of its statements", catalog.DescriptorKey(c))}},
 		{"the name", func(eff statemachine.Effect) bool {
 			k, ok := eff.(statemachine.TableDelete)
 			return ok && bytes.Equal(k.Key, catalog.NameKey(catalog.PublicID, "t1"))
-		}, []string{"operation 11", "does not delete the key"}},
+		}, []string{fmt.Sprintf("does not delete the key %x of its statements", catalog.NameKey(catalog.PublicID, "t1"))}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edited := slices.Clone(commits)
 			edited[d] = editEntry(t, edited[d], func(effects []statemachine.Effect) []statemachine.Effect {
 				return slices.DeleteFunc(effects, tc.remove)
 			})
-			checkReports(t, ops, edited, "TX-2", tc.words...)
+			checkReports(t, ops, edited, "TX-2", append(tc.words, fmt.Sprintf("operation %d", opDropC))...)
 		})
 	}
 }
