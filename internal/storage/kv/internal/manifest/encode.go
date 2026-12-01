@@ -1,0 +1,411 @@
+package manifest
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"fmt"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+)
+
+// FormatVersion is the format version of the manifests that this build
+// writes, and the newest that it reads.
+const FormatVersion = 1
+
+// mark is the first bytes of every manifest.
+const mark = "OSMIAMNF"
+
+const (
+	// prefixSize is the size of the mark and the format version.
+	prefixSize = len(mark) + 4
+	// headerSize is the size of the fixed part of the header.
+	headerSize = prefixSize + 4
+	// checksumSize is the size of the checksum at the end.
+	checksumSize = 4
+	// timeSize is the size of a time: a flag byte and 8 bytes.
+	timeSize = 1 + 8
+	// dataFileSize is the size of the record of a data file with no
+	// extension.
+	dataFileSize = sha256.Size + 8 + 4 + 3*8 + timeSize + 4
+	// sliceSize is the size of a slice with two empty keys.
+	sliceSize = 4 + 4 + 1 + 4
+	// runSize is the size of the smallest run: one data file, one slice.
+	runSize = 4 + dataFileSize + 4 + sliceSize
+	// valueFileSize is the size of the record of a value file with two
+	// empty keys and no extension.
+	valueFileSize = 8 + sha256.Size + 8 + 4 + 3*8 + 4 + 4 + timeSize + 4
+)
+
+var le = binary.LittleEndian
+
+// Encode returns the manifest of the state. Decode of it returns the same
+// state.
+func (s *State) Encode() []byte {
+	b := make([]byte, 0, s.size())
+	b = append(b, mark...)
+	b = le.AppendUint32(b, FormatVersion)
+	b = appendBytes(b, s.ext)
+	b = le.AppendUint64(b, s.gen)
+	b = le.AppendUint64(b, uint64(s.nextValueFileID))
+	b = appendTime(b, s.newest)
+	b = appendFlagged(b, s.hasApplied, s.applied)
+	for _, l := range s.levels {
+		b = le.AppendUint32(b, uint32(len(l.runs)))
+		for _, r := range l.runs {
+			b = appendRun(b, r)
+		}
+		b = appendFlagged(b, l.pos.at, l.pos.key)
+	}
+	b = le.AppendUint32(b, uint32(len(s.valueFiles)))
+	for i := range s.valueFiles {
+		b = appendValueFile(b, &s.valueFiles[i])
+	}
+	return le.AppendUint32(b, block.Checksum(b))
+}
+
+// size returns the size of the manifest of the state.
+func (s *State) size() int {
+	n := headerSize + len(s.ext) + 8 + 8 + timeSize + 1 + 4 + len(s.applied) + 4 + checksumSize
+	for _, l := range s.levels {
+		n += 4 + 1 + 4 + len(l.pos.key)
+		for _, r := range l.runs {
+			n += 4 + 4
+			for i := range r.files {
+				n += dataFileSize + len(r.files[i].ext)
+			}
+			for _, sl := range r.slices {
+				upper, _ := sl.Range.Upper.Key()
+				n += sliceSize + len(sl.Range.Lower) + len(upper)
+			}
+		}
+	}
+	for i := range s.valueFiles {
+		f := &s.valueFiles[i]
+		n += valueFileSize + len(f.Smallest) + len(f.Largest) + len(f.ext)
+	}
+	return n
+}
+
+// appendBytes appends the length of p in 4 bytes, and p.
+func appendBytes(b, p []byte) []byte {
+	return append(le.AppendUint32(b, uint32(len(p))), p...)
+}
+
+// appendFlagged appends a flag byte, 1 when ok, and then p as appendBytes
+// does. p is empty when ok is false.
+func appendFlagged(b []byte, ok bool, p []byte) []byte {
+	if !ok {
+		return appendBytes(append(b, 0), nil)
+	}
+	return appendBytes(append(b, 1), p)
+}
+
+// appendTime appends a flag byte, 1 when t is not the zero time, and the
+// nanoseconds of t since the Unix epoch, 0 for the zero time.
+func appendTime(b []byte, t time.Time) []byte {
+	if t.IsZero() {
+		return le.AppendUint64(append(b, 0), 0)
+	}
+	return le.AppendUint64(append(b, 1), uint64(t.UnixNano()))
+}
+
+func appendRun(b []byte, r *Run) []byte {
+	b = le.AppendUint32(b, uint32(len(r.files)))
+	for i := range r.files {
+		b = appendDataFile(b, &r.files[i])
+	}
+	b = le.AppendUint32(b, uint32(len(r.slices)))
+	for _, s := range r.slices {
+		// check found the file of each slice.
+		i, _ := r.index(s.File)
+		b = le.AppendUint32(b, uint32(i))
+		b = appendBytes(b, s.Range.Lower)
+		upper, ok := s.Range.Upper.Key()
+		b = appendFlagged(b, ok, upper)
+	}
+	return b
+}
+
+func appendDataFile(b []byte, f *DataFile) []byte {
+	sum := f.Name.Sum()
+	b = append(b, sum[:]...)
+	b = le.AppendUint64(b, f.Size)
+	b = le.AppendUint32(b, f.TailChecksum)
+	b = le.AppendUint64(b, f.Items)
+	b = le.AppendUint64(b, f.DeleteMarks)
+	b = le.AppendUint64(b, f.ValueRefs)
+	b = appendTime(b, f.RangeDeleted)
+	return appendBytes(b, f.ext)
+}
+
+func appendValueFile(b []byte, f *ValueFile) []byte {
+	b = le.AppendUint64(b, uint64(f.ID))
+	sum := f.Name.Sum()
+	b = append(b, sum[:]...)
+	b = le.AppendUint64(b, f.Size)
+	b = le.AppendUint32(b, f.TailChecksum)
+	b = le.AppendUint64(b, f.Values)
+	b = le.AppendUint64(b, f.ValueBytes)
+	b = le.AppendUint64(b, f.ReferencedBytes)
+	b = appendBytes(b, f.Smallest)
+	b = appendBytes(b, f.Largest)
+	b = appendTime(b, f.RangeDeleted)
+	return appendBytes(b, f.ext)
+}
+
+// Decode returns the state of the manifest b. It checks the mark and the
+// format version first, then the checksum, and then each part. The error has
+// the mark diskerr.ErrDataCorrupted. The state points into b, so the caller
+// must not change b.
+func Decode(b []byte) (*State, error) {
+	if len(b) < prefixSize {
+		return nil, corrupted("the manifest has %d bytes, fewer than the %d bytes of its mark and its format version", len(b), prefixSize)
+	}
+	if string(b[:len(mark)]) != mark {
+		return nil, corrupted("the manifest does not start with the mark of a manifest")
+	}
+	switch v := le.Uint32(b[len(mark):]); {
+	case v > FormatVersion:
+		return nil, corrupted("the manifest has the format version %d, and this build reads the format versions up to %d", v, FormatVersion)
+	case v == 0:
+		return nil, corrupted("the manifest has the format version 0, and the format versions start at 1")
+	}
+	if len(b) < headerSize+checksumSize {
+		return nil, corrupted("the manifest has %d bytes, fewer than the %d bytes of its header and its checksum", len(b), headerSize+checksumSize)
+	}
+	body := b[:len(b)-checksumSize]
+	if err := block.Verify(body, le.Uint32(b[len(body):]), "manifest"); err != nil {
+		return nil, err
+	}
+	s, err := decodeBody(body)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// decodeBody decodes the manifest body, which has a good checksum.
+func decodeBody(body []byte) (*State, error) {
+	r := reader{b: body, off: uint64(prefixSize)}
+	s := &State{}
+	s.ext = r.bytes()
+	s.gen = r.u64()
+	s.nextValueFileID = base.ValueFileID(r.u64())
+	s.newest = r.time()
+	s.hasApplied, s.applied = r.flagged()
+	for lv := range s.levels {
+		n := r.count(runSize)
+		if n > 0 {
+			s.levels[lv].runs = make([]*Run, 0, n)
+		}
+		for i := range n {
+			run := r.run()
+			if r.err != nil {
+				return nil, fmt.Errorf("the run %d of the level %d: %w", i, lv, r.err)
+			}
+			if err := run.check(); err != nil {
+				return nil, corrupted("the run %d of the level %d: %w", i, lv, err)
+			}
+			s.levels[lv].runs = append(s.levels[lv].runs, run)
+		}
+		at, key := r.flagged()
+		s.levels[lv].pos = Position{key: key, at: at}
+	}
+	if n := r.count(valueFileSize); n > 0 {
+		s.valueFiles = make([]ValueFile, n)
+		for i := range s.valueFiles {
+			r.valueFile(&s.valueFiles[i])
+		}
+	}
+	if r.err != nil {
+		return nil, r.err
+	}
+	if r.off != uint64(len(body)) {
+		return nil, corrupted("the manifest has %d bytes before its checksum, and its parts end at %d", len(body), r.off)
+	}
+	if err := s.check(); err != nil {
+		return nil, corrupted("%w", err)
+	}
+	return s, nil
+}
+
+// reader reads the parts of a manifest in order. After the first error, it
+// reads nothing, and each read returns the zero value.
+type reader struct {
+	b   []byte
+	off uint64
+	err error
+}
+
+// take returns the next n bytes, or nil after the end of the body.
+func (r *reader) take(n uint64) []byte {
+	if r.err != nil {
+		return nil
+	}
+	if n > uint64(len(r.b))-r.off {
+		r.err = corrupted("the manifest has %d bytes before its checksum, and a part needs %d bytes at the offset %d", len(r.b), n, r.off)
+		return nil
+	}
+	b := r.b[r.off : r.off+n : r.off+n]
+	r.off += n
+	return b
+}
+
+func (r *reader) u8() byte {
+	if b := r.take(1); b != nil {
+		return b[0]
+	}
+	return 0
+}
+
+func (r *reader) u32() uint32 {
+	if b := r.take(4); b != nil {
+		return le.Uint32(b)
+	}
+	return 0
+}
+
+func (r *reader) u64() uint64 {
+	if b := r.take(8); b != nil {
+		return le.Uint64(b)
+	}
+	return 0
+}
+
+// fail records the error of the part at the offset at, unless there is one.
+func (r *reader) fail(at uint64, format string, args ...any) {
+	if r.err == nil {
+		r.err = corrupted("at the offset %d of the manifest, %s", at, fmt.Sprintf(format, args...))
+	}
+}
+
+// count reads a count of parts whose smallest size is min, and checks that
+// the bytes left can hold them, so that a damaged count does not make a
+// decoder allocate more than its input.
+func (r *reader) count(min uint64) int {
+	at := r.off
+	n := uint64(r.u32())
+	if r.err == nil && n > (uint64(len(r.b))-r.off)/min {
+		r.fail(at, "a count of %d parts of %d bytes or more is more than the %d bytes left", n, min, uint64(len(r.b))-r.off)
+		return 0
+	}
+	return int(n)
+}
+
+// bytes reads a length in 4 bytes, and the bytes of that length.
+func (r *reader) bytes() []byte { return r.take(uint64(r.u32())) }
+
+// flag reads a flag byte, which is 0 or 1.
+func (r *reader) flag() bool {
+	at := r.off
+	switch r.u8() {
+	case 0:
+		return false
+	case 1:
+		return true
+	}
+	r.fail(at, "a flag byte is not 0 or 1")
+	return false
+}
+
+// flagged reads what appendFlagged appends. The bytes are empty when the flag
+// is 0.
+func (r *reader) flagged() (bool, []byte) {
+	ok := r.flag()
+	at := r.off
+	p := r.bytes()
+	if !ok {
+		if len(p) != 0 {
+			r.fail(at, "a part that is not set has %d bytes", len(p))
+		}
+		return false, nil
+	}
+	return true, p
+}
+
+// time reads what appendTime appends.
+func (r *reader) time() time.Time {
+	ok := r.flag()
+	at := r.off
+	n := r.u64()
+	if !ok {
+		if n != 0 {
+			r.fail(at, "a time that is not set is not 0")
+		}
+		return time.Time{}
+	}
+	return time.Unix(0, int64(n)).UTC()
+}
+
+// sum reads the SHA-256 of a file.
+func (r *reader) sum() [sha256.Size]byte {
+	var s [sha256.Size]byte
+	copy(s[:], r.take(sha256.Size))
+	return s
+}
+
+// run reads a run. The caller checks it.
+func (r *reader) run() *Run {
+	run := &Run{}
+	if n := r.count(dataFileSize); n > 0 {
+		run.files = make([]DataFile, n)
+		for i := range run.files {
+			r.dataFile(&run.files[i])
+		}
+	}
+	if n := r.count(sliceSize); n > 0 {
+		run.slices = make([]base.Slice, n)
+		for i := range run.slices {
+			at := r.off
+			j := uint64(r.u32())
+			lower := r.bytes()
+			at2, upper := r.flagged()
+			if r.err != nil {
+				return nil
+			}
+			if j >= uint64(len(run.files)) {
+				r.fail(at, "a slice shows the data file %d of a run of %d data files", j, len(run.files))
+				return nil
+			}
+			u := base.NoUpper()
+			if at2 {
+				u = base.UpperAt(upper)
+			}
+			run.slices[i] = base.Slice{File: run.files[j].Name, Range: base.Range{Lower: lower, Upper: u}}
+		}
+	}
+	return run
+}
+
+func (r *reader) dataFile(f *DataFile) {
+	f.Name = base.NewFileName(base.DataFile, r.sum())
+	f.Size = r.u64()
+	f.TailChecksum = r.u32()
+	f.Items = r.u64()
+	f.DeleteMarks = r.u64()
+	f.ValueRefs = r.u64()
+	f.RangeDeleted = r.time()
+	f.ext = r.bytes()
+}
+
+func (r *reader) valueFile(f *ValueFile) {
+	f.ID = base.ValueFileID(r.u64())
+	f.Name = base.NewFileName(base.ValueFile, r.sum())
+	f.Size = r.u64()
+	f.TailChecksum = r.u32()
+	f.Values = r.u64()
+	f.ValueBytes = r.u64()
+	f.ReferencedBytes = r.u64()
+	f.Smallest = r.bytes()
+	f.Largest = r.bytes()
+	f.RangeDeleted = r.time()
+	f.ext = r.bytes()
+}
+
+// corrupted returns an error with the mark of corrupted data.
+func corrupted(format string, args ...any) error {
+	return diskerr.Corrupted(fmt.Errorf(format, args...))
+}
