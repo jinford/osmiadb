@@ -34,9 +34,10 @@ import (
 //
 //   - a batch that writes rows: it inserts rows, at hot keys and at keys of
 //     the batch alone; or it moves an amount of n from one row to another;
-//     or it adds an amount, which can be negative, to n of a row; or it
-//     deletes a row. The setup inserts a row at each hot key of the tables
-//     that it creates,
+//     or it adds an amount, which can be negative, to n of a row; or it sets
+//     n of a row to NULL, which the column does not allow, so that the
+//     server refuses the batch when the row exists; or it deletes a row. The
+//     setup inserts a row at each hot key of the tables that it creates,
 //   - a batch that reads a whole table, or a range of its keys, with or
 //     without a marker,
 //   - a batch that reads, and then writes rows,
@@ -219,7 +220,7 @@ func (p *planner) read(rng *rand.Rand) Step {
 
 // writes returns statements that write rows: one or two inserts, a move of
 // an amount from one hot row to another, an addition to the amount of a hot
-// row, or a delete of a hot row.
+// row, a write of NULL to the amount of a hot row, or a delete of a hot row.
 func (p *planner) writes(rng *rand.Rand) []Step {
 	name := p.table(rng)
 	switch k := rng.IntN(100); {
@@ -238,9 +239,11 @@ func (p *planner) writes(rng *rand.Rand) []Step {
 			{SQL: "UPDATE " + name + " SET n = n - ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}},
 			{SQL: "UPDATE " + name + " SET n = n + ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}},
 		}
-	case k < 90:
+	case k < 88:
 		amount := Int64Value(int64(rng.IntN(11) - 5))
 		return []Step{{SQL: "UPDATE " + name + " SET n = n + ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}}}
+	case k < 92:
+		return []Step{{SQL: "UPDATE " + name + " SET n = ?, w = ? WHERE k = ?", Params: []Value{NullValue(), p.writer(), p.hotKey(rng)}}}
 	}
 	return []Step{{SQL: "DELETE FROM " + name + " WHERE k = ?", Params: []Value{p.hotKey(rng)}}}
 }
@@ -396,6 +399,7 @@ func protoParams(vs []Value) []*osmiav1.Value {
 // load did not run, and so changed nothing.
 var notRun = map[string]bool{
 	reasons.UniqueViolation.Reason():     true,
+	reasons.NotNullViolation.Reason():    true,
 	reasons.ObjectNotFound.Reason():      true,
 	reasons.ObjectAlreadyExists.Reason(): true,
 	reasons.TxConflict.Reason():          true,
@@ -421,14 +425,9 @@ func outcomeOf(err error) (o Outcome, code, reason string, _ error) {
 	if !ok {
 		return Unknown, "", "", nil
 	}
-	for _, d := range ce.Details() {
-		m, derr := connectproto.UnmarshalErrorDetail(d)
-		if derr != nil {
-			return "", "", "", fmt.Errorf("decode a detail of the error %w: %w", err, derr)
-		}
-		if info, ok := m.(*errdetails.ErrorInfo); ok {
-			reason = info.GetReason()
-		}
+	reason, rerr := reasonOf(ce)
+	if rerr != nil {
+		return "", "", "", rerr
 	}
 	code = ce.Code().String()
 	switch {
@@ -443,6 +442,21 @@ func outcomeOf(err error) (o Outcome, code, reason string, _ error) {
 	// the request, or from a defect of the server. The request can have
 	// run.
 	return Unknown, code, "", nil
+}
+
+// reasonOf returns the reason of the error ce, or "" when it has none.
+func reasonOf(ce *connect.Error) (string, error) {
+	reason := ""
+	for _, d := range ce.Details() {
+		m, err := connectproto.UnmarshalErrorDetail(d)
+		if err != nil {
+			return "", fmt.Errorf("decode a detail of the error %w: %w", ce, err)
+		}
+		if info, ok := m.(*errdetails.ErrorInfo); ok {
+			reason = info.GetReason()
+		}
+	}
+	return reason, nil
 }
 
 // sendAll sends the requests ops to the server at addr through the entry

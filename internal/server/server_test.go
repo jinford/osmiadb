@@ -163,7 +163,7 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		stopped := make(chan error, 1)
-		go func() { stopped <- serve(ctx, d, st, hs, served, "pipe", nil) }()
+		go func() { stopped <- serve(ctx, d, st, hs, ln, served, nil, func() []context.Context { return nil }) }()
 		for {
 			var fields map[string]any
 			line := <-log.lines

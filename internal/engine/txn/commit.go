@@ -148,7 +148,9 @@ func (l *Leader) append(ctx context.Context, effects []statemachine.Effect) (sta
 	if err != nil {
 		return 0, fmt.Errorf("encode the entry of %d effects: %w", len(effects), err)
 	}
+	l.waits.handOver(ctx)
 	lsn, err := l.log.Append(ctx, data)
+	l.waits.handedOver(lsn, err == nil)
 	switch {
 	case err == nil:
 		l.appended = lsn
@@ -163,21 +165,29 @@ func (l *Leader) append(ctx context.Context, effects []statemachine.Effect) (sta
 
 // await waits until the Log Layer committed the entry at lsn, and until the
 // State Machine applied it. It fails with COMMIT_RESULT_UNKNOWN when the Log
-// Layer cannot tell whether the entry is committed.
+// Layer cannot tell whether the entry is committed, and when StopWaiting
+// ends the wait first.
 //
 // When the State Machine stops after the commit, await returns nil: the
-// entry is committed, and a later start applies it.
+// entry is committed, and a later start applies it. The same holds when
+// StopWaiting ends the wait for the State Machine.
 func (l *Leader) await(ctx context.Context, lsn statemachine.LSN) error {
-	if err := l.log.WaitCommitted(ctx, lsn); err != nil {
-		if ctx.Err() != nil {
+	defer l.waits.done(lsn)
+	wctx, stop := l.waits.until(ctx)
+	defer stop()
+	if err := l.log.WaitCommitted(wctx, lsn); err != nil {
+		switch {
+		case ctx.Err() != nil:
 			return ctx.Err()
+		case l.waits.passed():
+			return dberr.New(reasons.CommitResultUnknown, "the server stopped waiting for the log layer to confirm the commit of the entry of the transaction, because the wait for the transactions in progress reached its limit while the server stops; the transaction may have committed or not")
 		}
 		return dberr.New(reasons.CommitResultUnknown, "the log layer did not confirm the commit of the entry of the transaction, so the transaction may have committed or not")
 	}
 	select {
 	case <-l.views.Wait(lsn):
 		return nil
-	case <-ctx.Done():
+	case <-wctx.Done():
 		return ctx.Err()
 	}
 }
