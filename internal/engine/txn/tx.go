@@ -11,16 +11,16 @@ import (
 type Tx struct {
 	view     *statemachine.View
 	snapshot *Snapshot
-	// release removes the snapshot from the registry.
-	release       func(*Snapshot)
+	// snapshots is the registry of the snapshot.
+	snapshots     *Snapshots
 	writes        buffer
 	reads         readSet
 	preconditions []precondition
 	// step is the index of the statement that runs, in its batch.
 	step int
 	// err is the first failure of the record of the reads or of the
-	// writes, such as TX_TOO_LARGE. After it, each read returns it, so the
-	// statement that runs stops.
+	// writes, such as TX_TOO_LARGE, or SNAPSHOT_EXPIRED. After it, each read
+	// returns it, so the statement that runs stops.
 	err error
 	// closed is true after close.
 	closed bool
@@ -31,7 +31,7 @@ var _ exec.Txn = (*Tx)(nil)
 // newTx returns the transaction that reads view, whose snapshot snap is in
 // the registry s.
 func newTx(view *statemachine.View, snap *Snapshot, s *Snapshots) *Tx {
-	return &Tx{view: view, snapshot: snap, release: s.release, writes: newBuffer()}
+	return &Tx{view: view, snapshot: snap, snapshots: s, writes: newBuffer()}
 }
 
 // Snapshot returns the snapshot that tx reads.
@@ -46,8 +46,15 @@ func (t *Tx) Reads() []Read { return t.reads.reads }
 func (t *Tx) Writes() []statemachine.Effect { return t.writes.effects(t.writes.keys(nil, nil)) }
 
 // failed returns the first failure of the record of the reads or of the
-// writes of tx, or nil.
-func (t *Tx) failed() error { return t.err }
+// writes of tx, or nil. When tx did not fail before, failed checks that tx
+// has not held its snapshot past the limit, and fails tx with
+// SNAPSHOT_EXPIRED when it has.
+func (t *Tx) failed() error {
+	if t.err == nil {
+		t.err = t.snapshots.check(t.snapshot, holderTransaction)
+	}
+	return t.err
+}
 
 // fail keeps err as the failure of tx, unless tx failed before, and returns
 // the failure of tx.
@@ -89,20 +96,29 @@ func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
 	return t.view.Get(key)
 }
 
+// scanCheckKeys is the number of the keys after which a scan checks again
+// that its transaction has not held its snapshot past the limit.
+const scanCheckKeys = 1024
+
 // Scan calls fn with each key from lower up to upper and its value, as tx
 // reads them, and records the read of the range. It stops when tx fails,
-// such as when fn writes over the limit of the writes.
+// such as when fn writes over the limit of the writes, or when tx held its
+// snapshot past the limit.
 func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
-	if t.err != nil {
-		return t.err
+	if err := t.failed(); err != nil {
+		return err
 	}
 	if err := t.reads.span(t.step, lower, upper); err != nil {
 		return t.fail(err)
 	}
 	call := fn
+	keys := 0
 	fn = func(key, value []byte) error {
 		if err := call(key, value); err != nil {
 			return err
+		}
+		if keys++; keys%scanCheckKeys == 0 {
+			return t.failed()
 		}
 		return t.err
 	}
@@ -175,6 +191,6 @@ func (t *Tx) close() error {
 		return nil
 	}
 	t.closed = true
-	t.release(t.snapshot)
+	t.snapshots.release(t.snapshot)
 	return t.view.Close()
 }

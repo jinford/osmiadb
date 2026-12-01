@@ -57,7 +57,7 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, StopLine, DiskStall, Stall, StartupStall, BatchHold, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
+	return []Item{StopWait, StopLine, DiskStall, OsClock, Stall, StartupStall, BatchHold, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
 }
 
 // The items of the list, in the order of the list.
@@ -65,6 +65,7 @@ var (
 	StopWait                  = Item{f: fields{Name: "stop_wait", Port: PortClockFault, Description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"}}
 	StopLine                  = Item{f: fields{Name: "stop_line", Port: PortClockFault, Description: "The limit of the time for which a stop waits for the write of its log line passes at once"}}
 	DiskStall                 = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
+	OsClock                   = Item{f: fields{Name: "os_clock", Port: PortClockFault, Description: "The clock of the operating system, as the server reads it, stops at the first clock request of the test. Then it moves only when a clock request sets it to a time or advances it"}}
 	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks for ever, as on a disk that stalls"}}
 	StartupStall              = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
 	BatchHold                 = Item{f: fields{Name: "batch_hold", Port: PortDiskFault, Description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"}}

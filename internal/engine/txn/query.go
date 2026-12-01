@@ -2,34 +2,221 @@ package txn
 
 import (
 	"context"
+	"errors"
+	"sync"
 
 	"github.com/osmiadb/osmia/internal/sql/exec"
+	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
 // Query runs the query sql with the values params of its parameters on the
-// last committed state, and returns its result. A query runs at the same
-// time as the batches, and never conflicts.
-func (l *Leader) Query(ctx context.Context, sql string, params []types.Value) (exec.Result, error) {
+// last committed state. It passes the columns of the result to out, and then
+// each row, as it reads them. A query runs at the same time as the
+// batches, and never conflicts.
+//
+// A query is not a transaction: it keeps no record of its reads, so the
+// size of what it reads has no limit. While out makes the query wait, as a
+// client that does not read does, the query reads no more. When the query
+// holds its snapshot more than snapshotHoldMax of leader time, it fails with
+// SNAPSHOT_EXPIRED. The rows that it passed to out before an error are the
+// first rows of the result.
+func (l *Leader) Query(ctx context.Context, sql string, params []types.Value, out exec.Rows) error {
 	p, err := parse(sql, len(params), exec.EntryQuery)
 	if err != nil {
-		return exec.Result{}, err
+		return err
 	}
 	if err := l.begin(); err != nil {
-		return exec.Result{}, err
+		return err
 	}
 	defer l.end()
 	view, snap, err := l.snapshot(ctx, l.log.CommittedLSN())
 	if err != nil {
-		return exec.Result{}, err
+		return err
 	}
-	tx := newTx(view, snap, l.snapshots)
-	res, err := exec.Execute(ctx, tx, p, params)
-	if cerr := tx.close(); cerr != nil {
-		return exec.Result{}, cerr
+	q := &queryRead{snapshots: l.snapshots, snap: snap, view: view}
+	l.snapshots.watch(snap, q.expire)
+	err = exec.Stream(ctx, q, p, params, out)
+	if werr := q.wrote(); err == nil {
+		err = werr
 	}
-	if err != nil {
-		return exec.Result{}, err
+	if cerr := q.close(); cerr != nil {
+		return errors.Join(err, cerr)
 	}
-	return res, nil
+	return err
+}
+
+// The size of the chunks in which a query scans its view: the number of the
+// keys, and the bytes of the keys and the values. A chunk holds at least one
+// key.
+const (
+	queryChunkKeys  = 1024
+	queryChunkBytes = 256 << 10
+)
+
+// errChunkFull stops the scan of one chunk.
+var errChunkFull = errors.New("the chunk of the scan is full")
+
+// queryRead is the exec.Txn of a query. It reads the view of the query at
+// its snapshot, and records no read.
+//
+// It scans in chunks: it copies the keys and the values of a chunk, and
+// passes them on after it has left the view. So no read of the view is open
+// while the query waits for its client, and the leader can close the view
+// of a query that passed its limit meanwhile.
+type queryRead struct {
+	snapshots *Snapshots
+	snap      *Snapshot
+
+	// mu guards the fields below. A read holds it while it reads the view.
+	mu sync.Mutex
+	// view is nil after the view closed.
+	view *statemachine.View
+	// err is the error of each read after the view closed:
+	// SNAPSHOT_EXPIRED, or errQueryEnded.
+	err error
+	// closeErr is the error of the close of the view.
+	closeErr error
+	// write is the error of a write of the executor, which a query does
+	// not make.
+	write error
+}
+
+var _ exec.Txn = (*queryRead)(nil)
+
+// read calls fn with the view, while the query has not held its snapshot
+// past the limit. When it has, read closes the view, and fails with
+// SNAPSHOT_EXPIRED.
+func (q *queryRead) read(fn func(v *statemachine.View) error) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.view == nil {
+		return q.err
+	}
+	if err := q.snapshots.check(q.snap, holderQuery); err != nil {
+		q.closeView(err)
+		return err
+	}
+	return fn(q.view)
+}
+
+// Get returns the value at key.
+func (q *queryRead) Get(key []byte) (value []byte, found bool, err error) {
+	err = q.read(func(v *statemachine.View) error {
+		value, found, err = v.Get(key)
+		return err
+	})
+	return value, found, err
+}
+
+// Lookup returns the value at key, as Get does.
+func (q *queryRead) Lookup(key []byte) ([]byte, bool, error) { return q.Get(key) }
+
+// Scan calls fn with each key from lower up to upper and its value. It reads
+// the keys in chunks, and calls fn for the keys of a chunk after it has
+// read the chunk.
+func (q *queryRead) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	for {
+		var (
+			// buf holds the keys and the values of the chunk, and ends
+			// holds where each key and each value ends in buf.
+			buf  []byte
+			ends []int
+			next []byte
+		)
+		err := q.read(func(v *statemachine.View) error {
+			err := v.Scan(lower, upper, func(key, value []byte) error {
+				if len(ends) > 0 && (len(ends) == 2*queryChunkKeys || len(buf) >= queryChunkBytes) {
+					next = append([]byte(nil), key...)
+					return errChunkFull
+				}
+				buf = append(buf, key...)
+				ends = append(ends, len(buf))
+				buf = append(buf, value...)
+				ends = append(ends, len(buf))
+				return nil
+			})
+			if errors.Is(err, errChunkFull) {
+				return nil
+			}
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		start := 0
+		for i := 0; i < len(ends); i += 2 {
+			key, value := buf[start:ends[i]:ends[i]], buf[ends[i]:ends[i+1]:ends[i+1]]
+			start = ends[i+1]
+			if err := fn(key, value); err != nil {
+				return err
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		lower = next
+	}
+}
+
+// Put does not write, because a query only reads. Check refuses the
+// statements that write for Query, so Put is not called.
+func (q *queryRead) Put([]byte, []byte) { q.wroteOnce() }
+
+// Delete does not write, as Put does not.
+func (q *queryRead) Delete([]byte) { q.wroteOnce() }
+
+// Require adds no condition, because a query does not commit.
+func (q *queryRead) Require(exec.Precondition) { q.wroteOnce() }
+
+// wroteOnce keeps the error of a write of the executor in the query.
+func (q *queryRead) wroteOnce() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.write == nil {
+		q.write = errors.New("the executor wrote in a query, and a query only reads")
+	}
+}
+
+// wrote returns the error of a write of the executor in the query, or nil.
+func (q *queryRead) wrote() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.write
+}
+
+// expire closes the view of the query, which held its snapshot past the
+// limit, so that each later read fails with err. The leader calls it. When
+// the query reads now, expire does nothing: the read checks the limit
+// itself the next time.
+func (q *queryRead) expire(err error) {
+	if !q.mu.TryLock() {
+		return
+	}
+	defer q.mu.Unlock()
+	if q.view != nil {
+		q.closeView(err)
+	}
+}
+
+// close closes the view of the query, unless it closed before, and returns
+// the error of the close.
+func (q *queryRead) close() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.view != nil {
+		q.closeView(errQueryEnded)
+	}
+	return q.closeErr
+}
+
+// errQueryEnded is the error of a read after the end of its query.
+var errQueryEnded = errors.New("the query read its view after its end")
+
+// closeView closes the view, and removes the snapshot from the registry.
+// Each later read fails with err. The caller holds mu.
+func (q *queryRead) closeView(err error) {
+	q.snapshots.release(q.snap)
+	q.closeErr = q.view.Close()
+	q.view, q.err = nil, err
 }

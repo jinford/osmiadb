@@ -104,14 +104,37 @@ func batch(t *testing.T, l *Leader, steps ...Step) []exec.Result {
 	return res
 }
 
-// query runs the query sql, and fails the test on an error.
+// query runs the query sql, and fails the test on an error. The result has
+// the count of the rows.
 func query(t *testing.T, l *Leader, sql string) exec.Result {
 	t.Helper()
-	res, err := l.Query(t.Context(), sql, nil)
-	if err != nil {
+	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
+	if err := l.Query(t.Context(), sql, nil, res); err != nil {
 		t.Fatalf("Query %q: %v", sql, err)
 	}
-	return res
+	res.Count = uint64(len(res.Rows))
+	return res.Result
+}
+
+// queryRows is the exec.Rows that keeps the columns and the rows of a
+// query, in the order that it passes them.
+type queryRows struct {
+	exec.Result
+	// wait, when it is not nil, runs before each row is kept.
+	wait func()
+}
+
+func (q *queryRows) Columns(cols []exec.Column) error {
+	q.Result.Columns = cols
+	return nil
+}
+
+func (q *queryRows) Row(values []types.Value) error {
+	if q.wait != nil {
+		q.wait()
+	}
+	q.Rows = append(q.Rows, values)
+	return nil
 }
 
 // wantReason fails the test when err is not the error want of the list.
@@ -406,7 +429,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"EXPLAIN", "EXPLAIN SELECT * FROM t", reasons.Unimplemented},
 	} {
 		t.Run("Query of "+c.name, func(t *testing.T) {
-			_, err := l.Query(t.Context(), c.sql, nil)
+			err := l.Query(t.Context(), c.sql, nil, &queryRows{})
 			wantReason(t, "Query", err, c.want)
 		})
 	}
@@ -472,6 +495,6 @@ func TestADrainedLeaderRefusesBatchesAndQueries(t *testing.T) {
 	}
 	_, err := l.ExecuteTx(t.Context(), []Step{step("SELECT * FROM t")}, nil)
 	wantReason(t, "ExecuteTx after Drain", err, reasons.LeaderUnavailable)
-	_, err = l.Query(t.Context(), "SELECT * FROM t", nil)
+	err = l.Query(t.Context(), "SELECT * FROM t", nil, &queryRows{})
 	wantReason(t, "Query after Drain", err, reasons.LeaderUnavailable)
 }
