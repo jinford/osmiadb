@@ -14,6 +14,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/testports"
+	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -41,9 +42,9 @@ import (
 // checks the run as a run on a server: each stop with CheckStop, the history
 // with CheckTransactions, the replay, the state, and the leader times.
 //
-// In about one run in longBatchesOneIn, which the seed chooses, the batches
-// of the life with the load count as long, through a clock fault of the
-// test-only build: a batch that keeps conflicting then fails with
+// In the test-only build, in about one run in longBatchesOneIn, which the
+// seed chooses, the batches of the life with the load count as long, through
+// a clock fault: a batch that keeps conflicting then fails with
 // TX_CONFLICT, and does not run alone. The harness counts the scenes of the
 // batches from the history and from the trace of the disk of each life, and
 // reads the scenes of the test-only build that a server process counted
@@ -214,7 +215,8 @@ func (l *serverLives) driver() int { return len(l.plan.workers) }
 func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (jumps int, _ error) {
 	l := &serverLives{
 		run: run, dir: dir, dataDir: filepath.Join(dir, "data"), plan: newTxLoad(run.seed), rec: &recorder{},
-		long: run.seed.Rand(streamLongBatches).IntN(longBatchesOneIn) == 0, scenes: Scenes{},
+		long:   testport.Enabled && run.seed.Rand(streamLongBatches).IntN(longBatchesOneIn) == 0,
+		scenes: Scenes{},
 	}
 	if err := os.MkdirAll(filepath.Join(dir, removedWALDir), 0o755); err != nil {
 		return 0, fmt.Errorf("make the directory of the removed WAL segments: %w", err)
@@ -360,7 +362,8 @@ const faultShortBatchLimit = "short_batch_limit"
 
 // longBatchesOneIn says how many runs on a server, on average, have one run
 // whose batches count as long. The others have short batches, and a batch
-// that keeps conflicting runs alone.
+// that keeps conflicting runs alone. The fault of the long batches needs the
+// test-only build: a server of the release build has no control connection.
 const longBatchesOneIn = 4
 
 // load runs the load on the server process p of the life, and then the
