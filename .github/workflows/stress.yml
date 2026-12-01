@@ -111,11 +111,15 @@ jobs:
             # With the race detector in the tests, the conformance tests build
             # osmia with the race detector too. So these two parts check the
             # server process, which no job of ci.yml does. A server with the
-            # race detector is slow, so a pass runs the tests 2 times.
+            # race detector is slow, so a pass runs the tests 2 times. The
+            # tests mostly wait for their servers. With one CPU, go test runs
+            # one parallel test at a time by default, so that run waits for
+            # the servers one by one. -parallel 4 runs four at a time with
+            # either number of CPUs.
             conformance-race-release)
-              stress 12m 25m -race -count=1 ./test/conformance ;;
+              stress 12m 25m -race -count=1 -parallel 4 ./test/conformance ;;
             conformance-race-osmiatest)
-              stress 12m 25m -race -count=1 -tags osmiatest ./test/conformance ;;
+              stress 12m 25m -race -count=1 -parallel 4 -tags osmiatest ./test/conformance ;;
             early-connection)
               # Every other conformance test waits for the line of
               # server_started before it connects, so it cannot see a server
