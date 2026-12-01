@@ -37,9 +37,9 @@ import (
 // replay of the committed entries from the empty state against the
 // checkpoint that the server made at its last stop with CheckReplay, the
 // state of that checkpoint with CheckState and CheckDroppedTables, and the
-// leader times of the entries with CheckLeaderTime. Then a serial run sends the batches again,
-// one at a time, to a new server, and CheckSerial and CheckSerialState check
-// it.
+// leader times of the entries with CheckLeaderTime. Then a serial run sends
+// the batches again, one at a time, to a new server, and CheckSerial and
+// CheckSerialState check it.
 
 // ServerLogLayer is the name of the Log Layer of a run on a server: the WAL
 // in the data directory of the server.

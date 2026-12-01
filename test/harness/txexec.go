@@ -212,6 +212,8 @@ type batchRun struct {
 	// name whose table the batch drops.
 	names  map[string]*catalog.Table
 	writes map[string]batchWrite
+	// ranges are the ranges of the keys that the statements delete, in
+	// order.
 	ranges []statemachine.TableDeleteRange
 	// created holds the statements that create a table.
 	created map[string]*syntax.CreateTable
