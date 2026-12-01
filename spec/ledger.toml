@@ -1904,17 +1904,17 @@ text = 'SE-3 | フラッシュでないステップの前後で、どの読み�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = '66c055831651'
+hash = '90e9cde0449c'
 later = 4
-text = 'SE-4 | どのステップの後も、1 つのランの区間は、キーの順に並び、重ならない。区間の見える範囲は、そのデータファイルのキーの範囲に入る。1 つのデータファイルを指す区間は、すべて、同じランにある | レベル'
+text = 'SE-4 | どのステップの後も、1 つのランの区間は、キーの順に並び、範囲が重ならない。区間の範囲は、そのデータファイルの最小のキーから、最大のキーの直後までの中にある。1 つのデータファイルを指す区間は、すべて、同じランにある | 区間の範囲'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = '27f0fdfd5e10'
+hash = 'a799873292ad'
 later = 4
-text = 'SE-5 | 呼び出しが戻った時点で、ストレージエンジンのディレクトリのファイルは、マニフェストが名前を挙げるファイル、スナップショットが保持するファイル、一時の領域のファイルの、どれかである。起動の後は、マニフェストと、それが名前を挙げるファイルだけである | ファイルを消す時点'
+text = 'SE-5 | 呼び出しが戻った時点で、ストレージエンジンのディレクトリのファイルは、マニフェスト、それが名前を挙げるファイル、スナップショットか写しが保持するファイル、排他のためのファイル、一時の領域のファイルの、どれかである。起動の後は、マニフェストと、それが名前を挙げるファイルと、排他のためのファイルだけである | ファイルを消す時点'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1928,41 +1928,41 @@ text = 'SE-6 | ストレージエンジンのファイルのバイト列が、�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = 'b3575d16ee0b'
+hash = '1581187f1360'
 later = 4
-text = 'SE-7 | 見える範囲の項目が持つ値の参照は、マニフェストが名前を挙げる値ファイルの、その番号の値を指す。その値のチェックサムは、参照が持つチェックサムと一致する | 大きな値'
+text = 'SE-7 | あるキーを新しい場所から順に探して、最初に見つかる項目が値の参照であるとき、その参照は、マニフェストが名前を挙げる値ファイルの、その番号の値を指す。その値のチェックサムは、参照が持つチェックサムと一致する | 大きな値'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = 'e600063848aa'
+hash = '405553837148'
 later = 4
-text = 'SE-8 | 範囲の削除を適用してから、上限の時間がたった後、ストレージエンジンのどのファイルも、その範囲の、それより前に書いたキーと値のバイト列を持たない | 範囲の削除'
+text = 'SE-8 | 範囲の削除を適用してから、データディレクトリの上限の時間がたった後、ストレージエンジンのどのファイルも、その範囲の、それより前に書いたキーと値のバイト列を持たない。時間の数え方は、消したデータが残る時間にある | 範囲の削除'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = 'c3f8a44be1d3'
+hash = '0231d0dd1bde'
 later = 4
-text = 'SE-9 | 同じ状態から、同じ呼び出しを、同じ順で、同じ時刻に行うと、ストレージエンジンのディレクトリの名前の一覧が同じになる | ステップの種類'
+text = 'SE-9 | 同じ状態から、同じ呼び出しを、同じ順で行い、時計が同じ時刻を返すと、ストレージエンジンのデータファイルと値ファイルの名前の一覧が同じになる。呼び出しは、書き込み、凍結、ステップ、スナップショットを作ることと放すことである | ステップの種類'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = '8803ad933d41'
+hash = '40b644b58926'
 later = 4
-text = 'SE-10 | ストレージエンジンの最初の失敗の後、ストレージエンジンは、ディスクに書かない | 失敗の扱い'
+text = 'SE-10 | ストレージエンジンの最初の失敗の後、ストレージエンジンは、ディスクに書かず、ファイルを消さない | 失敗の扱い'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = '9a4bf534e49c'
+hash = '94bf1d019a5c'
 later = 4
-text = 'SE-11 | ステップが書くバイト数は、ステップの大きさの上限を超えない | ステップの大きさ'
+text = 'SE-11 | ステップが書くバイト数は、ステップの大きさの上限を超えない。状態のすべてを 1 つのバッチで置き換える書き込みのフラッシュは、除く | ステップの大きさ'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -14837,9 +14837,9 @@ text = 'この文書は、Table / State 層のストレージエンジンを定�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン']
 kind = 'paragraph'
-hash = '2ffcb5328e13'
+hash = '3a0ad313aaf0'
 not_a_rule = 'label'
-text = 'この文書が定めるのは、ディスク上の形、クラッシュの後の状態、`fsync` の順、バックグラウンドの仕事の決め方、範囲の削除、大きな値、失敗の扱い、上限、監視指標、検証である。キーと値の符号化は、Table / State 層の符号化にある。ストレージエンジンは、キーと値をバイト列として扱い、その中身を読まない。'
+text = 'この文書が定めるのは、ディスク上の形、クラッシュの後の状態、`fsync` の順、バックグラウンドの仕事の決め方、範囲の削除、大きな値、失敗の扱い、上限、監視指標である。キーと値の符号化は、Table / State 層の符号化にある。ストレージエンジンは、キーと値をバイト列として扱い、その中身を読まない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -14885,8 +14885,9 @@ text = 'ストレージのスナップショットは、メモリにだけある
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '前提']
 kind = 'list_item'
-hash = '8e0f34e5719d'
-text = 'すべての入出力は、`VFS` を通る（テストでの差し替えと検査基盤）。ファイルをメモリに写像して読み書きすることは、しない。'
+hash = 'aae17ab0165f'
+not_a_rule = 'pointer'
+text = 'すべての入出力は、`VFS` を通る（テストでの差し替えと検査基盤）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -14964,9 +14965,9 @@ text = 'バックアップと、スナップショットの転送。 A では、
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '設計の選び方']
 kind = 'list_item'
-hash = '7563961380e3'
+hash = '7666a0320609'
 not_a_rule = 'reason'
-text = '同じ結果。 A では、ファイルの中身が、書き込みの列だけで決まる。B と C では、スナップショットを保持した時間が、ディスク上の配置を変える。'
+text = '同じ結果。 A では、ファイルの中身が、呼び出しの列だけで決まる。B と C では、スナップショットを保持した時間が、ディスク上の配置を変える。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15029,6 +15030,21 @@ text = '理由：1 と 2 と 3 から、クラッシュの後の状態は、い�
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '構造の規則']
+kind = 'paragraph'
+hash = '3ca9a35791f0'
+text = 'ストレージエンジンは、ファイルを、読み取りと書き込みの呼び出しだけで読み書きする。ファイルをメモリに写像することは、しない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '構造の規則']
+kind = 'list_item'
+hash = 'cf5fbc930aa7'
+not_a_rule = 'reason'
+text = '理由：写像したファイルの読み書きの失敗は、エラーではなく、シグナルで届く。止まる理由の行を書けない。止まったディスクの検知（ディスクの空きと書き込みの失敗）と、障害の注入も、写像には届かない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '用語']
 kind = 'table_row'
 hash = 'f941956582d5'
@@ -15038,8 +15054,8 @@ text = 'バッチ | State Machine が 1 回の `Write` で渡す、書き込み�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '用語']
 kind = 'table_row'
-hash = 'b34ab544445c'
-text = '適用の記録 | バッチが持つ、不透明なバイト列。そのバッチのエントリを表す。ストレージエンジンは、最後のバッチの記録を、キーとは別に保つ'
+hash = '9d0e69ffae4b'
+text = '適用の記録 | バッチが持つ、不透明なバイト列。そのバッチのエントリを表す。ストレージエンジンは、記録を持つ最後のバッチの記録を、キーとは別に保つ'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15066,8 +15082,8 @@ text = '値ファイル | 大きな値だけを持つ、不変のファイル'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '用語']
 kind = 'table_row'
-hash = 'bfe46f379637'
-text = '区間 | データファイル 1 つと、その中で見えるキーの範囲の組。範囲は、下限を含み、上限を含まない'
+hash = '9d3ee792a7da'
+text = '区間 | データファイル 1 つと、その中で見えるキーの範囲の組'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15087,6 +15103,13 @@ text = 'レベル | 0 から 6 までの番号を持つ、区間の入れ物。�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '用語']
 kind = 'table_row'
+hash = '885ad6a3dfa5'
+text = 'まとまり | キーの先頭の部分が同じキーの集まり。先頭の部分の長さは、持ち主が渡す関数が決める'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '用語']
+kind = 'table_row'
 hash = '463ca4380208'
 text = 'マニフェスト | 永続した状態を表す、不変のファイル。すべてのレベルの区間、値ファイルの一覧、適用の記録を持つ'
 
@@ -15101,8 +15124,8 @@ text = '世代 | マニフェストの番号。ステップのたびに、1 つ�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '用語']
 kind = 'table_row'
-hash = '230f73cbd031'
-text = 'ステップ | 永続した状態を 1 回変える仕事。フラッシュ、併合、書き直しがある'
+hash = 'a01a6b8cf7f5'
+text = 'ステップ | 永続した状態を 1 回変える仕事'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15117,6 +15140,107 @@ section = ['ストレージエンジン', '用語']
 kind = 'table_row'
 hash = '04b96650212f'
 text = '持ち主 | ストレージエンジンを開き、ステップを呼ぶ部品'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'paragraph'
+hash = 'aa5698b5bfc9'
+not_a_rule = 'label'
+text = '`KVStore` の境界の呼び出しは、次のとおりに働く。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = 'd2558fe29f21'
+text = '`Write` は、バッチを、現役の memtable に入れる。`Write` が戻った後に作るスナップショットは、そのバッチを読む。`Write` は、バッチを永続させない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '6428a577301e'
+text = '`Write` は、バッチのすべての書き込みを、一度に見えるようにする。バッチの一部だけを読むスナップショットは、ない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '50bf09000125'
+text = '範囲は、下限を含み、上限を含まない。上限がない範囲は、下限以後のすべてのキーを含む。下限が上限以上の範囲は、空である。空の範囲の削除は、何も消さない。空の範囲の走査は、何も返さない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '49f08f6ade0c'
+text = '`Flush` は、現役の memtable を凍結し、そのフラッシュのステップが終わるまで待つ。`Flush` が戻ったとき、それより前に `Write` が戻ったバッチは、すべて永続している。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = 'a432a687f5aa'
+text = '`Flush` は、書くキーがなくても、適用の記録を永続させる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = 'b58b80f1b4ea'
+text = 'ストレージエンジンは、現役の memtable を凍結するだけで、フラッシュを待たない呼び出しと、永続した適用の記録を返す呼び出しを持つ。`Flush` は、この 2 つを組み合わせたものである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '4113a2ab6a29'
+not_a_rule = 'reason'
+text = '理由：チェックポイントが、適用を止めずに、永続を待てるようにするためである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '463607b7151c'
+text = '閉じる呼び出しは、`Flush` と同じことを行ってから、閉じる。開いているスナップショットも、閉じる。壊れた状態では、フラッシュを行わず、最初の失敗のエラーを返す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '77b38b84187d'
+text = '最後のバッチの適用の記録を返す呼び出しは、memtable にあるバッチも数える。スナップショットは、それを作った時点の適用の記録を返す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = 'f1174ec11629'
+text = '持ち主は、ステップを呼ぶ goroutine を 1 つ持つ。`Write` と `Flush` は、その goroutine に、仕事があることを知らせる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = 'd93a016b3146'
+text = '持ち主は、開くときに、時計と、キーのまとまりを返す関数を渡す。関数は、キーを受け取り、そのキーのまとまりを表す先頭の部分の長さを返す。同じキーには、いつも同じ長さを返す。Table / State 層では、まとまりは、キーの種類のタグと、それに続く最初の部分である（キーの種類）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '0ecbeaa3b15d'
+text = 'ストレージエンジンは、この関数を、値ファイルを分ける場所を決めるためだけに使う。関数が何を返しても、読み取りの結果は変わらない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '504d46fe8bcf'
+not_a_rule = 'reason'
+text = '理由：1 つのテーブルの大きな値を、そのテーブルだけの値ファイルに置くためである。テーブルを消したときに、その値ファイルを、読まずに消せる（範囲の削除）。ストレージエンジンは、キーの中身を読まないので、境目は、持ち主が教える。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15136,15 +15260,15 @@ text = 'バッチの中の書き込みは、書いた順に効く。同じキー
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'バッチと順番']
 kind = 'list_item'
-hash = '1811e71012b3'
-text = 'ストレージエンジンは、バッチを memtable に入れる前に、バッチを、範囲の削除の集まりと、キーごとの最後の書き込みの集まりに直す。キーごとの最後の書き込みは、同じバッチの範囲の削除より後に効く。'
+hash = 'ef8c389bcaca'
+text = 'ストレージエンジンは、バッチを memtable に入れる前に、バッチを、範囲の削除の集まりと、残る書き込みの集まりに直す。残る書き込みは、キーごとの最後の書き込みのうち、それより後の、同じバッチの範囲の削除が、そのキーを含まないものである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'バッチと順番']
 kind = 'list_item'
-hash = 'd3e11002e09d'
-text = '範囲の削除は、それより小さい連番の書き込みを消す。同じ連番と、それより大きい連番の書き込みは、消さない（スナップショットと範囲の削除）。'
+hash = '71812841a2aa'
+text = 'memtable の範囲の削除は、それより小さい連番の書き込みを消す。同じ連番の残る書き込みと、それより大きい連番の書き込みは、消さない（スナップショットと範囲の削除）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15185,15 +15309,22 @@ text = 'ストレージエンジンは、次の場合に、現役の memtable �
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
-hash = 'a72f57e93d32'
-text = '`Write` を始めるとき、現役の memtable が持つキーと値のバイト数の合計が、memtable の大きさ（決まった値）以上である。'
+hash = '10dfeebbd4e8'
+text = '`Write` を始めるとき、現役の memtable が使うメモリが、memtable の大きさ（決まった値）以上である。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
-hash = '6102bbeb04f2'
-text = '`Flush` が呼ばれた。'
+hash = '8ddc9bd7ad58'
+text = '`Write` を始めるとき、現役の memtable が持つ範囲の削除の数が、上限（決まった値）以上である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', 'memtable']
+kind = 'list_item'
+hash = '58283a125a73'
+text = '`Flush` か、凍結だけの呼び出しが、呼ばれた。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15206,13 +15337,6 @@ text = '現役の memtable が範囲の削除を持ち、フラッシュを待�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
-hash = '1d1d411bdd5d'
-text = '現役の memtable が持つ範囲の削除の数が、上限（決まった値）に達した。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', 'データの形', 'memtable']
-kind = 'list_item'
 hash = '7a056671a611'
 text = '凍結しようとしたときに、フラッシュを待つ memtable がある場合は、次のとおりである。`Write` と `Flush` は、そのフラッシュが終わるまで待つ。範囲の削除による凍結は、フラッシュが終わったときに行う。'
 
@@ -15220,9 +15344,16 @@ text = '凍結しようとしたときに、フラッシュを待つ memtable �
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
-hash = '062fc3421ffa'
+hash = 'e83ce68037dc'
 not_a_rule = 'reason'
-text = '理由：メモリに持つ、まだ書いていないバッチの量に、上限を設けるためである。待つ時間は、フラッシュの時間で決まる。'
+text = '理由：メモリに持つ、まだ書いていないバッチの量に、上限を設けるためである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', 'memtable']
+kind = 'list_item'
+hash = 'cd56cb97c800'
+text = 'memtable は、1 つのバッチを、まるごと持つ。バッチを、2 つの memtable に分けない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15250,36 +15381,36 @@ text = '永続した状態のキーと値は、レベル 0 から 6 の区間に
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベル']
 kind = 'list_item'
-hash = '0d005534e1ba'
-text = '1 つのランの中で、区間のキーの範囲は、重ならない。レベル 1 から 6 は、それぞれ 1 つのランなので、1 つのキーを持ちうる区間は、レベルごとに、多くても 1 つである。'
+hash = 'b77788e1b88d'
+text = '1 つのランの中で、区間の範囲は、重ならない。レベル 1 から 6 は、それぞれ 1 つのランなので、1 つのキーを持ちうる区間は、レベルごとに、多くても 1 つである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベル']
 kind = 'list_item'
-hash = '6b6d91d9bcfe'
-text = 'レベル 0 のランは、フラッシュが 1 回に 1 つ作る。レベル 0 のランどうしは、キーの範囲が重なってよい。新しいランが、古いランより優先する。'
+hash = 'a7c7fddd8afd'
+text = 'レベル 0 のランは、フラッシュが 1 回に 1 つ作る。レベル 0 のランどうしは、範囲が重なってよい。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベル']
 kind = 'list_item'
-hash = '006a5fce4230'
-text = '番号の小さいレベルが、番号の大きいレベルより優先する。レベル 0 が、最も新しい。'
+hash = '824becd45c8e'
+text = 'ある場所より古い場所とは、次の場所である。レベル 0 のランにとっては、それより前に作ったレベル 0 のランと、レベル 1 から 6 である。レベル `i`（1 以上）にとっては、レベル `i+1` から 6 である。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベル']
 kind = 'list_item'
-hash = 'eceb44212654'
-text = 'あるキーの状態は、優先の順に探して、最初に見つかった書き込みである。値の設定なら、その値である。削除の印なら、そのキーはない。どこにもなければ、そのキーはない。'
+hash = 'de352d312947'
+text = 'あるキーの状態は、新しい場所から順に探して、最初に見つかった項目である。値なら、その値である。削除の印なら、そのキーはない。どこにもなければ、そのキーはない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベル']
 kind = 'list_item'
-hash = '6d9e0d3e1506'
-text = 'データファイルは、範囲の削除を持たない。範囲の削除は、区間の見える範囲を狭めることで表す（範囲の削除）。'
+hash = 'fa04bde1c9ce'
+text = 'データファイルは、範囲の削除を持たない。範囲の削除は、区間の範囲を狭めることで表す（範囲の削除）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15288,6 +15419,34 @@ kind = 'list_item'
 hash = '263793bdf092'
 not_a_rule = 'reason'
 text = '理由：ファイルの中に範囲の削除があると、読み取りと併合のたびに、それを見る必要がある。区間の範囲で表せば、読み取りは、範囲の削除を知らなくてよい。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '区間の範囲']
+kind = 'list_item'
+hash = 'ed06e210de7c'
+text = '区間の範囲は、下限を含み、上限を含まない。上限は、「なし」を取れる。「なし」は、すべてのキーより後である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '区間の範囲']
+kind = 'list_item'
+hash = '80903c1cb41c'
+text = '新しく書いたデータファイルの区間の範囲は、そのファイルの最小のキーから、最大のキーの直後までである。最大のキーの直後とは、最大のキーに、値が 0 のバイトを 1 つ足したキーである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '区間の範囲']
+kind = 'list_item'
+hash = '1c059c1487a8'
+text = '区間の範囲は、狭まるだけである。広がらない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '区間の範囲']
+kind = 'list_item'
+hash = '0e231c18b6d0'
+text = '1 つのデータファイルを指す区間は、すべて、同じランにある。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15392,8 +15551,8 @@ text = 'データファイルは、次の部分を持つ。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
-hash = 'fdbc8b9b5ef4'
-text = 'データのブロック。 項目を、キーの順に持つ。ブロックは、その中のキーに共通の先頭の部分を 1 回だけ持つ。項目ごとに、決まった幅の欄を持ち、ブロックの中の任意の項目に、前の項目を読まずに届く。'
+hash = 'eec3196b37bf'
+text = 'データのブロック。 項目を、キーの順に持つ。ブロックは、その中のキーに共通の先頭の部分を 1 回だけ持つ。項目ごとの決まった幅の欄を、欄の種類ごとの配列として持ち、ブロックの中の任意の項目に、前の項目を読まずに届く。配列の 1 つは、共通の部分に続くキーの先頭の 4 バイトである。キーを探すときは、まず、この配列だけを比べる。空の値は、値のバイト列を持たない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15406,15 +15565,15 @@ text = '索引。 ブロックの木である。葉は、データのブロッ�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
-hash = '8f48924ad2b1'
-text = 'フィルタ。 キーが、このファイルにないことを、ファイルを読まずに確かめるための、Bloom フィルタである。'
+hash = '794f062ef325'
+text = 'フィルタ。 キーが、このファイルにないことを、ファイルを読まずに確かめるための部分である。方式は、番号で表す。最初のフォーマットの版が書く方式は、Bloom フィルタだけである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
-hash = '319eb0fe62d2'
-text = '性質。 項目の数、削除の印の数、値の参照の数、最小のキー、最大のキー、フォーマットの版。'
+hash = '7a0c7bbed5cf'
+text = '性質。 項目の数、削除の印の数、値の参照の数、まとまりごとの、そのまま入っている大きな値のバイト数、最小のキー、最大のキー、フォーマットの版、このファイルを書いたステップのマニフェストの世代、そのステップの中での番号。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15422,6 +15581,36 @@ section = ['ストレージエンジン', 'データの形', 'データファイ
 kind = 'list_item'
 hash = 'da52a7590be1'
 text = '末尾。 索引の根と、他の部分の位置、大きさ、チェックサムを持つ。大きさは、決まっている。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', 'データファイル']
+kind = 'list_item'
+hash = 'bbf4ed4beadf'
+text = 'レベル 6 に書くデータファイルは、フィルタを持たない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', 'データファイル']
+kind = 'list_item'
+hash = '81954cdffd3d'
+not_a_rule = 'reason'
+text = '理由：キーの大部分は、レベル 6 にある。レベル 6 のフィルタは、フィルタのメモリの大部分を使う。上のレベルのフィルタが「ない」と答えたキーは、レベル 6 で 1 回読めば分かる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', 'データファイル']
+kind = 'list_item'
+hash = 'c031bb5a5d62'
+text = '2 つのデータファイルは、同じ項目を持っていても、性質の世代と番号が違う。そのため、バイト列も、名前も違う（ファイルの名前）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', 'データファイル']
+kind = 'list_item'
+hash = '49d5038bc2a2'
+not_a_rule = 'reason'
+text = '理由：名前が、ファイル 1 つを表す。同じ内容を持つ 2 つのファイルが、1 つの名前になると、一方を消したときに、他方も消える。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15470,16 +15659,52 @@ text = '値の参照は、値ファイルの ID、その中の値の番号、値
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = '8c1ed5806a3d'
-text = 'ステップが書く大きな値の合計が、分ける最小の量（決まった値）に満たない場合は、分けない。大きな値は、データファイルの項目に、そのまま入る。満たす場合は、そのステップが書く大きな値を、すべて、そのステップの 1 つの値ファイルに書く。入力のデータファイルの項目にそのまま入っていた大きな値も、同じ規則で数える。'
+hash = '1b78f26b8388'
+text = '値ファイルは、値を、決まった大きさの塊に分けて、塊ごとのチェックサムとともに持つ。値のチェックサムは、塊のチェックサムの並びのチェックサムである。そのため、値の一部だけを、確かめて読める。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = '13bf913a1100'
+hash = 'd5325a268311'
 not_a_rule = 'reason'
-text = '理由：大きな値を少しだけ持つステップが、小さな値ファイルを作り続けると、ファイルの数に上限がなくなる。値ファイルは、作るときに、最小の量以上の値を持つ。'
+text = '理由：大きな値を持つ行から、小さな列だけを読む読み取りが、値のすべてを読まずに済む。出力へ運ぶときも、値を、塊ごとに確かめながら流せる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '大きな値']
+kind = 'list_item'
+hash = '57d1f0139e4c'
+text = '1 つの値ファイルは、1 つのまとまりの値だけを持つ。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '大きな値']
+kind = 'list_item'
+hash = '3c8f1f5cd0f4'
+text = '分けるかどうかは、ステップごと、まとまりごとに決める。ステップの入力が持つ、そのまとまりの、そのまま入っている大きな値のバイト数の合計が、分ける最小の量（決まった値）以上のとき、そのステップは、そのまとまりの大きな値を、すべて、値ファイルに書く。満たないときは、分けない。大きな値は、データファイルの項目に、そのまま入る。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '大きな値']
+kind = 'list_item'
+hash = 'ce47fada81fc'
+text = '合計は、入力の memtable の書き込みと、入力のデータファイルの性質から数える。ステップは、項目を書き始める前に、これを決める。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '大きな値']
+kind = 'list_item'
+hash = '03ff0a886b06'
+not_a_rule = 'reason'
+text = '理由：大きな値を少しだけ持つステップが、小さな値ファイルを作り続けると、ファイルの数に上限がなくなる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '大きな値']
+kind = 'list_item'
+hash = 'ebaec89e314e'
+text = 'ステップが 1 つのまとまりに書く値ファイルは、値ファイルの大きさの目標（決まった値）で区切る。区切ったファイルは、それぞれ、別の ID を持つ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15500,15 +15725,15 @@ text = '理由：大きな値を、併合のたびに書き直さないためで
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = '0335840af4ed'
-text = '値ファイルは、値を、番号の順に持つ。値ごとに、その値を持つ項目のキーを持つ。番号から、位置とキーを引く表と、末尾を持つ。値ファイルの ID は、ストレージエンジンが与える、増えるだけの番号である。'
+hash = 'c37cf251ff49'
+text = '値ファイルは、値を、番号の順に持つ。値ごとに、その値を持つ項目のキーを持つ。番号から、位置とキーを引く表と、性質と、末尾を持つ。性質は、ID と、このファイルを書いたステップのマニフェストの世代を持つ。値ファイルの ID は、ストレージエンジンが与える、増えるだけの番号である。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = '22ca8ec74c2f'
-text = 'ある値が生きているとは、永続した状態で、その値のキーを優先の順に探して、最初に見つかった項目が、その値ファイルの ID とその番号を持つ値の参照であることである（レベル）。'
+hash = 'f031f85b70b4'
+text = 'ある値が生きているとは、永続した状態で、その値のキーを新しい場所から順に探して、最初に見つかった項目が、その値ファイルの ID とその番号を持つ値の参照であることである（レベル）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15537,29 +15762,37 @@ text = '理由：値の参照は、ID と番号を持つ。書き直しても、
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = 'a0f36fb1b8c7'
-text = '1 つの値の参照は、永続した状態の見える範囲の中で、多くても 1 つの項目にある。併合は、値の参照を持つ項目を、入力から出力へ、1 回だけ写す。'
+hash = 'ac7b10c81aa0'
+text = '最初に見つからない項目が持つ値の参照は、もうない値を指していてよい。そのような項目は、最初に見つかる項目に戻らない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = '50f8b2b58cac'
-text = 'マニフェストは、値ファイルごとに、値の数と、参照されている値のバイト数の見積もりと、値のキーの最小と最大を持つ。'
+hash = 'fea0a4f1c3a0'
+not_a_rule = 'reason'
+text = '理由：併合は、同じキーの項目を、新しいものだけ残す。古い項目が、新しい項目より新しい場所に移ることはない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = 'c65fd95bb9f2'
-text = 'ステップは、読んだ項目のうち、出力へ写さなかった値の参照の分を、見積もりから引く。'
+hash = 'bc22a1617e6d'
+text = 'マニフェストは、値ファイルごとに、値の数と、値のバイト数と、参照されている値のバイト数の見積もりと、値のキーの最小と最大を持つ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
-hash = '46be998169b6'
-text = '範囲の削除で、読まずに外した項目の分は、引かない。そのため、見積もりは、実際の量より小さくならない。値ファイルを書き直すステップが、見積もりを、実際の量に直す。'
+hash = 'fdc5580fab0a'
+text = 'ステップは、読んだ項目のうち、出力へ写さなかった値の参照の分を、見積もりから引く。見積もりは、0 より小さくしない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', '大きな値']
+kind = 'list_item'
+hash = '759893bb3a6f'
+text = '見積もりは、目安である。範囲の削除で、読まずに外した項目の分は、引いていない。値ファイルを確かめるステップが、見積もりを、実際の量に直す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15578,10 +15811,10 @@ text = '理由：データファイルは、1 つのステップで、状態か�
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', 'データの形', '大きな値']
+section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = '93e9ea796710'
-text = '生きている値がなくなった値ファイルは、それを確かめた書き直しのステップが、状態から外す。'
+hash = 'bb9d6b64ebf9'
+text = 'マニフェストは、先頭の決まった位置に、印と、フォーマットの版を持つ。起動は、他の部分を読む前に、それを確かめる（起動とクラッシュ）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15594,8 +15827,8 @@ text = 'マニフェストは、次のものを持つ。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = '1a2cef93b831'
-text = '世代と、フォーマットの版。'
+hash = '0c510b0bc00c'
+text = '世代。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15608,8 +15841,8 @@ text = '適用の記録。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = 'e0f89f706a22'
-text = 'レベルごとの、ランと区間。区間ごとに、データファイルの名前、見える範囲の下限と上限を持つ。'
+hash = 'ba1b01c9094f'
+text = 'レベルごとの、ランと区間。区間ごとに、データファイルの名前、範囲の下限と上限を持つ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15622,8 +15855,8 @@ text = 'データファイルごとの、大きさ、末尾のチェックサム
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = '6f9f8c0c8776'
-text = '値ファイルごとの、ID、名前、大きさ、値の数、参照されている値のバイト数の見積もり、値のキーの最小と最大、範囲の削除を受けた最も古い時刻。'
+hash = '7bf6e8b93cda'
+text = '値ファイルごとの、ID、名前、大きさ、末尾のチェックサム、値の数、値のバイト数、参照されている値のバイト数の見積もり、値のキーの最小と最大、範囲の削除を受けた最も古い時刻。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15631,6 +15864,13 @@ section = ['ストレージエンジン', 'データの形', 'マニフェスト
 kind = 'list_item'
 hash = '69d1d59367d8'
 text = '次に与える値ファイルの ID と、レベルごとの、併合の位置。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形', 'マニフェスト']
+kind = 'list_item'
+hash = '2de170d08f29'
+text = 'ストレージエンジンが見た、最も新しい時刻。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15658,8 +15898,8 @@ text = '理由：差を追記する形では、消したファイルのキーの
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = '8edaa7739d2b'
-text = 'マニフェストの大きさは、区間の数に比例する。区間の数は、データファイルの数と、範囲の削除の規則で抑える。'
+hash = '165c3087f500'
+text = 'マニフェストの大きさは、区間の数と、値ファイルの数に比例する。どちらにも、上限がある（上限と監視指標）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15679,9 +15919,9 @@ text = 'データファイルと値ファイルの名前は、そのファイル
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
-hash = '23d047a3e5ad'
+hash = '73b7e647e0d6'
 not_a_rule = 'reason'
-text = '理由：名前が、内容を表す。同じ内容のファイルは、どのノードでも、同じ名前になる。名前と内容の食い違いは、内容を読めば分かる。バックアップと、スナップショットの転送は、名前で、送ったファイルを見分けられる。同じ呼び出しの列が同じ結果になることは、ディレクトリの名前の一覧を比べれば確かめられる。'
+text = '理由：名前と内容の食い違いは、内容を読めば分かる。バックアップと、スナップショットの転送は、名前で、送ったファイルを見分けられる。同じ呼び出しの列が同じ結果になることは、ディレクトリの名前の一覧を比べれば確かめられる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15701,8 +15941,8 @@ text = '書いている途中のファイルは、決まった接尾辞を持つ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
-hash = '5538ce541006'
-text = '一時の領域は、ストレージエンジンのディレクトリの下の、1 つのディレクトリである。スナップショットのために退避した memtable（スナップショットとメモリ）を置く。起動のときに、空にする。'
+hash = '0fc45f35a00c'
+text = 'ディレクトリは、ほかに、排他のためのファイルと、一時の領域を持つ。一時の領域は、1 つのディレクトリである。スナップショットのために退避した memtable（スナップショットとメモリ）を置く。起動のときに、空にする。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15715,8 +15955,8 @@ text = 'ディスクから読んだバイト列は、使う前に、すべて、
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
-hash = '0b5cadc8fb40'
-text = 'チェックサムは、鎖になっている。マニフェストは、自分のチェックサムと、データファイルごとの末尾のチェックサムを持つ。末尾は、索引の根のチェックサムを持つ。索引は、子のブロックのチェックサムを持つ。値の参照は、値のチェックサムを持つ。'
+hash = '30308be938dc'
+text = 'チェックサムは、鎖になっている。マニフェストは、自分のチェックサムと、データファイルと値ファイルの、末尾のチェックサムを持つ。末尾は、索引の根と、番号の表のチェックサムを持つ。索引は、子のブロックのチェックサムを持つ。値の参照は、値のチェックサムを持つ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15730,8 +15970,8 @@ text = '理由：ブロックが自分のチェックサムを持つだけでは
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
-hash = '859dd0b2d26d'
-text = 'ブロックと、末尾と、マニフェストと、値のチェックサムは、CRC32C である。'
+hash = 'c6cba1d2cb03'
+text = 'ブロックと、末尾と、マニフェストと、値の塊のチェックサムは、CRC32C である。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15746,63 +15986,6 @@ section = ['ストレージエンジン', 'データの形', 'チェックサム
 kind = 'list_item'
 hash = '2d4e24558215'
 text = '検査は、無効にできない（プロセスを止める場合）。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'paragraph'
-hash = 'aa5698b5bfc9'
-not_a_rule = 'label'
-text = '`KVStore` の境界の呼び出しは、次のとおりに働く。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'list_item'
-hash = 'd2558fe29f21'
-text = '`Write` は、バッチを、現役の memtable に入れる。`Write` が戻った後に作るスナップショットは、そのバッチを読む。`Write` は、バッチを永続させない。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'list_item'
-hash = '6428a577301e'
-text = '`Write` は、バッチのすべての書き込みを、一度に見えるようにする。バッチの一部だけを読むスナップショットは、ない。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'list_item'
-hash = '49f08f6ade0c'
-text = '`Flush` は、現役の memtable を凍結し、そのフラッシュのステップが終わるまで待つ。`Flush` が戻ったとき、それより前に `Write` が戻ったバッチは、すべて永続している。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'list_item'
-hash = 'a432a687f5aa'
-text = '`Flush` は、書くキーがなくても、適用の記録を永続させる。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'list_item'
-hash = '463607b7151c'
-text = '閉じる呼び出しは、`Flush` と同じことを行ってから、閉じる。開いているスナップショットも、閉じる。壊れた状態では、フラッシュを行わず、最初の失敗のエラーを返す。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'list_item'
-hash = '77b38b84187d'
-text = '最後のバッチの適用の記録を返す呼び出しは、memtable にあるバッチも数える。スナップショットは、それを作った時点の適用の記録を返す。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '呼び出し']
-kind = 'list_item'
-hash = 'f1174ec11629'
-text = '持ち主は、ステップを呼ぶ goroutine を 1 つ持つ。`Write` と `Flush` は、その goroutine に、仕事があることを知らせる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15892,15 +16075,15 @@ text = 'スナップショットを作ることと、放すことは、ステッ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
-hash = '816d7044281f'
-text = 'マニフェストが名前を挙げなくなったファイルは、それを保持するスナップショットがなくなったときに、消す。'
+hash = '5f166e878ebb'
+text = 'マニフェストが名前を挙げなくなったファイルは、それを保持するスナップショットと写し（永続した状態の写し）がなくなったときに、消す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
-hash = 'b3c3480aa150'
-text = 'ステップは、マニフェストを入れ替えた後に、どのスナップショットも保持していないファイルを、戻る前に消す。'
+hash = '643f230c6a3f'
+text = 'ステップは、マニフェストを入れ替えた後に、何も保持していないファイルを、戻る前に消す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15916,6 +16099,20 @@ kind = 'list_item'
 hash = 'c32868b5f945'
 not_a_rule = 'reason'
 text = '理由：消す時点が、呼び出しで決まる。テストは、呼び出しが戻った後のディレクトリを見ればよい。ファイルを後で消す goroutine は、持たない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
+kind = 'list_item'
+hash = '5332c114df68'
+text = '1 つのファイルを消すのは、1 回だけである。保持の数と、消すことは、1 つの排他の下で扱う。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
+kind = 'list_item'
+hash = '0bbffa0610c3'
+text = '範囲の削除のフラッシュを入れ替えた時点で開いているスナップショットは、消したファイルを保持する。そのファイルは、それらのスナップショットがすべて終わったときに、ディスクから消える。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15962,6 +16159,13 @@ text = '退避のファイルが使うディスクの量は、スナップショ
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットとメモリ']
+kind = 'list_item'
+hash = '52975c56ef3e'
+text = 'メモリの上のマニフェストの状態は、レベルごとの区間の並びを、前の状態と共有する。スナップショットが保持する古い状態が使うメモリは、その間のステップが変えたレベルの分だけである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '19ab04eaf1c9'
@@ -15971,22 +16175,22 @@ text = '範囲の削除は、まず、memtable に入る。読み取りは、ス
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = '1f771575f2b0'
-text = 'フラッシュは、memtable の範囲の削除を、マニフェストに反映する。フラッシュの時点で、すでにあるデータファイルと値ファイルは、すべて、memtable のどの範囲の削除より古いバッチだけを持つ。そのため、フラッシュは、すでにあるすべての区間に、次のことを行う。'
+hash = '4db3dcb46756'
+text = 'フラッシュは、memtable の範囲の削除を、マニフェストに反映する。フラッシュの時点で、すでにあるデータファイルと値ファイルは、すべて、memtable のどの範囲の削除より古いバッチだけを持つ。そのため、フラッシュは、すでにあるすべての区間に、次のことを行う。ここで、消した範囲とは、memtable のすべての範囲の削除を合わせた、キーの集まりである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = 'a58ad97f591e'
-text = '見える範囲が、消した範囲に、まるごと入る区間は、マニフェストから外す。'
+hash = '932e6979d569'
+text = '範囲が、消した範囲に、まるごと入る区間は、マニフェストから外す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = 'ea1e1b905c3d'
-text = '見える範囲の一部が、消した範囲に入る区間は、見える範囲を狭める。消した範囲が、区間の途中にある場合は、区間を 2 つに分ける。'
+hash = 'e992146f7502'
+text = '範囲の一部が、消した範囲に入る区間は、範囲を狭める。消した範囲が、区間の途中にある場合は、区間を 2 つに分ける。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16014,23 +16218,37 @@ text = '理由：範囲の削除の大部分は、ファイルを書かずに終
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = 'f52ac664bb4d'
-text = '見える範囲を狭めたデータファイルは、消したデータを、残るデータと一緒に持つ。フラッシュは、そのデータファイルに、範囲の削除を適用した時刻を記録する。すでに記録があれば、古いほうを残す。'
+hash = 'a6e9b533c845'
+text = '範囲を狭めたデータファイルは、消したデータを、残るデータと一緒に持つ。フラッシュは、そのデータファイルに、範囲の削除を適用した時刻を記録する。すでに記録があれば、古いほうを残す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = '2c0be4ca5855'
-text = 'フラッシュは、値のキーの最小から最大までの範囲が、消した範囲と重なる値ファイルにも、同じ時刻を記録する。'
+hash = 'a0b92964c3ab'
+text = 'フラッシュは、値ファイルにも、範囲の削除を反映する。フラッシュは、すでにあるファイルを読まない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = '12d22a78291f'
+hash = 'e76d7a4f1a31'
+text = '値のキーの最小から最大までが、消した範囲に、まるごと入る値ファイルは、マニフェストから外す。その値は、すべて、消した範囲のキーの値である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = '8d139cbc3d45'
+text = '値のキーの最小から最大までの一部が、消した範囲と重なる値ファイルには、範囲の削除を適用した時刻を記録する。消した範囲の値が、その値ファイルにあるかどうかは、書き直しのステップが、値を 1 つずつ確かめて決める。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = 'f24c296a06ac'
 not_a_rule = 'reason'
-text = '理由：消した範囲の値が、その値ファイルにあるかどうかは、書き直しのステップが、値を 1 つずつ確かめて決める。フラッシュは、候補を広く取るだけである。フラッシュは、すでにあるファイルを読まない。'
+text = '理由：1 つの値ファイルは、1 つのまとまりの値だけを持つ（大きな値）。テーブルを消す範囲は、まとまりをまるごと含むので、そのテーブルの値ファイルは、フラッシュで、読まずに消える。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16043,30 +16261,82 @@ text = '時刻を記録したデータファイルと値ファイルは、書き
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = '3930df4dcaf4'
-text = '範囲の削除を適用した時刻は、`Write` がそのバッチを受け取ったときの、時計の時刻である。時計は、持ち主が渡す（テストでの差し替えと検査基盤）。'
+hash = '240c64b47b8c'
+text = 'フラッシュは、消した範囲に入るレベルの併合の位置を、レベルの最初に戻す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = 'c16a86f55167'
-text = '1 つのデータファイルを指す区間の数には、上限がある（決まった値）。上限を超えたデータファイルは、時刻を待たずに書き直す（次のステップの決め方）。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '範囲の削除']
-kind = 'list_item'
-hash = '440b9a5a12e9'
-text = '1 つの memtable が持てる範囲の削除の数には、上限がある（決まった値）。上限に達したら、memtable を凍結する（memtable）。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '範囲の削除']
-kind = 'list_item'
-hash = '1b69e7cf7be2'
+hash = '0527971c1813'
 not_a_rule = 'reason'
-text = '理由：範囲の削除 1 つは、レベルごとに、多くても 1 つの区間を 2 つに分ける。そのため、フラッシュ 1 回が増やす区間の数は、範囲の削除の数とレベルの数の積を超えない。マニフェストの大きさが、範囲の削除の数で、際限なく増えることはない。'
+text = '理由：併合の位置は、キーである。消したキーを、マニフェストに残さない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = 'f9da1782a205'
+text = '範囲の削除を適用した時刻は、`Write` がそのバッチを受け取ったときの、ストレージエンジンの時刻である。ストレージエンジンの時刻は、持ち主が渡す時計の時刻と、マニフェストが持つ最も新しい時刻の、大きいほうである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = 'c5e322da8750'
+not_a_rule = 'reason'
+text = '理由：時計が戻っても、書き直しの期限が延びない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = 'ad352540d686'
+text = '起動のとき、記録した時刻が、起動の時刻から書き直しを始める時間（決まった値）を引いた時刻より古い場合は、その時刻に直す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = '0e29e2c94181'
+not_a_rule = 'reason'
+text = '理由：止まっていた間は、数えない（消したデータが残る時間）。長く止まった後の起動で、多くのファイルが一度に急ぐ書き直しになって、書き込みを待たせるのを防ぐ。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = '712d9e73c6ad'
+text = '区間の数には、2 つの上限がある（決まった値）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = '86e67236b30a'
+text = '1 つのデータファイルを指す区間の数が上限を超えたら、そのデータファイルは、時刻を待たずに、書き直しの対象になる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = 'c1c0d1cd481e'
+text = '区間の総数が上限を超えたら、区間の最も多いデータファイルを、他の併合より先に書き直す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = '7f6cfcfb5616'
+text = '1 つの memtable が持てる範囲の削除の数には、上限がある（決まった値）。上限に達したら、次の `Write` の前に、memtable を凍結する（memtable）。1 つのバッチは、上限を超える数の範囲の削除を持てる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = '263ad9418f9f'
+not_a_rule = 'reason'
+text = '理由：範囲の削除 1 つは、ランごとに、多くても 1 つの区間を 2 つに分ける。そのため、フラッシュ 1 回が増やす区間の数は、範囲の削除の数と、ランの数の積を超えない。1 つのバッチの範囲の削除の数は、カタログのオブジェクトの数で決まる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16093,29 +16363,29 @@ text = 'レベル 0 の併合 | レベル 0 のすべてのランと、基底の
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
-hash = 'da87cbc47fc5'
-text = '押し下げ | レベル `i` のデータファイル 1 つと、レベル `i+1` の、それと重なるデータファイル | レベル `i+1` のデータファイル'
+hash = '870e2b4a2815'
+text = '押し下げ | レベル `i` のデータファイルと、レベル `i+1` の、それと重なるデータファイル | レベル `i+1` のデータファイル'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
-hash = '7befb0a5565f'
-text = 'データファイルの書き直し | 見える範囲を狭めたデータファイル 1 つ | 同じレベルのデータファイル'
+hash = '13fd4368c293'
+text = 'データファイルの書き直し | 範囲を狭めたデータファイル 1 つ | 同じランの、同じ場所のデータファイル'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
-hash = '1c5eff645e62'
-text = '値ファイルの書き直し | 値ファイル 1 つ | 同じ ID の、新しい値ファイル'
+hash = 'bc15a4d659a3'
+text = '値ファイルの書き直し | 値ファイル 1 つ | 同じ ID の、新しい値ファイル。または、レベル 0 の新しいラン'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'list_item'
-hash = 'dbf1b9608cf2'
-text = 'どのステップも、読み取りが読むものを変えない。フラッシュは、memtable にあった状態を、ファイルに移すだけである。他のステップは、同じ状態を、別のファイルに書き直すだけである。'
+hash = '7ad67df94c0a'
+text = 'フラッシュでないステップは、読み取りが読むものを変えない。同じ状態を、別のファイルに書き直すだけである。フラッシュは、memtable にあった状態を、ファイルに移すだけである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16128,8 +16398,8 @@ text = '同時に走るステップは、1 つである。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'list_item'
-hash = '4360b9a3c1b3'
-text = 'ステップが書くファイルのバイト列は、入力のバイト列と、ステップの種類と、決まった値だけで決まる。時刻、乱数、map の巡回順、goroutine の進み方は、ファイルのバイト列を変えない。'
+hash = '0da113c86908'
+text = 'ステップが書くデータファイルと値ファイルのバイト列は、ステップを始めるときのマニフェストと、入力のバイト列と、ステップの種類と、決まった値と、フォーマットの版だけで決まる。時刻、乱数、map の巡回順、goroutine の進み方、スナップショットの有無は、それを変えない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16138,6 +16408,13 @@ kind = 'list_item'
 hash = '5cee151d6c9d'
 not_a_rule = 'reason'
 text = '理由：同じ呼び出しの列から、同じ名前のファイルができる（ファイルの名前）。エンジンの不具合は、名前の一覧の違いとして現れる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
+kind = 'list_item'
+hash = '2af101ac68b7'
+text = 'ストレージエンジンが時計を読むのは、起動のときと、範囲の削除を持つバッチを受け取るときと、次のステップを決めるときだけである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16150,43 +16427,43 @@ text = '次に行うステップは、次の表の上から順に、最初に当
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = '71da51dbaee1'
-text = '1 | 範囲の削除を受けた時刻から、急ぐ時間（決まった値）がたったデータファイルか値ファイルがある | 最も古い時刻のものの、書き直し'
+hash = '1311470364ff'
+text = '1 | フラッシュを待つ memtable があり、レベル 0 のランの数が、上限（決まった値）に満たない | フラッシュ'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = 'f2eaa5213938'
-text = '2 | 区間の数が上限を超えたデータファイルがある | そのデータファイルの書き直し'
+hash = 'ae053a97f496'
+text = '2 | 範囲の削除を受けた時刻から、急ぐ時間（決まった値）がたったデータファイルか値ファイルがある | 最も古い時刻のものの、書き直し'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = '24da7e7eab98'
-text = '3 | 目標を超えたレベルが、レベル 1 から 5 にある | そのうち、番号が最も大きいレベルからの、押し下げ'
+hash = '5f225ad4445e'
+text = '3 | 区間の総数が、上限を超えている | 区間の最も多いデータファイルの、書き直し'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = 'd7fbdb240fc6'
-text = '4 | レベル 0 のランの数が、上限（決まった値）に達している | レベル 0 の併合'
+hash = '668aa54b0e76'
+text = '4 | 目標を超えたレベルが、レベル 1 から 5 にある | そのうち、番号が最も大きいレベルからの、押し下げ'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = '72f8d039c629'
-text = '5 | フラッシュを待つ memtable がある | フラッシュ'
+hash = 'd1bdeb626246'
+text = '5 | レベル 0 のランの数が、併合を始める数（決まった値）以上である | レベル 0 の併合'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = 'ea0273dd7534'
-text = '6 | レベル 0 のランの数が、併合を始める数（決まった値）以上である | レベル 0 の併合'
+hash = '56640d0d4a17'
+text = '6 | 区間の数が上限を超えたデータファイルがある | 区間の最も多いデータファイルの、書き直し'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16199,22 +16476,22 @@ text = '7 | 範囲の削除を受けた時刻から、書き直しを始める�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = 'f226e194c736'
-text = '8 | 参照されている値のバイト数の見積もりが、値のバイト数の半分に満たない値ファイルがある | ID が最も小さいものの、書き直し'
+hash = 'a7e382ed5c88'
+text = '8 | 参照されている値のバイト数の見積もりが、値のバイト数の半分か、分ける最小の量の半分に満たない値ファイルがあり、レベル 0 のランの数が、上限に満たない | ID が最も小さいものの、書き直し'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
-hash = '2991f8e868ba'
-text = '同じ順の中で、候補が複数ある場合は、名前か ID の小さいものを選ぶ。'
+hash = 'f09013848f16'
+text = '同じ順の中で、候補が複数ある場合は、データファイルを値ファイルより先に選び、その中では、名前か ID の小さいものを選ぶ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
-hash = '1698150d3dc9'
-text = '次のステップは、マニフェストと、フラッシュを待つ memtable の有無と、時刻だけで決まる。乱数、map の巡回順、goroutine の進み方、スナップショットの有無は、使わない。'
+hash = 'e93c036f44b9'
+text = '次のステップは、マニフェストと、フラッシュを待つ memtable の有無と、ストレージエンジンの時刻だけで決まる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16228,25 +16505,41 @@ text = '理由：'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
-hash = 'eacbd1058132'
+hash = '72bf06ab8f7b'
 not_a_rule = 'reason'
-text = '3 と 4 を 5 より先にするのは、フラッシュのたびに、レベルの形を保つためである。併合の遅れは、溜まらない。書き込みが併合より速い場合は、フラッシュが待ち、`Write` が待つ（memtable）。'
+text = '1 を最初にするのは、フラッシュが、併合と書き直しを待たないためである。フラッシュが待つのは、走っているステップ 1 つと、レベル 0 が一杯のときだけである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
-hash = 'ead73f0df4f7'
+hash = '54ea0d8cf706'
 not_a_rule = 'reason'
-text = '3 で番号の大きいレベルを先にするのは、下を先に空けてから、上のデータを受けるためである。'
+text = '2 を、併合より先にするのは、消したデータが残る時間の上限を、書き込みが多いときにも守るためである。レベル 0 が一杯で、急ぐ書き直しがある間は、フラッシュが待ち、`Write` が待つ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
-hash = '3df4fa95ed7c'
+hash = '4ba385d98773'
 not_a_rule = 'reason'
-text = '7 と 8 を 5 より後にするのは、書き直しが、書き込みを止めないためである。1 は、上限の時間に近づいた書き直しを、先に通すためである。'
+text = '4 を 5 より先にするのは、2 つの理由による。基底のレベルより番号の小さいレベルにデータが残っていると、レベル 0 の併合が、古いデータの下に、新しいデータを書くことになる。基底のレベルが目標を超えていると、レベル 0 の併合の入力に、上限がなくなる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
+kind = 'list_item'
+hash = 'a89eb0dca508'
+not_a_rule = 'reason'
+text = '4 で番号の大きいレベルを先にするのは、下を先に空けてから、上のデータを受けるためである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
+kind = 'list_item'
+hash = '7c0fdbf76a55'
+not_a_rule = 'reason'
+text = '6 から 8 を 5 より後にするのは、急がない書き直しが、併合を遅らせないためである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16259,37 +16552,23 @@ text = 'フラッシュは、memtable のキーごとに、連番が最も大き
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
-hash = '105a9027de04'
-text = '削除の印は、次の場合に、書かない。'
+hash = 'd0cd849b069a'
+text = 'フラッシュは、まず、範囲の削除を、すでにある区間に反映する（範囲の削除）。削除の印は、反映した後の、すでにあるどの区間の範囲も、そのキーを含まない場合に、書かない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
-hash = '907d4284f0b0'
-text = 'それより連番の小さい、同じ memtable の範囲の削除が、そのキーを含む。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
-kind = 'list_item'
-hash = 'a879f6f2a548'
-text = 'すでにあるどの区間の見える範囲も、そのキーを含まない。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
-kind = 'list_item'
-hash = '9fb7482b300d'
+hash = 'e9a00f095585'
 not_a_rule = 'reason'
-text = '理由：削除の印が要るのは、下にある古い値を隠すためである。隠すものがなければ、要らない。作ってすぐ消すキーが、削除の印を残し続けるのを防ぐ。'
+text = '理由：削除の印が要るのは、古い場所にある値を隠すためである。隠すものがなければ、要らない。作ってすぐ消すキーが、削除の印を残し続けるのを防ぐ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
-hash = '488b0c3cfcf2'
-text = 'フラッシュは、書いたデータファイルを、レベル 0 の新しいランとして足す。すでにあるファイルは、読まない。'
+hash = '574289ef74dc'
+text = 'フラッシュは、書いたデータファイルを、レベル 0 の新しいランとして足す。データファイルは、データファイルの大きさの目標（決まった値）で区切る。すでにあるファイルは、読まない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16303,15 +16582,8 @@ text = '理由：フラッシュの時間が、memtable の大きさだけで決
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
-hash = 'ca9070658c92'
-text = 'フラッシュは、範囲の削除を反映する（範囲の削除）。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
-kind = 'list_item'
-hash = '809187698000'
-text = 'フラッシュのマニフェストは、memtable の最後のバッチの、適用の記録を持つ。'
+hash = '8cc580cfc880'
+text = 'フラッシュのマニフェストは、memtable のバッチのうち、記録を持つ最後のバッチの、適用の記録を持つ。そのようなバッチがなければ、前のマニフェストの記録を持つ。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16324,15 +16596,15 @@ text = '書くキーがない memtable のフラッシュは、データファ�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
-hash = '513b836adb31'
-text = '併合は、入力の区間の、見える範囲の項目を、キーの順に読む。同じキーが複数の入力にある場合は、優先する入力の項目だけを残す（レベル）。'
+hash = 'dbb6ac9b9dfc'
+text = '併合は、入力の区間の範囲の項目を、キーの順に読む。同じキーが複数の入力にある場合は、新しい場所の項目だけを残す（レベル）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
-hash = '4f4b6a99a773'
-text = '削除の印は、行き先のレベルより番号の大きいレベルの、どの区間の見える範囲も、そのキーを含まない場合に、書かない。'
+hash = '54a5b0d94592'
+text = '削除の印は、出力の場所より古い場所の、どの区間の範囲も、そのキーを含まない場合に、書かない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16359,31 +16631,59 @@ text = 'そのファイルのキーの範囲と重なる、行き先の次のレ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
-hash = '664ae8537292'
+hash = '676c0a19d5df'
+text = '次に書くキーとの間に、行き先のランの、入力でない区間がある。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'list_item'
+hash = '998f83cfd471'
 not_a_rule = 'reason'
-text = '理由：後の押し下げの入力の大きさに、上限を設けるためである。'
+text = '理由：2 つ目は、後の押し下げの入力の大きさに、上限を設けるためである。3 つ目は、出力の区間の範囲が、入力でない区間と重ならないためである。範囲の削除が区間を 2 つに分けた後、その間に、別のデータファイルが入ることがある。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
-hash = 'c50d83853b0c'
-text = '入力のデータファイルが、他のどの入力の区間とも重ならず、見える範囲を狭めていない場合は、そのファイルを書き直さない。マニフェストで、行き先のレベルへ移すだけである。'
+hash = '53aaa21bdfa7'
+text = '入力のデータファイルが、次のすべてを満たす場合は、そのファイルを書き直さない。マニフェストで、行き先のレベルへ移すだけである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
-hash = '76bb773f8ca9'
+hash = '67ececd64aa0'
+text = '他のどの入力の区間とも、範囲が重ならない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'list_item'
+hash = 'b61853aa16e8'
+text = '範囲を狭めていない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'list_item'
+hash = 'a4e0af4253f5'
+text = 'そのファイルの範囲と重なる、行き先の次のレベルのデータファイルの大きさの合計が、重なりの上限以下である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'list_item'
+hash = '117d1ccf0e28'
 not_a_rule = 'reason'
-text = '理由：キーが増える順に入る書き込みでは、併合が、ファイルを書かずに済む。'
+text = '理由：キーが増える順に入る書き込みでは、併合が、ファイルを書かずに済む。3 つ目の条件がないと、移したファイルが、後の押し下げで、上限のない量のデータと重なる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
-hash = 'b8b8a3a0f275'
-text = '押し下げが選ぶデータファイルは、そのレベルの併合の位置の、次のデータファイルである。併合の位置は、前の押し下げが選んだデータファイルの、最大のキーである。レベルの最後まで進んだら、最初に戻る。'
+hash = 'ea790d84b0fc'
+text = '押し下げが選ぶデータファイルは、そのレベルの併合の位置より後の、最初のデータファイルである。併合の位置は、前の押し下げが選んだデータファイルの、最大のキーである。レベルの最後まで進んだら、最初に戻る。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16397,6 +16697,21 @@ text = '理由：どのデータファイルも、順に下のレベルへ進む
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
+hash = '4de76060e597'
+text = '押し下げが選んだデータファイルが、移すだけで済む場合は、その後に続く、移すだけで済むデータファイルも、同じステップで移す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'list_item'
+hash = 'd0e8e591d6de'
+not_a_rule = 'reason'
+text = '理由：マニフェストは、ステップのたびに書く。ファイルを 1 つずつ移すと、移すファイルの数だけ、マニフェストを書く。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'list_item'
 hash = '1cacb7871672'
 text = '併合は、読んだ項目の数と、書いた項目の数と、捨てた項目の数を数える。読んだ数が、書いた数と捨てた数の和と違う場合は、DB の不具合である（失敗の扱い）。'
 
@@ -16404,15 +16719,29 @@ text = '併合は、読んだ項目の数と、書いた項目の数と、捨て
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
-hash = '0c9051199496'
-text = 'データファイルの書き直しは、そのデータファイルのすべての区間の、見える範囲の項目を、同じレベルの新しいデータファイルに書く。併合と同じ規則で、削除の印を捨て、ファイルを区切る。'
+hash = '6db328b2ab68'
+text = 'データファイルの書き直しは、そのデータファイルのすべての区間の範囲の項目を、新しいデータファイルに書く。新しいデータファイルの区間は、元の区間と同じランの、同じ場所に入る。併合と同じ規則で、削除の印を捨て、ファイルを区切る。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
-hash = '713ee863d100'
-text = '値ファイルの書き直しは、その値ファイルの値を、番号の順に、1 つずつ確かめる。生きている値（大きな値）を、同じ番号のまま、新しいファイルに写す。生きていない値は、写さない。'
+hash = 'dc883e4b1dba'
+text = 'レベル 0 のランの書き直しでは、出力の場所より古い場所は、それより前に作ったレベル 0 のランと、レベル 1 から 6 である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'list_item'
+hash = '3e241d2f67e5'
+text = '値ファイルの書き直しは、その値ファイルの値を、番号の順に、1 つずつ確かめる。確かめるのは、ステップを始めるときの永続した状態で、その値が生きているかどうかである（大きな値）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'list_item'
+hash = '4136ddd3a031'
+text = '生きている値がない場合は、その値ファイルを、マニフェストから外す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16425,15 +16754,37 @@ text = '確かめた値がすべて生きている場合は、ファイルを書
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
-hash = '71c49c295c39'
-text = 'どちらの場合も、マニフェストで、参照されている値のバイト数の見積もりを実際の量に直し、範囲の削除を受けた時刻を消す。'
+hash = '0e37bd94c151'
+text = '生きている値のバイト数が、分ける最小の量の半分に満たず、このステップが次のステップの決め方の 8 で選ばれた場合は、生きている値を、そのまま入った項目として、新しいデータファイルに書く。そのデータファイルを、レベル 0 の新しいランとして足す。値ファイルは、マニフェストから外す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
-hash = 'f73ba393b8e7'
-text = '書き直しは、消したデータが残る時間の上限（消したデータが残る時間）を守るためにある。範囲の削除を適用してから、書き直しを始める時間がたつと、書き直しの対象になる。急ぐ時間がたつと、他のステップより先に行う。'
+hash = 'c1d12cc9bbf6'
+text = 'それ以外の場合は、生きている値を、同じ番号のまま、同じ ID の新しい値ファイルに写す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'list_item'
+hash = 'fbd6381552ee'
+text = 'どの場合も、マニフェストで、参照されている値のバイト数の見積もりを実際の量に直し、範囲の削除を受けた時刻を消す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'list_item'
+hash = '5e68421a4b0f'
+not_a_rule = 'reason'
+text = '理由：生きている値が少しだけ残った値ファイルを、そのままにすると、値ファイルの数に上限がなくなる。値を、項目として新しい場所に書けば、古い参照は、最初に見つかる項目でなくなり、値ファイルを消せる。データファイルは、書き直さない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'list_item'
+hash = '6f4f36719bca'
+text = '書き直しは、消したデータが残る時間の上限（消したデータが残る時間）を守るためにある。範囲の削除を適用してから、書き直しを始める時間がたつと、書き直しの対象になる。急ぐ時間がたつと、併合より先に行う。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16455,15 +16806,15 @@ text = 'ステップは、次の順で、永続した状態を変える。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
-hash = 'adbe3ec96ceb'
-text = '新しいデータファイルと値ファイルを、一時の名前で書く。それぞれを、`fsync` する。'
+hash = 'aac616bd6bd5'
+text = '新しいデータファイルと値ファイルを、一時の名前で書く。書いている間、同期の間隔（決まった値）ごとに `fsync` する。書き終えたら、`fsync` する。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
-hash = '855acc23786e'
-text = 'それぞれの名前を、内容から決まる名前に変える。同じ名前のファイルがすでにある場合は、内容が同じなので、一時のファイルを消す。'
+hash = '2c0329c94612'
+text = 'それぞれの名前を、内容から決まる名前に変える。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16497,15 +16848,15 @@ text = 'ディレクトリを `fsync` する。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
-hash = '19d71c761707'
-text = 'メモリの上の状態を、新しいマニフェストの状態に切り替える。以後に作るスナップショットは、新しい状態を保持する。'
+hash = '21c20922aeb6'
+text = 'メモリの上の状態を、新しいマニフェストの状態に切り替える。フラッシュでは、memtable の並びも、同じ 1 回の切り替えで変える。以後に作るスナップショットは、新しい状態を保持する。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
-hash = '43fc78267ccb'
-text = '前の世代のマニフェストを消す。どのスナップショットも保持していないファイルを消す（ファイルを消す時点）。'
+hash = 'eb98cf53b2f9'
+text = '前の世代のマニフェストを消す。何も保持していないファイルを消す（ファイルを消す時点）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16513,6 +16864,20 @@ section = ['ストレージエンジン', 'ステップ', '入れ替えの手順
 kind = 'list_item'
 hash = 'ffa10c105ea0'
 text = '永続した状態が変わるのは、6 が終わった時点である。フラッシュの場合は、この時点で、memtable のバッチが永続する。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
+kind = 'list_item'
+hash = '2c6713c03a6b'
+text = '1 で、書いている間に `fsync` するのは、溜まった書き込みを OS がまとめて書き戻して、WAL の `fsync` を長く待たせるのを防ぐためである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
+kind = 'list_item'
+hash = 'aea91c3420e8'
+text = '2 で、同じ名前のファイルがすでにある場合は、DB の不具合である。データファイルと値ファイルは、性質に、世代を持つ。そのため、名前は、重ならない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16540,15 +16905,15 @@ text = 'どの手順で止まっても、ディスクは、前の世代か、次
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '0be9e5a38f2a'
-text = 'ステップの入力の大きさには、上限がある。'
+hash = 'eed27c0502c9'
+text = 'ステップが書くバイト数には、上限がある。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '1e3efee4cf7d'
-text = 'フラッシュの入力は、memtable 1 つである。'
+hash = 'f6bb4667601b'
+text = 'フラッシュが書くのは、memtable 1 つの分である。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16575,15 +16940,37 @@ text = '書き直しの入力は、ファイル 1 つである。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '4764fb6a1e42'
-text = 'ステップの出力の大きさは、入力の大きさを超えない。'
+hash = '72c569d9e6bb'
+text = 'ステップが書くバイト数は、入力のバイト数を超えない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = 'abb4ea295e42'
-text = 'ストレージエンジンが、ステップのために一時的に使うディスクの量は、出力の大きさである。その最悪の値は、決まった値にある。書き込みを断る閾値（ディスクの空きと書き込みの失敗）は、この値を使う。'
+hash = '6f78171b4e3e'
+text = 'ストレージエンジンが、ステップのために一時的に使うディスクの量は、ステップが書くバイト数である。エントリのバッチだけを持つ memtable については、その最悪の値は、決まった値にある。書き込みを断る閾値（ディスクの空きと書き込みの失敗）は、この値を使う。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'list_item'
+hash = '245d7b301c3b'
+text = '状態のすべてを 1 つのバッチで置き換える書き込みは、上限のない大きさの memtable を作る。スナップショットから状態を作るときの書き込みが、これに当たる（バックアップ・復旧・スナップショット統一）。そのフラッシュが書くバイト数は、状態の大きさである。フラッシュが書いたデータファイルは、他のファイルと重ならないので、併合は、それらを書き直さずに移す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'list_item'
+hash = 'a0ee552b19e3'
+text = '持ち主は、ステップを始める前に、ディスクの空きが、そのステップが書くバイト数の上限以上であることを確かめる。足りない場合は、そのステップを始めない。壊れた状態には、しない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'list_item'
+hash = '9bd17cf1604d'
+not_a_rule = 'reason'
+text = '理由：スナップショットと写しが保持するファイルは、空きを減らす。その量には、決まった上限がない。空きを確かめてから始めれば、ステップが、空きを使い切ることはない。フラッシュの分は、書き込みを断る閾値が見込む。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16617,15 +17004,15 @@ text = 'フラッシュを待つ memtable がある。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
 kind = 'list_item'
-hash = 'beaa9ed5b0dc'
-text = '次のステップの決め方の 1 から 4 に当てはまる。'
+hash = '90a483bb3d3b'
+text = '次のステップの決め方の 2 か 3 に当てはまる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
 kind = 'list_item'
-hash = 'd96fd91934ad'
-text = 'それ以外の場合は、持ち主は、ステップが書いたバイト数を、バックグラウンドの速さ（決まった値）で割った時間だけ、次のステップを待つ。待ちは、時計の抽象で行う。'
+hash = 'a8763c0f4438'
+text = 'それ以外の場合は、持ち主は、ステップが読んだバイト数と書いたバイト数の和を、バックグラウンドの速さ（決まった値）で割った時間だけ、次のステップを待つ。待ちは、時計の抽象で行う。`Write` と `Flush` は、この待ちを終わらせる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16653,6 +17040,13 @@ text = '起動は、次の順で行う。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
+hash = '8ddb290b3929'
+text = 'ストレージエンジンのディレクトリがなければ、作る。親のディレクトリを `fsync` する。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
 hash = 'fd6c1cd64621'
 text = 'ディレクトリの名前の一覧を読む。'
 
@@ -16660,8 +17054,8 @@ text = 'ディレクトリの名前の一覧を読む。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '84207358734f'
-text = '世代が最も大きいマニフェストを読む。チェックサムと、フォーマットの版を確かめる。'
+hash = 'e91cd196f56e'
+text = '世代が最も大きいマニフェストを読む。先頭の印と、フォーマットの版と、チェックサムを確かめる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16674,15 +17068,15 @@ text = 'マニフェストが名前を挙げるファイルが、すべてあり
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '6e4bd3c8cbd7'
-text = 'マニフェストが名前を挙げないファイルと、一時の領域のファイルを、すべて消す。'
+hash = '7ebe2a022039'
+text = 'マニフェストと、それが名前を挙げるファイルと、排他のためのファイルのほかを、すべて消す。一時の領域は、空にする。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '3c82a87adab1'
-text = '2 と 3 の検査を通らない場合は、データの破損である。前の世代のマニフェストへは、戻らない。'
+hash = 'fff2bb192201'
+text = '3 と 4 の検査を通らない場合は、データの破損である。前の世代のマニフェストへは、戻らない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16703,8 +17097,23 @@ text = '扱えるより新しいフォーマットの版を持つマニフェス
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '1c2bc8e51dd3'
-text = 'マニフェストがないディレクトリは、空の状態である。起動は、世代 1 の、空のマニフェストを書く。'
+hash = '776e40bb7d45'
+text = 'マニフェストがなく、データファイルも値ファイルもないディレクトリは、空の状態である。起動は、世代 1 の、空のマニフェストを書く。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = '1d0d431d5731'
+text = 'マニフェストがなく、データファイルか値ファイルがあるディレクトリは、データの破損である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = 'a5d96198d011'
+not_a_rule = 'reason'
+text = '理由：マニフェストを失ったディレクトリを、空の状態として開くと、起動が、残ったデータを、すべて消す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16746,6 +17155,21 @@ text = '読み取りが失敗した場合と、チェックサムが合わない
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
+hash = '845613d3c9e1'
+text = '壊れたことは、それを見つけた goroutine が、持ち主に、1 回だけ伝える。読み取りの goroutine が見つけた場合も、同じである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '失敗の扱い']
+kind = 'list_item'
+hash = 'bf1719f55f14'
+not_a_rule = 'reason'
+text = '理由：書き込みのないサーバーでも、読み取りが見つけた破損で、プロセスが止まる（不変条件の EL-3）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '失敗の扱い']
+kind = 'list_item'
 hash = '2cf542b32ea6'
 text = '壊れた状態では、すべての呼び出しが、最初の失敗のエラーを返す。待っていた `Write` と `Flush` も、そのエラーで戻る。'
 
@@ -16753,8 +17177,8 @@ text = '壊れた状態では、すべての呼び出しが、最初の失敗の
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
-hash = '7edc264f9faa'
-text = '壊れた状態では、ストレージエンジンは、ディスクに書かない。失敗した操作を、やり直さない。'
+hash = 'dbe63859c008'
+text = '壊れた状態では、ストレージエンジンは、ディスクに書かない。ファイルも、消さない。失敗した操作を、やり直さない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16789,50 +17213,64 @@ text = 'ストレージエンジンが、自分の不変条件の違反を見つ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '12bbb1b3220d'
-text = 'まだファイルに書いていないバッチの量 | 現役の memtable と、フラッシュを待つ memtable 1 つ | `Write` が、フラッシュが終わるまで待つ | `osmia_storage_write_buffer_bytes`'
+hash = 'ff5e1d340a67'
+text = 'まだファイルに書いていないバッチのメモリ | 現役の memtable と、フラッシュを待つ memtable 1 つ | `Write` が、フラッシュが終わるまで待つ | `osmia_storage_write_buffer_bytes`、`osmia_storage_write_stall_seconds_total`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = 'b2e8ec6bad6a'
-text = '1 つの memtable の範囲の削除の数 | 決まった値 | memtable を凍結する。フラッシュを待つ memtable があれば、`Write` が待つ | —'
+hash = '248c1d45cf0b'
+text = '1 つの memtable の範囲の削除の数 | 決まった値 | 次の `Write` の前に、memtable を凍結する | `osmia_storage_write_buffer_range_deletions`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '7ef937643ae7'
-text = 'レベル 0 のランの数 | 決まった値 | フラッシュより先に、レベル 0 を併合する | `osmia_storage_level0_runs`'
+hash = 'e358a94e6f96'
+text = 'レベル 0 のランの数 | 決まった値 | フラッシュが、レベル 0 の併合を待つ | `osmia_storage_level0_runs`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '36ff69880ad3'
-text = '1 つのデータファイルの区間の数 | 決まった値 | そのデータファイルを、先に書き直す | —'
+hash = '2b28e2ec10b9'
+text = '目標を超えたレベルの、超えた分 | レベル 0 のランの数の上限で抑える | レベル 0 の併合が、押し下げを待つ | `osmia_storage_merge_pending_bytes`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '6a0606489ae8'
-text = 'ステップが一時的に使うディスクの量 | 決まった値 | — | `osmia_storage_step_bytes_total`（`kind` は、ステップの種類）'
+hash = '842b800f09e9'
+text = '区間の数 | 決まった値 | 区間の最も多いデータファイルを、書き直す | `osmia_storage_slices`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = 'ac0a41970357'
-text = 'スナップショットが保持する memtable のメモリ | 決まった値 | 古いものから、一時の領域へ退避する | `osmia_storage_snapshot_pinned_bytes`（`kind` は `memory`）'
+hash = '8093edf5e570'
+text = 'マニフェストの大きさ | 区間の数と、値ファイルの数の上限で抑える | — | `osmia_storage_manifest_bytes`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = 'f1a1b0a80343'
-text = 'スナップショットが保持する、状態から外れたファイルと、退避のファイルの量 | スナップショットを保持している間のステップと書き込みの量 | — | `osmia_storage_snapshot_pinned_bytes`（`kind` は `disk`）'
+hash = 'd373e13e0dd8'
+text = 'ステップが書くバイト数 | 決まった値 | — | `osmia_storage_step_bytes_total`（`kind` は、ステップの種類）'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標']
+kind = 'table_row'
+hash = '3fda3d469cb5'
+text = 'スナップショットが保持する memtable のメモリ | 決まった値 | 古いものから、一時の領域へ退避する | `osmia_storage_pinned_bytes`（`kind` は `memory`）'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標']
+kind = 'table_row'
+hash = '2379fa6382a5'
+text = 'スナップショットと写しが保持する、状態から外れたファイルと、退避のファイルの量 | ディスクの空き | 持ち主が、空きの足りないステップを始めない | `osmia_storage_pinned_bytes`（`kind` は `disk`）'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16845,29 +17283,36 @@ text = 'ブロックのキャッシュ | 決まった値 | 使っていないブ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '88bf44fa8e50'
-text = '開いているファイルの数 | 決まった値 | 使っていないファイルを閉じる | —'
+hash = '7c40dfd15f6e'
+text = '開いているファイルの数 | 決まった値 | 使っていないファイルを閉じる。使っているファイルは、上限を超えても閉じない | `osmia_storage_open_files`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '060cd8d0154d'
-text = '範囲の削除を受けて、書き直しか削除を待つファイル | 消したデータが残る時間 | 急ぐ時間がたったら、他のステップより先に書き直す | `osmia_storage_deleted_data_oldest_age_seconds`、`osmia_storage_deleted_data_files`'
+hash = 'b427922afd8e'
+text = '範囲の削除を受けて、書き直しを待つファイル | 消したデータが残る時間 | 急ぐ時間がたったら、併合より先に書き直す | `osmia_storage_deleted_data_oldest_age_seconds`、`osmia_storage_deleted_data_files`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '400baaa7d79c'
-text = '値ファイルの、参照されていない値のバイト数の割合 | 半分 | 書き直す | `osmia_storage_value_garbage_bytes`'
+hash = '56581aac4948'
+text = '値ファイルの、参照されていない値のバイト数 | 値のバイト数の半分 | 書き直す | `osmia_storage_value_garbage_bytes`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '54fc173c9fc3'
-text = 'データファイルと値ファイルの数 | データの量を、ファイルの大きさで割った数 | — | `osmia_storage_files`（`kind` は `data` と `value`）'
+hash = '4dfca4fadd26'
+text = 'データファイルと値ファイルの数 | 下の説明 | — | `osmia_storage_files`（`kind` は `data` と `value`）'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標']
+kind = 'list_item'
+hash = '40d01d66a537'
+text = 'データファイルの数は、データの量を、データファイルの大きさの目標で割った数ほどである。値ファイルの数は、参照されている大きな値のバイト数を、分ける最小の量の半分で割った数を超えない。それより小さな値ファイルは、書き直しが、なくす。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16880,22 +17325,22 @@ text = 'メモリは、すべて、Go のランタイムのメモリの上限の
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'list_item'
-hash = '0e9fa1c42304'
-text = 'ブロックのキャッシュは、起動のときに確保する、ポインタを持たないバイト列である。ガベージコレクタは、その中をたどらない。'
+hash = '3aa1a40f77dc'
+text = 'ブロックのキャッシュは、ポインタを持たないバイト列である。ガベージコレクタは、その中をたどらない。キャッシュは、使う分だけを確保し、上限まで増える。開いたときに、上限の分を確保することは、しない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'list_item'
-hash = 'aa72c241c31b'
-text = '`Write` がフラッシュを待った回数と時間は、`osmia_storage_write_stalls_total` と `osmia_storage_write_stall_seconds_total` で分かる。'
+hash = 'bc52712c4aee'
+text = '上限の時間を過ぎても書き直しが終わっていないことは、`osmia_storage_deleted_data_oldest_age_seconds` で分かる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'table_row'
-hash = '48aaccd0231f'
-text = 'memtable の大きさ | 64 MiB'
+hash = '695c24989df5'
+text = 'memtable の大きさ | 16 MiB'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16929,8 +17374,8 @@ text = 'フィルタの大きさ | キー 1 つにつき 10 ビット'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'table_row'
-hash = 'ed4dea1abeda'
-text = '基底の大きさ | 256 MiB'
+hash = '1a0545fd4186'
+text = '基底の大きさ | 64 MiB'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16971,6 +17416,13 @@ text = '1 つのデータファイルの区間の数の上限 | 8'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'table_row'
+hash = 'a9ba8113f37b'
+text = '区間の総数の上限 | 100,000'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標', '決まった値']
+kind = 'table_row'
 hash = '3fee9167651f'
 text = '大きな値の閾値 | 16 KiB'
 
@@ -16985,6 +17437,20 @@ text = '分ける最小の量 | 8 MiB'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'table_row'
+hash = 'd4c4ec838fd1'
+text = '値ファイルの大きさの目標 | 64 MiB'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標', '決まった値']
+kind = 'table_row'
+hash = '7262b1e931ac'
+text = '値の塊の大きさ | 64 KiB'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標', '決まった値']
+kind = 'table_row'
 hash = '1c458ff3f9f8'
 text = '書き直しを始める時間 | 12 時間'
 
@@ -16994,6 +17460,13 @@ section = ['ストレージエンジン', '上限と監視指標', '決まった
 kind = 'table_row'
 hash = '86b4632d5ed4'
 text = '急ぐ時間 | 20 時間'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標', '決まった値']
+kind = 'table_row'
+hash = '7cac19780e11'
+text = '同期の間隔 | 4 MiB'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17027,8 +17500,8 @@ text = '開いているファイルの数の上限 | 1,024'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'table_row'
-hash = 'a045cd19ba78'
-text = 'ステップが一時的に使うディスクの量の最悪の値 | 1 GiB'
+hash = '2e3776cdb23b'
+text = 'ステップが書くバイト数の最悪の値 | 384 MiB'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17041,15 +17514,22 @@ text = 'これらは、決まった値である。設定項目にしない（上
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
-hash = 'd07e05ee364b'
-text = 'memtable は、1 つのバッチをまるごと持つ。エントリのバッチの大きさは、トランザクションの書き込みの上限を超えない。そのため、エントリのバッチだけを持つ memtable の量は、memtable の大きさに、その上限を足した量を超えない。'
+hash = '48dfd50e5755'
+text = 'エントリのバッチの大きさは、トランザクションの書き込みの上限を超えない。そのため、エントリのバッチだけを持つ memtable の量は、memtable の大きさに、その上限を足した量を超えない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
-hash = 'e28c90c67619'
-text = 'ステップが一時的に使うディスクの量の最悪の値は、レベル 0 の併合の入力の上限である。レベル 0 のラン 4 つ（それぞれ、多くても 128 MiB）と、基底のレベル（多くても、基底の大きさの 2 倍）の合計である。'
+hash = '6be1a45595f5'
+text = 'ステップが書くバイト数の最悪の値は、レベル 0 の併合の入力の上限である。レベル 0 のラン 4 つ（それぞれ、多くても、memtable の大きさにトランザクションの書き込みの上限を足した 80 MiB）と、基底のレベル（併合を始めるときは、目標以下なので、多くても基底の大きさ）の合計である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標', '決まった値']
+kind = 'list_item'
+hash = 'abdf2bebbf10'
+text = 'memtable の大きさは、Go のランタイムのメモリの上限が小さいマシンでも、書き込みのためのメモリが小さく収まるように決めている。基底の大きさは、memtable の大きさの 4 倍である。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17078,6 +17558,13 @@ section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = 'ba46b6fa86b1'
 text = 'ストレージエンジンは、今の永続した状態を保持する呼び出しを持つ。呼び出しは、マニフェストのバイト列と、ファイルの名前と大きさの一覧を返す。保持している間、それらのファイルは消えない。保持は、ステップを止めない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '永続した状態の写し']
+kind = 'list_item'
+hash = 'bec0f6d2a03f'
+text = '写しを保持している間は、その後に消したデータのファイルも、ディスクに残る。写しを保持できる時間の上限は、写しを使う仕組みが定める。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
