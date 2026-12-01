@@ -2,8 +2,9 @@ name: stress
 
 # The stress run looks for the failures that only some runs of a test show.
 # The checks of ci.yml run each test one time. This workflow runs each test
-# many times, with one CPU and with four, and in a random order. Most of its
-# parts have the race detector. No pull request waits for it.
+# many times, with one CPU and with four, and in a random order, until the
+# time of its part ends. Most of its parts have the race detector. No pull
+# request waits for it.
 #
 # A job that fails here found a defect, in the code or in a test. The output
 # of the job is an artifact of the run. The job report opens a bug issue for
@@ -31,7 +32,7 @@ jobs:
   stress:
     name: stress (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -72,38 +73,50 @@ jobs:
       - name: Run the tests many times
         run: |
           output="$RUNNER_TEMP/stress.txt"
-          # stress runs go test with the arguments, shows its output, and
-          # keeps it. -cpu 1,4 runs each test with one CPU and then with
-          # four, so a count of 50 is 100 runs of each test.
+          # stress runs go test with the arguments again and again through
+          # tools/stress, shows its output, and keeps it. Each run of go test
+          # is a pass. -cpu 1,4 runs each test with one CPU and then with
+          # four, so a pass with a count of 5 is 10 runs of each test in one
+          # process. stress starts a pass only while the longest pass so far
+          # fits in the budget, the first argument. So a package whose tests
+          # take longer gets fewer passes, not the timeout of go test. Each
+          # pass ends by the deadline, the second argument, and go test stops
+          # a test binary at most one minute after it. The deadlines leave
+          # that minute and the setup of the job within its timeout-minutes.
           stress() {
-            go test -cpu 1,4 -shuffle=on "$@" 2>&1 | tee -a "$output"
+            local budget=$1 deadline=$2
+            shift 2
+            go run ./tools/stress -budget "$budget" -deadline "$deadline" -- -cpu 1,4 -shuffle=on "$@" 2>&1 | tee -a "$output"
           }
           case "${{ matrix.part }}" in
             units)
               packages=$(go list -tags osmiatest ./... | grep -v -e '/tools/' -e '/test/conformance$' -e '/test/harness$' -e '/test/recovery$' -e '/internal/storage/kv$')
-              stress -race -count=50 -tags osmiatest $packages
-              # A test of this package that breaks a store keeps the memory of
-              # the store until the test binary ends. So the package runs
-              # fewer times, and alone.
-              stress -race -count=5 -tags osmiatest ./internal/storage/kv ;;
+              stress 10m 16m -race -count=5 -tags osmiatest $packages
+              # A test of this package that breaks a store leaves Pebble open
+              # until the test binary ends, with its memory and its
+              # goroutines, and some of them keep a CPU busy. Each run adds
+              # more, so each later run in the binary is slower. So a pass of
+              # the package has two runs, and the package runs alone.
+              stress 3m 9m -race -count=1 -tags osmiatest ./internal/storage/kv ;;
             recovery)
-              stress -race -count=5 -tags osmiatest ./test/recovery ;;
+              stress 12m 25m -race -count=5 -tags osmiatest ./test/recovery ;;
             harness-a)
-              stress -race -count=2 -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
+              stress 12m 25m -race -count=1 -tags osmiatest -run "$HARNESS_A" ./test/harness ;;
             harness-b)
-              stress -race -count=2 -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
+              stress 12m 25m -race -count=1 -tags osmiatest -skip "$HARNESS_A" ./test/harness ;;
             conformance-release)
-              stress -count=8 ./test/conformance ;;
+              stress 12m 25m -count=2 ./test/conformance ;;
             conformance-osmiatest)
-              stress -count=8 -tags osmiatest ./test/conformance ;;
+              stress 12m 25m -count=2 -tags osmiatest ./test/conformance ;;
             # With the race detector in the tests, the conformance tests build
             # osmia with the race detector too. So these two parts check the
             # server process, which no job of ci.yml does. A server with the
-            # race detector is slow, so they run the tests 2 times.
+            # race detector is slow, so a pass runs the tests 2 times, and
+            # these parts have a later deadline than the others.
             conformance-race-release)
-              stress -race -count=1 ./test/conformance ;;
+              stress 12m 35m -race -count=1 ./test/conformance ;;
             conformance-race-osmiatest)
-              stress -race -count=1 -tags osmiatest ./test/conformance ;;
+              stress 12m 35m -race -count=1 -tags osmiatest ./test/conformance ;;
             early-connection)
               # Every other conformance test waits for the line of
               # server_started before it connects, so it cannot see a server
@@ -156,16 +169,19 @@ jobs:
               next
             }
             { running = 0 }
-            # The line that ends the output of a package.
+            # The line that ends the output of a package. Each pass ends the
+            # output of each of its packages, so the failures of a test in
+            # all the passes add up.
             /^(ok|FAIL) *\t/ {
               if ($1 == "FAIL") {
                 named = 0
-                for (name in failures) { print name "\t" $2 "\t" failures[name]; named = 1 }
-                if (!named) print "-\t" $2 "\t1"
+                for (name in failures) { total[name "\t" $2] += failures[name]; named = 1 }
+                if (!named) total["-\t" $2]++
               }
               split("", failures)
               split("", timedOut)
             }
+            END { for (key in total) print key "\t" total[key] }
           ' "$RUNNER_TEMP/stress.txt" | sort > "$RUNNER_TEMP/failed-${{ matrix.part }}.tsv"
       - name: Keep the names of the tests that failed
         if: failure()
