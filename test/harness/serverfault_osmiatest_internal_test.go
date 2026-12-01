@@ -16,11 +16,14 @@ import (
 // operation of a checkpoint that it makes while the load runs, with the
 // small thresholds: at the write of the checkpoint file, and at the write of
 // the snapshot file of the WAL. It starts the server again, which
-// recovers, and the checks pass.
+// recovers, and the checks pass. The kill needs no batch after the workers
+// of the load, also when the harness sees the exit of the process only
+// after the workers end.
 func TestKillOfAServerInTheMiddleOfACheckpoint(t *testing.T) {
 	testKills(t, 20261201, []killCase{
 		{name: "at the checkpoint file", kill: serverKill{Checkpoint: 6}, scene: SceneKillInCheckpoint},
 		{name: "at the snapshot file of the WAL", kill: serverKill{Checkpoint: 11}, scene: SceneKillInCheckpoint},
+		{name: "at the snapshot file of the WAL, with the exit seen late", kill: serverKill{Checkpoint: 11}, scene: SceneKillInCheckpoint, lateExit: true},
 	})
 }
 
@@ -62,7 +65,7 @@ func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			res := runServerFaultLives(t, 5, c.lives)
+			res := runServerFaultLives(t, serverRun{seed: 5, lives: c.lives})
 			want := c.lives[0].want + c.lives[1].want
 			if res.Stop.Want != want || !res.Stop.Stopped {
 				t.Fatalf("the run kept the stop %+v, want a stop with %s", res.Stop, want)
@@ -103,7 +106,7 @@ func TestClockJumpsOfAServer(t *testing.T) {
 	if !slices.ContainsFunc(plan, func(j clockJump) bool { return j.By > 0 && j.By <= vfs.StallLimit/2 }) || !slices.ContainsFunc(plan, func(j clockJump) bool { return j.By <= -time.Second }) {
 		t.Fatalf("the plan %+v has no jump forward within half the limit of a stall, or no jump back by a second", plan)
 	}
-	res := runServerFaultLives(t, seed, []serverLife{{load: true, small: true, clock: plan}, {small: true}})
+	res := runServerFaultLives(t, serverRun{seed: seed, lives: []serverLife{{load: true, small: true, clock: plan}, {small: true}}})
 	if res.Scenes[SceneClockBack] == 0 {
 		t.Errorf("the run counted no scene %s", SceneClockBack)
 	}
