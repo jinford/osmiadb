@@ -38,8 +38,8 @@ func TestRendersTheListOfErrors(t *testing.T) {
 	for _, row := range []string{
 		"| `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |\n",
 		"| — | `UNAUTHENTICATED` | The authentication failed | Retries with a new token when the application gives a callback that gets a token |\n",
-		"| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors in running a statement |\n",
-		"| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory` | `SIZE_LIMIT_EXCEEDED` |\n",
+		"| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters |\n",
+		"| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `writes`, `read_record` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE` |\n",
 	} {
 		if !strings.Contains(doc, row) {
 			t.Errorf("%s has no row %q", reasonsDoc, row)
