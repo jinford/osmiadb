@@ -150,9 +150,12 @@ func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish fu
 		}
 		base, finish, keep = rec, fin, copyInto(rec, spec.KeepWAL)
 	}
-	injected := func() {
-		if err := os.WriteFile(spec.Injected, nil, 0o644); err != nil {
-			failChild(fmt.Errorf("tell the parent that a fault of the disk was injected: %w", err))
+	var injected func()
+	if spec.Injected != "" {
+		injected = func() {
+			if err := os.WriteFile(spec.Injected, nil, 0o644); err != nil {
+				failChild(fmt.Errorf("tell the parent that a fault of the disk was injected: %w", err))
+			}
 		}
 	}
 	disk, err := faultDisk(base, spec.Disk, injected)
