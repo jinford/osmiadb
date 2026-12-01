@@ -80,8 +80,10 @@ type faultPoint struct {
 
 // The state of the ports. mu guards all of it.
 var (
-	mu      sync.Mutex
-	faults  = map[faultPoint]bool{}
+	mu     sync.Mutex
+	faults = map[faultPoint]bool{}
+	// stalled counts the goroutines that wait in Stall at each point.
+	stalled = map[faultPoint]int{}
 	scenes  = map[string]uint64{}
 	defects = map[string]bool{}
 	// smallThresholds reports that the test turned on the small
@@ -92,7 +94,8 @@ var (
 	// one control connection, so serve sets it to false when it starts.
 	released bool
 	// changed wakes the stalls when a fault changes, or when the control
-	// connection ends.
+	// connection ends. It also wakes the stalled requests when a stall
+	// begins.
 	changed = sync.NewCond(&mu)
 )
 
@@ -143,11 +146,18 @@ func Fault(kind FaultKind, name string) bool {
 // when name is not a fault of the kind in the list of names.
 func Stall(kind FaultKind, name string) {
 	mustName(faultPorts[kind], "the "+string(kind)+" fault", name)
+	p := faultPoint{kind, name}
 	mu.Lock()
 	defer mu.Unlock()
-	for faults[faultPoint{kind, name}] && !released {
+	if !faults[p] || released {
+		return
+	}
+	stalled[p]++
+	changed.Broadcast()
+	for faults[p] && !released {
 		changed.Wait()
 	}
+	stalled[p]--
 }
 
 // Scene adds one to the counter of the scene name. It panics when name is
@@ -303,6 +313,24 @@ func handle(b []byte, resume func()) response {
 		defer mu.Unlock()
 		defects[req.Name] = req.On
 		return response{}
+	case "stalled":
+		if !slices.Contains(faultKinds, req.Kind) {
+			return response{Error: fmt.Sprintf("unknown fault kind %q; the kinds are %s", req.Kind, kindList())}
+		}
+		if req.Name == "" {
+			return response{Error: "the stalled request has no name"}
+		}
+		if err := checkName(faultPorts[req.Kind], "the "+string(req.Kind)+" fault", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
+		p := faultPoint{req.Kind, req.Name}
+		mu.Lock()
+		defer mu.Unlock()
+		for stalled[p] == 0 {
+			changed.Wait()
+		}
+		n := uint64(stalled[p])
+		return response{Count: &n}
 	case "scene":
 		if req.Name == "" {
 			return response{Error: "the scene request has no name"}
@@ -323,7 +351,7 @@ func handle(b []byte, resume func()) response {
 		resume()
 		return response{}
 	default:
-		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, defect, scene, threshold, resume", req.Op)}
+		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, stalled, defect, scene, threshold, resume", req.Op)}
 	}
 }
 

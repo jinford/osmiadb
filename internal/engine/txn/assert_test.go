@@ -52,7 +52,7 @@ func TestAnAssertionChecksTheCountOfItsStatement(t *testing.T) {
 // commits nothing, and ExecuteTx returns the error of fit.
 func TestAFailedFitCommitsNothing(t *testing.T) {
 	e := newEnv(t, true)
-	l := e.start(t, &fixedClock{t0}, nil)
+	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT))
 	before := e.log.CommittedLSN()
 	refused := dberr.New(reasons.SizeLimitExceeded, "the response is too large")
@@ -78,7 +78,7 @@ func TestAFailedFitCommitsNothing(t *testing.T) {
 // of the statement in its batch. An error of fit has no index.
 func TestTheErrorOfAStatementHasItsIndex(t *testing.T) {
 	e := newEnv(t, true)
-	l := e.start(t, &fixedClock{t0}, nil)
+	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT))
 	failing := Step{SQL: "SELECT * FROM t", Assert: Assertion{CountEq, 1}}
 	for _, c := range []struct {
