@@ -53,6 +53,9 @@ type pebbleStore struct {
 
 	// wake wakes the goroutine that compacts the deleted ranges.
 	wake chan struct{}
+	// fileDeleted wakes that goroutine when Pebble deleted a file of its
+	// tables, while it waits for the deletions at its hold.
+	fileDeleted chan struct{}
 	// cancelReclaim ends that goroutine, which closes reclaimed when it
 	// returns.
 	cancelReclaim context.CancelFunc
@@ -97,6 +100,13 @@ func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 	// flushes is the number of the flushes that the store asked for that
 	// run. A flush that begins while none runs is a flush of a full memtable.
 	flushes := new(atomic.Int32)
+	fileDeleted := make(chan struct{}, 1)
+	signalDeleted := func() {
+		select {
+		case fileDeleted <- struct{}{}:
+		default:
+		}
+	}
 	opts := &pebble.Options{
 		FS:                 pebbleFS{fs: fsys, g: g},
 		DisableWAL:         true,
@@ -109,6 +119,8 @@ func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 					testport.Scene(sceneMemTableFlushed)
 				}
 			},
+			TableDeleted:    func(pebble.TableDeleteInfo) { signalDeleted() },
+			BlobFileDeleted: func(pebble.BlobFileDeleteInfo) { signalDeleted() },
 			BackgroundError: func(err error) {
 				g.fail(fmt.Errorf("the key-value store in %s failed to write its data in the background: %w", dir, err))
 			},
@@ -141,7 +153,7 @@ func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 			ctx, cancel := context.WithCancel(context.Background())
 			s := &pebbleStore{
 				db: res.db, dir: dir, g: g, flushes: flushes, views: map[*pebbleView]struct{}{},
-				wake: make(chan struct{}, 1), cancelReclaim: cancel, reclaimed: make(chan struct{}),
+				wake: make(chan struct{}, 1), fileDeleted: fileDeleted, cancelReclaim: cancel, reclaimed: make(chan struct{}),
 			}
 			go s.reclaim(ctx)
 			return s, nil

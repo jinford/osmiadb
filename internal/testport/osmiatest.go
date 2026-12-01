@@ -262,6 +262,34 @@ func SetDefect(name string, on bool) {
 	defects[name] = on
 }
 
+// SetFault turns the fault of the kind at the point name on or off, as the
+// fault request does. It is for a test that runs the code of the DB in its
+// own process, and so has no control connection. It panics when name is not
+// a fault of the kind in the list of names, or when it is the clock of the
+// operating system, which only the clock request sets.
+func SetFault(kind FaultKind, name string, on bool) {
+	mustName(faultPorts[kind], "the "+string(kind)+" fault", name)
+	if kind == Clock && name == osClockName {
+		panic(clockByRequest)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	faults[faultPoint{kind, name}] = on
+	changed.Broadcast()
+}
+
+// Stalled returns the number of the goroutines that stall at the fault of
+// the kind at the point name now. Unlike the stalled request, it does not
+// wait for one. It is for a test that runs the code of the DB in its own
+// process. It panics when name is not a fault of the kind in the list of
+// names.
+func Stalled(kind FaultKind, name string) int {
+	mustName(faultPorts[kind], "the "+string(kind)+" fault", name)
+	mu.Lock()
+	defer mu.Unlock()
+	return stalled[faultPoint{kind, name}]
+}
+
 // Start opens the control connection when the environment variable that
 // ControlEnv names is set. It connects to the Unix domain socket at that path,
 // and returns after the test sends the resume request. It returns an error
