@@ -4350,7 +4350,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '3aaefad91167'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself']
 text = '止まった時点で進行中のリクエストは、接続が切れて終わる。コミットを送った後だった場合は、結果が分からない。公式 SDK は、冪等キーで結果を確かめてから、やり直す（冪等キー）。'
 
 [[item]]
