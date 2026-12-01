@@ -2,7 +2,11 @@ package kv
 
 import (
 	"errors"
+	"io"
+	"io/fs"
 	"testing"
+
+	"github.com/osmiadb/osmia/internal/diskerr"
 )
 
 // TestTheGuardTellsTheOwnerOfTheFirstBreak breaks a guard two times. The
@@ -53,4 +57,29 @@ func TestTheGuardTellsNoOwnerOfABreakBeforeItListens(t *testing.T) {
 		t.Error("listen reported no break of a guard that broke")
 	}
 	g.fail(errors.New("the second failure"))
+}
+
+// TestTheGuardGivesBackTheReadsThatPebbleHandles checks the reads that the
+// guard gives back to Pebble at once: a read with no error, the end of a
+// file, a file that does not exist, a failed read before the break, with the
+// mark of corrupted data, and a failed read after the break while Pebble
+// closes. Only a failed read after the break while the Store is open waits.
+func TestTheGuardGivesBackTheReadsThatPebbleHandles(t *testing.T) {
+	failure := errors.New("the disk failed a read")
+	g := newGuard("kv")
+	for _, err := range []error{nil, io.EOF, fs.ErrNotExist} {
+		if got := g.read(err); !errors.Is(got, err) || errors.Is(got, diskerr.ErrDataCorrupted) {
+			t.Errorf("read of %v returned %v, want it with no mark of corrupted data", err, got)
+		}
+	}
+	if got := g.read(failure); !errors.Is(got, failure) || !errors.Is(got, diskerr.ErrDataCorrupted) {
+		t.Errorf("a failed read before the break returned %v, want %v with the mark of corrupted data", got, failure)
+	}
+	if !g.close() {
+		t.Fatal("close of a guard that did not break reported false")
+	}
+	g.fail(errors.New("a job of Pebble failed while Pebble closes"))
+	if got := g.read(failure); !errors.Is(got, failure) || !errors.Is(got, diskerr.ErrDataCorrupted) {
+		t.Errorf("a failed read after the break while Pebble closes returned %v, want %v with the mark of corrupted data", got, failure)
+	}
 }
