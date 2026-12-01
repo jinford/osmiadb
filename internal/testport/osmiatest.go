@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/testports"
 )
@@ -101,6 +102,70 @@ var (
 	// begins.
 	changed = sync.NewCond(&mu)
 )
+
+// osClockName is the name of the clock fault that the clock request takes:
+// the clock of the operating system, as the process reads it.
+const osClockName = "os_clock"
+
+// The clock of the operating system, as the process reads it through
+// OSClock. clockMu guards it. clockStopped is false until the first clock
+// request. After it, the clock stands still at clockAt.
+var (
+	clockMu      sync.Mutex
+	clockStopped bool
+	clockAt      time.Time
+)
+
+// OSClock returns the time of the clock of the operating system, as the
+// process sees it. now is the time that the operating system gives. Until
+// the test sends the first clock request, OSClock returns now. After it,
+// OSClock returns the time at which the clock requests put the clock.
+func OSClock(now time.Time) time.Time {
+	clockMu.Lock()
+	defer clockMu.Unlock()
+	if !clockStopped {
+		return now
+	}
+	return clockAt
+}
+
+// moveClock stops the clock of the operating system at the time set, or
+// advances it by the duration advance, and returns its time after the move.
+// The request gives exactly one of set and advance. Only a clock that a set
+// stopped can advance, so the test always knows the time of the clock.
+// advance must be positive, because an advance moves the clock forward. set
+// can be before the time of the clock.
+func moveClock(set, advance string) (time.Time, error) {
+	switch {
+	case set != "" && advance != "":
+		return time.Time{}, errors.New("the clock request has both set and advance; it takes one of them")
+	case set != "":
+		t, err := time.Parse(time.RFC3339Nano, set)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("the time %q of the clock request is not an RFC 3339 time: %w", set, err)
+		}
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		clockStopped, clockAt = true, t
+		return clockAt, nil
+	case advance != "":
+		d, err := time.ParseDuration(advance)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("the duration %q of the clock request is not a duration: %w", advance, err)
+		}
+		if d <= 0 {
+			return time.Time{}, fmt.Errorf("the clock request advances the clock by %s; an advance moves the clock forward, so it is positive", d)
+		}
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		if !clockStopped {
+			return time.Time{}, fmt.Errorf("the clock request advances the clock by %s before a clock request set it; set the clock first", d)
+		}
+		clockAt = clockAt.Add(d)
+		return clockAt, nil
+	}
+	return time.Time{}, errors.New("the clock request has neither set nor advance; it takes one of them")
+}
 
 // Threshold returns small when the test has turned on the small thresholds,
 // and release otherwise. The code of the DB calls it for an internal size
@@ -276,6 +341,9 @@ type request struct {
 	Kind FaultKind `json:"kind"`
 	Name string    `json:"name"`
 	On   bool      `json:"on"`
+	// Set and Advance are the time and the duration of the clock request.
+	Set     string `json:"set"`
+	Advance string `json:"advance"`
 }
 
 // response is the answer to one request.
@@ -283,7 +351,9 @@ type response struct {
 	Ports      []string    `json:"ports,omitempty"`
 	FaultKinds []FaultKind `json:"fault_kinds,omitempty"`
 	Count      *uint64     `json:"count,omitempty"`
-	Error      string      `json:"error,omitempty"`
+	// Now is the time of the clock after the clock request, in RFC 3339.
+	Now   string `json:"now,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // handle runs the request in the line b, and returns the response.
@@ -304,6 +374,9 @@ func handle(b []byte, resume func()) response {
 		}
 		if err := checkName(faultPorts[req.Kind], "the "+string(req.Kind)+" fault", req.Name); err != nil {
 			return response{Error: err.Error()}
+		}
+		if req.Kind == Clock && req.Name == osClockName {
+			return response{Error: clockByRequest}
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -330,6 +403,9 @@ func handle(b []byte, resume func()) response {
 		}
 		if err := checkName(faultPorts[req.Kind], "the "+string(req.Kind)+" fault", req.Name); err != nil {
 			return response{Error: err.Error()}
+		}
+		if req.Kind == Clock && req.Name == osClockName {
+			return response{Error: clockByRequest}
 		}
 		p := faultPoint{req.Kind, req.Name}
 		mu.Lock()
@@ -376,13 +452,32 @@ func handle(b []byte, resume func()) response {
 		defer mu.Unlock()
 		smallThresholds = req.On
 		return response{}
+	case "clock":
+		if req.Name == "" {
+			return response{Error: "the clock request has no name"}
+		}
+		if err := checkName(testports.PortClockFault, "the clock fault", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
+		if req.Name != osClockName {
+			return response{Error: fmt.Sprintf("the clock request takes the clock fault %s; the fault request turns on the clock fault %q", osClockName, req.Name)}
+		}
+		now, err := moveClock(req.Set, req.Advance)
+		if err != nil {
+			return response{Error: err.Error()}
+		}
+		return response{Now: now.Format(time.RFC3339Nano)}
 	case "resume":
 		resume()
 		return response{}
 	default:
-		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, stalled, pass, defect, scene, threshold, resume", req.Op)}
+		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, stalled, pass, defect, scene, threshold, clock, resume", req.Op)}
 	}
 }
+
+// clockByRequest is the error of a fault request or a stalled request for
+// the clock of the operating system, which only the clock request moves.
+const clockByRequest = "the clock fault " + osClockName + " moves with the clock request; the fault request and the stalled request do not take it"
 
 // kindList returns the kinds of faults, separated by commas.
 func kindList() string {

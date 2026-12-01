@@ -19,6 +19,7 @@ import (
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Deps is what the server needs from the process.
@@ -29,6 +30,9 @@ type Deps struct {
 	// Halt stops the process when the server finds a case where it stops
 	// itself.
 	Halt *halt.Halter
+	// Disk is the disk that holds the data directory. nil is the disk of
+	// the operating system.
+	Disk vfs.FS
 }
 
 // StartupError reports that the server did not start.
@@ -70,7 +74,7 @@ func Run(ctx context.Context, d Deps) error {
 	served := make(chan error, 1)
 	go func() { served <- hs.Serve(ln) }()
 	stallStartup()
-	fsys := disk(d.Halt)
+	fsys := disk(d.Disk, d.Halt)
 	// The storage writes nothing after Run returns.
 	defer fsys.Close()
 	store, err := openStorage(ctx, fsys, d.Config, d.Halt)

@@ -7,6 +7,8 @@ import (
 	"math"
 	"sync"
 	"time"
+
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // Clock gives the current time.
@@ -14,11 +16,12 @@ type Clock interface {
 	Now() time.Time
 }
 
-// Real is the clock of the operating system.
+// Real is the clock of the operating system. In the test-only build, a test
+// can stop it at a time and advance it through the control connection.
 type Real struct{}
 
 // Now returns the current time of the operating system.
-func (Real) Now() time.Time { return time.Now() }
+func (Real) Now() time.Time { return testport.OSClock(time.Now()) }
 
 // Virtual is a clock that a test can advance. Its time is the time of a base
 // clock plus the total of the advances. It starts at the time of the base

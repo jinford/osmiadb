@@ -166,8 +166,8 @@ func TestADropDoesNotCountTheRowsThatItDeletes(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			got := cl.executeTx(t, sqlBatch(createWide(), insertWide(over)))
-			if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1"}) {
-				t.Fatalf("a batch that creates a table and writes more than the limit = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE at the step 1", got)
+			if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1", "limit": "writes"}) {
+				t.Fatalf("a batch that creates a table and writes more than the limit = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and limit=writes at the step 1", got)
 			}
 			cl.batch(t, sqlStep("CREATE TABLE keys (k STRING, PRIMARY KEY (k))"))
 			for _, req := range requests {

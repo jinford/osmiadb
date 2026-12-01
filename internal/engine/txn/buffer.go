@@ -56,7 +56,8 @@ func (b *buffer) tooLarge() error {
 	if b.size <= maxWriteBytes {
 		return nil
 	}
-	return dberr.New(reasons.TxTooLarge, fmt.Sprintf("the writes of the transaction reached %d bytes, over the limit of %d bytes", b.size, maxWriteBytes))
+	return dberr.New(reasons.TxTooLarge, fmt.Sprintf("the writes of the transaction reached %d bytes, over the limit of %d bytes", b.size, maxWriteBytes),
+		dberr.Field(reasons.MetadataLimit, "writes"))
 }
 
 // get returns the last write at key, and false when the transaction did not

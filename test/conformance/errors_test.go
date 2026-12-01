@@ -337,8 +337,7 @@ func startControlled(t *testing.T, args []string) (*process, func(req string)) {
 }
 
 // startAsked starts the test-only osmia binary as startControlled does. Its
-// function that sends a request on the control connection also returns the
-// response.
+// function also returns the response to the request.
 func startAsked(t *testing.T, args []string) (*process, func(req string) map[string]any) {
 	t.Helper()
 	ln, path := listenControl(t)
@@ -350,7 +349,7 @@ func startAsked(t *testing.T, args []string) (*process, func(req string) map[str
 		}
 	})
 	r := bufio.NewScanner(conn)
-	ask := func(req string) map[string]any {
+	control := func(req string) map[string]any {
 		t.Helper()
 		if _, err := conn.Write([]byte(req + "\n")); err != nil {
 			t.Fatalf("send %s: %v", req, err)
@@ -367,5 +366,5 @@ func startAsked(t *testing.T, args []string) (*process, func(req string) map[str
 		}
 		return resp
 	}
-	return p, ask
+	return p, control
 }

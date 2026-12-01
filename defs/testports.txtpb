@@ -22,6 +22,11 @@ names {
   description: "The limit of a write or a sync on the disk passes at once"
 }
 names {
+  name: "os_clock"
+  port: PORT_CLOCK_FAULT
+  description: "The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it"
+}
+names {
   name: "stall"
   port: PORT_DISK_FAULT
   description: "Each sync on the disk blocks for ever, as on a disk that stalls"

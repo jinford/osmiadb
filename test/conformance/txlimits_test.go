@@ -116,10 +116,10 @@ func idsOfSize(t *testing.T, prefix string, n int, size func(id string) int) []s
 }
 
 // A batch whose writes have exactly 64 MiB commits. A batch whose writes
-// have one byte more fails with TX_TOO_LARGE. Each write of a row counts the
-// bytes of its key and of its value, and each delete of a row counts the
-// bytes of its key. Each batch deletes rows of some KiB, and inserts rows up
-// to its size.
+// have one byte more fails with TX_TOO_LARGE and limit=writes. Each write of
+// a row counts the bytes of its key and of its value, and each delete of a
+// row counts the bytes of its key. Each batch deletes rows of some KiB, and
+// inserts rows up to its size.
 func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -165,9 +165,10 @@ func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 					t.Logf("covers limit/at トランザクションの書き込み（索引への書き込みを含む）")
 					continue
 				}
-				if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1"}) {
-					t.Fatalf("a batch whose writes have %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE at the step 1", maxTxWriteBytes+1, got)
+				if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1", "limit": "writes"}) {
+					t.Fatalf("a batch whose writes have %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and limit=writes at the step 1", maxTxWriteBytes+1, got)
 				}
+				t.Logf("covers metadata_value limit=writes")
 				t.Logf("covers limit/over トランザクションの書き込み（索引への書き込みを含む）")
 				t.Logf("covers reason TX_TOO_LARGE")
 			}
@@ -190,7 +191,8 @@ func insertWide(ids []string) string {
 }
 
 // A batch whose record of the reads has exactly 4 MiB commits. A batch
-// whose record has one byte more fails with TX_TOO_LARGE. The record counts
+// whose record has one byte more fails with TX_TOO_LARGE and
+// limit=read_record. The record counts
 // the two keys at the ends of the range that a SELECT scans, and the key
 // that each row of an INSERT reads as absent. The reads of keys next to
 // each other stay reads of one key each, and do not become one range.
@@ -233,9 +235,10 @@ func TestTheRecordOfTheReadsOfATransactionHasALimit(t *testing.T) {
 					t.Logf("covers limit/at トランザクションが読んだ範囲の記録")
 					continue
 				}
-				if last := fmt.Sprint(len(req.GetStatements()) - 1); got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": last}) {
-					t.Fatalf("a batch whose record of the reads has %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE at the step %s, the last", maxTxReadBytes+1, got, last)
+				if last := fmt.Sprint(len(req.GetStatements()) - 1); got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": last, "limit": "read_record"}) {
+					t.Fatalf("a batch whose record of the reads has %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and limit=read_record at the step %s, the last", maxTxReadBytes+1, got, last)
 				}
+				t.Logf("covers metadata_value limit=read_record")
 				t.Logf("covers limit/over トランザクションが読んだ範囲の記録")
 				t.Logf("covers reason TX_TOO_LARGE")
 			}

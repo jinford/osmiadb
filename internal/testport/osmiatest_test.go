@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/testports"
 	"github.com/osmiadb/osmia/internal/leakcheck"
@@ -59,6 +60,11 @@ func stateLeft() string {
 	if smallThresholds {
 		left = append(left, "the small thresholds are on")
 	}
+	clockMu.Lock()
+	defer clockMu.Unlock()
+	if clockStopped {
+		left = append(left, "the clock is stopped at "+clockAt.String())
+	}
 	slices.Sort(left)
 	return strings.Join(left, "; ")
 }
@@ -71,10 +77,16 @@ func keepState(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	f, s, d, small := maps.Clone(faults), maps.Clone(scenes), maps.Clone(defects), smallThresholds
+	clockMu.Lock()
+	defer clockMu.Unlock()
+	stopped, at := clockStopped, clockAt
 	t.Cleanup(func() {
 		mu.Lock()
 		defer mu.Unlock()
 		faults, scenes, defects, smallThresholds = f, s, d, small
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		clockStopped, clockAt = stopped, at
 	})
 }
 
@@ -271,7 +283,8 @@ func TestTheProcessResumesOnlyAfterTheAnswerToResume(t *testing.T) {
 }
 
 func TestBadRequestsGetAnError(t *testing.T) {
-	useNames(t, map[string]testports.Port{"slow": testports.PortClockFault, "skip": testports.PortDefect, "split": testports.PortScene})
+	keepState(t)
+	useNames(t, map[string]testports.Port{"slow": testports.PortClockFault, osClockName: testports.PortClockFault, "skip": testports.PortDefect, "split": testports.PortScene})
 	for _, req := range []string{
 		`not json`,
 		`{"op":"ports","extra":1}`,
@@ -296,10 +309,59 @@ func TestBadRequestsGetAnError(t *testing.T) {
 		`{"op":"stalled","kind":"clock"}`,
 		`{"op":"stalled","kind":"clock","name":"sloow"}`,
 		`{"op":"stalled","kind":"disk","name":"slow"}`,
+		`{"op":"clock","set":"2100-01-01T00:00:00Z"}`,
+		`{"op":"clock","name":"os_clcok","set":"2100-01-01T00:00:00Z"}`,
+		`{"op":"clock","name":"slow","set":"2100-01-01T00:00:00Z"}`,
+		`{"op":"clock","name":"skip","set":"2100-01-01T00:00:00Z"}`,
+		`{"op":"clock","name":"os_clock"}`,
+		`{"op":"clock","name":"os_clock","set":"2100-01-01T00:00:00Z","advance":"1s"}`,
+		`{"op":"clock","name":"os_clock","set":"2100-01-01 00:00:00"}`,
+		`{"op":"clock","name":"os_clock","advance":"5 minutes"}`,
+		`{"op":"clock","name":"os_clock","advance":"0s"}`,
+		`{"op":"clock","name":"os_clock","advance":"-1s"}`,
+		`{"op":"clock","name":"os_clock","advance":"1s"}`,
+		`{"op":"fault","kind":"clock","name":"os_clock","on":true}`,
+		`{"op":"stalled","kind":"clock","name":"os_clock"}`,
 	} {
 		resp := handle([]byte(req), func() { t.Errorf("%s resumed the process", req) })
 		if resp.Error == "" {
 			t.Errorf("%s got no error", req)
+		}
+	}
+	if left := stateLeft(); left != "" {
+		t.Errorf("the bad requests changed the state of the ports: %s", left)
+	}
+}
+
+// The first clock request sets the clock of the operating system, as the
+// process reads it, and stops it. Then the clock stands still, and moves
+// only to the time that a request sets, or forward by the duration that a
+// request advances it.
+func TestClockRequestsStopAndMoveTheClock(t *testing.T) {
+	keepState(t)
+	useNames(t, map[string]testports.Port{osClockName: testports.PortClockFault})
+	// now stands for the time that the operating system gives.
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if got := OSClock(now); !got.Equal(now) {
+		t.Fatalf("OSClock before the first clock request = %s, want the time of the operating system %s", got, now)
+	}
+	steps := []struct {
+		req  string
+		want time.Time
+	}{
+		{`{"op":"clock","name":"os_clock","set":"2100-01-01T00:00:00Z"}`, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{`{"op":"clock","name":"os_clock","advance":"5m0.000000001s"}`, time.Date(2100, 1, 1, 0, 5, 0, 1, time.UTC)},
+		{`{"op":"clock","name":"os_clock","set":"2099-12-31T23:00:00Z"}`, time.Date(2099, 12, 31, 23, 0, 0, 0, time.UTC)},
+		{`{"op":"clock","name":"os_clock","advance":"1h"}`, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for _, s := range steps {
+		resp := handle([]byte(s.req), func() { t.Errorf("%s resumed the process", s.req) })
+		if resp.Error != "" || resp.Now != s.want.Format(time.RFC3339Nano) {
+			t.Fatalf("%s got %+v, want the time %s", s.req, resp, s.want.Format(time.RFC3339Nano))
+		}
+		now = now.Add(time.Hour)
+		if got := OSClock(now); !got.Equal(s.want) {
+			t.Fatalf("OSClock an hour after %s = %s, want the clock to stand still at %s", s.req, got, s.want)
 		}
 	}
 }

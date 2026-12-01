@@ -64,8 +64,8 @@ func TestStorageCloseFailsWhenTheCheckpointFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the storage a third time: %v", err)
 	}
-	if s.start != n {
-		t.Errorf("the storage starts at LSN %d, want the checkpoint at LSN %d", s.start, n)
+	if s.saved != n {
+		t.Errorf("the storage starts at LSN %d, want the checkpoint at LSN %d", s.saved, n)
 	}
 	if err := s.close(true); err != nil {
 		t.Fatalf("close the storage a third time: %v", err)
@@ -147,5 +147,59 @@ func TestStorageStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	}
 	if n := failed.Load(); n != 1 {
 		t.Errorf("the disk failed %d writes, want 1: the layer tried the failed write again", n)
+	}
+}
+
+// A checkpoint while the storage runs that cannot be made durable stops the
+// process with write_failed, and failed receives the error of the stop. The
+// WAL keeps the entries, and the next storage applies them again.
+func TestStorageStopsWhenACheckpointWhileItRunsFails(t *testing.T) {
+	errDisk := errors.New("the disk failed")
+	h, buf, codes := testHalter()
+	dir := filepath.Join(t.TempDir(), "data")
+	checkpointFile := filepath.Join(dir, stateDir, "checkpoint.meta.tmp")
+	var failing atomic.Bool
+	fsys := vfs.NewFault(vfs.OS{}, func(class vfs.Class, path string) error {
+		if failing.Load() && class == vfs.ClassSync && path == checkpointFile {
+			return errDisk
+		}
+		return nil
+	})
+	entries, size := sizedEntries(t, 4)
+	s, err := openSized(t.Context(), fsys, config.Config{DataDir: dir}, h, sizes{checkpoint: 4 * size})
+	if err != nil {
+		t.Fatalf("open the storage: %v", err)
+	}
+	failing.Store(true)
+	applyEach(t, s, entries)
+	stopErr := <-s.failed
+	if !errors.Is(stopErr, errDisk) || !errors.Is(stopErr, diskerr.ErrWriteFailed) {
+		t.Errorf("failed received %v, want an error with %v and %v", stopErr, errDisk, diskerr.ErrWriteFailed)
+	}
+	if got := *codes; len(got) != 1 || got[0] != 1 {
+		t.Errorf("the exit codes are %v, want [1]", got)
+	}
+	if !strings.Contains(buf.String(), `"event":"write_failed"`) {
+		t.Errorf("the stop wrote %q, want a line of write_failed", buf.String())
+	}
+	if err := s.close(true); !errors.Is(err, errDisk) {
+		t.Errorf("close after the stop = %v, want an error with %v", err, errDisk)
+	}
+
+	failing.Store(false)
+	s, err = openSized(t.Context(), fsys, config.Config{DataDir: dir}, h, sizes{checkpoint: 4 * size})
+	if err != nil {
+		t.Fatalf("open the storage again: %v", err)
+	}
+	<-s.machine.Views().Wait(s.log.CommittedLSN())
+	got, err := s.machine.Digest()
+	if err != nil {
+		t.Fatalf("digest of the state: %v", err)
+	}
+	if want := digestOf(t, entries); got != want {
+		t.Errorf("the state after the restart has the digest %s, want %s", got, want)
+	}
+	if err := s.close(true); err != nil {
+		t.Fatalf("close the storage again: %v", err)
 	}
 }
