@@ -335,7 +335,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '5c7bdc3bc40d'
-later = 24
+later = 25
 text = '`reason` と `metadata` の項目は、利用者がプログラムで分岐に使える。追加はするが、意味の変更、削除、分割はしない（互換性）。`message` は人が読むための文であり、変わることがある。'
 
 [[item]]
@@ -359,7 +359,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'ab5e92ed8178'
-later = 7
+later = 8
 text = '各仕様書が「持たない」と定めた構文、型、関数を文に書いた場合は、`SQL_SYNTAX` を返す。文法にないためである。仕様書にない型の名前と、関数の名前を書いた場合も、同じである。別の `reason` を返す場合は、その場所に書く。'
 
 [[item]]
@@ -535,7 +535,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '38231e749b11'
-later = 5
+later = 6
 text = '対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。'
 
 [[item]]
@@ -591,7 +591,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '626f711e965d'
-later = 25
+later = 26
 text = '公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。'
 
 [[item]]
@@ -722,7 +722,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'a129ebc02f39'
-later = 7
+later = 8
 text = 'クライアント要求を受け、SQL 内の非決定要素（`NOW()`、`uuidv7()`、`uuidv4()` など）を確定値へ解決する。'
 
 [[item]]
@@ -730,7 +730,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '2a2b390c529d'
-later = 9
+later = 10
 text = '自動採番の値、`event_id`・`emitted_at`、リース期限切れ、時刻指定イベントの可視化、cron による合図の発行といった時間駆動の遷移も、すべてリーダー側で確定エントリ（leader entry）として生成する。'
 
 [[item]]
@@ -738,7 +738,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'e6305c47b16f'
-later = 24
+later = 25
 text = 'フォーマットの切り替えとデータの移行も、リーダーが確定エントリとして生成する（アップグレード）。'
 
 [[item]]
@@ -754,7 +754,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '038484a26206'
-later = 26
+later = 27
 text = 'リーダーは、エントリを、Log Layer へ 1 回だけ渡す。確定を返さなかったエントリを、渡し直さない。エントリの書き込みは絶対値である（適用の冪等性）。渡し直したエントリが、同じキーに書いた別のエントリより後に確定すると、新しい値を古い値で上書きする。すべてのノードが同じ誤った状態になるので、ノードの状態を比べても見つからない。'
 
 [[item]]
@@ -762,7 +762,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'fdc78030b601'
-later = 26
+later = 27
 text = 'Log Layer がエントリを受け取らなかった場合は、そのエントリは確定しない。リーダーは、エントリを作り直してよい。トランザクションでは、コミットを、検証からやり直してよい。Log Layer がエントリを受け取った後に確定を返さなかった場合は、確定したかどうかが分からない。そのトランザクションには、`COMMIT_RESULT_UNKNOWN` を返す。公式 SDK は、冪等キーで結果を確かめてからやり直す（冪等キー）。'
 
 [[item]]
@@ -770,7 +770,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '0c0183084874'
-later = 26
+later = 27
 text = '新しいリーダーは、リーダーになってから最初のエントリが確定し、それより前のエントリをすべて適用してから、コミットの検証を始める。リーダーになった後に適用したエントリは、前のリーダーが作ったものも、確定した書き込みの履歴に入れる。前のリーダーのエントリは、新しいリーダーのログにあっても、まだ確定していないことがあるためである。それらが確定するかどうかは、新しいリーダーの最初のエントリが確定するまでに決まる。'
 
 [[item]]
@@ -778,7 +778,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '8d1ce3516813'
-later = 26
+later = 27
 text = '新しいリーダーは、同じ位置から、`Query` とトランザクションの読み取りに答える。それまでは、リーダーを選び終えていない間と同じく、`LEADER_UNAVAILABLE` を返す。リクエストは実行していないので、公式 SDK はやり直す。読み取りは、リーダーになった後、およそノード間の 1 往復の間、止まる。理由：最初のエントリが確定するまでは、前のリーダーのエントリが確定したかどうかが、新しいリーダーには分からない。それより前に答えると、前のリーダーが成功を返したコミットを含まない状態を返しうる。これは、始める前に終わったコミットをすべて読むという規則（読み取りの一貫性）を、黙って破る。'
 
 [[item]]
@@ -786,7 +786,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'fd216f40db8d'
-later = 26
+later = 27
 text = 'コミットの検証と読み取りを始める位置の規則は、リーダーを選び直したときにも、リーダーを移譲したとき（`ALTER CLUSTER TRANSFER LEADER`）にも、当てはまる。'
 
 [[item]]
@@ -818,7 +818,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = '2956d0697dd6'
-later = 26
+later = 27
 text = '高可用性構成： 単一の Raft グループ（3 台または 5 台）に差し替える。Table とすべての Stream を 1 本の Raft ログで複製し、2 相コミット（2PC）の発生を構造的に防ぐ（高可用性構成）。'
 
 [[item]]
@@ -850,7 +850,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
 kind = 'list_item'
 hash = 'b7151c7a4d67'
-later = 26
+later = 27
 text = 'エントリを受け取らなかった場合は、そのことを、渡した側に返す。受け取らなかったエントリは、確定しない。'
 
 [[item]]
@@ -1007,7 +1007,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '101d6789e7d4'
-later = 4
+later = 5
 text = 'テナント ID の符号化は、終わりの印で終わる。終わりの印は、テナント ID の中には現れない。そのため、あるテナント ID の範囲は、それで始まる長いテナント ID のキーを含まない。'
 
 [[item]]
@@ -1015,7 +1015,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'fe33fb22709d'
-later = 4
+later = 5
 text = '`TENANT BY` を宣言していないテーブルのキーは、テナント ID の部分を持たない。'
 
 [[item]]
@@ -1039,7 +1039,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '07ac6f96a2dd'
-later = 4
+later = 5
 text = '`PURGE TENANT` は、`TENANT BY` を宣言したテーブルごとに、行、索引、ユニーク制約、`AUTO_INCREMENT` の列のそれぞれについて、そのテナントの範囲を 1 つ使う。冪等キーについては、そのテナントの範囲を 1 つ使う。'
 
 [[item]]
@@ -1055,7 +1055,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '40a2d8d2c644'
-later = 17
+later = 18
 text = 'Consumer の状態のキーは、Consumer の ID、テナント ID の順に絞れる。そのため、1 つの Consumer の状態は、1 つの範囲である。そのうち、1 つのテナントの分も、1 つの範囲である。`DROP CONSUMER` は、その Consumer の範囲を 1 つ消す。`PURGE TENANT` は、Consumer ごとに、そのテナントの範囲を 1 つ使う。'
 
 [[item]]
@@ -1071,7 +1071,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '70969f3dabda'
-later = 19
+later = 20
 text = 'Stream の最後に数えた予定の時刻（出す規則）は、`stream_state` のキーに、Stream の ID で持つ。'
 
 [[item]]
@@ -1087,7 +1087,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'd92cb5b45cba'
-later = 9
+later = 10
 text = 'ユニーク制約のエントリのキーは、索引のエントリと同じく、行の主キーで終わる。そのため、制約の列に `NULL` を持つ行も、1 つのエントリを持つ。'
 
 [[item]]
@@ -1095,7 +1095,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'd404019f713f'
-later = 9
+later = 10
 text = '一意性は、制約の列の値がどれも `NULL` でない行についてだけ確かめる。確かめることは、その値の範囲に、その行のエントリのほかにエントリがないことである。値の範囲は、タグ、テーブルの ID、制約の ID、テナント ID、制約の列の値で決まる。'
 
 [[item]]
@@ -1167,7 +1167,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'd61703e41d09'
-later = 19
+later = 20
 text = 'Consumer の定義は、止めているかどうかを持つ（一時停止）。'
 
 [[item]]
@@ -1183,7 +1183,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = '9ad7720006e8'
-later = 12
+later = 13
 text = 'ロール、権限、トークン、トークンの発行元は、カタログの一部である。'
 
 [[item]]
@@ -1199,7 +1199,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'e2a74595ccaf'
-later = 12
+later = 13
 text = 'DB が発行したトークンは、値のハッシュから、`token_hash` のキーで引く。'
 
 [[item]]
@@ -1215,7 +1215,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '5dff75adef25'
-later = 24
+later = 25
 text = 'キーの符号化には、版がある。テーブル、索引、ユニーク制約は、そのキーの符号化の版を、定義に持つ。版は、カタログの一部である。'
 
 [[item]]
@@ -1223,7 +1223,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = 'f221a355cb76'
-later = 24
+later = 25
 text = 'DB は、テーブルの行、索引のエントリ、ユニーク制約のエントリのキーを、そのテーブル、索引、ユニーク制約の定義が持つ版で読み書きする。リリースが変わっても、既存のテーブル、索引、ユニーク制約の版は変わらない。そのため、DB は、それらが持つ、すべての版を読み書きできる。'
 
 [[item]]
@@ -1239,7 +1239,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '45aafbf94064'
-later = 24
+later = 25
 text = '新しい版でキーを書くことは、フォーマットを変えることである。新しい版は、finalize の後に作るテーブル、索引、ユニーク制約から使う（アップグレード）。'
 
 [[item]]
@@ -1247,7 +1247,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '5c23fe947bed'
-later = 24
+later = 25
 text = '既存の索引とユニーク制約は、DDL のジョブで新しい版に移る。ジョブは、同じ定義の索引またはユニーク制約を新しい版で作り、成功したときに、古いものと入れ替える。入れ替えは、名前と定義を変えない。ジョブが失敗した場合と、強制終了した場合は、古いものが、古い版のまま残る（ジョブの種類）。'
 
 [[item]]
@@ -1263,7 +1263,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '2d43d54d0930'
-later = 24
+later = 25
 text = '新しい版へ移るジョブは、`ALTER INDEX <索引> ON <テーブル> REBUILD` と `ALTER TABLE <テーブル> REBUILD CONSTRAINT <制約>` で登録する（変更できるもの）。DB は、このジョブを自分では始めない。'
 
 [[item]]
@@ -1279,7 +1279,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '2b4486db7bdb'
-later = 24
+later = 25
 text = '作り直しの用途は、新しい版へ移ることだけである。このストレージでは、作り直しに、ほかの利点はない。そのため、運用者が定期的に実行するものではない。'
 
 [[item]]
@@ -1287,7 +1287,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '10d6eaeb9da0'
-later = 24
+later = 25
 text = '索引またはユニーク制約が、すでに最新の版を持っていても、文は同じように作り直す。特別な扱いはない。'
 
 [[item]]
@@ -1295,7 +1295,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '125552ba4b66'
-later = 24
+later = 25
 text = 'テーブルの行のキーは、新しい版へ移らない。テーブルは、作ったときの版を持ち続ける。新しい版の行のキーを使うには、新しいテーブルを作り、`INSERT ... SELECT` で行を写す。'
 
 [[item]]
@@ -1311,7 +1311,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = 'b498425ff2b8'
-later = 24
+later = 25
 text = '索引とユニーク制約の版は、`system.indexes` と `system.constraints` で見られる。キーの符号化の不具合を直すリリースは、影響を受ける索引とユニーク制約を、リリースノートに書く。'
 
 [[item]]
@@ -1319,7 +1319,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
 kind = 'list_item'
 hash = 'd500275eebe6'
-later = 6
+later = 7
 text = '`DECIMAL` の値の符号化は、キーでも行でも、小数点以下の桁数が同じであれば、宣言した全体の桁数によらず同じである。'
 
 [[item]]
@@ -1633,7 +1633,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'list_item'
 hash = 'bf13063f48c6'
-later = 11
+later = 12
 text = '単一ノード構成（PITR）： 定期ベーススナップショットと確定済み WAL セグメントのオブジェクトストレージ退避により、任意時点への復元を実現する。'
 
 [[item]]
@@ -1641,7 +1641,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
 kind = 'list_item'
 hash = '1ef968b8c3f6'
-later = 26
+later = 27
 text = '高可用性構成（Raft）： 同一のスナップショット機構を Raft の `InstallSnapshot` にそのまま用いる。'
 
 [[item]]
@@ -4197,7 +4197,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'table_row'
 hash = 'a353f5d23fdb'
-later = 14
+later = 15
 text = 'どの文が、何回、どれだけ遅く、どう失敗したか | 運用者と開発者 | 文の統計'
 
 [[item]]
@@ -4205,7 +4205,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'table_row'
 hash = 'b5d811d2268f'
-later = 12
+later = 13
 text = '誰が何を変えたか | 運用者 | 監査イベント（監査）'
 
 [[item]]
@@ -4213,7 +4213,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '伝える手段']
 kind = 'table_row'
 hash = '3a8d124df8a5'
-later = 9
+later = 10
 text = '今の状態 | 運用者 | システムビュー'
 
 [[item]]
@@ -4285,7 +4285,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '失敗の分け方']
 kind = 'table_row'
 hash = 'a7c26cfc3bd6'
-later = 10
+later = 11
 text = '環境の障害 | ディスクの空きの不足、ノード間の通信の切断、バックアップの送り先に届かない | 仕様に定めたとおりに振る舞う。ログに出す。影響を受けたリクエストには、エラーを返す'
 
 [[item]]
@@ -4301,7 +4301,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', '失敗の分け方']
 kind = 'list_item'
 hash = '733f50c7ab9a'
-later = 10
+later = 11
 text = '環境の障害では、動き続けることを基本とする。プロセスを止めるのは、動き続けると保証を守れない場合だけである。'
 
 [[item]]
@@ -4349,7 +4349,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = 'cada11c6dd4d'
-later = 12
+later = 13
 text = '監査イベントの行を、書けなかった（ログを書けなかったとき） | `audit_write_failed` | そのまま動く。ログの出力先の障害が続いていれば、次の監査イベントで、また止まる'
 
 [[item]]
@@ -4357,7 +4357,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'table_row'
 hash = 'd92fc05d59cf'
-later = 26
+later = 27
 text = '高可用性構成で、自分の状態の要約が、正しい要約と違った。または、過半数で一致する要約がなかった（状態の照合） | `state_diverged` | 起動しない。データディレクトリは、原因を調べるために、そのまま残る。復旧が要る（止まり続けるときの復旧）'
 
 [[item]]
@@ -4413,7 +4413,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '10d08126fb0b'
-later = 10
+later = 11
 text = 'ディスクの空きが閾値を下回った場合は、止めない。書き込みを断る。空きが尽きて、書き込みが失敗した場合は、書き込みの I/O エラーとして、止める（ディスクの空きと書き込みの失敗）。'
 
 [[item]]
@@ -4485,7 +4485,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'table_row'
 hash = '919f6539aad9'
-later = 11
+later = 12
 text = 'データの破損 | 単一ノード | バックアップから、新しいディレクトリへ復元して、起動する（バックアップと復元）。失うのは、まだ送れていなかった WAL の分である'
 
 [[item]]
@@ -4493,7 +4493,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'table_row'
 hash = '24cc0eb9bd6f'
-later = 27
+later = 28
 text = 'データの破損 | 高可用性構成 | 止まったノードを外し、空のディレクトリで起動した新しいノードを足す（メンバー変更とリーダー移譲）。データは失わない'
 
 [[item]]
@@ -4501,7 +4501,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'table_row'
 hash = '1b861e8b8907'
-later = 27
+later = 28
 text = '状態の不一致 | 高可用性構成 | データの破損と同じである。止まったノードのデータディレクトリは、原因を調べるまで残しておける'
 
 [[item]]
@@ -4517,7 +4517,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '1ec4478d0ca6'
-later = 27
+later = 28
 text = '状態の照合で、すべてのノードが止まった場合は、バックアップから、新しいディレクトリへ復元する（過半数喪失時の復旧）。止まったノードのデータからは、どれが正しいかが分からないためである。'
 
 [[item]]
@@ -4525,7 +4525,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '2fa8ed5de3d9'
-later = 11
+later = 12
 text = 'バックアップを設定していない単一ノードでは、破損したデータを戻す手段がない。破損していない部分を読み出す手段も、持たない。単一ノードの永続性は、ディスクの故障までは保証しない（原子性・分離性・永続性）。'
 
 [[item]]
@@ -4637,7 +4637,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', 'どの入り口でも同じに見せる']
 kind = 'list_item'
 hash = 'c1946e45c0c8'
-later = 25
+later = 26
 text = '同じ失敗は、公式 SDK から見ても、同じ `reason` で見える。公式 SDK は、`reason`、`metadata`、`message` を、その言語の標準のエラーの形で、欠かさずに渡す。`reason` を別の分類に置き換えない。'
 
 [[item]]
@@ -4645,7 +4645,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', 'どの入り口でも同じに見せる']
 kind = 'list_item'
 hash = 'f691a18168b0'
-later = 5
+later = 6
 text = '同じ失敗は、CLI から見ても、同じ `reason` で見える。CLI は、`reason` と `message` を表示する。'
 
 [[item]]
@@ -4717,7 +4717,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'list_item'
 hash = 'eccc2956b44c'
-later = 12
+later = 13
 text = '監査イベントの行は、`category` に `audit` を持つ（監査）。'
 
 [[item]]
@@ -4749,7 +4749,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '行の形']
 kind = 'list_item'
 hash = 'e1d39a91f847'
-later = 24
+later = 25
 text = '`message` の文面と、`debug` の行は、変わることがある。それ以外の約束は、互換性にある。'
 
 [[item]]
@@ -4773,7 +4773,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'ログを書けなかったとき']
 kind = 'list_item'
 hash = '757fcabf562a'
-later = 12
+later = 13
 text = '監査イベントの行を書けなかった場合は、例外で、終了コード `1` で止まる（プロセスを止める場合）。監査イベントは、失ってはならないためである。'
 
 [[item]]
@@ -4837,7 +4837,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '量']
 kind = 'list_item'
 hash = '3f58e424c6ad'
-later = 10
+later = 11
 text = '同じ状態が続く間、同じ行を出し続けない。状態が始まったときに 1 行、終わったときに 1 行を出す。続いていることは、システムビューと `/metrics` で分かる。'
 
 [[item]]
@@ -4893,7 +4893,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '`event` の一覧']
 kind = 'list_item'
 hash = 'a36970adb098'
-later = 21
+later = 22
 text = '`kind` と `state` の値は、`system.jobs` の列と同じである。'
 
 [[item]]
@@ -4925,7 +4925,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '9c9b76f6f271'
-later = 12
+later = 13
 text = '監査イベントは、`category` が `audit`、`event` が `audit`、`level` が `info` の行である。'
 
 [[item]]
@@ -4933,7 +4933,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = 'ee5174f12c7d'
-later = 12
+later = 13
 text = 'トランザクションで送る対象の文（監査）は、そのトランザクションがコミットしたときに、文ごとに 1 行を出す。アボートしたトランザクションの文は、出さない。'
 
 [[item]]
@@ -4941,7 +4941,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '42337cb1de80'
-later = 12
+later = 13
 text = '運用制御の文は、成功したときに 1 行を出す。失敗した文は、出さない。'
 
 [[item]]
@@ -4949,7 +4949,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '8db474b38538'
-later = 12
+later = 13
 text = '`--log-level` に関係なく、常に出す。'
 
 [[item]]
@@ -4957,7 +4957,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '47dc57b6e0fd'
-later = 12
+later = 13
 text = '行は、次のフィールドを持つ。'
 
 [[item]]
@@ -4965,7 +4965,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '9f87c226e5d3'
-later = 12
+later = 13
 text = '`role_names`、`token_name`、`token_issuer_name`、`subject` の意味は、`system.queries` の列と同じである。'
 
 [[item]]
@@ -4973,7 +4973,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = '1198050c9b16'
-later = 12
+later = 13
 text = '`subject` は、アプリが決める値ではなく、認証基盤が実行者を見分けるために付ける ID である。監査の目的は、誰が変えたかを残すことなので、監査イベントには書く。監査イベント以外のログの行には、書かない。'
 
 [[item]]
@@ -4981,7 +4981,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', '監査']
 kind = 'list_item'
 hash = 'c4d096b46178'
-later = 12
+later = 13
 text = '拒否された操作と、認証の失敗は、監査イベントにしない。件数は、`/metrics` で分かる。認証の失敗は、原因ごとに数える（認証の失敗）。1 回ごとに行を出すと、ログの量が、外から送られるリクエストの数で決まってしまうためである（量）。'
 
 [[item]]
@@ -5029,7 +5029,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'ログ', 'エラーとログの突き合わせ']
 kind = 'list_item'
 hash = 'd46486c8107b'
-later = 14
+later = 15
 text = '文の統計は、最も時間のかかった実行の trace ID を持つ（文の統計）。'
 
 [[item]]
@@ -5061,7 +5061,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'table_row'
 hash = 'f60841a3cb27'
-later = 4
+later = 5
 text = '呼び出し側が読めない情報 | 他のテナントのデータ、権限のないオブジェクトの中身'
 
 [[item]]
@@ -5101,7 +5101,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '8a2b6bab40f3'
-later = 4
+later = 5
 text = 'テナント ID'
 
 [[item]]
@@ -5109,7 +5109,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = 'f3b6bf1b6eb2'
-later = 12
+later = 13
 text = '監査イベントの `subject`（監査）'
 
 [[item]]
@@ -5117,7 +5117,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '571fbbd941d5'
-later = 26
+later = 27
 text = 'ノードのアドレス'
 
 [[item]]
@@ -5181,7 +5181,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = 'd658062af504'
-later = 9
+later = 10
 text = '広く定着した形との違い（広く定着した標準に従う）： PostgreSQL や CockroachDB は、一意制約の違反のエラーに、衝突したキーの値を含める。OsmiaDB は含めない。エラーの文面は、アプリのログや利用者の画面にそのまま出ることが多く、そこに個人のデータが残るのを、既定で防ぐためである。どの制約に違反したかは、`metadata` で分かる。'
 
 [[item]]
@@ -5204,7 +5204,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '算術・比較・論理']
 kind = 'table_row'
 hash = '4d251e934f8c'
-later = 7
+later = 8
 text = '剰余 | `%` | `INT64`、`UINT64`。符号は左辺と同じ。0 除算はエラー（`DIVISION_BY_ZERO`）'
 
 [[item]]
@@ -5228,7 +5228,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '算術・比較・論理']
 kind = 'table_row'
 hash = '375309b8d048'
-later = 7
+later = 8
 text = '`NULL` 判定 | `IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | すべての型（NULL）'
 
 [[item]]
@@ -5236,7 +5236,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '算術・比較・論理']
 kind = 'table_row'
 hash = '056ebe24f43a'
-later = 7
+later = 8
 text = '範囲・集合 | `[NOT] BETWEEN`、`[NOT] IN` | `BETWEEN` は大小比較できる型、`IN` は等価比較できる型'
 
 [[item]]
@@ -5330,7 +5330,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '86448cf138b5'
-later = 7
+later = 8
 text = '`arr[i]`、`->`、`->>` | 左'
 
 [[item]]
@@ -5338,7 +5338,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '15d841f3db14'
-later = 7
+later = 8
 text = '単項 `-` | 右'
 
 [[item]]
@@ -5346,7 +5346,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = 'e41f31443dd7'
-later = 7
+later = 8
 text = '`*`、`/`、`%` | 左'
 
 [[item]]
@@ -5362,7 +5362,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '4baff4d4de6d'
-later = 7
+later = 8
 text = '`||` | 左'
 
 [[item]]
@@ -5370,7 +5370,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = 'b1ce62cb0ca4'
-later = 7
+later = 8
 text = '`[NOT] BETWEEN`、`[NOT] IN`、`[NOT] LIKE` | 結合しない'
 
 [[item]]
@@ -5386,7 +5386,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '5f6b802aeeba'
-later = 7
+later = 8
 text = '`IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | 結合しない'
 
 [[item]]
@@ -6378,7 +6378,7 @@ file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'クライアントからの接続']
 kind = 'list_item'
 hash = '6eb7ce542d97'
-later = 26
+later = 27
 text = 'ロードバランサは、`/leaderz` をヘルスチェックに使うと、リーダーへ直接振り分けられる。フォロワーの `/readyz` と `/leaderz` が返すものは、エンドポイントと認証にある。'
 
 [[item]]
@@ -7589,7 +7589,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '724ef2f2d9ac'
-later = 15
+later = 16
 text = 'イベント1件（ペイロードとヘッダの合計） | 1 MiB | Consumer がクレジットの分だけ先に受け取るときの、ワーカーのメモリ | イベントは通知であり、ファイルはテーブルに入れて、その参照をイベントに入れる'
 
 [[item]]
@@ -7597,7 +7597,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '9957f443ee8a'
-later = 15
+later = 16
 text = 'ヘッダ | 合計 16 KiB、キーは 64 バイト以内、64 個まで | ヘッダの解析コストと SQL で `JSON` として返すときのメモリ | 分散トレース、相関 ID、ペイロード形式などのメタデータを十分に収められる量'
 
 [[item]]
@@ -7605,7 +7605,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '358fec7c68d5'
-later = 17
+later = 18
 text = '`NAK` と `TERM` の理由 | 1 KiB | DLQ の容量 | 理由の役目は、`dead_letters()` で原因を見分けることであり、エラーメッセージと短い文脈が入れば足りる。スタックトレースのような長い情報はアプリのログに置き、ヘッダの `traceparent` でたどる。DLQ に100万件が溜まっても、理由の分は最大で約 1 GB に収まる'
 
 [[item]]
@@ -7613,7 +7613,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'fd12bc9f3f98'
-later = 14
+later = 15
 text = '文の統計の `statement` | 4 KiB | 文の統計の容量 | 文の形を人が見分けるには、先頭で足りる。主キーと索引のキーと同じ大きさにする（文の形）'
 
 [[item]]
@@ -7621,7 +7621,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'f8a7ead99ce9'
-later = 14
+later = 15
 text = '文の統計で、1 つの区切りに記録する `tag` と文の形の組 | 5,000 個 | 文の統計の容量 | 数百の処理が、それぞれ 10 個ほどの文の形を持っても収まること（区切りと上限）'
 
 [[item]]
@@ -7629,7 +7629,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c87c77a34213'
-later = 14
+later = 15
 text = '文の統計を保持する期間と容量 | 14 日、1 GiB | ディスク | DLQ の既定値（`dead_letter_max_age` と `dead_letter_max_size`）と同じ考え方で、2 週間をさかのぼれること（`CREATE CONSUMER`）'
 
 [[item]]
@@ -7677,7 +7677,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'f18bc1d66601'
-later = 17
+later = 18
 text = '理由が上限を超えた場合は、エラー（`INVALID_VALUE`）とする。公式 SDK は、送る前に理由を上限まで切り詰める。理由は、失敗を処理する途中で付けることが多く、そこでトランザクションがアボートすると、決着がつかないまま再配信が続くためである。'
 
 [[item]]
@@ -7797,7 +7797,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '254c36d6e1e1'
-later = 21
+later = 22
 text = 'DML のジョブの塊のトランザクションは、数えない。その数は、ジョブの枠で決まっているためである（枠）。'
 
 [[item]]
@@ -7805,7 +7805,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '685e69dee8a6'
-later = 14
+later = 15
 text = '`system.queries` だけを読む `Query` は、数えない。上限に達しても、運用者が、実行中のものを見つけて、`KILL QUERY` で止められるようにするためである（`system.queries` と `KILL QUERY`）。`Control` は、トランザクションではないので、数えない。'
 
 [[item]]
@@ -7909,7 +7909,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '4f4ea6584008'
-later = 22
+later = 23
 text = 'トランザクションの上限を超える量の更新と削除は、DML のジョブで行う（バックグラウンドの `UPDATE` と `DELETE`）。既存の行から、上限を超える量の行を作る場合も、DML のジョブで行う（バックグラウンドの `INSERT ... SELECT`）。'
 
 [[item]]
@@ -7917,7 +7917,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '2fe647b83164'
-later = 5
+later = 6
 text = '対話型トランザクションは、クライアントとの接続が切れたら、すぐにアボートする。無操作の時間の上限は設けない。'
 
 [[item]]
@@ -8201,7 +8201,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'd51058f72795'
-later = 14
+later = 15
 text = '`TYPE`、`tag` | 小文字の英字、数字、`_`、`-` を `.` で区切る。空の階層は不可。`*` と `#` は、`TYPE` のフィルタ専用。`_` で始まる `TYPE` は、DB が予約する | 255バイト以内、16階層まで'
 
 [[item]]
@@ -8209,7 +8209,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'd88d6b71956f'
-later = 15
+later = 16
 text = 'ヘッダのキー | 小文字の英字、数字、`-`、`_`。`_` で始まるものは DB が予約する | 64バイト以内'
 
 [[item]]
@@ -8217,7 +8217,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'da39d63000c0'
-later = 4
+later = 5
 text = 'テナント ID | 英数字と `.`、`_`、`:`、`-`。空文字は不可 | 1〜128バイト'
 
 [[item]]
@@ -8225,7 +8225,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = '66059ef812d2'
-later = 16
+later = 17
 text = '`NAMED` の名前 | 制御文字を除く UTF-8 | 255バイト以内'
 
 [[item]]
@@ -8233,7 +8233,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = '1f156d097733'
-later = 15
+later = 16
 text = '順序キー | 制御文字を除く UTF-8 | 255バイト以内'
 
 [[item]]
@@ -8241,7 +8241,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = '5210e4ec09d4'
-later = 5
+later = 6
 text = '`idempotency_key` | 表示できる ASCII 文字 | 1〜255バイト'
 
 [[item]]
@@ -8273,7 +8273,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = '144239d15eff'
-later = 9
+later = 10
 text = '名前空間の名前として、`public`（既定の名前空間）と `system`（システムビュー用の読み取り専用名前空間）は予約されている（オブジェクトと名前空間）。'
 
 [[item]]
@@ -8289,7 +8289,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = '83ddbc437db5'
-later = 4
+later = 5
 text = 'テナントキーにした `STRING` の列に、テナント ID の規則を満たさない値を入れようとした場合はエラー（`INVALID_VALUE`）とする。'
 
 [[item]]
@@ -10210,7 +10210,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'table_row'
 hash = 'e73ec6f272f6'
-later = 25
+later = 26
 text = '公式 SDK とリポジトリの名前 | `osmiadb`'
 
 [[item]]
@@ -10226,7 +10226,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '0b894f16aa57'
-later = 5
+later = 6
 text = 'サーバーと CLI は 1 つのバイナリ `osmia` にまとめる。データディレクトリを直接操作するサブコマンド（`restore`、`status`、`upgrade-check`、`create-admin-token`、`cluster force-single`）はストレージエンジンを必要とし、バイナリを分けると利用者が使い分けを覚える負担が増えるためである。'
 
 [[item]]
@@ -10234,7 +10234,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '63f7219167f1'
-later = 5
+later = 6
 text = 'リモートサーバーを操作するサブコマンド（`sql`、`migrate up`、`migrate status`、`schema inspect`、`jobs`、`dlq`、`cluster`、`finalize`）は、公開している gRPC API だけを使い、内部専用の口を持たない。'
 
 [[item]]
@@ -10242,7 +10242,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'b39719ffcd15'
-later = 23
+later = 24
 text = '`migrate diff`、`migrate new`、`migrate rebase`、`migrate validate` は、サーバーにも、データディレクトリにも、触れない。同じバイナリの中のエンジンを、メモリだけで動かす（マイグレーション）。'
 
 [[item]]
@@ -10386,7 +10386,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '56c8132e7788'
-later = 11
+later = 12
 text = '`--backup-retention` の値は、`14 days` のように、`INTERVAL` のリテラルと同じ書式で書く（`INTERVAL`）。1 秒以上でなければならない。上限は設けない。範囲の外の値と、書式に合わない値では、起動しない。'
 
 [[item]]
@@ -10426,7 +10426,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'd9a281c2e063'
-later = 17
+later = 18
 text = 'トランザクションを待った後、`Consume` ストリームを閉じて、ワーカーにつなぎ直させる。'
 
 [[item]]
@@ -10442,7 +10442,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '6e3fc7f9bb3f'
-later = 26
+later = 27
 text = '高可用性構成のリーダーは、可能ならフォロワーへリーダー権限を移譲してから終了する。'
 
 [[item]]
@@ -10629,7 +10629,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = 'c38f6c68f5c1'
-later = 12
+later = 13
 text = 'gRPC / HTTP/JSON RPC | 必須（`Authorization: Bearer <token>`） | データベース操作（API）'
 
 [[item]]
@@ -10701,7 +10701,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = 'ca42fcdcddfd'
-later = 10
+later = 11
 text = '`DISK_FULL` で書き込みを断っている | 開いている | `200` | `200` | リーダーなら `200`'
 
 [[item]]
@@ -10709,7 +10709,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = '2e68038318d5'
-later = 26
+later = 27
 text = '高可用性構成のリーダー | 開いている | `200` | `200` | `200`'
 
 [[item]]
@@ -10717,7 +10717,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = 'b6a81a24f66c'
-later = 26
+later = 27
 text = '高可用性構成の、追いついているフォロワー | 開いている | `200` | `200` | `503`'
 
 [[item]]
@@ -10725,7 +10725,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'table_row'
 hash = '5802807e6450'
-later = 26
+later = 27
 text = '高可用性構成の、追いついていないフォロワー。クラスタに足されるのを待つノードと、リーダーがいないノードを含む | 開いている | `200` | `503` | `503`'
 
 [[item]]
@@ -10773,7 +10773,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
 hash = 'ac20d7d21a01'
-later = 26
+later = 27
 text = '追いついているフォロワーとは、リーダーと通信できていて、リーダーが確定したエントリのうち、まだ適用していないものが 1,000 以下のフォロワーである。'
 
 [[item]]
@@ -10805,7 +10805,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
 hash = 'd2bb43c900de'
-later = 10
+later = 11
 text = '`DISK_FULL` の間も、`/readyz` は `200` を返す。読み取りと、空きを作る削除は続けられる。ロードバランサから外すと、書き込みのクライアントは、理由の分かる `DISK_FULL` の代わりに、接続の失敗を受けることになるためである。'
 
 [[item]]
@@ -10813,7 +10813,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'エンドポイントと認証']
 kind = 'list_item'
 hash = '4c5962691270'
-later = 12
+later = 13
 text = '`/metrics` はオブジェクト名や稼働量を含むため、認証有効時は `monitor` または `admin` ロールのトークンを必須とする（既定値を有用かつ安全にする）。'
 
 [[item]]
@@ -10987,7 +10987,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '700d0ea81a49'
-later = 10
+later = 11
 text = '空き容量が「ストレージエンジンが最悪の場合に一時的に使う量（コンパクションの作業領域など）に、トランザクションの上限（64 MiB）を足した量」を下回ったら、書き込みを `DISK_FULL` で断る。具体的な値はストレージエンジンで決まる。本当に満杯になってからでは、コンパクションや WAL の書き込みが途中で失敗し復旧が難しくなるためである。'
 
 [[item]]
@@ -10995,7 +10995,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '588ebd3f885d'
-later = 10
+later = 11
 text = 'その状態でも、容量を空ける操作（`DELETE`、`TRUNCATE`、`DROP`、`PURGE TENANT`）と、`ACK` / `NAK` / `TERM` は受け付ける。読み取りも止めない。'
 
 [[item]]
@@ -11011,7 +11011,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '5915a42ba846'
-later = 10
+later = 11
 text = '空き容量が戻ったら、自動で書き込みを再開する。'
 
 [[item]]
@@ -11019,7 +11019,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'fe6b33ddf3f9'
-later = 26
+later = 27
 text = '高可用性構成での判定は、ディスクの空きにある。'
 
 [[item]]
@@ -11027,7 +11027,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'e35720c71fae'
-later = 10
+later = 11
 text = '空き容量を監視の指標に出す。現在の増え方が続くと 72 時間以内に書き込みを断る閾値に達する見込みになったら、ログに警告を出す。この見込みは、`system.server` の `disk_space_low` でも見られる。週末（約 64 時間）をまたいでも次の営業日に対応すれば間に合うようにするためである。'
 
 [[item]]
@@ -11331,7 +11331,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'table_row'
 hash = 'f90d210e3472'
-later = 11
+later = 12
 text = 'バックアップの送り先のすべてのファイル | 保持の期間（`--backup-retention`）に、8 日を足した時間'
 
 [[item]]
@@ -11390,7 +11390,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '17d92b1ba4e9'
-later = 11
+later = 12
 text = '送り先の上限は、データディレクトリの上限の後に作るベースのスナップショットで守る。そのスナップショットは、消したデータを持たない。それより前のファイルは、そのスナップショットの時刻から保持の期間がたつと、どの復元にも使わなくなり、消える（バックアップと復元）。'
 
 [[item]]
@@ -11406,7 +11406,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = 'd70dc070d7c4'
-later = 11
+later = 12
 text = '送り先から早く消すには、保持の期間を短くする。戻せる時刻の範囲も、同じだけ短くなる。'
 
 [[item]]
@@ -11414,7 +11414,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = 'a06f263398ee'
-later = 11
+later = 12
 text = 'エントリを適用せずに、その位置より後のスナップショットから状態を作ったノードでは、状態を作った時点から数える。`osmia restore` で作った DB と、高可用性構成でリーダーからスナップショットを受け取ったノードが、これに当たる。'
 
 [[item]]
@@ -11430,7 +11430,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = 'd61deea42fa5'
-later = 26
+later = 27
 text = '状態の照合の視点（状態の照合）を持つノードでは、視点を作った後に消したデータを、要約の計算を終えた時点から数える。'
 
 [[item]]
@@ -11461,7 +11461,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '477d4243b770'
-later = 11
+later = 12
 text = '送り先に届かない間は、送れていない WAL のセグメントがローカルに残り（バックアップと復元）、送り先のファイルも消せない。WAL と送り先の上限は、届かなかった時間の分だけ延びる。'
 
 [[item]]
@@ -11469,7 +11469,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '1c7d504b1057'
-later = 11
+later = 12
 text = 'データディレクトリの上限が延びた場合は、送り先の上限も、同じ時間だけ延びる。'
 
 [[item]]
@@ -11500,7 +11500,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '5b2feca98def'
-later = 20
+later = 21
 text = '削除した列の値。その行を次に書くまで、行に残る（領域の回収）。'
 
 [[item]]
@@ -11551,7 +11551,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '1b00cd836ddf'
-later = 24
+later = 25
 text = '手順は、バイナリを差し替えて再起動するだけとする。単一ノードで止まるのは再起動の数秒で、公式 SDK は `UNAVAILABLE` を受けたら自動でやり直す（エラー）。'
 
 [[item]]
@@ -11559,7 +11559,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '0336ded4c6da'
-later = 24
+later = 25
 text = '過去のすべてのリリースから最新のリリースへ直接アップグレードできることを目指す。データ移行の手順は残し、自動でつなげて実行する。CI で過去リリースのデータから移行できることを検証する。'
 
 [[item]]
@@ -11567,7 +11567,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'a9145f9d016b'
-later = 24
+later = 25
 text = 'ディスク上のフォーマットを変えないリリースは、古いバイナリへ自由に戻せる。'
 
 [[item]]
@@ -11575,7 +11575,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'c9909c47135a'
-later = 24
+later = 25
 text = 'フォーマットを変えるリリースは、起動後しばらくは古いフォーマットで書き続ける（互換モード / compatibility mode）。この間は古いバイナリへ戻せる。`osmia finalize` を実行するか、次にフォーマットを変えるリリースへ上げたときに、新しいフォーマットへ切り替わる。`osmia finalize` は、稼働中のサーバーに対して `ALTER CLUSTER FINALIZE UPGRADE` を実行する（メンバー変更とリーダー移譲）。'
 
 [[item]]
@@ -11583,7 +11583,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '4a045da96b5c'
-later = 24
+later = 25
 text = '新しいフォーマットを前提にした機能は、finalize するまで使えない。使おうとした場合は、finalize が必要であることをエラー（`INVALID_STATE`）で伝える。互換モードの間に新しいフォーマットで書いてしまい、古いバイナリへ戻せなくなるのを防ぐためである。'
 
 [[item]]
@@ -11591,7 +11591,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '48bc1b48bab3'
-later = 24
+later = 25
 text = '戻せるのは、直前のフォーマットを扱えるリリースまでとする。古いリリースから一気に上げた場合、途中のフォーマットへの切り替えは自動で済ませる。'
 
 [[item]]
@@ -11599,7 +11599,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'ba6f73979e6f'
-later = 24
+later = 25
 text = 'フォーマットの切り替えと、データの移行は、リーダーが作るエントリで行う。どちらも Log Layer を通して、すべてのノードに同じ位置で届く（レイヤ分離）。各ノードが自分でデータを書き換えると、書き換える位置と結果が、ノードによって違いうるためである（不変条件の OP-3）。単一ノード構成でも、同じ形で行う。'
 
 [[item]]
@@ -11607,7 +11607,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '074807baacbb'
-later = 24
+later = 25
 text = 'フォーマットの切り替えは、finalize のエントリで行う。新しいフォーマットは、そのエントリの位置から始まる。`osmia finalize` のときも、途中のフォーマットへ自動で切り替えるときも、同じである。'
 
 [[item]]
@@ -11615,7 +11615,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '00b4115ebf76'
-later = 24
+later = 25
 text = '前からあるデータを新しいフォーマットへ書き換える移行は、finalize のエントリの後に、リーダーが移行のエントリを作って行う。移行のエントリは、トランザクションの書き込みの上限に収まる塊に分ける。塊ごとに、トランザクションと同じくコミットの検証を通してから、Log Layer へ渡す。移行と並行に書いた値を、古い値で上書きしないためである。'
 
 [[item]]
@@ -11623,7 +11623,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '6b3e9f5f1dc3'
-later = 24
+later = 25
 text = '移行の間も、読み書きは止めない。finalize は、移行のエントリがすべて確定したときに終わる。'
 
 [[item]]
@@ -11631,7 +11631,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '9aae6e459065'
-later = 24
+later = 25
 text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。Table / State 層の `cluster_state` のキーに持つ（キーの種類）。そのため、スナップショットと状態の要約に入り（バックアップ・復旧・スナップショット統一）、WAL から再生される。'
 
 [[item]]
@@ -11647,7 +11647,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'f47157e5aa99'
-later = 24
+later = 25
 text = 'これとは別に、ディスクにあるファイルのバイト列がどのフォーマットかは、ノードごとの事実である。WAL のセグメント、スナップショットのファイル、`checkpoint.meta` は、それぞれ、自分のフォーマットの版をヘッダに持つ。ノードは、各ファイルを、そのヘッダの版で読む。'
 
 [[item]]
@@ -11663,7 +11663,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '0139eb7dfa3f'
-later = 24
+later = 25
 text = 'WAL のエントリのフォーマットは、ログの中の位置で決まる。finalize のエントリより後のエントリは、すべて新しいフォーマットである。フォーマットは、エントリを追記するときに決まる。確定や適用のときには決まらない。'
 
 [[item]]
@@ -11679,7 +11679,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'd51c926955fe'
-later = 24
+later = 25
 text = '1 つの WAL のセグメントは、1 つのフォーマットのエントリだけを持つ。WAL は、finalize のエントリを追記したら、そのセグメントを閉じる。次のエントリは、新しいセグメントに書く。新しいセグメントのヘッダは、新しいフォーマットを持つ。'
 
 [[item]]
@@ -11695,7 +11695,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '1d55bd9ee849'
-later = 24
+later = 25
 text = 'リーダーは、finalize のエントリより後に提案するエントリを、新しいフォーマットで作る。finalize のエントリが確定する前も、同じである。そのため、finalize のエントリを適用する前に、新しいフォーマットのセグメントがあることがある。'
 
 [[item]]
@@ -11703,7 +11703,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'a3c22d9d5e0e'
-later = 24
+later = 25
 text = 'ログが、確定していない末尾を捨て、その末尾が finalize のエントリを含む場合は、新しいフォーマットのセグメントも、一緒に消す。その後に追記するエントリは、古いフォーマットになる。末尾を捨てるのは、高可用性構成で新しいリーダーのログに合わせるときと、書きかけの末尾を復旧で切り詰めるときである。'
 
 [[item]]
@@ -11719,7 +11719,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '580b8817a48c'
-later = 24
+later = 25
 text = 'ノードは、新しく作るスナップショットのファイルと `checkpoint.meta` を、`cluster_state` のフォーマットで書く。ファイルのヘッダの版と `cluster_state` が違う場合は、次のとおりである。'
 
 [[item]]
@@ -11727,7 +11727,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '6a36a63a7c03'
-later = 24
+later = 25
 text = 'ヘッダの版が古い場合は、finalize の前に書いたファイルである。ノードは、そのファイルを、ヘッダの版で読み続ける。古いフォーマットの WAL のセグメントは、チェックポイントの後に消すことで、なくなる。古いフォーマットの `checkpoint.meta` は、次のチェックポイントで書き直すことで、なくなる。'
 
 [[item]]
@@ -11735,7 +11735,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'c5ba4a17ac6f'
-later = 24
+later = 25
 text = 'スナップショットから始めるノードと、復元するノードは、スナップショットの `cluster_state` のフォーマットで、ファイルを書く。finalize の前のスナップショットでは、古いフォーマットである。それより新しいフォーマットのファイルは、受け取った状態の一部ではないので、残さない。そのため、finalize のエントリより前の時点へ復元したデータディレクトリでは、古いバイナリも起動できる。'
 
 [[item]]
@@ -11743,7 +11743,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '411423f702f4'
-later = 24
+later = 25
 text = 'スナップショットから始めるノードは、スナップショットにあるフォーマットと移行の進み具合から、続きのエントリを適用する。互換モードの間のスナップショットは古いフォーマットで書くので、古いバイナリのノードも受け取れる。'
 
 [[item]]
@@ -11751,7 +11751,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '4800c5e1076f'
-later = 24
+later = 25
 text = '復元は、finalize と移行のエントリを、WAL のその位置で再生する。finalize のエントリより前の時点へ復元すると、古いフォーマットの DB になる。'
 
 [[item]]
@@ -11759,7 +11759,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '5fe283fee970'
-later = 24
+later = 25
 text = 'finalize のエントリが切り替えるフォーマットを扱えないバイナリは、そのエントリを適用しない。そのエントリを持つデータディレクトリでは、エントリが確定する前でも、起動しない。そのため、古いバイナリへ戻せるのは、`osmia finalize` を実行する前までである。'
 
 [[item]]
@@ -11799,7 +11799,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '63a78de0393d'
-later = 24
+later = 25
 text = '現在のフォーマット、finalize の状態、戻せるリリースは `system.server`（`system.server`）と `osmia status` で確認できる。'
 
 [[item]]
@@ -11807,7 +11807,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'd2dce51f0e68'
-later = 24
+later = 25
 text = '`osmia upgrade-check` で、新しいバイナリで移行できるかをデータを変えずに事前に確かめられる。'
 
 [[item]]
@@ -11815,7 +11815,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'd58be8f650a1'
-later = 24
+later = 25
 text = '使える機能のレベルはインスタンス全体で 1 つとする。すべてのテーブルと Stream が 1 本の WAL を共有してトランザクションを確定するため、オブジェクトごとに別バージョンは持たない。キーの符号化の版は、これとは別に、テーブル、索引、ユニーク制約ごとに持つ（キーの符号化の版）。'
 
 [[item]]
@@ -12001,7 +12001,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '2a322f7eb433'
-later = 12
+later = 13
 text = '例外として、`--in-memory` でも、`admin` のトークンのファイルは書く。書く条件は、最初の管理者にある。'
 
 [[item]]
@@ -12033,7 +12033,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
 hash = '15a5f2089fd1'
-later = 16
+later = 17
 text = '`AdvanceClock` は、進めた後の時刻までに起きるはずの、時間駆動の遷移（レイヤ分離）を確定してから、応答を返す。時刻指定のイベントが見えるようになること、`ack_wait` の期限切れ、cron による合図が、これに当たる。ワーカーへの配信は、その後に行われる。'
 
 [[item]]
@@ -12143,7 +12143,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '0e5ed0de0d10'
-later = 12
+later = 13
 text = '権限の変更と、トークンや発行元の削除も、コミットしたときに効く（権限の変更・失効が効くタイミング）。'
 
 [[item]]
@@ -12151,7 +12151,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '9f5035e7c5d6'
-later = 4
+later = 5
 text = 'DDL と認証・権限の文は、テナント ID を指定したトランザクションには書けない。定義は、どのテナントにも属さないためである。'
 
 [[item]]
@@ -12175,7 +12175,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '4f45c0a44e20'
-later = 21
+later = 22
 text = '既存の行を処理する仕事は、トランザクションの中では行わない。ジョブになる（変更できるもの）。'
 
 [[item]]
@@ -12308,7 +12308,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
 hash = '57751ae9ff2d'
-later = 24
+later = 25
 text = '`REBUILD CONSTRAINT <名前>` | ユニーク制約を、最新のキーの符号化の版で作り直す'
 
 [[item]]
@@ -12323,7 +12323,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'list_item'
 hash = 'fcb521953358'
-later = 24
+later = 25
 text = '`ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、キーの符号化の版にある。'
 
 [[item]]
@@ -12422,7 +12422,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'table_row'
 hash = '141272552d21'
-later = 24
+later = 25
 text = ' | 索引とユニーク制約の作り直し | 作り直しの間も、テーブルへの読み書きは止まらない。成功したときに、古いものと入れ替える（キーの符号化の版）'
 
 [[item]]
@@ -12451,7 +12451,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '変更できるもの']
 kind = 'list_item'
 hash = '533a79a36063'
-later = 20
+later = 21
 text = '列を足したときにあった行は、足したときの既定値を、その列の値として返す。カタログは、この既定値を、列の定義に持つ。`SET DEFAULT` と `DROP DEFAULT` は、既存の行の値を変えない。変わるのは、その後に挿入する行の既定値だけである。'
 
 [[item]]
@@ -12670,7 +12670,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'paragraph'
 hash = 'ca7535722186'
-later = 20
+later = 21
 text = 'テーブルの削除のほかは、スキーマの変更を理由に、実行中のトランザクションを競合としてアボートすることはない。変更の前から実行していたトランザクションのコミットは、次の表のとおりになる。'
 
 [[item]]
@@ -12678,7 +12678,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = 'bba7dfad844e'
-later = 20
+later = 21
 text = '列の追加 | 成功する。追加された列には既定値が入る'
 
 [[item]]
@@ -12686,7 +12686,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = 'c841955454bc'
-later = 20
+later = 21
 text = '名前の変更 | 成功する'
 
 [[item]]
@@ -12694,7 +12694,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = '433f11197278'
-later = 21
+later = 22
 text = '索引の追加 | 成功する。その書き込みは、新しい索引にも入る'
 
 [[item]]
@@ -12702,7 +12702,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = '1847c569722b'
-later = 20
+later = 21
 text = '列の削除 | 削除された列に書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。その列に触れていないトランザクションは成功する'
 
 [[item]]
@@ -12710,7 +12710,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = '267fd2120561'
-later = 21
+later = 22
 text = '制約の追加 | 新しい制約で検証する。違反していれば、その制約の違反のエラー（`UNIQUE_VIOLATION` または `CHECK_VIOLATION`）とし、やり直さない'
 
 [[item]]
@@ -12758,7 +12758,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'table_row'
 hash = 'd54185419381'
-later = 15
+later = 16
 text = '`DROP STREAM` | その Stream に Consumer が残っていればエラーとする。Consumer がなければ削除する | その Stream の Consumer と、その DLQ も削除する（Consumer が別の名前空間にあっても削除する）'
 
 [[item]]
@@ -12766,7 +12766,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'table_row'
 hash = '0f5cca572d9d'
-later = 17
+later = 18
 text = '`DROP CONSUMER` | Consumer と、その DLQ を削除する。処理中のイベントの `receipt` は無効になる | 既定と同じ'
 
 [[item]]
@@ -12774,7 +12774,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'table_row'
 hash = '63a975af1455'
-later = 9
+later = 10
 text = '`DROP SCHEMA` | 中にテーブル、Stream、Consumer が残っていればエラーとする。空であれば削除する | 中のテーブル、Stream、Consumer のすべてを削除する'
 
 [[item]]
@@ -12782,7 +12782,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'list_item'
 hash = 'd57159994629'
-later = 9
+later = 10
 text = '既定の名前空間 `public` と予約名前空間 `system` は削除できない。'
 
 [[item]]
@@ -12790,7 +12790,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'list_item'
 hash = 'aa189f4742c9'
-later = 21
+later = 22
 text = '未完了のジョブ（枠）があるテーブルや名前空間に対する `DROP` は既定でエラー（`JOB_IN_PROGRESS`）とする。`CASCADE` を付けた場合は、未完了のジョブを強制終了してから削除する。'
 
 [[item]]
@@ -12830,7 +12830,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = '0891cb178dcf'
-later = 24
+later = 25
 text = '作り直しが入れ替えた、古い索引と古いユニーク制約のエントリ（キーの符号化の版）。入れ替えたエントリで消す。'
 
 [[item]]
@@ -12838,7 +12838,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = 'a104275da5ea'
-later = 21
+later = 22
 text = '失敗または強制終了した DDL のジョブが作っていた、索引とユニーク制約のエントリ（ジョブの種類）。ジョブの失敗または強制終了を記録したエントリで消す。'
 
 [[item]]
@@ -12870,7 +12870,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = 'ea033e9cd3cd'
-later = 20
+later = 21
 text = '削除した列の値は、行の中にあり、範囲を持たない。そのため、列の削除が消す範囲は、`AUTO_INCREMENT` の列のカウンタだけである。'
 
 [[item]]
@@ -12878,7 +12878,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = '690138101899'
-later = 20
+later = 21
 text = '削除した列の値は、その行を次に書くまで、行に残る。行を書くときは、テーブルにある列の値だけを書く。そのため、削除した列の値は、その書き込みで消える。'
 
 [[item]]
@@ -12894,7 +12894,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = '1cbfb6e071c2'
-later = 20
+later = 21
 text = '行を読むときは、読み取りが使う定義にない列の ID の値を、読み飛ばす。ID は使い直さないので（ID の規則）、残った値が、別の列の値として現れることはない。'
 
 [[item]]
@@ -12902,7 +12902,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = '29e627e1547a'
-later = 20
+later = 21
 text = '削除した列の値は、行の上限（大きさと時間の上限）に数えない。行の上限は、書き込む行の、テーブルにある列の値で確かめる。'
 
 [[item]]
@@ -13996,7 +13996,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則', '予約語']
 kind = 'list_item'
 hash = '71fb2c77c248'
-later = 24
+later = 25
 text = '予約語を増やすことは、互換性を壊す変更として扱う（互換性）。'
 
 [[item]]
@@ -14084,7 +14084,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧', '文の送り方']
 kind = 'table_row'
 hash = 'cb3f6a247631'
-later = 14
+later = 15
 text = '運用制御 | 送れない | 送れない | 送れる'
 
 [[item]]
@@ -14100,7 +14100,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧', '文の送り方']
 kind = 'list_item'
 hash = '3d6705b20b78'
-later = 14
+later = 15
 text = '運用制御の文は、トランザクションではない。実行した時点で効き、取り消せない。'
 
 [[item]]
@@ -14108,7 +14108,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧', '文の送り方']
 kind = 'list_item'
 hash = '71a78f87d5dc'
-later = 14
+later = 15
 text = '`Control` には、1 つの文だけを送る。テナント ID と冪等キーは、持たない。'
 
 [[item]]
@@ -14116,7 +14116,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の一覧', '文の送り方']
 kind = 'list_item'
 hash = '7393bfbbe0f5'
-later = 25
+later = 26
 text = '`Control` の結果が分からない場合は、公式 SDK は、自動ではやり直さない。呼び出し側が、システムビューで状態を確かめる。'
 
 [[item]]
@@ -14244,7 +14244,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = '6e3b6009238d'
-later = 8
+later = 9
 text = '`JOIN` は書いた順に結合する。コストに基づいて結合順を並べ替えるオプティマイザは持たず、索引は索引の選び方の規則で自動で選ぶ。実行計画を予測できるようにするためである。結合するテーブルの数に上限は設けない。'
 
 [[item]]
@@ -14380,7 +14380,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = '3dad086d86c5'
-later = 8
+later = 9
 text = '`LEFT JOIN` の右のテーブルでは、`ON` の条件だけを使う。'
 
 [[item]]
@@ -14396,7 +14396,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = '0a93ef716011'
-later = 9
+later = 10
 text = '`range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キー、ユニーク制約、索引の順に選ぶ。ユニーク制約どうしと索引どうしでは、名前がバイト順で最も前のものを選ぶ。'
 
 [[item]]
@@ -14412,7 +14412,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = '86e51c86ff3d'
-later = 8
+later = 9
 text = '選ぶキーは、文の字面とスキーマだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下でのどの実行とも同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（競合の条件）。'
 
 [[item]]
@@ -14420,7 +14420,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'c1ead5b3ca19'
-later = 9
+later = 10
 text = '索引やユニーク制約を作ったり消したりすると、すでにある文が使うキーが変わることがある。文が返す行の集合は、変わらない（索引）。行の順序は、変わることがある（行の順序）。'
 
 [[item]]
@@ -14595,7 +14595,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果']
 kind = 'table_row'
 hash = 'd4e0b2750dfd'
-later = 15
+later = 16
 text = '`EMIT` | 出したイベントの数。`ON CONFLICT IGNORE` で出さなかったものは数えない | `RETURNING` の行'
 
 [[item]]
@@ -14603,7 +14603,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果']
 kind = 'table_row'
 hash = 'e50c81fa1704'
-later = 16
+later = 17
 text = '`CANCEL` | 取り消したイベントの数（0 または 1） | なし'
 
 [[item]]
@@ -14611,7 +14611,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果']
 kind = 'table_row'
 hash = '50d2c902c07e'
-later = 18
+later = 19
 text = '`REDRIVE CONSUMER` | DLQ から戻したイベントの数 | なし'
 
 [[item]]
@@ -14635,7 +14635,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果']
 kind = 'list_item'
 hash = '3b2577ee0456'
-later = 22
+later = 23
 text = '`IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` は、件数を持たない。`job_id`（`UUID`）の列を持つ行を 1 つ返す（登録）。'
 
 [[item]]
@@ -16114,7 +16114,7 @@ file = 'docs/design/system-views.ja.md'
 section = ['システムビュー', 'テーブル・スキーマ', '`system.indexes`']
 kind = 'table_row'
 hash = '176363547ade'
-later = 24
+later = 25
 text = '`key_encoding_version` | `UINT64` | 索引のエントリのキーの符号化の版（キーの符号化の版）'
 
 [[item]]
@@ -16164,7 +16164,7 @@ file = 'docs/design/system-views.ja.md'
 section = ['システムビュー', 'テーブル・スキーマ', '`system.constraints`']
 kind = 'table_row'
 hash = '773aa0ddb884'
-later = 24
+later = 25
 text = '`key_encoding_version` | `Nullable(UINT64)` | キーの符号化の版（キーの符号化の版）。主キーでは、テーブルの行の版。ユニーク制約では、そのエントリの版。`CHECK` 制約では `NULL`'
 
 [[item]]
@@ -17379,7 +17379,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'list_item'
 hash = 'bf2e192c392e'
-later = 9
+later = 10
 text = '`DEFAULT <式>` で、挿入時に省略された場合の既定値を宣言できる。既定値には、定数式と `uuidv7()`、`uuidv4()`、`NOW()` を使える。同じ行の他の列は参照できない。'
 
 [[item]]
@@ -17387,7 +17387,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'list_item'
 hash = '8483913a2b2e'
-later = 4
+later = 5
 text = '`TENANT BY <列>` で、行をテナントに分けるテナントキーを宣言できる。規則は宣言にある。'
 
 [[item]]
@@ -17419,7 +17419,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = '0b81ddea21c7'
-later = 4
+later = 5
 text = '`TENANT BY` を宣言したテーブルでは、主キーはテナントごとに一意となる（宣言）。'
 
 [[item]]
@@ -17427,7 +17427,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = 'bf5e49b00e9e'
-later = 20
+later = 21
 text = '主キーの構成は、テーブルを作成した後に変更できない（主キーと `TENANT BY`）。'
 
 [[item]]
@@ -17475,7 +17475,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
 hash = 'b6a98f534c23'
-later = 22
+later = 23
 text = 'DML のジョブでは、塊ごとに検証する（処理のしかた）。'
 
 [[item]]
@@ -17523,7 +17523,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', 'ユニーク制約']
 kind = 'list_item'
 hash = 'ecaf7ee0eb2a'
-later = 9
+later = 10
 text = '`UNIQUE (<列>, ...)` で、列または列の組が一意であることを強制する。'
 
 [[item]]
@@ -17531,7 +17531,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', 'ユニーク制約']
 kind = 'list_item'
 hash = '742449536029'
-later = 9
+later = 10
 text = '`CREATE UNIQUE INDEX` は持たない。一意性の強制は、`CREATE TABLE` または `ALTER TABLE` の `UNIQUE` 制約に一本化する（やり方はひとつだけ）。'
 
 [[item]]
@@ -17539,7 +17539,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', 'ユニーク制約']
 kind = 'list_item'
 hash = '71987350dd3d'
-later = 9
+later = 10
 text = 'ユニーク制約に使える型は、型の一覧と能力に従う。'
 
 [[item]]
@@ -17547,7 +17547,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', 'ユニーク制約']
 kind = 'list_item'
 hash = '0b3ad630654f'
-later = 9
+later = 10
 text = '`Nullable` の列を含む場合、複数の `NULL` は互いに異なるとみなし、重複として扱わない（NULL）。'
 
 [[item]]
@@ -17555,7 +17555,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', 'ユニーク制約']
 kind = 'list_item'
 hash = '079586ecff55'
-later = 9
+later = 10
 text = '`TENANT BY` を宣言したテーブルでは、ユニーク制約はテナントごとに一意となる。'
 
 [[item]]
@@ -17563,7 +17563,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', 'ユニーク制約']
 kind = 'list_item'
 hash = '42b9173c3cc5'
-later = 9
+later = 10
 text = '違反した場合はエラー（`UNIQUE_VIOLATION`）とする。'
 
 [[item]]
@@ -17571,7 +17571,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', '`CHECK` 制約']
 kind = 'list_item'
 hash = 'a3f2dbc03fd3'
-later = 9
+later = 10
 text = '`CHECK (<条件>)` で、行が満たすべき条件を強制する。'
 
 [[item]]
@@ -17579,7 +17579,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', '`CHECK` 制約']
 kind = 'list_item'
 hash = '880d1e8e2015'
-later = 9
+later = 10
 text = '条件に書けるのは、同じ行の列と決定論的な式だけとする。`NOW()`、`uuidv7()`、`uuidv4()` やサブクエリは使えない。'
 
 [[item]]
@@ -17587,7 +17587,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', '`CHECK` 制約']
 kind = 'list_item'
 hash = '312e512220ea'
-later = 9
+later = 10
 text = '条件の評価結果が `FALSE` の場合に違反とする。`NULL` により評価結果が `UNKNOWN` となった場合は違反としない。違反した場合はエラー（`CHECK_VIOLATION`）とする。'
 
 [[item]]
@@ -18526,7 +18526,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション']
 kind = 'table_row'
 hash = '30917acc9829'
-later = 5
+later = 6
 text = '対話型トランザクション（interactive transaction） | 文を一つずつ送り、途中の結果をアプリが見て次の文を決められる | アボートする。公式 SDK が自動でやり直す'
 
 [[item]]
@@ -18614,7 +18614,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = 'a3cdf2f086c0'
-later = 7
+later = 8
 text = '自動採番、ID 生成関数 | 含めない。採番はトランザクションの外で行う（欠番を許すため、これで問題ない）'
 
 [[item]]
@@ -18622,7 +18622,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '56c616baf592'
-later = 15
+later = 16
 text = '`NAMED` のない `EMIT` | 含めない'
 
 [[item]]
@@ -18630,7 +18630,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '6967cfd44956'
-later = 16
+later = 17
 text = '`NAMED` を付けた `EMIT`、`CANCEL` | その名前。その名前の、まだ見えていないイベントがあるかどうかを読んだとみなす。その名前のイベントが、足される、取り消される、見えるようになることを、書き込みとして数える'
 
 [[item]]
@@ -18638,7 +18638,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = 'b6bf32ab2359'
-later = 15
+later = 16
 text = '`FROM <stream>`、`dead_letters()`、`scheduled_events()` | 読んだイベントの範囲。イベントが足される、消える、見えるようになることを、書き込みとして数える'
 
 [[item]]
@@ -18646,7 +18646,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '9e6df088fe70'
-later = 18
+later = 19
 text = '`REDRIVE`、`DELETE FROM dead_letters()` | `WHERE` で読んだ DLQ の範囲'
 
 [[item]]
@@ -18654,7 +18654,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '5370539728e5'
-later = 17
+later = 18
 text = '決着 | 含めない。`receipt` が有効であることを、コミットのときに確かめる'
 
 [[item]]
@@ -18662,7 +18662,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '6906b321ff9a'
-later = 4
+later = 5
 text = '`SEEK`、`TRUNCATE`、`PURGE TENANT` | 含めない。コミットの時点の状態に対して働く'
 
 [[item]]
@@ -18686,7 +18686,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '6136d0431dd9'
-later = 4
+later = 5
 text = 'テナント ID を指定したトランザクションが `TENANT BY` を宣言したテーブルで読む範囲は、全件を走査しても、索引で読んでも、そのテナントのキーの中に収まる。そのため、テナント ID が異なるトランザクションどうしは、`TENANT BY` を宣言したテーブルの読み書きでは競合しない（キーの種類）。'
 
 [[item]]
@@ -18694,7 +18694,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '9793d663b713'
-later = 4
+later = 5
 text = '`TENANT BY` を宣言していないテーブルを読み書きした場合は、テナント ID が異なるトランザクションどうしでも競合することがある。'
 
 [[item]]
@@ -18702,7 +18702,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '65fd799e4ddd'
-later = 17
+later = 18
 text = '決着は、コミットのときに `receipt` が有効であることを確かめる。無効であれば、アボートする（`RECEIPT_INVALID`）。'
 
 [[item]]
@@ -18742,7 +18742,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = 'a0388ebf4cd6'
-later = 8
+later = 9
 text = '文が読む範囲は、`EXPLAIN` で確かめられる。'
 
 [[item]]
@@ -18806,7 +18806,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '57868c739924'
-later = 7
+later = 8
 text = '各トランザクションは、開始した時点の時刻（トランザクション時刻）を持つ。`NOW()`はこの時刻を返し、同じトランザクションの中では何度呼んでも同じ値になる。'
 
 [[item]]
@@ -18814,7 +18814,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '3deed1d049e7'
-later = 7
+later = 8
 text = '一括トランザクションをサーバーがやり直す場合は、やり直すたびに、その試行を始めた時刻になる。'
 
 [[item]]
@@ -18838,7 +18838,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = 'fb30b6ea86b2'
-later = 7
+later = 8
 text = 'テストで仮想時計（開発とテスト）を進めると、トランザクション時刻とコミット時刻も進む。'
 
 [[item]]
@@ -18862,7 +18862,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '一括トランザクションの結果']
 kind = 'list_item'
 hash = 'eddcc49c83c4'
-later = 15
+later = 16
 text = '構造化 `Emit` の結果も、送った順に、送った要素ごとに 1 つずつ返す。`ON_CONFLICT_IGNORE` により出さなかった要素は、`ignored` を付けて返し、他の項目は空にする。'
 
 [[item]]
@@ -18910,7 +18910,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '対話型トランザクションの結果']
 kind = 'list_item'
 hash = 'e83e18846c84'
-later = 5
+later = 6
 text = '文が一つでも失敗したら、トランザクション全体をアボートする。SAVEPOINT は持たない。'
 
 [[item]]
@@ -18918,7 +18918,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '対話型トランザクションの結果']
 kind = 'list_item'
 hash = '8337e469a9e9'
-later = 15
+later = 16
 text = 'コミットのときに決まる列は、途中の `EMIT ... RETURNING` では返せない（`EMIT`）。それらの値は、コミットの応答の `emits` で返す。`event_id` は途中でも返せる。'
 
 [[item]]
@@ -18926,7 +18926,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '対話型トランザクションの結果']
 kind = 'list_item'
 hash = '479f8629760b'
-later = 15
+later = 16
 text = 'コミットの応答の `emits` には、そのトランザクションで出したイベントをすべて、出した順に並べる。各要素は `event_id` を持つ。途中の `RETURNING event_id` で受け取った値と照らせば、どの `EMIT` で出したイベントかが分かる。'
 
 [[item]]
@@ -18934,7 +18934,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '96a1066d0179'
-later = 5
+later = 6
 text = 'キーは、トランザクションのテナント ID ごとに一意とする。テナント ID を指定していないトランザクションは、まとめて 1 つの組として扱う。'
 
 [[item]]
@@ -18942,7 +18942,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = 'ef432d0e6827'
-later = 5
+later = 6
 text = 'キーは、コミットと同時に記録する。コミットしたトランザクションのキーが記録されないことはない。コミットしていないトランザクションのキーが記録されることもない。アボートしたトランザクションのキーは記録しない。やり直せば、もう一度実行される。'
 
 [[item]]
@@ -18950,7 +18950,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '6b1595f0eb1f'
-later = 5
+later = 6
 text = '記録済みのキーで同じリクエストが届いた場合は、実行せずに最初の応答をそのまま返し、`replayed` を付ける。'
 
 [[item]]
@@ -18958,7 +18958,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '1e4b459b8d62'
-later = 5
+later = 6
 text = '記録済みのキーで中身の違うリクエストが届いた場合は、`IDEMPOTENCY_KEY_REUSED` のエラーとする。同じリクエストとは、`ExecuteTxRequest` の、`tag` を除くすべての項目が等しいリクエストである。'
 
 [[item]]
@@ -18966,7 +18966,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '3a1be2d04a75'
-later = 5
+later = 6
 text = '同じキーのリクエストが同時に届いた場合は、どちらか一方だけを実行する。もう一方には、実行したほうの応答を返す。'
 
 [[item]]
@@ -18974,7 +18974,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '1441067df5a6'
-later = 5
+later = 6
 text = 'TTL の既定値は 1 時間とする。指定できる範囲は、1 秒以上、7 日以下である。範囲の外の値は、エラー（`INVALID_VALUE`）とする。1 時間は、SDK のやり直しやデプロイ・再起動の後にクライアントが再送するまでをまかなえる長さである。外部サービスからの数日後の再送のように長く重複を防ぎたい場合は、利用者が TTL を指定する。上限の 7 日は、数日間にわたる Webhook の再送にも余裕をもって対応できる長さとして決める。'
 
 [[item]]
@@ -18982,7 +18982,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = 'd7d9cbfd2f3c'
-later = 5
+later = 6
 text = '公式 SDK は、利用者がキーを付けていなければ、キーを自動で付ける。利用者が付けたキーと、仕組みも TTL の既定値も同じである。'
 
 [[item]]
@@ -18990,7 +18990,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '2e8746294b6d'
-later = 5
+later = 6
 text = 'キーは、コミット時刻から TTL が過ぎるまで有効である。その後に同じキーで届いたリクエストは、新しいトランザクションとして実行する。'
 
 [[item]]
@@ -18998,7 +18998,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = 'eb16319b26aa'
-later = 5
+later = 6
 text = '対話型トランザクションでは、開始のときにキーを指定する。次の点が、一括トランザクションと異なる。'
 
 [[item]]
@@ -19006,7 +19006,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '857e5bbd2a97'
-later = 5
+later = 6
 text = '開始のときにキーが記録済みなら、文を実行せずに、最初のコミットの応答を返し、`replayed` を付ける。最初の実行の、文ごとの結果は返さない。'
 
 [[item]]
@@ -19014,7 +19014,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '53f650de69da'
-later = 5
+later = 6
 text = '同じキーのトランザクションが進行中なら、それが終わるまで開始を待つ。進行中のコミットが成功したかどうかを、確かめてから答えるためである。待つ時間は、長くても、スナップショットを保持できる時間までである（大きさと時間の上限）。'
 
 [[item]]
@@ -19022,7 +19022,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '冪等キー（`idempotency_key`）']
 kind = 'list_item'
 hash = '276a9b6945d3'
-later = 5
+later = 6
 text = '中身は比べない。キーとテナント ID が同じなら、同じ操作とみなす。やり直すたびに、送る文が変わりうるためである。'
 
 [[item]]
@@ -19221,7 +19221,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = '3581f1d05c38'
-later = 7
+later = 8
 text = '`IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | 常に `TRUE` または `FALSE` を返す。`NULL IS NOT DISTINCT FROM NULL` は `TRUE`'
 
 [[item]]
@@ -19245,7 +19245,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = 'a6bae2aad9d0'
-later = 9
+later = 10
 text = '`CHECK` 制約 | `FALSE` のときだけ違反とする（`TRUE` と `UNKNOWN` は通す）'
 
 [[item]]
@@ -19261,7 +19261,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = 'ac7a2a3818d6'
-later = 8
+later = 9
 text = '`GROUP BY`、`DISTINCT` | すべての `NULL` を同じグループ・同じ値としてまとめる'
 
 [[item]]
@@ -19269,7 +19269,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = '208ae4b688f5'
-later = 9
+later = 10
 text = '`UNIQUE` 制約、`ON CONFLICT` | 複数の `NULL` は互いに異なるとみなし、重複として扱わない'
 
 [[item]]
@@ -19277,7 +19277,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'table_row'
 hash = 'c1b3e7a7982b'
-later = 8
+later = 9
 text = '集計関数 | `count(*)` 以外は `NULL` を無視する（集計関数）'
 
 [[item]]
@@ -19301,7 +19301,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = '1ae1b8ca89ed'
-later = 6
+later = 7
 text = '数値リテラルを `DECIMAL` として扱う場合、その小数点以下の桁数は、書かれた桁数とする。相手の列の桁数には合わせない。`2` は 0 桁、`1.50` は 2 桁である。'
 
 [[item]]
@@ -19309,7 +19309,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = 'fc3c15526f7c'
-later = 6
+later = 7
 text = 'ただし、文脈から期待される型が定まっている場合（列への代入、型付きの列や式との比較・演算、関数の引数など）に限り、定数リテラルがその型で正確に表せるなら、その型として扱う。'
 
 [[item]]
@@ -19325,7 +19325,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = '336709573af8'
-later = 6
+later = 7
 text = '正確に表せない場合（`UINT64` に `-1`、`DECIMAL(12, 2)` に `1.234`、`INT64` に `1.5`）はエラー（`VALUE_OUT_OF_RANGE`）とする。黙って丸めたり切り捨てたりしない。'
 
 [[item]]
@@ -19341,7 +19341,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = '30809d6e4728'
-later = 6
+later = 7
 text = "ただし、文字列リテラルが次の位置にあり、そこで期待される型が `UUID`、`TIMESTAMP`、`DATE`、`INTERVAL`、`JSON` のいずれかである場合は、その型のリテラルとして扱う。型付きリテラル（`UUID '...'`、`TIMESTAMP '...'`、`DATE '...'`、`INTERVAL '...'`、`JSON '...'`）を書いた場合と同じである。"
 
 [[item]]
@@ -19349,7 +19349,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = '6e3678a31a2b'
-later = 6
+later = 7
 text = '列への代入（`INSERT`、`UPDATE`、`DEFAULT`）'
 
 [[item]]
@@ -19357,7 +19357,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = 'c4f33b554523'
-later = 6
+later = 7
 text = 'その型の列や式との比較（比較演算子、`BETWEEN`、`IN`）と、`CASE`、`COALESCE`、`NULLIF` で型をそろえる相手'
 
 [[item]]
@@ -19365,7 +19365,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = 'c7a40227c110'
-later = 6
+later = 7
 text = '型が 1 つに決まっている句と、関数の引数'
 
 [[item]]
@@ -19381,7 +19381,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = '3187e0d93a90'
-later = 6
+later = 7
 text = '書式がその型に合わない場合はエラー（`INVALID_VALUE`）とする。`STRING` として扱い直すことはしない。'
 
 [[item]]
@@ -19389,7 +19389,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = 'ddad4fe05fe6'
-later = 7
+later = 8
 text = "算術演算の相手になる文字列リテラルは、型を補わない。`NOW() + INTERVAL '30 minutes'` のように、型付きリテラルで書く。演算では、リテラルの型が相手の型と同じとは限らないためである。"
 
 [[item]]
@@ -19397,7 +19397,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', 'リテラルと型変換', '定数リテラルの型']
 kind = 'list_item'
 hash = 'c23ce18a1d4b'
-later = 6
+later = 7
 text = "`BYTES` は、この規則の対象としない。文字列をバイト列としてどう読むかが、一つに決まらないためである。バイト列のリテラルは `X'...'` で書き、`STRING` から変換する場合は `CAST` を書く。"
 
 [[item]]
@@ -19743,7 +19743,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '整数と浮動小数点（`INT64`、`UINT64`、`FLOAT64`）']
 kind = 'list_item'
 hash = 'd5c48801d9fa'
-later = 7
+later = 8
 text = '0 で割った場合は、エラー（`DIVISION_BY_ZERO`）とする。'
 
 [[item]]
@@ -19751,7 +19751,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '整数と浮動小数点（`INT64`、`UINT64`、`FLOAT64`）']
 kind = 'list_item'
 hash = 'f1951afeb26a'
-later = 7
+later = 8
 text = '整数どうしの `/` は、整数のまま 0 に近い方へ切り捨てる（`5 / 2 = 2`、`-5 / 2 = -2`）。小数の結果が必要な場合は、`CAST` で `DECIMAL` に変換する。'
 
 [[item]]
@@ -19759,7 +19759,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '整数と浮動小数点（`INT64`、`UINT64`、`FLOAT64`）']
 kind = 'list_item'
 hash = 'b67bfd9be041'
-later = 6
+later = 7
 text = '`FLOAT64` には、`NaN` と `±Infinity` を保存できない。演算結果や入力がこれらになった場合はエラー（`VALUE_OUT_OF_RANGE`）とする。'
 
 [[item]]
@@ -19767,7 +19767,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '整数と浮動小数点（`INT64`、`UINT64`、`FLOAT64`）']
 kind = 'list_item'
 hash = 'bce38abf0ab5'
-later = 6
+later = 7
 text = '`-0.0` は `0.0` に正規化して保存する。'
 
 [[item]]
@@ -19870,7 +19870,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '文字列とバイト列（`STRING`、`BYTES`）']
 kind = 'list_item'
 hash = '597f603494cf'
-later = 6
+later = 7
 text = "`BYTES` のリテラルは、SQL 標準の 16 進リテラル `X'deadbeef'` とする（大文字・小文字の 16 進数字を許し、桁数は偶数でなければならない）。比較は先頭バイトからの符号なしバイト辞書順とする。"
 
 [[item]]

@@ -31,8 +31,8 @@ Milestone の順番は、次の考えで決める。
 
 次の 2 つは、4 の例外である。
 
-* 実行中のクエリの一覧、`KILL QUERY`、文の統計は、[Milestone 14](#milestone-14実行中のクエリと文の統計) で作る。トランザクションの運用の面であるが、システムビューと、権限による閲覧範囲を前提にするためである。
-* [Milestone 12](#milestone-12認証と権限) より前に作った文の権限と監査は、Milestone 12 で作る。
+* 実行中のクエリの一覧、`KILL QUERY`、文の統計は、[Milestone 15](#milestone-15実行中のクエリと文の統計) で作る。トランザクションの運用の面であるが、システムビューと、権限による閲覧範囲を前提にするためである。
+* [Milestone 13](#milestone-13認証と権限) より前に作った文の権限と監査は、Milestone 13 で作る。
 
 ## Milestone の範囲
 
@@ -53,7 +53,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * 前の Milestone の完了の条件は、後の Milestone でも、通り続けなければならない。
 * 完了の条件を通すために、設計書の規則を変えない。テストを緩めることも、しない。
 * 人の判断が要るのは、次の 3 つである。どれも、判断の結果を、リポジトリに残す。
-  * 設計書を変えるとき。メンテナーの承認が要る（[AGENTS.md](../AGENTS.md)）。[Milestone 0](#milestone-0準備) と [Milestone 29](#milestone-29設計文書の英語版) は、設計書を変える。
+  * 設計書を変えるとき。メンテナーの承認が要る（[AGENTS.md](../AGENTS.md)）。[Milestone 0](#milestone-0準備) と [Milestone 30](#milestone-30設計文書の英語版) は、設計書を変える。
   * 規則の台帳に、印を付けるとき（[網羅の検査](#網羅の検査)）。
   * 一覧の項目に、対象になる Milestone を付けるとき（[一覧の項目](#一覧の項目)）。
 
@@ -76,9 +76,9 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * まだ作っていない機能を使うリクエストは、gRPC の `UNIMPLEMENTED` で断る。`reason` は付けない。黙って無視しない。別の動きも、しない。
 * まだ作っていない機能の設定を渡した場合は、起動しない。既定値と同じ値を渡した場合も、渡したとする（例：`--auth=false`）。
 * ディスク上のストレージをまだ作っていない版は、`--in-memory` なしでは起動しない。終了コードは `3` である（[終了コード](design/errors-and-logs.ja.md#終了コード)）。
-* `UNIMPLEMENTED` は、途中の版だけが返す。断ることは、完了の条件にしない。[Milestone 28](#milestone-28全体の検証) で、これを返す場所が残っていないことを確かめる。
-* 認証を作る Milestone（[Milestone 12](#milestone-12認証と権限)）まで、`localhost` 以外では待ち受けない（[既定値を有用かつ安全にする](principles.ja.md#既定値を有用かつ安全にする)）。
-* 最初のリリースは、[Milestone 24](#milestone-24バージョンとアップグレード) の後に出す。ディスク上のデータの自動の移行を、最初のリリースから守るためである（[互換性](design/operations.ja.md#互換性)）。
+* `UNIMPLEMENTED` は、途中の版だけが返す。断ることは、完了の条件にしない。[Milestone 29](#milestone-29全体の検証) で、これを返す場所が残っていないことを確かめる。
+* 認証を作る Milestone（[Milestone 13](#milestone-13認証と権限)）まで、`localhost` 以外では待ち受けない（[既定値を有用かつ安全にする](principles.ja.md#既定値を有用かつ安全にする)）。
+* 最初のリリースは、[Milestone 25](#milestone-25バージョンとアップグレード) の後に出す。ディスク上のデータの自動の移行を、最初のリリースから守るためである（[互換性](design/operations.ja.md#互換性)）。
 
 ## 定義ファイルを正本にする一覧
 
@@ -95,12 +95,12 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 監視指標と、その種類とラベル | [監視指標](design/operations.ja.md#監視指標) | 1 |
 | サーバーのフラグと、その既定値 | [起動と設定](design/operations.ja.md#起動と設定) | 1 |
 | サーバーの終了コード | [終了コード](design/errors-and-logs.ja.md#終了コード) | 1 |
-| 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) | 12 |
+| 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) | 13 |
 | Table / State 層のキーの種類 | [キーの種類](design/architecture.ja.md#キーの種類) | 3 |
 | テスト専用のビルドの口が受け付ける名前 | [テスト専用のビルド](#テスト専用のビルド) | 2 |
-| CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 5 |
+| CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 6 |
 | 予約語 | [予約語](design/sql.ja.md#予約語) | 3 |
-| システムビューと、その列 | [システムビュー](design/system-views.ja.md) | 9 |
+| システムビューと、その列 | [システムビュー](design/system-views.ja.md) | 10 |
 
 * 表にない一覧は、設計書を正本のままにする。項目ごとの規則が多く、表の 1 行に収まらないためである。
 * 移す前は、設計書が正本である。移すときは、まだ作っていない機能の項目も含めて、すべての項目を定義ファイルに移す。
@@ -115,14 +115,14 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 
 | 手段 | 確かめること | 作り始める Milestone |
 | --- | --- | --- |
-| [文書の検査](#文書の検査) | 設計書のリンクと、生成した表。日本語版と英語版の対応は、Milestone 29 から | 0 |
+| [文書の検査](#文書の検査) | 設計書のリンクと、生成した表。日本語版と英語版の対応は、Milestone 30 から | 0 |
 | [網羅の検査](#網羅の検査) | 設計書の一覧の項目と、規則の 1 つずつが、実装とテストにあること | 0 |
 | [適合テスト](#適合テスト) | 設計書の規則の 1 つずつ | 0（実行器）、1（テスト） |
 | [規模の検査](#規模の検査) | 大きさや数によらないと定めた振る舞い | 1 |
 | [境界のテスト](#境界のテスト) | Log Layer を差し替えられること | 2 |
 | [検証ハーネス](#検証ハーネス) | 障害と並行の実行の下で、不変条件が破れないこと | 2 |
-| [互換性の検査](#互換性の検査) | 互換性の約束 | 24 |
-| [SDK の契約テスト](#sdk-の契約テスト) | 公式 SDK の契約 | 25 |
+| [互換性の検査](#互換性の検査) | 互換性の約束 | 25 |
+| [SDK の契約テスト](#sdk-の契約テスト) | 公式 SDK の契約 | 26 |
 
 ### テスト専用のビルド
 
@@ -186,7 +186,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * リンクの先のファイルと見出しが、ある。
 * 設計書の、生成した範囲が、定義ファイルから生成し直した結果と一致する（[定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)）。
 * 設計書の SQL の例が、パーサを通る。その文を作った Milestone から確かめる。`...` で省略した例は、除く。
-* 日本語版と英語版で、見出し、箇条書き、表の行、コードブロックの数と並びが、同じである。英語版を作る [Milestone 29](#milestone-29設計文書の英語版) から確かめる。
+* 日本語版と英語版で、見出し、箇条書き、表の行、コードブロックの数と並びが、同じである。英語版を作る [Milestone 30](#milestone-30設計文書の英語版) から確かめる。
 
 ### 網羅の検査
 
@@ -221,7 +221,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * 上限と範囲は、境目の値で確かめる。上限ちょうどの値は通り、それを超えた値は、定めたエラーになる。
 * 逆の向きも確かめる。サーバーが返す `reason`、`info` 以上のログの `event`、システムビューの列、RPC の項目のうち、設計書の一覧にないものが、ない。
 * DB の不具合を表す項目（`INTERNAL` と、その `event`）は、欠陥を仕込んだビルドで起こす。障害が要る項目は、障害を注入して起こす。
-* 項目は、それを使う機能を作った Milestone で、対象になる。どの Milestone でも対象にならなかった項目は、[Milestone 28](#milestone-28全体の検証) が見つける。
+* 項目は、それを使う機能を作った Milestone で、対象になる。どの Milestone でも対象にならなかった項目は、[Milestone 29](#milestone-29全体の検証) が見つける。
 * 項目ごとに、対象になる Milestone を、一覧の台帳 `spec/lists.toml` に残す。規則の台帳と同じ扱いにする。
   * `go run ./tools/specaudit write` が、取り出した一覧の項目から、項目ごとに 1 つの記録を書く。種類と名前が変わらない記録は、Milestone を引き継ぐ。
   * Milestone は、人が付ける（`milestone = N`）。付けるのは、判断である。規則の台帳の印と同じく、変更のたびにレビューする。
@@ -259,7 +259,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
   * 範囲の節の項目が、すべて印を持つ。
   * 「テスト」の印が示す適合テストが、通る。
   * 「後の Milestone」の印の番号が、今の Milestone より大きい。
-* [Milestone 28](#milestone-28全体の検証) では、「後の Milestone」の印が、残っていない。
+* [Milestone 29](#milestone-29全体の検証) では、「後の Milestone」の印が、残っていない。
 
 ### 適合テスト
 
@@ -284,8 +284,8 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | --- | --- | --- |
 | 入り口 | gRPC と HTTP/JSON。HTTP/JSON が対応する RPC の筋書きに限る | 1 から |
 | 構成 | `--in-memory` と、ディスクに書く単一ノード | 3 から |
-| 送り方 | 一括トランザクションと対話型トランザクション。両方で書ける筋書きに限る | 5 から |
-| 構成 | 単一ノードと、高可用性構成 | 26 から |
+| 送り方 | 一括トランザクションと対話型トランザクション。両方で書ける筋書きに限る | 6 から |
+| 構成 | 単一ノードと、高可用性構成 | 27 から |
 
 ### 規模の検査
 
@@ -329,11 +329,11 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 書き込みの失敗 | `fsync` の失敗と、書き込みの I/O エラー | 2 から |
 | データの破損 | 確定済みのデータのバイトを書き換える。読み取りの I/O エラーを起こす | 2 から |
 | 時計の飛び | サーバーから見た OS の時計を、進める、戻す | 2 から |
-| クライアントの切断 | リクエストの途中と、コミットを送った後に、接続を切る | 5 から |
-| ディスクの空きの不足 | 空きを、書き込みを断る閾値の前後に動かす | 10 から |
-| バックアップの送り先の障害 | 届かない、遅い、送信の途中で切れる | 11 から |
-| 公開鍵の取得先の障害 | 届かない、遅い、鍵が入れ替わる | 13 から |
-| ノードの停止と、ネットワークの分断 | ノードを止める。ノードの間の通信を、切る、遅らせる。ノードごとに時計をずらす | 26 から |
+| クライアントの切断 | リクエストの途中と、コミットを送った後に、接続を切る | 6 から |
+| ディスクの空きの不足 | 空きを、書き込みを断る閾値の前後に動かす | 11 から |
+| バックアップの送り先の障害 | 届かない、遅い、送信の途中で切れる | 12 から |
+| 公開鍵の取得先の障害 | 届かない、遅い、鍵が入れ替わる | 14 から |
+| ノードの停止と、ネットワークの分断 | ノードを止める。ノードの間の通信を、切る、遅らせる。ノードごとに時計をずらす | 27 から |
 
 照合の方法は、次のとおりである。
 
@@ -378,21 +378,21 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | TX-1、TX-2 | 2（エントリの単位）、3（トランザクションの単位）。効果の種類が増える Milestone で、広げる |
 | TX-7、EL-3 | 2 |
 | TX-3、TX-4 | 3 |
-| TX-5 | 3（主キーと `NULL`）、9（ユニーク制約、`CHECK` 制約、索引） |
-| TN-1、TN-2 | 4（行）、15（イベント）、17（配信） |
-| TX-6 | 5 |
-| OP-2 | 11 |
-| TN-3 | 12（行）、13（テナントに縛られた JWT）、15（イベント） |
-| EV-1 | 15、17（DLQ）、18（再投入） |
-| EV-9 | 15、17（DLQ の容量） |
-| EV-5 | 16（読み取りと名前）、17（配信） |
-| EV-2、EV-3、EV-4 | 17、18（`SEEK` と `REDRIVE`） |
-| EV-6、EV-7、EV-8 | 17 |
-| CR-1、CR-2、CR-3、EV-10 | 19 |
-| OP-1 | 20（すぐ終わる変更）、21（DDL のジョブ） |
-| JB-3 | 21（DDL のジョブ）、22（DML のジョブ） |
-| JB-1、JB-2、JB-4 | 22 |
-| OP-3 | 26 |
+| TX-5 | 3（主キーと `NULL`）、10（ユニーク制約、`CHECK` 制約、索引） |
+| TN-1、TN-2 | 5（行）、16（イベント）、18（配信） |
+| TX-6 | 6 |
+| OP-2 | 12 |
+| TN-3 | 13（行）、14（テナントに縛られた JWT）、16（イベント） |
+| EV-1 | 16、18（DLQ）、19（再投入） |
+| EV-9 | 16、18（DLQ の容量） |
+| EV-5 | 17（読み取りと名前）、18（配信） |
+| EV-2、EV-3、EV-4 | 18、19（`SEEK` と `REDRIVE`） |
+| EV-6、EV-7、EV-8 | 18 |
+| CR-1、CR-2、CR-3、EV-10 | 20 |
+| OP-1 | 21（すぐ終わる変更）、22（DDL のジョブ） |
+| JB-3 | 22（DDL のジョブ）、23（DML のジョブ） |
+| JB-1、JB-2、JB-4 | 23 |
+| OP-3 | 27 |
 
 ### 互換性の検査
 
@@ -417,32 +417,32 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 | 1：核 | [1：サーバーの骨組み](#milestone-1サーバーの骨組み) | [運用](design/operations.ja.md)、[エラーとログ](design/errors-and-logs.ja.md) |
 | | [2：Log Layer と State Machine](#milestone-2log-layer-と-state-machine) | [内部アーキテクチャ](design/architecture.ja.md) |
 | | [3：一括トランザクション](#milestone-3一括トランザクション) | [トランザクション](design/transactions.ja.md) |
-| | [4：テナント](#milestone-4テナント) | [テナント](design/tenants.ja.md) |
-| | [5：対話型トランザクションと冪等キー](#milestone-5対話型トランザクションと冪等キー) | [トランザクション](design/transactions.ja.md)、[CLI](design/cli.ja.md) |
-| 2：SQL とテーブル | [6：型](#milestone-6型) | [型](design/types.ja.md) |
-| | [7：式と関数](#milestone-7式と関数) | [式と関数](design/expressions.ja.md) |
-| | [8：クエリ](#milestone-8クエリ) | [SQL](design/sql.ja.md) |
-| | [9：テーブル](#milestone-9テーブル) | [テーブル](design/tables.ja.md)、[オブジェクトと名前空間](design/objects.ja.md) |
-| 3：永続性の運用 | [10：ディスクの空き](#milestone-10ディスクの空き) | [運用](design/operations.ja.md) |
-| | [11：バックアップと復元](#milestone-11バックアップと復元) | [運用](design/operations.ja.md) |
-| 4：認証、権限、観測 | [12：認証と権限](#milestone-12認証と権限) | [認証と権限](design/security.ja.md) |
-| | [13：外部の JWT](#milestone-13外部の-jwt) | [認証と権限](design/security.ja.md) |
-| | [14：実行中のクエリと文の統計](#milestone-14実行中のクエリと文の統計) | [システムビュー](design/system-views.ja.md) |
-| 5：イベント | [15：Stream と `EMIT`](#milestone-15stream-と-emit) | [Stream](design/streams.ja.md) |
-| | [16：時刻指定のイベント](#milestone-16時刻指定のイベント) | [Stream](design/streams.ja.md) |
-| | [17：Consumer の配信と決着](#milestone-17consumer-の配信と決着) | [Consumer](design/consumers.ja.md) |
-| | [18：DLQ の操作と `SEEK`](#milestone-18dlq-の操作と-seek) | [Consumer](design/consumers.ja.md) |
-| | [19：cron による合図と、Consumer の一時停止](#milestone-19cron-による合図とconsumer-の一時停止) | [Stream](design/streams.ja.md)、[Consumer](design/consumers.ja.md) |
-| 6：スキーマの変更とジョブ | [20：オンラインのスキーマ変更](#milestone-20オンラインのスキーマ変更) | [スキーマの変更](design/schema-changes.ja.md) |
-| | [21：ジョブと、バックグラウンドの DDL](#milestone-21ジョブとバックグラウンドの-ddl) | [ジョブ](design/jobs.ja.md) |
-| | [22：DML のジョブ](#milestone-22dml-のジョブ) | [ジョブ](design/jobs.ja.md) |
-| | [23：マイグレーション](#milestone-23マイグレーション) | [マイグレーション](design/migrations.ja.md) |
-| 7：アップグレードと SDK | [24：バージョンとアップグレード](#milestone-24バージョンとアップグレード) | [運用](design/operations.ja.md) |
-| | [25：公式 SDK](#milestone-25公式-sdk) | [公式 SDK の契約](design/sdk.ja.md) |
-| 8：高可用性 | [26：Raft による複製](#milestone-26raft-による複製) | [高可用性構成](design/high-availability.ja.md) |
-| | [27：メンバー変更と復旧](#milestone-27メンバー変更と復旧) | [高可用性構成](design/high-availability.ja.md) |
-| 9：全体の検証 | [28：全体の検証](#milestone-28全体の検証) | すべて |
-| 10：英語版 | [29：設計文書の英語版](#milestone-29設計文書の英語版) | [AGENTS.md](../AGENTS.md) |
+| | [5：テナント](#milestone-5テナント) | [テナント](design/tenants.ja.md) |
+| | [6：対話型トランザクションと冪等キー](#milestone-6対話型トランザクションと冪等キー) | [トランザクション](design/transactions.ja.md)、[CLI](design/cli.ja.md) |
+| 2：SQL とテーブル | [7：型](#milestone-7型) | [型](design/types.ja.md) |
+| | [8：式と関数](#milestone-8式と関数) | [式と関数](design/expressions.ja.md) |
+| | [9：クエリ](#milestone-9クエリ) | [SQL](design/sql.ja.md) |
+| | [10：テーブル](#milestone-10テーブル) | [テーブル](design/tables.ja.md)、[オブジェクトと名前空間](design/objects.ja.md) |
+| 3：永続性の運用 | [11：ディスクの空き](#milestone-11ディスクの空き) | [運用](design/operations.ja.md) |
+| | [12：バックアップと復元](#milestone-12バックアップと復元) | [運用](design/operations.ja.md) |
+| 4：認証、権限、観測 | [13：認証と権限](#milestone-13認証と権限) | [認証と権限](design/security.ja.md) |
+| | [14：外部の JWT](#milestone-14外部の-jwt) | [認証と権限](design/security.ja.md) |
+| | [15：実行中のクエリと文の統計](#milestone-15実行中のクエリと文の統計) | [システムビュー](design/system-views.ja.md) |
+| 5：イベント | [16：Stream と `EMIT`](#milestone-16stream-と-emit) | [Stream](design/streams.ja.md) |
+| | [17：時刻指定のイベント](#milestone-17時刻指定のイベント) | [Stream](design/streams.ja.md) |
+| | [18：Consumer の配信と決着](#milestone-18consumer-の配信と決着) | [Consumer](design/consumers.ja.md) |
+| | [19：DLQ の操作と `SEEK`](#milestone-19dlq-の操作と-seek) | [Consumer](design/consumers.ja.md) |
+| | [20：cron による合図と、Consumer の一時停止](#milestone-20cron-による合図とconsumer-の一時停止) | [Stream](design/streams.ja.md)、[Consumer](design/consumers.ja.md) |
+| 6：スキーマの変更とジョブ | [21：オンラインのスキーマ変更](#milestone-21オンラインのスキーマ変更) | [スキーマの変更](design/schema-changes.ja.md) |
+| | [22：ジョブと、バックグラウンドの DDL](#milestone-22ジョブとバックグラウンドの-ddl) | [ジョブ](design/jobs.ja.md) |
+| | [23：DML のジョブ](#milestone-23dml-のジョブ) | [ジョブ](design/jobs.ja.md) |
+| | [24：マイグレーション](#milestone-24マイグレーション) | [マイグレーション](design/migrations.ja.md) |
+| 7：アップグレードと SDK | [25：バージョンとアップグレード](#milestone-25バージョンとアップグレード) | [運用](design/operations.ja.md) |
+| | [26：公式 SDK](#milestone-26公式-sdk) | [公式 SDK の契約](design/sdk.ja.md) |
+| 8：高可用性 | [27：Raft による複製](#milestone-27raft-による複製) | [高可用性構成](design/high-availability.ja.md) |
+| | [28：メンバー変更と復旧](#milestone-28メンバー変更と復旧) | [高可用性構成](design/high-availability.ja.md) |
+| 9：全体の検証 | [29：全体の検証](#milestone-29全体の検証) | すべて |
+| 10：英語版 | [30：設計文書の英語版](#milestone-30設計文書の英語版) | [AGENTS.md](../AGENTS.md) |
 
 ## 準備
 
@@ -488,7 +488,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 **後に回すもの**
 
-* 認証と TLS（[Milestone 12](#milestone-12認証と権限)）。それまでは、`localhost` だけで待ち受ける。
+* 認証と TLS（[Milestone 13](#milestone-13認証と権限)）。それまでは、`localhost` だけで待ち受ける。
 
 **完了の条件**
 
@@ -516,8 +516,8 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 **後に回すもの**
 
-* 書き込みを断る閾値（[Milestone 10](#milestone-10ディスクの空き)）。
-* フォーマットを切り替える手順（[Milestone 24](#milestone-24バージョンとアップグレード)）。
+* 書き込みを断る閾値（[Milestone 11](#milestone-11ディスクの空き)）。
+* フォーマットを切り替える手順（[Milestone 25](#milestone-25バージョンとアップグレード)）。
 
 **完了の条件**
 
@@ -553,7 +553,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 **後に回すもの**
 
-* `NOW()` と、トランザクションの時刻の規則の確認（[Milestone 7](#milestone-7式と関数)）。時刻の仕組みは、[Milestone 2](#milestone-2log-layer-と-state-machine) で作ってある。
+* `NOW()` と、トランザクションの時刻の規則の確認（[Milestone 8](#milestone-8式と関数)）。時刻の仕組みは、[Milestone 2](#milestone-2log-layer-と-state-machine) で作ってある。
 
 **完了の条件**
 
@@ -563,7 +563,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 * 仮想時計を進めて、スナップショットを保持できる時間の超過を確かめる。
 * 規模の検査：書き込みを続けながら、スナップショットを、保持できる時間いっぱいまで持つ。書き込みの速さを 10 倍にしたときの、消せない古い版が使うディスクの量の増え方が、10 倍を超えない（[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
 
-### Milestone 4：テナント
+### Milestone 5：テナント
 
 テナントを、キーの並びと、文の対象に組み込む。これ以後の機能は、最初からテナントごとに働く。
 
@@ -577,8 +577,8 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 **後に回すもの**
 
-* `UUID` のテナントキー（[Milestone 6](#milestone-6型)）。
-* 認証情報によって決まる規則（[Milestone 12](#milestone-12認証と権限)、[Milestone 13](#milestone-13外部の-jwt)）。それまでは、すべての接続が `admin` である。
+* `UUID` のテナントキー（[Milestone 7](#milestone-7型)）。
+* 認証情報によって決まる規則（[Milestone 13](#milestone-13認証と権限)、[Milestone 14](#milestone-14外部の-jwt)）。それまでは、すべての接続が `admin` である。
 
 **完了の条件**
 
@@ -587,7 +587,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 * テナント ID が異なるトランザクションどうしが、`TENANT BY` を宣言したテーブルで競合しない。競合の監視指標で確かめる。
 * 場面：複数のテナントの、並行のトランザクション。`PURGE TENANT` と、同じテナントへの書き込みの並行。`PURGE TENANT` の直後の、プロセスの強制終了。`TENANT BY` を宣言したテーブルと、宣言していないテーブルを、同じトランザクションで書く。
 
-### Milestone 5：対話型トランザクションと冪等キー
+### Milestone 6：対話型トランザクションと冪等キー
 
 2 つ目の送り方と、再送に対する冪等性を作る。これ以後の機能は、両方の送り方で確かめる。
 
@@ -600,8 +600,8 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 **後に回すもの**
 
-* `--token`、`--tls-ca`、`--insecure`（[Milestone 12](#milestone-12認証と権限)）。
-* `osmia sql` からの、運用制御の文（[Milestone 14](#milestone-14実行中のクエリと文の統計)）。
+* `--token`、`--tls-ca`、`--insecure`（[Milestone 13](#milestone-13認証と権限)）。
+* `osmia sql` からの、運用制御の文（[Milestone 15](#milestone-15実行中のクエリと文の統計)）。
 
 **完了の条件**
 
@@ -613,7 +613,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 SQL の全体と、テーブルの機能を作る。この段階は、規則の数が多い。適合テストと、外の基準との照合が中心になる。
 
-### Milestone 6：型
+### Milestone 7：型
 
 **作るもの**
 
@@ -627,8 +627,8 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **後に回すもの**
 
-* 算術（[Milestone 7](#milestone-7式と関数)）。
-* ユニーク制約と索引に使う能力（[Milestone 9](#milestone-9テーブル)）。
+* 算術（[Milestone 8](#milestone-8式と関数)）。
+* ユニーク制約と索引に使う能力（[Milestone 10](#milestone-10テーブル)）。
 
 **完了の条件**
 
@@ -640,7 +640,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
   * 比較の結果と、主キーの並びが、一致する。
 * 検証ハーネスの負荷に、すべての型の列と、主キーに使えるすべての型の主キーを加える。再生の照合が通る。
 
-### Milestone 7：式と関数
+### Milestone 8：式と関数
 
 **作るもの**
 
@@ -652,8 +652,8 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **後に回すもの**
 
-* 集計関数と `unnest`（[Milestone 8](#milestone-8クエリ)）。
-* `last_insert_value()`（[Milestone 9](#milestone-9テーブル)）。
+* 集計関数と `unnest`（[Milestone 9](#milestone-9クエリ)）。
+* `last_insert_value()`（[Milestone 10](#milestone-10テーブル)）。
 
 **完了の条件**
 
@@ -662,7 +662,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 外の基準と照らす。Unicode Character Database と、独立した任意精度の 10 進数の実装である。
 * `uuidv7()` の値が、並行の実行でも、OS の時計を戻しても、生成した順に増える。
 
-### Milestone 8：クエリ
+### Milestone 9：クエリ
 
 **作るもの**
 
@@ -673,7 +673,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **後に回すもの**
 
-* 索引の自動の選択と、索引についての `EXPLAIN` の表示（[Milestone 9](#milestone-9テーブル)）。この Milestone では、主キーだけを使う。
+* 索引の自動の選択と、索引についての `EXPLAIN` の表示（[Milestone 10](#milestone-10テーブル)）。この Milestone では、主キーだけを使う。
 
 **完了の条件**
 
@@ -683,7 +683,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * `EXPLAIN` の結果（[`EXPLAIN`](design/sql.ja.md#explain)）と、競合が一致する。範囲を狭めている列の条件に合う行への書き込みは、競合になる。合わない行への書き込みは、競合にならない。
 * 検証ハーネスの負荷に、`JOIN`、サブクエリ、集計を含むトランザクションを加える。直列の実行との照合が通る。
 
-### Milestone 9：テーブル
+### Milestone 10：テーブル
 
 **作るもの**
 
@@ -695,8 +695,8 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **後に回すもの**
 
-* `ALTER TABLE` と、索引の削除（[Milestone 20](#milestone-20オンラインのスキーマ変更)）。
-* すでに行があるテーブルへの、索引と制約の追加（[Milestone 21](#milestone-21ジョブとバックグラウンドの-ddl)）。この Milestone では、テーブルを作ったトランザクションの中でだけ、索引を作れる（[変更できるもの](design/schema-changes.ja.md#変更できるもの)）。
+* `ALTER TABLE` と、索引の削除（[Milestone 21](#milestone-21オンラインのスキーマ変更)）。
+* すでに行があるテーブルへの、索引と制約の追加（[Milestone 22](#milestone-22ジョブとバックグラウンドの-ddl)）。この Milestone では、テーブルを作ったトランザクションの中でだけ、索引を作れる（[変更できるもの](design/schema-changes.ja.md#変更できるもの)）。
 
 **完了の条件**
 
@@ -710,7 +710,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 ディスクが足りないときと、ディスクが壊れたときに備える。これ以後の Milestone は、足した状態を、復元の照合に加える。
 
-### Milestone 10：ディスクの空き
+### Milestone 11：ディスクの空き
 
 **作るもの**
 
@@ -725,7 +725,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 消したデータにだけ現れるバイト列が、上限の時間の後に、WAL とデータディレクトリのどのファイルにも現れない。時計の注入で確かめる。上限の前にプロセスを止めて起動し直した場合と、書き込みのないサーバーでも確かめる。
 * 場面：負荷の途中で、閾値を下回る。断っている間の、容量を空ける操作。再開の直後の、プロセスの強制終了。
 
-### Milestone 11：バックアップと復元
+### Milestone 12：バックアップと復元
 
 **作るもの**
 
@@ -747,7 +747,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 `localhost` の外で待ち受けられるようにする。これ以後の Milestone は、足した文とオブジェクトについて、権限の規則まで確かめる。
 
-### Milestone 12：認証と権限
+### Milestone 13：認証と権限
 
 **作るもの**
 
@@ -762,7 +762,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **後に回すもの**
 
-* JWT と、テナントに縛られた JWT の規則（[Milestone 13](#milestone-13外部の-jwt)）。
+* JWT と、テナントに縛られた JWT の規則（[Milestone 14](#milestone-14外部の-jwt)）。
 
 **完了の条件**
 
@@ -773,7 +773,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 出力の照合の目印に、トークンの値を加える。トークンの値が、システムビューと、冪等キーのために記録した応答にも現れないことを、適合テストで確かめる。
 * `localhost` 以外で待ち受けるときの、起動の条件を確かめる。
 
-### Milestone 13：外部の JWT
+### Milestone 14：外部の JWT
 
 **作るもの**
 
@@ -788,7 +788,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 検証ハーネスに、公開鍵の取得先の障害を加える。
 * 権限の総当たりと、TN-3 の照合に、テナントに縛られた JWT を加える。
 
-### Milestone 14：実行中のクエリと文の統計
+### Milestone 15：実行中のクエリと文の統計
 
 **作るもの**
 
@@ -810,13 +810,13 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 Stream と Consumer を作る。テーブルの更新、イベントの発行、消費の確定が、同じトランザクションで確定する。
 
-### Milestone 15：Stream と `EMIT`
+### Milestone 16：Stream と `EMIT`
 
 **作るもの**
 
-* Stream の定義（[`CREATE STREAM`](design/streams.ja.md#create-stream)）。`cron` は、[Milestone 19](#milestone-19cron-による合図とconsumer-の一時停止) で作る。
+* Stream の定義（[`CREATE STREAM`](design/streams.ja.md#create-stream)）。`cron` は、[Milestone 20](#milestone-20cron-による合図とconsumer-の一時停止) で作る。
 * イベントの構造（[イベントの構造](design/streams.ja.md#イベントの構造)）。
-* `EMIT` 文と、構造化 `Emit`（[`EMIT`](design/streams.ja.md#emit)、[設計方針](design/api.ja.md#設計方針)）。`VISIBLE AT` は、[Milestone 16](#milestone-16時刻指定のイベント) で作る。
+* `EMIT` 文と、構造化 `Emit`（[`EMIT`](design/streams.ja.md#emit)、[設計方針](design/api.ja.md#設計方針)）。`VISIBLE AT` は、[Milestone 17](#milestone-17時刻指定のイベント) で作る。
 * `FROM <stream>` での読み取り（[Stream を読む](design/streams.ja.md#stream-を読む)）。
 * `TRUNCATE STREAM`、Stream の削除、`PURGE TENANT` のイベントへの拡張（[`TRUNCATE` と `PURGE`](design/tenants.ja.md#truncate-と-purge)、[削除](design/schema-changes.ja.md#削除)）。
 * テナントの規則のうち、これらの文に関わるもの（[テナント ID を指定していないトランザクションの文](design/tenants.ja.md#テナント-id-を指定していないトランザクションの文)）。
@@ -831,7 +831,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * 保持の期間は、仮想時計と、時計の注入で確かめる。
 * 場面：容量の上限に達した `EMIT` の拒否。古いイベントの削除による受け入れ。保持の期間による削除。1 つのテナントだけが上限に達する。
 
-### Milestone 16：時刻指定のイベント
+### Milestone 17：時刻指定のイベント
 
 **作るもの**
 
@@ -844,7 +844,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * EV-5 の照合を、読み取りと名前について始める。
 * 場面：見えるようになる時刻と、コミットの競り合い。`CANCEL` と、見えるようになることの競り合い。同じ名前の、同時の `EMIT`。見える前のプロセスの強制終了と、復旧の後の可視化。OS の時計が戻る。
 
-### Milestone 17：Consumer の配信と決着
+### Milestone 18：Consumer の配信と決着
 
 **作るもの**
 
@@ -871,7 +871,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
   * 発行と消費を続けても、ディスクの使用量が増え続けない。決着の順が不同でも、同じである。
 * 場面：期限切れによる再配信。期限切れの後に届いた古い決着。決着を含むトランザクションのアボート。配信の上限による DLQ への移動。配信の直後の、プロセスの強制終了。`Consume` の切断。DLQ の上限による削除。設定の変更と、配信の並行。1 つのテナントにイベントが偏る負荷。同時に処理できる数の上限に達したテナント。`NAK` で止まった順序キー。DLQ への移動による、順序キーの再開。テナントなしのイベントと、テナントのイベントの混在。
 
-### Milestone 18：DLQ の操作と `SEEK`
+### Milestone 19：DLQ の操作と `SEEK`
 
 **作るもの**
 
@@ -886,7 +886,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * 巻き戻した後に届いた古い決着を、必ず拒否する（[古い処理からの保護](guarantees.ja.md#古い処理からの保護)）。
 * 場面：`SEEK` と決着の競り合い。`REDRIVE` と配信の並行。トランザクションの上限を超える `REDRIVE` の、`LIMIT` による繰り返し。`osmia dlq` の途中での中断。
 
-### Milestone 19：cron による合図と、Consumer の一時停止
+### Milestone 20：cron による合図と、Consumer の一時停止
 
 **作るもの**
 
@@ -905,11 +905,11 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 動いている DB の定義とデータを、止めずに変えられるようにする。
 
-### Milestone 20：オンラインのスキーマ変更
+### Milestone 21：オンラインのスキーマ変更
 
 **作るもの**
 
-* 変更できるものと、できないもの（[変更できるもの](design/schema-changes.ja.md#変更できるもの)、[主キーと `TENANT BY`](design/schema-changes.ja.md#主キーと-tenant-by)）。バックグラウンドで処理する変更は、[Milestone 21](#milestone-21ジョブとバックグラウンドの-ddl) で作る。
+* 変更できるものと、できないもの（[変更できるもの](design/schema-changes.ja.md#変更できるもの)、[主キーと `TENANT BY`](design/schema-changes.ja.md#主キーと-tenant-by)）。バックグラウンドで処理する変更は、[Milestone 22](#milestone-22ジョブとバックグラウンドの-ddl) で作る。
 * 参照されている列の規則（[参照されている列](design/schema-changes.ja.md#参照されている列)）。
 * 実行中のトランザクションへの影響（[実行中のトランザクションへの影響](design/schema-changes.ja.md#実行中のトランザクションへの影響)）。
 
@@ -919,7 +919,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * 規模の検査：すぐ終わると定めた変更にかかる時間が、テーブルの大きさによらない。
 * 場面：`ALTER TABLE` と DML の並行。列の削除をまたいで実行していたトランザクションのコミット。変更を含むトランザクションのアボート。変更のコミットの直後の、プロセスの強制終了。
 
-### Milestone 21：ジョブと、バックグラウンドの DDL
+### Milestone 22：ジョブと、バックグラウンドの DDL
 
 **作るもの**
 
@@ -937,7 +937,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * 見えないジョブを名指しした場合のエラーが、ない場合のエラーと同じである。
 * 場面：ジョブの途中での、プロセスの強制終了。ジョブの間の、並行の書き込み。既存の行の違反による失敗。ジョブの強制終了（`KILL JOB`）と、ジョブの完了の競り合い。一時停止と再開。ジョブを動かすロールの権限の取り消し。
 
-### Milestone 22：DML のジョブ
+### Milestone 23：DML のジョブ
 
 **作るもの**
 
@@ -951,7 +951,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * トランザクションの上限を超える量の行を、ジョブで処理できる。
 * 場面：塊の途中での、プロセスの強制終了。ジョブと並行の、行の追加、削除、書き換え。塊の制約の違反による失敗と、再開。一時停止と、塊の確定の競り合い。未完了のジョブがある時点への復元。テナント ID を指定したジョブと、指定しないジョブ。
 
-### Milestone 23：マイグレーション
+### Milestone 24：マイグレーション
 
 **作るもの**
 
@@ -960,7 +960,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 **後に回すもの**
 
-* CLI の版と、サーバーの版が違う場合の規則（[Milestone 24](#milestone-24バージョンとアップグレード)）。
+* CLI の版と、サーバーの版が違う場合の規則（[Milestone 25](#milestone-25バージョンとアップグレード)）。
 
 **完了の条件**
 
@@ -973,7 +973,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 リリースを出せるようにする。
 
-### Milestone 24：バージョンとアップグレード
+### Milestone 25：バージョンとアップグレード
 
 **作るもの**
 
@@ -990,25 +990,25 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * `osmia upgrade-check` が、データを変えない。
 * 互換性の検査が、約束の対象の一覧を記録する。
 
-### Milestone 25：公式 SDK
+### Milestone 26：公式 SDK
 
 **作るもの**
 
-* 公式 SDK（[公式 SDK の契約](design/sdk.ja.md)）。リーダーへの切り替えは、[Milestone 26](#milestone-26raft-による複製) で確かめる。
+* 公式 SDK（[公式 SDK の契約](design/sdk.ja.md)）。リーダーへの切り替えは、[Milestone 27](#milestone-27raft-による複製) で確かめる。
 * [SDK の契約テスト](#sdk-の契約テスト)。
 
 **完了の条件**
 
 * SDK の契約テストが通る。やり直す場合と、やり直さない場合を、エラーの表（[エラー](design/api.ja.md#エラー)）のすべての行について確かめる。
 * 検証ハーネスに、公式 SDK を使う負荷を加える。自動のやり直しと、自動の冪等キーの下で、TX-6 が成り立つ。
-* Consumer ランタイムを使うワーカーで、[Milestone 17](#milestone-17consumer-の配信と決着) の完了の条件が成り立つ。処理が続いている間は、期限切れによる再配信が起きない。
+* Consumer ランタイムを使うワーカーで、[Milestone 18](#milestone-18consumer-の配信と決着) の完了の条件が成り立つ。処理が続いている間は、期限切れによる再配信が起きない。
 * 同じ失敗が、gRPC、HTTP/JSON、公式 SDK、CLI で、同じ `reason` に見える（[どの入り口でも同じに見せる](design/errors-and-logs.ja.md#どの入り口でも同じに見せる)）。
 
 ## 段階 8：高可用性
 
 Log Layer を、Raft に差し替える。エンジンの本体は、変えない。
 
-### Milestone 26：Raft による複製
+### Milestone 27：Raft による複製
 
 **作るもの**
 
@@ -1032,7 +1032,7 @@ Log Layer を、Raft に差し替える。エンジンの本体は、変えな�
 * リーダーが替わるときの規則を、これまでに作った機能のそれぞれについて確かめる。
 * 場面：コミットの途中での、リーダーの停止。分断で、少数の側に残ったリーダー。遅れたフォロワーへの、スナップショットの転送。ノードごとの時計のずれ。過半数が止まり、戻る。`SIGTERM` による、リーダーの移譲。
 
-### Milestone 27：メンバー変更と復旧
+### Milestone 28：メンバー変更と復旧
 
 **作るもの**
 
@@ -1051,7 +1051,7 @@ Log Layer を、Raft に差し替える。エンジンの本体は、変えな�
 
 ## 段階 9：全体の検証
 
-### Milestone 28：全体の検証
+### Milestone 29：全体の検証
 
 すべての機能を、同時に動かして確かめる。新しい機能は、作らない。
 
@@ -1072,7 +1072,7 @@ Log Layer を、Raft に差し替える。エンジンの本体は、変えな�
 
 ## 段階 10：英語版
 
-### Milestone 29：設計文書の英語版
+### Milestone 30：設計文書の英語版
 
 設計文書の英語版を作る。仕様の正本が、日本語版から英語版に替わる（[文書の言語](README.ja.md#文書の言語)）。
 
@@ -1088,7 +1088,7 @@ Log Layer を、Raft に差し替える。エンジンの本体は、変えな�
 * 文書の検査が、日本語版と英語版の対応について通る。
 * 英語版の台帳の項目が、日本語版の台帳の項目と、数と並びで一致する。
 * 網羅の検査が英語版から取り出した一覧の項目が、日本語版から取り出した項目と一致する。
-* [Milestone 28](#milestone-28全体の検証) の完了の条件が、通り続ける。
+* [Milestone 29](#milestone-29全体の検証) の完了の条件が、通り続ける。
 * メンテナーが、英語版を承認している。訳の中身は、自動では確かめられないためである。
 
 ## 将来の検討事項
