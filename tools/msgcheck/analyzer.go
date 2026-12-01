@@ -28,6 +28,19 @@ const (
 	eventsPkg  = "github.com/osmiadb/osmia/internal/gen/defs/events"
 )
 
+// dataValues are the types that hold a value of a row, a literal, or a
+// parameter, by the path of their package. A method of such a type returns
+// the data that the value holds, except the methods in dataValueMeta, which
+// return its type or whether it is NULL.
+var dataValues = map[string]string{
+	"github.com/osmiadb/osmia/internal/types":  "Value",
+	"github.com/osmiadb/osmia/api/go/osmia/v1": "Value",
+}
+
+// dataValueMeta are the methods of the types of dataValues that do not
+// return the data of the value.
+var dataValueMeta = []string{"IsNull", "Kind", "GetKind"}
+
 // directive begins the comment that allows one place.
 const directive = "//msgcheck:allow"
 
@@ -39,6 +52,7 @@ var attrFuncs = []string{"Any", "Bool", "Duration", "Float64", "Int", "Int64", "
 const (
 	notConstant = "the message of an error or a log line is a constant, or a call of fmt.Sprintf with a constant format, because a message built from a value can hold data"
 	notAllowed  = "an argument of an error or a log line is a constant, or has an integer, a float, or a boolean type, because another value can hold data"
+	notData     = "an argument of an error or a log line is not the data of a value of a row, a literal, or a parameter, even when it is an integer, a float, or a boolean"
 	notAttr     = "an attribute of a log line is a call of a function of log/slog with a constant key, so that msgcheck can check its value"
 )
 
@@ -142,15 +156,38 @@ func checkMessage(pass *analysis.Pass, e ast.Expr, report func(ast.Expr, string)
 }
 
 // checkArg reports the argument e when it is not a constant, and its type is
-// not an integer, a float, or a boolean type.
+// not an integer, a float, or a boolean type. It also reports e when it reads
+// the data of a value of a row, a literal, or a parameter.
 func checkArg(pass *analysis.Pass, e ast.Expr, report func(ast.Expr, string)) {
 	if isConstant(pass, e) {
+		return
+	}
+	if readsData(pass, e) {
+		report(e, notData)
 		return
 	}
 	if b, ok := pass.TypesInfo.TypeOf(e).Underlying().(*types.Basic); ok && b.Info()&(types.IsInteger|types.IsFloat|types.IsBoolean) != 0 {
 		return
 	}
 	report(e, notAllowed)
+}
+
+// readsData reports whether e is a call of a method of a type of dataValues
+// that returns the data of the value, or a conversion of such a call.
+func readsData(pass *analysis.Pass, e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	if tv, ok := pass.TypesInfo.Types[call.Fun]; ok && tv.IsType() && len(call.Args) == 1 {
+		return readsData(pass, call.Args[0])
+	}
+	fn := callee(pass, call)
+	if fn == nil || fn.Pkg() == nil || slices.Contains(dataValueMeta, fn.Name()) {
+		return false
+	}
+	recv, ok := dataValues[fn.Pkg().Path()]
+	return ok && isMethod(fn, fn.Pkg().Path(), recv, fn.Name())
 }
 
 // checkAttr reports the attribute e of a log line when it is not a call of a
