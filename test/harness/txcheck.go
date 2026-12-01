@@ -42,14 +42,25 @@ import (
 // A committed batch whose statement fails on the state before its entry, or
 // whose entry writes another value than its statements, is a violation of
 // TX-3: the batch does not give the result of the run of the batches one at
-// a time, in the commit order. An error with the code INTERNAL is a
-// violation of no single invariant.
+// a time, in the commit order. A row that a committed entry writes and that
+// breaks a rule of CheckState is a violation of TX-5. An error with the code
+// INTERNAL is a violation of no single invariant.
 //
 // CheckTransactions returns an error when it cannot read the history or the
 // commits: when a request is not a request of the load, when two batches
 // have the same marker, when an entry cannot be decoded, or when a statement
 // or an expression has a form that the checks do not run.
 func CheckTransactions(ops []Op, commits []Commit) ([]Violation, error) {
+	c, err := checkTransactions(ops, commits)
+	if err != nil {
+		return nil, err
+	}
+	return c.violations, nil
+}
+
+// checkTransactions runs the checks of CheckTransactions, and returns the
+// checker with what it read.
+func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]statemachine.LSN{}}
 	if err := c.readRequests(); err != nil {
 		return nil, err
@@ -63,7 +74,7 @@ func CheckTransactions(ops []Op, commits []Commit) ([]Violation, error) {
 	if err := c.checkReads(); err != nil {
 		return nil, err
 	}
-	return c.violations, nil
+	return c, nil
 }
 
 // txChecker holds what CheckTransactions has read so far.
@@ -162,6 +173,7 @@ func (c *txChecker) apply(cm Commit) error {
 	if err != nil {
 		return fmt.Errorf("the committed entry at LSN %d: %w", cm.LSN, err)
 	}
+	c.violations = append(c.violations, entryRowViolations(cm.LSN, ch)...)
 	switch markers := ch.markers(c.model); {
 	case len(markers) > 1:
 		c.add("TX-2", "the committed entry at LSN %d has the markers %v of %d batches, and the entry of a transaction has one", cm.LSN, markers, len(markers))
@@ -433,15 +445,7 @@ func (c *txChecker) observations(i int) ([]observation, error) {
 
 // checkReads checks each read against the states of the commits.
 func (c *txChecker) checkReads() error {
-	// done holds the operations whose batch succeeded and is committed, in
-	// the order of their ends.
-	var done []int
-	for i, op := range c.ops {
-		if op.Outcome == OK && len(c.committed[i]) == 1 {
-			done = append(done, i)
-		}
-	}
-	sort.Slice(done, func(a, b int) bool { return c.ops[done[a]].Ended < c.ops[done[b]].Ended })
+	done := c.done()
 	for i, op := range c.ops {
 		obs, err := c.observations(i)
 		if err != nil {
@@ -450,22 +454,7 @@ func (c *txChecker) checkReads() error {
 		if len(obs) == 0 {
 			continue
 		}
-		// last is the operation of the latest commit that succeeded before
-		// op started, and lower is its LSN.
-		var lower statemachine.LSN
-		last := -1
-		for _, d := range done {
-			if c.ops[d].Ended > op.Invoked {
-				break
-			}
-			if at := c.committed[d][0]; at > lower {
-				lower, last = at, d
-			}
-		}
-		upper := c.upper(i)
-		if lower > upper {
-			upper = lower
-		}
+		lower, upper, last := c.window(i, done)
 		found, err := c.matchIn(obs, lower, upper)
 		if err != nil {
 			return fmt.Errorf("operation %d: %w", op.ID, err)
@@ -488,6 +477,36 @@ func (c *txChecker) checkReads() error {
 		c.add(invariant, "the reads of operation %d see no committed state from LSN %d to LSN %d: %s", op.ID, lower, upper, describeObservations(obs))
 	}
 	return nil
+}
+
+// done returns the operations whose batch succeeded and is committed, in
+// the order of their ends.
+func (c *txChecker) done() []int {
+	var done []int
+	for i, op := range c.ops {
+		if op.Outcome == OK && len(c.committed[i]) == 1 {
+			done = append(done, i)
+		}
+	}
+	sort.Slice(done, func(a, b int) bool { return c.ops[done[a]].Ended < c.ops[done[b]].Ended })
+	return done
+}
+
+// window returns the LSNs of the states that operation i can read, from
+// lower to upper. lower is the LSN of the latest commit of an operation of
+// done that succeeded before operation i started, and last is that
+// operation, or -1. done is what c.done returns.
+func (c *txChecker) window(i int, done []int) (lower, upper statemachine.LSN, last int) {
+	last = -1
+	for _, d := range done {
+		if c.ops[d].Ended > c.ops[i].Invoked {
+			break
+		}
+		if at := c.committed[d][0]; at > lower {
+			lower, last = at, d
+		}
+	}
+	return lower, max(c.upper(i), lower), last
 }
 
 // upper returns the last LSN whose state operation i can read: the LSN
@@ -767,14 +786,17 @@ func (m *txModel) apply(lsn statemachine.LSN, ch *entryChanges) error {
 	}
 	for key, value := range ch.puts {
 		t := ch.rowTables[key]
-		row, err := t.DecodeRow([]byte(key), value)
-		if err != nil {
-			return fmt.Errorf("decode a row of the table %d at LSN %d: %w", t.ID, lsn, err)
-		}
 		if m.rows[t.ID] == nil {
 			m.rows[t.ID] = map[string][]types.Value{}
 		}
-		m.rows[t.ID][key] = row
+		// The model keeps a NULL in a column that does not allow NULL, and
+		// has no row at a key whose value does not decode: the check of TX-5
+		// reports both.
+		if row, err := nullable(t).DecodeRow([]byte(key), value); err == nil {
+			m.rows[t.ID][key] = row
+		} else {
+			delete(m.rows[t.ID], key)
+		}
 		tableChanged(t.ID)
 	}
 	for name := range changed {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // The operations of scriptRequests, by their numbers in the history.
@@ -64,15 +65,28 @@ func scriptRequests() []txOp {
 	}
 }
 
+// scriptOutcomes are the outcomes of the operations of scriptRequests.
+var scriptOutcomes = []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK}
+
 // scriptRun runs scriptRequests on a server, and returns the history and the
 // commits.
 func scriptRun(t *testing.T) ([]Op, []Commit) {
+	t.Helper()
+	ops, commits, _ := runScript(t, scriptRequests(), scriptOutcomes)
+	return ops, commits
+}
+
+// runScript runs the requests reqs on a server, one after the other, and
+// returns the history, the commits, and the content of the Table / State
+// layer that the server kept at its stop. It fails the test unless each
+// operation ends with its outcome in want.
+func runScript(t *testing.T, reqs []txOp, want []Outcome) ([]Op, []Commit, Model) {
 	t.Helper()
 	dir := t.TempDir()
 	dataDir := filepath.Join(dir, "data")
 	rec := &recorder{}
 	stop, err := runServerLife(t.Context(), dir, 0, dataDir, func(addr string) error {
-		return sendAll(t.Context(), addr, EntryGRPC, 0, 0, scriptRequests(), rec)
+		return sendAll(t.Context(), addr, EntryGRPC, 0, 0, reqs, rec)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +98,6 @@ func scriptRun(t *testing.T) ([]Op, []Commit) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK}
 	for i, op := range ops {
 		if op.Outcome != want[i] {
 			t.Fatalf("operation %d of the script ended with %s (%s), want %s", i, op.Outcome, op.Error, want[i])
@@ -94,7 +107,20 @@ func scriptRun(t *testing.T) ([]Op, []Commit) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ops, rb.commits
+	m, err := openMachine(vfs.OS{}, filepath.Join(dataDir, serverStateDir), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := m.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	layers, err := m.layers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ops, rb.commits, layers
 }
 
 // commitOf returns the index in commits of the commit whose entry inserts
