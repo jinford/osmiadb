@@ -103,6 +103,8 @@ type Engine struct {
 	// changed is closed and made again at each change that a waiting Write
 	// or Flush may wait for.
 	changed chan struct{}
+	// pins are the flushed memtables that snapshots hold.
+	pins pins
 
 	// closed is true after Close.
 	closed atomic.Bool
@@ -114,6 +116,8 @@ type mem struct {
 	// applied is the applied record of the last batch of the memtable that
 	// has one, or nil. The engine sets it under its lock.
 	applied []byte
+	// h is the memtable as the snapshots hold it.
+	h *heldMem
 }
 
 // Open opens the engine in the directory o.Dir of o.FS. It opens the
@@ -168,7 +172,10 @@ func (e *Engine) leaving(name base.FileName) error {
 	return e.files.Evict(name)
 }
 
-func (e *Engine) newMem() *mem { return &mem{m: memtable.New(e.fixed)} }
+func (e *Engine) newMem() *mem {
+	m := memtable.New(e.fixed)
+	return &mem{m: m, h: newHeldMem(m)}
+}
 
 // usable returns ErrClosed after Close, the first error after a break, and
 // nil otherwise.
@@ -403,9 +410,10 @@ func (e *Engine) step() (bool, error) {
 // Close makes durable each batch that a Write finished, as Flush does, and
 // closes the engine and each snapshot of it. It runs the steps itself until
 // each batch is durable: the flushes, and the merges that a flush waits for.
-// After a break, it flushes nothing, removes nothing, and returns the first
-// error. After Close, each call of the engine and of its snapshots returns
-// ErrClosed. A second Close returns ErrClosed.
+// It removes the files of the moved memtables. After a break, it flushes
+// nothing, removes nothing, and returns the first error. After Close, each
+// call of the engine and of its snapshots returns ErrClosed. A second Close
+// returns ErrClosed.
 func (e *Engine) Close() error {
 	e.stepMu.Lock()
 	defer e.stepMu.Unlock()
@@ -415,8 +423,12 @@ func (e *Engine) Close() error {
 	err := e.flushAll()
 	e.mu.Lock()
 	e.closed.Store(true)
+	moved := e.dropPins()
 	e.signal()
 	e.mu.Unlock()
+	if rerr := e.removeMoved(moved); err == nil {
+		err = rerr
+	}
 	if derr := e.dir.Close(); err == nil {
 		err = derr
 	}

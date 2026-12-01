@@ -111,6 +111,8 @@
 // once, also when Close and a Release run at the same time. The function of
 // SetOnRemove learns the name of each such file before it leaves the disk,
 // so that the caller can close the file and forget what it read of it.
+// HeldBytes is the size of the files that holds and copies keep and the
+// current state does not name.
 //
 // # Failures
 //

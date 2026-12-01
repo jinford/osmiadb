@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"path"
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
@@ -11,8 +10,8 @@ import (
 // CheckFiles returns an error unless the directory of e holds exactly the
 // manifest of the current state, the files that it names and the files that
 // the states of the snapshots open name, the lock file, and the temporary
-// area when it exists. The engine puts nothing in the temporary area, so the
-// area must be empty.
+// area when it exists. The temporary area must hold exactly the files of the
+// moved memtables that the snapshots open hold.
 func CheckFiles(e *Engine, open []*Snapshot) error { return e.checkFiles(open) }
 
 func (e *Engine) checkFiles(open []*Snapshot) error {
@@ -32,14 +31,8 @@ func (e *Engine) checkFiles(open []*Snapshot) error {
 			want[f.Name.String()] = true
 		}
 	}
-	if slices.Contains(names, manifest.TempDir) {
-		in, err := e.fs.List(path.Join(e.path, manifest.TempDir))
-		if err != nil {
-			return err
-		}
-		if len(in) > 0 {
-			return fmt.Errorf("the temporary area of %s holds %q", e.path, in)
-		}
+	if err := e.checkTemp(names, open); err != nil {
+		return err
 	}
 	var extra []string
 	for _, n := range names {

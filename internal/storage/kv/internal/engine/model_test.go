@@ -78,12 +78,15 @@ var (
 )
 
 // check returns err, or else the error of the check of the names of the
-// directory.
+// directory, or of the check of the memory of the pinned memtables.
 func (s *store) check(err error) error {
 	if err != nil {
 		return err
 	}
-	return engine.CheckFiles(s.e, s.views)
+	if err := engine.CheckFiles(s.e, s.views); err != nil {
+		return err
+	}
+	return engine.CheckPinned(s.e)
 }
 
 // bounds returns the range of the bounds of a kv.Reader.Scan.

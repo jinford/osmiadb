@@ -11,8 +11,9 @@ import (
 // flush runs the flush of the frozen memtable f, whose applied record is
 // applied, on the state cur. It writes the newest item of each key into new
 // data files, which are a new run of the level 0, and switches the manifest
-// and the memtables in one change. The caller holds stepMu. A failure breaks
-// the engine, and flush returns the first error.
+// and the memtables in one change. Then it moves pinned memtables to files
+// while their memory is above the limit. The caller holds stepMu. A failure
+// breaks the engine, and flush returns the first error.
 func (e *Engine) flush(f *mem, applied []byte, cur *manifest.State) error {
 	gen := cur.Generation() + 1
 	run, files, err := e.writeRun(f, cur, gen)
@@ -30,16 +31,20 @@ func (e *Engine) flush(f *mem, applied []byte, cur *manifest.State) error {
 	if err != nil {
 		return e.fs.Fail(fmt.Errorf("the state of the flush to the generation %d: %w", gen, err))
 	}
-	return e.dir.Switch(next, files, func() {
+	if err := e.dir.Switch(next, files, func() {
 		hook(beforeSwap)
 		e.swap(next, f)
 		hook(afterSwap)
-	})
+	}); err != nil {
+		return err
+	}
+	return e.movePinned()
 }
 
 // swap makes next the state in memory, and drops the flushed memtable f from
-// the list of the memtables, in one change under mu. A freeze that waited
-// for the flush runs in the same change.
+// the list of the memtables, in one change under mu. f stays pinned while a
+// snapshot holds it. A freeze that waited for the flush runs in the same
+// change.
 func (e *Engine) swap(next *manifest.State, f *mem) {
 	if splitSwap {
 		e.mu.Lock()
@@ -51,6 +56,7 @@ func (e *Engine) swap(next *manifest.State, f *mem) {
 	e.state = next
 	e.frozen = nil
 	e.durable = f.m.Last()
+	e.pin(f.h, f.m.Size())
 	e.signal()
 	e.freezeIfWanted()
 	e.mu.Unlock()

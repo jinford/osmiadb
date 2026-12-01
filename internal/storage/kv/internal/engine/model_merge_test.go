@@ -37,11 +37,24 @@ var mergeSeeds = []uint64{11, 12, 13, 14, 15, 16}
 // them: flushes, merges of level 0, and push-downs. Each read of the engine
 // and of its snapshots matches the model (SE-2), and after each call the
 // directory holds only the manifest, the files that it names, and the files
-// of the open snapshots (SE-5).
+// of the open snapshots (SE-5). The lists run twice: with the pinned
+// memtables in memory, and with each pinned memtable moved to a file right
+// after the switch of the flush, while the merges replace the data files
+// that the snapshots hold.
 func TestTheEngineWithMergesMatchesTheModel(t *testing.T) {
-	for _, seed := range mergeSeeds {
-		if err := kvtest.Run(openStore(mergeModelFixed()), vfs.NewMem(), modelOptions(seed, modelOps)); err != nil {
-			t.Fatal(err)
+	for _, moving := range []bool{false, true} {
+		for _, seed := range mergeSeeds {
+			f := mergeModelFixed()
+			if moving {
+				f.PinnedMemtableMemoryMax = 0
+			}
+			fsys := &moves{FS: vfs.NewMem()}
+			if err := kvtest.Run(openStore(f), fsys, modelOptions(seed, modelOps)); err != nil {
+				t.Fatalf("the seed %d, with moves %t: %v", seed, moving, err)
+			}
+			if moving && fsys.n < 3 {
+				t.Fatalf("the run of the seed %d moved %d memtables, want 3 or more", seed, fsys.n)
+			}
 		}
 	}
 }

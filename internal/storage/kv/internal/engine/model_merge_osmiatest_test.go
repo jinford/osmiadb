@@ -24,14 +24,20 @@ var mergeStopSeeds = []uint64{11, 13}
 // stop (SE-1), and its directory holds only the manifest, the files that it
 // names, and the lock file (SE-5). A merge changes no batch, so a stop in a
 // merge leaves the batches of the flush before it. Each step checks its
-// reads and its runs (SE-3, SE-4).
+// reads and its runs (SE-3, SE-4). In the last recording, each pinned
+// memtable moves to a file right after the switch of the flush that ends it,
+// between the merges.
 func TestTheEngineWithMergesMatchesTheModelAfterAStop(t *testing.T) {
 	merges := 0
 	engine.SetOnStep(func(engine.MergeCounts) { merges++ })
 	t.Cleanup(func() { engine.SetOnStep(nil) })
-	for _, seed := range mergeStopSeeds {
+	for i, seed := range mergeStopSeeds {
 		merges = 0
-		r, err := kvtest.Record(openStore(mergeModelFixed()), modelOptions(seed, stopOps))
+		f := mergeModelFixed()
+		if i == len(mergeStopSeeds)-1 {
+			f.PinnedMemtableMemoryMax = 0
+		}
+		r, err := kvtest.Record(openStore(f), modelOptions(seed, stopOps))
 		if err != nil {
 			t.Fatal(err)
 		}
