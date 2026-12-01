@@ -32,6 +32,11 @@ names {
   description: "The server waits before it opens the storage, as a long replay of the WAL would"
 }
 names {
+  name: "reclaim_hold"
+  port: PORT_DISK_FAULT
+  description: "The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"
+}
+names {
   name: "batch_hold"
   port: PORT_DISK_FAULT
   description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"
