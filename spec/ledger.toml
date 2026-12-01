@@ -537,6 +537,13 @@ text = '`stepIndex` を文の構文解析とパラメータのエラーにも付
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
+hash = 'a2f8a0aec228'
+text = '削除されたテーブルに書き込んだトランザクションが、コミットで受け取る `OBJECT_NOT_FOUND`（実行中のトランザクションへの影響）には、`stepIndex` を付けない。このエラーは、文を実行したときではなく、すべての文を実行した後のコミットで起きるためである。そのテーブルに書いた文が、2 つ以上あることもある。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
 hash = '121ab2e99296'
 test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement', 'github.com/osmiadb/osmia/test/conformance.TestAValueOfAnotherTypeIsATypeMismatch']
 text = '`sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。'
@@ -7626,6 +7633,14 @@ text = '行の大きさは、符号化した行の値のバイト数で数える
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
+hash = '480fa846beff'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAPrimaryKeyOverItsLimitFails']
+text = '主キーの大きさは、符号化した行のキー（キーの種類の `table_row`）全体のバイト数で数える。主キーの列の値の前にある部分も数える。上限が守るエントリの大きさと比較のコストは、符号化したキー全体で決まるためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
 hash = '5c9cc3f45c11'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
 text = 'トランザクションの書き込みの大きさは、キーごとに最後の書き込みだけを取り、そのキーのバイト数と値のバイト数の合計で数える。同じキーに何度書いても、エントリと書き込みの履歴が持つのは最後の書き込みだけだからである。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
@@ -7918,6 +7933,14 @@ kind = 'list_item'
 hash = 'b7f227df5d34'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前に大文字は使えない。大文字を含む名前はエラー（`INVALID_VALUE`）とする。SQL の識別子と、gRPC のフィールドやシステムビューで文字列として扱う名前を一致させるためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '名前の規則']
+kind = 'list_item'
+hash = 'fd707b770cee'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
+text = '名前の規則を確かめるのは、文がオブジェクトに付ける名前だけである。規則を満たさない名前でオブジェクトを指した場合は、エラー（`OBJECT_NOT_FOUND`）とする。規則を満たさない名前を持つオブジェクトはないためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -10607,6 +10630,13 @@ text = '`osmia_stream_cron_skipped_total` が数える、出さなかった回�
 
 [[item]]
 file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '495bcfc01b72'
+text = '削除されたテーブルに書き込んだトランザクションのコミットの失敗（実行中のトランザクションへの影響）は、`osmia_tx_conflicts_total` に数えない。スキーマの変更による失敗は、競合ではないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
 section = ['運用', 'ログ']
 kind = 'list_item'
 hash = '953ef7e244f6'
@@ -11808,6 +11838,13 @@ text = 'トランザクションの上限は、変わらない（大きさと時
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
+hash = 'e2d091d68066'
+text = '`DROP` がデータを消すために書く範囲の削除（領域の回収）も、書き込みの上限に数えない。範囲の削除が WAL に書くのは、消すオブジェクトごとに決まった数の範囲の両端のキーだけで、その大きさは消すデータの量によらず小さいためである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
 hash = '4f45c0a44e20'
 later = 21
 text = '既存の行を処理する仕事は、トランザクションの中では行わない。ジョブになる（変更できるもの）。'
@@ -11843,6 +11880,22 @@ kind = 'list_item'
 hash = '5b3813b08b4d'
 test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '`IF NOT EXISTS` を付けた文は、同じ名前のオブジェクトがすでにあれば、何もせずに成功する。定義が同じかどうかは比べない。`IF EXISTS` を付けた文は、オブジェクトがなければ、何もせずに成功する。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
+hash = '610eb70840bb'
+not_a_rule = 'reason'
+text = '理由：`IF NOT EXISTS` の役目は、同じ文をもう一度実行しても失敗しないことである。定義を比べるには比べ方の規則が要り、その規則はマイグレーションの道具が持つ（定義の比べ方）。比べると、同じ規則を 2 か所に持つことになる。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
+hash = '8fe42b3e9c72'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
+text = '`IF EXISTS` を付けた文は、オブジェクトの名前空間がない場合も、何もせずに成功する。名前空間がなければ、その中のオブジェクトもないためである。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'

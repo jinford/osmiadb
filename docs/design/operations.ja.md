@@ -209,6 +209,7 @@
 * `state`、`action`、`dead_letter_reason` の値は、システムビューと SQL での書き方と同じである。
 * `osmia_disk_space_low` の見込みの立て方は、[ディスクの空きと書き込みの失敗](#ディスクの空きと書き込みの失敗)にある。
 * `osmia_stream_cron_skipped_total` が数える、出さなかった回は、[出す規則](streams.ja.md#出す規則)にある。
+* 削除されたテーブルに書き込んだトランザクションのコミットの失敗（[実行中のトランザクションへの影響](schema-changes.ja.md#実行中のトランザクションへの影響)）は、`osmia_tx_conflicts_total` に数えない。スキーマの変更による失敗は、競合ではないためである。
 
 ## ログ
 
