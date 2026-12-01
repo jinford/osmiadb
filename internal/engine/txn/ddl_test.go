@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"connectrpc.com/connect/v2/connectproto"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
@@ -353,20 +355,65 @@ func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 }
 
 // A batch that only read a table, which another batch dropped after its
-// snapshot, commits its writes to other tables: the delete of the ranges of
-// the table is not a write into the ranges that the batch read.
+// snapshot, and wrote nothing, commits: the commit of a transaction with no
+// writes appends no entry, so the drop does not come before it in the
+// commit order.
 func TestAReaderOfADroppedTableCommits(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
-	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
 	a := begin(t, l)
-	res := runIn(t, a, step("SELECT * FROM t"), step("INSERT INTO u VALUES (1)"))
+	res := runIn(t, a, step("SELECT * FROM t"), step("UPDATE t SET name = 'b' WHERE id = 9"))
 	checkRows(t, "the SELECT of A", res[0], [][]types.Value{{i64(1), str("a"), types.Null()}})
 	batch(t, l, step("DROP TABLE t"))
 	if err := l.commit(t.Context(), a); err != nil {
-		t.Fatalf("the commit of A = %v, want no conflict", err)
+		t.Fatalf("the commit of A, which wrote nothing, = %v, want no conflict", err)
 	}
-	if got := query(t, l, "SELECT * FROM u"); len(got.Rows) != 1 {
-		t.Errorf("u has %d rows after the commit of A, want 1", len(got.Rows))
+}
+
+// A batch that read a table, which another batch dropped after its
+// snapshot, and wrote another table, conflicts: in the commit order, its
+// read of the table comes after the drop. So does a statement that read no
+// key of the table, because it names the table. The run alone reads a
+// snapshot after the drop, so the statement of the table fails with
+// OBJECT_NOT_FOUND at its index, and the other table gets no row. A writer
+// of the dropped table fails at the commit instead, with no index.
+func TestAReaderOfADroppedTableThatWroteConflicts(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
+	for i, c := range []struct {
+		read string
+		// readsKeys is false for a statement whose range of keys is empty.
+		readsKeys bool
+	}{
+		{"SELECT * FROM t", true},
+		{"UPDATE t SET name = 'b' WHERE id = 9", true},
+		{"DELETE FROM t WHERE id = 9", true},
+		{"SELECT * FROM t WHERE id > 5 AND id < 3", false},
+	} {
+		batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+		id := uint64(tableOf(t, l, "t").ID)
+		steps := []Step{step(c.read), step("INSERT INTO u VALUES (?)", i64(int64(i)))}
+		a := begin(t, l)
+		runIn(t, a, steps...)
+		readKeys := slices.ContainsFunc(a.Reads(), func(r Read) bool { return r.Kind == keys.TableRow && r.Object == id })
+		if readKeys != c.readsKeys {
+			t.Fatalf("%s: A read keys of t: %v, want %v", c.read, readKeys, c.readsKeys)
+		}
+		batch(t, l, step("DROP TABLE t"))
+		if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
+			t.Fatalf("%s: the commit of A = %v, want a conflict", c.read, err)
+		}
+		_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.preconditions})
+		wantReason(t, c.read+": the run of A alone", err, reasons.ObjectNotFound)
+		if de, ok := errors.AsType[*dberr.Error](err); ok {
+			if got := stepIndex(t, de); got != "0" {
+				t.Errorf("%s: the error of the run of A alone has the stepIndex %q, want 0", c.read, got)
+			}
+		}
+		if got := query(t, l, "SELECT * FROM u"); len(got.Rows) != 0 {
+			t.Errorf("%s: u has the rows %v after the run of A alone, want none", c.read, got.Rows)
+		}
 	}
 }

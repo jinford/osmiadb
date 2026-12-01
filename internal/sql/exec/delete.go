@@ -19,7 +19,7 @@ func runDelete(r *run, s *syntax.Delete) (Result, error) {
 	case s.InBackground:
 		return Result{}, notBuilt("this server does not run IN BACKGROUND")
 	}
-	t, name, err := table(s.Table, r.tx.Lookup)
+	t, name, err := r.useTable(s.Table)
 	if err != nil {
 		return Result{}, err
 	}

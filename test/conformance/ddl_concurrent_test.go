@@ -48,9 +48,7 @@ func TestADefinitionChangesForOthersAtItsCommit(t *testing.T) {
 // A batch that wrote rows of a table, which another batch dropped after the
 // snapshot of the first, fails with OBJECT_NOT_FOUND, with the type and the
 // name of the table. The server does not run it again, also when the other
-// batch created a table of the same name, and does not count a conflict. A
-// batch that only read the dropped table commits its other writes, with the
-// rows that it read.
+// batch created a table of the same name, and does not count a conflict.
 func TestADropFailsTheBatchesThatWroteTheTable(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -73,18 +71,74 @@ func TestADropFailsTheBatchesThatWroteTheTable(t *testing.T) {
 				cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, nil, false)
 				cl.batch(t, sqlStep("INSERT INTO notes VALUES (1, 'a')"))
 			}
+			if after := batchTxCounts(t, s); after.conflicts != before.conflicts {
+				t.Errorf("the server counted %v conflicts, want none", after.conflicts-before.conflicts)
+			}
+		},
+	})
+}
 
-			a := sqlBatch("SELECT * FROM notes", "INSERT INTO tags VALUES ('r')")
+// A batch that read a table, which another batch dropped after the snapshot
+// of the first, and wrote another table, conflicts with the drop: in the
+// commit order, its read comes after the drop. The server runs it again from
+// a snapshot after the drop, so the statement that read the table fails with
+// OBJECT_NOT_FOUND, with the type and the name of the table and the index of
+// the statement, and the other table gets no row. A statement that read no
+// key of the table, because its range of keys is empty, conflicts too. The
+// server counts each conflict. When the other batch created a table of the
+// same name, the batch runs again on the new table and commits. A batch
+// that read the dropped table and wrote nothing commits with the rows that
+// it read.
+func TestADropConflictsWithTheBatchesThatReadTheTable(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, control := startControlledIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createTags))
+			for i, read := range []string{
+				"SELECT * FROM notes",
+				"UPDATE notes SET body = 'c' WHERE id = 9",
+				"SELECT * FROM notes WHERE id > 5 AND id < 3",
+			} {
+				cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+				before := batchTxCounts(t, s)
+				a := sqlBatch(read, fmt.Sprintf("INSERT INTO tags VALUES ('r%d')", i))
+				got, _ := heldBatch(t, cl, control, a, func() {
+					cl.batch(t, sqlStep("DROP TABLE notes"))
+				})
+				want := missingTable("notes")
+				want.metadata["stepIndex"] = "0"
+				checkFailure(t, "a batch that read a table that another batch dropped, and wrote another table: "+read, got, want)
+				cl.checkBoth(t, "SELECT * FROM tags", nil, tagsColumns, nil, false)
+				if after := batchTxCounts(t, s); after.conflicts != before.conflicts+1 {
+					t.Errorf("%s: the server counted %v conflicts, want 1", read, after.conflicts-before.conflicts)
+				}
+			}
+
+			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+			a := sqlBatch("SELECT * FROM notes", "INSERT INTO tags VALUES ('s')")
 			got, res := heldBatch(t, cl, control, a, func() {
+				cl.batch(t, sqlStep("DROP TABLE notes"), sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (2, 'b')"))
+			})
+			if got.code != 0 || len(res.GetResults()) != 2 {
+				t.Fatalf("a batch that read a table that another batch dropped and created again = %v, want its results", got)
+			}
+			checkResult(t, "the SELECT of the batch that ran again", res.GetResults()[0], notesColumns, []*osmiav1.Row{note(2, "b")}, false)
+			cl.checkBoth(t, "SELECT * FROM tags", nil, tagsColumns, []*osmiav1.Row{values(stringValue("s"))}, false)
+
+			before := batchTxCounts(t, s)
+			got, res = heldBatch(t, cl, control, sqlBatch("SELECT * FROM notes", "DELETE FROM tags WHERE name = 'none'"), func() {
 				cl.batch(t, sqlStep("DROP TABLE notes"))
 			})
 			if got.code != 0 || len(res.GetResults()) != 2 {
-				t.Fatalf("a batch that only read a table that another batch dropped = %v, want its results", got)
+				t.Fatalf("a batch that read a table that another batch dropped, and wrote nothing, = %v, want its results", got)
 			}
-			checkResult(t, "the SELECT of the batch", res.GetResults()[0], notesColumns, []*osmiav1.Row{note(1, "a")}, false)
-			cl.checkBoth(t, "SELECT * FROM tags", nil, tagsColumns, []*osmiav1.Row{values(stringValue("r"))}, false)
+			checkResult(t, "the SELECT of the batch that wrote nothing", res.GetResults()[0], notesColumns, []*osmiav1.Row{note(2, "b")}, false)
 			if after := batchTxCounts(t, s); after.conflicts != before.conflicts {
-				t.Errorf("the server counted %v conflicts, want none", after.conflicts-before.conflicts)
+				t.Errorf("the batch that wrote nothing: the server counted %v conflicts, want none", after.conflicts-before.conflicts)
 			}
 		},
 	})

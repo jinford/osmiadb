@@ -11,6 +11,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
@@ -132,34 +133,49 @@ func TestTheHistoryKeepsItsSizeWithinItsLimit(t *testing.T) {
 			t.Errorf("after %s: %+v, want %+v", what, got, want)
 		}
 	}
-	h.add(1, []string{"\x01a", "\x01b"})
+	h.add(1, []string{"\x01a", "\x01b"}, nil)
 	h.limit()
 	check("4 bytes", state{size: 4, entries: 1})
-	h.add(2, []string{"\x01cdefg"})
+	h.add(2, []string{"\x01cdefg"}, nil)
 	h.limit()
 	check("10 bytes, at the limit", state{size: 10, entries: 2})
-	if got := conflictOf(h.conflicts(0, reads)); got != "none" {
+	if got := conflictOf(h.conflicts(0, reads, nil)); got != "none" {
 		t.Errorf("a snapshot before every entry at the limit gets %s, want none", got)
 	}
-	h.add(3, []string{"\x01g"})
+	h.add(3, []string{"\x01g"}, nil)
 	h.limit()
 	check("12 bytes, over the limit", state{size: 8, floor: 1, limited: 1, entries: 2})
-	if err := h.conflicts(0, reads); conflictOf(err) != "history limit" || !errors.Is(err, errConflict) {
+	if err := h.conflicts(0, reads, nil); conflictOf(err) != "history limit" || !errors.Is(err, errConflict) {
 		t.Errorf("a snapshot before the entry that the limit dropped = %v, want errHistoryLimit, which is a conflict", err)
 	}
-	if got := conflictOf(h.conflicts(1, reads)); got != "none" {
+	if got := conflictOf(h.conflicts(1, reads, nil)); got != "none" {
 		t.Errorf("a snapshot at the entry that the limit dropped gets %s, want none", got)
 	}
 	h.drop(2)
 	check("the drop at LSN 2", state{size: 2, floor: 2, limited: 1, entries: 1})
-	if got := conflictOf(h.conflicts(1, reads)); got != "conflict" {
+	if got := conflictOf(h.conflicts(1, reads, nil)); got != "conflict" {
 		t.Errorf("a snapshot before the entry that the drop dropped gets %s, want conflict", got)
 	}
-	h.add(4, []string{"\x01hijklmnopq"})
+	h.add(4, []string{"\x01hijklmnopq"}, nil)
 	h.limit()
 	check("an entry of 11 bytes", state{size: 0, floor: 4, limited: 4, entries: 0})
-	if got := conflictOf(h.conflicts(3, reads)); got != "history limit" {
+	if got := conflictOf(h.conflicts(3, reads, nil)); got != "history limit" {
 		t.Errorf("a snapshot before the entry over the limit by itself gets %s, want history limit", got)
+	}
+}
+
+// TestTheHistoryCountsTheIDsOfTheDroppedObjects adds an entry that dropped
+// two objects. The history counts the bytes of each ID with the bytes of the
+// keys, and a drop of the entry takes them away.
+func TestTheHistoryCountsTheIDsOfTheDroppedObjects(t *testing.T) {
+	h := history{max: 1 << 20}
+	h.add(1, []string{"\x01a"}, []catalog.ObjectID{7, 9})
+	if want := int64(2 + 2*objectIDBytes); h.size != want || h.entries[0].size != want {
+		t.Errorf("the history has the size %d and its entry %d, want %d each", h.size, h.entries[0].size, want)
+	}
+	h.drop(1)
+	if h.size != 0 {
+		t.Errorf("the history has the size %d after the drop of its only entry, want 0", h.size)
 	}
 }
 

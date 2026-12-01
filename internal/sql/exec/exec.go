@@ -65,6 +65,11 @@ type Txn interface {
 	NewObjectID() (catalog.ObjectID, error)
 	// Require adds a condition that the state at the commit must meet.
 	Require(p Precondition)
+	// UseTable records that a statement used the definition of the table
+	// id, which it read with Lookup. A transaction that wrote conflicts at
+	// its commit when a transaction that committed after its snapshot
+	// dropped the table.
+	UseTable(id catalog.ObjectID)
 }
 
 // Precondition is a condition on the state at the commit of a transaction.
