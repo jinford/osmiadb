@@ -141,6 +141,12 @@ func (s *pebbleStore) ready() []deletedRange {
 	return out
 }
 
+func (s *pebbleStore) WaitingRanges() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.waiting)
+}
+
 // idle reports whether no deleted range waits.
 func (s *pebbleStore) idle() bool {
 	s.mu.Lock()

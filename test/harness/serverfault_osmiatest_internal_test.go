@@ -113,6 +113,22 @@ func TestClockJumpsOfAServer(t *testing.T) {
 	}
 }
 
+// TestClockJumpBackInTheSetupOfAServerWithADefect makes the clock of a
+// server process jump back after the start of the setup batch, with a defect
+// of the leader clock: the leader time goes back with the clock under it.
+// The server stops in the setup batch, and the run reports TX-7 instead of
+// an error.
+func TestClockJumpBackInTheSetupOfAServerWithADefect(t *testing.T) {
+	lives := []serverLife{{load: true, small: true, clock: []clockJump{{At: 1, By: -time.Hour}}}, {small: true}}
+	res, _, err := runServerFault(t.Context(), t.TempDir(), serverRun{seed: 5, lives: lives, defects: []string{"leader_time_goes_back"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(res.Violations, func(v Violation) bool { return v.Invariant == "TX-7" }) {
+		t.Errorf("the run kept the stop %+v and found %v, want a violation of TX-7", res.Stop, res.Violations)
+	}
+}
+
 // TestCrashPointsOfAServer records the crash scenario on a server of a
 // fixed seed, and checks a crash at each boundary of its recording. The
 // marks of the history do not go down, and stay within the recording. Each

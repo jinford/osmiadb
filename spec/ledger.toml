@@ -7556,6 +7556,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '921d1b9ebb8e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
 text = 'コンパクションを待つ、消した範囲 | 1,024 個 | ノードのメモリ（範囲ごとに、両端のキーを持つ） | 1,024 個は、スナップショットを保持できる時間の間に、テーブルの削除が数百回続く量である（1 回の削除が消す範囲は、キーの種類にある）。範囲を消すのは DDL と管理の操作なので、これを超えるのは、テーブルを作っては消すことを繰り返す使い方のときである。上限に達しても範囲を失わず、コンパクションが大きくなるだけなので、低く始める'
 
 [[item]]
@@ -7841,6 +7842,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '3a7b5a486eb3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
 text = 'コンパクションを待つ、消した範囲は、それより前に取ったストレージのスナップショットが終わるのを待つ範囲である（スナップショットと範囲の削除）。その上限は、インスタンス全体の上限である。すべてのテナントの範囲を、1 つの数で数える。'
 
 [[item]]
@@ -7848,6 +7850,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'c6b76acb530c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
 text = '上限に達した後に消した範囲は、待っている最後の範囲につなげる。つなげた範囲は、2 つの範囲と、その間のキーにわたる。範囲を消す操作は、エラーを返さない。'
 
 [[item]]
@@ -7863,6 +7866,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'dd3206daae2c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/metrics.TestTheGaugeOfDeletedRangesReadsTheStorage']
 text = '待っている範囲の数は、`osmia_deleted_ranges_waiting`（監視指標）で読める。消したデータの空きが戻らないときに、その理由が古いスナップショットであることを、運用者が知れるようにするためである。'
 
 [[item]]

@@ -150,3 +150,14 @@ func TestCountScenes(t *testing.T) {
 		t.Errorf("Missing returned %v, want [%s]", missing, harness.SceneSameLeaderTime)
 	}
 }
+
+func TestCountScenesCountsARangeDeleteAsATableChange(t *testing.T) {
+	r := newRecord(t)
+	r.commit(t, statemachine.Entry{LeaderTime: at(0), Effects: []statemachine.Effect{
+		emit(1, 0, "a.e0"),
+		statemachine.TableDeleteRange{Lower: []byte("k1"), Upper: []byte("k2")},
+	}})
+	if n := harness.CountScenes(nil, r.commits)[harness.SceneTableAndStream]; n != 1 {
+		t.Errorf("CountScenes counted %d entries with a table change and an event, want 1", n)
+	}
+}
