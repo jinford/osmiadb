@@ -1,12 +1,10 @@
 package engine
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/storage/kv/internal/datafile"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 )
 
@@ -61,105 +59,48 @@ func (e *Engine) swap(next *manifest.State, f *mem) {
 // writeRun writes the newest item of each key of the memtable f into new
 // data files of the generation gen, under temporary names, and returns the
 // run of their slices and the files. It drops a delete mark when no slice of
-// cur holds its key, because no older item needs it to hide it. A new file
-// starts when the file before it reached DataFileSizeTarget. writeRun reads
-// no existing file. The run is nil when the memtable has no item to write.
+// cur holds its key, because no older item needs it to hide it: the new run
+// is newer than each place of cur. A new file starts when the file before it
+// reached DataFileSizeTarget. writeRun reads no existing file. The run is nil
+// when the memtable has no item to write.
 func (e *Engine) writeRun(f *mem, cur *manifest.State, gen uint64) (*manifest.Run, []manifest.NewFile, error) {
-	var (
-		w     *datafile.Writer
-		temp  string
-		news  []manifest.NewFile
-		facts []manifest.DataFile
-		sl    []base.Slice
-	)
-	finish := func() error {
-		res, err := w.Finish()
-		w = nil
-		if err != nil {
-			return err
-		}
-		news = append(news, manifest.NewFile{Temp: temp, Name: res.Name})
-		facts = append(facts, manifest.DataFile{
-			Name:         res.Name,
-			Size:         uint64(res.Size),
-			TailChecksum: res.TailChecksum,
-			Items:        res.Properties.Items,
-			DeleteMarks:  res.Properties.Deletes,
-			ValueRefs:    res.Properties.ValueRefs,
-		})
-		sl = append(sl, base.Slice{File: res.Name, Range: base.RangeOf(res.Properties.Smallest, res.Properties.Largest)})
-		return nil
-	}
+	out := &outputs{e: e, gen: gen}
+	at := place{level: 0, run: len(cur.Runs(0))}
 	it := f.m.Newest()
 	err := func() error {
 		for ok := it.First(); ok; ok = it.Next() {
 			item := it.Item()
-			if item.Kind == base.KindDelete && (dropDeleteMarks || !holdsKey(cur, item.Key)) {
+			if item.Kind == base.KindDelete && (dropDeleteMarks || !olderHolds(cur, at, item.Key)) {
 				continue
 			}
-			if w != nil && w.Size() >= e.fixed.DataFileSizeTarget {
-				if err := finish(); err != nil {
+			if out.open() && out.size() >= e.fixed.DataFileSizeTarget {
+				if err := out.finish(); err != nil {
 					return err
 				}
 			}
-			if w == nil {
-				file, err := e.dir.CreateTemp()
-				if err != nil {
-					return err
-				}
-				temp = file.Name()
-				w, err = datafile.NewWriter(file, datafile.Options{
-					Version:    datafile.FormatVersion1,
-					Fixed:      e.fixed,
-					Group:      e.group,
-					Generation: gen,
-					Number:     uint32(len(news)),
-				})
-				if err != nil {
-					return err
-				}
-			}
-			if err := w.Add(item); err != nil {
+			if err := out.add(item); err != nil {
 				return err
 			}
 		}
 		if err := it.Err(); err != nil {
 			return err
 		}
-		if w != nil {
-			return finish()
-		}
-		return nil
+		return out.finish()
 	}()
 	if cerr := it.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		if w != nil {
-			err = errors.Join(err, w.Abort())
-		}
-		return nil, nil, err
+		return nil, nil, out.abort(err)
 	}
-	if len(sl) == 0 {
+	if len(out.slices) == 0 {
 		return nil, nil, nil
 	}
-	run, err := manifest.NewRun(sl, facts)
+	run, err := manifest.NewRun(out.slices, out.facts)
 	if err != nil {
 		return nil, nil, err
 	}
-	return run, news, nil
-}
-
-// holdsKey reports whether a slice of a run of s holds key.
-func holdsKey(s *manifest.State, key []byte) bool {
-	for level := range manifest.NumLevels {
-		for _, r := range s.Runs(level) {
-			if _, ok := sliceOf(r, key); ok {
-				return true
-			}
-		}
-	}
-	return false
+	return run, out.news, nil
 }
 
 // sliceOf returns the slice of the run r that holds key. ok is false when no

@@ -2,6 +2,10 @@
 
 package engine
 
+// stepDone does nothing in the release build. In the test-only build, it
+// gives the counts of a merge or a push-down to a test.
+func stepDone(mergeStats) {}
+
 // hook does nothing in the release build. In the test-only build, it runs
 // the hook of a test at a point of the switch of a flush.
 func hook(swapPoint) {}
@@ -9,6 +13,12 @@ func hook(swapPoint) {}
 // The release build has no deliberate defect. The test-only build has
 // variables in their place.
 const (
-	splitSwap       = false
-	dropDeleteMarks = false
+	splitSwap          = false
+	dropDeleteMarks    = false
+	level0AsLevel      = false
+	level0First        = false
+	moveIgnoresOverlap = false
+	noGapCut           = false
+	dropMergeMarks     = false
+	loseItem           = false
 )

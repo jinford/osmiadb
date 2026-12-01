@@ -20,7 +20,9 @@ import (
 const dir = "kv"
 
 // testFixed returns the fixed values of the tests: small data files, blocks,
-// and caches, and a memtable that a test fills only when it means to.
+// and caches, a memtable that a test fills only when it means to, and a
+// level 0 that takes runs with no merge, so that only the tests of the
+// merges merge.
 func testFixed() base.Fixed {
 	f := base.LoadFixed(base.NoMemoryLimit)
 	f.MemtableSize = 1 << 30
@@ -28,8 +30,13 @@ func testFixed() base.Fixed {
 	f.DataBlockSizeTarget = 96
 	f.BlockCacheSize = 4 << 10
 	f.OpenFilesMax = 2
+	f.Level0RunsMax = noMerge
+	f.Level0MergeRuns = noMerge
 	return f
 }
+
+// noMerge is a number of runs of level 0 that no test reaches.
+const noMerge = 1 << 30
 
 func firstByte(key []byte) int { return min(len(key), 1) }
 

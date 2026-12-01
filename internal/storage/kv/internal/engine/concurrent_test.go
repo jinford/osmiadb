@@ -83,6 +83,18 @@ const versions = 300
 // newer one (SE-2). The race detector checks the memory of the engine.
 func TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes(t *testing.T) {
 	e := mustOpen(t, options(vfs.NewMem(), testFixed(), nil))
+	readWhileWriting(t, e, func() (bool, error) { return e.Step() })
+	if len(e.state.Runs(0)) < 10 {
+		t.Fatalf("the writer made %d runs, want 10 or more", len(e.state.Runs(0)))
+	}
+}
+
+// readWhileWriting runs readers on several goroutines, which check that
+// each snapshot reads the state of one version, and never an older version
+// after a newer one, while the test goroutine writes the versions into e. It
+// freezes the active memtable every 7 versions, and calls step every 11.
+func readWhileWriting(t *testing.T, e *Engine, step func() (bool, error)) {
+	t.Helper()
 	var done atomic.Bool
 	calls := testworkers.Start(4, func(int) error {
 		seen := 0
@@ -118,7 +130,7 @@ func TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes(t *test
 			werr = e.Freeze()
 		}
 		if werr == nil && v%11 == 0 {
-			_, werr = e.Step()
+			_, werr = step()
 		}
 	}
 	done.Store(true)
@@ -127,9 +139,6 @@ func TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes(t *test
 	}
 	if werr != nil {
 		t.Fatal(werr)
-	}
-	if len(e.state.Runs(0)) < 10 {
-		t.Fatalf("the writer made %d runs, want 10 or more", len(e.state.Runs(0)))
 	}
 }
 
