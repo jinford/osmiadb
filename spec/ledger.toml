@@ -17311,6 +17311,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
 hash = '7aeedf1d1cd1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/cache.TestTheCacheNeverHoldsMoreThanItsBudget', 'github.com/osmiadb/osmia/internal/storage/kv/internal/cache.TestAWalkDoesNotDropTheBlocksInSteadyUse', 'github.com/osmiadb/osmia/internal/storage/kv/internal/cache.TestABlockThatAHandleHoldsIsNotDropped']
 text = 'ブロックのキャッシュ | 決まった値 | 使っていないブロックを追い出す | `osmia_storage_cache_bytes`'
 
 [[item]]
@@ -17318,6 +17319,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
 hash = '7c40dfd15f6e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/cache.TestFilesClosesTheLeastRecentlyUsedFileAboveTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/cache.TestAFileInUseStaysOpenAboveTheLimit']
 text = '開いているファイルの数 | 決まった値 | 使っていないファイルを閉じる。使っているファイルは、上限を超えても閉じない | `osmia_storage_open_files`'
 
 [[item]]
@@ -17374,6 +17376,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'list_item'
 hash = '3aa1a40f77dc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/cache.TestNewTakesNoMemoryForTheBudget', 'github.com/osmiadb/osmia/internal/storage/kv/internal/cache.TestTheCacheNeverHoldsMoreThanItsBudget']
 text = 'ブロックのキャッシュは、ポインタを持たないバイト列である。ガベージコレクタは、その中をたどらない。キャッシュは、使う分だけを確保し、上限まで増える。開いたときに、上限の分を確保することは、しない。'
 
 [[item]]
