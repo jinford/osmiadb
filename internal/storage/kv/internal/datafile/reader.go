@@ -7,6 +7,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
 )
 
@@ -24,12 +25,12 @@ type File interface {
 var _ File = (*disk.Reader)(nil)
 
 // Reader reads a data file. Its methods are safe for concurrent use when the
-// ReadAt of its File and its Cache are.
+// ReadAt of its File is.
 type Reader struct {
-	d     *disk.FS
-	f     File
-	name  base.FileName
-	cache Cache
+	d      *disk.FS
+	f      File
+	name   base.FileName
+	blocks *cache.Cache
 
 	tail   Tail
 	root   block.Index
@@ -39,10 +40,11 @@ type Reader struct {
 
 // Open reads the tail, the root, the filter, and the properties of the data
 // file f, whose name is name. tailChecksum is the checksum of the tail that
-// the manifest holds. A failure breaks d, and Open returns the first error of
-// d.
-func Open(d *disk.FS, f File, name base.FileName, tailChecksum uint32, cache Cache) (*Reader, error) {
-	r := &Reader{d: d, f: f, name: name, cache: cache}
+// the manifest holds. blocks is the cache of the blocks below the root: a
+// cache.Cache with the budget 0 keeps no block. A failure breaks d, and Open
+// returns the first error of d.
+func Open(d *disk.FS, f File, name base.FileName, tailChecksum uint32, blocks *cache.Cache) (*Reader, error) {
+	r := &Reader{d: d, f: f, name: name, blocks: blocks}
 	if err := r.open(tailChecksum); err != nil {
 		return nil, d.Fail(fmt.Errorf("open the data file %s: %w", name, err))
 	}
@@ -102,7 +104,7 @@ func (r *Reader) open(tailChecksum uint32) error {
 }
 
 // readPart reads a part that Open keeps: the root, the filter, or the
-// properties. It does not go through the Cache.
+// properties. It does not go through the cache.
 func (r *Reader) readPart(h block.Handle) ([]byte, error) {
 	phys := make([]byte, h.Size)
 	if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
@@ -111,26 +113,22 @@ func (r *Reader) readPart(h block.Handle) ([]byte, error) {
 	return block.Unseal(phys, h.Checksum)
 }
 
-// read reads the block at h, which must end at bound or before, through the
-// Cache, and returns its body. The body is buf, or a new slice when buf is
-// too small.
-func (r *Reader) read(buf []byte, h block.Handle, bound uint64) ([]byte, error) {
+// read returns the body of the block at h, which must end at bound or
+// before, in a handle of the cache. On a miss, it reads the block into a new
+// slice, which the cache owns after it checked the block. The caller releases
+// the handle.
+func (r *Reader) read(h block.Handle, bound uint64) (cache.Handle, error) {
 	if e, ok := end(h); !ok || e > bound {
-		return nil, corrupted("a block of %d bytes at the offset %d does not end before its parent at %d", h.Size, h.Offset, bound)
+		return cache.Handle{}, corrupted("a block of %d bytes at the offset %d does not end before its parent at %d", h.Size, h.Offset, bound)
 	}
-	if body, ok := r.cache.Get(buf[:0], r.name, h.Offset); ok {
-		return body, nil
-	}
-	phys := slices.Grow(buf[:0], int(h.Size))[:h.Size]
-	if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
-		return nil, err
-	}
-	body, err := block.Unseal(phys, h.Checksum)
-	if err != nil {
-		return nil, err
-	}
-	r.cache.Add(r.name, h.Offset, body)
-	return body, nil
+	// end checked that the block ends in the file, whose size is an int64.
+	return r.blocks.Get(cache.Key{File: r.name, Offset: int64(h.Offset)}, func() ([]byte, error) {
+		phys := make([]byte, h.Size)
+		if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
+			return nil, err
+		}
+		return block.Unseal(phys, h.Checksum)
+	})
 }
 
 // Name returns the name of the file.

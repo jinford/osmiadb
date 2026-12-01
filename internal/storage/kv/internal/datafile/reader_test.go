@@ -8,34 +8,12 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
 )
 
-// mapCache is a Cache in a map, which records its calls.
-type mapCache struct {
-	blocks     map[string][]byte
-	gets, hits int
-}
-
-func newMapCache() *mapCache { return &mapCache{blocks: map[string][]byte{}} }
-
-func cacheKey(file base.FileName, offset uint64) string { return fmt.Sprintf("%s@%d", file, offset) }
-
-func (c *mapCache) Get(dst []byte, file base.FileName, offset uint64) ([]byte, bool) {
-	c.gets++
-	b, ok := c.blocks[cacheKey(file, offset)]
-	if ok {
-		c.hits++
-	}
-	return append(dst, b...), ok
-}
-
-func (c *mapCache) Add(file base.FileName, offset uint64, body []byte) {
-	c.blocks[cacheKey(file, offset)] = slices.Clone(body)
-}
-
 // openOn writes items on fsys, and opens the file with the cache.
-func openOn(t *testing.T, fsys *opFS, items []base.Item, opts Options, cache Cache) (*Reader, *disk.FS) {
+func openOn(t *testing.T, fsys *opFS, items []base.Item, opts Options, blocks *cache.Cache) (*Reader, *disk.FS) {
 	t.Helper()
 	res, _, err := writeOn(fsys, items, opts)
 	if err != nil {
@@ -51,7 +29,7 @@ func openOn(t *testing.T, fsys *opFS, items []base.Item, opts Options, cache Cac
 			t.Error(err)
 		}
 	})
-	r, err := Open(d, f, res.Name, res.TailChecksum, cache)
+	r, err := Open(d, f, res.Name, res.TailChecksum, blocks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +50,8 @@ func (f *opFS) reads() int {
 func TestAReaderReadsABlockOnceThroughTheCache(t *testing.T) {
 	items := randomItems(rand.New(rand.NewPCG(8, 8)), 100)
 	fsys := newOpFS()
-	cache := newMapCache()
-	r, _ := openOn(t, fsys, items, testOptions(), cache)
+	blocks := cache.New(1 << 20)
+	r, _ := openOn(t, fsys, items, testOptions(), blocks)
 	walk := func() {
 		t.Helper()
 		if err := checkWalk(r, items, base.Range{Upper: base.NoUpper()}, nil); err != nil {
@@ -83,12 +61,12 @@ func TestAReaderReadsABlockOnceThroughTheCache(t *testing.T) {
 	before := fsys.reads()
 	walk()
 	first := fsys.reads() - before
-	if first == 0 || len(cache.blocks) != first {
-		t.Fatalf("the first walk read %d blocks and the cache holds %d, want the same number, more than 0", first, len(cache.blocks))
+	if first == 0 || blocks.Bytes() == 0 {
+		t.Fatalf("the first walk read %d blocks, and the cache holds %d bytes, want more than 0 of both", first, blocks.Bytes())
 	}
 	walk()
-	if again := fsys.reads() - before - first; again != 0 || cache.hits != first {
-		t.Fatalf("the second walk read %d blocks from the disk and hit the cache %d times, want 0 and %d", again, cache.hits, first)
+	if again := fsys.reads() - before - first; again != 0 {
+		t.Fatalf("the second walk read %d blocks from the disk, want 0", again)
 	}
 	for _, it := range items {
 		if err := checkGet(r, items, it.Key); err != nil {
@@ -100,24 +78,68 @@ func TestAReaderReadsABlockOnceThroughTheCache(t *testing.T) {
 	}
 }
 
+func TestAHitOfTheCacheCopiesNoByte(t *testing.T) {
+	var items []base.Item
+	for i := range 100 {
+		items = append(items, base.Item{Key: fmt.Appendf(nil, "k%03d", i), Kind: base.KindValue, Value: fmt.Appendf(nil, "v%d", i)})
+	}
+	blocks := cache.New(1 << 20)
+	r, _ := openOn(t, newOpFS(), items, testOptions(), blocks)
+	block := dataBlocks(t, r)[0]
+	key := cache.Key{File: r.Name(), Offset: int64(block.Offset)}
+	it := r.Iter(base.Range{Upper: base.NoUpper()})
+	if !it.First() {
+		t.Fatalf("the walk found no item: %v", it.Err())
+	}
+	value := it.Item().Value
+	h, err := blocks.Get(key, func() ([]byte, error) { return nil, errors.New("the block is not in the cache") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	inBlock := false
+	for i := range h.Bytes() {
+		if len(value) > 0 && &h.Bytes()[i] == &value[0] {
+			inBlock = true
+		}
+	}
+	h.Release()
+	if err := it.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !inBlock {
+		t.Fatal("the value of the first item is not in the bytes that the cache holds")
+	}
+}
+
 func TestTheCacheGetsOnlyCheckedBlocks(t *testing.T) {
 	items := randomItems(rand.New(rand.NewPCG(8, 8)), 60)
 	w := write(t, items, testOptions())
 	r := mustOpen(t, w)
-	blocks := dataBlocks(t, r)
+	all := dataBlocks(t, r)
 	data := slices.Clone(w.bytes)
-	bad := blocks[len(blocks)/2]
+	bad := all[len(all)/2]
 	data[bad.Offset+uint64(bad.Size)/2] ^= 1
-	cache := newMapCache()
-	r, _, err := openBytes(t, data, w, cache)
+	blocks := cache.New(1 << 20)
+	r, _, err := openBytes(t, data, w, blocks)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := checkWalk(r, items, base.Range{Upper: base.NoUpper()}, nil); !isCorrupted(err) {
 		t.Fatalf("the walk of a file with a changed block = %v, want corrupted data", err)
 	}
-	if _, ok := cache.blocks[cacheKey(w.res.Name, bad.Offset)]; ok || len(cache.blocks) == 0 {
-		t.Fatalf("the cache holds %d blocks, and the changed block is among them: %t", len(cache.blocks), ok)
+	reads := 0
+	for _, b := range all {
+		h, err := blocks.Get(cache.Key{File: w.res.Name, Offset: int64(b.Offset)}, func() ([]byte, error) {
+			reads++
+			return nil, errors.New("the block is not in the cache")
+		})
+		h.Release()
+		if b.Offset == bad.Offset && err == nil {
+			t.Fatal("the cache holds the changed block")
+		}
+	}
+	if reads == 0 || reads == len(all) {
+		t.Fatalf("%d of the %d data blocks are not in the cache, want the changed block and the blocks after it, and not all", reads, len(all))
 	}
 }
 
@@ -131,7 +153,7 @@ func TestAGetOfAKeyThatTheFilterDoesNotHoldReadsNoBlock(t *testing.T) {
 			fsys := newOpFS()
 			opts := testOptions()
 			opts.NoFilter = noFilter
-			r, _ := openOn(t, fsys, items, opts, NoCache{})
+			r, _ := openOn(t, fsys, items, opts, noCache())
 			before := fsys.reads()
 			// The last key is after the largest key, so 199 keys are in the
 			// range of the file.
@@ -173,7 +195,7 @@ func TestAGetOutsideTheKeysOfTheFileReadsNoBlock(t *testing.T) {
 	fsys := newOpFS()
 	opts := testOptions()
 	opts.NoFilter = true
-	r, _ := openOn(t, fsys, items, opts, NoCache{})
+	r, _ := openOn(t, fsys, items, opts, noCache())
 	before := fsys.reads()
 	for _, key := range []string{"", "a", "dd", "e"} {
 		if err := checkGet(r, items, []byte(key)); err != nil {
@@ -205,7 +227,7 @@ func TestAFailedReadIsCorruptedDataAndBreaksTheFS(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			r, err := Open(d, f, res.Name, res.TailChecksum, NoCache{})
+			r, err := Open(d, f, res.Name, res.TailChecksum, noCache())
 			if err == nil {
 				err = checkWalk(r, items, base.Range{Upper: base.NoUpper()}, nil)
 			}
@@ -222,7 +244,7 @@ func TestAReadOfABrokenFSReturnsTheFirstError(t *testing.T) {
 	data := slices.Clone(w.bytes)
 	blocks := dataBlocks(t, mustOpen(t, w))
 	data[blocks[0].Offset] ^= 1
-	r, d, err := openBytes(t, data, w, NoCache{})
+	r, d, err := openBytes(t, data, w, noCache())
 	if err != nil {
 		t.Fatal(err)
 	}

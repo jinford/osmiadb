@@ -25,7 +25,7 @@ type flipOutcome struct {
 func readFlipped(t *testing.T, data []byte, w written, checks []func(r reads) error) flipOutcome {
 	t.Helper()
 	var out flipOutcome
-	r, d, err := openBytes(t, data, w, NoCache{})
+	r, d, err := openBytes(t, data, w, noCache())
 	if err != nil {
 		if !isCorrupted(err) {
 			out.wrong = fmt.Errorf("Open: %w", err)
@@ -125,7 +125,7 @@ func TestOpenRefusesABadFile(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ww := w
 			ww.res.TailChecksum = c.checksum
-			_, d, err := openBytes(t, c.data, ww, NoCache{})
+			_, d, err := openBytes(t, c.data, ww, noCache())
 			if !isCorrupted(err) || d.Err() == nil {
 				t.Fatalf("Open = %v, and the disk.FS has the error %v, want corrupted data for both", err, d.Err())
 			}

@@ -1,6 +1,7 @@
 package datafile
 
 import (
+	"bytes"
 	"errors"
 	"math/rand/v2"
 	"strings"
@@ -326,5 +327,53 @@ func TestAWrongUseAndAFailedCloseReportBothFailures(t *testing.T) {
 	_, d, err := writeOn(fsys, nil, testOptions())
 	if !errors.Is(err, diskerr.ErrWriteFailed) || !strings.Contains(err.Error(), "must have an item") || d.Err() == nil {
 		t.Fatalf("Finish of no item with a failed close = %v, want both failures", err)
+	}
+}
+
+func TestNewWriterWritesTheBytesOfCreate(t *testing.T) {
+	items := randomItems(rand.New(rand.NewPCG(3, 3)), 50)
+	want := write(t, items, testOptions())
+	mem := vfs.NewMem()
+	d := disk.New(mem, nil)
+	f, err := d.Create(tmpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewWriter(f, testOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if err := w.Add(it); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := w.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := vfs.ReadFile(mem, tmpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Name != want.res.Name || !bytes.Equal(got, want.bytes) {
+		t.Fatalf("NewWriter wrote the file %s of %d bytes, want the file %s of %d bytes that Create writes", res.Name, len(got), want.res.Name, len(want.bytes))
+	}
+}
+
+func TestNewWriterClosesTheFileOnWrongOptions(t *testing.T) {
+	fsys := newOpFS()
+	d := disk.New(fsys, nil)
+	f, err := d.Create(tmpPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := testOptions()
+	opts.Version = 2
+	if _, err := NewWriter(f, opts); err == nil || d.Err() != nil {
+		t.Fatalf("NewWriter with the format version 2 = %v, and the disk.FS has %v, want an error and a disk.FS that is not broken", err, d.Err())
+	}
+	if got := fsys.ops; len(got) != 2 || got[1] != "close" {
+		t.Fatalf("the operations are %q, want a create and a close", got)
 	}
 }

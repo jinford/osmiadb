@@ -78,14 +78,24 @@ type indexLevel struct {
 // Create creates the file at path, and returns a Writer of it. path is a
 // temporary name; the caller renames the file after Finish.
 func Create(d *disk.FS, path string, opts Options) (*Writer, error) {
-	if opts.Version != FormatVersion1 {
-		return nil, fmt.Errorf("the writer of a data file got the format version %d, and this build writes only the version %d", opts.Version, FormatVersion1)
-	}
-	if opts.Group == nil {
-		return nil, errors.New("the writer of a data file got no function for the groups of the keys")
+	if err := opts.check(); err != nil {
+		return nil, err
 	}
 	f, err := d.Create(path)
 	if err != nil {
+		return nil, err
+	}
+	return NewWriter(f, opts)
+}
+
+// NewWriter returns a Writer of the new empty file f, which the caller made
+// under a temporary name. The Writer owns f: Finish and Abort close it. When
+// the options are wrong, NewWriter closes f, and returns the error.
+func NewWriter(f *disk.Writer, opts Options) (*Writer, error) {
+	if err := opts.check(); err != nil {
+		if cerr := f.Close(); cerr != nil {
+			return nil, errors.Join(err, cerr)
+		}
 		return nil, err
 	}
 	return &Writer{
@@ -99,6 +109,18 @@ func Create(d *disk.FS, path string, opts Options) (*Writer, error) {
 		},
 		groups: map[string]uint64{},
 	}, nil
+}
+
+// check returns an error when the options are wrong: a format version that
+// this build does not write, or no function for the groups.
+func (o Options) check() error {
+	if o.Version != FormatVersion1 {
+		return fmt.Errorf("the writer of a data file got the format version %d, and this build writes only the version %d", o.Version, FormatVersion1)
+	}
+	if o.Group == nil {
+		return errors.New("the writer of a data file got no function for the groups of the keys")
+	}
+	return nil
 }
 
 // itemSize returns the bytes that it adds to a data block, or more.
