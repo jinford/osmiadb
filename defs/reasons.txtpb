@@ -194,7 +194,7 @@ errors {
 }
 errors {
   code: CANCELLED
-  situation: "The client canceled the request"
+  situation: "The client canceled the request. If the server had already handed the commit to the Log Layer, the result is not known"
   retry: RETRY_NEVER
 }
 errors {
@@ -220,7 +220,7 @@ errors {
 metadata_fields {
   name: "stepIndex"
   description: "The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0"
-  errors_with_field: "Errors in running a statement"
+  errors_with_field: "Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters"
 }
 metadata_fields {
   name: "emitIndex"
@@ -286,11 +286,14 @@ metadata_fields {
   name: "limit"
   description: "The limit that was exceeded"
   reasons: "SIZE_LIMIT_EXCEEDED"
+  reasons: "TX_TOO_LARGE"
   values: "row"
   values: "request"
   values: "response"
   values: "event"
   values: "statement_memory"
+  values: "writes"
+  values: "read_record"
 }
 metadata_fields {
   name: "jobId"

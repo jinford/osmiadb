@@ -45,5 +45,8 @@ func runDelete(r *run, s *syntax.Delete) (Result, error) {
 	for _, key := range removed {
 		r.tx.Delete(key)
 	}
+	if len(removed) > 0 {
+		r.wroteRows(t, name)
+	}
 	return Result{Count: uint64(len(removed)), HasCount: true}, nil
 }

@@ -74,7 +74,7 @@ The rules below are for the people and agents who write the code and the specifi
 
 * Every quantity that grows with the input or the data has a limit in the specification. Such quantities are memory, disk, the WAL, time, depth, and counts.
 * For each limit, the specification also gives these points.
-  1. The owner of the limit: one statement, one tenant, or the whole instance.
+  1. The owner of the limit: one statement, one transaction, one tenant, or the whole instance.
   2. The behavior at the limit, with the `reason` that reports it.
   3. A metric that shows how close the quantity is to the limit. The metric is in `/metrics` or in a system view.
 * When you add a feature, check each quantity that the feature makes grow. If the specification has no limit for one, report it as a gap in the specification.

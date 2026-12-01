@@ -231,8 +231,9 @@ var errorTable = [...]errorEntry{
 		code:   8, // RESOURCE_EXHAUSTED
 	},
 	{
-		reason: "TX_TOO_LARGE",
-		code:   8, // RESOURCE_EXHAUSTED
+		reason:   "TX_TOO_LARGE",
+		code:     8, // RESOURCE_EXHAUSTED
+		metadata: []MetadataField{MetadataLimit},
 	},
 	{
 		reason: "SNAPSHOT_EXPIRED",
@@ -287,7 +288,7 @@ var fieldTable = [...]fieldEntry{
 	{name: "constraint"},
 	{name: "column"},
 	{name: "leaderAddress"},
-	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory"}},
+	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "writes", "read_record"}},
 	{name: "jobId"},
 	{name: "sqlOffset"},
 }

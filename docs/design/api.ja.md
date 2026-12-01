@@ -430,12 +430,14 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | The snapshot was held longer than the time that the server can hold a snapshot | Does not retry |
 | `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, an event, or the working memory of a statement exceeded its size limit | Does not retry |
 | — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
-| — | `CANCELLED` | The client canceled the request | Does not retry |
+| — | `CANCELLED` | The client canceled the request. If the server had already handed the commit to the Log Layer, the result is not known | Does not retry |
 | — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
 | — | `UNAUTHENTICATED` | The authentication failed | Retries with a new token when the application gives a callback that gets a token |
 | — | `UNIMPLEMENTED` | The request uses a feature that this version does not build | Does not retry |
 | — | `INTERNAL` | A defect in the DB | Does not retry |
 <!-- defgen end: defs/reasons.txtpb#errors -->
+
+* `CANCELLED` の結果が分からない場合があるのは、Log Layer がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（[レイヤ分離と「決定論的ステートマシン」境界](architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）。
 
 表の行の詳しい規則は、次の節にある。
 
@@ -462,7 +464,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 <!-- defgen begin: defs/reasons.txtpb#metadata_fields -->
 | 項目 | 内容 | 付く `reason` |
 | --- | --- | --- |
-| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors in running a statement |
+| `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters |
 | `emitIndex` | The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0 | Errors in a structured `Emit` |
 | `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
 | `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
@@ -471,13 +473,14 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION` |
 | `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
-| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory` | `SIZE_LIMIT_EXCEEDED` |
+| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `writes`, `read_record` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
 <!-- defgen end: defs/reasons.txtpb#metadata_fields -->
 
 * 列の `objectName` に名前空間を付けないのは、文の中で列を `<テーブル>.<列>` の形で指すためである。
 * 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。
+* `stepIndex` を文の構文解析とパラメータのエラーにも付けるのは、どちらも位置が 1 つの文に決まるためである。
 * `sqlOffset` は、エラーの位置がその文の中で分かる場合に付ける。バイト数で数えるのは、文が UTF-8 のバイト列として届き、どのクライアントでも同じ位置を指すためである。行と列の組は、タブと行の終わりの規則が要るため、使わない。
 * `SQL_SYNTAX` の `message` は、位置にあるトークンの種類を書き、トークンの文字列は書かない（[エラーとログに書かないもの](errors-and-logs.ja.md#エラーとログに書かないもの)）。CLI と公式 SDK は、自分が持つ文の写しと `sqlOffset` から、位置を示す。
 * `ErrorInfo` の `domain` は、常に `osmiadb` とする。
