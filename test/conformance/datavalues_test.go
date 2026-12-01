@@ -143,7 +143,7 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 					if reason != cs.reason {
 						t.Errorf("%s of %s = %v %q %q, want the reason %s", method, cs.what, w.code, reason, w.message, cs.reason)
 					}
-					if cs.reason == "TYPE_MISMATCH" && !(strings.Contains(w.message, "INT64") && strings.Contains(w.message, "STRING")) {
+					if cs.reason == "TYPE_MISMATCH" && (!strings.Contains(w.message, "INT64") || !strings.Contains(w.message, "STRING")) {
 						t.Errorf("%s of %s has the message %q, want the types INT64 and STRING", method, cs.what, w.message)
 					}
 				}
