@@ -258,11 +258,60 @@ func TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots(t *testing.T) 
 	})
 }
 
+// copyTree copies the directory dir of from, with each file and directory in
+// it, to the same path of to.
+func copyTree(t *testing.T, from, to vfs.FS, dir string) {
+	t.Helper()
+	if err := vfs.MkdirAll(to, dir); err != nil {
+		t.Fatal(err)
+	}
+	names, err := from.List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		p := path.Join(dir, name)
+		info, err := from.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.IsDir() {
+			copyTree(t, from, to, p)
+			continue
+		}
+		f, err := from.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(f)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := to.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = g.Write(data)
+		if cerr := g.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // TestTheFilesDropTheRowsOfADroppedTableAfterARestart drops a table while a
-// transaction from before the drop is open, and stops the server before the
-// transaction ends. The stop ends the transaction, and the files still hold
-// the rows. After the next start, with no write, no file holds the bytes of
-// a row, and the state has no key of the table.
+// transaction from before the drop is open, and flushes the Table / State
+// layer, so that its files hold the deletion and the rows. The process
+// stops there: the test copies the files, as a process that stops at once
+// leaves them. After a start on the copy, with no write, no file holds the
+// bytes of a row, and the state has no key of the table. The test runs in a
+// bubble, so that synctest.Wait waits until no goroutine writes, and the copy
+// is the disk at one moment.
 func TestTheFilesDropTheRowsOfADroppedTableAfterARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fsys := vfs.NewMem()
@@ -271,24 +320,23 @@ func TestTheFilesDropTheRowsOfADroppedTableAfterARestart(t *testing.T) {
 		names := fillT(t, e, l)
 		var id catalog.ObjectID
 		readState(t, e, func(state kv.Reader) { id = definitionIn(t, state, "t").ID })
-		view, snap, err := l.snapshot(t.Context(), l.log.CommittedLSN())
-		if err != nil {
-			t.Fatal(err)
-		}
-		a := l.newTx(view, snap)
+		a := begin(t, l)
 		batch(t, l, step("DROP TABLE t"))
 		checkRowsRead(t, a, names, "after the drop")
-		e.stop(t)
-		if err := a.close(); !errors.Is(err, kv.ErrClosed) {
-			t.Errorf("the close of the transaction after the stop = %v, want %v", err, kv.ErrClosed)
+		tables, _ := e.machine.Layers()
+		if err := tables.Flush(); err != nil {
+			t.Fatalf("flush the table / state layer: %v", err)
 		}
-		if files := filesWithNames(t, fsys, names); len(files) == 0 {
-			t.Fatalf("after the stop, no file holds the rows of t, so the test checks no compaction after the start")
+		synctest.Wait()
+		disk := vfs.NewMem()
+		copyTree(t, fsys, disk, stateDir)
+		if files := filesWithNames(t, disk, names); len(files) == 0 {
+			t.Fatalf("when the process stops, no file holds the rows of t, so the test checks no compaction after the start")
 		}
 
-		tables, _ := openMachine(t, fsys).Layers()
+		tables, _ = openMachine(t, disk).Layers()
 		synctest.Wait()
-		if files := filesWithNames(t, fsys, names); len(files) > 0 {
+		if files := filesWithNames(t, disk, names); len(files) > 0 {
 			t.Errorf("after the start, the files %v hold rows of t", files)
 		}
 		if keys := keysOfTable(t, tables, id); len(keys) > 0 {
