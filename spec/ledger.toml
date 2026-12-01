@@ -362,6 +362,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'cfaccc02ca14'
+not_a_rule = 'reason'
 text = '`CANCELLED` の結果が分からない場合があるのは、Log Layer がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
 
 [[item]]
@@ -529,6 +530,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '05e84a9add82'
+not_a_rule = 'reason'
 text = '`stepIndex` を文の構文解析とパラメータのエラーにも付けるのは、どちらも位置が 1 つの文に決まるためである。'
 
 [[item]]
