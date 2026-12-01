@@ -1,0 +1,182 @@
+package conformance
+
+import (
+	"fmt"
+	"maps"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+)
+
+// The tests in this file put a batch with DDL, or a batch whose table
+// another batch drops, in a chosen order with the hold point of the
+// test-only build: batch A runs and waits before its commit, and batch B
+// runs and commits in that time.
+
+// A batch that creates a table, inserts into it, and drops another table
+// changes nothing that another batch or a Query sees before its commit.
+// After the commit, both see the table that it created, and not the table
+// that it dropped.
+func TestADefinitionChangesForOthersAtItsCommit(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, control := startControlledIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createNotes), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+			a := sqlBatch(createTags, "INSERT INTO tags VALUES ('x')", "DROP TABLE notes")
+			got, _ := heldBatch(t, cl, control, a, func() {
+				q, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM tags"})
+				checkFailure(t, "Query of a table that a batch in progress created", q, missingTable("tags"))
+				cl.fails(t, missingTable("tags"), sqlStep("SELECT * FROM tags"))
+				cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, []*osmiav1.Row{note(1, "a")}, false)
+			})
+			if got.code != 0 {
+				t.Fatalf("batch A = %v, want its results", got)
+			}
+			cl.checkBoth(t, "SELECT * FROM tags", nil, tagsColumns, []*osmiav1.Row{values(stringValue("x"))}, false)
+			q, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM notes"})
+			checkFailure(t, "Query of a table that a committed batch dropped", q, missingTable("notes"))
+		},
+	})
+}
+
+// A batch that wrote rows of a table, which another batch dropped after the
+// snapshot of the first, fails with OBJECT_NOT_FOUND, with the type and the
+// name of the table. The server does not run it again, also when the other
+// batch created a table of the same name, and does not count a conflict. A
+// batch that only read the dropped table commits its other writes, with the
+// rows that it read.
+func TestADropFailsTheBatchesThatWroteTheTable(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, control := startControlledIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createNotes), sqlStep(createTags), sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+			before := batchTxCounts(t, s)
+			for _, a := range []*osmiav1.ExecuteTxRequest{
+				sqlBatch("INSERT INTO notes VALUES (2, 'b')"),
+				sqlBatch("UPDATE notes SET body = 'c' WHERE id = 1"),
+				sqlBatch("SELECT * FROM tags", "DELETE FROM notes WHERE id = 1"),
+			} {
+				got, _ := heldBatch(t, cl, control, a, func() {
+					cl.batch(t, sqlStep("DROP TABLE notes"), sqlStep(createNotes))
+				})
+				checkFailure(t, "a batch that wrote rows of a table that another batch dropped", got, missingTable("notes"))
+				cl.checkBoth(t, "SELECT * FROM notes", nil, notesColumns, nil, false)
+				cl.batch(t, sqlStep("INSERT INTO notes VALUES (1, 'a')"))
+			}
+
+			a := sqlBatch("SELECT * FROM notes", "INSERT INTO tags VALUES ('r')")
+			got, res := heldBatch(t, cl, control, a, func() {
+				cl.batch(t, sqlStep("DROP TABLE notes"))
+			})
+			if got.code != 0 || len(res.GetResults()) != 2 {
+				t.Fatalf("a batch that only read a table that another batch dropped = %v, want its results", got)
+			}
+			checkResult(t, "the SELECT of the batch", res.GetResults()[0], notesColumns, []*osmiav1.Row{note(1, "a")}, false)
+			cl.checkBoth(t, "SELECT * FROM tags", nil, tagsColumns, []*osmiav1.Row{values(stringValue("r"))}, false)
+			if after := batchTxCounts(t, s); after.conflicts != before.conflicts {
+				t.Errorf("the server counted %v conflicts, want none", after.conflicts-before.conflicts)
+			}
+		},
+	})
+}
+
+// Two batches that create tables of different names at the same time both
+// commit, without a conflict, and each table keeps its rows. Two batches
+// that create tables of one name conflict: the server runs the second again,
+// and it fails with OBJECT_ALREADY_EXISTS, with the type and the name of the
+// table.
+func TestBatchesCreateTablesAtTheSameTime(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, control := startControlledIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			before := batchTxCounts(t, s)
+			a := sqlBatch("CREATE TABLE x (id INT64, PRIMARY KEY (id))", "INSERT INTO x VALUES (1)")
+			got, _ := heldBatch(t, cl, control, a, func() {
+				cl.batch(t, sqlStep("CREATE TABLE y (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO y VALUES (2)"))
+			})
+			if got.code != 0 {
+				t.Fatalf("batch A = %v, want its results", got)
+			}
+			if after := batchTxCounts(t, s); after.conflicts != before.conflicts {
+				t.Errorf("the server counted %v conflicts, want none", after.conflicts-before.conflicts)
+			}
+			idColumn := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
+			cl.checkBoth(t, "SELECT * FROM x", nil, idColumn, int64Rows(1), false)
+			cl.checkBoth(t, "SELECT * FROM y", nil, idColumn, int64Rows(2), false)
+
+			got, _ = heldBatch(t, cl, control, sqlBatch("CREATE TABLE z (id INT64, PRIMARY KEY (id))"), func() {
+				cl.batch(t, sqlStep("CREATE TABLE z (k STRING, PRIMARY KEY (k))"))
+			})
+			checkFailure(t, "the second of two batches that create the table z", got,
+				failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.z", "stepIndex": "0"}})
+			cl.checkBoth(t, "SELECT * FROM z", nil, []*osmiav1.Column{{Name: "k", Type: "STRING"}}, nil, false)
+		},
+	})
+}
+
+// A batch with DDL has the limit of the writes of any batch. The rows that
+// DROP TABLE deletes do not count in it: a table whose keys alone have more
+// bytes than the limit drops in one batch. A delete of each row would count
+// the bytes of each key.
+func TestADropDoesNotCountTheRowsThatItDeletes(t *testing.T) {
+	parallel(t)
+	tab := stringKeyTable(t, wideNullColumns)
+	over := idsOfSize(t, "o", maxTxWriteBytes+1, func(id string) int {
+		_, all := rowBytes(t, tab, id)
+		return all
+	})
+	// Each batch inserts keysPerBatch rows whose keys have about 4 KB, so
+	// that the record of its reads stays under its limit. The keys of all
+	// the batches have more bytes than the limit of the writes.
+	const (
+		keysPerBatch = 1000
+		batches      = maxTxWriteBytes/(keysPerBatch*4000) + 1
+		rowsPerStep  = 100
+	)
+	var requests []*osmiav1.ExecuteTxRequest
+	for b := range batches {
+		req := &osmiav1.ExecuteTxRequest{}
+		for first := 0; first < keysPerBatch; first += rowsPerStep {
+			step := &osmiav1.SqlStep{Sql: "INSERT INTO keys VALUES (?)" + strings.Repeat(", (?)", rowsPerStep-1)}
+			for i := range rowsPerStep {
+				step.Params = append(step.Params, stringValue(fmt.Sprintf("%03d%04d", b, first+i)+strings.Repeat("k", 3993)))
+			}
+			req.Statements = append(req.Statements, step)
+		}
+		requests = append(requests, req)
+	}
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			got := cl.executeTx(t, sqlBatch(createWide(), insertWide(over)))
+			if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1"}) {
+				t.Fatalf("a batch that creates a table and writes more than the limit = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE at the step 1", got)
+			}
+			cl.batch(t, sqlStep("CREATE TABLE keys (k STRING, PRIMARY KEY (k))"))
+			for _, req := range requests {
+				if got := cl.executeTx(t, req); got.code != 0 {
+					t.Fatalf("a batch of %d rows = %v, want its results", keysPerBatch, got)
+				}
+			}
+			cl.batch(t, sqlStep("DROP TABLE keys"))
+			cl.fails(t, missingTable("keys"), sqlStep("SELECT k FROM keys"))
+		},
+	})
+}

@@ -2,8 +2,11 @@ package harness_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -292,6 +295,119 @@ func TestRunReportsAStopThatNoFaultCauses(t *testing.T) {
 	}
 	if !res.Stop.Stopped || !strings.Contains(res.Stop.Cause, errDiskFailed.Error()) {
 		t.Errorf("the run recorded the stop %+v, want a stop because %v", res.Stop, errDiskFailed)
+	}
+	if !slices.ContainsFunc(res.Violations, func(v harness.Violation) bool {
+		return v.Check == harness.CheckNameStop && v.Invariant == ""
+	}) {
+		t.Errorf("the run found %v, want a violation of the stop check", res.Violations)
+	}
+}
+
+// lateLog is a Log Layer that commits an entry only when a caller waits for
+// its commit, or at a restart. So an entry that no caller waits for stays
+// uncommitted, as an entry of the WAL stays uncommitted until its sync
+// returns.
+type lateLog struct {
+	*mem.Log
+
+	mu sync.Mutex
+	// pending holds the entries that Append took and that are not
+	// committed, in LSN order.
+	pending [][]byte
+}
+
+func (l *lateLog) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pending = append(l.pending, bytes.Clone(data))
+	return l.CommittedLSN() + statemachine.LSN(len(l.pending)), nil
+}
+
+func (l *lateLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
+	if err := l.commit(lsn); err != nil {
+		return err
+	}
+	return l.Log.WaitCommitted(ctx, lsn)
+}
+
+// commit commits the entries up to lsn.
+func (l *lateLog) commit(lsn statemachine.LSN) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for len(l.pending) > 0 && l.CommittedLSN() < lsn {
+		if _, err := l.Log.Append(context.Background(), l.pending[0]); err != nil {
+			return err
+		}
+		l.pending = l.pending[1:]
+	}
+	return nil
+}
+
+// lateLayer is the Log Layer of a lateLog. A restart commits every entry
+// that waits, and keeps every committed entry.
+var lateLayer = harness.LogLayer{
+	Name: "late",
+	Open: func(vfs.FS, string) (loglayer.Log, error) { return &lateLog{Log: mem.New()}, nil },
+	Reopen: func(l loglayer.Log, _ vfs.FS, _ string) (loglayer.Log, error) {
+		ll, ok := l.(*lateLog)
+		if !ok {
+			return nil, fmt.Errorf("the late log layer reopens a %T", l)
+		}
+		if err := ll.commit(math.MaxUint64); err != nil {
+			return nil, err
+		}
+		return ll.Log, nil
+	},
+}
+
+// TestRunWaitsForTheEntriesThatNoWorkerWaitsFor runs the load on a Log Layer
+// that commits an entry only when a caller waits for its commit, or at the
+// restart. In the load of the seed 452, the last operation of each worker
+// that appends does not wait for the commit. So no worker waits for the entry
+// with the last LSN, and the restart commits it unless the run waits for it.
+// The state of the run must have that entry.
+func TestRunWaitsForTheEntriesThatNoWorkerWaitsFor(t *testing.T) {
+	res, err := harness.Run(t.Context(), harness.Config{Seed: 452, LogLayer: lateLayer, Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := harness.Ops(res.History)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := slices.MaxFunc(ops, func(a, b harness.Op) int { return cmp.Compare(a.LSN, b.LSN) })
+	if last.Outcome != harness.Unknown {
+		t.Fatalf("the operation %d with the last LSN %d has the outcome %s, and the test needs a load whose last entry no worker waits for", last.ID, last.LSN, last.Outcome)
+	}
+	for _, v := range res.Violations {
+		t.Error(v)
+	}
+	if res.Live.LSN != last.LSN {
+		t.Errorf("the state of the run is at %v, want the state at LSN %d, the last LSN that Append gave", res.Live, last.LSN)
+	}
+}
+
+// uncommittingLog is a Log Layer whose WaitCommitted fails.
+type uncommittingLog struct {
+	*mem.Log
+}
+
+func (uncommittingLog) WaitCommitted(context.Context, statemachine.LSN) error { return errDiskFailed }
+
+func TestRunReportsAStopWhenTheLastEntryIsNotCommitted(t *testing.T) {
+	ll := harness.LogLayer{
+		Name: "uncommitting",
+		Open: func(vfs.FS, string) (loglayer.Log, error) { return uncommittingLog{mem.New()}, nil },
+	}
+	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Stop.Stopped || !strings.Contains(res.Stop.Cause, "the log layer did not commit the entry at LSN") || !strings.Contains(res.Stop.Cause, errDiskFailed.Error()) {
+		t.Errorf("the run recorded the stop %+v, want a stop because the log layer did not commit the last entry: %v", res.Stop, errDiskFailed)
 	}
 	if !slices.ContainsFunc(res.Violations, func(v harness.Violation) bool {
 		return v.Check == harness.CheckNameStop && v.Invariant == ""

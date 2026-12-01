@@ -1,0 +1,494 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"connectrpc.com/connect/v2/connectproto"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/testworkers"
+)
+
+// The load of a server sends batches and queries from a seed through the
+// public entries. Each batch that writes also inserts one row into the table
+// markerTable, whose key is the marker of the batch. No two batches have the
+// same marker, so the marker in a committed entry names the batch of the
+// entry. A batch that only reads, and a Query, write nothing and have no
+// entry.
+//
+// The data of the load is in the tables of txLoad.tables, which all have the
+// columns of dataColumns. Most writes are on a few hot keys, which the
+// workers contend for. The load sends these requests:
+//
+//   - a batch that writes rows: it inserts rows, at hot keys and at keys of
+//     the batch alone; or it moves an amount of n from one row to another;
+//     or it adds an amount, which can be negative, to n of a row; or it
+//     deletes a row. The setup inserts a row at each hot key of the tables
+//     that it creates,
+//   - a batch that reads a whole table, or a range of its keys, with or
+//     without a marker,
+//   - a batch that reads, and then writes rows,
+//   - a Query that reads a whole table, or a range of its keys,
+//   - a batch that creates a table, sometimes with IF NOT EXISTS, and
+//     sometimes inserts rows into it. The tables that the setup does not
+//     create are created this way, while other batches write to them.
+
+// markerTable is the table that holds the marker of each batch that writes.
+const markerTable = "marker"
+
+// createMarkerTable is the statement that creates markerTable.
+const createMarkerTable = "CREATE TABLE " + markerTable + " (id INT64, PRIMARY KEY (id))"
+
+// dataColumns are the columns of each table of the data of the load: the
+// key, the marker of the batch that wrote the row last, a value that can be
+// NULL, and an amount that the batches move between the rows.
+const dataColumns = "(k INT64, w STRING, b Nullable(BOOL), n INT64, PRIMARY KEY (k))"
+
+// insertColumns are the columns that an insert of the load writes, and
+// insertParams their number.
+const (
+	insertColumns = "(k, w, b, n)"
+	insertParams  = 4
+)
+
+// startAmount is the amount n of a new row.
+const startAmount = 100
+
+// uniqueKeys is the first key of the rows that only one batch writes. The
+// keys below it are the hot keys.
+const uniqueKeys = 1 << 20
+
+// rowsPerBatch is the most rows that one batch inserts.
+const rowsPerBatch = 4
+
+// txLoad is the load of a run on a server. The seed decides it.
+type txLoad struct {
+	// tables are the names of the tables of the data. The setup creates the
+	// first of them, and batches of the load create the others.
+	tables []string
+	// setup is the batch that creates the tables before the workers start.
+	setup txOp
+	// workers holds the entry point and the requests of each worker.
+	workers []txWorker
+}
+
+// txWorker is one worker of the load. It sends its requests one after the
+// other, through one entry point.
+type txWorker struct {
+	entry string
+	ops   []txOp
+}
+
+// txOp is one request of the load.
+type txOp struct {
+	method string
+	steps  []Step
+	// limit, when it is not 0, is the time after which the client gives up
+	// on the request, so that its outcome is unknown.
+	limit time.Duration
+}
+
+// planner makes the requests of the load. It gives each batch that writes
+// the next marker.
+type planner struct {
+	tables []string
+	// hot is the number of the hot keys.
+	hot     int
+	markers int64
+}
+
+// newTxLoad returns the load that seed decides.
+func newTxLoad(seed Seed) txLoad {
+	shape := seed.Rand(streamShape)
+	tables := 2 + shape.IntN(4)
+	created := 1 + shape.IntN(tables)
+	workers := 2 + shape.IntN(5)
+	opsPerWorker := 10 + shape.IntN(31)
+	p := &planner{hot: 2 + shape.IntN(4)}
+	for i := range tables {
+		p.tables = append(p.tables, fmt.Sprintf("t%d", i))
+	}
+	l := txLoad{tables: p.tables}
+	setup := []Step{{SQL: createMarkerTable}}
+	for _, name := range p.tables[:created] {
+		setup = append(setup, Step{SQL: createData(name, false)}, p.hotRows(name))
+	}
+	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
+	for w := range workers {
+		rng := seed.Rand(streamWorker + uint64(w))
+		tw := txWorker{entry: EntryGRPC}
+		if rng.IntN(2) == 1 {
+			tw.entry = EntryHTTPJSON
+		}
+		for range opsPerWorker {
+			op := p.next(rng, created)
+			if rng.IntN(100) < 3 {
+				op.limit = time.Duration(1 + rng.Int64N(int64(2*time.Millisecond)))
+			}
+			tw.ops = append(tw.ops, op)
+		}
+		l.workers = append(l.workers, tw)
+	}
+	return l
+}
+
+// createData returns the statement that creates the table name of the data.
+func createData(name string, ifNotExists bool) string {
+	if ifNotExists {
+		return "CREATE TABLE IF NOT EXISTS " + name + " " + dataColumns
+	}
+	return "CREATE TABLE " + name + " " + dataColumns
+}
+
+// selectAll returns the statement that reads every row of the table name.
+func selectAll(name string) Step { return Step{SQL: "SELECT * FROM " + name} }
+
+// next returns the next request of a worker, which reads its random numbers
+// from rng. created is the number of the tables that the setup creates.
+func (p *planner) next(rng *rand.Rand, created int) txOp {
+	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
+	switch k := rng.IntN(100); {
+	case k < 50:
+		return batch(p.marked(p.writes(rng)))
+	case k < 62:
+		reads := p.reads(rng)
+		if rng.IntN(4) == 0 {
+			return batch(reads)
+		}
+		return batch(p.marked(reads))
+	case k < 72:
+		return batch(p.marked(append(p.reads(rng), p.writes(rng)...)))
+	case k < 90:
+		return txOp{method: MethodQuery, steps: []Step{p.read(rng)}}
+	}
+	// A table that the setup does not create, or the last table that it
+	// creates, so that some of the creates find the name taken.
+	name := p.tables[created-1+rng.IntN(len(p.tables)-created+1)]
+	steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
+	if rng.IntN(2) == 0 {
+		steps = append(steps, p.insert(rng, name, 0))
+	}
+	return batch(p.marked(steps))
+}
+
+// table returns a table of the data.
+func (p *planner) table(rng *rand.Rand) string { return p.tables[rng.IntN(len(p.tables))] }
+
+// hotKey returns a hot key.
+func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.IntN(p.hot))) }
+
+// writer returns the value of the column w that the next batch writes.
+func (p *planner) writer() Value { return StringValue(fmt.Sprintf("m%d", p.markers+1)) }
+
+// reads returns one or two statements that read.
+func (p *planner) reads(rng *rand.Rand) []Step {
+	steps := []Step{p.read(rng)}
+	if rng.IntN(3) == 0 {
+		steps = append(steps, p.read(rng))
+	}
+	return steps
+}
+
+// read returns a statement that reads a whole table, or a range of the keys
+// of a table: of the hot keys, or of the keys of the batches alone.
+func (p *planner) read(rng *rand.Rand) Step {
+	name := p.table(rng)
+	if rng.IntN(2) == 0 {
+		return selectAll(name)
+	}
+	lo := int64(rng.IntN(p.hot))
+	hi := lo + 1 + int64(rng.IntN(p.hot))
+	if rng.IntN(3) == 0 {
+		lo = uniqueKeys + int64(rng.IntN(int(p.markers+1)*rowsPerBatch))
+		hi = lo + 4*rowsPerBatch
+	}
+	return Step{SQL: "SELECT * FROM " + name + " WHERE k >= ? AND k < ?", Params: []Value{Int64Value(lo), Int64Value(hi)}}
+}
+
+// writes returns statements that write rows: one or two inserts, a move of
+// an amount from one hot row to another, an addition to the amount of a hot
+// row, or a delete of a hot row.
+func (p *planner) writes(rng *rand.Rand) []Step {
+	name := p.table(rng)
+	switch k := rng.IntN(100); {
+	case k < 50:
+		var steps []Step
+		row := 0
+		for range 1 + rng.IntN(2) {
+			s := p.insert(rng, p.table(rng), row)
+			row += len(s.Params) / insertParams
+			steps = append(steps, s)
+		}
+		return steps
+	case k < 75:
+		amount := Int64Value(int64(1 + rng.IntN(10)))
+		return []Step{
+			{SQL: "UPDATE " + name + " SET n = n - ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}},
+			{SQL: "UPDATE " + name + " SET n = n + ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}},
+		}
+	case k < 90:
+		amount := Int64Value(int64(rng.IntN(11) - 5))
+		return []Step{{SQL: "UPDATE " + name + " SET n = n + ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}}}
+	}
+	return []Step{{SQL: "DELETE FROM " + name + " WHERE k = ?", Params: []Value{p.hotKey(rng)}}}
+}
+
+// hotRows returns a statement that inserts a row at each hot key into the
+// table name.
+func (p *planner) hotRows(name string) Step {
+	var tuples []string
+	var params []Value
+	for k := range p.hot {
+		tuples = append(tuples, "(?, ?, ?, ?)")
+		params = append(params, Int64Value(int64(k)), p.writer(), NullValue(), Int64Value(startAmount))
+	}
+	return Step{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES " + strings.Join(tuples, ", "), Params: params}
+}
+
+// insert returns a statement that inserts one or two rows into the table
+// name. The rows of the batch before it are row. The marker of the batch is
+// the next marker, which marked gives to the batch.
+func (p *planner) insert(rng *rand.Rand, name string, row int) Step {
+	n := 1 + rng.IntN(2)
+	marker := p.markers + 1
+	var tuples []string
+	var params []Value
+	for j := range n {
+		k := Int64Value(int64(uniqueKeys) + marker*rowsPerBatch + int64(row+j))
+		if rng.IntN(4) == 0 {
+			k = p.hotKey(rng)
+		}
+		b := NullValue()
+		if v := rng.IntN(3); v > 0 {
+			b = BoolValue(v == 1)
+		}
+		tuples = append(tuples, "(?, ?, ?, ?)")
+		params = append(params, k, p.writer(), b, Int64Value(startAmount))
+	}
+	return Step{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES " + strings.Join(tuples, ", "), Params: params}
+}
+
+// marked returns steps with the insert of the next marker at the end.
+func (p *planner) marked(steps []Step) []Step {
+	p.markers++
+	return append(steps, Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(p.markers)}})
+}
+
+// finalReads returns the requests that read every table of the load after
+// the load: a Query of each table of the data, and of markerTable.
+func (l txLoad) finalReads() []txOp {
+	var ops []txOp
+	for _, name := range append([]string{markerTable}, l.tables...) {
+		ops = append(ops, txOp{method: MethodQuery, steps: []Step{selectAll(name)}})
+	}
+	return ops
+}
+
+// serverClient sends the requests of the load to a server through one entry
+// point.
+type serverClient struct {
+	entry string
+	db    osmiav1connect.DatabaseServiceClient
+	tr    *http.Transport
+}
+
+// newServerClient returns a client of the server at the address addr,
+// through the entry point entry.
+func newServerClient(addr, entry string) (*serverClient, error) {
+	var protocols http.Protocols
+	var opts []connecthttp.Option
+	switch entry {
+	case EntryGRPC:
+		protocols.SetUnencryptedHTTP2(true)
+		opts = append(opts, connecthttp.WithGRPC())
+	case EntryHTTPJSON:
+		protocols.SetHTTP1(true)
+		opts = append(opts, connecthttp.WithProtoJSON())
+	default:
+		return nil, fmt.Errorf("the harness has no client for the entry point %q", entry)
+	}
+	tr := &http.Transport{Protocols: &protocols}
+	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tr}, "http://"+addr, opts...))
+	return &serverClient{entry: entry, db: osmiav1connect.NewDatabaseServiceClient(cc), tr: tr}, nil
+}
+
+// close closes the connections of the client.
+func (c *serverClient) close() { c.tr.CloseIdleConnections() }
+
+// send sends req, and returns the response.
+func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error) {
+	switch req.Method {
+	case MethodExecuteTx:
+		in := &osmiav1.ExecuteTxRequest{}
+		for _, s := range req.Steps {
+			in.Statements = append(in.Statements, &osmiav1.SqlStep{Sql: s.SQL, Params: protoParams(s.Params)})
+		}
+		out, err := c.db.ExecuteTx(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		res := &Response{}
+		for _, r := range out.GetResults() {
+			sr, err := resultOf(r.GetCount(), r.GetRows().GetColumns(), r.GetRows().GetRows())
+			if err != nil {
+				return nil, err
+			}
+			res.Results = append(res.Results, sr)
+		}
+		return res, nil
+	case MethodQuery:
+		if len(req.Steps) != 1 {
+			return nil, fmt.Errorf("a Query has %d statements, and the harness sends a Query with one", len(req.Steps))
+		}
+		stream, err := c.db.Query(ctx, &osmiav1.QueryRequest{Sql: req.Steps[0].SQL, Params: protoParams(req.Steps[0].Params)})
+		if err != nil {
+			return nil, err
+		}
+		var cols []*osmiav1.Column
+		var rows []*osmiav1.Row
+		for first := true; ; first = false {
+			part, err := stream.Receive()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return nil, errors.Join(err, stream.Close())
+			}
+			if first {
+				cols = part.GetColumns()
+			}
+			rows = append(rows, part.GetRows()...)
+		}
+		if err := stream.Close(); err != nil {
+			return nil, err
+		}
+		sr, err := resultOf(0, cols, rows)
+		if err != nil {
+			return nil, err
+		}
+		return &Response{Results: []StepResult{sr}}, nil
+	}
+	return nil, fmt.Errorf("the harness has no request with the method %q", req.Method)
+}
+
+// protoParams returns the parameters as values of osmia.v1.
+func protoParams(vs []Value) []*osmiav1.Value {
+	out := make([]*osmiav1.Value, len(vs))
+	for i, v := range vs {
+		out[i] = v.proto()
+	}
+	return out
+}
+
+// notRun holds the reasons of the errors that say that a request of the
+// load did not run, and so changed nothing.
+var notRun = map[string]bool{
+	reasons.UniqueViolation.Reason():     true,
+	reasons.ObjectNotFound.Reason():      true,
+	reasons.ObjectAlreadyExists.Reason(): true,
+	reasons.TxConflict.Reason():          true,
+	reasons.LeaderUnavailable.Reason():   true,
+}
+
+// errUnexpected says that the server answered with an error that the load
+// does not cause. It is a defect in the load, or in the server.
+var errUnexpected = errors.New("the server answered with an error that the load does not cause")
+
+// codeInternal is the code of an error of a defect in the DB.
+var codeInternal = connect.CodeInternal.String()
+
+// outcomeOf returns the outcome of a request that ended with err, and the
+// code and the reason of the error. An error with the code INTERNAL has an
+// unknown outcome: the checkers report it. outcomeOf returns an error that
+// wraps errUnexpected for an error that the load does not cause.
+func outcomeOf(err error) (o Outcome, code, reason string, _ error) {
+	if err == nil {
+		return OK, "", "", nil
+	}
+	ce, ok := errors.AsType[*connect.Error](err)
+	if !ok {
+		return Unknown, "", "", nil
+	}
+	for _, d := range ce.Details() {
+		m, derr := connectproto.UnmarshalErrorDetail(d)
+		if derr != nil {
+			return "", "", "", fmt.Errorf("decode a detail of the error %w: %w", err, derr)
+		}
+		if info, ok := m.(*errdetails.ErrorInfo); ok {
+			reason = info.GetReason()
+		}
+	}
+	code = ce.Code().String()
+	switch {
+	case notRun[reason]:
+		return Fail, code, reason, nil
+	case reason == reasons.CommitResultUnknown.Reason():
+		return Unknown, code, reason, nil
+	case reason != "" || ce.Code() == connect.CodeUnimplemented || ce.Code() == connect.CodeInvalidArgument:
+		return "", "", "", fmt.Errorf("%w: %w", errUnexpected, err)
+	}
+	// An error with no reason comes from the transport, from the limit of
+	// the request, or from a defect of the server. The request can have
+	// run.
+	return Unknown, code, "", nil
+}
+
+// sendAll sends the requests ops to the server at addr through the entry
+// point entry, one after the other, as worker w of the life life, and
+// records each in rec. It returns an error only when it cannot send or record
+// a request, which is a defect in the harness, or when the server answers
+// with an error that the load does not cause.
+func sendAll(ctx context.Context, addr, entry string, life, w int, ops []txOp, rec *recorder) (err error) {
+	c, err := newServerClient(addr, entry)
+	if err != nil {
+		return err
+	}
+	defer c.close()
+	for _, p := range ops {
+		req := &Request{Method: p.method, EntryPoint: entry, Life: life, Steps: p.steps}
+		op, err := rec.request(w, req)
+		if err != nil {
+			return fmt.Errorf("worker %d: record the start of a request: %w", w, err)
+		}
+		opCtx, cancel := ctx, context.CancelFunc(func() {})
+		if p.limit > 0 {
+			//testcheck:allow the client gives up on the request at its limit, as a client of the DB does, so that the outcome is unknown
+			opCtx, cancel = context.WithTimeout(ctx, p.limit)
+		}
+		res, sendErr := c.send(opCtx, req)
+		cancel()
+		o, code, reason, err := outcomeOf(sendErr)
+		if err != nil {
+			return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
+		}
+		rec.answer(op, w, o, res, code, reason, sendErr)
+	}
+	return nil
+}
+
+// runTxWorkers runs the workers of the load against the server at addr, in
+// the life life, and waits for them. The workers start together, so that
+// their requests overlap.
+func runTxWorkers(ctx context.Context, addr string, life int, workers []txWorker, rec *recorder) error {
+	errs := make([]error, len(workers))
+	begin := make(chan struct{})
+	calls := testworkers.Start(len(workers), func(w int) error {
+		<-begin
+		errs[w] = sendAll(ctx, addr, workers[w].entry, life, w, workers[w].ops, rec)
+		return nil
+	})
+	close(begin)
+	return errors.Join(append(errs, calls.Wait())...)
+}

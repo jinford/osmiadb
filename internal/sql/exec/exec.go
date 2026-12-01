@@ -21,6 +21,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types"
@@ -46,6 +47,22 @@ type Txn interface {
 	Put(key, value []byte)
 	// Delete removes key.
 	Delete(key []byte)
+	// DeleteRange removes every key from lower up to upper: the keys at the
+	// snapshot, and the keys that the transaction wrote before the call.
+	// lower is in the range, and upper is not. lower is before upper. A key
+	// that the transaction writes after the call stays, and later reads of
+	// the transaction see only those keys in the range. The transaction
+	// keeps lower and upper, so the caller does not change them after the
+	// call.
+	DeleteRange(lower, upper []byte)
+	// Wrote reports whether the transaction wrote key: a Put or a Delete of
+	// key, which no later DeleteRange removed.
+	Wrote(key []byte) bool
+	// NewObjectID returns an object ID that the instance never gave, for a
+	// new object. It is not a read of the transaction, so transactions that
+	// create objects at the same time do not conflict on it. The commit of
+	// the transaction keeps the counter of the IDs above it.
+	NewObjectID() (catalog.ObjectID, error)
 	// Require adds a condition that the state at the commit must meet.
 	Require(p Precondition)
 }

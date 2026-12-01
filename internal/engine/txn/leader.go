@@ -8,16 +8,19 @@
 // transaction or a query that starts after the commit returned reads the
 // writes.
 //
-// The leader runs each batch alone, from its snapshot to the end of its
-// commit. No other transaction commits between the snapshot of a batch and
-// its commit, so the batches are serializable in the order of their
-// commits.
+// The batches run at the same time, each on its own snapshot. The commits
+// are serial: a commit checks that no entry after the snapshot of its
+// transaction wrote into a range that the transaction read, and appends its
+// entry, while no other commit does. So the transactions are serializable
+// in the order of the LSNs of their entries. A batch that conflicts runs
+// again alone, from its snapshot to the append of its entry, so it commits.
 package txn
 
 import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -33,11 +36,12 @@ type Config struct {
 	Log loglayer.Log
 	// Views gives the state of the State Machine that Log feeds.
 	Views *statemachine.Views
-	// Clock is the clock under the leader time.
+	// Clock is the clock under the leader time. The leader also measures
+	// the time of the commits with it.
 	Clock clock.Clock
-	// Validator checks each commit before the leader appends its entry. It
-	// is nil when no commit needs a check.
-	Validator Validator
+	// Metrics records the metrics of the transactions. It is nil when no
+	// metric is recorded.
+	Metrics Metrics
 }
 
 // Leader runs the transactions and the queries. Its methods are safe for
@@ -46,15 +50,25 @@ type Leader struct {
 	log       loglayer.Log
 	views     *statemachine.Views
 	clock     *clock.Leader
-	validator Validator
+	wall      clock.Clock
+	metrics   Metrics
 	snapshots *Snapshots
 
-	// serial holds one token. A batch holds it from its snapshot to the end
-	// of its commit, so the batches run one at a time.
+	// serial holds one token. A commit holds it while it checks the
+	// conflicts of its transaction and appends the entry. A batch that runs
+	// alone holds it from its snapshot to the append of its entry.
 	serial chan struct{}
 	// appended is the LSN of the last entry that the leader appended. Only
 	// the holder of the token of serial uses it.
 	appended statemachine.LSN
+	// history is the history of the committed writes. Only the holder of
+	// the token of serial uses it.
+	history history
+	// ids gives the object IDs of the new objects.
+	ids objectIDs
+	// holding is true while a batch waits at the hold point of the
+	// test-only build.
+	holding atomic.Bool
 
 	// mu guards the fields of the drain.
 	mu sync.Mutex
@@ -84,14 +98,21 @@ func Start(ctx context.Context, c Config) (*Leader, error) {
 		log:       c.Log,
 		views:     c.Views,
 		clock:     clock.NewLeader(c.Clock, c.Views.LeaderTime()),
-		validator: c.Validator,
+		wall:      c.Clock,
+		metrics:   c.Metrics,
 		snapshots: newSnapshots(),
 		serial:    make(chan struct{}, 1),
 		appended:  committed,
 	}
+	if l.metrics == nil {
+		l.metrics = noMetrics{}
+	}
 	if err := l.bootstrap(ctx); err != nil {
 		return nil, fmt.Errorf("start the leader: %w", err)
 	}
+	// Each transaction reads a snapshot at the last entry or after it, so
+	// the history needs no entry before.
+	l.history.floor = l.appended
 	return l, nil
 }
 
@@ -99,7 +120,8 @@ func Start(ctx context.Context, c Config) (*Leader, error) {
 func (l *Leader) Snapshots() *Snapshots { return l.snapshots }
 
 // bootstrap commits the entry that starts the catalog, when the state has
-// no id_counter key.
+// no id_counter key. Then the object IDs that the leader gives begin after
+// the highest ID that the counter holds.
 func (l *Leader) bootstrap(ctx context.Context) error {
 	if err := l.lock(ctx); err != nil {
 		return err
@@ -109,18 +131,26 @@ func (l *Leader) bootstrap(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, found, err := view.Get(catalog.IDCounterKey())
+	value, found, err := view.Get(catalog.IDCounterKey())
 	if cerr := view.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil || found {
+	if err != nil {
+		return err
+	}
+	if found {
+		l.ids.highest, err = catalog.DecodeIDCounter(value)
 		return err
 	}
 	effects, err := catalog.Bootstrap()
 	if err != nil {
 		return err
 	}
-	return l.appendEntry(ctx, effects)
+	if err := l.appendEntry(ctx, effects); err != nil {
+		return err
+	}
+	l.ids.highest = catalog.PublicID
+	return nil
 }
 
 // lock takes the token of serial. It fails when ctx ends first.

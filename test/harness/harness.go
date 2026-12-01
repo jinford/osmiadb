@@ -3,15 +3,25 @@
 // responses, and checks the invariants on the history, on the committed
 // entries, and on the state.
 //
-// The load runs in the process, at the boundary between the Log Layer and
-// the State Machine: a leader appends encoded entries to a loglayer.Log, and
-// the Log Layer passes the committed entries to a statemachine.Machine. The
-// harness runs on any Log Layer that a LogLayer opens.
+// Run, RunProcess, and RunFaults run the load in the process, at the boundary
+// between the Log Layer and the State Machine: a leader appends encoded
+// entries to a loglayer.Log, and the Log Layer passes the committed entries
+// to a statemachine.Machine. The harness runs on any Log Layer that a
+// LogLayer opens.
+//
+// RunServer runs the load through the public entries of a server: batches of
+// ExecuteTx and queries of Query, through gRPC and HTTP/JSON. The server runs
+// in child processes of the test binary, and keeps its data in a data
+// directory, from which the harness reads the committed entries.
 //
 // The checkers are functions of the record of a run, so that a test can give
 // each checker a record that breaks its invariant:
 //
 //   - CheckHistory checks TX-1 and TX-2 at the unit of an entry.
+//   - CheckTransactions checks TX-1 and TX-2 at the unit of a transaction,
+//     and TX-4, on the history of the requests to a server. It also checks
+//     the writes of each committed batch against its statements, which run
+//     on the state before its entry (TX-3).
 //   - CheckModel checks TX-2 at the unit of an entry, without a State
 //     Machine: it compares the two layers with a model of the committed
 //     entries.

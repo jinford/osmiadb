@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
@@ -11,49 +12,115 @@ import (
 	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
-// Validator checks each commit against the entries that the leader appended
-// after the snapshot of its transaction.
-type Validator interface {
-	// Validate returns the error of the abort when tx cannot commit. The
-	// leader calls it after the preconditions of tx hold, and appends no
-	// other entry between the call and the append of the entry of tx.
-	Validate(tx *Tx) error
-	// Appended tells that the entry of tx got the LSN lsn. The leader calls
-	// it before it appends another entry.
-	Appended(tx *Tx, lsn statemachine.LSN)
-}
-
-// commit commits tx, and returns when the State Machine applied its entry.
-// A transaction that wrote nothing has no entry. commit closes the view of
-// tx before it appends the entry.
+// commit commits tx, which ran at the same time as other transactions, and
+// returns when the State Machine applied its entry. A transaction that wrote
+// nothing has no entry, and never conflicts.
 //
-// The leader runs tx alone, so the state at its snapshot is the last
-// committed state. The preconditions of tx are checked on that state.
+// commit checks the preconditions of tx on its snapshot. Then, with the
+// token of serial, it checks the reads of tx and of the checks against the
+// entries after the snapshot, appends the entry, and adds it to the history.
+// It fails with errConflict when one of those entries wrote into a range
+// that tx read. The leader then runs the batch of tx again. The entry joins
+// the group of the entries that the Log Layer makes durable together, so the
+// commits that arrive together share one sync.
 func (l *Leader) commit(ctx context.Context, tx *Tx) error {
+	if err := tx.failed(); err != nil {
+		return abort(tx, err)
+	}
 	if tx.writes.empty() {
 		return tx.close()
 	}
-	for _, p := range tx.preconditions {
-		if err := p.Check(tx.view); err != nil {
-			return abort(tx, err)
-		}
+	start := l.wall.Now()
+	keys := tx.writes.keys(nil, nil)
+	effects := tx.writes.effects(keys)
+	checks, failure, err := tx.checkPreconditions()
+	if err != nil {
+		return abort(tx, err)
 	}
-	if l.validator != nil {
-		if err := l.validator.Validate(tx); err != nil {
-			return abort(tx, err)
-		}
+	reads := newReadIndex(append(checks, tx.reads.reads...))
+	if err := l.lock(ctx); err != nil {
+		return abort(tx, err)
 	}
-	if err := tx.close(); err != nil {
-		return err
+	if l.history.conflicts(tx.snapshot.LSN, reads) {
+		l.unlock()
+		return abort(tx, errConflict)
 	}
-	lsn, err := l.append(ctx, tx.writes.effects())
+	if failure != nil {
+		l.unlock()
+		return abort(tx, failure)
+	}
+	effects, err = l.withCounter(tx, effects)
+	if err != nil {
+		l.unlock()
+		return abort(tx, err)
+	}
+	lsn, err := l.appendTx(ctx, tx, keys, effects)
+	l.unlock()
 	if err != nil {
 		return err
 	}
-	if l.validator != nil {
-		l.validator.Appended(tx, lsn)
+	return l.committed(ctx, lsn, start)
+}
+
+// commitAlone commits tx, which ran alone: the caller holds the token of
+// serial since the snapshot of tx, so the state at the snapshot is the last
+// committed state. It checks the preconditions of tx on that state, and
+// appends the entry of tx. It returns the LSN of the entry, or 0 when tx
+// wrote nothing. The caller gives back the token, and then waits for the
+// entry with committed.
+func (l *Leader) commitAlone(ctx context.Context, tx *Tx) (statemachine.LSN, error) {
+	if err := tx.failed(); err != nil {
+		return 0, abort(tx, err)
 	}
-	return l.await(ctx, lsn)
+	if tx.writes.empty() {
+		return 0, tx.close()
+	}
+	for _, p := range tx.preconditions {
+		if err := p.Check(tx.view); err != nil {
+			return 0, abort(tx, err)
+		}
+	}
+	keys := tx.writes.keys(nil, nil)
+	effects, err := l.withCounter(tx, tx.writes.effects(keys))
+	if err != nil {
+		return 0, abort(tx, err)
+	}
+	return l.appendTx(ctx, tx, keys, effects)
+}
+
+// appendTx closes tx, appends its entry of effects, which writes keys, and
+// adds the entry to the history. Then it drops the entries of the history
+// that no live snapshot is before. The caller holds the token of serial.
+func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []statemachine.Effect) (statemachine.LSN, error) {
+	if err := tx.close(); err != nil {
+		return 0, err
+	}
+	lsn, err := l.append(ctx, effects)
+	if err != nil {
+		return 0, err
+	}
+	l.history.add(lsn, keys)
+	if oldest, ok := l.snapshots.Oldest(); ok {
+		l.history.drop(oldest.LSN)
+	} else if applied, err := l.views.Applied(); err == nil {
+		// A snapshot that a transaction takes later reads the state at
+		// applied or after it.
+		l.history.drop(applied)
+	}
+	// When the State Machine stopped, the history keeps the entries. The
+	// leader takes no snapshot after that, and the next commit fails.
+	return lsn, nil
+}
+
+// committed waits until the State Machine applied the entry at lsn of a
+// transaction whose commit began at start, and records the commit in the
+// metrics.
+func (l *Leader) committed(ctx context.Context, lsn statemachine.LSN, start time.Time) error {
+	if err := l.await(ctx, lsn); err != nil {
+		return err
+	}
+	l.metrics.TxCommitTook(l.wall.Now().Sub(start))
+	return nil
 }
 
 // appendEntry appends the entry of effects, and returns when the State

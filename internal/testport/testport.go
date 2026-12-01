@@ -23,10 +23,14 @@
 //
 // The control connection carries one JSON object on each line. Each request
 // gets one response line. A request has the member "op". A response has the
-// member "error" when the request failed.
+// member "error" when the request failed. The stalled request answers when
+// at least one goroutine stalls at the point of the fault, with the number of
+// the goroutines that stall there. So the test learns that the process
+// reached the point before it goes on.
 //
 //	{"op":"ports"}                                   {"ports":["fault","scene","defect","threshold"],"fault_kinds":["disk","clock","network"]}
 //	{"op":"fault","kind":"disk","name":"n","on":true} {}
+//	{"op":"stalled","kind":"disk","name":"n"}        {"count":1}
 //	{"op":"defect","name":"n","on":true}             {}
 //	{"op":"scene","name":"n"}                        {"count":0}
 //	{"op":"threshold","on":true}                     {}
