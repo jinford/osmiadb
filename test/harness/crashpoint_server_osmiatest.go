@@ -35,8 +35,8 @@ import (
 // server does when it starts. It checks the stop, the history at the
 // boundary against the committed entries (TX-1, TX-2, TX-4, and the writes
 // of each batch), the replay of the committed entries from the empty state
-// against the state that the start built, the committed state (TX-5), and
-// the leader times.
+// against the state that the start built, the committed state (TX-5), the
+// keys of the dropped tables in that state, and the leader times.
 
 // crashServerLogLayer is the name of the Log Layer of a crash point run on a
 // server.
@@ -456,6 +456,7 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 	}
 	vs = append(vs, tc.violations...)
 	vs = append(vs, CheckState(layers)...)
+	vs = append(vs, CheckDroppedTables(commits, state, layers)...)
 	vs = append(vs, CheckLeaderTime(commits)...)
 	scenes.Add(CountScenes(h, commits))
 	return vs, scenes, nil

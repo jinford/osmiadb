@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
@@ -72,8 +73,8 @@ type storage struct {
 	saved statemachine.LSN
 	// unsaved is the sum of the sizes of the entries that the State Machine
 	// applied after the last checkpoint that the storage made, or after
-	// open.
-	unsaved int64
+	// open. The metric of the checkpoint reads it at any time.
+	unsaved atomic.Int64
 }
 
 // sizes are the sizes of a storage. The zero value of a field means the
@@ -189,7 +190,8 @@ func (a applier) Restore(snap statemachine.Snapshot) error {
 	if err := a.s.machine.Restore(snap); err != nil {
 		return err
 	}
-	a.s.saved, a.s.unsaved = snap.LSN, 0
+	a.s.saved = snap.LSN
+	a.s.unsaved.Store(0)
 	return nil
 }
 
@@ -197,12 +199,12 @@ func (a applier) Apply(lsn statemachine.LSN, data []byte) error {
 	if err := a.s.machine.Apply(lsn, data); err != nil {
 		return err
 	}
-	a.s.unsaved += int64(len(data))
+	unsaved := a.s.unsaved.Add(int64(len(data)))
 	// While the Machine applies again the entries that the Table / State
 	// layer held at open, its state is not the state at one LSN, so it
 	// makes no snapshot. The checkpoint then waits for the end of those
 	// entries.
-	if a.s.unsaved < a.s.amount || a.s.machine.Replaying() {
+	if unsaved < a.s.amount || a.s.machine.Replaying() {
 		return nil
 	}
 	return a.s.checkpoint()
@@ -259,7 +261,8 @@ func (s *storage) checkpoint() error {
 	if err := s.log.SaveSnapshot(snap); err != nil {
 		return fmt.Errorf("save the snapshot of the checkpoint at LSN %d in the log layer: %w", snap.LSN, err)
 	}
-	s.saved, s.unsaved = snap.LSN, 0
+	s.saved = snap.LSN
+	s.unsaved.Store(0)
 	return nil
 }
 
@@ -304,6 +307,10 @@ func (u *untilApplied) check() {
 		u.done()
 	}
 }
+
+// pending returns the sum of the sizes of the entries that the State Machine
+// applied after the last checkpoint that s made, or after open.
+func (s *storage) pending() int64 { return s.unsaved.Load() }
 
 // makeDataDir makes the data directory dir and its missing parents, and
 // makes each new name durable. It fails when dir names a file that is not a

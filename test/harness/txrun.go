@@ -36,10 +36,10 @@ import (
 // them with CheckTransactions. It also checks each stop with CheckStop, the
 // replay of the committed entries from the empty state against the
 // checkpoint that the server made at its last stop with CheckReplay, the
-// state of that checkpoint with CheckState, and the leader times of the
-// entries with CheckLeaderTime. Then a serial run sends the batches again,
-// one at a time, to a new server, and CheckSerial and CheckSerialState check
-// it.
+// state of that checkpoint with CheckState and CheckDroppedTables, and the
+// leader times of the entries with CheckLeaderTime. Then a serial run sends
+// the batches again, one at a time, to a new server, and CheckSerial and
+// CheckSerialState check it.
 
 // ServerLogLayer is the name of the Log Layer of a run on a server: the WAL
 // in the data directory of the server.
@@ -155,6 +155,7 @@ func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean
 			res.Live = state
 			res.Violations = append(res.Violations, CheckReplay(res.Live, res.Replays)...)
 			res.Violations = append(res.Violations, CheckState(res.Layers)...)
+			res.Violations = append(res.Violations, CheckDroppedTables(res.Commits, res.Live, res.Layers)...)
 			if serial {
 				sv, err := checkSerial(ctx, filepath.Join(dir, "serial"), tc, res.Layers)
 				if err != nil {

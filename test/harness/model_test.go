@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -32,6 +33,37 @@ func TestModelOfAppliesTheCommittedEntriesWithoutAStateMachine(t *testing.T) {
 	if len(before.Tables) != 1 || before.Tables["k1"] != "a" || len(before.Streams[1]) != 2 {
 		t.Errorf("ModelOf up to LSN 1 = %v, want only the effects of the entry at LSN 1", before)
 	}
+}
+
+// rangeRecord returns a record whose second entry deletes the keys from k2
+// up to k5, and then puts k3 again.
+func rangeRecord(t *testing.T) *record {
+	t.Helper()
+	r := newRecord(t)
+	r.commit(t, statemachine.Entry{LeaderTime: at(0), Effects: []statemachine.Effect{put("k1", "a"), put("k2", "a"), put("k3", "a"), put("k5", "a")}})
+	r.commit(t, statemachine.Entry{LeaderTime: at(1), Effects: []statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")}, put("k3", "b")}})
+	return r
+}
+
+func TestModelOfAppliesARangeDelete(t *testing.T) {
+	r := rangeRecord(t)
+	got, err := harness.ModelOf(r.commits, 2)
+	if err != nil {
+		t.Fatalf("ModelOf: %v", err)
+	}
+	want := map[string]string{"k1": "a", "k3": "b", "k5": "a"}
+	if !maps.Equal(got.Tables, want) {
+		t.Errorf("ModelOf = %v, want the tables %v", got.Tables, want)
+	}
+	if vs := harness.CheckModel(r.commits, r.state(t), got); len(vs) > 0 {
+		t.Errorf("CheckModel found violations in the layers of the committed entries: %v", vs)
+	}
+}
+
+func TestCheckModelReportsAKeyThatARangeDeleteLeaves(t *testing.T) {
+	r := rangeRecord(t)
+	m := harness.Model{Tables: map[string]string{"k1": "a", "k2": "a", "k3": "b", "k5": "a"}, Streams: map[statemachine.StreamID][]string{}}
+	wantViolations(t, harness.CheckModel(r.commits, r.state(t), m), `a value at key "k2"`, "TX-2")
 }
 
 func TestCheckModelPassesTheLayersOfTheCommittedEntries(t *testing.T) {

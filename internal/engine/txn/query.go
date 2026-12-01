@@ -27,10 +27,10 @@ func (l *Leader) Query(ctx context.Context, sql string, params []types.Value, ou
 	if err != nil {
 		return err
 	}
-	if err := l.begin(); err != nil {
+	if err := l.begin(kindQuery); err != nil {
 		return err
 	}
-	defer l.end()
+	defer l.end(kindQuery)
 	view, snap, err := l.snapshot(ctx, l.log.CommittedLSN())
 	if err != nil {
 		return err

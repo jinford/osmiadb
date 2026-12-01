@@ -29,3 +29,7 @@ func LevelsOfRangeDeletions(s Store) []int {
 // MaxDeletedRanges is the largest number of deleted ranges that wait for
 // their compaction.
 const MaxDeletedRanges = maxDeletedRanges
+
+// FaultReclaimHold is the disk fault that holds the goroutine that compacts
+// the deleted ranges.
+const FaultReclaimHold = faultReclaimHold

@@ -362,8 +362,11 @@ func (l *serverLives) load(ctx context.Context, p *serverProcess, life serverLif
 	if err := sendAll(ctx, p.addr, EntryGRPC, 0, l.driver(), []txOp{l.plan.setup}, l.rec); err != nil {
 		return 0, err
 	}
-	// The fault of the life can land during the setup.
-	if h := l.rec.history(); h[len(h)-1].Type != string(OK) && (!fault || !p.waitExit(stopWait)) {
+	// The fault of the life can land during the setup. A jump of the clock
+	// can also land there, after the start of the setup batch, and stop a
+	// server whose leader time goes back with the clock.
+	stops := fault || len(life.clock) > 0
+	if h := l.rec.history(); h[len(h)-1].Type != string(OK) && (!stops || !p.waitExit(stopWait)) {
 		return 0, fmt.Errorf("the setup batch of the load did not succeed: %s", h[len(h)-1].Error)
 	}
 	if l.exited(p) {

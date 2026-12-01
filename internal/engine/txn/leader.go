@@ -76,6 +76,9 @@ type Leader struct {
 	mu sync.Mutex
 	// active counts the transactions and the queries in progress.
 	active int
+	// kinds counts the transactions and the queries in progress of each
+	// kind of the metrics.
+	kinds map[string]int
 	// draining is true after Drain began. The leader then starts no new
 	// transaction and no new query.
 	draining bool
@@ -108,11 +111,14 @@ func Start(ctx context.Context, c Config) (*Leader, error) {
 		snapshots: newSnapshots(leaderClock.Now),
 		serial:    make(chan struct{}, 1),
 		appended:  committed,
+		history:   history{max: maxHistoryBytes},
+		kinds:     map[string]int{},
 		waits:     newWaits(),
 	}
 	if l.metrics == nil {
 		l.metrics = noMetrics{}
 	}
+	l.metrics.TxHistorySize(0)
 	if err := l.bootstrap(ctx); err != nil {
 		return nil, fmt.Errorf("start the leader: %w", err)
 	}

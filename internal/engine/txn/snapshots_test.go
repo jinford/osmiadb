@@ -72,7 +72,7 @@ func filled(n int) [][]types.Value {
 // in the fit of each batch, after its statements and before its commit.
 func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 	e := newEnv(t, true)
-	metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+	metrics := newRecordedMetrics()
 	c := &setClock{now: t0}
 	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: c, Metrics: metrics})
 	if err != nil {
@@ -248,4 +248,30 @@ func TestACommitEndsTheSnapshotOfAQueryThatWaitsPastTheLimit(t *testing.T) {
 			t.Errorf("the query passed %d rows, want the first %d rows of the result", len(rows.Rows), queryChunkKeys)
 		}
 	})
+}
+
+// The age of the oldest live snapshot is the leader time since the leader
+// took it. After the release of the oldest one, it is the age of the next
+// one. With no live snapshot, it is 0.
+func TestTheAgeOfTheOldestSnapshot(t *testing.T) {
+	c := &setClock{now: t0}
+	s := newSnapshots(c.Now)
+	if got := s.OldestAge(); got != 0 {
+		t.Errorf("the age with no snapshot = %s, want 0", got)
+	}
+	older := s.add(1, t0)
+	c.set(t0.Add(time.Minute))
+	newer := s.add(2, c.Now())
+	c.set(t0.Add(4 * time.Minute))
+	if got := s.OldestAge(); got != 4*time.Minute {
+		t.Errorf("the age with two snapshots = %s, want 4m0s", got)
+	}
+	s.release(older)
+	if got := s.OldestAge(); got != 3*time.Minute {
+		t.Errorf("the age after the release of the older snapshot = %s, want 3m0s", got)
+	}
+	s.release(newer)
+	if got := s.OldestAge(); got != 0 {
+		t.Errorf("the age after the release of every snapshot = %s, want 0", got)
+	}
 }

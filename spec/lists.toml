@@ -617,6 +617,11 @@ milestone = 3
 
 [[item]]
 kind = 'metric'
+name = 'osmia_snapshot_oldest_age_seconds'
+milestone = 3
+
+[[item]]
+kind = 'metric'
 name = 'osmia_jobs_active'
 milestone = 21
 
@@ -759,6 +764,11 @@ milestone = 19
 kind = 'metric'
 name = 'osmia_memory_limit_bytes'
 milestone = 1
+
+[[item]]
+kind = 'metric'
+name = 'osmia_checkpoint_pending_wal_bytes'
+milestone = 3
 
 [[item]]
 kind = 'metric'
@@ -2899,6 +2909,11 @@ milestone = 14
 kind = 'limit'
 name = 'エラー 1 つ（message と metadata の合計）'
 milestone = 1
+
+[[item]]
+kind = 'limit'
+name = 'チェックポイントの間に適用したエントリ'
+milestone = 3
 
 [[item]]
 kind = 'setting_range'

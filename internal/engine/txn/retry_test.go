@@ -108,7 +108,7 @@ func nOfW(t *testing.T, l *Leader) types.Value {
 // time of the start of that run, and commits there.
 func TestABatchRunsAgainFromANewSnapshotAtTheTimeOfItsStart(t *testing.T) {
 	clock := &fixedClock{t0}
-	metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+	metrics := newRecordedMetrics()
 	l := startW(t, clock, metrics)
 	c := &contender{t: t, l: l, clock: clock, others: [][]Step{{addTen}}, took: time.Millisecond}
 	res, err := l.ExecuteTx(t.Context(), []Step{addOne}, c.fit)
@@ -156,7 +156,7 @@ func TestABatchThatKeepsConflictingRunsAloneWhenShortAndFailsWhenLong(t *testing
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			clock := &fixedClock{t0}
-			metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+			metrics := newRecordedMetrics()
 			l := startW(t, clock, metrics)
 			a := &contender{t: t, l: l, clock: clock, others: everyRun, took: c.took}
 			res, err := l.ExecuteTx(t.Context(), []Step{addOne}, a.fit)
@@ -195,7 +195,7 @@ func TestALongBatchWhoseTableWasDroppedFailsWithObjectNotFound(t *testing.T) {
 	}
 	others[concurrentRuns-1] = []Step{step("DROP TABLE w"), createW, insertW}
 	clock := &fixedClock{t0}
-	metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+	metrics := newRecordedMetrics()
 	l := startW(t, clock, metrics)
 	a := &contender{t: t, l: l, clock: clock, others: others, took: shortBatch}
 	_, err := l.ExecuteTx(t.Context(), []Step{addOne}, a.fit)
@@ -235,7 +235,7 @@ func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 				t.Errorf("close the state machine: %v", err)
 			}
 		}()
-		metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+		metrics := newRecordedMetrics()
 		l, err := Start(t.Context(), Config{Log: log, Views: m.Views(), Clock: &fixedClock{t0}, Metrics: metrics})
 		if err != nil {
 			t.Fatal(err)

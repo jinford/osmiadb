@@ -20,9 +20,10 @@ import (
 // token of serial, it checks the reads of tx and of the checks against the
 // entries after the snapshot, appends the entry, and adds it to the history.
 // It fails with errConflict when one of those entries wrote into a range
-// that tx read. The leader then runs the batch of tx again. The entry joins
-// the group of the entries that the Log Layer makes durable together, so the
-// commits that arrive together share one sync.
+// that tx read, and with errHistoryLimit when the history dropped one of
+// them at its limit. The leader then runs the batch of tx again. The entry
+// joins the group of the entries that the Log Layer makes durable together,
+// so the commits that arrive together share one sync.
 func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 	if err := tx.failed(); err != nil {
 		return abort(tx, err)
@@ -41,10 +42,10 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 	if err := l.lock(ctx); err != nil {
 		return abort(tx, err)
 	}
-	if l.history.conflicts(tx.snapshot.LSN, reads) {
+	if err := l.history.conflicts(tx.snapshot.LSN, reads); err != nil {
 		last := l.appended
 		l.unlock()
-		return abort(tx, conflictError{last: last})
+		return abort(tx, conflictError{last: last, err: err})
 	}
 	if failure != nil {
 		l.unlock()
@@ -91,8 +92,9 @@ func (l *Leader) commitAlone(ctx context.Context, tx *Tx) (statemachine.LSN, err
 
 // appendTx closes tx, appends its entry of effects, which writes keys, and
 // adds the entry to the history. Then it ends the snapshots of the queries
-// that passed their limit, and drops the entries of the history that no
-// live snapshot is before. The caller holds the token of serial.
+// that passed their limit, drops the entries of the history that no live
+// snapshot is before, and drops its oldest entries while it is over its
+// limit. The caller holds the token of serial.
 func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []statemachine.Effect) (statemachine.LSN, error) {
 	if err := tx.close(); err != nil {
 		return 0, err
@@ -112,8 +114,11 @@ func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []
 		// applied or after it.
 		l.history.drop(applied)
 	}
-	// When the State Machine stopped, the history keeps the entries. The
-	// leader takes no snapshot after that, and the next commit fails.
+	// When the State Machine stopped, the history keeps the entries that
+	// its limit allows. The leader takes no snapshot after that, and the
+	// next commit fails.
+	l.history.limit()
+	l.metrics.TxHistorySize(l.history.size)
 	return lsn, nil
 }
 

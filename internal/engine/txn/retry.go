@@ -57,11 +57,14 @@ type conflictError struct {
 	// it found the conflict. The state at last has the writes of each entry
 	// that the transaction conflicted with.
 	last statemachine.LSN
+	// err is errConflict, or errHistoryLimit when the history dropped an
+	// entry after the snapshot of the transaction at its limit.
+	err error
 }
 
-func (conflictError) Error() string { return errConflict.Error() }
+func (e conflictError) Error() string { return e.err.Error() }
 
-func (conflictError) Unwrap() error { return errConflict }
+func (e conflictError) Unwrap() error { return e.err }
 
 // runBatch runs the batch b, and commits it. It runs b at the same time as
 // the other batches. When b conflicts, it runs b again from a new snapshot,
@@ -84,18 +87,21 @@ func (l *Leader) runBatch(ctx context.Context, b *batchRun) ([]exec.Result, erro
 	return l.runAlone(ctx, *b)
 }
 
-// again checks conflicted, the preconditions of the run of a batch that
-// conflicted, on the state view that the next run of the batch reads. When
-// one does not hold, again fails with its error, and the batch does not run
-// again: a schema change, such as a drop of a table that the batch wrote,
-// is not a conflict. Otherwise again counts the conflict.
-func (l *Leader) again(view kv.Reader, conflicted []precondition) error {
-	for _, p := range conflicted {
+// again checks the preconditions of the run of the batch b that conflicted
+// on the state view that the next run of b reads. When one does not hold,
+// again fails with its error, and b does not run again: a schema change,
+// such as a drop of a table that b wrote, is not a conflict. Otherwise again
+// counts the conflict.
+func (l *Leader) again(view kv.Reader, b batchRun) error {
+	for _, p := range b.conflicted {
 		if err := p.Check(view); err != nil {
 			return err
 		}
 	}
 	l.metrics.TxConflicted(kindBatch)
+	if b.limited {
+		l.metrics.TxHistoryLimitConflicted(kindBatch)
+	}
 	return nil
 }
 
@@ -109,7 +115,7 @@ func (l *Leader) failLong(ctx context.Context, b *batchRun, limit time.Duration)
 		return err
 	}
 	tx := l.newTx(view, snap)
-	if err := l.again(view, b.conflicted); err != nil {
+	if err := l.again(view, *b); err != nil {
 		return abort(tx, err)
 	}
 	return abort(tx, dberr.New(reasons.TxConflict, fmt.Sprintf("the batch conflicted with other transactions in each of its %d runs, and its last run took %s, at or over the limit of %s for a batch that the server runs alone", b.runs, b.took, limit)))
