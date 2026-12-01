@@ -15,9 +15,13 @@ type Tx struct {
 	release       func(*Snapshot)
 	writes        buffer
 	reads         readSet
-	preconditions []exec.Precondition
+	preconditions []precondition
 	// step is the index of the statement that runs, in its batch.
 	step int
+	// err is the first failure of the record of the reads or of the
+	// writes, such as TX_TOO_LARGE. After it, each read returns it, so the
+	// statement that runs stops.
+	err error
 	// closed is true after close.
 	closed bool
 }
@@ -39,17 +43,46 @@ func (t *Tx) Reads() []Read { return t.reads.reads }
 
 // Writes returns the writes of tx, as the effects of its entry, in the order
 // of the keys.
-func (t *Tx) Writes() []statemachine.Effect { return t.writes.effects() }
+func (t *Tx) Writes() []statemachine.Effect { return t.writes.effects(t.writes.keys(nil, nil)) }
+
+// failed returns the first failure of the record of the reads or of the
+// writes of tx, or nil.
+func (t *Tx) failed() error { return t.err }
+
+// fail keeps err as the failure of tx, unless tx failed before, and returns
+// the failure of tx.
+func (t *Tx) fail(err error) error {
+	if t.err == nil {
+		t.err = err
+	}
+	return t.err
+}
+
+// checkWrites makes tx fail with TX_TOO_LARGE when its writes are over
+// their limit. A later read returns the failure.
+func (t *Tx) checkWrites() {
+	if t.err == nil {
+		t.err = t.writes.tooLarge()
+	}
+}
 
 // Get returns the value at key, and records the read of key.
 func (t *Tx) Get(key []byte) ([]byte, bool, error) {
-	t.reads.key(t.step, key)
+	if t.err != nil {
+		return nil, false, t.err
+	}
+	if err := t.reads.key(t.step, key); err != nil {
+		return nil, false, t.fail(err)
+	}
 	return t.Lookup(key)
 }
 
 // Lookup returns the value at key: the last write of tx at key, or the value
 // at the snapshot.
 func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
+	if t.err != nil {
+		return nil, false, t.err
+	}
 	if w, ok := t.writes.get(key); ok {
 		return w.value, !w.deleted, nil
 	}
@@ -57,9 +90,22 @@ func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
 }
 
 // Scan calls fn with each key from lower up to upper and its value, as tx
-// reads them, and records the read of the range.
+// reads them, and records the read of the range. It stops when tx fails,
+// such as when fn writes over the limit of the writes.
 func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
-	t.reads.span(t.step, lower, upper)
+	if t.err != nil {
+		return t.err
+	}
+	if err := t.reads.span(t.step, lower, upper); err != nil {
+		return t.fail(err)
+	}
+	call := fn
+	fn = func(key, value []byte) error {
+		if err := call(key, value); err != nil {
+			return err
+		}
+		return t.err
+	}
 	// pending holds the keys of the range that tx wrote, which the scan has
 	// not passed yet.
 	pending := t.writes.keys(lower, upper)
@@ -96,14 +142,31 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	return written(nil)
 }
 
-// Put writes value at key.
-func (t *Tx) Put(key, value []byte) { t.writes.put(key, value) }
+// Put writes value at key. When the writes of tx grow over their limit, tx
+// fails with TX_TOO_LARGE.
+func (t *Tx) Put(key, value []byte) {
+	t.writes.put(key, value)
+	t.checkWrites()
+}
 
-// Delete removes key.
-func (t *Tx) Delete(key []byte) { t.writes.del(key) }
+// Delete removes key. When the writes of tx grow over their limit, tx fails
+// with TX_TOO_LARGE.
+func (t *Tx) Delete(key []byte) {
+	t.writes.del(key)
+	t.checkWrites()
+}
+
+// precondition is a precondition of the commit, and the statement that
+// added it.
+type precondition struct {
+	exec.Precondition
+	step int
+}
 
 // Require adds the precondition p of the commit.
-func (t *Tx) Require(p exec.Precondition) { t.preconditions = append(t.preconditions, p) }
+func (t *Tx) Require(p exec.Precondition) {
+	t.preconditions = append(t.preconditions, precondition{Precondition: p, step: t.step})
+}
 
 // close closes the view of tx, and removes its snapshot from the registry.
 // A second call does nothing.
