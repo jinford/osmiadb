@@ -107,7 +107,8 @@ func (s *readSet) span(step int, lower, upper []byte) error {
 func (s *readSet) add(r Read) error {
 	s.size += r.size()
 	if s.size > maxReadBytes {
-		return dberr.New(reasons.TxTooLarge, fmt.Sprintf("the record of the ranges that the transaction read reached %d bytes, over the limit of %d bytes", s.size, maxReadBytes))
+		return dberr.New(reasons.TxTooLarge, fmt.Sprintf("the record of the ranges that the transaction read reached %d bytes, over the limit of %d bytes", s.size, maxReadBytes),
+			dberr.Field(reasons.MetadataLimit, "read_record"))
 	}
 	s.reads = append(s.reads, r)
 	return nil

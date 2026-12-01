@@ -104,14 +104,37 @@ func batch(t *testing.T, l *Leader, steps ...Step) []exec.Result {
 	return res
 }
 
-// query runs the query sql, and fails the test on an error.
+// query runs the query sql, and fails the test on an error. The result has
+// the count of the rows.
 func query(t *testing.T, l *Leader, sql string) exec.Result {
 	t.Helper()
-	res, err := l.Query(t.Context(), sql, nil)
-	if err != nil {
+	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
+	if err := l.Query(t.Context(), sql, nil, res); err != nil {
 		t.Fatalf("Query %q: %v", sql, err)
 	}
-	return res
+	res.Count = uint64(len(res.Rows))
+	return res.Result
+}
+
+// queryRows is the exec.Rows that keeps the columns and the rows of a
+// query, in the order that it passes them.
+type queryRows struct {
+	exec.Result
+	// wait, when it is not nil, runs before each row is kept.
+	wait func()
+}
+
+func (q *queryRows) Columns(cols []exec.Column) error {
+	q.Result.Columns = cols
+	return nil
+}
+
+func (q *queryRows) Row(values []types.Value) error {
+	if q.wait != nil {
+		q.wait()
+	}
+	q.Rows = append(q.Rows, values)
+	return nil
 }
 
 // wantReason fails the test when err is not the error want of the list.
@@ -200,7 +223,7 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := newTx(view, snap, l.snapshots)
+	tx := l.newTx(view, snap)
 	defer func() {
 		if err := tx.close(); err != nil {
 			t.Error(err)
@@ -366,7 +389,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"BEGIN", []Step{step("BEGIN")}, reasons.InvalidRequest},
 		{"UPDATE with RETURNING", []Step{step("UPDATE t SET name = 'b' RETURNING id")}, reasons.Unimplemented},
 		{"DELETE with RETURNING", []Step{step("DELETE FROM t RETURNING id")}, reasons.Unimplemented},
-		{"DROP TABLE", []Step{step("DROP TABLE t")}, reasons.Unimplemented},
+		{"a read of a table that the batch dropped", []Step{step("DROP TABLE t"), step("SELECT * FROM t")}, reasons.ObjectNotFound},
 		{"ALTER TABLE", []Step{step("ALTER TABLE t ADD COLUMN c INT64")}, reasons.Unimplemented},
 		{"SELECT DISTINCT", []Step{step("SELECT DISTINCT * FROM t")}, reasons.Unimplemented},
 		{"a missing table", []Step{step("SELECT * FROM missing")}, reasons.ObjectNotFound},
@@ -376,7 +399,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"a Nullable primary key", []Step{step("CREATE TABLE u (id Nullable(INT64), PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"a reserved name of a constraint", []Step{step("CREATE TABLE u (id INT64, CONSTRAINT _k PRIMARY KEY (id))")}, reasons.InvalidValue},
 		{"a type that is not built", []Step{step("CREATE TABLE u (id UUID, PRIMARY KEY (id))")}, reasons.Unimplemented},
-		{"two columns with one name", []Step{step("CREATE TABLE u (id INT64, id STRING, PRIMARY KEY (id))")}, reasons.InvalidRequest},
+		{"two columns with one name", []Step{step("CREATE TABLE u (id INT64, id STRING, PRIMARY KEY (id))")}, reasons.ObjectAlreadyExists},
 		{"NULL in a column without NULL", []Step{step("INSERT INTO t VALUES (2, NULL, NULL)")}, reasons.NotNullViolation},
 		{"a missing column", []Step{step("INSERT INTO t (id, nope) VALUES (2, 1)")}, reasons.ObjectNotFound},
 		{"a column without a value", []Step{step("INSERT INTO t (id) VALUES (2)")}, reasons.NotNullViolation},
@@ -406,7 +429,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"EXPLAIN", "EXPLAIN SELECT * FROM t", reasons.Unimplemented},
 	} {
 		t.Run("Query of "+c.name, func(t *testing.T) {
-			_, err := l.Query(t.Context(), c.sql, nil)
+			err := l.Query(t.Context(), c.sql, nil, &queryRows{})
 			wantReason(t, "Query", err, c.want)
 		})
 	}
@@ -472,6 +495,6 @@ func TestADrainedLeaderRefusesBatchesAndQueries(t *testing.T) {
 	}
 	_, err := l.ExecuteTx(t.Context(), []Step{step("SELECT * FROM t")}, nil)
 	wantReason(t, "ExecuteTx after Drain", err, reasons.LeaderUnavailable)
-	_, err = l.Query(t.Context(), "SELECT * FROM t", nil)
+	err = l.Query(t.Context(), "SELECT * FROM t", nil, &queryRows{})
 	wantReason(t, "Query after Drain", err, reasons.LeaderUnavailable)
 }

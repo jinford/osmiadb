@@ -22,11 +22,15 @@ func stallLimit() time.Duration {
 	return vfs.StallLimit
 }
 
-// disk returns the disk of the operating system, in a Watch. A write or a
-// sync on it that does not return within its limit stops the process
-// through h. The call has no caller that could get the error.
-func disk(h *halt.Halter) *vfs.Watch {
-	return vfs.NewWatch(faultDisk(vfs.OS{}), stallLimit(), clock.Real{}.Now, func(err error) {
+// disk returns fsys, or the disk of the operating system when fsys is nil,
+// in a Watch. A write or a sync on it that does not return within its limit
+// stops the process through h. The call has no caller that could get the
+// error.
+func disk(fsys vfs.FS, h *halt.Halter) *vfs.Watch {
+	if fsys == nil {
+		fsys = vfs.OS{}
+	}
+	return vfs.NewWatch(faultDisk(fsys), stallLimit(), clock.Real{}.Now, func(err error) {
 		_ = h.Stop(context.Background(), err)
 	})
 }

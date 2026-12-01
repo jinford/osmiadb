@@ -70,6 +70,21 @@ func eval(e syntax.Expr, t *catalog.Table, row []types.Value, params []Value) (t
 			return types.Value{}, err
 		}
 		return binary(e.Op, l, r)
+	case *syntax.Fold:
+		v, err := eval(e.First, t, row, params)
+		if err != nil {
+			return types.Value{}, err
+		}
+		for _, s := range e.Steps {
+			y, err := eval(s.Y, t, row, params)
+			if err != nil {
+				return types.Value{}, err
+			}
+			if v, err = binary(s.Op, v, y); err != nil {
+				return types.Value{}, err
+			}
+		}
+		return v, nil
 	case *syntax.Chain:
 		if e.Op != syntax.OpAnd && e.Op != syntax.OpOr {
 			break
@@ -128,7 +143,7 @@ func binary(op syntax.BinaryOp, l, r types.Value) (types.Value, error) {
 			syntax.OpLe: c <= 0, syntax.OpGt: c > 0, syntax.OpGe: c >= 0,
 		}
 		return types.BoolValue(holds[op]), nil
-	case syntax.OpMul, syntax.OpDiv, syntax.OpMod, syntax.OpDistinct, syntax.OpNotDistinct, syntax.OpJSON, syntax.OpJSONText:
+	case syntax.OpMul, syntax.OpDiv, syntax.OpMod, syntax.OpDistinct, syntax.OpNotDistinct, syntax.OpJSON, syntax.OpJSONText, syntax.OpIndex:
 	}
 	return types.Value{}, fmt.Errorf("%w: the operator %d on %s", errNotRun, op, l.Kind())
 }

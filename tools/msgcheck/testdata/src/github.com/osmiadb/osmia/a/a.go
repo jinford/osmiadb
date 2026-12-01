@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"time"
 
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/logging"
+	"github.com/osmiadb/osmia/internal/types"
 )
 
 const prefix = "table "
@@ -31,6 +33,20 @@ func errorsOfTheServer(name string, n int, err error) {
 	_ = dberr.New(1, "x", dberr.Field(3, name))
 	_ = dberr.New(1, name) //msgcheck:allow the name of a table is what errors may hold
 	_ = errors.New(name)
+}
+
+func dataValues(ctx context.Context, l *logging.Logger, v types.Value, p *osmiav1.Value) {
+	_ = dberr.New(1, fmt.Sprintf("the value is NULL: %t, of the kind %d, with %d bytes", v.IsNull(), v.Kind(), len(v.AsString())))
+	_ = dberr.New(1, fmt.Sprintf("the value %d", v.AsInt64()))             // want `is not the data of a value`
+	_ = dberr.New(1, fmt.Sprintf("the value %t", (v.AsBool())))            // want `is not the data of a value`
+	_ = dberr.New(1, fmt.Sprintf("the value %d", uint64(v.AsInt64())))     // want `is not the data of a value`
+	_ = dberr.New(1, fmt.Sprintf("the parameter %d", p.GetInt64Value()))   // want `is not the data of a value`
+	_ = dberr.New(1, fmt.Sprintf("the parameter %g", p.GetFloat64Value())) // want `is not the data of a value`
+	l.Debug(ctx, "x", slog.Bool("value", p.GetBoolValue()))                // want `is not the data of a value`
+	_ = events.DiskSpaceLow(uint64(v.AsInt64()), 1)                        // want `is not the data of a value`
+	_ = dberr.New(1, "x", dberr.Field(2, v.AsString()))                    // want `is not the data of a value`
+	//msgcheck:allow the test allows the data of a value
+	_ = dberr.New(1, fmt.Sprintf("the value %d", v.AsInt64()))
 }
 
 func logLines(ctx context.Context, l *logging.Logger, name string, n uint64, d time.Duration, attrs []slog.Attr) {

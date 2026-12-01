@@ -21,6 +21,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types"
@@ -46,6 +47,22 @@ type Txn interface {
 	Put(key, value []byte)
 	// Delete removes key.
 	Delete(key []byte)
+	// DeleteRange removes every key from lower up to upper: the keys at the
+	// snapshot, and the keys that the transaction wrote before the call.
+	// lower is in the range, and upper is not. lower is before upper. A key
+	// that the transaction writes after the call stays, and later reads of
+	// the transaction see only those keys in the range. The transaction
+	// keeps lower and upper, so the caller does not change them after the
+	// call.
+	DeleteRange(lower, upper []byte)
+	// Wrote reports whether the transaction wrote key: a Put or a Delete of
+	// key, which no later DeleteRange removed.
+	Wrote(key []byte) bool
+	// NewObjectID returns an object ID that the instance never gave, for a
+	// new object. It is not a read of the transaction, so transactions that
+	// create objects at the same time do not conflict on it. The commit of
+	// the transaction keeps the counter of the IDs above it.
+	NewObjectID() (catalog.ObjectID, error)
 	// Require adds a condition that the state at the commit must meet.
 	Require(p Precondition)
 }
@@ -70,6 +87,16 @@ type Result struct {
 	Columns []Column
 	// Rows are the rows, each with one value for each column.
 	Rows [][]types.Value
+}
+
+// Rows receives the rows of a query as the executor makes them.
+type Rows interface {
+	// Columns receives the columns of the rows. The executor calls it once,
+	// before the first row.
+	Columns(cols []Column) error
+	// Row receives one row, with one value for each column. The executor
+	// does not use values after the call.
+	Row(values []types.Value) error
 }
 
 // Column is a column of the rows of a result.
@@ -163,6 +190,33 @@ func Execute(ctx context.Context, tx Txn, p *syntax.Parsed, params []types.Value
 		return Result{}, notBuilt("this server does not run " + p.Statement.Kind().String())
 	}
 	return f(&run{ctx: ctx, tx: tx, params: params}, p.Statement)
+}
+
+// Stream runs the query p with the values params of its parameters in tx,
+// as Execute does. It passes the columns of the result to out, and then each
+// row, in the order of the result. A SELECT passes each row as soon as it
+// has it, so out can make the statement wait, and the statement reads no
+// more meanwhile. When Stream fails after it passed rows, those rows are the
+// first rows of the result. Check must have accepted p and params for
+// EntryQuery.
+func Stream(ctx context.Context, tx Txn, p *syntax.Parsed, params []types.Value, out Rows) error {
+	if q, ok := p.Statement.(*syntax.Query); ok && p.Statement.Kind() == syntax.KindSelect {
+		_, err := (&run{ctx: ctx, tx: tx, params: params}).selectRows(q, out)
+		return err
+	}
+	res, err := Execute(ctx, tx, p, params)
+	if err != nil {
+		return err
+	}
+	if err := out.Columns(res.Columns); err != nil {
+		return err
+	}
+	for _, row := range res.Rows {
+		if err := out.Row(row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // notBuilt returns the UNIMPLEMENTED error for a request that uses a feature

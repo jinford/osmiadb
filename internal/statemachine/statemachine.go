@@ -463,20 +463,24 @@ func (m *Machine) checkpoint() error {
 // made durable.
 const sceneCheckpointWritten = "checkpoint_written"
 
+// Replaying reports whether the Machine applies again the entries that the
+// Table / State layer held when the Machine started. The layer then holds
+// writes of entries after the LSN of the state, so the state is not the
+// state at one LSN, and Snapshot fails.
+func (m *Machine) Replaying() bool { return m.applied < m.written }
+
 // Snapshot makes a checkpoint, as Checkpoint does, and returns the snapshot
 // of all the state at its LSN. The caller passes it to Log.SaveSnapshot, so
 // that the Log Layer drops only the entries up to the checkpoint.
 //
 // Snapshot fails, and changes nothing, while the Machine applies again the
-// entries that the Table / State layer held when the Machine started. The
-// layer then holds writes of entries after the LSN of the state, so the
-// state is not the state at one LSN. It is again after the Machine applied
-// those entries.
+// entries that the Table / State layer held when the Machine started
+// (Replaying). It succeeds again after the Machine applied those entries.
 func (m *Machine) Snapshot() (Snapshot, error) {
 	if m.failed != nil {
 		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: %w", m.applied, m.stopped())
 	}
-	if m.applied < m.written {
+	if m.Replaying() {
 		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: the table / state layer can hold the writes of the entries up to LSN %d, so the state is not the state at one LSN until the state machine applies them", m.applied, m.written)
 	}
 	if err := m.Checkpoint(); err != nil {

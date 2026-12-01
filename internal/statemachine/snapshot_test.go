@@ -164,6 +164,9 @@ func TestSnapshotWaitsForTheWritesThatTheTableLayerHeld(t *testing.T) {
 	}
 	m = l.start(t, statemachine.Start{LSN: 2, LeaderTime: history[1].at})
 	for i := 2; i < len(history); i++ {
+		if !m.Replaying() {
+			t.Errorf("Replaying at LSN %d = false, want true while the table / state layer holds the writes up to LSN %d", m.AppliedLSN(), len(history))
+		}
 		if _, err := m.Snapshot(); err == nil {
 			t.Fatalf("Snapshot at LSN %d succeeded on a table / state layer with the writes up to LSN %d, want an error", m.AppliedLSN(), len(history))
 		}
@@ -171,6 +174,9 @@ func TestSnapshotWaitsForTheWritesThatTheTableLayerHeld(t *testing.T) {
 		if got := appliedLSN(t, l.tables); got != statemachine.LSN(len(history)) {
 			t.Errorf("after LSN %d, the applied record names LSN %d, want LSN %d", m.AppliedLSN(), got, len(history))
 		}
+	}
+	if m.Replaying() {
+		t.Errorf("Replaying at LSN %d = true, want false after the applied record", m.AppliedLSN())
 	}
 	s := snapshot(t, m)
 	if got, want := s.Data, snapshot(t, build(t, history...)).Data; string(got) != string(want) {

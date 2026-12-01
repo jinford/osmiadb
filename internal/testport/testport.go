@@ -28,12 +28,23 @@
 // the goroutines that stall there. So the test learns that the process
 // reached the point before it goes on.
 //
+// The clock request is the fault of the clock of the operating system, as
+// the process reads it through OSClock. Its name is the clock fault
+// os_clock. Until the first clock request, that clock is the clock
+// of the operating system. The first clock request sets it to a time, and
+// stops it there. From then on, it moves only when a clock request sets it
+// to a time, or advances it by a duration. So a test can put the time
+// exactly where a limit is. The response has the time of the clock after
+// the request.
+//
 //	{"op":"ports"}                                   {"ports":["fault","scene","defect","threshold"],"fault_kinds":["disk","clock","network"]}
 //	{"op":"fault","kind":"disk","name":"n","on":true} {}
 //	{"op":"stalled","kind":"disk","name":"n"}        {"count":1}
 //	{"op":"defect","name":"n","on":true}             {}
 //	{"op":"scene","name":"n"}                        {"count":0}
 //	{"op":"threshold","on":true}                     {}
+//	{"op":"clock","name":"os_clock","set":"2100-01-01T00:00:00Z"} {"now":"2100-01-01T00:00:00Z"}
+//	{"op":"clock","name":"os_clock","advance":"5m"}  {"now":"2100-01-01T00:05:00Z"}
 //	{"op":"resume"}                                  {}
 package testport
 

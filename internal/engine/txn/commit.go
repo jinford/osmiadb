@@ -49,6 +49,11 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 		l.unlock()
 		return abort(tx, failure)
 	}
+	effects, err = l.withCounter(tx, effects)
+	if err != nil {
+		l.unlock()
+		return abort(tx, err)
+	}
 	lsn, err := l.appendTx(ctx, tx, keys, effects)
 	l.unlock()
 	if err != nil {
@@ -76,12 +81,17 @@ func (l *Leader) commitAlone(ctx context.Context, tx *Tx) (statemachine.LSN, err
 		}
 	}
 	keys := tx.writes.keys(nil, nil)
-	return l.appendTx(ctx, tx, keys, tx.writes.effects(keys))
+	effects, err := l.withCounter(tx, tx.writes.effects(keys))
+	if err != nil {
+		return 0, abort(tx, err)
+	}
+	return l.appendTx(ctx, tx, keys, effects)
 }
 
 // appendTx closes tx, appends its entry of effects, which writes keys, and
-// adds the entry to the history. Then it drops the entries of the history
-// that no live snapshot is before. The caller holds the token of serial.
+// adds the entry to the history. Then it ends the snapshots of the queries
+// that passed their limit, and drops the entries of the history that no
+// live snapshot is before. The caller holds the token of serial.
 func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []statemachine.Effect) (statemachine.LSN, error) {
 	if err := tx.close(); err != nil {
 		return 0, err
@@ -91,6 +101,9 @@ func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []
 		return 0, err
 	}
 	l.history.add(lsn, keys)
+	// Each entry keeps more old versions for the live snapshots, so the
+	// snapshots that passed their limit end here.
+	l.snapshots.expire()
 	if oldest, ok := l.snapshots.Oldest(); ok {
 		l.history.drop(oldest.LSN)
 	} else if applied, err := l.views.Applied(); err == nil {

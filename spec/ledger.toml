@@ -93,6 +93,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'paragraph'
 hash = '388746c061b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` は、1 つのスナップショットを読み、行を分けて返す。'
 
 [[item]]
@@ -100,6 +101,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = '37fcac48c9be'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '行の後にエラーが届いた場合、それまでに届いた行は、そのスナップショットの結果の先頭の部分である。結果は、完全ではない。例は、`SNAPSHOT_EXPIRED`、`QUERY_KILLED`、後の行の評価のエラー、接続の切断である。'
 
 [[item]]
@@ -107,6 +109,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = '8fd7de51e673'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'サーバーは、送った行を取り消せない。続きが要る場合は、アプリが、受け取った最後のキーから新しいクエリを始める。新しいクエリは、別のスナップショットを読む。'
 
 [[item]]
@@ -114,6 +117,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = 'd65dac4217e6'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'サーバーは、gRPC のフロー制御に従う。クライアントが読むのを止めると、サーバーは走査を止める。'
 
 [[item]]
@@ -360,6 +364,14 @@ text = '各仕様書が「持たない」と定めた構文、型、関数を文
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
+kind = 'list_item'
+hash = 'cfaccc02ca14'
+not_a_rule = 'reason'
+text = '`CANCELLED` の結果が分からない場合があるのは、Log Layer がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
 kind = 'paragraph'
 hash = '4440610e5838'
 not_a_rule = 'pointer'
@@ -516,6 +528,22 @@ kind = 'list_item'
 hash = '38231e749b11'
 later = 5
 text = '対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
+hash = '05e84a9add82'
+not_a_rule = 'reason'
+text = '`stepIndex` を文の構文解析とパラメータのエラーにも付けるのは、どちらも位置が 1 つの文に決まるためである。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
+hash = 'a2f8a0aec228'
+later = 3
+text = '削除されたテーブルに書き込んだトランザクションが、コミットで受け取る `OBJECT_NOT_FOUND`（実行中のトランザクションへの影響）には、`stepIndex` を付けない。このエラーは、文を実行したときではなく、すべての文を実行した後のコミットで起きるためである。そのテーブルに書いた文が、2 つ以上あることもある。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -989,6 +1017,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'cce0e18a134c'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable']
 text = '`DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作成、ユニーク制約の追加、`FOR TENANT` のない `TRUNCATE TABLE`、テナント ID を指定していないトランザクションの走査、`system.table_tenants` の 1 行が、これに当たる。`DROP TABLE` は、そのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタの 4 つの範囲を消す。'
 
 [[item]]
@@ -1289,6 +1318,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '34da6ee42c5f'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice', 'github.com/osmiadb/osmia/test/conformance.TestBatchesCreateTablesAtTheSameTime']
 text = '名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
@@ -1304,6 +1334,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fdc2242aff77'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice']
 text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
@@ -2048,7 +2079,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = '094a7d794e9c'
-test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestTheServerMakesACheckpointAfterASetAmountOfWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
 text = '2 系統ストレージのチェックポイントと復旧： Pebble の自動フラッシュは、いつでも起こる。そのため、Pebble の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → Pebble のフラッシュ → `checkpoint.meta`（`checkpoint_lsn`、`checkpoint_lsn` のエントリのリーダーの時刻、各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。Pebble の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。リーダーの時刻が戻らないことの検査は、`checkpoint.meta` のリーダーの時刻から始める。WAL の該当するセグメントは消えていることがあり、Pebble の状態はチェックポイントより先に進んでいることがあるためである。Pebble の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。'
 
 [[item]]
@@ -4557,7 +4588,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '大きさ']
 kind = 'list_item'
 hash = '5a0814dca6e9'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestALongNameIsCutInTheError']
 text = 'リクエストから取った名前が長い場合は、切り詰めて書く。'
 
 [[item]]
@@ -4989,7 +5020,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'table_row'
 hash = 'f4246efa7797'
-test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs', 'github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = 'データの値 | 行の値、イベントのペイロードとヘッダの値、DML と問い合わせのパラメータとリテラル'
 
 [[item]]
@@ -5021,7 +5052,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '79b80061dbce'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = '定義：型、設定項目とその値、DDL と認証・権限の文'
 
 [[item]]
@@ -5093,7 +5124,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '4bbfabdcb49f'
-test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs', 'github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = 'DML と問い合わせの文は、ログに書かない。リテラルにデータの値が入るためである。'
 
 [[item]]
@@ -5101,7 +5132,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '8b1960dc7aac'
-test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs', 'github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = 'この規則は、`debug` を含むすべてのレベルに当てはめる。`debug` のログも、不具合の報告に貼られて外へ出るためである。'
 
 [[item]]
@@ -7419,6 +7450,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c4e594d5c5c8'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAPrimaryKeyOverItsLimitFails']
 text = '主キーと索引のキー | 4 KiB | 索引のエントリの大きさと比較のコスト | テナント ID（最大128バイト）に、メールアドレスや URL のような列を2〜3個組み合わせても収まること'
 
 [[item]]
@@ -7474,6 +7506,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '54657c8ceffd'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'スナップショットを保持できる時間（一括トランザクション、対話型トランザクション、`Query`） | 5分 | 消せない古い版のデータの量（およそ、書き込みの速さ × 時間 × 1件の大きさ） | 毎秒1000件 × 300秒 × 1 KB ≒ 300 MB で、数百 GB の DB に対して許容できること。人が CLI で対話型トランザクションを操作でき、エクスポートのような読み取りもできること'
 
 [[item]]
@@ -7481,6 +7514,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '39ee1da6af94'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` の結果 | 上限なし | — | 結果はストリームで分割して返す。5分を超える読み取りはページングで区切る'
 
 [[item]]
@@ -7606,9 +7640,17 @@ text = '行の大きさは、符号化した行の値のバイト数で数える
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = '3a5cc1146e85'
+hash = '480fa846beff'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAPrimaryKeyOverItsLimitFails']
+text = '主キーの大きさは、符号化した行のキー（キーの種類の `table_row`）全体のバイト数で数える。主キーの列の値の前にある部分も数える。上限が守るエントリの大きさと比較のコストは、符号化したキー全体で決まるためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '5c9cc3f45c11'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
-text = 'トランザクションの書き込みの大きさは、書き込みごとの、キーのバイト数と値のバイト数の合計で数える。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
+text = 'トランザクションの書き込みの大きさは、キーごとに最後の書き込みだけを取り、そのキーのバイト数と値のバイト数の合計で数える。同じキーに何度書いても、エントリと書き込みの履歴が持つのは最後の書き込みだけだからである。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7631,6 +7673,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '0f434fcac828'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryRequestOverTheSizeLimitFails', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` のリクエストに上限を設け、応答に設けないのは、応答はストリームで分けて返せるが、リクエストは 1 つのメッセージとしてまるごとメモリに読むためである。'
 
 [[item]]
@@ -7685,8 +7728,16 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'f44fe4191df0'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '行、リクエスト、応答、イベント、1 つの文の作業メモリが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みか、読んだ範囲の記録が上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '上限を超えたときのエラー']
+kind = 'list_item'
+hash = 'b76b976fd31b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
+text = '`TX_TOO_LARGE` の `limit` は、書き込みの上限なら `writes`、読んだ範囲の記録の上限なら `read_record` とする。どちらの上限を超えたかでプログラムが分岐するときに、`message` を解析しなくてよいようにするためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7833,6 +7884,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'ba57f8ee7918'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前（名前空間、テーブル、Stream、Consumer、列、索引、制約、ロール、トークン） | 小文字の英字、数字、`_`。先頭は英字か `_` | 63バイト以内'
 
 [[item]]
@@ -7888,13 +7940,23 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = 'b7f227df5d34'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前に大文字は使えない。大文字を含む名前はエラー（`INVALID_VALUE`）とする。SQL の識別子と、gRPC のフィールドやシステムビューで文字列として扱う名前を一致させるためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
+hash = 'fd707b770cee'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
+text = '名前の規則を確かめるのは、文がオブジェクトに付ける名前だけである。規則を満たさない名前でオブジェクトを指した場合は、エラー（`OBJECT_NOT_FOUND`）とする。規則を満たさない名前を持つオブジェクトはないためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '名前の規則']
+kind = 'list_item'
 hash = '11ec747d682c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '`_` で始まる制約の名前は、DB が付ける名前のために予約する。ユーザーが `CONSTRAINT` で `_` で始まる名前を付けた場合は、エラー（`INVALID_VALUE`）とする。'
 
 [[item]]
@@ -7910,6 +7972,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = '6e75b4215af9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '予約語（予約語）を名前に使う場合は、`"order"` のように引用符で囲む。引用符で囲んだ場合も、使える文字は上の規則に従い、大文字は使えない。'
 
 [[item]]
@@ -9745,6 +9808,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'paragraph'
 hash = 'df7d29bf0992'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported', 'github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前は、次の範囲で一意とする。名前に使える文字と長さの規則は、名前の規則にある。'
 
 [[item]]
@@ -9752,6 +9816,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
 hash = 'b173a69ab26d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = 'テーブル、Stream、Consumer | 名前空間の中で一意。種類が違っても、同じ名前は使えない'
 
 [[item]]
@@ -9759,6 +9824,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
 hash = 'f6e5f66fb49b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '列、索引、制約 | テーブルの中で一意'
 
 [[item]]
@@ -9773,6 +9839,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'list_item'
 hash = '5292ac33deba'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '`CREATE TABLE` に同じ名前の列を 2 つ書いた場合は、エラー（`OBJECT_ALREADY_EXISTS`、`objectType` は `column`）とする。同じ名前のオブジェクトがすでにあるという点で、テーブルや索引の名前の重複と同じだからである。'
 
 [[item]]
@@ -10569,6 +10636,13 @@ section = ['運用', '監視指標']
 kind = 'list_item'
 hash = 'a00bfc6778ca'
 text = '`osmia_stream_cron_skipped_total` が数える、出さなかった回は、出す規則にある。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '495bcfc01b72'
+text = '削除されたテーブルに書き込んだトランザクションのコミットの失敗（実行中のトランザクションへの影響）は、`osmia_tx_conflicts_total` に数えない。スキーマの変更による失敗は、競合ではないためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11720,6 +11794,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'paragraph'
 hash = 'd2a507802c7c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML']
 text = 'DDL と認証・権限の文は、トランザクションの中の普通の文である。一括トランザクションでも、対話型トランザクションでも、DML と同じトランザクションに書ける。どの文がどの区分に入るかは、文の一覧にある。'
 
 [[item]]
@@ -11727,6 +11802,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '83b6378ea509'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML']
 text = '定義の変更は、同じトランザクションの中の後の文から見える。システムビューの読み取りでも、同じである。'
 
 [[item]]
@@ -11742,6 +11818,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '0dc4df2225a1'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML', 'github.com/osmiadb/osmia/test/conformance.TestADefinitionChangesForOthersAtItsCommit']
 text = '他のトランザクションからは、コミットするまで見えない。アボートした場合は、何も残らない。'
 
 [[item]]
@@ -11765,7 +11842,15 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = 'f2d448ec20aa'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropDoesNotCountTheRowsThatItDeletes']
 text = 'トランザクションの上限は、変わらない（大きさと時間の上限）。`DROP` で消えるデータは、書き込みの上限に数えない。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
+hash = 'e2d091d68066'
+text = '`DROP` がデータを消すために書く範囲の削除（領域の回収）も、書き込みの上限に数えない。範囲の削除が WAL に書くのは、消すオブジェクトごとに決まった数の範囲の両端のキーだけで、その大きさは消すデータの量によらず小さいためである。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -11796,6 +11881,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '57922d53e383'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '作成する文には `IF NOT EXISTS` を、削除する文には `IF EXISTS` を書ける。オブジェクトの種類の直後に書く（`CREATE TABLE IF NOT EXISTS <テーブル>`、`DROP STREAM IF EXISTS <stream>`）。'
 
 [[item]]
@@ -11803,7 +11889,24 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '5b3813b08b4d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '`IF NOT EXISTS` を付けた文は、同じ名前のオブジェクトがすでにあれば、何もせずに成功する。定義が同じかどうかは比べない。`IF EXISTS` を付けた文は、オブジェクトがなければ、何もせずに成功する。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
+hash = '610eb70840bb'
+not_a_rule = 'reason'
+text = '理由：`IF NOT EXISTS` の役目は、同じ文をもう一度実行しても失敗しないことである。定義を比べるには比べ方の規則が要り、その規則はマイグレーションの道具が持つ（定義の比べ方）。比べると、同じ規則を 2 か所に持つことになる。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
+hash = '8fe42b3e9c72'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
+text = '`IF EXISTS` を付けた文は、オブジェクトの名前空間がない場合も、何もせずに成功する。名前空間がなければ、その中のオブジェクトもないためである。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -12249,6 +12352,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'paragraph'
 hash = '4cc45f4a77aa'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain']
 text = 'スキーマの変更を理由に、実行中のトランザクションを競合としてアボートすることはない。変更の前から実行していたトランザクションのコミットは、次の表のとおりになる。'
 
 [[item]]
@@ -12296,6 +12400,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = '53e05b616003'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
 text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけのトランザクションは成功する（競合の条件）'
 
 [[item]]
@@ -12303,6 +12408,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'paragraph'
 hash = '65306db16a4f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADroppedTableTakesItsRows']
 text = '依存するオブジェクトや、中のオブジェクトが残っている場合の `DROP` は、既定でエラー（`DEPENDENTS_EXIST`）とする。まとめて削除したい場合は `CASCADE` を明示する（広く定着した標準に従う、既定値を有用かつ安全にする）。行やイベントのようなデータは、残っていてもオブジェクトと一緒に削除する。'
 
 [[item]]
@@ -12310,6 +12416,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'table_row'
 hash = '0fb1e7397067'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADroppedTableTakesItsRows']
 text = '`DROP TABLE` | テーブルと、そのテーブルの索引を削除する | 既定と同じ。未完了のジョブがある場合だけ異なる（下記）'
 
 [[item]]
@@ -12357,6 +12464,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'list_item'
 hash = '63240b119a01'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADroppedTableTakesItsRows']
 text = '削除したものを取り消す仕組みは持たない。'
 
 [[item]]
@@ -12364,6 +12472,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'paragraph'
 hash = '21efe650e939'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow']
 text = 'DDL が読めなくしたキーの範囲は、データを読めなくしたエントリで消す。消し方と、それより前のスナップショットからの読み取りは、スナップショットと範囲の削除にある。'
 
 [[item]]
@@ -12379,6 +12488,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = '28471c06d415'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable']
 text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。削除をコミットしたエントリで消す。'
 
 [[item]]
@@ -13504,6 +13614,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則']
 kind = 'list_item'
 hash = '9068ac3aeca3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前は、小文字で書く。大文字を小文字に読み替えることはしない（名前の規則）。'
 
 [[item]]
@@ -13779,6 +13890,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', 'SQL のスコープ']
 kind = 'table_row'
 hash = '1360ceee17af'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '外部キー | 持たない（外部キー）'
 
 [[item]]
@@ -14215,6 +14327,20 @@ kind = 'list_item'
 hash = '6b13fd56e8d8'
 test = ['github.com/osmiadb/osmia/test/conformance.TestAssertOnAStatementWithNoCountIsAnInvalidRequest']
 text = '件数を持たない文に `assert` を付けた場合は、エラー（`INVALID_REQUEST`）とする。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '文の結果', '`assert`']
+kind = 'list_item'
+hash = 'bb252d22710f'
+text = 'この判定は、文を実行した後に、文の結果で行う。そのため、文そのものが失敗した場合は、文のエラーを返す。件数を持つかどうかを文の結果で決めれば、文の種類から決める規則を別に持たなくてよいためである。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '文の結果', '`assert`']
+kind = 'list_item'
+hash = 'db765196f529'
+text = '条件を持たない `assert` は、エラー（`INVALID_REQUEST`）とする。何も確かめない `assert` は、送り手の誤りであることが多いためである。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -16877,6 +17003,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'table_row'
 hash = '45e160ffb4e6'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML', 'github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '`<列の定義>` | `<列> <型> [ DEFAULT <式> | AUTO_INCREMENT | AS (<式>) STORED ]`'
 
 [[item]]
@@ -16884,6 +17011,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'table_row'
 hash = 'a73b3921984e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '`<制約の定義>` | `[CONSTRAINT <名前>] { PRIMARY KEY (<列>, ...) | UNIQUE (<列>, ...) | CHECK (<条件>) }`'
 
 [[item]]
@@ -16891,6 +17019,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'list_item'
 hash = '8e911a9cd7f8'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '列は名前と型を持つ。列は既定で `NULL` を許さない（NULL）。'
 
 [[item]]
@@ -16914,6 +17043,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = '6abb407c2f22'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = 'すべてのテーブルは、`PRIMARY KEY` を 1 つ持たなければならない。主キーのないテーブルは作れない。'
 
 [[item]]
@@ -16921,6 +17051,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = '8cf8d6176f0a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '主キーは、単一の列でも複数の列（複合主キー）でもよい。'
 
 [[item]]
@@ -16928,6 +17059,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = '4991d7f5d6c0'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '主キーに使える型は、型の一覧と能力に従う。`Nullable` の列は使えない。'
 
 [[item]]
@@ -16966,6 +17098,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'paragraph'
 hash = 'cd5fa15bd5b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '制約には `CONSTRAINT <名前>` で名前を付けられる。省略した場合は DB が自動で名前を付ける。'
 
 [[item]]
@@ -17010,6 +17143,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
 hash = 'ecc9f046956f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked', 'github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '`CONSTRAINT` を書かない主キーの名前は、`_pkey` とする。`_` で始まる制約の名前は DB が予約するので、ユーザーが付けた名前とは重ならない（名前の規則、名前の一意性）。'
 
 [[item]]
@@ -17112,6 +17246,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', '外部キー']
 kind = 'list_item'
 hash = 'fc5a4551b5f7'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '外部キーは持たない（SQL のスコープ）。参照の整合性が必要な場合は、Serializable トランザクションの中で検証する。テナントをまたいだ参照の事故は、テナントの仕組みで防ぐ。'
 
 [[item]]
@@ -18175,7 +18310,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = 'cede9df90291'
-test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead', 'github.com/osmiadb/osmia/test/conformance.TestBatchesCreateTablesAtTheSameTime']
 text = 'DDL、認証・権限の文、`IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` | 変える定義と、実行のときに確かめた条件。条件とは、名前が使われていないこと、依存するものが残っていないこと、ジョブの枠が空いていること（枠）、などである'
 
 [[item]]
@@ -18215,6 +18350,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '1dd5dd552e08'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
 text = '定義を使うだけの文（クエリと DML）は、定義を、読んだ範囲に含めない。使っている定義が途中で変わった場合の扱いは、実行中のトランザクションへの影響にある。'
 
 [[item]]
@@ -18246,6 +18382,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'アボートの種類']
 kind = 'table_row'
 hash = '5f8320e5bc18'
+test = ['github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations', 'github.com/osmiadb/osmia/test/conformance.TestAssertChecksTheCountOfItsStatement', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired']
 text = 'それ以外 | `receipt` の失効、制約違反、`assert` の失敗、スナップショットを保持できる時間の超過 | やり直さず、アプリに返す'
 
 [[item]]
@@ -18375,6 +18512,13 @@ kind = 'list_item'
 hash = '7d86375af89e'
 test = ['github.com/osmiadb/osmia/test/conformance.TestAResponseOverTheSizeLimitFails']
 text = '応答の大きさには上限がある（大きさと時間の上限）。大量の行を読む場合は `Query` を使う。'
+
+[[item]]
+file = 'docs/design/transactions.ja.md'
+section = ['トランザクション', '一括トランザクションの結果']
+kind = 'list_item'
+hash = '2d63f6996ade'
+text = '応答が上限を超える一括は、コミットしない。何も反映しない。エラーを返したトランザクションの効果は現れないためである（原子性・分離性・永続性）。'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'

@@ -29,7 +29,7 @@ func begin(t *testing.T, l *Leader) *Tx {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := newTx(view, snap, l.snapshots)
+	tx := l.newTx(view, snap)
 	t.Cleanup(func() {
 		if err := tx.close(); err != nil {
 			t.Error(err)
@@ -107,16 +107,14 @@ func TestTheRecordKeepsEachReadWithItsStatementAndObject(t *testing.T) {
 	create := begin(t, l)
 	runIn(t, create, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 	nameKey := catalog.NameKey(catalog.PublicID, "t")
-	counterKey := catalog.IDCounterKey()
 	want := []Read{
 		{Step: 0, Kind: keys.Name, Object: uint64(catalog.PublicID), Lower: nameKey, Upper: append(bytes.Clone(nameKey), 0), point: true},
-		{Step: 0, Kind: keys.IdCounter, Object: 0, Lower: counterKey, Upper: append(bytes.Clone(counterKey), 0), point: true},
 	}
 	if got := create.Reads(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the reads of CREATE TABLE are %+v, want %+v", got, want)
 	}
-	if n := len(create.Writes()); n != 3 {
-		t.Errorf("CREATE TABLE wrote %d keys, want 3: the descriptor, the name, and the id_counter", n)
+	if n := len(create.Writes()); n != 2 {
+		t.Errorf("CREATE TABLE wrote %d keys, want 2: the descriptor and the name", n)
 	}
 	if err := l.commit(t.Context(), create); err != nil {
 		t.Fatal(err)
@@ -222,22 +220,29 @@ func TestAConflictingBatchRunsAgainAlone(t *testing.T) {
 }
 
 // TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice creates two tables
-// of different names at the same time. Both read the counter of the object
-// IDs, so the second commit conflicts, and its run alone gives the next ID.
+// of different names at the same time. Neither reads the counter of the
+// object IDs, so both commit without a conflict, with different IDs. The
+// counter holds the highest ID after both commits, also when the table with
+// the lower ID commits last, and the next table gets an ID above it.
 func TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice(t *testing.T) {
-	l := newEnv(t, true).start(t, &fixedClock{t0})
-	steps := []Step{step("CREATE TABLE y (id INT64, PRIMARY KEY (id))")}
+	e := newEnv(t, true)
+	l := e.start(t, &fixedClock{t0})
 	a := begin(t, l)
-	runIn(t, a, steps...)
+	runIn(t, a, step("CREATE TABLE y (id INT64, PRIMARY KEY (id))"))
 	batch(t, l, step("CREATE TABLE x (id INT64, PRIMARY KEY (id))"))
-	if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
-		t.Fatalf("the commit of A = %v, want a conflict", err)
+	if err := l.commit(t.Context(), a); err != nil {
+		t.Fatalf("the commit of A = %v, want no conflict", err)
 	}
-	if _, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps}); err != nil {
-		t.Fatal(err)
+	x, y := tableOf(t, l, "x").ID, tableOf(t, l, "y").ID
+	if x == y {
+		t.Fatalf("the tables x and y have one ID %d", x)
 	}
-	if x, y := tableOf(t, l, "x").ID, tableOf(t, l, "y").ID; x == y {
-		t.Errorf("the tables x and y have one ID %d", x)
+	if got := highestID(t, lastState(t, e)); got != max(x, y) {
+		t.Errorf("the counter of the object IDs holds %d after both commits, want %d", got, max(x, y))
+	}
+	batch(t, l, step("CREATE TABLE z (id INT64, PRIMARY KEY (id))"))
+	if z := tableOf(t, l, "z").ID; z <= max(x, y) {
+		t.Errorf("the next table has the ID %d, want more than %d", z, max(x, y))
 	}
 }
 

@@ -94,7 +94,7 @@ func TestPositions(t *testing.T) {
 	}
 	q := parsed.Statement.(*Query)
 	s := q.Selects[0]
-	add := s.Items[0].Expr.(*Binary)
+	add := s.Items[0].Expr.(*Fold)
 	where := s.Where.(*Binary)
 	for _, tt := range []struct {
 		node Node
@@ -102,7 +102,7 @@ func TestPositions(t *testing.T) {
 	}{
 		{q, "SELECT"},
 		{add, "a + ?"},
-		{add.R, "?"},
+		{add.Steps[0].Y, "?"},
 		{s.From.First, "s.t"},
 		{where.L, `"b"`},
 		{where.R, "'x'"},

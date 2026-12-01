@@ -97,5 +97,8 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 		}
 		r.tx.Put(c.key, c.value)
 	}
+	if len(changes) > 0 {
+		r.wroteRows(t, name)
+	}
 	return Result{Count: uint64(len(changes)), HasCount: true}, nil
 }

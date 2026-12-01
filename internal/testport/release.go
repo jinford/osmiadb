@@ -2,6 +2,8 @@
 
 package testport
 
+import "time"
+
 // Enabled reports whether this build has the ports. It is false in the
 // release build.
 const Enabled = false
@@ -32,3 +34,6 @@ func SetSmallThresholds(bool) {}
 
 // SceneCount returns 0 in the release build.
 func SceneCount(string) uint64 { return 0 }
+
+// OSClock returns now in the release build.
+func OSClock(now time.Time) time.Time { return now }
