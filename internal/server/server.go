@@ -80,7 +80,7 @@ func Run(ctx context.Context, d Deps) error {
 		}
 		return err
 	}
-	lead, err := startLeader(ctx, d, store)
+	lead, err := startLeader(ctx, d, store, reg)
 	if err == nil {
 		db.leader.Store(lead)
 		err = serve(ctx, d, st, hs, served, ln.Addr().String(), store.failed)

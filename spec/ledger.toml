@@ -354,7 +354,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'ab5e92ed8178'
-later = 3
+later = 7
 text = '各仕様書が「持たない」と定めた構文、型、関数を文に書いた場合は、`SQL_SYNTAX` を返す。文法にないためである。仕様書にない型の名前と、関数の名前を書いた場合も、同じである。別の `reason` を返す場合は、その場所に書く。'
 
 [[item]]
@@ -7430,6 +7430,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'e16b439ef49e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
 text = 'トランザクションの書き込み（索引への書き込みを含む） | 64 MiB | WAL への書き込みは直列なので、その間に他のコミットが待たされる時間 | 最大の行1つとその索引や関連する行が入ること。125 MiB/s のディスクで、最悪の待ち時間が約0.5秒に収まること'
 
 [[item]]
@@ -7437,6 +7438,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'a4603dda5580'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
 text = 'トランザクションが読んだ範囲の記録 | 4 MiB | リーダーのメモリ（競合を確かめるため、コミットまで記録を持つ） | 1 つのキーの読み取りは、およそキー 1 つの大きさになる。走査は、行の数によらず 1 つの範囲になる。典型的なキーはキーの上限よりずっと小さいので、1 件ずつの読み取りを数万回できる。後から上げることはできても下げられないので、低く始める'
 
 [[item]]
@@ -7552,9 +7554,17 @@ text = 'SQL の文の入れ子は、かっこ、サブクエリ、関数の引�
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = '55bb39eb9374'
+hash = '8ac1506b2908'
 test = ['github.com/osmiadb/osmia/test/conformance.TestAStatementOverTheNestingLimitFails']
-text = '`AND`、`OR`、`||` の連なりは、多くの項を持つ 1 つのまとまりとして扱い、入れ子に数えない。連なりの長さは、SQL の文の上限で抑える。生成した SQL では、`AND` や `OR` の長い連なりが普通にあり、それは意味の上で入れ子ではないためである。'
+text = "優先順位の表で結合の向きが左の演算子は、同じ行の演算子の連なりを、多くの項を持つ 1 つのまとまりとして扱い、入れ子に数えない。`a AND b AND c`、`a + b - c`、`doc->'a'->>'b'` は、それぞれ 1 つのまとまりである。連なりの長さは、SQL の文の上限で抑える。生成した SQL では、`AND` や `OR` の長い連なりや、長い和やパスが普通にあり、それは意味の上で入れ子ではないためである。"
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'f5ebead46ec7'
+later = 3
+text = '実装は、このまとまりを木の 1 つの節として持つ。1 MiB の文で `a + a + ...` のような連なりを書いても深い木ができず、木をたどる処理のスタックが入れ子の上限で決まるようにするためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7571,6 +7581,14 @@ kind = 'list_item'
 hash = '1b550088cec3'
 test = ['github.com/osmiadb/osmia/test/conformance.TestASortOverTheWorkingMemoryLimitFails']
 text = '文の作業メモリは、並べ替え、`GROUP BY`、`DISTINCT`、索引を使えないサブクエリの集合のように、行を集めて持つ場所で、持つ行のバイト数を数えて測る。Go のヒープの使用量では測らない。ヒープはガベージコレクタで変わり、同じ文でも実行ごとに結果が変わるためである。数えたバイト数は、文とそれが読むデータだけで決まり、他の文の影響を受けない。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '67ab4496ac9d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestASortOverTheWorkingMemoryLimitFails']
+text = '作業メモリが持つ行のバイト数は、その行のキーのバイト数と値のバイト数の合計で数える。主キーの列だけを持つテーブルでは値が空になるが、そのような行を持つ場合もキーの分のメモリを使うためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7593,6 +7611,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '3a5cc1146e85'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
 text = 'トランザクションの書き込みの大きさは、書き込みごとの、キーのバイト数と値のバイト数の合計で数える。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
 
 [[item]]
@@ -7600,6 +7619,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'cbf485669bff'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
 text = 'トランザクションが読んだ範囲の記録の大きさは、1 つのキーの読み取りごとのキーのバイト数と、範囲ごとの開始キーと終了キーのバイト数の合計で数える。範囲の記録が持つのは両端のキーだけで、その間のキーは持たないためである。'
 
 [[item]]
@@ -7629,6 +7649,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '6e6519e96776'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
 text = '行、書き込み、読んだ範囲の記録の大きさを、型ごとに決めた論理的な大きさでは数えない。上限が守るメモリと WAL が持つのは、符号化したバイトだからである。どの数え方も、サーバーが 1 か所で計算する大きさの合計なので、テストは上限ちょうどの値と、それより 1 バイト大きい値を作れる。'
 
 [[item]]
@@ -7636,6 +7657,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '8079501efb52'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit', 'github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = 'トランザクションが読んだ範囲は、より広い範囲にまとめて記録を小さくすることをしない。まとめると、競合の条件にない競合が起き、`EXPLAIN` が示す読む範囲と合わなくなるためである。'
 
 [[item]]
@@ -7667,6 +7689,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'f44fe4191df0'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
 text = '行、リクエスト、応答、イベント、1 つの文の作業メモリが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みか、読んだ範囲の記録が上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
 
 [[item]]
@@ -13874,6 +13897,14 @@ text = '広く定着した形との違い（広く定着した標準に従う）
 
 [[item]]
 file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '行の順序']
+kind = 'list_item'
+hash = '63888f7f5abf'
+test = ['github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
+text = '`LIMIT` と `OFFSET` の値が負か `NULL` の場合は、エラー（`INVALID_VALUE`）とする。文の形は正しく、値が行の数として取れる範囲の外にあるためである。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'paragraph'
 hash = 'e3e9aa9bcb83'
@@ -13899,6 +13930,14 @@ section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'd3f1d0dc6b5f'
 text = '範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '実行規則', '索引の選び方']
+kind = 'list_item'
+hash = '1775693989c7'
+later = 3
+text = '`<式> = <列>` も、`<列> = <式>` と同じに範囲を狭める。`=` の結果は両辺の順によらないので、書き方によって読む範囲が変わらないようにするためである。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -14143,6 +14182,14 @@ kind = 'table_row'
 hash = 'e0b2cf7263ad'
 test = ['github.com/osmiadb/osmia/test/conformance.TestEachStatementOfABatchReturnsItsCountAndRows']
 text = '上記以外（`ACK` / `NAK` / `TERM`、`SEEK`、`TRUNCATE`、`PURGE TENANT`、DDL、認証・権限、運用制御） | 持たない。0 を返す | なし。ただし、次の 2 つは行を 1 つ返す。`IN BACKGROUND` を付けた DDL は、`job_id`（`UUID`）の列を返す（登録）。`CREATE TOKEN` は、`token`（`STRING`）の列を返す（DB が発行するトークン）'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '文の結果']
+kind = 'list_item'
+hash = '1e3750069400'
+test = ['github.com/osmiadb/osmia/test/conformance.TestSelectFiltersSortsAndLimitsTheRows']
+text = '結果の列のうち、`AS` も列への参照もない式の列の名前は、空の文字列とする。式の字面から名前を作ると、同じ意味の文でも、書き方によって名前が変わるためである。'
 
 [[item]]
 file = 'docs/design/sql.ja.md'
@@ -18011,6 +18058,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション']
 kind = 'table_row'
 hash = 'b6d785f98253'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '一括トランザクション（batch transaction） | すべての文を1回の RPC でまとめて送る | サーバーが自動でやり直す。利用者には競合が見えない（例外は下記）'
 
 [[item]]
@@ -18041,6 +18089,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '一括トランザクションのやり直し']
 kind = 'list_item'
 hash = 'f66f2b795704'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '一括トランザクションが競合した場合、サーバーは一括の中身をすべて持っているので、利用者に返さずにやり直す。'
 
 [[item]]
@@ -18070,6 +18119,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'paragraph'
 hash = 'd5d0082a2532'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = 'スナップショットを取ってからコミットするまでの間に、他のトランザクションが、自分の読んだ範囲に書き込んでコミットしていた。'
 
 [[item]]
@@ -18077,6 +18127,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '4931de44e316'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '`SELECT` | 走査したキーの範囲'
 
 [[item]]
@@ -18084,6 +18135,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '9b17cb9e5901'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '`UPDATE`、`DELETE` | `WHERE` で走査したキーの範囲'
 
 [[item]]
@@ -18091,6 +18143,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = '3aa84d52a17f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '`INSERT` | 主キーのキーと、挿入する行の制約の列の値がどれも `NULL` でないユニーク制約の、その値の範囲（キーの種類）。そこにキーがまだないことを読んだとみなす'
 
 [[item]]
@@ -18154,6 +18207,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = 'cede9df90291'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = 'DDL、認証・権限の文、`IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` | 変える定義と、実行のときに確かめた条件。条件とは、名前が使われていないこと、依存するものが残っていないこと、ジョブの枠が空いていること（枠）、などである'
 
 [[item]]
@@ -18161,6 +18215,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '7da198f1854e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '走査したキーの範囲は、索引で絞り込めば狭くなる。索引を使わずに全件を走査すると、テーブル全体が範囲になり、そのテーブルへのどの書き込みとも競合する。'
 
 [[item]]
@@ -18199,6 +18254,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = 'b7393791fd35'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead', 'github.com/osmiadb/osmia/test/conformance.TestAQueryDoesNotWaitForABatchAndReadsTheLastCommit']
 text = '読み取りだけのトランザクションと `Query` は、競合でアボートすることはない。'
 
 [[item]]
@@ -18214,6 +18270,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'アボートの種類']
 kind = 'table_row'
 hash = '6918c338bdb3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
 text = '競合 | 上の条件を満たした | 一括はサーバーが、対話型は公式 SDK が、自動でやり直す'
 
 [[item]]

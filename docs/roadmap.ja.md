@@ -150,6 +150,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `disk_stall` | clock_fault | The limit of a write or a sync on the disk passes at once |
 | `stall` | disk_fault | Each sync on the disk blocks for ever, as on a disk that stalls |
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
+| `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |
 | `internal_error` | defect | Each request fails with an `INTERNAL` error, as a defect in a handler would |
 | `error_at_size_limit` | defect | Each request fails with an error whose message and metadata have exactly the largest size |
