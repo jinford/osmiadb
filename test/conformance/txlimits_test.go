@@ -30,6 +30,9 @@ const (
 	// the key of each read of one key, and of the two keys at the ends of
 	// each range.
 	maxTxReadBytes = 4 << 20
+	// maxKeyBytes is the limit of the key of a row: the bytes of its
+	// encoded key.
+	maxKeyBytes = 4 << 10
 )
 
 // wideNullColumns is the number of the Nullable columns of the table wide.
@@ -205,15 +208,19 @@ func TestTheRecordOfTheReadsOfATransactionHasALimit(t *testing.T) {
 			span := catalog.RowSpan(catalog.PublicID + 1)
 			scan := len(span.Start) + len(span.End)
 			tab := stringKeyTable(t, 0)
-			// Each key has some KiB, so that the request stays far below
-			// its limit.
-			const pad = 3000
+			// Each key has about 2 KiB, so that the request stays far below
+			// its limit. The last key fills the rest, which is less than two
+			// keys, so it stays below the limit of a key.
+			const pad = 2000
 			for _, over := range []int{0, 1} {
 				prefix := fmt.Sprint(over) + strings.Repeat("a", pad)
 				ids := idsOfSize(t, prefix, maxTxReadBytes+over-scan, func(id string) int {
 					key, _ := rowBytes(t, tab, id)
 					return key
 				})
+				if key, _ := rowBytes(t, tab, ids[len(ids)-1]); key > maxKeyBytes {
+					t.Fatalf("the last key has %d bytes, over the limit of %d bytes of a key", key, maxKeyBytes)
+				}
 				req := sqlBatch("SELECT * FROM empty")
 				for _, id := range ids {
 					req.Statements = append(req.Statements, &osmiav1.SqlStep{Sql: "INSERT INTO keys VALUES (?)", Params: []*osmiav1.Value{stringValue(id)}})
