@@ -18297,7 +18297,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション']
 kind = 'table_row'
 hash = 'b6d785f98253'
-test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatConflictsCommitsWhenItRunsAgain', 'github.com/osmiadb/osmia/test/conformance.TestALongBatchThatKeepsConflictingGetsTxConflict']
 text = '一括トランザクション（batch transaction） | すべての文を1回の RPC でまとめて送る | サーバーが自動でやり直す。利用者には競合が見えない（例外は下記）'
 
 [[item]]
@@ -18328,7 +18328,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '一括トランザクションのやり直し']
 kind = 'list_item'
 hash = 'f66f2b795704'
-test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatConflictsCommitsWhenItRunsAgain']
 text = '一括トランザクションが競合した場合、サーバーは一括の中身をすべて持っているので、利用者に返さずにやり直す。'
 
 [[item]]
@@ -18336,6 +18336,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '一括トランザクションのやり直し']
 kind = 'list_item'
 hash = 'cc22ef94549a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAShortBatchThatKeepsConflictingRunsAloneAndCommits']
 text = 'やり直しを何度か繰り返しても通らない場合は、最後に直列に実行して、必ず通す。'
 
 [[item]]
@@ -18343,6 +18344,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '一括トランザクションのやり直し']
 kind = 'list_item'
 hash = '53457f7a6c35'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAShortBatchThatKeepsConflictingRunsAloneAndCommits', 'github.com/osmiadb/osmia/test/conformance.TestALongBatchThatKeepsConflictingGetsTxConflict']
 text = 'ただし、直列に実行すると他のトランザクションのコミットを待たせるため、直列に切り替えるのは、実行時間の短い一括だけとする。どこまでを短いとするかは、実装が決める。実行時間の長い一括が競合し続けた場合は、`TX_CONFLICT` を返す。そのため、アプリは、一括トランザクションも `TX_CONFLICT` を返すことがある、という前提で書く。公式 SDK は、自動でやり直す。'
 
 [[item]]
@@ -18524,7 +18526,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'アボートの種類']
 kind = 'table_row'
 hash = '6918c338bdb3'
-test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatConflictsCommitsWhenItRunsAgain']
 text = '競合 | 上の条件を満たした | 一括はサーバーが、対話型は公式 SDK が、自動でやり直す'
 
 [[item]]
