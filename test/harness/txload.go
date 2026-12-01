@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,23 +29,41 @@ import (
 // entry. A batch that only reads, and a Query, write nothing and have no
 // entry.
 //
-// The data of the load is in the tables of txLoad.tables, which all have the
-// columns of dataColumns. Most writes are on a few hot keys, which the
-// workers contend for. The load sends these requests:
+// The data of the load is in the tables of txLoad.tables and txLoad.dropped,
+// which all have the columns of dataColumns. Most writes are on a few hot
+// keys, which the workers contend for. The load sends these requests:
 //
 //   - a batch that writes rows: it inserts rows, at hot keys and at keys of
 //     the batch alone; or it moves an amount of n from one row to another;
 //     or it adds an amount, which can be negative, to n of a row; or it sets
 //     n of a row to NULL, which the column does not allow, so that the
 //     server refuses the batch when the row exists; or it deletes a row. The
-//     setup inserts a row at each hot key of the tables that it creates,
+//     setup inserts a row at each hot key of the tables of txLoad.tables
+//     that it creates,
 //   - a batch that reads a whole table, or a range of its keys, with or
 //     without a marker,
 //   - a batch that reads, and then writes rows,
 //   - a Query that reads a whole table, or a range of its keys,
-//   - a batch that creates a table, sometimes with IF NOT EXISTS, and
-//     sometimes inserts rows into it. The tables that the setup does not
-//     create are created this way, while other batches write to them.
+//   - a batch that creates a table of txLoad.tables, sometimes with IF NOT
+//     EXISTS, and sometimes inserts rows into it. The tables that the setup
+//     does not create are created this way, while other batches write to
+//     them,
+//   - a batch that drops a table of txLoad.dropped, sometimes with IF
+//     EXISTS; or that creates it, sometimes with IF NOT EXISTS, and
+//     sometimes inserts rows into it; or that drops it with IF EXISTS,
+//     creates it again, and inserts rows into it. Other batches insert rows
+//     into these tables at the same time, and two batches can create one of
+//     them at the same time.
+//
+// A batch with a marker writes to the tables of txLoad.dropped only with
+// INSERT, and reads only the tables of txLoad.tables. The server commits a
+// batch that read a table and wrote no row of it also after a drop of the
+// table that came after the snapshot of the batch. The run of the batches one
+// at a time in the commit order then fails at the read, and the checks of
+// TX-3 report it. A batch that inserts rows into a dropped table fails with
+// OBJECT_NOT_FOUND, so it does not commit after the drop. A batch without a
+// marker has no entry and no place in the commit order, so it reads any
+// table, as a Query does.
 
 // markerTable is the table that holds the marker of each batch that writes.
 const markerTable = "marker"
@@ -76,9 +95,11 @@ const rowsPerBatch = 4
 
 // txLoad is the load of a run on a server. The seed decides it.
 type txLoad struct {
-	// tables are the names of the tables of the data. The setup creates the
-	// first of them, and batches of the load create the others.
-	tables []string
+	// tables are the names of the tables of the data that no batch drops.
+	// The setup creates the first of them, and batches of the load create
+	// the others. dropped are the names of the tables that batches of the
+	// load drop and create again. The setup creates them.
+	tables, dropped []string
 	// setup is the batch that creates the tables before the workers start.
 	setup txOp
 	// workers holds the entry point and the requests of each worker.
@@ -104,7 +125,7 @@ type txOp struct {
 // planner makes the requests of the load. It gives each batch that writes
 // the next marker.
 type planner struct {
-	tables []string
+	tables, dropped []string
 	// hot is the number of the hot keys.
 	hot     int
 	markers int64
@@ -121,10 +142,16 @@ func newTxLoad(seed Seed) txLoad {
 	for i := range tables {
 		p.tables = append(p.tables, fmt.Sprintf("t%d", i))
 	}
-	l := txLoad{tables: p.tables}
+	for i := range 1 + shape.IntN(2) {
+		p.dropped = append(p.dropped, fmt.Sprintf("d%d", i))
+	}
+	l := txLoad{tables: p.tables, dropped: p.dropped}
 	setup := []Step{{SQL: createMarkerTable}}
 	for _, name := range p.tables[:created] {
 		setup = append(setup, Step{SQL: createData(name, false)}, p.hotRows(name))
+	}
+	for _, name := range p.dropped {
+		setup = append(setup, Step{SQL: createData(name, false)})
 	}
 	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
 	for w := range workers {
@@ -153,6 +180,14 @@ func createData(name string, ifNotExists bool) string {
 	return "CREATE TABLE " + name + " " + dataColumns
 }
 
+// dropData returns the statement that drops the table name of the data.
+func dropData(name string, ifExists bool) Step {
+	if ifExists {
+		return Step{SQL: "DROP TABLE IF EXISTS " + name}
+	}
+	return Step{SQL: "DROP TABLE " + name}
+}
+
 // selectAll returns the statement that reads every row of the table name.
 func selectAll(name string) Step { return Step{SQL: "SELECT * FROM " + name} }
 
@@ -164,28 +199,51 @@ func (p *planner) next(rng *rand.Rand, created int) txOp {
 	case k < 50:
 		return batch(p.marked(p.writes(rng)))
 	case k < 62:
-		reads := p.reads(rng)
 		if rng.IntN(4) == 0 {
-			return batch(reads)
+			return batch(p.reads(rng, p.all()))
 		}
-		return batch(p.marked(reads))
+		return batch(p.marked(p.reads(rng, p.tables)))
 	case k < 72:
-		return batch(p.marked(append(p.reads(rng), p.writes(rng)...)))
-	case k < 90:
-		return txOp{method: MethodQuery, steps: []Step{p.read(rng)}}
+		return batch(p.marked(append(p.reads(rng, p.tables), p.writes(rng)...)))
+	case k < 86:
+		return txOp{method: MethodQuery, steps: []Step{p.read(rng, p.all())}}
+	case k < 94:
+		// A table that the setup does not create, or the last table that it
+		// creates, so that some of the creates find the name taken.
+		name := p.tables[created-1+rng.IntN(len(p.tables)-created+1)]
+		steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
+		if rng.IntN(2) == 0 {
+			steps = append(steps, p.insert(rng, name, 0))
+		}
+		return batch(p.marked(steps))
 	}
-	// A table that the setup does not create, or the last table that it
-	// creates, so that some of the creates find the name taken.
-	name := p.tables[created-1+rng.IntN(len(p.tables)-created+1)]
-	steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
-	if rng.IntN(2) == 0 {
-		steps = append(steps, p.insert(rng, name, 0))
-	}
-	return batch(p.marked(steps))
+	return batch(p.marked(p.dropOrCreate(rng)))
 }
 
-// table returns a table of the data.
+// dropOrCreate returns statements that drop or create a table of p.dropped:
+// a drop, sometimes with IF EXISTS; a create, sometimes with IF NOT EXISTS,
+// and sometimes with an insert; or a drop with IF EXISTS, a create, and an
+// insert.
+func (p *planner) dropOrCreate(rng *rand.Rand) []Step {
+	name := p.dropped[rng.IntN(len(p.dropped))]
+	switch k := rng.IntN(100); {
+	case k < 35:
+		return []Step{dropData(name, rng.IntN(2) == 0)}
+	case k < 75:
+		steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
+		if rng.IntN(2) == 0 {
+			steps = append(steps, p.insert(rng, name, 0))
+		}
+		return steps
+	}
+	return []Step{dropData(name, true), {SQL: createData(name, false)}, p.insert(rng, name, 0)}
+}
+
+// table returns a table of the data that no batch drops.
 func (p *planner) table(rng *rand.Rand) string { return p.tables[rng.IntN(len(p.tables))] }
+
+// all returns every table of the data.
+func (p *planner) all() []string { return slices.Concat(p.tables, p.dropped) }
 
 // hotKey returns a hot key.
 func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.IntN(p.hot))) }
@@ -193,19 +251,20 @@ func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.Int
 // writer returns the value of the column w that the next batch writes.
 func (p *planner) writer() Value { return StringValue(fmt.Sprintf("m%d", p.markers+1)) }
 
-// reads returns one or two statements that read.
-func (p *planner) reads(rng *rand.Rand) []Step {
-	steps := []Step{p.read(rng)}
+// reads returns one or two statements that read tables of names.
+func (p *planner) reads(rng *rand.Rand, names []string) []Step {
+	steps := []Step{p.read(rng, names)}
 	if rng.IntN(3) == 0 {
-		steps = append(steps, p.read(rng))
+		steps = append(steps, p.read(rng, names))
 	}
 	return steps
 }
 
-// read returns a statement that reads a whole table, or a range of the keys
-// of a table: of the hot keys, or of the keys of the batches alone.
-func (p *planner) read(rng *rand.Rand) Step {
-	name := p.table(rng)
+// read returns a statement that reads a whole table of names, or a range of
+// the keys of such a table: of the hot keys, or of the keys of the batches
+// alone.
+func (p *planner) read(rng *rand.Rand, names []string) Step {
+	name := names[rng.IntN(len(names))]
 	if rng.IntN(2) == 0 {
 		return selectAll(name)
 	}
@@ -218,17 +277,19 @@ func (p *planner) read(rng *rand.Rand) Step {
 	return Step{SQL: "SELECT * FROM " + name + " WHERE k >= ? AND k < ?", Params: []Value{Int64Value(lo), Int64Value(hi)}}
 }
 
-// writes returns statements that write rows: one or two inserts, a move of
-// an amount from one hot row to another, an addition to the amount of a hot
-// row, a write of NULL to the amount of a hot row, or a delete of a hot row.
+// writes returns statements that write rows: one or two inserts into any
+// table, or, in a table that no batch drops, a move of an amount from one
+// hot row to another, an addition to the amount of a hot row, a write of
+// NULL to the amount of a hot row, or a delete of a hot row.
 func (p *planner) writes(rng *rand.Rand) []Step {
 	name := p.table(rng)
 	switch k := rng.IntN(100); {
 	case k < 50:
 		var steps []Step
 		row := 0
+		all := p.all()
 		for range 1 + rng.IntN(2) {
-			s := p.insert(rng, p.table(rng), row)
+			s := p.insert(rng, all[rng.IntN(len(all))], row)
 			row += len(s.Params) / insertParams
 			steps = append(steps, s)
 		}
@@ -293,7 +354,7 @@ func (p *planner) marked(steps []Step) []Step {
 // the load: a Query of each table of the data, and of markerTable.
 func (l txLoad) finalReads() []txOp {
 	var ops []txOp
-	for _, name := range append([]string{markerTable}, l.tables...) {
+	for _, name := range slices.Concat([]string{markerTable}, l.tables, l.dropped) {
 		ops = append(ops, txOp{method: MethodQuery, steps: []Step{selectAll(name)}})
 	}
 	return ops

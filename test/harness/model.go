@@ -45,8 +45,9 @@ func ReadLayers(tables kv.Store, streams *stream.Store) (Model, error) {
 
 // ModelOf applies the committed entries up to lsn to an empty Model, in the
 // commit order, without a State Machine. A TablePut sets the value of its
-// key, a TableDelete removes its key, and a StreamAppend adds its events to
-// the end of its stream. ModelOf fails when the commits do not reach lsn,
+// key, a TableDelete removes its key, a TableDeleteRange removes each key
+// from its Lower up to its Upper, and a StreamAppend adds its events to the
+// end of its stream. ModelOf fails when the commits do not reach lsn,
 // when a commit is not an entry, and when a StreamAppend does not start at
 // the end of its stream.
 func ModelOf(commits []Commit, lsn statemachine.LSN) (Model, error) {
@@ -66,6 +67,12 @@ func ModelOf(commits []Commit, lsn statemachine.LSN) (Model, error) {
 				m.Tables[string(eff.Key)] = string(eff.Value)
 			case statemachine.TableDelete:
 				delete(m.Tables, string(eff.Key))
+			case statemachine.TableDeleteRange:
+				for k := range m.Tables {
+					if k >= string(eff.Lower) && k < string(eff.Upper) {
+						delete(m.Tables, k)
+					}
+				}
 			case statemachine.StreamAppend:
 				if n := uint64(len(m.Streams[eff.Stream])); eff.Position != n {
 					return Model{}, fmt.Errorf("effect %d of %d of the entry at LSN %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Effects), c.LSN, eff.Stream, eff.Position, n)
