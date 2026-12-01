@@ -20,7 +20,7 @@ type keepDisk struct {
 
 func (d keepDisk) Remove(name string) error {
 	if filepath.Dir(name) == filepath.Clean(d.wal) && strings.HasSuffix(name, walSuffix) {
-		if err := d.FS.Link(name, filepath.Join(d.keep, filepath.Base(name))); err != nil {
+		if err := d.Link(name, filepath.Join(d.keep, filepath.Base(name))); err != nil {
 			return fmt.Errorf("keep the WAL segment %s before its removal: %w", name, err)
 		}
 	}
