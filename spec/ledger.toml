@@ -15425,6 +15425,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '区間の範囲']
 kind = 'list_item'
 hash = 'ed06e210de7c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestARangeHoldsTheKeysFromItsLowerBoundUpToItsUpperBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestNoUpperBoundIsAfterEveryKey']
 text = '区間の範囲は、下限を含み、上限を含まない。上限は、「なし」を取れる。「なし」は、すべてのキーより後である。'
 
 [[item]]
@@ -15432,6 +15433,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '区間の範囲']
 kind = 'list_item'
 hash = '80903c1cb41c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheRangeOfANewDataFileHoldsItsKeysAndNoOther', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestNoKeyIsBetweenAKeyAndTheKeyAfterIt']
 text = '新しく書いたデータファイルの区間の範囲は、そのファイルの最小のキーから、最大のキーの直後までである。最大のキーの直後とは、最大のキーに、値が 0 のバイトを 1 つ足したキーである。'
 
 [[item]]
@@ -15517,6 +15519,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = '9632eb208734'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheKindsHaveTheNumbersOfTheFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock']
 text = '項目は、キーと、次のどれかである。'
 
 [[item]]
@@ -15524,6 +15527,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = '3fb63a8cbb96'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock']
 text = '値。'
 
 [[item]]
@@ -15531,6 +15535,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = '120053b7f4f0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock']
 text = '削除の印。'
 
 [[item]]
@@ -15538,6 +15543,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = '248f877ed87f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestDecodeAStoredValueReference']
 text = '値の参照（大きな値）。'
 
 [[item]]
@@ -15552,6 +15558,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = 'eec3196b37bf'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestASeekAndAWalkOfADataBlockAgreeWithASortedList', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestAnEmptyValueHasNoBytes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock']
 text = 'データのブロック。 項目を、キーの順に持つ。ブロックは、その中のキーに共通の先頭の部分を 1 回だけ持つ。項目ごとの決まった幅の欄を、欄の種類ごとの配列として持ち、ブロックの中の任意の項目に、前の項目を読まずに届く。配列の 1 つは、共通の部分に続くキーの先頭の 4 バイトである。キーを探すときは、まず、この配列だけを比べる。空の値は、値のバイト列を持たない。'
 
 [[item]]
@@ -15617,6 +15624,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = '21eab04f9a13'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestUnsealReturnsTheBodyThatSealSealed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestUnsealRefusesABadBlock']
 text = 'ブロックの圧縮は、ブロックごとの方式の番号で表す。最初のフォーマットの版が書く方式は、「圧縮なし」だけである。'
 
 [[item]]
@@ -15913,6 +15921,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
 hash = 'c607d4badff1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheNameOfAFileIsTheSHA256OfItsBytesAndTheExtensionOfItsKind', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestParseFileNameRefusesOtherNames']
 text = 'データファイルと値ファイルの名前は、そのファイルのすべてのバイト列の SHA-256 を、小文字の 16 進数で書いたものに、種類を表す拡張子を付けたものである。'
 
 [[item]]
@@ -15978,6 +15987,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = '14f92b786db0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestUnsealRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData']
 text = 'チェックサムが合わない場合と、読み取りが失敗した場合は、データの破損である（失敗の扱い）。'
 
 [[item]]
@@ -17142,6 +17152,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'e9800b711584'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark']
 text = '書き込み、`fsync`、名前の変更、ファイルの削除が失敗した場合は、ストレージエンジンは、壊れた状態になる。エラーは、書き込みの失敗の印を持つ。'
 
 [[item]]
@@ -17149,6 +17160,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'bc59d9944e0b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeIndexRefusesABadBlock']
 text = '読み取りが失敗した場合と、チェックサムが合わない場合と、ファイルの形が正しくない場合も、壊れた状態になる。エラーは、データの破損の印を持つ。'
 
 [[item]]
@@ -17156,6 +17168,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '845613d3c9e1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestFailKeepsTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestTheFunctionOfTheBreakRunsWithNoLockOfTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSStillReads']
 text = '壊れたことは、それを見つけた goroutine が、持ち主に、1 回だけ伝える。読み取りの goroutine が見つけた場合も、同じである。'
 
 [[item]]
@@ -17178,6 +17191,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'dbe63859c008'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSRefusesEveryWriteWithTheFirstError']
 text = '壊れた状態では、ストレージエンジンは、ディスクに書かない。ファイルも、消さない。失敗した操作を、やり直さない。'
 
 [[item]]
@@ -17375,6 +17389,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = '6be1a45595f5'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0']
 text = 'ステップが書くバイト数の最悪の値は、レベル 0 の併合の入力の上限である。レベル 0 のラン 4 つ（それぞれ、多くても、memtable の大きさにトランザクションの書き込みの上限を足した 80 MiB）と、基底のレベル（併合を始めるときは、目標以下なので、多くても基底の大きさ）の合計である。'
 
 [[item]]
@@ -17382,6 +17397,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = 'abdf2bebbf10'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0']
 text = 'memtable の大きさは、Go のランタイムのメモリの上限が小さいマシンでも、書き込みのためのメモリが小さく収まるように決めている。基底の大きさは、memtable の大きさの 4 倍である。'
 
 [[item]]
