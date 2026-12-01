@@ -247,13 +247,37 @@ func largeBatch(size int) *kv.Batch {
 // wait, so writeStalls finds the function of the wait in the stacks of the
 // goroutines.
 func writeStalls() int {
+	return goroutinesIn(").maybeInduceWriteStall(")
+}
+
+// heldReads returns the number of goroutines whose failed read waits in the
+// guard of a Store until the process ends. The guard does not report the
+// wait, so heldReads finds it in the stacks of the goroutines.
+func heldReads() int {
+	return goroutinesIn("kv.(*guard).read(", "kv.(*guard).stop(")
+}
+
+// goroutinesIn returns the number of goroutines whose stacks have a call of
+// each of the functions, which are written as a stack writes them.
+func goroutinesIn(functions ...string) int {
 	buf := make([]byte, 1<<20)
 	for {
 		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			return bytes.Count(buf[:n], []byte(").maybeInduceWriteStall("))
+		if n == len(buf) {
+			buf = make([]byte, 2*len(buf))
+			continue
 		}
-		buf = make([]byte, 2*len(buf))
+		count := 0
+		for g := range bytes.SplitSeq(buf[:n], []byte("\n\n")) {
+			in := true
+			for _, f := range functions {
+				in = in && bytes.Contains(g, []byte(f))
+			}
+			if in {
+				count++
+			}
+		}
+		return count
 	}
 }
 
@@ -290,6 +314,55 @@ func TestAFailedReadIsCorruptedData(t *testing.T) {
 	}()
 	if _, _, err := s.Get([]byte("a")); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
 		t.Errorf("Get returned %v, want %v with the mark of corrupted data", err, errDisk)
+	}
+}
+
+// TestPebbleTriesNoFailedReadAfterTheBreak makes the reads of the files of
+// the tables fail after a Close, as TestAFailedReadIsCorruptedData does.
+// After the open, a job of Pebble reads the stats of each file of the
+// tables, and tries a failed read again at once, with no end. The error of
+// the failed read breaks the Store. After the break, the guard does not give
+// a failed read back to Pebble, so the job waits, and does not keep a CPU
+// busy. The test waits until a read waits in the guard, or until the disk
+// failed far more reads than the job makes before it waits.
+func TestPebbleTriesNoFailedReadAfterTheBreak(t *testing.T) {
+	// most is far more than the reads that fail before one waits: the reads
+	// of the job before the break, and one read of each goroutine after it.
+	const most = 100
+	var failing atomic.Bool
+	var failed atomic.Int64
+	fsys := vfs.NewFault(vfs.NewMem(), func(c vfs.Class, path string) error {
+		if !failing.Load() || c != vfs.ClassRead || !strings.HasSuffix(filepath.Base(path), ".sst") {
+			return nil
+		}
+		if failed.Add(1) > most {
+			// The job tries again with no end. It waits here, so that it
+			// does not keep a CPU busy after the test.
+			select {}
+		}
+		return errDisk
+	})
+	s := open(t, fsys)
+	var b kv.Batch
+	b.Set([]byte("a"), []byte("1"))
+	write(t, s, &b)
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	failing.Store(true)
+	// The job breaks the Store before or after Open returns.
+	if s, err := kv.Open(fsys, "kv", kv.Options{}); err == nil {
+		defer func() {
+			if err := s.Close(); !errors.Is(err, errDisk) {
+				t.Errorf("Close of the broken Store returned %v, want %v", err, errDisk)
+			}
+		}()
+	}
+	for heldReads() == 0 && failed.Load() <= most {
+		runtime.Gosched()
+	}
+	if heldReads() == 0 {
+		t.Errorf("the disk failed more than %d reads of the files of the tables, and no read waits in the guard: Pebble tries a failed read again after the Store broke", most)
 	}
 }
 

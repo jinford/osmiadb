@@ -30,6 +30,13 @@ import (
 // and each call of the Store that returns gets the error. The owner stops
 // the process.
 //
+// Pebble also tries some failed reads again at once, with no end, such as
+// the read of the stats of a file of the tables. Each try reports the error
+// in the background, which breaks the Store. So after the Store broke, a
+// failed read does not go back to Pebble either, and waits in the same way.
+// A failed read before the break goes back, so that the call of the Store
+// that made it returns the error.
+//
 // Pebble writes in the goroutine of its caller while it closes, and its Close
 // waits for its jobs. During that time, the guard returns the error of each
 // write to Pebble.
@@ -116,6 +123,21 @@ func (g *guard) end(err error) error {
 	err = diskerr.WriteFailed(err)
 	g.fail(fmt.Errorf("the key-value store in %s failed to write to the disk: %w", g.dir, err))
 	return g.stop(err)
+}
+
+// read returns err, the error of an operation that reads the disk, with the
+// mark of corrupted data. The end of a file, and an error that a file does not
+// exist, are not errors of the disk. After the Store broke, a failed read
+// goes to stop.
+func (g *guard) read(err error) error {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	err = diskerr.Corrupted(err)
+	if g.failure() != nil {
+		return g.stop(err)
+	}
+	return err
 }
 
 // stop returns err while Pebble opens or closes. While the Store is open, it

@@ -10,7 +10,6 @@ import (
 
 	pvfs "github.com/cockroachdb/pebble/v2/vfs"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -24,19 +23,12 @@ import (
 // stays without a mark, because Pebble expects it, and handles it.
 //
 // Each operation that changes the disk runs between g.begin and g.end, so
-// that a failed one breaks the Store, and Pebble does not try it again.
+// that a failed one breaks the Store, and Pebble does not try it again. The
+// error of each operation that reads the disk goes through g.read, so that
+// Pebble does not try a failed read again after the Store broke.
 type pebbleFS struct {
 	fs vfs.FS
 	g  *guard
-}
-
-// readErr marks err of an operation that reads the disk. The end of a file is
-// not an error of the disk.
-func readErr(err error) error {
-	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return diskerr.Corrupted(err)
 }
 
 var _ pvfs.FS = pebbleFS{}
@@ -67,7 +59,7 @@ func (p pebbleFS) Link(oldname, newname string) error {
 func (p pebbleFS) Open(name string, opts ...pvfs.OpenOption) (pvfs.File, error) {
 	f, err := p.fs.Open(name)
 	if err != nil {
-		return nil, readErr(err)
+		return nil, p.g.read(err)
 	}
 	file := pebbleFile{File: f, g: p.g}
 	for _, o := range opts {
@@ -156,13 +148,13 @@ func (p pebbleFS) Lock(name string) (io.Closer, error) {
 
 func (p pebbleFS) List(dir string) ([]string, error) {
 	names, err := p.fs.List(dir)
-	return names, readErr(err)
+	return names, p.g.read(err)
 }
 
 func (p pebbleFS) Stat(name string) (pvfs.FileInfo, error) {
 	info, err := p.fs.Stat(name)
 	if err != nil {
-		return nil, readErr(err)
+		return nil, p.g.read(err)
 	}
 	return fileInfo{FileInfo: info}, nil
 }
@@ -199,12 +191,12 @@ type pebbleFile struct {
 
 func (f pebbleFile) Read(p []byte) (int, error) {
 	n, err := f.File.Read(p)
-	return n, readErr(err)
+	return n, f.g.read(err)
 }
 
 func (f pebbleFile) ReadAt(p []byte, off int64) (int, error) {
 	n, err := f.File.ReadAt(p, off)
-	return n, readErr(err)
+	return n, f.g.read(err)
 }
 
 func (f pebbleFile) Write(p []byte) (int, error) {
@@ -228,7 +220,7 @@ func (pebbleFile) Preallocate(int64, int64) error { return nil }
 func (f pebbleFile) Stat() (pvfs.FileInfo, error) {
 	info, err := f.File.Stat()
 	if err != nil {
-		return nil, readErr(err)
+		return nil, f.g.read(err)
 	}
 	return fileInfo{FileInfo: info}, nil
 }
