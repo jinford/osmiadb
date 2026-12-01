@@ -24,6 +24,8 @@ import (
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/server"
+	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // A server process is a child process of the test binary that runs the code
@@ -47,6 +49,12 @@ type serverSpec struct {
 	// Args are the settings of the server, as the command line of osmia
 	// gives them.
 	Args []string `json:"args"`
+	// KeepWAL is the directory to which the disk of the server moves each
+	// segment that the WAL of the data directory removes. "" keeps none.
+	KeepWAL string `json:"keep_wal,omitempty"`
+	// SmallThresholds turns on the small thresholds of the test-only build.
+	// The release build has none.
+	SmallThresholds bool `json:"small_thresholds,omitempty"`
 }
 
 // runServer runs the server of the spec in the file at path, as the osmia
@@ -67,9 +75,14 @@ func runServer(path string) serverexitcodes.Item {
 	if err != nil {
 		return startupFailed(ctx, logging.New(os.Stdout, slog.LevelInfo), err)
 	}
+	testport.SetSmallThresholds(spec.SmallThresholds)
+	var disk vfs.FS
+	if spec.KeepWAL != "" {
+		disk = keepDisk{FS: vfs.OS{}, wal: filepath.Join(cfg.DataDir, serverWALDir), keep: spec.KeepWAL}
+	}
 	logger := logging.New(os.Stdout, cfg.LogLevel)
 	halter := halt.New(logger, os.Exit)
-	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter})
+	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter, Disk: disk})
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
 	} else if err != nil {
@@ -106,14 +119,14 @@ type serverProcess struct {
 	cancel context.CancelFunc
 }
 
-// startServer starts a server process with the settings args, and returns
-// when the server wrote its line of server_started. It keeps the settings in
-// the file name in the directory dir. It returns an error when the process
-// did not start, or ended before the line. The process ends at the limit of a
-// life, also when the harness does not stop it.
-func startServer(ctx context.Context, dir, name string, args []string) (*serverProcess, error) {
+// startServer starts a server process that runs spec, and returns when the
+// server wrote its line of server_started. It keeps spec in the file name in
+// the directory dir. It returns an error when the process did not start, or
+// ended before the line. The process ends at the limit of a life, also when
+// the harness does not stop it.
+func startServer(ctx context.Context, dir, name string, spec serverSpec) (*serverProcess, error) {
 	specPath := filepath.Join(dir, name)
-	b, err := json.Marshal(serverSpec{Args: args}, jsontext.WithIndent("  "))
+	b, err := json.Marshal(spec, jsontext.WithIndent("  "))
 	if err != nil {
 		return nil, fmt.Errorf("encode the settings of the server: %w", err)
 	}
