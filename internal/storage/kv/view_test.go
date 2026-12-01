@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
 	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -38,101 +39,105 @@ func readAll(r kv.Reader) ([]pair, error) {
 // the files of the disk, the View still reads the keys, the values, and the
 // applied record of the first batch, and the Store reads those of the second.
 func TestViewReadsTheStoreAsItWasWhenTheViewWasTaken(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	var first kv.Batch
-	for _, k := range []string{"a", "b", "c", "c\x00", "d"} {
-		first.Set([]byte(k), []byte("1"))
-	}
-	first.SetApplied([]byte("first"))
-	write(t, s, &first)
-	v := view(t, s)
-	defer func() {
-		if err := v.Close(); err != nil {
-			t.Errorf("Close of the View: %v", err)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		var first kv.Batch
+		for _, k := range []string{"a", "b", "c", "c\x00", "d"} {
+			first.Set([]byte(k), []byte("1"))
 		}
-	}()
+		first.SetApplied([]byte("first"))
+		write(t, s, &first)
+		v := view(t, s)
+		defer func() {
+			if err := v.Close(); err != nil {
+				t.Errorf("Close of the View: %v", err)
+			}
+		}()
 
-	var second kv.Batch
-	second.Set([]byte("a"), []byte("2"))
-	second.Delete([]byte("b"))
-	second.DeleteRange([]byte("c"), []byte("e"))
-	second.Set([]byte("d"), []byte("2"))
-	second.Set([]byte("e"), []byte("2"))
-	second.SetApplied([]byte("second"))
-	write(t, s, &second)
-	if err := s.Flush(); err != nil {
-		t.Fatalf("Flush: %v", err)
-	}
+		var second kv.Batch
+		second.Set([]byte("a"), []byte("2"))
+		second.Delete([]byte("b"))
+		second.DeleteRange([]byte("c"), []byte("e"))
+		second.Set([]byte("d"), []byte("2"))
+		second.Set([]byte("e"), []byte("2"))
+		second.SetApplied([]byte("second"))
+		write(t, s, &second)
+		if err := s.Flush(); err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
 
-	cases := []struct {
-		name    string
-		r       kv.Reader
-		applied func() ([]byte, error)
-		want    []pair
-		record  string
-	}{
-		{"the View", v, v.Applied, []pair{{"a", "1"}, {"b", "1"}, {"c", "1"}, {"c\x00", "1"}, {"d", "1"}}, "first"},
-		{"the Store", s, s.Applied, []pair{{"a", "2"}, {"d", "2"}, {"e", "2"}}, "second"},
-	}
-	for _, c := range cases {
-		got, err := readAll(c.r)
-		if err != nil {
-			t.Fatalf("Scan of %s: %v", c.name, err)
+		cases := []struct {
+			name    string
+			r       kv.Reader
+			applied func() ([]byte, error)
+			want    []pair
+			record  string
+		}{
+			{"the View", v, v.Applied, []pair{{"a", "1"}, {"b", "1"}, {"c", "1"}, {"c\x00", "1"}, {"d", "1"}}, "first"},
+			{"the Store", s, s.Applied, []pair{{"a", "2"}, {"d", "2"}, {"e", "2"}}, "second"},
 		}
-		if !slices.Equal(got, c.want) {
-			t.Errorf("Scan of %s gave %q, want %q", c.name, got, c.want)
-		}
-		for _, p := range c.want {
-			value, found, err := c.r.Get([]byte(p.key))
-			if err != nil || !found || string(value) != p.value {
-				t.Errorf("Get(%q) of %s = %q, %t, %v, want %q", p.key, c.name, value, found, err, p.value)
+		for _, c := range cases {
+			got, err := readAll(c.r)
+			if err != nil {
+				t.Fatalf("Scan of %s: %v", c.name, err)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("Scan of %s gave %q, want %q", c.name, got, c.want)
+			}
+			for _, p := range c.want {
+				value, found, err := c.r.Get([]byte(p.key))
+				if err != nil || !found || string(value) != p.value {
+					t.Errorf("Get(%q) of %s = %q, %t, %v, want %q", p.key, c.name, value, found, err, p.value)
+				}
+			}
+			if record, err := c.applied(); err != nil || string(record) != c.record {
+				t.Errorf("Applied of %s = %q, %v, want %q", c.name, record, err, c.record)
 			}
 		}
-		if record, err := c.applied(); err != nil || string(record) != c.record {
-			t.Errorf("Applied of %s = %q, %v, want %q", c.name, record, err, c.record)
+		if value, found, err := v.Get([]byte("e")); err != nil || found {
+			t.Errorf("Get(\"e\") of the View = %q, %t, %v, want no value", value, found, err)
 		}
-	}
-	if value, found, err := v.Get([]byte("e")); err != nil || found {
-		t.Errorf("Get(\"e\") of the View = %q, %t, %v, want no value", value, found, err)
-	}
-	var keys []string
-	if err := v.Scan([]byte("b"), []byte("d"), func(k, _ []byte) error {
-		keys = append(keys, string(k))
-		return nil
-	}); err != nil {
-		t.Fatalf("Scan of the View from b up to d: %v", err)
-	}
-	if want := []string{"b", "c", "c\x00"}; !slices.Equal(keys, want) {
-		t.Errorf("Scan of the View from b up to d gave the keys %q, want %q", keys, want)
-	}
+		var keys []string
+		if err := v.Scan([]byte("b"), []byte("d"), func(k, _ []byte) error {
+			keys = append(keys, string(k))
+			return nil
+		}); err != nil {
+			t.Fatalf("Scan of the View from b up to d: %v", err)
+		}
+		if want := []string{"b", "c", "c\x00"}; !slices.Equal(keys, want) {
+			t.Errorf("Scan of the View from b up to d gave the keys %q, want %q", keys, want)
+		}
 
-	later := view(t, s)
-	got, err := readAll(later)
-	if err != nil {
-		t.Fatalf("Scan of a later View: %v", err)
-	}
-	if want := cases[1].want; !slices.Equal(got, want) {
-		t.Errorf("a View after the second batch reads %q, want %q", got, want)
-	}
-	if err := later.Close(); err != nil {
-		t.Errorf("Close of the later View: %v", err)
-	}
+		later := view(t, s)
+		got, err := readAll(later)
+		if err != nil {
+			t.Fatalf("Scan of a later View: %v", err)
+		}
+		if want := cases[1].want; !slices.Equal(got, want) {
+			t.Errorf("a View after the second batch reads %q, want %q", got, want)
+		}
+		if err := later.Close(); err != nil {
+			t.Errorf("Close of the later View: %v", err)
+		}
+	})
 }
 
 // TestAViewOfAnEmptyStoreHasNoAppliedRecord takes a View of a Store that got
 // no batch.
 func TestAViewOfAnEmptyStoreHasNoAppliedRecord(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	v := view(t, s)
-	if record, err := v.Applied(); err != nil || record != nil {
-		t.Errorf("Applied of a View of an empty Store = %q, %v, want nil", record, err)
-	}
-	if got, err := readAll(v); err != nil || got != nil {
-		t.Errorf("Scan of a View of an empty Store gave %q, %v, want no key", got, err)
-	}
-	if err := v.Close(); err != nil {
-		t.Errorf("Close of the View: %v", err)
-	}
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		v := view(t, s)
+		if record, err := v.Applied(); err != nil || record != nil {
+			t.Errorf("Applied of a View of an empty Store = %q, %v, want nil", record, err)
+		}
+		if got, err := readAll(v); err != nil || got != nil {
+			t.Errorf("Scan of a View of an empty Store gave %q, %v, want no key", got, err)
+		}
+		if err := v.Close(); err != nil {
+			t.Errorf("Close of the View: %v", err)
+		}
+	})
 }
 
 // viewCalls returns the error of each method of v that reads.
@@ -145,43 +150,47 @@ func viewCalls(v kv.View) map[string]error {
 }
 
 func TestViewFailsAfterItsClose(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	v := view(t, s)
-	if err := v.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	calls := viewCalls(v)
-	calls["Close"] = v.Close()
-	for name, err := range calls {
-		if !errors.Is(err, kv.ErrClosed) {
-			t.Errorf("%s after Close of the View returned %v, want %v", name, err, kv.ErrClosed)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		v := view(t, s)
+		if err := v.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
 		}
-	}
+		calls := viewCalls(v)
+		calls["Close"] = v.Close()
+		for name, err := range calls {
+			if !errors.Is(err, kv.ErrClosed) {
+				t.Errorf("%s after Close of the View returned %v, want %v", name, err, kv.ErrClosed)
+			}
+		}
+	})
 }
 
 // TestCloseOfTheStoreClosesItsViews closes a Store while a View of it is
 // open. The Close succeeds, and the View and the Store then fail with
 // ErrClosed.
 func TestCloseOfTheStoreClosesItsViews(t *testing.T) {
-	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	var b kv.Batch
-	b.Set([]byte("a"), []byte("1"))
-	write(t, s, &b)
-	v := view(t, s)
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close of the Store with an open View: %v", err)
-	}
-	calls := viewCalls(v)
-	calls["Close"] = v.Close()
-	calls["View"] = func() error { _, err := s.View(); return err }()
-	for name, err := range calls {
-		if !errors.Is(err, kv.ErrClosed) {
-			t.Errorf("%s after Close of the Store returned %v, want %v", name, err, kv.ErrClosed)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s, err := f(vfs.NewMem(), "kv", kv.Options{})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
 		}
-	}
+		var b kv.Batch
+		b.Set([]byte("a"), []byte("1"))
+		write(t, s, &b)
+		v := view(t, s)
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close of the Store with an open View: %v", err)
+		}
+		calls := viewCalls(v)
+		calls["Close"] = v.Close()
+		calls["View"] = func() error { _, err := s.View(); return err }()
+		for name, err := range calls {
+			if !errors.Is(err, kv.ErrClosed) {
+				t.Errorf("%s after Close of the Store returned %v, want %v", name, err, kv.ErrClosed)
+			}
+		}
+	})
 }
 
 // TestViewsReadWholeBatchesWhileTheStoreWrites writes batches while other
@@ -190,33 +199,35 @@ func TestCloseOfTheStoreClosesItsViews(t *testing.T) {
 // record. So each View reads one batch whole: every key, and the record,
 // hold the same number.
 func TestViewsReadWholeBatchesWhileTheStoreWrites(t *testing.T) {
-	const batches, readers, viewsPerReader, keys = 200, 4, 50, 5
-	s := open(t, vfs.NewMem())
-	err := testworkers.Start(1+readers, func(i int) error {
-		if i == 0 {
-			for n := range batches {
-				var b kv.Batch
-				b.DeleteRange(nil, nil)
-				for k := range keys {
-					b.Set(fmt.Appendf(nil, "k%d", k), strconv.AppendInt(nil, int64(n), 10))
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		const batches, readers, viewsPerReader, keys = 200, 4, 50, 5
+		s := open(t, f, vfs.NewMem())
+		err := testworkers.Start(1+readers, func(i int) error {
+			if i == 0 {
+				for n := range batches {
+					var b kv.Batch
+					b.DeleteRange(nil, nil)
+					for k := range keys {
+						b.Set(fmt.Appendf(nil, "k%d", k), strconv.AppendInt(nil, int64(n), 10))
+					}
+					b.SetApplied(strconv.AppendInt(nil, int64(n), 10))
+					if err := s.Write(&b); err != nil {
+						return fmt.Errorf("Write of batch %d: %w", n, err)
+					}
 				}
-				b.SetApplied(strconv.AppendInt(nil, int64(n), 10))
-				if err := s.Write(&b); err != nil {
-					return fmt.Errorf("Write of batch %d: %w", n, err)
+				return nil
+			}
+			for range viewsPerReader {
+				if err := checkWholeBatch(s, keys); err != nil {
+					return err
 				}
 			}
 			return nil
+		}).Wait()
+		if err != nil {
+			t.Fatal(err)
 		}
-		for range viewsPerReader {
-			if err := checkWholeBatch(s, keys); err != nil {
-				return err
-			}
-		}
-		return nil
-	}).Wait()
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
 }
 
 // checkWholeBatch takes a View of s, and fails when the View does not read

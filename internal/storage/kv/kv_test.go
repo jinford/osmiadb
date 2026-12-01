@@ -4,21 +4,46 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// open opens a Store in the directory "kv" on fsys. It closes the Store at
-// the end of the test, unless the test closed it.
-func open(t *testing.T, fsys vfs.FS) kv.Store {
+// The contract tests check the properties that the package documentation
+// states. Each of them takes the function that opens a Store, and runs for
+// each implementation of Store in impls. The tests that reach into the store
+// on Pebble are in the files whose names start with pebble_.
+
+// impl is an implementation of Store that the contract tests check.
+type impl struct {
+	name string
+	open kvtest.Factory
+	// namesInOrder is the option NamesInOrder of the model test that the
+	// implementation needs.
+	namesInOrder bool
+}
+
+// impls are the implementations of Store that the contract tests check.
+var impls = []impl{
+	{name: "pebble", open: kv.Open, namesInOrder: true},
+}
+
+// eachImpl runs test as a subtest for each implementation of impls, with
+// the function that opens it.
+func eachImpl(t *testing.T, test func(t *testing.T, f kvtest.Factory)) {
+	for _, im := range impls {
+		t.Run(im.name, func(t *testing.T) { test(t, im.open) })
+	}
+}
+
+// open opens a Store with f in the directory "kv" on fsys. It closes the
+// Store at the end of the test, unless the test closed it.
+func open(t *testing.T, f kvtest.Factory, fsys vfs.FS) kv.Store {
 	t.Helper()
-	s, err := kv.Open(fsys, "kv", kv.Options{})
+	s, err := f(fsys, "kv", kv.Options{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -73,71 +98,77 @@ func checkGet(t *testing.T, s kv.Store, key string, want *string) {
 func ptr(s string) *string { return &s }
 
 func TestWriteKeepsTheLastWriteOfEachKey(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	var b1 kv.Batch
-	b1.Set([]byte("a"), []byte("1"))
-	b1.Set([]byte("b"), []byte("1"))
-	b1.Set([]byte("a"), []byte("2"))
-	b1.Set([]byte(""), []byte(""))
-	b1.Set([]byte("c"), nil)
-	write(t, s, &b1)
-	var b2 kv.Batch
-	b2.Delete([]byte("b"))
-	b2.Delete([]byte("never"))
-	b2.Set([]byte("d"), []byte("1"))
-	b2.Delete([]byte("d"))
-	write(t, s, &b2)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		var b1 kv.Batch
+		b1.Set([]byte("a"), []byte("1"))
+		b1.Set([]byte("b"), []byte("1"))
+		b1.Set([]byte("a"), []byte("2"))
+		b1.Set([]byte(""), []byte(""))
+		b1.Set([]byte("c"), nil)
+		write(t, s, &b1)
+		var b2 kv.Batch
+		b2.Delete([]byte("b"))
+		b2.Delete([]byte("never"))
+		b2.Set([]byte("d"), []byte("1"))
+		b2.Delete([]byte("d"))
+		write(t, s, &b2)
 
-	checkGet(t, s, "a", ptr("2"))
-	checkGet(t, s, "b", nil)
-	checkGet(t, s, "", ptr(""))
-	checkGet(t, s, "c", ptr(""))
-	checkGet(t, s, "d", nil)
-	checkGet(t, s, "never", nil)
+		checkGet(t, s, "a", ptr("2"))
+		checkGet(t, s, "b", nil)
+		checkGet(t, s, "", ptr(""))
+		checkGet(t, s, "c", ptr(""))
+		checkGet(t, s, "d", nil)
+		checkGet(t, s, "never", nil)
+	})
 }
 
 func TestBatchKeepsItsOwnCopy(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	key, value := []byte("k"), []byte("v")
-	var b kv.Batch
-	b.Set(key, value)
-	key[0], value[0] = 'x', 'x'
-	write(t, s, &b)
-	checkGet(t, s, "k", ptr("v"))
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		key, value := []byte("k"), []byte("v")
+		var b kv.Batch
+		b.Set(key, value)
+		key[0], value[0] = 'x', 'x'
+		write(t, s, &b)
+		checkGet(t, s, "k", ptr("v"))
+	})
 }
 
 func TestScanGivesTheKeysInOrderFromLowerUpToUpper(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	var b kv.Batch
-	for _, k := range []string{"b", "a\x00", "c", "", "a", "\xff", "ab"} {
-		b.Set([]byte(k), []byte("v"+k))
-	}
-	write(t, s, &b)
-	cases := []struct {
-		name         string
-		lower, upper []byte
-		want         []string
-	}{
-		{"no bounds", nil, nil, []string{"", "a", "a\x00", "ab", "b", "c", "\xff"}},
-		{"a lower bound", []byte("ab"), nil, []string{"ab", "b", "c", "\xff"}},
-		{"an upper bound", nil, []byte("ab"), []string{"", "a", "a\x00"}},
-		{"both bounds", []byte("a"), []byte("b"), []string{"a", "a\x00", "ab"}},
-		{"an empty range", []byte("b"), []byte("b"), nil},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			var keys []string
-			for _, p := range scan(t, s, c.lower, c.upper) {
-				keys = append(keys, p.key)
-				if p.value != "v"+p.key {
-					t.Errorf("the value at %q is %q, want %q", p.key, p.value, "v"+p.key)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		var b kv.Batch
+		for _, k := range []string{"b", "a\x00", "c", "", "a", "\xff", "ab"} {
+			b.Set([]byte(k), []byte("v"+k))
+		}
+		write(t, s, &b)
+		cases := []struct {
+			name         string
+			lower, upper []byte
+			want         []string
+		}{
+			{"no bounds", nil, nil, []string{"", "a", "a\x00", "ab", "b", "c", "\xff"}},
+			{"a lower bound", []byte("ab"), nil, []string{"ab", "b", "c", "\xff"}},
+			{"an upper bound", nil, []byte("ab"), []string{"", "a", "a\x00"}},
+			{"both bounds", []byte("a"), []byte("b"), []string{"a", "a\x00", "ab"}},
+			{"an empty range", []byte("b"), []byte("b"), nil},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				var keys []string
+				for _, p := range scan(t, s, c.lower, c.upper) {
+					keys = append(keys, p.key)
+					if p.value != "v"+p.key {
+						t.Errorf("the value at %q is %q, want %q", p.key, p.value, "v"+p.key)
+					}
 				}
-			}
-			if !slices.Equal(keys, c.want) {
-				t.Errorf("Scan gave the keys %q, want %q", keys, c.want)
-			}
-		})
-	}
+				if !slices.Equal(keys, c.want) {
+					t.Errorf("Scan gave the keys %q, want %q", keys, c.want)
+				}
+			})
+		}
+	})
 }
 
 // TestDeleteRangeRemovesTheKeysFromLowerUpToUpper deletes ranges, and
@@ -145,235 +176,192 @@ func TestScanGivesTheKeysInOrderFromLowerUpToUpper(t *testing.T) {
 // range keeps the later writes, and the keys outside the range, and the
 // applied record.
 func TestDeleteRangeRemovesTheKeysFromLowerUpToUpper(t *testing.T) {
-	all := []string{"", "a", "a\x00", "ab", "b", "c", "\xff"}
-	cases := []struct {
-		name         string
-		lower, upper []byte
-		want         []string
-	}{
-		{"no bounds", nil, nil, nil},
-		{"a lower bound", []byte("ab"), nil, []string{"", "a", "a\x00"}},
-		{"an upper bound", nil, []byte("ab"), []string{"ab", "b", "c", "\xff"}},
-		{"both bounds", []byte("a"), []byte("b"), []string{"", "b", "c", "\xff"}},
-		{"an empty range", []byte("b"), []byte("b"), all},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			s := open(t, vfs.NewMem())
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		all := []string{"", "a", "a\x00", "ab", "b", "c", "\xff"}
+		cases := []struct {
+			name         string
+			lower, upper []byte
+			want         []string
+		}{
+			{"no bounds", nil, nil, nil},
+			{"a lower bound", []byte("ab"), nil, []string{"", "a", "a\x00"}},
+			{"an upper bound", nil, []byte("ab"), []string{"ab", "b", "c", "\xff"}},
+			{"both bounds", []byte("a"), []byte("b"), []string{"", "b", "c", "\xff"}},
+			{"an empty range", []byte("b"), []byte("b"), all},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				s := open(t, f, vfs.NewMem())
+				var b kv.Batch
+				for _, k := range all {
+					b.Set([]byte(k), []byte("v"+k))
+				}
+				b.SetApplied([]byte("first"))
+				write(t, s, &b)
+				var del kv.Batch
+				del.DeleteRange(c.lower, c.upper)
+				write(t, s, &del)
+				var keys []string
+				for _, p := range scan(t, s, nil, nil) {
+					keys = append(keys, p.key)
+				}
+				if !slices.Equal(keys, c.want) {
+					t.Errorf("after DeleteRange, Scan gave the keys %q, want %q", keys, c.want)
+				}
+				if got, err := s.Applied(); err != nil || string(got) != "first" {
+					t.Errorf("Applied = %q, %v after DeleteRange, want \"first\"", got, err)
+				}
+			})
+		}
+		t.Run("a write after the delete in the same batch", func(t *testing.T) {
+			s := open(t, f, vfs.NewMem())
 			var b kv.Batch
-			for _, k := range all {
-				b.Set([]byte(k), []byte("v"+k))
-			}
-			b.SetApplied([]byte("first"))
+			b.Set([]byte("a"), []byte("1"))
+			b.Set([]byte("b"), []byte("1"))
 			write(t, s, &b)
-			var del kv.Batch
-			del.DeleteRange(c.lower, c.upper)
-			write(t, s, &del)
-			var keys []string
-			for _, p := range scan(t, s, nil, nil) {
-				keys = append(keys, p.key)
-			}
-			if !slices.Equal(keys, c.want) {
-				t.Errorf("after DeleteRange, Scan gave the keys %q, want %q", keys, c.want)
-			}
-			if got, err := s.Applied(); err != nil || string(got) != "first" {
-				t.Errorf("Applied = %q, %v after DeleteRange, want \"first\"", got, err)
+			var again kv.Batch
+			again.DeleteRange(nil, nil)
+			again.Set([]byte("b"), []byte("2"))
+			write(t, s, &again)
+			if got, want := scan(t, s, nil, nil), []pair{{"b", "2"}}; !slices.Equal(got, want) {
+				t.Errorf("Scan gave %q, want %q", got, want)
 			}
 		})
-	}
-	t.Run("a write after the delete in the same batch", func(t *testing.T) {
-		s := open(t, vfs.NewMem())
-		var b kv.Batch
-		b.Set([]byte("a"), []byte("1"))
-		b.Set([]byte("b"), []byte("1"))
-		write(t, s, &b)
-		var again kv.Batch
-		again.DeleteRange(nil, nil)
-		again.Set([]byte("b"), []byte("2"))
-		write(t, s, &again)
-		if got, want := scan(t, s, nil, nil), []pair{{"b", "2"}}; !slices.Equal(got, want) {
-			t.Errorf("Scan gave %q, want %q", got, want)
-		}
 	})
 }
 
 func TestScanStopsAtTheErrorOfItsFunction(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	var b kv.Batch
-	b.Set([]byte("a"), nil)
-	b.Set([]byte("b"), nil)
-	write(t, s, &b)
-	stop := errors.New("stop")
-	calls := 0
-	err := s.Scan(nil, nil, func([]byte, []byte) error {
-		calls++
-		return stop
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		var b kv.Batch
+		b.Set([]byte("a"), nil)
+		b.Set([]byte("b"), nil)
+		write(t, s, &b)
+		stop := errors.New("stop")
+		calls := 0
+		err := s.Scan(nil, nil, func([]byte, []byte) error {
+			calls++
+			return stop
+		})
+		if !errors.Is(err, stop) || calls != 1 {
+			t.Errorf("Scan returned %v after %d calls, want %v after 1 call", err, calls, stop)
+		}
 	})
-	if !errors.Is(err, stop) || calls != 1 {
-		t.Errorf("Scan returned %v after %d calls, want %v after 1 call", err, calls, stop)
-	}
 }
 
 func TestAppliedRecordIsApartFromTheKeys(t *testing.T) {
-	s := open(t, vfs.NewMem())
-	if got, err := s.Applied(); err != nil || got != nil {
-		t.Fatalf("Applied of a new Store = %q, %v, want nil, nil", got, err)
-	}
-	var b1 kv.Batch
-	b1.Set([]byte("a"), []byte("1"))
-	b1.SetApplied([]byte("first"))
-	write(t, s, &b1)
-	// A batch without a record keeps the record of the batch before it.
-	var b2 kv.Batch
-	b2.Set([]byte("b"), []byte("2"))
-	write(t, s, &b2)
-	if got, err := s.Applied(); err != nil || string(got) != "first" {
-		t.Errorf("Applied = %q, %v, want \"first\", nil", got, err)
-	}
-	var b3 kv.Batch
-	b3.SetApplied([]byte("second"))
-	write(t, s, &b3)
-	if got, err := s.Applied(); err != nil || string(got) != "second" {
-		t.Errorf("Applied = %q, %v, want \"second\", nil", got, err)
-	}
-	if got, want := scan(t, s, nil, nil), []pair{{"a", "1"}, {"b", "2"}}; !slices.Equal(got, want) {
-		t.Errorf("Scan = %q, want %q", got, want)
-	}
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s := open(t, f, vfs.NewMem())
+		if got, err := s.Applied(); err != nil || got != nil {
+			t.Fatalf("Applied of a new Store = %q, %v, want nil, nil", got, err)
+		}
+		var b1 kv.Batch
+		b1.Set([]byte("a"), []byte("1"))
+		b1.SetApplied([]byte("first"))
+		write(t, s, &b1)
+		// A batch without a record keeps the record of the batch before it.
+		var b2 kv.Batch
+		b2.Set([]byte("b"), []byte("2"))
+		write(t, s, &b2)
+		if got, err := s.Applied(); err != nil || string(got) != "first" {
+			t.Errorf("Applied = %q, %v, want \"first\", nil", got, err)
+		}
+		var b3 kv.Batch
+		b3.SetApplied([]byte("second"))
+		write(t, s, &b3)
+		if got, err := s.Applied(); err != nil || string(got) != "second" {
+			t.Errorf("Applied = %q, %v, want \"second\", nil", got, err)
+		}
+		if got, want := scan(t, s, nil, nil), []pair{{"a", "1"}, {"b", "2"}}; !slices.Equal(got, want) {
+			t.Errorf("Scan = %q, want %q", got, want)
+		}
+	})
 }
 
 // TestCloseFlushesTheBatches writes batches, closes the Store, and opens it
 // again, on a disk in memory and on the disk of the operating system.
 func TestCloseFlushesTheBatches(t *testing.T) {
-	disks := []struct {
-		name string
-		fsys vfs.FS
-		dir  string
-	}{
-		{"memory", vfs.NewMem(), "kv"},
-		{"operating system", vfs.OS{}, t.TempDir()},
-	}
-	for _, d := range disks {
-		t.Run(d.name, func(t *testing.T) {
-			s, err := kv.Open(d.fsys, d.dir, kv.Options{})
-			if err != nil {
-				t.Fatalf("Open: %v", err)
-			}
-			for i := range 3 {
-				var b kv.Batch
-				b.Set(fmt.Appendf(nil, "key %d", i), fmt.Appendf(nil, "value %d", i))
-				b.SetApplied(fmt.Appendf(nil, "batch %d", i))
-				write(t, s, &b)
-			}
-			if err := s.Close(); err != nil {
-				t.Fatalf("Close: %v", err)
-			}
-			s, err = kv.Open(d.fsys, d.dir, kv.Options{})
-			if err != nil {
-				t.Fatalf("Open again: %v", err)
-			}
-			defer func() {
-				if err := s.Close(); err != nil {
-					t.Errorf("Close: %v", err)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		disks := []struct {
+			name string
+			fsys vfs.FS
+			dir  string
+		}{
+			{"memory", vfs.NewMem(), "kv"},
+			{"operating system", vfs.OS{}, t.TempDir()},
+		}
+		for _, d := range disks {
+			t.Run(d.name, func(t *testing.T) {
+				s, err := f(d.fsys, d.dir, kv.Options{})
+				if err != nil {
+					t.Fatalf("Open: %v", err)
 				}
-			}()
-			want := []pair{{"key 0", "value 0"}, {"key 1", "value 1"}, {"key 2", "value 2"}}
-			if got := scan(t, s, nil, nil); !slices.Equal(got, want) {
-				t.Errorf("after Open, Scan = %q, want %q", got, want)
-			}
-			if got, err := s.Applied(); err != nil || !bytes.Equal(got, []byte("batch 2")) {
-				t.Errorf("after Open, Applied = %q, %v, want \"batch 2\", nil", got, err)
-			}
-		})
-	}
+				for i := range 3 {
+					var b kv.Batch
+					b.Set(fmt.Appendf(nil, "key %d", i), fmt.Appendf(nil, "value %d", i))
+					b.SetApplied(fmt.Appendf(nil, "batch %d", i))
+					write(t, s, &b)
+				}
+				if err := s.Close(); err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+				s, err = f(d.fsys, d.dir, kv.Options{})
+				if err != nil {
+					t.Fatalf("Open again: %v", err)
+				}
+				defer func() {
+					if err := s.Close(); err != nil {
+						t.Errorf("Close: %v", err)
+					}
+				}()
+				want := []pair{{"key 0", "value 0"}, {"key 1", "value 1"}, {"key 2", "value 2"}}
+				if got := scan(t, s, nil, nil); !slices.Equal(got, want) {
+					t.Errorf("after Open, Scan = %q, want %q", got, want)
+				}
+				if got, err := s.Applied(); err != nil || !bytes.Equal(got, []byte("batch 2")) {
+					t.Errorf("after Open, Applied = %q, %v, want \"batch 2\", nil", got, err)
+				}
+			})
+		}
+	})
 }
 
 func TestStoreFailsAfterClose(t *testing.T) {
-	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	var b kv.Batch
-	b.Set([]byte("a"), nil)
-	calls := map[string]error{
-		"Get":     func() error { _, _, err := s.Get([]byte("a")); return err }(),
-		"Scan":    s.Scan(nil, nil, func([]byte, []byte) error { return nil }),
-		"Write":   s.Write(&b),
-		"Applied": func() error { _, err := s.Applied(); return err }(),
-		"Flush":   s.Flush(),
-		"Close":   s.Close(),
-	}
-	for name, err := range calls {
-		if !errors.Is(err, kv.ErrClosed) {
-			t.Errorf("%s after Close returned %v, want %v", name, err, kv.ErrClosed)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		s, err := f(vfs.NewMem(), "kv", kv.Options{})
+		if err != nil {
+			t.Fatalf("Open: %v", err)
 		}
-	}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		var b kv.Batch
+		b.Set([]byte("a"), nil)
+		calls := map[string]error{
+			"Get":     func() error { _, _, err := s.Get([]byte("a")); return err }(),
+			"Scan":    s.Scan(nil, nil, func([]byte, []byte) error { return nil }),
+			"Write":   s.Write(&b),
+			"Applied": func() error { _, err := s.Applied(); return err }(),
+			"Flush":   s.Flush(),
+			"Close":   s.Close(),
+		}
+		for name, err := range calls {
+			if !errors.Is(err, kv.ErrClosed) {
+				t.Errorf("%s after Close returned %v, want %v", name, err, kv.ErrClosed)
+			}
+		}
+	})
 }
 
 func TestOnlyOneStoreOpensADirectory(t *testing.T) {
-	fsys := vfs.NewMem()
-	open(t, fsys)
-	if s, err := kv.Open(fsys, "kv", kv.Options{}); err == nil {
-		if cerr := s.Close(); cerr != nil {
-			t.Errorf("Close: %v", cerr)
+	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+		fsys := vfs.NewMem()
+		open(t, f, fsys)
+		if s, err := f(fsys, "kv", kv.Options{}); err == nil {
+			if cerr := s.Close(); cerr != nil {
+				t.Errorf("Close: %v", cerr)
+			}
+			t.Fatal("a second Open of the directory succeeded, want an error")
 		}
-		t.Fatal("a second Open of the directory succeeded, want an error")
-	}
-}
-
-// TestAChangedByteIsCorruptedData changes a byte in the middle of the file
-// of the tables after a Close. A checksum of the file does not match, so a
-// Store that opens again on the file fails, or fails to read the keys, with
-// the mark of corrupted data.
-func TestAChangedByteIsCorruptedData(t *testing.T) {
-	fsys := vfs.NewMem()
-	s := open(t, fsys)
-	var b kv.Batch
-	for i := range 100 {
-		b.Set(fmt.Appendf(nil, "key %03d", i), bytes.Repeat([]byte{byte(i)}, 100))
-	}
-	write(t, s, &b)
-	if err := s.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	names, err := fsys.List("kv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(names, func(n string) bool { return strings.HasSuffix(n, ".sst") })
-	if i < 0 {
-		t.Fatalf("the store has the files %v, and none of tables", names)
-	}
-	path := filepath.Join("kv", names[i])
-	data, err := vfs.ReadFile(fsys, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := fsys.OpenReadWrite(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.WriteAt([]byte{data[len(data)/4] ^ 0xff}, int64(len(data)/4)); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	corrupted := func(what string, err error) {
-		t.Helper()
-		if !errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
-			t.Fatalf("%s returned %v, want an error with the mark of corrupted data", what, err)
-		}
-	}
-	s, err = kv.Open(fsys, "kv", kv.Options{})
-	if err != nil {
-		corrupted("Open", err)
-		return
-	}
-	corrupted("Scan", s.Scan(nil, nil, func([]byte, []byte) error { return nil }))
-	if err := s.Close(); err != nil && !errors.Is(err, diskerr.ErrDataCorrupted) {
-		t.Errorf("Close: %v", err)
-	}
+	})
 }

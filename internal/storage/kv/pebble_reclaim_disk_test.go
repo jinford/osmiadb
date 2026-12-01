@@ -78,7 +78,7 @@ func TestTheHoldComesAfterPebbleDeletedTheOldFiles(t *testing.T) {
 			}
 			return nil
 		})
-		s := open(t, fsys)
+		s := open(t, kv.Open, fsys)
 		// The cleanups run in the reverse order of their registration, so
 		// the hold ends before the Close of the Store, which waits for the
 		// goroutine.

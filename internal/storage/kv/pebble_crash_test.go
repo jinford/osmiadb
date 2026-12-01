@@ -288,5 +288,5 @@ func TestContractAFailedWriteKeepsWhatAFlushMadeDurable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Crash: %v", err)
 	}
-	h.check(t, open(t, disk), 10, "after the failed write and a crash")
+	h.check(t, open(t, kv.Open, disk), 10, "after the failed write and a crash")
 }
