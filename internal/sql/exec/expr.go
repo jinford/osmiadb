@@ -163,6 +163,8 @@ func (r *run) compile(e syntax.Expr, sc *scope) (*expr, error) {
 		return r.compileBinary(e, sc)
 	case *syntax.Chain:
 		return r.compileChain(e, sc)
+	case *syntax.Fold:
+		return r.compileFold(e, sc)
 	case *syntax.TypedLiteral:
 		return nil, notBuilt("this server does not build the literals of the types other than INT64, STRING, and BOOL")
 	case *syntax.Call:
@@ -175,7 +177,7 @@ func (r *run) compile(e syntax.Expr, sc *scope) (*expr, error) {
 		return nil, notBuilt("this server does not run CAST")
 	case *syntax.Exists, *syntax.Subquery:
 		return nil, notBuilt("this server does not run subqueries")
-	case *syntax.ArrayLit, *syntax.Index:
+	case *syntax.ArrayLit:
 		return nil, notBuilt("this server does not build arrays")
 	}
 	return nil, notBuilt(fmt.Sprintf("this server does not run the expression %T", e))
@@ -294,11 +296,16 @@ var binaryNames = map[syntax.BinaryOp]string{
 	syntax.OpGe:  ">=",
 }
 
-// compileBinary checks the binary operator e.
+// notBuiltBinary is the message of UNIMPLEMENTED for a binary operator that
+// the executor does not run.
+const notBuiltBinary = "this server runs only the binary operators +, -, =, !=, <, <=, >, and >="
+
+// compileBinary checks the comparison e.
 func (r *run) compileBinary(e *syntax.Binary, sc *scope) (*expr, error) {
 	name, ok := binaryNames[e.Op]
-	if !ok {
-		return nil, notBuilt("this server runs only the binary operators +, -, =, !=, <, <=, >, and >=")
+	test := comparisons[e.Op]
+	if !ok || test == nil {
+		return nil, notBuilt(notBuiltBinary)
 	}
 	l, err := r.compile(e.L, sc)
 	if err != nil {
@@ -308,39 +315,11 @@ func (r *run) compileBinary(e *syntax.Binary, sc *scope) (*expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	operand, ok := commonKind(l.typ, rt.typ)
-	if !ok {
+	if _, ok := commonKind(l.typ, rt.typ); !ok {
 		return nil, mismatch(e.At, fmt.Sprintf("the operator %s has the operands of the types %s and %s", name, l.typ, rt.typ))
 	}
-	nullable := l.typ.nullable || rt.typ.nullable || l.typ.isNull() || rt.typ.isNull()
-	var kind types.Kind
-	var op func(a, b types.Value) (types.Value, error)
-	if e.Op == syntax.OpAdd || e.Op == syntax.OpSub {
-		if operand != 0 && operand != types.Int64 {
-			return nil, mismatch(e.At, fmt.Sprintf("the operator %s takes INT64, and its operands have the type %s", name, operand))
-		}
-		kind = types.Int64
-		sub := e.Op == syntax.OpSub
-		op = func(a, b types.Value) (types.Value, error) {
-			x, y := a.AsInt64(), b.AsInt64()
-			if sub {
-				if (y > 0 && x < math.MinInt64+y) || (y < 0 && x > math.MaxInt64+y) {
-					return types.Value{}, outOfRange(e.At, name)
-				}
-				return types.Int64Value(x - y), nil
-			}
-			if (y > 0 && x > math.MaxInt64-y) || (y < 0 && x < math.MinInt64-y) {
-				return types.Value{}, outOfRange(e.At, name)
-			}
-			return types.Int64Value(x + y), nil
-		}
-	} else {
-		kind = types.Bool
-		test := comparisons[e.Op]
-		op = func(a, b types.Value) (types.Value, error) { return types.BoolValue(test(compare(a, b))), nil }
-	}
 	return &expr{
-		typ: exprType{kind: kind, nullable: nullable},
+		typ: exprType{kind: types.Bool, nullable: l.typ.nullable || rt.typ.nullable || l.typ.isNull() || rt.typ.isNull()},
 		eval: func(row []types.Value) (types.Value, error) {
 			a, err := l.eval(row)
 			if err != nil {
@@ -353,11 +332,100 @@ func (r *run) compileBinary(e *syntax.Binary, sc *scope) (*expr, error) {
 			if a.IsNull() || b.IsNull() {
 				return types.Null(), nil
 			}
-			return op(a, b)
+			return types.BoolValue(test(compare(a, b))), nil
 		},
 		column:   -1,
 		constant: l.constant && rt.constant,
 	}, nil
+}
+
+// foldStep is a step of a Fold after the check.
+type foldStep struct {
+	at  int
+	sub bool
+	y   *expr
+}
+
+// compileFold checks a chain of operators of one level, such as a + b - c.
+// It walks the steps with a loop, and the expression that it returns
+// evaluates them with a loop, so that a long chain needs no deep stack. Each
+// step takes the value so far and its operand, as in a left-deep tree of
+// binary operators.
+func (r *run) compileFold(e *syntax.Fold, sc *scope) (*expr, error) {
+	// The last step is the outermost operator of the chain, so its error
+	// comes first.
+	for i := len(e.Steps) - 1; i >= 0; i-- {
+		switch op := e.Steps[i].Op; {
+		case op == syntax.OpIndex:
+			return nil, notBuilt("this server does not build arrays")
+		case op != syntax.OpAdd && op != syntax.OpSub:
+			return nil, notBuilt(notBuiltBinary)
+		}
+	}
+	first, err := r.compile(e.First, sc)
+	if err != nil {
+		return nil, err
+	}
+	typ, constant := first.typ, first.constant
+	steps := make([]foldStep, len(e.Steps))
+	for i, s := range e.Steps {
+		y, err := r.compile(s.Y, sc)
+		if err != nil {
+			return nil, err
+		}
+		name := binaryNames[s.Op]
+		operand, ok := commonKind(typ, y.typ)
+		if !ok {
+			return nil, mismatch(s.At, fmt.Sprintf("the operator %s has the operands of the types %s and %s", name, typ, y.typ))
+		}
+		if operand != 0 && operand != types.Int64 {
+			return nil, mismatch(s.At, fmt.Sprintf("the operator %s takes INT64, and its operands have the type %s", name, operand))
+		}
+		typ = exprType{kind: types.Int64, nullable: typ.nullable || y.typ.nullable || typ.isNull() || y.typ.isNull()}
+		constant = constant && y.constant
+		steps[i] = foldStep{at: s.At, sub: s.Op == syntax.OpSub, y: y}
+	}
+	return &expr{
+		typ: typ,
+		eval: func(row []types.Value) (types.Value, error) {
+			v, err := first.eval(row)
+			if err != nil {
+				return types.Value{}, err
+			}
+			for _, s := range steps {
+				w, err := s.y.eval(row)
+				if err != nil {
+					return types.Value{}, err
+				}
+				if v.IsNull() || w.IsNull() {
+					v = types.Null()
+					continue
+				}
+				if v, err = addInt64(v.AsInt64(), w.AsInt64(), s.sub, s.at); err != nil {
+					return types.Value{}, err
+				}
+			}
+			return v, nil
+		},
+		column:   -1,
+		constant: constant,
+	}, nil
+}
+
+// addInt64 returns x + y, or x - y when sub is true. It returns
+// VALUE_OUT_OF_RANGE for a result out of the range of INT64. at is the
+// offset of the operator.
+func addInt64(x, y int64, sub bool, at int) (types.Value, error) {
+	if sub {
+		if (y > 0 && x < math.MinInt64+y) || (y < 0 && x > math.MaxInt64+y) {
+			return types.Value{}, outOfRange(at, "-")
+		}
+		return types.Int64Value(x - y), nil
+	}
+	if (y > 0 && x > math.MaxInt64-y) || (y < 0 && x < math.MinInt64-y) {
+		return types.Value{}, outOfRange(at, "+")
+	}
+	return types.Int64Value(x + y), nil
 }
 
 // comparisons holds the test of each comparison on the result of compare.

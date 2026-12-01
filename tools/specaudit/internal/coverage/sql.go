@@ -29,7 +29,7 @@ const (
 // node that an operator without a constant makes. The keys are the names in
 // the list.
 var operatorIdents = map[string][]string{
-	"arr[i]":                 {"Index"},
+	"arr[i]":                 {"OpIndex"},
 	"->":                     {"OpJSON"},
 	"->>":                    {"OpJSONText"},
 	"単項 -":                   {"OpNeg"},
