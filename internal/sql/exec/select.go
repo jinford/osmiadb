@@ -17,91 +17,121 @@ import (
 // SIZE_LIMIT_EXCEEDED.
 const statementMemoryMaxBytes = 64 << 20
 
-// runSelect runs SELECT <items> [FROM <table> [AS <alias>]] [WHERE
-// <condition>] [ORDER BY <expression> [ASC | DESC], ...] [LIMIT <n>]
-// [OFFSET <n>]. It reads the range of the primary key that WHERE gives
-// through Scan. ORDER BY that follows the columns of the primary key from the
-// first, each in ascending order, takes the rows in the order of the scan.
-// Another ORDER BY holds the rows for which WHERE holds, and sorts them. The
-// count is the number of the rows that the statement returns.
+// runSelect runs a SELECT, and returns its rows. The count is the number of
+// the rows that the statement returns.
 func runSelect(r *run, q *syntax.Query) (Result, error) {
+	res := collected{rows: [][]types.Value{}}
+	n, err := r.selectRows(q, &res)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Count: n, HasCount: true, Columns: res.columns, Rows: res.rows}, nil
+}
+
+// collected is the Rows that keeps the columns and every row.
+type collected struct {
+	columns []Column
+	rows    [][]types.Value
+}
+
+func (c *collected) Columns(cols []Column) error {
+	c.columns = cols
+	return nil
+}
+
+func (c *collected) Row(values []types.Value) error {
+	c.rows = append(c.rows, values)
+	return nil
+}
+
+// selectRows runs SELECT <items> [FROM <table> [AS <alias>]] [WHERE
+// <condition>] [ORDER BY <expression> [ASC | DESC], ...] [LIMIT <n>]
+// [OFFSET <n>]. It passes the columns to out, and then each row of the
+// result as it makes the row, and returns the number of the rows.
+//
+// It reads the range of the primary key that WHERE gives through Scan.
+// ORDER BY that follows the columns of the primary key from the first, each
+// in ascending order, takes the rows in the order of the scan, so each row
+// goes to out before the scan reads the next. Another ORDER BY holds the
+// rows for which WHERE holds, sorts them, and then passes them to out.
+func (r *run) selectRows(q *syntax.Query, out Rows) (uint64, error) {
 	switch {
 	case len(q.With) > 0:
-		return Result{}, notBuilt("this server does not run WITH")
+		return 0, notBuilt("this server does not run WITH")
 	case len(q.Selects) != 1:
-		return Result{}, notBuilt("this server does not run UNION")
+		return 0, notBuilt("this server does not run UNION")
 	}
 	s := q.Selects[0]
 	switch {
 	case s.Distinct:
-		return Result{}, notBuilt("this server does not run DISTINCT")
+		return 0, notBuilt("this server does not run DISTINCT")
 	case len(s.GroupBy) > 0 || s.Having != nil:
-		return Result{}, notBuilt("this server does not run GROUP BY and HAVING")
+		return 0, notBuilt("this server does not run GROUP BY and HAVING")
 	case s.From != nil && len(s.From.Joins) > 0:
-		return Result{}, notBuilt("this server does not run JOIN")
+		return 0, notBuilt("this server does not run JOIN")
 	}
 	if q.Offset != nil && len(q.OrderBy) == 0 {
-		return Result{}, dberr.New(reasons.InvalidRequest, "OFFSET needs ORDER BY: without an order, the rows that OFFSET skips are not defined")
+		return 0, dberr.New(reasons.InvalidRequest, "OFFSET needs ORDER BY: without an order, the rows that OFFSET skips are not defined")
 	}
 	sc := &scope{}
 	if s.From != nil {
 		from, ok := s.From.First.(*syntax.TableName)
 		if !ok {
-			return Result{}, notBuilt("this server does not run the functions in FROM")
+			return 0, notBuilt("this server does not run the functions in FROM")
 		}
 		t, name, err := table(from.Name, r.tx.Lookup)
 		if err != nil {
-			return Result{}, err
+			return 0, err
 		}
 		sc = tableScope(t, name, from.Name, from.Alias)
 	}
 	cols, items, err := r.selectItems(s.Items, sc)
 	if err != nil {
-		return Result{}, err
+		return 0, err
 	}
 	var where *expr
 	if s.Where != nil {
 		if where, err = r.condition(s.Where, sc); err != nil {
-			return Result{}, err
+			return 0, err
 		}
 	}
 	order, err := r.orderBy(q.OrderBy, s.Items, items, sc)
 	if err != nil {
-		return Result{}, err
+		return 0, err
 	}
 	limit, err := r.count(q.Limit, "LIMIT")
 	if err != nil {
-		return Result{}, err
+		return 0, err
 	}
 	offset, err := r.count(q.Offset, "OFFSET")
 	if err != nil {
-		return Result{}, err
+		return 0, err
 	}
-	var rows [][]types.Value
+	if err := out.Columns(cols); err != nil {
+		return 0, err
+	}
+	var n uint64
+	w := &rowWindow{limit: limit, offset: offset, pass: func(row []types.Value) error {
+		values := make([]types.Value, len(items))
+		for j, x := range items {
+			v, err := x.eval(row)
+			if err != nil {
+				return err
+			}
+			values[j] = v
+		}
+		n++
+		return out.Row(values)
+	}}
 	if sc.table == nil {
 		ok, err := holds(where, nil)
-		if err != nil {
-			return Result{}, err
+		if err == nil && ok {
+			_, err = w.add(nil)
 		}
-		if ok {
-			rows = [][]types.Value{nil}
-		}
-	} else {
-		if rows, err = r.readRows(where, s.Where, sc, order, limit, offset); err != nil {
-			return Result{}, err
-		}
+		return n, err
 	}
-	rows = window(rows, limit, offset)
-	out := make([][]types.Value, len(rows))
-	for i, row := range rows {
-		out[i] = make([]types.Value, len(items))
-		for j, x := range items {
-			if out[i][j], err = x.eval(row); err != nil {
-				return Result{}, err
-			}
-		}
-	}
-	return Result{Count: uint64(len(out)), HasCount: true, Columns: cols, Rows: out}, nil
+	err = r.readRows(where, s.Where, sc, order, w)
+	return n, err
 }
 
 // selectItems checks the items of a SELECT in the scope sc, and returns the
@@ -216,29 +246,19 @@ func inKeyOrder(order []sortKey, sc *scope) bool {
 }
 
 // readRows reads the rows of the table of sc for which where holds, in the
-// order order. cond is the WHERE of the statement, or nil. limit and offset
-// are -1 when the statement does not have them.
-func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey, limit, offset int64) ([][]types.Value, error) {
+// order order, and adds them to the window w. cond is the WHERE of the
+// statement, or nil.
+func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey, w *rowWindow) error {
 	kr, err := r.chooseRange(cond, sc)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var rows [][]types.Value
 	if inKeyOrder(order, sc) {
 		// The scan gives the rows in the order. It stops after the rows that
 		// the statement returns.
-		need := int64(-1)
-		if limit >= 0 {
-			need = limit + max(offset, 0)
-		}
-		err := r.scan(kr, where, func(_ []byte, row []types.Value, _ int) (bool, error) {
-			if need == 0 {
-				return false, nil
-			}
-			rows = append(rows, row)
-			return need < 0 || int64(len(rows)) < need, nil
+		return r.scan(kr, where, func(_ []byte, row []types.Value, _ int) (bool, error) {
+			return w.add(row)
 		})
-		return rows, err
 	}
 	type held struct {
 		row  []types.Value
@@ -264,7 +284,7 @@ func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey
 		return true, nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	slices.SortStableFunc(all, func(a, b held) int {
 		for i, k := range order {
@@ -274,11 +294,13 @@ func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey
 		}
 		return 0
 	})
-	rows = make([][]types.Value, len(all))
-	for i, h := range all {
-		rows[i] = h.row
+	for _, h := range all {
+		more, err := w.add(h.row)
+		if err != nil || !more {
+			return err
+		}
 	}
-	return rows, nil
+	return nil
 }
 
 // compareSorted compares a and b for ORDER BY. NULL is after every value in
@@ -326,18 +348,32 @@ func (r *run) count(e syntax.Expr, clause string) (int64, error) {
 	return v.AsInt64(), nil
 }
 
-// window returns the rows of rows after the first offset rows, and at most
-// limit of them. limit and offset are -1 when the statement does not have
-// them.
-func window(rows [][]types.Value, limit, offset int64) [][]types.Value {
-	if offset > 0 {
-		if offset >= int64(len(rows)) {
-			return nil
-		}
-		rows = rows[offset:]
+// rowWindow passes to pass the rows after the first offset rows, and at most
+// limit of them, in the order of the calls of add. limit and offset are -1
+// when the statement does not have them.
+type rowWindow struct {
+	limit, offset int64
+	pass          func(row []types.Value) error
+}
+
+// full reports whether the window takes no more row.
+func (w *rowWindow) full() bool { return w.limit == 0 }
+
+// add passes row to pass when row is in the window. It reports whether a
+// later row can still be in the window.
+func (w *rowWindow) add(row []types.Value) (bool, error) {
+	switch {
+	case w.full():
+		return false, nil
+	case w.offset > 0:
+		w.offset--
+		return true, nil
 	}
-	if limit >= 0 && limit < int64(len(rows)) {
-		rows = rows[:limit]
+	if err := w.pass(row); err != nil {
+		return false, err
 	}
-	return rows
+	if w.limit > 0 {
+		w.limit--
+	}
+	return !w.full(), nil
 }
