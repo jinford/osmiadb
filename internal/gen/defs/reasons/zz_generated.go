@@ -75,12 +75,13 @@ var (
 	TxTooLarge            = Error{29} // TX_TOO_LARGE
 	SnapshotExpired       = Error{30} // SNAPSHOT_EXPIRED
 	SizeLimitExceeded     = Error{31} // SIZE_LIMIT_EXCEEDED
-	DeadlineExceeded      = Error{32} // no reason, DEADLINE_EXCEEDED
-	Cancelled             = Error{33} // no reason, CANCELLED
-	PermissionDenied      = Error{34} // no reason, PERMISSION_DENIED
-	Unauthenticated       = Error{35} // no reason, UNAUTHENTICATED
-	Unimplemented         = Error{36} // no reason, UNIMPLEMENTED
-	Internal              = Error{37} // no reason, INTERNAL
+	ServerBusy            = Error{32} // SERVER_BUSY
+	DeadlineExceeded      = Error{33} // no reason, DEADLINE_EXCEEDED
+	Cancelled             = Error{34} // no reason, CANCELLED
+	PermissionDenied      = Error{35} // no reason, PERMISSION_DENIED
+	Unauthenticated       = Error{36} // no reason, UNAUTHENTICATED
+	Unimplemented         = Error{37} // no reason, UNIMPLEMENTED
+	Internal              = Error{38} // no reason, INTERNAL
 )
 
 // The fields of the metadata, in the order of the list.
@@ -245,6 +246,11 @@ var errorTable = [...]errorEntry{
 		metadata: []MetadataField{MetadataLimit},
 	},
 	{
+		reason:   "SERVER_BUSY",
+		code:     8, // RESOURCE_EXHAUSTED
+		metadata: []MetadataField{MetadataLimit},
+	},
+	{
 		reason: "",
 		code:   4, // DEADLINE_EXCEEDED
 	},
@@ -288,7 +294,7 @@ var fieldTable = [...]fieldEntry{
 	{name: "constraint"},
 	{name: "column"},
 	{name: "leaderAddress"},
-	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "writes", "read_record"}},
+	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "writes", "read_record", "transactions_in_progress"}},
 	{name: "jobId"},
 	{name: "sqlOffset"},
 }

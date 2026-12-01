@@ -12,7 +12,7 @@ OsmiaDB の公式 SDK（パッケージ名 `osmiadb`）は、対応するすべ�
 ## 自動やり直しと冪等性
 
 * 利用者が `idempotency_key` を指定していない書き込みトランザクション（`ExecuteTx` と `Transaction`）には、SDK が自動で一意な `idempotency_key` を付与する（[冪等キー](transactions.ja.md#冪等キーidempotency_key)）。
-* エラーごとのやり直し要否は[エラー](api.ja.md#エラー)の表に従う（`ABORTED` と `UNAVAILABLE`、および `idempotency_key` が付いているときの `UNKNOWN` と `DEADLINE_EXCEEDED`）。
+* エラーごとのやり直し要否は[エラー](api.ja.md#エラー)の表に従う（`ABORTED` と `UNAVAILABLE` と `SERVER_BUSY`、および `idempotency_key` が付いているときの `UNKNOWN` と `DEADLINE_EXCEEDED`）。
 * gRPC コードと `reason` の組がエラーの表にない場合は、gRPC コードだけでやり直しを決める。`ABORTED` と `UNAVAILABLE` は、やり直す。`UNKNOWN` と `DEADLINE_EXCEEDED` は、`idempotency_key` が付いているときだけやり直す。他のコードは、やり直さない。例は、`ErrorInfo` のないエラー、SDK が知らない `reason`、表と違う gRPC コードで届いた `reason` である。
 * `Query` は、最初の行をアプリに渡す前にだけ、やり直す。行を渡した後のエラーは、やり直さずにアプリに返す。やり直すと別のスナップショットを読むので、アプリが同じ行を 2 回受け取ったり、2 つのスナップショットの行が混ざったりするためである。やり直しのために結果をすべてメモリに持つことは、しない。結果の大きさには上限がないためである（[`Query` の結果](api.ja.md#query-の結果)）。
 * やり直しにはゆらぎ付きの指数バックオフを用い、呼び出し元のコンテキストやタイムアウト期限を尊重して打ち切る。

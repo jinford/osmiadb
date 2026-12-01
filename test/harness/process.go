@@ -353,7 +353,7 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 			}
 		}
 		if life.Flip != nil {
-			if err := flipFrame(dataDir, frames, *life.Flip); err != nil {
+			if _, err := flipFrame(dataDir, frames, *life.Flip); err != nil {
 				return fmt.Errorf("change a bit of a committed WAL frame before life %d: %w", i, err)
 			}
 		}
@@ -502,11 +502,32 @@ func stopScenes(life Life) []string {
 // sectorSize is the unit that a disk writes whole.
 const sectorSize = 512
 
-// flipFrame changes one bit of a frame in frames, in the data directory dir,
-// as f picks it. frames are the frames that the first life wrote, in order.
-func flipFrame(dir string, frames []frameWrite, f Flip) error {
+// bitChange is a change of one bit of a file.
+type bitChange struct {
+	path string
+	off  int64
+	bit  byte
+}
+
+// undo changes the bit back.
+func (c bitChange) undo() error {
+	data, err := os.ReadFile(c.path)
+	if err != nil {
+		return err
+	}
+	if c.off >= int64(len(data)) {
+		return fmt.Errorf("the file %s has %d bytes, and the changed bit is in byte %d", c.path, len(data), c.off)
+	}
+	data[c.off] ^= c.bit
+	return os.WriteFile(c.path, data, 0o600)
+}
+
+// flipFrame changes one bit of a frame in frames, in the directory dir of
+// the WAL, as f picks it, and returns the change. frames are the frames that
+// the first life wrote, in order.
+func flipFrame(dir string, frames []frameWrite, f Flip) (bitChange, error) {
 	if len(frames) < 2 {
-		return fmt.Errorf("the first life wrote %d WAL frames, and the change of a bit needs at least 2", len(frames))
+		return bitChange{}, fmt.Errorf("the first life wrote %d WAL frames, and the change of a bit needs at least 2", len(frames))
 	}
 	r := rand.New(rand.NewPCG(f.Seed, 0))
 	fr := frames[len(frames)-1]
@@ -516,28 +537,33 @@ func flipFrame(dir string, frames []frameWrite, f Flip) error {
 	path := filepath.Join(dir, fr.File)
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return bitChange{}, err
 	}
 	end := fr.Off + fr.Len
 	switch {
 	case end > int64(len(data)):
-		return fmt.Errorf("the frame at offset %d of %s has %d bytes, and the segment has %d bytes", fr.Off, fr.File, fr.Len, len(data))
+		return bitChange{}, fmt.Errorf("the frame at offset %d of %s has %d bytes, and the segment has %d bytes", fr.Off, fr.File, fr.Len, len(data))
 	case f.Last && end != int64(len(data)):
-		return fmt.Errorf("the last frame of %s ends at offset %d, and the segment has %d bytes", fr.File, end, len(data))
+		return bitChange{}, fmt.Errorf("the last frame of %s ends at offset %d, and the segment has %d bytes", fr.File, end, len(data))
 	}
 	// A change of a bit can make a byte zero. In the last frame, a crash
 	// then explains a frame that ends in zeros, or that has a sector of
-	// zeros, so the harness picks another change.
+	// zeros, so the harness picks another change. A crash also explains a
+	// last frame whose last byte is zero, so then only a change of that
+	// byte can make a frame that a crash cannot explain.
 	for range 64 {
 		i := fr.Off + r.Int64N(fr.Len)
+		if f.Last && data[end-1] == 0 {
+			i = end - 1
+		}
 		bit := byte(1) << r.IntN(8)
 		data[i] ^= bit
 		if !f.Last || !crashExplains(data[fr.Off:end], fr.Off) {
-			return os.WriteFile(path, data, 0o600)
+			return bitChange{path: path, off: i, bit: bit}, os.WriteFile(path, data, 0o600)
 		}
 		data[i] ^= bit
 	}
-	return fmt.Errorf("found no change of a bit of the last frame of %s that a crash cannot explain", fr.File)
+	return bitChange{}, fmt.Errorf("found no change of a bit of the last frame of %s that a crash cannot explain", fr.File)
 }
 
 // crashExplains reports whether a crash can explain the last frame of a

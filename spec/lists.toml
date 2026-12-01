@@ -161,6 +161,11 @@ name = 'SIZE_LIMIT_EXCEEDED'
 milestone = 3
 
 [[item]]
+kind = 'reason'
+name = 'SERVER_BUSY'
+milestone = 3
+
+[[item]]
 kind = 'grpc_code'
 name = 'DEADLINE_EXCEEDED'
 milestone = 1
@@ -338,6 +343,11 @@ milestone = 3
 [[item]]
 kind = 'metadata_value'
 name = 'limit=read_record'
+milestone = 3
+
+[[item]]
+kind = 'metadata_value'
+name = 'limit=transactions_in_progress'
 milestone = 3
 
 [[item]]
@@ -592,8 +602,18 @@ milestone = 3
 
 [[item]]
 kind = 'metric'
+name = 'osmia_tx_history_bytes'
+milestone = 3
+
+[[item]]
+kind = 'metric'
+name = 'osmia_tx_history_limit_conflicts_total'
+milestone = 3
+
+[[item]]
+kind = 'metric'
 name = 'osmia_queries_active'
-milestone = 14
+milestone = 3
 
 [[item]]
 kind = 'metric'
@@ -604,6 +624,11 @@ milestone = 3
 kind = 'metric'
 name = 'osmia_jobs_active'
 milestone = 21
+
+[[item]]
+kind = 'metric'
+name = 'osmia_deleted_ranges_waiting'
+milestone = 3
 
 [[item]]
 kind = 'metric'
@@ -2807,6 +2832,11 @@ milestone = 3
 
 [[item]]
 kind = 'limit'
+name = 'コミットした書き込みの履歴'
+milestone = 3
+
+[[item]]
+kind = 'limit'
 name = 'リクエスト（Query を含む）と応答（Query を除く）'
 milestone = 3
 
@@ -2832,7 +2862,17 @@ milestone = 3
 
 [[item]]
 kind = 'limit'
+name = '実行中のトランザクションと Query'
+milestone = 3
+
+[[item]]
+kind = 'limit'
 name = 'Query の結果'
+milestone = 3
+
+[[item]]
+kind = 'limit'
+name = 'コンパクションを待つ、消した範囲'
 milestone = 3
 
 [[item]]

@@ -24,6 +24,18 @@ const faultBatchHold = "batch_hold"
 // function that sends a request on the control connection.
 func startControlledIn(t *testing.T, cf configuration) (*osmiaServer, func(req string)) {
 	t.Helper()
+	s, ask := startAskedIn(t, cf)
+	return s, func(req string) {
+		t.Helper()
+		ask(req)
+	}
+}
+
+// startAskedIn starts the test-only osmia binary as startControlledIn does.
+// Its function that sends a request on the control connection also returns
+// the response.
+func startAskedIn(t *testing.T, cf configuration) (*osmiaServer, func(req string) map[string]any) {
+	t.Helper()
 	args := []string{"--listen", listenAnyPort}
 	switch cf {
 	case configInMemory:
@@ -33,9 +45,9 @@ func startControlledIn(t *testing.T, cf configuration) (*osmiaServer, func(req s
 	case configHighAvailability:
 		t.Fatalf("startControlledIn has no server for the configuration %q", cf)
 	}
-	p, control := startControlled(t, args)
-	control(`{"op":"resume"}`)
-	return awaitServer(t, p), control
+	p, ask := startAsked(t, args)
+	ask(`{"op":"resume"}`)
+	return awaitServer(t, p), ask
 }
 
 // heldBatch runs batch a, holds it at the hold point, runs the function

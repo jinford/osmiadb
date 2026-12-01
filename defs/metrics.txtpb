@@ -103,6 +103,19 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
+  name: "osmia_tx_history_bytes"
+  type: METRIC_TYPE_GAUGE
+  description: "The size of the history of the committed writes that the leader keeps to check conflicts, counted as its limit counts it"
+  nodes: METRIC_NODES_LEADER
+}
+metrics {
+  name: "osmia_tx_history_limit_conflicts_total"
+  type: METRIC_TYPE_COUNTER
+  labels: "kind"
+  description: "The number of conflicts because the history of the committed writes dropped an entry at its limit. `osmia_tx_conflicts_total` also counts them"
+  nodes: METRIC_NODES_LEADER
+}
+metrics {
   name: "osmia_queries_active"
   type: METRIC_TYPE_GAUGE
   labels: "kind"
@@ -121,6 +134,12 @@ metrics {
   labels: "state"
   description: "The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs)"
   nodes: METRIC_NODES_LEADER
+}
+metrics {
+  name: "osmia_deleted_ranges_waiting"
+  type: METRIC_TYPE_GAUGE
+  description: "The number of the deleted key ranges of the Table / State layer that wait for their compaction, because a snapshot from before the delete is open"
+  nodes: METRIC_NODES_ALL
 }
 metrics {
   name: "osmia_table_rows"
