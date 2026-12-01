@@ -1399,6 +1399,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '8902a38eeec6'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestASnapshotStaysInTheMemoryOfTheLeader']
 text = 'スナップショットは、リーダーのメモリにだけある。ディスクに書かず、他のノードにも伝えない。'
 
 [[item]]
@@ -1462,6 +1463,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = 'f80a275775cc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreUsesNoExcise']
 text = 'ストレージは、ストレージのスナップショットが読むものを変える操作を使わない。例は、Pebble の excise と、excise を伴う ingest である。'
 
 [[item]]
@@ -7843,6 +7845,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'e7500419b5b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAnHTTPJSONBodyOverItsLimitFailsBeforeItIsDecoded']
 text = 'HTTP/JSON のリクエストの本文は、256 MiB まで読む。それより長い本文は、Protobuf のメッセージに変換する前に、`SIZE_LIMIT_EXCEEDED`（`limit` は `request`）とする。変換には JSON の本文全体をメモリに持つ必要があり、JSON は同じメッセージの Protobuf の約 4 倍の大きさになりうるためである。'
 
 [[item]]
@@ -14680,6 +14683,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果', '`assert`']
 kind = 'list_item'
 hash = 'bb252d22710f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAssertOnAStatementThatFailsGivesTheErrorOfTheStatement']
 text = 'この判定は、文を実行した後に、文の結果で行う。そのため、文そのものが失敗した場合は、文のエラーを返す。件数を持つかどうかを文の結果で決めれば、文の種類から決める規則を別に持たなくてよいためである。'
 
 [[item]]
@@ -19193,6 +19197,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'list_item'
 hash = 'bb2e6daeb8be'
+test = ['github.com/osmiadb/osmia/test/conformance.TestANestedTypeThatTheDBDoesNotHaveIsASyntaxError']
 text = '`Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))` は作れない。これらの型を書いた文は、エラー（`SQL_SYNTAX`）とする。DB が持たない型であり、文法にないためである（エラー）。'
 
 [[item]]

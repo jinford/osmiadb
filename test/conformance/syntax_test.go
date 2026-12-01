@@ -96,6 +96,40 @@ func TestASyntaxErrorHasTheOffsetInTheStatement(t *testing.T) {
 	})
 }
 
+// A Nullable type that holds a Nullable or an Array type, and an Array type
+// that holds a Nullable type, fail with SQL_SYNTAX. The DB has no such type,
+// and the grammar of the types has none of them. sqlOffset is the offset of
+// the type inside. A column of CREATE TABLE and the type of a CAST fail in
+// the same way, and a batch with such a statement commits none of its
+// statements.
+func TestANestedTypeThatTheDBDoesNotHaveIsASyntaxError(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			for _, typ := range []string{"Nullable(Nullable(INT64))", "Nullable(Array(INT64))", "Array(Nullable(INT64))"} {
+				// inner is the offset of the type inside, in typ.
+				inner := strings.Index(typ, "(") + 1
+				create := "CREATE TABLE prices (id INT64, price " + typ + ", PRIMARY KEY (id))"
+				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": strconv.Itoa(strings.Index(create, typ) + inner)}},
+					sqlStep("CREATE TABLE others (id INT64, PRIMARY KEY (id))"),
+					sqlStep(create))
+				cast := "SELECT CAST(NULL AS " + typ + ")"
+				if got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: cast}); !isSyntaxError(got, strings.Index(cast, typ)+inner) {
+					t.Errorf("Query of a CAST to %s = %v, want INVALID_ARGUMENT with SQL_SYNTAX and sqlOffset=%d", typ, got, strings.Index(cast, typ)+inner)
+				}
+			}
+			for _, table := range []string{"prices", "others"} {
+				got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM " + table})
+				checkFailure(t, "Query of "+table+" after the batches with a nested type", got, missingTable(table))
+			}
+		},
+	})
+}
+
 // paddedSelect returns a statement of n bytes that reads the table accounts:
 // the SQL, and spaces after it.
 func paddedSelect(n int) string {
