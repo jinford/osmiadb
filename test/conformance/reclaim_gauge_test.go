@@ -9,6 +9,10 @@ import (
 // for their compaction.
 const deletedRangesLimit = 1024
 
+// deletedRangesLimitName is the name of the limit of the deleted ranges
+// that wait for their compaction.
+const deletedRangesLimitName = "コンパクションを待つ、消した範囲"
+
 // gaugeTables is the number of the tables that the test of the gauge creates.
 // Their drops delete more ranges than the limit.
 const gaugeTables = 300
@@ -66,12 +70,16 @@ func TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit(t *testing.T) {
 				if n := deletedRangesWaiting(t, s); n != float64(atLimit*perDrop) {
 					t.Errorf("after %d drops of %d ranges, osmia_deleted_ranges_waiting = %v, want %d", atLimit, perDrop, n, atLimit*perDrop)
 				}
+				t.Logf("covers limit/at " + deletedRangesLimitName)
 				for i := atLimit; i < gaugeTables; i++ {
 					cl.batch(t, sqlStep(fmt.Sprintf("DROP TABLE g%d", i)))
 				}
 				if n := deletedRangesWaiting(t, s); n != deletedRangesLimit {
 					t.Errorf("after %d drops of %d ranges, past the limit, osmia_deleted_ranges_waiting = %v, want the limit %d", gaugeTables, perDrop, n, deletedRangesLimit)
 				}
+				// Past the limit, each drop commits, and its ranges join the
+				// last range that waits.
+				t.Logf("covers limit/over " + deletedRangesLimitName)
 				// The hold follows the compaction of every range that waits,
 				// which begins when the held batch ends.
 				control(`{"op":"fault","kind":"disk","name":"` + faultReclaimHold + `","on":true}`)
