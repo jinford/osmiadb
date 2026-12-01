@@ -20,33 +20,47 @@ const (
 	opQueryC
 	opDuplicateD
 	opQueryMissing
+	opTransferE
+	opDeleteF
+	opRangeQuery
 )
 
 // scriptRequests are requests that one worker sends one after the other, so
 // that the history and the commits are the same in each run.
 func scriptRequests() []txOp {
-	row := func(k int64, w string, b Value) []Value { return []Value{Int64Value(k), StringValue(w), b} }
+	row := func(k int64, w string, b Value) []Value {
+		return []Value{Int64Value(k), StringValue(w), b, Int64Value(startAmount)}
+	}
 	batch := func(steps ...Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
 	marker := func(m int64) Step {
 		return Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
 	}
 	insert := func(table string, rows ...[]Value) Step {
-		s := Step{SQL: "INSERT INTO " + table + " (k, w, b) VALUES " + strings.TrimSuffix(strings.Repeat("(?, ?, ?), ", len(rows)), ", ")}
+		s := Step{SQL: "INSERT INTO " + table + " " + insertColumns + " VALUES " + strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?), ", len(rows)), ", ")}
 		for _, r := range rows {
 			s.Params = append(s.Params, r...)
 		}
 		return s
 	}
-	query := func(table string) txOp { return txOp{method: MethodQuery, steps: []Step{selectAll(table)}} }
+	keys := func(lo, hi int64) Step {
+		return Step{SQL: "SELECT * FROM t0 WHERE k >= ? AND k < ?", Params: []Value{Int64Value(lo), Int64Value(hi)}}
+	}
+	move := func(sign string, amount, k int64) Step {
+		return Step{SQL: "UPDATE t0 SET n = n " + sign + " ?, w = ? WHERE k = ?", Params: []Value{Int64Value(amount), StringValue("e"), Int64Value(k)}}
+	}
+	query := func(s Step) txOp { return txOp{method: MethodQuery, steps: []Step{s}} }
 	return []txOp{
 		opSetup:           batch(Step{SQL: createMarkerTable}, Step{SQL: createData("t0", false)}, marker(1)),
 		opInsertA:         batch(insert("t0", row(1, "a", NullValue()), row(2, "a", BoolValue(true))), marker(2)),
-		opQueryAfterA:     query("t0"),
-		opReadThenInsertB: batch(selectAll("t0"), insert("t0", row(3, "b", BoolValue(false))), marker(3)),
+		opQueryAfterA:     query(selectAll("t0")),
+		opReadThenInsertB: batch(keys(2, 10), insert("t0", row(3, "b", BoolValue(false))), marker(3)),
 		opCreateC:         batch(Step{SQL: createData("t1", true)}, insert("t1", row(1, "c", NullValue())), marker(4)),
-		opQueryC:          query("t1"),
+		opQueryC:          query(selectAll("t1")),
 		opDuplicateD:      batch(insert("t0", row(1, "d", NullValue())), marker(5)),
-		opQueryMissing:    query("t2"),
+		opQueryMissing:    query(selectAll("t2")),
+		opTransferE:       batch(move("-", 7, 1), move("+", 7, 2), marker(6)),
+		opDeleteF:         batch(Step{SQL: "DELETE FROM t0 WHERE k = ?", Params: []Value{Int64Value(3)}}, marker(7)),
+		opRangeQuery:      query(keys(2, 10)),
 	}
 }
 
@@ -70,7 +84,7 @@ func scriptRun(t *testing.T) ([]Op, []Commit) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail}
+	want := []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK}
 	for i, op := range ops {
 		if op.Outcome != want[i] {
 			t.Fatalf("operation %d of the script ended with %s (%s), want %s", i, op.Outcome, op.Error, want[i])
@@ -299,4 +313,69 @@ func TestCheckTransactionsReportsAnInternalError(t *testing.T) {
 	ops = slices.Clone(ops)
 	ops[opDuplicateD].Outcome, ops[opDuplicateD].Code, ops[opDuplicateD].Reason = Unknown, codeInternal, ""
 	checkReports(t, ops, commits, "", "operation 6 got an error with the code INTERNAL")
+}
+
+func TestCheckTransactionsReportsAWriteOfAnotherValue(t *testing.T) {
+	ops, commits := scriptRun(t)
+	commits = slices.Clone(commits)
+	t0 := rowSpanOf(t, commits, "t0")
+	// The entry of E writes the row of key 1 with the value that A wrote, as
+	// a transfer that read an old state does.
+	a := effectsOf(t, commits[commitOf(t, commits, 2)])
+	first := a[slices.IndexFunc(a, func(eff statemachine.Effect) bool {
+		p, ok := eff.(statemachine.TablePut)
+		return ok && t0.Contains(p.Key)
+	})].(statemachine.TablePut)
+	e := commitOf(t, commits, 6)
+	commits[e] = editEntry(t, commits[e], func(effects []statemachine.Effect) []statemachine.Effect {
+		for i, eff := range effects {
+			if p, ok := eff.(statemachine.TablePut); ok && string(p.Key) == string(first.Key) {
+				effects[i] = first
+			}
+		}
+		return effects
+	})
+	checkReports(t, ops, commits, "TX-3", "operation 8", "writes the row", "on the state before the entry")
+}
+
+func TestCheckTransactionsReportsAStatementThatFailsBeforeItsEntry(t *testing.T) {
+	ops, commits := scriptRun(t)
+	ops = slices.Clone(ops)
+	e := ops[opTransferE]
+	req := *e.Request
+	req.Steps = slices.Clone(req.Steps)
+	req.Steps[0].SQL = strings.Replace(req.Steps[0].SQL, "t0", "t9", 1)
+	e.Request = &req
+	ops[opTransferE] = e
+	checkReports(t, ops, commits, "TX-3", "operation 8", "statement 0, which fails on the state before the entry")
+}
+
+func TestCheckTransactionsReportsADeleteThatTheEntryLacks(t *testing.T) {
+	ops, commits := scriptRun(t)
+	commits = slices.Clone(commits)
+	f := commitOf(t, commits, 7)
+	commits[f] = editEntry(t, commits[f], func(effects []statemachine.Effect) []statemachine.Effect {
+		return slices.DeleteFunc(effects, func(eff statemachine.Effect) bool {
+			_, ok := eff.(statemachine.TableDelete)
+			return ok
+		})
+	})
+	checkReports(t, ops, commits, "TX-2", "operation 9", "does not delete the row")
+}
+
+func TestCheckTransactionsReportsARangeReadOfAnOldState(t *testing.T) {
+	ops, commits := scriptRun(t)
+	ops = slices.Clone(ops)
+	q := ops[opRangeQuery]
+	res := q.Response.Results[0]
+	if len(res.Rows) != 1 {
+		t.Fatalf("the range query of the script got %d rows, want 1", len(res.Rows))
+	}
+	// The row of key 2 before the transfer E.
+	old := slices.Clone(res.Rows[0])
+	old[1], old[3] = StringValue("a"), Int64Value(startAmount)
+	res.Rows = [][]Value{old}
+	q.Response = &Response{Results: []StepResult{res}}
+	ops[opRangeQuery] = q
+	checkReports(t, ops, commits, "TX-4", "operation 10 see the state at LSN", "operation 9 succeeded before operation 10 started")
 }

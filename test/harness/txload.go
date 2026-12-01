@@ -29,13 +29,18 @@ import (
 // entry.
 //
 // The data of the load is in the tables of txLoad.tables, which all have the
-// columns of dataColumns. The load sends these requests:
+// columns of dataColumns. Most writes are on a few hot keys, which the
+// workers contend for. The load sends these requests:
 //
-//   - a batch that inserts rows; some of their keys are a few hot keys that
-//     the workers contend for, and the others are keys of the batch alone,
-//   - a batch that reads whole tables, with or without a marker,
-//   - a batch that reads whole tables, and then inserts rows,
-//   - a Query that reads a whole table,
+//   - a batch that writes rows: it inserts rows, at hot keys and at keys of
+//     the batch alone; or it moves an amount of n from one row to another;
+//     or it adds an amount, which can be negative, to n of a row; or it
+//     deletes a row. The setup inserts a row at each hot key of the tables
+//     that it creates,
+//   - a batch that reads a whole table, or a range of its keys, with or
+//     without a marker,
+//   - a batch that reads, and then writes rows,
+//   - a Query that reads a whole table, or a range of its keys,
 //   - a batch that creates a table, sometimes with IF NOT EXISTS, and
 //     sometimes inserts rows into it. The tables that the setup does not
 //     create are created this way, while other batches write to them.
@@ -47,9 +52,19 @@ const markerTable = "marker"
 const createMarkerTable = "CREATE TABLE " + markerTable + " (id INT64, PRIMARY KEY (id))"
 
 // dataColumns are the columns of each table of the data of the load: the
-// key, the marker of the batch that wrote the row, and a value that can be
-// NULL.
-const dataColumns = "(k INT64, w STRING, b Nullable(BOOL), PRIMARY KEY (k))"
+// key, the marker of the batch that wrote the row last, a value that can be
+// NULL, and an amount that the batches move between the rows.
+const dataColumns = "(k INT64, w STRING, b Nullable(BOOL), n INT64, PRIMARY KEY (k))"
+
+// insertColumns are the columns that an insert of the load writes, and
+// insertParams their number.
+const (
+	insertColumns = "(k, w, b, n)"
+	insertParams  = 4
+)
+
+// startAmount is the amount n of a new row.
+const startAmount = 100
 
 // uniqueKeys is the first key of the rows that only one batch writes. The
 // keys below it are the hot keys.
@@ -108,7 +123,7 @@ func newTxLoad(seed Seed) txLoad {
 	l := txLoad{tables: p.tables}
 	setup := []Step{{SQL: createMarkerTable}}
 	for _, name := range p.tables[:created] {
-		setup = append(setup, Step{SQL: createData(name, false)})
+		setup = append(setup, Step{SQL: createData(name, false)}, p.hotRows(name))
 	}
 	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
 	for w := range workers {
@@ -145,18 +160,18 @@ func selectAll(name string) Step { return Step{SQL: "SELECT * FROM " + name} }
 func (p *planner) next(rng *rand.Rand, created int) txOp {
 	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
 	switch k := rng.IntN(100); {
-	case k < 35:
-		return batch(p.inserts(rng, nil))
-	case k < 55:
+	case k < 50:
+		return batch(p.marked(p.writes(rng)))
+	case k < 62:
 		reads := p.reads(rng)
 		if rng.IntN(4) == 0 {
 			return batch(reads)
 		}
 		return batch(p.marked(reads))
-	case k < 70:
-		return batch(p.inserts(rng, p.reads(rng)))
+	case k < 72:
+		return batch(p.marked(append(p.reads(rng), p.writes(rng)...)))
 	case k < 90:
-		return txOp{method: MethodQuery, steps: []Step{selectAll(p.tables[rng.IntN(len(p.tables))])}}
+		return txOp{method: MethodQuery, steps: []Step{p.read(rng)}}
 	}
 	// A table that the setup does not create, or the last table that it
 	// creates, so that some of the creates find the name taken.
@@ -168,26 +183,78 @@ func (p *planner) next(rng *rand.Rand, created int) txOp {
 	return batch(p.marked(steps))
 }
 
-// reads returns one or two statements that read whole tables.
+// table returns a table of the data.
+func (p *planner) table(rng *rand.Rand) string { return p.tables[rng.IntN(len(p.tables))] }
+
+// hotKey returns a hot key.
+func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.IntN(p.hot))) }
+
+// writer returns the value of the column w that the next batch writes.
+func (p *planner) writer() Value { return StringValue(fmt.Sprintf("m%d", p.markers+1)) }
+
+// reads returns one or two statements that read.
 func (p *planner) reads(rng *rand.Rand) []Step {
-	steps := []Step{selectAll(p.tables[rng.IntN(len(p.tables))])}
+	steps := []Step{p.read(rng)}
 	if rng.IntN(3) == 0 {
-		steps = append(steps, selectAll(p.tables[rng.IntN(len(p.tables))]))
+		steps = append(steps, p.read(rng))
 	}
 	return steps
 }
 
-// inserts returns before, then one or two statements that insert rows into
-// tables of the data, and the insert of the marker.
-func (p *planner) inserts(rng *rand.Rand, before []Step) []Step {
-	steps := before
-	row := 0
-	for range 1 + rng.IntN(2) {
-		s := p.insert(rng, p.tables[rng.IntN(len(p.tables))], row)
-		row += len(s.Params) / 3
-		steps = append(steps, s)
+// read returns a statement that reads a whole table, or a range of the keys
+// of a table: of the hot keys, or of the keys of the batches alone.
+func (p *planner) read(rng *rand.Rand) Step {
+	name := p.table(rng)
+	if rng.IntN(2) == 0 {
+		return selectAll(name)
 	}
-	return p.marked(steps)
+	lo := int64(rng.IntN(p.hot))
+	hi := lo + 1 + int64(rng.IntN(p.hot))
+	if rng.IntN(3) == 0 {
+		lo = uniqueKeys + int64(rng.IntN(int(p.markers+1)*rowsPerBatch))
+		hi = lo + 4*rowsPerBatch
+	}
+	return Step{SQL: "SELECT * FROM " + name + " WHERE k >= ? AND k < ?", Params: []Value{Int64Value(lo), Int64Value(hi)}}
+}
+
+// writes returns statements that write rows: one or two inserts, a move of
+// an amount from one hot row to another, an addition to the amount of a hot
+// row, or a delete of a hot row.
+func (p *planner) writes(rng *rand.Rand) []Step {
+	name := p.table(rng)
+	switch k := rng.IntN(100); {
+	case k < 50:
+		var steps []Step
+		row := 0
+		for range 1 + rng.IntN(2) {
+			s := p.insert(rng, p.table(rng), row)
+			row += len(s.Params) / insertParams
+			steps = append(steps, s)
+		}
+		return steps
+	case k < 75:
+		amount := Int64Value(int64(1 + rng.IntN(10)))
+		return []Step{
+			{SQL: "UPDATE " + name + " SET n = n - ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}},
+			{SQL: "UPDATE " + name + " SET n = n + ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}},
+		}
+	case k < 90:
+		amount := Int64Value(int64(rng.IntN(11) - 5))
+		return []Step{{SQL: "UPDATE " + name + " SET n = n + ?, w = ? WHERE k = ?", Params: []Value{amount, p.writer(), p.hotKey(rng)}}}
+	}
+	return []Step{{SQL: "DELETE FROM " + name + " WHERE k = ?", Params: []Value{p.hotKey(rng)}}}
+}
+
+// hotRows returns a statement that inserts a row at each hot key into the
+// table name.
+func (p *planner) hotRows(name string) Step {
+	var tuples []string
+	var params []Value
+	for k := range p.hot {
+		tuples = append(tuples, "(?, ?, ?, ?)")
+		params = append(params, Int64Value(int64(k)), p.writer(), NullValue(), Int64Value(startAmount))
+	}
+	return Step{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES " + strings.Join(tuples, ", "), Params: params}
 }
 
 // insert returns a statement that inserts one or two rows into the table
@@ -199,18 +266,18 @@ func (p *planner) insert(rng *rand.Rand, name string, row int) Step {
 	var tuples []string
 	var params []Value
 	for j := range n {
-		k := int64(uniqueKeys) + marker*rowsPerBatch + int64(row+j)
+		k := Int64Value(int64(uniqueKeys) + marker*rowsPerBatch + int64(row+j))
 		if rng.IntN(4) == 0 {
-			k = int64(rng.IntN(p.hot))
+			k = p.hotKey(rng)
 		}
 		b := NullValue()
 		if v := rng.IntN(3); v > 0 {
 			b = BoolValue(v == 1)
 		}
-		tuples = append(tuples, "(?, ?, ?)")
-		params = append(params, Int64Value(k), StringValue(fmt.Sprintf("m%d", marker)), b)
+		tuples = append(tuples, "(?, ?, ?, ?)")
+		params = append(params, k, p.writer(), b, Int64Value(startAmount))
 	}
-	return Step{SQL: "INSERT INTO " + name + " (k, w, b) VALUES " + strings.Join(tuples, ", "), Params: params}
+	return Step{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES " + strings.Join(tuples, ", "), Params: params}
 }
 
 // marked returns steps with the insert of the next marker at the end.
