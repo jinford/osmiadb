@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/osmiadb/osmia/internal/storage/kv"
@@ -29,30 +28,33 @@ type Recording struct {
 	// starts[i] is the boundary at the start of the operation i, and
 	// starts[len(ops)] is the boundary at the start of the last Close.
 	starts []int
-	// flushes are the Flushes and the Closes of the run, in their order.
+	// flushes are the Flushes, the Closes, and the steps of the run, in
+	// their order.
 	flushes []flush
 }
 
-// flush is a Flush or a Close of the Store in a run.
+// flush is a Flush, a Close, or a step of the Store in a run.
 type flush struct {
-	// start is the boundary at the start of its operation, and end is the
-	// boundary after it returned.
+	// start is the boundary at its start, and end is the boundary after it
+	// returned.
 	start, end int
-	// batches is the number of the batches that it made durable.
+	// batches is the number of the batches that are durable after it.
 	batches int
 }
 
-// Record runs the operations of Generate(o.Seed, o.Ops) on a new
-// vfs.Recording, as Run does, and returns the recording.
+// Record runs the operations of the list of o on a new vfs.Recording, as
+// Run does, and returns the recording.
 func Record(open Factory, o Options) (*Recording, error) {
-	ops := Generate(o.Seed, o.Ops)
+	ops := generate(o)
 	r := &Recording{open: open, o: o, ops: ops, rec: vfs.NewRecording(vfs.NewMem())}
+	start := 0
 	run := &runner{
-		open: open,
-		fsys: r.rec,
-		at:   func(int) { r.starts = append(r.starts, len(r.rec.Ops())) },
+		open:     open,
+		fsys:     r.rec,
+		at:       func(int) { r.starts = append(r.starts, len(r.rec.Ops())) },
+		starting: func() { start = len(r.rec.Ops()) },
 		durable: func(batches int) {
-			r.flushes = append(r.flushes, flush{start: r.starts[len(r.starts)-1], end: len(r.rec.Ops()), batches: batches})
+			r.flushes = append(r.flushes, flush{start: start, end: len(r.rec.Ops()), batches: batches})
 		},
 	}
 	if err := run.run(ops); err != nil {
@@ -72,10 +74,10 @@ func (r *Recording) Boundaries() int { return len(r.disk) + 1 }
 // with the model. The fates decide what the disk keeps of each operation
 // that was not durable at b: none of them, all of them, a random subset
 // from the seed and b, or all of them with the last write torn. The applied
-// record of the Store names a batch j. j is not before the last Flush or
-// Close that returned before b, and the keys of the Store are the state
-// after batch j. With Exact, j is the batch of that Flush or Close, or of a
-// Flush or a Close that ran at b.
+// record of the Store names a batch j. j is not before the last Flush,
+// Close, or step that returned before b, and the keys of the Store are the
+// state after batch j. With Exact, j is the batch of that Flush, Close, or
+// step, or of a Flush, a Close, or a step that ran at b.
 //
 // CheckStop is safe for concurrent use. The error of a failed check names
 // the seed, the boundary, and the fate, and lists the operations.
@@ -161,20 +163,6 @@ func (r *Recording) checkDisk(disk *vfs.Mem, durable, running int) (err error) {
 		return mismatch("the store, whose applied record names batch %d, holds %s, want the state after batch %d, %s", j, formatPairs(got), j, formatPairs(want))
 	}
 	return nil
-}
-
-// batchOf returns the number of the batch whose applied record is record,
-// or 0 for a nil record.
-func batchOf(record []byte) (int, error) {
-	if record == nil {
-		return 0, nil
-	}
-	s, ok := strings.CutPrefix(string(record), "batch ")
-	n, err := strconv.Atoi(s)
-	if !ok || err != nil || n < 1 {
-		return 0, fmt.Errorf("the applied record %s names no batch", quote(record))
-	}
-	return n, nil
 }
 
 // opAt returns the index of the operation of the list that ran at the

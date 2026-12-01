@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -26,8 +28,8 @@ type Options struct {
 	// Ops is the number of the operations of the list.
 	Ops int
 	// Exact asks that a Store that opens after a stop holds exactly the
-	// batches that the last Flush or Close made durable. A stop while a
-	// Flush or a Close runs may also leave the batches that it makes
+	// batches that the last Flush, Close, or step of a Stepper made durable.
+	// A stop while one of them runs may also leave the batches that it makes
 	// durable. Without Exact, the Store may also hold any number of the
 	// batches after the last Flush.
 	Exact bool
@@ -39,7 +41,35 @@ type Options struct {
 	// creates a file and then a marker file that names it, and syncs the
 	// directory once after both.
 	NamesInOrder bool
+	// NoRangeDeletions makes the list with no delete of a range, for a Store
+	// that refuses one.
+	NoRangeDeletions bool
 }
+
+// Stepper is a Store whose owner runs its work in steps. The runner gives
+// it OpStep, and makes it run its steps before a Flush and a Close, so that
+// each step that makes batches durable is a point of its own. With Exact, a
+// stop after a step may leave the batches that the step made durable.
+type Stepper interface {
+	// Step runs one step of the work of the Store.
+	Step() error
+	// DurableApplied returns the applied record of the last batch that is
+	// durable, or nil when none is.
+	DurableApplied() ([]byte, error)
+}
+
+// BatchWriter is a Store that takes a batch as the Writes of this package.
+// The runner gives each batch to WriteBatch in place of Write. A Store under
+// test whose batches are not a kv.Batch is a BatchWriter.
+type BatchWriter interface {
+	// WriteBatch makes the writes at once, in their order, as Write does,
+	// with the applied record.
+	WriteBatch(writes []Write, applied []byte) error
+}
+
+// stepsMax is the most steps that the runner runs to make each batch durable
+// before a Flush or a Close. A Stepper that needs more makes no progress.
+const stepsMax = 8
 
 // ErrMismatch is in the chain of the error of a check when the Store holds
 // or reads what the model does not hold.
@@ -57,7 +87,7 @@ func mismatch(format string, args ...any) error {
 // after each open and at the end. It closes the Store before it returns.
 // The error of a failed run names the seed, and lists the operations.
 func Run(open Factory, fsys vfs.FS, o Options) error {
-	ops := Generate(o.Seed, o.Ops)
+	ops := generate(o)
 	r := &runner{open: open, fsys: fsys}
 	if err := r.run(ops); err != nil {
 		return describe(o.Seed, ops, err)
@@ -78,9 +108,12 @@ type runner struct {
 	// index, and before the last Close of the Store with the number of the
 	// operations.
 	at func(i int)
-	// durable, when it is not nil, is called after each Flush and each
-	// Close of the Store returned, with the number of the batches.
-	durable func(batches int)
+	// starting, when it is not nil, is called before each Flush, each
+	// Close, and each step of the Store. durable, when it is not nil, is
+	// called after each of them returned, with the number of the batches
+	// that are durable.
+	starting func()
+	durable  func(batches int)
 
 	// s is the Store while it is open, and h holds the batches.
 	s kv.Store
@@ -130,23 +163,84 @@ func (r *runner) mark(i int) {
 	}
 }
 
-// madeDurable calls durable, when it is not nil.
-func (r *runner) madeDurable() {
+// start calls starting, when it is not nil.
+func (r *runner) start() {
+	if r.starting != nil {
+		r.starting()
+	}
+}
+
+// madeDurable calls durable, when it is not nil, with the number of the
+// batches that are durable.
+func (r *runner) madeDurable(batches int) {
 	if r.durable != nil {
-		r.durable(r.h.Batches())
+		r.durable(batches)
 	}
 }
 
 // close closes the Store and its Views.
 func (r *runner) close() error {
+	if err := r.drain(); err != nil {
+		return err
+	}
 	s := r.s
 	r.s = nil
 	clear(r.views)
+	r.start()
 	if err := s.Close(); err != nil {
 		return fmt.Errorf("close the store: %w", err)
 	}
-	r.madeDurable()
+	r.madeDurable(r.h.Batches())
 	return nil
+}
+
+// step runs one step of a Stepper, and returns the number of the batches
+// that are durable after it.
+func (r *runner) step(st Stepper) (int, error) {
+	r.start()
+	if err := st.Step(); err != nil {
+		return 0, fmt.Errorf("step: %w", err)
+	}
+	record, err := st.DurableApplied()
+	if err != nil {
+		return 0, fmt.Errorf("read the durable applied record: %w", err)
+	}
+	n, err := batchOf(record)
+	switch {
+	case err != nil:
+		return 0, mismatch("after a step, %v", err)
+	case n > r.h.Batches():
+		return 0, mismatch("after a step, the durable applied record names batch %d, and the run wrote %d batches", n, r.h.Batches())
+	}
+	r.madeDurable(n)
+	return n, nil
+}
+
+// drain runs the steps of a Stepper until each batch is durable, so that a
+// Flush or a Close that follows has nothing to make durable. It does nothing
+// for a Store that is not a Stepper.
+func (r *runner) drain() error {
+	st, ok := r.s.(Stepper)
+	if !ok {
+		return nil
+	}
+	for range stepsMax {
+		record, err := st.DurableApplied()
+		if err != nil {
+			return fmt.Errorf("read the durable applied record: %w", err)
+		}
+		n, err := batchOf(record)
+		if err != nil {
+			return mismatch("%v", err)
+		}
+		if n == r.h.Batches() {
+			return nil
+		}
+		if _, err := r.step(st); err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("after %d steps, the store does not hold each of the %d batches durable", stepsMax, r.h.Batches())
 }
 
 // do gives the operation o to the Store and to the model.
@@ -168,15 +262,30 @@ func (r *runner) do(o Op) error {
 			}
 		}
 		b.SetApplied(record)
-		if err := r.s.Write(&b); err != nil {
+		var err error
+		if bw, ok := r.s.(BatchWriter); ok {
+			err = bw.WriteBatch(o.Writes, record)
+		} else {
+			err = r.s.Write(&b)
+		}
+		if err != nil {
 			return fmt.Errorf("write: %w", err)
 		}
 		r.h.Add(o.Writes, record)
 	case OpFlush:
+		if err := r.drain(); err != nil {
+			return err
+		}
+		r.start()
 		if err := r.s.Flush(); err != nil {
 			return fmt.Errorf("flush: %w", err)
 		}
-		r.madeDurable()
+		r.madeDurable(r.h.Batches())
+	case OpStep:
+		if st, ok := r.s.(Stepper); ok {
+			_, err := r.step(st)
+			return err
+		}
 	case OpView:
 		if _, ok := r.views[o.View]; ok || o.View < 1 {
 			return fmt.Errorf("the list opens view %d while it is open, or gives it a number less than 1", o.View)
@@ -286,6 +395,20 @@ func scan(reader kv.Reader, lower, upper []byte) ([]Pair, error) {
 		return nil, fmt.Errorf("scan: %w", err)
 	}
 	return got, nil
+}
+
+// batchOf returns the number of the batch whose applied record is record,
+// or 0 for a nil record.
+func batchOf(record []byte) (int, error) {
+	if record == nil {
+		return 0, nil
+	}
+	s, ok := strings.CutPrefix(string(record), "batch ")
+	n, err := strconv.Atoi(s)
+	if !ok || err != nil || n < 1 {
+		return 0, fmt.Errorf("the applied record %s names no batch", quote(record))
+	}
+	return n, nil
 }
 
 // describeValue describes the value of a key for a message.
