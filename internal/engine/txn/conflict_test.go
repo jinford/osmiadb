@@ -337,16 +337,23 @@ func (l *orderedLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) er
 
 // TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore commits batches while
 // a transaction holds an old snapshot. The history keeps the entries after
-// that snapshot, and drops them after the transaction ends. The test runs
-// with the State Machine applying each entry after and before the leader
-// reads the applied LSN.
+// that snapshot, and drops them after the transaction ends.
+//
+// With no live snapshot, a commit drops the entries up to the LSN that the
+// State Machine applied when the commit read it. The State Machine can
+// apply the entry of the commit before that read. The commit then drops its
+// own entry too, and a transaction whose snapshot is before that entry
+// conflicts. The test runs in both orders.
 func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		applyFirst bool
+		// kept is the count of the last entries that the history keeps
+		// after a commit with no live snapshot.
+		kept int
 	}{
-		{"the entry applied after the read of the applied LSN", false},
-		{"the entry applied before the read of the applied LSN", true},
+		{"the entry applied after the read of the applied LSN", false, 1},
+		{"the entry applied before the read of the applied LSN", true, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t, false)
@@ -358,11 +365,15 @@ func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Start: %v", err)
 			}
-			batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
-			// The last entry stays until a later commit finds it applied.
-			if n := len(l.history.entries); n != 1 {
-				t.Errorf("the history has %d entries while no snapshot lives, want 1", n)
+			checkLast := func(when string) {
+				t.Helper()
+				n, floor, want := len(l.history.entries), l.history.floor, l.appended-statemachine.LSN(c.kept)
+				if n != c.kept || floor != want {
+					t.Errorf("the history %s has %d entries after LSN %d, want %d after LSN %d", when, n, floor, c.kept, want)
+				}
 			}
+			batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			checkLast("while no snapshot lives")
 			old := begin(t, l)
 			runIn(t, old, step("SELECT * FROM t"))
 			for i := range 3 {
@@ -375,9 +386,7 @@ func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
 				t.Fatal(err)
 			}
 			batch(t, l, step("INSERT INTO t VALUES (9)"))
-			if n := len(l.history.entries); n != 1 {
-				t.Errorf("the history has %d entries after the old snapshot ended, want 1: the last one", n)
-			}
+			checkLast("after the old snapshot ended")
 		})
 	}
 }
