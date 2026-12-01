@@ -1008,7 +1008,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a gauge with _total",
 			edit: metricEdit(`name: "osmia_queries_active"`, `name: "osmia_queries_total"`),
-			want: `defs/metrics.txtpb: item 16: the metric "osmia_queries_total" is a gauge, so its name must not end with "_total"`,
+			want: `defs/metrics.txtpb: item 18: the metric "osmia_queries_total" is a gauge, so its name must not end with "_total"`,
 		},
 		{
 			name: "a metric with another unit",
