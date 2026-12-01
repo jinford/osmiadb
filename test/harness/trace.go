@@ -145,14 +145,10 @@ func (t *tracer) beforeSync(name string) {
 		return
 	}
 	t.syncs++
-	kill := t.killAt != 0 && t.syncs == t.killAt
-	if kill {
-		t.write(traceLine{Op: traceKill, File: name})
+	if t.killAt != 0 && t.syncs == t.killAt {
+		t.killAfter(traceLine{Op: traceKill, File: name})
 	}
 	t.mu.Unlock()
-	if kill {
-		t.kill()
-	}
 }
 
 // beforeCheckpointOp runs before an operation of a checkpoint on the file at
@@ -161,14 +157,18 @@ func (t *tracer) beforeSync(name string) {
 func (t *tracer) beforeCheckpointOp(path string) {
 	t.mu.Lock()
 	t.checkpointOps++
-	kill := t.killAtCheckpoint != 0 && t.checkpointOps == t.killAtCheckpoint
-	if kill {
-		t.write(traceLine{Op: traceKillCheckpoint, File: strings.TrimSuffix(filepath.Base(path), ".tmp")})
+	if t.killAtCheckpoint != 0 && t.checkpointOps == t.killAtCheckpoint {
+		t.killAfter(traceLine{Op: traceKillCheckpoint, File: strings.TrimSuffix(filepath.Base(path), ".tmp")})
 	}
 	t.mu.Unlock()
-	if kill {
-		t.kill()
-	}
+}
+
+// killAfter writes the line l of a kill, and runs kill, which ends the
+// process. It runs with mu held, and holds mu while kill runs, so that no
+// other goroutine of the process writes a line after the line of the kill.
+func (t *tracer) killAfter(l traceLine) {
+	t.write(l)
+	t.kill()
 }
 
 // failed returns the first error of a write to the trace, or nil.
