@@ -14990,6 +14990,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '構造の規則']
 kind = 'list_item'
 hash = '03b52a31cfa8'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
 text = '永続した状態は、マニフェスト 1 つと、それが名前を挙げるファイルである。 マニフェストにないファイルは、状態の一部ではない。'
 
 [[item]]
@@ -15822,6 +15823,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = 'bb9d6b64ebf9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestDecodeRefusesBytesThatAreNotAManifest', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheEmptyStateHasTheLayoutOfThePackage']
 text = 'マニフェストは、先頭の決まった位置に、印と、フォーマットの版を持つ。起動は、他の部分を読む前に、それを確かめる（起動とクラッシュ）。'
 
 [[item]]
@@ -15829,6 +15831,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = '3cacc30b374e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode']
 text = 'マニフェストは、次のものを持つ。'
 
 [[item]]
@@ -15836,6 +15839,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = '0c510b0bc00c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself']
 text = '世代。'
 
 [[item]]
@@ -15843,6 +15847,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = '4ff6072d5fe6'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestSetAppliedKeepsAnEmptyRecordApartFromNoRecord']
 text = '適用の記録。'
 
 [[item]]
@@ -15850,6 +15855,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = 'ba1b01c9094f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestDecodeRefusesAStateThatBreaksARule']
 text = 'レベルごとの、ランと区間。区間ごとに、データファイルの名前、範囲の下限と上限を持つ。'
 
 [[item]]
@@ -15857,6 +15863,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = 'fc26c6f4a47a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself']
 text = 'データファイルごとの、大きさ、末尾のチェックサム、項目の数、削除の印の数、値の参照の数、範囲の削除を受けた最も古い時刻。'
 
 [[item]]
@@ -15864,6 +15871,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = '7bf6e8b93cda'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself']
 text = '値ファイルごとの、ID、名前、大きさ、末尾のチェックサム、値の数、値のバイト数、参照されている値のバイト数の見積もり、値のキーの最小と最大、範囲の削除を受けた最も古い時刻。'
 
 [[item]]
@@ -15871,6 +15879,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = '69d1d59367d8'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself']
 text = '次に与える値ファイルの ID と、レベルごとの、併合の位置。'
 
 [[item]]
@@ -15878,6 +15887,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = '2de170d08f29'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestBuildRefusesATimeThatAManifestDoesNotHold']
 text = 'ストレージエンジンが見た、最も新しい時刻。'
 
 [[item]]
@@ -15885,6 +15895,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = '843d8a03d93d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAChangedByteIsCorruptedData']
 text = '自分のチェックサム。'
 
 [[item]]
@@ -15892,6 +15903,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
 hash = 'bc855da74cad'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestANewStateSharesTheLevelsThatDidNotChange']
 text = 'マニフェストは、毎回、状態のすべてを持つ。前のマニフェストとの差だけを書くことは、しない。'
 
 [[item]]
@@ -15914,6 +15926,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
 hash = '4ee21fe96c20'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder']
 text = 'ストレージエンジンのファイルは、1 つのディレクトリに置く。'
 
 [[item]]
@@ -15937,6 +15950,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
 hash = '8dda38388551'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheNameOfAManifestHoldsItsGenerationIn20Digits', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestParseNameRefusesOtherNames']
 text = 'マニフェストの名前は、世代を 20 桁の 10 進数で書いたものを持つ。'
 
 [[item]]
@@ -15944,6 +15958,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
 hash = '3b89dad9d5f3'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestCreateTempMakesNamesThatTheOpenRemoves', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRefusesADefect']
 text = '書いている途中のファイルは、決まった接尾辞を持つ、一時の名前で書く。'
 
 [[item]]
@@ -15951,6 +15966,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
 hash = '0fc45f35a00c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestASecondOpenOfTheDirectoryFailsOnTheLock']
 text = 'ディレクトリは、ほかに、排他のためのファイルと、一時の領域を持つ。一時の領域は、1 つのディレクトリである。スナップショットのために退避した memtable（スナップショットとメモリ）を置く。起動のときに、空にする。'
 
 [[item]]
@@ -15987,7 +16003,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = '14f92b786db0'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestUnsealRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestUnsealRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAChangedByteIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS']
 text = 'チェックサムが合わない場合と、読み取りが失敗した場合は、データの破損である（失敗の扱い）。'
 
 [[item]]
@@ -16086,6 +16102,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '5f166e878ebb'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldKeepsTheFilesOfItsStateUntilTheLastRelease', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState']
 text = 'マニフェストが名前を挙げなくなったファイルは、それを保持するスナップショットと写し（永続した状態の写し）がなくなったときに、消す。'
 
 [[item]]
@@ -16093,6 +16110,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '643f230c6a3f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder']
 text = 'ステップは、マニフェストを入れ替えた後に、何も保持していないファイルを、戻る前に消す。'
 
 [[item]]
@@ -16100,6 +16118,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = 'ccd0a93dc761'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldKeepsTheFilesOfItsStateUntilTheLastRelease', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState']
 text = 'スナップショットを放す呼び出しは、それが最後に保持していたファイルを、戻る前に消す。'
 
 [[item]]
@@ -16115,6 +16134,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '5332c114df68'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestCloseAndReleasesAtOnceRemoveEachFileOnce', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestCloseReleasesEachHold']
 text = '1 つのファイルを消すのは、1 回だけである。保持の数と、消すことは、1 つの排他の下で扱う。'
 
 [[item]]
@@ -16824,6 +16844,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = '2c0329c94612'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder']
 text = 'それぞれの名前を、内容から決まる名前に変える。'
 
 [[item]]
@@ -16831,6 +16852,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = 'df0300bc31e1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheStopTestFindsEachMissingSync']
 text = 'ディレクトリを `fsync` する。'
 
 [[item]]
@@ -16838,6 +16860,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = '64ffc4851090'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
 text = '新しいマニフェストを、一時の名前で書く。`fsync` する。'
 
 [[item]]
@@ -16845,6 +16868,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = '952067ad961b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder']
 text = 'マニフェストの名前を、次の世代の名前に変える。'
 
 [[item]]
@@ -16852,6 +16876,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = 'df0300bc31e1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheStopTestFindsEachMissingSync']
 text = 'ディレクトリを `fsync` する。'
 
 [[item]]
@@ -16866,6 +16891,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = 'eb98cf53b2f9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder']
 text = '前の世代のマニフェストを消す。何も保持していないファイルを消す（ファイルを消す時点）。'
 
 [[item]]
@@ -16873,6 +16899,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = 'ffa10c105ea0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS']
 text = '永続した状態が変わるのは、6 が終わった時点である。フラッシュの場合は、この時点で、memtable のバッチが永続する。'
 
 [[item]]
@@ -16887,6 +16914,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = 'aea91c3420e8'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFileAtTheFinalNameOfANewFileIsADefect']
 text = '2 で、同じ名前のファイルがすでにある場合は、DB の不具合である。データファイルと値ファイルは、性質に、世代を持つ。そのため、名前は、重ならない。'
 
 [[item]]
@@ -16894,6 +16922,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = '8242e52bebfa'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheStopTestFindsEachMissingSync']
 text = '3 と 6 の 2 回、ディレクトリを `fsync` する。'
 
 [[item]]
@@ -16909,6 +16938,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = 'c214192bcb3d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
 text = 'どの手順で止まっても、ディスクは、前の世代か、次の世代の、どちらかのマニフェストを、完全な形で持つ。4 と 5 から、世代の名前を持つマニフェストは、いつも、書き終えて `fsync` したものである。'
 
 [[item]]
@@ -17044,6 +17074,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = 'cf94e0e8a57d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder']
 text = '起動は、次の順で行う。'
 
 [[item]]
@@ -17051,6 +17082,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '8ddb290b3929'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheStopTestFindsEachMissingSync']
 text = 'ストレージエンジンのディレクトリがなければ、作る。親のディレクトリを `fsync` する。'
 
 [[item]]
@@ -17058,6 +17090,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = 'fd6c1cd64621'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder']
 text = 'ディレクトリの名前の一覧を読む。'
 
 [[item]]
@@ -17065,6 +17098,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = 'e91cd196f56e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAManifestThatFailsACheckStopsTheOpen']
 text = '世代が最も大きいマニフェストを読む。先頭の印と、フォーマットの版と、チェックサムを確かめる。'
 
 [[item]]
@@ -17072,6 +17106,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '1e199e54181f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAManifestThatFailsACheckStopsTheOpen']
 text = 'マニフェストが名前を挙げるファイルが、すべてあり、記録した大きさであることを確かめる。'
 
 [[item]]
@@ -17079,6 +17114,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '7ebe2a022039'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
 text = 'マニフェストと、それが名前を挙げるファイルと、排他のためのファイルのほかを、すべて消す。一時の領域は、空にする。'
 
 [[item]]
@@ -17086,6 +17122,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = 'fff2bb192201'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAManifestThatFailsACheckStopsTheOpen']
 text = '3 と 4 の検査を通らない場合は、データの破損である。前の世代のマニフェストへは、戻らない。'
 
 [[item]]
@@ -17101,6 +17138,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '417443f47e9b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAManifestThatFailsACheckStopsTheOpen', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestDecodeRefusesBytesThatAreNotAManifest']
 text = '扱えるより新しいフォーマットの版を持つマニフェストでは、起動しない（アップグレード）。'
 
 [[item]]
@@ -17108,6 +17146,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '776e40bb7d45'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfADirectoryWithOnlyTemporaryFilesWritesTheEmptyState']
 text = 'マニフェストがなく、データファイルも値ファイルもないディレクトリは、空の状態である。起動は、世代 1 の、空のマニフェストを書く。'
 
 [[item]]
@@ -17115,6 +17154,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '1d0d431d5731'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestADirectoryWithNoManifestAndADataFileIsCorruptedData']
 text = 'マニフェストがなく、データファイルか値ファイルがあるディレクトリは、データの破損である。'
 
 [[item]]
@@ -17145,6 +17185,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '028254be6f2f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName']
 text = '起動は、編集の再生も、ファイルの中身の走査も、行わない。起動の時間は、ファイルの数に比例し、データの量によらない。'
 
 [[item]]
@@ -17152,7 +17193,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'e9800b711584'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS']
 text = '書き込み、`fsync`、名前の変更、ファイルの削除が失敗した場合は、ストレージエンジンは、壊れた状態になる。エラーは、書き込みの失敗の印を持つ。'
 
 [[item]]
@@ -17160,7 +17201,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'bc59d9944e0b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeIndexRefusesABadBlock']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeIndexRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAManifestThatFailsACheckStopsTheOpen']
 text = '読み取りが失敗した場合と、チェックサムが合わない場合と、ファイルの形が正しくない場合も、壊れた状態になる。エラーは、データの破損の印を持つ。'
 
 [[item]]
@@ -17191,7 +17232,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'dbe63859c008'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSRefusesEveryWriteWithTheFirstError']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSRefusesEveryWriteWithTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestABrokenFSRemovesNothing', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS']
 text = '壊れた状態では、ストレージエンジンは、ディスクに書かない。ファイルも、消さない。失敗した操作を、やり直さない。'
 
 [[item]]
@@ -17221,6 +17262,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '9e34733e72ae'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRefusesADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFileAtTheFinalNameOfANewFileIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldOfAStateThatNothingKeepsIsADefect']
 text = 'ストレージエンジンが、自分の不変条件の違反を見つけた場合は、DB の不具合である。壊れた状態になり、持ち主は、プロセスを `bug_detected` で止める。'
 
 [[item]]
@@ -17412,6 +17454,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = 'ba5d63608f6b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState']
 text = '永続した状態の写しは、ある世代のマニフェストと、それが名前を挙げるファイルである。'
 
 [[item]]
@@ -17426,6 +17469,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = 'ba46b6fa86b1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestBetweenTheDurableSwitchAndTheSwapBothStatesHold']
 text = 'ストレージエンジンは、今の永続した状態を保持する呼び出しを持つ。呼び出しは、マニフェストのバイト列と、ファイルの名前と大きさの一覧を返す。保持している間、それらのファイルは消えない。保持は、ステップを止めない。'
 
 [[item]]
@@ -17433,6 +17477,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = 'bec0f6d2a03f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState']
 text = '写しを保持している間は、その後に消したデータのファイルも、ディスクに残る。写しを保持できる時間の上限は、写しを使う仕組みが定める。'
 
 [[item]]
