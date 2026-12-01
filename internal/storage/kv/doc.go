@@ -21,8 +21,10 @@
 // Write does not make a batch durable. Pebble runs without its own
 // write-ahead log, because the Log Layer keeps the entries. Pebble writes the
 // batches to the disk when it flushes. It flushes when its memory for writes
-// fills up, and when Flush or Close asks for it. When Flush returns nil,
-// every batch whose Write returned before the call of Flush is durable.
+// fills up, when Flush or Close asks for it, and before the Store compacts a
+// deleted range, as the section on the space of a range deletion says. When
+// Flush returns nil, every batch whose Write returned before the call of
+// Flush is durable.
 //
 // A flush writes whole batches, in the order of the writes. So after a
 // crash, the Store holds every batch up to the last Flush, and any prefix of
@@ -46,12 +48,24 @@
 //
 // # Space of a range deletion
 //
-// The space of the keys that DeleteRange removes comes back only after a
-// flush writes the deletion to the disk. Pebble does not flush for a
-// deletion: the deletion stays in memory until the memory for writes fills
-// up, or until Flush or Close asks for a flush. After the flush, the
-// compactions of Pebble drop the keys of the range and free their space,
-// with no other write and no other call.
+// The space of the keys that DeleteRange removes comes back with no other
+// write and no other call. Pebble frees that space only in a compaction of
+// the range after a flush of the deletion. Pebble does not flush for a
+// deletion, and it chooses its own compactions by the amount of the writes,
+// so the Store compacts each deleted range itself, in its own goroutine.
+// That compaction flushes the deletion, and rewrites each file that holds a
+// part of the range, also in the last level of Pebble. After it, no file of
+// the Store holds the keys of the range or their values.
+//
+// A View that was open when the Write of the deletion returned reads the
+// keys of the range, so the compaction waits until each such View closed.
+// Until then, the files keep the keys. A View that the Store made after the
+// Write does not delay the compaction.
+//
+// Close ends the compactions that did not end, and flushes the deletions.
+// Open compacts the range of each file that holds a deletion. So a deletion
+// that a Flush made durable gets its compaction after the next Open, also
+// after a crash.
 //
 // # Checkpoints
 //

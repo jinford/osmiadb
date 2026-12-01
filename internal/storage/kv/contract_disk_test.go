@@ -219,6 +219,10 @@ func tornLastWrite(ops []vfs.Op) vfs.Crash {
 // after the failure. Then the disk crashes, and loses what it did not sync.
 // A Store that opens on it holds every batch that the Flush before the
 // failure made durable.
+//
+// A View from before the batches stays open, so that the Store starts no
+// compaction of the ranges that the batches delete. A write of such a
+// compaction could begin before the failure and reach the disk after it.
 func TestContractAFailedWriteKeepsWhatAFlushMadeDurable(t *testing.T) {
 	h := newHistory(20)
 	rec := vfs.NewRecording(vfs.NewMem())
@@ -242,6 +246,7 @@ func TestContractAFailedWriteKeepsWhatAFlushMadeDurable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	view(t, s)
 	for _, b := range h.batches[:10] {
 		write(t, s, b)
 	}

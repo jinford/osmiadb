@@ -1,6 +1,7 @@
 package kv
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -34,15 +35,28 @@ type pebbleStore struct {
 	dir string
 	// g holds the error that broke the store.
 	g *guard
-	// flushes is the number of calls of Flush that run.
+	// flushes is the number of the flushes that the store asked for that
+	// run: the calls of Flush, and the compactions of the deleted ranges.
 	flushes *atomic.Int32
 
 	closed atomic.Bool
 
-	// mu guards views, and the change of closed of each View.
+	// mu guards views, made, waiting, and the change of closed of each View.
 	mu sync.Mutex
 	// views holds the Views that are open.
 	views map[*pebbleView]struct{}
+	// made is the number of the Views that the store made.
+	made uint64
+	// waiting holds the deleted ranges that wait for their compaction, in
+	// the order of their Writes.
+	waiting []deletedRange
+
+	// wake wakes the goroutine that compacts the deleted ranges.
+	wake chan struct{}
+	// cancelReclaim ends that goroutine, which closes reclaimed when it
+	// returns.
+	cancelReclaim context.CancelFunc
+	reclaimed     chan struct{}
 }
 
 // Options are the options of Open. The zero Options are valid.
@@ -80,8 +94,8 @@ const sceneMemTableFlushed = "memtable_flushed"
 // at a time.
 func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 	g := newGuard(dir)
-	// flushes is the number of calls of Flush that run. A flush that begins
-	// while none runs is a flush of a full memtable.
+	// flushes is the number of the flushes that the store asked for that
+	// run. A flush that begins while none runs is a flush of a full memtable.
 	flushes := new(atomic.Int32)
 	opts := &pebble.Options{
 		FS:                 pebbleFS{fs: fsys, g: g},
@@ -124,7 +138,13 @@ func Open(fsys vfs.FS, dir string, o Options) (Store, error) {
 			return nil, fmt.Errorf("open the key-value store in %s: %w", dir, markCorruption(res.err))
 		}
 		if g.listen(o.OnBroken) {
-			return &pebbleStore{db: res.db, dir: dir, g: g, flushes: flushes, views: map[*pebbleView]struct{}{}}, nil
+			ctx, cancel := context.WithCancel(context.Background())
+			s := &pebbleStore{
+				db: res.db, dir: dir, g: g, flushes: flushes, views: map[*pebbleView]struct{}{},
+				wake: make(chan struct{}, 1), cancelReclaim: cancel, reclaimed: make(chan struct{}),
+			}
+			go s.reclaim(ctx)
+			return s, nil
 		}
 	case <-g.broken:
 	}
@@ -240,6 +260,8 @@ func (s *pebbleStore) Write(b *Batch) error {
 	var err error
 	if aerr := s.db.Apply(pb, pebble.NoSync); aerr != nil {
 		err = fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, aerr)
+	} else {
+		s.deleted(b)
 	}
 	if cerr := pb.Close(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, cerr))
@@ -292,7 +314,8 @@ func (s *pebbleStore) View() (View, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	v := &pebbleView{s: s, snap: s.db.NewSnapshot()}
+	s.made++
+	v := &pebbleView{s: s, snap: s.db.NewSnapshot(), number: s.made}
 	s.views[v] = struct{}{}
 	return v, nil
 }
@@ -321,6 +344,9 @@ func (s *pebbleStore) closeViews(release bool) error {
 type pebbleView struct {
 	s    *pebbleStore
 	snap *pebble.Snapshot
+	// number is the number of the View in the order in which the Store
+	// made its Views, from 1.
+	number uint64
 	// closed is true after the View or its Store closed it.
 	closed atomic.Bool
 }
@@ -356,7 +382,8 @@ func (v *pebbleView) Applied() ([]byte, error) {
 }
 
 // Close does not release the snapshot after the Store broke, because Pebble
-// stays open then, and the process stops.
+// stays open then, and the process stops. When Close releases the snapshot,
+// a deleted range that waited for the View can get its compaction.
 func (v *pebbleView) Close() error {
 	s := v.s
 	s.mu.Lock()
@@ -371,6 +398,9 @@ func (v *pebbleView) Close() error {
 	}
 	if err := v.snap.Close(); err != nil {
 		return fmt.Errorf("close a view of the key-value store in %s: %w", s.dir, err)
+	}
+	if len(s.waiting) > 0 {
+		s.wakeReclaim()
 	}
 	return nil
 }
@@ -402,6 +432,7 @@ func (s *pebbleStore) Close() error {
 	if s.closed.Swap(true) {
 		return ErrClosed
 	}
+	s.stopReclaim()
 	err := s.g.failure()
 	if err == nil {
 		err = s.flush()
