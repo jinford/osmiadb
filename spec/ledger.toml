@@ -15161,6 +15161,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '6428a577301e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadersOnSeveralGoroutinesSeeWholeBatchesWhileInsertRuns', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAReadSkipsTheItemsOfABatchThatInsertHasNotFinished']
 text = '`Write` は、バッチのすべての書き込みを、一度に見えるようにする。バッチの一部だけを読むスナップショットは、ない。'
 
 [[item]]
@@ -15168,6 +15169,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '50bf09000125'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestABatchBecomesItsRangeDeletionsAndTheLastWriteOfEachKeyThatNoLaterRangeDeletionHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAnEmptyRangeDeletionIsNotInTheMemtable', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = '範囲は、下限を含み、上限を含まない。上限がない範囲は、下限以後のすべてのキーを含む。下限が上限以上の範囲は、空である。空の範囲の削除は、何も消さない。空の範囲の走査は、何も返さない。'
 
 [[item]]
@@ -15254,6 +15256,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'バッチと順番']
 kind = 'list_item'
 hash = 'b0bc3f46ac3c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestABatchBecomesItsRangeDeletionsAndTheLastWriteOfEachKeyThatNoLaterRangeDeletionHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = 'バッチの中の書き込みは、書いた順に効く。同じキーへの後の書き込みは、前の書き込みを置き換える。範囲の削除は、同じバッチの中の、それより前の書き込みを消す。それより後の書き込みは、消さない。'
 
 [[item]]
@@ -15261,6 +15264,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'バッチと順番']
 kind = 'list_item'
 hash = 'ef8c389bcaca'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestABatchBecomesItsRangeDeletionsAndTheLastWriteOfEachKeyThatNoLaterRangeDeletionHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAWriteThatALaterRangeDeletionHoldsFailsTheModelWhenItRemains']
 text = 'ストレージエンジンは、バッチを memtable に入れる前に、バッチを、範囲の削除の集まりと、残る書き込みの集まりに直す。残る書き込みは、キーごとの最後の書き込みのうち、それより後の、同じバッチの範囲の削除が、そのキーを含まないものである。'
 
 [[item]]
@@ -15268,6 +15272,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'バッチと順番']
 kind = 'list_item'
 hash = '71812841a2aa'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = 'memtable の範囲の削除は、それより小さい連番の書き込みを消す。同じ連番の残る書き込みと、それより大きい連番の書き込みは、消さない（スナップショットと範囲の削除）。'
 
 [[item]]
@@ -15275,6 +15280,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = '2e78f3f76d3e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = 'memtable は、キーごとに、連番を付けた書き込みを持つ。書き込みは、値の設定か、削除の印である。範囲の削除は、連番を付けて、別に持つ。'
 
 [[item]]
@@ -15282,6 +15288,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = '091ae8385471'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = 'memtable は、1 つのキーの、複数の連番の書き込みを持てる。古い連番の書き込みは、それより前に取ったスナップショットが読む。'
 
 [[item]]
@@ -15296,6 +15303,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = '979a58348b8a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAFrozenMemtableRefusesABatchAndStillReads']
 text = '凍結した memtable は、書き込みを受け付けない。フラッシュを待つ、凍結した memtable は、多くても 1 つである。'
 
 [[item]]
@@ -15353,6 +15361,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = 'cd56cb97c800'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestFullAtTheMostRangeDeletionsAndABatchGoesInWhole', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAnOperationWithNoKindIsRefusedAndNothingGoesIn']
 text = 'memtable は、1 つのバッチを、まるごと持つ。バッチを、2 つの memtable に分けない。'
 
 [[item]]
@@ -15360,6 +15369,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = '285b107be70e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestInsertAllocatesNoObjectForEachItem']
 text = 'memtable は、ポインタを持たないバイト列の上に作る。Go のガベージコレクタは、その中をたどらない。'
 
 [[item]]
@@ -16009,6 +16019,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '79f104ae5fd1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAReadSkipsTheItemsOfABatchThatInsertHasNotFinished']
 text = 'スナップショットは、連番が自分の連番以下の書き込みだけを読む。'
 
 [[item]]
@@ -16023,6 +16034,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = 'd3c8c6c649f2'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = '保持している memtable のうち、連番が最も大きい、そのキーの書き込みと、そのキーを含む範囲の削除を探す。'
 
 [[item]]
@@ -16030,6 +16042,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '34febfe65dce'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = '範囲の削除の連番のほうが大きければ、そのキーはない。'
 
 [[item]]
@@ -16037,6 +16050,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '28fd890beb91'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = '書き込みがあれば、それが状態である。'
 
 [[item]]
@@ -16044,6 +16058,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = 'ccb7995b97ad'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = '書き込みがなく、範囲の削除があれば、そのキーはない。'
 
 [[item]]
@@ -16065,6 +16080,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '88d241bdc814'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadersOnSeveralGoroutinesSeeWholeBatchesWhileInsertRuns']
 text = '後の `Write` と、後のステップは、スナップショットが読むものを変えない。範囲の削除も、同じである（スナップショットと範囲の削除）。'
 
 [[item]]
@@ -16179,6 +16195,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '19ab04eaf1c9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = '範囲の削除は、まず、memtable に入る。読み取りは、スナップショットが読むものの順で、それを見る。'
 
 [[item]]
@@ -16338,6 +16355,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '7f6cfcfb5616'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestFullAtTheMostRangeDeletionsAndABatchGoesInWhole']
 text = '1 つの memtable が持てる範囲の削除の数には、上限がある（決まった値）。上限に達したら、次の `Write` の前に、memtable を凍結する（memtable）。1 つのバッチは、上限を超える数の範囲の削除を持てる。'
 
 [[item]]
@@ -16556,6 +16574,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
 hash = 'db56a9004e2c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers']
 text = 'フラッシュは、memtable のキーごとに、連番が最も大きい書き込みを取る。それより連番の大きい範囲の削除が、そのキーを含む場合は、何も書かない。'
 
 [[item]]
