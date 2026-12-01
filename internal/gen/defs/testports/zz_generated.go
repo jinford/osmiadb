@@ -57,13 +57,14 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, StopLine, DiskStall, Stall, StartupStall, BatchHold, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
+	return []Item{StopWait, StopLine, ShortBatchLimit, DiskStall, Stall, StartupStall, BatchHold, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten, BatchSerialized}
 }
 
 // The items of the list, in the order of the list.
 var (
 	StopWait                  = Item{f: fields{Name: "stop_wait", Port: PortClockFault, Description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"}}
 	StopLine                  = Item{f: fields{Name: "stop_line", Port: PortClockFault, Description: "The limit of the time for which a stop waits for the write of its log line passes at once"}}
+	ShortBatchLimit           = Item{f: fields{Name: "short_batch_limit", Port: PortClockFault, Description: "The limit of the run time of a short batch passes at once, so each batch counts as long"}}
 	DiskStall                 = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
 	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks for ever, as on a disk that stalls"}}
 	StartupStall              = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
@@ -82,4 +83,5 @@ var (
 	StreamSegmentStarted      = Item{f: fields{Name: "stream_segment_started", Port: PortScene, Description: "The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment"}}
 	MemtableFlushed           = Item{f: fields{Name: "memtable_flushed", Port: PortScene, Description: "The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs"}}
 	CheckpointWritten         = Item{f: fields{Name: "checkpoint_written", Port: PortScene, Description: "The State Machine makes a checkpoint file durable"}}
+	BatchSerialized           = Item{f: fields{Name: "batch_serialized", Port: PortScene, Description: "The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short"}}
 )

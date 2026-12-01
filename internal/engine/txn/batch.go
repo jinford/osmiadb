@@ -3,9 +3,11 @@ package txn
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
+	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -30,11 +32,13 @@ type Step struct {
 //
 // ExecuteTx parses and checks every step before it takes its snapshot. Then
 // it runs the batch at the same time as the other batches. When the batch
-// conflicts, it runs the batch again alone, from a new snapshot, and returns
-// the results of that run. A precondition of the first run that does not
-// hold on that snapshot fails the batch with its error, and the batch does
-// not run again: a schema change, such as a drop of a table that the batch
-// wrote, is not a conflict.
+// conflicts, it runs the batch again from a new snapshot, and returns the
+// results of the run that commits. A short batch that conflicts in each of
+// its runs at the same time as the others then runs alone, so it commits;
+// a long one fails with TX_CONFLICT. A precondition of a run that conflicted
+// that does not hold on the next snapshot fails the batch with its error,
+// and the batch does not run again: a schema change, such as a drop of a
+// table that the batch wrote, is not a conflict.
 func (l *Leader) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Result) error) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
@@ -48,11 +52,7 @@ func (l *Leader) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Re
 		return nil, err
 	}
 	defer l.end()
-	b := batchRun{parsed: parsed, steps: steps, fit: fit}
-	results, err := l.runConcurrent(ctx, &b)
-	if errors.Is(err, errConflict) {
-		results, err = l.runAlone(ctx, b)
-	}
+	results, err := l.runBatch(ctx, &batchRun{parsed: parsed, steps: steps, fit: fit})
 	if err != nil {
 		return nil, err
 	}
@@ -67,27 +67,46 @@ type batchRun struct {
 	steps  []Step
 	fit    func([]exec.Result) error
 	// conflicted holds the preconditions of the run that conflicted, which
-	// the run alone checks before it runs the batch again.
+	// the next run checks before it runs the batch again.
 	conflicted []precondition
+	// runs is the number of the runs at the same time as the other batches.
+	runs int
+	// took is the time of the statements of the last of those runs.
+	took time.Duration
+	// seen is the LSN of the last entry when the last run conflicted. The
+	// next run reads the state at seen or after it.
+	seen statemachine.LSN
 }
 
 // runConcurrent runs the batch b on the last committed state, at the same
-// time as the other batches, and commits it. It fails with errConflict when
-// the batch conflicts, and then keeps the preconditions of the run in b.
+// time as the other batches, and commits it. After a run of b that
+// conflicted, it reads the state with the entries that the run conflicted
+// with, and checks the preconditions of that run first. It fails with
+// errConflict when the batch conflicts, and then keeps in b the
+// preconditions of the run and the LSN of the last entry.
 func (l *Leader) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Result, error) {
-	view, snap, err := l.snapshot(ctx, l.log.CommittedLSN())
+	view, snap, err := l.snapshot(ctx, max(l.log.CommittedLSN(), b.seen))
 	if err != nil {
 		return nil, err
 	}
 	tx := l.newTx(view, snap)
+	if b.runs > 0 {
+		if err := l.again(view, b.conflicted); err != nil {
+			return nil, abort(tx, err)
+		}
+	}
+	b.runs++
+	start := l.wall.Now()
 	results, err := run(ctx, tx, *b)
+	b.took = l.wall.Now().Sub(start)
 	if err != nil {
 		return nil, abort(tx, err)
 	}
 	l.hold()
 	if err := l.commit(ctx, tx); err != nil {
-		if errors.Is(err, errConflict) {
+		if c, ok := errors.AsType[conflictError](err); ok {
 			b.conflicted = tx.preconditions
+			b.seen = c.last
 		}
 		return nil, err
 	}
@@ -114,12 +133,9 @@ func (l *Leader) runAlone(ctx context.Context, b batchRun) ([]exec.Result, error
 		return nil, err
 	}
 	tx := l.newTx(view, snap)
-	for _, p := range b.conflicted {
-		if err := p.Check(view); err != nil {
-			return nil, abort(tx, err)
-		}
+	if err := l.again(view, b.conflicted); err != nil {
+		return nil, abort(tx, err)
 	}
-	l.metrics.TxConflicted(kindBatch)
 	results, err := run(ctx, tx, b)
 	if err != nil {
 		return nil, abort(tx, err)

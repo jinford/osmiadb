@@ -147,6 +147,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | --- | --- | --- |
 | `stop_wait` | clock_fault | The wait for the requests in progress after `SIGTERM` passes its limit at once |
 | `stop_line` | clock_fault | The limit of the time for which a stop waits for the write of its log line passes at once |
+| `short_batch_limit` | clock_fault | The limit of the run time of a short batch passes at once, so each batch counts as long |
 | `disk_stall` | clock_fault | The limit of a write or a sync on the disk passes at once |
 | `stall` | disk_fault | Each sync on the disk blocks for ever, as on a disk that stalls |
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
@@ -165,6 +166,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `stream_segment_started` | scene | The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment |
 | `memtable_flushed` | scene | The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs |
 | `checkpoint_written` | scene | The State Machine makes a checkpoint file durable |
+| `batch_serialized` | scene | The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short |
 <!-- defgen end: defs/testports.txtpb -->
 
 閾値を小さくする口は、名前を受け付けない。口を開くと、すべての閾値が小さくなる。

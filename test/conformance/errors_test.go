@@ -329,6 +329,18 @@ func startServerWithDefect(t *testing.T, defect string) (*osmiaServer, func(req 
 // connection and fails the test when the request fails.
 func startControlled(t *testing.T, args []string) (*process, func(req string)) {
 	t.Helper()
+	p, ask := startAsked(t, args)
+	return p, func(req string) {
+		t.Helper()
+		ask(req)
+	}
+}
+
+// startAsked starts the test-only osmia binary as startControlled does. Its
+// function that sends a request on the control connection also returns the
+// response.
+func startAsked(t *testing.T, args []string) (*process, func(req string) map[string]any) {
+	t.Helper()
 	ln, path := listenControl(t)
 	p := startOsmiaTest(t, args, []string{controlEnv + "=" + path})
 	conn := acceptFrom(t, ln, p)
@@ -338,7 +350,7 @@ func startControlled(t *testing.T, args []string) (*process, func(req string)) {
 		}
 	})
 	r := bufio.NewScanner(conn)
-	control := func(req string) {
+	ask := func(req string) map[string]any {
 		t.Helper()
 		if _, err := conn.Write([]byte(req + "\n")); err != nil {
 			t.Fatalf("send %s: %v", req, err)
@@ -353,6 +365,7 @@ func startControlled(t *testing.T, args []string) (*process, func(req string)) {
 		if resp["error"] != nil {
 			t.Fatalf("%s failed: %v", req, resp["error"])
 		}
+		return resp
 	}
-	return p, control
+	return p, ask
 }
