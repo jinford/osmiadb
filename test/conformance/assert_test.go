@@ -111,3 +111,40 @@ func TestAssertOnAStatementWithNoCountIsAnInvalidRequest(t *testing.T) {
 		},
 	})
 }
+
+// assert checks the result of its statement after the statement ran. So a
+// statement with assert that fails by itself returns its own error, and not
+// ASSERTION_FAILED or the INVALID_REQUEST of assert on a statement with no
+// count. This holds for DDL, which has no count, and for DML and a query,
+// which have one. The batch applies nothing.
+func TestAssertOnAStatementThatFailsGivesTheErrorOfTheStatement(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			const insert = "INSERT INTO accounts VALUES (1, '" + markerSQLLiteral + "', NULL)"
+			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: sqlSteps(createAccounts, insert)}); got.code != 0 {
+				t.Fatalf("ExecuteTx of CREATE TABLE and INSERT = %v, want a response", got)
+			}
+			const createOthers = "CREATE TABLE others (id INT64, PRIMARY KEY (id))"
+			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.accounts"}},
+				sqlStep(createOthers),
+				&osmiav1.SqlStep{Sql: createAccounts, Assert: countEq(0)})
+			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.accounts", "constraint": "_pkey"}},
+				sqlStep(createOthers),
+				&osmiav1.SqlStep{Sql: insert, Assert: countEq(1)})
+			cl.fails(t, missingTable("gone"),
+				sqlStep(createOthers),
+				&osmiav1.SqlStep{Sql: "SELECT * FROM gone", Assert: countMax(0)})
+			got, rows := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM accounts"})
+			if got.code != 0 || len(rows.GetRows()) != 1 {
+				t.Errorf("Query of accounts after the failed batches = %v with %d rows, want the one row of the first batch", got, len(rows.GetRows()))
+			}
+			got, _ = cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM others"})
+			checkFailure(t, "Query of others after the failed batches", got, missingTable("others"))
+		},
+	})
+}
