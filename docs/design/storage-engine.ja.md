@@ -475,34 +475,37 @@ A を選ぶ。理由は、次のとおりである。
 
 ### 決まった値
 
-| 名前 | 値 |
-| --- | --- |
-| memtable の大きさ | 16 MiB |
-| 1 つの memtable の範囲の削除の数の上限 | 1,024 個 |
-| データファイルの大きさの目標 | 16 MiB |
-| データのブロックの大きさの目標 | 4 KiB |
-| フィルタの大きさ | キー 1 つにつき 10 ビット |
-| 基底の大きさ | 64 MiB |
-| 倍率 | 8 |
-| レベル 0 のランの数の上限 | 4 |
-| レベル 0 の併合を始めるランの数 | 2 |
-| 重なりの上限 | 160 MiB |
-| 1 つのデータファイルの区間の数の上限 | 8 |
-| 区間の総数の上限 | 100,000 |
-| 大きな値の閾値 | 16 KiB |
-| 分ける最小の量 | 8 MiB |
-| 値ファイルの大きさの目標 | 64 MiB |
-| 値の塊の大きさ | 64 KiB |
-| 書き直しを始める時間 | 12 時間 |
-| 急ぐ時間 | 20 時間 |
-| 同期の間隔 | 4 MiB |
-| バックグラウンドの速さ | 32 MiB/s |
-| スナップショットが保持する memtable のメモリの上限 | 64 MiB |
-| ブロックのキャッシュの大きさ | メモリの上限の 4 分の 1。上限を設けない場合（[メモリの上限](operations.ja.md#メモリの上限)）は、256 MiB |
-| 開いているファイルの数の上限 | 1,024 |
-| ステップが書くバイト数の最悪の値 | 384 MiB |
+<!-- defgen begin: defs/storagefixed.txtpb -->
+| 名前 | 内容 | 値 |
+| --- | --- | --- |
+| `memtable_size` | The size of a memtable | 16 MiB |
+| `memtable_range_deletions_max` | The most range deletions in one memtable | 1,024 |
+| `data_file_size_target` | The target of the size of a data file | 16 MiB |
+| `data_block_size_target` | The target of the size of a data block | 4 KiB |
+| `filter_bits_per_key` | The size of a filter | 10 bits per key |
+| `base_size` | The base size | 64 MiB |
+| `level_multiplier` | The multiplier | 8 |
+| `level0_runs_max` | The most runs in level 0 | 4 |
+| `level0_merge_runs` | The number of runs of level 0 at which a merge of level 0 starts | 2 |
+| `overlap_max` | The limit of the overlap | 160 MiB |
+| `data_file_slices_max` | The most slices of one data file | 8 |
+| `slices_max` | The most slices in total | 100,000 |
+| `large_value_threshold` | The threshold of a large value | 16 KiB |
+| `value_split_min` | The least amount to split | 8 MiB |
+| `value_file_size_target` | The target of the size of a value file | 64 MiB |
+| `value_chunk_size` | The size of a chunk of a value | 64 KiB |
+| `rewrite_start_age` | The time to start a rewrite | 12 hours |
+| `rewrite_urgent_age` | The urgent time | 20 hours |
+| `sync_interval` | The interval of a sync | 4 MiB |
+| `background_speed` | The background speed | 32 MiB/s |
+| `pinned_memtable_memory_max` | The most memory of the memtables that snapshots hold | 64 MiB |
+| `block_cache_size` | The size of the block cache | 1/4 of the memory limit, or 256 MiB when there is no memory limit |
+| `open_files_max` | The most open files | 1,024 |
+| `step_bytes_worst` | The worst case of the bytes that a step writes | 384 MiB |
+<!-- defgen end: defs/storagefixed.txtpb -->
 
 * これらは、決まった値である。設定項目にしない（[上限の決め方](limits.ja.md#上限の決め方)）。
+* ブロックのキャッシュの大きさが使うメモリの上限と、上限を設けない場合は、[メモリの上限](operations.ja.md#メモリの上限)にある。
 * エントリのバッチの大きさは、[トランザクションの書き込みの上限](limits.ja.md#大きさと時間の上限)を超えない。そのため、エントリのバッチだけを持つ memtable の量は、memtable の大きさに、その上限を足した量を超えない。
 * ステップが書くバイト数の最悪の値は、レベル 0 の併合の入力の上限である。レベル 0 のラン 4 つ（それぞれ、多くても、memtable の大きさにトランザクションの書き込みの上限を足した 80 MiB）と、基底のレベル（併合を始めるときは、目標以下なので、多くても基底の大きさ）の合計である。
 * memtable の大きさは、Go のランタイムのメモリの上限が小さいマシンでも、書き込みのためのメモリが小さく収まるように決めている。基底の大きさは、memtable の大きさの 4 倍である。

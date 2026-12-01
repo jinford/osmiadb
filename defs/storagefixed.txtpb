@@ -1,0 +1,148 @@
+# proto-file: osmia/defs/v1/storagefixed.proto
+# proto-message: osmia.defs.v1.StorageFixedValueList
+
+values {
+  name: "memtable_size"
+  description: "The size of a memtable"
+  amount: 16
+  unit: UNIT_MIB
+}
+values {
+  name: "memtable_range_deletions_max"
+  description: "The most range deletions in one memtable"
+  amount: 1024
+  unit: UNIT_COUNT
+}
+values {
+  name: "data_file_size_target"
+  description: "The target of the size of a data file"
+  amount: 16
+  unit: UNIT_MIB
+}
+values {
+  name: "data_block_size_target"
+  description: "The target of the size of a data block"
+  amount: 4
+  unit: UNIT_KIB
+}
+values {
+  name: "filter_bits_per_key"
+  description: "The size of a filter"
+  amount: 10
+  unit: UNIT_BITS_PER_KEY
+}
+values {
+  name: "base_size"
+  description: "The base size"
+  amount: 64
+  unit: UNIT_MIB
+}
+values {
+  name: "level_multiplier"
+  description: "The multiplier"
+  amount: 8
+  unit: UNIT_COUNT
+}
+values {
+  name: "level0_runs_max"
+  description: "The most runs in level 0"
+  amount: 4
+  unit: UNIT_COUNT
+}
+values {
+  name: "level0_merge_runs"
+  description: "The number of runs of level 0 at which a merge of level 0 starts"
+  amount: 2
+  unit: UNIT_COUNT
+}
+values {
+  name: "overlap_max"
+  description: "The limit of the overlap"
+  amount: 160
+  unit: UNIT_MIB
+}
+values {
+  name: "data_file_slices_max"
+  description: "The most slices of one data file"
+  amount: 8
+  unit: UNIT_COUNT
+}
+values {
+  name: "slices_max"
+  description: "The most slices in total"
+  amount: 100000
+  unit: UNIT_COUNT
+}
+values {
+  name: "large_value_threshold"
+  description: "The threshold of a large value"
+  amount: 16
+  unit: UNIT_KIB
+}
+values {
+  name: "value_split_min"
+  description: "The least amount to split"
+  amount: 8
+  unit: UNIT_MIB
+}
+values {
+  name: "value_file_size_target"
+  description: "The target of the size of a value file"
+  amount: 64
+  unit: UNIT_MIB
+}
+values {
+  name: "value_chunk_size"
+  description: "The size of a chunk of a value"
+  amount: 64
+  unit: UNIT_KIB
+}
+values {
+  name: "rewrite_start_age"
+  description: "The time to start a rewrite"
+  amount: 12
+  unit: UNIT_HOURS
+}
+values {
+  name: "rewrite_urgent_age"
+  description: "The urgent time"
+  amount: 20
+  unit: UNIT_HOURS
+}
+values {
+  name: "sync_interval"
+  description: "The interval of a sync"
+  amount: 4
+  unit: UNIT_MIB
+}
+values {
+  name: "background_speed"
+  description: "The background speed"
+  amount: 32
+  unit: UNIT_MIB_PER_SECOND
+}
+values {
+  name: "pinned_memtable_memory_max"
+  description: "The most memory of the memtables that snapshots hold"
+  amount: 64
+  unit: UNIT_MIB
+}
+values {
+  name: "block_cache_size"
+  description: "The size of the block cache"
+  amount: 256
+  unit: UNIT_MIB
+  memory_limit_divisor: 4
+}
+values {
+  name: "open_files_max"
+  description: "The most open files"
+  amount: 1024
+  unit: UNIT_COUNT
+}
+values {
+  name: "step_bytes_worst"
+  description: "The worst case of the bytes that a step writes"
+  amount: 384
+  unit: UNIT_MIB
+}
