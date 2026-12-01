@@ -161,9 +161,9 @@ func TestRunFaultsReportsAnIgnoredFailedFsync(t *testing.T) {
 // that a transaction read. Two batches that read and write the same hot row
 // at the same time then both commit, and the later one writes a value that
 // its statements do not give on the state before its entry. The history
-// check reports TX-3. About one run on a server in two meets the defect.
+// check reports TX-3. About one run on a server in three meets the defect.
 func TestRunFaultsReportsACommitWithoutAConflictCheck(t *testing.T) {
-	runDefect(t, "commit_without_conflict_check", "TX-3", harness.Size{ClockJumps: 60})
+	runDefect(t, "commit_without_conflict_check", "TX-3", harness.Size{ClockJumps: 80})
 }
 
 // TestRunFaultsReportsASnapshotThatMissesTheLastCommit runs clock jumps with
@@ -171,9 +171,9 @@ func TestRunFaultsReportsACommitWithoutAConflictCheck(t *testing.T) {
 // can read the view of the state of the snapshot before it, which can miss
 // the last commit. A request that starts after a batch committed then can
 // read the state without the batch. The history check reports TX-4. About
-// one run on a server in three meets the defect.
+// one run on a server in four meets the defect.
 func TestRunFaultsReportsASnapshotThatMissesTheLastCommit(t *testing.T) {
-	runDefect(t, "snapshot_misses_last_commit", "TX-4", harness.Size{ClockJumps: 100})
+	runDefect(t, "snapshot_misses_last_commit", "TX-4", harness.Size{ClockJumps: 140})
 }
 
 // TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull runs clock jumps
@@ -181,7 +181,7 @@ func TestRunFaultsReportsASnapshotThatMissesTheLastCommit(t *testing.T) {
 // that does not allow NULL. The load sets the amount of a hot row to NULL,
 // and the server then commits it. The state check reports TX-5 for the
 // entry and for the row in the state. A later read of the row fails with
-// INTERNAL. About three runs on a server in four meet the defect.
+// INTERNAL. About two runs on a server in three meet the defect.
 func TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
-	runDefect(t, "null_in_not_null_column", "TX-5", harness.Size{ClockJumps: 30})
+	runDefect(t, "null_in_not_null_column", "TX-5", harness.Size{ClockJumps: 40})
 }
