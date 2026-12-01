@@ -21,14 +21,19 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// ChildMain runs one life of a run in child processes, and ends the process,
-// when the process is such a child process. Otherwise it returns at once.
+// ChildMain runs one life of a run in child processes, or a server process
+// of a run on a server, and ends the process, when the process is such a
+// child process. Otherwise it returns at once.
 //
 // The child process writes the log lines of the server to its stdout, and
 // stops itself through a halt.Halter, as the server does. It ends with the
 // exit code 0 after a life that ended, and with childFailed when it could
-// not run the life.
+// not run the life. A server process ends with the exit codes of the osmia
+// binary, and with childFailed when it cannot read its settings.
 func ChildMain() {
+	if path, ok := os.LookupEnv(serverEnv); ok {
+		os.Exit(runServer(path).Code())
+	}
 	path, ok := os.LookupEnv(childEnv)
 	if !ok {
 		return

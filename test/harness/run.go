@@ -186,6 +186,20 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	}
 
 	var stops []error
+	// An operation whose worker does not wait for the commit ends while the
+	// Log Layer can still commit its entry. So the run waits for the commit
+	// of the last entry that Append took before it reads the committed LSN.
+	// Otherwise the Log Layer can commit an entry after the State Machine
+	// of the run stopped.
+	var last statemachine.LSN
+	for _, ev := range res.History {
+		last = max(last, ev.LSN)
+	}
+	if last > 0 {
+		if err := l.WaitCommitted(ctx, last); err != nil {
+			stops = append(stops, fmt.Errorf("the log layer did not commit the entry at LSN %d: %w", last, err))
+		}
+	}
 	var lag *Violation
 	target := l.CommittedLSN()
 	switch err := liveRun.WaitApplied(ctx, target); {
