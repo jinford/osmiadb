@@ -87,7 +87,7 @@ func Run(ctx context.Context, d Deps) error {
 	lead, err := startLeader(ctx, d, store, reg)
 	if err == nil {
 		db.leader.Store(lead)
-		err = serve(ctx, d, st, hs, served, ln.Addr().String(), store.failed)
+		err = serve(ctx, d, st, hs, ln, served, store.failed, lead.StopWaiting)
 		// Close of the HTTP server ends the requests in progress, and does not
 		// wait for their handlers. A handler that still runs ends when its
 		// request ends. The storage must not close while a transaction or a
@@ -130,7 +130,7 @@ func stallStartup() {
 // /readyz, and /leaderz. db serves DatabaseService.
 func newHTTPServer(d Deps, reg *metrics.Registry, st *state, db *databaseService) *http.Server {
 	// The first interceptor is the outermost one.
-	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), startingInterceptor(st), sizeInterceptor())
+	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), phaseInterceptor(st), sizeInterceptor())
 	osmiav1connect.RegisterDatabaseServiceHandler(rpc, db)
 	osmiav1connect.RegisterTestServiceHandler(rpc, newTestService(d))
 	mux := http.NewServeMux()
@@ -143,7 +143,7 @@ func newHTTPServer(d Deps, reg *metrics.Registry, st *state, db *databaseService
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	return &http.Server{Handler: mux, Protocols: &protocols}
+	return &http.Server{Handler: st.conns.handler(mux), Protocols: &protocols, ConnContext: st.conns.connContext, ConnState: st.conns.connState}
 }
 
 // closeHTTP closes hs, which served on listen, and waits until Serve, which
@@ -179,20 +179,21 @@ func stopStarting(ctx context.Context, d Deps, st *state, hs *http.Server, serve
 	return nil
 }
 
-// serve marks the server as serving on the address addr, and serves with hs
-// until ctx ends. Then it stops serving. served receives the result of Serve
-// of hs. serve returns nil after a stop that SIGTERM began, and an error when
-// the server stops itself. failed receives the error of a stop that the
-// storage made.
-func serve(ctx context.Context, d Deps, st *state, hs *http.Server, served <-chan error, addr string, failed <-chan error) error {
+// serve marks the server as serving on the address of ln, and serves with
+// hs on ln until ctx ends. Then it stops serving. served receives the result
+// of Serve of hs. serve returns nil after a stop that SIGTERM began, and an
+// error when the server stops itself. failed receives the error of a stop
+// that the storage made. stopWaiting ends the waits of the commits for the
+// Log Layer, and returns the contexts of the commits that waited.
+func serve(ctx context.Context, d Deps, st *state, hs *http.Server, ln net.Listener, served <-chan error, failed <-chan error, stopWaiting func() []context.Context) error {
 	// The server writes the line of server_started before it answers 200 on
 	// /readyz, and before it runs any RPC. So a client that gets such an
 	// answer knows that the server already wrote that line, or counted it as
 	// a line that it could not write.
-	st.serving(ctx, addr)
+	st.serving(ctx, ln.Addr().String())
 
-	// Serve returns only after Shutdown or Close. Any other return, and any
-	// failure to stop, is a defect.
+	// Serve returns only after Shutdown, Close, or the close of ln below.
+	// Any other return, and any failure to stop, is a defect.
 	select {
 	case err := <-served:
 		return st.bug(ctx, fmt.Errorf("serve on %s: %w", d.Config.Listen, err))
@@ -210,21 +211,41 @@ func serve(ctx context.Context, d Deps, st *state, hs *http.Server, served <-cha
 	case <-ctx.Done():
 	}
 	stopCtx := context.WithoutCancel(ctx)
+	// From here on, the server refuses each new request with
+	// LEADER_UNAVAILABLE, and each new connection, because it closes its
+	// listener. A request that came before goes on. The connections stay
+	// open, so a request that comes on one of them gets the refusal.
+	inProgress := st.conns.stop()
+	if err := ln.Close(); err != nil {
+		return st.bug(stopCtx, fmt.Errorf("close the listener on %s: %w", d.Config.Listen, err))
+	}
+	if err := <-served; !errors.Is(err, net.ErrClosed) {
+		return st.bug(stopCtx, fmt.Errorf("serve on %s: %w", d.Config.Listen, err))
+	}
 	st.stopping(stopCtx)
-	// Shutdown first closes the listener, so the server refuses new requests.
-	// Then it waits for the requests in progress, up to the limit. After the
-	// limit, Close ends the remaining requests by closing their connections.
+	// The server waits for the requests in progress, up to the limit. Then
+	// Shutdown makes each connection close after its request: it closes each
+	// idle connection at once, and waits for the others, up to the same
+	// limit. A request that came after the stop is refused, so it ends soon.
 	waitCtx, cancel := context.WithTimeout(stopCtx, stopWait())
+	defer cancel()
+	select {
+	case <-inProgress:
+	case <-waitCtx.Done():
+	}
 	err := hs.Shutdown(waitCtx)
-	cancel()
 	if errors.Is(err, context.DeadlineExceeded) {
-		err = hs.Close()
+		// After the limit, a commit that waits for the Log Layer gets
+		// COMMIT_RESULT_UNKNOWN, and its connection closes after that
+		// answer. The other connections close at once, and that ends the
+		// remaining requests.
+		err = st.conns.closeAfter(stopWaiting())
+		if cerr := hs.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
 	}
 	if err != nil {
 		return st.bug(stopCtx, fmt.Errorf("stop serving on %s: %w", d.Config.Listen, err))
-	}
-	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
-		return st.bug(stopCtx, fmt.Errorf("serve on %s: %w", d.Config.Listen, err))
 	}
 	return nil
 }

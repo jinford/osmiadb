@@ -149,7 +149,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `stop_line` | clock_fault | The limit of the time for which a stop waits for the write of its log line passes at once |
 | `disk_stall` | clock_fault | The limit of a write or a sync on the disk passes at once |
 | `os_clock` | clock_fault | The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it |
-| `stall` | disk_fault | Each sync on the disk blocks for ever, as on a disk that stalls |
+| `stall` | disk_fault | Each sync on the disk blocks while the fault is on, as on a disk that stalls |
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
 | `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |

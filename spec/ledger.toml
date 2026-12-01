@@ -574,7 +574,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = 'b8115e95c2ae'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests']
 text = 'サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。'
 
 [[item]]
@@ -10085,7 +10085,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '4814d0e9e481'
-test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownRefusesNewRequestsOnSIGTERM']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownRefusesNewRequestsOnSIGTERM', 'github.com/osmiadb/osmia/test/conformance.TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests']
 text = '`SIGTERM` を受けたら、新しいリクエストを断ってから、終了する。'
 
 [[item]]
@@ -10093,7 +10093,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'b0430e8a4d0c'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests', 'github.com/osmiadb/osmia/test/conformance.TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit']
 text = '新しいリクエストを断った後、実行中のトランザクションを最大 25 秒待つ（一般的なコンテナ環境の停止猶予 30 秒に対して 5 秒の余裕を残す）。'
 
 [[item]]
@@ -10109,7 +10109,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = '82e58135d8cb'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit']
 text = '上限を過ぎた時点で Log Layer の確定を待っているコミットには、接続を閉じる前に、`COMMIT_RESULT_UNKNOWN` を返す。Log Layer がエントリを受け取った後なので、確定したかどうかが分からないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
 
 [[item]]
