@@ -71,6 +71,10 @@ type Leader struct {
 	// holding is true while a batch waits at the hold point of the
 	// test-only build.
 	holding atomic.Bool
+	// stale is the view that a defect of the test-only build gives to the
+	// next snapshot, or nil. staleMu guards it.
+	staleMu sync.Mutex
+	stale   *statemachine.View
 
 	// mu guards the fields of the drain.
 	mu sync.Mutex
@@ -190,6 +194,7 @@ func (l *Leader) snapshot(ctx context.Context, lsn statemachine.LSN) (*statemach
 	if err != nil {
 		return nil, nil, stateStopped()
 	}
+	view = l.staleView(view)
 	return view, l.snapshots.add(view.LSN(), l.clock.Now()), nil
 }
 

@@ -14,7 +14,8 @@ import (
 // A server process of the test-only build opens a control connection to the
 // Unix socket that the environment names, and waits until the harness sends
 // the resume request. Through the connection, the harness then moves the
-// clock of the operating system, as the server reads it.
+// clock of the operating system, as the server reads it, and turns on the
+// faults of the clock.
 
 // socketDir makes a new directory for a Unix socket. The path of a socket
 // has a short limit, so the directory is in the temporary directory of the
@@ -79,8 +80,12 @@ func (s *controlSocket) close() error {
 
 // controlRequest is a request on a control connection.
 type controlRequest struct {
-	Op   string `json:"op"`
+	Op string `json:"op"`
+	// Kind is the kind of the fault of the fault request, and On says
+	// whether the request turns the fault on.
+	Kind string `json:"kind,omitempty"`
 	Name string `json:"name,omitempty"`
+	On   bool   `json:"on,omitempty"`
 	// Set is the time to which the clock request sets the clock, in RFC
 	// 3339.
 	Set string `json:"set,omitempty"`

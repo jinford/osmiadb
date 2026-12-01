@@ -97,6 +97,21 @@ names {
   description: "The State Machine writes only the events of an entry that has an event, and drops its table changes"
 }
 names {
+  name: "commit_without_conflict_check"
+  port: PORT_DEFECT
+  description: "The leader checks no conflict on the rows that a transaction read, and commits it also when a transaction that committed after its snapshot wrote a row that it read"
+}
+names {
+  name: "snapshot_misses_last_commit"
+  port: PORT_DEFECT
+  description: "A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit"
+}
+names {
+  name: "null_in_not_null_column"
+  port: PORT_DEFECT
+  description: "A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION`"
+}
+names {
   name: "wal_segment_started"
   port: PORT_SCENE
   description: "The WAL starts a new segment, because the last segment reached the segment size"
@@ -120,4 +135,9 @@ names {
   name: "batch_serialized"
   port: PORT_SCENE
   description: "The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short"
+}
+names {
+  name: "batch_retried"
+  port: PORT_SCENE
+  description: "The leader runs a batch again at the same time as the other batches, because its run before conflicted"
 }

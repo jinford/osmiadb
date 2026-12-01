@@ -6,13 +6,21 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // errConflict is the failure of the commit of a transaction that conflicts:
 // a transaction that committed after its snapshot wrote a key in a range
 // that it read. Its writes are not in an entry.
 var errConflict = errors.New("a transaction that committed after the snapshot of the transaction wrote into a range that the transaction read")
+
+// defectNoConflictCheck is the defect of the test-only build that makes the
+// leader check no conflict on the rows that a transaction read, so that a
+// transaction commits on rows that a later commit changed. The reads of the
+// catalog still conflict.
+const defectNoConflictCheck = "commit_without_conflict_check"
 
 // readIndex holds the ranges of the reads of a transaction in the order of
 // their first keys, so that a check finds the ranges that hold a key with a
@@ -28,6 +36,9 @@ type readIndex struct {
 // newReadIndex returns the index of the ranges of reads.
 func newReadIndex(reads []Read) *readIndex {
 	sorted := slices.Clone(reads)
+	if testport.Enabled && testport.Defect(defectNoConflictCheck) {
+		sorted = slices.DeleteFunc(sorted, func(r Read) bool { return r.Kind == keys.TableRow })
+	}
 	slices.SortFunc(sorted, func(a, b Read) int { return bytes.Compare(a.Lower, b.Lower) })
 	reach := make([][]byte, len(sorted))
 	var last []byte

@@ -164,11 +164,15 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `wrong_table_value` | defect | The State Machine writes each value of a table change with one more byte at its end |
 | `wrong_stream_event` | defect | The State Machine writes each event with one more byte at its end |
 | `events_without_table_changes` | defect | The State Machine writes only the events of an entry that has an event, and drops its table changes |
+| `commit_without_conflict_check` | defect | The leader checks no conflict on the rows that a transaction read, and commits it also when a transaction that committed after its snapshot wrote a row that it read |
+| `snapshot_misses_last_commit` | defect | A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit |
+| `null_in_not_null_column` | defect | A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION` |
 | `wal_segment_started` | scene | The WAL starts a new segment, because the last segment reached the segment size |
 | `stream_segment_started` | scene | The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment |
 | `memtable_flushed` | scene | The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs |
 | `checkpoint_written` | scene | The State Machine makes a checkpoint file durable |
 | `batch_serialized` | scene | The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short |
+| `batch_retried` | scene | The leader runs a batch again at the same time as the other batches, because its run before conflicted |
 <!-- defgen end: defs/testports.txtpb -->
 
 閾値を小さくする口は、名前を受け付けない。口を開くと、すべての閾値が小さくなる。

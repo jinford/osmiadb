@@ -12,8 +12,9 @@ var completionFlag = flag.Bool("completion", false, "run the completion run of t
 // TestCompletionRun is the completion run: the faults of the completion size,
 // with a new seed. It needs the test-only build, and runs only with the flag
 // -completion. It passes when the checkers find no violation, when the run
-// injects each fault as many times as the size says, and when each scene of
-// the faults happens.
+// injects each fault as many times as the size says, when each scene of the
+// faults happens, and when each scene of the load of batches on a server
+// happens.
 func TestCompletionRun(t *testing.T) {
 	if !*completionFlag {
 		t.Skip("the completion run runs only with the flag -completion")
@@ -32,4 +33,7 @@ func TestCompletionRun(t *testing.T) {
 	t.Logf("faults that the completion run injected: %v", rep.Injected)
 	t.Logf("scenes of the completion run: %v", rep.Scenes)
 	checkFaults(t, size, 1, rep.Injected, rep.Scenes)
+	if missing := rep.Scenes.Missing(harness.TxSceneNames); len(missing) > 0 {
+		t.Errorf("the scenes %v of the load of batches on a server did not happen", missing)
+	}
 }

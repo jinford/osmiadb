@@ -84,6 +84,16 @@ const (
 	streamWorker
 )
 
+// The streams that decide how a run on a server makes its batches conflict.
+// Their numbers are far from the streams of the workers.
+const (
+	// streamLongBatches decides whether the batches of a run on a server
+	// count as long.
+	streamLongBatches uint64 = 1<<32 + iota
+	// streamContention decides whether many workers write one hot row.
+	streamContention
+)
+
 // Rand returns the stream of random numbers with the number stream.
 func (s Seed) Rand(stream uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(uint64(s), stream))

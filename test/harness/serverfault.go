@@ -40,6 +40,14 @@ import (
 // reads every table of the load, and SIGTERM stops it. The harness then
 // checks the run as a run on a server: each stop with CheckStop, the history
 // with CheckTransactions, the replay, the state, and the leader times.
+//
+// In about one run in longBatchesOneIn, which the seed chooses, the batches
+// of the life with the load count as long, through a clock fault of the
+// test-only build: a batch that keeps conflicting then fails with
+// TX_CONFLICT, and does not run alone. The harness counts the scenes of the
+// batches from the history and from the trace of the disk of each life, and
+// reads the scenes of the test-only build that a server process counted
+// when the process ends without a kill.
 
 // serverRun is a run on a server.
 type serverRun struct {
@@ -186,6 +194,13 @@ type serverLives struct {
 	// killErr is the error of a kill at an event of the history. rec.mu
 	// guards it.
 	killErr error
+	// long says that the batches of the life with the load count as long,
+	// so that a batch that keeps conflicting fails with TX_CONFLICT, and
+	// does not run alone.
+	long bool
+	// scenes holds the scenes of the test-only build that the server
+	// processes of the lives counted.
+	scenes Scenes
 }
 
 // driver returns the worker of the requests of the setup, of the batches
@@ -197,7 +212,10 @@ func (l *serverLives) driver() int { return len(l.plan.workers) }
 // record in res. It returns the number of the jumps of the clock that the
 // lives made.
 func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (jumps int, _ error) {
-	l := &serverLives{run: run, dir: dir, dataDir: filepath.Join(dir, "data"), plan: newTxLoad(run.seed), rec: &recorder{}}
+	l := &serverLives{
+		run: run, dir: dir, dataDir: filepath.Join(dir, "data"), plan: newTxLoad(run.seed), rec: &recorder{},
+		long: run.seed.Rand(streamLongBatches).IntN(longBatchesOneIn) == 0, scenes: Scenes{},
+	}
 	if err := os.MkdirAll(filepath.Join(dir, removedWALDir), 0o755); err != nil {
 		return 0, fmt.Errorf("make the directory of the removed WAL segments: %w", err)
 	}
@@ -239,10 +257,14 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 		if cutTornTail(trace) {
 			res.Scenes[SceneTornTailCut]++
 		}
+		res.Scenes[SceneSharedSync] += uint64(sharedSyncs(trace))
 		if stop.Killed {
 			res.Killed++
 			if killedInGroupCommit(trace) {
 				res.Scenes[SceneKillInGroupCommit]++
+			}
+			if killedInCommit(trace) {
+				res.Scenes[SceneKillInCommit]++
 			}
 			if killedInCheckpoint(trace) {
 				res.Scenes[SceneKillInCheckpoint]++
@@ -268,6 +290,7 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 			break
 		}
 	}
+	res.Scenes.Add(l.scenes)
 	return jumps, checkServerRun(ctx, dir, l.dataDir, res, clean, run.serial)
 }
 
@@ -276,15 +299,17 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 func (l *serverLives) life(ctx context.Context, i int, life serverLife) (_ Stop, _ []traceLine, jumps int, err error) {
 	tracePath := filepath.Join(l.dir, fmt.Sprintf("life-%d.trace", i))
 	injected := filepath.Join(l.dir, fmt.Sprintf("life-%d.injected", i))
+	scenes := filepath.Join(l.dir, fmt.Sprintf("life-%d.scenes", i))
 	spec := serverSpec{
 		Args: serverArgs(l.dataDir), KeepWAL: filepath.Join(l.dir, removedWALDir), SmallThresholds: life.small,
-		Defects: l.run.defects, Disk: life.disk, Injected: injected, Trace: tracePath,
+		Defects: l.run.defects, Disk: life.disk, Injected: injected, Trace: tracePath, Scenes: scenes,
 	}
 	if k := life.kill; k != nil {
 		spec.KillFrameSync, spec.KillCheckpoint = k.FrameSync, k.Checkpoint
 	}
+	long := life.load && l.long
 	var ctl *controlSocket
-	if len(life.clock) > 0 {
+	if len(life.clock) > 0 || long {
 		if ctl, err = listenControl(); err != nil {
 			return Stop{}, nil, 0, err
 		}
@@ -299,7 +324,16 @@ func (l *serverLives) life(ctx context.Context, i int, life serverLife) (_ Stop,
 	case p.addr == "":
 		// The server stopped, or a kill ended it, before it served.
 	case life.load:
-		jumps, loadErr = l.load(ctx, p, life, injected)
+		// The request fails only when the server process ended before it,
+		// and the stop check then reports a server that stopped.
+		if long {
+			if _, err := p.control.do(controlRequest{Op: "fault", Kind: "clock", Name: faultShortBatchLimit, On: true}); err != nil && !p.waitExit(stopWait) {
+				loadErr = err
+			}
+		}
+		if loadErr == nil {
+			jumps, loadErr = l.load(ctx, p, life, injected)
+		}
 	case life.want == "":
 		loadErr = sendAll(ctx, p.addr, EntryHTTPJSON, i, l.driver(), l.plan.finalReads(), l.rec)
 	}
@@ -311,8 +345,23 @@ func (l *serverLives) life(ctx context.Context, i int, life serverLife) (_ Stop,
 	if err != nil {
 		return Stop{}, nil, 0, err
 	}
+	counted, err := readScenes(scenes)
+	if err != nil {
+		return Stop{}, nil, 0, err
+	}
+	l.scenes.Add(counted)
 	return stop, trace, jumps, nil
 }
+
+// faultShortBatchLimit is the clock fault of the test-only build that makes
+// each batch count as long: a batch that conflicts in each of its runs at
+// the same time as the other batches then fails with TX_CONFLICT.
+const faultShortBatchLimit = "short_batch_limit"
+
+// longBatchesOneIn says how many runs on a server, on average, have one run
+// whose batches count as long. The others have short batches, and a batch
+// that keeps conflicting runs alone.
+const longBatchesOneIn = 4
 
 // load runs the load on the server process p of the life, and then the
 // batches after the workers until the fault of the life lands. It returns
