@@ -1,0 +1,373 @@
+package harness
+
+import (
+	"bufio"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"connectrpc.com/connect/v2"
+
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// The serial run of a run on a server sends the batches of the run again,
+// one at a time, to a new server on a new data directory, each through the
+// entry point that the run used. It sends each committed batch in the commit
+// order. Between them, it sends each batch that succeeded and only read, on
+// each state of the run that the batch can have read. A batch that only
+// reads has no entry, so the commit order does not place it.
+//
+// The server decides some values when it runs a statement: the object ID of
+// a new table, the id_counter, the LSN of an entry, and the leader time. The
+// serial run gets other such values than the run. So the checks compare the
+// tables by their names and the rows by their values, and leave out those
+// values, and the state digests, which hold them.
+
+// CheckNameSerial is the name of the check of a serial run.
+const CheckNameSerial = "serial"
+
+// SerialStep is one request of a serial run, with the answer of its server.
+type SerialStep struct {
+	// Op is the operation of the history whose request the step sends
+	// again.
+	Op int `json:"op"`
+	// Commit is the LSN of the commit of the batch of the operation in the
+	// run, or 0 for a batch that only reads.
+	Commit statemachine.LSN `json:"commit,omitzero"`
+	// State is the LSN of the state of the run on which a batch that only
+	// reads runs: the serial run sends it after the batches that the run
+	// committed up to that LSN, and before the others.
+	State statemachine.LSN `json:"state,omitzero"`
+	// Response is the answer of the server to a request that succeeded.
+	Response *Response `json:"response,omitempty"`
+	// Code, Reason, and Error are the code, the reason, and the text of the
+	// error that ended a request that did not succeed.
+	Code   string `json:"code,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// serialViolation returns a violation of TX-3 that the check of a serial
+// run found.
+func serialViolation(format string, args ...any) Violation {
+	return Violation{Check: CheckNameSerial, Invariant: "TX-3", Message: fmt.Sprintf(format, args...)}
+}
+
+// CheckSerial checks TX-3 on the answers of a serial run. ops is the
+// history of the run, and steps are the steps of the serial run with the
+// answers of its server.
+//
+//   - Each committed batch succeeds in the serial run. A committed batch that
+//     succeeded in the run gives the same result for each statement in the
+//     serial run.
+//   - A batch that succeeded and only read gives the same results in the
+//     serial run on at least one of the states of the run that it can have
+//     read.
+//
+// Two results are the same when they have the same count, the same columns,
+// and the same rows in any order, because the order of the rows of a
+// statement without ORDER BY is not decided.
+func CheckSerial(ops []Op, steps []SerialStep) []Violation {
+	var vs []Violation
+	reads := map[int][]SerialStep{}
+	for _, s := range steps {
+		op := ops[s.Op]
+		if s.Commit == 0 {
+			reads[s.Op] = append(reads[s.Op], s)
+			continue
+		}
+		if s.Response == nil {
+			vs = append(vs, serialViolation("the batch of operation %d, committed at LSN %d, fails in the serial run with %s", op.ID, s.Commit, describeSerialError(s)))
+			continue
+		}
+		if op.Outcome != OK {
+			continue
+		}
+		if d := diffResponses(op.Response, s.Response); d != "" {
+			vs = append(vs, serialViolation("the batch of operation %d, committed at LSN %d, %s", op.ID, s.Commit, d))
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(reads)) {
+		op, rs := ops[id], reads[id]
+		var diffs []string
+		for _, s := range rs {
+			d := "fails with " + describeSerialError(s)
+			if s.Response != nil {
+				if d = diffResponses(op.Response, s.Response); d == "" {
+					break
+				}
+			}
+			diffs = append(diffs, fmt.Sprintf("on the state at LSN %d, it %s", s.State, d))
+		}
+		if len(diffs) == len(rs) {
+			vs = append(vs, serialViolation("the batch of operation %d, which only reads, gives its results in the serial run on no state of the run from LSN %d to LSN %d: %s", op.ID, rs[0].State, rs[len(rs)-1].State, strings.Join(diffs, "; ")))
+		}
+	}
+	return vs
+}
+
+// describeSerialError returns the error of the step s in a form for a
+// message.
+func describeSerialError(s SerialStep) string {
+	if s.Reason != "" {
+		return fmt.Sprintf("the error %s: %s", s.Reason, s.Error)
+	}
+	return fmt.Sprintf("an error with the code %q: %s", s.Code, s.Error)
+}
+
+// diffResponses says how got, the answer of the serial run, differs from
+// want, the answer of the run, as the end of a sentence about the request.
+// It returns "" when the two answers have the same results.
+func diffResponses(want, got *Response) string {
+	if len(want.Results) != len(got.Results) {
+		return fmt.Sprintf("has %d results, and %d in the serial run", len(want.Results), len(got.Results))
+	}
+	for j, w := range want.Results {
+		g := got.Results[j]
+		if w.Count != g.Count {
+			return fmt.Sprintf("gives the count %d for statement %d, and %d in the serial run", w.Count, j, g.Count)
+		}
+		if !slices.Equal(w.Columns, g.Columns) {
+			return fmt.Sprintf("gives the columns %v for statement %d, and %v in the serial run", w.Columns, j, g.Columns)
+		}
+		if a, b := rowSet(w.Rows), rowSet(g.Rows); !slices.Equal(a, b) {
+			return fmt.Sprintf("gives other rows for statement %d than the serial run: %s", j, describeRowDiff(a, b))
+		}
+	}
+	return ""
+}
+
+// describeRowDiff says which rows of the sorted lists of rows run and
+// serial only one of them has, in a form for a message.
+func describeRowDiff(run, serial []string) string {
+	var onlyRun, onlySerial []string
+	for i, j := 0, 0; i < len(run) || j < len(serial); {
+		switch {
+		case j == len(serial) || i < len(run) && run[i] < serial[j]:
+			onlyRun = append(onlyRun, run[i])
+			i++
+		case i == len(run) || serial[j] < run[i]:
+			onlySerial = append(onlySerial, serial[j])
+			j++
+		default:
+			i++
+			j++
+		}
+	}
+	describe := func(rows []string) string {
+		if len(rows) == 0 {
+			return "0"
+		}
+		return fmt.Sprintf("%d, such as %s", len(rows), rows[0])
+	}
+	return fmt.Sprintf("rows only in the run: %s; rows only in the serial run: %s", describe(onlyRun), describe(onlySerial))
+}
+
+// CheckSerialState checks TX-3 on the state after a serial run. state is the
+// content of the Table / State layer of the run at its last stop, and serial
+// that of the server of the serial run at its stop. The two states have the
+// same tables in the namespace public, by their names, with the same
+// definitions and the same rows, by their values. Each other key has the same
+// value in both, except the id_counter.
+func CheckSerialState(state, serial Model) []Violation {
+	a, _ := decodeState(state)
+	b, _ := decodeState(serial)
+	var vs []Violation
+	for _, name := range unionKeys(a.tables, b.tables) {
+		ta, inRun := a.tables[name]
+		tb, inSerial := b.tables[name]
+		switch {
+		case !inSerial:
+			vs = append(vs, serialViolation("the state of the run has the table %s, and the state after the serial run does not", name))
+		case !inRun:
+			vs = append(vs, serialViolation("the state after the serial run has the table %s, and the state of the run does not", name))
+		case ta.descriptor != tb.descriptor:
+			vs = append(vs, serialViolation("the table %s has another definition in the state of the run than in the state after the serial run", name))
+		case !slices.Equal(ta.rows, tb.rows):
+			vs = append(vs, serialViolation("the table %s has other rows in the state of the run than in the state after the serial run: %s", name, describeRowDiff(ta.rows, tb.rows)))
+		}
+	}
+	for _, key := range unionKeys(a.other, b.other) {
+		va, inRun := a.other[key]
+		vb, inSerial := b.other[key]
+		switch {
+		case !inSerial:
+			vs = append(vs, serialViolation("the state of the run has the key %x, and the state after the serial run does not", key))
+		case !inRun:
+			vs = append(vs, serialViolation("the state after the serial run has the key %x, and the state of the run does not", key))
+		case va != vb:
+			vs = append(vs, serialViolation("the key %x has the value %x in the state of the run, and %x in the state after the serial run", key, va, vb))
+		}
+	}
+	return vs
+}
+
+// unionKeys returns the keys of a and of b, sorted, each once.
+func unionKeys[V any](a, b map[string]V) []string {
+	out := slices.Collect(maps.Keys(a))
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// serialSteps returns the steps of the serial run of the run whose history
+// and commits c checked, without their answers.
+func (c *txChecker) serialSteps() ([]SerialStep, error) {
+	// commits are the LSNs of the commits of batches, in the commit order.
+	var commits []statemachine.LSN
+	for _, lsn := range c.lsns {
+		if _, ok := c.commitOp[lsn]; ok {
+			commits = append(commits, lsn)
+		}
+	}
+	// reads[p] holds the steps of the batches that only read, which the
+	// serial run sends after the batches of the first p commits.
+	reads := make([][]SerialStep, len(commits)+1)
+	done := c.done()
+	for i, op := range c.ops {
+		if op.Request.Method != MethodExecuteTx || c.marker[i] != 0 || op.Outcome != OK {
+			continue
+		}
+		obs, err := c.observations(i)
+		if err != nil {
+			return nil, err
+		}
+		if len(obs) != len(op.Request.Steps) {
+			return nil, fmt.Errorf("operation %d is a batch without a marker that does not only read", op.ID)
+		}
+		lower, upper, _ := c.window(i, done)
+		last := -1
+		for _, lsn := range c.model.changes(obs, lower, upper) {
+			p := sort.Search(len(commits), func(k int) bool { return commits[k] > lsn })
+			if p == last {
+				continue
+			}
+			last = p
+			reads[p] = append(reads[p], SerialStep{Op: op.ID, State: lsn})
+		}
+	}
+	var steps []SerialStep
+	for p, lsn := range commits {
+		steps = append(steps, reads[p]...)
+		steps = append(steps, SerialStep{Op: c.ops[c.commitOp[lsn]].ID, Commit: lsn})
+	}
+	return append(steps, reads[len(commits)]...), nil
+}
+
+// The files of a serial run, in its directory, next to the data directory
+// "data" and the output of its server.
+const (
+	// fileSerialSteps holds the steps of the serial run with the answers of
+	// its server, one on each line.
+	fileSerialSteps = "steps.jsonl"
+)
+
+// checkSerial runs the serial run of the run whose history and commits c
+// checked, and checks it with CheckSerial and CheckSerialState. state is the
+// content of the Table / State layer of the run at its last stop. The
+// serial run keeps its data directory, its steps, and the output of its
+// server in the new directory dir.
+//
+// checkSerial returns an error when it cannot run the serial run, which is a
+// defect in the harness or in its environment.
+func checkSerial(ctx context.Context, dir string, c *txChecker, state Model) ([]Violation, error) {
+	steps, err := c.serialSteps()
+	if err != nil {
+		return nil, fmt.Errorf("plan the serial run: %w", err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("make the directory of the serial run: %w", err)
+	}
+	dataDir := filepath.Join(dir, "data")
+	stop, err := runServerLife(ctx, dir, 0, dataDir, func(addr string) error {
+		return sendSerial(ctx, addr, c.ops, steps)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the serial run: %w", err)
+	}
+	if err := writeFile(filepath.Join(dir, fileSerialSteps), func(w *bufio.Writer) error {
+		for _, s := range steps {
+			b, err := json.Marshal(s)
+			if err != nil {
+				return fmt.Errorf("encode the step of operation %d: %w", s.Op, err)
+			}
+			if _, err := w.Write(append(b, '\n')); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	vs := CheckSerial(c.ops, steps)
+	if sv := CheckStop(stop); len(sv) > 0 {
+		// The server stopped by itself, so its state does not hold every
+		// step.
+		for k := range sv {
+			sv[k].Message = "the server of the serial run: " + sv[k].Message
+		}
+		return append(vs, sv...), nil
+	}
+	m, err := openMachine(vfs.OS{}, filepath.Join(dataDir, serverStateDir), nil)
+	if err != nil {
+		return append(vs, Violation{Check: CheckNameSerial, Invariant: "TX-1", Message: fmt.Sprintf("the state that the server of the serial run kept at its stop does not open: %v", err)}), nil
+	}
+	serial, err := m.layers()
+	if cerr := m.Close(); cerr != nil {
+		err = errors.Join(err, cerr)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the state that the server of the serial run kept at its stop: %w", err)
+	}
+	return append(vs, CheckSerialState(state, serial)...), nil
+}
+
+// sendSerial sends the request of the operation of each step to the server
+// at addr, one after the other, through the entry point of the request, and
+// keeps the answer in the step. It returns an error only when it cannot send
+// a request, which is a defect in the harness.
+func sendSerial(ctx context.Context, addr string, ops []Op, steps []SerialStep) error {
+	clients := map[string]*serverClient{}
+	defer func() {
+		for _, c := range clients {
+			c.close()
+		}
+	}()
+	for k := range steps {
+		req := ops[steps[k].Op].Request
+		c, ok := clients[req.EntryPoint]
+		if !ok {
+			var err error
+			if c, err = newServerClient(addr, req.EntryPoint); err != nil {
+				return err
+			}
+			clients[req.EntryPoint] = c
+		}
+		res, err := c.send(ctx, req)
+		if err == nil {
+			steps[k].Response = res
+			continue
+		}
+		steps[k].Error = err.Error()
+		if ce, ok := errors.AsType[*connect.Error](err); ok {
+			steps[k].Code = ce.Code().String()
+			if steps[k].Reason, err = reasonOf(ce); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

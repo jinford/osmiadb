@@ -39,6 +39,13 @@ type client struct {
 // clientReadMaxBytes.
 func newClient(t *testing.T, s *osmiaServer, e entryPoint) *client {
 	t.Helper()
+	return newClientWith(t, s, e, func(*http.Transport) {})
+}
+
+// newClientWith returns a client as newClient does, after configure changed
+// the transport of the client.
+func newClientWith(t *testing.T, s *osmiaServer, e entryPoint, configure func(*http.Transport)) *client {
+	t.Helper()
 	var protocols http.Protocols
 	opts := []connecthttp.Option{connecthttp.WithReadMaxBytes(clientReadMaxBytes)}
 	switch e {
@@ -52,6 +59,7 @@ func newClient(t *testing.T, s *osmiaServer, e entryPoint) *client {
 		t.Fatalf("no client for the entry point %q", e)
 	}
 	tr := &http.Transport{Protocols: &protocols}
+	configure(tr)
 	t.Cleanup(tr.CloseIdleConnections)
 	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tr}, s.baseURL(), opts...))
 	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc)}

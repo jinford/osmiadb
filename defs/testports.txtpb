@@ -29,12 +29,17 @@ names {
 names {
   name: "stall"
   port: PORT_DISK_FAULT
-  description: "Each sync on the disk blocks for ever, as on a disk that stalls"
+  description: "Each sync on the disk blocks while the fault is on, as on a disk that stalls"
 }
 names {
   name: "startup_stall"
   port: PORT_DISK_FAULT
   description: "The server waits before it opens the storage, as a long replay of the WAL would"
+}
+names {
+  name: "reclaim_hold"
+  port: PORT_DISK_FAULT
+  description: "The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"
 }
 names {
   name: "batch_hold"

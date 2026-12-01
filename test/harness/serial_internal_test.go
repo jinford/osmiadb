@@ -1,0 +1,122 @@
+package harness
+
+import (
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/types"
+)
+
+// opReadOnly is the operation of serialRequests that only reads.
+const opReadOnly = opRangeQuery + 1
+
+// serialRequests are the requests of scriptRequests, and then a batch that
+// only reads two tables.
+func serialRequests() []txOp {
+	return append(scriptRequests(), txOp{method: MethodExecuteTx, steps: []Step{selectAll("t0"), selectAll("t1")}})
+}
+
+// serialScript runs serialRequests on a server, and returns the history,
+// the commits, and the content of the Table / State layer that the server
+// kept at its stop.
+func serialScript(t *testing.T) ([]Op, []Commit, Model) {
+	t.Helper()
+	return runScript(t, serialRequests(), append(slices.Clone(scriptOutcomes), OK))
+}
+
+// serialReports runs the serial run of the history ops with the commits, and
+// checks it against the state. It fails the test unless the checks report a
+// violation of TX-3 whose message has each of words.
+func serialReports(t *testing.T, ops []Op, commits []Commit, state Model, words ...string) {
+	t.Helper()
+	vs := runSerialCheck(t, ops, commits, state)
+	for _, v := range vs {
+		found := v.Invariant == "TX-3" && v.Check == CheckNameSerial
+		for _, w := range words {
+			found = found && strings.Contains(v.Message, w)
+		}
+		if found {
+			return
+		}
+	}
+	t.Errorf("the checks of the serial run reported %v, want a violation of TX-3 with %q", vs, words)
+}
+
+// runSerialCheck runs the serial run of the history ops with the commits,
+// and returns what the checks of the serial run report against the state.
+func runSerialCheck(t *testing.T, ops []Op, commits []Commit, state Model) []Violation {
+	t.Helper()
+	c, err := checkTransactions(ops, commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs, err := checkSerial(t.Context(), filepath.Join(t.TempDir(), "serial"), c, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return vs
+}
+
+func TestCheckSerialFindsNoViolationInTheScript(t *testing.T) {
+	ops, commits, state := serialScript(t)
+	if vs := runSerialCheck(t, ops, commits, state); len(vs) > 0 {
+		t.Errorf("the checks of the serial run reported %v on the script, want none", vs)
+	}
+}
+
+func TestCheckSerialReportsACommittedBatchWithAnotherResult(t *testing.T) {
+	ops, commits, state := serialScript(t)
+	ops = slices.Clone(ops)
+	op := ops[opInsertA]
+	res := &Response{Results: slices.Clone(op.Response.Results)}
+	res.Results[0].Count++
+	op.Response = res
+	ops[opInsertA] = op
+	serialReports(t, ops, commits, state, "the batch of operation 1, committed at LSN", "gives the count 3 for statement 0, and 2 in the serial run")
+}
+
+func TestCheckSerialReportsACommittedBatchThatFailsInTheSerialRun(t *testing.T) {
+	ops, commits, state := serialScript(t)
+	ops = slices.Clone(ops)
+	// The serial run sends the transfer E to a table that does not exist.
+	op := ops[opTransferE]
+	req := *op.Request
+	req.Steps = slices.Clone(req.Steps)
+	req.Steps[0].SQL = strings.Replace(req.Steps[0].SQL, "t0", "t9", 1)
+	op.Request = &req
+	ops[opTransferE] = op
+	serialReports(t, ops, commits, state, "the batch of operation 8, committed at LSN", "fails in the serial run with the error OBJECT_NOT_FOUND")
+}
+
+func TestCheckSerialReportsABatchThatOnlyReadsWithResultsOfNoState(t *testing.T) {
+	ops, commits, state := serialScript(t)
+	ops = slices.Clone(ops)
+	op := ops[opReadOnly]
+	res := &Response{Results: slices.Clone(op.Response.Results)}
+	res.Results[1].Rows = append(slices.Clone(res.Results[1].Rows), []Value{Int64Value(99), StringValue("x"), NullValue(), Int64Value(startAmount)})
+	op.Response = res
+	ops[opReadOnly] = op
+	serialReports(t, ops, commits, state, "the batch of operation 11, which only reads, gives its results in the serial run on no state of the run", "gives other rows for statement 1 than the serial run: rows only in the run: 1, such as")
+}
+
+func TestCheckSerialStateReportsARowThatTheSerialRunDoesNotWrite(t *testing.T) {
+	ops, commits, state := serialScript(t)
+	state.Tables = maps.Clone(state.Tables)
+	t0 := tableOf(t, state, "t0")
+	key, err := t0.RowKey([]types.Value{types.Int64Value(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(state.Tables, string(key))
+	serialReports(t, ops, commits, state, "the table t0 has other rows in the state of the run than in the state after the serial run", "rows only in the run: 0; rows only in the serial run: 1, such as")
+}
+
+func TestCheckSerialStateReportsAKeyThatTheSerialRunDoesNotWrite(t *testing.T) {
+	ops, commits, state := serialScript(t)
+	state.Tables = maps.Clone(state.Tables)
+	state.Tables["\xff"] = "x"
+	serialReports(t, ops, commits, state, "the state of the run has the key ff, and the state after the serial run does not")
+}

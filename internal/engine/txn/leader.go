@@ -81,6 +81,8 @@ type Leader struct {
 	draining bool
 	// idle closes when active reaches 0 while Drain waits.
 	idle chan struct{}
+	// waits holds the commits that wait for the Log Layer.
+	waits *waits
 }
 
 // Start starts the leader on the state of c.Views. The State Machine must
@@ -106,6 +108,7 @@ func Start(ctx context.Context, c Config) (*Leader, error) {
 		snapshots: newSnapshots(leaderClock.Now),
 		serial:    make(chan struct{}, 1),
 		appended:  committed,
+		waits:     newWaits(),
 	}
 	if l.metrics == nil {
 		l.metrics = noMetrics{}
