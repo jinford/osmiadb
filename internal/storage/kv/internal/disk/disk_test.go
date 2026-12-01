@@ -304,7 +304,7 @@ func TestEachFailureBreaksTheFSWithItsMark(t *testing.T) {
 			if !errors.Is(d.Err(), c.mark) {
 				t.Errorf("Err = %v, want the first error", d.Err())
 			}
-			if len(b.errs) != 1 || b.errs[0] != d.Err() {
+			if len(b.errs) != 1 || !errors.Is(b.errs[0], d.Err()) {
 				t.Errorf("the function of the break got %v, want the first error once", b.errs)
 			}
 		})
@@ -360,13 +360,13 @@ func TestABrokenFSRefusesEveryWriteWithTheFirstError(t *testing.T) {
 				}
 				first := d.Err()
 				ffs.fail, ffs.ops = "", nil
-				if err := wr.run(d, w); err != first {
+				if err := wr.run(d, w); !errors.Is(err, first) {
 					t.Errorf("the %s after the break returned %v, want the first error %v", wr.name, err, first)
 				}
 				if len(ffs.ops) != 0 {
 					t.Errorf("the %s after the break reached the disk: %v", wr.name, ffs.ops)
 				}
-				if err := w.Close(); err != first {
+				if err := w.Close(); !errors.Is(err, first) {
 					t.Errorf("the close of a writer after the break returned %v, want the first error", err)
 				}
 				if !slices.Equal(ffs.ops, []string{"close"}) {
@@ -391,7 +391,7 @@ func TestABrokenFSStillReads(t *testing.T) {
 	if err := r.ReadAt(buf, 0); err != nil || string(buf) != "abc" {
 		t.Errorf("a read after the break = %q, %v", buf, err)
 	}
-	if err := r.ReadAt(buf, 1); err != first {
+	if err := r.ReadAt(buf, 1); !errors.Is(err, first) {
 		t.Errorf("a failed read after the break returned %v, want the first error", err)
 	}
 	if err := r.Close(); err != nil {
@@ -405,13 +405,13 @@ func TestABrokenFSStillReads(t *testing.T) {
 func TestFailKeepsTheFirstError(t *testing.T) {
 	d, _, b := newFS(t)
 	e1, e2 := errors.New("first"), errors.New("second")
-	if got := d.Fail(e1); got != e1 {
+	if got := d.Fail(e1); !errors.Is(got, e1) {
 		t.Errorf("the first Fail returned %v", got)
 	}
-	if got := d.Fail(e2); got != e1 {
+	if got := d.Fail(e2); !errors.Is(got, e1) {
 		t.Errorf("the second Fail returned %v, want the first error", got)
 	}
-	if d.Err() != e1 || len(b.errs) != 1 || b.errs[0] != e1 {
+	if !errors.Is(d.Err(), e1) || len(b.errs) != 1 || !errors.Is(b.errs[0], e1) {
 		t.Errorf("Err = %v, and the function of the break got %v", d.Err(), b.errs)
 	}
 }
@@ -427,7 +427,7 @@ func TestTheFunctionOfTheBreakRunsWithNoLockOfTheFS(t *testing.T) {
 	})
 	ffs.fail = "mkdir"
 	err := d.Mkdir("d")
-	if seen == nil || seen != err {
+	if seen == nil || !errors.Is(seen, err) {
 		t.Errorf("the function of the break saw %v, want the first error %v", seen, err)
 	}
 }
@@ -436,7 +436,7 @@ func TestAnFSWithNoFunctionOfTheBreakBreaks(t *testing.T) {
 	ffs := newFaultFS()
 	d := New(ffs, nil)
 	ffs.fail = "mkdir"
-	if err := d.Mkdir("d"); err == nil || d.Err() != err {
+	if err := d.Mkdir("d"); err == nil || !errors.Is(d.Err(), err) {
 		t.Errorf("Mkdir = %v, Err = %v", err, d.Err())
 	}
 }

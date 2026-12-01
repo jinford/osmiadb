@@ -87,7 +87,7 @@ func (c *keyColumn) check(what string) error {
 	for i := range c.n {
 		s := c.suffixAt(i)
 		if h := head(s); !bytes.Equal(h[:], c.heads[headSize*i:headSize*i+headSize]) {
-			return corrupted("the head of the %s %d is %x, but its suffix begins with %x", what, i, c.heads[headSize*i:headSize*i+headSize], h)
+			return corrupted("the head of the %s %d is not the first bytes of its suffix", what, i)
 		}
 		if i > 0 && bytes.Compare(c.suffixAt(i-1), s) >= 0 {
 			return corrupted("the %s %d is not after the %s before it", what, i, what)

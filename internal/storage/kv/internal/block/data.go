@@ -168,13 +168,13 @@ func (b *DataBuilder) Add(it base.Item) error {
 		size = base.ValueRefSize
 	case base.KindDelete:
 	default:
-		return fmt.Errorf("the item at the key %x has the kind %d, which is not a kind", it.Key, uint8(it.Kind))
+		return fmt.Errorf("the item %d of a data block has the kind %d, which is not a kind", b.Len(), uint8(it.Kind))
 	}
 	if uint64(len(b.values))+size > math.MaxUint32 {
-		return fmt.Errorf("the value of %d bytes at the key %x does not fit in a data block with %d bytes of values", size, it.Key, len(b.values))
+		return fmt.Errorf("the value of %d bytes of the item %d does not fit in a data block with %d bytes of values", size, b.Len(), len(b.values))
 	}
 	if ok, why := b.keys.add(it.Key); !ok {
-		return fmt.Errorf("the key %x of a data block %s", it.Key, why)
+		return fmt.Errorf("the key of the item %d of a data block %s", b.Len(), why)
 	}
 	b.kinds = append(b.kinds, byte(it.Kind))
 	switch it.Kind {

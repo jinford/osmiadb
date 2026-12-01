@@ -93,7 +93,7 @@ type IndexBuilder struct {
 // one before it.
 func (b *IndexBuilder) Add(separator []byte, h Handle) error {
 	if ok, why := b.keys.add(separator); !ok {
-		return fmt.Errorf("the separator %x of an index block %s", separator, why)
+		return fmt.Errorf("the separator %d of an index block %s", b.Len(), why)
 	}
 	b.handles = append(b.handles, h)
 	return nil
