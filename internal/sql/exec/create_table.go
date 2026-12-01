@@ -174,9 +174,6 @@ func columnType(typ *syntax.Type) (types.Type, error) {
 	}
 	kind, ok := columnKinds[typ.Kind]
 	if !ok {
-		if typ.Kind == syntax.TypeNullable {
-			return types.Type{}, dberr.New(reasons.InvalidRequest, "a Nullable type holds a type that is not Nullable")
-		}
 		return types.Type{}, notBuilt("this server builds only the types INT64, STRING, BOOL, and Nullable of them")
 	}
 	return types.Type{Kind: kind, Nullable: nullable}, nil

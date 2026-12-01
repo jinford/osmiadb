@@ -19193,6 +19193,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'list_item'
 hash = 'bb2e6daeb8be'
+test = ['github.com/osmiadb/osmia/test/conformance.TestANestedTypeThatTheDBDoesNotHaveIsASyntaxError']
 text = '`Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))` は作れない。これらの型を書いた文は、エラー（`SQL_SYNTAX`）とする。DB が持たない型であり、文法にないためである（エラー）。'
 
 [[item]]
