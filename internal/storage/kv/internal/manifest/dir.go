@@ -62,6 +62,9 @@ type Dir struct {
 	// it was made.
 	holds    map[*Hold]uint64
 	nextHold uint64
+	// onRemove, when it is not nil, is called before the Dir removes a data
+	// file or a value file that no state keeps.
+	onRemove func(base.FileName) error
 }
 
 // NewFile is a new data file or value file of a switch: the path of the
@@ -367,6 +370,20 @@ func (d *Dir) setCurrent(s *State, raw []byte) {
 	defer d.mu.Unlock()
 	d.current, d.manifest = s, raw
 	d.hold(s)
+}
+
+// SetOnRemove sets the function that the Dir calls before it removes a data
+// file or a value file that no state keeps any more: at the end of a switch,
+// at a Release, and at Close. The Dir calls it once for each such file, with
+// the name of the file, and with the lock of the Dir held, so fn must not
+// call a method of the Dir. When fn returns an error, the Dir does not remove
+// the file, and returns the error. fn must break the FS before it returns an
+// error, so that the Dir removes nothing more. The caller sets fn before it
+// uses the Dir.
+func (d *Dir) SetOnRemove(fn func(base.FileName) error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.onRemove = fn
 }
 
 // Current returns the state of the manifest of the highest generation.

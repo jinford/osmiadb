@@ -108,7 +108,9 @@
 // keeps names it: Switch removes such files after the swap, and Release
 // removes them before it returns. The Dir counts the holds and removes the
 // files under one lock, in the order of their names, so it removes each file
-// once, also when Close and a Release run at the same time.
+// once, also when Close and a Release run at the same time. The function of
+// SetOnRemove learns the name of each such file before it leaves the disk,
+// so that the caller can close the file and forget what it read of it.
 //
 // # Failures
 //
