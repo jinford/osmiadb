@@ -358,8 +358,10 @@ func (c *Cache) listOf(q queue) *list {
 		return &c.small
 	case inMain:
 		return &c.main
+	case inGhost:
+		return &c.ghost
 	}
-	return &c.ghost
+	panic(fmt.Sprintf("cache: no list of the queue %d", q))
 }
 
 // pushHead puts the entry in slot s at the head of the list of q.
