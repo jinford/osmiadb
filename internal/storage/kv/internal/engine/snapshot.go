@@ -6,7 +6,6 @@ import (
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
-	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
 )
 
 // Snapshot reads the engine as it was when View made it: the batches up to
@@ -22,7 +21,7 @@ type Snapshot struct {
 	// snapshot.
 	applied []byte
 	// mems are the memtables, from the newest to the oldest.
-	mems  []*memtable.Memtable
+	mems  []*heldMem
 	state *manifest.State
 	hold  *manifest.Hold
 	// closed is true after Close.
@@ -43,9 +42,12 @@ func (e *Engine) View() (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Snapshot{e: e, seq: e.seq, applied: e.applied, state: e.state, hold: h, mems: []*memtable.Memtable{e.active.m}}
+	s := &Snapshot{e: e, seq: e.seq, applied: e.applied, state: e.state, hold: h, mems: []*heldMem{e.active.h}}
 	if e.frozen != nil {
-		s.mems = append(s.mems, e.frozen.m)
+		s.mems = append(s.mems, e.frozen.h)
+	}
+	for _, m := range s.mems {
+		m.refs++
 	}
 	return s, nil
 }
@@ -92,14 +94,18 @@ func (s *Snapshot) Scan(r base.Range, fn func(key, value []byte) error) error {
 }
 
 // Close releases the snapshot. It removes the files that only the snapshot
-// kept, before it returns. After Close of the engine, it returns ErrClosed.
-// A second Close returns ErrClosed.
+// kept, and the files of the moved memtables that only it held, before it
+// returns. After Close of the engine, it returns ErrClosed. A second Close
+// returns ErrClosed.
 func (s *Snapshot) Close() error {
 	if !s.closed.CompareAndSwap(false, true) {
 		return ErrClosed
 	}
 	closed := s.e.closed.Load()
-	err := s.hold.Release()
+	err := s.e.release(s.mems)
+	if herr := s.hold.Release(); err == nil {
+		err = herr
+	}
 	if closed && err == nil {
 		return ErrClosed
 	}

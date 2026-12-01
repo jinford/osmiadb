@@ -1889,7 +1889,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '2b0c4f6e3e19'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheSwitchReadsTheWholeState']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheSwitchReadsTheWholeState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelWhileSnapshotsHoldMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheMoveReadsItsState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit']
 text = 'SE-2 | ストレージのスナップショットが読むものは、それを作った時点までのバッチを、順にすべて書いた状態と一致する。後の書き込みとステップは、それを変えない | スナップショットが読むもの'
 
 [[item]]
@@ -1913,7 +1913,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = 'ed013583a827'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMovedMemtablesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot']
 text = 'SE-5 | 呼び出しが戻った時点で、ストレージエンジンのディレクトリのファイルは、マニフェスト、それが名前を挙げるファイル、スナップショットか写しが保持するファイル、排他のためのファイル、一時の領域のファイルの、どれかである。起動の後は、マニフェストと、それが名前を挙げるファイルと、排他のためのファイルと、空の一時の領域だけである | ファイルを消す時点'
 
 [[item]]
@@ -1921,7 +1921,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '14cd1e12473a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfAChangedByteOfAMovedMemtableBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAChangeOfAnyByteOfAMovedFileNeverGivesAWrongResult']
 text = 'SE-6 | ストレージエンジンのファイルのバイト列が、書いたものと違う場合、読み取りは、誤ったデータを返さない。データの破損として止まる | チェックサム'
 
 [[item]]
@@ -1953,7 +1953,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '40b644b58926'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine']
 text = 'SE-10 | ストレージエンジンの最初の失敗の後、ストレージエンジンは、ディスクに書かず、ファイルを消さない | 失敗の扱い'
 
 [[item]]
@@ -15211,7 +15211,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '463607b7151c'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseFlushesBothMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAfterCloseEachCallReturnsErrClosed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseFlushesBothMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAfterCloseEachCallReturnsErrClosed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseRemovesTheFilesOfTheMovedMemtables']
 text = '閉じる呼び出しは、`Flush` と同じことを行ってから、閉じる。開いているスナップショットも、閉じる。壊れた状態では、フラッシュを行わず、最初の失敗のエラーを返す。'
 
 [[item]]
@@ -16005,7 +16005,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
 hash = '0fc45f35a00c'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestASecondOpenOfTheDirectoryFailsOnTheLock']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestASecondOpenOfTheDirectoryFailsOnTheLock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFirstMoveMakesTheTemporaryAreaAndSyncsTheDirectory']
 text = 'ディレクトリは、ほかに、排他のためのファイルと、一時の領域を持つ。一時の領域は、1 つのディレクトリである。スナップショットのために退避した memtable（スナップショットとメモリ）を置く。起動のときに、空にする。'
 
 [[item]]
@@ -16013,7 +16013,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = 'cdeadbf1392b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCacheGetsOnlyCheckedBlocks']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCacheGetsOnlyCheckedBlocks', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAChangeOfAnyByteOfAMovedFileNeverGivesAWrongResult']
 text = 'ディスクから読んだバイト列は、使う前に、すべて、チェックサムで確かめる。'
 
 [[item]]
@@ -16130,7 +16130,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '88d241bdc814'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadersOnSeveralGoroutinesSeeWholeBatchesWhileInsertRuns', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadersOnSeveralGoroutinesSeeWholeBatchesWhileInsertRuns', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheMoveReadsItsState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMoveInTwoChangesLosesTheBatchesOfTheMemtable']
 text = '後の `Write` と、後のステップは、スナップショットが読むものを変えない。範囲の削除も、同じである（スナップショットと範囲の削除）。'
 
 [[item]]
@@ -16146,6 +16146,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '6be5411a86f9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheMoveReadsItsState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotThatClosesWhileItsMemtableMovesLeavesNoFile']
 text = 'スナップショットを作ることと、放すことは、ステップを待たない。読み取りは、`Write` とステップを待たない。'
 
 [[item]]
@@ -16169,7 +16170,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = 'ccd0a93dc761'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldKeepsTheFilesOfItsStateUntilTheLastRelease', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldKeepsTheFilesOfItsStateUntilTheLastRelease', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot']
 text = 'スナップショットを放す呼び出しは、それが最後に保持していたファイルを、戻る前に消す。'
 
 [[item]]
@@ -16185,7 +16186,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '5332c114df68'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestCloseAndReleasesAtOnceRemoveEachFileOnce', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestCloseReleasesEachHold', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseAndTheCloseOfSnapshotsRemoveEachFileOnce']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestCloseAndReleasesAtOnceRemoveEachFileOnce', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestCloseReleasesEachHold', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseAndTheCloseOfSnapshotsRemoveEachFileOnce', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseAndTheCloseOfSnapshotsRemoveEachMovedFileOnce']
 text = '1 つのファイルを消すのは、1 回だけである。保持の数と、消すことは、1 つの排他の下で扱う。'
 
 [[item]]
@@ -16207,6 +16208,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットとメモリ']
 kind = 'list_item'
 hash = '5f2fe90cb428'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotThatClosesWhileItsMemtableMovesLeavesNoFile']
 text = 'フラッシュが終わった memtable は、それを保持するスナップショットがなくなったときに、捨てる。'
 
 [[item]]
@@ -16214,6 +16216,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットとメモリ']
 kind = 'list_item'
 hash = 'f17feaddee10'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOldestPinnedMemtableMovesFirst', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelWhileSnapshotsHoldMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAnEngineThatKeepsItsPinnedMemtablesInMemory', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAMovedMemtableReadsAsTheMemtableAtEveryNumber']
 text = 'スナップショットが保持している、フラッシュが終わった memtable のメモリの合計が、上限（決まった値）を超えたら、ストレージエンジンは、最も古いものから、一時の領域のファイルへ退避する。退避した memtable は、同じ内容を、ファイルから読む。'
 
 [[item]]
@@ -16221,6 +16224,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットとメモリ']
 kind = 'list_item'
 hash = 'b80e0bdd4f4b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAMovedMemtableReadsAsTheMemtableAtEveryNumber', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestTheComparisonFindsAMovedMemtableThatLostAWrite', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart']
 text = '退避のファイルは、キーごとに、連番を付けたすべての書き込みと、範囲の削除を持つ。永続した状態の一部ではない。マニフェストは、その名前を挙げない。'
 
 [[item]]
@@ -17199,7 +17203,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '2cd88e569bdd'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart']
 text = 'マニフェストと、それが名前を挙げるファイルと、排他のためのファイルと、一時の領域のほかを、すべて消す。一時の領域は、中のファイルをすべて消して、ディレクトリを残す。'
 
 [[item]]
@@ -17278,7 +17282,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'e9800b711584'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestEachFailureOfTheDiskFailsTheWriterWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFailureOfEachWriteAndEachSyncFailsTheWriter', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestEachFailureOfTheDiskFailsTheWriterWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFailureOfEachWriteAndEachSyncFailsTheWriter', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine']
 text = '書き込み、`fsync`、名前の変更、ファイルの削除が失敗した場合は、ストレージエンジンは、壊れた状態になる。エラーは、書き込みの失敗の印を持つ。'
 
 [[item]]
@@ -17294,7 +17298,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '845613d3c9e1'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestFailKeepsTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestTheFunctionOfTheBreakRunsWithNoLockOfTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSStillReads', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestFailKeepsTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestTheFunctionOfTheBreakRunsWithNoLockOfTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSStillReads', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfAChangedByteOfAMovedMemtableBreaksTheEngine']
 text = '壊れたことは、それを見つけた goroutine が、持ち主に、1 回だけ伝える。読み取りの goroutine が見つけた場合も、同じである。'
 
 [[item]]
@@ -17318,7 +17322,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'dbe63859c008'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSRefusesEveryWriteWithTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestABrokenFSRemovesNothing', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSRefusesEveryWriteWithTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestABrokenFSRemovesNothing', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine']
 text = '壊れた状態では、ストレージエンジンは、ディスクに書かない。ファイルも、消さない。失敗した操作を、やり直さない。'
 
 [[item]]
