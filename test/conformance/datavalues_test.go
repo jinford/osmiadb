@@ -114,7 +114,7 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 				{"a key of a literal that a row has", sqlStep("INSERT INTO marked VALUES (" + lit + ", 1, NULL)"), "UNIQUE_VIOLATION", execOnly},
 				{"a key of a parameter that a row has", sqlStep("INSERT INTO marked VALUES (?, ?, NULL)", str, num), "UNIQUE_VIOLATION", execOnly},
 				{"a key that an update gives two rows", sqlStep("UPDATE marked SET k = " + lit), "UNIQUE_VIOLATION", execOnly},
-				{"NULL in a column that does not allow NULL", sqlStep("INSERT INTO marked (k, note) VALUES (?, " + lit + ")", stringValue(markerParameter+"x")), "NOT_NULL_VIOLATION", execOnly},
+				{"NULL in a column that does not allow NULL", sqlStep("INSERT INTO marked (k, note) VALUES (?, "+lit+")", stringValue(markerParameter+"x")), "NOT_NULL_VIOLATION", execOnly},
 				{"a parameter of another type", sqlStep("INSERT INTO marked VALUES (?, 1, NULL)", num), "TYPE_MISMATCH", execOnly},
 				{"a literal of another type", sqlStep("SELECT k FROM marked WHERE n = " + lit), "TYPE_MISMATCH", both},
 				{"a parameter of another type in WHERE", sqlStep("SELECT k FROM marked WHERE k = ?", num), "TYPE_MISMATCH", both},
@@ -187,9 +187,10 @@ var longName = func() string {
 // nameMaxBytes is the limit on the bytes of the name of an object.
 const nameMaxBytes = 63
 
-// A statement whose name is longer than the limit of one error fails with an
-// error of at most that limit. The error holds the start of the name, cut,
-// and not the whole name.
+// A CREATE TABLE that gives a new table, column, or constraint a name
+// longer than the limit of one error fails with INVALID_VALUE. The error has
+// at most that limit, and names the object by the start of its name, cut to
+// the limit of a name: the whole name is not in it.
 func TestALongNameIsCutInTheError(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -198,45 +199,32 @@ func TestALongNameIsCutInTheError(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			cl.batch(t, sqlStep(createMarked))
 			for _, sql := range []string{
-				"SELECT * FROM " + longName,
-				"SELECT * FROM " + longName + ".marked",
-				"SELECT " + longName + " FROM marked",
-				"UPDATE marked SET " + longName + " = 1",
+				"CREATE TABLE " + longName + " (k STRING, PRIMARY KEY (k))",
+				"CREATE TABLE long_column (" + longName + " STRING, PRIMARY KEY (" + longName + "))",
+				"CREATE TABLE long_constraint (k STRING, CONSTRAINT " + longName + " PRIMARY KEY (k))",
 			} {
-				for _, method := range []string{"ExecuteTx", "Query"} {
-					if method == "Query" && strings.HasPrefix(sql, "UPDATE") {
-						continue
+				what := "ExecuteTx of " + sql[:min(len(sql), 40)] + "..."
+				w := callError(t, cl, "ExecuteTx", sqlStep(sql))
+				if r := reasonOf(w); r != "INVALID_VALUE" {
+					t.Errorf("%s = %v %q %q, want INVALID_VALUE", what, w.code, r, w.message[:min(len(w.message), 200)])
+				}
+				if size := errorSize(w); size > errorSizeLimit {
+					t.Errorf("%s has %d bytes of message and metadata, want at most %d", what, size, errorSizeLimit)
+				}
+				texts := []string{w.message}
+				for _, info := range w.infos {
+					for _, v := range info.GetMetadata() {
+						texts = append(texts, v)
 					}
-					what := method + " of " + sql[:min(len(sql), 30)] + "..."
-					w := callError(t, cl, method, sqlStep(sql))
-					// A name of more than nameMaxBytes is not valid, and no
-					// object has it. The error can report either fact.
-					if r := reasonOf(w); r != "OBJECT_NOT_FOUND" && r != "INVALID_VALUE" {
-						t.Errorf("%s = %v %q, want OBJECT_NOT_FOUND or INVALID_VALUE", what, w.code, r)
+				}
+				for _, text := range texts {
+					if strings.Contains(text, longName[:nameMaxBytes+1]) {
+						t.Errorf("%s holds more than %d bytes of the name: %q", what, nameMaxBytes, text[:min(len(text), 200)])
 					}
-					if size := errorSize(w); size > errorSizeLimit {
-						t.Errorf("%s has %d bytes of message and metadata, want at most %d", what, size, errorSizeLimit)
-					}
-					texts := []string{w.message}
-					for _, info := range w.infos {
-						for _, v := range info.GetMetadata() {
-							texts = append(texts, v)
-						}
-					}
-					cut := false
-					for _, text := range texts {
-						if strings.Contains(text, longName) {
-							t.Errorf("%s holds the whole name of %d bytes: %q", what, len(longName), text[:min(len(text), 80)])
-						}
-						if strings.Contains(text, longName[:nameMaxBytes]) {
-							cut = true
-						}
-					}
-					if !cut {
-						t.Errorf("%s holds no start of the name of %d bytes: %q", what, nameMaxBytes, texts)
-					}
+				}
+				if !strings.Contains(w.message, longName[:nameMaxBytes]) {
+					t.Errorf("%s has the message %q, want the first %d bytes of the name", what, w.message[:min(len(w.message), 200)], nameMaxBytes)
 				}
 			}
 		},
