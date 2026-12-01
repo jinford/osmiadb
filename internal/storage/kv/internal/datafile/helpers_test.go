@@ -10,6 +10,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -70,7 +71,7 @@ func write(t testing.TB, items []base.Item, opts Options) written {
 // openBytes puts data on a new disk in memory, and opens it as a data file
 // with the name and the checksum of the tail of w. It returns the Reader or
 // the error of Open, and the disk.FS.
-func openBytes(t testing.TB, data []byte, w written, cache Cache) (*Reader, *disk.FS, error) {
+func openBytes(t testing.TB, data []byte, w written, blocks *cache.Cache) (*Reader, *disk.FS, error) {
 	t.Helper()
 	mem := vfs.NewMem()
 	f, err := mem.Create(tmpPath)
@@ -93,14 +94,18 @@ func openBytes(t testing.TB, data []byte, w written, cache Cache) (*Reader, *dis
 			t.Error(err)
 		}
 	})
-	r, err := Open(d, file, w.res.Name, w.res.TailChecksum, cache)
+	r, err := Open(d, file, w.res.Name, w.res.TailChecksum, blocks)
 	return r, d, err
 }
+
+// noCache returns a cache that keeps no block, so that each read of a block
+// reaches the disk.
+func noCache() *cache.Cache { return cache.New(0) }
 
 // mustOpen opens the file of w.
 func mustOpen(t testing.TB, w written) *Reader {
 	t.Helper()
-	r, _, err := openBytes(t, w.bytes, w, NoCache{})
+	r, _, err := openBytes(t, w.bytes, w, noCache())
 	if err != nil {
 		t.Fatal(err)
 	}

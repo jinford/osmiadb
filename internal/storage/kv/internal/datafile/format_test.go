@@ -98,7 +98,7 @@ func TestReadAStoredFile(t *testing.T) {
 	data := storedFile(t)
 	tail := data[len(data)-TailSize:]
 	w := written{res: Result{Name: base.FileNameOf(base.DataFile, data), TailChecksum: block.Checksum(tail)}}
-	r, _, err := openBytes(t, data, w, NoCache{})
+	r, _, err := openBytes(t, data, w, noCache())
 	if err != nil {
 		t.Fatal(err)
 	}

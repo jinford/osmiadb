@@ -8,6 +8,9 @@
 // vfs.Recording, and CheckStop stops the disk at one boundary of the
 // recording, opens the Store again, and compares it with the model.
 //
+// A Store whose owner runs its work in steps is a Stepper. The lists have
+// operations that run one step, which the other Stores ignore.
+//
 // The package fails no test itself. Each check returns its failure, so that
 // a test can run the checks of many boundaries on several goroutines.
 package kvtest

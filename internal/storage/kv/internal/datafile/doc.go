@@ -142,9 +142,14 @@
 //
 // Open reads the tail, the root, the filter, and the properties, and checks
 // each. A Reader keeps the root and the filter in memory. A read of a data
-// block or an index block below the root goes through a Cache. A Reader
-// checks a block against its checksum when it reads the block from the
-// disk, and puts only checked blocks in the Cache.
+// block or an index block below the root goes through a cache.Cache, with
+// the name of the file and the offset of the block as its key. On a miss,
+// the Reader reads the block from the disk and checks it against its
+// checksum, so the cache keeps only checked blocks, and a block that many
+// readers miss at the same time is read once. On a hit, the Reader uses the
+// bytes of the cache, with no copy and no second check. An Iter holds the
+// blocks on its path in the cache until it moves off them or closes, so the
+// caller closes each Iter.
 //
 // A Reader also checks that each child agrees with its handle: the largest
 // key of the child is the separator of the handle, and the smallest key of

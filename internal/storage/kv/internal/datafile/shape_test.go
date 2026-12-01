@@ -181,7 +181,7 @@ func TestAReaderRefusesAFileOfTheWrongShape(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := assemble(t, c.root, c.p)
-			r, d, err := openBytes(t, w.bytes, w, NoCache{})
+			r, d, err := openBytes(t, w.bytes, w, noCache())
 			if err == nil {
 				it := r.Iter(base.Range{Upper: base.NoUpper()})
 				for ok := it.First(); ok; ok = it.Next() {
@@ -211,7 +211,7 @@ func TestOpenRefusesTheExtensionOfTheTailWhenItDoesNotEndAtTheTail(t *testing.T)
 	tb := AppendTail(nil, tail)
 	data := append(bytes.Clone(w.bytes[:len(w.bytes)-TailSize]), tb...)
 	w.res.TailChecksum = block.Checksum(tb)
-	if _, _, err := openBytes(t, data, w, NoCache{}); !isCorrupted(err) || !strings.Contains(err.Error(), "extension of the tail") {
+	if _, _, err := openBytes(t, data, w, noCache()); !isCorrupted(err) || !strings.Contains(err.Error(), "extension of the tail") {
 		t.Fatalf("Open = %v, want corrupted data about the extension of the tail", err)
 	}
 }
@@ -229,14 +229,14 @@ func TestOpenRefusesBadPropertiesAndABadFilter(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := assembleParts(t, root, c.props, c.filter)
-			_, d, err := openBytes(t, w.bytes, w, NoCache{})
+			_, d, err := openBytes(t, w.bytes, w, noCache())
 			if !isCorrupted(err) || d.Err() == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("Open = %v, and the disk.FS has %v, want corrupted data that says %q", err, d.Err(), c.want)
 			}
 		})
 	}
 	w := assembleParts(t, root, good, buildBloom([]uint64{keyHash([]byte("a"))}, 10))
-	r, _, err := openBytes(t, w.bytes, w, NoCache{})
+	r, _, err := openBytes(t, w.bytes, w, noCache())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestOpenRefusesATailOfAMatchingChecksumAndAnotherVersion(t *testing.T) {
 	tb := AppendTail(nil, tail)
 	data := append(bytes.Clone(w.bytes[:len(w.bytes)-TailSize]), tb...)
 	w.res.TailChecksum = block.Checksum(tb)
-	if _, _, err := openBytes(t, data, w, NoCache{}); !isCorrupted(err) || !strings.Contains(err.Error(), "format version 2") {
+	if _, _, err := openBytes(t, data, w, noCache()); !isCorrupted(err) || !strings.Contains(err.Error(), "format version 2") {
 		t.Fatalf("Open = %v, want corrupted data about the format version", err)
 	}
 }

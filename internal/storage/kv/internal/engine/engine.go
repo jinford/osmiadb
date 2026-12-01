@@ -1,0 +1,436 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// ErrClosed is the error of the engine and of its snapshots after Close.
+var ErrClosed = errors.New("the storage engine is closed")
+
+// errRangeDeletion is the error of a Write with a delete of a range, which
+// the engine does not take.
+var errRangeDeletion = errors.New("the storage engine does not take a delete of a range")
+
+// Options are what the owner gives the engine when it opens it.
+type Options struct {
+	// FS is the file system, and Dir is the directory of the engine on it.
+	FS  vfs.FS
+	Dir string
+	// Fixed are the fixed values, from base.LoadFixed.
+	Fixed base.Fixed
+	// Group gives the group of a key.
+	Group base.GroupFunc
+	// OnBroken is called once, with the first error, by the goroutine that
+	// breaks the engine, after Open returned. A failure while Open runs is
+	// the error of Open, and OnBroken does not hear of it. The goroutine can
+	// hold a lock of the engine, so OnBroken must not call the engine. It
+	// can be nil.
+	OnBroken func(err error)
+	// Wake is called after each Write and after each call of Freeze and
+	// Flush, with no lock of the engine held, so that the owner calls Step.
+	// It must not wait, and must not call the engine. It can be nil.
+	Wake func()
+}
+
+// Engine is the storage engine. Its methods are safe for concurrent use,
+// with the rules below.
+//
+//   - One goroutine at a time calls Write. A Write that runs at the same
+//     time as another waits for it.
+//   - Step and Close take turns: one waits for the other.
+//   - Close must not run at the same time as a Write, a Flush, or a read of
+//     the engine or of its snapshots, except a Write and a Flush that wait
+//     after the engine broke. Close of a snapshot may run at the same time
+//     as Close.
+type Engine struct {
+	fs *disk.FS
+	// path is the directory of the engine.
+	path     string
+	dir      *manifest.Dir
+	files    *cache.Files
+	blocks   *cache.Cache
+	tables   tables
+	fixed    base.Fixed
+	group    base.GroupFunc
+	wake     func()
+	onBroken func(err error)
+	// opened is true after Open returned the engine. Before it, a break is
+	// the error of Open.
+	opened atomic.Bool
+	// broken is closed when the disk.FS breaks.
+	broken chan struct{}
+
+	// writeMu lets one Write run at a time.
+	writeMu sync.Mutex
+	// stepMu lets one step run at a time, and makes Close wait for it.
+	stepMu sync.Mutex
+
+	// mu guards the fields below. The state, the memtables, the number of
+	// the last batch, and the applied record change under it, so that a
+	// snapshot takes them all from one moment.
+	mu sync.Mutex
+	// state is the state of the current manifest.
+	state *manifest.State
+	// active is the memtable that takes the batches, and frozen is the
+	// memtable that waits for its flush, or nil.
+	active, frozen *mem
+	// seq is the number of the last batch that Write finished, or 0.
+	seq uint64
+	// durable is the number of the last batch that the current manifest
+	// holds, or 0 when it holds no batch of this open.
+	durable uint64
+	// applied is the applied record of the last batch that has one, or the
+	// record of the manifest when no batch of this open has one. It is nil
+	// when there is none.
+	applied []byte
+	// writing is true while a Write inserts its batch into the active
+	// memtable, outside mu.
+	writing bool
+	// freezeWanted asks for a freeze of the active memtable as soon as no
+	// memtable waits for its flush and no Write inserts.
+	freezeWanted bool
+	// changed is closed and made again at each change that a waiting Write
+	// or Flush may wait for.
+	changed chan struct{}
+
+	// closed is true after Close.
+	closed atomic.Bool
+}
+
+// mem is a memtable and the applied record of its batches.
+type mem struct {
+	m *memtable.Memtable
+	// applied is the applied record of the last batch of the memtable that
+	// has one, or nil. The engine sets it under its lock.
+	applied []byte
+}
+
+// Open opens the engine in the directory o.Dir of o.FS. It opens the
+// manifest of the directory: a directory with no manifest and no data file
+// is the empty state. A failure breaks the engine, and Open returns the
+// error.
+func Open(o Options) (*Engine, error) {
+	if o.Group == nil {
+		return nil, errors.New("the storage engine got no function for the groups of the keys")
+	}
+	e := &Engine{
+		path:     o.Dir,
+		fixed:    o.Fixed,
+		group:    o.Group,
+		wake:     o.Wake,
+		onBroken: o.OnBroken,
+		broken:   make(chan struct{}),
+		changed:  make(chan struct{}),
+	}
+	e.fs = disk.New(o.FS, e.brokenBy)
+	dir, err := manifest.Open(e.fs, o.Dir)
+	if err != nil {
+		return nil, err
+	}
+	e.dir = dir
+	e.files = cache.NewFiles(e.fs, o.Dir, int(o.Fixed.OpenFilesMax))
+	e.blocks = cache.New(o.Fixed.BlockCacheSize)
+	e.tables = tables{m: map[base.FileName]*table{}}
+	dir.SetOnRemove(e.leaving)
+	e.state = dir.Current()
+	if rec, ok := e.state.Applied(); ok {
+		e.applied = rec
+	}
+	e.active = e.newMem()
+	e.opened.Store(true)
+	return e, nil
+}
+
+// brokenBy is the function that the disk.FS calls once, from the goroutine
+// that breaks it. It wakes the calls that wait, and tells the owner.
+func (e *Engine) brokenBy(err error) {
+	close(e.broken)
+	if e.opened.Load() && e.onBroken != nil {
+		e.onBroken(err)
+	}
+}
+
+// leaving forgets the data file of the name, which leaves the disk, and
+// closes it. The manifest calls it with its lock held.
+func (e *Engine) leaving(name base.FileName) error {
+	e.tables.forget(name)
+	return e.files.Evict(name)
+}
+
+func (e *Engine) newMem() *mem { return &mem{m: memtable.New(e.fixed)} }
+
+// usable returns ErrClosed after Close, the first error after a break, and
+// nil otherwise.
+func (e *Engine) usable() error {
+	if e.closed.Load() {
+		return ErrClosed
+	}
+	return e.fs.Err()
+}
+
+// signal wakes each call that waits for a change. The caller holds mu.
+func (e *Engine) signal() {
+	close(e.changed)
+	e.changed = make(chan struct{})
+}
+
+// wait waits for the next change or for the break. The caller holds mu, and
+// holds it again when wait returns.
+func (e *Engine) wait() {
+	ch := e.changed
+	e.mu.Unlock()
+	select {
+	case <-ch:
+	case <-e.broken:
+	}
+	e.mu.Lock()
+}
+
+// tell calls the function Wake of the owner.
+func (e *Engine) tell() {
+	if e.wake != nil {
+		e.wake()
+	}
+}
+
+// freeze freezes the active memtable, which takes the place of the frozen
+// memtable, and makes a new active memtable. The caller holds mu, no
+// memtable waits for its flush, and no Write inserts.
+func (e *Engine) freeze() {
+	e.active.m.Freeze()
+	e.frozen, e.active = e.active, e.newMem()
+	e.freezeWanted = false
+	e.signal()
+}
+
+// freezeIfWanted freezes the active memtable when a freeze was asked and can
+// run now. A freeze of an active memtable with no batch does nothing. The
+// caller holds mu.
+func (e *Engine) freezeIfWanted() {
+	if !e.freezeWanted || e.frozen != nil || e.writing {
+		return
+	}
+	if e.active.m.Last() == 0 {
+		e.freezeWanted = false
+		return
+	}
+	e.freeze()
+}
+
+// Write makes the operations of a batch, in their order, at once, with the
+// next number. applied is the applied record of the batch, or nil when the
+// batch has none. A later snapshot reads the batch. Write does not make the
+// batch durable.
+//
+// Before the batch, Write freezes the active memtable when it is full. When
+// a memtable already waits for its flush, Write waits for that flush. The
+// engine keeps the bytes of a large value, and the record, so the caller
+// must not change them after Write. Write refuses a delete of a range.
+func (e *Engine) Write(ops []memtable.Op, applied []byte) error {
+	for _, op := range ops {
+		if op.Kind == memtable.OpDeleteRange {
+			return errRangeDeletion
+		}
+	}
+	e.writeMu.Lock()
+	defer e.writeMu.Unlock()
+	e.mu.Lock()
+	for {
+		if err := e.usable(); err != nil {
+			e.mu.Unlock()
+			return err
+		}
+		if !e.active.m.Full() {
+			break
+		}
+		if e.frozen == nil {
+			e.freeze()
+			break
+		}
+		e.wait()
+	}
+	m, seq := e.active, e.seq+1
+	e.writing = true
+	e.mu.Unlock()
+
+	err := m.m.Insert(seq, ops)
+
+	e.mu.Lock()
+	e.writing = false
+	if err == nil {
+		e.seq = seq
+		if applied != nil {
+			m.applied, e.applied = applied, applied
+		}
+	}
+	e.freezeIfWanted()
+	e.mu.Unlock()
+	if err != nil {
+		// The engine gave the memtable a number that it takes, and the
+		// operations have kinds, so a failed Insert is a defect.
+		return e.fs.Fail(fmt.Errorf("the insert of the batch %d: %w", seq, err))
+	}
+	e.tell()
+	return nil
+}
+
+// Freeze freezes the active memtable, so that the next step flushes it, and
+// does not wait for the flush. When a memtable already waits for its flush,
+// the freeze happens when that flush ends. An active memtable with no batch
+// stays active.
+func (e *Engine) Freeze() error {
+	e.mu.Lock()
+	err := e.usable()
+	if err == nil && e.active.m.Last() > 0 {
+		e.freezeWanted = true
+		e.freezeIfWanted()
+	}
+	e.mu.Unlock()
+	if err == nil {
+		e.tell()
+	}
+	return err
+}
+
+// Flush freezes the active memtable as Freeze does, and waits until the
+// flush makes durable each batch that a Write finished before. It returns at
+// once when those batches are durable. Its wait ends with the first error
+// when the engine breaks, and with ErrClosed when the engine closes.
+func (e *Engine) Flush() error {
+	e.mu.Lock()
+	if err := e.usable(); err != nil {
+		e.mu.Unlock()
+		return err
+	}
+	target := e.seq
+	if e.durable >= target {
+		e.mu.Unlock()
+		return nil
+	}
+	if e.active.m.Last() > 0 {
+		e.freezeWanted = true
+		e.freezeIfWanted()
+	}
+	e.mu.Unlock()
+	e.tell()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for e.durable < target {
+		if err := e.usable(); err != nil {
+			return err
+		}
+		e.wait()
+	}
+	return nil
+}
+
+// Applied returns the applied record of the last batch that has one, also
+// when the batch is in a memtable, or the record of the manifest when no
+// batch of this open has one. It is nil when there is none.
+func (e *Engine) Applied() ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.usable(); err != nil {
+		return nil, err
+	}
+	return slices.Clone(e.applied), nil
+}
+
+// DurableApplied returns the applied record of the durable state: the record
+// of the current manifest. It is nil when the manifest has none.
+func (e *Engine) DurableApplied() ([]byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.usable(); err != nil {
+		return nil, err
+	}
+	rec, ok := e.state.Applied()
+	if !ok {
+		return nil, nil
+	}
+	return slices.Clone(rec), nil
+}
+
+// Step runs the next step, and reports whether there was one. The only step
+// is the flush of the frozen memtable. A failure breaks the engine, and Step
+// returns the first error.
+func (e *Engine) Step() (bool, error) {
+	e.stepMu.Lock()
+	defer e.stepMu.Unlock()
+	return e.step()
+}
+
+// step runs the next step. The caller holds stepMu.
+func (e *Engine) step() (bool, error) {
+	e.mu.Lock()
+	err := e.usable()
+	f, cur := e.frozen, e.state
+	var applied []byte
+	if f != nil {
+		applied = f.applied
+	}
+	e.mu.Unlock()
+	if err != nil {
+		return false, err
+	}
+	if f == nil {
+		return false, nil
+	}
+	return true, e.flush(f, applied, cur)
+}
+
+// Close makes durable each batch that a Write finished, as Flush does, and
+// closes the engine and each snapshot of it. It runs the flushes itself.
+// After a break, it flushes nothing, removes nothing, and returns the first
+// error. After Close, each call of the engine and of its snapshots returns
+// ErrClosed. A second Close returns ErrClosed.
+func (e *Engine) Close() error {
+	e.stepMu.Lock()
+	defer e.stepMu.Unlock()
+	if e.closed.Load() {
+		return ErrClosed
+	}
+	err := e.flushAll()
+	e.mu.Lock()
+	e.closed.Store(true)
+	e.signal()
+	e.mu.Unlock()
+	if derr := e.dir.Close(); err == nil {
+		err = derr
+	}
+	if ferr := e.files.Close(); err == nil {
+		err = ferr
+	}
+	return err
+}
+
+// flushAll runs the flushes until each batch is durable. The caller holds
+// stepMu.
+func (e *Engine) flushAll() error {
+	for {
+		e.mu.Lock()
+		if err := e.fs.Err(); err != nil {
+			e.mu.Unlock()
+			return err
+		}
+		if e.frozen == nil && e.active.m.Last() > 0 && !e.writing {
+			e.freeze()
+		}
+		e.mu.Unlock()
+		ran, err := e.step()
+		if err != nil || !ran {
+			return err
+		}
+	}
+}

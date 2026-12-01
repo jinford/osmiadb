@@ -148,6 +148,9 @@ func (d *Dir) unhold(s *State) error {
 			continue
 		}
 		delete(d.files, f.Name)
+		if err == nil && d.onRemove != nil {
+			err = d.onRemove(f.Name)
+		}
 		if err == nil {
 			err = d.fs.Remove(d.Path(f.Name))
 		}

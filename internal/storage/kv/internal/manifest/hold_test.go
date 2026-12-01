@@ -309,3 +309,94 @@ func TestABrokenFSRemovesNothing(t *testing.T) {
 		t.Errorf("after the break, the calls made %v, want only the release of the lock", got)
 	}
 }
+
+// TestOnRemoveNamesEachFileOnceBeforeItLeavesTheDisk drops files in a
+// switch, in a Release, and at Close, and checks that the function of
+// SetOnRemove names each file once, while the file is still on the disk.
+func TestOnRemoveNamesEachFileOnceBeforeItLeavesTheDisk(t *testing.T) {
+	mem := vfs.NewMem()
+	d := mustOpen(t, mem)
+	var named []base.FileName
+	d.SetOnRemove(func(n base.FileName) error {
+		if _, err := mem.Stat(d.Path(n)); err != nil {
+			t.Errorf("the file %s is not on the disk when the Dir names it: %v", n, err)
+		}
+		named = append(named, n)
+		return nil
+	})
+	e := newEngine(d, 12)
+	e.mustStep(t, change{data: 2, values: 1})
+	first := e.state.Files()
+	h, err := d.Hold(e.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mustStep(t, change{data: 1, drop: []base.FileName{first[0].Name}})
+	if len(named) != 0 {
+		t.Fatalf("a switch that drops a held file named %v, want none", named)
+	}
+	if err := h.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(named, []base.FileName{first[0].Name}) {
+		t.Fatalf("the release named %v, want %v", named, first[0].Name)
+	}
+	named = nil
+	e.mustStep(t, change{drop: []base.FileName{first[1].Name}})
+	if !slices.Equal(named, []base.FileName{first[1].Name}) {
+		t.Fatalf("the switch named %v, want %v", named, first[1].Name)
+	}
+	named = nil
+	last := e.state
+	h, err = d.Hold(last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mustStep(t, change{data: 1, drop: []base.FileName{first[2].Name}})
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(named, []base.FileName{first[2].Name}) {
+		t.Fatalf("Close named %v, want %v, which only the hold kept", named, first[2].Name)
+	}
+	if err := h.Release(); err != nil {
+		t.Fatalf("Release after Close = %v, want nil", err)
+	}
+}
+
+// TestAnErrorOfOnRemoveKeepsTheFile breaks the FS in the function of
+// SetOnRemove. The Dir does not remove the file, removes nothing after it,
+// and returns the error.
+func TestAnErrorOfOnRemoveKeepsTheFile(t *testing.T) {
+	mem := vfs.NewMem()
+	fsys, b := newDisk(mem)
+	d, err := Open(fsys, "kv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newEngine(d, 13)
+	e.mustStep(t, change{data: 2})
+	files := e.state.Files()
+	h, err := d.Hold(e.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mustStep(t, change{drop: []base.FileName{files[0].Name, files[1].Name}})
+	failure := diskerr.Corrupted(errors.New("the close of an open file failed"))
+	calls := 0
+	d.SetOnRemove(func(base.FileName) error {
+		calls++
+		return fsys.Fail(failure)
+	})
+	if err := h.Release(); !errors.Is(err, failure) || calls != 1 || b.count() != 1 {
+		t.Fatalf("Release = %v after %d calls and %d breaks, want the failure after 1 call and 1 break", err, calls, b.count())
+	}
+	for _, f := range files {
+		if _, err := mem.Stat(d.Path(f.Name)); err != nil {
+			t.Errorf("the file %s left the disk after the failure: %v", f.Name, err)
+		}
+	}
+	if err := d.Close(); !errors.Is(err, failure) {
+		t.Errorf("Close after the break = %v, want the first error", err)
+	}
+}

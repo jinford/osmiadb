@@ -219,15 +219,16 @@ func dataBlocks(t *testing.T, r *Reader) []block.Handle {
 				out = append(out, h)
 				continue
 			}
-			body, err := r.read(nil, h, uint64(r.f.Size()))
+			blk, err := r.read(h, uint64(r.f.Size()))
 			if err != nil {
 				t.Fatal(err)
 			}
-			child, err := block.DecodeIndex(body)
+			child, err := block.DecodeIndex(blk.Bytes())
 			if err != nil {
 				t.Fatal(err)
 			}
 			walk(child, level+1)
+			blk.Release()
 		}
 	}
 	walk(r.root, 1)
@@ -248,11 +249,11 @@ func TestOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.T) {
 	r := mustOpen(t, write(t, items, testOptions()))
 	large := 0
 	for _, h := range dataBlocks(t, r) {
-		body, err := r.read(nil, h, uint64(r.f.Size()))
+		blk, err := r.read(h, uint64(r.f.Size()))
 		if err != nil {
 			t.Fatal(err)
 		}
-		d, err := block.DecodeData(body)
+		d, err := block.DecodeData(blk.Bytes())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,6 +263,7 @@ func TestOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.T) {
 				t.Errorf("a data block of %d bytes, larger than the target of %d, has %d items, want 1", h.Size, target, d.Len())
 			}
 		}
+		blk.Release()
 	}
 	if large != 2 {
 		t.Errorf("the file has %d data blocks larger than the target, want 2: one for each large item", large)

@@ -1,0 +1,210 @@
+package engine_test
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/engine"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
+	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// The model test gives the lists of kvtest to the engine through store, an
+// adapter that makes the engine a kv.Store, a kvtest.BatchWriter, and a
+// kvtest.Stepper. The engine refuses a delete of a range, so the lists have
+// none.
+
+// modelFixed returns the fixed values of the model test. The memtable is
+// large, so that only the steps of the list freeze and flush it, and the
+// runner knows each point at which batches become durable. The data files
+// and the blocks are small, so that a flush writes several data files of
+// several blocks, and a read goes through several slices. The caches are
+// small, so that they drop blocks and close files.
+func modelFixed() base.Fixed {
+	f := base.LoadFixed(base.NoMemoryLimit)
+	f.MemtableSize = 1 << 30
+	f.DataFileSizeTarget = 512
+	f.DataBlockSizeTarget = 96
+	f.BlockCacheSize = 4 << 10
+	f.OpenFilesMax = 2
+	return f
+}
+
+// firstByte is the function of the groups of the model test.
+func firstByte(key []byte) int { return min(len(key), 1) }
+
+// modelOptions returns the options of a model test of the seed with n
+// operations.
+func modelOptions(seed uint64, n int) kvtest.Options {
+	return kvtest.Options{Seed: seed, Ops: n, Exact: true, NoRangeDeletions: true}
+}
+
+// openStore returns the kvtest.Factory of the engine with the fixed values
+// f. The Store that it opens checks the names of its directory after each
+// call, also right after the open.
+func openStore(f base.Fixed) kvtest.Factory {
+	return func(fsys vfs.FS, dir string, o kv.Options) (kv.Store, error) {
+		e, err := engine.Open(engine.Options{FS: fsys, Dir: dir, Fixed: f, Group: firstByte, OnBroken: o.OnBroken})
+		if err != nil {
+			return nil, err
+		}
+		s := &store{e: e}
+		if err := s.check(nil); err != nil {
+			return nil, errors.Join(err, e.Close())
+		}
+		return s, nil
+	}
+}
+
+// store is the engine as a kv.Store.
+type store struct {
+	e *engine.Engine
+	// views are the snapshots that the Views of the Store hold open.
+	views []*engine.Snapshot
+}
+
+var (
+	_ kv.Store           = (*store)(nil)
+	_ kvtest.BatchWriter = (*store)(nil)
+	_ kvtest.Stepper     = (*store)(nil)
+)
+
+// check returns err, or else the error of the check of the names of the
+// directory.
+func (s *store) check(err error) error {
+	if err != nil {
+		return err
+	}
+	return engine.CheckFiles(s.e, s.views)
+}
+
+// bounds returns the range of the bounds of a kv.Reader.Scan.
+func bounds(lower, upper []byte) base.Range {
+	r := base.Range{Lower: lower, Upper: base.NoUpper()}
+	if upper != nil {
+		r.Upper = base.UpperAt(upper)
+	}
+	return r
+}
+
+func (s *store) Get(key []byte) ([]byte, bool, error) { return s.e.Get(key) }
+
+func (s *store) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	return s.check(s.e.Scan(bounds(lower, upper), fn))
+}
+
+func (s *store) View() (kv.View, error) {
+	snap, err := s.e.View()
+	if err != nil {
+		return nil, err
+	}
+	s.views = append(s.views, snap)
+	return &view{s: s, snap: snap}, nil
+}
+
+// Write refuses a kv.Batch: the runner gives each batch to WriteBatch.
+func (s *store) Write(*kv.Batch) error {
+	return errors.New("the adapter of the engine takes batches through WriteBatch")
+}
+
+func (s *store) WriteBatch(writes []kvtest.Write, applied []byte) error {
+	ops := make([]memtable.Op, 0, len(writes))
+	for _, w := range writes {
+		switch w.Kind {
+		case kvtest.Set:
+			ops = append(ops, memtable.Set(w.Key, w.Value))
+		case kvtest.Delete:
+			ops = append(ops, memtable.Delete(w.Key))
+		case kvtest.DeleteRange:
+			ops = append(ops, memtable.DeleteRange(bounds(w.Key, w.End)))
+		default:
+			return fmt.Errorf("the write %v has an unknown kind", w)
+		}
+	}
+	return s.check(s.e.Write(ops, applied))
+}
+
+func (s *store) Applied() ([]byte, error) { return s.e.Applied() }
+
+func (s *store) Flush() error { return s.check(s.e.Flush()) }
+
+func (s *store) WaitingRanges() int { return 0 }
+
+func (s *store) Close() error {
+	err := s.e.Close()
+	s.views = nil
+	return s.check(err)
+}
+
+// Step runs the next step of the engine. When there is none, it freezes the
+// active memtable, so that the next step flushes it: the owner of the model
+// test calls Freeze at the places of the list where it finds no step.
+func (s *store) Step() error {
+	ran, err := s.e.Step()
+	if err == nil && !ran {
+		err = s.e.Freeze()
+	}
+	return s.check(err)
+}
+
+func (s *store) DurableApplied() ([]byte, error) { return s.e.DurableApplied() }
+
+// view is a snapshot of the engine as a kv.View.
+type view struct {
+	s    *store
+	snap *engine.Snapshot
+}
+
+func (v *view) Get(key []byte) ([]byte, bool, error) { return v.snap.Get(key) }
+
+func (v *view) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	return v.snap.Scan(bounds(lower, upper), fn)
+}
+
+func (v *view) Applied() ([]byte, error) { return v.snap.Applied() }
+
+func (v *view) Close() error {
+	v.s.views = slices.DeleteFunc(v.s.views, func(s *engine.Snapshot) bool { return s == v.snap })
+	return v.s.check(v.snap.Close())
+}
+
+// modelSeeds are the seeds of the lists of the model test without a stop,
+// each of modelOps operations.
+var modelSeeds = []uint64{1, 2, 3, 4, 5, 6}
+
+const modelOps = 400
+
+// TestTheEngineMatchesTheModel gives lists with steps at random places to
+// the engine and to the model, and compares each read of the engine and of
+// its snapshots (SE-2). After each call, the directory holds only the
+// manifest, the files that it names, and the files of the open snapshots
+// (SE-5).
+func TestTheEngineMatchesTheModel(t *testing.T) {
+	for _, seed := range modelSeeds {
+		mem := vfs.NewMem()
+		if err := kvtest.Run(openStore(modelFixed()), mem, modelOptions(seed, modelOps)); err != nil {
+			t.Fatal(err)
+		}
+		// The check is not vacuous: the flushes wrote data files with a
+		// target that makes several files of one flush.
+		names, err := mem.List("kv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		files := 0
+		for _, n := range names {
+			if f, ok := base.ParseFileName(n); ok && f.Kind() == base.DataFile {
+				files++
+			}
+		}
+		if files < 20 {
+			t.Fatalf("the run of the seed %d left %d data files, want 20 or more", seed, files)
+		}
+		t.Logf("the run of the seed %d left %d data files", seed, files)
+	}
+}

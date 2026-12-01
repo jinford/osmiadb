@@ -7,13 +7,15 @@ import (
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
 )
 
 // errClosed is the error of an Iter after Close.
 var errClosed = errors.New("the iterator of the data file is closed")
 
 // Iter is a base.Iterator over the items of a data file whose keys are in a
-// range. It is for one goroutine.
+// range. It is for one goroutine. It holds the blocks on its path in the
+// cache until it moves off them, and until Close.
 type Iter struct {
 	r   *Reader
 	rng base.Range
@@ -21,8 +23,9 @@ type Iter struct {
 	// block, one for each level of the index. frames[0] is the root.
 	frames []frame
 	data   block.Data
-	dbuf   []byte
-	dpos   int
+	// dblk holds the data block in the cache.
+	dblk cache.Handle
+	dpos int
 	// at reports whether the iterator is at an item.
 	at   bool
 	err  error
@@ -33,7 +36,9 @@ type Iter struct {
 // frame is an index block on the path of an Iter.
 type frame struct {
 	idx block.Index
-	buf []byte
+	// blk holds the block in the cache. The root is not in the cache, and
+	// its frame holds no block.
+	blk cache.Handle
 	pos int
 	// off is the offset of the block. Its children end at off or before.
 	off uint64
@@ -149,12 +154,13 @@ func (it *Iter) load(level int) bool {
 	}
 	if level+1 < len(it.frames) {
 		c := &it.frames[level+1]
-		body, err := it.r.read(c.buf, h, f.off)
+		blk, err := it.r.read(h, f.off)
 		if err != nil {
 			return it.fail(h, err)
 		}
-		c.buf = body
-		if c.idx, err = block.DecodeIndex(body); err != nil {
+		c.blk.Release()
+		c.blk = blk
+		if c.idx, err = block.DecodeIndex(blk.Bytes()); err != nil {
 			return it.fail(h, err)
 		}
 		c.off, c.after, c.hasAfter = h.Offset, after, hasAfter
@@ -170,12 +176,13 @@ func (it *Iter) load(level int) bool {
 		}
 		return true
 	}
-	body, err := it.r.read(it.dbuf, h, f.off)
+	blk, err := it.r.read(h, f.off)
 	if err != nil {
 		return it.fail(h, err)
 	}
-	it.dbuf = body
-	if it.data, err = block.DecodeData(body); err != nil {
+	it.dblk.Release()
+	it.dblk = blk
+	if it.data, err = block.DecodeData(blk.Bytes()); err != nil {
 		return it.fail(h, err)
 	}
 	last := it.data.AppendKey(it.kbuf[:0], it.data.Len()-1)
@@ -215,12 +222,18 @@ func (it *Iter) Err() error {
 	return it.err
 }
 
-// Close releases the iterator, and returns the error of Err.
+// Close releases the iterator and the blocks that it holds in the cache,
+// and returns the error of Err.
 func (it *Iter) Close() error {
 	err := it.Err()
 	it.at = false
 	if it.err == nil {
 		it.err = errClosed
 	}
+	for i := range it.frames {
+		it.frames[i].blk.Release()
+	}
+	it.dblk.Release()
+	it.data = block.Data{}
 	return err
 }
