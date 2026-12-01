@@ -31,9 +31,10 @@ var columnKinds = map[syntax.TypeKind]types.Kind{
 // ..., [CONSTRAINT <name>] PRIMARY KEY (<column>, ...)). It reads the names
 // of the namespace and of the table through Get, so the transaction reads
 // that the name is not used. The table gets the object ID after the highest
-// one that the instance gave. With IF NOT EXISTS, a name that a table
-// already has leaves the catalog as it is, and the statement does not check
-// its definition. DDL has no count.
+// one that the instance gave. It reads that ID through Get too, so two
+// transactions that create tables at the same time conflict, and do not
+// give one ID twice. With IF NOT EXISTS, a name that a table already has
+// leaves the catalog as it is. DDL has no count.
 func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 	if s.TenantBy != nil {
 		return Result{}, notBuilt("this server does not run TENANT BY")
@@ -59,7 +60,7 @@ func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 			//msgcheck:allow the name of an object is allowed in an error
 			dberr.Field(reasons.MetadataObjectName, full))
 	}
-	value, found, err := r.tx.Lookup(catalog.IDCounterKey())
+	value, found, err := r.tx.Get(catalog.IDCounterKey())
 	if err != nil {
 		return Result{}, err
 	}

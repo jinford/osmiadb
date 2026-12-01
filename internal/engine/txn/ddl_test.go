@@ -44,9 +44,9 @@ func lastState(t *testing.T, e *env) *statemachine.View {
 	return v
 }
 
-// tableOf returns the definition of the table name of the namespace public
-// in state.
-func tableOf(t *testing.T, state kv.Reader, name string) *catalog.Table {
+// definitionIn returns the definition of the table name of the namespace
+// public in state.
+func definitionIn(t *testing.T, state kv.Reader, name string) *catalog.Table {
 	t.Helper()
 	value, found, err := state.Get(catalog.NameKey(catalog.PublicID, name))
 	if err != nil || !found {
@@ -115,7 +115,7 @@ func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
-	id := tableOf(t, lastState(t, e), "t").ID
+	id := definitionIn(t, lastState(t, e), "t").ID
 	if got := keysIn(t, lastState(t, e), catalog.RowSpan(id).Start, catalog.RowSpan(id).End); len(got) != 2 {
 		t.Fatalf("the table has %d rows before the drop, want 2", len(got))
 	}
@@ -165,7 +165,7 @@ func TestABatchThatDropsItsNewTableWritesNoRow(t *testing.T) {
 		t.Errorf("the highest object ID after the batch is %d, want %d", got, id)
 	}
 	batch(t, l, step(createT))
-	if got := tableOf(t, lastState(t, e), "t").ID; got != id+1 {
+	if got := definitionIn(t, lastState(t, e), "t").ID; got != id+1 {
 		t.Errorf("the next table has the ID %d, want %d", got, id+1)
 	}
 }
@@ -179,12 +179,12 @@ func TestTheIDOfADroppedTableIsNotGivenAgain(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
 	batch(t, l, step(createT))
-	first := tableOf(t, lastState(t, e), "t")
+	first := definitionIn(t, lastState(t, e), "t")
 	if first.MaxColumnID != 3 || first.MaxConstraintID != 1 || first.PrimaryKey.ID != 1 {
 		t.Errorf("the table t has the highest column ID %d and constraint ID %d, and the primary key ID %d; want 3, 1, and 1", first.MaxColumnID, first.MaxConstraintID, first.PrimaryKey.ID)
 	}
 	batch(t, l, step("DROP TABLE t"), step(createT))
-	second := tableOf(t, lastState(t, e), "t").ID
+	second := definitionIn(t, lastState(t, e), "t").ID
 	if second <= first.ID {
 		t.Errorf("the table created after the drop has the ID %d, want more than %d", second, first.ID)
 	}
@@ -194,7 +194,7 @@ func TestTheIDOfADroppedTableIsNotGivenAgain(t *testing.T) {
 	}
 	l = startLeader(t, e)
 	batch(t, l, step(createT))
-	third := tableOf(t, lastState(t, e), "t").ID
+	third := definitionIn(t, lastState(t, e), "t").ID
 	if third <= second {
 		t.Errorf("the table that a later leader created has the ID %d, want more than %d", third, second)
 	}
@@ -210,7 +210,7 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', NULL)"))
-	tbl := tableOf(t, lastState(t, e), "t")
+	tbl := definitionIn(t, lastState(t, e), "t")
 	key := func(id int64) []byte {
 		k, _, err := tbl.EncodeRow(row(i64(id), str("x"), types.Null()))
 		if err != nil {
