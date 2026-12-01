@@ -151,6 +151,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `os_clock` | clock_fault | The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it |
 | `stall` | disk_fault | Each sync on the disk blocks while the fault is on, as on a disk that stalls |
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
+| `reclaim_hold` | disk_fault | The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait |
 | `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |
 | `internal_error` | defect | Each request fails with an `INTERNAL` error, as a defect in a handler would |
