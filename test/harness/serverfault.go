@@ -1,0 +1,651 @@
+package harness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"syscall"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/gen/defs/testports"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// A run of a fault on a server is a run on a server whose lives inject one
+// fault into the server process. The seed of the run decides the load and
+// the point of the fault:
+//
+//   - a kill with SIGKILL: at a time from the start of the load, or at an
+//     event of the history, which the harness sends; or at the sync of a
+//     WAL frame, which is in the middle of a commit, or at an operation of a
+//     checkpoint (test-only build), where the server process kills itself;
+//   - a write or a sync that fails (test-only build);
+//   - a changed bit of a committed WAL frame, or a read with an I/O error
+//     (the read needs the test-only build);
+//   - jumps of the clock of the operating system, as the server reads it,
+//     through the control connection (test-only build).
+//
+// The first life runs the setup and the workers of the load. A life with a
+// kill or with a fault of the disk then sends more batches, one at a time,
+// each of which inserts only its marker, until the fault lands: until the
+// server process exits, or until it made an operation of its disk fail.
+// So the fault lands in every run of the seed, also when the load ends
+// before the point of the fault. The last life starts the server again,
+// reads every table of the load, and SIGTERM stops it. The harness then
+// checks the run as a run on a server: each stop with CheckStop, the history
+// with CheckTransactions, the replay, the state, and the leader times.
+
+// serverRun is a run on a server.
+type serverRun struct {
+	seed  Seed
+	lives []serverLife
+	// defects names the defect switches of the test-only build that each
+	// server process turns on.
+	defects []string
+	// serial runs the serial run after the last life.
+	serial bool
+}
+
+// serverLife is one life of a run on a server.
+type serverLife struct {
+	// load says that the life runs the setup and the workers of the load.
+	// Only the first life has it. A life without load reads every table of
+	// the load, unless it expects a stop.
+	load bool
+	// small turns on the small thresholds of the test-only build, with
+	// which the server makes checkpoints while the load runs.
+	small bool
+	// kill is the point at which SIGKILL ends a life with load, or nil.
+	kill *serverKill
+	// disk holds the faults of the disk of the server. They need the
+	// test-only build.
+	disk []DiskFault
+	// flip changes one bit of a WAL frame that the first life wrote, before
+	// the life starts. restore changes the bit back after the life, as an
+	// operator who repairs the disk does.
+	flip    *Flip
+	restore bool
+	// clock holds the jumps of the clock of the operating system, as the
+	// server of a life with load reads it. A jump runs after the event of
+	// the history with its number. They need the test-only build.
+	clock []clockJump
+	// want is the event of the case where the server stops in this life,
+	// or "" when the life must end without a stop.
+	want string
+}
+
+// serverKill is the point at which SIGKILL ends a server process. Exactly
+// one of the fields is not zero.
+type serverKill struct {
+	// After is the time from the start of the load to the kill, and Events
+	// the number of events of the history at the kill. The harness sends
+	// the signal.
+	After  time.Duration
+	Events int
+	// FrameSync is the number of the WAL frame, from 1, at the start of
+	// whose sync the server process kills itself, and Checkpoint the number
+	// of the operation of a checkpoint, from 1.
+	FrameSync  int
+	Checkpoint int
+}
+
+// The batches that a life sends after the workers of the load, until its
+// fault lands.
+const (
+	// fillerLimit is the most batches that a life sends. A fault that has
+	// not landed then is a defect in the plan of the fault.
+	fillerLimit = 4000
+	// fillerMarkers is the marker of the first batch. No batch of the load
+	// has a marker as high.
+	fillerMarkers = 1 << 40
+)
+
+// stopWait is the longest time for which a life waits for the stop of a
+// server after the server made an operation of its disk fail. A server
+// that still runs then does not stop after the fault, and the harness ends
+// it with SIGKILL.
+const stopWait = 2 * time.Second
+
+// fillerOp returns batch number i that a life sends after the workers: an
+// insert of its marker, and nothing else.
+func fillerOp(i int) txOp {
+	return txOp{method: MethodExecuteTx, steps: []Step{{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(fillerMarkers + int64(i))}}}}
+}
+
+// events returns the number of the events of the history of the setup and
+// the workers of the load: a start and an end of each request.
+func (l txLoad) events() int {
+	n := 1
+	for _, w := range l.workers {
+		n += len(w.ops)
+	}
+	return 2 * n
+}
+
+// runServerFault runs the lives of run in a new directory under root, checks
+// the record of the run, and returns it, and the number of times that it
+// injected its fault: 1 or 0. A run that finds a violation keeps its record,
+// the data directory of the server, and the output of each life in its
+// directory. Result.Kept names that directory.
+//
+// runServerFault returns an error when it cannot run the lives or check
+// them, which is a defect in the harness or in its environment. Then it also
+// keeps the directory of the run, and the error names it.
+func runServerFault(ctx context.Context, root string, run serverRun) (*Result, int, error) {
+	if err := checkDefects(run.defects); err != nil {
+		return nil, 0, err
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, 0, fmt.Errorf("make the directory of the runs: %w", err)
+	}
+	dir, err := os.MkdirTemp(root, fmt.Sprintf("%s-fault-seed-%s-", ServerLogLayer, run.seed))
+	if err != nil {
+		return nil, 0, fmt.Errorf("make the directory of the run: %w", err)
+	}
+	res := &Result{Seed: run.seed, LogLayer: ServerLogLayer}
+	jumps, err := runServerRun(ctx, run, dir, res)
+	if err != nil {
+		res.Kept = dir
+		if kerr := res.Keep(dir); kerr != nil {
+			err = errors.Join(err, kerr)
+		}
+		return nil, 0, fmt.Errorf("run the seed %s on a server, kept in %s: %w", run.seed, dir, err)
+	}
+	injected := res.Killed + jumps
+	for _, name := range []string{SceneStopOnFailedSync, SceneStopOnWriteError, SceneStopOnChecksum, SceneStopOnReadError} {
+		injected += int(res.Scenes[name])
+	}
+	if len(res.Violations) == 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, 0, fmt.Errorf("remove the directory of the run: %w", err)
+		}
+		return res, min(1, injected), nil
+	}
+	res.Kept = dir
+	if err := res.Keep(dir); err != nil {
+		return nil, 0, fmt.Errorf("keep the run of the seed %s in %s: %w", run.seed, dir, err)
+	}
+	return res, min(1, injected), nil
+}
+
+// serverLives runs the lives of a run on a server.
+type serverLives struct {
+	run          serverRun
+	dir, dataDir string
+	plan         txLoad
+	rec          *recorder
+	// fillers is the number of the batches that the lives sent after the
+	// workers of the load.
+	fillers int
+	// killErr is the error of a kill at an event of the history. rec.mu
+	// guards it.
+	killErr error
+}
+
+// driver returns the worker of the requests of the setup, of the batches
+// after the workers, and of the reads of the last life: one more worker,
+// after the workers of the load.
+func (l *serverLives) driver() int { return len(l.plan.workers) }
+
+// runServerRun runs the lives of run in the directory dir, and checks the
+// record in res. It returns the number of the jumps of the clock that the
+// lives made.
+func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (jumps int, _ error) {
+	l := &serverLives{run: run, dir: dir, dataDir: filepath.Join(dir, "data"), plan: newTxLoad(run.seed), rec: &recorder{}}
+	if err := os.MkdirAll(filepath.Join(dir, removedWALDir), 0o755); err != nil {
+		return 0, fmt.Errorf("make the directory of the removed WAL segments: %w", err)
+	}
+	res.Scenes = Scenes{}
+	var (
+		// frames are the WAL frames that the first life wrote.
+		frames []frameWrite
+		// flipped is the change of a bit that a life made, until a life
+		// changes it back.
+		flipped *bitChange
+		stopSet bool
+		// clean says that the last life that ran is the last life of the
+		// run, and that SIGTERM stopped it.
+		clean bool
+	)
+	for i, life := range run.lives {
+		if life.flip != nil {
+			c, err := flipFrame(filepath.Join(l.dataDir, serverWALDir), frames, *life.flip)
+			if err != nil {
+				return 0, fmt.Errorf("change a bit of a committed WAL frame before life %d: %w", i, err)
+			}
+			flipped = &c
+		}
+		stop, trace, made, err := l.life(ctx, i, life)
+		res.History = l.rec.history()
+		if err != nil {
+			return 0, fmt.Errorf("life %d: %w", i, err)
+		}
+		jumps += made
+		res.Scenes.Add(clockScenes(life.clock[:min(made, len(life.clock))], res.History))
+		stop.Want = life.want
+		sv := lifeViolations(i, CheckStop(stop))
+		res.Violations = append(res.Violations, sv...)
+		if len(sv) == 0 && stop.Stopped {
+			for _, name := range stopScenes(Life{Want: life.want, Disk: life.disk, Flip: life.flip}) {
+				res.Scenes[name]++
+			}
+		}
+		if cutTornTail(trace) {
+			res.Scenes[SceneTornTailCut]++
+		}
+		if stop.Killed {
+			res.Killed++
+			if killedInGroupCommit(trace) {
+				res.Scenes[SceneKillInGroupCommit]++
+			}
+			if killedInCheckpoint(trace) {
+				res.Scenes[SceneKillInCheckpoint]++
+			}
+		}
+		if i == 0 {
+			frames = frameWrites(trace)
+		}
+		if !stopSet && (life.want != "" || stop.Stopped || i == len(run.lives)-1) {
+			res.Stop, stopSet = stop, true
+		}
+		if life.restore && flipped != nil {
+			if err := flipped.undo(); err != nil {
+				return 0, fmt.Errorf("change back the bit of the WAL frame after life %d: %w", i, err)
+			}
+			flipped = nil
+		}
+		clean = !stop.Stopped && !stop.Killed && life.want == ""
+		if stop.Stopped && life.want == "" {
+			// The stop check reports a server that stopped by itself. The
+			// lives after it do not run.
+			clean = false
+			break
+		}
+	}
+	return jumps, checkServerRun(ctx, dir, l.dataDir, res, clean, run.serial)
+}
+
+// life runs life i. It returns how the server ended, the trace of its
+// disk, and the number of the jumps of the clock that it made.
+func (l *serverLives) life(ctx context.Context, i int, life serverLife) (_ Stop, _ []traceLine, jumps int, err error) {
+	tracePath := filepath.Join(l.dir, fmt.Sprintf("life-%d.trace", i))
+	injected := filepath.Join(l.dir, fmt.Sprintf("life-%d.injected", i))
+	spec := serverSpec{
+		Args: serverArgs(l.dataDir), KeepWAL: filepath.Join(l.dir, removedWALDir), SmallThresholds: life.small,
+		Defects: l.run.defects, Disk: life.disk, Injected: injected, Trace: tracePath,
+	}
+	if k := life.kill; k != nil {
+		spec.KillFrameSync, spec.KillCheckpoint = k.FrameSync, k.Checkpoint
+	}
+	var ctl *controlSocket
+	if len(life.clock) > 0 {
+		if ctl, err = listenControl(); err != nil {
+			return Stop{}, nil, 0, err
+		}
+		defer func() { err = errors.Join(err, ctl.close()) }()
+	}
+	p, err := startServer(ctx, l.dir, fmt.Sprintf("life-%d.spec.json", i), spec, ctl)
+	if err != nil {
+		return Stop{}, nil, 0, err
+	}
+	var loadErr error
+	switch {
+	case p.addr == "":
+		// The server stopped, or a kill ended it, before it served.
+	case life.load:
+		jumps, loadErr = l.load(ctx, p, life, injected)
+	case life.want == "":
+		loadErr = sendAll(ctx, p.addr, EntryHTTPJSON, i, l.driver(), l.plan.finalReads(), l.rec)
+	}
+	stop, err := endServer(p, l.dir, i, syscall.SIGTERM)
+	if err = errors.Join(loadErr, err); err != nil {
+		return Stop{}, nil, 0, err
+	}
+	trace, err := readTrace(tracePath)
+	if err != nil {
+		return Stop{}, nil, 0, err
+	}
+	return stop, trace, jumps, nil
+}
+
+// load runs the load on the server process p of the life, and then the
+// batches after the workers until the fault of the life lands. It returns
+// the number of the jumps of the clock that it made.
+func (l *serverLives) load(ctx context.Context, p *serverProcess, life serverLife, injected string) (jumps int, err error) {
+	fault := life.kill != nil || len(life.disk) > 0
+	if k := life.kill; k != nil {
+		switch {
+		case k.Events > 0:
+			l.rec.mu.Lock()
+			l.rec.killAt, l.rec.kill = k.Events, func() { l.killErr = p.signal(syscall.SIGKILL) }
+			l.rec.mu.Unlock()
+			defer func() {
+				l.rec.mu.Lock()
+				l.rec.killAt, l.rec.kill = 0, nil
+				err = errors.Join(err, l.killErr)
+				l.rec.mu.Unlock()
+			}()
+		case k.After > 0:
+			stop := killAfter(p, k.After)
+			defer func() { err = errors.Join(err, stop()) }()
+		}
+	}
+	if len(life.clock) > 0 {
+		c := &serverClock{control: p.control, jumps: life.clock}
+		l.rec.mu.Lock()
+		l.rec.at = c.at
+		l.rec.mu.Unlock()
+		defer func() {
+			l.rec.mu.Lock()
+			l.rec.at = nil
+			cerr := c.err
+			jumps = c.made
+			l.rec.mu.Unlock()
+			// A jump fails when the server process ended before it, and the
+			// stop check reports a server that stopped.
+			if cerr != nil && !p.waitExit(stopWait) {
+				err = errors.Join(err, cerr)
+			}
+		}()
+	}
+	if err := sendAll(ctx, p.addr, EntryGRPC, 0, l.driver(), []txOp{l.plan.setup}, l.rec); err != nil {
+		return 0, err
+	}
+	// The fault of the life can land during the setup.
+	if h := l.rec.history(); h[len(h)-1].Type != string(OK) && (!fault || !p.waitExit(stopWait)) {
+		return 0, fmt.Errorf("the setup batch of the load did not succeed: %s", h[len(h)-1].Error)
+	}
+	if p.hasExited() {
+		return 0, nil
+	}
+	if err := runTxWorkers(ctx, p.addr, 0, l.plan.workers, l.rec); err != nil {
+		return 0, err
+	}
+	if !fault {
+		return 0, nil
+	}
+	return 0, l.fill(ctx, p, injected)
+}
+
+// fill sends the batches after the workers of the load to the server
+// process p, one at a time, until p exits, or until the file injected tells
+// that p made an operation of its disk fail. Then it waits for the stop of
+// p, and ends p with SIGKILL when p does not stop: the stop check reports
+// that.
+func (l *serverLives) fill(ctx context.Context, p *serverProcess, injected string) error {
+	c, err := newServerClient(p.addr, EntryGRPC)
+	if err != nil {
+		return err
+	}
+	defer c.close()
+	for i := 0; ; i++ {
+		if p.hasExited() {
+			return nil
+		}
+		switch _, err := os.Stat(injected); {
+		case err == nil:
+			if p.waitExit(stopWait) {
+				return nil
+			}
+			return p.signal(syscall.SIGKILL)
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("look for the file that tells that a fault of the disk was injected: %w", err)
+		}
+		if i == fillerLimit {
+			return fmt.Errorf("the fault of the life did not land after %d batches after the workers of the load", fillerLimit)
+		}
+		if err := c.sendOp(ctx, 0, l.driver(), fillerOp(l.fillers), l.rec); err != nil {
+			return err
+		}
+		l.fillers++
+	}
+}
+
+// killAfter ends p with SIGKILL after the time d. The function that it
+// returns ends the wait of a kill that did not land, and returns the error
+// of the kill.
+func killAfter(p *serverProcess, d time.Duration) func() error {
+	//testcheck:allow a kill at a time waits on real time, as a server is killed at any time
+	limit, cancel := context.WithTimeout(context.Background(), d)
+	sent := make(chan error, 1)
+	stop := context.AfterFunc(limit, func() { sent <- p.signal(syscall.SIGKILL) })
+	return func() error {
+		if stop() {
+			cancel()
+			return nil
+		}
+		cancel()
+		return <-sent
+	}
+}
+
+// maxForwardJump is the longest jump forward of the clock of a server. The
+// server measures the time of each write and each sync on its disk with the
+// same clock, and a jump forward over vfs.StallLimit makes a write or a sync
+// in flight look stalled.
+const maxForwardJump = vfs.StallLimit / 2
+
+// serverClockPlan returns the jumps of the clock of the server of a run of
+// the load plan with the seed s: 2 to 6 jumps, after events of the history
+// of the setup and the workers. One jump is forward, and the others go
+// back. A jump back is at least one second.
+func serverClockPlan(s Seed, plan txLoad) []clockJump {
+	r := s.Rand(StreamFaults)
+	n := 2 + r.IntN(5)
+	events := plan.events()
+	forward := r.IntN(n)
+	jumps := make([]clockJump, n)
+	for i := range jumps {
+		jumps[i].At = 1 + r.IntN(events-1)
+		if i == forward {
+			jumps[i].By = time.Duration(1 + r.Int64N(int64(maxForwardJump)))
+		} else {
+			jumps[i].By = -(time.Second + time.Duration(r.Int64N(int64(48*time.Hour))))
+		}
+	}
+	sort.SliceStable(jumps, func(i, j int) bool { return jumps[i].At < jumps[j].At })
+	return jumps
+}
+
+// serverClock makes the jumps of the clock of a server process through its
+// control connection. Its fields are guarded by the mutex of the recorder
+// whose hook at runs it.
+type serverClock struct {
+	control *control
+	// jumps are the jumps that are not made yet, in order.
+	jumps []clockJump
+	// now is the time of the clock after the last jump, or zero before the
+	// first. Before the first jump, the clock of the server is the clock of
+	// the operating system.
+	now  time.Time
+	made int
+	err  error
+}
+
+// at makes the jumps that are due after the event number events of the
+// history. Each jump sets the clock to the time of the clock before it plus
+// the jump, and stops it there.
+func (c *serverClock) at(events int) {
+	for len(c.jumps) > 0 && c.jumps[0].At <= events && c.err == nil {
+		j := c.jumps[0]
+		c.jumps = c.jumps[1:]
+		base := c.now
+		if base.IsZero() {
+			base = clock.Real{}.Now()
+		}
+		res, err := c.control.do(controlRequest{Op: "clock", Name: testports.OsClock.Name(), Set: base.Add(j.By).UTC().Format(time.RFC3339Nano)})
+		if err != nil {
+			c.err = fmt.Errorf("make the jump of the clock by %s after event %d: %w", j.By, j.At, err)
+			return
+		}
+		if c.now, err = time.Parse(time.RFC3339Nano, res.Now); err != nil {
+			c.err = fmt.Errorf("read the time of the clock after a jump: %w", err)
+			return
+		}
+		c.made++
+	}
+}
+
+// clockScenes returns the scenes of the jumps of the clock made: a jump
+// back after which a request starts, so that the leader reads the clock
+// again, and the reading is before the reading before it.
+func clockScenes(made []clockJump, h []Event) Scenes {
+	s := Scenes{}
+	for _, j := range made {
+		if j.By >= 0 {
+			continue
+		}
+		for _, ev := range h[min(j.At, len(h)):] {
+			if ev.Type == typeInvoke {
+				s[SceneClockBack]++
+				break
+			}
+		}
+	}
+	return s
+}
+
+// The plans of the faults on a server.
+
+// serverKillWindow is the length of the time from the start of the load in
+// which a kill at a time lands. It is about the time of the load of a seed.
+const serverKillWindow = 50 * time.Millisecond
+
+// The kills of a server, as the variants of the kill name them.
+const (
+	serverKillAtTime = iota
+	serverKillAtFrameSync
+	serverKillInCheckpoint
+	serverKillAtEvent
+)
+
+// planServerKill returns the lives of a run of a kill of a server: a life
+// with the load, which a kill of the kind ends, and a life that reads every
+// table. The server makes checkpoints while the load runs.
+func planServerKill(s Seed, kind int) []serverLife {
+	r := s.Rand(StreamFaults)
+	k := &serverKill{}
+	switch kind {
+	case serverKillAtTime:
+		k.After = time.Duration(1 + r.Int64N(int64(serverKillWindow)))
+	case serverKillAtFrameSync:
+		// The first frame holds the entry that starts the catalog, which
+		// the server commits before it serves.
+		k.FrameSync = 1 + r.IntN(40)
+	case serverKillInCheckpoint:
+		// The first start of a server on an empty data directory writes
+		// the checkpoint file of the empty state, with 4 operations. Each
+		// checkpoint after it has about 10: 4 on the checkpoint file, 5 on
+		// the snapshot file, and the removes of the segments.
+		k.Checkpoint = 5 + r.IntN(20)
+	default:
+		k.Events = 1 + r.IntN(newTxLoad(s).events())
+	}
+	return []serverLife{{load: true, small: true, kill: k}, {small: true}}
+}
+
+// planServerWrite returns the lives of a run of a write failure on a
+// server: a life with the load, in which one write or one sync fails, and
+// which stops, and a life that reads every table. The failed operation is on
+// a WAL segment, on a file of the Table / State layer, on the checkpoint
+// file of the State Machine, or on the snapshot file of the WAL. The server
+// makes checkpoints while the load runs.
+func planServerWrite(s Seed, sync bool) []serverLife {
+	r := s.Rand(StreamFaults)
+	f := DiskFault{Op: DiskWrite, Errno: syscall.EIO}
+	if sync {
+		f.Op = DiskSync
+	}
+	pick := func(writes, syncs int) int {
+		if sync {
+			return r.IntN(syncs)
+		}
+		return r.IntN(writes)
+	}
+	switch r.IntN(6) {
+	case 0:
+		// A checkpoint flushes the Table / State layer to a new file.
+		f.File, f.After = ".sst", pick(2, 1)
+	case 1:
+		// The first start writes the checkpoint file of the empty state,
+		// and each checkpoint writes it again: a remove of the file that a
+		// failed checkpoint left, a create, a write, and a rename, and one
+		// sync.
+		f.File, f.After = "checkpoint.meta", pick(12, 3)
+	case 2:
+		// Each checkpoint saves its snapshot in the WAL: a remove of the
+		// file that a failed save left, a create, two writes, and a rename,
+		// and one sync.
+		f.File, f.After = "snapshot", pick(10, 2)
+	default:
+		// The WAL creates a segment, writes its header, syncs it, and
+		// renames it. Then it writes each frame and syncs it.
+		f.File, f.After = ".wal", pick(43, 41)
+	}
+	return []serverLife{
+		{load: true, small: true, disk: []DiskFault{f}, want: events.WriteFailed("").Event()},
+		{small: true},
+	}
+}
+
+// planServerFlip returns the lives of a run that changes a bit of a
+// committed WAL frame of a server: of a frame before the last frame, or of
+// the last frame. The first life runs the load, and SIGTERM stops it. The
+// server makes no checkpoint while the load runs, so the WAL keeps every
+// frame in one segment. The server then stops at each start. After the
+// harness changes the bit back, the last life reads every table.
+func planServerFlip(s Seed, last bool) []serverLife {
+	r := s.Rand(StreamFaults)
+	corrupted := events.DataCorrupted("").Event()
+	return []serverLife{
+		{load: true},
+		{flip: &Flip{Last: last, Seed: r.Uint64()}, want: corrupted},
+		{want: corrupted, restore: true},
+		{},
+	}
+}
+
+// planServerRead returns the lives of a run with a read with an I/O error on
+// a server: of a WAL segment while the load runs, of a WAL segment when the
+// server starts, or of the snapshot file of the WAL when the server starts.
+// The read error does not stay, so the start after the stop reads the data.
+func planServerRead(s Seed) []serverLife {
+	r := s.Rand(StreamFaults)
+	corrupted := events.DataCorrupted("").Event()
+	switch r.IntN(3) {
+	case 0:
+		// The Log Layer reads each committed frame from its segment, and
+		// passes its entries to the State Machine.
+		return []serverLife{
+			{load: true, small: true, disk: []DiskFault{{Op: DiskRead, File: ".wal", After: r.IntN(40), Errno: syscall.EIO}}, want: corrupted},
+			{small: true},
+		}
+	case 1:
+		// The start reads each segment whole.
+		return []serverLife{
+			{load: true},
+			{disk: []DiskFault{{Op: DiskRead, File: ".wal", After: r.IntN(2), Errno: syscall.EIO}}, want: corrupted},
+			{},
+		}
+	}
+	// The stop of the first life saved a snapshot in the WAL, which the
+	// start reads.
+	return []serverLife{
+		{load: true},
+		{disk: []DiskFault{{Op: DiskRead, File: "snapshot", Errno: syscall.EIO}}, want: corrupted},
+		{},
+	}
+}
+
+// planServerClock returns the lives of a run of jumps of the clock of a
+// server: a life with the load, in which the clock jumps, and a life that
+// reads every table.
+func planServerClock(s Seed) []serverLife {
+	return []serverLife{{load: true, small: true, clock: serverClockPlan(s, newTxLoad(s))}, {small: true}}
+}

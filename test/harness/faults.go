@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"syscall"
@@ -18,10 +19,14 @@ import (
 	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
-// The faults that a run of the faults injects.
+// The faults that a run of the faults injects. Each fault has variants that
+// inject it into a child process, which runs the load at the boundary
+// between the Log Layer and the State Machine, and variants that inject it
+// into a server process, which serves the batches of the load through the
+// public entries (faultVariants).
 const (
-	// FaultKill ends the child process of the load with SIGKILL, and starts
-	// the DB again on its data directory.
+	// FaultKill ends the process of the load with SIGKILL, and starts the DB
+	// again on its data directory.
 	FaultKill = "kill"
 	// FaultCrashPoint stops a fixed scenario at a boundary of a write or a
 	// sync of its disk, and recovers from the disk that the crash leaves.
@@ -32,7 +37,8 @@ const (
 	// read fail with an I/O error.
 	FaultCorruption = "corruption"
 	// FaultClock makes the clock under the leader clock jump forward and
-	// back.
+	// back: in the process, or the clock of the operating system, as a
+	// server process reads it.
 	FaultClock = "clock_jump"
 )
 
@@ -56,33 +62,143 @@ type Size struct {
 	Parallel int
 }
 
-// The variants of each fault. Run i of a fault runs variant i modulo the
-// number of its variants, so that a run with as many runs as variants runs
-// each variant once.
-const (
-	// killVariants: a kill at the sync of a frame, at an event of the
-	// history, and at a time.
-	killVariants = 3
-	// writeVariants: a failed sync, and a write with an I/O error.
-	writeVariants = 2
-)
+// faultVariant is one way to inject a fault. Run i of a fault runs variant
+// i modulo the number of the variants of the fault, so that a run with as
+// many runs as variants runs each variant once.
+type faultVariant struct {
+	// name says what the variant injects, and where.
+	name string
+	// scenes are the scenes of the faults that each run of the variant
+	// makes happen.
+	scenes []string
+	// run runs the variant with the seed s, in a new directory under root,
+	// with the defect switches defects. It returns the record of the run,
+	// and the number of times that the run injected its fault: 1 or 0.
+	run func(ctx context.Context, root string, s Seed, defects []string) (*Result, int, error)
+}
 
-// corruptionVariants returns the number of the variants of a corruption: a
-// change of a bit of a frame before the last frame, a change of a bit of the
-// last frame, and, in the test-only build, a read with an I/O error.
-func corruptionVariants() int {
-	if diskFaultsBuilt {
-		return 3
+// processRun returns the run of a variant that runs the lives that plan
+// gives in child processes, with the load at the boundary between the Log
+// Layer and the State Machine.
+func processRun(plan func(s Seed) []Life) func(context.Context, string, Seed, []string) (*Result, int, error) {
+	return func(ctx context.Context, root string, s Seed, defects []string) (*Result, int, error) {
+		res, err := RunProcess(ctx, ProcessConfig{Seed: s, Root: root, Lives: plan(s), Defects: defects})
+		if err != nil {
+			return nil, 0, err
+		}
+		injected := res.Killed
+		for _, name := range []string{SceneStopOnFailedSync, SceneStopOnWriteError, SceneStopOnChecksum, SceneStopOnReadError} {
+			injected += int(res.Scenes[name])
+		}
+		return res, min(1, injected), nil
 	}
-	return 2
+}
+
+// serverFaultRun returns the run of a variant that runs the lives that plan
+// gives on a server, with the load of batches.
+func serverFaultRun(plan func(s Seed) []serverLife) func(context.Context, string, Seed, []string) (*Result, int, error) {
+	return func(ctx context.Context, root string, s Seed, defects []string) (*Result, int, error) {
+		return runServerFault(ctx, root, serverRun{seed: s, lives: plan(s), defects: defects})
+	}
+}
+
+// clockRun runs the jumps of the clock under the leader clock of a run of
+// the load in the process, on the Log Layer in memory.
+func clockRun(ctx context.Context, root string, s Seed, _ []string) (*Result, int, error) {
+	faults := newClockFaults(s)
+	res, err := Run(ctx, Config{Seed: s, LogLayer: Mem, Root: root, Faults: faults})
+	if err != nil {
+		return nil, 0, err
+	}
+	return res, min(1, faults.jumped()), nil
+}
+
+// faultVariants returns the variants of the fault that this build can
+// inject. Each fault has variants in child processes, with the load at the
+// boundary between the Log Layer and the State Machine, which writes events
+// too, and variants on a server, with the load of batches through the
+// public entries.
+func faultVariants(fault string) []faultVariant {
+	kill := func(variant int) func(Seed) []Life { return func(s Seed) []Life { return planKill(s, variant) } }
+	serverKill := func(kind int) func(Seed) []serverLife {
+		return func(s Seed) []serverLife { return planServerKill(s, kind) }
+	}
+	var vs []faultVariant
+	switch fault {
+	case FaultKill:
+		vs = []faultVariant{
+			{"a kill of a child process at the sync of a WAL frame", []string{SceneKillInGroupCommit}, processRun(kill(0))},
+			{"a kill of a child process at an event of the history", nil, processRun(kill(1))},
+			{"a kill of a child process at a time", nil, processRun(kill(2))},
+			{"a kill of a server at a time", nil, serverFaultRun(serverKill(serverKillAtTime))},
+			{"a kill of a server at the sync of a WAL frame, in the middle of a commit", []string{SceneKillInGroupCommit}, serverFaultRun(serverKill(serverKillAtFrameSync))},
+			{"a kill of a server at an event of the history", nil, serverFaultRun(serverKill(serverKillAtEvent))},
+		}
+		// The server makes checkpoints while the load runs only with the
+		// small thresholds of the test-only build.
+		if testport.Enabled {
+			vs = append(vs, faultVariant{"a kill of a server in the middle of a checkpoint", []string{SceneKillInCheckpoint}, serverFaultRun(serverKill(serverKillInCheckpoint))})
+		}
+	case FaultWrite:
+		if !diskFaultsBuilt {
+			return nil
+		}
+		write := func(variant int) func(Seed) []Life { return func(s Seed) []Life { return planWrite(s, variant) } }
+		serverWrite := func(sync bool) func(Seed) []serverLife {
+			return func(s Seed) []serverLife { return planServerWrite(s, sync) }
+		}
+		vs = []faultVariant{
+			{"a failed sync in a child process", []string{SceneStopOnFailedSync}, processRun(write(0))},
+			{"a write with an I/O error in a child process", []string{SceneStopOnWriteError}, processRun(write(1))},
+			{"a failed sync of a server", []string{SceneStopOnFailedSync}, serverFaultRun(serverWrite(true))},
+			{"a write with an I/O error of a server", []string{SceneStopOnWriteError}, serverFaultRun(serverWrite(false))},
+		}
+	case FaultCorruption:
+		corrupt := func(variant int) func(Seed) []Life { return func(s Seed) []Life { return planCorruption(s, variant) } }
+		serverFlip := func(last bool) func(Seed) []serverLife {
+			return func(s Seed) []serverLife { return planServerFlip(s, last) }
+		}
+		vs = []faultVariant{
+			{"a changed bit of a committed WAL frame before the last frame, in a child process", []string{SceneStopOnChecksum}, processRun(corrupt(0))},
+			{"a changed bit of the last committed WAL frame, in a child process", []string{SceneStopOnChecksum}, processRun(corrupt(1))},
+			{"a changed bit of a committed WAL frame before the last frame, of a server", []string{SceneStopOnChecksum}, serverFaultRun(serverFlip(false))},
+			{"a changed bit of the last committed WAL frame, of a server", []string{SceneStopOnChecksum}, serverFaultRun(serverFlip(true))},
+		}
+		if diskFaultsBuilt {
+			vs = append(vs,
+				faultVariant{"a read with an I/O error in a child process", []string{SceneStopOnReadError}, processRun(corrupt(2))},
+				faultVariant{"a read with an I/O error of a server", []string{SceneStopOnReadError}, serverFaultRun(planServerRead)},
+			)
+		}
+	case FaultClock:
+		vs = []faultVariant{{"jumps of the clock under the leader clock of a run in the process", []string{SceneClockBack}, clockRun}}
+		if testport.Enabled {
+			vs = append(vs, faultVariant{"jumps of the clock of the operating system, as a server reads it", []string{SceneClockBack}, serverFaultRun(planServerClock)})
+		}
+	}
+	return vs
+}
+
+// The kinds of the scenarios of the crash points. The run of the crash
+// points runs them in turn.
+var crashKinds = []struct {
+	name string
+	run  func(ctx context.Context, root string, s Seed, parallel int, defects []string) (*Result, int, error)
+}{
+	{"a scenario of the Log Layer and the State Machine in the process", func(ctx context.Context, root string, s Seed, parallel int, _ []string) (*Result, int, error) {
+		// The scenario runs in this process, which has the defects on.
+		return runCrashPoints(ctx, root, s, parallel)
+	}},
+	{"a scenario of batches on a server", runServerCrashPoints},
 }
 
 // ShortSize returns the size of the faults of the short run: each variant of
-// each fault that this build can inject, once.
+// each fault that this build can inject, once, and a scenario of each kind
+// of the crash points.
 func ShortSize() Size {
-	s := Size{Kills: killVariants, Corruptions: corruptionVariants(), ClockJumps: 1}
+	s := Size{Kills: len(faultVariants(FaultKill)), Corruptions: len(faultVariants(FaultCorruption)), ClockJumps: len(faultVariants(FaultClock))}
 	if diskFaultsBuilt {
-		s.CrashPoints, s.WriteFailures = 1, writeVariants
+		s.CrashPoints, s.WriteFailures = 1, len(faultVariants(FaultWrite))
 	}
 	return s
 }
@@ -106,26 +222,24 @@ func (s Size) check() error {
 // Each one must happen at least once.
 func (s Size) Scenes() []string {
 	out := []string{SceneTableAndStream, SceneUnknown}
-	if s.Kills > 0 {
-		out = append(out, SceneKillInGroupCommit)
+	add := func(name string) {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	for _, f := range []struct {
+		fault string
+		runs  int
+	}{{FaultKill, s.Kills}, {FaultWrite, s.WriteFailures}, {FaultCorruption, s.Corruptions}, {FaultClock, s.ClockJumps}} {
+		vs := faultVariants(f.fault)
+		for _, v := range vs[:min(f.runs, len(vs))] {
+			for _, name := range v.scenes {
+				add(name)
+			}
+		}
 	}
 	if s.CrashPoints > 0 {
-		out = append(out, SceneTornTailCut)
-	}
-	if s.WriteFailures > 0 {
-		out = append(out, SceneStopOnFailedSync)
-	}
-	if s.WriteFailures > 1 {
-		out = append(out, SceneStopOnWriteError)
-	}
-	if s.Corruptions > 0 {
-		out = append(out, SceneStopOnChecksum)
-	}
-	if s.Corruptions > 2 && diskFaultsBuilt {
-		out = append(out, SceneStopOnReadError)
-	}
-	if s.ClockJumps > 0 {
-		out = append(out, SceneClockBack)
+		add(SceneTornTailCut)
 	}
 	return out
 }
@@ -174,10 +288,12 @@ type faultRun struct {
 	variant int
 	// seed decides the load of the run and the point of its fault.
 	seed Seed
+	// name says what the variant injects.
+	name string
 }
 
 func (fr faultRun) String() string {
-	return fmt.Sprintf("%s variant %d with the seed %s", fr.fault, fr.variant, fr.seed)
+	return fmt.Sprintf("%s variant %d (%s) with the seed %s", fr.fault, fr.variant, fr.name, fr.seed)
 }
 
 // faultSeed returns the seed of run i of fault f in a run of the faults with
@@ -217,15 +333,17 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 		rep.Injected[name] = 0
 	}
 	var runs []faultRun
-	add := func(f int, n, variants int) {
+	add := func(f int, n int) {
+		vs := faultVariants(FaultNames[f])
 		for i := range n {
-			runs = append(runs, faultRun{fault: FaultNames[f], variant: i % variants, seed: faultSeed(cfg.Seed, f, i)})
+			v := i % len(vs)
+			runs = append(runs, faultRun{fault: FaultNames[f], variant: v, seed: faultSeed(cfg.Seed, f, i), name: vs[v].name})
 		}
 	}
-	add(0, cfg.Size.Kills, killVariants)
-	add(2, cfg.Size.WriteFailures, writeVariants)
-	add(3, cfg.Size.Corruptions, corruptionVariants())
-	add(4, cfg.Size.ClockJumps, 1)
+	add(0, cfg.Size.Kills)
+	add(2, cfg.Size.WriteFailures)
+	add(3, cfg.Size.Corruptions)
+	add(4, cfg.Size.ClockJumps)
 
 	var mu sync.Mutex
 	collect := func(fr faultRun, res *Result, injected int) {
@@ -238,11 +356,13 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 			rep.Failed = append(rep.Failed, res)
 		}
 	}
-	// The scenarios of the crash points run one after the other. Each one
-	// runs its crash points in parallel.
-	for i := 0; rep.Injected[FaultCrashPoint] < cfg.Size.CrashPoints; i++ {
-		fr := faultRun{fault: FaultCrashPoint, seed: faultSeed(cfg.Seed, 1, i)}
-		res, points, err := runCrashPoints(ctx, cfg.Root, fr.seed, parallel)
+	// The scenarios of the crash points run one after the other, of each
+	// kind in turn, until the crash points reach the size, and each kind
+	// ran. Each one runs its crash points in parallel.
+	for i := 0; cfg.Size.CrashPoints > 0 && (rep.Injected[FaultCrashPoint] < cfg.Size.CrashPoints || i < len(crashKinds)); i++ {
+		k := i % len(crashKinds)
+		fr := faultRun{fault: FaultCrashPoint, variant: k, seed: faultSeed(cfg.Seed, 1, i), name: crashKinds[k].name}
+		res, points, err := crashKinds[k].run(ctx, cfg.Root, fr.seed, parallel, cfg.Defects)
 		if err != nil {
 			return nil, fmt.Errorf("run the %s: %w", fr, err)
 		}
@@ -271,37 +391,14 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 }
 
 // run runs the run of the fault, and returns its record, and the number of
-// times that it injected its fault. Each child process of the run turns on
-// the defect switches defects.
+// times that it injected its fault. Each child process and each server
+// process of the run turns on the defect switches defects.
 func (fr faultRun) run(ctx context.Context, root string, defects []string) (*Result, int, error) {
-	if fr.fault == FaultClock {
-		faults := newClockFaults(fr.seed)
-		res, err := Run(ctx, Config{Seed: fr.seed, LogLayer: Mem, Root: root, Faults: faults})
-		if err != nil {
-			return nil, 0, err
-		}
-		return res, min(1, faults.jumped()), nil
+	vs := faultVariants(fr.fault)
+	if fr.variant >= len(vs) {
+		return nil, 0, fmt.Errorf("the harness has no variant %d of the fault %q", fr.variant, fr.fault)
 	}
-	var lives []Life
-	switch fr.fault {
-	case FaultKill:
-		lives = planKill(fr.seed, fr.variant)
-	case FaultWrite:
-		lives = planWrite(fr.seed, fr.variant)
-	case FaultCorruption:
-		lives = planCorruption(fr.seed, fr.variant)
-	default:
-		return nil, 0, fmt.Errorf("the harness has no run of the fault %q", fr.fault)
-	}
-	res, err := RunProcess(ctx, ProcessConfig{Seed: fr.seed, Root: root, Lives: lives, Defects: defects})
-	if err != nil {
-		return nil, 0, err
-	}
-	injected := res.Killed
-	for _, name := range []string{SceneStopOnFailedSync, SceneStopOnWriteError, SceneStopOnChecksum, SceneStopOnReadError} {
-		injected += int(res.Scenes[name])
-	}
-	return res, min(1, injected), nil
+	return vs[fr.variant].run(ctx, root, fr.seed, defects)
 }
 
 // killWindow is the length of the time from the start of a life in which a

@@ -13,9 +13,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/config"
@@ -55,11 +55,40 @@ type serverSpec struct {
 	// SmallThresholds turns on the small thresholds of the test-only build.
 	// The release build has none.
 	SmallThresholds bool `json:"small_thresholds,omitempty"`
+	// Defects names the defect switches of the test-only build that the
+	// process turns on before the server starts.
+	Defects []string `json:"defects,omitempty"`
+	// Disk holds the faults of the disk of the server. They need the
+	// test-only build. The process makes the file Injected before the
+	// operation that a fault makes fail.
+	Disk     []DiskFault `json:"disk,omitempty"`
+	Injected string      `json:"injected,omitempty"`
+	// Trace is the file of the trace of the disk, or "" for no trace.
+	Trace string `json:"trace,omitempty"`
+	// KillFrameSync, when it is not 0, makes the process kill itself with
+	// SIGKILL at the start of the sync of the WAL frame with this number,
+	// from 1. KillCheckpoint, when it is not 0, makes it kill itself at the
+	// start of the operation of a checkpoint with this number, from 1. Both
+	// need Trace.
+	KillFrameSync  int `json:"kill_frame_sync,omitzero"`
+	KillCheckpoint int `json:"kill_checkpoint,omitzero"`
+	// Record, when it is not "", keeps the data directory on a disk in
+	// memory that records each write and each sync. When the server stops
+	// after SIGTERM, the process writes the recording to the file Record.
+	// The process answers each byte on the Unix socket at the path Marks
+	// with the number of the operations of the recording so far, as 8 bytes
+	// in little endian. Record needs the test-only build.
+	Record string `json:"record,omitempty"`
+	Marks  string `json:"marks,omitempty"`
 }
 
 // runServer runs the server of the spec in the file at path, as the osmia
 // binary does, and returns the exit code of the process. A stop of the
 // server ends the process in its Halter.
+//
+// When the environment has the path of a control socket of the test-only
+// build, the process connects to it first, and waits there until the
+// parent sends the resume request.
 func runServer(path string) serverexitcodes.Item {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -69,6 +98,12 @@ func runServer(path string) serverexitcodes.Item {
 	if err := json.Unmarshal(b, &spec, json.RejectUnknownMembers(true)); err != nil {
 		failChild(fmt.Errorf("decode the settings of the server: %w", err))
 	}
+	for _, name := range spec.Defects {
+		testport.SetDefect(name, true)
+	}
+	if err := testport.Start(); err != nil {
+		failChild(fmt.Errorf("open the control connection: %w", err))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	cfg, err := config.Load(spec.Args, func(string) (string, bool) { return "", false }, os.ReadFile)
@@ -76,9 +111,9 @@ func runServer(path string) serverexitcodes.Item {
 		return startupFailed(ctx, logging.New(os.Stdout, slog.LevelInfo), err)
 	}
 	testport.SetSmallThresholds(spec.SmallThresholds)
-	var disk vfs.FS
-	if spec.KeepWAL != "" {
-		disk = keepDisk{FS: vfs.OS{}, wal: filepath.Join(cfg.DataDir, serverWALDir), keep: spec.KeepWAL}
+	disk, t, finish, err := serverDisk(spec, cfg.DataDir)
+	if err != nil {
+		failChild(err)
 	}
 	logger := logging.New(os.Stdout, cfg.LogLevel)
 	halter := halt.New(logger, os.Exit)
@@ -89,7 +124,57 @@ func runServer(path string) serverexitcodes.Item {
 		_ = halter.Stop(ctx, err)
 		return serverexitcodes.Code1
 	}
+	if t != nil {
+		if err := t.failed(); err != nil {
+			failChild(err)
+		}
+	}
+	if finish != nil {
+		if err := finish(); err != nil {
+			failChild(err)
+		}
+	}
 	return serverexitcodes.Code0
+}
+
+// serverDisk returns the disk of the server of spec, whose data directory
+// is dataDir, and its tracer, or nil without a trace. finish, when it is not
+// nil, ends the disk after the server stopped.
+func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish func() error, _ error) {
+	var base vfs.FS = vfs.OS{}
+	keep := linkInto(spec.KeepWAL)
+	if spec.Record != "" {
+		rec, fin, err := recordingDisk(spec.Record, spec.Marks)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		base, finish, keep = rec, fin, copyInto(rec, spec.KeepWAL)
+	}
+	injected := func() {
+		if err := os.WriteFile(spec.Injected, nil, 0o644); err != nil {
+			failChild(fmt.Errorf("tell the parent that a fault of the disk was injected: %w", err))
+		}
+	}
+	disk, err := faultDisk(base, spec.Disk, injected)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var t *tracer
+	if spec.Trace != "" {
+		// The process ends without a close of the file. Each line of the
+		// trace has its own write, so the file has every line also after a
+		// kill.
+		f, err := os.Create(spec.Trace)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("make the file of the trace of the disk: %w", err)
+		}
+		t = &tracer{out: f, kill: killSelf, killAt: spec.KillFrameSync, killAtCheckpoint: spec.KillCheckpoint}
+		disk = traceDisk{FS: disk, t: t}
+	}
+	if spec.KeepWAL != "" {
+		disk = keepDisk{FS: disk, wal: filepath.Join(dataDir, serverWALDir), keep: keep}
+	}
+	return disk, t, finish, nil
 }
 
 // startupFailed writes the line that says that the server did not start
@@ -107,24 +192,34 @@ type serverProcess struct {
 	out *startedLines
 	// stderr holds the stderr of the process, which has no log line.
 	stderr bytes.Buffer
-	// addr is the address of the line of server_started.
+	// addr is the address of the line of server_started, or "" when the
+	// process exited before it wrote the line.
 	addr string
+	// control is the control connection of the process, or nil.
+	control *control
 
 	// exited is closed when the process exited, and its output is read.
-	// waitErr is the error of the wait, which is set before.
+	// waitErr is the error of the wait, which is set before. life ends
+	// with exited.
 	exited  chan struct{}
 	waitErr error
+	life    context.Context
+	endLife context.CancelFunc
 	// limit is the limit of the life of the process, and cancel ends it.
 	limit  context.Context
 	cancel context.CancelFunc
 }
 
 // startServer starts a server process that runs spec, and returns when the
-// server wrote its line of server_started. It keeps spec in the file name in
-// the directory dir. It returns an error when the process did not start, or
-// ended before the line. The process ends at the limit of a life, also when
-// the harness does not stop it.
-func startServer(ctx context.Context, dir, name string, spec serverSpec) (*serverProcess, error) {
+// server wrote its line of server_started, or when the process exited
+// before the line. Then the address of the process is "". It keeps spec in
+// the file name in the directory dir. It returns an error when the process
+// did not start. The process ends at the limit of a life, also when the
+// harness does not stop it.
+//
+// When ctl is not nil, the process connects to it, and startServer sends
+// the resume request before it waits for the line.
+func startServer(ctx context.Context, dir, name string, spec serverSpec, ctl *controlSocket) (*serverProcess, error) {
 	specPath := filepath.Join(dir, name)
 	b, err := json.Marshal(spec, jsontext.WithIndent("  "))
 	if err != nil {
@@ -142,22 +237,75 @@ func startServer(ctx context.Context, dir, name string, spec serverSpec) (*serve
 	// A test binary whose TestMain does not call ChildMain runs no test.
 	cmd := exec.CommandContext(limit, exe, "-test.run=^$")
 	cmd.Env = append(os.Environ(), serverEnv+"="+specPath)
+	if ctl != nil {
+		cmd.Env = append(cmd.Env, testport.ControlEnv+"="+ctl.path)
+	}
 	endWithTestBinary(cmd)
-	p := &serverProcess{cmd: cmd, out: newStartedLines(), exited: make(chan struct{}), limit: limit, cancel: cancel}
+	life, endLife := context.WithCancel(context.Background())
+	p := &serverProcess{cmd: cmd, out: newStartedLines(), exited: make(chan struct{}), life: life, endLife: endLife, limit: limit, cancel: cancel}
 	cmd.Stdout, cmd.Stderr = p.out, &p.stderr
 	started := make(chan error, 1)
 	//testcheck:allow the harness waits for the exit of the server process while the load runs
 	go p.run(started)
 	if err := <-started; err != nil {
 		cancel()
+		endLife()
 		return nil, fmt.Errorf("start the server process: %w", err)
 	}
-	<-p.out.ready
-	if p.addr = p.out.address(); p.addr == "" {
-		code, _, _ := p.wait()
-		return nil, fmt.Errorf("the server process exited with the code %d before its line of server_started; its stdout: %s; its stderr: %s", code, p.out.text(), strings.TrimSpace(p.stderr.String()))
+	if ctl != nil {
+		if err := p.resume(ctl); err != nil {
+			return nil, errors.Join(err, p.signal(syscall.SIGKILL), p.waitOnly())
+		}
 	}
+	<-p.out.ready
+	p.addr = p.out.address()
 	return p, nil
+}
+
+// resume takes the control connection of p from ctl, and sends the resume
+// request on it.
+func (p *serverProcess) resume(ctl *controlSocket) error {
+	conn, err := ctl.accept(p.life)
+	if err != nil {
+		return fmt.Errorf("take the control connection of the server process: %w", err)
+	}
+	p.control = newControl(conn)
+	if _, err := p.control.do(controlRequest{Op: "resume"}); err != nil {
+		return fmt.Errorf("resume the server process: %w", err)
+	}
+	return nil
+}
+
+// waitOnly waits for the exit of p, and returns an error when the process
+// did not exit.
+func (p *serverProcess) waitOnly() error {
+	_, _, err := p.wait()
+	return err
+}
+
+// hasExited reports whether the process exited.
+func (p *serverProcess) hasExited() bool {
+	select {
+	case <-p.exited:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitExit waits at most d for the exit of the process, and reports whether
+// it exited.
+func (p *serverProcess) waitExit(d time.Duration) bool {
+	//testcheck:allow the harness waits a bounded time for a server that stops itself
+	limit, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	//testcheck:allow the harness waits for the exit or for the limit, whichever comes first
+	select {
+	case <-p.exited:
+		return true
+	case <-limit.Done():
+		return false
+	}
 }
 
 // run starts the process, sends the result of the start to started, and
@@ -177,6 +325,7 @@ func (p *serverProcess) run(started chan<- error) {
 	p.waitErr = p.cmd.Wait()
 	p.out.close()
 	close(p.exited)
+	p.endLife()
 }
 
 // signal sends sig to the process. A process that exited already gets no
@@ -194,6 +343,12 @@ func (p *serverProcess) signal(sig os.Signal) error {
 func (p *serverProcess) wait() (code int, killed bool, err error) {
 	<-p.exited
 	defer p.cancel()
+	if c := p.control; c != nil {
+		p.control = nil
+		if cerr := c.close(); cerr != nil {
+			return 0, false, fmt.Errorf("close the control connection: %w", cerr)
+		}
+	}
 	if p.waitErr == nil {
 		return 0, false, nil
 	}
