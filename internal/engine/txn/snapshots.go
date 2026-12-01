@@ -151,3 +151,18 @@ func (s *Snapshots) Len() int {
 	defer s.mu.Unlock()
 	return len(s.live)
 }
+
+// OldestAge returns the leader time since the leader took the oldest live
+// snapshot: the leader time now, less the leader time at which the leader
+// took it. The limit of a snapshot is on the same time, so the age reaches
+// snapshotHoldMax at the limit. OldestAge returns 0 when no snapshot lives.
+func (s *Snapshots) OldestAge() time.Duration {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var age time.Duration
+	for snap := range s.live {
+		age = max(age, now.Sub(snap.Taken))
+	}
+	return age
+}

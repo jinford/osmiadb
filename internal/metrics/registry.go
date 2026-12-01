@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
@@ -24,6 +25,11 @@ type Registry struct {
 	txCommits   *metrics.OsmiaTxCommitsTotalMetric
 	txConflicts *metrics.OsmiaTxConflictsTotalMetric
 	txDuration  *metrics.OsmiaTxCommitDurationSecondsMetric
+	// pending gives the value of osmia_checkpoint_pending_wal_bytes, and
+	// snapshotAge the value of osmia_snapshot_oldest_age_seconds. Each is nil
+	// until the server sets it, and its gauge is 0 then.
+	pending     atomic.Pointer[func() int64]
+	snapshotAge atomic.Pointer[func() time.Duration]
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
@@ -45,6 +51,24 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 		if err := r.reg.RegisterOsmiaMemoryLimitBytesFunc(func() (float64, error) { return float64(limit), nil }); err != nil {
 			return nil, fmt.Errorf("register osmia_memory_limit_bytes: %w", err)
 		}
+	}
+	err = r.reg.RegisterOsmiaCheckpointPendingWalBytesFunc(func() (float64, error) {
+		if f := r.pending.Load(); f != nil {
+			return float64((*f)()), nil
+		}
+		return 0, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("register osmia_checkpoint_pending_wal_bytes: %w", err)
+	}
+	err = r.reg.RegisterOsmiaSnapshotOldestAgeSecondsFunc(func() (float64, error) {
+		if f := r.snapshotAge.Load(); f != nil {
+			return (*f)().Seconds(), nil
+		}
+		return 0, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("register osmia_snapshot_oldest_age_seconds: %w", err)
 	}
 	if r.rpcRequests, err = r.reg.RegisterOsmiaRpcRequestsTotal(); err != nil {
 		return nil, fmt.Errorf("register osmia_rpc_requests_total: %w", err)
@@ -93,3 +117,12 @@ func (r *Registry) TxConflicted(kind string) { r.txConflicts.Inc(kind) }
 // TxCommitTook records the time d from the request to commit a transaction
 // until its commit was final.
 func (r *Registry) TxCommitTook(d time.Duration) { r.txDuration.Observe(d.Seconds()) }
+
+// ObserveCheckpoint makes osmia_checkpoint_pending_wal_bytes return the
+// value of pending: the size of the entries that the node applied after its
+// last checkpoint.
+func (r *Registry) ObserveCheckpoint(pending func() int64) { r.pending.Store(&pending) }
+
+// ObserveSnapshots makes osmia_snapshot_oldest_age_seconds return the value
+// of age: the age of the oldest live snapshot in the leader time.
+func (r *Registry) ObserveSnapshots(age func() time.Duration) { r.snapshotAge.Store(&age) }

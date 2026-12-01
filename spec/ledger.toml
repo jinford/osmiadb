@@ -7577,7 +7577,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c58395b79c6e'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
 text = 'チェックポイントの間に適用したエントリ | 64 MiB | WAL のディスク、`--in-memory` での Log Layer のメモリ、クラッシュの後の起動でエントリを適用し直す時間 | WAL のセグメント 1 つの大きさなので、WAL は、およそ 2 つのセグメントを持つ。トランザクションの書き込みの上限と同じなので、上限ちょうどのエントリ 1 つで、チェックポイントを取る。125 MiB/s のディスクでも、起動のときに約0.5秒で読み直せる'
 
 [[item]]
@@ -7736,7 +7736,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'ba80c99bc133'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint']
 text = 'チェックポイントの間に適用したエントリの量は、ノードが、前のチェックポイントの後、または起動の後に適用したエントリの大きさの合計で数える。エントリの大きさは、Log Layer で符号化したバイト数である。'
 
 [[item]]
@@ -7744,7 +7744,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '7afa42ed4486'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
 text = '量が上限に達したら、サーバーはチェックポイントを取る。Log Layer は、その後、エントリがすべてチェックポイントに入ったセグメントを捨てる。WAL の上限の時間（消したデータが残る時間）も、そのまま、チェックポイントを取るきっかけである。量だけでは書き込みの少ないときの時間を抑えられず、時間だけでは 1 時間の間の書き込みが多いときのディスクを抑えられないためである。'
 
 [[item]]
@@ -7752,7 +7752,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '0f170d481cf0'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint']
 text = 'チェックポイントの間に適用したエントリの上限は、インスタンス全体の上限である。ノードごとに、そのノードが適用したエントリを数える。'
 
 [[item]]
@@ -7760,7 +7760,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '2eb405a264e4'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
 text = 'この上限に達しても、エラーは返さず、`reason` もない。サーバーが自分で量を減らすので、断るものがないためである。エラーにすると、安全な書き込みを止めることになる。チェックポイントの失敗は、ディスクへの書き込みの失敗の規則に従う（ディスクの空きと書き込みの失敗）。'
 
 [[item]]
@@ -7768,7 +7768,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '907da1adba7d'
-later = 3
+not_a_rule = 'reason'
 text = '上限を、メモリやディスクに対する割合ではなく、決まった量にするのは、どのマシンでも、テストが上限を起こせるようにするためである。'
 
 [[item]]
@@ -7776,7 +7776,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '2cd1d26583f7'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
 text = 'ノードが前のチェックポイントの後に適用したエントリの量は、`osmia_checkpoint_pending_wal_bytes` で分かる（監視指標）。上限と同じ数え方で数え、チェックポイントのたびに 0 に戻る。WAL のディレクトリの大きさを指標にしないのは、`--in-memory` ではディレクトリがなく、バックアップを待つセグメントもディレクトリに残るためである。後者は、`osmia_backup_pending_wal_bytes` で分かる。'
 
 [[item]]
@@ -7784,7 +7784,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '6bece59580f7'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'スナップショットを保持できる時間の上限は、トランザクションか `Query` の 1 つごとの上限である。'
 
 [[item]]
@@ -7792,7 +7792,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'dafac4f775a3'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheOldestSnapshotShowsItsAge']
 text = 'スナップショットを保持できる時間に、どれだけ近いかは、`osmia_snapshot_oldest_age_seconds` で分かる（監視指標）。値は、生きているスナップショットのうち最も古いものの、経過時間である。経過時間は、リーダーの今の時刻から、リーダーがそのスナップショットを取った時点のリーダーの時刻を引いたものである。上限と同じ時計で、同じ時点から数えるので、上限で 300 になる。別の時計で数えると、スナップショットが失効した後に、299 を示すことがあるためである。'
 
 [[item]]
@@ -7800,7 +7800,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'c5ad4e30a06d'
-later = 3
+not_a_rule = 'reason'
 text = '最も古いものだけを示すのは、最も古いものが最初に上限に達し、最も多くの古い版を残すためである。すべての経過時間のヒストグラムにすると、仕様が約束しない区切りの値が要る。'
 
 [[item]]
@@ -7808,7 +7808,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '677fef41eb66'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheOldestSnapshotShowsItsAge']
 text = '生きているスナップショットがない場合、`osmia_snapshot_oldest_age_seconds` は 0 である。系列は、いつも出す。系列がないときのための、別の警告の規則が要らないようにするためである。'
 
 [[item]]
