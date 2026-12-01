@@ -84,6 +84,8 @@ func Run(ctx context.Context, d Deps) error {
 		}
 		return err
 	}
+	tables, _ := store.machine.Layers()
+	reg.WatchDeletedRanges(tables.WaitingRanges)
 	lead, err := startLeader(ctx, d, store, reg)
 	if err == nil {
 		db.leader.Store(lead)

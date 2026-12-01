@@ -53,7 +53,7 @@ func (c funcCollector) Collect(ch chan<- prometheus.Metric) {
 
 // Items returns the items of the list, in the order of the list.
 func Items() []Item {
-	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaQueriesActive, OsmiaJobsActive, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds}
+	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaQueriesActive, OsmiaJobsActive, OsmiaDeletedRangesWaiting, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds}
 }
 
 // OsmiaBuildInfoMetric is the gauge osmia_build_info in a Registry.
@@ -441,6 +441,32 @@ func (r *Registry) RegisterOsmiaJobsActive() (*OsmiaJobsActiveMetric, error) {
 
 // Set sets the series with the labels to n.
 func (m *OsmiaJobsActiveMetric) Set(state string, n float64) { m.v.WithLabelValues(state).Set(n) }
+
+// OsmiaDeletedRangesWaitingMetric is the gauge osmia_deleted_ranges_waiting in a Registry.
+type OsmiaDeletedRangesWaitingMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterOsmiaDeletedRangesWaiting registers the gauge osmia_deleted_ranges_waiting in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaDeletedRangesWaiting() (*OsmiaDeletedRangesWaitingMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_deleted_ranges_waiting", Help: "The number of the deleted key ranges of the Table / State layer that wait for their compaction, because a snapshot from before the delete is open"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &OsmiaDeletedRangesWaitingMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *OsmiaDeletedRangesWaitingMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterOsmiaDeletedRangesWaitingFunc registers the gauge osmia_deleted_ranges_waiting in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaDeletedRangesWaitingFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_deleted_ranges_waiting", "The number of the deleted key ranges of the Table / State layer that wait for their compaction, because a snapshot from before the delete is open", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
 
 // OsmiaTableRowsMetric is the gauge osmia_table_rows in a Registry.
 type OsmiaTableRowsMetric struct {

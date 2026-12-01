@@ -167,6 +167,7 @@
 | `osmia_tx_commit_duration_seconds` | histogram | — | The time from the request to commit until the commit is final | leader |
 | `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
 | `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |
+| `osmia_deleted_ranges_waiting` | gauge | — | The number of the deleted key ranges of the Table / State layer that wait for their compaction, because a snapshot from before the delete is open | all |
 | `osmia_table_rows` | gauge | `schema_name`, `table_name` | The number of rows (approximate) | leader |
 | `osmia_table_size_bytes` | gauge | `schema_name`, `table_name` | The size of the table and its indexes | leader |
 | `osmia_stream_events` | gauge | `schema_name`, `stream_name` | The number of events that the stream keeps | leader |

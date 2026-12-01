@@ -602,6 +602,11 @@ milestone = 21
 
 [[item]]
 kind = 'metric'
+name = 'osmia_deleted_ranges_waiting'
+milestone = 3
+
+[[item]]
+kind = 'metric'
 name = 'osmia_table_rows'
 milestone = 9
 
