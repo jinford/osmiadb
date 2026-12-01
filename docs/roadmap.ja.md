@@ -153,6 +153,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
 | `reclaim_hold` | disk_fault | The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait |
 | `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |
+| `batch_hold_all` | disk_fault | Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |
 | `internal_error` | defect | Each request fails with an `INTERNAL` error, as a defect in a handler would |
 | `error_at_size_limit` | defect | Each request fails with an error whose message and metadata have exactly the largest size |

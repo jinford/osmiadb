@@ -44,10 +44,10 @@ func (l *Leader) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Re
 		}
 		parsed[i] = p
 	}
-	if err := l.begin(); err != nil {
+	if err := l.begin(kindBatch); err != nil {
 		return nil, err
 	}
-	defer l.end()
+	defer l.end(kindBatch)
 	b := batchRun{parsed: parsed, steps: steps, fit: fit}
 	results, err := l.runConcurrent(ctx, &b)
 	if errors.Is(err, errConflict) {
@@ -69,6 +69,9 @@ type batchRun struct {
 	// conflicted holds the preconditions of the run that conflicted, which
 	// the run alone checks before it runs the batch again.
 	conflicted []precondition
+	// limited is true when the run conflicted because the history dropped
+	// an entry after its snapshot at its limit.
+	limited bool
 }
 
 // runConcurrent runs the batch b on the last committed state, at the same
@@ -88,6 +91,7 @@ func (l *Leader) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Result,
 	if err := l.commit(ctx, tx); err != nil {
 		if errors.Is(err, errConflict) {
 			b.conflicted = tx.preconditions
+			b.limited = errors.Is(err, errHistoryLimit)
 		}
 		return nil, err
 	}
@@ -120,6 +124,9 @@ func (l *Leader) runAlone(ctx context.Context, b batchRun) ([]exec.Result, error
 		}
 	}
 	l.metrics.TxConflicted(kindBatch)
+	if b.limited {
+		l.metrics.TxHistoryLimitConflicted(kindBatch)
+	}
 	results, err := run(ctx, tx, b)
 	if err != nil {
 		return nil, abort(tx, err)

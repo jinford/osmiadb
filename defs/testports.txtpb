@@ -42,6 +42,11 @@ names {
   description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"
 }
 names {
+  name: "batch_hold_all"
+  port: PORT_DISK_FAULT
+  description: "Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would"
+}
+names {
   name: "serve_twice"
   port: PORT_DEFECT
   description: "The server begins to serve a second time after it began to serve"

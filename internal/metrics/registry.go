@@ -24,6 +24,9 @@ type Registry struct {
 	txCommits   *metrics.OsmiaTxCommitsTotalMetric
 	txConflicts *metrics.OsmiaTxConflictsTotalMetric
 	txDuration  *metrics.OsmiaTxCommitDurationSecondsMetric
+	txHistory   *metrics.OsmiaTxHistoryBytesMetric
+	txLimited   *metrics.OsmiaTxHistoryLimitConflictsTotalMetric
+	inProgress  *metrics.OsmiaQueriesActiveMetric
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
@@ -61,6 +64,15 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	if r.txDuration, err = r.reg.RegisterOsmiaTxCommitDurationSeconds(); err != nil {
 		return nil, fmt.Errorf("register osmia_tx_commit_duration_seconds: %w", err)
 	}
+	if r.txHistory, err = r.reg.RegisterOsmiaTxHistoryBytes(); err != nil {
+		return nil, fmt.Errorf("register osmia_tx_history_bytes: %w", err)
+	}
+	if r.txLimited, err = r.reg.RegisterOsmiaTxHistoryLimitConflictsTotal(); err != nil {
+		return nil, fmt.Errorf("register osmia_tx_history_limit_conflicts_total: %w", err)
+	}
+	if r.inProgress, err = r.reg.RegisterOsmiaQueriesActive(); err != nil {
+		return nil, fmt.Errorf("register osmia_queries_active: %w", err)
+	}
 	if err := registerProcess(r.reg); err != nil {
 		return nil, err
 	}
@@ -93,3 +105,15 @@ func (r *Registry) TxConflicted(kind string) { r.txConflicts.Inc(kind) }
 // TxCommitTook records the time d from the request to commit a transaction
 // until its commit was final.
 func (r *Registry) TxCommitTook(d time.Duration) { r.txDuration.Observe(d.Seconds()) }
+
+// TxHistoryLimitConflicted counts one conflict of a transaction of the kind
+// kind because the history of the committed writes dropped an entry at its
+// limit.
+func (r *Registry) TxHistoryLimitConflicted(kind string) { r.txLimited.Inc(kind) }
+
+// TxHistorySize records the size of the history of the committed writes.
+func (r *Registry) TxHistorySize(bytes int64) { r.txHistory.Set(float64(bytes)) }
+
+// InProgress records the number n of the transactions or the queries of the
+// kind kind in progress. kind is a kind of system.queries, such as "QUERY".
+func (r *Registry) InProgress(kind string, n int) { r.inProgress.Set(kind, float64(n)) }

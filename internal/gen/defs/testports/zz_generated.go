@@ -57,7 +57,7 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, StopLine, DiskStall, OsClock, Stall, StartupStall, ReclaimHold, BatchHold, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
+	return []Item{StopWait, StopLine, DiskStall, OsClock, Stall, StartupStall, ReclaimHold, BatchHold, BatchHoldAll, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten}
 }
 
 // The items of the list, in the order of the list.
@@ -70,6 +70,7 @@ var (
 	StartupStall              = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
 	ReclaimHold               = Item{f: fields{Name: "reclaim_hold", Port: PortDiskFault, Description: "The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"}}
 	BatchHold                 = Item{f: fields{Name: "batch_hold", Port: PortDiskFault, Description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"}}
+	BatchHoldAll              = Item{f: fields{Name: "batch_hold_all", Port: PortDiskFault, Description: "Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would"}}
 	ServeTwice                = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}
 	InternalError             = Item{f: fields{Name: "internal_error", Port: PortDefect, Description: "Each request fails with an `INTERNAL` error, as a defect in a handler would"}}
 	ErrorAtSizeLimit          = Item{f: fields{Name: "error_at_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have exactly the largest size"}}

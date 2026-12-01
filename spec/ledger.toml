@@ -7484,6 +7484,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c91dd2d77c85'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
 text = 'コミットした書き込みの履歴 | 128 MiB | リーダーのメモリ（すべてのテナントが共有する。競合を確かめるため、生きている最も古いスナップショットより後のエントリが書いたキーを持つ） | 書き込みが毎秒約1000件で、1件が行と索引のキーを合わせて約 300 バイト書くと、1000件 × 300秒 × 300 バイト ≒ 90 MB で、スナップショットを保持できる時間の間のエントリがすべて入る。エントリ 1 つのキーは、トランザクションの書き込みの上限より大きくならないので、最も新しいエントリを捨てることはない'
 
 [[item]]
@@ -7531,6 +7532,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c0e5b494fe6d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` | 1,000 | サーバーのメモリ（すべてのテナントが共有する）と、コミットの時間。実行中のものは、それぞれ、読み取りの視点とスナップショットを持つ。コミットにかかる時間は、生きているスナップショットの数とともに延びる | 書き込みは毎秒数百〜数千件で、一括トランザクション 1 つの実行とコミットは、数ミリ秒、最も遅いディスクでも約 20 ms である。実行中の一括は数十件で、`Query` も同じくらいある。長い `Query` と対話型トランザクションが少し加わる。1,000 は、その約 10 倍である'
 
 [[item]]
@@ -7689,6 +7691,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '30e628013824'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheHistoryKeepsItsSizeWithinItsLimit']
 text = 'コミットした書き込みの履歴の大きさは、エントリごとに、書いたキーのバイト数の合計で数える。読んだ範囲の記録と同じ数え方である。履歴が持つ他のもの（Stream の範囲、`NAMED` の名前、定義）も、そのバイト数で数える。'
 
 [[item]]
@@ -7696,6 +7699,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '3d95907b36b1'
+not_a_rule = 'reason'
 text = '履歴の数えた大きさは、キーを持つためのメモリの管理の分（文字列のヘッダと、割り当ての丸め）を含まない。短いキーでは、履歴が使うメモリは、数えた大きさの約 1.5 倍になる。'
 
 [[item]]
@@ -7703,6 +7707,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'a1655ae28d24'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
 text = 'コミットした書き込みの履歴の上限は、インスタンス全体の上限である。リーダーは、すべてのテナントの書き込みを、1 つの履歴に持つ。'
 
 [[item]]
@@ -7710,6 +7715,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'c7964db7a797'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheHistoryKeepsItsSizeWithinItsLimit']
 text = 'リーダーは、履歴にエントリを足した後、大きさが上限以下になるまで、最も古いエントリから捨てる。'
 
 [[item]]
@@ -7717,6 +7723,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'b7fc1763a5e2'
+not_a_rule = 'reason'
 text = '古い部分をディスクに移して、履歴を持ち続けることはしない。一時ファイルと、その上限と、その失敗の規則が要り、リーダーは、コミットを直列にしたまま、そのディスクを読むことになるためである。'
 
 [[item]]
@@ -7724,6 +7731,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'fa55ddd10fda'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` の上限は、インスタンス全体の上限である。リーダーは、すべてのテナントの分を、1 つの数で数える。一括トランザクション、対話型トランザクション、`Query` は、この 1 つの数を分け合う。種類ごとに別の数にしないのは、利用者が覚える数を 1 つにするためである。'
 
 [[item]]
@@ -7731,6 +7739,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '65269bcb1e31'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = 'トランザクションと `Query` は、リーダーが受け付けてから終わるまで、実行中とする。'
 
 [[item]]
@@ -7738,6 +7747,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '254c36d6e1e1'
+later = 21
 text = 'DML のジョブの塊のトランザクションは、数えない。その数は、ジョブの枠で決まっているためである（枠）。'
 
 [[item]]
@@ -7745,6 +7755,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '685e69dee8a6'
+later = 14
 text = '`system.queries` だけを読む `Query` は、数えない。上限に達しても、運用者が、実行中のものを見つけて、`KILL QUERY` で止められるようにするためである（`system.queries` と `KILL QUERY`）。`Control` は、トランザクションではないので、数えない。'
 
 [[item]]
@@ -7752,6 +7763,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '1a3067dfc99b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit']
 text = "実行中の数が上限にどれだけ近いかは、`osmia_queries_active` の、`kind` が `'JOB'` でない系列の合計で分かる（監視指標）。"
 
 [[item]]
@@ -7759,6 +7771,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '4ef13182a7d0'
+not_a_rule = 'reason'
 text = '実行中のトランザクションと `Query` を、バイト数で制限しない。トランザクション 1 つが持つものには、それぞれ上限がある（書き込み、読んだ範囲の記録、文の作業メモリ、リクエスト、応答）。数の上限は、それが何個重なるかを決める。すべてのトランザクションで分け合うバイト数の予算にすると、他のリクエストの大きさのために失敗したリクエストのクライアントは、何を変えればよいか分からないためである。'
 
 [[item]]
@@ -7845,6 +7858,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'd08b9192774a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` が上限に達している場合は、新しい `ExecuteTx`、`Transaction`、`Query` を、スナップショットを取る前に断り、`SERVER_BUSY` を返す。`limit` は、`transactions_in_progress` とする。断ったリクエストは、何も読まず、何も書かず、`idempotency_key` も記録していないので、もう一度送ってよい。'
 
 [[item]]
@@ -7852,6 +7866,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = '96ae0fbb9cba'
+not_a_rule = 'reason'
 text = '空きを待たせずに、すぐに断るのは、待つリクエストが、そのメッセージ（最大でリクエストの上限の大きさ）をメモリに持つためである。待たせると、待つリクエストの数に上限がなくなる。断れば、クライアントが待ち、公式 SDK は、間を空けてやり直す。'
 
 [[item]]
@@ -7859,6 +7874,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = '0b4d3b5335cd'
+not_a_rule = 'reason'
 text = '`LEADER_UNAVAILABLE` を使わないのは、それがリーダーのないことを表すためである。クライアントと運用者が、負荷のために断られたことを見分けられるように、別の `reason` にする。'
 
 [[item]]
@@ -7866,6 +7882,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = '43c538f36b70'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
 text = 'コミットした書き込みの履歴が上限を超えても、エラーは返さない。捨てたエントリのために起きる競合は、競合の条件にある。'
 
 [[item]]
@@ -10778,6 +10795,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '監視指標']
 kind = 'list_item'
 hash = 'dae927d27cb6'
+not_a_rule = 'reason'
 text = '一括トランザクションは、競合をクライアントに見せない。そのため、コミットした書き込みの履歴の上限（大きさと時間の上限）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。'
 
 [[item]]
@@ -18502,6 +18520,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '0c5de6766a9d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts']
 text = '書き込んだトランザクションのスナップショットが、コミットした書き込みの履歴が上限のために捨てたエントリより前にある場合も、競合とする（大きさと時間の上限）。リーダーは、スナップショットの後に何が書かれたかを、もう確かめられないためである。'
 
 [[item]]
@@ -18509,6 +18528,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '64abc4d058ab'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts']
 text = '履歴が上限に達したときに、古いスナップショットを `SNAPSHOT_EXPIRED` で終わらせずに、競合とするのは、履歴が要るのは書き込むトランザクションだけだからである。古いスナップショットを終わらせると、履歴を使わない長い読み取りも終わる。競合した後のやり直しは、新しいスナップショットを取るので、履歴の中に戻り、通る。'
 
 [[item]]

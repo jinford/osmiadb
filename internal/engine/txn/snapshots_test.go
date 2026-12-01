@@ -72,7 +72,7 @@ func filled(n int) [][]types.Value {
 // in the fit of each batch, after its statements and before its commit.
 func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 	e := newEnv(t, true)
-	metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+	metrics := newRecordedMetrics()
 	c := &setClock{now: t0}
 	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: c, Metrics: metrics})
 	if err != nil {
