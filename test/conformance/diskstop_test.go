@@ -5,7 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+
+	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
 // wantStopLine fails the test unless the process p exited with 1, and its
@@ -159,4 +164,80 @@ func TestStopsWithWriteStalledWhenASyncDoesNotReturn(t *testing.T) {
 	}
 	t.Logf("covers event write_stalled")
 	t.Logf("covers server_exit_code 1")
+}
+
+// A server that stops itself ends each request in progress with its
+// connection. The client of a batch in progress gets no answer, so it does
+// not know whether the batch committed: a batch sends its commit with its
+// request. A batch waits at the hold point of the test-only build. Then the
+// state directory refuses new files, and another batch writes more than the
+// amount of entries after which the server makes a checkpoint, with the
+// small thresholds of the test-only build. The checkpoint cannot write its
+// file, so the server stops with write_failed while the first batch is in
+// progress.
+//
+// The scenario runs only on a disk, because the checkpoint writes to the
+// disk.
+func TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself(t *testing.T) {
+	parallel(t)
+	if os.Geteuid() == 0 {
+		t.Skip("the permissions of a directory do not stop root from writing in it")
+	}
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configSingleNode},
+		run: func(t *testing.T, c combination) {
+			dir := t.TempDir()
+			p, ask := startAsked(t, []string{"--listen", listenAnyPort, "--data-dir", dir})
+			ask(`{"op":"threshold","on":true}`)
+			ask(`{"op":"resume"}`)
+			s := awaitServer(t, p)
+			cl := newClient(t, s, c.entryPoint)
+			if got := cl.executeTx(t, sqlBatch("CREATE TABLE t (id INT64, body STRING, PRIMARY KEY (id))")); got.code != 0 {
+				t.Fatalf("the batch that creates the table = %v, want its results", got)
+			}
+
+			ask(`{"op":"fault","kind":"disk","name":"` + faultBatchHold + `","on":true}`)
+			var err error
+			calls := testworkers.Start(1, func(int) error {
+				_, err = cl.db.ExecuteTx(t.Context(), sqlBatch("INSERT INTO t VALUES (1, 'a')"))
+				return nil
+			})
+			ask(`{"op":"stalled","kind":"disk","name":"` + faultBatchHold + `"}`)
+
+			state := filepath.Join(dir, stateDir)
+			if err := os.Chmod(state, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.Chmod(state, 0o700); err != nil {
+					t.Error(err)
+				}
+			})
+			body := markerParameter + strings.Repeat("n", 8<<10)
+			big := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO t VALUES (2, ?)", Params: []*osmiav1.Value{stringValue(body)}}}}
+			// The batch commits, and the server stops after the apply of its
+			// entry. So it gets its results, or the end of its connection.
+			if _, berr := newClient(t, s, c.entryPoint).db.ExecuteTx(t.Context(), big); berr != nil {
+				if got := outcomeOf(t, "ExecuteTx", nil, berr); got.reason != "" {
+					t.Errorf("the batch over the amount of the checkpoint = %v, want its results or the end of its connection", got)
+				}
+			}
+			wantStopLine(t, s.p, "write_failed")
+			t.Logf("covers event write_failed")
+			t.Logf("covers server_exit_code 1")
+
+			if werr := calls.Wait(); werr != nil {
+				t.Fatalf("the call of the batch in progress: %v", werr)
+			}
+			if err == nil {
+				t.Fatal("the batch in progress got its results after the server stopped itself, want the end of its connection")
+			}
+			// The server gives each error that it returns a reason, so an
+			// error with no reason is the end of the connection.
+			if got := outcomeOf(t, "ExecuteTx", nil, err); got.reason != "" {
+				t.Errorf("the batch in progress = %v, want the end of its connection, with no answer of the server", got)
+			}
+		},
+	})
 }
