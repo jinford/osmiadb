@@ -28,8 +28,10 @@ import (
 // directory, and checks the history against them with CheckTransactions. It
 // also checks each stop with CheckStop, the replay of the committed entries
 // from the empty state against the checkpoint that the server made at its
-// last stop with CheckReplay, and the leader times of the entries with
-// CheckLeaderTime.
+// last stop with CheckReplay, the state of that checkpoint with CheckState,
+// and the leader times of the entries with CheckLeaderTime. Then a serial run
+// sends the batches again, one at a time, to a new server, and CheckSerial
+// and CheckSerialState check it.
 
 // ServerLogLayer is the name of the Log Layer of a run on a server: the WAL
 // in the data directory of the server.
@@ -133,11 +135,11 @@ func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) err
 	if err != nil {
 		return fmt.Errorf("read the history: %w", err)
 	}
-	tv, err := CheckTransactions(ops, res.Commits)
+	tc, err := checkTransactions(ops, res.Commits)
 	if err != nil {
 		return fmt.Errorf("check the history: %w", err)
 	}
-	res.Violations = append(res.Violations, tv...)
+	res.Violations = append(res.Violations, tc.violations...)
 	replay := Replay{Path: PathEmpty, State: commits.state}
 	if commits.refused != nil {
 		replay.Error = commits.refused.Error()
@@ -151,6 +153,9 @@ func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) err
 		res.Violations = append(res.Violations, Violation{Check: CheckNameReplay, Invariant: "TX-1", Message: fmt.Sprintf("the state that the server kept at its stop does not open: %v", err)})
 	} else {
 		state, err := stateOf(m.Machine)
+		if err == nil {
+			res.Layers, err = m.layers()
+		}
 		if cerr := m.Close(); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
@@ -159,6 +164,12 @@ func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) err
 		}
 		res.Live = state
 		res.Violations = append(res.Violations, CheckReplay(res.Live, res.Replays)...)
+		res.Violations = append(res.Violations, CheckState(res.Layers)...)
+		sv, err := checkSerial(ctx, filepath.Join(dir, "serial"), tc, res.Layers)
+		if err != nil {
+			return err
+		}
+		res.Violations = append(res.Violations, sv...)
 	}
 	res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
 	res.Scenes = CountScenes(res.History, res.Commits)
