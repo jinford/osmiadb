@@ -21,8 +21,9 @@
 // when that goroutine only reads. The function must not wait for an
 // operation of the FS.
 //
-// FS is safe for concurrent use. A Writer and a Reader are for one goroutine
-// at a time.
+// FS is safe for concurrent use. A Writer is for one goroutine at a time.
+// Many goroutines may call ReadAt of one Reader at the same time, and Close
+// it after they all return.
 package disk
 
 import (

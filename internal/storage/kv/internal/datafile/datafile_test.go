@@ -1,0 +1,274 @@
+package datafile
+
+import (
+	"bytes"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/leakcheck"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+)
+
+func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }
+
+func TestAFileReadsBackEqualToASortedList(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		n        int
+		noFilter bool
+	}{
+		{"one item", 1, false},
+		{"a few items", 9, false},
+		{"many items", 400, false},
+		{"many items with no filter", 400, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(uint64(c.n), 1))
+			items := randomItems(rng, c.n)
+			opts := testOptions()
+			opts.NoFilter = c.noFilter
+			r := mustOpen(t, write(t, items, opts))
+			if r.HasFilter() == c.noFilter {
+				t.Errorf("HasFilter = %t, want %t", r.HasFilter(), !c.noFilter)
+			}
+			for _, check := range readChecks(items, rng) {
+				if err := check(r); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestTheIndexOfAManyBlockFileHasSeveralLevels(t *testing.T) {
+	items := randomItems(rand.New(rand.NewPCG(400, 1)), 400)
+	r := mustOpen(t, write(t, items, testOptions()))
+	if r.tail.Height < 3 {
+		t.Fatalf("the index of 400 items in blocks of %d bytes has the height %d, want 3 or more, so that the reads cross levels", testFixed().DataBlockSizeTarget, r.tail.Height)
+	}
+}
+
+// droppingReads is a data file that loses one item, for the test that shows
+// that the checks find a wrong read.
+type droppingReads struct {
+	*Reader
+	drop []byte
+}
+
+func (d droppingReads) Get(key []byte) (base.Item, bool, error) {
+	if bytes.Equal(key, d.drop) {
+		return base.Item{}, false, nil
+	}
+	return d.Reader.Get(key)
+}
+
+func TestTheReadChecksFindAFileThatLostAnItem(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 1))
+	items := randomItems(rng, 40)
+	lost := slices.Delete(slices.Clone(items), 20, 21)
+	r := mustOpen(t, write(t, lost, testOptions()))
+	failed := 0
+	for _, check := range readChecks(items, rng) {
+		if check(r) != nil {
+			failed++
+		}
+	}
+	if failed == 0 {
+		t.Fatal("no read check found the item that the file lost")
+	}
+	r = mustOpen(t, write(t, items, testOptions()))
+	if err := checkGet(droppingReads{Reader: r, drop: items[20].Key}, items, items[20].Key); err == nil {
+		t.Fatal("the check of a get found no difference when the get lost the item")
+	}
+}
+
+func TestAWalkStaysInItsRange(t *testing.T) {
+	items := []base.Item{
+		{Key: []byte("a"), Kind: base.KindValue, Value: []byte("1")},
+		{Key: []byte("b"), Kind: base.KindValue, Value: []byte("2")},
+		{Key: []byte("c"), Kind: base.KindValue, Value: []byte("3")},
+	}
+	r := mustOpen(t, write(t, items, testOptions()))
+	for _, c := range []struct {
+		name string
+		rng  base.Range
+		seek []byte
+	}{
+		{"an empty range", base.Range{Lower: []byte("b"), Upper: base.UpperAt([]byte("b"))}, nil},
+		{"a range whose lower bound is after its upper bound", base.Range{Lower: []byte("c"), Upper: base.UpperAt([]byte("a"))}, nil},
+		{"a seek before the lower bound", base.Range{Lower: []byte("b"), Upper: base.NoUpper()}, []byte("a")},
+		{"a seek at the upper bound", base.Range{Lower: []byte("a"), Upper: base.UpperAt([]byte("b"))}, []byte("b")},
+		{"a range after every key", base.Range{Lower: []byte("d"), Upper: base.NoUpper()}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := checkWalk(r, items, c.rng, c.seek); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAnIteratorStopsAfterItsLastItemAndAfterClose(t *testing.T) {
+	items := randomItems(rand.New(rand.NewPCG(3, 3)), 30)
+	r := mustOpen(t, write(t, items, testOptions()))
+	it := r.Iter(base.Range{Upper: base.NoUpper()})
+	n := 0
+	for ok := it.First(); ok; ok = it.Next() {
+		n++
+	}
+	if n != len(items) || it.Next() || it.Err() != nil {
+		t.Fatalf("the walk has %d items, and then Next and Err are %t and %v, want %d, false and nil", n, it.Next(), it.Err(), len(items))
+	}
+	if !it.SeekGE(items[0].Key) || !sameItem(it.Item(), items[0]) {
+		t.Fatal("a seek after the end of a walk does not move back to the first item")
+	}
+	if err := it.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if it.Next() || it.SeekGE(items[0].Key) || it.First() || it.Err() != nil {
+		t.Fatal("an iterator moves after Close, or reports an error")
+	}
+}
+
+func TestTheSameItemsGenerationAndNumberGiveTheSameBytesAndName(t *testing.T) {
+	items := randomItems(rand.New(rand.NewPCG(5, 5)), 60)
+	a, b := write(t, items, testOptions()), write(t, items, testOptions())
+	if !bytes.Equal(a.bytes, b.bytes) || a.res.Name != b.res.Name || a.res.Size != b.res.Size ||
+		a.res.TailChecksum != b.res.TailChecksum || !sameProperties(a.res.Properties, b.res.Properties) {
+		t.Fatalf("two files of the same items differ: %d and %d bytes, results %+v and %+v", len(a.bytes), len(b.bytes), a.res, b.res)
+	}
+	if got := base.FileNameOf(base.DataFile, a.bytes); got != a.res.Name {
+		t.Fatalf("the name of the file is %s, want the SHA-256 of its bytes %s", a.res.Name, got)
+	}
+	if a.res.Size != int64(len(a.bytes)) {
+		t.Fatalf("the size of the result is %d, want %d", a.res.Size, len(a.bytes))
+	}
+	for _, c := range []struct {
+		name   string
+		change func(*Options)
+	}{
+		{"another generation", func(o *Options) { o.Generation++ }},
+		{"another number", func(o *Options) { o.Number++ }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			opts := testOptions()
+			c.change(&opts)
+			other := write(t, items, opts)
+			if other.res.Name == a.res.Name || bytes.Equal(other.bytes, a.bytes) {
+				t.Fatalf("the file of %s has the same name %s", c.name, a.res.Name)
+			}
+		})
+	}
+}
+
+func TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup(t *testing.T) {
+	// The group of a key is its first two bytes when it starts with "z", and
+	// its first byte otherwise, so the groups do not come in the order of
+	// their prefixes.
+	group := func(key []byte) int {
+		if len(key) >= 2 && key[0] == 'z' {
+			return 2
+		}
+		return min(len(key), 1)
+	}
+	large := bytes.Repeat([]byte("L"), 24)
+	items := []base.Item{
+		{Key: []byte("a1"), Kind: base.KindValue, Value: large},
+		{Key: []byte("a2"), Kind: base.KindValue, Value: large[:23]},
+		{Key: []byte("a3"), Kind: base.KindValue, Value: append(large, 'x')},
+		{Key: []byte("b1"), Kind: base.KindDelete},
+		{Key: []byte("b2"), Kind: base.KindValueRef, Ref: base.ValueRef{File: 1, Size: 1000}},
+		{Key: []byte("z"), Kind: base.KindValue, Value: large},
+		{Key: []byte("za"), Kind: base.KindValue, Value: large},
+	}
+	opts := testOptions()
+	opts.Group = group
+	w := write(t, items, opts)
+	want := Properties{
+		Version: FormatVersion1, Items: 7, Deletes: 1, ValueRefs: 1, Generation: 7, Number: 3,
+		Smallest: []byte("a1"), Largest: []byte("za"),
+		Groups: []GroupBytes{{Prefix: []byte("a"), Bytes: 24 + 25}, {Prefix: []byte("z"), Bytes: 24}, {Prefix: []byte("za"), Bytes: 24}},
+	}
+	got := mustOpen(t, w).Properties()
+	for name, p := range map[string]Properties{"the result": w.res.Properties, "the reader": got} {
+		if !sameProperties(p, want) {
+			t.Errorf("the properties of %s are %+v, want %+v", name, p, want)
+		}
+	}
+}
+
+// sameProperties reports whether a and b are the same properties.
+func sameProperties(a, b Properties) bool {
+	return a.Version == b.Version && a.Items == b.Items && a.Deletes == b.Deletes && a.ValueRefs == b.ValueRefs &&
+		a.Generation == b.Generation && a.Number == b.Number && bytes.Equal(a.Smallest, b.Smallest) && bytes.Equal(a.Largest, b.Largest) &&
+		slices.EqualFunc(a.Groups, b.Groups, func(x, y GroupBytes) bool { return bytes.Equal(x.Prefix, y.Prefix) && x.Bytes == y.Bytes })
+}
+
+// dataBlocks returns the handles of the data blocks of r, in order.
+func dataBlocks(t *testing.T, r *Reader) []block.Handle {
+	t.Helper()
+	var out []block.Handle
+	var walk func(x block.Index, level uint32)
+	walk = func(x block.Index, level uint32) {
+		for i := range x.Len() {
+			h := x.Handle(i)
+			if level == r.tail.Height {
+				out = append(out, h)
+				continue
+			}
+			body, err := r.read(nil, h, uint64(r.f.Size()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			child, err := block.DecodeIndex(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			walk(child, level+1)
+		}
+	}
+	walk(r.root, 1)
+	return out
+}
+
+func TestOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.T) {
+	target := testFixed().DataBlockSizeTarget
+	items := []base.Item{
+		{Key: []byte("a"), Kind: base.KindValue, Value: []byte("small")},
+		{Key: []byte("b"), Kind: base.KindValue, Value: bytes.Repeat([]byte("B"), int(5*target))},
+		{Key: []byte("c"), Kind: base.KindValue, Value: []byte("small")},
+		{Key: []byte("d"), Kind: base.KindValue, Value: bytes.Repeat([]byte("D"), int(target))},
+	}
+	for i := range 60 {
+		items = append(items, base.Item{Key: []byte{'e', byte(i)}, Kind: base.KindValue, Value: []byte("v")})
+	}
+	r := mustOpen(t, write(t, items, testOptions()))
+	large := 0
+	for _, h := range dataBlocks(t, r) {
+		body, err := r.read(nil, h, uint64(r.f.Size()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := block.DecodeData(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if int64(h.Size) > target {
+			large++
+			if d.Len() != 1 {
+				t.Errorf("a data block of %d bytes, larger than the target of %d, has %d items, want 1", h.Size, target, d.Len())
+			}
+		}
+	}
+	if large != 2 {
+		t.Errorf("the file has %d data blocks larger than the target, want 2: one for each large item", large)
+	}
+	for _, check := range readChecks(items, rand.New(rand.NewPCG(1, 1))) {
+		if err := check(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
