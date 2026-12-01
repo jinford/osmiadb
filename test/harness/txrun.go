@@ -33,11 +33,10 @@ import (
 //
 // The harness then reads the committed entries from the WAL of the data
 // directory and from the removed segments, and checks the history against
-// them with CheckTransactions. It
-// also checks each stop with CheckStop, the replay of the committed entries
-// from the empty state against the checkpoint that the server made at its
-// last stop with CheckReplay, and the leader times of the entries with
-// CheckLeaderTime.
+// them with CheckTransactions. It also checks each stop with CheckStop, the
+// replay of the committed entries from the empty state against the
+// checkpoint that the server made at its last stop with CheckReplay, and the
+// leader times of the entries with CheckLeaderTime.
 
 // ServerLogLayer is the name of the Log Layer of a run on a server: the WAL
 // in the data directory of the server.
