@@ -31,7 +31,10 @@ type Step struct {
 // ExecuteTx parses and checks every step before it takes its snapshot. Then
 // it runs the batch at the same time as the other batches. When the batch
 // conflicts, it runs the batch again alone, from a new snapshot, and returns
-// the results of that run.
+// the results of that run. A precondition of the first run that does not
+// hold on that snapshot fails the batch with its error, and the batch does
+// not run again: a schema change, such as a drop of a table that the batch
+// wrote, is not a conflict.
 func (l *Leader) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Result) error) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
@@ -46,9 +49,8 @@ func (l *Leader) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Re
 	}
 	defer l.end()
 	b := batchRun{parsed: parsed, steps: steps, fit: fit}
-	results, err := l.runConcurrent(ctx, b)
+	results, err := l.runConcurrent(ctx, &b)
 	if errors.Is(err, errConflict) {
-		l.metrics.TxConflicted(kindBatch)
 		results, err = l.runAlone(ctx, b)
 	}
 	if err != nil {
@@ -64,23 +66,29 @@ type batchRun struct {
 	parsed []*syntax.Parsed
 	steps  []Step
 	fit    func([]exec.Result) error
+	// conflicted holds the preconditions of the run that conflicted, which
+	// the run alone checks before it runs the batch again.
+	conflicted []precondition
 }
 
 // runConcurrent runs the batch b on the last committed state, at the same
 // time as the other batches, and commits it. It fails with errConflict when
-// the batch conflicts.
-func (l *Leader) runConcurrent(ctx context.Context, b batchRun) ([]exec.Result, error) {
+// the batch conflicts, and then keeps the preconditions of the run in b.
+func (l *Leader) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Result, error) {
 	view, snap, err := l.snapshot(ctx, l.log.CommittedLSN())
 	if err != nil {
 		return nil, err
 	}
-	tx := newTx(view, snap, l.snapshots)
-	results, err := run(ctx, tx, b)
+	tx := l.newTx(view, snap)
+	results, err := run(ctx, tx, *b)
 	if err != nil {
 		return nil, abort(tx, err)
 	}
 	l.hold()
 	if err := l.commit(ctx, tx); err != nil {
+		if errors.Is(err, errConflict) {
+			b.conflicted = tx.preconditions
+		}
 		return nil, err
 	}
 	return results, nil
@@ -88,7 +96,9 @@ func (l *Leader) runConcurrent(ctx context.Context, b batchRun) ([]exec.Result, 
 
 // runAlone runs the batch b alone, from its snapshot to the append of its
 // entry, and commits it. No other entry comes between its snapshot and its
-// entry, so it does not conflict.
+// entry, so it does not conflict. When a precondition of the run of b that
+// conflicted does not hold on the snapshot, runAlone fails with its error,
+// and does not run b. Otherwise it counts the conflict.
 func (l *Leader) runAlone(ctx context.Context, b batchRun) ([]exec.Result, error) {
 	if err := l.lock(ctx); err != nil {
 		return nil, err
@@ -103,7 +113,13 @@ func (l *Leader) runAlone(ctx context.Context, b batchRun) ([]exec.Result, error
 	if err != nil {
 		return nil, err
 	}
-	tx := newTx(view, snap, l.snapshots)
+	tx := l.newTx(view, snap)
+	for _, p := range b.conflicted {
+		if err := p.Check(view); err != nil {
+			return nil, abort(tx, err)
+		}
+	}
+	l.metrics.TxConflicted(kindBatch)
 	results, err := run(ctx, tx, b)
 	if err != nil {
 		return nil, abort(tx, err)

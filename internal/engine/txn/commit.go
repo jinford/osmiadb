@@ -49,6 +49,11 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 		l.unlock()
 		return abort(tx, failure)
 	}
+	effects, err = l.withCounter(tx, effects)
+	if err != nil {
+		l.unlock()
+		return abort(tx, err)
+	}
 	lsn, err := l.appendTx(ctx, tx, keys, effects)
 	l.unlock()
 	if err != nil {
@@ -76,7 +81,11 @@ func (l *Leader) commitAlone(ctx context.Context, tx *Tx) (statemachine.LSN, err
 		}
 	}
 	keys := tx.writes.keys(nil, nil)
-	return l.appendTx(ctx, tx, keys, tx.writes.effects(keys))
+	effects, err := l.withCounter(tx, tx.writes.effects(keys))
+	if err != nil {
+		return 0, abort(tx, err)
+	}
+	return l.appendTx(ctx, tx, keys, effects)
 }
 
 // appendTx closes tx, appends its entry of effects, which writes keys, and

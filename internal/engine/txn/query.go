@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
@@ -160,11 +161,24 @@ func (q *queryRead) Scan(lower, upper []byte, fn func(key, value []byte) error) 
 }
 
 // Put does not write, because a query only reads. Check refuses the
-// statements that write for Query, so Put is not called.
+// statements that write for Query, so the executor calls no method that
+// writes in a query.
 func (q *queryRead) Put([]byte, []byte) { q.wroteOnce() }
 
 // Delete does not write, as Put does not.
 func (q *queryRead) Delete([]byte) { q.wroteOnce() }
+
+// DeleteRange does not write, as Put does not.
+func (q *queryRead) DeleteRange([]byte, []byte) { q.wroteOnce() }
+
+// Wrote reports false, because a query writes no key.
+func (q *queryRead) Wrote([]byte) bool { return false }
+
+// NewObjectID gives no ID, because a query creates no object.
+func (q *queryRead) NewObjectID() (catalog.ObjectID, error) {
+	q.wroteOnce()
+	return 0, q.wrote()
+}
 
 // Require adds no condition, because a query does not commit.
 func (q *queryRead) Require(exec.Precondition) { q.wroteOnce() }

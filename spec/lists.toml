@@ -331,6 +331,16 @@ name = 'limit=statement_memory'
 milestone = 3
 
 [[item]]
+kind = 'metadata_value'
+name = 'limit=writes'
+milestone = 3
+
+[[item]]
+kind = 'metadata_value'
+name = 'limit=read_record'
+milestone = 3
+
+[[item]]
 kind = 'metadata'
 name = 'jobId'
 milestone = 21

@@ -1,0 +1,372 @@
+package txn
+
+import (
+	"bytes"
+	"errors"
+	"reflect"
+	"testing"
+
+	"connectrpc.com/connect/v2/connectproto"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/sql/exec"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/types"
+)
+
+// startLeader starts a leader on e.
+func startLeader(t *testing.T, e *env) *Leader {
+	t.Helper()
+	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: &fixedClock{t0}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return l
+}
+
+// lastState returns a view of the state after the last committed entry. The
+// test closes it at its end.
+func lastState(t *testing.T, e *env) *statemachine.View {
+	t.Helper()
+	v, err := e.machine.Views().View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := v.Close(); err != nil {
+			t.Errorf("close the view: %v", err)
+		}
+	})
+	return v
+}
+
+// definitionIn returns the definition of the table name of the namespace
+// public in state.
+func definitionIn(t *testing.T, state kv.Reader, name string) *catalog.Table {
+	t.Helper()
+	value, found, err := state.Get(catalog.NameKey(catalog.PublicID, name))
+	if err != nil || !found {
+		t.Fatalf("the name key of the table %s: found %v, error %v", name, found, err)
+	}
+	target, err := catalog.DecodeNameTarget(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, found, err = state.Get(catalog.DescriptorKey(target.ID))
+	if err != nil || !found {
+		t.Fatalf("the descriptor of the table %s: found %v, error %v", name, found, err)
+	}
+	d, err := catalog.DecodeDescriptor(target.ID, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.(*catalog.Table)
+}
+
+// highestID returns the highest object ID that the instance gave, from
+// state.
+func highestID(t *testing.T, state kv.Reader) catalog.ObjectID {
+	t.Helper()
+	value, found, err := state.Get(catalog.IDCounterKey())
+	if err != nil || !found {
+		t.Fatalf("the id_counter key: found %v, error %v", found, err)
+	}
+	id, err := catalog.DecodeIDCounter(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// lastEntry returns the last entry that the leaders of e appended.
+func lastEntry(t *testing.T, e *env) statemachine.Entry {
+	t.Helper()
+	n := len(e.log.entries)
+	entry, err := statemachine.DecodeEntry(statemachine.LSN(n), e.log.entries[n-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entry
+}
+
+// keysIn returns the keys of state from lower up to upper.
+func keysIn(t *testing.T, state kv.Reader, lower, upper []byte) []string {
+	t.Helper()
+	var got []string
+	err := state.Scan(lower, upper, func(key, _ []byte) error {
+		got = append(got, string(key))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// The entry of DROP TABLE deletes the ranges of every key of the table: its
+// rows, its index entries, its unique entries, and its counters. It also
+// deletes the name and the definition. After the State Machine applied the
+// entry, the state has no key of the table.
+func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
+	id := definitionIn(t, lastState(t, e), "t").ID
+	if got := keysIn(t, lastState(t, e), catalog.RowSpan(id).Start, catalog.RowSpan(id).End); len(got) != 2 {
+		t.Fatalf("the table has %d rows before the drop, want 2", len(got))
+	}
+	batch(t, l, step("DROP TABLE t"))
+
+	var want []statemachine.Effect
+	for _, s := range catalog.TableSpans(id) {
+		want = append(want, statemachine.TableDeleteRange{Lower: s.Start, Upper: s.End})
+	}
+	want = append(want, statemachine.TableDelete{Key: catalog.DescriptorKey(id)}, statemachine.TableDelete{Key: catalog.NameKey(catalog.PublicID, "t")})
+	if got := lastEntry(t, e).Effects; !reflect.DeepEqual(got, want) {
+		t.Errorf("the entry of DROP TABLE has the effects %v, want %v", got, want)
+	}
+	state := lastState(t, e)
+	for _, s := range catalog.TableSpans(id) {
+		if got := keysIn(t, state, s.Start, s.End); len(got) != 0 {
+			t.Errorf("the range [%x, %x) of the dropped table has the keys %x after the drop", s.Start, s.End, got)
+		}
+	}
+	for _, key := range [][]byte{catalog.DescriptorKey(id), catalog.NameKey(catalog.PublicID, "t")} {
+		if _, found, err := state.Get(key); err != nil || found {
+			t.Errorf("the key %x of the dropped table: found %v, error %v; want no key", key, found, err)
+		}
+	}
+}
+
+// A batch that creates a table, writes rows of it, and drops it writes no
+// row in its entry: the delete of the ranges removes the earlier writes of
+// the batch. The ID of the table is not given again.
+func TestABatchThatDropsItsNewTableWritesNoRow(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	before := highestID(t, lastState(t, e))
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"), step("DROP TABLE t"))
+	id := before + 1
+	rows := catalog.RowSpan(id)
+	for _, eff := range lastEntry(t, e).Effects {
+		if p, ok := eff.(statemachine.TablePut); ok && rows.Contains(p.Key) {
+			t.Errorf("the entry writes the row %x of the dropped table", p.Key)
+		}
+	}
+	state := lastState(t, e)
+	if got := keysIn(t, state, rows.Start, rows.End); len(got) != 0 {
+		t.Errorf("the dropped table has the rows %x", got)
+	}
+	if got := highestID(t, state); got != id {
+		t.Errorf("the highest object ID after the batch is %d, want %d", got, id)
+	}
+	batch(t, l, step(createT))
+	if got := definitionIn(t, lastState(t, e), "t").ID; got != id+1 {
+		t.Errorf("the next table has the ID %d, want %d", got, id+1)
+	}
+}
+
+// Each table gets an object ID that the instance never gave: also after a
+// drop of the table that had the highest ID, and on a leader that starts
+// later on the same state. The counter of the IDs holds the highest ID, and
+// only grows. A new table gives its columns and its primary key the IDs from
+// 1 up, and keeps the highest of each.
+func TestTheIDOfADroppedTableIsNotGivenAgain(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT))
+	first := definitionIn(t, lastState(t, e), "t")
+	if first.MaxColumnID != 3 || first.MaxConstraintID != 1 || first.PrimaryKey.ID != 1 {
+		t.Errorf("the table t has the highest column ID %d and constraint ID %d, and the primary key ID %d; want 3, 1, and 1", first.MaxColumnID, first.MaxConstraintID, first.PrimaryKey.ID)
+	}
+	batch(t, l, step("DROP TABLE t"), step(createT))
+	second := definitionIn(t, lastState(t, e), "t").ID
+	if second <= first.ID {
+		t.Errorf("the table created after the drop has the ID %d, want more than %d", second, first.ID)
+	}
+	batch(t, l, step("DROP TABLE t"))
+	if got := highestID(t, lastState(t, e)); got != second {
+		t.Errorf("the highest object ID after the drop is %d, want %d", got, second)
+	}
+	l = startLeader(t, e)
+	batch(t, l, step(createT))
+	third := definitionIn(t, lastState(t, e), "t").ID
+	if third <= second {
+		t.Errorf("the table that a later leader created has the ID %d, want more than %d", third, second)
+	}
+	if got := highestID(t, lastState(t, e)); got != third {
+		t.Errorf("the highest object ID is %d, want %d", got, third)
+	}
+}
+
+// A read of a transaction after it deleted a range sees, in the range, only
+// the keys that it wrote after the delete. The entry deletes the range
+// before it writes those keys.
+func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', NULL)"))
+	tbl := definitionIn(t, lastState(t, e), "t")
+	key := func(id int64) []byte {
+		k, _, err := tbl.EncodeRow(row(i64(id), str("x"), types.Null()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	view, snap, err := l.snapshot(t.Context(), l.appended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := l.newTx(view, snap)
+	defer func() {
+		if err := tx.close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	rows := catalog.RowSpan(tbl.ID)
+	tx.Put(key(3), []byte("before"))
+	tx.DeleteRange(rows.Start, rows.End)
+	tx.Put(key(4), []byte("after"))
+	for id, want := range map[int64]bool{1: false, 3: false, 4: true} {
+		if _, found, err := tx.Lookup(key(id)); err != nil || found != want {
+			t.Errorf("Lookup of the row %d after the delete of the range: found %v, error %v; want found %v", id, found, err, want)
+		}
+		if got := tx.Wrote(key(id)); got != (id == 4) {
+			t.Errorf("Wrote of the row %d = %v, want %v", id, got, id == 4)
+		}
+	}
+	var got [][]byte
+	err = tx.Scan(rows.Start, rows.End, func(k, _ []byte) error {
+		got = append(got, bytes.Clone(k))
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(got, [][]byte{key(4)}) {
+		t.Errorf("Scan of the range after its delete = %x, %v; want only the row 4", got, err)
+	}
+	want := []statemachine.Effect{
+		statemachine.TableDeleteRange{Lower: rows.Start, Upper: rows.End},
+		statemachine.TablePut{Key: key(4), Value: []byte("after")},
+	}
+	if got := tx.Writes(); !reflect.DeepEqual(got, want) {
+		t.Errorf("the writes of the transaction are %v, want %v", got, want)
+	}
+}
+
+// A statement that wrote rows of a table that existed at the snapshot makes
+// the commit require that the table still exists. The condition fails with
+// OBJECT_NOT_FOUND, with the type and the name of the table, on a state in
+// which another transaction dropped the table. A statement that only read
+// the table, that wrote no row, or that wrote rows of a table that the
+// transaction created adds no condition.
+func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	view, snap, err := l.snapshot(t.Context(), l.appended)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := l.newTx(view, snap)
+	defer func() {
+		if err := tx.close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	runIn := func(sql string) {
+		t.Helper()
+		p, err := parse(sql, 0, exec.EntryTransaction)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exec.Execute(t.Context(), tx, p, nil); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT * FROM t",
+		"UPDATE t SET name = 'b' WHERE id = 9",
+		"DELETE FROM t WHERE id = 9",
+		"CREATE TABLE u (id INT64, PRIMARY KEY (id))",
+		"INSERT INTO u VALUES (1)",
+	} {
+		runIn(sql)
+		if n := len(tx.preconditions); n != 0 {
+			t.Fatalf("after %s, the transaction has %d conditions, want none", sql, n)
+		}
+	}
+	for _, sql := range []string{"INSERT INTO t VALUES (2, 'b', NULL)", "UPDATE t SET name = 'c' WHERE id = 1", "DELETE FROM t WHERE id = 1"} {
+		before := len(tx.preconditions)
+		runIn(sql)
+		if n := len(tx.preconditions); n != before+1 {
+			t.Fatalf("after %s, the transaction has %d conditions, want %d", sql, n, before+1)
+		}
+	}
+	for _, p := range tx.preconditions {
+		if err := p.Check(tx.view); err != nil {
+			t.Errorf("the condition on the state at the snapshot = %v, want it to hold", err)
+		}
+	}
+	batch(t, l, step("DROP TABLE t"))
+	for _, p := range tx.preconditions {
+		err := p.Check(lastState(t, e))
+		de, ok := errors.AsType[*dberr.Error](err)
+		if !ok || de.Reason() != reasons.ObjectNotFound {
+			t.Fatalf("the condition on the state after the drop = %v, want OBJECT_NOT_FOUND", err)
+		}
+		m, err := connectproto.UnmarshalErrorDetail(de.Wire("").Details()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"objectType": "table", "objectName": "public.t"}
+		if got := m.(*errdetails.ErrorInfo).GetMetadata(); !reflect.DeepEqual(got, want) {
+			t.Errorf("the condition on the state after the drop has the metadata %v, want %v", got, want)
+		}
+	}
+}
+
+// A batch that wrote rows of a table, which another batch dropped and
+// created again after its snapshot, conflicts on the definition of the
+// table. The precondition of its write then fails on the last committed
+// state, so the batch fails with OBJECT_NOT_FOUND, and does not run again
+// into the new table.
+func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	steps := []Step{step("INSERT INTO t VALUES (2, 'b', NULL)")}
+	a := begin(t, l)
+	runIn(t, a, steps...)
+	batch(t, l, step("DROP TABLE t"), step(createT))
+	if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
+		t.Fatalf("the commit of A = %v, want a conflict", err)
+	}
+	_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.preconditions})
+	wantReason(t, "the run of A alone", err, reasons.ObjectNotFound)
+	if got := query(t, l, "SELECT * FROM t"); len(got.Rows) != 0 {
+		t.Errorf("the table t created again has the rows %v, want none", got.Rows)
+	}
+}
+
+// A batch that only read a table, which another batch dropped after its
+// snapshot, commits its writes to other tables: the delete of the ranges of
+// the table is not a write into the ranges that the batch read.
+func TestAReaderOfADroppedTableCommits(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	a := begin(t, l)
+	res := runIn(t, a, step("SELECT * FROM t"), step("INSERT INTO u VALUES (1)"))
+	checkRows(t, "the SELECT of A", res[0], [][]types.Value{{i64(1), str("a"), types.Null()}})
+	batch(t, l, step("DROP TABLE t"))
+	if err := l.commit(t.Context(), a); err != nil {
+		t.Fatalf("the commit of A = %v, want no conflict", err)
+	}
+	if got := query(t, l, "SELECT * FROM u"); len(got.Rows) != 1 {
+		t.Errorf("u has %d rows after the commit of A, want 1", len(got.Rows))
+	}
+}

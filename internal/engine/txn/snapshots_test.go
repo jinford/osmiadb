@@ -145,7 +145,7 @@ func TestAScanStopsWhenItsTransactionPassesTheLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tx := newTx(view, snap, l.snapshots)
+		tx := l.newTx(view, snap)
 		move := c.advance(s.held)
 		passed := 0
 		err = tx.Scan([]byte("k"), []byte("l"), func(_, _ []byte) error {

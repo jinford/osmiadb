@@ -182,6 +182,8 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * `assert` は、文を実行した時点の件数で判定する。
 * 件数が条件を満たさなければ、トランザクション全体をアボートする（`ASSERTION_FAILED`）。
 * 件数を持たない文に `assert` を付けた場合は、エラー（`INVALID_REQUEST`）とする。
+* この判定は、文を実行した後に、文の結果で行う。そのため、文そのものが失敗した場合は、文のエラーを返す。件数を持つかどうかを文の結果で決めれば、文の種類から決める規則を別に持たなくてよいためである。
+* 条件を持たない `assert` は、エラー（`INVALID_REQUEST`）とする。何も確かめない `assert` は、送り手の誤りであることが多いためである。
 * `assert` は、一括トランザクションでも対話型トランザクションでも使える。構造化 `EmitMutation` と `Settlement` には付けられない。
 
 ## upsert

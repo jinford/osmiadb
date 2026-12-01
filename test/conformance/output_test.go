@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -47,6 +48,11 @@ const (
 	markerRequestBody    = "mkRequestBodyB7j8Er3"
 )
 
+// markerInteger is the marker value of an integer: a value of an INT64
+// column, a literal, or a parameter. Its decimal form is the string that the
+// check looks for. The output has no reason to hold these 13 digits in a row.
+const markerInteger int64 = 7391046825513
+
 // outputMarkers are the strings that must not appear in any error or log line:
 // each marker value, and its form in base64, because a request can carry a
 // value as bytes.
@@ -56,6 +62,7 @@ var outputMarkers = func() []string {
 		markerAdminToken, markerAuthorization, markerSQLLiteral, markerParameter,
 		markerIdempotencyKey, markerReceipt, markerPayload, markerHeaderValue,
 		markerOrderingKey, markerEventName, markerRequestBody,
+		strconv.FormatInt(markerInteger, 10),
 	} {
 		out = append(out, m, base64.StdEncoding.EncodeToString([]byte(m)))
 	}
@@ -362,6 +369,11 @@ func TestRunnerOutputCheckReportsViolations(t *testing.T) {
 		{"data value in the message of an error", errorViolations("the key "+markerParameter+" exists", nil), "EL-1"},
 		{"data value in the metadata of an error", errorViolations("unique constraint is violated",
 			map[string]string{"key": markerIdempotencyKey}), "EL-1"},
+		{"integer data value in the message of an error", errorViolations(
+			"the value "+strconv.FormatInt(markerInteger, 10)+" is out of range", nil), "EL-1"},
+		{"integer data value in a debug line", processViolations(defined, []outputLine{
+			line(`{"time":"2026-11-30T01:23:45Z","level":"debug","message":"value","value":` + strconv.FormatInt(markerInteger, 10) + `}`),
+		}, nil), "EL-1"},
 
 		{"error over the limit", errorViolations(strings.Repeat("x", errorMaxBytes+1), nil), "EL-2"},
 		{"error over the limit with metadata", errorViolations(strings.Repeat("x", errorMaxBytes-2),
