@@ -306,3 +306,150 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 		},
 	})
 }
+
+// The amounts of the entries that a node applies between two checkpoints:
+// in the release build, and with the small thresholds of the test-only
+// build.
+const (
+	checkpointAmount      = 64 << 20
+	smallCheckpointAmount = 4 << 10
+)
+
+// The name of the limit of the entries between two checkpoints, in the log
+// lines that cover it.
+const checkpointLimit = "チェックポイントの間に適用したエントリ"
+
+// gauge returns the value of the gauge name of s, which has one series with
+// no label. It fails the test when /metrics has no such series.
+func gauge(t *testing.T, s *osmiaServer, name string) float64 {
+	t.Helper()
+	ms := endpointsScrape(t, s)[name].GetMetric()
+	if len(ms) != 1 || ms[0].GetGauge() == nil {
+		t.Fatalf("/metrics has %d series of %s, want one gauge", len(ms), name)
+	}
+	return ms[0].GetGauge().GetValue()
+}
+
+// The size of the body of each row that the test of the metric of the
+// checkpoint inserts, and the most rows that it inserts. Each entry is a
+// small part of the amount of the test-only build, so several commits stay
+// under the amount before one reaches it.
+const (
+	pendingBodyBytes = 256
+	pendingMaxRows   = 64
+)
+
+// osmia_checkpoint_pending_wal_bytes gives the entries that the server
+// applied after its last checkpoint. While it stays under the amount, the
+// server makes no checkpoint. The commit that takes it to the amount makes
+// one checkpoint, and the metric is then under the amount again.
+//
+// The commit of a batch waits until the State Machine applied its entry. The
+// server counts the entry, and makes a checkpoint, after that apply and
+// before it passes the next entry. So after a commit, the metric and the
+// checkpoints count each entry before the one of the commit, and may not
+// count that one yet. The test commits one more batch after the batch that
+// reaches the amount, and then reads both.
+func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, checkpoints := startSmallIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			if got := cl.executeTx(t, sqlBatch(createNotes)); got.code != 0 {
+				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
+			}
+			const name = "osmia_checkpoint_pending_wal_bytes"
+			body := strings.Repeat("n", pendingBodyBytes)
+			insert := func(id int) {
+				t.Helper()
+				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO notes VALUES (?, ?)", int64Value(int64(id)), stringValue(body))}}
+				if got := cl.executeTx(t, req); got.code != 0 {
+					t.Fatalf("ExecuteTx of INSERT %d = %v, want a response", id, got)
+				}
+			}
+			prev := 0.0
+			for i := range pendingMaxRows {
+				insert(i)
+				// The metric is read before the count, so a metric under the
+				// amount with no checkpoint means that no entry reached the
+				// amount yet.
+				pending := gauge(t, s, name)
+				if n := checkpoints(); n == 0 && pending < smallCheckpointAmount {
+					if pending < prev {
+						t.Fatalf("after INSERT %d, %s = %v with no checkpoint, want %v or more", i, name, pending, prev)
+					}
+					prev = pending
+					continue
+				}
+				if prev == 0 {
+					t.Fatalf("the server made a checkpoint, or counted %v, before a commit under the amount", pending)
+				}
+				insert(pendingMaxRows + i)
+				pending = gauge(t, s, name)
+				if n := checkpoints(); n != 1 || pending >= smallCheckpointAmount {
+					t.Fatalf("after the batch that reached the amount and one more, %s = %v with %v checkpoints, want one checkpoint and a value under %d", name, pending, n, smallCheckpointAmount)
+				}
+				t.Logf("covers metric " + name)
+				t.Logf("covers limit/at " + checkpointLimit)
+				t.Logf("covers limit/over " + checkpointLimit)
+				return
+			}
+			t.Fatalf("%d commits of %d bytes made no checkpoint, want one at %d bytes", pendingMaxRows, pendingBodyBytes, smallCheckpointAmount)
+		},
+	})
+}
+
+// In the release build, a batch whose writes are at their limit takes the
+// entries after the last checkpoint over the amount by itself. After its
+// commit and the commit of one more batch, the server made a checkpoint: the
+// metric is under the amount, and the WAL has its snapshot file and no
+// longer the segment of the first entries.
+func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			if got := cl.executeTx(t, sqlBatch(createWide())); got.code != 0 {
+				t.Fatalf("CREATE TABLE wide = %v, want its result", got)
+			}
+			const name = "osmia_checkpoint_pending_wal_bytes"
+			if pending := gauge(t, s, name); pending <= 0 || pending >= checkpointAmount {
+				t.Fatalf("after CREATE TABLE, %s = %v, want a value under %d", name, pending, checkpointAmount)
+			}
+			if firsts, snapshot := walSegments(t, s.dataDir); snapshot || len(firsts) == 0 || firsts[0] != 1 {
+				t.Fatalf("before the batch, the WAL segments start at the LSNs %v and the snapshot file is there: %v, want the first segment at LSN 1 and no snapshot", firsts, snapshot)
+			}
+			tab := stringKeyTable(t, wideNullColumns)
+			ids := idsOfSize(t, "a", maxTxWriteBytes, func(id string) int {
+				_, all := rowBytes(t, tab, id)
+				return all
+			})
+			if got := cl.executeTx(t, sqlBatch(insertWide(ids))); got.code != 0 {
+				t.Fatalf("a batch whose writes have %d bytes = %v, want its result", maxTxWriteBytes, got)
+			}
+			// The server makes the checkpoint after the apply of the entry,
+			// and before it passes the next one, so the commit of the next
+			// batch waits for the checkpoint.
+			if got := cl.executeTx(t, sqlBatch(insertWide([]string{"b"}))); got.code != 0 {
+				t.Fatalf("a batch after the batch at the limit = %v, want its result", got)
+			}
+			if pending := gauge(t, s, name); pending >= checkpointAmount {
+				t.Errorf("after the batch, %s = %v, want a value under %d", name, pending, checkpointAmount)
+			}
+			firsts, snapshot := walSegments(t, s.dataDir)
+			if !snapshot {
+				t.Errorf("the WAL has no snapshot file after the batch")
+			}
+			if len(firsts) == 0 || firsts[0] <= 1 {
+				t.Errorf("the WAL segments start at the LSNs %v after the batch, want the segments up to the checkpoint dropped", firsts)
+			}
+			t.Logf("covers metric " + name)
+		},
+	})
+}
