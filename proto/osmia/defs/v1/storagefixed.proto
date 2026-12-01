@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// StorageFixedValueList is the list of the fixed values of the storage
+// engine. Each value is a number with a unit, so that defgen can generate a
+// Go constant for it.
+message StorageFixedValueList {
+  repeated StorageFixedValue values = 1;
+  // The names that items of the list had before, and that no item can take
+  // again. Old code would read a new item with such a name with the meaning
+  // of the old item.
+  repeated string retired = 2;
+}
+
+// StorageFixedValue is one fixed value of the storage engine.
+message StorageFixedValue {
+  // Unit is the unit of the amount of a value.
+  enum Unit {
+    UNIT_UNSPECIFIED = 0;
+    // A number of bytes.
+    UNIT_BYTES = 1;
+    // A number of KiB (1,024 bytes).
+    UNIT_KIB = 2;
+    // A number of MiB (1,024 KiB).
+    UNIT_MIB = 3;
+    // A number of GiB (1,024 MiB).
+    UNIT_GIB = 4;
+    // A number of things, with no unit.
+    UNIT_COUNT = 5;
+    // A number of bits for each key.
+    UNIT_BITS_PER_KEY = 6;
+    // A number of hours.
+    UNIT_HOURS = 7;
+    // A number of MiB for each second.
+    UNIT_MIB_PER_SECOND = 8;
+  }
+
+  // The name of the value: lowercase words joined by "_".
+  string name = 1;
+  // What the value is.
+  string description = 2;
+  // The value, in the unit. For a share of the memory limit, it is the
+  // value when there is no memory limit.
+  uint64 amount = 3;
+  // The unit of the amount.
+  Unit unit = 4;
+  // For a value that is a share of the memory limit, the number by which
+  // the memory limit is divided. It is 0 for every other value.
+  uint32 memory_limit_divisor = 5;
+}
