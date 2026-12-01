@@ -92,10 +92,12 @@ jobs:
             units)
               packages=$(go list -tags osmiatest ./... | grep -v -e '/tools/' -e '/test/conformance$' -e '/test/harness$' -e '/test/recovery$' -e '/internal/storage/kv$')
               stress 10m 16m -race -count=5 -tags osmiatest $packages
-              # A test of this package that breaks a store keeps the memory of
-              # the store until the test binary ends. So a pass of the package
-              # has few runs, and the package runs alone.
-              stress 3m 9m -race -count=5 -tags osmiatest ./internal/storage/kv ;;
+              # A test of this package that breaks a store leaves Pebble open
+              # until the test binary ends, with its memory and its
+              # goroutines, and some of them keep a CPU busy. Each run adds
+              # more, so each later run in the binary is slower. So a pass of
+              # the package has two runs, and the package runs alone.
+              stress 3m 9m -race -count=1 -tags osmiatest ./internal/storage/kv ;;
             recovery)
               stress 12m 25m -race -count=5 -tags osmiatest ./test/recovery ;;
             harness-a)
