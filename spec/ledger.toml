@@ -486,6 +486,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
 hash = '8d5bf263df11'
+not_a_rule = 'pointer'
 text = '`SERVER_BUSY`：上限を超えたときのエラー'
 
 [[item]]
