@@ -166,9 +166,8 @@ func TestTheHistoryKeepsItsSizeWithinItsLimit(t *testing.T) {
 // TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts holds a writer A and a
 // reader R while batches commit keys of the size of the limit of the
 // history, and then one more key. A commits after the keys of the limit. After
-// the key more, the limit drops the oldest entry: A conflicts, runs again
-// alone, and both metrics of the conflicts count it. R only reads, so it
-// commits.
+// the key more, the limit drops the oldest entry: A conflicts, runs again,
+// and both metrics of the conflicts count it. R only reads, so it commits.
 func TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts(t *testing.T) {
 	m := newRecordedMetrics()
 	l := startWith(t, m)
@@ -201,8 +200,8 @@ func TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts(t *testing.T) {
 		if !errors.Is(err, errHistoryLimit) {
 			t.Fatalf("the commit of A after keys over the limit = %v, want errHistoryLimit", err)
 		}
-		if _, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, writes), steps: writes, limited: true}); err != nil {
-			t.Fatalf("the run of A alone: %v", err)
+		if _, err := l.runConcurrent(t.Context(), &batchRun{parsed: parseSteps(t, writes), steps: writes, limited: true, runs: 1}); err != nil {
+			t.Fatalf("the run of A again: %v", err)
 		}
 	}
 	if m.conflicts[kindBatch] != 1 || m.limited[kindBatch] != 1 {

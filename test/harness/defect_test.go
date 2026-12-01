@@ -113,11 +113,13 @@ func TestRunFaultsReportsACommitWithoutFsync(t *testing.T) {
 // drops the table changes of the entry. Every State Machine has the defect,
 // in this process and in the child processes, so the replay and the history
 // check build the same state, and the model check reports TX-2. A kill run
-// reaches the defect when an entry with an event and a table change commits
-// before the kill. A kill early in the life can land before that, so the
-// size runs each variant of the kill three times.
+// in a child process reaches the defect when an entry with an event and a
+// table change commits before the kill. A kill early in the life can land
+// before that, so the size runs each variant of the kill three times. The
+// batches of the kill runs on a server write no events, and do not reach
+// the defect.
 func TestRunFaultsReportsEventsWithoutTableChanges(t *testing.T) {
-	runDefect(t, "events_without_table_changes", "TX-2", harness.Size{Kills: 9})
+	runDefect(t, "events_without_table_changes", "TX-2", harness.Size{Kills: 3 * harness.ShortSize().Kills})
 }
 
 // TestRunFaultsReportsALeaderTimeThatGoesBack runs clock jumps with a defect
@@ -134,11 +136,12 @@ func TestRunFaultsReportsALeaderTimeThatGoesBack(t *testing.T) {
 
 // TestRunFaultsReportsAnIgnoredFailedFsync runs write failures with a defect
 // of the WAL: the WAL ignores a failed sync of a frame, and commits the
-// group. The child process then does not stop after the failed sync, and the
-// harness reports EL-3. Half of the write failures make a sync fail. Less
-// than half of those fail the sync of a WAL frame. The others fail the sync
-// of the header of a WAL segment, or of a file of a layer of the State
-// Machine, and the DB still stops. So the size runs 40 failed syncs.
+// group. The child process or the server then does not stop after the
+// failed sync, and the harness reports EL-3. Half of the write failures make
+// a sync fail: in a child process, or of a server. Less than half of those
+// fail the sync of a WAL frame. The others fail the sync of the header of a
+// WAL segment, or of another file, and the DB still stops. So the size runs
+// 40 failed syncs.
 func TestRunFaultsReportsAnIgnoredFailedFsync(t *testing.T) {
 	runDefect(t, "ignore_failed_fsync", "EL-3", harness.Size{WriteFailures: 80})
 }

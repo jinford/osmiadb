@@ -27,7 +27,10 @@
 // at least one goroutine stalls at the point of the fault, with the number of
 // the goroutines that stall there. With a count, it answers when at least
 // that number of goroutines stall there. So the test learns that the process
-// reached the point before it goes on.
+// reached the point before it goes on. The pass request lets the goroutines
+// that stall at the point go on, with the number of them, and leaves the
+// fault on. So a goroutine that comes to the point again stalls there
+// again, and the test can stop a loop of the process at each of its turns.
 //
 // The clock request is the fault of the clock of the operating system, as
 // the process reads it through OSClock. Its name is the clock fault
@@ -42,6 +45,7 @@
 //	{"op":"fault","kind":"disk","name":"n","on":true} {}
 //	{"op":"stalled","kind":"disk","name":"n"}        {"count":1}
 //	{"op":"stalled","kind":"disk","name":"n","count":3} {"count":3}
+//	{"op":"pass","kind":"disk","name":"n"}           {"count":1}
 //	{"op":"defect","name":"n","on":true}             {}
 //	{"op":"scene","name":"n"}                        {"count":0}
 //	{"op":"threshold","on":true}                     {}

@@ -85,6 +85,9 @@ var (
 	faults = map[faultPoint]bool{}
 	// stalled counts the goroutines that wait in Stall at each point.
 	stalled = map[faultPoint]int{}
+	// passes counts the pass requests at each point. A goroutine that waits
+	// in Stall goes on when the count of its point changes.
+	passes  = map[faultPoint]uint64{}
 	scenes  = map[string]uint64{}
 	defects = map[string]bool{}
 	// smallThresholds reports that the test turned on the small
@@ -207,8 +210,9 @@ func Fault(kind FaultKind, name string) bool {
 
 // Stall waits while the test has the fault of the kind at the point name
 // on, as a disk or a network that does not answer would. It returns when the
-// test turns the fault off, or when the control connection ends. It panics
-// when name is not a fault of the kind in the list of names.
+// test turns the fault off, when the test lets the goroutines that wait at
+// the point pass, or when the control connection ends. It panics when name
+// is not a fault of the kind in the list of names.
 func Stall(kind FaultKind, name string) {
 	mustName(faultPorts[kind], "the "+string(kind)+" fault", name)
 	p := faultPoint{kind, name}
@@ -219,10 +223,14 @@ func Stall(kind FaultKind, name string) {
 	}
 	stalled[p]++
 	changed.Broadcast()
-	for faults[p] && !released {
+	pass := passes[p]
+	for faults[p] && !released && passes[p] == pass {
 		changed.Wait()
 	}
-	stalled[p]--
+	// The pass request took the goroutines that it let go off the count.
+	if passes[p] == pass {
+		stalled[p]--
+	}
 }
 
 // Scene adds one to the counter of the scene name. It panics when name is
@@ -413,6 +421,27 @@ func handle(b []byte, resume func()) response {
 		}
 		n := uint64(stalled[p])
 		return response{Count: &n}
+	case "pass":
+		if !slices.Contains(faultKinds, req.Kind) {
+			return response{Error: fmt.Sprintf("unknown fault kind %q; the kinds are %s", req.Kind, kindList())}
+		}
+		if req.Name == "" {
+			return response{Error: "the pass request has no name"}
+		}
+		if err := checkName(faultPorts[req.Kind], "the "+string(req.Kind)+" fault", req.Name); err != nil {
+			return response{Error: err.Error()}
+		}
+		p := faultPoint{req.Kind, req.Name}
+		mu.Lock()
+		defer mu.Unlock()
+		n := uint64(stalled[p])
+		if n == 0 {
+			return response{Error: fmt.Sprintf("no goroutine stalls at the %s fault %s, so none can pass; the stalled request waits for one", req.Kind, req.Name)}
+		}
+		stalled[p] = 0
+		passes[p]++
+		changed.Broadcast()
+		return response{Count: &n}
 	case "scene":
 		if req.Name == "" {
 			return response{Error: "the scene request has no name"}
@@ -448,7 +477,7 @@ func handle(b []byte, resume func()) response {
 		resume()
 		return response{}
 	default:
-		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, stalled, defect, scene, threshold, clock, resume", req.Op)}
+		return response{Error: fmt.Sprintf("unknown op %q; the ops are ports, fault, stalled, pass, defect, scene, threshold, clock, resume", req.Op)}
 	}
 }
 

@@ -43,8 +43,9 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 		return abort(tx, err)
 	}
 	if err := l.history.conflicts(tx.snapshot.LSN, reads); err != nil {
+		last := l.appended
 		l.unlock()
-		return abort(tx, err)
+		return abort(tx, conflictError{last: last, err: err})
 	}
 	if failure != nil {
 		l.unlock()

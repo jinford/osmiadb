@@ -80,8 +80,8 @@ func historyCounts(t *testing.T, s *osmiaServer) (size, limited float64) {
 // commit rows of y whose keys add up to exactly the limit of the history,
 // and A commits with no conflict. On a second server, the keys add up to one
 // byte more. The history then drops the first entry of B, which is after the
-// snapshot of A. So A conflicts, runs again alone, and commits, and both
-// counters of the conflicts count it.
+// snapshot of A. So A conflicts, runs again, and commits, and both counters
+// of the conflicts count it.
 func TestTheHistoryOfTheCommittedWritesHasALimit(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{

@@ -1,0 +1,526 @@
+//go:build osmiatest
+
+package harness
+
+import (
+	"context"
+	binenc "encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// A crash point run on a server records a fixed scenario of batches on a
+// server process whose data directory is on a disk in memory that records
+// each write and each sync (vfs.Recording): the setup and the first batches
+// of the first workers of the load of the seed, with the small thresholds,
+// so that the server makes checkpoints, and a stop with SIGTERM. The mark of
+// each event of the history is the number of the operations of the
+// recording when the harness recorded the event.
+//
+// Then the harness rebuilds the disk that a crash leaves at every boundary
+// of the recording, and starts the WAL and the State Machine on it, as the
+// server does when it starts. It checks the stop, the history at the
+// boundary against the committed entries (TX-1, TX-2, TX-4, and the writes
+// of each batch), the replay of the committed entries from the empty state
+// against the state that the start built, the committed state (TX-5), and
+// the leader times.
+
+// crashServerLogLayer is the name of the Log Layer of a crash point run on a
+// server.
+const crashServerLogLayer = "server-recording"
+
+// crashDataDir is the data directory of a crash scenario on a server, on its
+// disk in memory.
+const crashDataDir = "/data"
+
+// crashTxLoad returns the load of a crash scenario on a server: the setup,
+// and the first requests of the first workers of the load of the seed, so
+// that the recording stays short.
+func crashTxLoad(s Seed) txLoad {
+	l := newTxLoad(s)
+	l.workers = l.workers[:min(2, len(l.workers))]
+	for w := range l.workers {
+		l.workers[w].ops = l.workers[w].ops[:min(8, len(l.workers[w].ops))]
+	}
+	return l
+}
+
+// recordingDisk returns a disk in memory that records each write and each
+// sync, for a server process. The function that it returns writes the
+// recording to the file at path. When marks is not "", the process answers
+// on the Unix socket at that path, as serverSpec says.
+func recordingDisk(path, marks string) (vfs.FS, func() error, error) {
+	rec := vfs.NewRecording(vfs.NewMem())
+	if marks != "" {
+		ln, err := net.Listen("unix", marks)
+		if err != nil {
+			return nil, nil, fmt.Errorf("listen on the socket of the marks: %w", err)
+		}
+		//testcheck:allow the server process tells the marks to the harness while the server runs
+		go serveMarks(ln, rec)
+	}
+	finish := func() error {
+		b, err := rec.MarshalJSON()
+		if err != nil {
+			return fmt.Errorf("encode the recording of the disk: %w", err)
+		}
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			return fmt.Errorf("write the recording of the disk: %w", err)
+		}
+		return nil
+	}
+	return rec, finish, nil
+}
+
+// serveMarks takes one connection on ln, and answers each byte on it with
+// the number of the operations of rec so far, until the connection ends. A
+// failure ends the connection, and the harness, which waits for the answer,
+// gets the error of its read: the process has no caller for it.
+func serveMarks(ln net.Listener, rec *vfs.Recording) {
+	conn, err := ln.Accept()
+	if err = errors.Join(err, ln.Close()); err != nil {
+		if conn != nil {
+			err = errors.Join(err, conn.Close())
+		}
+		failChild(fmt.Errorf("take the connection of the marks: %w", err))
+	}
+	var b [8]byte
+	for {
+		if _, err := io.ReadFull(conn, b[:1]); err != nil {
+			// The harness closed the connection.
+			if cerr := conn.Close(); cerr != nil {
+				failChild(fmt.Errorf("close the connection of the marks: %w", cerr))
+			}
+			return
+		}
+		binenc.LittleEndian.PutUint64(b[:], uint64(len(rec.Ops())))
+		if _, err := conn.Write(b[:]); err != nil {
+			failChild(fmt.Errorf("answer the harness with a mark: %w", err))
+		}
+	}
+}
+
+// marks reads the marks of a server process through its socket. Its
+// method mark runs with the mutex of the recorder held.
+type marks struct {
+	conn net.Conn
+	// last is the last mark, and err the first error of a read.
+	last int
+	err  error
+}
+
+func (m *marks) mark() int {
+	if m.err != nil {
+		return m.last
+	}
+	var b [8]byte
+	if _, err := m.conn.Write(b[:1]); err != nil {
+		m.err = fmt.Errorf("ask the server process for a mark: %w", err)
+		return m.last
+	}
+	if _, err := io.ReadFull(m.conn, b[:]); err != nil {
+		m.err = fmt.Errorf("read a mark of the server process: %w", err)
+		return m.last
+	}
+	m.last = int(binenc.LittleEndian.Uint64(b[:]))
+	return m.last
+}
+
+// serverScenario is the record of a crash scenario on a server.
+type serverScenario struct {
+	disk *vfs.Recording
+	// rec holds the history, with the marks.
+	rec *recorder
+	// commits are the committed entries of the scenario, from the first
+	// entry on.
+	commits []Commit
+}
+
+// recordServerScenario runs the crash scenario on a server of the seed s in
+// the directory dir. Each server process turns on the defects. It returns
+// the scenario, or the violations of the stop of a server that did not run
+// the scenario to its end.
+func recordServerScenario(ctx context.Context, dir string, s Seed, defects []string) (_ *serverScenario, _ []Violation, err error) {
+	sockets, err := socketDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(sockets)) }()
+	keep := filepath.Join(dir, removedWALDir)
+	if err := os.Mkdir(keep, 0o755); err != nil {
+		return nil, nil, fmt.Errorf("make the directory of the removed WAL segments: %w", err)
+	}
+	recording := filepath.Join(dir, "recording.json")
+	spec := serverSpec{
+		Args: serverArgs(crashDataDir), KeepWAL: keep, SmallThresholds: true, Defects: defects,
+		Record: recording, Marks: filepath.Join(sockets, "marks.sock"),
+	}
+	p, err := startServer(ctx, dir, "life-0.spec.json", spec, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	sc := &serverScenario{rec: &recorder{}}
+	var loadErr error
+	if p.addr != "" {
+		loadErr = recordServerLoad(ctx, p.addr, spec.Marks, s, sc.rec)
+	}
+	stop, err := endServer(p, dir, 0, syscall.SIGTERM)
+	if err = errors.Join(loadErr, err); err != nil {
+		return nil, nil, err
+	}
+	if vs := CheckStop(stop); len(vs) > 0 {
+		return nil, vs, nil
+	}
+	data, err := os.ReadFile(recording)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the recording of the disk of the server: %w", err)
+	}
+	sc.disk = &vfs.Recording{}
+	if err := sc.disk.UnmarshalJSON(data); err != nil {
+		return nil, nil, fmt.Errorf("decode the recording of the disk of the server: %w", err)
+	}
+	final, err := sc.disk.Crash(len(sc.disk.Ops()), vfs.KeepUnsynced)
+	if err != nil {
+		return nil, nil, fmt.Errorf("rebuild the disk of the server at its end: %w", err)
+	}
+	if sc.commits, err = readAllCommits(ctx, final, keep); err != nil {
+		return nil, nil, err
+	}
+	return sc, nil, nil
+}
+
+// recordServerLoad runs the load of the crash scenario of the seed s on the
+// server at addr, and records the history in rec with the marks from the
+// socket at the path marksPath.
+func recordServerLoad(ctx context.Context, addr, marksPath string, s Seed, rec *recorder) (err error) {
+	conn, err := net.Dial("unix", marksPath)
+	if err != nil {
+		return fmt.Errorf("connect to the socket of the marks: %w", err)
+	}
+	defer func() { err = errors.Join(err, conn.Close()) }()
+	m := &marks{conn: conn}
+	rec.mark = m.mark
+	plan := crashTxLoad(s)
+	driver := len(plan.workers)
+	if err := sendAll(ctx, addr, EntryGRPC, 0, driver, []txOp{plan.setup}, rec); err != nil {
+		return err
+	}
+	if h := rec.history(); h[len(h)-1].Type != string(OK) {
+		return fmt.Errorf("the setup batch of the crash scenario did not succeed: %s", h[len(h)-1].Error)
+	}
+	err = runTxWorkers(ctx, addr, 0, plan.workers, rec)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	return errors.Join(err, m.err)
+}
+
+// readAllCommits reads every committed entry of the WAL of the crash
+// scenario, from the first entry: the segments that the WAL removed, which
+// are in the directory removed of the disk of the operating system, and the
+// segments of the WAL on the disk disk.
+func readAllCommits(ctx context.Context, disk vfs.FS, removed string) (_ []Commit, err error) {
+	copied := vfs.NewMem()
+	const into = "/wal"
+	if err := copied.Mkdir(into); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(removed)
+	if err != nil {
+		return nil, fmt.Errorf("list the removed WAL segments: %w", err)
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(removed, e.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read the removed WAL segment %s: %w", e.Name(), err)
+		}
+		if err := writeMem(copied, filepath.Join(into, e.Name()), data); err != nil {
+			return nil, err
+		}
+	}
+	walDir := filepath.Join(crashDataDir, serverWALDir)
+	names, err := disk.List(walDir)
+	if err != nil {
+		return nil, fmt.Errorf("list the WAL of the server: %w", err)
+	}
+	for _, name := range names {
+		if !strings.HasSuffix(name, walSuffix) {
+			continue
+		}
+		data, err := vfs.ReadFile(disk, filepath.Join(walDir, name))
+		if err != nil {
+			return nil, fmt.Errorf("read the WAL segment %s: %w", name, err)
+		}
+		if err := writeMem(copied, filepath.Join(into, name), data); err != nil {
+			return nil, err
+		}
+	}
+	l, err := wal.Open(copied, into, wal.Options{})
+	if err != nil {
+		return nil, fmt.Errorf("open the WAL of the crash scenario from its first entry: %w", err)
+	}
+	defer func() {
+		if cerr := l.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the copy of the WAL: %w", cerr))
+		}
+	}()
+	c := &collector{}
+	if err := runUntil(ctx, l, c); err != nil {
+		return nil, fmt.Errorf("read the committed entries of the crash scenario: %w", err)
+	}
+	return c.commits, nil
+}
+
+// writeMem writes a new file with data to the disk in memory m.
+func writeMem(m *vfs.Mem, name string, data []byte) error {
+	f, err := m.Create(name)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteAt(data, 0)
+	return errors.Join(werr, f.Close())
+}
+
+// runServerCrashPoints records the crash scenario on a server of the seed s,
+// and checks a crash at each boundary of its recording, parallel at a time.
+// Each server process turns on the defects. It returns the record of the
+// run, and the number of crash points. A run that finds a violation is kept
+// in its directory under root.
+func runServerCrashPoints(ctx context.Context, root string, s Seed, parallel int, defects []string) (*Result, int, error) {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return nil, 0, fmt.Errorf("make the directory of the runs: %w", err)
+	}
+	dir, err := os.MkdirTemp(root, fmt.Sprintf("%s-seed-%s-", crashServerLogLayer, s))
+	if err != nil {
+		return nil, 0, fmt.Errorf("make the directory of the run: %w", err)
+	}
+	res := &Result{Seed: s, LogLayer: crashServerLogLayer, Scenes: Scenes{}}
+	points, err := checkServerCrashes(ctx, dir, s, parallel, defects, res)
+	if err != nil {
+		res.Kept = dir
+		if kerr := res.Keep(dir); kerr != nil {
+			err = errors.Join(err, kerr)
+		}
+		return nil, 0, fmt.Errorf("the crash points on a server of the seed %s, kept in %s: %w", s, dir, err)
+	}
+	if len(res.Violations) == 0 {
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, 0, fmt.Errorf("remove the directory of the run: %w", err)
+		}
+		return res, points, nil
+	}
+	res.Kept = dir
+	if err := res.Keep(dir); err != nil {
+		return nil, 0, fmt.Errorf("keep the crash points on a server of the seed %s in %s: %w", s, dir, err)
+	}
+	return res, points, nil
+}
+
+// checkServerCrashes records the crash scenario of the seed s in the
+// directory dir, checks each crash point, and adds the record to res. It
+// returns the number of crash points.
+func checkServerCrashes(ctx context.Context, dir string, s Seed, parallel int, defects []string, res *Result) (int, error) {
+	sc, stopped, err := recordServerScenario(ctx, dir, s, defects)
+	if err != nil {
+		return 0, fmt.Errorf("record the crash scenario: %w", err)
+	}
+	if sc == nil {
+		res.Violations = append(res.Violations, stopped...)
+		return 0, nil
+	}
+	res.History, res.Commits = sc.rec.history(), sc.commits
+	ops := sc.disk.Ops()
+	points := len(ops) + 1
+	type outcome struct {
+		vs     []Violation
+		scenes Scenes
+	}
+	outs := make([]outcome, points)
+	err = testworkers.EachOn(parallel, points, func(b int) error {
+		fate := fateAt(s, b)
+		vs, scenes, err := checkServerCrash(ctx, sc, b, fate)
+		where := fmt.Sprintf("crash at boundary %d of %d, after %s, with the fate %q", b, len(ops), opBefore(ops, b), fate.name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		for i := range vs {
+			vs[i].Message = where + ": " + vs[i].Message
+		}
+		outs[b] = outcome{vs, scenes}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, o := range outs {
+		res.Violations = append(res.Violations, o.vs...)
+		res.Scenes.Add(o.scenes)
+	}
+	return points, nil
+}
+
+// checkServerCrash rebuilds the disk that a crash at the boundary b of the
+// scenario leaves, with the fate f, starts the WAL and the State Machine on
+// it as the server does, and checks them. It returns the violations and the
+// scenes. It returns an error only when it cannot check the crash, which is
+// a defect in the harness.
+func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFate) (_ []Violation, _ Scenes, err error) {
+	crashed, err := sc.disk.Crash(b, f.crash())
+	if err != nil {
+		return nil, nil, err
+	}
+	// The start runs on a recording of the disk after the crash, so that
+	// the harness sees the cut of a torn tail.
+	disk := vfs.NewRecording(crashed)
+	stopped := func(format string, args ...any) ([]Violation, Scenes, error) {
+		return CheckStop(Stop{Stopped: true, Cause: fmt.Sprintf(format, args...)}), Scenes{}, nil
+	}
+	// A server makes its data directory when the directory does not exist.
+	if _, err := disk.Stat(crashDataDir); errors.Is(err, fs.ErrNotExist) {
+		if err := disk.Mkdir(crashDataDir); err != nil {
+			return stopped("the data directory could not be made after the crash: %v", err)
+		}
+	}
+	l, err := wal.Open(disk, filepath.Join(crashDataDir, serverWALDir), wal.Options{})
+	if err != nil {
+		return stopped("the WAL did not open after the crash: %v", err)
+	}
+	defer func() {
+		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
+			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
+		}
+	}()
+	scenes := Scenes{}
+	for _, op := range disk.Ops() {
+		if op.Kind == vfs.OpTruncate && strings.HasSuffix(op.Path, walSuffix) {
+			scenes[SceneTornTailCut]++
+		}
+	}
+	c := &snapshotCollector{}
+	if err := runUntil(ctx, l, c); err != nil {
+		return stopped("the WAL did not pass its committed entries after the crash: %v", err)
+	}
+	committed := l.CommittedLSN()
+	var vs []Violation
+	if int(committed) > len(sc.commits) {
+		return append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-1", Message: fmt.Sprintf("the WAL after the crash has the entries up to LSN %d, and the scenario committed the entries up to LSN %d", committed, len(sc.commits))}), scenes, nil
+	}
+	commits := sc.commits[:committed]
+	for _, cm := range c.commits {
+		if want := commits[cm.LSN-1]; string(cm.Data) != string(want.Data) {
+			vs = append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-2", Message: fmt.Sprintf("the WAL after the crash has another entry at LSN %d than the scenario committed", cm.LSN)})
+		}
+	}
+	m, err := openMachine(disk, filepath.Join(crashDataDir, serverStateDir), nil)
+	if err != nil {
+		return stopped("the state machine did not open after the crash: %v", err)
+	}
+	r := &serverRestart{m: m.Machine}
+	rerr := error(nil)
+	if m.AppliedLSN() < committed {
+		rerr = runUntil(ctx, l, r)
+	}
+	state, serr := stateOf(m.Machine)
+	layers, lerr := m.layers()
+	if err := errors.Join(serr, lerr, m.Close()); err != nil {
+		return stopped("the state machine failed after the crash: %v", err)
+	}
+	if rerr != nil {
+		return stopped("the state machine did not apply the committed entries after the crash: %v", rerr)
+	}
+	replay, err := replayCommits(ctx, commits)
+	if err != nil {
+		return nil, nil, err
+	}
+	vs = append(vs, CheckReplay(state, []Replay{replay})...)
+	h := sc.rec.prefix(b)
+	ops, err := Ops(h)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the history: %w", err)
+	}
+	tc, err := checkTransactions(ops, commits)
+	if err != nil {
+		return nil, nil, fmt.Errorf("check the history: %w", err)
+	}
+	vs = append(vs, tc.violations...)
+	vs = append(vs, CheckState(layers)...)
+	vs = append(vs, CheckLeaderTime(commits)...)
+	scenes.Add(CountScenes(h, commits))
+	return vs, scenes, nil
+}
+
+// replayCommits applies commits to a new State Machine, from the empty
+// state, and returns the replay. A refused entry ends the replay, and the
+// replay has its error.
+func replayCommits(ctx context.Context, commits []Commit) (_ Replay, err error) {
+	m, err := newMachine()
+	if err != nil {
+		return Replay{}, err
+	}
+	defer func() {
+		if cerr := m.Close(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}()
+	replay := Replay{Path: PathEmpty}
+	for _, c := range commits {
+		if err := ctx.Err(); err != nil {
+			return Replay{}, err
+		}
+		if aerr := m.Apply(c.LSN, c.Data); aerr != nil {
+			replay.Error = aerr.Error()
+			break
+		}
+	}
+	if replay.State, err = stateOf(m.Machine); err != nil {
+		return Replay{}, err
+	}
+	return replay, nil
+}
+
+// snapshotCollector is a State Machine that records each committed entry
+// after the snapshot of the WAL, and keeps no state.
+type snapshotCollector struct {
+	// The goroutine of Run writes these fields. The check reads them after
+	// Run returns.
+	applied statemachine.LSN
+	commits []Commit
+}
+
+func (c *snapshotCollector) AppliedLSN() statemachine.LSN { return c.applied }
+
+func (c *snapshotCollector) Restore(s statemachine.Snapshot) error {
+	c.applied = s.LSN
+	return nil
+}
+
+func (c *snapshotCollector) Apply(lsn statemachine.LSN, data []byte) error {
+	c.commits = append(c.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
+	c.applied = lsn
+	return nil
+}
+
+// serverRestart is the State Machine of a start of a server after a crash:
+// it restores a snapshot of the WAL that is after its checkpoint, and
+// applies the entries after it.
+type serverRestart struct {
+	m *statemachine.Machine
+}
+
+func (r *serverRestart) AppliedLSN() statemachine.LSN { return r.m.AppliedLSN() }
+
+func (r *serverRestart) Restore(s statemachine.Snapshot) error { return r.m.Restore(s) }
+
+func (r *serverRestart) Apply(lsn statemachine.LSN, data []byte) error { return r.m.Apply(lsn, data) }

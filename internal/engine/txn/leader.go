@@ -13,7 +13,9 @@
 // transaction wrote into a range that the transaction read, and appends its
 // entry, while no other commit does. So the transactions are serializable
 // in the order of the LSNs of their entries. A batch that conflicts runs
-// again alone, from its snapshot to the append of its entry, so it commits.
+// again from a new snapshot. A short batch that keeps conflicting then runs
+// alone, from its snapshot to the append of its entry, so it commits. A long
+// batch that keeps conflicting fails with TX_CONFLICT.
 package txn
 
 import (
