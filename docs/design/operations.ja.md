@@ -165,6 +165,8 @@
 | `osmia_tx_commits_total` | counter | `kind` | The number of committed transactions | leader |
 | `osmia_tx_conflicts_total` | counter | `kind` | The number of detected conflicts. Conflicts of batches that the server retried are also counted | leader |
 | `osmia_tx_commit_duration_seconds` | histogram | — | The time from the request to commit until the commit is final | leader |
+| `osmia_tx_history_bytes` | gauge | — | The size of the history of the committed writes that the leader keeps to check conflicts, counted as its limit counts it | leader |
+| `osmia_tx_history_limit_conflicts_total` | counter | `kind` | The number of conflicts because the history of the committed writes dropped an entry at its limit. `osmia_tx_conflicts_total` also counts them | leader |
 | `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
 | `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |
 | `osmia_deleted_ranges_waiting` | gauge | — | The number of the deleted key ranges of the Table / State layer that wait for their compaction, because a snapshot from before the delete is open | all |
@@ -211,6 +213,7 @@
 * `osmia_disk_space_low` の見込みの立て方は、[ディスクの空きと書き込みの失敗](#ディスクの空きと書き込みの失敗)にある。
 * `osmia_stream_cron_skipped_total` が数える、出さなかった回は、[出す規則](streams.ja.md#出す規則)にある。
 * 削除されたテーブルに書き込んだトランザクションのコミットの失敗（[実行中のトランザクションへの影響](schema-changes.ja.md#実行中のトランザクションへの影響)）は、`osmia_tx_conflicts_total` に数えない。スキーマの変更による失敗は、競合ではないためである。
+* 一括トランザクションは、競合をクライアントに見せない。そのため、コミットした書き込みの履歴の上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。
 
 ## ログ
 
