@@ -1,35 +1,17 @@
 package kv
 
-import "github.com/cockroachdb/pebble/v2"
-
-// Checkpoint makes a checkpoint of the Pebble under s in the directory dir:
-// a copy of the files of Pebble at one point. The Store makes no checkpoint
-// itself, so the contract test reaches Pebble through this function.
-func Checkpoint(s Store, dir string) error { return s.(*pebbleStore).db.Checkpoint(dir) }
-
-// LevelsOfRangeDeletions returns the levels of Pebble under s that have a
-// file that holds a delete of a range, each level once, in order.
-func LevelsOfRangeDeletions(s Store) []int {
-	levels, err := s.(*pebbleStore).db.SSTables(pebble.WithProperties())
-	if err != nil {
-		panic(err)
-	}
-	var out []int
-	for i, level := range levels {
-		for _, f := range level {
-			if f.Properties.NumRangeDeletions > 0 {
-				out = append(out, i)
-				break
+// RangeDeletionsLast returns a copy of b in which each delete of a range
+// comes after the other writes of b. A store with a deliberate defect of the
+// tests writes it in place of b, so that a delete of a range removes the
+// sets that come after it in the same batch.
+func RangeDeletionsLast(b *Batch) *Batch {
+	out := &Batch{applied: b.applied}
+	for _, last := range []bool{false, true} {
+		for _, o := range b.ops {
+			if o.ranged == last {
+				out.ops = append(out.ops, o)
 			}
 		}
 	}
 	return out
 }
-
-// MaxDeletedRanges is the largest number of deleted ranges that wait for
-// their compaction.
-const MaxDeletedRanges = maxDeletedRanges
-
-// FaultReclaimHold is the disk fault that holds the goroutine that compacts
-// the deleted ranges.
-const FaultReclaimHold = faultReclaimHold

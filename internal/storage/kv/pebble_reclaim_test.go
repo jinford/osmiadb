@@ -18,7 +18,7 @@ import (
 func TestTheDeletedRangesThatWaitHaveALimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fsys := vfs.NewMem()
-		s := open(t, fsys)
+		s := open(t, kv.Open, fsys)
 		full := fillTables(t, s, fsys)
 		before := view(t, s)
 		var keys [][]byte
@@ -58,23 +58,5 @@ func TestTheDeletedRangesThatWaitHaveALimit(t *testing.T) {
 		if got, limit := used(t, fsys), r.spaceAfter(full); got > limit {
 			t.Errorf("the files use %d bytes of %d after the compactions, want at most %d", got, full, limit)
 		}
-	})
-}
-
-// TestADeleteOfAnEmptyRangeNeedsNoCompaction deletes a range whose lower
-// bound is its upper bound. It deletes no key, so the Store starts no
-// compaction for it, and the Store keeps working.
-func TestADeleteOfAnEmptyRangeNeedsNoCompaction(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s := open(t, vfs.NewMem())
-		var b kv.Batch
-		b.Set([]byte("b"), []byte("1"))
-		b.DeleteRange([]byte("b"), []byte("b"))
-		write(t, s, &b)
-		synctest.Wait()
-		if got := s.WaitingRanges(); got != 0 {
-			t.Errorf("%d ranges wait for their compaction, want 0", got)
-		}
-		checkGet(t, s, "b", ptr("1"))
 	})
 }

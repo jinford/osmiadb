@@ -20,7 +20,7 @@ import (
 // a Flush. Pebble has no write-ahead log, so only the Flush keeps the batch.
 func TestWriteIsDurableOnlyAfterFlush(t *testing.T) {
 	rec := vfs.NewRecording(vfs.NewMem())
-	s := open(t, rec)
+	s := open(t, kv.Open, rec)
 	var b kv.Batch
 	b.Set([]byte("a"), []byte("1"))
 	b.SetApplied([]byte("record"))
@@ -32,7 +32,7 @@ func TestWriteIsDurableOnlyAfterFlush(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Crash: %v", err)
 		}
-		return open(t, disk)
+		return open(t, kv.Open, disk)
 	}
 	t.Run("after Write", func(t *testing.T) {
 		s := afterCrash(t)
@@ -298,7 +298,7 @@ func TestAFailedReadIsCorruptedData(t *testing.T) {
 		}
 		return nil
 	})
-	s := open(t, fsys)
+	s := open(t, kv.Open, fsys)
 	var b kv.Batch
 	b.Set([]byte("a"), []byte("1"))
 	write(t, s, &b)
@@ -343,7 +343,7 @@ func TestACallThatReadsWhenTheStoreBreaksReturns(t *testing.T) {
 		}
 		return nil
 	})
-	s := open(t, fsys)
+	s := open(t, kv.Open, fsys)
 	var b kv.Batch
 	b.Set([]byte("a"), []byte("1"))
 	write(t, s, &b)
