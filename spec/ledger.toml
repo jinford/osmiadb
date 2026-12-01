@@ -4557,7 +4557,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーの規則', '大きさ']
 kind = 'list_item'
 hash = '5a0814dca6e9'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestALongNameIsCutInTheError']
 text = 'リクエストから取った名前が長い場合は、切り詰めて書く。'
 
 [[item]]
@@ -4989,7 +4989,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'table_row'
 hash = 'f4246efa7797'
-test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs', 'github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = 'データの値 | 行の値、イベントのペイロードとヘッダの値、DML と問い合わせのパラメータとリテラル'
 
 [[item]]
@@ -5021,7 +5021,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '79b80061dbce'
-later = 3
+test = ['github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = '定義：型、設定項目とその値、DDL と認証・権限の文'
 
 [[item]]
@@ -5093,7 +5093,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '4bbfabdcb49f'
-test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs', 'github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = 'DML と問い合わせの文は、ログに書かない。リテラルにデータの値が入るためである。'
 
 [[item]]
@@ -5101,7 +5101,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'エラーとログに書かないもの']
 kind = 'list_item'
 hash = '8b1960dc7aac'
-test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs']
+test = ['github.com/osmiadb/osmia/test/conformance.TestSecretsAndDataValuesStayOutOfErrorsAndLogs', 'github.com/osmiadb/osmia/test/conformance.TestMarkedDataValuesStayOutOfSQLErrorsAndLogs']
 text = 'この規則は、`debug` を含むすべてのレベルに当てはめる。`debug` のログも、不具合の報告に貼られて外へ出るためである。'
 
 [[item]]
