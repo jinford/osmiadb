@@ -989,6 +989,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'cce0e18a134c'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable']
 text = '`DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作成、ユニーク制約の追加、`FOR TENANT` のない `TRUNCATE TABLE`、テナント ID を指定していないトランザクションの走査、`system.table_tenants` の 1 行が、これに当たる。`DROP TABLE` は、そのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタの 4 つの範囲を消す。'
 
 [[item]]
@@ -1289,6 +1290,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '34da6ee42c5f'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain']
 text = '名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
@@ -1304,6 +1306,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fdc2242aff77'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain']
 text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
@@ -7419,6 +7422,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c4e594d5c5c8'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAPrimaryKeyOverItsLimitFails']
 text = '主キーと索引のキー | 4 KiB | 索引のエントリの大きさと比較のコスト | テナント ID（最大128バイト）に、メールアドレスや URL のような列を2〜3個組み合わせても収まること'
 
 [[item]]
@@ -7833,6 +7837,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'table_row'
 hash = 'ba57f8ee7918'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前（名前空間、テーブル、Stream、Consumer、列、索引、制約、ロール、トークン） | 小文字の英字、数字、`_`。先頭は英字か `_` | 63バイト以内'
 
 [[item]]
@@ -7888,6 +7893,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = 'b7f227df5d34'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前に大文字は使えない。大文字を含む名前はエラー（`INVALID_VALUE`）とする。SQL の識別子と、gRPC のフィールドやシステムビューで文字列として扱う名前を一致させるためである。'
 
 [[item]]
@@ -7895,6 +7901,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = '11ec747d682c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '`_` で始まる制約の名前は、DB が付ける名前のために予約する。ユーザーが `CONSTRAINT` で `_` で始まる名前を付けた場合は、エラー（`INVALID_VALUE`）とする。'
 
 [[item]]
@@ -7910,6 +7917,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '名前の規則']
 kind = 'list_item'
 hash = '6e75b4215af9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '予約語（予約語）を名前に使う場合は、`"order"` のように引用符で囲む。引用符で囲んだ場合も、使える文字は上の規則に従い、大文字は使えない。'
 
 [[item]]
@@ -9745,6 +9753,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'paragraph'
 hash = 'df7d29bf0992'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported', 'github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前は、次の範囲で一意とする。名前に使える文字と長さの規則は、名前の規則にある。'
 
 [[item]]
@@ -9752,6 +9761,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
 hash = 'b173a69ab26d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = 'テーブル、Stream、Consumer | 名前空間の中で一意。種類が違っても、同じ名前は使えない'
 
 [[item]]
@@ -9759,6 +9769,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'table_row'
 hash = 'f6e5f66fb49b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '列、索引、制約 | テーブルの中で一意'
 
 [[item]]
@@ -9773,6 +9784,7 @@ file = 'docs/design/objects.ja.md'
 section = ['オブジェクトと名前空間', '名前の一意性']
 kind = 'list_item'
 hash = '5292ac33deba'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '`CREATE TABLE` に同じ名前の列を 2 つ書いた場合は、エラー（`OBJECT_ALREADY_EXISTS`、`objectType` は `column`）とする。同じ名前のオブジェクトがすでにあるという点で、テーブルや索引の名前の重複と同じだからである。'
 
 [[item]]
@@ -11720,6 +11732,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'paragraph'
 hash = 'd2a507802c7c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML']
 text = 'DDL と認証・権限の文は、トランザクションの中の普通の文である。一括トランザクションでも、対話型トランザクションでも、DML と同じトランザクションに書ける。どの文がどの区分に入るかは、文の一覧にある。'
 
 [[item]]
@@ -11727,6 +11740,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '83b6378ea509'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML']
 text = '定義の変更は、同じトランザクションの中の後の文から見える。システムビューの読み取りでも、同じである。'
 
 [[item]]
@@ -11796,6 +11810,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '57922d53e383'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '作成する文には `IF NOT EXISTS` を、削除する文には `IF EXISTS` を書ける。オブジェクトの種類の直後に書く（`CREATE TABLE IF NOT EXISTS <テーブル>`、`DROP STREAM IF EXISTS <stream>`）。'
 
 [[item]]
@@ -11803,6 +11818,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '5b3813b08b4d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '`IF NOT EXISTS` を付けた文は、同じ名前のオブジェクトがすでにあれば、何もせずに成功する。定義が同じかどうかは比べない。`IF EXISTS` を付けた文は、オブジェクトがなければ、何もせずに成功する。'
 
 [[item]]
@@ -12303,6 +12319,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'paragraph'
 hash = '65306db16a4f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADroppedTableTakesItsRows']
 text = '依存するオブジェクトや、中のオブジェクトが残っている場合の `DROP` は、既定でエラー（`DEPENDENTS_EXIST`）とする。まとめて削除したい場合は `CASCADE` を明示する（広く定着した標準に従う、既定値を有用かつ安全にする）。行やイベントのようなデータは、残っていてもオブジェクトと一緒に削除する。'
 
 [[item]]
@@ -12310,6 +12327,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'table_row'
 hash = '0fb1e7397067'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADroppedTableTakesItsRows']
 text = '`DROP TABLE` | テーブルと、そのテーブルの索引を削除する | 既定と同じ。未完了のジョブがある場合だけ異なる（下記）'
 
 [[item]]
@@ -12357,6 +12375,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除']
 kind = 'list_item'
 hash = '63240b119a01'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADroppedTableTakesItsRows']
 text = '削除したものを取り消す仕組みは持たない。'
 
 [[item]]
@@ -12364,6 +12383,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'paragraph'
 hash = '21efe650e939'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow']
 text = 'DDL が読めなくしたキーの範囲は、データを読めなくしたエントリで消す。消し方と、それより前のスナップショットからの読み取りは、スナップショットと範囲の削除にある。'
 
 [[item]]
@@ -12379,6 +12399,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = '28471c06d415'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable']
 text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。削除をコミットしたエントリで消す。'
 
 [[item]]
@@ -13504,6 +13525,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則']
 kind = 'list_item'
 hash = '9068ac3aeca3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前は、小文字で書く。大文字を小文字に読み替えることはしない（名前の規則）。'
 
 [[item]]
@@ -13779,6 +13801,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', 'SQL のスコープ']
 kind = 'table_row'
 hash = '1360ceee17af'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '外部キー | 持たない（外部キー）'
 
 [[item]]
@@ -16877,6 +16900,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'table_row'
 hash = '45e160ffb4e6'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML', 'github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '`<列の定義>` | `<列> <型> [ DEFAULT <式> | AUTO_INCREMENT | AS (<式>) STORED ]`'
 
 [[item]]
@@ -16884,6 +16908,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'table_row'
 hash = 'a73b3921984e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '`<制約の定義>` | `[CONSTRAINT <名前>] { PRIMARY KEY (<列>, ...) | UNIQUE (<列>, ...) | CHECK (<条件>) }`'
 
 [[item]]
@@ -16891,6 +16916,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '`CREATE TABLE`']
 kind = 'list_item'
 hash = '8e911a9cd7f8'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '列は名前と型を持つ。列は既定で `NULL` を許さない（NULL）。'
 
 [[item]]
@@ -16914,6 +16940,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = '6abb407c2f22'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = 'すべてのテーブルは、`PRIMARY KEY` を 1 つ持たなければならない。主キーのないテーブルは作れない。'
 
 [[item]]
@@ -16921,6 +16948,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = '8cf8d6176f0a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '主キーは、単一の列でも複数の列（複合主キー）でもよい。'
 
 [[item]]
@@ -16928,6 +16956,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '主キー']
 kind = 'list_item'
 hash = '4991d7f5d6c0'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '主キーに使える型は、型の一覧と能力に従う。`Nullable` の列は使えない。'
 
 [[item]]
@@ -16966,6 +16995,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'paragraph'
 hash = 'cd5fa15bd5b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '制約には `CONSTRAINT <名前>` で名前を付けられる。省略した場合は DB が自動で名前を付ける。'
 
 [[item]]
@@ -17010,6 +17040,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
 hash = 'ecc9f046956f'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked', 'github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = '`CONSTRAINT` を書かない主キーの名前は、`_pkey` とする。`_` で始まる制約の名前は DB が予約するので、ユーザーが付けた名前とは重ならない（名前の規則、名前の一意性）。'
 
 [[item]]
@@ -17112,6 +17143,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約', '外部キー']
 kind = 'list_item'
 hash = 'fc5a4551b5f7'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheDefinitionOfATableIsChecked']
 text = '外部キーは持たない（SQL のスコープ）。参照の整合性が必要な場合は、Serializable トランザクションの中で検証する。テナントをまたいだ参照の事故は、テナントの仕組みで防ぐ。'
 
 [[item]]
