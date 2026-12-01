@@ -1,0 +1,160 @@
+//go:build osmiatest
+
+package harness
+
+import (
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// TestKillOfAServerInTheMiddleOfACheckpoint kills a server process at an
+// operation of a checkpoint that it makes while the load runs, with the
+// small thresholds: at the write of the checkpoint file, and at the write of
+// the snapshot file of the WAL. It starts the server again, which
+// recovers, and the checks pass.
+func TestKillOfAServerInTheMiddleOfACheckpoint(t *testing.T) {
+	testKills(t, 20261201, []killCase{
+		{name: "at the checkpoint file", kill: serverKill{Checkpoint: 6}, scene: SceneKillInCheckpoint},
+		{name: "at the snapshot file of the WAL", kill: serverKill{Checkpoint: 11}, scene: SceneKillInCheckpoint},
+	})
+}
+
+// TestStopCheckOnFaultsOfTheDiskOfAServer checks EL-3 for the faults of the
+// disk of a server process after which the server stops: a failed sync and
+// a write with an I/O error of each kind of file that the server writes
+// while it serves, and a read with an I/O error while it serves and when it
+// starts. Each fault fails one operation, so that a second try of the
+// operation would succeed. The server stops without a second try. The start
+// after the stop recovers, and the checks pass.
+func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
+	const writeFailed, corrupted = "write_failed", "data_corrupted"
+	fault := func(op, file string, after int) []DiskFault {
+		return []DiskFault{{Op: op, File: file, After: after, Errno: syscall.EIO}}
+	}
+	serving := func(disk []DiskFault, want string) []serverLife {
+		return []serverLife{{load: true, small: true, disk: disk, want: want}, {small: true}}
+	}
+	starting := func(disk []DiskFault) []serverLife {
+		return []serverLife{{load: true}, {disk: disk, want: corrupted}, {}}
+	}
+	cases := []struct {
+		name  string
+		lives []serverLife
+		// file is in the line of the stop.
+		file string
+	}{
+		{"a failed sync of a WAL frame", serving(fault(DiskSync, ".wal", 6), writeFailed), ".wal"},
+		{"a write of a WAL frame with an I/O error", serving(fault(DiskWrite, ".wal", 8), writeFailed), ".wal"},
+		{"a failed sync of a file of the Table / State layer", serving(fault(DiskSync, ".sst", 0), writeFailed), ".sst"},
+		{"a write of a file of the Table / State layer with an I/O error", serving(fault(DiskWrite, ".sst", 1), writeFailed), ".sst"},
+		{"a failed sync of the checkpoint file", serving(fault(DiskSync, "checkpoint.meta", 1), writeFailed), "checkpoint.meta"},
+		{"a write of the checkpoint file with an I/O error", serving(fault(DiskWrite, "checkpoint.meta", 6), writeFailed), "checkpoint.meta"},
+		{"a failed sync of the snapshot file of the WAL", serving(fault(DiskSync, "snapshot", 0), writeFailed), "snapshot"},
+		{"a write of the snapshot file of the WAL with an I/O error", serving(fault(DiskWrite, "snapshot", 2), writeFailed), "snapshot"},
+		{"a read of a WAL frame with an I/O error while the server serves", serving(fault(DiskRead, ".wal", 5), corrupted), ".wal"},
+		{"a read of a WAL segment with an I/O error when the server starts", starting(fault(DiskRead, ".wal", 0)), ".wal"},
+		{"a read of the snapshot file of the WAL with an I/O error when the server starts", starting(fault(DiskRead, "snapshot", 0)), "snapshot"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := runServerFaultLives(t, 5, c.lives)
+			want := c.lives[0].want + c.lives[1].want
+			if res.Stop.Want != want || !res.Stop.Stopped {
+				t.Fatalf("the run kept the stop %+v, want a stop with %s", res.Stop, want)
+			}
+			if got := res.Stop.Lines[len(res.Stop.Lines)-1].Text; !strings.Contains(got, c.file) {
+				t.Errorf("the line of the stop is %s, want the error of a file %s in its field error", got, c.file)
+			}
+			wantServerRecovered(t, res)
+		})
+	}
+	if !t.Failed() {
+		t.Log("covers invariant EL-3")
+	}
+}
+
+// TestStopCheckReportsAServerThatDoesNotStopAfterAFailedSync runs a server
+// with a defect of the WAL that ignores a failed sync of a frame. The fault
+// lands, the server does not stop, and the harness ends it with SIGKILL. The
+// stop check reports EL-3.
+func TestStopCheckReportsAServerThatDoesNotStopAfterAFailedSync(t *testing.T) {
+	lives := []serverLife{{load: true, small: true, disk: []DiskFault{{Op: DiskSync, File: ".wal", After: 6, Errno: syscall.EIO}}, want: "write_failed"}, {small: true}}
+	res, _, err := runServerFault(t.Context(), t.TempDir(), serverRun{seed: 5, lives: lives, defects: []string{"ignore_failed_fsync"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Stop.Killed || !slices.ContainsFunc(res.Violations, func(v Violation) bool { return v.Invariant == "EL-3" }) {
+		t.Errorf("the run kept the stop %+v and found %v, want a kill and a violation of EL-3", res.Stop, res.Violations)
+	}
+}
+
+// TestClockJumpsOfAServer makes the clock of the operating system, as a
+// server process reads it, jump forward and back through the control
+// connection, while the load runs. The leader times of the committed
+// entries do not go back (TX-7), and the checks pass.
+func TestClockJumpsOfAServer(t *testing.T) {
+	const seed = 11
+	plan := serverClockPlan(seed, newTxLoad(seed))
+	if !slices.ContainsFunc(plan, func(j clockJump) bool { return j.By > 0 && j.By <= vfs.StallLimit/2 }) || !slices.ContainsFunc(plan, func(j clockJump) bool { return j.By <= -time.Second }) {
+		t.Fatalf("the plan %+v has no jump forward within half the limit of a stall, or no jump back by a second", plan)
+	}
+	res := runServerFaultLives(t, seed, []serverLife{{load: true, small: true, clock: plan}, {small: true}})
+	if res.Scenes[SceneClockBack] == 0 {
+		t.Errorf("the run counted no scene %s", SceneClockBack)
+	}
+	wantServerRecovered(t, res)
+	if !t.Failed() {
+		t.Log("covers invariant TX-7")
+	}
+}
+
+// TestCrashPointsOfAServer records the crash scenario on a server of a
+// fixed seed, and checks a crash at each boundary of its recording. The
+// marks of the history do not go down, and stay within the recording. Each
+// crash recovers, and the checks pass.
+func TestCrashPointsOfAServer(t *testing.T) {
+	const seed = 4
+	sc, stopped, err := recordServerScenario(t.Context(), t.TempDir(), seed, nil)
+	if err != nil || len(stopped) > 0 {
+		t.Fatalf("record the scenario: %v, %v", stopped, err)
+	}
+	ops := sc.disk.Ops()
+	if len(sc.rec.marks) != len(sc.rec.history()) || !slices.IsSorted(sc.rec.marks) || sc.rec.marks[len(sc.rec.marks)-1] > len(ops) {
+		t.Errorf("the history has the marks %v, want one mark of each event, in order, at most %d", sc.rec.marks, len(ops))
+	}
+	if len(sc.commits) == 0 {
+		t.Fatal("the scenario committed no entry")
+	}
+	res, points, err := runServerCrashPoints(t.Context(), t.TempDir(), seed, 4, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range res.Violations {
+		t.Error(v)
+	}
+	// The run records the scenario again. The workers of the load can
+	// reach the server in another order, so the recording can have another
+	// length.
+	if points < len(sc.commits) {
+		t.Errorf("the run checked %d crash points, want at least one for each of the %d committed entries", points, len(sc.commits))
+	}
+}
+
+// TestCrashPointsOfAServerReportACommitWithoutFsync records the crash
+// scenario on a server with a defect of the WAL that commits each group
+// without the sync of its frame. A crash that loses what is not durable then
+// loses the entry of a batch that succeeded, and the harness reports TX-1.
+func TestCrashPointsOfAServerReportACommitWithoutFsync(t *testing.T) {
+	res, _, err := runServerCrashPoints(t.Context(), t.TempDir(), 4, 4, []string{"commit_without_fsync"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(res.Violations, func(v Violation) bool { return v.Invariant == "TX-1" }) {
+		t.Errorf("the crash points with the defect found %d violations, and none of TX-1", len(res.Violations))
+	}
+}

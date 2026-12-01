@@ -103,41 +103,18 @@ func RunServer(ctx context.Context, cfg ServerConfig) (*Result, error) {
 // runServerLives runs the lives of a run on a server in the directory dir,
 // and checks the record.
 func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) error {
-	dataDir := filepath.Join(dir, "data")
-	plan := newTxLoad(seed)
-	rec := &recorder{}
-	// The setup and the reads of the last life are the requests of one more
-	// worker, after the workers of the load.
-	driver := len(plan.workers)
-	lives := []func(addr string) error{
-		func(addr string) error {
-			if err := sendAll(ctx, addr, EntryGRPC, 0, driver, []txOp{plan.setup}, rec); err != nil {
-				return err
-			}
-			if h := rec.history(); h[len(h)-1].Type != string(OK) {
-				return fmt.Errorf("the setup batch of the load did not succeed: %s", h[len(h)-1].Error)
-			}
-			return runTxWorkers(ctx, addr, 0, plan.workers, rec)
-		},
-		func(addr string) error {
-			return sendAll(ctx, addr, EntryHTTPJSON, 1, driver, plan.finalReads(), rec)
-		},
-	}
-	for i, load := range lives {
-		stop, err := runServerLife(ctx, dir, i, dataDir, load)
-		res.History = rec.history()
-		if err != nil {
-			return err
-		}
-		res.Violations = append(res.Violations, lifeViolations(i, CheckStop(stop))...)
-		res.Stop = stop
-		if stop.Stopped {
-			// The stop check reports a server that stopped by itself. The
-			// lives after it do not run.
-			return nil
-		}
-	}
+	lives := []serverLife{{load: true, small: true}, {small: true}}
+	_, err := runServerRun(ctx, serverRun{seed: seed, lives: lives, serial: true}, dir, res)
+	return err
+}
 
+// checkServerRun reads the committed entries of the run in the directory
+// dir, whose data directory is dataDir, and checks the record of the run in
+// res. clean says that the last life of the run ended with the stop that
+// SIGTERM asks for, so that the checkpoint of that stop holds every
+// committed entry. Then checkServerRun also checks the state of that
+// checkpoint, and with serial, it runs the serial run.
+func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean, serial bool) error {
 	commits, err := readCommits(ctx, filepath.Join(dataDir, serverWALDir), filepath.Join(dir, removedWALDir), filepath.Join(dir, "readback"))
 	if err != nil {
 		return err
@@ -157,41 +134,46 @@ func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) err
 		replay.Error = commits.refused.Error()
 	}
 	res.Replays = []Replay{replay}
-	// The state of the run is the state that the server kept in its
-	// checkpoint at its last stop, which SIGTERM began: the checkpoint has
-	// every committed entry.
-	m, err := openMachine(vfs.OS{}, filepath.Join(dataDir, serverStateDir), nil)
-	if err != nil {
-		res.Violations = append(res.Violations, Violation{Check: CheckNameReplay, Invariant: "TX-1", Message: fmt.Sprintf("the state that the server kept at its stop does not open: %v", err)})
-	} else {
-		state, err := stateOf(m.Machine)
-		if err == nil {
-			res.Layers, err = m.layers()
-		}
-		if cerr := m.Close(); cerr != nil {
-			err = errors.Join(err, cerr)
-		}
+	if clean {
+		// The state of the run is the state that the server kept in its
+		// checkpoint at its last stop, which SIGTERM began: the checkpoint
+		// has every committed entry.
+		m, err := openMachine(vfs.OS{}, filepath.Join(dataDir, serverStateDir), nil)
 		if err != nil {
-			return fmt.Errorf("read the state that the server kept at its stop: %w", err)
+			res.Violations = append(res.Violations, Violation{Check: CheckNameReplay, Invariant: "TX-1", Message: fmt.Sprintf("the state that the server kept at its stop does not open: %v", err)})
+		} else {
+			state, err := stateOf(m.Machine)
+			if err == nil {
+				res.Layers, err = m.layers()
+			}
+			if cerr := m.Close(); cerr != nil {
+				err = errors.Join(err, cerr)
+			}
+			if err != nil {
+				return fmt.Errorf("read the state that the server kept at its stop: %w", err)
+			}
+			res.Live = state
+			res.Violations = append(res.Violations, CheckReplay(res.Live, res.Replays)...)
+			res.Violations = append(res.Violations, CheckState(res.Layers)...)
+			if serial {
+				sv, err := checkSerial(ctx, filepath.Join(dir, "serial"), tc, res.Layers)
+				if err != nil {
+					return err
+				}
+				res.Violations = append(res.Violations, sv...)
+			}
 		}
-		res.Live = state
-		res.Violations = append(res.Violations, CheckReplay(res.Live, res.Replays)...)
-		res.Violations = append(res.Violations, CheckState(res.Layers)...)
-		sv, err := checkSerial(ctx, filepath.Join(dir, "serial"), tc, res.Layers)
-		if err != nil {
-			return err
-		}
-		res.Violations = append(res.Violations, sv...)
 	}
 	res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
-	res.Scenes = CountScenes(res.History, res.Commits)
+	res.Scenes.Add(CountScenes(res.History, res.Commits))
 	return nil
 }
 
 // serverArgs returns the settings of a server on the data directory dataDir,
-// on a port that the operating system chooses.
+// on the address of serverHost, and on a port that the operating system
+// chooses.
 func serverArgs(dataDir string) []string {
-	return []string{"--data-dir", dataDir, "--listen", "127.0.0.1:0"}
+	return []string{"--data-dir", dataDir, "--listen", serverHost() + ":0"}
 }
 
 // runServerLife runs life i of a run in the directory dir: it starts a
@@ -206,11 +188,16 @@ func runServerLife(ctx context.Context, dir string, i int, dataDir string, load 
 		return Stop{}, fmt.Errorf("life %d: make the directory of the removed WAL segments: %w", i, err)
 	}
 	spec := serverSpec{Args: serverArgs(dataDir), KeepWAL: keep, SmallThresholds: true}
-	p, err := startServer(ctx, dir, fmt.Sprintf("life-%d.spec.json", i), spec)
+	p, err := startServer(ctx, dir, fmt.Sprintf("life-%d.spec.json", i), spec, nil)
 	if err != nil {
 		return Stop{}, fmt.Errorf("life %d: %w", i, err)
 	}
-	loadErr := load(p.addr)
+	// A server that stopped before it served has no address, and the stop
+	// check reports it.
+	var loadErr error
+	if p.addr != "" {
+		loadErr = load(p.addr)
+	}
 	stop, err := endServer(p, dir, i, syscall.SIGTERM)
 	if err = errors.Join(loadErr, err); err != nil {
 		return Stop{}, fmt.Errorf("life %d: %w", i, err)
