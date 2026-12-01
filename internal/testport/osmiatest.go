@@ -344,6 +344,9 @@ type request struct {
 	// Set and Advance are the time and the duration of the clock request.
 	Set     string `json:"set"`
 	Advance string `json:"advance"`
+	// Count is the number of the goroutines that the stalled request waits
+	// for. With no count, it waits for one.
+	Count int `json:"count"`
 }
 
 // response is the answer to one request.
@@ -407,10 +410,13 @@ func handle(b []byte, resume func()) response {
 		if req.Kind == Clock && req.Name == osClockName {
 			return response{Error: clockByRequest}
 		}
+		if req.Count < 0 {
+			return response{Error: fmt.Sprintf("the stalled request has the count %d; the count is at least 1", req.Count)}
+		}
 		p := faultPoint{req.Kind, req.Name}
 		mu.Lock()
 		defer mu.Unlock()
-		for stalled[p] == 0 {
+		for stalled[p] < max(1, req.Count) {
 			changed.Wait()
 		}
 		n := uint64(stalled[p])

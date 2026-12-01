@@ -10,24 +10,39 @@ import (
 	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
-// begin counts a transaction or a query that starts. It fails with
-// LEADER_UNAVAILABLE after Drain began. The caller calls end when the
+// maxInProgress is the limit of the transactions and the queries in
+// progress, for the whole instance. One is in progress from begin to end.
+const maxInProgress = 1000
+
+// begin counts a transaction or a query of the kind kind that starts. It
+// fails with LEADER_UNAVAILABLE after Drain began, and with SERVER_BUSY when
+// maxInProgress transactions and queries are in progress. A begin that
+// fails counts nothing. The caller calls end with the same kind when the
 // transaction or the query ends.
-func (l *Leader) begin() error {
+func (l *Leader) begin(kind string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.draining {
 		return dberr.New(reasons.LeaderUnavailable, "the server is stopping, and starts no new transaction or query")
 	}
+	if l.active >= maxInProgress {
+		return dberr.New(reasons.ServerBusy, fmt.Sprintf("the server did not run the request, because %d transactions and queries are in progress, at the limit of %d", l.active, maxInProgress),
+			dberr.Field(reasons.MetadataLimit, "transactions_in_progress"))
+	}
 	l.active++
+	l.kinds[kind]++
+	l.metrics.InProgress(kind, l.kinds[kind])
 	return nil
 }
 
-// end counts the end of a transaction or a query that begin counted.
-func (l *Leader) end() {
+// end counts the end of a transaction or a query of the kind kind that
+// begin counted.
+func (l *Leader) end(kind string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.active--
+	l.kinds[kind]--
+	l.metrics.InProgress(kind, l.kinds[kind])
 	if l.active == 0 && l.idle != nil {
 		close(l.idle)
 		l.idle = nil

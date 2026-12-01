@@ -449,8 +449,8 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 // returns when the transaction ends.
 func TestDrainWaitsForTheTransactionsInProgress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		l := &Leader{}
-		if err := l.begin(); err != nil {
+		l := idleLeader()
+		if err := l.begin(kindBatch); err != nil {
 			t.Fatal(err)
 		}
 		drained := make(chan error, 1)
@@ -459,8 +459,8 @@ func TestDrainWaitsForTheTransactionsInProgress(t *testing.T) {
 		if len(drained) != 0 {
 			t.Fatal("Drain returned while a transaction is in progress")
 		}
-		wantReason(t, "begin while Drain waits", l.begin(), reasons.LeaderUnavailable)
-		l.end()
+		wantReason(t, "begin while Drain waits", l.begin(kindBatch), reasons.LeaderUnavailable)
+		l.end(kindBatch)
 		if err := <-drained; err != nil {
 			t.Errorf("Drain = %v after the transaction ended, want nil", err)
 		}
@@ -473,8 +473,8 @@ func TestDrainWaitsForTheTransactionsInProgress(t *testing.T) {
 // TestDrainFailsWhenItsContextEnds drains while a transaction is in
 // progress, with a context that has ended.
 func TestDrainFailsWhenItsContextEnds(t *testing.T) {
-	l := &Leader{}
-	if err := l.begin(); err != nil {
+	l := idleLeader()
+	if err := l.begin(kindBatch); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -482,7 +482,7 @@ func TestDrainFailsWhenItsContextEnds(t *testing.T) {
 	if err := l.Drain(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("Drain = %v, want the end of its context", err)
 	}
-	l.end()
+	l.end(kindBatch)
 }
 
 // TestADrainedLeaderRefusesBatchesAndQueries drains a leader, and sends a

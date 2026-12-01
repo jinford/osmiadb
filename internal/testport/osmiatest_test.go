@@ -309,6 +309,7 @@ func TestBadRequestsGetAnError(t *testing.T) {
 		`{"op":"stalled","kind":"clock"}`,
 		`{"op":"stalled","kind":"clock","name":"sloow"}`,
 		`{"op":"stalled","kind":"disk","name":"slow"}`,
+		`{"op":"stalled","kind":"clock","name":"slow","count":-1}`,
 		`{"op":"clock","set":"2100-01-01T00:00:00Z"}`,
 		`{"op":"clock","name":"os_clcok","set":"2100-01-01T00:00:00Z"}`,
 		`{"op":"clock","name":"slow","set":"2100-01-01T00:00:00Z"}`,
@@ -535,7 +536,8 @@ func TestStallWaitsWhileTheFaultIsOn(t *testing.T) {
 }
 
 // The stalled request answers when a goroutine stalls at the point of its
-// fault, with the number of the goroutines that stall there.
+// fault, with the number of the goroutines that stall there. With a count,
+// it answers when that number of goroutines stall there.
 func TestStalledAnswersWhenAGoroutineStalls(t *testing.T) {
 	keepState(t)
 	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault})
@@ -596,12 +598,21 @@ func TestStalledAnswersWhenAGoroutineStalls(t *testing.T) {
 		if a := answer(); a != `{"count":2}`+"\n" {
 			t.Fatalf("the answer to the stalled request with two stalls is %q, want {\"count\":2}", a)
 		}
+		send(`{"op":"stalled","kind":"disk","name":"open","count":3}`)
+		if a := answer(); a != "" {
+			t.Fatalf("the stalled request with the count 3 got the answer %q while two goroutines stalled", a)
+		}
+		third := stall()
+		if a := answer(); a != `{"count":3}`+"\n" {
+			t.Fatalf("the answer to the stalled request with the count 3 after a third stall is %q, want {\"count\":3}", a)
+		}
 		send(`{"op":"fault","kind":"disk","name":"open","on":false}`)
 		if a := answer(); a != "{}\n" {
 			t.Fatalf("the answer to the fault request is %q, want {}", a)
 		}
 		<-first
 		<-second
+		<-third
 		if err := test.Close(); err != nil {
 			t.Fatalf("close the connection: %v", err)
 		}
