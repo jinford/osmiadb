@@ -55,15 +55,13 @@ import (
 //     into these tables at the same time, and two batches can create one of
 //     them at the same time.
 //
-// A batch with a marker writes to the tables of txLoad.dropped only with
-// INSERT, and reads only the tables of txLoad.tables. The server commits a
-// batch that read a table and wrote no row of it also after a drop of the
-// table that came after the snapshot of the batch. The run of the batches one
-// at a time in the commit order then fails at the read, and the checks of
-// TX-3 report it. A batch that inserts rows into a dropped table fails with
-// OBJECT_NOT_FOUND, so it does not commit after the drop. A batch without a
-// marker has no entry and no place in the commit order, so it reads any
-// table, as a Query does.
+// A batch with a marker reads any table, and writes to the tables of
+// txLoad.dropped only with INSERT. A drop of a table conflicts with each
+// batch that read the table and writes, so such a batch does not commit
+// after a drop of the table that came after its snapshot: the run of the
+// batches one at a time in the commit order would fail at the read. A batch
+// that inserts rows into a dropped table fails with OBJECT_NOT_FOUND, so it
+// does not commit after the drop either.
 
 // markerTable is the table that holds the marker of each batch that writes.
 const markerTable = "marker"
@@ -202,9 +200,9 @@ func (p *planner) next(rng *rand.Rand, created int) txOp {
 		if rng.IntN(4) == 0 {
 			return batch(p.reads(rng, p.all()))
 		}
-		return batch(p.marked(p.reads(rng, p.tables)))
+		return batch(p.marked(p.reads(rng, p.all())))
 	case k < 72:
-		return batch(p.marked(append(p.reads(rng, p.tables), p.writes(rng)...)))
+		return batch(p.marked(append(p.reads(rng, p.all()), p.writes(rng)...)))
 	case k < 86:
 		return txOp{method: MethodQuery, steps: []Step{p.read(rng, p.all())}}
 	case k < 94:
