@@ -166,6 +166,7 @@
 | `osmia_tx_conflicts_total` | counter | `kind` | The number of detected conflicts. Conflicts of batches that the server retried are also counted | leader |
 | `osmia_tx_commit_duration_seconds` | histogram | — | The time from the request to commit until the commit is final | leader |
 | `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
+| `osmia_snapshot_oldest_age_seconds` | gauge | — | The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live | leader |
 | `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |
 | `osmia_table_rows` | gauge | `schema_name`, `table_name` | The number of rows (approximate) | leader |
 | `osmia_table_size_bytes` | gauge | `schema_name`, `table_name` | The size of the table and its indexes | leader |
@@ -194,6 +195,7 @@
 | `osmia_consumer_redriven_events_total` | counter | `schema_name`, `consumer_name` | The number of redriven events | leader |
 | `osmia_consumer_paused` | gauge | `schema_name`, `consumer_name` | 1 if the Consumer is paused, otherwise 0 | leader |
 | `osmia_memory_limit_bytes` | gauge | — | The memory limit of the Go runtime of the server | all |
+| `osmia_checkpoint_pending_wal_bytes` | gauge | — | The size of the entries that the node applied after its last checkpoint. 0 after each checkpoint | all |
 | `osmia_auth_failures_total` | counter | `cause` | The number of failed authentications. `cause` is a cause of the list of the causes of a failed authentication | all |
 | `osmia_tls_certificate_expiry_timestamp_seconds` | gauge | `certificate` | The time when the certificate in use expires, in seconds since the Unix epoch | all |
 | `process_start_time_seconds` | gauge | — | The time when the process started, in seconds since the Unix epoch | all |
