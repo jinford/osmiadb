@@ -65,8 +65,8 @@ func TestLinkIntoKeepsASegmentThatAKilledProcessKept(t *testing.T) {
 func TestTraceTellsWhereAKillLanded(t *testing.T) {
 	frame := traceLine{Op: traceWrite, File: "1.wal", Off: 64, Len: 10}
 	for _, tc := range []struct {
-		name                     string
-		trace                    []traceLine
+		name                    string
+		trace                   []traceLine
 		groupCommit, checkpoint bool
 	}{
 		{"at the sync of a frame", []traceLine{frame, {Op: traceKill, File: "1.wal"}}, true, false},
@@ -84,11 +84,11 @@ func TestTraceTellsWhereAKillLanded(t *testing.T) {
 	}
 }
 
-// runServerFaultLives runs lives on a server with the seed, and fails the
-// test on an error of the harness and on each violation.
-func runServerFaultLives(t *testing.T, seed Seed, lives []serverLife, defects ...string) *Result {
+// runServerFaultLives runs the lives of run on a server, and fails the test
+// on an error of the harness and on each violation.
+func runServerFaultLives(t *testing.T, run serverRun) *Result {
 	t.Helper()
-	res, injected, err := runServerFault(t.Context(), t.TempDir(), serverRun{seed: seed, lives: lives, defects: defects})
+	res, injected, err := runServerFault(t.Context(), t.TempDir(), run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,8 +137,13 @@ type killCase struct {
 	// scene is the scene of the kill, or "".
 	scene string
 	// fillers says that the life sends batches after the workers of the
-	// load, until the kill lands.
+	// load, until the kill lands. The test does not check it for a kill at
+	// a time, which lands before or after the workers end, as fast as the
+	// machine runs the load.
 	fillers bool
+	// lateExit makes the life see the exit of the server only when it waits
+	// for it, after the workers end on the errors of the kill.
+	lateExit bool
 }
 
 // testKills runs each kill of cases on a server with the seed, and starts
@@ -147,14 +152,14 @@ func testKills(t *testing.T, seed Seed, cases []killCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			k := tc.kill
-			res := runServerFaultLives(t, seed, []serverLife{{load: true, small: true, kill: &k}, {small: true}})
+			res := runServerFaultLives(t, serverRun{seed: seed, lives: []serverLife{{load: true, small: true, kill: &k}, {small: true}}, lateExit: tc.lateExit})
 			if res.Killed != 1 {
 				t.Errorf("a kill ended %d lives, want 1", res.Killed)
 			}
 			if tc.scene != "" && res.Scenes[tc.scene] != 1 {
 				t.Errorf("the run counted the scene %s %d times, want 1", tc.scene, res.Scenes[tc.scene])
 			}
-			if n := fillers(t, res); (n > 0) != tc.fillers {
+			if n := fillers(t, res); k.After == 0 && (n > 0) != tc.fillers {
 				t.Errorf("the life sent %d batches after the workers of the load, want some: %t", n, tc.fillers)
 			}
 			wantServerRecovered(t, res)
@@ -165,12 +170,16 @@ func testKills(t *testing.T, seed Seed, cases []killCase) {
 // TestKillsOfAServer kills a server process in each way of each build, and
 // starts it again on its data directory. The kill at the sync of a WAL frame
 // lands in the middle of a commit. A kill at a frame that the load does not
-// reach lands after more batches.
+// reach lands after more batches. A kill in the load needs no more batches,
+// also when the harness sees the exit of the process only after the workers
+// end.
 func TestKillsOfAServer(t *testing.T) {
 	testKills(t, 20261201, []killCase{
 		{name: "at a time", kill: serverKill{After: serverKillWindow / 2}},
 		{name: "at an event of the history", kill: serverKill{Events: 40}},
+		{name: "at an event of the history, with the exit seen late", kill: serverKill{Events: 40}, lateExit: true},
 		{name: "at the sync of a WAL frame", kill: serverKill{FrameSync: 8}, scene: SceneKillInGroupCommit},
+		{name: "at the sync of a WAL frame, with the exit seen late", kill: serverKill{FrameSync: 8}, scene: SceneKillInGroupCommit, lateExit: true},
 		{name: "at the sync of a WAL frame after the load", kill: serverKill{FrameSync: 150}, scene: SceneKillInGroupCommit, fillers: true},
 	})
 }
@@ -181,7 +190,7 @@ func TestKillsOfAServer(t *testing.T) {
 // changed back, the server starts, and the checks pass.
 func TestStopCheckOnAChangedBitOfAFrameOfAServer(t *testing.T) {
 	for _, last := range []bool{false, true} {
-		res := runServerFaultLives(t, 3, planServerFlip(3, last))
+		res := runServerFaultLives(t, serverRun{seed: 3, lives: planServerFlip(3, last)})
 		if res.Stop.Want != "data_corrupted" || !res.Stop.Stopped {
 			t.Errorf("last %t: the run kept the stop %+v, want a stop with data_corrupted", last, res.Stop)
 		}
