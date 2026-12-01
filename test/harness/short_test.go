@@ -44,10 +44,10 @@ func shortRunSeeds(t *testing.T) []harness.Seed {
 }
 
 // TestShortRun is the short run: the load of every fixed seed and of one new
-// seed, on every Log Layer, and the faults of the short size with each of
-// these seeds. It passes when the checkers find no violation, when the run
-// injects each fault of the size, and when each scene of the faults of the
-// size happens.
+// seed, on every Log Layer and on a server through its public entries, and
+// the faults of the short size with each of these seeds. It passes when the
+// checkers find no violation, when the run injects each fault of the size,
+// and when each scene of the faults of the size happens.
 func TestShortRun(t *testing.T) {
 	seeds := shortRunSeeds(t)
 	total := harness.Scenes{}
@@ -60,15 +60,19 @@ func TestShortRun(t *testing.T) {
 				}
 				t.Logf("%d events, %d commits, state at %s, scenes %v", len(res.History), len(res.Commits), res.Live, res.Scenes)
 				total.Add(res.Scenes)
-				if len(res.Violations) == 0 {
-					return
-				}
-				for _, v := range res.Violations {
-					t.Error(v)
-				}
-				t.Errorf("the run of the seed %s found %d violations, and is kept in %s; after the fix, add the seed to the fixed seeds", seed, len(res.Violations), res.Kept)
+				reportViolations(t, res)
 			})
 		}
+	}
+	for _, seed := range seeds {
+		t.Run(harness.ServerLogLayer+"/seed="+seed.String(), func(t *testing.T) {
+			res, err := harness.RunServer(t.Context(), harness.ServerConfig{Seed: seed, Root: keepRoot()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%d events, %d commits, state at %s, scenes %v", len(res.History), len(res.Commits), res.Live, res.Scenes)
+			reportViolations(t, res)
+		})
 	}
 	size := harness.ShortSize()
 	faults := harness.Scenes{}
@@ -86,6 +90,18 @@ func TestShortRun(t *testing.T) {
 	t.Logf("scenes of the faults of the short run, with the size %+v: %v", size, faults)
 	t.Logf("faults that the short run injected: %v", injected)
 	checkFaults(t, size, len(seeds), injected, faults)
+}
+
+// reportViolations fails the test on each violation that the run res found.
+func reportViolations(t *testing.T, res *harness.Result) {
+	t.Helper()
+	if len(res.Violations) == 0 {
+		return
+	}
+	for _, v := range res.Violations {
+		t.Error(v)
+	}
+	t.Errorf("the run of the seed %s found %d violations, and is kept in %s; after the fix, add the seed to the fixed seeds", res.Seed, len(res.Violations), res.Kept)
 }
 
 // runFaults runs the faults of size with the seed, and fails the test on

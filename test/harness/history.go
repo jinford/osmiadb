@@ -17,13 +17,20 @@ type Outcome string
 
 const (
 	// OK says that Append gave the entry an LSN, and that WaitCommitted
-	// reported the commit. The effects of the entry must stay.
+	// reported the commit. The effects of the entry must stay. For a request
+	// to a server, it says that the server answered with a response. The
+	// effects of the request must stay.
 	OK Outcome = "ok"
 	// Fail says that Append returned an error. The entry got no LSN, and the
 	// Log Layer never commits it. The effects of the entry must not appear.
+	// For a request to a server, it says that the server answered with an
+	// error that says that the request did not run. The effects of the
+	// request must not appear.
 	Fail Outcome = "fail"
 	// Unknown says that the worker does not know whether the entry is
 	// committed. The effects of the entry appear all together, or not at all.
+	// For a request to a server, it says that the worker does not know
+	// whether the request ran.
 	Unknown Outcome = "unknown"
 )
 
@@ -43,12 +50,22 @@ type Event struct {
 	Worker int `json:"worker"`
 	// Type is "invoke" for the start, and the Outcome for the end.
 	Type string `json:"type"`
-	// Entry is the entry that the operation sent to the Log Layer. Only the
-	// start has it.
-	Entry *EntryRecord `json:"entry,omitempty"`
+	// Entry is the entry that the operation sent to the Log Layer, and
+	// Request is the request that the operation sent to a server. Only the
+	// start has one of them.
+	Entry   *EntryRecord `json:"entry,omitempty"`
+	Request *Request     `json:"request,omitempty"`
 	// LSN is the LSN that Append gave the entry. It is 0 when Append gave
 	// none.
 	LSN statemachine.LSN `json:"lsn,omitzero"`
+	// Response is the answer of the server to a request whose outcome is
+	// OK. Only the end has it.
+	Response *Response `json:"response,omitempty"`
+	// Code and Reason are the code and the reason of the error that ended a
+	// request, such as "already_exists" and "UNIQUE_VIOLATION". Reason is
+	// "" when the error has no reason.
+	Code   string `json:"code,omitempty"`
+	Reason string `json:"reason,omitempty"`
 	// Error is the error that ended the operation, or why its outcome is
 	// unknown.
 	Error string `json:"error,omitempty"`
@@ -142,14 +159,26 @@ func (r *EntryRecord) entry() (statemachine.Entry, error) {
 type Op struct {
 	ID     int
 	Worker int
-	// Entry is the entry that the operation sent to the Log Layer.
-	Entry   statemachine.Entry
+	// Entry is the entry that the operation sent to the Log Layer. It is
+	// empty for an operation that sent a request to a server.
+	Entry statemachine.Entry
+	// Request is the request that the operation sent to a server, or nil
+	// for an operation that sent an entry.
+	Request *Request
 	Outcome Outcome
 	// LSN is the LSN that Append gave the entry, or 0 when it gave none.
 	LSN statemachine.LSN
+	// Response is the answer of the server to a request whose outcome is
+	// OK. Code and Reason are the code and the reason of the error that
+	// ended a request.
+	Response     *Response
+	Code, Reason string
 	// Error is the error that ended the operation, or why its outcome is
 	// unknown.
 	Error string
+	// Invoked and Ended are the indexes in the history of the start and of
+	// the end of the operation. Ended is -1 when the history has no end.
+	Invoked, Ended int
 }
 
 // errNoEnd is the reason for the unknown outcome of an operation that has
@@ -171,14 +200,18 @@ func Ops(h []Event) ([]Op, error) {
 			if ev.Op != len(ops) {
 				return nil, fmt.Errorf("event %d starts operation %d, and the next operation to start is %d", i, ev.Op, len(ops))
 			}
-			if ev.Entry == nil {
-				return nil, fmt.Errorf("event %d starts operation %d, and has no entry", i, ev.Op)
+			op := Op{ID: ev.Op, Worker: ev.Worker, Request: ev.Request, Outcome: Unknown, Error: errNoEnd, Invoked: i, Ended: -1}
+			switch {
+			case (ev.Entry == nil) == (ev.Request == nil):
+				return nil, fmt.Errorf("event %d starts operation %d, and has not exactly one of an entry and a request", i, ev.Op)
+			case ev.Entry != nil:
+				e, err := ev.Entry.entry()
+				if err != nil {
+					return nil, fmt.Errorf("event %d starts operation %d: %w", i, ev.Op, err)
+				}
+				op.Entry = e
 			}
-			e, err := ev.Entry.entry()
-			if err != nil {
-				return nil, fmt.Errorf("event %d starts operation %d: %w", i, ev.Op, err)
-			}
-			ops = append(ops, Op{ID: ev.Op, Worker: ev.Worker, Entry: e, Outcome: Unknown, Error: errNoEnd})
+			ops = append(ops, op)
 			continue
 		}
 		switch o := Outcome(ev.Type); o {
@@ -195,6 +228,7 @@ func Ops(h []Event) ([]Op, error) {
 			ended[ev.Op] = true
 			op := &ops[ev.Op]
 			op.Outcome, op.LSN, op.Error = o, ev.LSN, ev.Error
+			op.Response, op.Code, op.Reason, op.Ended = ev.Response, ev.Code, ev.Reason, i
 		default:
 			return nil, fmt.Errorf("event %d has the type %q; the types are invoke, ok, fail, and unknown", i, ev.Type)
 		}
@@ -298,6 +332,33 @@ func (r *recorder) start(worker int, e statemachine.Entry) (int, error) {
 		return 0, r.sinkErr
 	}
 	return op, nil
+}
+
+// request records the start of an operation of worker that sends req to a
+// server, and returns the number of the operation.
+func (r *recorder) request(worker int, req *Request) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	op := r.ops
+	r.ops++
+	r.add(Event{Op: op, Worker: worker, Type: typeInvoke, Request: req})
+	if r.sinkErr != nil {
+		return 0, r.sinkErr
+	}
+	return op, nil
+}
+
+// answer records the end of the operation op of worker, which sent a
+// request: the response of an operation whose outcome is OK, or the error
+// with its code and its reason.
+func (r *recorder) answer(op, worker int, o Outcome, res *Response, code, reason string, err error) {
+	ev := Event{Op: op, Worker: worker, Type: string(o), Response: res, Code: code, Reason: reason}
+	if err != nil {
+		ev.Error = err.Error()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.add(ev)
 }
 
 // end records the end of the operation op of worker. An error of the sink
