@@ -145,3 +145,43 @@ func TestRunFaultsReportsALeaderTimeThatGoesBack(t *testing.T) {
 func TestRunFaultsReportsAnIgnoredFailedFsync(t *testing.T) {
 	runDefect(t, "ignore_failed_fsync", "EL-3", harness.Size{WriteFailures: 80})
 }
+
+// The defects of the batches run clock jumps. Of each two runs, one jumps
+// the clock of a run in the process, which runs no batch, and one jumps the
+// clock of a server. A run on a server runs the whole load in its first
+// life, and SIGTERM stops it. A second life reads every table. The checks
+// then read the history, the entries, and the state at the stop of the
+// second life. A defect breaks its invariant in a run on a server only when
+// the load meets it, so each size gives its defect more than ten runs that
+// meet it on average, and a chance under one in a million that no run meets
+// it.
+
+// TestRunFaultsReportsACommitWithoutAConflictCheck runs clock jumps with a
+// defect of the commit of a batch: the leader checks no conflict on the rows
+// that a transaction read. Two batches that read and write the same hot row
+// at the same time then both commit, and the later one writes a value that
+// its statements do not give on the state before its entry. The history
+// check reports TX-3. About one run on a server in three meets the defect.
+func TestRunFaultsReportsACommitWithoutAConflictCheck(t *testing.T) {
+	runDefect(t, "commit_without_conflict_check", "TX-3", harness.Size{ClockJumps: 80})
+}
+
+// TestRunFaultsReportsASnapshotThatMissesTheLastCommit runs clock jumps with
+// a defect of the snapshots: a batch that does not run alone, or a query,
+// can read the view of the state of the snapshot before it, which can miss
+// the last commit. A request that starts after a batch committed then can
+// read the state without the batch. The history check reports TX-4. About
+// one run on a server in four meets the defect.
+func TestRunFaultsReportsASnapshotThatMissesTheLastCommit(t *testing.T) {
+	runDefect(t, "snapshot_misses_last_commit", "TX-4", harness.Size{ClockJumps: 140})
+}
+
+// TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull runs clock jumps
+// with a defect of the writes of rows: a statement writes NULL into a column
+// that does not allow NULL. The load sets the amount of a hot row to NULL,
+// and the server then commits it. The state check reports TX-5 for the
+// entry and for the row in the state. A later read of the row fails with
+// INTERNAL. About two runs on a server in three meet the defect.
+func TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
+	runDefect(t, "null_in_not_null_column", "TX-5", harness.Size{ClockJumps: 40})
+}

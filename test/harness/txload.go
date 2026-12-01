@@ -31,7 +31,11 @@ import (
 //
 // The data of the load is in the tables of txLoad.tables and txLoad.dropped,
 // which all have the columns of dataColumns. Most writes are on a few hot
-// keys, which the workers contend for. The load sends these requests:
+// keys, which the workers contend for. In a contended load, which the seed
+// chooses, more workers write one hot key of the first table, so that some
+// batches conflict in each of their runs at the same time as the others,
+// and the server runs them alone or fails them with TX_CONFLICT. The load
+// sends these requests:
 //
 //   - a batch that writes rows: it inserts rows, at hot keys and at keys of
 //     the batch alone; or it moves an amount of n from one row to another;
@@ -91,6 +95,14 @@ const uniqueKeys = 1 << 20
 // rowsPerBatch is the most rows that one batch inserts.
 const rowsPerBatch = 4
 
+// In about one load in contendedOneIn, which the seed chooses, the load has
+// contendedWorkers workers, and its batches write the one hot key of the
+// first table.
+const (
+	contendedOneIn   = 4
+	contendedWorkers = 16
+)
+
 // txLoad is the load of a run on a server. The seed decides it.
 type txLoad struct {
 	// tables are the names of the tables of the data that no batch drops.
@@ -125,7 +137,9 @@ type txOp struct {
 type planner struct {
 	tables, dropped []string
 	// hot is the number of the hot keys.
-	hot     int
+	hot int
+	// contended says that the batches write the hot keys of one table.
+	contended bool
 	markers int64
 }
 
@@ -137,6 +151,11 @@ func newTxLoad(seed Seed) txLoad {
 	workers := 2 + shape.IntN(5)
 	opsPerWorker := 10 + shape.IntN(31)
 	p := &planner{hot: 2 + shape.IntN(4)}
+	if seed.Rand(streamContention).IntN(contendedOneIn) == 0 {
+		// Many workers write one hot row, so that some batches conflict in
+		// each of their runs at the same time as the others.
+		p.hot, p.contended, workers = 1, true, contendedWorkers
+	}
 	for i := range tables {
 		p.tables = append(p.tables, fmt.Sprintf("t%d", i))
 	}
@@ -237,8 +256,14 @@ func (p *planner) dropOrCreate(rng *rand.Rand) []Step {
 	return []Step{dropData(name, true), {SQL: createData(name, false)}, p.insert(rng, name, 0)}
 }
 
-// table returns a table of the data that no batch drops.
-func (p *planner) table(rng *rand.Rand) string { return p.tables[rng.IntN(len(p.tables))] }
+// table returns a table of the data that no batch drops. In a contended
+// load, it is the first table, which the setup creates.
+func (p *planner) table(rng *rand.Rand) string {
+	if p.contended {
+		return p.tables[0]
+	}
+	return p.tables[rng.IntN(len(p.tables))]
+}
 
 // all returns every table of the data.
 func (p *planner) all() []string { return slices.Concat(p.tables, p.dropped) }

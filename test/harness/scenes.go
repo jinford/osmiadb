@@ -1,6 +1,10 @@
 package harness
 
 import (
+	"slices"
+	"strings"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
@@ -52,6 +56,51 @@ const (
 	// removal of a WAL segment after the snapshot.
 	SceneKillInCheckpoint = "kill_in_checkpoint"
 )
+
+// The scenes of the load of batches on a server. The harness counts them
+// from the history, from the trace of the disk of the server, and from the
+// scenes of the test-only build that a server process writes when it ends
+// without a kill (batchScenes).
+const (
+	// SceneKillInCommit is a kill of a server with SIGKILL after the WAL
+	// wrote a frame of the entries of transactions, and before the sync of
+	// the frame returned.
+	SceneKillInCommit = "kill_in_commit"
+	// SceneSharedSync is a sync of the WAL of a server that makes a frame
+	// with the entries of two or more transactions durable.
+	SceneSharedSync = "transactions_in_one_fsync"
+	// SceneRetried is a batch that the server runs again at the same time
+	// as the other batches, because its run before conflicted. It is a
+	// scene of the test-only build.
+	SceneRetried = "batch_retried"
+	// SceneSerialized is a batch that the server runs alone, because it
+	// conflicted in each of its runs at the same time as the other batches.
+	// It is a scene of the test-only build.
+	SceneSerialized = "batch_serialized"
+	// SceneTxConflict is a batch that ended with TX_CONFLICT.
+	SceneTxConflict = "batch_tx_conflict"
+	// SceneBatchUnknown is a batch whose outcome is unknown.
+	SceneBatchUnknown = "batch_outcome_unknown"
+	// SceneDDLAndDML is a batch with CREATE TABLE or DROP TABLE that
+	// overlaps a batch of another worker that writes rows of a table of the
+	// data: each starts before the other ends.
+	SceneDDLAndDML = "ddl_and_dml_overlap"
+	// SceneCreatesOfOneName is a batch with CREATE TABLE that overlaps a
+	// batch of another worker with CREATE TABLE of the same name.
+	SceneCreatesOfOneName = "creates_of_one_name_overlap"
+)
+
+// batchScenes are the scenes of the test-only build that a server process
+// counts, and writes when it ends without a kill.
+var batchScenes = []string{SceneRetried, SceneSerialized}
+
+// TxSceneNames are the names of the scenes of the load of batches on a
+// server. A run of many faults on servers reaches each of them: a single
+// run reaches only some of them.
+var TxSceneNames = []string{
+	SceneKillInCommit, SceneSharedSync, SceneRetried, SceneSerialized, SceneTxConflict,
+	SceneBatchUnknown, SceneKillInCheckpoint, SceneDDLAndDML, SceneCreatesOfOneName,
+}
 
 // SceneNames are the names of the scenes that CountScenes counts.
 var SceneNames = []string{SceneTableAndStream, SceneOverlap, SceneUnknown, SceneFail, SceneSameLeaderTime}
@@ -141,4 +190,85 @@ func CountScenes(h []Event, commits []Commit) Scenes {
 		prev = &e
 	}
 	return s
+}
+
+// countTxScenes counts the scenes of the batches of ops, the operations of a
+// run on a server whose history has events events. An operation that has no
+// end overlaps each later operation of its life.
+func countTxScenes(ops []Op, events int) Scenes {
+	s := Scenes{SceneTxConflict: 0, SceneBatchUnknown: 0, SceneDDLAndDML: 0, SceneCreatesOfOneName: 0}
+	type batch struct {
+		op        Op
+		end       int
+		ddl, rows bool
+		creates   []string
+	}
+	var batches []batch
+	for _, op := range ops {
+		if op.Request == nil || op.Request.Method != MethodExecuteTx {
+			continue
+		}
+		switch {
+		case op.Outcome == Unknown:
+			s[SceneBatchUnknown]++
+		case op.Reason == reasons.TxConflict.Reason():
+			s[SceneTxConflict]++
+		}
+		b := batch{op: op, end: op.Ended}
+		if b.end < 0 {
+			b.end = events
+		}
+		for _, step := range op.Request.Steps {
+			switch {
+			case strings.HasPrefix(step.SQL, "CREATE TABLE "):
+				b.ddl = true
+				if name := createdTable(step.SQL); name != "" {
+					b.creates = append(b.creates, name)
+				}
+			case strings.HasPrefix(step.SQL, "DROP TABLE "):
+				b.ddl = true
+			case strings.HasPrefix(step.SQL, "INSERT INTO "+markerTable+" "):
+			case strings.HasPrefix(step.SQL, "INSERT INTO "), strings.HasPrefix(step.SQL, "UPDATE "), strings.HasPrefix(step.SQL, "DELETE FROM "):
+				b.rows = true
+			}
+		}
+		if b.ddl || b.rows {
+			batches = append(batches, b)
+		}
+	}
+	for i, a := range batches {
+		if !a.ddl {
+			continue
+		}
+		var rows, create bool
+		for j, b := range batches {
+			if i == j || a.op.Worker == b.op.Worker || a.op.Request.Life != b.op.Request.Life || a.op.Invoked > b.end || b.op.Invoked > a.end {
+				continue
+			}
+			rows = rows || b.rows
+			for _, name := range a.creates {
+				create = create || slices.Contains(b.creates, name)
+			}
+		}
+		if rows {
+			s[SceneDDLAndDML]++
+		}
+		if create {
+			s[SceneCreatesOfOneName]++
+		}
+	}
+	return s
+}
+
+// createdTable returns the name of the table that the statement CREATE TABLE
+// sql creates, or "" when sql is not such a statement of the load.
+func createdTable(sql string) string {
+	f := strings.Fields(strings.TrimPrefix(sql, "CREATE TABLE "))
+	if len(f) >= 4 && f[0] == "IF" && f[1] == "NOT" && f[2] == "EXISTS" {
+		return f[3]
+	}
+	if len(f) >= 1 {
+		return f[0]
+	}
+	return ""
 }

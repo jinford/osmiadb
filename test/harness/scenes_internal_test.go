@@ -1,0 +1,135 @@
+package harness
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestTraceTellsAKillInACommitAndASharedSync checks the scenes of the WAL of
+// a server from a trace: a kill after the write of a frame of entries of
+// transactions and before its sync, and a sync that makes a frame with two or
+// more entries durable. The frame of the entry at LSN 1 starts the catalog,
+// before the server serves, so a kill at its sync is not in a commit.
+func TestTraceTellsAKillInACommitAndASharedSync(t *testing.T) {
+	start := traceLine{Op: traceWrite, File: "1.wal", Off: 64, Len: 10, First: 1, Entries: 1}
+	one := traceLine{Op: traceWrite, File: "1.wal", Off: 74, Len: 10, First: 2, Entries: 1}
+	two := traceLine{Op: traceWrite, File: "1.wal", Off: 84, Len: 20, First: 3, Entries: 2}
+	sync := traceLine{Op: traceSync, File: "1.wal"}
+	kill := traceLine{Op: traceKill, File: "1.wal"}
+	for _, tc := range []struct {
+		name   string
+		trace  []traceLine
+		commit bool
+		shared int
+	}{
+		{"a kill at the sync of the frame that starts the catalog", []traceLine{start, kill}, false, 0},
+		{"a kill at the sync of a frame of one transaction", []traceLine{start, sync, one, kill}, true, 0},
+		{"a kill at the sync of a frame of two transactions", []traceLine{start, sync, one, sync, two, kill}, true, 0},
+		{"a kill after the sync of a frame of two transactions", []traceLine{start, sync, two, sync, kill}, false, 1},
+		{"two syncs of frames of two transactions", []traceLine{start, sync, two, sync, one, sync, two, sync}, false, 2},
+		{"a sync of a segment with no frame", []traceLine{sync, {Op: traceWrite, File: "2.wal", Len: 32}, sync}, false, 0},
+	} {
+		if got := killedInCommit(tc.trace); got != tc.commit {
+			t.Errorf("%s: killedInCommit = %t, want %t", tc.name, got, tc.commit)
+		}
+		if got := sharedSyncs(tc.trace); got != tc.shared {
+			t.Errorf("%s: sharedSyncs = %d, want %d", tc.name, got, tc.shared)
+		}
+	}
+}
+
+// txOpOf returns a batch of worker w in the life life with the statements
+// sqls, which starts at the event invoked and ends at the event ended, -1
+// for none, with the outcome o and the reason reason.
+func txOpOf(w, life, invoked, ended int, o Outcome, reason string, sqls ...string) Op {
+	req := &Request{Method: MethodExecuteTx, Life: life}
+	for _, sql := range sqls {
+		req.Steps = append(req.Steps, Step{SQL: sql})
+	}
+	return Op{Worker: w, Request: req, Outcome: o, Reason: reason, Invoked: invoked, Ended: ended}
+}
+
+// TestCountTxScenesCountsTheScenesOfTheHistory checks the scenes of the
+// batches that the history shows: a batch with TX_CONFLICT, a batch whose
+// outcome is unknown, a DDL batch that overlaps a batch of another worker
+// that writes rows, and two creates of one name that overlap. Batches of
+// one worker, of two lives, and batches that do not overlap do not count.
+func TestCountTxScenesCountsTheScenesOfTheHistory(t *testing.T) {
+	const (
+		create   = "CREATE TABLE d0 (k INT64, PRIMARY KEY (k))"
+		createIf = "CREATE TABLE IF NOT EXISTS d0 (k INT64, PRIMARY KEY (k))"
+		other    = "CREATE TABLE d1 (k INT64, PRIMARY KEY (k))"
+		drop     = "DROP TABLE d0"
+		update   = "UPDATE t0 SET n = n + 1 WHERE k = 1"
+		marker   = "INSERT INTO " + markerTable + " (id) VALUES (1)"
+	)
+	query := Op{Worker: 2, Request: &Request{Method: MethodQuery, Steps: []Step{{SQL: "SELECT * FROM t0"}}}, Outcome: Unknown, Invoked: 0, Ended: -1}
+	for _, tc := range []struct {
+		name string
+		ops  []Op
+		want Scenes
+	}{
+		{"a batch with TX_CONFLICT, and a batch and a query whose outcome is unknown", []Op{
+			txOpOf(0, 0, 0, 1, Fail, "TX_CONFLICT", update, marker),
+			txOpOf(1, 0, 2, -1, Unknown, "", update, marker),
+			query,
+		}, Scenes{SceneTxConflict: 1, SceneBatchUnknown: 1}},
+		{"a drop that overlaps an update of another worker", []Op{
+			txOpOf(0, 0, 0, 3, OK, "", drop, marker),
+			txOpOf(1, 0, 1, 2, OK, "", update, marker),
+		}, Scenes{SceneDDLAndDML: 1}},
+		{"two creates of one name that overlap, with and without IF NOT EXISTS", []Op{
+			txOpOf(0, 0, 0, 2, OK, "", create, marker),
+			txOpOf(1, 0, 1, 3, Fail, "OBJECT_ALREADY_EXISTS", createIf, marker),
+		}, Scenes{SceneCreatesOfOneName: 2}},
+		{"a create whose end is not in the history overlaps a later create", []Op{
+			txOpOf(0, 0, 0, -1, Unknown, "", create, marker),
+			txOpOf(1, 0, 5, 6, OK, "", create, marker),
+		}, Scenes{SceneBatchUnknown: 1, SceneCreatesOfOneName: 2}},
+		{"no scene: creates of two names, the insert of a marker only, one worker, two lives, and batches one after the other", []Op{
+			txOpOf(0, 0, 0, 3, OK, "", create, marker),
+			txOpOf(1, 0, 1, 2, OK, "", other, marker),
+			txOpOf(2, 0, 1, 2, OK, "", marker),
+			txOpOf(0, 0, 4, 5, OK, "", update, marker),
+			txOpOf(1, 1, 1, 2, OK, "", create, update, marker),
+			txOpOf(3, 0, 6, 7, OK, "", update, marker),
+		}, Scenes{}},
+	} {
+		got := countTxScenes(tc.ops, 10)
+		for _, name := range []string{SceneTxConflict, SceneBatchUnknown, SceneDDLAndDML, SceneCreatesOfOneName} {
+			if got[name] != tc.want[name] {
+				t.Errorf("%s: the scene %s has the count %d, want %d", tc.name, name, got[name], tc.want[name])
+			}
+		}
+	}
+}
+
+// TestTheScenesOfAServerProcessComeBackFromItsFile checks that the counts of
+// the scenes that a server process writes come back, that a process that
+// wrote no file, as after a kill, has no count, and that a file that is not
+// a JSON object of counts is an error.
+func TestTheScenesOfAServerProcessComeBackFromItsFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "life-0.scenes")
+	writeScenes(path)
+	s, err := readScenes(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range batchScenes {
+		if _, ok := s[name]; !ok {
+			t.Errorf("the counts %v have no count of the scene %s", s, name)
+		}
+	}
+	if s, err := readScenes(filepath.Join(dir, "none")); err != nil || len(s) != 0 {
+		t.Errorf("readScenes of no file = %v, %v, want no count and no error", s, err)
+	}
+	bad := filepath.Join(dir, "bad")
+	if err := os.WriteFile(bad, []byte("[1]"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := readScenes(bad); err == nil {
+		t.Errorf("readScenes of a file that is not an object of counts = %v, want an error", s)
+	}
+}

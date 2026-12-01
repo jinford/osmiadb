@@ -29,6 +29,10 @@ const faultShortBatchLimit = "short_batch_limit"
 // because it conflicted in each of its runs at the same time as the others.
 const sceneBatchSerialized = "batch_serialized"
 
+// sceneBatchRetried is the scene of a batch that the server runs again at
+// the same time as the other batches, because its run before conflicted.
+const sceneBatchRetried = "batch_retried"
+
 // The batches of the tests: A adds 1 to the row of w, and B adds 10.
 var (
 	addOne = sqlBatch("UPDATE w SET n = n + 1 WHERE id = 1")
@@ -59,14 +63,21 @@ func startRetryServer(t *testing.T, c combination) *retryServer {
 func (r *retryServer) control(req string) { r.ask(req) }
 
 // counts returns the number of the conflicts of batches that the metrics
-// count, and the count of the scene of a batch that runs alone.
-func (r *retryServer) counts(t *testing.T) (conflicts float64, serialized float64) {
+// count, the count of the scene of a batch that runs alone, and the count
+// of the scene of a batch that runs again at the same time as the others.
+func (r *retryServer) counts(t *testing.T) (conflicts, serialized, retried float64) {
 	t.Helper()
-	serialized, ok := r.ask(`{"op":"scene","name":"` + sceneBatchSerialized + `"}`)["count"].(float64)
+	return batchTxCounts(t, r.s).conflicts, r.scene(t, sceneBatchSerialized), r.scene(t, sceneBatchRetried)
+}
+
+// scene returns the count of the scene name.
+func (r *retryServer) scene(t *testing.T, name string) float64 {
+	t.Helper()
+	n, ok := r.ask(`{"op":"scene","name":"` + name + `"}`)["count"].(float64)
 	if !ok {
-		t.Fatalf("the scene request for %s got no count", sceneBatchSerialized)
+		t.Fatalf("the scene request for %s got no count", name)
 	}
-	return batchTxCounts(t, r.s).conflicts, serialized
+	return n
 }
 
 // wantN checks that the row of w has the value n.
@@ -135,8 +146,8 @@ func TestABatchThatConflictsCommitsWhenItRunsAgain(t *testing.T) {
 			})
 			wantCount(t, "batch A", got, res)
 			r.wantN(t, 11)
-			if conflicts, serialized := r.counts(t); conflicts != 1 || serialized != 0 {
-				t.Errorf("the metrics count %v conflicts, and the scene %s has the count %v; want 1 conflict, and no run alone", conflicts, sceneBatchSerialized, serialized)
+			if conflicts, serialized, retried := r.counts(t); conflicts != 1 || serialized != 0 || retried != 1 {
+				t.Errorf("the metrics count %v conflicts, the scene %s has the count %v, and the scene %s %v; want 1 conflict, no run alone, and 1 run again", conflicts, sceneBatchSerialized, serialized, sceneBatchRetried, retried)
 			}
 		},
 	})
@@ -155,8 +166,8 @@ func TestAShortBatchThatKeepsConflictingRunsAloneAndCommits(t *testing.T) {
 			got, res := r.conflictEachRun(t, addOne, addTen)
 			wantCount(t, "batch A", got, res)
 			r.wantN(t, 10*concurrentRuns+1)
-			if conflicts, serialized := r.counts(t); conflicts != concurrentRuns || serialized != 1 {
-				t.Errorf("the metrics count %v conflicts, and the scene %s has the count %v; want %d conflicts, and one run alone", conflicts, sceneBatchSerialized, serialized, concurrentRuns)
+			if conflicts, serialized, retried := r.counts(t); conflicts != concurrentRuns || serialized != 1 || retried != concurrentRuns-1 {
+				t.Errorf("the metrics count %v conflicts, the scene %s has the count %v, and the scene %s %v; want %d conflicts, one run alone, and %d runs again", conflicts, sceneBatchSerialized, serialized, sceneBatchRetried, retried, concurrentRuns, concurrentRuns-1)
 			}
 		},
 	})
@@ -187,8 +198,10 @@ func TestALongBatchThatKeepsConflictingGetsTxConflict(t *testing.T) {
 			}
 			t.Logf("covers reason TX_CONFLICT")
 			r.wantN(t, 11+10*concurrentRuns)
-			if conflicts, serialized := r.counts(t); conflicts != 1+concurrentRuns || serialized != 0 {
-				t.Errorf("the metrics count %v conflicts, and the scene %s has the count %v; want %d conflicts, and no run alone", conflicts, sceneBatchSerialized, serialized, 1+concurrentRuns)
+			// The batch that conflicts once runs again once, and the batch
+			// that keeps conflicting runs again after each run but its last.
+			if conflicts, serialized, retried := r.counts(t); conflicts != 1+concurrentRuns || serialized != 0 || retried != concurrentRuns {
+				t.Errorf("the metrics count %v conflicts, the scene %s has the count %v, and the scene %s %v; want %d conflicts, no run alone, and %d runs again", conflicts, sceneBatchSerialized, serialized, sceneBatchRetried, retried, 1+concurrentRuns, concurrentRuns)
 			}
 		},
 	})

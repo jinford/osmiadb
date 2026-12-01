@@ -167,6 +167,7 @@ func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean
 	}
 	res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
 	res.Scenes.Add(CountScenes(res.History, res.Commits))
+	res.Scenes.Add(countTxScenes(ops, len(res.History)))
 	return nil
 }
 

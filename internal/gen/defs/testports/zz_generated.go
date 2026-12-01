@@ -57,34 +57,38 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, StopLine, ShortBatchLimit, DiskStall, OsClock, Stall, StartupStall, ReclaimHold, BatchHold, BatchHoldAll, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten, BatchSerialized}
+	return []Item{StopWait, StopLine, ShortBatchLimit, DiskStall, OsClock, Stall, StartupStall, ReclaimHold, BatchHold, BatchHoldAll, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, CommitWithoutConflictCheck, SnapshotMissesLastCommit, NullInNotNullColumn, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten, BatchSerialized, BatchRetried}
 }
 
 // The items of the list, in the order of the list.
 var (
-	StopWait                  = Item{f: fields{Name: "stop_wait", Port: PortClockFault, Description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"}}
-	StopLine                  = Item{f: fields{Name: "stop_line", Port: PortClockFault, Description: "The limit of the time for which a stop waits for the write of its log line passes at once"}}
-	ShortBatchLimit           = Item{f: fields{Name: "short_batch_limit", Port: PortClockFault, Description: "The limit of the run time of a short batch passes at once, so each batch counts as long"}}
-	DiskStall                 = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
-	OsClock                   = Item{f: fields{Name: "os_clock", Port: PortClockFault, Description: "The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it"}}
-	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks while the fault is on, as on a disk that stalls"}}
-	StartupStall              = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
-	ReclaimHold               = Item{f: fields{Name: "reclaim_hold", Port: PortDiskFault, Description: "The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"}}
-	BatchHold                 = Item{f: fields{Name: "batch_hold", Port: PortDiskFault, Description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"}}
-	BatchHoldAll              = Item{f: fields{Name: "batch_hold_all", Port: PortDiskFault, Description: "Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would"}}
-	ServeTwice                = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}
-	InternalError             = Item{f: fields{Name: "internal_error", Port: PortDefect, Description: "Each request fails with an `INTERNAL` error, as a defect in a handler would"}}
-	ErrorAtSizeLimit          = Item{f: fields{Name: "error_at_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have exactly the largest size"}}
-	ErrorOverSizeLimit        = Item{f: fields{Name: "error_over_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have one byte more than the largest size"}}
-	LeaderTimeGoesBack        = Item{f: fields{Name: "leader_time_goes_back", Port: PortDefect, Description: "The leader time goes back with the clock under the leader"}}
-	CommitWithoutFsync        = Item{f: fields{Name: "commit_without_fsync", Port: PortDefect, Description: "The WAL commits each group after the write of its frame, without the sync of the segment"}}
-	IgnoreFailedFsync         = Item{f: fields{Name: "ignore_failed_fsync", Port: PortDefect, Description: "The WAL ignores a failed sync of the segment, and commits the group"}}
-	WrongTableValue           = Item{f: fields{Name: "wrong_table_value", Port: PortDefect, Description: "The State Machine writes each value of a table change with one more byte at its end"}}
-	WrongStreamEvent          = Item{f: fields{Name: "wrong_stream_event", Port: PortDefect, Description: "The State Machine writes each event with one more byte at its end"}}
-	EventsWithoutTableChanges = Item{f: fields{Name: "events_without_table_changes", Port: PortDefect, Description: "The State Machine writes only the events of an entry that has an event, and drops its table changes"}}
-	WalSegmentStarted         = Item{f: fields{Name: "wal_segment_started", Port: PortScene, Description: "The WAL starts a new segment, because the last segment reached the segment size"}}
-	StreamSegmentStarted      = Item{f: fields{Name: "stream_segment_started", Port: PortScene, Description: "The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment"}}
-	MemtableFlushed           = Item{f: fields{Name: "memtable_flushed", Port: PortScene, Description: "The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs"}}
-	CheckpointWritten         = Item{f: fields{Name: "checkpoint_written", Port: PortScene, Description: "The State Machine makes a checkpoint file durable"}}
-	BatchSerialized           = Item{f: fields{Name: "batch_serialized", Port: PortScene, Description: "The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short"}}
+	StopWait                   = Item{f: fields{Name: "stop_wait", Port: PortClockFault, Description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"}}
+	StopLine                   = Item{f: fields{Name: "stop_line", Port: PortClockFault, Description: "The limit of the time for which a stop waits for the write of its log line passes at once"}}
+	ShortBatchLimit            = Item{f: fields{Name: "short_batch_limit", Port: PortClockFault, Description: "The limit of the run time of a short batch passes at once, so each batch counts as long"}}
+	DiskStall                  = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
+	OsClock                    = Item{f: fields{Name: "os_clock", Port: PortClockFault, Description: "The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it"}}
+	Stall                      = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks while the fault is on, as on a disk that stalls"}}
+	StartupStall               = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
+	ReclaimHold                = Item{f: fields{Name: "reclaim_hold", Port: PortDiskFault, Description: "The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"}}
+	BatchHold                  = Item{f: fields{Name: "batch_hold", Port: PortDiskFault, Description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"}}
+	BatchHoldAll               = Item{f: fields{Name: "batch_hold_all", Port: PortDiskFault, Description: "Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would"}}
+	ServeTwice                 = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}
+	InternalError              = Item{f: fields{Name: "internal_error", Port: PortDefect, Description: "Each request fails with an `INTERNAL` error, as a defect in a handler would"}}
+	ErrorAtSizeLimit           = Item{f: fields{Name: "error_at_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have exactly the largest size"}}
+	ErrorOverSizeLimit         = Item{f: fields{Name: "error_over_size_limit", Port: PortDefect, Description: "Each request fails with an error whose message and metadata have one byte more than the largest size"}}
+	LeaderTimeGoesBack         = Item{f: fields{Name: "leader_time_goes_back", Port: PortDefect, Description: "The leader time goes back with the clock under the leader"}}
+	CommitWithoutFsync         = Item{f: fields{Name: "commit_without_fsync", Port: PortDefect, Description: "The WAL commits each group after the write of its frame, without the sync of the segment"}}
+	IgnoreFailedFsync          = Item{f: fields{Name: "ignore_failed_fsync", Port: PortDefect, Description: "The WAL ignores a failed sync of the segment, and commits the group"}}
+	WrongTableValue            = Item{f: fields{Name: "wrong_table_value", Port: PortDefect, Description: "The State Machine writes each value of a table change with one more byte at its end"}}
+	WrongStreamEvent           = Item{f: fields{Name: "wrong_stream_event", Port: PortDefect, Description: "The State Machine writes each event with one more byte at its end"}}
+	EventsWithoutTableChanges  = Item{f: fields{Name: "events_without_table_changes", Port: PortDefect, Description: "The State Machine writes only the events of an entry that has an event, and drops its table changes"}}
+	CommitWithoutConflictCheck = Item{f: fields{Name: "commit_without_conflict_check", Port: PortDefect, Description: "The leader checks no conflict on the rows that a transaction read, and commits it also when a transaction that committed after its snapshot wrote a row that it read"}}
+	SnapshotMissesLastCommit   = Item{f: fields{Name: "snapshot_misses_last_commit", Port: PortDefect, Description: "A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit"}}
+	NullInNotNullColumn        = Item{f: fields{Name: "null_in_not_null_column", Port: PortDefect, Description: "A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION`"}}
+	WalSegmentStarted          = Item{f: fields{Name: "wal_segment_started", Port: PortScene, Description: "The WAL starts a new segment, because the last segment reached the segment size"}}
+	StreamSegmentStarted       = Item{f: fields{Name: "stream_segment_started", Port: PortScene, Description: "The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment"}}
+	MemtableFlushed            = Item{f: fields{Name: "memtable_flushed", Port: PortScene, Description: "The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs"}}
+	CheckpointWritten          = Item{f: fields{Name: "checkpoint_written", Port: PortScene, Description: "The State Machine makes a checkpoint file durable"}}
+	BatchSerialized            = Item{f: fields{Name: "batch_serialized", Port: PortScene, Description: "The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short"}}
+	BatchRetried               = Item{f: fields{Name: "batch_retried", Port: PortScene, Description: "The leader runs a batch again at the same time as the other batches, because its run before conflicted"}}
 )

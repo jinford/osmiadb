@@ -194,6 +194,19 @@ func decodeFrameHeader(b []byte) (frameHeader, error) {
 	return h, nil
 }
 
+// FrameEntries returns the LSN of the first entry of the frame at the start
+// of b, and the number of the entries of the frame. It reads only the fixed
+// part of the header of the frame, and fails when that part is not whole or
+// its checksum does not match. A tool that sees the write of a frame learns
+// from it how many entries one sync makes durable.
+func FrameEntries(b []byte) (first statemachine.LSN, count int, err error) {
+	h, err := decodeFrameHeader(b)
+	if err != nil {
+		return 0, 0, err
+	}
+	return h.first, int(h.count), nil
+}
+
 // decodeFrame decodes the frame at the start of b, checks both checksums, and
 // returns the header and the entries. The entries share the memory of b.
 func decodeFrame(b []byte) (frameHeader, [][]byte, error) {

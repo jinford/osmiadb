@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -69,6 +70,11 @@ type traceLine struct {
 	Off int64 `json:"off,omitzero"`
 	// Len is the number of bytes of a write.
 	Len int64 `json:"len,omitzero"`
+	// First is the LSN of the first entry of the frame of a write, and
+	// Entries the number of the entries of the frame, which the header of
+	// the frame gives.
+	First   uint64 `json:"first,omitzero"`
+	Entries int    `json:"entries,omitzero"`
 }
 
 // frame reports whether l is the write of a frame.
@@ -243,7 +249,14 @@ type traceFile struct {
 func (f *traceFile) WriteAt(p []byte, off int64) (int, error) {
 	n, err := f.File.WriteAt(p, off)
 	if err == nil {
-		f.t.line(traceLine{Op: traceWrite, File: f.name, Off: off, Len: int64(n)})
+		l := traceLine{Op: traceWrite, File: f.name, Off: off, Len: int64(n)}
+		if l.frame() {
+			// A write after the header of the segment is one whole frame.
+			if first, count, herr := wal.FrameEntries(p); herr == nil {
+				l.First, l.Entries = uint64(first), count
+			}
+		}
+		f.t.line(l)
 	}
 	return n, err
 }
@@ -328,6 +341,38 @@ func killedInGroupCommit(trace []traceLine) bool {
 		trace = trace[:len(trace)-1]
 	}
 	return len(trace) > 0 && trace[len(trace)-1].frame()
+}
+
+// killedInCommit reports whether a trace that a kill ended ends in the write
+// of a frame of entries of transactions, with no sync after it. The entry at
+// LSN 1 of a server starts the catalog, and the server commits it before it
+// serves, so each entry after it is the entry of a transaction.
+func killedInCommit(trace []traceLine) bool {
+	if !killedInGroupCommit(trace) {
+		return false
+	}
+	if trace[len(trace)-1].kill() {
+		trace = trace[:len(trace)-1]
+	}
+	return trace[len(trace)-1].First > 1
+}
+
+// sharedSyncs returns the number of the syncs of a WAL segment in the trace
+// that made a frame with two or more entries durable.
+func sharedSyncs(trace []traceLine) int {
+	n, pending := 0, 0
+	for _, l := range trace {
+		switch {
+		case l.frame():
+			pending = l.Entries
+		case l.Op == traceSync:
+			if pending >= 2 {
+				n++
+			}
+			pending = 0
+		}
+	}
+	return n
 }
 
 // killedInCheckpoint reports whether a trace ends with the line of a kill at
