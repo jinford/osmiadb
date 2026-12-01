@@ -1,0 +1,349 @@
+package engine
+
+import (
+	"bytes"
+	"container/heap"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/datafile"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
+)
+
+// get finds the item of key that the snapshot s reads: the newest write of
+// key in the memtables, unless a newer delete of a range holds key, and else
+// the first item of key in the places of the state, from the newest. ok is
+// false when no place has key or a delete of a range hides it. It looks in
+// one place at a time, and stops at the first answer.
+func (e *Engine) get(s *Snapshot, key []byte) (it base.Item, ok bool, err error) {
+	// The memtables hold disjoint numbers, and a newer memtable holds the
+	// larger ones. So the first memtable that knows the key has the write
+	// or the delete of a range with the largest number.
+	for _, m := range s.mems {
+		it, l := m.Get(key, s.seq)
+		switch l {
+		case memtable.Written:
+			return it, true, nil
+		case memtable.RangeDeleted:
+			return base.Item{}, false, nil
+		case memtable.LookBelow:
+		}
+	}
+	runs := s.state.Runs(0)
+	for i := len(runs) - 1; i >= 0; i-- {
+		if it, ok, err := e.getRun(runs[i], key); err != nil || ok {
+			return it, ok, err
+		}
+	}
+	for level := 1; level < manifest.NumLevels; level++ {
+		for _, r := range s.state.Runs(level) {
+			if it, ok, err := e.getRun(r, key); err != nil || ok {
+				return it, ok, err
+			}
+		}
+	}
+	return base.Item{}, false, nil
+}
+
+// getRun returns the item of key in the run r: the item of the data file of
+// the slice that holds key. ok is false when no slice holds key, or its data
+// file has no item of key.
+func (e *Engine) getRun(r *manifest.Run, key []byte) (base.Item, bool, error) {
+	s, ok := sliceOf(r, key)
+	if !ok {
+		return base.Item{}, false, nil
+	}
+	f, ok := r.File(s.File)
+	if !ok {
+		return base.Item{}, false, e.fs.Fail(fmt.Errorf("a slice of a run shows the data file %s, which the run does not hold", s.File))
+	}
+	rd, err := e.reader(f)
+	if err != nil {
+		return base.Item{}, false, err
+	}
+	it, ok, err := rd.Get(key)
+	if err != nil || !ok {
+		return base.Item{}, false, err
+	}
+	return it, true, e.checkKind(it, s.File)
+}
+
+// checkKind returns an error, and breaks the engine, when the item it of the
+// data file is a value reference. The engine writes no value file, so it
+// reads no value reference.
+func (e *Engine) checkKind(it base.Item, file base.FileName) error {
+	if it.Kind != base.KindValueRef {
+		return nil
+	}
+	return e.fs.Fail(fmt.Errorf("the data file %s holds a value reference, and the storage engine reads no value file", file))
+}
+
+// scan calls fn with each key of r that the snapshot s reads, and its value,
+// in the order of the keys. Each memtable and each run is a source. A walk
+// with one source that has a key in r walks that source. A walk with more
+// merges them: for a key that several sources hold, the newest source wins.
+func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) error) (err error) {
+	var srcs []base.Iterator
+	defer func() {
+		for _, src := range srcs {
+			if cerr := src.Close(); err == nil {
+				err = cerr
+			}
+		}
+	}()
+	for _, m := range s.mems {
+		srcs = append(srcs, m.Walk(s.seq, r))
+	}
+	runs := s.state.Runs(0)
+	for i := len(runs) - 1; i >= 0; i-- {
+		srcs = append(srcs, &runIter{e: e, run: runs[i], bounds: r})
+	}
+	for level := 1; level < manifest.NumLevels; level++ {
+		for _, run := range s.state.Runs(level) {
+			srcs = append(srcs, &runIter{e: e, run: run, bounds: r})
+		}
+	}
+	m := &merge{srcs: srcs}
+	for i, src := range srcs {
+		if src.First() {
+			m.h = append(m.h, i)
+			continue
+		}
+		if err := src.Err(); err != nil {
+			return err
+		}
+	}
+	if len(m.h) == 1 {
+		return e.walkOne(srcs[m.h[0]], fn)
+	}
+	return e.walkMerged(m, fn)
+}
+
+// walkOne calls fn with each item of src that has a value, from the item at
+// which src is.
+func (e *Engine) walkOne(src base.Iterator, fn func(key, value []byte) error) error {
+	for ok := true; ok; ok = src.Next() {
+		it := src.Item()
+		if err := e.emit(it, fn); err != nil {
+			return err
+		}
+	}
+	return src.Err()
+}
+
+// walkMerged calls fn with the newest item of each key of the sources of m,
+// in the order of the keys, when it has a value.
+func (e *Engine) walkMerged(m *merge, fn func(key, value []byte) error) error {
+	m.items = make([]base.Item, len(m.srcs))
+	for _, i := range m.h {
+		m.items[i] = m.srcs[i].Item()
+	}
+	heap.Init(m)
+	var key []byte
+	for m.Len() > 0 {
+		top := m.h[0]
+		if err := e.emit(m.items[top], fn); err != nil {
+			return err
+		}
+		// The item of each source is valid until the source moves, so the
+		// key stays in a buffer of its own while the sources move.
+		key = append(key[:0], m.items[top].Key...)
+		for m.Len() > 0 && bytes.Equal(m.items[m.h[0]].Key, key) {
+			i := m.h[0]
+			if m.srcs[i].Next() {
+				m.items[i] = m.srcs[i].Item()
+				heap.Fix(m, 0)
+				continue
+			}
+			if err := m.srcs[i].Err(); err != nil {
+				return err
+			}
+			heap.Pop(m)
+		}
+	}
+	return nil
+}
+
+// emit calls fn with the key and the value of it, when it has a value.
+func (e *Engine) emit(it base.Item, fn func(key, value []byte) error) error {
+	switch it.Kind {
+	case base.KindValue:
+		return fn(it.Key, it.Value)
+	case base.KindDelete:
+		return nil
+	case base.KindValueRef:
+	}
+	return e.fs.Fail(errors.New("a walk met a value reference, and the storage engine reads no value file"))
+}
+
+// merge is a heap of the sources of a walk that are at an item, by the key
+// of the item, and then by the age of the source: srcs holds the sources
+// from the newest, so the smaller index wins.
+type merge struct {
+	srcs  []base.Iterator
+	items []base.Item // the item of each source
+	h     []int       // the indexes of the sources that are at an item
+}
+
+func (m *merge) Len() int { return len(m.h) }
+
+func (m *merge) Less(a, b int) bool {
+	i, j := m.h[a], m.h[b]
+	if c := bytes.Compare(m.items[i].Key, m.items[j].Key); c != 0 {
+		return c < 0
+	}
+	return i < j
+}
+
+func (m *merge) Swap(a, b int) { m.h[a], m.h[b] = m.h[b], m.h[a] }
+
+func (m *merge) Push(x any) { m.h = append(m.h, x.(int)) }
+
+func (m *merge) Pop() any {
+	n := len(m.h) - 1
+	x := m.h[n]
+	m.h = m.h[:n]
+	return x
+}
+
+// runIter is a base.Iterator over the items of a run whose keys are in
+// bounds: for each slice in the order of the keys, the items of its data
+// file in the range of the slice.
+type runIter struct {
+	e      *Engine
+	run    *manifest.Run
+	bounds base.Range
+	// i is the index of the slice of it, and it walks that slice, or is nil.
+	i   int
+	it  *datafile.Iter
+	err error
+}
+
+var _ base.Iterator = (*runIter)(nil)
+
+// First moves to the first item.
+func (r *runIter) First() bool { return r.SeekGE(r.bounds.Lower) }
+
+// SeekGE moves to the first item whose key is not before key.
+func (r *runIter) SeekGE(key []byte) bool {
+	if r.err != nil {
+		return false
+	}
+	if bytes.Compare(key, r.bounds.Lower) < 0 {
+		key = r.bounds.Lower
+	}
+	// The upper bounds of the slices grow, so the slices that end after key
+	// are the last ones.
+	ss := r.run.Slices()
+	r.i = sort.Search(len(ss), func(i int) bool { return ss[i].Range.Upper.After(key) })
+	return r.settle(key)
+}
+
+// Next moves to the next item.
+func (r *runIter) Next() bool {
+	if r.it == nil || r.err != nil {
+		return false
+	}
+	if r.it.Next() {
+		return true
+	}
+	if err := r.it.Err(); err != nil {
+		return r.fail(err)
+	}
+	r.i++
+	return r.settle(nil)
+}
+
+// settle opens the slice i, and the slices after it, until one of them has
+// an item in bounds not before key. A nil key is the start of the slice.
+func (r *runIter) settle(key []byte) bool {
+	ss := r.run.Slices()
+	for ; r.i < len(ss); r.i++ {
+		// The slices from i on end after the key, so a slice with no key
+		// in bounds starts at the upper bound or after it, as each slice
+		// after it does.
+		rng, ok := intersect(ss[r.i].Range, r.bounds)
+		if !ok {
+			break
+		}
+		if err := r.closeIter(); err != nil {
+			return r.fail(err)
+		}
+		f, ok := r.run.File(ss[r.i].File)
+		if !ok {
+			return r.fail(r.e.fs.Fail(fmt.Errorf("a slice of a run shows the data file %s, which the run does not hold", ss[r.i].File)))
+		}
+		rd, err := r.e.reader(f)
+		if err != nil {
+			return r.fail(err)
+		}
+		r.it = rd.Iter(rng)
+		var at bool
+		if key == nil {
+			at = r.it.First()
+		} else {
+			at = r.it.SeekGE(key)
+		}
+		if at {
+			return true
+		}
+		if err := r.it.Err(); err != nil {
+			return r.fail(err)
+		}
+		key = nil
+	}
+	if err := r.closeIter(); err != nil {
+		return r.fail(err)
+	}
+	return false
+}
+
+// closeIter closes the iterator of the slice, when there is one.
+func (r *runIter) closeIter() error {
+	if r.it == nil {
+		return nil
+	}
+	err := r.it.Close()
+	r.it = nil
+	return err
+}
+
+// fail keeps err, closes the iterator of the slice, and reports that the
+// iterator is at no item.
+func (r *runIter) fail(err error) bool {
+	r.err = err
+	if cerr := r.closeIter(); cerr != nil && !errors.Is(err, cerr) {
+		r.err = errors.Join(err, cerr)
+	}
+	return false
+}
+
+// Item returns the item at which the iterator is.
+func (r *runIter) Item() base.Item { return r.it.Item() }
+
+// Err returns the error that stopped the iterator, or nil.
+func (r *runIter) Err() error { return r.err }
+
+// Close releases the iterator, and returns the error of Err.
+func (r *runIter) Close() error {
+	if err := r.closeIter(); r.err == nil {
+		r.err = err
+	}
+	return r.err
+}
+
+// intersect returns the keys that a and b both hold. ok is false when they
+// hold no key in common.
+func intersect(a, b base.Range) (base.Range, bool) {
+	out := a
+	if bytes.Compare(b.Lower, out.Lower) > 0 {
+		out.Lower = b.Lower
+	}
+	if base.CompareUpper(b.Upper, out.Upper) < 0 {
+		out.Upper = b.Upper
+	}
+	return out, !out.IsEmpty()
+}
