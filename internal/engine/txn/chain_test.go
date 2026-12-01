@@ -21,7 +21,7 @@ const chainStack = 4 << 20
 // with the stack limited to chainStack. The sum runs, and the chain of '->'
 // gets UNIMPLEMENTED.
 func TestAStatementOfOneLongChainRunsInASmallStack(t *testing.T) {
-	l := newEnv(t, true).start(t, &fixedClock{t0}, nil)
+	l := newEnv(t, true).start(t, &fixedClock{t0})
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (3, 'a', NULL)"))
 
 	old := debug.SetMaxStack(chainStack)
