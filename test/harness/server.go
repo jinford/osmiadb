@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -60,7 +61,8 @@ type serverSpec struct {
 	Defects []string `json:"defects,omitempty"`
 	// Disk holds the faults of the disk of the server. They need the
 	// test-only build. The process makes the file Injected before the
-	// operation that a fault makes fail.
+	// operation that a fault makes fail, and before it kills itself at a
+	// point of the trace.
 	Disk     []DiskFault `json:"disk,omitempty"`
 	Injected string      `json:"injected,omitempty"`
 	// Trace is the file of the trace of the disk, or "" for no trace.
@@ -154,7 +156,7 @@ func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish fu
 	if spec.Injected != "" {
 		injected = func() {
 			if err := os.WriteFile(spec.Injected, nil, 0o644); err != nil {
-				failChild(fmt.Errorf("tell the parent that a fault of the disk was injected: %w", err))
+				failChild(fmt.Errorf("tell the parent that the fault of the process was injected: %w", err))
 			}
 		}
 	}
@@ -171,7 +173,16 @@ func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish fu
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("make the file of the trace of the disk: %w", err)
 		}
-		t = &tracer{out: f, kill: killSelf, killAt: spec.KillFrameSync, killAtCheckpoint: spec.KillCheckpoint}
+		kill := killSelf
+		if injected != nil {
+			// The parent learns of the kill from the file, before it sees
+			// the exit of the process.
+			kill = func() {
+				injected()
+				killSelf()
+			}
+		}
+		t = &tracer{out: f, kill: kill, killAt: spec.KillFrameSync, killAtCheckpoint: spec.KillCheckpoint}
 		disk = traceDisk{FS: disk, t: t}
 	}
 	if spec.KeepWAL != "" {
@@ -200,6 +211,9 @@ type serverProcess struct {
 	addr string
 	// control is the control connection of the process, or nil.
 	control *control
+	// killing is set when the harness sends SIGKILL to the process, before
+	// the signal.
+	killing atomic.Bool
 
 	// exited is closed when the process exited, and its output is read.
 	// waitErr is the error of the wait, which is set before. life ends
@@ -334,6 +348,9 @@ func (p *serverProcess) run(started chan<- error) {
 // signal sends sig to the process. A process that exited already gets no
 // signal, and that is no error.
 func (p *serverProcess) signal(sig os.Signal) error {
+	if sig == syscall.SIGKILL {
+		p.killing.Store(true)
+	}
 	if err := p.cmd.Process.Signal(sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return fmt.Errorf("send %v to the server process: %w", sig, err)
 	}
