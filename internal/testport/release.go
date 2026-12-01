@@ -26,6 +26,12 @@ func Defect(string) bool { return false }
 // SetDefect does nothing in the release build.
 func SetDefect(string, bool) {}
 
+// SetFault does nothing in the release build.
+func SetFault(FaultKind, string, bool) {}
+
+// Stalled returns 0 in the release build.
+func Stalled(FaultKind, string) int { return 0 }
+
 // Threshold returns release in the release build.
 func Threshold(release, _ int64) int64 { return release }
 

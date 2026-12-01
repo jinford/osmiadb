@@ -434,17 +434,21 @@ func TestAnUnknownNameGetsAnErrorThatNamesTheKnownNames(t *testing.T) {
 
 // TestACallWithAnUnknownNamePanics checks each function that the code of the
 // process calls with a name. A name that is not in the list is a defect in
-// that code, so the function stops the process.
+// that code, so the function stops the process. So is a call of SetFault for
+// the clock of the operating system, which only the clock request sets.
 func TestACallWithAnUnknownNamePanics(t *testing.T) {
 	keepState(t)
-	useNames(t, map[string]testports.Port{"slow": testports.PortClockFault, "skip": testports.PortDefect, "split": testports.PortScene})
+	useNames(t, map[string]testports.Port{"slow": testports.PortClockFault, osClockName: testports.PortClockFault, "skip": testports.PortDefect, "split": testports.PortScene})
 	for name, call := range map[string]func(){
-		"Fault with an unknown name":  func() { Fault(Clock, "slwo") },
-		"Fault of another kind":       func() { Fault(Disk, "slow") },
-		"Scene with an unknown name":  func() { Scene("splti") },
-		"SceneCount of a defect":      func() { SceneCount("skip") },
-		"Defect with an unknown name": func() { Defect("skpi") },
-		"SetDefect with a scene":      func() { SetDefect("split", true) },
+		"Fault with an unknown name":                    func() { Fault(Clock, "slwo") },
+		"Fault of another kind":                         func() { Fault(Disk, "slow") },
+		"Scene with an unknown name":                    func() { Scene("splti") },
+		"SceneCount of a defect":                        func() { SceneCount("skip") },
+		"Defect with an unknown name":                   func() { Defect("skpi") },
+		"SetDefect with a scene":                        func() { SetDefect("split", true) },
+		"SetFault with an unknown name":                 func() { SetFault(Clock, "slwo", true) },
+		"Stalled of another kind":                       func() { Stalled(Disk, "slow") },
+		"SetFault of the clock of the operating system": func() { SetFault(Clock, osClockName, true) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -460,6 +464,43 @@ func TestACallWithAnUnknownNamePanics(t *testing.T) {
 	Scene("split")
 	Defect("skip")
 	SetDefect("skip", false)
+	SetFault(Clock, "slow", false)
+	Stalled(Clock, "slow")
+}
+
+// SetFault turns a fault on and off for a test that runs the code of the DB
+// in its own process, as the fault request does. Stalled counts the
+// goroutines that stall at the point at once, also when none stalls.
+func TestSetFaultHoldsAStallAndStalledCountsIt(t *testing.T) {
+	keepState(t)
+	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault})
+	// A test that ran before can have ended a control connection, after
+	// which no stall waits. This test runs as a process without one.
+	mu.Lock()
+	before := released
+	mu.Unlock()
+	setReleased(false)
+	t.Cleanup(func() { setReleased(before) })
+	synctest.Test(t, func(t *testing.T) {
+		SetFault(Disk, "open", true)
+		if n := Stalled(Disk, "open"); n != 0 {
+			t.Fatalf("before the stall, Stalled = %d, want 0", n)
+		}
+		passed := make(chan struct{})
+		go func() {
+			Stall(Disk, "open")
+			close(passed)
+		}()
+		synctest.Wait()
+		if n := Stalled(Disk, "open"); n != 1 {
+			t.Fatalf("while a goroutine stalls, Stalled = %d, want 1", n)
+		}
+		SetFault(Disk, "open", false)
+		<-passed
+		if n := Stalled(Disk, "open"); n != 0 {
+			t.Errorf("after the fault went off, Stalled = %d, want 0", n)
+		}
+	})
 }
 
 // A stall waits while its fault is on, and ends when the test turns the
