@@ -19,7 +19,7 @@ names {
 names {
   name: "os_clock"
   port: PORT_CLOCK_FAULT
-  description: "The clock of the operating system, as the server reads it, stops at the first clock request of the test. Then it moves only when a clock request sets it to a time or advances it"
+  description: "The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it"
 }
 names {
   name: "stall"

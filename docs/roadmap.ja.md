@@ -148,7 +148,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `stop_wait` | clock_fault | The wait for the requests in progress after `SIGTERM` passes its limit at once |
 | `stop_line` | clock_fault | The limit of the time for which a stop waits for the write of its log line passes at once |
 | `disk_stall` | clock_fault | The limit of a write or a sync on the disk passes at once |
-| `os_clock` | clock_fault | The clock of the operating system, as the server reads it, stops at the first clock request of the test. Then it moves only when a clock request sets it to a time or advances it |
+| `os_clock` | clock_fault | The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it |
 | `stall` | disk_fault | Each sync on the disk blocks for ever, as on a disk that stalls |
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
 | `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |

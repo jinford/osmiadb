@@ -128,8 +128,8 @@ func OSClock(now time.Time) time.Time {
 
 // moveClock stops the clock of the operating system at the time set, or
 // advances it by the duration advance, and returns its time after the move.
-// The request gives exactly one of set and advance. A clock that has not
-// stopped yet stops at the time of the operating system before it advances.
+// The request gives exactly one of set and advance. Only a clock that a set
+// stopped can advance, so the test always knows the time of the clock.
 // advance must be positive, because an advance moves the clock forward. set
 // can be before the time of the clock.
 func moveClock(set, advance string) (time.Time, error) {
@@ -156,7 +156,7 @@ func moveClock(set, advance string) (time.Time, error) {
 		clockMu.Lock()
 		defer clockMu.Unlock()
 		if !clockStopped {
-			clockStopped, clockAt = true, time.Now().Round(0)
+			return time.Time{}, fmt.Errorf("the clock request advances the clock by %s before a clock request set it; set the clock first", d)
 		}
 		clockAt = clockAt.Add(d)
 		return clockAt, nil
