@@ -2,6 +2,7 @@ package txn
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -9,9 +10,11 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
+	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types"
 )
@@ -304,30 +307,78 @@ func TestAPreconditionIsCheckedOnTheSnapshotAndItsReadsJoinTheConflicts(t *testi
 	}
 }
 
+// orderedLog is a Log Layer in memory that passes the entries to the State
+// Machine in the goroutine of the leader. So it fixes the order of two steps
+// of a commit: the State Machine applies the entry, and the leader reads
+// the LSN that the State Machine applied, after it added the entry to the
+// history. With applyFirst, Append passes the entry before it returns, and
+// the leader reads the entry applied. Otherwise WaitCommitted passes it,
+// after that read.
+type orderedLog struct {
+	*recordingLog
+	machine    *statemachine.Machine
+	applyFirst bool
+}
+
+func (l *orderedLog) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+	lsn, err := l.recordingLog.Append(ctx, data)
+	if err != nil || !l.applyFirst {
+		return lsn, err
+	}
+	return lsn, logtest.RunTo(ctx, l.recordingLog, l.machine, lsn)
+}
+
+func (l *orderedLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
+	if err := logtest.RunTo(ctx, l.recordingLog, l.machine, lsn); err != nil {
+		return err
+	}
+	return l.recordingLog.WaitCommitted(ctx, lsn)
+}
+
 // TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore commits batches while
 // a transaction holds an old snapshot. The history keeps the entries after
-// that snapshot, and drops them after the transaction ends.
+// that snapshot, and drops them after the transaction ends. The test runs
+// with the State Machine applying each entry after and before the leader
+// reads the applied LSN.
 func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
-	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
-	// The last entry stays until a later commit finds it applied.
-	if n := len(l.history.entries); n != 1 {
-		t.Errorf("the history has %d entries while no snapshot lives, want 1", n)
-	}
-	old := begin(t, l)
-	runIn(t, old, step("SELECT * FROM t"))
-	for i := range 3 {
-		batch(t, l, step("INSERT INTO t VALUES (?)", i64(int64(i))))
-	}
-	if n := len(l.history.entries); n != 3 {
-		t.Errorf("the history has %d entries after the old snapshot, want 3", n)
-	}
-	if err := l.commit(t.Context(), old); err != nil {
-		t.Fatal(err)
-	}
-	batch(t, l, step("INSERT INTO t VALUES (9)"))
-	if n := len(l.history.entries); n != 1 {
-		t.Errorf("the history has %d entries after the old snapshot ended, want 1: the last one", n)
+	for _, c := range []struct {
+		name       string
+		applyFirst bool
+	}{
+		{"the entry applied after the read of the applied LSN", false},
+		{"the entry applied before the read of the applied LSN", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, false)
+			l, err := Start(t.Context(), Config{
+				Log:   &orderedLog{recordingLog: e.log, machine: e.machine, applyFirst: c.applyFirst},
+				Views: e.machine.Views(),
+				Clock: &fixedClock{t0},
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			// The last entry stays until a later commit finds it applied.
+			if n := len(l.history.entries); n != 1 {
+				t.Errorf("the history has %d entries while no snapshot lives, want 1", n)
+			}
+			old := begin(t, l)
+			runIn(t, old, step("SELECT * FROM t"))
+			for i := range 3 {
+				batch(t, l, step("INSERT INTO t VALUES (?)", i64(int64(i))))
+			}
+			if n := len(l.history.entries); n != 3 {
+				t.Errorf("the history has %d entries after the old snapshot, want 3", n)
+			}
+			if err := l.commit(t.Context(), old); err != nil {
+				t.Fatal(err)
+			}
+			batch(t, l, step("INSERT INTO t VALUES (9)"))
+			if n := len(l.history.entries); n != 1 {
+				t.Errorf("the history has %d entries after the old snapshot ended, want 1: the last one", n)
+			}
+		})
 	}
 }
 
