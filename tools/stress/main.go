@@ -33,8 +33,6 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-
-	"github.com/osmiadb/osmia/internal/clock"
 )
 
 const (
@@ -51,14 +49,16 @@ func main() {
 
 // env is what stress uses from outside: the clock and "go test".
 type env interface {
-	clock.Clock
+	now() time.Time
 	// goTest runs go with args. It returns false when the tests failed, and
 	// an error when go could not run.
 	goTest(args []string) (bool, error)
 }
 
 // system is the env of the process.
-type system struct{ clock.Real }
+type system struct{}
+
+func (system) now() time.Time { return time.Now() }
 
 func (system) goTest(args []string) (bool, error) {
 	cmd := exec.Command(goCommand, args...)
@@ -78,7 +78,7 @@ func run(args []string, stderr io.Writer, e env) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	start := e.Now()
+	start := e.now()
 	begin := start
 	var longest time.Duration
 	failed := 0
@@ -92,7 +92,7 @@ func run(args []string, stderr io.Writer, e env) int {
 		if err != nil {
 			return fail(stderr, err)
 		}
-		end := e.Now()
+		end := e.now()
 		took := end.Sub(begin)
 		longest = max(longest, took)
 		result := "passed"

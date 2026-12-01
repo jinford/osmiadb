@@ -29,7 +29,7 @@ type fake struct {
 	calls  [][]string
 }
 
-func (f *fake) Now() time.Time {
+func (f *fake) now() time.Time {
 	t := f.clock
 	f.clock = f.clock.Add(f.tick)
 	return t
