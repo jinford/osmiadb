@@ -80,6 +80,15 @@ func (d *Dir) HoldCopy() (*Copy, error) {
 // Release ends the hold of the copy, as Hold.Release does.
 func (c *Copy) Release() error { return c.hold.Release() }
 
+// HeldBytes returns the size of the data files and the value files that
+// holds and copies keep on the disk, and that the current state does not
+// name.
+func (d *Dir) HeldBytes() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.bytes - d.currentBytes
+}
+
 // Close releases each hold that is not released, in the order in which the
 // Dir made them, and removes the files that only they kept. Then it releases
 // the lock file. After a break of the FS, Close removes nothing, releases the
@@ -128,6 +137,9 @@ func (d *Dir) hold(s *State) {
 	}
 	for _, f := range s.Files() {
 		d.files[f.Name]++
+		if d.files[f.Name] == 1 {
+			d.bytes += f.Size
+		}
 	}
 }
 
@@ -148,6 +160,7 @@ func (d *Dir) unhold(s *State) error {
 			continue
 		}
 		delete(d.files, f.Name)
+		d.bytes -= f.Size
 		if err == nil && d.onRemove != nil {
 			err = d.onRemove(f.Name)
 		}

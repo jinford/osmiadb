@@ -58,6 +58,9 @@ type Dir struct {
 	// files holds, for each file that a state of states names, the number of
 	// those states that name it.
 	files map[base.FileName]int
+	// bytes is the size of all the files of files, and currentBytes the
+	// size of the files of current.
+	bytes, currentBytes uint64
 	// holds holds each hold that is not released, and the order in which
 	// it was made.
 	holds    map[*Hold]uint64
@@ -369,6 +372,10 @@ func (d *Dir) setCurrent(s *State, raw []byte) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.current, d.manifest = s, raw
+	d.currentBytes = 0
+	for _, f := range s.Files() {
+		d.currentBytes += f.Size
+	}
 	d.hold(s)
 }
 

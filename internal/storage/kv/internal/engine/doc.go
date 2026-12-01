@@ -101,6 +101,63 @@
 // may run at the same time. Before a data file leaves the disk, the engine
 // forgets its Reader and closes it in the cache of open files.
 //
+// # Snapshots and memory
+//
+// A snapshot holds the memtables that were in the list when View made it.
+// The engine counts the snapshots that hold each memtable, under its lock. A
+// memtable whose flush ended stays pinned while a snapshot holds it, and the
+// switch of the flush counts its Size of that moment in the memory of the
+// pinned memtables. The engine keeps the pinned memtables in the order of
+// their flushes.
+//
+// When that memory is above PinnedMemtableMemoryMax, the oldest pinned
+// memtable in memory moves to a file of the temporary area, and then the
+// next oldest, until the memory is not above the limit. Only the switch of a
+// flush adds to that memory, so the step that ran the flush makes the moves,
+// in the goroutine of its caller, right after the switch: Step, or Close
+// when it runs the flushes. A move is not a step: it does not change the
+// durable state.
+//
+// The file is a data file of the format version 1 whose items are the moved
+// form of the memtable, as package memtable writes it: every write with its
+// number, and every range deletion. The generation of the file is the number
+// of the last batch of the memtable, so no two moved memtables of one open
+// have the same bytes. The move writes the file under that number and
+// TempSuffix, syncs it each SyncInterval bytes and at its end, and renames
+// it to its name, the SHA-256 of its bytes. The file is not part of the
+// durable state: the manifest never names it, and the move syncs no
+// directory for it. The open of a directory does not make the temporary
+// area, so the first move of an open makes it when it does not exist, and
+// syncs the directory of the engine after it, as for each name that the
+// engine makes.
+//
+// A moved memtable reads its file through the cache of blocks. It opens the
+// file for each read of a block that the cache does not hold, and closes it
+// after the read, so no moved memtable keeps a file open. It keeps in memory
+// the root and the properties of the file, and the number of its range
+// deletions. A failed read and bytes that do not match their checksum break
+// the engine, as for a data file of the state.
+//
+// The move writes the file with no lock of the engine held, so Write, View,
+// and the Close of a snapshot do not wait for it. Then it changes the form
+// that reads read in one atomic store, under the lock: a read takes the form
+// once, and reads the memtable whole or its file whole. A read that took the
+// memtable before the change goes on with it, and the memory leaves when no
+// read uses it.
+//
+// The Close of the last snapshot that holds a pinned memtable drops it, and
+// removes its file before it returns. When that Close runs while the
+// memtable moves, the move removes the file that it wrote. Close of the
+// engine drops each pinned memtable, and removes the files. The engine
+// decides each removal under its lock, so it removes each file once. The
+// open empties the temporary area, so no file of a moved memtable outlives
+// the process that wrote it.
+//
+// PinnedBytes returns the two numbers of the bytes that snapshots keep out
+// of the current state: the memory of the pinned memtables in memory, and
+// the bytes on the disk, which are the files of the moved memtables and the
+// data files and value files that only holds keep.
+//
 // # Failures
 //
 // The first failure of a write, a sync, a rename, a remove, or a read breaks

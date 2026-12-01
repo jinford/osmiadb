@@ -23,7 +23,10 @@ func (e *Engine) get(s *Snapshot, key []byte) (it base.Item, ok bool, err error)
 	// larger ones. So the first memtable that knows the key has the write
 	// or the delete of a range with the largest number.
 	for _, m := range s.mems {
-		it, l := m.Get(key, s.seq)
+		it, l, err := m.get(key, s.seq)
+		if err != nil {
+			return base.Item{}, false, err
+		}
 		switch l {
 		case memtable.Written:
 			return it, true, nil
@@ -95,7 +98,7 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 		}
 	}()
 	for _, m := range s.mems {
-		srcs = append(srcs, m.Walk(s.seq, r))
+		srcs = append(srcs, m.walk(s.seq, r))
 	}
 	runs := s.state.Runs(0)
 	for i := len(runs) - 1; i >= 0; i-- {

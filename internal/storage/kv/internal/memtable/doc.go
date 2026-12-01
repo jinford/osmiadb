@@ -118,4 +118,42 @@
 //
 // Size is the bytes of the chunks and of the large values. The freeze makes
 // the memtable refuse more batches. Reads go on after it.
+//
+// # Moved memtables
+//
+// A frozen memtable can move to a file, so that it does not keep its memory.
+// WriteMoved gives its items, in the order of their keys, to an ItemWriter:
+// a writer of a data file. Moved reads them back through an ItemReader, and
+// gives the same results as the memtable at every number: Get and Walk read
+// the items, and keep in memory only the number of the range deletions. The
+// keys of the items are these:
+//
+//	item             key                                  kind and value
+//	header           0x00                                 a value: the number of the
+//	                                                      range deletions (8 bytes)
+//	range deletion   0x00, its index (8 bytes)            a value: below
+//	write            0x01, the key with each 0x00 byte    a value or a delete mark,
+//	                 as 0x00 0xff, then 0x00 0x01, then   as the write
+//	                 the complement of the number of the
+//	                 write (8 bytes)
+//
+// The numbers in a key are in big endian, so that the order of the bytes is
+// the order of the numbers. The other numbers are in little endian. The
+// index of a range deletion counts from 0, from the oldest. The value of a
+// range deletion is its number (8 bytes), the length of its lower bound (8
+// bytes), the lower bound, and then the byte 0 for no upper bound, or the
+// byte 1 and the upper bound.
+//
+// The key of a write keeps the order of the list: by key, and then by the
+// descending order of the numbers. No key of a write is a prefix of the key
+// of a write of another key, because 0x00 0x01 ends the key and does not
+// appear in it. So the writes of one key are next to each other, and the
+// first one at the key of the number n or after it is the write at n.
+//
+// A decoder accepts only the bytes that the encoder writes: a write with the
+// number 0, a range deletion that is empty, and bytes after the end are
+// corrupted data. A file holds every write with its number and every range
+// deletion, so a read at any number gives what the memtable gave. Moved
+// breaks the storage engine, through the function that it takes, with each
+// error that it finds.
 package memtable
