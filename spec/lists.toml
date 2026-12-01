@@ -2862,6 +2862,11 @@ milestone = 3
 
 [[item]]
 kind = 'limit'
+name = 'コンパクションを待つ、消した範囲'
+milestone = 3
+
+[[item]]
+kind = 'limit'
 name = 'イベント1件（ペイロードとヘッダの合計）'
 milestone = 15
 
