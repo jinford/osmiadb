@@ -1,0 +1,231 @@
+package harness
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+)
+
+// TestOutcomeOfAnErrorThatTheClientMadeIsUnknown checks that an error with
+// the code INTERNAL that the client made, such as a response that ends in
+// the middle because a kill ended the server process, is an error of the
+// transport, and not an error of a defect in the DB. Only an error that the
+// server sent has the code INTERNAL in the history, which the checkers
+// report.
+func TestOutcomeOfAnErrorThatTheClientMadeIsUnknown(t *testing.T) {
+	for _, tc := range []struct {
+		err  *connect.Error
+		code string
+	}{
+		{connect.NewError(connect.CodeInternal, "protocol error: incomplete envelope: unexpected EOF"), ""},
+		{connect.NewError(connect.CodeInternal, "a defect").WithRemote(), codeInternal},
+	} {
+		o, code, reason, err := outcomeOf(tc.err)
+		if err != nil || o != Unknown || code != tc.code || reason != "" {
+			t.Errorf("outcomeOf(%v, remote %t) = %s, %q, %q, %v, want %s, %q, no reason, no error", tc.err, tc.err.IsRemote(), o, code, reason, err, Unknown, tc.code)
+		}
+	}
+}
+
+// TestLinkIntoKeepsASegmentThatAKilledProcessKept checks that the disk of a
+// server process keeps a WAL segment again when it has the second name of
+// the segment already: a kill can land after the keep and before the
+// removal, and the next start removes the segment again. Another file with
+// the name of the segment is an error.
+func TestLinkIntoKeepsASegmentThatAKilledProcessKept(t *testing.T) {
+	dir, keep := t.TempDir(), t.TempDir()
+	segment := filepath.Join(dir, "00000000000000000001.wal")
+	if err := os.WriteFile(segment, []byte("frames"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := linkInto(keep)
+	for range 2 {
+		if err := link(segment); err != nil {
+			t.Fatalf("keep the segment: %v", err)
+		}
+	}
+	other := filepath.Join(dir, "other", "00000000000000000001.wal")
+	if err := os.Mkdir(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("other frames"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := link(other); err == nil {
+		t.Error("the keep of another segment with the name of a kept segment succeeded, want an error")
+	}
+}
+
+// TestTraceTellsWhereAKillLanded checks the scenes of a kill from the end of
+// a trace: a kill at the sync of a frame after the write of the frame, and a
+// kill at an operation of a checkpoint.
+func TestTraceTellsWhereAKillLanded(t *testing.T) {
+	frame := traceLine{Op: traceWrite, File: "1.wal", Off: 64, Len: 10}
+	for _, tc := range []struct {
+		name                     string
+		trace                    []traceLine
+		groupCommit, checkpoint bool
+	}{
+		{"at the sync of a frame", []traceLine{frame, {Op: traceKill, File: "1.wal"}}, true, false},
+		{"at the sync of a frame, with no line of the kill", []traceLine{frame}, true, false},
+		{"in a checkpoint after a frame", []traceLine{frame, {Op: traceKillCheckpoint, File: "snapshot"}}, true, true},
+		{"in a checkpoint after a sync", []traceLine{frame, {Op: traceSync, File: "1.wal"}, {Op: traceKillCheckpoint, File: "1.wal"}}, false, true},
+		{"after a sync", []traceLine{frame, {Op: traceSync, File: "1.wal"}}, false, false},
+	} {
+		if got := killedInGroupCommit(tc.trace); got != tc.groupCommit {
+			t.Errorf("%s: killedInGroupCommit = %t, want %t", tc.name, got, tc.groupCommit)
+		}
+		if got := killedInCheckpoint(tc.trace); got != tc.checkpoint {
+			t.Errorf("%s: killedInCheckpoint = %t, want %t", tc.name, got, tc.checkpoint)
+		}
+	}
+}
+
+// runServerFaultLives runs lives on a server with the seed, and fails the
+// test on an error of the harness and on each violation.
+func runServerFaultLives(t *testing.T, seed Seed, lives []serverLife, defects ...string) *Result {
+	t.Helper()
+	res, injected, err := runServerFault(t.Context(), t.TempDir(), serverRun{seed: seed, lives: lives, defects: defects})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range res.Violations {
+		t.Error(v)
+	}
+	if injected != 1 {
+		t.Errorf("the run injected its fault %d times, want 1", injected)
+	}
+	return res
+}
+
+// wantServerRecovered fails the test unless the last life of the run started
+// the server again, and the state of its stop is the state of the replay of
+// the committed entries.
+func wantServerRecovered(t *testing.T, res *Result) {
+	t.Helper()
+	if len(res.Replays) != 1 || res.Live.LSN == 0 || res.Replays[0].State != res.Live || len(res.Commits) != int(res.Live.LSN) {
+		t.Errorf("the run kept the state %s and the replays %+v of %d commits, want the state of the replay of every commit", res.Live, res.Replays, len(res.Commits))
+	}
+}
+
+// fillers returns the number of the batches in the history that a life sent
+// after the workers of the load.
+func fillers(t *testing.T, res *Result) int {
+	t.Helper()
+	ops, err := Ops(res.History)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, op := range ops {
+		if slices.ContainsFunc(op.Request.Steps, func(s Step) bool {
+			return len(s.Params) == 1 && s.Params[0].Int64 != nil && *s.Params[0].Int64 >= fillerMarkers
+		}) {
+			n++
+		}
+	}
+	return n
+}
+
+// killCase is a kill of a server process in a test.
+type killCase struct {
+	name string
+	kill serverKill
+	// scene is the scene of the kill, or "".
+	scene string
+	// fillers says that the life sends batches after the workers of the
+	// load, until the kill lands.
+	fillers bool
+}
+
+// testKills runs each kill of cases on a server with the seed, and starts
+// the server again. The restart recovers, and the checks pass.
+func testKills(t *testing.T, seed Seed, cases []killCase) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			k := tc.kill
+			res := runServerFaultLives(t, seed, []serverLife{{load: true, small: true, kill: &k}, {small: true}})
+			if res.Killed != 1 {
+				t.Errorf("a kill ended %d lives, want 1", res.Killed)
+			}
+			if tc.scene != "" && res.Scenes[tc.scene] != 1 {
+				t.Errorf("the run counted the scene %s %d times, want 1", tc.scene, res.Scenes[tc.scene])
+			}
+			if n := fillers(t, res); (n > 0) != tc.fillers {
+				t.Errorf("the life sent %d batches after the workers of the load, want some: %t", n, tc.fillers)
+			}
+			wantServerRecovered(t, res)
+		})
+	}
+}
+
+// TestKillsOfAServer kills a server process in each way of each build, and
+// starts it again on its data directory. The kill at the sync of a WAL frame
+// lands in the middle of a commit. A kill at a frame that the load does not
+// reach lands after more batches.
+func TestKillsOfAServer(t *testing.T) {
+	testKills(t, 20261201, []killCase{
+		{name: "at a time", kill: serverKill{After: serverKillWindow / 2}},
+		{name: "at an event of the history", kill: serverKill{Events: 40}},
+		{name: "at the sync of a WAL frame", kill: serverKill{FrameSync: 8}, scene: SceneKillInGroupCommit},
+		{name: "at the sync of a WAL frame after the load", kill: serverKill{FrameSync: 150}, scene: SceneKillInGroupCommit, fillers: true},
+	})
+}
+
+// TestStopCheckOnAChangedBitOfAFrameOfAServer changes a bit of a committed
+// WAL frame of a server: of a frame before the last one, and of the last
+// one. The server stops with data_corrupted at each start. After the bit is
+// changed back, the server starts, and the checks pass.
+func TestStopCheckOnAChangedBitOfAFrameOfAServer(t *testing.T) {
+	for _, last := range []bool{false, true} {
+		res := runServerFaultLives(t, 3, planServerFlip(3, last))
+		if res.Stop.Want != "data_corrupted" || !res.Stop.Stopped {
+			t.Errorf("last %t: the run kept the stop %+v, want a stop with data_corrupted", last, res.Stop)
+		}
+		if got := res.Scenes[SceneStopOnChecksum]; got != 1 {
+			t.Errorf("last %t: the run counted the scene %s %d times, want 1", last, SceneStopOnChecksum, got)
+		}
+		wantServerRecovered(t, res)
+	}
+	if !t.Failed() {
+		t.Log("covers invariant EL-3")
+	}
+}
+
+// TestFlipFrameChangesTheLastFrameThatEndsInAZero changes a bit of a last
+// WAL frame whose last byte is zero, as the last frame of a server can be.
+// A crash explains a frame that ends in a zero, so the change must make the
+// last byte not zero, and the frame then has a change that a crash cannot
+// explain.
+func TestFlipFrameChangesTheLastFrameThatEndsInAZero(t *testing.T) {
+	dir := t.TempDir()
+	const header, size = 64, 4096
+	data := make([]byte, header+2*size)
+	for i := range data {
+		data[i] = 0xa5
+	}
+	data[len(data)-1] = 0
+	if err := os.WriteFile(filepath.Join(dir, "1.wal"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	frames := []frameWrite{{File: "1.wal", Off: header, Len: size}, {File: "1.wal", Off: header + size, Len: size}}
+	for seed := range uint64(4) {
+		c, err := flipFrame(dir, frames, Flip{Last: true, Seed: seed})
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "1.wal"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if crashExplains(got[header+size:], header+size) {
+			t.Errorf("seed %d: the change at byte %d leaves a last frame that a crash explains", seed, c.off)
+		}
+		if err := c.undo(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

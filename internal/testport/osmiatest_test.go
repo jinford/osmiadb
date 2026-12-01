@@ -300,6 +300,11 @@ func TestBadRequestsGetAnError(t *testing.T) {
 		`{"op":"defect","name":"split","on":true}`,
 		`{"op":"scene","name":"splti"}`,
 		`{"op":"scene","name":"skip"}`,
+		`{"op":"pass","kind":"memory","name":"slow"}`,
+		`{"op":"pass","kind":"clock"}`,
+		`{"op":"pass","kind":"clock","name":"sloow"}`,
+		`{"op":"pass","kind":"disk","name":"slow"}`,
+		`{"op":"pass","kind":"clock","name":"slow"}`,
 		`{"op":"stalled","kind":"memory","name":"slow"}`,
 		`{"op":"stalled","kind":"clock"}`,
 		`{"op":"stalled","kind":"clock","name":"sloow"}`,
@@ -597,6 +602,101 @@ func TestStalledAnswersWhenAGoroutineStalls(t *testing.T) {
 		}
 		<-first
 		<-second
+		if err := test.Close(); err != nil {
+			t.Fatalf("close the connection: %v", err)
+		}
+		if err := <-ended; !errors.Is(err, errClosed) {
+			t.Errorf("serve returned %v after the test closed the connection, want %v", err, errClosed)
+		}
+	})
+}
+
+// The pass request lets the goroutines that stall at the point go on, with
+// their number, and leaves the fault on. A goroutine that comes to the point
+// again stalls there again, and the stalled request waits for it. A pass
+// request when no goroutine stalls gets an error.
+func TestPassLetsTheStalledGoroutinesGoOnAndKeepsTheFaultOn(t *testing.T) {
+	keepState(t)
+	useNames(t, map[string]testports.Port{"open": testports.PortDiskFault})
+	synctest.Test(t, func(t *testing.T) {
+		test, port := net.Pipe()
+		resumed := make(chan struct{})
+		ended := make(chan error, 1)
+		go func() { ended <- serve(port, resumed) }()
+		r := bufio.NewReader(test)
+		answers := make(chan string, 1)
+		send := func(req string) {
+			t.Helper()
+			if _, err := test.Write([]byte(req + "\n")); err != nil {
+				t.Fatalf("send %s: %v", req, err)
+			}
+			go func() {
+				answer, err := r.ReadString('\n')
+				if err != nil {
+					answer = err.Error()
+				}
+				answers <- answer
+			}()
+			synctest.Wait()
+		}
+		answer := func() string {
+			t.Helper()
+			select {
+			case a := <-answers:
+				return a
+			default:
+				return ""
+			}
+		}
+
+		send(`{"op":"fault","kind":"disk","name":"open","on":true}`)
+		if a := answer(); a != "{}\n" {
+			t.Fatalf("the answer to the fault request is %q, want {}", a)
+		}
+		// The loop stalls at the point in each of its two turns, and then
+		// tells the turn that passed.
+		turns := make(chan int)
+		go func() {
+			for i := range 2 {
+				Stall(Disk, "open")
+				turns <- i
+			}
+			close(turns)
+		}()
+		synctest.Wait()
+		send(`{"op":"pass","kind":"disk","name":"open"}`)
+		if a := answer(); a != `{"count":1}`+"\n" {
+			t.Fatalf("the answer to the pass request is %q, want {\"count\":1}", a)
+		}
+		send(`{"op":"stalled","kind":"disk","name":"open"}`)
+		if a := answer(); a != "" {
+			t.Fatalf("the stalled request got the answer %q after the pass, while no goroutine stalled", a)
+		}
+		if turn := <-turns; turn != 0 {
+			t.Fatalf("the turn %d passed first, want 0", turn)
+		}
+		synctest.Wait()
+		if a := answer(); a != `{"count":1}`+"\n" {
+			t.Fatalf("the answer to the stalled request after the next stall is %q, want {\"count\":1}", a)
+		}
+		send(`{"op":"pass","kind":"disk","name":"open"}`)
+		if a := answer(); a != `{"count":1}`+"\n" {
+			t.Fatalf("the answer to the second pass request is %q, want {\"count\":1}", a)
+		}
+		if turn := <-turns; turn != 1 {
+			t.Fatalf("the turn %d passed second, want 1", turn)
+		}
+		if _, more := <-turns; more {
+			t.Fatal("the loop went on after its two turns")
+		}
+		send(`{"op":"pass","kind":"disk","name":"open"}`)
+		if a := answer(); !strings.Contains(a, `"error"`) {
+			t.Fatalf("the answer to a pass request with no stall is %q, want an error", a)
+		}
+		send(`{"op":"fault","kind":"disk","name":"open","on":false}`)
+		if a := answer(); a != "{}\n" {
+			t.Fatalf("the answer to the fault request is %q, want {}", a)
+		}
 		if err := test.Close(); err != nil {
 			t.Fatalf("close the connection: %v", err)
 		}
