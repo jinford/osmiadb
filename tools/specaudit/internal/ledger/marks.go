@@ -136,9 +136,12 @@ const (
 	Label NotARule = "label"
 	// Reference is in a section that does not define rules.
 	Reference NotARule = "reference"
+	// NonGuarantee states only what the DB does not promise, such as an
+	// order that it does not fix. No test can check a missing promise.
+	NonGuarantee NotARule = "non_guarantee"
 )
 
-var notARules = []NotARule{Reason, Example, Pointer, Label, Reference}
+var notARules = []NotARule{Reason, Example, Pointer, Label, Reference, NonGuarantee}
 
 // NotARuleMark says that the item is not a rule.
 type NotARuleMark struct{ why NotARule }

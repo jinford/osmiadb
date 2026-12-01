@@ -7,7 +7,8 @@
 #                                            content of a definition file
 #   invariant = "TX-1"                       the verification harness checks it
 #   later = 3                                a later milestone builds its feature
-#   not_a_rule = "reason"                    "reason", "example", "pointer", "label", or "reference"
+#   not_a_rule = "reason"                    "reason", "example", "pointer", "label",
+#                                            "reference", or "non_guarantee"
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -14264,6 +14265,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '行の順序']
 kind = 'list_item'
 hash = 'e39068d952fc'
+not_a_rule = 'non_guarantee'
 text = '`ORDER BY` のキーが等しい行どうしの順序も、決めない。'
 
 [[item]]
@@ -14369,6 +14371,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = '86e51c86ff3d'
+later = 8
 text = '選ぶキーは、文の字面とスキーマだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下でのどの実行とも同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（競合の条件）。'
 
 [[item]]
@@ -17442,6 +17445,7 @@ file = 'docs/design/tables.ja.md'
 section = ['テーブル', '制約']
 kind = 'list_item'
 hash = '050b9cc99f93'
+not_a_rule = 'non_guarantee'
 text = '1 つの文が複数の制約に違反する場合に、どの違反を返すかは定めない。'
 
 [[item]]
@@ -19143,8 +19147,8 @@ text = '`NULL` を許さない列に `NULL` を入れようとした場合は、
 file = 'docs/design/types.ja.md'
 section = ['型', '`NULL`']
 kind = 'list_item'
-hash = 'a0661134851c'
-text = '`Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))` は作れない。'
+hash = 'bb2e6daeb8be'
+text = '`Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))` は作れない。これらの型を書いた文は、エラー（`SQL_SYNTAX`）とする。DB が持たない型であり、文法にないためである（エラー）。'
 
 [[item]]
 file = 'docs/design/types.ja.md'

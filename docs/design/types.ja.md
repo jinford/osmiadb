@@ -28,7 +28,7 @@
 
 * 列は既定で `NULL` を許さない。`NULL` を許す列は、`Nullable(STRING)` のように型を包んで宣言する。
 * `NULL` を許さない列に `NULL` を入れようとした場合は、エラー（`NOT_NULL_VIOLATION`）とする。
-* `Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))` は作れない。
+* `Nullable(Nullable(T))`、`Nullable(Array(T))`、`Array(Nullable(T))` は作れない。これらの型を書いた文は、エラー（`SQL_SYNTAX`）とする。DB が持たない型であり、文法にないためである（[エラー](api.ja.md#エラー)）。
 
 `NULL` が関わる操作は、次の規則に従う。
 
