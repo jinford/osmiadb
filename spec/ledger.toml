@@ -12641,9 +12641,9 @@ text = '上限を超えるテーブルの行は、ジョブで写す（バック
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'paragraph'
-hash = '4cc45f4a77aa'
-test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain']
-text = 'スキーマの変更を理由に、実行中のトランザクションを競合としてアボートすることはない。変更の前から実行していたトランザクションのコミットは、次の表のとおりになる。'
+hash = 'ca7535722186'
+later = 20
+text = 'テーブルの削除のほかは、スキーマの変更を理由に、実行中のトランザクションを競合としてアボートすることはない。変更の前から実行していたトランザクションのコミットは、次の表のとおりになる。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -12689,9 +12689,23 @@ text = '制約の追加 | 新しい制約で検証する。違反していれば
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
-hash = '53e05b616003'
-test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
-text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけのトランザクションは成功する（競合の条件）'
+hash = 'cfee131d4f1b'
+text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけで、他に書き込んだトランザクションは、競合とする。書き込みのないトランザクションは成功する（競合の条件）'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '実行中のトランザクションへの影響']
+kind = 'list_item'
+hash = '0658ab76d662'
+not_a_rule = 'reason'
+text = 'テーブルを読んだだけで、他に書き込んだトランザクションを、削除と競合させるのは、コミット順に 1 つずつ実行した場合と結果を一致させるためである（不変条件の TX-3）。そのトランザクションは、削除の後にコミットする。その順で実行すると、そのテーブルを読む文は `OBJECT_NOT_FOUND` のエラーになる。やり直しは、削除の後のスナップショットから読むので、その順で実行した場合と同じ結果になる。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '実行中のトランザクションへの影響']
+kind = 'list_item'
+hash = '91a312251347'
+text = 'テーブルを読んだ文には、読むキーがなかった文も含める。例は、`WHERE` の条件から、読むキーの範囲が空になる文である。その文も、コミット順に実行すると、`OBJECT_NOT_FOUND` のエラーになるためである。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
