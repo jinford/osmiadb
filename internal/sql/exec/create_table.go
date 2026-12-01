@@ -30,11 +30,11 @@ var columnKinds = map[syntax.TypeKind]types.Kind{
 // runCreateTable runs CREATE TABLE [IF NOT EXISTS] <table> (<column> <type>,
 // ..., [CONSTRAINT <name>] PRIMARY KEY (<column>, ...)). It reads the names
 // of the namespace and of the table through Get, so the transaction reads
-// that the name is not used. The table gets the object ID after the highest
-// one that the instance gave. It reads that ID through Get too, so two
-// transactions that create tables at the same time conflict, and do not
-// give one ID twice. With IF NOT EXISTS, a name that a table already has
-// leaves the catalog as it is. DDL has no count.
+// that the name is not used. The table gets an object ID that the instance
+// never gave, which is not a read of the transaction, so two transactions
+// that create tables of other names at the same time do not conflict. With
+// IF NOT EXISTS, a name that a table already has leaves the catalog as it
+// is, and the statement does not check its definition. DDL has no count.
 func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 	if s.TenantBy != nil {
 		return Result{}, notBuilt("this server does not run TENANT BY")
@@ -60,18 +60,11 @@ func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 			//msgcheck:allow the name of an object is allowed in an error
 			dberr.Field(reasons.MetadataObjectName, full))
 	}
-	value, found, err := r.tx.Get(catalog.IDCounterKey())
+	id, err := r.tx.NewObjectID()
 	if err != nil {
 		return Result{}, err
 	}
-	if !found {
-		return Result{}, fmt.Errorf("the catalog has no id_counter key")
-	}
-	highest, err := catalog.DecodeIDCounter(value)
-	if err != nil {
-		return Result{}, err
-	}
-	t, err := tableDefinition(highest+1, s, full)
+	t, err := tableDefinition(id, s, full)
 	if err != nil {
 		return Result{}, err
 	}
@@ -83,13 +76,8 @@ func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	counter, err := catalog.EncodeIDCounter(t.ID)
-	if err != nil {
-		return Result{}, err
-	}
 	r.tx.Put(catalog.DescriptorKey(t.ID), descriptor)
 	r.tx.Put(nameKey, target)
-	r.tx.Put(catalog.IDCounterKey(), counter)
 	return Result{}, nil
 }
 

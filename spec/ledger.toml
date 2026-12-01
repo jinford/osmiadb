@@ -1290,7 +1290,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '34da6ee42c5f'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain']
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice', 'github.com/osmiadb/osmia/test/conformance.TestBatchesCreateTablesAtTheSameTime']
 text = '名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
@@ -1306,7 +1306,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fdc2242aff77'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain']
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice']
 text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
@@ -11740,6 +11740,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = '0dc4df2225a1'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchCreatesAndDropsTablesAmongItsDML', 'github.com/osmiadb/osmia/test/conformance.TestADefinitionChangesForOthersAtItsCommit']
 text = '他のトランザクションからは、コミットするまで見えない。アボートした場合は、何も残らない。'
 
 [[item]]
@@ -11763,6 +11764,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
 hash = 'f2d448ec20aa'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropDoesNotCountTheRowsThatItDeletes']
 text = 'トランザクションの上限は、変わらない（大きさと時間の上限）。`DROP` で消えるデータは、書き込みの上限に数えない。'
 
 [[item]]
@@ -12249,6 +12251,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'paragraph'
 hash = '4cc45f4a77aa'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain']
 text = 'スキーマの変更を理由に、実行中のトランザクションを競合としてアボートすることはない。変更の前から実行していたトランザクションのコミットは、次の表のとおりになる。'
 
 [[item]]
@@ -12296,6 +12299,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = '53e05b616003'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
 text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけのトランザクションは成功する（競合の条件）'
 
 [[item]]
@@ -18167,7 +18171,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'table_row'
 hash = 'cede9df90291'
-test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead']
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead', 'github.com/osmiadb/osmia/test/conformance.TestBatchesCreateTablesAtTheSameTime']
 text = 'DDL、認証・権限の文、`IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` | 変える定義と、実行のときに確かめた条件。条件とは、名前が使われていないこと、依存するものが残っていないこと、ジョブの枠が空いていること（枠）、などである'
 
 [[item]]
@@ -18207,6 +18211,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '1dd5dd552e08'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
 text = '定義を使うだけの文（クエリと DML）は、定義を、読んだ範囲に含めない。使っている定義が途中で変わった場合の扱いは、実行中のトランザクションへの影響にある。'
 
 [[item]]
