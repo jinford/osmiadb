@@ -97,6 +97,45 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired(t *testing.T)
 	})
 }
 
+// osmia_snapshot_oldest_age_seconds gives the leader time since the leader
+// took the oldest live snapshot. It reaches the limit with the snapshot,
+// and is 0 when no snapshot lives. A batch holds its snapshot at the hold
+// point while the clock moves.
+func TestTheMetricOfTheOldestSnapshotShowsItsAge(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			const name = "osmia_snapshot_oldest_age_seconds"
+			s, control := startControlledIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			if age := gauge(t, s, name); age != 0 {
+				t.Fatalf("with no live snapshot, %s = %v, want 0", name, age)
+			}
+			advance := stopClock(t, c.configuration, cl, control)
+			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (1)"), func() {
+				advance(4 * time.Minute)
+				if age := gauge(t, s, name); age != 240 {
+					t.Errorf("with a snapshot held for 4 minutes, %s = %v, want 240", name, age)
+				}
+				advance(time.Minute)
+				if age := gauge(t, s, name); age != snapshotHoldMax.Seconds() {
+					t.Errorf("with a snapshot held for the limit, %s = %v, want %v", name, age, snapshotHoldMax.Seconds())
+				}
+			})
+			if got.code != 0 {
+				t.Fatalf("a batch that held its snapshot for the limit = %v, want its results", got)
+			}
+			if age := gauge(t, s, name); age != 0 {
+				t.Errorf("after the commit of the batch, %s = %v, want 0", name, age)
+			}
+			t.Logf("covers metric " + name)
+		},
+	})
+}
+
 // The rows of the table of the tests of Query: bigRows rows of bigRowBytes
 // bytes each. Their total is over the limit of the size of a response that
 // is not a Query, and much more than the client and the network hold while

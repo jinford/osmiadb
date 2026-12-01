@@ -123,6 +123,12 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
+  name: "osmia_snapshot_oldest_age_seconds"
+  type: METRIC_TYPE_GAUGE
+  description: "The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live"
+  nodes: METRIC_NODES_LEADER
+}
+metrics {
   name: "osmia_jobs_active"
   type: METRIC_TYPE_GAUGE
   labels: "state"
@@ -349,6 +355,12 @@ metrics {
   name: "osmia_memory_limit_bytes"
   type: METRIC_TYPE_GAUGE
   description: "The memory limit of the Go runtime of the server"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_checkpoint_pending_wal_bytes"
+  type: METRIC_TYPE_GAUGE
+  description: "The size of the entries that the node applied after its last checkpoint. 0 after each checkpoint"
   nodes: METRIC_NODES_ALL
 }
 metrics {
