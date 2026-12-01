@@ -10,15 +10,16 @@ import (
 
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
+	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
 // The checks run the statements of the load on the state that the
 // committed entries build, as the server runs them, to know the writes of a
 // batch and the rows of a read. They run only the forms that the load sends:
-// CREATE TABLE, INSERT ... VALUES with parameters, UPDATE and DELETE with
-// WHERE, and SELECT * with WHERE; and in expressions, columns, parameters,
-// literals, integer + and -, the comparisons, AND, OR, and NOT.
+// CREATE TABLE, DROP TABLE, INSERT ... VALUES with parameters, UPDATE and
+// DELETE with WHERE, and SELECT * with WHERE; and in expressions, columns,
+// parameters, literals, integer + and -, the comparisons, AND, OR, and NOT.
 
 // errNotRun says that the checks cannot run a statement or an expression,
 // because the load does not send its form. It is a defect in the harness.
@@ -200,15 +201,18 @@ type batchWrite struct {
 
 // batchRun runs the statements of one batch on the state before its entry,
 // as the server runs them: each statement reads that state and the writes of
-// the statements before it. It keeps the last write of each key, as the
-// buffer of a transaction does.
+// the statements before it. It keeps the last write of each key, and the
+// ranges of the keys that the statements delete, as the buffer of a
+// transaction does.
 type batchRun struct {
 	m  *txModel
 	ch *entryChanges
 	// names holds the tables that the batch creates, by their names, with
-	// the IDs and the definitions that the entry gives them.
+	// the IDs and the definitions that the entry gives them, and nil for a
+	// name whose table the batch drops.
 	names  map[string]*catalog.Table
 	writes map[string]batchWrite
+	ranges []statemachine.TableDeleteRange
 	// created holds the statements that create a table.
 	created map[string]*syntax.CreateTable
 	// wrong holds what the entry lacks for the statements to run.
@@ -226,10 +230,16 @@ var errNoTable = errors.New("no table has the name")
 // table returns the table of the name on the state of the batch.
 func (b *batchRun) table(name string) (*catalog.Table, error) {
 	if t, ok := b.names[name]; ok {
+		if t == nil {
+			return nil, fmt.Errorf("%w %s", errNoTable, name)
+		}
 		return t, nil
 	}
 	if id, ok := b.m.names[name]; ok {
-		return b.m.tables[id], nil
+		if t := b.m.tables[id]; t != nil {
+			return t, nil
+		}
+		return nil, fmt.Errorf("the name %s names the table %d, which has no descriptor", name, id)
 	}
 	return nil, fmt.Errorf("%w %s", errNoTable, name)
 }
@@ -301,6 +311,33 @@ func (b *batchRun) run(s syntax.Statement, params []Value) error {
 			return nil
 		}
 		b.names[name], b.created[name] = b.ch.tables[id], s
+		// A DROP TABLE before it in the batch deleted the name. The entry
+		// puts the name, which the check of the created tables compares.
+		delete(b.writes, string(catalog.NameKey(catalog.PublicID, name)))
+		return nil
+	case *syntax.DropTable:
+		name := s.Name.Name.Name
+		t, err := b.table(name)
+		if errors.Is(err, errNoTable) && s.IfExists {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, ok := b.created[name]; ok {
+			return fmt.Errorf("%w: a DROP TABLE of a table that the batch creates", errNotRun)
+		}
+		b.names[name] = nil
+		b.writes[string(catalog.NameKey(catalog.PublicID, name))] = batchWrite{deleted: true}
+		b.writes[string(catalog.DescriptorKey(t.ID))] = batchWrite{deleted: true}
+		for _, span := range catalog.TableSpans(t.ID) {
+			for key := range b.writes {
+				if span.Contains([]byte(key)) {
+					delete(b.writes, key)
+				}
+			}
+			b.ranges = append(b.ranges, statemachine.TableDeleteRange{Lower: span.Start, Upper: span.End})
+		}
 		return nil
 	case *syntax.Insert:
 		t, err := b.table(s.Table.Name.Name)

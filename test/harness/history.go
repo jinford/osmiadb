@@ -80,9 +80,10 @@ type EntryRecord struct {
 
 // EffectRecord is one effect of an entry. Exactly one of its members is set.
 type EffectRecord struct {
-	Put    *PutRecord    `json:"put,omitempty"`
-	Delete *DeleteRecord `json:"delete,omitempty"`
-	Append *AppendRecord `json:"append,omitempty"`
+	Put         *PutRecord         `json:"put,omitempty"`
+	Delete      *DeleteRecord      `json:"delete,omitempty"`
+	DeleteRange *DeleteRangeRecord `json:"delete_range,omitempty"`
+	Append      *AppendRecord      `json:"append,omitempty"`
 }
 
 // PutRecord is a statemachine.TablePut.
@@ -94,6 +95,12 @@ type PutRecord struct {
 // DeleteRecord is a statemachine.TableDelete.
 type DeleteRecord struct {
 	Key string `json:"key"`
+}
+
+// DeleteRangeRecord is a statemachine.TableDeleteRange.
+type DeleteRangeRecord struct {
+	Lower string `json:"lower"`
+	Upper string `json:"upper"`
 }
 
 // AppendRecord is a statemachine.StreamAppend.
@@ -113,6 +120,8 @@ func recordOf(e statemachine.Entry) (*EntryRecord, error) {
 			r.Effects[i].Put = &PutRecord{Key: string(eff.Key), Value: string(eff.Value)}
 		case statemachine.TableDelete:
 			r.Effects[i].Delete = &DeleteRecord{Key: string(eff.Key)}
+		case statemachine.TableDeleteRange:
+			r.Effects[i].DeleteRange = &DeleteRangeRecord{Lower: string(eff.Lower), Upper: string(eff.Upper)}
 		case statemachine.StreamAppend:
 			a := &AppendRecord{Stream: eff.Stream, Position: eff.Position, Events: make([]string, len(eff.Events))}
 			for j, ev := range eff.Events {
@@ -140,6 +149,10 @@ func (r *EntryRecord) entry() (statemachine.Entry, error) {
 			set++
 			e.Effects[i] = statemachine.TableDelete{Key: []byte(eff.Delete.Key)}
 		}
+		if eff.DeleteRange != nil {
+			set++
+			e.Effects[i] = statemachine.TableDeleteRange{Lower: []byte(eff.DeleteRange.Lower), Upper: []byte(eff.DeleteRange.Upper)}
+		}
 		if eff.Append != nil {
 			set++
 			a := statemachine.StreamAppend{Stream: eff.Append.Stream, Position: eff.Append.Position, Events: make([][]byte, len(eff.Append.Events))}
@@ -149,7 +162,7 @@ func (r *EntryRecord) entry() (statemachine.Entry, error) {
 			e.Effects[i] = a
 		}
 		if set != 1 {
-			return statemachine.Entry{}, fmt.Errorf("effect %d of %d has %d of the members put, delete, and append, and an effect has exactly 1", i, len(r.Effects), set)
+			return statemachine.Entry{}, fmt.Errorf("effect %d of %d has %d of the members put, delete, delete_range, and append, and an effect has exactly 1", i, len(r.Effects), set)
 		}
 	}
 	return e, nil

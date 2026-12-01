@@ -1,0 +1,291 @@
+package harness
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/statemachine"
+)
+
+// The operations that dropRequests adds after the operations of
+// scriptRequests.
+const (
+	// opDropC drops the table t1, which opCreateC created.
+	opDropC = opRangeQuery + 1 + iota
+	// opQueryDroppedC reads t1, and fails with OBJECT_NOT_FOUND.
+	opQueryDroppedC
+	// opInsertDroppedC inserts a row into t1, and fails with
+	// OBJECT_NOT_FOUND.
+	opInsertDroppedC
+	// opDropMissingC drops t1 with IF EXISTS, which changes nothing.
+	opDropMissingC
+	// opRecreateT0 drops t0 with IF EXISTS, creates it again, and inserts a
+	// row into it, in one batch.
+	opRecreateT0
+	// opQueryRecreatedT0 reads the table t0 that opRecreateT0 created.
+	opQueryRecreatedT0
+)
+
+// The markers of the batches of dropRequests that drop a table.
+const (
+	markerDropC      = 8
+	markerRecreateT0 = 11
+)
+
+// dropRequests are the requests of scriptRequests, and then requests that
+// drop tables, read and write a dropped table, and create a table again.
+func dropRequests() []txOp {
+	marked := func(m int64, steps ...Step) txOp {
+		marker := Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
+		return txOp{method: MethodExecuteTx, steps: append(steps, marker)}
+	}
+	insert := func(table string, k int64) Step {
+		return Step{SQL: "INSERT INTO " + table + " " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(k), StringValue("g"), NullValue(), Int64Value(startAmount)}}
+	}
+	return append(scriptRequests(),
+		marked(markerDropC, dropData("t1", false)),
+		txOp{method: MethodQuery, steps: []Step{selectAll("t1")}},
+		marked(9, insert("t1", 2)),
+		marked(10, dropData("t1", true)),
+		marked(markerRecreateT0, dropData("t0", true), Step{SQL: createData("t0", false)}, insert("t0", 5)),
+		txOp{method: MethodQuery, steps: []Step{selectAll("t0")}},
+	)
+}
+
+// dropOutcomes are the outcomes of the operations of dropRequests.
+var dropOutcomes = append(slices.Clone(scriptOutcomes), OK, Fail, Fail, OK, OK, OK)
+
+// dropScript runs dropRequests on a server, and returns the history, the
+// commits, the state of the server at its stop, and the content of its
+// Table / State layer, with a copy of its map of the tables.
+func dropScript(t *testing.T) ([]Op, []Commit, State, Model) {
+	t.Helper()
+	ops, commits, m := runScript(t, dropRequests(), dropOutcomes)
+	m.Tables = maps.Clone(m.Tables)
+	return ops, commits, State{LSN: commits[len(commits)-1].LSN}, m
+}
+
+// droppedID returns the ID of the table that the entry of the commit c
+// drops.
+func droppedID(t *testing.T, c Commit) catalog.ObjectID {
+	t.Helper()
+	for _, eff := range effectsOf(t, c) {
+		if d, ok := eff.(statemachine.TableDelete); ok {
+			if id, err := catalog.DecodeDescriptorKey(d.Key); err == nil {
+				return id
+			}
+		}
+	}
+	t.Fatalf("the entry at LSN %d drops no table", c.LSN)
+	return 0
+}
+
+// putIn returns the key and the value of a put of the entry of the commit c
+// in span.
+func putIn(t *testing.T, c Commit, span catalog.Span) (string, string) {
+	t.Helper()
+	for _, eff := range effectsOf(t, c) {
+		if p, ok := eff.(statemachine.TablePut); ok && span.Contains(p.Key) {
+			return string(p.Key), string(p.Value)
+		}
+	}
+	t.Fatalf("the entry at LSN %d puts no key from %x to %x", c.LSN, span.Start, span.End)
+	return "", ""
+}
+
+// keySpan returns the span that holds only key.
+func keySpan(key []byte) catalog.Span {
+	return catalog.Span{Start: key, End: append(slices.Clone(key), 0)}
+}
+
+func TestTheChecksFindNoViolationInTheScriptWithDrops(t *testing.T) {
+	ops, commits, state, layers := dropScript(t)
+	if vs, err := CheckTransactions(ops, commits); err != nil || len(vs) > 0 {
+		t.Errorf("CheckTransactions reported %v, %v on the script with drops, want none", vs, err)
+	}
+	if vs := CheckState(layers); len(vs) > 0 {
+		t.Errorf("CheckState reported %v on the script with drops, want none", vs)
+	}
+	if vs := CheckDroppedTables(commits, state, layers); len(vs) > 0 {
+		t.Errorf("CheckDroppedTables reported %v on the script with drops, want none", vs)
+	}
+	if vs := runSerialCheck(t, ops, commits, layers); len(vs) > 0 {
+		t.Errorf("the checks of the serial run reported %v on the script with drops, want none", vs)
+	}
+}
+
+func TestCheckDroppedTablesReportsAKeyOfADroppedTable(t *testing.T) {
+	_, commits, state, layers := dropScript(t)
+	dropC, recreate := commits[commitOf(t, commits, markerDropC)], commits[commitOf(t, commits, markerRecreateT0)]
+	c, oldT0 := droppedID(t, dropC), droppedID(t, recreate)
+	create := commits[commitOf(t, commits, 4)]
+	rowKey, rowValue := putIn(t, create, catalog.RowSpan(c))
+	descriptor, descriptorValue := putIn(t, create, keySpan(catalog.DescriptorKey(c)))
+	name, nameValue := putIn(t, create, keySpan(catalog.NameKey(catalog.PublicID, "t1")))
+	oldRow, oldRowValue := putIn(t, commits[commitOf(t, commits, 2)], catalog.RowSpan(oldT0))
+	oldName, err := catalog.EncodeNameTarget(catalog.NameTarget{Kind: catalog.KindTable, ID: oldT0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := catalog.TableSpans(c)
+	droppedAt := fmt.Sprintf("which the committed entry at LSN %d dropped", dropC.LSN)
+	recreatedAt := fmt.Sprintf("which the committed entry at LSN %d dropped", recreate.LSN)
+	for _, tc := range []struct {
+		name, key, value string
+		words            []string
+	}{
+		{"a row", rowKey, rowValue, []string{fmt.Sprintf("has the key %x of the table %d", rowKey, c), droppedAt}},
+		{"an index entry", string(spans[1].Start) + "\x00", "x", []string{fmt.Sprintf("of the table %d", c), droppedAt}},
+		{"a unique entry", string(spans[2].Start) + "\x00", "x", []string{fmt.Sprintf("of the table %d", c), droppedAt}},
+		{"a counter", string(spans[3].Start), "x", []string{fmt.Sprintf("of the table %d", c), droppedAt}},
+		{"the descriptor", descriptor, descriptorValue, []string{fmt.Sprintf("has the descriptor of the table %d", c), droppedAt}},
+		{"the name", name, nameValue, []string{fmt.Sprintf("has the name t1 of the table %d", c), droppedAt}},
+		{"a row of a table that a batch created again", oldRow, oldRowValue, []string{fmt.Sprintf("of the table %d", oldT0), recreatedAt}},
+		{"the name of a table that a batch created again", string(catalog.NameKey(catalog.PublicID, "t0")), string(oldName), []string{fmt.Sprintf("has the name t0 of the table %d", oldT0), recreatedAt}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := Model{Tables: maps.Clone(layers.Tables), Streams: layers.Streams}
+			m.Tables[tc.key] = tc.value
+			vs := CheckDroppedTables(commits, state, m)
+			if len(vs) != 1 || vs[0].Invariant != "TX-2" || vs[0].Check != CheckNameHistory {
+				t.Fatalf("CheckDroppedTables reported %v, want one violation of TX-2", vs)
+			}
+			for _, w := range tc.words {
+				if !strings.Contains(vs[0].Message, w) {
+					t.Errorf("the violation %q does not say %q", vs[0].Message, w)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckDroppedTablesReadsOnlyTheEntriesUpToTheState(t *testing.T) {
+	_, commits, state, layers := dropScript(t)
+	d := commitOf(t, commits, markerDropC)
+	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], catalog.RowSpan(droppedID(t, commits[d])))
+	m := Model{Tables: maps.Clone(layers.Tables), Streams: layers.Streams}
+	m.Tables[rowKey] = rowValue
+	if vs := CheckDroppedTables(commits, State{LSN: commits[d].LSN - 1}, m); len(vs) > 0 {
+		t.Errorf("CheckDroppedTables reported %v on a state before the drop, want none", vs)
+	}
+	if vs := CheckDroppedTables(commits, state, m); len(vs) != 1 {
+		t.Errorf("CheckDroppedTables reported %v on the state after the drop, want one violation", vs)
+	}
+}
+
+func TestCheckTransactionsReportsADropThatTheEntryDoesNotDo(t *testing.T) {
+	ops, commits, _, _ := dropScript(t)
+	d := commitOf(t, commits, markerDropC)
+	c := droppedID(t, commits[d])
+	for _, tc := range []struct {
+		name   string
+		remove func(statemachine.Effect) bool
+		words  []string
+	}{
+		{"a range", func(eff statemachine.Effect) bool {
+			r, ok := eff.(statemachine.TableDeleteRange)
+			return ok && bytes.Equal(r.Lower, catalog.RowSpan(c).Start)
+		}, []string{"operation 11", fmt.Sprintf("does not delete the range [%x, %x) of its statements", catalog.RowSpan(c).Start, catalog.RowSpan(c).End)}},
+		{"the descriptor", func(eff statemachine.Effect) bool {
+			k, ok := eff.(statemachine.TableDelete)
+			return ok && bytes.Equal(k.Key, catalog.DescriptorKey(c))
+		}, []string{"operation 11", fmt.Sprintf("does not delete the key %x of its statements", catalog.DescriptorKey(c))}},
+		{"the name", func(eff statemachine.Effect) bool {
+			k, ok := eff.(statemachine.TableDelete)
+			return ok && bytes.Equal(k.Key, catalog.NameKey(catalog.PublicID, "t1"))
+		}, []string{"operation 11", "does not delete the key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edited := slices.Clone(commits)
+			edited[d] = editEntry(t, edited[d], func(effects []statemachine.Effect) []statemachine.Effect {
+				return slices.DeleteFunc(effects, tc.remove)
+			})
+			checkReports(t, ops, edited, "TX-2", tc.words...)
+		})
+	}
+}
+
+func TestCheckTransactionsReportsARangeThatNoStatementDeletes(t *testing.T) {
+	ops, commits, _, _ := dropScript(t)
+	commits = slices.Clone(commits)
+	a := commitOf(t, commits, 2)
+	commits[a] = editEntry(t, commits[a], func(effects []statemachine.Effect) []statemachine.Effect {
+		return append([]statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte{0xfe}, Upper: []byte{0xff}}}, effects...)
+	})
+	checkReports(t, ops, commits, "TX-2", "operation 1", "deletes the range [fe, ff), which no statement of the batch deletes")
+}
+
+func TestTheHistoryKeepsARangeDelete(t *testing.T) {
+	e := statemachine.Entry{LeaderTime: time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC), Effects: []statemachine.Effect{
+		statemachine.TablePut{Key: []byte("k1"), Value: []byte("a")},
+		statemachine.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")},
+	}}
+	r := &recorder{}
+	if _, err := r.start(0, e); err != nil {
+		t.Fatalf("record the start of an operation with a range delete: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := WriteHistory(&buf, r.history()); err != nil {
+		t.Fatal(err)
+	}
+	h, err := ReadHistory(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := Ops(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := statemachine.EncodeEntry(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := statemachine.EncodeEntry(ops[0].Entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the history keeps the entry %+v, want %+v", ops[0].Entry, e)
+	}
+}
+
+func TestTheKeptCommitsHoldTheRangeDeletesOfADrop(t *testing.T) {
+	_, commits, _, _ := dropScript(t)
+	dir := t.TempDir()
+	if err := (&Result{Commits: commits}).Keep(dir); err != nil {
+		t.Fatalf("keep a run whose commits drop a table: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, fileCommits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ranges := 0
+	for line := range bytes.Lines(data) {
+		var c keptCommit
+		if err := json.Unmarshal(line, &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Error != "" || c.Entry == nil {
+			t.Errorf("the kept commit at LSN %d has no entry, and the error %q", c.LSN, c.Error)
+			continue
+		}
+		for _, eff := range c.Entry.Effects {
+			if eff.DeleteRange != nil {
+				ranges++
+			}
+		}
+	}
+	// Each of the two drops deletes the four ranges of its table.
+	if ranges != 8 {
+		t.Errorf("the kept commits hold %d range deletes, want 8", ranges)
+	}
+}
