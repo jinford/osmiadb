@@ -94,13 +94,14 @@ func Start(ctx context.Context, c Config) (*Leader, error) {
 	if applied < committed {
 		return nil, fmt.Errorf("start the leader: the state machine applied the entries up to LSN %d, and the log layer committed the entries up to LSN %d", applied, committed)
 	}
+	leaderClock := clock.NewLeader(c.Clock, c.Views.LeaderTime())
 	l := &Leader{
 		log:       c.Log,
 		views:     c.Views,
-		clock:     clock.NewLeader(c.Clock, c.Views.LeaderTime()),
+		clock:     leaderClock,
 		wall:      c.Clock,
 		metrics:   c.Metrics,
-		snapshots: newSnapshots(),
+		snapshots: newSnapshots(leaderClock.Now),
 		serial:    make(chan struct{}, 1),
 		appended:  committed,
 	}

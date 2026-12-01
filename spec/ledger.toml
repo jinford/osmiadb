@@ -93,6 +93,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'paragraph'
 hash = '388746c061b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` は、1 つのスナップショットを読み、行を分けて返す。'
 
 [[item]]
@@ -100,6 +101,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = '37fcac48c9be'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '行の後にエラーが届いた場合、それまでに届いた行は、そのスナップショットの結果の先頭の部分である。結果は、完全ではない。例は、`SNAPSHOT_EXPIRED`、`QUERY_KILLED`、後の行の評価のエラー、接続の切断である。'
 
 [[item]]
@@ -107,6 +109,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = '8fd7de51e673'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'サーバーは、送った行を取り消せない。続きが要る場合は、アプリが、受け取った最後のキーから新しいクエリを始める。新しいクエリは、別のスナップショットを読む。'
 
 [[item]]
@@ -114,6 +117,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = 'd65dac4217e6'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'サーバーは、gRPC のフロー制御に従う。クライアントが読むのを止めると、サーバーは走査を止める。'
 
 [[item]]
@@ -7502,6 +7506,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '54657c8ceffd'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'スナップショットを保持できる時間（一括トランザクション、対話型トランザクション、`Query`） | 5分 | 消せない古い版のデータの量（およそ、書き込みの速さ × 時間 × 1件の大きさ） | 毎秒1000件 × 300秒 × 1 KB ≒ 300 MB で、数百 GB の DB に対して許容できること。人が CLI で対話型トランザクションを操作でき、エクスポートのような読み取りもできること'
 
 [[item]]
@@ -7509,6 +7514,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '39ee1da6af94'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` の結果 | 上限なし | — | 結果はストリームで分割して返す。5分を超える読み取りはページングで区切る'
 
 [[item]]
@@ -7667,6 +7673,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '0f434fcac828'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryRequestOverTheSizeLimitFails', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` のリクエストに上限を設け、応答に設けないのは、応答はストリームで分けて返せるが、リクエストは 1 つのメッセージとしてまるごとメモリに読むためである。'
 
 [[item]]
@@ -7721,7 +7728,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'f44fe4191df0'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '行、リクエスト、応答、イベント、1 つの文の作業メモリが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みか、読んだ範囲の記録が上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
 
 [[item]]
@@ -18375,6 +18382,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'アボートの種類']
 kind = 'table_row'
 hash = '5f8320e5bc18'
+test = ['github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations', 'github.com/osmiadb/osmia/test/conformance.TestAssertChecksTheCountOfItsStatement', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired']
 text = 'それ以外 | `receipt` の失効、制約違反、`assert` の失敗、スナップショットを保持できる時間の超過 | やり直さず、アプリに返す'
 
 [[item]]

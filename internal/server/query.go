@@ -9,6 +9,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/sql/exec"
+	"github.com/osmiadb/osmia/internal/types"
 )
 
 // queryPartBytes is the size of the rows after which Query sends a part of
@@ -16,8 +18,12 @@ import (
 const queryPartBytes = 1 << 20
 
 // Query runs the query of the request on the last committed state, and
-// sends its rows in parts. The first part has the columns. A result with no
-// row has one part.
+// sends its rows in parts, as it reads them. The first part has the columns.
+// A result with no row has one part. The response has no limit of size.
+//
+// A send waits while the client does not read, by the flow control of the
+// protocol, and the query reads no more meanwhile. When the query fails
+// after some parts, the client has those parts, and then gets the error.
 func (s *databaseService) Query(ctx context.Context, req *osmiav1.QueryRequest, stream osmiav1connect.DatabaseServiceQueryServerStream) error {
 	switch {
 	case req.GetTenant() != "":
@@ -33,25 +39,58 @@ func (s *databaseService) Query(ctx context.Context, req *osmiav1.QueryRequest, 
 	if err != nil {
 		return err
 	}
-	res, err := l.Query(ctx, req.GetSql(), ps)
-	if err != nil {
+	out := &queryParts{stream: stream}
+	if err := l.Query(ctx, req.GetSql(), ps, out); err != nil {
 		return s.failed(ctx, err)
 	}
-	part := &osmiav1.QueryResponse{Columns: resultColumns(res.Columns)}
-	size := 0
-	for _, values := range res.Rows {
-		r := row(values)
-		part.Rows = append(part.Rows, r)
-		if size += proto.Size(r); size < queryPartBytes {
-			continue
-		}
-		if err := stream.Send(part); err != nil {
-			return err
-		}
-		part, size = &osmiav1.QueryResponse{}, 0
+	return out.flush()
+}
+
+// queryParts is the exec.Rows of Query. It gathers the rows into parts, and
+// sends each part on the stream when its rows reach queryPartBytes.
+type queryParts struct {
+	stream osmiav1connect.DatabaseServiceQueryServerStream
+	// part is the part that is not sent yet, and size is the size of its
+	// rows. part is nil before the columns.
+	part *osmiav1.QueryResponse
+	size int
+	// sent is true after the first send.
+	sent bool
+}
+
+var _ exec.Rows = (*queryParts)(nil)
+
+// Columns starts the first part with the columns.
+func (p *queryParts) Columns(cols []exec.Column) error {
+	p.part = &osmiav1.QueryResponse{Columns: resultColumns(cols)}
+	return nil
+}
+
+// Row adds the row to the part, and sends the part when its rows reach
+// queryPartBytes.
+func (p *queryParts) Row(values []types.Value) error {
+	r := row(values)
+	p.part.Rows = append(p.part.Rows, r)
+	if p.size += proto.Size(r); p.size < queryPartBytes {
+		return nil
 	}
-	if len(part.Rows) > 0 || part.Columns != nil {
-		return stream.Send(part)
+	return p.send()
+}
+
+// flush sends the part that has rows, or the first part when nothing was
+// sent.
+func (p *queryParts) flush() error {
+	if p.part != nil && (len(p.part.Rows) > 0 || !p.sent) {
+		return p.send()
 	}
+	return nil
+}
+
+// send sends the part, and starts the next one.
+func (p *queryParts) send() error {
+	if err := p.stream.Send(p.part); err != nil {
+		return err
+	}
+	p.part, p.size, p.sent = &osmiav1.QueryResponse{}, 0, true
 	return nil
 }
