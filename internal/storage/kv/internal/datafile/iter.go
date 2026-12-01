@@ -209,7 +209,7 @@ func (it *Iter) Item() base.Item {
 
 // Err returns the error that stopped the iterator, or nil.
 func (it *Iter) Err() error {
-	if it.err == errClosed {
+	if errors.Is(it.err, errClosed) {
 		return nil
 	}
 	return it.err

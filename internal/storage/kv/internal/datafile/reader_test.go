@@ -227,9 +227,11 @@ func TestAReadOfABrokenFSReturnsTheFirstError(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := errors.New("an earlier failure")
-	d.Fail(first)
+	if err := d.Fail(first); !errors.Is(err, first) {
+		t.Fatalf("Fail = %v, want the earlier failure", err)
+	}
 	_, _, err = r.Get(items[0].Key)
-	if err != first {
+	if !errors.Is(err, first) {
 		t.Fatalf("the get of a changed block after an earlier failure = %v, want the earlier failure", err)
 	}
 }

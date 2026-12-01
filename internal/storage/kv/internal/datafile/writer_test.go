@@ -209,7 +209,7 @@ func TestAWriterFailsEachCallAfterAFailureOrAfterFinish(t *testing.T) {
 	if first == nil {
 		t.Fatal("Add of the same key twice succeeded")
 	}
-	if err := w.Add(base.Item{Key: []byte("c"), Kind: base.KindValue}); err != first {
+	if err := w.Add(base.Item{Key: []byte("c"), Kind: base.KindValue}); !errors.Is(err, first) {
 		t.Fatalf("Add after a failure = %v, want the first error %v", err, first)
 	}
 	if _, err := w.Finish(); !errors.Is(err, first) {

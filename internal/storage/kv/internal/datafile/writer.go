@@ -333,7 +333,7 @@ func (w *Writer) sortedGroups() []GroupBytes {
 // Abort closes the file without finishing it. The caller removes the file.
 // Abort after Finish does nothing.
 func (w *Writer) Abort() error {
-	if w.err == errFinished {
+	if errors.Is(w.err, errFinished) {
 		return nil
 	}
 	err := w.close()
