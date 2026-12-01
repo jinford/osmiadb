@@ -1479,6 +1479,14 @@ text = 'DB は、それより前に取ったストレージのスナップショ
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
+hash = '2a30a7fe769f'
+not_a_rule = 'pointer'
+text = 'コンパクションを待つ範囲の数の上限と、上限に達したときの扱いは、大きさと時間の上限にある。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
+kind = 'list_item'
 hash = '9f3d65c08863'
 not_a_rule = 'reason'
 text = '理由：ストレージが自分で選ぶコンパクションは、書き込みの量で起きる。書き込みの少ないサーバーでは、消した範囲のコンパクションが、いつまでも起きないことがある。書き込みを断っている間に、空きを作るために消した場合が、これに当たる（ディスクの空きと書き込みの失敗）。'
@@ -7523,6 +7531,13 @@ text = '`Query` の結果 | 上限なし | — | 結果はストリームで分�
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
+hash = '921d1b9ebb8e'
+text = 'コンパクションを待つ、消した範囲 | 1,024 個 | ノードのメモリ（範囲ごとに、両端のキーを持つ） | 1,024 個は、スナップショットを保持できる時間の間に、テーブルの削除が数百回続く量である（1 回の削除が消す範囲は、キーの種類にある）。範囲を消すのは DDL と管理の操作なので、これを超えるのは、テーブルを作っては消すことを繰り返す使い方のときである。上限に達しても範囲を失わず、コンパクションが大きくなるだけなので、低く始める'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'table_row'
 hash = '724ef2f2d9ac'
 later = 15
 text = 'イベント1件（ペイロードとヘッダの合計） | 1 MiB | Consumer がクレジットの分だけ先に受け取るときの、ワーカーのメモリ | イベントは通知であり、ファイルはテーブルに入れて、その参照をイベントに入れる'
@@ -7708,6 +7723,35 @@ kind = 'list_item'
 hash = '65fb9b741cc3'
 test = ['github.com/osmiadb/osmia/test/conformance.TestABatchOfManyStatementsReturnsEachResult']
 text = '一括トランザクションの文の数や `EMIT` の件数には上限を設けない。処理の重さは、大きさの上限で抑える。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '3a7b5a486eb3'
+text = 'コンパクションを待つ、消した範囲は、それより前に取ったストレージのスナップショットが終わるのを待つ範囲である（スナップショットと範囲の削除）。その上限は、インスタンス全体の上限である。すべてのテナントの範囲を、1 つの数で数える。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'c6b76acb530c'
+text = '上限に達した後に消した範囲は、待っている最後の範囲につなげる。つなげた範囲は、2 つの範囲と、その間のキーにわたる。範囲を消す操作は、エラーを返さない。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '68ceae48b994'
+not_a_rule = 'reason'
+text = '理由：範囲の削除は、エントリを適用したときに、すでに終わっている。待つ範囲は、ディスクの空きを戻すためだけの記録なので、操作を断る理由にならない。つなげた範囲のコンパクションは、間のキーも書き直すので時間がかかるが、空く容量は同じである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'dd3206daae2c'
+text = '待っている範囲の数は、`osmia_deleted_ranges_waiting`（監視指標）で読める。消したデータの空きが戻らないときに、その理由が古いスナップショットであることを、運用者が知れるようにするためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
