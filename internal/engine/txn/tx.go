@@ -16,6 +16,10 @@ type Tx struct {
 	writes        buffer
 	reads         readSet
 	preconditions []precondition
+	// ids gives the object IDs of the new objects of tx.
+	ids *objectIDs
+	// gaveIDs is true when tx took an object ID.
+	gaveIDs bool
 	// step is the index of the statement that runs, in its batch.
 	step int
 	// err is the first failure of the record of the reads or of the
@@ -28,10 +32,10 @@ type Tx struct {
 
 var _ exec.Txn = (*Tx)(nil)
 
-// newTx returns the transaction that reads view, whose snapshot snap is in
-// the registry s.
-func newTx(view *statemachine.View, snap *Snapshot, s *Snapshots) *Tx {
-	return &Tx{view: view, snapshot: snap, release: s.release, writes: newBuffer()}
+// newTx returns the transaction of l that reads view, whose snapshot snap
+// is in the registry of l.
+func (l *Leader) newTx(view *statemachine.View, snap *Snapshot) *Tx {
+	return &Tx{view: view, snapshot: snap, release: l.snapshots.release, writes: newBuffer(), ids: &l.ids}
 }
 
 // Snapshot returns the snapshot that tx reads.

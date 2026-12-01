@@ -222,7 +222,7 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := newTx(view, snap, l.snapshots)
+	tx := l.newTx(view, snap)
 	defer func() {
 		if err := tx.close(); err != nil {
 			t.Error(err)
@@ -271,7 +271,7 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := newTx(view, snap, l.snapshots)
+	tx := l.newTx(view, snap)
 	defer func() {
 		if err := tx.close(); err != nil {
 			t.Error(err)
@@ -326,5 +326,47 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 		if got := m.(*errdetails.ErrorInfo).GetMetadata(); !reflect.DeepEqual(got, want) {
 			t.Errorf("the condition on the state after the drop has the metadata %v, want %v", got, want)
 		}
+	}
+}
+
+// A batch that wrote rows of a table, which another batch dropped and
+// created again after its snapshot, conflicts on the definition of the
+// table. The precondition of its write then fails on the last committed
+// state, so the batch fails with OBJECT_NOT_FOUND, and does not run again
+// into the new table.
+func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	steps := []Step{step("INSERT INTO t VALUES (2, 'b', NULL)")}
+	a := begin(t, l)
+	runIn(t, a, steps...)
+	batch(t, l, step("DROP TABLE t"), step(createT))
+	if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
+		t.Fatalf("the commit of A = %v, want a conflict", err)
+	}
+	_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.preconditions})
+	wantReason(t, "the run of A alone", err, reasons.ObjectNotFound)
+	if got := query(t, l, "SELECT * FROM t"); len(got.Rows) != 0 {
+		t.Errorf("the table t created again has the rows %v, want none", got.Rows)
+	}
+}
+
+// A batch that only read a table, which another batch dropped after its
+// snapshot, commits its writes to other tables: the delete of the ranges of
+// the table is not a write into the ranges that the batch read.
+func TestAReaderOfADroppedTableCommits(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	a := begin(t, l)
+	res := runIn(t, a, step("SELECT * FROM t"), step("INSERT INTO u VALUES (1)"))
+	checkRows(t, "the SELECT of A", res[0], [][]types.Value{{i64(1), str("a"), types.Null()}})
+	batch(t, l, step("DROP TABLE t"))
+	if err := l.commit(t.Context(), a); err != nil {
+		t.Fatalf("the commit of A = %v, want no conflict", err)
+	}
+	if got := query(t, l, "SELECT * FROM u"); len(got.Rows) != 1 {
+		t.Errorf("u has %d rows after the commit of A, want 1", len(got.Rows))
 	}
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types"
@@ -57,6 +58,11 @@ type Txn interface {
 	// Wrote reports whether the transaction wrote key: a Put or a Delete of
 	// key, which no later DeleteRange removed.
 	Wrote(key []byte) bool
+	// NewObjectID returns an object ID that the instance never gave, for a
+	// new object. It is not a read of the transaction, so transactions that
+	// create objects at the same time do not conflict on it. The commit of
+	// the transaction keeps the counter of the IDs above it.
+	NewObjectID() (catalog.ObjectID, error)
 	// Require adds a condition that the state at the commit must meet.
 	Require(p Precondition)
 }

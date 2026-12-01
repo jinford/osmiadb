@@ -64,6 +64,8 @@ type Leader struct {
 	// history is the history of the committed writes. Only the holder of
 	// the token of serial uses it.
 	history history
+	// ids gives the object IDs of the new objects.
+	ids objectIDs
 	// holding is true while a batch waits at the hold point of the
 	// test-only build.
 	holding atomic.Bool
@@ -118,7 +120,8 @@ func Start(ctx context.Context, c Config) (*Leader, error) {
 func (l *Leader) Snapshots() *Snapshots { return l.snapshots }
 
 // bootstrap commits the entry that starts the catalog, when the state has
-// no id_counter key.
+// no id_counter key. Then the object IDs that the leader gives begin after
+// the highest ID that the counter holds.
 func (l *Leader) bootstrap(ctx context.Context) error {
 	if err := l.lock(ctx); err != nil {
 		return err
@@ -128,18 +131,26 @@ func (l *Leader) bootstrap(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, found, err := view.Get(catalog.IDCounterKey())
+	value, found, err := view.Get(catalog.IDCounterKey())
 	if cerr := view.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil || found {
+	if err != nil {
+		return err
+	}
+	if found {
+		l.ids.highest, err = catalog.DecodeIDCounter(value)
 		return err
 	}
 	effects, err := catalog.Bootstrap()
 	if err != nil {
 		return err
 	}
-	return l.appendEntry(ctx, effects)
+	if err := l.appendEntry(ctx, effects); err != nil {
+		return err
+	}
+	l.ids.highest = catalog.PublicID
+	return nil
 }
 
 // lock takes the token of serial. It fails when ctx ends first.

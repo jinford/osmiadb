@@ -200,7 +200,7 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := newTx(view, snap, l.snapshots)
+	tx := l.newTx(view, snap)
 	defer func() {
 		if err := tx.close(); err != nil {
 			t.Error(err)
