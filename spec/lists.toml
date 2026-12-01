@@ -4557,6 +4557,61 @@ milestone = 23
 
 [[item]]
 kind = 'invariant'
+name = 'SE-1'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-2'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-3'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-4'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-5'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-6'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-7'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-8'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-9'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-10'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
+name = 'SE-11'
+milestone = 4
+
+[[item]]
+kind = 'invariant'
 name = 'EL-1'
 milestone = 1
 
