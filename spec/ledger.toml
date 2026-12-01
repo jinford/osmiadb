@@ -360,6 +360,14 @@ text = '各仕様書が「持たない」と定めた構文、型、関数を文
 [[item]]
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
+kind = 'list_item'
+hash = 'cfaccc02ca14'
+not_a_rule = 'reason'
+text = '`CANCELLED` の結果が分からない場合があるのは、Log Layer がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
 kind = 'paragraph'
 hash = '4440610e5838'
 not_a_rule = 'pointer'
@@ -516,6 +524,14 @@ kind = 'list_item'
 hash = '38231e749b11'
 later = 5
 text = '対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
+hash = '05e84a9add82'
+not_a_rule = 'reason'
+text = '`stepIndex` を文の構文解析とパラメータのエラーにも付けるのは、どちらも位置が 1 つの文に決まるためである。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -7610,9 +7626,9 @@ text = '行の大きさは、符号化した行の値のバイト数で数える
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = '3a5cc1146e85'
+hash = '5c9cc3f45c11'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
-text = 'トランザクションの書き込みの大きさは、書き込みごとの、キーのバイト数と値のバイト数の合計で数える。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
+text = 'トランザクションの書き込みの大きさは、キーごとに最後の書き込みだけを取り、そのキーのバイト数と値のバイト数の合計で数える。同じキーに何度書いても、エントリと書き込みの履歴が持つのは最後の書き込みだけだからである。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7691,6 +7707,13 @@ kind = 'list_item'
 hash = 'f44fe4191df0'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
 text = '行、リクエスト、応答、イベント、1 つの文の作業メモリが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みか、読んだ範囲の記録が上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '上限を超えたときのエラー']
+kind = 'list_item'
+hash = 'b76b976fd31b'
+text = '`TX_TOO_LARGE` の `limit` は、書き込みの上限なら `writes`、読んだ範囲の記録の上限なら `read_record` とする。どちらの上限を超えたかでプログラムが分岐するときに、`message` を解析しなくてよいようにするためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -14243,6 +14266,20 @@ text = '件数を持たない文に `assert` を付けた場合は、エラー�
 file = 'docs/design/sql.ja.md'
 section = ['SQL', '文の結果', '`assert`']
 kind = 'list_item'
+hash = 'bb252d22710f'
+text = 'この判定は、文を実行した後に、文の結果で行う。そのため、文そのものが失敗した場合は、文のエラーを返す。件数を持つかどうかを文の結果で決めれば、文の種類から決める規則を別に持たなくてよいためである。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '文の結果', '`assert`']
+kind = 'list_item'
+hash = 'db765196f529'
+text = '条件を持たない `assert` は、エラー（`INVALID_REQUEST`）とする。何も確かめない `assert` は、送り手の誤りであることが多いためである。'
+
+[[item]]
+file = 'docs/design/sql.ja.md'
+section = ['SQL', '文の結果', '`assert`']
+kind = 'list_item'
 hash = '29be5c83d61d'
 test = ['github.com/osmiadb/osmia/test/conformance.TestAssertChecksTheCountOfItsStatement']
 text = '`assert` は、一括トランザクションでも対話型トランザクションでも使える。構造化 `EmitMutation` と `Settlement` には付けられない。'
@@ -18407,6 +18444,13 @@ kind = 'list_item'
 hash = '7d86375af89e'
 test = ['github.com/osmiadb/osmia/test/conformance.TestAResponseOverTheSizeLimitFails']
 text = '応答の大きさには上限がある（大きさと時間の上限）。大量の行を読む場合は `Query` を使う。'
+
+[[item]]
+file = 'docs/design/transactions.ja.md'
+section = ['トランザクション', '一括トランザクションの結果']
+kind = 'list_item'
+hash = '2d63f6996ade'
+text = '応答が上限を超える一括は、コミットしない。何も反映しない。エラーを返したトランザクションの効果は現れないためである（原子性・分離性・永続性）。'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'
