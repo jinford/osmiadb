@@ -24,14 +24,22 @@ import (
 //   - Life 1 starts the server again on the data directory, and reads every
 //     table of the load with a Query. Then SIGTERM stops the server.
 //
+// The WAL of the server removes the segments whose entries are all in a
+// checkpoint, which the server makes after a set amount of entries and at
+// its stop. The disk of the server process keeps each removed segment in the
+// directory removed-wal of the run. With the small thresholds of the
+// test-only build, which the server process turns on, the server makes
+// checkpoints while the load runs.
+//
 // The harness then reads the committed entries from the WAL of the data
-// directory, and checks the history against them with CheckTransactions. It
-// also checks each stop with CheckStop, the replay of the committed entries
-// from the empty state against the checkpoint that the server made at its
-// last stop with CheckReplay, the state of that checkpoint with CheckState,
-// and the leader times of the entries with CheckLeaderTime. Then a serial run
-// sends the batches again, one at a time, to a new server, and CheckSerial
-// and CheckSerialState check it.
+// directory and from the removed segments, and checks the history against
+// them with CheckTransactions. It also checks each stop with CheckStop, the
+// replay of the committed entries from the empty state against the
+// checkpoint that the server made at its last stop with CheckReplay, the
+// state of that checkpoint with CheckState, and the leader times of the
+// entries with CheckLeaderTime. Then a serial run sends the batches again,
+// one at a time, to a new server, and CheckSerial and CheckSerialState check
+// it.
 
 // ServerLogLayer is the name of the Log Layer of a run on a server: the WAL
 // in the data directory of the server.
@@ -50,6 +58,10 @@ const (
 	serverWALDir   = "wal"
 	serverStateDir = "state"
 )
+
+// removedWALDir is the directory of a run that keeps the segments that the
+// WAL of the server removed.
+const removedWALDir = "removed-wal"
 
 // RunServer runs the load of cfg.Seed on a server, checks the record of the
 // run, and returns it. A run that finds a violation keeps its record, the
@@ -126,7 +138,7 @@ func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) err
 		}
 	}
 
-	commits, err := readCommits(ctx, filepath.Join(dataDir, serverWALDir), filepath.Join(dir, "readback"))
+	commits, err := readCommits(ctx, filepath.Join(dataDir, serverWALDir), filepath.Join(dir, removedWALDir), filepath.Join(dir, "readback"))
 	if err != nil {
 		return err
 	}
@@ -185,9 +197,16 @@ func serverArgs(dataDir string) []string {
 // runServerLife runs life i of a run in the directory dir: it starts a
 // server on the data directory dataDir, runs load against its address, and
 // stops the server with SIGTERM. It returns how the server ended, and keeps
-// the output of the server in dir.
+// the output of the server in dir. The server has the small thresholds of
+// the test-only build, and keeps the segments that its WAL removes in the
+// directory removedWALDir of dir.
 func runServerLife(ctx context.Context, dir string, i int, dataDir string, load func(addr string) error) (Stop, error) {
-	p, err := startServer(ctx, dir, fmt.Sprintf("life-%d.spec.json", i), serverArgs(dataDir))
+	keep := filepath.Join(dir, removedWALDir)
+	if err := os.MkdirAll(keep, 0o755); err != nil {
+		return Stop{}, fmt.Errorf("life %d: make the directory of the removed WAL segments: %w", i, err)
+	}
+	spec := serverSpec{Args: serverArgs(dataDir), KeepWAL: keep, SmallThresholds: true}
+	p, err := startServer(ctx, dir, fmt.Sprintf("life-%d.spec.json", i), spec)
 	if err != nil {
 		return Stop{}, fmt.Errorf("life %d: %w", i, err)
 	}
@@ -230,6 +249,32 @@ func endServer(p *serverProcess, dir string, i int, sig syscall.Signal) (Stop, e
 	return stop, nil
 }
 
+// copySegments copies the WAL segments, the files *.wal, in the directory
+// from to the directory into. A directory from that does not exist has no
+// segment.
+func copySegments(from, into string) error {
+	entries, err := os.ReadDir(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("list the WAL segments in %s: %w", from, err)
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), walSuffix) || !e.Type().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(from, e.Name()))
+		if err != nil {
+			return fmt.Errorf("read the WAL segment %s: %w", e.Name(), err)
+		}
+		if err := os.WriteFile(filepath.Join(into, e.Name()), data, 0o644); err != nil {
+			return fmt.Errorf("copy the WAL segment %s: %w", e.Name(), err)
+		}
+	}
+	return nil
+}
+
 // readBackRecord is what readCommits read from a WAL.
 type readBackRecord struct {
 	commits []Commit
@@ -241,28 +286,18 @@ type readBackRecord struct {
 
 // readCommits reads every committed entry of the WAL in the directory
 // walDir, from the first entry, and replays the entries into a new State
-// Machine. It copies the segments of the WAL, the files *.wal, into the new
+// Machine. It copies the segments that the WAL removed, the files *.wal in
+// the directory removed, and then the segments of the WAL, into the new
 // directory into, without the snapshot of the WAL, and reads the copy. So
 // the replay starts at the first entry, and the data directory does not
 // change.
-func readCommits(ctx context.Context, walDir, into string) (_ *readBackRecord, err error) {
+func readCommits(ctx context.Context, walDir, removed, into string) (_ *readBackRecord, err error) {
 	if err := os.Mkdir(into, 0o755); err != nil {
 		return nil, fmt.Errorf("make the directory of the copy of the WAL: %w", err)
 	}
-	entries, err := os.ReadDir(walDir)
-	if err != nil {
-		return nil, fmt.Errorf("list the WAL of the data directory: %w", err)
-	}
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".wal") || !e.Type().IsRegular() {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(walDir, e.Name()))
-		if err != nil {
-			return nil, fmt.Errorf("read the WAL of the data directory: %w", err)
-		}
-		if err := os.WriteFile(filepath.Join(into, e.Name()), data, 0o644); err != nil {
-			return nil, fmt.Errorf("copy the WAL of the data directory: %w", err)
+	for _, from := range []string{removed, walDir} {
+		if err := copySegments(from, into); err != nil {
+			return nil, err
 		}
 	}
 	l, err := wal.Open(vfs.OS{}, into, wal.Options{})

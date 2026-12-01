@@ -103,7 +103,7 @@ func runScript(t *testing.T, reqs []txOp, want []Outcome) ([]Op, []Commit, Model
 			t.Fatalf("operation %d of the script ended with %s (%s), want %s", i, op.Outcome, op.Error, want[i])
 		}
 	}
-	rb, err := readCommits(t.Context(), filepath.Join(dataDir, serverWALDir), filepath.Join(dir, "readback"))
+	rb, err := readCommits(t.Context(), filepath.Join(dataDir, serverWALDir), filepath.Join(dir, removedWALDir), filepath.Join(dir, "readback"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,8 +41,8 @@ func (p *parser) exprPrec(min int) Expr {
 		case precOr, precAnd, precConcat:
 			x = p.chain(x, prec)
 			ceil = prec
-		case precAdd, precMul:
-			x = p.arith(x, prec)
+		case precAdd, precMul, precPostfix:
+			x = p.fold(x, prec)
 			ceil = prec
 		case precCmp:
 			op := p.advance()
@@ -54,9 +54,6 @@ func (p *parser) exprPrec(min int) Expr {
 		case precRange:
 			x = p.rangeOp(x)
 			ceil = prec - 1
-		case precPostfix:
-			x = p.postfix(x)
-			ceil = prec
 		}
 	}
 }
@@ -169,11 +166,19 @@ var arithOps = map[tokenKind]BinaryOp{
 	tPercent: OpMod,
 }
 
-// arith parses an arithmetic operator at the level prec and its right
-// operand.
-func (p *parser) arith(x Expr, prec int) Expr {
-	op := p.advance()
-	return &Binary{At: op.pos, Op: arithOps[op.kind], L: x, R: p.exprPrec(prec + 1)}
+// fold parses a chain of the operators at the level prec after its first
+// operand x, with a loop.
+func (p *parser) fold(x Expr, prec int) Expr {
+	f := &Fold{First: x}
+	for p.infixPrec() == prec {
+		if prec == precPostfix {
+			f.Steps = append(f.Steps, p.postfix())
+			continue
+		}
+		op := p.advance()
+		f.Steps = append(f.Steps, Step{At: op.pos, Op: arithOps[op.kind], Y: p.exprPrec(prec + 1)})
+	}
+	return f
 }
 
 // is parses IS [NOT] NULL and IS [NOT] DISTINCT FROM after the operand x.
@@ -227,8 +232,8 @@ func (p *parser) rangeOp(x Expr) Expr {
 	return in
 }
 
-// postfix parses x[i], x->'k', and x->>'k' after the operand x.
-func (p *parser) postfix(x Expr) Expr {
+// postfix parses [i], ->'k', or ->>'k' after an operand.
+func (p *parser) postfix() Step {
 	t := p.advance()
 	// The other kinds take the path after the switch.
 	//exhaustive:ignore
@@ -238,14 +243,14 @@ func (p *parser) postfix(x Expr) Expr {
 		i := p.expr()
 		p.leave()
 		p.expect(tRBracket)
-		return &Index{At: t.pos, X: x, Index: i}
+		return Step{At: t.pos, Op: OpIndex, Y: i}
 	case tArrow, tArrowText:
 		k := p.expect(tString)
 		op := OpJSON
 		if t.kind == tArrowText {
 			op = OpJSONText
 		}
-		return &Binary{At: t.pos, Op: op, L: x, R: &Literal{At: k.pos, Kind: LiteralString, Text: k.text}}
+		return Step{At: t.pos, Op: op, Y: &Literal{At: k.pos, Kind: LiteralString, Text: k.text}}
 	}
 	panic("postfix: not a postfix operator")
 }

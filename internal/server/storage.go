@@ -14,6 +14,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -26,14 +27,33 @@ const (
 	stateDir = "state"
 )
 
+// The amount of entries after which the server makes a checkpoint while it
+// runs: the sum of the sizes of the entries that the State Machine applied
+// after the last checkpoint that the storage made, or after open.
+//
+// The amount is the size of a segment of the WAL, in each build. So the WAL
+// keeps about two segments, and a start after a crash applies about this
+// amount of entries again.
+const (
+	checkpointAmount = 64 << 20
+	// smallCheckpointAmount is the amount with the small thresholds of the
+	// test-only build.
+	smallCheckpointAmount = 4 << 10
+)
+
 // storage is the Log Layer and the State Machine of the server. A goroutine
 // passes the committed entries of the Log Layer to the State Machine from
-// openStorage until close.
+// openStorage until close. After each checkpointAmount of entries, that
+// goroutine also makes a checkpoint, and saves its snapshot in the Log
+// Layer.
 type storage struct {
 	log     loglayer.Log
 	machine *statemachine.Machine
 	// durable is true when the storage keeps its data on a disk.
 	durable bool
+	// amount is the amount of entries, in bytes, after which the goroutine
+	// makes a checkpoint.
+	amount int64
 	// stop ends the Run of the Log Layer.
 	stop context.CancelFunc
 	// ran receives the error with which Run of the Log Layer returned.
@@ -41,17 +61,35 @@ type storage struct {
 	// failed receives the error of the stop when Run ends before close.
 	// The server then stops serving.
 	failed chan error
-	// start is the LSN of the first state of the State Machine: the LSN of
-	// its checkpoint at open, or of the snapshot of the Log Layer that Run
-	// restored. The Log Layer keeps no snapshot after it. Only Run changes
-	// it, and close reads it after Run returned.
-	start statemachine.LSN
+
+	// Only Run changes the fields below, and close reads them after Run
+	// returned.
+	//
+	// saved is the LSN after which the Log Layer keeps no snapshot: the
+	// LSN of the checkpoint of the State Machine at open, of the snapshot
+	// of the Log Layer that Run restored, or of the last snapshot that the
+	// storage saved in the Log Layer.
+	saved statemachine.LSN
+	// unsaved is the sum of the sizes of the entries that the State Machine
+	// applied after the last checkpoint that the storage made, or after
+	// open.
+	unsaved int64
+}
+
+// sizes are the sizes of a storage. The zero value of a field means the
+// size of the build.
+type sizes struct {
+	// checkpoint is the amount of entries, in bytes, after which the
+	// storage makes a checkpoint.
+	checkpoint int64
+	// segment is the segment size of the WAL.
+	segment int64
 }
 
 // openStorage opens the storage of the settings c. With --in-memory, the Log
 // Layer and the State Machine keep their data in memory. Otherwise, they keep
-// it in the data directory, on the disk of the operating system. openStorage
-// makes the data directory when it does not exist.
+// it in the data directory on fsys. openStorage makes the data directory when
+// it does not exist.
 //
 // The Log Layer stops the process through h when it could not make a write
 // durable, when it could not read committed data correctly, and when the
@@ -66,10 +104,18 @@ type storage struct {
 // return.
 //
 // The State Machine starts at its last checkpoint, and the Log Layer passes
-// it the entries after the checkpoint.
-//
-// Without --in-memory, the storage keeps its data on fsys.
+// it the entries after the checkpoint. While the storage runs, it makes a
+// checkpoint after each amount of entries, as applier says.
 func openStorage(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halter) (*storage, error) {
+	return openSized(ctx, fsys, c, h, sizes{})
+}
+
+// openSized opens the storage of the settings c, as openStorage does, with
+// the sizes z.
+func openSized(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halter, z sizes) (*storage, error) {
+	if z.checkpoint <= 0 {
+		z.checkpoint = testport.Threshold(checkpointAmount, smallCheckpointAmount)
+	}
 	// Stop returns the error of the stop. The goroutine of the layer has no
 	// caller that could get it.
 	opts := statemachine.Options{OnBroken: func(err error) { _ = h.Stop(context.Background(), err) }}
@@ -78,12 +124,12 @@ func openStorage(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halt
 		if err != nil {
 			return nil, openFailed(ctx, h, fmt.Errorf("open the state machine in memory: %w", err))
 		}
-		return startStorage(halt.NewLog(mem.New(), h), m, false), nil
+		return startStorage(halt.NewLog(mem.New(), h), m, false, z.checkpoint), nil
 	}
 	if err := makeDataDir(fsys, c.DataDir); err != nil {
 		return nil, openFailed(ctx, h, err)
 	}
-	l, err := wal.Open(fsys, filepath.Join(c.DataDir, walDir), wal.Options{})
+	l, err := wal.Open(fsys, filepath.Join(c.DataDir, walDir), wal.Options{SegmentSize: z.segment})
 	if err != nil {
 		return nil, openFailed(ctx, h, fmt.Errorf("open the data directory %s (%s): %w", c.DataDir, serverflags.DataDir.Name(), err))
 	}
@@ -95,7 +141,7 @@ func openStorage(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halt
 		}
 		return nil, openFailed(ctx, h, err)
 	}
-	return startStorage(halt.NewLog(l, h), m, true), nil
+	return startStorage(halt.NewLog(l, h), m, true, z.checkpoint), nil
 }
 
 // openFailed stops the process through h when err is a failed write or
@@ -107,14 +153,15 @@ func openFailed(ctx context.Context, h *halt.Halter, err error) error {
 	return &StartupError{err}
 }
 
-// startStorage starts to pass the committed entries of l to m. When Run of l
-// ends before close, l has stopped the process, and failed receives the
-// error of that stop.
-func startStorage(l loglayer.Log, m *statemachine.Machine, durable bool) *storage {
+// startStorage starts to pass the committed entries of l to m, and to make a
+// checkpoint after each amount of entries, in bytes. When Run of l ends
+// before close, l has stopped the process, and failed receives the error of
+// that stop.
+func startStorage(l loglayer.Log, m *statemachine.Machine, durable bool, amount int64) *storage {
 	ctx, stop := context.WithCancel(context.Background())
-	s := &storage{log: l, machine: m, durable: durable, stop: stop, ran: make(chan error, 1), failed: make(chan error, 1), start: m.AppliedLSN()}
+	s := &storage{log: l, machine: m, durable: durable, amount: amount, stop: stop, ran: make(chan error, 1), failed: make(chan error, 1), saved: m.AppliedLSN()}
 	go func() {
-		err := l.Run(ctx, &startTracker{Machine: m, start: &s.start})
+		err := l.Run(ctx, applier{s})
 		if ctx.Err() == nil {
 			s.failed <- err
 		}
@@ -123,19 +170,42 @@ func startStorage(l loglayer.Log, m *statemachine.Machine, durable bool) *storag
 	return s
 }
 
-// startTracker is a State Machine that passes each call to a Machine, and
-// sets start to the LSN of each snapshot that it restores.
-type startTracker struct {
-	*statemachine.Machine
-	start *statemachine.LSN
-}
+// applier is the State Machine to which Run of the Log Layer passes the
+// committed entries. It passes each call to the Machine of s. When the
+// entries that the Machine applied after the last checkpoint of s, or after
+// open, reach the amount of s, it makes a checkpoint, and saves its snapshot
+// in the Log Layer, which then drops the entries up to it.
+//
+// The checkpoint runs in the goroutine of Run, because the Machine is not
+// safe for concurrent use. Run passes no entry while it runs, so the commits
+// that wait for the apply of their entry wait for the checkpoint too. When
+// the checkpoint fails, Apply returns the error, and the Log Layer stops the
+// process.
+type applier struct{ s *storage }
 
-func (t *startTracker) Restore(snap statemachine.Snapshot) error {
-	if err := t.Machine.Restore(snap); err != nil {
+func (a applier) AppliedLSN() statemachine.LSN { return a.s.machine.AppliedLSN() }
+
+func (a applier) Restore(snap statemachine.Snapshot) error {
+	if err := a.s.machine.Restore(snap); err != nil {
 		return err
 	}
-	*t.start = snap.LSN
+	a.s.saved, a.s.unsaved = snap.LSN, 0
 	return nil
+}
+
+func (a applier) Apply(lsn statemachine.LSN, data []byte) error {
+	if err := a.s.machine.Apply(lsn, data); err != nil {
+		return err
+	}
+	a.s.unsaved += int64(len(data))
+	// While the Machine applies again the entries that the Table / State
+	// layer held at open, its state is not the state at one LSN, so it
+	// makes no snapshot. The checkpoint then waits for the end of those
+	// entries.
+	if a.s.unsaved < a.s.amount || a.s.machine.Replaying() {
+		return nil
+	}
+	return a.s.checkpoint()
 }
 
 // close stops passing entries to the State Machine, and closes the Log Layer
@@ -160,7 +230,9 @@ func (s *storage) close(checkpoint bool) error {
 	if rerr := <-s.ran; !errors.Is(rerr, context.Canceled) {
 		err = fmt.Errorf("pass the committed entries to the state machine: %w", rerr)
 	} else if checkpoint && s.durable {
-		err = s.checkpoint()
+		if err = s.applyCommitted(); err == nil {
+			err = s.checkpoint()
+		}
 	}
 	if cerr := s.log.Close(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("write out and close the log layer: %w", cerr))
@@ -171,24 +243,23 @@ func (s *storage) close(checkpoint bool) error {
 	return err
 }
 
-// checkpoint lets the State Machine apply every committed entry, makes a
-// checkpoint, and saves its snapshot in the Log Layer. Run must not run.
+// checkpoint makes a checkpoint of the State Machine, and saves its snapshot
+// in the Log Layer. It does nothing when the State Machine applied no entry
+// after saved, because the Log Layer then has no entry to drop, and the
+// Machine makes a checkpoint at its close. Only the goroutine of Run calls
+// it, or close after Run returned.
 func (s *storage) checkpoint() error {
-	if err := s.applyCommitted(); err != nil {
-		return err
+	if s.machine.AppliedLSN() <= s.saved {
+		return nil
 	}
 	snap, err := s.machine.Snapshot()
 	if err != nil {
-		return fmt.Errorf("make the checkpoint at the stop: %w", err)
-	}
-	// The Log Layer refuses a snapshot that is not after the snapshot that
-	// it keeps. Then the WAL has no new entry to drop.
-	if snap.LSN <= s.start {
-		return nil
+		return fmt.Errorf("make a checkpoint at LSN %d: %w", s.machine.AppliedLSN(), err)
 	}
 	if err := s.log.SaveSnapshot(snap); err != nil {
 		return fmt.Errorf("save the snapshot of the checkpoint at LSN %d in the log layer: %w", snap.LSN, err)
 	}
+	s.saved, s.unsaved = snap.LSN, 0
 	return nil
 }
 
@@ -201,29 +272,29 @@ func (s *storage) applyCommitted() error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err := s.log.Run(ctx, &untilApplied{startTracker: startTracker{Machine: s.machine, start: &s.start}, target: target, done: cancel})
+	err := s.log.Run(ctx, &untilApplied{applier: applier{s}, target: target, done: cancel})
 	if !errors.Is(err, context.Canceled) || s.machine.AppliedLSN() < target {
 		return fmt.Errorf("pass the committed entries up to LSN %d to the state machine before the checkpoint: %w", target, err)
 	}
 	return nil
 }
 
-// untilApplied is a State Machine that passes each call to a Machine, and
-// calls done when the Machine has applied the entries up to target.
+// untilApplied is the applier of a storage, which calls done when the
+// Machine has applied the entries up to target.
 type untilApplied struct {
-	startTracker
+	applier
 	target statemachine.LSN
 	done   func()
 }
 
 func (u *untilApplied) Restore(snap statemachine.Snapshot) error {
-	err := u.startTracker.Restore(snap)
+	err := u.applier.Restore(snap)
 	u.check()
 	return err
 }
 
 func (u *untilApplied) Apply(lsn statemachine.LSN, data []byte) error {
-	err := u.Machine.Apply(lsn, data)
+	err := u.applier.Apply(lsn, data)
 	u.check()
 	return err
 }

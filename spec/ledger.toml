@@ -93,6 +93,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'paragraph'
 hash = '388746c061b9'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` は、1 つのスナップショットを読み、行を分けて返す。'
 
 [[item]]
@@ -100,6 +101,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = '37fcac48c9be'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '行の後にエラーが届いた場合、それまでに届いた行は、そのスナップショットの結果の先頭の部分である。結果は、完全ではない。例は、`SNAPSHOT_EXPIRED`、`QUERY_KILLED`、後の行の評価のエラー、接続の切断である。'
 
 [[item]]
@@ -107,6 +109,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = '8fd7de51e673'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'サーバーは、送った行を取り消せない。続きが要る場合は、アプリが、受け取った最後のキーから新しいクエリを始める。新しいクエリは、別のスナップショットを読む。'
 
 [[item]]
@@ -114,6 +117,7 @@ file = 'docs/design/api.ja.md'
 section = ['API', '`Query` の結果']
 kind = 'list_item'
 hash = 'd65dac4217e6'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'サーバーは、gRPC のフロー制御に従う。クライアントが読むのを止めると、サーバーは走査を止める。'
 
 [[item]]
@@ -532,6 +536,14 @@ kind = 'list_item'
 hash = '05e84a9add82'
 not_a_rule = 'reason'
 text = '`stepIndex` を文の構文解析とパラメータのエラーにも付けるのは、どちらも位置が 1 つの文に決まるためである。'
+
+[[item]]
+file = 'docs/design/api.ja.md'
+section = ['API', 'エラー']
+kind = 'list_item'
+hash = 'a2f8a0aec228'
+later = 3
+text = '削除されたテーブルに書き込んだトランザクションが、コミットで受け取る `OBJECT_NOT_FOUND`（実行中のトランザクションへの影響）には、`stepIndex` を付けない。このエラーは、文を実行したときではなく、すべての文を実行した後のコミットで起きるためである。そのテーブルに書いた文が、2 つ以上あることもある。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -2067,7 +2079,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = '094a7d794e9c'
-test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestTheServerMakesACheckpointAfterASetAmountOfWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
 text = '2 系統ストレージのチェックポイントと復旧： Pebble の自動フラッシュは、いつでも起こる。そのため、Pebble の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → Pebble のフラッシュ → `checkpoint.meta`（`checkpoint_lsn`、`checkpoint_lsn` のエントリのリーダーの時刻、各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。Pebble の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。リーダーの時刻が戻らないことの検査は、`checkpoint.meta` のリーダーの時刻から始める。WAL の該当するセグメントは消えていることがあり、Pebble の状態はチェックポイントより先に進んでいることがあるためである。Pebble の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。'
 
 [[item]]
@@ -7494,6 +7506,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '54657c8ceffd'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = 'スナップショットを保持できる時間（一括トランザクション、対話型トランザクション、`Query`） | 5分 | 消せない古い版のデータの量（およそ、書き込みの速さ × 時間 × 1件の大きさ） | 毎秒1000件 × 300秒 × 1 KB ≒ 300 MB で、数百 GB の DB に対して許容できること。人が CLI で対話型トランザクションを操作でき、エクスポートのような読み取りもできること'
 
 [[item]]
@@ -7501,6 +7514,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '39ee1da6af94'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` の結果 | 上限なし | — | 結果はストリームで分割して返す。5分を超える読み取りはページングで区切る'
 
 [[item]]
@@ -7626,6 +7640,14 @@ text = '行の大きさは、符号化した行の値のバイト数で数える
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
+hash = '480fa846beff'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAPrimaryKeyOverItsLimitFails']
+text = '主キーの大きさは、符号化した行のキー（キーの種類の `table_row`）全体のバイト数で数える。主キーの列の値の前にある部分も数える。上限が守るエントリの大きさと比較のコストは、符号化したキー全体で決まるためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
 hash = '5c9cc3f45c11'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
 text = 'トランザクションの書き込みの大きさは、キーごとに最後の書き込みだけを取り、そのキーのバイト数と値のバイト数の合計で数える。同じキーに何度書いても、エントリと書き込みの履歴が持つのは最後の書き込みだけだからである。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
@@ -7651,6 +7673,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '0f434fcac828'
+test = ['github.com/osmiadb/osmia/test/conformance.TestAQueryRequestOverTheSizeLimitFails', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '`Query` のリクエストに上限を設け、応答に設けないのは、応答はストリームで分けて返せるが、リクエストは 1 つのメッセージとしてまるごとメモリに読むためである。'
 
 [[item]]
@@ -7705,7 +7728,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'f44fe4191df0'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
 text = '行、リクエスト、応答、イベント、1 つの文の作業メモリが大きさの上限を超えた場合は、`SIZE_LIMIT_EXCEEDED` を返す。トランザクションの書き込みか、読んだ範囲の記録が上限を超えた場合は `TX_TOO_LARGE` を、スナップショットを保持できる時間を超えた場合は `SNAPSHOT_EXPIRED` を返す。'
 
 [[item]]
@@ -7713,6 +7736,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'b76b976fd31b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
 text = '`TX_TOO_LARGE` の `limit` は、書き込みの上限なら `writes`、読んだ範囲の記録の上限なら `read_record` とする。どちらの上限を超えたかでプログラムが分岐するときに、`message` を解析しなくてよいようにするためである。'
 
 [[item]]
@@ -7918,6 +7942,14 @@ kind = 'list_item'
 hash = 'b7f227df5d34'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
 text = 'オブジェクトの名前に大文字は使えない。大文字を含む名前はエラー（`INVALID_VALUE`）とする。SQL の識別子と、gRPC のフィールドやシステムビューで文字列として扱う名前を一致させるためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '名前の規則']
+kind = 'list_item'
+hash = 'fd707b770cee'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheNamesOfObjectsFollowTheRule']
+text = '名前の規則を確かめるのは、文がオブジェクトに付ける名前だけである。規則を満たさない名前でオブジェクトを指した場合は、エラー（`OBJECT_NOT_FOUND`）とする。規則を満たさない名前を持つオブジェクトはないためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -10607,6 +10639,13 @@ text = '`osmia_stream_cron_skipped_total` が数える、出さなかった回�
 
 [[item]]
 file = 'docs/design/operations.ja.md'
+section = ['運用', '監視指標']
+kind = 'list_item'
+hash = '495bcfc01b72'
+text = '削除されたテーブルに書き込んだトランザクションのコミットの失敗（実行中のトランザクションへの影響）は、`osmia_tx_conflicts_total` に数えない。スキーマの変更による失敗は、競合ではないためである。'
+
+[[item]]
+file = 'docs/design/operations.ja.md'
 section = ['運用', 'ログ']
 kind = 'list_item'
 hash = '953ef7e244f6'
@@ -11810,6 +11849,13 @@ text = 'トランザクションの上限は、変わらない（大きさと時
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', 'DDL とトランザクション']
 kind = 'list_item'
+hash = 'e2d091d68066'
+text = '`DROP` がデータを消すために書く範囲の削除（領域の回収）も、書き込みの上限に数えない。範囲の削除が WAL に書くのは、消すオブジェクトごとに決まった数の範囲の両端のキーだけで、その大きさは消すデータの量によらず小さいためである。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
 hash = '4f45c0a44e20'
 later = 21
 text = '既存の行を処理する仕事は、トランザクションの中では行わない。ジョブになる（変更できるもの）。'
@@ -11845,6 +11891,22 @@ kind = 'list_item'
 hash = '5b3813b08b4d'
 test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
 text = '`IF NOT EXISTS` を付けた文は、同じ名前のオブジェクトがすでにあれば、何もせずに成功する。定義が同じかどうかは比べない。`IF EXISTS` を付けた文は、オブジェクトがなければ、何もせずに成功する。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
+hash = '610eb70840bb'
+not_a_rule = 'reason'
+text = '理由：`IF NOT EXISTS` の役目は、同じ文をもう一度実行しても失敗しないことである。定義を比べるには比べ方の規則が要り、その規則はマイグレーションの道具が持つ（定義の比べ方）。比べると、同じ規則を 2 か所に持つことになる。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', 'DDL とトランザクション']
+kind = 'list_item'
+hash = '8fe42b3e9c72'
+test = ['github.com/osmiadb/osmia/test/conformance.TestExistingAndMissingTablesAreReported']
+text = '`IF EXISTS` を付けた文は、オブジェクトの名前空間がない場合も、何もせずに成功する。名前空間がなければ、その中のオブジェクトもないためである。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -18320,6 +18382,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'アボートの種類']
 kind = 'table_row'
 hash = '5f8320e5bc18'
+test = ['github.com/osmiadb/osmia/test/conformance.TestConstraintsRefuseTheirViolations', 'github.com/osmiadb/osmia/test/conformance.TestAssertChecksTheCountOfItsStatement', 'github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired']
 text = 'それ以外 | `receipt` の失効、制約違反、`assert` の失敗、スナップショットを保持できる時間の超過 | やり直さず、アプリに返す'
 
 [[item]]

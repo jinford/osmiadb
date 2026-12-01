@@ -66,6 +66,18 @@ func dumpTo(b *strings.Builder, n any) {
 		list(map[UnaryOp]string{OpNeg: "neg", OpNot: "not"}[n.Op], n.X)
 	case *Binary:
 		list(binaryNames[n.Op], n.L, n.R)
+	case *Fold:
+		// A Fold prints as the left-deep tree of its steps: a + b - c
+		// prints as (- (+ a b) c).
+		for i := len(n.Steps) - 1; i >= 0; i-- {
+			w("(%s ", binaryNames[n.Steps[i].Op])
+		}
+		dumpTo(b, n.First)
+		for _, s := range n.Steps {
+			b.WriteByte(' ')
+			dumpTo(b, s.Y)
+			b.WriteByte(')')
+		}
 	case *Chain:
 		items := make([]any, len(n.Terms))
 		for i, t := range n.Terms {
@@ -123,8 +135,6 @@ func dumpTo(b *strings.Builder, n any) {
 			items = append(items, e)
 		}
 		list("array", items...)
-	case *Index:
-		list("index", n.X, n.Index)
 	case *Type:
 		switch n.Kind {
 		case TypeDecimal:
@@ -313,7 +323,7 @@ var binaryNames = map[BinaryOp]string{
 	OpAdd: "+", OpSub: "-", OpMul: "*", OpDiv: "/", OpMod: "%",
 	OpEq: "=", OpNe: "!=", OpLt: "<", OpLe: "<=", OpGt: ">", OpGe: ">=",
 	OpDistinct: "distinct-from", OpNotDistinct: "not-distinct-from",
-	OpJSON: "->", OpJSONText: "->>",
+	OpJSON: "->", OpJSONText: "->>", OpIndex: "index",
 }
 
 func not(n bool, name string) string {
