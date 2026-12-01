@@ -70,10 +70,12 @@ type state struct {
 	// found while the server serves, when the exit function of the Halter
 	// returns. Run then stops serving.
 	bugs chan error
+	// conns tracks the connections and the requests of the HTTP server.
+	conns *conns
 }
 
 func newState(d Deps) *state {
-	return &state{d: d, started: make(chan struct{}), bugs: make(chan error, 1)}
+	return &state{d: d, started: make(chan struct{}), bugs: make(chan error, 1), conns: newConns()}
 }
 
 // move changes the phase from to the phase to. It fails, and leaves the phase
@@ -176,13 +178,20 @@ func (s *state) leaderz(w http.ResponseWriter, r *http.Request) { s.readyz(w, r)
 // starting reports whether the server has not begun to serve.
 func (s *state) starting() bool { return phase(s.phase.Load()) == phaseStarting }
 
-// startingInterceptor refuses each RPC with LEADER_UNAVAILABLE while the
-// server starts. The port is open then, but the storage is not.
-func startingInterceptor(st *state) connect.ServerInterceptor {
+// phaseInterceptor refuses each RPC with LEADER_UNAVAILABLE while the
+// server starts, and each RPC that comes after the server began to stop.
+// While the server starts, the port is open, but the storage is not. While
+// it stops, the port is closed, and a connection that the server accepted
+// before can still bring a request. The refused request did not run. A
+// request that came before the stop goes on.
+func phaseInterceptor(st *state) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-			if st.starting() {
+			switch {
+			case st.starting():
 				return dberr.New(reasons.LeaderUnavailable, "the server is starting, and serves no request until it opened its data")
+			case st.conns.refused(ctx):
+				return dberr.New(reasons.LeaderUnavailable, "the server is stopping, and serves no new request")
 			}
 			return next(ctx, spec, stream)
 		}

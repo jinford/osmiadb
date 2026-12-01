@@ -65,7 +65,7 @@ var (
 	StopWait                  = Item{f: fields{Name: "stop_wait", Port: PortClockFault, Description: "The wait for the requests in progress after `SIGTERM` passes its limit at once"}}
 	StopLine                  = Item{f: fields{Name: "stop_line", Port: PortClockFault, Description: "The limit of the time for which a stop waits for the write of its log line passes at once"}}
 	DiskStall                 = Item{f: fields{Name: "disk_stall", Port: PortClockFault, Description: "The limit of a write or a sync on the disk passes at once"}}
-	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks for ever, as on a disk that stalls"}}
+	Stall                     = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks while the fault is on, as on a disk that stalls"}}
 	StartupStall              = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
 	BatchHold                 = Item{f: fields{Name: "batch_hold", Port: PortDiskFault, Description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"}}
 	ServeTwice                = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}
