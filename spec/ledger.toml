@@ -7492,6 +7492,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c91dd2d77c85'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
 text = 'コミットした書き込みの履歴 | 128 MiB | リーダーのメモリ（すべてのテナントが共有する。競合を確かめるため、生きている最も古いスナップショットより後のエントリが書いたキーを持つ） | 書き込みが毎秒約1000件で、1件が行と索引のキーを合わせて約 300 バイト書くと、1000件 × 300秒 × 300 バイト ≒ 90 MB で、スナップショットを保持できる時間の間のエントリがすべて入る。エントリ 1 つのキーは、トランザクションの書き込みの上限より大きくならないので、最も新しいエントリを捨てることはない'
 
 [[item]]
@@ -7539,6 +7540,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'c0e5b494fe6d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` | 1,000 | サーバーのメモリ（すべてのテナントが共有する）と、コミットの時間。実行中のものは、それぞれ、読み取りの視点とスナップショットを持つ。コミットにかかる時間は、生きているスナップショットの数とともに延びる | 書き込みは毎秒数百〜数千件で、一括トランザクション 1 つの実行とコミットは、数ミリ秒、最も遅いディスクでも約 20 ms である。実行中の一括は数十件で、`Query` も同じくらいある。長い `Query` と対話型トランザクションが少し加わる。1,000 は、その約 10 倍である'
 
 [[item]]
@@ -7554,6 +7556,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = '921d1b9ebb8e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
 text = 'コンパクションを待つ、消した範囲 | 1,024 個 | ノードのメモリ（範囲ごとに、両端のキーを持つ） | 1,024 個は、スナップショットを保持できる時間の間に、テーブルの削除が数百回続く量である（1 回の削除が消す範囲は、キーの種類にある）。範囲を消すのは DDL と管理の操作なので、これを超えるのは、テーブルを作っては消すことを繰り返す使い方のときである。上限に達しても範囲を失わず、コンパクションが大きくなるだけなので、低く始める'
 
 [[item]]
@@ -7610,6 +7613,14 @@ section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
 hash = 'ce347d7ef33e'
 text = 'エラー 1 つ（`message` と `metadata` の合計） | 2 KiB | エラーが、クライアントに届くこと | gRPC は、エラーをトレーラで運ぶ。トレーラが受け手の上限を超えると、元のエラーは失われ、別のエラーに置き換わる。この上限は、多くの実装で既定が 8 KiB である。符号化で増える分と、他のトレーラの分を見込んで、その 4 分の 1 とする（大きさ）'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'table_row'
+hash = 'c58395b79c6e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
+text = 'チェックポイントの間に適用したエントリ | 64 MiB | WAL のディスク、`--in-memory` での Log Layer のメモリ、クラッシュの後の起動でエントリを適用し直す時間 | WAL のセグメント 1 つの大きさなので、WAL は、およそ 2 つのセグメントを持つ。トランザクションの書き込みの上限と同じなので、上限ちょうどのエントリ 1 つで、チェックポイントを取る。125 MiB/s のディスクでも、起動のときに約0.5秒で読み直せる'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7704,6 +7715,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '30e628013824'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheHistoryKeepsItsSizeWithinItsLimit']
 text = 'コミットした書き込みの履歴の大きさは、エントリごとに、書いたキーのバイト数の合計で数える。読んだ範囲の記録と同じ数え方である。履歴が持つ他のもの（Stream の範囲、`NAMED` の名前、定義）も、そのバイト数で数える。'
 
 [[item]]
@@ -7711,6 +7723,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '3d95907b36b1'
+not_a_rule = 'reason'
 text = '履歴の数えた大きさは、キーを持つためのメモリの管理の分（文字列のヘッダと、割り当ての丸め）を含まない。短いキーでは、履歴が使うメモリは、数えた大きさの約 1.5 倍になる。'
 
 [[item]]
@@ -7718,6 +7731,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'a1655ae28d24'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
 text = 'コミットした書き込みの履歴の上限は、インスタンス全体の上限である。リーダーは、すべてのテナントの書き込みを、1 つの履歴に持つ。'
 
 [[item]]
@@ -7725,6 +7739,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'c7964db7a797'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheHistoryKeepsItsSizeWithinItsLimit']
 text = 'リーダーは、履歴にエントリを足した後、大きさが上限以下になるまで、最も古いエントリから捨てる。'
 
 [[item]]
@@ -7732,6 +7747,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'b7fc1763a5e2'
+not_a_rule = 'reason'
 text = '古い部分をディスクに移して、履歴を持ち続けることはしない。一時ファイルと、その上限と、その失敗の規則が要り、リーダーは、コミットを直列にしたまま、そのディスクを読むことになるためである。'
 
 [[item]]
@@ -7739,6 +7755,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'fa55ddd10fda'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` の上限は、インスタンス全体の上限である。リーダーは、すべてのテナントの分を、1 つの数で数える。一括トランザクション、対話型トランザクション、`Query` は、この 1 つの数を分け合う。種類ごとに別の数にしないのは、利用者が覚える数を 1 つにするためである。'
 
 [[item]]
@@ -7746,6 +7763,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '65269bcb1e31'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = 'トランザクションと `Query` は、リーダーが受け付けてから終わるまで、実行中とする。'
 
 [[item]]
@@ -7753,6 +7771,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '254c36d6e1e1'
+later = 21
 text = 'DML のジョブの塊のトランザクションは、数えない。その数は、ジョブの枠で決まっているためである（枠）。'
 
 [[item]]
@@ -7760,6 +7779,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '685e69dee8a6'
+later = 14
 text = '`system.queries` だけを読む `Query` は、数えない。上限に達しても、運用者が、実行中のものを見つけて、`KILL QUERY` で止められるようにするためである（`system.queries` と `KILL QUERY`）。`Control` は、トランザクションではないので、数えない。'
 
 [[item]]
@@ -7767,6 +7787,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '1a3067dfc99b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit']
 text = "実行中の数が上限にどれだけ近いかは、`osmia_queries_active` の、`kind` が `'JOB'` でない系列の合計で分かる（監視指標）。"
 
 [[item]]
@@ -7774,6 +7795,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '4ef13182a7d0'
+not_a_rule = 'reason'
 text = '実行中のトランザクションと `Query` を、バイト数で制限しない。トランザクション 1 つが持つものには、それぞれ上限がある（書き込み、読んだ範囲の記録、文の作業メモリ、リクエスト、応答）。数の上限は、それが何個重なるかを決める。すべてのトランザクションで分け合うバイト数の予算にすると、他のリクエストの大きさのために失敗したリクエストのクライアントは、何を変えればよいか分からないためである。'
 
 [[item]]
@@ -7828,6 +7850,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '3a7b5a486eb3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
 text = 'コンパクションを待つ、消した範囲は、それより前に取ったストレージのスナップショットが終わるのを待つ範囲である（スナップショットと範囲の削除）。その上限は、インスタンス全体の上限である。すべてのテナントの範囲を、1 つの数で数える。'
 
 [[item]]
@@ -7835,6 +7858,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'c6b76acb530c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
 text = '上限に達した後に消した範囲は、待っている最後の範囲につなげる。つなげた範囲は、2 つの範囲と、その間のキーにわたる。範囲を消す操作は、エラーを返さない。'
 
 [[item]]
@@ -7850,6 +7874,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'dd3206daae2c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/metrics.TestTheGaugeOfDeletedRangesReadsTheStorage']
 text = '待っている範囲の数は、`osmia_deleted_ranges_waiting`（監視指標）で読める。消したデータの空きが戻らないときに、その理由が古いスナップショットであることを、運用者が知れるようにするためである。'
 
 [[item]]
@@ -7867,6 +7892,86 @@ kind = 'list_item'
 hash = '2fe647b83164'
 later = 5
 text = '対話型トランザクションは、クライアントとの接続が切れたら、すぐにアボートする。無操作の時間の上限は設けない。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'ba80c99bc133'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint']
+text = 'チェックポイントの間に適用したエントリの量は、ノードが、前のチェックポイントの後、または起動の後に適用したエントリの大きさの合計で数える。エントリの大きさは、Log Layer で符号化したバイト数である。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '7afa42ed4486'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
+text = '量が上限に達したら、サーバーはチェックポイントを取る。Log Layer は、その後、エントリがすべてチェックポイントに入ったセグメントを捨てる。WAL の上限の時間（消したデータが残る時間）も、そのまま、チェックポイントを取るきっかけである。量だけでは書き込みの少ないときの時間を抑えられず、時間だけでは 1 時間の間の書き込みが多いときのディスクを抑えられないためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '0f170d481cf0'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint']
+text = 'チェックポイントの間に適用したエントリの上限は、インスタンス全体の上限である。ノードごとに、そのノードが適用したエントリを数える。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '2eb405a264e4'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
+text = 'この上限に達しても、エラーは返さず、`reason` もない。サーバーが自分で量を減らすので、断るものがないためである。エラーにすると、安全な書き込みを止めることになる。チェックポイントの失敗は、ディスクへの書き込みの失敗の規則に従う（ディスクの空きと書き込みの失敗）。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '907da1adba7d'
+not_a_rule = 'reason'
+text = '上限を、メモリやディスクに対する割合ではなく、決まった量にするのは、どのマシンでも、テストが上限を起こせるようにするためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '2cd1d26583f7'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
+text = 'ノードが前のチェックポイントの後に適用したエントリの量は、`osmia_checkpoint_pending_wal_bytes` で分かる（監視指標）。上限と同じ数え方で数え、チェックポイントのたびに 0 に戻る。WAL のディレクトリの大きさを指標にしないのは、`--in-memory` ではディレクトリがなく、バックアップを待つセグメントもディレクトリに残るためである。後者は、`osmia_backup_pending_wal_bytes` で分かる。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '6bece59580f7'
+test = ['github.com/osmiadb/osmia/test/conformance.TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired', 'github.com/osmiadb/osmia/test/conformance.TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows']
+text = 'スナップショットを保持できる時間の上限は、トランザクションか `Query` の 1 つごとの上限である。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'dafac4f775a3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheOldestSnapshotShowsItsAge']
+text = 'スナップショットを保持できる時間に、どれだけ近いかは、`osmia_snapshot_oldest_age_seconds` で分かる（監視指標）。値は、生きているスナップショットのうち最も古いものの、経過時間である。経過時間は、リーダーの今の時刻から、リーダーがそのスナップショットを取った時点のリーダーの時刻を引いたものである。上限と同じ時計で、同じ時点から数えるので、上限で 300 になる。別の時計で数えると、スナップショットが失効した後に、299 を示すことがあるためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'c5ad4e30a06d'
+not_a_rule = 'reason'
+text = '最も古いものだけを示すのは、最も古いものが最初に上限に達し、最も多くの古い版を残すためである。すべての経過時間のヒストグラムにすると、仕様が約束しない区切りの値が要る。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '677fef41eb66'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheOldestSnapshotShowsItsAge']
+text = '生きているスナップショットがない場合、`osmia_snapshot_oldest_age_seconds` は 0 である。系列は、いつも出す。系列がないときのための、別の警告の規則が要らないようにするためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7889,6 +7994,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'd08b9192774a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` が上限に達している場合は、新しい `ExecuteTx`、`Transaction`、`Query` を、スナップショットを取る前に断り、`SERVER_BUSY` を返す。`limit` は、`transactions_in_progress` とする。断ったリクエストは、何も読まず、何も書かず、`idempotency_key` も記録していないので、もう一度送ってよい。'
 
 [[item]]
@@ -7896,6 +8002,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = '96ae0fbb9cba'
+not_a_rule = 'reason'
 text = '空きを待たせずに、すぐに断るのは、待つリクエストが、そのメッセージ（最大でリクエストの上限の大きさ）をメモリに持つためである。待たせると、待つリクエストの数に上限がなくなる。断れば、クライアントが待ち、公式 SDK は、間を空けてやり直す。'
 
 [[item]]
@@ -7903,6 +8010,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = '0b4d3b5335cd'
+not_a_rule = 'reason'
 text = '`LEADER_UNAVAILABLE` を使わないのは、それがリーダーのないことを表すためである。クライアントと運用者が、負荷のために断られたことを見分けられるように、別の `reason` にする。'
 
 [[item]]
@@ -7910,6 +8018,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = '43c538f36b70'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
 text = 'コミットした書き込みの履歴が上限を超えても、エラーは返さない。捨てたエントリのために起きる競合は、競合の条件にある。'
 
 [[item]]
@@ -10822,6 +10931,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '監視指標']
 kind = 'list_item'
 hash = 'dae927d27cb6'
+not_a_rule = 'reason'
 text = '一括トランザクションは、競合をクライアントに見せない。そのため、コミットした書き込みの履歴の上限（大きさと時間の上限）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。'
 
 [[item]]
@@ -12531,9 +12641,9 @@ text = '上限を超えるテーブルの行は、ジョブで写す（バック
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'paragraph'
-hash = '4cc45f4a77aa'
-test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain']
-text = 'スキーマの変更を理由に、実行中のトランザクションを競合としてアボートすることはない。変更の前から実行していたトランザクションのコミットは、次の表のとおりになる。'
+hash = 'ca7535722186'
+later = 20
+text = 'テーブルの削除のほかは、スキーマの変更を理由に、実行中のトランザクションを競合としてアボートすることはない。変更の前から実行していたトランザクションのコミットは、次の表のとおりになる。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -12579,9 +12689,25 @@ text = '制約の追加 | 新しい制約で検証する。違反していれば
 file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
-hash = '53e05b616003'
-test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
-text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけのトランザクションは成功する（競合の条件）'
+hash = 'cfee131d4f1b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableThatWroteConflicts', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
+text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけで、他に書き込んだトランザクションは、競合とする。書き込みのないトランザクションは成功する（競合の条件）'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '実行中のトランザクションへの影響']
+kind = 'list_item'
+hash = '0658ab76d662'
+not_a_rule = 'reason'
+text = 'テーブルを読んだだけで、他に書き込んだトランザクションを、削除と競合させるのは、コミット順に 1 つずつ実行した場合と結果を一致させるためである（不変条件の TX-3）。そのトランザクションは、削除の後にコミットする。その順で実行すると、そのテーブルを読む文は `OBJECT_NOT_FOUND` のエラーになる。やり直しは、削除の後のスナップショットから読むので、その順で実行した場合と同じ結果になる。'
+
+[[item]]
+file = 'docs/design/schema-changes.ja.md'
+section = ['スキーマの変更', '実行中のトランザクションへの影響']
+kind = 'list_item'
+hash = '91a312251347'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableThatWroteConflicts']
+text = 'テーブルを読んだ文には、読むキーがなかった文も含める。例は、`WHERE` の条件から、読むキーの範囲が空になる文である。その文も、コミット順に実行すると、`OBJECT_NOT_FOUND` のエラーになるためである。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -18548,6 +18674,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '0c5de6766a9d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts']
 text = '書き込んだトランザクションのスナップショットが、コミットした書き込みの履歴が上限のために捨てたエントリより前にある場合も、競合とする（大きさと時間の上限）。リーダーは、スナップショットの後に何が書かれたかを、もう確かめられないためである。'
 
 [[item]]
@@ -18555,6 +18682,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '64abc4d058ab'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts']
 text = '履歴が上限に達したときに、古いスナップショットを `SNAPSHOT_EXPIRED` で終わらせずに、競合とするのは、履歴が要るのは書き込むトランザクションだけだからである。古いスナップショットを終わらせると、履歴を使わない長い読み取りも終わる。競合した後のやり直しは、新しいスナップショットを取るので、履歴の中に戻り、通る。'
 
 [[item]]

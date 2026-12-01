@@ -82,6 +82,17 @@ type recordedMetrics struct {
 	commits   map[string]int
 	conflicts map[string]int
 	durations []time.Duration
+	// limited counts the conflicts that the limit of the history caused.
+	limited map[string]int
+	// history is the last size of the history.
+	history int64
+	// inProgress is the last number in progress of each kind.
+	inProgress map[string]int
+}
+
+// newRecordedMetrics returns a recordedMetrics with nothing recorded.
+func newRecordedMetrics() *recordedMetrics {
+	return &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}, limited: map[string]int{}, inProgress: map[string]int{}}
 }
 
 func (m *recordedMetrics) TxCommitted(kind string) {
@@ -100,6 +111,24 @@ func (m *recordedMetrics) TxCommitTook(d time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.durations = append(m.durations, d)
+}
+
+func (m *recordedMetrics) TxHistoryLimitConflicted(kind string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.limited[kind]++
+}
+
+func (m *recordedMetrics) TxHistorySize(bytes int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.history = bytes
+}
+
+func (m *recordedMetrics) InProgress(kind string, n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inProgress[kind] = n
 }
 
 // TestCommitsThatArriveTogetherShareOneSync holds the sync of the WAL for
@@ -129,7 +158,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 				t.Errorf("close the state machine: %v", err)
 			}
 		}()
-		metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+		metrics := newRecordedMetrics()
 		l, err := Start(t.Context(), Config{Log: log, Views: m.Views(), Clock: &fixedClock{t0}, Metrics: metrics})
 		if err != nil {
 			t.Fatal(err)
@@ -181,7 +210,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 // commit.
 func TestABatchThatOnlyReadsCountsAsACommitWithNoTime(t *testing.T) {
 	e := newEnv(t, true)
-	metrics := &recordedMetrics{commits: map[string]int{}, conflicts: map[string]int{}}
+	metrics := newRecordedMetrics()
 	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: &fixedClock{t0}, Metrics: metrics})
 	if err != nil {
 		t.Fatal(err)

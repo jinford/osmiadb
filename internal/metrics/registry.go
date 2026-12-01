@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
@@ -24,6 +25,18 @@ type Registry struct {
 	txCommits   *metrics.OsmiaTxCommitsTotalMetric
 	txConflicts *metrics.OsmiaTxConflictsTotalMetric
 	txDuration  *metrics.OsmiaTxCommitDurationSecondsMetric
+	txHistory   *metrics.OsmiaTxHistoryBytesMetric
+	txLimited   *metrics.OsmiaTxHistoryLimitConflictsTotalMetric
+	inProgress  *metrics.OsmiaQueriesActiveMetric
+	// deletedRanges returns the number of the deleted ranges of the Table /
+	// State layer that wait for their compaction. It is nil until the server
+	// opened the storage.
+	deletedRanges atomic.Pointer[func() int]
+	// pending gives the value of osmia_checkpoint_pending_wal_bytes, and
+	// snapshotAge the value of osmia_snapshot_oldest_age_seconds. Each is nil
+	// until the server sets it, and its gauge is 0 then.
+	pending     atomic.Pointer[func() int64]
+	snapshotAge atomic.Pointer[func() time.Duration]
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
@@ -46,6 +59,24 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 			return nil, fmt.Errorf("register osmia_memory_limit_bytes: %w", err)
 		}
 	}
+	err = r.reg.RegisterOsmiaCheckpointPendingWalBytesFunc(func() (float64, error) {
+		if f := r.pending.Load(); f != nil {
+			return float64((*f)()), nil
+		}
+		return 0, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("register osmia_checkpoint_pending_wal_bytes: %w", err)
+	}
+	err = r.reg.RegisterOsmiaSnapshotOldestAgeSecondsFunc(func() (float64, error) {
+		if f := r.snapshotAge.Load(); f != nil {
+			return (*f)().Seconds(), nil
+		}
+		return 0, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("register osmia_snapshot_oldest_age_seconds: %w", err)
+	}
 	if r.rpcRequests, err = r.reg.RegisterOsmiaRpcRequestsTotal(); err != nil {
 		return nil, fmt.Errorf("register osmia_rpc_requests_total: %w", err)
 	}
@@ -61,10 +92,37 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	if r.txDuration, err = r.reg.RegisterOsmiaTxCommitDurationSeconds(); err != nil {
 		return nil, fmt.Errorf("register osmia_tx_commit_duration_seconds: %w", err)
 	}
+	if r.txHistory, err = r.reg.RegisterOsmiaTxHistoryBytes(); err != nil {
+		return nil, fmt.Errorf("register osmia_tx_history_bytes: %w", err)
+	}
+	if r.txLimited, err = r.reg.RegisterOsmiaTxHistoryLimitConflictsTotal(); err != nil {
+		return nil, fmt.Errorf("register osmia_tx_history_limit_conflicts_total: %w", err)
+	}
+	if r.inProgress, err = r.reg.RegisterOsmiaQueriesActive(); err != nil {
+		return nil, fmt.Errorf("register osmia_queries_active: %w", err)
+	}
+	if err := r.reg.RegisterOsmiaDeletedRangesWaitingFunc(r.waitingRanges); err != nil {
+		return nil, fmt.Errorf("register osmia_deleted_ranges_waiting: %w", err)
+	}
 	if err := registerProcess(r.reg); err != nil {
 		return nil, err
 	}
 	return r, nil
+}
+
+// WatchDeletedRanges makes osmia_deleted_ranges_waiting report waiting(): the
+// number of the deleted ranges of the Table / State layer that wait for
+// their compaction. The server calls it after it opened the storage. Before
+// that, the storage holds no range, and the gauge is 0.
+func (r *Registry) WatchDeletedRanges(waiting func() int) { r.deletedRanges.Store(&waiting) }
+
+// waitingRanges returns the value of osmia_deleted_ranges_waiting.
+func (r *Registry) waitingRanges() (float64, error) {
+	waiting := r.deletedRanges.Load()
+	if waiting == nil {
+		return 0, nil
+	}
+	return float64((*waiting)()), nil
 }
 
 // Handler returns the handler that serves the metrics in the text format of
@@ -93,3 +151,24 @@ func (r *Registry) TxConflicted(kind string) { r.txConflicts.Inc(kind) }
 // TxCommitTook records the time d from the request to commit a transaction
 // until its commit was final.
 func (r *Registry) TxCommitTook(d time.Duration) { r.txDuration.Observe(d.Seconds()) }
+
+// TxHistoryLimitConflicted counts one conflict of a transaction of the kind
+// kind because the history of the committed writes dropped an entry at its
+// limit.
+func (r *Registry) TxHistoryLimitConflicted(kind string) { r.txLimited.Inc(kind) }
+
+// TxHistorySize records the size of the history of the committed writes.
+func (r *Registry) TxHistorySize(bytes int64) { r.txHistory.Set(float64(bytes)) }
+
+// InProgress records the number n of the transactions or the queries of the
+// kind kind in progress. kind is a kind of system.queries, such as "QUERY".
+func (r *Registry) InProgress(kind string, n int) { r.inProgress.Set(kind, float64(n)) }
+
+// ObserveCheckpoint makes osmia_checkpoint_pending_wal_bytes return the
+// value of pending: the size of the entries that the node applied after its
+// last checkpoint.
+func (r *Registry) ObserveCheckpoint(pending func() int64) { r.pending.Store(&pending) }
+
+// ObserveSnapshots makes osmia_snapshot_oldest_age_seconds return the value
+// of age: the age of the oldest live snapshot in the leader time.
+func (r *Registry) ObserveSnapshots(age func() time.Duration) { r.snapshotAge.Store(&age) }

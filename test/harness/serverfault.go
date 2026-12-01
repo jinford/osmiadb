@@ -34,12 +34,13 @@ import (
 // The first life runs the setup and the workers of the load. A life with a
 // kill or with a fault of the disk then sends more batches, one at a time,
 // each of which inserts only its marker, until the fault lands: until the
-// server process exits, or until it made an operation of its disk fail.
-// So the fault lands in every run of the seed, also when the load ends
-// before the point of the fault. The last life starts the server again,
-// reads every table of the load, and SIGTERM stops it. The harness then
-// checks the run as a run on a server: each stop with CheckStop, the history
-// with CheckTransactions, the replay, the state, and the leader times.
+// harness sent SIGKILL, until the server process killed itself or made an
+// operation of its disk fail, or until the process exits. So the fault
+// lands in every run of the seed, also when the load ends before the point
+// of the fault. The last life starts the server again, reads every table of
+// the load, and SIGTERM stops it. The harness then checks the run as a run
+// on a server: each stop with CheckStop, the history with
+// CheckTransactions, the replay, the state, and the leader times.
 
 // serverRun is a run on a server.
 type serverRun struct {
@@ -50,6 +51,10 @@ type serverRun struct {
 	defects []string
 	// serial runs the serial run after the last life.
 	serial bool
+	// lateExit makes the lives see the exit of a server process only when
+	// they wait for it, as when the harness reaps a killed process after the
+	// workers of the load end. Tests set it to fix that order.
+	lateExit bool
 }
 
 // serverLife is one life of a run on a server.
@@ -357,11 +362,14 @@ func (l *serverLives) load(ctx context.Context, p *serverProcess, life serverLif
 	if err := sendAll(ctx, p.addr, EntryGRPC, 0, l.driver(), []txOp{l.plan.setup}, l.rec); err != nil {
 		return 0, err
 	}
-	// The fault of the life can land during the setup.
-	if h := l.rec.history(); h[len(h)-1].Type != string(OK) && (!fault || !p.waitExit(stopWait)) {
+	// The fault of the life can land during the setup. A jump of the clock
+	// can also land there, after the start of the setup batch, and stop a
+	// server whose leader time goes back with the clock.
+	stops := fault || len(life.clock) > 0
+	if h := l.rec.history(); h[len(h)-1].Type != string(OK) && (!stops || !p.waitExit(stopWait)) {
 		return 0, fmt.Errorf("the setup batch of the load did not succeed: %s", h[len(h)-1].Error)
 	}
-	if p.hasExited() {
+	if l.exited(p) {
 		return 0, nil
 	}
 	if err := runTxWorkers(ctx, p.addr, 0, l.plan.workers, l.rec); err != nil {
@@ -374,10 +382,17 @@ func (l *serverLives) load(ctx context.Context, p *serverProcess, life serverLif
 }
 
 // fill sends the batches after the workers of the load to the server
-// process p, one at a time, until p exits, or until the file injected tells
-// that p made an operation of its disk fail. Then it waits for the stop of
-// p, and ends p with SIGKILL when p does not stop: the stop check reports
-// that.
+// process p, one at a time, until the harness sent SIGKILL to p, until p
+// exits, or until the file injected tells that p killed itself or made an
+// operation of its disk fail. After a fault of the disk, it waits for the
+// stop of p, and ends p with SIGKILL when p does not stop: the stop check
+// reports that.
+//
+// The harness sees the exit of p only after it reaps p and reads its
+// output, which can be after the workers of the load end on the errors of
+// the kill. So fill learns of a kill from the harness or from the file,
+// which come before the kill, and sends no batch to a process that a kill
+// ended.
 func (l *serverLives) fill(ctx context.Context, p *serverProcess, injected string) error {
 	c, err := newServerClient(p.addr, EntryGRPC)
 	if err != nil {
@@ -385,7 +400,7 @@ func (l *serverLives) fill(ctx context.Context, p *serverProcess, injected strin
 	}
 	defer c.close()
 	for i := 0; ; i++ {
-		if p.hasExited() {
+		if p.killing.Load() || l.exited(p) {
 			return nil
 		}
 		switch _, err := os.Stat(injected); {
@@ -405,6 +420,12 @@ func (l *serverLives) fill(ctx context.Context, p *serverProcess, injected strin
 		}
 		l.fillers++
 	}
+}
+
+// exited reports whether the life sees that the server process p exited.
+// With lateExit, it does not.
+func (l *serverLives) exited(p *serverProcess) bool {
+	return !l.run.lateExit && p.hasExited()
 }
 
 // killAfter ends p with SIGKILL after the time d. The function that it

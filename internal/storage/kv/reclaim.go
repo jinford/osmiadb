@@ -61,7 +61,8 @@ type deletedRange struct {
 const maxDeletedRanges = 1024
 
 // faultReclaimHold is the disk fault that holds the goroutine that compacts
-// the deleted ranges after it compacted every range that waited. So a test
+// the deleted ranges after it compacted every range that waited, and after
+// Pebble deleted the files that no version of its tables uses. So a test
 // outside the process learns that the space came back without a look at the
 // disk at a guessed time.
 const faultReclaimHold = "reclaim_hold"
@@ -141,6 +142,12 @@ func (s *pebbleStore) ready() []deletedRange {
 	return out
 }
 
+func (s *pebbleStore) WaitingRanges() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.waiting)
+}
+
 // idle reports whether no deleted range waits.
 func (s *pebbleStore) idle() bool {
 	s.mu.Lock()
@@ -162,7 +169,8 @@ func (s *pebbleStore) reclaim(ctx context.Context) {
 		if !s.compact(ctx, ranges) {
 			return
 		}
-		if len(ranges) > 0 && testport.Enabled && s.idle() {
+		if len(ranges) > 0 && testport.Enabled && s.idle() && testport.Fault(testport.Disk, faultReclaimHold) {
+			s.awaitDeletions(ctx)
 			testport.Stall(testport.Disk, faultReclaimHold)
 		}
 		select {
@@ -171,6 +179,29 @@ func (s *pebbleStore) reclaim(ctx context.Context) {
 		case <-s.wake:
 		}
 		ranges = s.ready()
+	}
+}
+
+// awaitDeletions waits until Pebble deleted every file that no version of
+// its tables uses, or until ctx ends. Pebble deletes the files that a
+// compaction left in a goroutine of its own, after the compaction returned.
+// A file that a reader holds becomes such a file when the reader ends. Only
+// the test-only build calls it, before the hold.
+func (s *pebbleStore) awaitDeletions(ctx context.Context) {
+	for {
+		// The wait covers the deletions that Pebble queued. Then the metrics
+		// count the files that wait for a reader, or for a deletion that
+		// Pebble did not queue yet.
+		s.db.TestOnlyWaitForCleaning()
+		m := s.db.Metrics()
+		if m.Table.ObsoleteCount == 0 && m.Table.ZombieCount == 0 && m.BlobFiles.ObsoleteCount == 0 && m.BlobFiles.ZombieCount == 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.fileDeleted:
+		}
 	}
 }
 

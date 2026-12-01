@@ -30,11 +30,6 @@ func LevelsOfRangeDeletions(s Store) []int {
 // their compaction.
 const MaxDeletedRanges = maxDeletedRanges
 
-// WaitingRanges returns the number of the deleted ranges of s that wait for
-// their compaction.
-func WaitingRanges(s Store) int {
-	p := s.(*pebbleStore)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return len(p.waiting)
-}
+// FaultReclaimHold is the disk fault that holds the goroutine that compacts
+// the deleted ranges.
+const FaultReclaimHold = faultReclaimHold

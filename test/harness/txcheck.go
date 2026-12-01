@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
@@ -31,9 +32,10 @@ import (
 //     restart sees the effects of the batches that succeeded before it.
 //   - TX-2: the marker of a batch that failed is not committed, and no
 //     marker is committed twice. A committed entry has the marker of one
-//     batch, and a write at each key and only at the keys that the
-//     statements of the batch write. An entry without a marker writes no
-//     table and no name of a table.
+//     batch, a write at each key and only at the keys that the statements
+//     of the batch write, and a delete of each range and only of the ranges
+//     that they delete. An entry without a marker writes no table and no
+//     name of a table.
 //   - TX-4: each read sees the state at one LSN, which is not before the
 //     commit of any batch that succeeded before the read started. A read is
 //     a SELECT of a batch that succeeded, a Query that succeeded, and a
@@ -280,7 +282,7 @@ func (c *txChecker) checkEntry(lsn statemachine.LSN, i int, ch *entryChanges) er
 		value, put := ch.puts[key]
 		switch {
 		case w.deleted && !deletes[key]:
-			add("TX-2", "does not delete the row %x of its statements", key)
+			add("TX-2", "does not delete %s of its statements", describeKey(key))
 		case !w.deleted && !put:
 			add("TX-2", "does not write the row %x of its statements", key)
 		case !w.deleted && !bytes.Equal(value, w.value):
@@ -300,7 +302,36 @@ func (c *txChecker) checkEntry(lsn statemachine.LSN, i int, ch *entryChanges) er
 	for _, key := range ch.other {
 		add("TX-2", "writes the key %x, which no statement of the batch writes", key)
 	}
+	ranges := map[rangeKey]bool{}
+	for _, r := range ch.ranges {
+		ranges[rangeKey{lower: string(r.Lower), upper: string(r.Upper)}] = true
+	}
+	want := map[rangeKey]bool{}
+	for _, r := range b.ranges {
+		k := rangeKey{lower: string(r.Lower), upper: string(r.Upper)}
+		want[k] = true
+		if !ranges[k] {
+			add("TX-2", "does not delete the range [%x, %x) of its statements", r.Lower, r.Upper)
+		}
+	}
+	for _, r := range ch.ranges {
+		if !want[rangeKey{lower: string(r.Lower), upper: string(r.Upper)}] {
+			add("TX-2", "deletes the range [%x, %x), which no statement of the batch deletes", r.Lower, r.Upper)
+		}
+	}
 	return nil
+}
+
+// rangeKey is a range of keys as a key of a map.
+type rangeKey struct{ lower, upper string }
+
+// describeKey returns the key in hex in a form for a message: "the row" and
+// the key for the key of a row, and "the key" and the key for another key.
+func describeKey(key string) string {
+	if strings.HasPrefix(key, string(keys.TableRow.Tag())) {
+		return fmt.Sprintf("the row %x", key)
+	}
+	return fmt.Sprintf("the key %x", key)
 }
 
 // keyValue is a row that a statement writes, or why the row cannot be
@@ -616,6 +647,9 @@ type entryChanges struct {
 	// deletes are the keys that the entry deletes, and other the keys of
 	// any other write.
 	deletes, other [][]byte
+	// ranges are the ranges of the keys that the entry deletes, in the
+	// order of its effects.
+	ranges []statemachine.TableDeleteRange
 	// system says that the entry writes the catalog of the instance: the
 	// namespaces.
 	system bool
@@ -667,6 +701,8 @@ func (m *txModel) decode(e statemachine.Entry) (*entryChanges, error) {
 			}
 		case statemachine.TableDelete:
 			ch.deletes = append(ch.deletes, eff.Key)
+		case statemachine.TableDeleteRange:
+			ch.ranges = append(ch.ranges, eff)
 		default:
 			return nil, fmt.Errorf("an effect of the type %T, which the load does not cause", eff)
 		}
@@ -731,7 +767,7 @@ func (ch *entryChanges) tableEffects() []string {
 	for name := range ch.names {
 		out = append(out, name)
 	}
-	if len(ch.puts) > 0 || len(ch.deletes) > 0 {
+	if len(ch.puts) > 0 || len(ch.deletes) > 0 || len(ch.ranges) > 0 {
 		out = append(out, "rows")
 	}
 	slices.Sort(out)
@@ -739,8 +775,9 @@ func (ch *entryChanges) tableEffects() []string {
 }
 
 // apply applies the changes ch of the entry at lsn to m, and adds a version
-// of each name that the changes change. The deletes come first: the entry
-// holds one write for each key.
+// of each name that the changes change. The ranges come first, as in the
+// entry, and then the deletes: the entry holds one write for each key, and
+// a write after a range stays.
 func (m *txModel) apply(lsn statemachine.LSN, ch *entryChanges) error {
 	changed := map[string]bool{}
 	// tableChanged marks the names of the table id as changed.
@@ -748,6 +785,17 @@ func (m *txModel) apply(lsn statemachine.LSN, ch *entryChanges) error {
 		for name, named := range m.names {
 			if named == id {
 				changed[name] = true
+			}
+		}
+	}
+	for _, r := range ch.ranges {
+		span := catalog.Span{Start: r.Lower, End: r.Upper}
+		for id, rows := range m.rows {
+			for key := range rows {
+				if span.Contains([]byte(key)) {
+					delete(rows, key)
+					tableChanged(id)
+				}
 			}
 		}
 	}

@@ -126,7 +126,7 @@ func CountScenes(h []Event, commits []Commit) Scenes {
 		var table, stream bool
 		for _, eff := range e.Effects {
 			switch eff.(type) {
-			case statemachine.TablePut, statemachine.TableDelete:
+			case statemachine.TablePut, statemachine.TableDelete, statemachine.TableDeleteRange:
 				table = true
 			case statemachine.StreamAppend:
 				stream = true

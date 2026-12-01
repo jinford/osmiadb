@@ -2,6 +2,7 @@ package txn
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -9,9 +10,11 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
+	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types"
 )
@@ -304,30 +307,87 @@ func TestAPreconditionIsCheckedOnTheSnapshotAndItsReadsJoinTheConflicts(t *testi
 	}
 }
 
+// orderedLog is a Log Layer in memory that passes the entries to the State
+// Machine in the goroutine of the leader. So it fixes the order of two steps
+// of a commit: the State Machine applies the entry, and the leader reads
+// the LSN that the State Machine applied, after it added the entry to the
+// history. With applyFirst, Append passes the entry before it returns, and
+// the leader reads the entry applied. Otherwise WaitCommitted passes it,
+// after that read.
+type orderedLog struct {
+	*recordingLog
+	machine    *statemachine.Machine
+	applyFirst bool
+}
+
+func (l *orderedLog) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+	lsn, err := l.recordingLog.Append(ctx, data)
+	if err != nil || !l.applyFirst {
+		return lsn, err
+	}
+	return lsn, logtest.RunTo(ctx, l.recordingLog, l.machine, lsn)
+}
+
+func (l *orderedLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
+	if err := logtest.RunTo(ctx, l.recordingLog, l.machine, lsn); err != nil {
+		return err
+	}
+	return l.recordingLog.WaitCommitted(ctx, lsn)
+}
+
 // TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore commits batches while
 // a transaction holds an old snapshot. The history keeps the entries after
 // that snapshot, and drops them after the transaction ends.
+//
+// With no live snapshot, a commit drops the entries up to the LSN that the
+// State Machine applied when the commit read it. The State Machine can
+// apply the entry of the commit before that read. The commit then drops its
+// own entry too, and a transaction whose snapshot is before that entry
+// conflicts. The test runs in both orders.
 func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
-	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
-	// The last entry stays until a later commit finds it applied.
-	if n := len(l.history.entries); n != 1 {
-		t.Errorf("the history has %d entries while no snapshot lives, want 1", n)
-	}
-	old := begin(t, l)
-	runIn(t, old, step("SELECT * FROM t"))
-	for i := range 3 {
-		batch(t, l, step("INSERT INTO t VALUES (?)", i64(int64(i))))
-	}
-	if n := len(l.history.entries); n != 3 {
-		t.Errorf("the history has %d entries after the old snapshot, want 3", n)
-	}
-	if err := l.commit(t.Context(), old); err != nil {
-		t.Fatal(err)
-	}
-	batch(t, l, step("INSERT INTO t VALUES (9)"))
-	if n := len(l.history.entries); n != 1 {
-		t.Errorf("the history has %d entries after the old snapshot ended, want 1: the last one", n)
+	for _, c := range []struct {
+		name       string
+		applyFirst bool
+		// kept is the count of the last entries that the history keeps
+		// after a commit with no live snapshot.
+		kept int
+	}{
+		{"the entry applied after the read of the applied LSN", false, 1},
+		{"the entry applied before the read of the applied LSN", true, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, false)
+			l, err := Start(t.Context(), Config{
+				Log:   &orderedLog{recordingLog: e.log, machine: e.machine, applyFirst: c.applyFirst},
+				Views: e.machine.Views(),
+				Clock: &fixedClock{t0},
+			})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			checkLast := func(when string) {
+				t.Helper()
+				n, floor, want := len(l.history.entries), l.history.floor, l.appended-statemachine.LSN(c.kept)
+				if n != c.kept || floor != want {
+					t.Errorf("the history %s has %d entries after LSN %d, want %d after LSN %d", when, n, floor, c.kept, want)
+				}
+			}
+			batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			checkLast("while no snapshot lives")
+			old := begin(t, l)
+			runIn(t, old, step("SELECT * FROM t"))
+			for i := range 3 {
+				batch(t, l, step("INSERT INTO t VALUES (?)", i64(int64(i))))
+			}
+			if n := len(l.history.entries); n != 3 {
+				t.Errorf("the history has %d entries after the old snapshot, want 3", n)
+			}
+			if err := l.commit(t.Context(), old); err != nil {
+				t.Fatal(err)
+			}
+			batch(t, l, step("INSERT INTO t VALUES (9)"))
+			checkLast("after the old snapshot ended")
+		})
 	}
 }
 
@@ -339,21 +399,21 @@ func TestTheHistoryCountsADroppedEntryAsAConflict(t *testing.T) {
 	reads := newReadIndex([]Read{pointRead(0, []byte("\x01a"))})
 	h.add(5, []string{"\x01b"}, nil)
 	h.add(6, []string{"\x01c"}, nil)
-	if h.conflicts(4, reads, nil) {
+	if h.conflicts(4, reads, nil) != nil {
 		t.Error("a read of a key that no entry wrote conflicts")
 	}
 	h.drop(5)
-	if !h.conflicts(4, reads, nil) {
-		t.Error("a snapshot before the dropped entries does not conflict")
+	if got := conflictOf(h.conflicts(4, reads, nil)); got != "conflict" {
+		t.Errorf("a snapshot before the dropped entries gets %s, want conflict", got)
 	}
-	if h.conflicts(5, reads, nil) {
+	if h.conflicts(5, reads, nil) != nil {
 		t.Error("a snapshot at the dropped entries conflicts")
 	}
 	if len(h.entries) != 1 || h.entries[0].lsn != 6 {
 		t.Errorf("the history after the drop at LSN 5 has %+v, want the entry at LSN 6", h.entries)
 	}
 	h.add(7, []string{"\x01a"}, nil)
-	if !h.conflicts(6, reads, nil) || h.conflicts(7, reads, nil) {
+	if conflictOf(h.conflicts(6, reads, nil)) != "conflict" || h.conflicts(7, reads, nil) != nil {
 		t.Error("the entry at LSN 7 wrote the key of the read: a snapshot at LSN 6 must conflict, and one at LSN 7 must not")
 	}
 }

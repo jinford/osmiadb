@@ -84,8 +84,12 @@ func Run(ctx context.Context, d Deps) error {
 		}
 		return err
 	}
+	tables, _ := store.machine.Layers()
+	reg.WatchDeletedRanges(tables.WaitingRanges)
+	reg.ObserveCheckpoint(store.pending)
 	lead, err := startLeader(ctx, d, store, reg)
 	if err == nil {
+		reg.ObserveSnapshots(lead.Snapshots().OldestAge)
 		db.leader.Store(lead)
 		err = serve(ctx, d, st, hs, ln, served, store.failed, lead.StopWaiting)
 		// Close of the HTTP server ends the requests in progress, and does not

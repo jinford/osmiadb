@@ -53,7 +53,7 @@ func (c funcCollector) Collect(ch chan<- prometheus.Metric) {
 
 // Items returns the items of the list, in the order of the list.
 func Items() []Item {
-	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaTxHistoryBytes, OsmiaTxHistoryLimitConflictsTotal, OsmiaQueriesActive, OsmiaJobsActive, OsmiaDeletedRangesWaiting, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds}
+	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaTxHistoryBytes, OsmiaTxHistoryLimitConflictsTotal, OsmiaQueriesActive, OsmiaSnapshotOldestAgeSeconds, OsmiaJobsActive, OsmiaDeletedRangesWaiting, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaCheckpointPendingWalBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds}
 }
 
 // OsmiaBuildInfoMetric is the gauge osmia_build_info in a Registry.
@@ -472,6 +472,32 @@ func (r *Registry) RegisterOsmiaQueriesActive() (*OsmiaQueriesActiveMetric, erro
 
 // Set sets the series with the labels to n.
 func (m *OsmiaQueriesActiveMetric) Set(kind string, n float64) { m.v.WithLabelValues(kind).Set(n) }
+
+// OsmiaSnapshotOldestAgeSecondsMetric is the gauge osmia_snapshot_oldest_age_seconds in a Registry.
+type OsmiaSnapshotOldestAgeSecondsMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterOsmiaSnapshotOldestAgeSeconds registers the gauge osmia_snapshot_oldest_age_seconds in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaSnapshotOldestAgeSeconds() (*OsmiaSnapshotOldestAgeSecondsMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_snapshot_oldest_age_seconds", Help: "The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &OsmiaSnapshotOldestAgeSecondsMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *OsmiaSnapshotOldestAgeSecondsMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterOsmiaSnapshotOldestAgeSecondsFunc registers the gauge osmia_snapshot_oldest_age_seconds in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaSnapshotOldestAgeSecondsFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_snapshot_oldest_age_seconds", "The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
 
 // OsmiaJobsActiveMetric is the gauge osmia_jobs_active in a Registry.
 type OsmiaJobsActiveMetric struct {
@@ -1111,6 +1137,32 @@ func (m *OsmiaMemoryLimitBytesMetric) Set(n float64) { m.v.WithLabelValues().Set
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaMemoryLimitBytesFunc(f func() (float64, error)) error {
 	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_memory_limit_bytes", "The memory limit of the Go runtime of the server", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
+
+// OsmiaCheckpointPendingWalBytesMetric is the gauge osmia_checkpoint_pending_wal_bytes in a Registry.
+type OsmiaCheckpointPendingWalBytesMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterOsmiaCheckpointPendingWalBytes registers the gauge osmia_checkpoint_pending_wal_bytes in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaCheckpointPendingWalBytes() (*OsmiaCheckpointPendingWalBytesMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_checkpoint_pending_wal_bytes", Help: "The size of the entries that the node applied after its last checkpoint. 0 after each checkpoint"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &OsmiaCheckpointPendingWalBytesMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *OsmiaCheckpointPendingWalBytesMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterOsmiaCheckpointPendingWalBytesFunc registers the gauge osmia_checkpoint_pending_wal_bytes in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaCheckpointPendingWalBytesFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_checkpoint_pending_wal_bytes", "The size of the entries that the node applied after its last checkpoint. 0 after each checkpoint", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaAuthFailuresTotalMetric is the counter osmia_auth_failures_total in a Registry.
