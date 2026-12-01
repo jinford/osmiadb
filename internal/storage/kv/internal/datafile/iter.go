@@ -1,0 +1,226 @@
+package datafile
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+)
+
+// errClosed is the error of an Iter after Close.
+var errClosed = errors.New("the iterator of the data file is closed")
+
+// Iter is a base.Iterator over the items of a data file whose keys are in a
+// range. It is for one goroutine.
+type Iter struct {
+	r   *Reader
+	rng base.Range
+	// frames are the index blocks on the path from the root to the data
+	// block, one for each level of the index. frames[0] is the root.
+	frames []frame
+	data   block.Data
+	dbuf   []byte
+	dpos   int
+	// at reports whether the iterator is at an item.
+	at   bool
+	err  error
+	kbuf []byte
+	sep  []byte
+}
+
+// frame is an index block on the path of an Iter.
+type frame struct {
+	idx block.Index
+	buf []byte
+	pos int
+	// off is the offset of the block. Its children end at off or before.
+	off uint64
+	// after is the separator before the block in its parent, or the one
+	// before the parent, and so on. The keys of the block are after it. When
+	// hasAfter is false, the block is the first of its level.
+	after    []byte
+	hasAfter bool
+}
+
+var _ base.Iterator = (*Iter)(nil)
+
+// Iter returns an iterator over the items whose keys are in rng.
+func (r *Reader) Iter(rng base.Range) *Iter {
+	it := &Iter{r: r, rng: rng, frames: make([]frame, r.tail.Height)}
+	it.frames[0] = frame{idx: r.root, off: r.tail.Root.Offset}
+	return it
+}
+
+// First moves to the first item in the range.
+func (it *Iter) First() bool { return it.SeekGE(it.rng.Lower) }
+
+// SeekGE moves to the first item in the range whose key is not before key.
+func (it *Iter) SeekGE(key []byte) bool {
+	if it.err != nil {
+		return false
+	}
+	if bytes.Compare(key, it.rng.Lower) < 0 {
+		key = it.rng.Lower
+	}
+	it.at = false
+	if !it.rng.Upper.After(key) {
+		return false
+	}
+	// Every key of the file is before key when the root has no separator
+	// that is not before key. Below the root, the search of a child always
+	// finds a key: load checked that the largest key of the child is the
+	// separator of its handle, and the search of the parent found that
+	// separator not before key.
+	it.frames[0].pos = it.r.root.Search(key)
+	if it.frames[0].pos == it.r.root.Len() {
+		return false
+	}
+	for l := range it.frames {
+		if !it.load(l) {
+			return false
+		}
+		if l+1 < len(it.frames) {
+			it.frames[l+1].pos = it.frames[l+1].idx.Search(key)
+		} else {
+			it.dpos = it.data.Search(key)
+		}
+	}
+	return it.inRange()
+}
+
+// Next moves to the next item in the range.
+func (it *Iter) Next() bool {
+	if !it.at {
+		return false
+	}
+	it.dpos++
+	if it.dpos < it.data.Len() {
+		return it.inRange()
+	}
+	return it.nextBlock()
+}
+
+// nextBlock moves to the first item of the next data block. It climbs to the
+// lowest index block on the path that has a next child, and goes down the
+// first children from there.
+func (it *Iter) nextBlock() bool {
+	it.at = false
+	l := len(it.frames) - 1
+	for l >= 0 && it.frames[l].pos+1 >= it.frames[l].idx.Len() {
+		l--
+	}
+	if l < 0 {
+		return false
+	}
+	it.frames[l].pos++
+	for ; l < len(it.frames); l++ {
+		if !it.load(l) {
+			return false
+		}
+		if l+1 < len(it.frames) {
+			it.frames[l+1].pos = 0
+		}
+	}
+	it.dpos = 0
+	return it.inRange()
+}
+
+// inRange reports whether the item at dpos is before the upper bound of the
+// range, and keeps the answer.
+func (it *Iter) inRange() bool {
+	it.kbuf = it.data.AppendKey(it.kbuf[:0], it.dpos)
+	it.at = it.rng.Upper.After(it.kbuf)
+	return it.at
+}
+
+// load reads the child at the position of the frame of the level, into the
+// frame below it or into the data block. It checks that the largest key of
+// the child is the separator of its handle, and that the smallest key of the
+// child is after the separator before it.
+func (it *Iter) load(level int) bool {
+	f := &it.frames[level]
+	h := f.idx.Handle(f.pos)
+	it.sep = f.idx.AppendSeparator(it.sep[:0], f.pos)
+	after, hasAfter := f.after, f.hasAfter
+	if f.pos > 0 {
+		after, hasAfter = f.idx.AppendSeparator(nil, f.pos-1), true
+	}
+	if level+1 < len(it.frames) {
+		c := &it.frames[level+1]
+		body, err := it.r.read(c.buf, h, f.off)
+		if err != nil {
+			return it.fail(h, err)
+		}
+		c.buf = body
+		if c.idx, err = block.DecodeIndex(body); err != nil {
+			return it.fail(h, err)
+		}
+		c.off, c.after, c.hasAfter = h.Offset, after, hasAfter
+		last := c.idx.AppendSeparator(it.kbuf[:0], c.idx.Len()-1)
+		if !bytes.Equal(last, it.sep) {
+			return it.fail(h, corrupted("the last separator of an index block is not the separator of its handle"))
+		}
+		if hasAfter {
+			first := c.idx.AppendSeparator(it.kbuf[:0], 0)
+			if bytes.Compare(first, after) <= 0 {
+				return it.fail(h, corrupted("the first separator of an index block is not after the separator before its handle"))
+			}
+		}
+		return true
+	}
+	body, err := it.r.read(it.dbuf, h, f.off)
+	if err != nil {
+		return it.fail(h, err)
+	}
+	it.dbuf = body
+	if it.data, err = block.DecodeData(body); err != nil {
+		return it.fail(h, err)
+	}
+	last := it.data.AppendKey(it.kbuf[:0], it.data.Len()-1)
+	if !bytes.Equal(last, it.sep) {
+		return it.fail(h, corrupted("the last key of a data block is not the separator of its handle"))
+	}
+	first := it.data.AppendKey(it.kbuf[:0], 0)
+	if hasAfter && bytes.Compare(first, after) <= 0 {
+		return it.fail(h, corrupted("the first key of a data block is not after the separator before its handle"))
+	}
+	if !hasAfter && !bytes.Equal(first, it.r.props.Smallest) {
+		return it.fail(h, corrupted("the first key of the first data block is not the smallest key of the properties"))
+	}
+	return true
+}
+
+// fail breaks the disk.FS of the Reader with err, a failure of the block at
+// h, and keeps the first error of the disk.FS.
+func (it *Iter) fail(h block.Handle, err error) bool {
+	it.at = false
+	it.err = it.r.d.Fail(fmt.Errorf("read the block at the offset %d of the data file %s: %w", h.Offset, it.r.name, err))
+	return false
+}
+
+// Item returns the item at which the iterator is.
+func (it *Iter) Item() base.Item {
+	item := it.data.Item(it.kbuf[:0], it.dpos)
+	it.kbuf = item.Key
+	return item
+}
+
+// Err returns the error that stopped the iterator, or nil.
+func (it *Iter) Err() error {
+	if errors.Is(it.err, errClosed) {
+		return nil
+	}
+	return it.err
+}
+
+// Close releases the iterator, and returns the error of Err.
+func (it *Iter) Close() error {
+	err := it.Err()
+	it.at = false
+	if it.err == nil {
+		it.err = errClosed
+	}
+	return err
+}

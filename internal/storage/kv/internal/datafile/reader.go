@@ -1,0 +1,166 @@
+package datafile
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
+)
+
+// File is the open file that a Reader reads. *disk.Reader is a File. A
+// failed ReadAt breaks the disk.FS of the Reader, and returns an error with
+// the mark of corrupted data.
+type File interface {
+	// ReadAt reads len(p) bytes from the offset off. Fewer bytes is a
+	// failure.
+	ReadAt(p []byte, off int64) error
+	// Size returns the size of the file.
+	Size() int64
+}
+
+var _ File = (*disk.Reader)(nil)
+
+// Reader reads a data file. Its methods are safe for concurrent use when the
+// ReadAt of its File and its Cache are.
+type Reader struct {
+	d     *disk.FS
+	f     File
+	name  base.FileName
+	cache Cache
+
+	tail   Tail
+	root   block.Index
+	filter *bloom
+	props  Properties
+}
+
+// Open reads the tail, the root, the filter, and the properties of the data
+// file f, whose name is name. tailChecksum is the checksum of the tail that
+// the manifest holds. A failure breaks d, and Open returns the first error of
+// d.
+func Open(d *disk.FS, f File, name base.FileName, tailChecksum uint32, cache Cache) (*Reader, error) {
+	r := &Reader{d: d, f: f, name: name, cache: cache}
+	if err := r.open(tailChecksum); err != nil {
+		return nil, d.Fail(fmt.Errorf("open the data file %s: %w", name, err))
+	}
+	return r, nil
+}
+
+func (r *Reader) open(tailChecksum uint32) error {
+	size := r.f.Size()
+	if size < TailSize {
+		return corrupted("the file has %d bytes, fewer than the %d bytes of a tail", size, TailSize)
+	}
+	tail := make([]byte, TailSize)
+	if err := r.f.ReadAt(tail, size-TailSize); err != nil {
+		return err
+	}
+	if err := block.Verify(tail, tailChecksum, "tail"); err != nil {
+		return err
+	}
+	t, err := DecodeTail(tail)
+	if err != nil {
+		return err
+	}
+	if err := follows("extension of the tail", t.Extension, uint64(size-TailSize)); err != nil {
+		return err
+	}
+	r.tail = t
+	body, err := r.readPart(t.Root)
+	if err != nil {
+		return fmt.Errorf("the root index block: %w", err)
+	}
+	if r.root, err = block.DecodeIndex(body); err != nil {
+		return fmt.Errorf("the root index block: %w", err)
+	}
+	if t.FilterMethod == Bloom {
+		body, err := r.readPart(t.Filter)
+		if err != nil {
+			return fmt.Errorf("the filter: %w", err)
+		}
+		f, err := decodeBloom(body)
+		if err != nil {
+			return err
+		}
+		r.filter = &f
+	}
+	body, err = r.readPart(t.Properties)
+	if err != nil {
+		return fmt.Errorf("the properties: %w", err)
+	}
+	if r.props, err = DecodeProperties(body, t.Version); err != nil {
+		return err
+	}
+	last := r.root.AppendSeparator(nil, r.root.Len()-1)
+	if !bytes.Equal(last, r.props.Largest) {
+		return corrupted("the last separator of the root index block is not the largest key of the properties")
+	}
+	return nil
+}
+
+// readPart reads a part that Open keeps: the root, the filter, or the
+// properties. It does not go through the Cache.
+func (r *Reader) readPart(h block.Handle) ([]byte, error) {
+	phys := make([]byte, h.Size)
+	if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
+		return nil, err
+	}
+	return block.Unseal(phys, h.Checksum)
+}
+
+// read reads the block at h, which must end at bound or before, through the
+// Cache, and returns its body. The body is buf, or a new slice when buf is
+// too small.
+func (r *Reader) read(buf []byte, h block.Handle, bound uint64) ([]byte, error) {
+	if e, ok := end(h); !ok || e > bound {
+		return nil, corrupted("a block of %d bytes at the offset %d does not end before its parent at %d", h.Size, h.Offset, bound)
+	}
+	if body, ok := r.cache.Get(buf[:0], r.name, h.Offset); ok {
+		return body, nil
+	}
+	phys := slices.Grow(buf[:0], int(h.Size))[:h.Size]
+	if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
+		return nil, err
+	}
+	body, err := block.Unseal(phys, h.Checksum)
+	if err != nil {
+		return nil, err
+	}
+	r.cache.Add(r.name, h.Offset, body)
+	return body, nil
+}
+
+// Name returns the name of the file.
+func (r *Reader) Name() base.FileName { return r.name }
+
+// Properties returns the properties of the file. The caller must not change
+// the slices in them.
+func (r *Reader) Properties() Properties { return r.props }
+
+// HasFilter reports whether the file has a filter.
+func (r *Reader) HasFilter() bool { return r.filter != nil }
+
+// Get returns the item whose key is key. ok is false when the file has no
+// such item. It asks the filter first, and reads no block when the filter
+// says that the file does not have the key. The item has slices of its own.
+// A failure breaks the disk.FS of the Reader, and Get returns the first error
+// of the disk.FS.
+func (r *Reader) Get(key []byte) (item base.Item, ok bool, err error) {
+	if bytes.Compare(key, r.props.Smallest) < 0 || bytes.Compare(key, r.props.Largest) > 0 {
+		return base.Item{}, false, nil
+	}
+	if r.filter != nil && !r.filter.mayContain(keyHash(key)) {
+		return base.Item{}, false, nil
+	}
+	it := r.Iter(base.Range{Lower: key, Upper: base.UpperAt(base.KeyAfter(key))})
+	if !it.SeekGE(key) {
+		return base.Item{}, false, it.Close()
+	}
+	item = it.Item()
+	item.Key = slices.Clone(item.Key)
+	item.Value = slices.Clone(item.Value)
+	return item, true, it.Close()
+}
