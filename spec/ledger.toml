@@ -12690,6 +12690,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = 'cfee131d4f1b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableThatWroteConflicts', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
 text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけで、他に書き込んだトランザクションは、競合とする。書き込みのないトランザクションは成功する（競合の条件）'
 
 [[item]]
@@ -12705,6 +12706,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'list_item'
 hash = '91a312251347'
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableThatWroteConflicts']
 text = 'テーブルを読んだ文には、読むキーがなかった文も含める。例は、`WHERE` の条件から、読むキーの範囲が空になる文である。その文も、コミット順に実行すると、`OBJECT_NOT_FOUND` のエラーになるためである。'
 
 [[item]]

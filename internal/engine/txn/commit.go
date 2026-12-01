@@ -20,10 +20,13 @@ import (
 // token of serial, it checks the reads of tx and of the checks against the
 // entries after the snapshot, appends the entry, and adds it to the history.
 // It fails with errConflict when one of those entries wrote into a range
-// that tx read, and with errHistoryLimit when the history dropped one of
-// them at its limit. The leader then runs the batch of tx again. The entry
-// joins the group of the entries that the Log Layer makes durable together,
-// so the commits that arrive together share one sync.
+// that tx read, or dropped a table that tx used, and with errHistoryLimit
+// when the history dropped one of them at its limit. A table that tx used
+// and another transaction dropped makes the statement that used it fail in
+// the commit order, also when the statement read no key of the table. The
+// leader then runs the batch of tx again. The entry joins the group of the
+// entries that the Log Layer makes durable together, so the commits that
+// arrive together share one sync.
 func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 	if err := tx.failed(); err != nil {
 		return abort(tx, err)
@@ -42,7 +45,7 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 	if err := l.lock(ctx); err != nil {
 		return abort(tx, err)
 	}
-	if err := l.history.conflicts(tx.snapshot.LSN, reads); err != nil {
+	if err := l.history.conflicts(tx.snapshot.LSN, reads, tx.used); err != nil {
 		last := l.appended
 		l.unlock()
 		return abort(tx, conflictError{last: last, err: err})
@@ -103,7 +106,7 @@ func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []
 	if err != nil {
 		return 0, err
 	}
-	l.history.add(lsn, keys)
+	l.history.add(lsn, keys, droppedObjects(effects))
 	// Each entry keeps more old versions for the live snapshots, so the
 	// snapshots that passed their limit end here.
 	l.snapshots.expire()

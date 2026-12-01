@@ -183,6 +183,9 @@ func (q *queryRead) NewObjectID() (catalog.ObjectID, error) {
 // Require adds no condition, because a query does not commit.
 func (q *queryRead) Require(exec.Precondition) { q.wroteOnce() }
 
+// UseTable records nothing, because a query does not commit.
+func (q *queryRead) UseTable(catalog.ObjectID) {}
+
 // wroteOnce keeps the error of a write of the executor in the query.
 func (q *queryRead) wroteOnce() {
 	q.mu.Lock()
