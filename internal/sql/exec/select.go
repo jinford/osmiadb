@@ -79,7 +79,7 @@ func (r *run) selectRows(q *syntax.Query, out Rows) (uint64, error) {
 		if !ok {
 			return 0, notBuilt("this server does not run the functions in FROM")
 		}
-		t, name, err := table(from.Name, r.tx.Lookup)
+		t, name, err := r.useTable(from.Name)
 		if err != nil {
 			return 0, err
 		}

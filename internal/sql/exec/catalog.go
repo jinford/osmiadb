@@ -80,6 +80,20 @@ func table(name *syntax.ObjectName, get read) (*catalog.Table, string, error) {
 	return t, full, nil
 }
 
+// useTable returns the definition of the table name, which the statement
+// only uses, and the name of the table with its namespace. It reads the
+// names and the definition with Lookup, and records the use of the table in
+// the transaction. A statement that names a table depends on it, also when
+// it reads no key of the table.
+func (r *run) useTable(name *syntax.ObjectName) (*catalog.Table, string, error) {
+	t, full, err := table(name, r.tx.Lookup)
+	if err != nil {
+		return nil, "", err
+	}
+	r.tx.UseTable(t.ID)
+	return t, full, nil
+}
+
 // notFound returns the OBJECT_NOT_FOUND error of the object of the type
 // objectType with the name name.
 func notFound(objectType, name string) error {

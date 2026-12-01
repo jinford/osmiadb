@@ -337,23 +337,23 @@ func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
 func TestTheHistoryCountsADroppedEntryAsAConflict(t *testing.T) {
 	var h history
 	reads := newReadIndex([]Read{pointRead(0, []byte("\x01a"))})
-	h.add(5, []string{"\x01b"})
-	h.add(6, []string{"\x01c"})
-	if h.conflicts(4, reads) {
+	h.add(5, []string{"\x01b"}, nil)
+	h.add(6, []string{"\x01c"}, nil)
+	if h.conflicts(4, reads, nil) {
 		t.Error("a read of a key that no entry wrote conflicts")
 	}
 	h.drop(5)
-	if !h.conflicts(4, reads) {
+	if !h.conflicts(4, reads, nil) {
 		t.Error("a snapshot before the dropped entries does not conflict")
 	}
-	if h.conflicts(5, reads) {
+	if h.conflicts(5, reads, nil) {
 		t.Error("a snapshot at the dropped entries conflicts")
 	}
 	if len(h.entries) != 1 || h.entries[0].lsn != 6 {
 		t.Errorf("the history after the drop at LSN 5 has %+v, want the entry at LSN 6", h.entries)
 	}
-	h.add(7, []string{"\x01a"})
-	if !h.conflicts(6, reads) || h.conflicts(7, reads) {
+	h.add(7, []string{"\x01a"}, nil)
+	if !h.conflicts(6, reads, nil) || h.conflicts(7, reads, nil) {
 		t.Error("the entry at LSN 7 wrote the key of the read: a snapshot at LSN 6 must conflict, and one at LSN 7 must not")
 	}
 }

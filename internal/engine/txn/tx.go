@@ -1,6 +1,7 @@
 package txn
 
 import (
+	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/statemachine"
 )
@@ -16,6 +17,9 @@ type Tx struct {
 	writes        buffer
 	reads         readSet
 	preconditions []precondition
+	// used holds the IDs of the tables whose definitions the statements of
+	// tx used.
+	used map[catalog.ObjectID]struct{}
 	// ids gives the object IDs of the new objects of tx.
 	ids *objectIDs
 	// gaveIDs is true when tx took an object ID.
@@ -192,6 +196,16 @@ type precondition struct {
 // Require adds the precondition p of the commit.
 func (t *Tx) Require(p exec.Precondition) {
 	t.preconditions = append(t.preconditions, precondition{Precondition: p, step: t.step})
+}
+
+// UseTable records that a statement of tx used the definition of the table
+// id. The commit of tx conflicts when an entry after the snapshot of tx
+// dropped the table, and tx wrote.
+func (t *Tx) UseTable(id catalog.ObjectID) {
+	if t.used == nil {
+		t.used = map[catalog.ObjectID]struct{}{}
+	}
+	t.used[id] = struct{}{}
 }
 
 // close closes the view of tx, and removes its snapshot from the registry.
