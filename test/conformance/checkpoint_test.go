@@ -213,13 +213,12 @@ func walSegments(t *testing.T, dir string) ([]statemachine.LSN, bool) {
 	return firsts, snapshot
 }
 
-// The table of the checkpoint tests, and the number of the batches that
-// insert its rows. Each batch inserts one row of about 1 KiB. With the small
+// The number of the batches of the checkpoint tests that insert rows into
+// the table notes, and the size of the body of each row. With the small
 // thresholds of the test-only build, the batches write several times the
 // amount of WAL after which the server makes a checkpoint, and the table and
 // the catalog write less than that amount.
 const (
-	createNotes   = "CREATE TABLE notes (id INT64, body STRING, PRIMARY KEY (id))"
 	noteBatches   = 16
 	noteBodyBytes = 1 << 10
 )
