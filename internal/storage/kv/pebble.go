@@ -382,8 +382,8 @@ func (v *pebbleView) Applied() ([]byte, error) {
 }
 
 // Close does not release the snapshot after the Store broke, because Pebble
-// stays open then, and the process stops. A deleted range that waited for
-// the View can then get its compaction.
+// stays open then, and the process stops. When Close releases the snapshot,
+// a deleted range that waited for the View can get its compaction.
 func (v *pebbleView) Close() error {
 	s := v.s
 	s.mu.Lock()
