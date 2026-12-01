@@ -7707,6 +7707,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'b76b976fd31b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit', 'github.com/osmiadb/osmia/test/conformance.TestTheRecordOfTheReadsOfATransactionHasALimit']
 text = '`TX_TOO_LARGE` の `limit` は、書き込みの上限なら `writes`、読んだ範囲の記録の上限なら `read_record` とする。どちらの上限を超えたかでプログラムが分岐するときに、`message` を解析しなくてよいようにするためである。'
 
 [[item]]
