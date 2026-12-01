@@ -23,7 +23,7 @@ func (l *Leader) Query(ctx context.Context, sql string, params []types.Value) (e
 	if err != nil {
 		return exec.Result{}, err
 	}
-	tx := newTx(view, snap, l.snapshots)
+	tx := l.newTx(view, snap)
 	res, err := exec.Execute(ctx, tx, p, params)
 	if cerr := tx.close(); cerr != nil {
 		return exec.Result{}, cerr

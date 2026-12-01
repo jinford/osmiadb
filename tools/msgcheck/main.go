@@ -6,6 +6,10 @@
 //     constant and whose arguments are allowed.
 //   - An argument of the error or the line, other than the message, is a
 //     constant, or has an integer, a float, or a boolean type.
+//   - No argument is a call of a method that returns the data of a value of
+//     a row, a literal, or a parameter: types.Value of internal/types and
+//     Value of the API. Such a call can return an integer, a float, or a
+//     boolean that is data.
 //
 // It checks these calls:
 //

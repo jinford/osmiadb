@@ -15,10 +15,17 @@ import (
 // SIZE_LIMIT_EXCEEDED.
 const rowMaxBytes = 32 << 20
 
+// keyMaxBytes is the limit of the size of the primary key of a row, counted
+// in the bytes of the encoded key of the row: the tag of its kind, the ID of
+// the table, and the values of the primary key. A statement that writes a
+// row with a larger key fails with INVALID_VALUE.
+const keyMaxBytes = 4 << 10
+
 // encodeRow returns the key and the value of the row row of the table t,
 // whose name with its namespace is name. It returns NOT_NULL_VIOLATION when
-// the row has NULL in a column that does not allow NULL, and
-// SIZE_LIMIT_EXCEEDED when the value of the row is larger than rowMaxBytes.
+// the row has NULL in a column that does not allow NULL, INVALID_VALUE when
+// the key of the row is larger than keyMaxBytes, and SIZE_LIMIT_EXCEEDED
+// when the value of the row is larger than rowMaxBytes.
 func encodeRow(t *catalog.Table, name string, row []types.Value) (key, value []byte, err error) {
 	for j, c := range t.Columns {
 		if row[j].IsNull() && !c.Type.Nullable {
@@ -33,6 +40,10 @@ func encodeRow(t *catalog.Table, name string, row []types.Value) (key, value []b
 	key, value, err = t.EncodeRow(row)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(key) > keyMaxBytes {
+		//msgcheck:allow the message holds the names of a table and a constraint and sizes, which the rule allows
+		return nil, nil, dberr.New(reasons.InvalidValue, fmt.Sprintf("the primary key %s of a row of the table %s has %d bytes, more than the limit of %d bytes of a key", t.PrimaryKey.Name, name, len(key), keyMaxBytes))
 	}
 	if len(value) > rowMaxBytes {
 		//msgcheck:allow the message holds the name of a table and sizes, which the rule allows
