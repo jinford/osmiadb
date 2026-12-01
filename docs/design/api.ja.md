@@ -429,6 +429,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `TX_TOO_LARGE` | `RESOURCE_EXHAUSTED` | The writes of the transaction, or the record of the ranges that it read, exceeded the limit | Does not retry |
 | `SNAPSHOT_EXPIRED` | `RESOURCE_EXHAUSTED` | The snapshot was held longer than the time that the server can hold a snapshot | Does not retry |
 | `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, an event, or the working memory of a statement exceeded its size limit | Does not retry |
+| `SERVER_BUSY` | `RESOURCE_EXHAUSTED` | The server already has the largest number of transactions and `Query` calls in progress. The request did not run | Retries automatically |
 | — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
 | — | `CANCELLED` | The client canceled the request. If the server had already handed the commit to the Log Layer, the result is not known | Does not retry |
 | — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
@@ -454,6 +455,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * `STREAM_FULL`、`TENANT_QUOTA_EXCEEDED`：[`CREATE STREAM`](streams.ja.md#create-stream)
 * `DISK_FULL`：[ディスクの空きと書き込みの失敗](operations.ja.md#ディスクの空きと書き込みの失敗)
 * `TX_TOO_LARGE`、`SNAPSHOT_EXPIRED`、`SIZE_LIMIT_EXCEEDED`：[大きさと時間の上限](limits.ja.md#大きさと時間の上限)
+* `SERVER_BUSY`：[上限を超えたときのエラー](limits.ja.md#上限を超えたときのエラー)
 * `UNAUTHENTICATED` のやり直し：[接続・認証・機能レベル](sdk.ja.md#接続認証機能レベル)
 * `UNIMPLEMENTED`：[途中の版の規則](../roadmap.ja.md#途中の版の規則)
 
@@ -473,7 +475,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION` |
 | `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
-| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `writes`, `read_record` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE` |
+| `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
 <!-- defgen end: defs/reasons.txtpb#metadata_fields -->

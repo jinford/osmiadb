@@ -53,7 +53,7 @@ func (c funcCollector) Collect(ch chan<- prometheus.Metric) {
 
 // Items returns the items of the list, in the order of the list.
 func Items() []Item {
-	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaQueriesActive, OsmiaJobsActive, OsmiaDeletedRangesWaiting, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds}
+	return []Item{OsmiaBuildInfo, OsmiaLogWriteFailuresTotal, OsmiaDiskFreeBytes, OsmiaDiskWriteStopBytes, OsmiaDiskSpaceLow, OsmiaBackupPendingWalBytes, OsmiaBackupLagSeconds, OsmiaClusterLeader, OsmiaClusterNodeHealthy, OsmiaClusterLogLagEntries, OsmiaRpcRequestsTotal, OsmiaRpcRequestDurationSeconds, OsmiaTxCommitsTotal, OsmiaTxConflictsTotal, OsmiaTxCommitDurationSeconds, OsmiaTxHistoryBytes, OsmiaTxHistoryLimitConflictsTotal, OsmiaQueriesActive, OsmiaJobsActive, OsmiaDeletedRangesWaiting, OsmiaTableRows, OsmiaTableSizeBytes, OsmiaStreamEvents, OsmiaStreamSizeBytes, OsmiaStreamMaxSizeBytes, OsmiaStreamUnmatchedEvents, OsmiaStreamOldestUnmatchedAgeSeconds, OsmiaStreamEmittedEventsTotal, OsmiaStreamCronOverdueSeconds, OsmiaStreamCronSkippedTotal, OsmiaConsumerWorkers, OsmiaConsumerLagEvents, OsmiaConsumerInflightEvents, OsmiaConsumerOldestPendingAgeSeconds, OsmiaConsumerBlockedOrderingKeys, OsmiaConsumerDeliveredEventsTotal, OsmiaConsumerSettledEventsTotal, OsmiaSettleFailuresTotal, OsmiaConsumerExpiredDeliveriesTotal, OsmiaConsumerDroppedUnconsumedEventsTotal, OsmiaConsumerDeadLetterEvents, OsmiaConsumerDeadLetterSizeBytes, OsmiaConsumerDeadLetteredEventsTotal, OsmiaConsumerDeadLetterDroppedEventsTotal, OsmiaConsumerRedrivenEventsTotal, OsmiaConsumerPaused, OsmiaMemoryLimitBytes, OsmiaAuthFailuresTotal, OsmiaTlsCertificateExpiryTimestampSeconds, ProcessStartTimeSeconds, ProcessCpuSecondsTotal, ProcessResidentMemoryBytes, ProcessOpenFds, ProcessMaxFds}
 }
 
 // OsmiaBuildInfoMetric is the gauge osmia_build_info in a Registry.
@@ -405,6 +405,55 @@ func (r *Registry) RegisterOsmiaTxCommitDurationSeconds() (*OsmiaTxCommitDuratio
 
 // Observe adds the value n to the series with the labels.
 func (m *OsmiaTxCommitDurationSecondsMetric) Observe(n float64) { m.v.WithLabelValues().Observe(n) }
+
+// OsmiaTxHistoryBytesMetric is the gauge osmia_tx_history_bytes in a Registry.
+type OsmiaTxHistoryBytesMetric struct {
+	v *prometheus.GaugeVec
+}
+
+// RegisterOsmiaTxHistoryBytes registers the gauge osmia_tx_history_bytes in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaTxHistoryBytes() (*OsmiaTxHistoryBytesMetric, error) {
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_tx_history_bytes", Help: "The size of the history of the committed writes that the leader keeps to check conflicts, counted as its limit counts it"}, nil)
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &OsmiaTxHistoryBytesMetric{v: v}, nil
+}
+
+// Set sets the series with the labels to n.
+func (m *OsmiaTxHistoryBytesMetric) Set(n float64) { m.v.WithLabelValues().Set(n) }
+
+// RegisterOsmiaTxHistoryBytesFunc registers the gauge osmia_tx_history_bytes in r.
+// Each time r collects the metric, f returns the value.
+// When f fails, r cannot collect the metric.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaTxHistoryBytesFunc(f func() (float64, error)) error {
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_tx_history_bytes", "The size of the history of the committed writes that the leader keeps to check conflicts, counted as its limit counts it", nil, nil), typ: prometheus.GaugeValue, f: f})
+}
+
+// OsmiaTxHistoryLimitConflictsTotalMetric is the counter osmia_tx_history_limit_conflicts_total in a Registry.
+type OsmiaTxHistoryLimitConflictsTotalMetric struct {
+	v *prometheus.CounterVec
+}
+
+// RegisterOsmiaTxHistoryLimitConflictsTotal registers the counter osmia_tx_history_limit_conflicts_total in r.
+// It fails when r has the metric already.
+func (r *Registry) RegisterOsmiaTxHistoryLimitConflictsTotal() (*OsmiaTxHistoryLimitConflictsTotalMetric, error) {
+	v := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "osmia_tx_history_limit_conflicts_total", Help: "The number of conflicts because the history of the committed writes dropped an entry at its limit. `osmia_tx_conflicts_total` also counts them"}, []string{"kind"})
+	if err := r.reg.Register(v); err != nil {
+		return nil, err
+	}
+	return &OsmiaTxHistoryLimitConflictsTotalMetric{v: v}, nil
+}
+
+// Inc adds 1 to the series with the labels.
+func (m *OsmiaTxHistoryLimitConflictsTotalMetric) Inc(kind string) { m.v.WithLabelValues(kind).Inc() }
+
+// Add adds n to the series with the labels. n must not be negative.
+func (m *OsmiaTxHistoryLimitConflictsTotalMetric) Add(kind string, n float64) {
+	m.v.WithLabelValues(kind).Add(n)
+}
 
 // OsmiaQueriesActiveMetric is the gauge osmia_queries_active in a Registry.
 type OsmiaQueriesActiveMetric struct {

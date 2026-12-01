@@ -188,6 +188,12 @@ errors {
   retry: RETRY_NEVER
 }
 errors {
+  name: "SERVER_BUSY"
+  code: RESOURCE_EXHAUSTED
+  situation: "The server already has the largest number of transactions and `Query` calls in progress. The request did not run"
+  retry: RETRY_ALWAYS
+}
+errors {
   code: DEADLINE_EXCEEDED
   situation: "The deadline of the client passed. The result is not known"
   retry: RETRY_IF_IDEMPOTENCY_KEY
@@ -287,6 +293,7 @@ metadata_fields {
   description: "The limit that was exceeded"
   reasons: "SIZE_LIMIT_EXCEEDED"
   reasons: "TX_TOO_LARGE"
+  reasons: "SERVER_BUSY"
   values: "row"
   values: "request"
   values: "response"
@@ -294,6 +301,7 @@ metadata_fields {
   values: "statement_memory"
   values: "writes"
   values: "read_record"
+  values: "transactions_in_progress"
 }
 metadata_fields {
   name: "jobId"
