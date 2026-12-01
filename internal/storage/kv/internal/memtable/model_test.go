@@ -265,6 +265,7 @@ func readGet(m *Memtable, below map[string]string, key []byte, n uint64) (string
 			return string(it.Value), true, nil
 		case base.KindDelete:
 			return "", false, nil
+		case base.KindValueRef:
 		}
 		return "", false, fmt.Errorf("a get of %q at %d gave the kind %s", key, n, it.Kind)
 	case RangeDeleted:
@@ -293,8 +294,14 @@ func walk(it *Iter, bounds base.Range) ([]base.Item, error) {
 		}
 		items = append(items, item)
 	}
-	if it.Next() || it.Err() != nil || it.Close() != nil {
-		return nil, fmt.Errorf("the iterator moved past its end, or failed: %v", it.Err())
+	if it.Next() {
+		return nil, fmt.Errorf("the iterator moved past its end to %q", it.Item().Key)
+	}
+	if err := it.Err(); err != nil {
+		return nil, fmt.Errorf("the walk failed: %w", err)
+	}
+	if err := it.Close(); err != nil {
+		return nil, fmt.Errorf("the close of the iterator failed: %w", err)
 	}
 	return items, nil
 }

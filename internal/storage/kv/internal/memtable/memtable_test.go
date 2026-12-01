@@ -94,6 +94,8 @@ func TestABatchBecomesItsRangeDeletionsAndTheLastWriteOfEachKeyThatNoLaterRangeD
 					got = append(got, string(w.key)+"="+string(w.value))
 				case base.KindDelete:
 					got = append(got, string(w.key)+"-")
+				case base.KindValueRef:
+					got = append(got, string(w.key)+" with a value reference")
 				}
 			}
 			if s := strings.Join(got, " "); s != tc.writes {
@@ -157,18 +159,32 @@ func TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers(t *testing.T) {
 	}
 }
 
-func TestAnEmptyRangeDeletionIsNotInTheMemtable(t *testing.T) {
-	m := New(modelFixed())
-	mustInsert(t, m, 1, DeleteRange(rng("b", "a")), DeleteRange(rng("a", "a")), DeleteRange(rng("", "")))
-	if got := m.RangeDeletions(); got != 0 {
-		t.Errorf("RangeDeletions = %d after empty range deletions, want 0", got)
+func TestABatchOfOnlyEmptyRangeDeletionsStoresNothingAndDoesNotFillTheMemtable(t *testing.T) {
+	f := modelFixed()
+	f.MemtableRangeDeletionsMax = 1
+	m := New(f)
+	mustInsert(t, m, 1, Set(key("a"), key("1")), Set(key("b"), key("2")))
+	size := m.Size()
+	all := base.Range{Upper: base.NoUpper()}
+	before := walkString(t, m.Newest(), all)
+	mustInsert(t, m, 2, DeleteRange(rng("b", "a")), DeleteRange(rng("a", "a")), DeleteRange(rng("", "")), DeleteRange(base.Range{Lower: key("c"), Upper: base.UpperAt(key("b"))}))
+	if m.RangeDeletions() != 0 || m.Full() {
+		t.Errorf("RangeDeletions = %d and Full = %t after a batch of empty range deletions, with at most 1 range deletion", m.RangeDeletions(), m.Full())
 	}
-	if d := m.DeletionsAt(1); d.Len() != 0 {
-		t.Errorf("DeletionsAt(1) has %d pieces after empty range deletions", d.Len())
+	if m.Size() != size {
+		t.Errorf("Size grew from %d to %d for a batch of empty range deletions", size, m.Size())
 	}
-	checkGet(t, m, "a", 1, LookBelow, "")
-	if m.Last() != 1 {
-		t.Errorf("Last = %d, want 1", m.Last())
+	if d := m.DeletionsAt(2); d.Len() != 0 {
+		t.Errorf("DeletionsAt(2) has %d pieces after a batch of empty range deletions", d.Len())
+	}
+	if after := walkString(t, m.Newest(), all); after != before {
+		t.Errorf("the walk gave %q after a batch of empty range deletions, want %q", after, before)
+	}
+	checkGet(t, m, "a", 2, Written, "1")
+	checkGet(t, m, "b", 2, Written, "2")
+	checkGet(t, m, "", 2, LookBelow, "")
+	if m.Last() != 2 {
+		t.Errorf("Last = %d, want 2", m.Last())
 	}
 }
 

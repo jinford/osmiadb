@@ -15169,7 +15169,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '50bf09000125'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestABatchBecomesItsRangeDeletionsAndTheLastWriteOfEachKeyThatNoLaterRangeDeletionHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAnEmptyRangeDeletionIsNotInTheMemtable', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestABatchBecomesItsRangeDeletionsAndTheLastWriteOfEachKeyThatNoLaterRangeDeletionHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestABatchOfOnlyEmptyRangeDeletionsStoresNothingAndDoesNotFillTheMemtable', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
 text = '範囲は、下限を含み、上限を含まない。上限がない範囲は、下限以後のすべてのキーを含む。下限が上限以上の範囲は、空である。空の範囲の削除は、何も消さない。空の範囲の走査は、何も返さない。'
 
 [[item]]
