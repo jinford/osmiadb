@@ -202,6 +202,45 @@ func TestCheckTransactionsReportsADropThatTheEntryDoesNotDo(t *testing.T) {
 	}
 }
 
+// TestCheckTransactionsReportsARowOfNoTable puts a row into a committed entry
+// after the drop of its table, as a commit that misses the conflict of an
+// insert with the drop would, and a row of a table that never existed. The
+// history check reports each as a row of a table that has no descriptor, and
+// goes on to check the later entries.
+func TestCheckTransactionsReportsARowOfNoTable(t *testing.T) {
+	ops, commits, _, _ := dropScript(t)
+	dropC := commitOf(t, commits, markerDropC)
+	c := droppedID(t, commits[dropC])
+	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], catalog.RowSpan(c))
+	never := catalog.ObjectID(1 << 30)
+	neverKey := append(slices.Clone(catalog.RowSpan(never).Start), 0x80)
+	// The last batch with a marker reads t0 after it creates it again.
+	last := commitOf(t, commits, markerRecreateT0)
+	for _, tc := range []struct {
+		name string
+		key  []byte
+		id   catalog.ObjectID
+	}{
+		{"a row of the dropped table", []byte(rowKey), c},
+		{"a row of a table that never existed", neverKey, never},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edited := slices.Clone(commits)
+			edited[dropC+1] = editEntry(t, edited[dropC+1], func(effects []statemachine.Effect) []statemachine.Effect {
+				return append(effects, statemachine.TablePut{Key: tc.key, Value: []byte(rowValue)})
+			})
+			at := fmt.Sprintf("the committed entry at LSN %d writes the row %x of the table %d, which has no descriptor", edited[dropC+1].LSN, tc.key, tc.id)
+			checkReports(t, ops, edited, "TX-5", at)
+			// The check of the later entries goes on: a change of the last
+			// entry is reported too.
+			edited[last] = editEntry(t, edited[last], func(effects []statemachine.Effect) []statemachine.Effect {
+				return append([]statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte{0xfe}, Upper: []byte{0xff}}}, effects...)
+			})
+			checkReports(t, ops, edited, "TX-2", fmt.Sprintf("the committed entry at LSN %d", edited[last].LSN), "deletes the range [fe, ff), which no statement of the batch deletes")
+		})
+	}
+}
+
 func TestCheckTransactionsReportsARangeThatNoStatementDeletes(t *testing.T) {
 	ops, commits, _, _ := dropScript(t)
 	commits = slices.Clone(commits)

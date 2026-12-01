@@ -176,6 +176,13 @@ func (c *txChecker) apply(cm Commit) error {
 		return fmt.Errorf("the committed entry at LSN %d: %w", cm.LSN, err)
 	}
 	c.violations = append(c.violations, entryRowViolations(cm.LSN, ch)...)
+	for _, key := range ch.orphans {
+		id, err := rowTable(key)
+		if err != nil {
+			return fmt.Errorf("the committed entry at LSN %d: %w", cm.LSN, err)
+		}
+		c.violations = append(c.violations, stateViolation("the committed entry at LSN %d writes the row %x of the table %d, which has no descriptor", cm.LSN, key, id))
+	}
 	switch markers := ch.markers(c.model); {
 	case len(markers) > 1:
 		c.add("TX-2", "the committed entry at LSN %d has the markers %v of %d batches, and the entry of a transaction has one", cm.LSN, markers, len(markers))
@@ -644,6 +651,10 @@ type entryChanges struct {
 	// and rowTables the table of each such key.
 	puts      map[string][]byte
 	rowTables map[string]*catalog.Table
+	// orphans are the keys of the rows that the entry writes into a table
+	// that has no descriptor, in the order of the entry. The model has no
+	// table to hold them.
+	orphans [][]byte
 	// deletes are the keys that the entry deletes, and other the keys of
 	// any other write.
 	deletes, other [][]byte
@@ -717,7 +728,8 @@ func (m *txModel) decode(e statemachine.Entry) (*entryChanges, error) {
 			t, ok = m.tables[id]
 		}
 		if !ok {
-			return nil, fmt.Errorf("the entry writes a row of the table %d, which has no descriptor", id)
+			ch.orphans = append(ch.orphans, p.Key)
+			continue
 		}
 		ch.puts[string(p.Key)] = p.Value
 		ch.rowTables[string(p.Key)] = t
@@ -767,7 +779,7 @@ func (ch *entryChanges) tableEffects() []string {
 	for name := range ch.names {
 		out = append(out, name)
 	}
-	if len(ch.puts) > 0 || len(ch.deletes) > 0 || len(ch.ranges) > 0 {
+	if len(ch.puts) > 0 || len(ch.orphans) > 0 || len(ch.deletes) > 0 || len(ch.ranges) > 0 {
 		out = append(out, "rows")
 	}
 	slices.Sort(out)
