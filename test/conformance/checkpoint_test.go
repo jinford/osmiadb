@@ -4,8 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
@@ -145,4 +150,160 @@ func TestShutdownMakesACheckpoint(t *testing.T) {
 		}
 	}
 	t.Logf("covers server_flag --data-dir")
+}
+
+// sceneCheckpointWritten is the scene of a checkpoint file that the State
+// Machine made durable.
+const sceneCheckpointWritten = "checkpoint_written"
+
+// startSmallIn starts the test-only osmia binary for the configuration cf,
+// with the small thresholds of the test-only build, as startIn starts the
+// release binary. It returns the server, and a function that returns how
+// many checkpoints the server made.
+func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64) {
+	t.Helper()
+	args := []string{"--listen", listenAnyPort}
+	dir := ""
+	switch cf {
+	case configInMemory:
+		args = append(args, "--in-memory")
+	case configSingleNode:
+		dir = t.TempDir()
+		args = append(args, "--data-dir", dir)
+	case configHighAvailability:
+		t.Fatalf("startSmallIn has no server for the configuration %q", cf)
+	}
+	p, ask := startAsked(t, args)
+	ask(`{"op":"threshold","on":true}`)
+	ask(`{"op":"resume"}`)
+	s := awaitServer(t, p)
+	s.dataDir = dir
+	return s, func() float64 {
+		t.Helper()
+		n, ok := ask(`{"op":"scene","name":"` + sceneCheckpointWritten + `"}`)["count"].(float64)
+		if !ok {
+			t.Fatalf("the count of the scene %s is not a number", sceneCheckpointWritten)
+		}
+		return n
+	}
+}
+
+// walSegments returns the first LSN of each segment of the WAL of the data
+// directory dir, and whether the WAL has a snapshot file.
+func walSegments(t *testing.T, dir string) ([]statemachine.LSN, bool) {
+	t.Helper()
+	names, err := os.ReadDir(filepath.Join(dir, walDir))
+	if err != nil {
+		t.Fatalf("list the WAL of the data directory: %v", err)
+	}
+	var firsts []statemachine.LSN
+	snapshot := false
+	for _, e := range names {
+		if e.Name() == "snapshot" {
+			snapshot = true
+		}
+		if digits, ok := strings.CutSuffix(e.Name(), ".wal"); ok {
+			n, err := strconv.ParseUint(digits, 10, 64)
+			if err != nil {
+				t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
+			}
+			firsts = append(firsts, statemachine.LSN(n))
+		}
+	}
+	return firsts, snapshot
+}
+
+// The table of the checkpoint tests, and the number of the batches that
+// insert its rows. Each batch inserts one row of about 1 KiB. With the small
+// thresholds of the test-only build, the batches write several times the
+// amount of WAL after which the server makes a checkpoint, and the table and
+// the catalog write less than that amount.
+const (
+	createNotes   = "CREATE TABLE notes (id INT64, body STRING, PRIMARY KEY (id))"
+	noteBatches   = 16
+	noteBodyBytes = 1 << 10
+)
+
+// noteRows returns the rows that the batches of the checkpoint tests insert.
+func noteRows() []*osmiav1.Row {
+	rows := make([]*osmiav1.Row, noteBatches)
+	for i := range rows {
+		body := markerParameter + strings.Repeat("n", noteBodyBytes-len(markerParameter))
+		rows[i] = &osmiav1.Row{Values: []*osmiav1.Value{int64Value(int64(i)), stringValue(body)}}
+	}
+	return rows
+}
+
+// checkNotes fails the test when a Query of the table notes does not return
+// the rows of noteRows.
+func checkNotes(t *testing.T, what string, cl *client) {
+	t.Helper()
+	got, res := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT id, body FROM notes"})
+	if got.code != 0 {
+		t.Fatalf("%s = %v, want the rows", what, got)
+	}
+	if g, w := rowSet(t, res.GetRows()), rowSet(t, noteRows()); !slices.Equal(g, w) {
+		t.Errorf("%s returned %d rows that are not the %d rows that the batches inserted", what, len(g), len(w))
+	}
+}
+
+// A server that serves batches makes a checkpoint of the State Machine after
+// a set amount of WAL, and not before. With a data directory, the WAL then
+// keeps a snapshot, and drops the segments whose entries are all in the
+// checkpoint. A server that starts after SIGKILL starts from the checkpoint,
+// because the WAL no longer has the first entries, and reads every committed
+// row. With --in-memory, the Log Layer in memory drops the entries up to the
+// checkpoint, and the server reads every committed row.
+func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, checkpoints := startSmallIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			if got := cl.executeTx(t, sqlBatch(createNotes)); got.code != 0 {
+				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
+			}
+			if n := checkpoints(); n != 0 {
+				t.Errorf("the server made %v checkpoints before the set amount of WAL, want none", n)
+			}
+			for _, row := range noteRows() {
+				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO notes VALUES (?, ?)", Params: row.GetValues()}}}
+				if got := cl.executeTx(t, req); got.code != 0 {
+					t.Fatalf("ExecuteTx of INSERT = %v, want a response", got)
+				}
+			}
+			// The commit of a batch waits for the apply of its entry, and
+			// the server applies no entry while it makes a checkpoint. So
+			// each checkpoint before the apply of the last entry is done.
+			if n := checkpoints(); n < 1 {
+				t.Errorf("the server made %v checkpoints after %d batches of %d bytes, want at least 1", n, noteBatches, noteBodyBytes)
+			}
+			checkNotes(t, "a Query after the checkpoints", cl)
+			if c.configuration != configSingleNode {
+				return
+			}
+
+			firsts, snapshot := walSegments(t, s.dataDir)
+			if !snapshot {
+				t.Errorf("the WAL has no snapshot file after the checkpoints")
+			}
+			if len(firsts) == 0 || firsts[0] <= 1 {
+				t.Errorf("the WAL segments start at the LSNs %v, want the segments up to a checkpoint dropped", firsts)
+			}
+			// SIGKILL leaves no checkpoint at the stop.
+			if err := s.p.proc.Kill(); err != nil {
+				t.Fatalf("kill osmia: %v", err)
+			}
+			if code := s.p.wait(t); code != -1 {
+				t.Fatalf("osmia exited with %d after SIGKILL, want -1", code)
+			}
+			if after, _ := walSegments(t, s.dataDir); !slices.Equal(after, firsts) {
+				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want %v", after, firsts)
+			}
+			next := startDiskServer(t, []string{"--data-dir", s.dataDir}, nil)
+			checkNotes(t, "a Query after the restart", newClient(t, next, c.entryPoint))
+		},
+	})
 }
