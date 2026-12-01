@@ -194,3 +194,38 @@ func TestStopCheckOnAChangedBitOfAFrameOfAServer(t *testing.T) {
 		t.Log("covers invariant EL-3")
 	}
 }
+
+// TestFlipFrameChangesTheLastFrameThatEndsInAZero changes a bit of a last
+// WAL frame whose last byte is zero, as the last frame of a server can be.
+// A crash explains a frame that ends in a zero, so the change must make the
+// last byte not zero, and the frame then has a change that a crash cannot
+// explain.
+func TestFlipFrameChangesTheLastFrameThatEndsInAZero(t *testing.T) {
+	dir := t.TempDir()
+	const header, size = 64, 4096
+	data := make([]byte, header+2*size)
+	for i := range data {
+		data[i] = 0xa5
+	}
+	data[len(data)-1] = 0
+	if err := os.WriteFile(filepath.Join(dir, "1.wal"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	frames := []frameWrite{{File: "1.wal", Off: header, Len: size}, {File: "1.wal", Off: header + size, Len: size}}
+	for seed := range uint64(4) {
+		c, err := flipFrame(dir, frames, Flip{Last: true, Seed: seed})
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "1.wal"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if crashExplains(got[header+size:], header+size) {
+			t.Errorf("seed %d: the change at byte %d leaves a last frame that a crash explains", seed, c.off)
+		}
+		if err := c.undo(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -548,9 +548,14 @@ func flipFrame(dir string, frames []frameWrite, f Flip) (bitChange, error) {
 	}
 	// A change of a bit can make a byte zero. In the last frame, a crash
 	// then explains a frame that ends in zeros, or that has a sector of
-	// zeros, so the harness picks another change.
+	// zeros, so the harness picks another change. A crash also explains a
+	// last frame whose last byte is zero, so then only a change of that
+	// byte can make a frame that a crash cannot explain.
 	for range 64 {
 		i := fr.Off + r.Int64N(fr.Len)
+		if f.Last && data[end-1] == 0 {
+			i = end - 1
+		}
 		bit := byte(1) << r.IntN(8)
 		data[i] ^= bit
 		if !f.Last || !crashExplains(data[fr.Off:end], fr.Off) {
