@@ -42,6 +42,10 @@ const faultShortBatch = "short_batch_limit"
 // conflicted in each of its runs at the same time as the other batches.
 const sceneSerialized = "batch_serialized"
 
+// sceneRetried is the scene of a batch that runs again at the same time as
+// the other batches, because its run before conflicted.
+const sceneRetried = "batch_retried"
+
 // shortBatchLimit returns the limit of the time of a short batch.
 func shortBatchLimit() time.Duration {
 	if testport.Enabled && testport.Fault(testport.Clock, faultShortBatch) {
@@ -75,6 +79,7 @@ func (e conflictError) Unwrap() error { return e.err }
 func (l *Leader) runBatch(ctx context.Context, b *batchRun) ([]exec.Result, error) {
 	results, err := l.runConcurrent(ctx, b)
 	for errors.Is(err, errConflict) && b.runs < concurrentRuns {
+		testport.Scene(sceneRetried)
 		results, err = l.runConcurrent(ctx, b)
 	}
 	if !errors.Is(err, errConflict) {

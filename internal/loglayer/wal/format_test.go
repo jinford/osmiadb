@@ -206,3 +206,25 @@ func FuzzScanSegmentCutsATornTail(f *testing.F) {
 		}
 	})
 }
+
+// TestFrameEntriesReadsTheHeaderOfAFrame checks that FrameEntries returns the
+// first LSN and the number of the entries of a frame, and fails on a header
+// that is not whole or whose checksum does not match.
+func TestFrameEntriesReadsTheHeaderOfAFrame(t *testing.T) {
+	frame := make([]byte, frameHeaderSize)
+	for _, e := range [][]byte{[]byte("a"), nil, []byte("bc")} {
+		frame = appendEntry(frame, e)
+	}
+	sealFrame(frame, 7, 3)
+	if first, count, err := FrameEntries(frame); err != nil || first != 7 || count != 3 {
+		t.Errorf("FrameEntries = %d, %d, %v, want the first LSN 7 and 3 entries", first, count, err)
+	}
+	if _, _, err := FrameEntries(frame[:frameHeaderSize-1]); err == nil {
+		t.Error("FrameEntries of a header that is not whole returned no error")
+	}
+	changed := bytes.Clone(frame)
+	changed[16] ^= 1
+	if _, _, err := FrameEntries(changed); err == nil {
+		t.Error("FrameEntries of a header with a changed bit returned no error")
+	}
+}

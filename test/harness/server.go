@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -82,6 +83,11 @@ type serverSpec struct {
 	// in little endian. Record needs the test-only build.
 	Record string `json:"record,omitempty"`
 	Marks  string `json:"marks,omitempty"`
+	// Scenes, when it is not "", is the file to which the process writes the
+	// counts of batchScenes, the scenes of the test-only build that the load
+	// of batches aims at, when it ends without a kill: after the stop that
+	// SIGTERM asks for, and at a stop of the server.
+	Scenes string `json:"scenes,omitempty"`
 }
 
 // runServer runs the server of the spec in the file at path, as the osmia
@@ -103,6 +109,7 @@ func runServer(path string) serverexitcodes.Item {
 	for _, name := range spec.Defects {
 		testport.SetDefect(name, true)
 	}
+	defer writeScenes(spec.Scenes)
 	if err := testport.Start(); err != nil {
 		failChild(fmt.Errorf("open the control connection: %w", err))
 	}
@@ -118,7 +125,10 @@ func runServer(path string) serverexitcodes.Item {
 		failChild(err)
 	}
 	logger := logging.New(os.Stdout, cfg.LogLevel)
-	halter := halt.New(logger, os.Exit)
+	halter := halt.New(logger, func(code int) {
+		writeScenes(spec.Scenes)
+		os.Exit(code)
+	})
 	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter, Disk: disk})
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
@@ -137,6 +147,43 @@ func runServer(path string) serverexitcodes.Item {
 		}
 	}
 	return serverexitcodes.Code0
+}
+
+// writeScenes writes the counts of batchScenes to the file at path, as a
+// JSON object, or does nothing when path is "".
+func writeScenes(path string) {
+	if path == "" {
+		return
+	}
+	s := Scenes{}
+	for _, name := range batchScenes {
+		s[name] = testport.SceneCount(name)
+	}
+	b, err := json.Marshal(s)
+	if err == nil {
+		err = os.WriteFile(path, b, 0o644)
+	}
+	if err != nil {
+		failChild(fmt.Errorf("write the counts of the scenes of the server: %w", err))
+	}
+}
+
+// readScenes reads the counts of the scenes that a server process wrote to
+// the file at path. A process that a kill ended wrote no file, and has no
+// counts.
+func readScenes(path string) (Scenes, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Scenes{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the counts of the scenes of the server: %w", err)
+	}
+	var s Scenes
+	if err := json.Unmarshal(b, &s, json.RejectUnknownMembers(true)); err != nil {
+		return nil, fmt.Errorf("decode the counts of the scenes of the server: %w", err)
+	}
+	return s, nil
 }
 
 // serverDisk returns the disk of the server of spec, whose data directory

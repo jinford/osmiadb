@@ -2,11 +2,13 @@ package exec
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -14,6 +16,11 @@ import (
 // encoded value of the row. A statement that writes a larger row fails with
 // SIZE_LIMIT_EXCEEDED.
 const rowMaxBytes = 32 << 20
+
+// defectNullInNotNull is the defect of the test-only build that makes a
+// statement write a row with NULL in a column that does not allow NULL,
+// instead of failing with NOT_NULL_VIOLATION.
+const defectNullInNotNull = "null_in_not_null_column"
 
 // keyMaxBytes is the limit of the size of the primary key of a row, counted
 // in the bytes of the encoded key of the row: the tag of its kind, the ID of
@@ -27,6 +34,9 @@ const keyMaxBytes = 4 << 10
 // the key of the row is larger than keyMaxBytes, and SIZE_LIMIT_EXCEEDED
 // when the value of the row is larger than rowMaxBytes.
 func encodeRow(t *catalog.Table, name string, row []types.Value) (key, value []byte, err error) {
+	if testport.Enabled && testport.Defect(defectNullInNotNull) {
+		t = nullable(t)
+	}
 	for j, c := range t.Columns {
 		if row[j].IsNull() && !c.Type.Nullable {
 			//msgcheck:allow the message and the metadata hold the names of a table and a column, which the rule allows
@@ -51,6 +61,16 @@ func encodeRow(t *catalog.Table, name string, row []types.Value) (key, value []b
 			dberr.Field(reasons.MetadataLimit, "row"))
 	}
 	return key, value, nil
+}
+
+// nullable returns a copy of t whose columns all allow NULL.
+func nullable(t *catalog.Table) *catalog.Table {
+	c := *t
+	c.Columns = slices.Clone(t.Columns)
+	for i := range c.Columns {
+		c.Columns[i].Type.Nullable = true
+	}
+	return &c
 }
 
 // duplicateKey returns the UNIQUE_VIOLATION error of a row of the table t,
