@@ -15647,7 +15647,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = '00c3cd090b16'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterWritesTheStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestDecodeAStoredValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAValueFileWithExtensionsDecodes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterWritesTheStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile']
 text = '数は、すべて、リトルエンディアンで書く。各部分は、後から項目を足せるように、読み飛ばせる拡張の部分を持つ（アップグレード）。'
 
 [[item]]
@@ -15670,6 +15670,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '4b92139c8413'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestValuesOfSizesAroundTheChunkSizeReadBackWholeAndInParts', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestReadRefusesAReferenceThatTheFileDoesNotHold']
 text = '値の参照は、値ファイルの ID、その中の値の番号、値の大きさ、値のチェックサムである。'
 
 [[item]]
@@ -15677,6 +15678,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '1b78f26b8388'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheChecksumOfAValueIsTheChecksumOfItsChunkChecksums', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestValuesOfSizesAroundTheChunkSizeReadBackWholeAndInParts', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt']
 text = '値ファイルは、値を、決まった大きさの塊に分けて、塊ごとのチェックサムとともに持つ。値のチェックサムは、塊のチェックサムの並びのチェックサムである。そのため、値の一部だけを、確かめて読める。'
 
 [[item]]
@@ -15692,6 +15694,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '57d1f0139e4c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheWriterRefusesAKeyOfAnotherGroup']
 text = '1 つの値ファイルは、1 つのまとまりの値だけを持つ。'
 
 [[item]]
@@ -15743,6 +15746,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'c37cf251ff49'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestDecodeAStoredValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheWalkGivesTheOrdinalsWithTheirKeys']
 text = '値ファイルは、値を、番号の順に持つ。値ごとに、その値を持つ項目のキーを持つ。番号から、位置とキーを引く表と、性質と、末尾を持つ。性質は、ID と、このファイルを書いたステップのマニフェストの世代を持つ。値ファイルの ID は、ストレージエンジンが与える、増えるだけの番号である。'
 
 [[item]]
@@ -15765,6 +15769,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '6c38edf793c9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestACopyKeepsTheChosenOrdinalsAndHoldsNoByteOfTheOthers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestACopyOfACopyKeepsTheOrdinals']
 text = '値ファイルを書き直すときは、生きている値だけを、同じ番号のまま、新しいファイルに写す。値ファイルの ID は、変わらない。マニフェストが、ID から、今のファイルを引く。'
 
 [[item]]
@@ -15930,7 +15935,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
 hash = 'c607d4badff1'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheNameOfAFileIsTheSHA256OfItsBytesAndTheExtensionOfItsKind', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestParseFileNameRefusesOtherNames', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheSameItemsGenerationAndNumberGiveTheSameBytesAndName']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheNameOfAFileIsTheSHA256OfItsBytesAndTheExtensionOfItsKind', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestParseFileNameRefusesOtherNames', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheResultNamesTheFileByTheSHA256OfItsBytes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheSameItemsGenerationAndNumberGiveTheSameBytesAndName']
 text = 'データファイルと値ファイルの名前は、そのファイルのすべてのバイト列の SHA-256 を、小文字の 16 進数で書いたものに、種類を表す拡張子を付けたものである。'
 
 [[item]]
@@ -15967,7 +15972,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = 'cdeadbf1392b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCacheGetsOnlyCheckedBlocks']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCacheGetsOnlyCheckedBlocks']
 text = 'ディスクから読んだバイト列は、使う前に、すべて、チェックサムで確かめる。'
 
 [[item]]
@@ -15975,7 +15980,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = '30308be938dc'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestOpenRefusesABadFile']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestOpenRefusesAWrongTailChecksumOrAShortFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestReadRefusesAReferenceThatTheFileDoesNotHold', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestOpenRefusesABadFile']
 text = 'チェックサムは、鎖になっている。マニフェストは、自分のチェックサムと、データファイルと値ファイルの、末尾のチェックサムを持つ。末尾は、索引の根と、番号の表のチェックサムを持つ。索引は、子のブロックのチェックサムを持つ。値の参照は、値のチェックサムを持つ。'
 
 [[item]]
@@ -15991,7 +15996,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = 'c6cba1d2cb03'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheChecksumOfAValueIsTheChecksumOfItsChunkChecksums', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheResultNamesTheFileByTheSHA256OfItsBytes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile']
 text = 'ブロックと、末尾と、マニフェストと、値の塊のチェックサムは、CRC32C である。'
 
 [[item]]
@@ -15999,7 +16004,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = '14f92b786db0'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestUnsealRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFailedReadIsCorruptedDataAndBreaksTheFS']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestUnsealRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestEachFailureOfAReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFailedReadIsCorruptedDataAndBreaksTheFS']
 text = 'チェックサムが合わない場合と、読み取りが失敗した場合は、データの破損である（失敗の扱い）。'
 
 [[item]]
@@ -16830,7 +16835,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = 'aac616bd6bd5'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterSyncsAtEachIntervalAndAtTheEnd']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheWriterSyncsEverySyncIntervalBytesAndAtTheEnd', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterSyncsAtEachIntervalAndAtTheEnd']
 text = '新しいデータファイルと値ファイルを、一時の名前で書く。書いている間、同期の間隔（決まった値）ごとに `fsync` する。書き終えたら、`fsync` する。'
 
 [[item]]
@@ -17469,7 +17474,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'フォーマットの版']
 kind = 'list_item'
 hash = 'c1510471aebf'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestDecodeTailRefusesABadTail']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestDecodeAStoredValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestOpenRefusesPartsThatDoNotFit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestDecodeTailRefusesABadTail']
 text = 'マニフェスト、データファイル、値ファイルは、それぞれ、フォーマットの版を持つ。'
 
 [[item]]
