@@ -2257,9 +2257,9 @@ text = 'SE-10 | ストレージエンジンの最初の失敗の後、ストレ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = '94bf1d019a5c'
+hash = '9a4bf534e49c'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheBoundsFindAMoveThatIgnoresTheOverlap', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFlushOfLongKeysThatShareAllButTheirLastByteHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfPairsOfLongKeysHoldsTheBound']
-text = 'SE-11 | ステップが書くバイト数は、ステップの大きさの上限を超えない。状態のすべてを 1 つのバッチで置き換える書き込みのフラッシュは、除く | ステップの大きさ'
+text = 'SE-11 | ステップが書くバイト数は、ステップの大きさの上限を超えない | ステップの大きさ'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -11870,9 +11870,9 @@ text = '時間は、その文のエントリを適用した時点から数える
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = '6ae2cb46b525'
+hash = '84468301a7cf'
 later = 11
-text = 'WAL の上限は、チェックポイントで守る。DB は、前のチェックポイントの後にエントリを適用したら、WAL の上限の時間の中で、次のチェックポイントを取る。チェックポイントは、WAL の新しいセグメントを始めて、チェックポイントの位置までのエントリだけを持つセグメントを消す。'
+text = 'WAL の上限は、チェックポイントで守る。DB は、前のチェックポイントの後にエントリを適用したら、WAL の上限の時間の中で、次のチェックポイントを取る。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -17993,14 +17993,6 @@ kind = 'list_item'
 hash = 'eb77eaa32e1e'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheThresholdFindsAThresholdWithoutTheBaseLevel', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStatsOfTheStoreCountItsFiles']
 text = 'ストレージエンジンが、ステップのために一時的に使うディスクの量は、ステップが書くバイト数である。書き込みを断る閾値（ディスクの空きと書き込みの失敗）は、今の状態で行いうるステップの、書くバイト数の上限のうち、最も大きいものを使う。この値は、状態と memtable とともに変わる。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
-kind = 'list_item'
-hash = '73dd928a4104'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput']
-text = '状態のすべてを 1 つのバッチで置き換える書き込みは、上限のない大きさの memtable を作る。そのフラッシュが書くバイト数は、状態の大きさである。フラッシュが書いたデータファイルは、他のファイルと重ならないので、併合は、それらを書き直さずに移す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
