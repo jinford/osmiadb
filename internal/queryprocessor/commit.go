@@ -59,6 +59,11 @@ type send func(context.Context, commitrequest.Request) (commitrequest.Answer, er
 // statement that used it fail in the commit order, also when the statement
 // read no key of the table. The batch of tx then runs again.
 //
+// When the catalog changed after the snapshot, and the request does not
+// conflict, the Adjudicator answers BuildAgain. commit then builds the writes
+// of tx again from its rows, with the new catalog, and sends the request
+// again. It does not read again.
+//
 // The entry joins the group of the entries that the Log Layer makes durable
 // together, so the commits that arrive together share one sync.
 func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
@@ -85,14 +90,9 @@ func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
 		case commitrequest.Aborted:
 			return conflictError{last: ans.LSN, reason: ans.Reason}
 		case commitrequest.BuildAgain:
-			// The mutations of a transaction depend on the definitions of
-			// the tables that it wrote, and on no other part of the
-			// catalog. An entry changes such a definition only when it
-			// drops the table, and the transaction used the table, so the
-			// request conflicted with that entry before the check of its
-			// catalog. So the mutations built with the catalog of the
-			// answer are the same, and the request goes again with it.
-			req.Catalog = ans.Catalog
+			if req, err = p.buildAgain(ctx, tx, req, ans.Catalog); err != nil {
+				return err
+			}
 			continue
 		case commitrequest.Unknown:
 			return ans.Err
@@ -110,6 +110,30 @@ func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
 		p.metrics.TxCommitTook(p.wall.Now().Sub(start))
 		return nil
 	}
+}
+
+// buildAgain returns req, the request of tx, with the writes of tx built
+// again with the catalog at lsn, which the answer BuildAgain gave. It waits
+// until the State Machine applied the entry at lsn, and reads the catalog of
+// the last state that it applied: the catalog of lsn, or of a later
+// version. The new request has the version of that catalog. The rows that tx
+// wrote give their keys and values again through the table access, and tx
+// reads no row again.
+func (p *Processor) buildAgain(ctx context.Context, tx *txn.Tx, req commitrequest.Request, lsn logentry.LSN) (commitrequest.Request, error) {
+	if err := p.waitApplied(ctx, lsn); err != nil {
+		return commitrequest.Request{}, err
+	}
+	view, err := p.storage.View()
+	if err != nil {
+		return commitrequest.Request{}, stateStopped()
+	}
+	v := p.catalogs.Take(view.CatalogVersion())
+	req, err = tx.BuildAgain(req, view, v)
+	p.catalogs.Release(v)
+	if cerr := view.Close(); err == nil {
+		err = cerr
+	}
+	return req, err
 }
 
 // applied waits until the State Machine applied the entry at lsn, which the

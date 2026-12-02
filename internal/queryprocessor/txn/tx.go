@@ -12,6 +12,12 @@
 // ranges that it read, the ranges that it wrote, its mutations, and the marks
 // of the values that the commit order fixes.
 //
+// A transaction keeps each write of a row as the row: its key and its value,
+// with the table whose definition encoded them. When the catalog changed
+// after the snapshot, the commit builds the key and the value of each row
+// again through its table, with the new definitions, and does not read
+// again.
+//
 // The account of a transaction counts its writes and the record of its
 // reads. The buffer of the writes and the record of the reads hold no count
 // of their own. When the account refuses a write or a read, the transaction
@@ -136,13 +142,27 @@ func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
 	if err := t.acct.Err(); err != nil {
 		return nil, false, err
 	}
-	if w, ok := t.writes.get(key); ok {
+	return writesOver{t: t, state: t.snapshot}.Get(key)
+}
+
+// writesOver is the state with the writes of the transaction t over it.
+type writesOver struct {
+	t     *Tx
+	state interface {
+		Get(key []byte) ([]byte, bool, error)
+	}
+}
+
+// Get returns the last write of t at key, or the value in the state when t
+// did not delete a range that holds key.
+func (o writesOver) Get(key []byte) ([]byte, bool, error) {
+	if w, ok := o.t.writes.get(key); ok {
 		return w.value, !w.deleted, nil
 	}
-	if t.writes.dropped(key) {
+	if o.t.writes.dropped(key) {
 		return nil, false, nil
 	}
-	return t.snapshot.Get(key)
+	return o.state.Get(key)
 }
 
 // Scan calls fn with each key from lower up to upper and its value, as t
@@ -198,16 +218,37 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 // Put writes value at key. When the writes of t would grow over their
 // limit, t fails with TX_TOO_LARGE, and does not write. The account keeps
 // the failure, and the next read returns it.
-func (t *Tx) Put(key, value []byte) {
-	if t.writes.put(key, value) == nil {
+func (t *Tx) Put(key, value []byte) { t.PutRow(key, value, nil) }
+
+// Delete removes key. When the writes of t would grow over their limit, t
+// fails as for Put.
+func (t *Tx) Delete(key []byte) { t.DeleteRow(key, nil) }
+
+// Rows is the table of the rows that a statement writes. The package of the
+// table access encodes the key and the value of a row with its definition,
+// so a key and a value with their Rows are the row. A transaction keeps the
+// Rows with each write of a row.
+type Rows interface {
+	// BuildPut returns the key and the value of the row that key and value
+	// encode, built again with the definition of the table in the catalog c.
+	BuildPut(c catalog.Reader, key, value []byte) (newKey, newValue []byte, err error)
+	// BuildDelete returns the key of the row with the key key, built again
+	// as BuildPut builds it.
+	BuildDelete(c catalog.Reader, key []byte) ([]byte, error)
+}
+
+// PutRow writes value at key, as Put does. key and value encode a row of
+// rows, which t keeps.
+func (t *Tx) PutRow(key, value []byte, rows Rows) {
+	if t.writes.put(key, value, rows) == nil {
 		t.wrote(logentry.TablePut{Key: key})
 	}
 }
 
-// Delete removes key. When the writes of t would grow over their limit, t
-// fails as for Put.
-func (t *Tx) Delete(key []byte) {
-	if t.writes.del(key) == nil {
+// DeleteRow removes key, as Delete does. key is the key of a row of rows,
+// which t keeps.
+func (t *Tx) DeleteRow(key []byte, rows Rows) {
+	if t.writes.del(key, rows) == nil {
 		t.wrote(logentry.TableDelete{Key: key})
 	}
 }

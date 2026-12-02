@@ -59,6 +59,35 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 	return req, nil, nil
 }
 
+// BuildAgain returns req, the request that Request gave, with the writes of
+// t built again with the catalog of the state s, whose decoded catalog is v.
+// The commit calls it when the catalog of req is older than the last catalog
+// that the Adjudicator committed. t can be closed.
+//
+// The catalog is the one that a statement of t would read on s: the catalog
+// of v, or the catalog of the writes of t over s when t wrote a key of the
+// catalog. A table that t created then has its definition. Each row that t
+// wrote gets its key, and for a put its value, through its table, with that
+// catalog. The other
+// writes stay. The catalog version of the new request is the version of v.
+// The reads, the marks, and whether the request changes the catalog stay:
+// the key of a row is no key of the catalog.
+//
+// When a row does not build, or the writes grow over their limit, BuildAgain
+// fails, and t must not commit.
+func (t *Tx) BuildAgain(req commitrequest.Request, s State, v *catalog.Version) (commitrequest.Request, error) {
+	c := v.Reader(s.Get)
+	if t.wroteCatalog {
+		c = catalog.Get(writesOver{t: t, state: s}.Get)
+	}
+	if err := t.writes.buildAgain(c); err != nil {
+		return commitrequest.Request{}, err
+	}
+	req.Mutations, req.Writes = t.writes.mutations(t.writes.keys(nil, nil))
+	req.Catalog = v.Version()
+	return req, nil
+}
+
 // conflictReads returns the ranges that decide the conflicts of t: the reads
 // of its statements, the reads of the checks of its preconditions, and the
 // definition of each table that its statements used.
