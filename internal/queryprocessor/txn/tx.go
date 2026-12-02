@@ -1,0 +1,273 @@
+// Package txn holds one transaction of the Query Processor: the reads and the
+// writes of its statements over a snapshot, and its commit request.
+//
+// A transaction reads a view of the state at its snapshot, and keeps its
+// writes in a buffer that its later statements read. It records the keys and
+// the ranges that its statements read, and the conditions that its commit
+// requires. At its commit, it turns all of these into a commit request: the
+// ranges that it read, the ranges that it wrote, its mutations, and the marks
+// of the values that the commit order fixes.
+package txn
+
+import (
+	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/sql/exec"
+)
+
+// Snapshot is the state at one LSN that a transaction reads.
+type Snapshot interface {
+	// Get returns the value at key.
+	Get(key []byte) (value []byte, found bool, err error)
+	// Scan calls fn with each key from lower up to upper and its value, in
+	// the order of the keys. A nil upper is after every key.
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	// LSN returns the LSN of the state.
+	LSN() logentry.LSN
+	// Check returns SNAPSHOT_EXPIRED when the transaction held the snapshot
+	// past its limit.
+	Check() error
+	// Close ends the snapshot.
+	Close() error
+}
+
+// ObjectIDs gives the object IDs of the new objects.
+type ObjectIDs interface {
+	// NewObjectID returns an object ID that the instance never gave.
+	NewObjectID() (uint64, error)
+}
+
+// Tx is one transaction: a snapshot, and the writes of its statements over
+// it. It is the exec.Txn of each statement of the transaction. A Tx is not
+// safe for concurrent use.
+type Tx struct {
+	snapshot      Snapshot
+	writes        buffer
+	reads         readSet
+	preconditions []Precondition
+	// used holds the IDs of the tables whose definitions the statements of
+	// tx used.
+	used map[catalog.ObjectID]struct{}
+	// ids gives the object IDs of the new objects of tx.
+	ids ObjectIDs
+	// gaveIDs is true when tx took an object ID.
+	gaveIDs bool
+	// step is the index of the statement that runs, in its batch.
+	step int
+	// err is the first failure of the record of the reads or of the
+	// writes, such as TX_TOO_LARGE, or SNAPSHOT_EXPIRED. After it, each read
+	// returns it, so the statement that runs stops.
+	err error
+	// closed is true after Close.
+	closed bool
+}
+
+var _ exec.Txn = (*Tx)(nil)
+
+// New returns the transaction that reads s, and takes the IDs of its new
+// objects from ids. The caller closes it.
+func New(s Snapshot, ids ObjectIDs) *Tx {
+	return &Tx{snapshot: s, writes: newBuffer(), ids: ids}
+}
+
+// Snapshot returns the snapshot that t reads.
+func (t *Tx) Snapshot() Snapshot { return t.snapshot }
+
+// Statement makes step the index of the statement that runs, in its batch.
+// The reads and the preconditions of the statement keep it.
+func (t *Tx) Statement(step int) { t.step = step }
+
+// Reads returns the reads of t that decide its conflicts, in the order of
+// the reads. The caller does not change them.
+func (t *Tx) Reads() []Read { return t.reads.reads }
+
+// Writes returns the writes of t, as the mutations of its entry, in the
+// order of the keys.
+func (t *Tx) Writes() []logentry.Mutation {
+	mutations, _ := t.writes.mutations(t.writes.keys(nil, nil))
+	return mutations
+}
+
+// WroteNothing reports whether t wrote nothing.
+func (t *Tx) WroteNothing() bool { return t.writes.empty() }
+
+// Preconditions returns the conditions that the commit of t requires, in the
+// order of the statements that added them.
+func (t *Tx) Preconditions() []Precondition { return t.preconditions }
+
+// Failed returns the first failure of the record of the reads or of the
+// writes of t, or nil. When t did not fail before, Failed checks that t has
+// not held its snapshot past the limit, and fails t with SNAPSHOT_EXPIRED
+// when it has.
+func (t *Tx) Failed() error {
+	if t.err == nil {
+		t.err = t.snapshot.Check()
+	}
+	return t.err
+}
+
+// fail keeps err as the failure of t, unless t failed before, and returns
+// the failure of t.
+func (t *Tx) fail(err error) error {
+	if t.err == nil {
+		t.err = err
+	}
+	return t.err
+}
+
+// checkWrites makes t fail with TX_TOO_LARGE when its writes are over
+// their limit. A later read returns the failure.
+func (t *Tx) checkWrites() {
+	if t.err == nil {
+		t.err = t.writes.tooLarge()
+	}
+}
+
+// Get returns the value at key, and records the read of key.
+func (t *Tx) Get(key []byte) ([]byte, bool, error) {
+	if t.err != nil {
+		return nil, false, t.err
+	}
+	if err := t.reads.key(t.step, key); err != nil {
+		return nil, false, t.fail(err)
+	}
+	return t.Lookup(key)
+}
+
+// Lookup returns the value at key: the last write of t at key, or the value
+// at the snapshot when t did not delete a range that holds key.
+func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
+	if t.err != nil {
+		return nil, false, t.err
+	}
+	if w, ok := t.writes.get(key); ok {
+		return w.value, !w.deleted, nil
+	}
+	if t.writes.dropped(key) {
+		return nil, false, nil
+	}
+	return t.snapshot.Get(key)
+}
+
+// scanCheckKeys is the number of the keys after which a scan checks again
+// that its transaction has not held its snapshot past the limit.
+const scanCheckKeys = 1024
+
+// Scan calls fn with each key from lower up to upper and its value, as t
+// reads them, and records the read of the range. It stops when t fails, such
+// as when fn writes over the limit of the writes, or when t held its
+// snapshot past the limit.
+func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	if err := t.reads.span(t.step, lower, upper); err != nil {
+		return t.fail(err)
+	}
+	call := fn
+	keys := 0
+	fn = func(key, value []byte) error {
+		if err := call(key, value); err != nil {
+			return err
+		}
+		if keys++; keys%scanCheckKeys == 0 {
+			return t.Failed()
+		}
+		return t.err
+	}
+	// pending holds the keys of the range that t wrote, which the scan has
+	// not passed yet.
+	pending := t.writes.keys(lower, upper)
+	// written passes to fn each key of pending before limit that t put, and
+	// every key of pending when limit is nil.
+	written := func(limit []byte) error {
+		for len(pending) > 0 && (limit == nil || pending[0] < string(limit)) {
+			k := pending[0]
+			pending = pending[1:]
+			if w, _ := t.writes.get([]byte(k)); !w.deleted {
+				if err := fn([]byte(k), w.value); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	err := t.snapshot.Scan(lower, upper, func(key, value []byte) error {
+		if err := written(key); err != nil {
+			return err
+		}
+		if len(pending) == 0 || pending[0] != string(key) {
+			if t.writes.dropped(key) {
+				return nil
+			}
+			return fn(key, value)
+		}
+		pending = pending[1:]
+		if w, _ := t.writes.get(key); !w.deleted {
+			return fn(key, w.value)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return written(nil)
+}
+
+// Put writes value at key. When the writes of t grow over their limit, t
+// fails with TX_TOO_LARGE.
+func (t *Tx) Put(key, value []byte) {
+	t.writes.put(key, value)
+	t.checkWrites()
+}
+
+// Delete removes key. When the writes of t grow over their limit, t fails
+// with TX_TOO_LARGE.
+func (t *Tx) Delete(key []byte) {
+	t.writes.del(key)
+	t.checkWrites()
+}
+
+// Precondition is a condition that the commit of a transaction requires,
+// and the statement that added it.
+type Precondition struct {
+	exec.Precondition
+	// Step is the index of the statement that added the condition.
+	Step int
+}
+
+// Require adds the precondition p of the commit.
+func (t *Tx) Require(p exec.Precondition) {
+	t.preconditions = append(t.preconditions, Precondition{Precondition: p, Step: t.step})
+}
+
+// UseTable records that a statement of t used the definition of the table
+// id. The commit of t conflicts when an entry after the snapshot of t
+// dropped the table, and t wrote.
+func (t *Tx) UseTable(id catalog.ObjectID) {
+	if t.used == nil {
+		t.used = map[catalog.ObjectID]struct{}{}
+	}
+	t.used[id] = struct{}{}
+}
+
+// NewObjectID returns an object ID that the instance never gave. It is not a
+// read of t. The commit of t writes the counter of the IDs with a mark, so
+// that the counter holds the highest ID at the commit.
+func (t *Tx) NewObjectID() (catalog.ObjectID, error) {
+	id, err := t.ids.NewObjectID()
+	if err != nil {
+		return 0, err
+	}
+	t.gaveIDs = true
+	return catalog.ObjectID(id), nil
+}
+
+// Close ends the snapshot of t. A second call does nothing.
+func (t *Tx) Close() error {
+	if t.closed {
+		return nil
+	}
+	t.closed = true
+	return t.snapshot.Close()
+}

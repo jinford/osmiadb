@@ -10,9 +10,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/engine/txn"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/queryprocessor"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/version"
 )
@@ -24,7 +24,7 @@ type databaseService struct {
 	d Deps
 	// leader runs the transactions and the queries. It is nil until the
 	// storage is open.
-	leader atomic.Pointer[txn.Leader]
+	leader atomic.Pointer[queryprocessor.Processor]
 }
 
 func newDatabaseService(d Deps) *databaseService { return &databaseService{d: d} }
@@ -43,17 +43,17 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 	if len(req.GetStatements()) == 0 {
 		return nil, dberr.New(reasons.InvalidRequest, "the batch has no statement, no emit, and no settlement; a batch has at least one")
 	}
-	steps := make([]txn.Step, len(req.GetStatements()))
+	steps := make([]queryprocessor.Step, len(req.GetStatements()))
 	for i, st := range req.GetStatements() {
 		ps, err := params(st.GetParams(), fmt.Sprintf("the statement %d", i+1))
 		if err != nil {
-			return nil, txn.AtStep(i, err)
+			return nil, queryprocessor.AtStep(i, err)
 		}
 		a, err := assertion(st.GetAssert(), i)
 		if err != nil {
-			return nil, txn.AtStep(i, err)
+			return nil, queryprocessor.AtStep(i, err)
 		}
-		steps[i] = txn.Step{SQL: st.GetSql(), Params: ps, Assert: a}
+		steps[i] = queryprocessor.Step{SQL: st.GetSql(), Params: ps, Assert: a}
 	}
 	l, err := s.running()
 	if err != nil {
@@ -76,20 +76,20 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 // assertion returns a, the assert of the statement at index step, as the
 // leader checks it. A nil a has no condition. An a with no condition fails
 // with INVALID_REQUEST, as an assert has one condition.
-func assertion(a *osmiav1.Assertion, step int) (txn.Assertion, error) {
+func assertion(a *osmiav1.Assertion, step int) (queryprocessor.Assertion, error) {
 	switch c := a.GetCondition().(type) {
 	case *osmiav1.Assertion_CountEq:
-		return txn.Assertion{Condition: txn.CountEq, N: c.CountEq}, nil
+		return queryprocessor.Assertion{Condition: queryprocessor.CountEq, N: c.CountEq}, nil
 	case *osmiav1.Assertion_CountMin:
-		return txn.Assertion{Condition: txn.CountMin, N: c.CountMin}, nil
+		return queryprocessor.Assertion{Condition: queryprocessor.CountMin, N: c.CountMin}, nil
 	case *osmiav1.Assertion_CountMax:
-		return txn.Assertion{Condition: txn.CountMax, N: c.CountMax}, nil
+		return queryprocessor.Assertion{Condition: queryprocessor.CountMax, N: c.CountMax}, nil
 	case nil:
 		if a == nil {
-			return txn.Assertion{}, nil
+			return queryprocessor.Assertion{}, nil
 		}
 	}
-	return txn.Assertion{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the assert of the statement %d has no condition; set one of count_eq, count_min, and count_max", step+1))
+	return queryprocessor.Assertion{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the assert of the statement %d has no condition; set one of count_eq, count_min, and count_max", step+1))
 }
 
 // responseMaxBytes is the limit of the size of the response of ExecuteTx,
@@ -130,7 +130,7 @@ func refuseUnbuiltTxFields(req *osmiav1.ExecuteTxRequest) error {
 
 // running returns the leader. It fails with LEADER_UNAVAILABLE before the
 // storage is open.
-func (s *databaseService) running() (*txn.Leader, error) {
+func (s *databaseService) running() (*queryprocessor.Processor, error) {
 	l := s.leader.Load()
 	if l == nil {
 		return nil, dberr.New(reasons.LeaderUnavailable, "the server is starting, and serves no request until it opened its data")

@@ -1,0 +1,320 @@
+// Package queryprocessor runs the requests of the clients on the leader: the
+// batch transactions of ExecuteTx, and the reads of Query.
+//
+// A request reads a snapshot: the state at one LSN, which the State Machine
+// gives. A query reads its snapshot, and ends. A batch runs its statements in
+// a transaction over its snapshot, and sends the commit request of the
+// transaction to the Adjudicator. The Adjudicator decides the commits one at
+// a time, so the transactions are serializable in the order of the LSNs of
+// their entries. A batch that conflicts runs again from a new snapshot. A
+// short batch that keeps conflicting then runs alone, from its snapshot to
+// the append of its entry, so it commits. A long batch that keeps
+// conflicting fails with TX_CONFLICT.
+//
+// A commit returns after the State Machine applied its entry. So a
+// transaction or a query that starts after the commit returned reads the
+// writes.
+package queryprocessor
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
+)
+
+// Storage is the State Machine as the Query Processor asks it for
+// snapshots: the state at an LSN. The node passes it.
+type Storage interface {
+	// View returns a view of the last state that the State Machine applied.
+	// It fails after the State Machine stopped.
+	View() (View, error)
+	// Wait returns a channel that closes when the State Machine applied the
+	// entry at lsn, or stopped.
+	Wait(lsn logentry.LSN) <-chan struct{}
+	// Applied returns the LSN of the last entry that the State Machine
+	// applied. It fails after the State Machine stopped.
+	Applied() (logentry.LSN, error)
+}
+
+// View is the state at one LSN. The caller closes it.
+type View interface {
+	// Get returns the value at key.
+	Get(key []byte) (value []byte, found bool, err error)
+	// Scan calls fn with each key from lower up to upper and its value, in
+	// the order of the keys. A nil upper is after every key.
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	// LSN returns the LSN of the state.
+	LSN() logentry.LSN
+	// Close ends the view.
+	Close() error
+}
+
+// Journal is the Journal as a read asks it: for the LSN that the read must
+// see. The node passes it.
+type Journal interface {
+	// CommittedLSN returns the LSN of the last committed entry. A request
+	// reads the state at it or after it, so it reads every commit that
+	// returned before it started.
+	CommittedLSN() logentry.LSN
+}
+
+// Adjudicator is the Adjudicator as a batch asks it: for an object ID, a
+// commit, and a run alone. The node passes it.
+type Adjudicator interface {
+	// NewObjectID returns an object ID that the instance never gave.
+	NewObjectID() (uint64, error)
+	// Commit decides the request, and answers it. It returns an error when
+	// the request did not run.
+	Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error)
+	// Alone begins a run alone: until it ends, the Adjudicator decides no
+	// other request.
+	Alone(ctx context.Context) (Alone, error)
+	// Release records that the caller of the commit of the entry at lsn no
+	// longer waits for the entry.
+	Release(lsn logentry.LSN)
+	// StopWaiting ends the waits of the commits for the Journal, and
+	// returns the contexts of the commits that wait.
+	StopWaiting() []context.Context
+	// Stopped returns a channel that closes when StopWaiting is called.
+	Stopped() <-chan struct{}
+	// LeaderTime returns the leader time now. It does not go back.
+	LeaderTime() time.Time
+}
+
+// Alone is a run alone.
+type Alone interface {
+	// LSN returns the LSN of the last entry before the run. The run reads
+	// the state at it.
+	LSN() logentry.LSN
+	// Commit decides the request of the run, and ends the run.
+	Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error)
+	// End ends the run. A call after the end does nothing.
+	End()
+}
+
+// Config is what the Query Processor runs on.
+type Config struct {
+	// Storage gives the snapshots.
+	Storage Storage
+	// Journal gives the LSN that a request must read.
+	Journal Journal
+	// Adjudicator decides the commits. The node starts it on the term, with
+	// the highest object ID that HighestObjectID returns.
+	Adjudicator Adjudicator
+	// Clock is the clock with which the Query Processor measures the time
+	// of the batches and the commits.
+	Clock clock.Clock
+	// Metrics records the metrics of the transactions. It is nil when no
+	// metric is recorded.
+	Metrics Metrics
+}
+
+// Processor runs the batches and the queries. Its methods are safe for
+// concurrent use.
+type Processor struct {
+	// reader takes the snapshots. A query uses only it.
+	*reader
+	// adj decides the commits of the batches.
+	adj     Adjudicator
+	wall    clock.Clock
+	metrics Metrics
+	// holding is true while a batch waits at the hold point of the
+	// test-only build.
+	holding atomic.Bool
+
+	// mu guards the fields of the drain.
+	mu sync.Mutex
+	// active counts the transactions and the queries in progress.
+	active int
+	// kinds counts the transactions and the queries in progress of each
+	// kind of the metrics.
+	kinds map[string]int
+	// draining is true after Drain began. The Query Processor then starts
+	// no new transaction and no new query.
+	draining bool
+	// idle closes when active reaches 0 while Drain waits.
+	idle chan struct{}
+}
+
+// Start starts the Query Processor of a leader. The State Machine must have
+// applied every entry that the Journal committed. When the state has no
+// catalog, Start commits the entry that starts it.
+func Start(ctx context.Context, c Config) (*Processor, error) {
+	committed := c.Journal.CommittedLSN()
+	applied, err := c.Storage.Applied()
+	if err != nil {
+		return nil, fmt.Errorf("start the leader: %w", err)
+	}
+	if applied < committed {
+		return nil, fmt.Errorf("start the leader: the state machine applied the entries up to LSN %d, and the log layer committed the entries up to LSN %d", applied, committed)
+	}
+	_, found, err := idCounter(c.Storage)
+	if err != nil {
+		return nil, fmt.Errorf("start the leader: %w", err)
+	}
+	p := &Processor{
+		reader:  &reader{journal: c.Journal, storage: c.Storage, now: c.Adjudicator.LeaderTime, snapshots: newSnapshots(c.Adjudicator.LeaderTime)},
+		adj:     c.Adjudicator,
+		wall:    c.Clock,
+		metrics: c.Metrics,
+		kinds:   map[string]int{},
+	}
+	if p.metrics == nil {
+		p.metrics = noMetrics{}
+	}
+	if !found {
+		if err := p.bootstrap(ctx, committed); err != nil {
+			return nil, fmt.Errorf("start the leader: %w", err)
+		}
+	}
+	return p, nil
+}
+
+// HighestObjectID returns the highest object ID that the instance gave, from
+// the last state of s. When the state has no catalog, it returns the ID that
+// the entry that starts the catalog gives. The Adjudicator of a term starts
+// at it.
+func HighestObjectID(s Storage) (uint64, error) {
+	highest, found, err := idCounter(s)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		highest = catalog.PublicID
+	}
+	return uint64(highest), nil
+}
+
+// idCounter returns the highest object ID that the id_counter key of the last
+// state holds, and false when the state has no such key.
+func idCounter(s Storage) (catalog.ObjectID, bool, error) {
+	view, err := s.View()
+	if err != nil {
+		return 0, false, err
+	}
+	value, found, err := view.Get(catalog.IDCounterKey())
+	if cerr := view.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil || !found {
+		return 0, false, err
+	}
+	highest, err := catalog.DecodeIDCounter(value)
+	return highest, err == nil, err
+}
+
+// bootstrap commits the entry that starts the catalog, on the empty state at
+// lsn, and waits until the State Machine applied it. The entry writes the
+// counter of the object IDs at catalog.PublicID, which HighestObjectID gives
+// for the empty state.
+func (p *Processor) bootstrap(ctx context.Context, lsn logentry.LSN) error {
+	mutations, err := catalog.Bootstrap()
+	if err != nil {
+		return err
+	}
+	writes := make([]commitrequest.Range, 0, len(mutations))
+	for _, m := range mutations {
+		if put, ok := m.(logentry.TablePut); ok {
+			writes = append(writes, commitrequest.Point(put.Key))
+		}
+	}
+	ans, err := p.adj.Commit(ctx, commitrequest.Request{Snapshot: lsn, Writes: writes, Mutations: mutations, Catalog: lsn, ChangesCatalog: true})
+	switch {
+	case err != nil:
+		return err
+	case ans.Kind == commitrequest.Unknown:
+		return ans.Err
+	case ans.Kind != commitrequest.Committed:
+		return fmt.Errorf("the entry that starts the catalog got the answer %d, and a request that reads nothing on the empty state commits", ans.Kind)
+	}
+	return p.applied(ctx, ans.LSN)
+}
+
+// Snapshots returns the registry of the live snapshots.
+func (p *Processor) Snapshots() *Snapshots { return p.snapshots }
+
+// newTx returns the transaction that reads s.
+func (p *Processor) newTx(s *snapshot) *txn.Tx { return txn.New(s, p.adj) }
+
+// stateStopped is the error of a transaction or a query that cannot read
+// the state, because the State Machine stopped after a failed write or
+// closed.
+func stateStopped() error {
+	return dberr.New(reasons.LeaderUnavailable, "the state machine stopped, so the server runs no transaction and no query")
+}
+
+// reader takes the snapshots that the requests read: the state of the State
+// Machine at an LSN that the Journal committed. It does not use the
+// Adjudicator, so a query runs without it.
+type reader struct {
+	journal Journal
+	storage Storage
+	// now gives the leader time of the snapshots.
+	now       func() time.Time
+	snapshots *Snapshots
+	// stale is the view that a defect of the test-only build gives to the
+	// next snapshot, or nil. staleMu guards it.
+	staleMu sync.Mutex
+	stale   View
+}
+
+// snapshot is a view of the state at one LSN, and its entry in the registry
+// of the live snapshots. It is the txn.Snapshot of a transaction.
+type snapshot struct {
+	View
+	entry     *Snapshot
+	snapshots *Snapshots
+}
+
+// Check returns SNAPSHOT_EXPIRED when the transaction held the snapshot past
+// its limit.
+func (s *snapshot) Check() error { return s.snapshots.check(s.entry, holderTransaction) }
+
+var _ txn.Snapshot = (*snapshot)(nil)
+
+// Close removes the snapshot from the registry, and closes its view.
+func (s *snapshot) Close() error {
+	s.snapshots.release(s.entry)
+	return s.View.Close()
+}
+
+// snapshot waits until the State Machine applied the entries up to lsn, and
+// returns a view of the state with its entry in the registry. alone is true
+// for the snapshot of a run alone. The caller closes the snapshot.
+func (r *reader) snapshot(ctx context.Context, lsn logentry.LSN, alone bool) (*snapshot, error) {
+	if err := r.waitApplied(ctx, lsn); err != nil {
+		return nil, err
+	}
+	view, err := r.storage.View()
+	if err != nil {
+		return nil, stateStopped()
+	}
+	if !alone {
+		view = r.staleView(view)
+	}
+	return &snapshot{View: view, entry: r.snapshots.add(view.LSN(), r.now()), snapshots: r.snapshots}, nil
+}
+
+// waitApplied waits until the State Machine applied the entries up to lsn.
+// It fails when ctx ends first, and when the State Machine stopped.
+func (r *reader) waitApplied(ctx context.Context, lsn logentry.LSN) error {
+	select {
+	case <-r.storage.Wait(lsn):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if _, err := r.storage.Applied(); err != nil {
+		return stateStopped()
+	}
+	return nil
+}
