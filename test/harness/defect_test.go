@@ -201,10 +201,10 @@ func TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
 // a tenant ID do not get the tenant ID. A read of a table with a tenant
 // column in a batch or a Query with a tenant ID then returns the rows of
 // every tenant, and an UPDATE, a DELETE, or a TRUNCATE TABLE changes or
-// removes them. The setup inserts rows of each tenant into the tables with a
-// tenant column, and about a quarter of the requests of the load read such a
-// table with a tenant ID, so each run on a server meets the defect. The
-// history check reports TN-1.
+// removes them. The history check reports TN-1. The setup inserts rows of
+// each tenant into the tables with a tenant column, and many requests of the
+// load read or write such a table with a tenant ID, so almost every run on a
+// server meets the defect.
 func TestRunFaultsReportsAStatementThatIgnoresItsTenant(t *testing.T) {
-	runDefect(t, "statement_ignores_tenant", "TN-1", harness.Size{ClockJumps: 10})
+	runDefect(t, "statement_ignores_tenant", "TN-1", harness.Size{ClockJumps: 24})
 }
