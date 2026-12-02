@@ -50,6 +50,8 @@ type Memtable struct {
 	largeValue int64 // the threshold of a large value
 	sizeMax    int64 // the size of a memtable
 	delsMax    int64 // the most range deletions in a memtable
+	// fixed are the fixed values, for the raw bytes of a write.
+	fixed base.Fixed
 
 	// pub is the list of the chunks that the readers read.
 	pub atomic.Pointer[chunks]
@@ -67,6 +69,8 @@ type Memtable struct {
 	// ndels is the number of the range deletions.
 	ndels  atomic.Int64
 	frozen atomic.Bool
+	// writes is the number of the writes, and raw their raw bytes.
+	writes, raw atomic.Uint64
 
 	// The fields below are only for Insert.
 	a arena
@@ -75,13 +79,15 @@ type Memtable struct {
 }
 
 // New returns an empty memtable. It uses these fixed values: the threshold
-// of a large value, the size of a memtable, and the most range deletions in
-// a memtable.
+// of a large value, the size of a memtable, the most range deletions in a
+// memtable, and the size of a chunk of a value, for the raw bytes of its
+// writes.
 func New(f base.Fixed) *Memtable {
 	m := &Memtable{
 		largeValue: f.LargeValueThreshold,
 		sizeMax:    f.MemtableSize,
 		delsMax:    f.MemtableRangeDeletionsMax,
+		fixed:      f,
 		a:          arena{byteCur: -1, wordGrow: minWordChunk, byteGrow: minByteChunk},
 		rng:        0x9e3779b97f4a7c15,
 	}
@@ -213,6 +219,8 @@ func (m *Memtable) addWrite(seq uint64, w write) {
 		pc, poff := r.wordChunk(prev[level])
 		atomic.StoreUint64(&pc[poff+nodeLinks+level], node)
 	}
+	m.writes.Add(1)
+	m.raw.Add(m.fixed.RawBytes(len(w.key), w.kind, len(w.value)))
 }
 
 // randomHeight returns the height of a new node: h with the chance of
@@ -244,6 +252,16 @@ func (m *Memtable) Last() uint64 { return m.last.Load() }
 // Size returns the memory that the memtable uses: the bytes of its chunks
 // and of its large values.
 func (m *Memtable) Size() int64 { return m.size.Load() }
+
+// Writes returns the number of the writes that the memtable holds: each
+// write that remains of each batch, also when a later write of its key
+// replaces it. A flush writes at most one item for each.
+func (m *Memtable) Writes() uint64 { return m.writes.Load() }
+
+// RawBytes returns the sum of the raw bytes (base.Fixed.RawBytes) of the
+// writes that the memtable holds. The items that a flush writes have at most
+// these raw bytes.
+func (m *Memtable) RawBytes() uint64 { return m.raw.Load() }
 
 // RangeDeletions returns the number of the range deletions in the memtable.
 func (m *Memtable) RangeDeletions() int64 { return m.ndels.Load() }

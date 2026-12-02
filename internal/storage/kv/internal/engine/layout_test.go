@@ -128,7 +128,7 @@ func writeTestFile(t testing.TB, e *Engine, items []base.Item, gen uint64, numbe
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := manifest.DataFile{Name: res.Name, Size: uint64(res.Size), TailChecksum: res.TailChecksum, Items: res.Properties.Items, DeleteMarks: res.Properties.Deletes, ValueRefs: res.Properties.ValueRefs}
+	f := manifest.DataFile{Name: res.Name, Size: uint64(res.Size), TailChecksum: res.TailChecksum, Items: res.Properties.Items, DeleteMarks: res.Properties.Deletes, ValueRefs: res.Properties.ValueRefs, RawBytes: res.Properties.RawBytes}
 	return f, manifest.NewFile{Temp: file.Name(), Name: res.Name}
 }
 

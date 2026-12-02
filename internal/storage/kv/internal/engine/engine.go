@@ -298,7 +298,14 @@ func (e *Engine) stall() func() {
 // engine when Write starts, and makes the active memtable freeze as soon as
 // no memtable waits for its flush: at the end of the Write, or at the end of
 // the flush that waits.
+//
+// Write refuses a batch with a key, or a bound of a range, of more than
+// base.MaxKeySize bytes. It returns an error with no mark of the disk, and
+// takes no part of the batch. The engine stays usable.
 func (e *Engine) Write(ops []memtable.Op, applied []byte) error {
+	if err := checkKeys(ops); err != nil {
+		return err
+	}
 	ranges := slices.ContainsFunc(ops, func(op memtable.Op) bool {
 		return op.Kind == memtable.OpDeleteRange && !op.Range.IsEmpty()
 	})
@@ -371,6 +378,24 @@ func (e *Engine) Write(ops []memtable.Op, applied []byte) error {
 	}
 	if froze || ranges {
 		e.tell()
+	}
+	return nil
+}
+
+// checkKeys returns an error when an operation of a batch has a key, or a
+// bound of its range, of more than base.MaxKeySize bytes. The bound of the
+// bytes of a step counts no longer key, and the callers write none, so such a
+// key is a defect of the DB.
+func checkKeys(ops []memtable.Op) error {
+	for i, op := range ops {
+		n := len(op.Key)
+		if op.Kind == memtable.OpDeleteRange {
+			upper, _ := op.Range.Upper.Key()
+			n = max(len(op.Range.Lower), len(upper))
+		}
+		if n > base.MaxKeySize {
+			return fmt.Errorf("the storage engine refused the operation %d of a batch: its key has %d bytes, more than the largest key of %d bytes", i, n, base.MaxKeySize)
+		}
 	}
 	return nil
 }
@@ -483,7 +508,8 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 	if st.kind == StepNone {
 		return Result{}, nil
 	}
-	r := Result{Kind: st.kind, Row: st.row, MayWrite: e.mayWrite(cur, st, f)}
+	in, cuts := e.inputOf(cur, st, f)
+	r := Result{Kind: st.kind, Row: st.row, MayWrite: e.bound(in, cuts), Raw: in.raw, Items: in.items}
 	if checkRoom {
 		ok, err := e.room(r.MayWrite)
 		if err != nil {

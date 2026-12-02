@@ -102,7 +102,7 @@ func items(keys ...string) []base.Item {
 
 // props returns properties of n items from smallest to largest.
 func props(n uint64, smallest, largest string) Properties {
-	return Properties{Items: n, Smallest: []byte(smallest), Largest: []byte(largest)}
+	return Properties{Items: n, Smallest: []byte(smallest), Largest: []byte(largest), RawBytes: uint64(len(smallest) + len(largest))}
 }
 
 func leaf(seps []string, blocks ...[]base.Item) node {

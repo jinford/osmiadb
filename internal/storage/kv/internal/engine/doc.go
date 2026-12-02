@@ -38,29 +38,24 @@
 // order chooses, so it does not wake the owner.
 //
 // StepIfRoom chooses the next step, and runs it only when the free space of
-// the disk is at least the bytes that the step may write: the bytes of its
-// input, and OutputFileOverhead for each file that it may write. The input
-// of a flush is the memory of its memtable, of a merge the data files that
-// it rewrites, and of a rewrite its file. A step may write a new data file
-// at DataFileSizeTarget, before each slice of the destination in the range
-// of its input that is not an input, and before each data file of the level
-// after the destination that overlaps that range, and a new value file at
-// ValueFileSizeTarget and for each group of at least ValueSplitMin bytes.
-// Without room, StepIfRoom runs nothing and reports it, which is not a
-// failure. Its result gives the kind and the row of the step, the bytes
-// that it read and wrote, and whether a flush flushed a memtable that a
-// Write froze because it was full.
+// the disk is at least the bytes that the step may write (see "The bound of
+// a step" below). Without room, StepIfRoom runs nothing and reports it,
+// which is not a failure. Its result gives the kind and the row of the
+// step, the bytes that it may write, the input that its bound counts, the
+// bytes that it read and wrote, and whether a flush flushed a memtable that
+// a Write froze because it was full.
 //
 // Plan returns what the owner needs to wait between the steps: the kind of
-// the next step, whether it is urgent (a frozen memtable waits, or the row
-// 2 or the row 3 chose it), and the earliest time at which the row 7 holds
-// for a file. StepBytesMax returns the most bytes that a step may write on
-// the current levels: the largest of the bound of the merge of level 0,
-// with the target of the base level in place of BaseSize when the target is
-// larger, of the push-down of each data file, and of the rewrite of each
-// file. The threshold of the free space at which the owner refuses writes
-// holds it. Stats returns the numbers of the metrics, and OnStall tells the
-// owner when a Write starts and ends a wait for a flush.
+// the next step, whether it is urgent (a frozen memtable waits, or the row 2
+// or the row 3 chose it), and the earliest time at which the row 7 holds for
+// a file. StepBytesMax returns the most bytes that a step may write on the
+// current state: the largest of the bound of the flush of each memtable, of
+// the merge of level 0 with all the data files of the base level, of the
+// push-down of each data file, and of the rewrite of each file. The
+// threshold of the free space at which the owner refuses writes holds it,
+// and the owner reads it again as the state changes. Stats returns the
+// numbers of the metrics, and OnStall tells the owner when a Write starts
+// and ends a wait for a flush.
 //
 // Write freezes the active memtable before the batch when the memtable is
 // full: when it uses MemtableSize or more, or holds MemtableRangeDeletionsMax
@@ -91,6 +86,56 @@
 // the order has no step is a defect, which breaks the engine. Then Close
 // closes the manifest and the open files. Step and Close take turns, so the
 // owner may stop its goroutine before Close or not.
+//
+// # The bound of a step
+//
+// A step writes at most the raw bytes of the items of its input, itemOverhead
+// for each of them, and fileOverhead for each new file (SE-11). The raw bytes
+// of an item are base.Fixed.RawBytes: its key and its value, and its key
+// once more and the checksums of its chunks when its value is large. The
+// engine computes the bound before the step, from the manifest and the
+// memtable:
+//
+//   - The input of a flush is the writes of its memtable, which counts their
+//     raw bytes and their number. The flush writes at most one item for each
+//     write.
+//   - The input of a merge is the data files that it rewrites, and of the
+//     rewrite of a data file that file. The manifest holds the raw bytes and
+//     the number of the items of each data file. A merge writes a subset of
+//     the items of its input.
+//   - The input of the rewrite of a value file is its values. The manifest
+//     holds their number and their bytes. Each value has its record and its
+//     key in the file, so twice the size of the file less the bytes of the
+//     values is at least the raw bytes of the values as items.
+//
+// Each item that the step writes goes into a data file in the form that its
+// input had, or, when the step moves its large value into a value file, as a
+// reference. A data file holds at most the raw bytes of its items,
+// datafile.ItemOverhead for each item, and datafile.FileOverhead (see the
+// package datafile). A value file holds at most the records and the keys of
+// its values, valuefile.ValueOverhead for each value, and
+// valuefile.FileOverhead. The raw bytes of a large value count its record
+// and its key in a value file, so a moved item adds at most the reference
+// (base.ValueRefSize) and valuefile.ValueOverhead to what a data file holds
+// for an item: itemOverhead is the sum. fileOverhead is the larger of the
+// two overheads of a file. The bound holds for keys of at most
+// base.MaxKeySize bytes, the keys of the Table / State layer. Write refuses
+// a batch with a longer key, or a longer bound of a range: the callers never
+// write one, so it is a defect of the DB. The error has no mark of the disk,
+// so the owner stops the process with bug_detected. Write takes no part of
+// that batch, and the engine stays usable, because nothing changed.
+//
+// Before the step, the engine does not know how many files it writes. It
+// counts the most files that the step may write: a new data file after the
+// item at which a file reached DataFileSizeTarget, before each slice of the
+// destination in the range of its input that is not an input, and before
+// each data file of the level after the destination that overlaps that
+// range, and a new value file at ValueFileSizeTarget and for each group of
+// at least ValueSplitMin bytes. The Size of a data file is at most the bound
+// of the items that it holds, so a file that ends at DataFileSizeTarget takes
+// at least DataFileSizeTarget less fileOverhead of the bound of the input,
+// and each data file holds an item. The result of the step holds that bound,
+// MayWrite, and the input that it counts.
 //
 // # Time
 //
@@ -472,10 +517,11 @@
 // names the value file of the ID, the file holds the ordinal with the size
 // and the checksum of the reference, and the value reads whole and matches
 // its checksums. That check reads the files, also after a flush. Then it
-// checks that the step wrote at most the bytes that it may write (SE-11),
-// and that a step that is not a flush may write at most the bound of its
-// kind that StepBytesMax takes on the state before it. A failed check breaks
-// the engine.
+// checks that the step wrote at most its bound with the files that it
+// wrote, and at most the bytes that it may write (SE-11), and that a step
+// that is not a flush may write at most the bound of its kind that
+// StepBytesMax takes on the state before it. A failed check breaks the
+// engine.
 //
 // # Files
 //

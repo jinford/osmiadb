@@ -35,8 +35,6 @@ type Fixed struct {
 	PinnedMemtableMemoryMax   int64
 	BlockCacheSize            int64
 	OpenFilesMax              int64
-	StepBytesWorst            int64
-	OutputFileOverhead        int64
 	RoomRetryInterval         time.Duration
 }
 
@@ -58,9 +56,7 @@ const NoMemoryLimit = math.MaxInt64
 // the checkpoints of a server, and the least amount to split is less than
 // the bytes of such a memtable, so that a flush splits large values. The other values stay: the
 // counts that are already small, the filter, the multiplier, the times,
-// which a test moves with its clock, the background speed, and the worst
-// case of the bytes of a step and the fixed amount of each output file,
-// which stay bounds when the other values are smaller.
+// which a test moves with its clock, and the background speed.
 func LoadFixed(memoryLimit int64) Fixed {
 	small := testport.Threshold
 	cache := storagefixed.BlockCacheSizeWithoutMemoryLimit
@@ -91,8 +87,6 @@ func LoadFixed(memoryLimit int64) Fixed {
 		PinnedMemtableMemoryMax:   small(storagefixed.PinnedMemtableMemoryMax, 256<<10),
 		BlockCacheSize:            small(cache, 64<<10),
 		OpenFilesMax:              small(storagefixed.OpenFilesMax, 8),
-		StepBytesWorst:            storagefixed.StepBytesWorst,
-		OutputFileOverhead:        storagefixed.OutputFileOverhead,
 		RoomRetryInterval:         storagefixed.RoomRetryInterval,
 	}
 }

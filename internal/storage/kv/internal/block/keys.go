@@ -174,6 +174,37 @@ func (k *keyBuffer) add(key []byte) (ok bool, why string) {
 	return true, ""
 }
 
+// prefixLen returns the length of the shared prefix of the first n keys:
+// the whole key when n is 1, and the longest prefix of the first key and the
+// key n-1 when n is more. n must be from 1 to the number of the keys.
+func (k *keyBuffer) prefixLen(n int) int {
+	if n == 1 {
+		return len(k.at(0))
+	}
+	return commonPrefix(k.at(0), k.at(n-1))
+}
+
+// first returns a view of the first n keys. It shares the bytes of k.
+func (k *keyBuffer) first(n int) keyBuffer {
+	if n == 0 {
+		return keyBuffer{}
+	}
+	return keyBuffer{keys: k.keys[:k.ends[n-1]], ends: k.ends[:n]}
+}
+
+// drop removes the first n keys, and keeps the others in their order.
+func (k *keyBuffer) drop(n int) {
+	if n == 0 {
+		return
+	}
+	cut := k.ends[n-1]
+	k.keys = k.keys[:copy(k.keys, k.keys[cut:])]
+	k.ends = k.ends[:copy(k.ends, k.ends[n:])]
+	for i := range k.ends {
+		k.ends[i] -= cut
+	}
+}
+
 // encode returns the prefix, and appends to the three arrays the heads, the
 // ends of the suffixes, and the suffixes.
 func (k *keyBuffer) encode() (prefix, heads, ends, suffixes []byte) {

@@ -62,6 +62,10 @@ type Writer struct {
 
 	data    block.DataBuilder
 	lastKey []byte
+	// noBlockGuard and noIndexGuard leave out, as deliberate defects of a
+	// test, the rule that a data block, or an index block, ends only after
+	// a separator that it pays for.
+	noBlockGuard, noIndexGuard bool
 	// levels are the index blocks that are not written, from the leaves up.
 	levels []indexLevel
 	hashes []uint64
@@ -150,10 +154,8 @@ func (w *Writer) Add(it base.Item) error {
 	if group < 0 || group > len(it.Key) {
 		return w.fail(fmt.Errorf("the group of the key of the item %d of a data file has the length %d, which is not from 0 to the %d bytes of the key", w.props.Items, group, len(it.Key)))
 	}
-	if w.data.Len() > 0 && int64(w.data.Size()+itemSize(it)) > w.opts.Fixed.DataBlockSizeTarget {
-		if err := w.finishData(separator(w.lastKey, it.Key)); err != nil {
-			return err
-		}
+	if err := w.endBlocks(it); err != nil {
+		return err
 	}
 	if err := w.data.Add(it); err != nil {
 		return w.fail(err)
@@ -168,6 +170,11 @@ func (w *Writer) Add(it base.Item) error {
 			w.groups[string(it.Key[:group])] += uint64(len(it.Value))
 		}
 	}
+	valueLen := len(it.Value)
+	if it.Kind == base.KindValueRef {
+		valueLen = base.ValueRefSize
+	}
+	w.props.RawBytes += w.opts.Fixed.RawBytes(len(it.Key), it.Kind, valueLen)
 	if w.props.Items == 0 {
 		w.props.Smallest = slices.Clone(it.Key)
 	}
@@ -215,10 +222,52 @@ func (w *Writer) writeBytes(b []byte) error {
 	return nil
 }
 
-// finishData writes the data block that the writer fills, and adds its
-// handle to the index with the separator sep.
-func (w *Writer) finishData(sep []byte) error {
-	h, err := w.write(block.Seal(w.data.Finish()))
+// freeSeparator is the length of a separator that a data block may always
+// end at. A longer separator must be paid for by the prefix that the items
+// of the block share.
+const freeSeparator = 64
+
+// endBlocks ends data blocks before the item it, while the block that the
+// writer fills would be larger than DataBlockSizeTarget with it. Each block
+// ends at the last item after which it may end, and the items after that go
+// on into the next block.
+func (w *Writer) endBlocks(it base.Item) error {
+	for w.data.Len() > 0 && int64(w.data.Size()+itemSize(it)) > w.opts.Fixed.DataBlockSizeTarget {
+		n, sep := w.cut(it.Key)
+		if n == 0 {
+			return nil
+		}
+		if err := w.finishData(n, sep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cut returns the number of the first items of the block that the writer
+// fills after which the block may end, and the separator there, with next
+// the key of the item that comes after the block. It is the largest n whose
+// separator has at most freeSeparator bytes more than the bytes that the
+// shared prefix of the n items saves: the prefix is in the block once, not n
+// times. It is 0 when there is no such n. The separator is a copy.
+func (w *Writer) cut(next []byte) (int, []byte) {
+	for n := w.data.Len(); n >= 1; n-- {
+		after := next
+		if n < w.data.Len() {
+			after = w.data.Key(n)
+		}
+		sep := separator(w.data.Key(n-1), after)
+		if w.noBlockGuard || len(sep) <= freeSeparator+(n-1)*w.data.PrefixLen(n) {
+			return n, slices.Clone(sep)
+		}
+	}
+	return 0, nil
+}
+
+// finishData writes the data block of the first n items that the writer
+// fills, and adds its handle to the index with the separator sep.
+func (w *Writer) finishData(n int, sep []byte) error {
+	h, err := w.write(block.Seal(w.data.FinishFirst(n)))
 	if err != nil {
 		return err
 	}
@@ -244,19 +293,26 @@ func separator(last, next []byte) []byte {
 }
 
 // addHandle adds the handle of a child with the separator sep to the index
-// block of the level, and writes that block when it is full.
+// block of the level. Before that, it writes the block when the block holds
+// two handles or more, the bytes of the block after the prefix that its
+// separators share would be more than DataBlockSizeTarget with sep, and the
+// block may end: its last separator, which its parent holds, has at most
+// freeSeparator bytes more than the bytes that the shared prefix saves.
 func (w *Writer) addHandle(level int, sep []byte, h block.Handle) error {
 	if level == len(w.levels) {
 		w.levels = append(w.levels, indexLevel{})
+	}
+	if l := &w.levels[level]; l.b.Len() >= 2 && int64(l.b.SizeAfterPrefixWith(sep)) > w.opts.Fixed.DataBlockSizeTarget &&
+		(w.noIndexGuard || len(l.lastSep) <= freeSeparator+(l.b.Len()-1)*l.b.PrefixLen()) {
+		if err := w.finishIndex(level); err != nil {
+			return err
+		}
 	}
 	l := &w.levels[level]
 	if err := l.b.Add(sep, h); err != nil {
 		return w.fail(err)
 	}
 	l.lastSep = append(l.lastSep[:0], sep...)
-	if int64(l.b.Size()) >= w.opts.Fixed.DataBlockSizeTarget && l.b.Len() >= 2 {
-		return w.finishIndex(level)
-	}
 	return nil
 }
 
@@ -303,7 +359,7 @@ func (w *Writer) closeAfter(err error) error {
 }
 
 func (w *Writer) finish() (Result, error) {
-	if err := w.finishData(w.lastKey); err != nil {
+	if err := w.finishData(w.data.Len(), w.lastKey); err != nil {
 		return Result{}, err
 	}
 	var t Tail

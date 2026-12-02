@@ -294,8 +294,8 @@ func TestStatsCountTheState(t *testing.T) {
 
 // bigLevel6Fixed returns the fixed values of the test of the threshold: a
 // level 6 of more than BaseSize × LevelMultiplier^5 makes the target of the
-// base level larger than BaseSize. StepBytesWorst counts Level0RunsMax
-// memtables, each with a batch of the test, and BaseSize.
+// base level larger than BaseSize, so that a merge of level 0 reads a large
+// base level.
 func bigLevel6Fixed() base.Fixed {
 	f := testFixed()
 	f.MemtableSize = 12 << 10
@@ -305,7 +305,6 @@ func bigLevel6Fixed() base.Fixed {
 	f.Level0RunsMax = 2
 	f.Level0MergeRuns = 2
 	f.OverlapMax = 40 << 10
-	f.StepBytesWorst = f.Level0RunsMax*(f.MemtableSize+256) + f.BaseSize
 	return f
 }
 
@@ -371,13 +370,12 @@ func boundedBy(r Result, threshold int64) error {
 }
 
 // TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge fills level 6 above
-// BaseSize × LevelMultiplier^5, the bound up to which StepBytesWorst holds a
-// merge of level 0, with small fixed values. The target of the base level
-// is then larger than BaseSize, and a merge of level 0 reads more of the
-// base level than StepBytesWorst counts. Each step writes at most the bytes
-// that it may write (SE-11), and each step that is not a flush may write at
-// most StepBytesMax of the state before it, so the threshold of the owner
-// leaves the room that each step needs.
+// BaseSize × LevelMultiplier^5 with small fixed values. The target of the
+// base level is then larger than BaseSize, and a merge of level 0 reads more
+// of the base level than BaseSize. Each step writes at most the bytes that
+// it may write (SE-11), and each step that is not a flush may write at most
+// StepBytesMax of the state before it, so the threshold of the owner leaves
+// the room that each step needs.
 func TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge(t *testing.T) {
 	quickChecks(t)
 	f := bigLevel6Fixed()
@@ -390,11 +388,8 @@ func TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge(t *testing.T) {
 	if tg.base != 1 || tg.size[1] <= uint64(f.BaseSize) {
 		t.Fatalf("level 6 has %d bytes, and the base level is %d with the target %d: want the base level 1 with a target above %d", levelSize(e.current(), 6), tg.base, tg.size[1], f.BaseSize)
 	}
-	if mostRead <= uint64(f.StepBytesWorst) {
-		t.Fatalf("the merges of level 0 read at most %d bytes, want more than StepBytesWorst %d, so that the target of the base level matters", mostRead, f.StepBytesWorst)
-	}
-	if got := e.StepBytesMax(); got <= f.StepBytesWorst {
-		t.Fatalf("StepBytesMax = %d, want more than StepBytesWorst %d", got, f.StepBytesWorst)
+	if mostRead <= uint64(f.BaseSize) {
+		t.Fatalf("the merges of level 0 read at most %d bytes, want more than BaseSize %d, so that the target of the base level matters", mostRead, f.BaseSize)
 	}
 	t.Logf("the merges of level 0 read at most %d bytes, the target of level 1 is %d, and StepBytesMax is %d", mostRead, tg.size[1], e.StepBytesMax())
 }

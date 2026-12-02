@@ -148,6 +148,7 @@ func (o *outputs) finish() error {
 		Items:        res.Properties.Items,
 		DeleteMarks:  res.Properties.Deletes,
 		ValueRefs:    res.Properties.ValueRefs,
+		RawBytes:     res.Properties.RawBytes,
 	})
 	o.slices = append(o.slices, base.Slice{File: res.Name, Range: base.RangeOf(res.Properties.Smallest, res.Properties.Largest)})
 	o.bytes += uint64(res.Size)

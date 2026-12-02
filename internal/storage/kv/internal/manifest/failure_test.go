@@ -52,6 +52,16 @@ var failurePlaces = []struct {
 		f.d, err = Open(f.fsys, "kv")
 		return err
 	}},
+	{"the open of a directory that a first open left", func(t *testing.T) (*faultFS, *fixture) {
+		mem := vfs.NewMem()
+		leftByFirstOpen(t, mem)
+		ffs := newFaultFS(mem)
+		fsys, b := newDisk(ffs)
+		return ffs, &fixture{fsys: fsys, b: b}
+	}, func(f *fixture) (err error) {
+		f.d, err = Open(f.fsys, "kv")
+		return err
+	}},
 	{"the open of a directory with a manifest", func(t *testing.T) (*faultFS, *fixture) {
 		ffs := newFaultFS(newFilled(t).mem)
 		fsys, b := newDisk(ffs)

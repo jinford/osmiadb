@@ -11,6 +11,25 @@ import (
 // dataHeaderSize is the size of the fixed part of the header of a data block.
 const dataHeaderSize = 20
 
+// The sizes of the parts of a block that do not depend on its keys and its
+// values.
+const (
+	// DataFixedSize is the size of a physical data block with no item: the
+	// compression method and the header.
+	DataFixedSize = 1 + dataHeaderSize
+	// ItemFieldsSize is the size of the fixed-width fields of one item of a
+	// data block: its kind, the head of its suffix, the end of its suffix,
+	// and the end of its value.
+	ItemFieldsSize = 1 + headSize + 4 + 4
+	// IndexFixedSize is the size of a physical index block with no handle:
+	// the compression method and the header.
+	IndexFixedSize = 1 + indexHeaderSize
+	// HandleFieldsSize is the size of the fixed-width fields of one handle
+	// of an index block: the head of its suffix, the end of its suffix, and
+	// the offset, the size, and the checksum of the child.
+	HandleFieldsSize = headSize + 4 + 8 + 4 + 4
+)
+
 // Data is a decoded data block. It points into the body that DecodeData
 // read.
 type Data struct {
@@ -197,15 +216,37 @@ func (b *DataBuilder) Size() int {
 	return 1 + dataHeaderSize + (1+headSize+8)*b.Len() + len(b.keys.keys) + len(b.values)
 }
 
+// Key returns the key of the item i. It points into the builder, and stays
+// valid until the next change of the builder.
+func (b *DataBuilder) Key(i int) []byte { return b.keys.at(i) }
+
+// PrefixLen returns the length of the prefix that the first n items share,
+// which a data block of these items holds once: the whole key when n is 1,
+// and the longest prefix of the key 0 and the key n-1 when n is more. n must
+// be from 1 to Len.
+func (b *DataBuilder) PrefixLen(n int) int { return b.keys.prefixLen(n) }
+
 // Finish returns the body of the data block, and empties the builder. The
 // builder must hold an item.
-func (b *DataBuilder) Finish() []byte {
-	if b.Len() == 0 {
-		panic("block: Finish of a data block with no item")
+func (b *DataBuilder) Finish() []byte { return b.FinishFirst(b.Len()) }
+
+// FinishFirst returns the body of the data block of the first n items, and
+// keeps the other items in the builder, in their order. n must be from 1 to
+// Len.
+func (b *DataBuilder) FinishFirst(n int) []byte {
+	if n < 1 || n > b.Len() {
+		panic(fmt.Sprintf("block: FinishFirst of %d items of a data block of %d items", n, b.Len()))
 	}
-	body := appendData(nil, nil, &b.keys, b.kinds, b.valueEnds, b.values)
-	b.keys.reset()
-	b.kinds, b.values, b.valueEnds = b.kinds[:0], b.values[:0], b.valueEnds[:0]
+	keys := b.keys.first(n)
+	body := appendData(nil, nil, &keys, b.kinds[:n], b.valueEnds[:n], b.values[:b.valueEnds[n-1]])
+	cut := b.valueEnds[n-1]
+	b.keys.drop(n)
+	b.kinds = b.kinds[:copy(b.kinds, b.kinds[n:])]
+	b.values = b.values[:copy(b.values, b.values[cut:])]
+	b.valueEnds = b.valueEnds[:copy(b.valueEnds, b.valueEnds[n:])]
+	for i := range b.valueEnds {
+		b.valueEnds[i] -= cut
+	}
 	return body
 }
 
