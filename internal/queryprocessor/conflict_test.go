@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"reflect"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
@@ -325,9 +326,11 @@ func TestTheCommitOfAFailedTransactionAppendsNothing(t *testing.T) {
 
 // A transaction that wrote rows of a table, while another transaction
 // created a table after its snapshot, gets BuildAgain at its commit: the
-// catalog changed. It sends its mutations again with the new catalog, does
-// not read again, and commits. A transaction that also read the name of the
-// new table conflicts instead, before the check of the catalog.
+// catalog changed. It builds its writes again from its rows with the new
+// catalog, sends them, does not read again, and commits. The definition of
+// t did not change, so the writes built again are the same bytes. A
+// transaction that also read the name of the new table conflicts instead,
+// before the check of the catalog.
 func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -347,10 +350,12 @@ func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
 			catalogAt := l.journal.CommittedLSN()
 			var answers []commitrequest.Answer
 			var catalogs []logentry.LSN
+			var mutations [][]logentry.Mutation
 			send := func(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
 				ans, err := l.adj.Commit(ctx, req)
 				answers = append(answers, ans)
 				catalogs = append(catalogs, req.Catalog)
+				mutations = append(mutations, req.Mutations)
 				return ans, err
 			}
 			err := l.commit(t.Context(), a, send)
@@ -365,6 +370,9 @@ func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
 			}
 			if len(answers) != 2 || answers[0].Kind != commitrequest.BuildAgain || answers[0].Catalog != catalogAt || answers[1].Kind != commitrequest.Committed || catalogs[1] != catalogAt {
 				t.Errorf("the requests of A were built with the catalogs %v, and got %+v; want BuildAgain with the catalog at LSN %d, and then Committed", catalogs, answers, catalogAt)
+			}
+			if len(mutations) == 2 && !reflect.DeepEqual(mutations[0], mutations[1]) {
+				t.Errorf("the mutations built again = %v, want the first ones %v", mutations[1], mutations[0])
 			}
 			checkRows(t, "t after A", query(t, l, "SELECT * FROM t"), [][]types.Value{
 				{i64(1), str("a"), types.Null()},

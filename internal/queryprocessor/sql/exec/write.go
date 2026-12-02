@@ -27,7 +27,7 @@ func (r *run) insert(p *plan.Insert) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		if err := access.Apply(r.tx, r.acct, t, "VALUES", access.Change{New: &next, N: i}); err != nil {
+		if err := access.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
 			return Result{}, err
 		}
 	}
@@ -71,7 +71,7 @@ func (r *run) update(p *plan.Update) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := access.Apply(r.tx, r.acct, t, "the rows that the statement changes", changes...); err != nil {
+	if err := access.Apply(r.tx, r.acct, &t, "the rows that the statement changes", changes...); err != nil {
 		return Result{}, err
 	}
 	if len(changes) > 0 {
@@ -98,7 +98,7 @@ func (r *run) delete(p *plan.Delete) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := access.Apply(r.tx, r.acct, t, "the rows that the statement removes", removed...); err != nil {
+	if err := access.Apply(r.tx, r.acct, &t, "the rows that the statement removes", removed...); err != nil {
 		return Result{}, err
 	}
 	if len(removed) > 0 {

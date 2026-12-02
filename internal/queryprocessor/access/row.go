@@ -157,13 +157,9 @@ func (tbl Table) EncodeRow(row []types.Value) (key, value []byte, err error) {
 	if len(row) != len(t.Columns) {
 		return nil, nil, fmt.Errorf("encode a row of the table %d: the row has %d values, and the table has %d columns", t.ID, len(row), len(t.Columns))
 	}
-	pk := make([]types.Value, len(t.PrimaryKey.Columns))
-	for i, id := range t.PrimaryKey.Columns {
-		pos, found := t.ColumnIndex(id)
-		if !found {
-			return nil, nil, fmt.Errorf("encode a row: the primary key %q of the table %d has the column ID %d, which is no column of the table", t.PrimaryKey.Name, t.ID, id)
-		}
-		pk[i] = row[pos]
+	pk, err := primaryKeyOf(t, row)
+	if err != nil {
+		return nil, nil, err
 	}
 	key, err = tbl.RowKey(pk)
 	if err != nil {

@@ -188,6 +188,12 @@ func (q *queryRead) Put([]byte, []byte) { q.wroteOnce() }
 // Delete does not write, as Put does not.
 func (q *queryRead) Delete([]byte) { q.wroteOnce() }
 
+// PutRow does not write, as Put does not.
+func (q *queryRead) PutRow([]byte, []byte, txn.Rows) { q.wroteOnce() }
+
+// DeleteRow does not write, as Put does not.
+func (q *queryRead) DeleteRow([]byte, txn.Rows) { q.wroteOnce() }
+
 // DeleteRange does not write, as Put does not.
 func (q *queryRead) DeleteRange([]byte, []byte) { q.wroteOnce() }
 
