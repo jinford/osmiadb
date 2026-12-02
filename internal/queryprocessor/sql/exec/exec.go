@@ -12,7 +12,8 @@
 //
 // A statement counts the rows that it holds in the account of the
 // statement: the rows that it sorts, the changes of an UPDATE, the rows that
-// a DELETE removes, and the rows of the result that Execute returns. It
+// a DELETE removes, and the values of the rows of the result that Execute
+// returns. It
 // passes each turn of a loop that runs once for each row or
 // key through it. The account refuses the rows over the limit of the
 // working memory, and stops the loops when the request was canceled, or the
@@ -131,9 +132,6 @@ type run struct {
 	tx     Txn
 	acct   *account.Statement
 	params []types.Value
-	// collect is true when the statement holds the rows of its result until
-	// it ends, to return them all.
-	collect bool
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,
@@ -145,8 +143,7 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value)
 	r := &run{tx: tx, acct: acct, params: params}
 	switch p := p.(type) {
 	case *plan.Select:
-		r.collect = true
-		res := collected{rows: [][]types.Value{}}
+		res := collected{acct: acct, rows: [][]types.Value{}}
 		n, err := r.selectRows(p, &res)
 		if err != nil {
 			return Result{}, err

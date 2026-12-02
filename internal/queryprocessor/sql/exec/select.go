@@ -6,13 +6,17 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// collected is the Rows that keeps the columns and every row.
+// collected is the Rows that keeps the columns and every row. It counts
+// the values of each row that it keeps in the working memory of the
+// statement acct, with the size that access.ValuesSize gives.
 type collected struct {
+	acct    *account.Statement
 	columns []Column
 	rows    [][]types.Value
 }
@@ -23,6 +27,9 @@ func (c *collected) Columns(cols []Column) error {
 }
 
 func (c *collected) Row(values []types.Value) error {
+	if err := c.acct.Hold(access.ValuesSize(values)); err != nil {
+		return err
+	}
 	c.rows = append(c.rows, values)
 	return nil
 }
@@ -35,11 +42,7 @@ func (c *collected) Row(values []types.Value) error {
 // rows in the order of ORDER BY, each row goes to out before the scan reads
 // the next. Otherwise the statement holds the rows for which WHERE holds,
 // sorts them, and then passes them to out. It counts each row that it holds
-// in the working memory of the statement. When r collects the result, each
-// row of the result is a row that the statement holds too: a row that the
-// statement holds to sort counts once, and a row that the scan gives in the
-// order counts when it goes to out. A row of a SELECT without FROM has no
-// key and no value, and counts no byte.
+// in the working memory of the statement.
 func (r *run) selectRows(p *plan.Select, out Rows) (uint64, error) {
 	if p.Scan != nil {
 		r.tx.UseTable(p.Scan.Table.Def.ID)
@@ -56,12 +59,7 @@ func (r *run) selectRows(p *plan.Select, out Rows) (uint64, error) {
 		return 0, err
 	}
 	var n uint64
-	w := &rowWindow{limit: limit, offset: offset, pass: func(row []types.Value, size int) error {
-		if r.collect {
-			if err := r.acct.Hold(size); err != nil {
-				return err
-			}
-		}
+	w := &rowWindow{limit: limit, offset: offset, pass: func(row []types.Value) error {
 		values := make([]types.Value, len(p.Items))
 		for j, x := range p.Items {
 			v, err := x.Eval(row, r.params)
@@ -76,7 +74,7 @@ func (r *run) selectRows(p *plan.Select, out Rows) (uint64, error) {
 	if p.Scan == nil {
 		ok, err := r.holds(p.Where, nil)
 		if err == nil && ok {
-			_, err = w.add(nil, 0)
+			_, err = w.add(nil)
 		}
 		return n, err
 	}
@@ -91,8 +89,8 @@ func (r *run) readRows(p *plan.Select, w *rowWindow) error {
 	if p.InOrder {
 		// The scan gives the rows in the order. It stops after the rows that
 		// the statement returns.
-		return r.scan(p.Scan, p.Where, func(row access.Row, size int) (bool, error) {
-			return w.add(row.Values, size)
+		return r.scan(p.Scan, p.Where, func(row access.Row, _ int) (bool, error) {
+			return w.add(row.Values)
 		})
 	}
 	var all []held
@@ -127,7 +125,7 @@ func (r *run) readRows(p *plan.Select, w *rowWindow) error {
 		return err
 	}
 	for _, h := range all {
-		more, err := w.add(h.row, 0)
+		more, err := w.add(h.row)
 		if err != nil || !more {
 			return err
 		}
@@ -216,19 +214,18 @@ func (r *run) count(x *bind.Expr, clause string) (int64, error) {
 
 // rowWindow passes to pass the rows after the first offset rows, and at most
 // limit of them, in the order of the calls of add. limit and offset are -1
-// when the statement does not have them. pass gets each row with its size
-// that the working memory of the statement does not count yet.
+// when the statement does not have them.
 type rowWindow struct {
 	limit, offset int64
-	pass          func(row []types.Value, size int) error
+	pass          func(row []types.Value) error
 }
 
 // full reports whether the window takes no more row.
 func (w *rowWindow) full() bool { return w.limit == 0 }
 
-// add passes row, with size, to pass when row is in the window. It reports
-// whether a later row can still be in the window.
-func (w *rowWindow) add(row []types.Value, size int) (bool, error) {
+// add passes row to pass when row is in the window. It reports whether a
+// later row can still be in the window.
+func (w *rowWindow) add(row []types.Value) (bool, error) {
 	switch {
 	case w.full():
 		return false, nil
@@ -236,7 +233,7 @@ func (w *rowWindow) add(row []types.Value, size int) (bool, error) {
 		w.offset--
 		return true, nil
 	}
-	if err := w.pass(row, size); err != nil {
+	if err := w.pass(row); err != nil {
 		return false, err
 	}
 	if w.limit > 0 {

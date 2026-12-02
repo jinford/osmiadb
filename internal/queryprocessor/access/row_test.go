@@ -276,3 +276,29 @@ func FuzzDecodeRow(f *testing.F) {
 		}
 	})
 }
+
+// The size of the values of a row of a result is the size of the fields
+// that the value of a row of a table stores for them, less the IDs of
+// their columns.
+func TestValuesSizeIsTheSizeOfTheFieldsWithoutTheirColumnIDs(t *testing.T) {
+	values := []types.Value{
+		types.Null(), types.Int64Value(0), types.Int64Value(-1), types.Int64Value(math.MaxInt64), types.Int64Value(math.MinInt64),
+		types.StringValue(""), types.StringValue("x"), types.StringValue(string(make([]byte, 300))),
+		types.BoolValue(true), types.BoolValue(false),
+	}
+	for _, v := range values {
+		kind := v.Kind()
+		if v.IsNull() {
+			kind = types.Int64
+		}
+		c := catalog.Column{ID: 300, Type: types.Type{Kind: kind, Nullable: true}}
+		field := appendField(nil, c, v)
+		id := len(binary.AppendUvarint(nil, uint64(c.ID)))
+		if got, want := ValuesSize([]types.Value{v}), len(field)-id; got != want {
+			t.Errorf("ValuesSize(%v) = %d, want %d", v, got, want)
+		}
+	}
+	if got, want := ValuesSize(values[:3]), ValuesSize(values[:1])+ValuesSize(values[1:2])+ValuesSize(values[2:3]); got != want {
+		t.Errorf("ValuesSize of three values = %d, want the sum %d", got, want)
+	}
+}
