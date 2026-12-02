@@ -30,7 +30,7 @@ const (
 	OverlapMax int64 = 160 << 20
 	// DataFileSlicesMax is the value data_file_slices_max, 8. The most slices of one data file.
 	DataFileSlicesMax int64 = 8
-	// SlicesMax is the value slices_max, 100,000. The most slices in total.
+	// SlicesMax is the value slices_max, 100,000. The most slices beyond one slice per data file.
 	SlicesMax int64 = 100000
 	// LargeValueThreshold is the value large_value_threshold, 16 KiB. The threshold of a large value.
 	LargeValueThreshold int64 = 16 << 10
