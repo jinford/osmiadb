@@ -1,0 +1,351 @@
+package harness
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
+	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/node"
+	"github.com/osmiadb/osmia/internal/queryprocessor"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+)
+
+// PurgeCost is the cost that the range deletions of PURGE TENANT add to the
+// reads of the rows of a tenant that stays, while the storage engine keeps
+// them before a rewrite. Before is the cost with one range deletion, and
+// After the cost with PurgeCostFactor times as many.
+//
+// The storage engine keeps no record of a range deletion in its files. A
+// deletion that cuts a slice of a data file in two leaves one more slice,
+// which the metric osmia_storage_extra_slices counts, and which a read
+// passes. The storage engine rewrites a data file with more than
+// DataFileSlicesMax slices. So the measure spreads the range deletions over
+// two data files.
+type PurgeCost struct {
+	Before, After PurgeCostPoint
+}
+
+// PurgeCostPoint is one measure: the range deletions that the storage engine
+// keeps, by its metric of the extra slices, and the mean time of a read by
+// primary key and of a scan of the rows of the tenant that stays.
+type PurgeCostPoint struct {
+	RangeDeletions int
+	Get, Scan      time.Duration
+}
+
+// String returns the measures and how they grew, on one line.
+func (c PurgeCost) String() string {
+	return fmt.Sprintf("range deletions before a rewrite (extra slices, at most %d for each data file): %d -> %d; read by primary key: %s -> %s (x%.2f); scan of the %d rows of a tenant that stays: %s -> %s (x%.2f)",
+		storagefixed.DataFileSlicesMax, c.Before.RangeDeletions, c.After.RangeDeletions,
+		c.Before.Get, c.After.Get, ratio(c.After.Get, c.Before.Get),
+		purgeCostSmallRows, c.Before.Scan, c.After.Scan, ratio(c.After.Scan, c.Before.Scan))
+}
+
+// ratio returns a divided by b, or 0 when b is 0.
+func ratio(a, b time.Duration) float64 {
+	if b == 0 {
+		return 0
+	}
+	return float64(a) / float64(b)
+}
+
+// PurgeCostFactor is how many times as many range deletions the second
+// measure of MeasurePurgeCost has as the first.
+const PurgeCostFactor = 10
+
+// The rows of the measure. The table t holds the tenants k00 to k10, which
+// stay, and after each of k00 to k09 a tenant with one row, k00g to k09g,
+// which PURGE TENANT removes. So each purge cuts a slice in two. The
+// tenants k00 to k05 have purgeCostLargeRows rows each, so that the data
+// file of the first DataFileSizeTarget bytes ends in k05: k00g to k04g are
+// in the first data file, and k05g to k09g in the second. Neither file gets
+// more than DataFileSlicesMax slices. The tenants k06 to k10 have
+// purgeCostSmallRows rows each. Each value has purgeCostValue random
+// letters, which the compression of the files keeps as they are.
+const (
+	purgeCostGaps      = PurgeCostFactor
+	purgeCostValue     = 4000
+	purgeCostLargeRows = 3 << 20 / purgeCostValue
+	purgeCostSmallRows = 100
+	purgeCostGets      = 2000
+	purgeCostScans     = 200
+)
+
+// purgeKept returns the name of the tenant i that stays, and purgeGap the
+// name of the tenant i, from 1, that the measure purges. The names sort as
+// k00 k00g k01 k01g ... in the order of the keys.
+func purgeKept(i int) string { return fmt.Sprintf("k%02d", i) }
+func purgeGap(i int) string  { return fmt.Sprintf("k%02dg", i-1) }
+
+// measuredTenant is the tenant whose reads the measure times, in the second
+// data file.
+var measuredTenant = purgeKept(8)
+
+// stoppedClock is a clock whose time does not move, and whose timers never
+// fire. On it, the storage engine has no range deletion that grows old, and
+// runs a step that waits for the background speed only when a write waits
+// for it.
+type stoppedClock struct{ now time.Time }
+
+func (c stoppedClock) Now() time.Time                     { return c.now }
+func (c stoppedClock) NewTimer(time.Duration) clock.Timer { return stoppedTimer{} }
+
+// stoppedTimer is a timer that never fires.
+type stoppedTimer struct{}
+
+func (stoppedTimer) C() <-chan time.Time { return nil }
+func (stoppedTimer) Stop() bool          { return true }
+
+// MeasurePurgeCost measures the cost that the range deletions of PURGE
+// TENANT add to the reads of a tenant that stays, on a node in memory. It
+// purges one tenant, measures, purges until the storage engine keeps
+// PurgeCostFactor times as many range deletions, and measures again. After
+// each purge it waits for the flush of the deletion, and the storage engine
+// then has no step to run. So what it runs is the same in each call; only
+// the times change.
+func MeasurePurgeCost(ctx context.Context) (_ PurgeCost, err error) {
+	reg, err := metrics.NewRegistry(func() uint64 { return 0 }, 0)
+	if err != nil {
+		return PurgeCost{}, err
+	}
+	n, err := node.Open(node.Options{
+		InMemory: true,
+		Clock:    stoppedClock{now: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
+		Metrics:  reg,
+		Stop:     func(_ context.Context, err error) error { return err },
+	})
+	if err != nil {
+		return PurgeCost{}, err
+	}
+	defer func() {
+		if cerr := n.Close(ctx, false); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the node: %w", cerr))
+		}
+	}()
+	p, err := n.Lead(ctx)
+	if err != nil {
+		return PurgeCost{}, err
+	}
+	m := purgeCostRun{ctx: ctx, n: n, p: p, reg: reg}
+	if err := m.fill(); err != nil {
+		return PurgeCost{}, err
+	}
+	var c PurgeCost
+	if c.Before, err = m.purgeTo(1); err != nil {
+		return PurgeCost{}, err
+	}
+	if c.After, err = m.purgeTo(PurgeCostFactor); err != nil {
+		return PurgeCost{}, err
+	}
+	return c, nil
+}
+
+// purgeCostRun is the state of MeasurePurgeCost.
+type purgeCostRun struct {
+	ctx context.Context
+	n   *node.Node
+	p   *queryprocessor.Processor
+	reg *metrics.Registry
+	// purged is the number of tenants that the run purged.
+	purged int
+}
+
+// fill creates the tables, writes the rows of t in one batch, and waits
+// until the storage engine holds them in data files apart from the keys of
+// the catalog. The catalog and the rows each go into a run of level 0 of
+// their own: one memtable holds all the rows, so its flush writes two data
+// files. Then TRUNCATE TABLE u, which removes no key, flushes no item, and
+// so lets the storage engine run the merge of level 0 at once. The merge
+// moves each data file into the base level with no rewrite. So the range of
+// the idempotency keys of a tenant, between the rows and the catalog in the
+// order of the keys, cuts no data file.
+func (m *purgeCostRun) fill() error {
+	if err := m.run("CREATE TABLE t (g STRING, k INT64, v STRING, PRIMARY KEY (k)) TENANT BY g"); err != nil {
+		return err
+	}
+	if err := m.run("CREATE TABLE u (k INT64, PRIMARY KEY (k))"); err != nil {
+		return err
+	}
+	if err := m.flush(); err != nil {
+		return err
+	}
+	r := rand.New(rand.NewPCG(7, 8))
+	var steps []queryprocessor.Step
+	insert := func(g string, rows int) {
+		for k := range rows {
+			v := make([]byte, purgeCostValue)
+			for i := range v {
+				v[i] = byte('a' + r.IntN(26))
+			}
+			steps = append(steps, queryprocessor.Step{SQL: "INSERT INTO t (g, k, v) VALUES (?, ?, ?)", Params: []types.Value{types.StringValue(g), types.Int64Value(int64(k)), types.StringValue(string(v))}})
+		}
+	}
+	for i := 0; i <= purgeCostGaps; i++ {
+		if i > 0 {
+			insert(purgeGap(i), 1)
+		}
+		rows := purgeCostLargeRows
+		if i > purgeCostGaps/2 {
+			rows = purgeCostSmallRows
+		}
+		insert(purgeKept(i), rows)
+	}
+	if _, err := m.p.ExecuteTx(m.ctx, tenant.ID{}, steps, nil); err != nil {
+		return fmt.Errorf("insert the rows: %w", err)
+	}
+	if err := m.flush(); err != nil {
+		return err
+	}
+	if err := m.run("TRUNCATE TABLE u"); err != nil {
+		return err
+	}
+	if err := m.flush(); err != nil {
+		return err
+	}
+	return m.waitMerged()
+}
+
+// run runs the statement sql in a batch with no tenant ID.
+func (m *purgeCostRun) run(sql string, params ...types.Value) error {
+	if _, err := m.p.ExecuteTx(m.ctx, tenant.ID{}, []queryprocessor.Step{{SQL: sql, Params: params}}, nil); err != nil {
+		return fmt.Errorf("%s: %w", sql, err)
+	}
+	return nil
+}
+
+// flush waits until the storage engine flushed each batch that it took.
+func (m *purgeCostRun) flush() error {
+	tables, _ := m.n.Machine().Layers()
+	if err := tables.Flush(); err != nil {
+		return fmt.Errorf("flush the table / state layer: %w", err)
+	}
+	return nil
+}
+
+// waitMerged waits until level 0 of the storage engine has no run: the
+// merge of level 0 that fill starts ended. The storage engine then has no
+// step to run.
+func (m *purgeCostRun) waitMerged() error {
+	for {
+		runs, err := m.metric("osmia_storage_level0_runs")
+		if err != nil || runs == 0 {
+			return err
+		}
+		if err := m.ctx.Err(); err != nil {
+			return fmt.Errorf("wait for the merge of level 0: %w", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// purge runs PURGE TENANT for the tenant name, and waits until the storage
+// engine flushed the deletion.
+func (m *purgeCostRun) purge(name string) error {
+	if err := m.run("PURGE TENANT ?", types.StringValue(name)); err != nil {
+		return err
+	}
+	return m.flush()
+}
+
+// purgeTo purges the next tenants until the storage engine keeps want range
+// deletions, and measures the reads.
+func (m *purgeCostRun) purgeTo(want int) (PurgeCostPoint, error) {
+	got, err := m.extraSlices()
+	for ; err == nil && got < want; got, err = m.extraSlices() {
+		if m.purged == purgeCostGaps {
+			return PurgeCostPoint{}, fmt.Errorf("after %d purges, the storage engine keeps %d range deletions, want %d", m.purged, got, want)
+		}
+		m.purged++
+		err = m.purge(purgeGap(m.purged))
+		if err != nil {
+			break
+		}
+	}
+	if err != nil {
+		return PurgeCostPoint{}, err
+	}
+	pt := PurgeCostPoint{RangeDeletions: got}
+	if pt.Get, err = m.timeGets(); err != nil {
+		return PurgeCostPoint{}, err
+	}
+	if pt.Scan, err = m.timeScans(); err != nil {
+		return PurgeCostPoint{}, err
+	}
+	return pt, nil
+}
+
+// extraSlices returns the value of the metric of the extra slices of the
+// storage engine.
+func (m *purgeCostRun) extraSlices() (int, error) {
+	return m.metric("osmia_storage_extra_slices")
+}
+
+// metric returns the value of the metric name, which has no label, from
+// the registry of the node.
+func (m *purgeCostRun) metric(name string) (int, error) {
+	rec := httptest.NewRecorder()
+	m.reg.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(m.ctx, http.MethodGet, "/metrics", nil))
+	sc := bufio.NewScanner(rec.Body)
+	for sc.Scan() {
+		if v, ok := strings.CutPrefix(sc.Text(), name+" "); ok {
+			return strconv.Atoi(v)
+		}
+	}
+	return 0, fmt.Errorf("the metrics have no %s", name)
+}
+
+// countRows counts the rows of a query.
+type countRows struct{ n int }
+
+func (c *countRows) Columns([]exec.Column) error { return nil }
+func (c *countRows) Row([]types.Value) error     { c.n++; return nil }
+
+// timeGets returns the mean time of a read by primary key of a row of the
+// tenant that the measure times.
+func (m *purgeCostRun) timeGets() (time.Duration, error) {
+	return m.time(purgeCostGets, func(i int) (string, []types.Value, int) {
+		return "SELECT v FROM t WHERE k = ?", []types.Value{types.Int64Value(int64(i % purgeCostSmallRows))}, 1
+	})
+}
+
+// timeScans returns the mean time of a scan of the rows of the tenant that
+// the measure times.
+func (m *purgeCostRun) timeScans() (time.Duration, error) {
+	return m.time(purgeCostScans, func(int) (string, []types.Value, int) {
+		return "SELECT k, v FROM t", nil, purgeCostSmallRows
+	})
+}
+
+// time runs n queries in the tenant that the measure times, and returns
+// their mean time. query returns the query i, its values, and the number
+// of its rows.
+func (m *purgeCostRun) time(n int, query func(i int) (string, []types.Value, int)) (time.Duration, error) {
+	tn, err := tenant.Parse(measuredTenant, "the tenant")
+	if err != nil {
+		return 0, err
+	}
+	start := time.Now()
+	for i := range n {
+		sql, params, want := query(i)
+		var rows countRows
+		if err := m.p.Query(m.ctx, tn, sql, params, &rows); err != nil {
+			return 0, fmt.Errorf("%s in the tenant %s: %w", sql, measuredTenant, err)
+		}
+		if rows.n != want {
+			return 0, fmt.Errorf("%s in the tenant %s returned %d rows, want %d", sql, measuredTenant, rows.n, want)
+		}
+	}
+	return time.Since(start) / time.Duration(n), nil
+}

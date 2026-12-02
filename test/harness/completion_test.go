@@ -14,7 +14,10 @@ var completionFlag = flag.Bool("completion", false, "run the completion run of t
 // -completion. It passes when the checkers find no violation, when the run
 // injects each fault as many times as the size says, when each scene of the
 // faults happens, when each scene of the load of batches on a server
-// happens, and when each scene of the storage engine happens.
+// happens, and when each scene of the storage engine happens. At the end, it
+// measures the cost that the range deletions of PURGE TENANT add to the
+// reads, and writes it on a line that starts with purgeCostLine. The cost
+// has no limit, so the test does not judge it.
 func TestCompletionRun(t *testing.T) {
 	if !*completionFlag {
 		t.Skip("the completion run runs only with the flag -completion")
@@ -39,4 +42,14 @@ func TestCompletionRun(t *testing.T) {
 	if missing := rep.Scenes.Missing(harness.EngineSceneNames); len(missing) > 0 {
 		t.Errorf("the scenes %v of the storage engine did not happen", missing)
 	}
+	cost, err := harness.MeasurePurgeCost(t.Context())
+	if err != nil {
+		t.Fatalf("measure the cost of the range deletions of PURGE TENANT: %v", err)
+	}
+	t.Logf("%s%s", purgeCostLine, cost)
 }
+
+// purgeCostLine starts the line of the output of TestCompletionRun with the
+// cost of the range deletions of PURGE TENANT. tools/milestone finds the
+// line by it.
+const purgeCostLine = "the cost of the range deletions of PURGE TENANT: "
