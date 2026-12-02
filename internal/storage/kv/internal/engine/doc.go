@@ -177,8 +177,8 @@
 //	2    a data file has a time of a range deletion       the rewrite of the
 //	     RewriteUrgentAge old or older                    one with the oldest
 //	                                                      time
-//	3    the state has more than SlicesMax slices, and a  the rewrite of the
-//	     data file has more than one                      one with the most
+//	3    the state has more than ExtraSlicesMax slices,   the rewrite of the
+//	     and a data file has more than one                one with the most
 //	                                                      slices
 //	4    a level from 1 to 5 is larger than its target    the push-down from
 //	                                                      the highest such
@@ -200,7 +200,7 @@
 //
 // Row 3 holds only when a data file has more than one slice. A rewrite of a
 // data file with one slice makes no fewer slices, so a state of more than
-// SlicesMax data files of one slice would rewrite them one after the other,
+// ExtraSlicesMax data files of one slice would rewrite them one after the other,
 // before each merge, with no end. A rewrite of a data file with more slices
 // leaves new files of one slice each, so the rewrites of row 3 end.
 //

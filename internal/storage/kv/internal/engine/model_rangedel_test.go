@@ -12,12 +12,12 @@ import (
 // rewrites: the fixed values of the model test of the flushes, with limits
 // of the slices that the deletes of ranges of a list pass. A data file with
 // two slices passes DataFileSlicesMax, and a state with nine slices passes
-// SlicesMax, so that the steps reach each row of the rewrites: the advances
+// ExtraSlicesMax, so that the steps reach each row of the rewrites: the advances
 // of the clock reach the rows of the times.
 func rewriteModelFixed() base.Fixed {
 	f := modelFixed()
 	f.DataFileSlicesMax = 1
-	f.SlicesMax = 8
+	f.ExtraSlicesMax = 8
 	return f
 }
 
@@ -27,7 +27,7 @@ func rewriteModelFixed() base.Fixed {
 func mergeRewriteModelFixed() base.Fixed {
 	f := mergeModelFixed()
 	f.DataFileSlicesMax = 1
-	f.SlicesMax = 4
+	f.ExtraSlicesMax = 4
 	return f
 }
 

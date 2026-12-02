@@ -465,7 +465,7 @@ A を選ぶ。理由は、次のとおりである。
 | 1 つの memtable の範囲の削除の数 | [決まった値](#決まった値) | 次の `Write` の前に、memtable を凍結する | `osmia_storage_write_buffer_range_deletions` |
 | レベル 0 のランの数 | [決まった値](#決まった値) | フラッシュが、レベル 0 の併合を待つ | `osmia_storage_level0_runs` |
 | 目標を超えたレベルの、超えた分 | レベル 0 のランの数の上限で抑える | レベル 0 の併合が、押し下げを待つ | `osmia_storage_merge_pending_bytes` |
-| 余分な区間の数（[範囲の削除](#範囲の削除)） | [決まった値](#決まった値) | 区間の最も多いデータファイルを、書き直す | `osmia_storage_slices`（余分な区間の数を数える） |
+| 余分な区間の数（[範囲の削除](#範囲の削除)） | [決まった値](#決まった値) | 区間の最も多いデータファイルを、書き直す | `osmia_storage_extra_slices`（余分な区間の数を数える） |
 | マニフェストの大きさ | データファイルの数と、余分な区間の数の上限と、値ファイルの数で抑える | — | `osmia_storage_manifest_bytes` |
 | ステップが書くバイト数 | [決まった値](#決まった値) | — | `osmia_storage_step_bytes_total`（`kind` は、ステップの種類） |
 | スナップショットが保持する memtable のメモリ | [決まった値](#決まった値) | 古いものから、一時の領域へ退避する | `osmia_storage_pinned_bytes`（`kind` は `memory`） |
@@ -499,7 +499,7 @@ A を選ぶ。理由は、次のとおりである。
 | `level0_merge_runs` | The number of runs of level 0 at which a merge of level 0 starts | 2 |
 | `overlap_max` | The limit of the overlap | 160 MiB |
 | `data_file_slices_max` | The most slices of one data file | 8 |
-| `slices_max` | The most slices beyond one slice per data file | 100,000 |
+| `extra_slices_max` | The most slices beyond one slice per data file | 100,000 |
 | `large_value_threshold` | The threshold of a large value | 16 KiB |
 | `value_split_min` | The least amount to split | 8 MiB |
 | `value_file_size_target` | The target of the size of a value file | 64 MiB |

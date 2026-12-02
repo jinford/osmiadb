@@ -17504,8 +17504,8 @@ text = '目標を超えたレベルの、超えた分 | レベル 0 のランの
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '04b0e3a83f79'
-text = '余分な区間の数（範囲の削除） | 決まった値 | 区間の最も多いデータファイルを、書き直す | `osmia_storage_slices`（余分な区間の数を数える）'
+hash = '036dc057d1b1'
+text = '余分な区間の数（範囲の削除） | 決まった値 | 区間の最も多いデータファイルを、書き直す | `osmia_storage_extra_slices`（余分な区間の数を数える）'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
