@@ -75,13 +75,14 @@
 //	0       8     the number of items
 //	8       8     the number of delete marks
 //	16      8     the number of value references
-//	24      8     the generation of the manifest of the step that wrote the file
-//	32      4     the number of the file in that step
-//	36      4     a, the length of the smallest key
-//	40      4     b, the length of the largest key
-//	44      4     g, the number of groups
-//	48      4     e, the length of the extension
-//	52      e     the extension, which this build skips
+//	24      8     the raw bytes of the items (base.Fixed.RawBytes)
+//	32      8     the generation of the manifest of the step that wrote the file
+//	40      4     the number of the file in that step
+//	44      4     a, the length of the smallest key
+//	48      4     b, the length of the largest key
+//	52      4     g, the number of groups
+//	56      4     e, the length of the extension
+//	60      e     the extension, which this build skips
 //	        a     the smallest key
 //	        b     the largest key
 //	        g     the groups, each: the length of its prefix (4 bytes), the
@@ -139,11 +140,64 @@
 // next item it could not pay for.
 //
 // The writer ends an index block before a handle when the block holds two
-// handles or more, and the block would then be larger than
-// DataBlockSizeTarget without the prefix that its separators share. So
-// separators that share a long prefix fill an index block, and each level of
-// the index has at most half the blocks of the level below it. The height of
-// the index grows with the logarithm of the number of data blocks.
+// handles or more, the block would then be larger than DataBlockSizeTarget
+// without the prefix that its separators share, and the block pays for its
+// last separator, which the level above holds: the separator has at most 64
+// bytes more than the bytes that the shared prefix of the separators of the
+// block saves. Else the block takes the handle. So separators that share a
+// long prefix fill an index block, a separator of a whole key goes into the
+// level above only when the block pays for it, and each level of the index
+// has at most half the blocks of the level below it. The height of the index
+// grows with the logarithm of the number of data blocks.
+//
+// # The bound of the bytes of a file
+//
+// A data file of the Writer has at most R + n*ItemOverhead + FileOverhead
+// bytes, where n is the number of its items and R the sum of their raw bytes
+// (base.Fixed.RawBytes), which the properties hold. This holds when no key
+// has more than base.MaxKeySize bytes, and when the caller ends the file
+// after the item at which Size reached DataFileSizeTarget, as a step does,
+// so that the index has at most MaxHeight levels. A step adds these bounds
+// for its new files. The parts of the file add up as follows.
+//
+//   - A data block of m items whose keys share a prefix of p bytes has
+//     block.DataFixedSize bytes, block.ItemFieldsSize bytes for each item,
+//     and the keys and the values of the items, less (m-1)*p bytes: it holds
+//     the prefix once. Its handle in a leaf index block has
+//     block.HandleFieldsSize bytes and its separator s. A data block other
+//     than the last one ends only where s has at most freeSeparator +
+//     (m-1)*p bytes. So the block and its handle have at most
+//     block.DataFixedSize + block.HandleFieldsSize + freeSeparator bytes
+//     beyond the fields and the raw bytes of its items. The separator of
+//     the last data block is the largest key: FileOverhead counts
+//     base.MaxKeySize bytes for it.
+//   - An index block of h handles whose separators share a prefix of q bytes
+//     has block.IndexFixedSize bytes and its handles, less (h-1)*q bytes. The
+//     blocks below count those handles. An index block that is not the last
+//     of its level ends only where its last separator, which its handle in
+//     the level above holds, has at most freeSeparator + (h-1)*q bytes. So
+//     the block and its own handle have at most block.IndexFixedSize +
+//     block.HandleFieldsSize + freeSeparator bytes beyond the handles that it
+//     holds. Such a block holds two handles or more, so a file has fewer of
+//     them than data blocks, and so than items. The last index block of each
+//     level has the largest key in its handle above it: FileOverhead counts
+//     block.IndexFixedSize + block.HandleFieldsSize + base.MaxKeySize bytes
+//     for each of MaxHeight levels.
+//   - The filter has FilterBitsPerKey bits for each item, and at most
+//     filterFixedSize bytes besides.
+//   - The properties have their fixed fields, which FileOverhead counts with
+//     the smallest and the largest key, and, for each group, groupFieldsSize
+//     bytes and its prefix. A group is there only for an item that holds a
+//     large value. The raw bytes of such an item count its key twice, and
+//     the prefix of the group is a prefix of that key.
+//   - The tail has TailSize bytes.
+//
+// So ItemOverhead is the sum of block.ItemFieldsSize, the bytes of the
+// filter for one item, one data block and its handle, one index block and
+// its handle, and the fields of one group. FileOverhead is the sum of the
+// tail, the fixed fields and the two keys of the properties, the fixed part
+// of the filter, the separator of the last data block, and the last index
+// block of each level.
 //
 // # Writing
 //

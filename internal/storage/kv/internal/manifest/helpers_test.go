@@ -22,7 +22,7 @@ func fileName(kind base.FileKind, tag string) base.FileName {
 
 // dataFile returns a data file whose name comes from tag.
 func dataFile(tag string, size uint64) DataFile {
-	return DataFile{Name: fileName(base.DataFile, tag), Size: size, TailChecksum: 0xa1b2c3d4, Items: 10, DeleteMarks: 2, ValueRefs: 3}
+	return DataFile{Name: fileName(base.DataFile, tag), Size: size, TailChecksum: 0xa1b2c3d4, Items: 10, DeleteMarks: 2, ValueRefs: 3, RawBytes: 3000}
 }
 
 // valueFile returns a value file with the ID, whose name comes from tag.

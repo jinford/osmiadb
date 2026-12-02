@@ -152,6 +152,9 @@ type Properties struct {
 	Deletes uint64
 	// ValueRefs is the number of value references.
 	ValueRefs uint64
+	// RawBytes is the sum of the raw bytes (base.Fixed.RawBytes) of the
+	// items.
+	RawBytes uint64
 	// Generation is the generation of the manifest of the step that wrote the
 	// file.
 	Generation uint64
@@ -168,7 +171,7 @@ type Properties struct {
 }
 
 // propsHeaderSize is the size of the fixed part of the properties block.
-const propsHeaderSize = 52
+const propsHeaderSize = 60
 
 // AppendProperties appends the body of the properties block of p to dst.
 // The version of p is in the tail, not in the block.
@@ -177,6 +180,7 @@ func AppendProperties(dst []byte, p Properties) []byte {
 	dst = le.AppendUint64(dst, p.Items)
 	dst = le.AppendUint64(dst, p.Deletes)
 	dst = le.AppendUint64(dst, p.ValueRefs)
+	dst = le.AppendUint64(dst, p.RawBytes)
 	dst = le.AppendUint64(dst, p.Generation)
 	dst = le.AppendUint32(dst, p.Number)
 	dst = le.AppendUint32(dst, uint32(len(p.Smallest)))
@@ -199,7 +203,7 @@ func AppendProperties(dst []byte, p Properties) []byte {
 func DecodeProperties(body []byte, version uint32) (Properties, error) {
 	r := reader{b: body}
 	p := Properties{Version: version}
-	p.Items, p.Deletes, p.ValueRefs, p.Generation = r.u64(), r.u64(), r.u64(), r.u64()
+	p.Items, p.Deletes, p.ValueRefs, p.RawBytes, p.Generation = r.u64(), r.u64(), r.u64(), r.u64(), r.u64()
 	p.Number = r.u32()
 	a, b, g, e := r.u32(), r.u32(), r.u32(), r.u32()
 	p.ext = r.take(uint64(e))
@@ -241,8 +245,19 @@ func DecodeProperties(body []byte, version uint32) (Properties, error) {
 		return Properties{}, corrupted("the properties of a data file of one item have a smallest key that is not its largest key")
 	case p.Items > 1 && bytes.Compare(p.Smallest, p.Largest) >= 0:
 		return Properties{}, corrupted("the properties of a data file of %d items have a smallest key that is not before the largest key", p.Items)
+	case p.RawBytes < keyBytes(p):
+		return Properties{}, corrupted("the properties of a data file count %d raw bytes, fewer than the %d bytes of its smallest and largest keys", p.RawBytes, keyBytes(p))
 	}
 	return p, nil
+}
+
+// keyBytes returns the bytes of the smallest and the largest key of p, once
+// when they are one key. The raw bytes of the items count each.
+func keyBytes(p Properties) uint64 {
+	if p.Items == 1 {
+		return uint64(len(p.Smallest))
+	}
+	return uint64(len(p.Smallest)) + uint64(len(p.Largest))
 }
 
 // reader reads the fixed-width parts of a body in order.

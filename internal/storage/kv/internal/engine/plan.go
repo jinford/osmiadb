@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/datafile"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile"
 )
 
 // Result is what a call of StepIfRoom did.
@@ -17,9 +19,12 @@ type Result struct {
 	// chose it. Kind is StepNone when there was no step.
 	Kind StepKind
 	Row  int
-	// MayWrite is the most bytes that the step may write: the bytes of its
-	// input, and OutputFileOverhead for each file that it may write.
-	MayWrite int64
+	// MayWrite is the most bytes that the step may write: the raw bytes of
+	// the items of its input, a fixed amount for each item, and a fixed
+	// amount for each file that it may write. Raw and Items are the raw
+	// bytes and the number of the items of the input.
+	MayWrite   int64
+	Raw, Items uint64
 	// NoRoom is true when the disk had less free space than MayWrite, so the
 	// step did not run.
 	NoRoom bool
@@ -65,15 +70,37 @@ func (e *Engine) room(need int64) (bool, error) {
 	return !ok || avail >= uint64(max(need, 0)), nil
 }
 
-// mayWrite returns the most bytes that the step st on the state cur may
-// write, with the frozen memtable f: the bytes of its input, and
-// OutputFileOverhead for each file that it may write. The input of a flush
-// is the memory of its memtable, of a merge the data files that it
-// rewrites, and of a rewrite its file.
-func (e *Engine) mayWrite(cur *manifest.State, st step, f *mem) int64 {
+// boundInput is what the bound of a step counts of its input: the raw bytes
+// of its items (base.Fixed.RawBytes), and the number of its items.
+type boundInput struct {
+	raw, items uint64
+}
+
+// plus returns the sum of a and b.
+func (a boundInput) plus(b boundInput) boundInput {
+	return boundInput{raw: addSat(a.raw, b.raw), items: addSat(a.items, b.items)}
+}
+
+// dataInput returns the input of the data file f, from the manifest.
+func dataInput(f manifest.DataFile) boundInput { return boundInput{raw: f.RawBytes, items: f.Items} }
+
+// valueInput returns the input of the value file f, from the manifest: its
+// values, and twice its size less the bytes of its values as their raw
+// bytes. Each value of the file has its record and its key in the file, and
+// its raw bytes count the record and the key twice. So the keys have at
+// most the size less the bytes of the values, and the raw bytes have at most
+// the size and the keys once more.
+func valueInput(f manifest.ValueFile) boundInput {
+	return boundInput{raw: addSat(f.Size, f.Size-min(f.ValueBytes, f.Size)), items: f.Values}
+}
+
+// inputOf returns the input of the step st on the state cur, with the frozen
+// memtable f, and the cuts of its output: a flush reads the writes of its
+// memtable, a merge the data files that it rewrites, and a rewrite its file.
+func (e *Engine) inputOf(cur *manifest.State, st step, f *mem) (boundInput, int) {
 	switch st.kind {
 	case StepFlush:
-		return e.bound(uint64(max(f.m.Size(), 0)), 0)
+		return boundInput{raw: f.m.RawBytes(), items: f.m.Writes()}, 0
 	case StepMergeLevel0, StepPushDown:
 		var p *mergePlan
 		if st.kind == StepMergeLevel0 {
@@ -81,61 +108,98 @@ func (e *Engine) mayWrite(cur *manifest.State, st step, f *mem) int64 {
 		} else {
 			p = e.planPushDown(cur, st.level)
 		}
-		var in uint64
+		var in boundInput
 		var ss []base.Slice
 		inputs := map[base.FileName]bool{}
 		for i := range p.sources {
 			for _, x := range p.sources[i].inputs {
 				inputs[x.file.Name] = true
 				if !x.moved {
-					in += x.file.Size
+					in = in.plus(dataInput(x.file))
 					ss = append(ss, x.slices...)
 				}
 			}
 		}
-		return e.bound(in, cutsIn(cur, p.to, spanOf(ss), inputs))
+		return in, cutsIn(cur, p.to, spanOf(ss), inputs)
 	case StepRewrite:
 		if at, r, ok := findFile(cur, st.file); ok {
 			in := filesOf(r, func(n base.FileName) bool { return n == st.file })[0]
-			return e.rewriteBound(cur, at, r, in)
+			return dataInput(in.file), rewriteCuts(cur, at, r, in)
 		}
 	case StepRewriteValue:
 		if vf, ok := cur.ValueFile(st.value); ok {
-			return e.bound(vf.Size, 0)
+			return valueInput(vf), 0
 		}
 	case StepNone:
 	}
-	return e.bound(0, 0)
+	return boundInput{}, 0
 }
 
-// rewriteBound returns the most bytes that the rewrite of the data file in,
-// at the place at in the run r of cur, may write.
-func (e *Engine) rewriteBound(cur *manifest.State, at place, r *manifest.Run, in *input) int64 {
+// rewriteCuts returns the cuts of the rewrite of the data file in, at the
+// place at in the run r of cur.
+func rewriteCuts(cur *manifest.State, at place, r *manifest.Run, in *input) int {
 	span := spanOf(in.slices)
 	cuts := len(slicesIn(r, span)) - len(in.slices)
 	if at.level > 0 {
 		cuts += len(overlapping(runOf(cur, at.level+1), []base.Slice{{Range: span}}))
 	}
-	return e.bound(in.file.Size, cuts)
+	return cuts
 }
 
-// bound returns the bytes of the input in, and OutputFileOverhead for each
-// file that a step with the input may write. A step starts a new data file at
-// DataFileSizeTarget, and at each of the cuts: a slice of the destination
-// that lies in the range of the input and is not an input, and a data file
-// of the level after the destination that overlaps that range. It starts a
-// new value file at ValueFileSizeTarget, and for each group of at least
-// ValueSplitMin bytes. The last data file and the last value file can be
-// short.
-func (e *Engine) bound(in uint64, cuts int) int64 {
-	per := func(target int64) uint64 { return in / uint64(max(target, 1)) }
-	files := per(e.fixed.DataFileSizeTarget) + per(e.fixed.ValueFileSizeTarget) + per(e.fixed.ValueSplitMin) + uint64(max(cuts, 0)) + 2
-	overhead := uint64(max(e.fixed.OutputFileOverhead, 0))
+// itemOverhead returns the most bytes beyond its raw bytes that a step
+// writes for one item of its input: what a data file holds for an item
+// (datafile.ItemOverhead), and, when the step moves its large value into a
+// value file, the reference in the data file in place of the value and the
+// entry of the value in the table of the value file. The raw bytes of the
+// large value count its record and its key in the value file.
+func (e *Engine) itemOverhead() uint64 {
+	return uint64(max(datafile.ItemOverhead(e.fixed), 0)) + base.ValueRefSize + valuefile.ValueOverhead
+}
+
+// fileOverhead returns the most bytes that one new file of a step holds
+// beyond its items: datafile.FileOverhead, which is more than
+// valuefile.FileOverhead.
+func (e *Engine) fileOverhead() uint64 {
 	if noFileOverhead {
-		overhead = 0
+		return 0
 	}
-	total := addSat(in, mulSat(files, overhead))
-	return int64(min(total, math.MaxInt64))
+	return max(uint64(max(datafile.FileOverhead(e.fixed), 0)), valuefile.FileOverhead)
+}
+
+// filesMax returns the most files that a step with the input in and the
+// cuts may write. A step starts a new data file after the item at which the
+// file reached DataFileSizeTarget, and at each of the cuts: a slice of the
+// destination that lies in the range of the input and is not an input, and
+// a data file of the level after the destination that overlaps that range.
+// The Size of a data file is at most the bound of its items so far
+// (datafile.FileOverhead and datafile.ItemOverhead), so a file that ends at
+// the target has a share of the raw bytes and of the item overheads of the
+// input of at least DataFileSizeTarget less the overhead of a file. A data
+// file holds one item at least. A step starts a new value file after the
+// value at which the file reached ValueFileSizeTarget, and for each group
+// that it moves into value files, which has ValueSplitMin raw bytes or more.
+func (e *Engine) filesMax(in boundInput, cuts int) uint64 {
+	budget := addSat(in.raw, mulSat(in.items, e.itemOverhead()))
+	sized := in.items
+	if target, cf := uint64(max(e.fixed.DataFileSizeTarget, 0)), e.fileOverhead(); target > cf {
+		sized = min(sized, budget/(target-cf))
+	}
+	per := func(target int64) uint64 { return in.raw / uint64(max(target, 1)) }
+	values := min(in.items, addSat(per(e.fixed.ValueFileSizeTarget), per(e.fixed.ValueSplitMin))+1)
+	return addSat(addSat(sized, uint64(max(cuts, 0))+1), values)
+}
+
+// boundFor returns the bound of the bytes of a step with the input in that
+// writes files new files: the raw bytes of the input, itemOverhead for each
+// of its items, and fileOverhead for each new file.
+func (e *Engine) boundFor(in boundInput, files uint64) uint64 {
+	return addSat(addSat(in.raw, mulSat(in.items, e.itemOverhead())), mulSat(files, e.fileOverhead()))
+}
+
+// bound returns the most bytes that a step with the input in and the cuts
+// may write: boundFor the most files that it may write.
+func (e *Engine) bound(in boundInput, cuts int) int64 {
+	return int64(min(e.boundFor(in, e.filesMax(in, cuts)), math.MaxInt64))
 }
 
 // addSat returns a + b, or the largest uint64 when the sum is larger.
@@ -207,31 +271,37 @@ func cutsIn(s *manifest.State, level int, span base.Range, inputs map[base.FileN
 	return n
 }
 
-// StepBytesMax returns the most bytes that a step may write on the levels of
-// the current state. It is the largest of these bounds:
+// StepBytesMax returns the most bytes that a step may write on the current
+// state. It is the largest of these bounds, each as a step counts its own
+// bound before it starts:
 //
-//   - the merge of level 0: StepBytesWorst, which counts Level0RunsMax runs
-//     of a memtable and a batch each, and BaseSize for the base level, with
-//     the target of the base level in place of BaseSize when the target is
-//     larger, and the cuts of the whole range of the keys;
+//   - the flush of the frozen memtable and of the active memtable, with the
+//     writes that they hold;
+//   - the merge of level 0: all the runs of level 0 and all the data files of
+//     the base level, with the cuts of the whole range of the keys;
 //   - the push-down of each data file of the levels 1 to 5, with the data
 //     files of the next level that it overlaps;
-//   - the rewrite of each data file and of each value file;
+//   - the rewrite of each data file and of each value file.
 //
-// each with OutputFileOverhead for each file that the step may write, as
-// mayWrite counts them. The target of the base level is larger than
-// BaseSize when level 6 holds more than BaseSize × LevelMultiplier^5 bytes.
 // The threshold of the free space at which the owner refuses writes holds
-// this amount, and a flush apart.
+// this amount. The amount changes with the state and with the writes, so
+// the owner reads it again after them.
 func (e *Engine) StepBytesMax() int64 {
 	e.mu.Lock()
-	cur := e.state
+	cur, active, frozen := e.state, e.active, e.frozen
 	e.mu.Unlock()
 	b := e.boundsOf(cur)
-	return max(b.level0, b.pushDown, b.rewrite)
+	most := max(b.level0, b.pushDown, b.rewrite)
+	for _, m := range []*mem{active, frozen} {
+		if m != nil {
+			most = max(most, e.bound(boundInput{raw: m.m.RawBytes(), items: m.m.Writes()}, 0))
+		}
+	}
+	return most
 }
 
-// stepBounds are the bounds of StepBytesMax, by the kinds of the steps.
+// stepBounds are the bounds of StepBytesMax on the levels of a state, by
+// the kinds of the steps.
 type stepBounds struct {
 	level0, pushDown, rewrite int64
 }
@@ -240,13 +310,15 @@ type stepBounds struct {
 // as StepBytesMax says.
 func (e *Engine) boundsOf(cur *manifest.State) stepBounds {
 	t := targetsOf(cur, &e.fixed)
-	baseTarget := t.size[t.base]
-	if t.base == manifest.NumLevels-1 || thresholdIgnoresTarget {
-		baseTarget = 0
+	var level0 boundInput
+	for _, f := range filesAt(cur, 0) {
+		level0 = level0.plus(dataInput(f))
 	}
-	worst := uint64(max(e.fixed.StepBytesWorst, 0))
-	baseSize := uint64(max(e.fixed.BaseSize, 0))
-	level0 := addSat(worst-min(worst, baseSize), max(baseSize, baseTarget))
+	if t.base > 0 && !thresholdWithoutBase {
+		for _, f := range filesAt(cur, t.base) {
+			level0 = level0.plus(dataInput(f))
+		}
+	}
 	b := stepBounds{level0: e.bound(level0, cutsIn(cur, t.base, base.Range{Upper: base.NoUpper()}, nil))}
 	var below map[base.FileName]*input
 	for level := manifest.NumLevels - 1; level >= 0; level-- {
@@ -254,25 +326,25 @@ func (e *Engine) boundsOf(cur *manifest.State) stepBounds {
 		for i, r := range cur.Runs(level) {
 			for _, in := range filesOf(r, func(base.FileName) bool { return true }) {
 				here[in.file.Name] = in
-				b.rewrite = max(b.rewrite, e.rewriteBound(cur, place{level: level, run: i}, r, in))
+				b.rewrite = max(b.rewrite, e.bound(dataInput(in.file), rewriteCuts(cur, place{level: level, run: i}, r, in)))
 				if level == 0 || level == manifest.NumLevels-1 {
 					continue
 				}
 				names := overlapping(runOf(cur, level+1), in.slices)
-				size := in.file.Size
+				sum := dataInput(in.file)
 				ss := slices.Clone(in.slices)
 				for name := range names {
-					size += below[name].file.Size
+					sum = sum.plus(dataInput(below[name].file))
 					ss = append(ss, below[name].slices...)
 				}
 				names[in.file.Name] = true
-				b.pushDown = max(b.pushDown, e.bound(size, cutsIn(cur, level+1, spanOf(ss), names)))
+				b.pushDown = max(b.pushDown, e.bound(sum, cutsIn(cur, level+1, spanOf(ss), names)))
 			}
 		}
 		below = here
 	}
 	for _, f := range cur.ValueFiles() {
-		b.rewrite = max(b.rewrite, e.bound(f.Size, 0))
+		b.rewrite = max(b.rewrite, e.bound(valueInput(f), 0))
 	}
 	return b
 }

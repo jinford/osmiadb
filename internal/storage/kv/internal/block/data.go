@@ -11,6 +11,25 @@ import (
 // dataHeaderSize is the size of the fixed part of the header of a data block.
 const dataHeaderSize = 20
 
+// The sizes of the parts of a block that do not depend on its keys and its
+// values.
+const (
+	// DataFixedSize is the size of a physical data block with no item: the
+	// compression method and the header.
+	DataFixedSize = 1 + dataHeaderSize
+	// ItemFieldsSize is the size of the fixed-width fields of one item of a
+	// data block: its kind, the head of its suffix, the end of its suffix,
+	// and the end of its value.
+	ItemFieldsSize = 1 + headSize + 4 + 4
+	// IndexFixedSize is the size of a physical index block with no handle:
+	// the compression method and the header.
+	IndexFixedSize = 1 + indexHeaderSize
+	// HandleFieldsSize is the size of the fixed-width fields of one handle
+	// of an index block: the head of its suffix, the end of its suffix, and
+	// the offset, the size, and the checksum of the child.
+	HandleFieldsSize = headSize + 4 + 8 + 4 + 4
+)
+
 // Data is a decoded data block. It points into the body that DecodeData
 // read.
 type Data struct {

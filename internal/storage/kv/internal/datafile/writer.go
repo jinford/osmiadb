@@ -62,6 +62,10 @@ type Writer struct {
 
 	data    block.DataBuilder
 	lastKey []byte
+	// noBlockGuard and noIndexGuard leave out, as deliberate defects of a
+	// test, the rule that a data block, or an index block, ends only after
+	// a separator that it pays for.
+	noBlockGuard, noIndexGuard bool
 	// levels are the index blocks that are not written, from the leaves up.
 	levels []indexLevel
 	hashes []uint64
@@ -166,6 +170,11 @@ func (w *Writer) Add(it base.Item) error {
 			w.groups[string(it.Key[:group])] += uint64(len(it.Value))
 		}
 	}
+	valueLen := len(it.Value)
+	if it.Kind == base.KindValueRef {
+		valueLen = base.ValueRefSize
+	}
+	w.props.RawBytes += w.opts.Fixed.RawBytes(len(it.Key), it.Kind, valueLen)
 	if w.props.Items == 0 {
 		w.props.Smallest = slices.Clone(it.Key)
 	}
@@ -248,7 +257,7 @@ func (w *Writer) cut(next []byte) (int, []byte) {
 			after = w.data.Key(n)
 		}
 		sep := separator(w.data.Key(n-1), after)
-		if len(sep) <= freeSeparator+(n-1)*w.data.PrefixLen(n) {
+		if w.noBlockGuard || len(sep) <= freeSeparator+(n-1)*w.data.PrefixLen(n) {
 			return n, slices.Clone(sep)
 		}
 	}
@@ -285,13 +294,16 @@ func separator(last, next []byte) []byte {
 
 // addHandle adds the handle of a child with the separator sep to the index
 // block of the level. Before that, it writes the block when the block holds
-// two handles or more, and the bytes of the block after the prefix that its
-// separators share would be more than DataBlockSizeTarget with sep.
+// two handles or more, the bytes of the block after the prefix that its
+// separators share would be more than DataBlockSizeTarget with sep, and the
+// block may end: its last separator, which its parent holds, has at most
+// freeSeparator bytes more than the bytes that the shared prefix saves.
 func (w *Writer) addHandle(level int, sep []byte, h block.Handle) error {
 	if level == len(w.levels) {
 		w.levels = append(w.levels, indexLevel{})
 	}
-	if l := &w.levels[level]; l.b.Len() >= 2 && int64(l.b.SizeAfterPrefixWith(sep)) > w.opts.Fixed.DataBlockSizeTarget {
+	if l := &w.levels[level]; l.b.Len() >= 2 && int64(l.b.SizeAfterPrefixWith(sep)) > w.opts.Fixed.DataBlockSizeTarget &&
+		(w.noIndexGuard || len(l.lastSep) <= freeSeparator+(l.b.Len()-1)*l.b.PrefixLen()) {
 		if err := w.finishIndex(level); err != nil {
 			return err
 		}

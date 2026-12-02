@@ -109,6 +109,12 @@ func (b *IndexBuilder) Size() int {
 	return 1 + indexHeaderSize + (headSize+20)*b.Len() + len(b.keys.keys)
 }
 
+// PrefixLen returns the length of the prefix that the separators of the
+// builder share, which an index block of them holds once: the whole
+// separator when there is one, and the longest prefix of the first and the
+// last separator when there are more. The builder must hold a handle.
+func (b *IndexBuilder) PrefixLen() int { return b.keys.prefixLen(b.Len()) }
+
 // SizeAfterPrefixWith returns the size of the physical block of the handles
 // that the builder holds and one more handle with the separator sep, without
 // the prefix that the separators share, which the block holds once. The

@@ -483,7 +483,8 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 	if st.kind == StepNone {
 		return Result{}, nil
 	}
-	r := Result{Kind: st.kind, Row: st.row, MayWrite: e.mayWrite(cur, st, f)}
+	in, cuts := e.inputOf(cur, st, f)
+	r := Result{Kind: st.kind, Row: st.row, MayWrite: e.bound(in, cuts), Raw: in.raw, Items: in.items}
 	if checkRoom {
 		ok, err := e.room(r.MayWrite)
 		if err != nil {

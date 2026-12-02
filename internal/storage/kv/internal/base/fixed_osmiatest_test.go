@@ -25,9 +25,6 @@ func TestTheSmallThresholdsKeepTheRatiosOfTheValues(t *testing.T) {
 	if f.DataBlockSizeTarget >= f.DataFileSizeTarget || f.LargeValueThreshold >= f.ValueSplitMin || f.ValueSplitMin >= f.MemtableSize || f.ValueChunkSize >= f.ValueFileSizeTarget {
 		t.Errorf("the small values %+v do not keep their order", f)
 	}
-	if f.StepBytesWorst != storagefixed.StepBytesWorst {
-		t.Errorf("the small worst case of the bytes of a step is %d, want %d", f.StepBytesWorst, storagefixed.StepBytesWorst)
-	}
 	testport.SetSmallThresholds(false)
 	if got := LoadFixed(NoMemoryLimit); got.MemtableSize != storagefixed.MemtableSize {
 		t.Errorf("LoadFixed after the small thresholds went off = %+v", got)

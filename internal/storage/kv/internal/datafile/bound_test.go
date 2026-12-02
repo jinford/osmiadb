@@ -11,23 +11,12 @@ import (
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
+	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // maxKey is the largest key that the Table / State layer writes.
 const maxKey = 4 << 10
-
-// nodeBytes is the least memory of a memtable for one item besides its key
-// and its value: a node of the skip list with one link.
-const nodeBytes = 48
-
-// leastMemory returns the least memory of a memtable that holds the items.
-func leastMemory(items []base.Item) int64 {
-	n := int64(0)
-	for _, it := range items {
-		n += nodeBytes + int64(len(it.Key)+len(it.Value))
-	}
-	return n
-}
 
 // longKey returns a key of maxKey bytes: head, then the byte 'p', and then
 // tail.
@@ -82,52 +71,156 @@ func releaseOptions() Options {
 	return Options{Version: FormatVersion1, Fixed: base.LoadFixed(base.NoMemoryLimit), Group: firstByte, Generation: 1}
 }
 
-// TestAFileOfLongSharedPrefixesHoldsTheBoundOfAFlush writes each case into
-// one data file, as a flush does. The file has at most the least memory of a
-// memtable that holds the items, and OutputFileOverhead (SE-11). With a
-// separator of up to a whole key for each key, the file had about 1.5 or 2
-// times that memory.
-func TestAFileOfLongSharedPrefixesHoldsTheBoundOfAFlush(t *testing.T) {
-	opts := releaseOptions()
-	for _, c := range longPrefixCases() {
-		w := write(t, c.items, opts)
-		limit := leastMemory(c.items) + opts.Fixed.OutputFileOverhead
-		if size := int64(len(w.bytes)); size > limit {
-			t.Errorf("with %s, a data file of %d items has %d bytes, more than the least memory of a memtable of them and OutputFileOverhead, %d", c.name, len(c.items), size, limit)
+// runKeys returns runs of keys whose neighbours share prefixes of p bytes,
+// with n keys in each run, and one short key before each run, which shares
+// little with it: the case where a merge loses the prefix that the blocks of
+// a run share, when the short keys come from another file.
+func runKeys(p, n int) (runs, shorts []base.Item) {
+	for j := range 30 {
+		head := []byte{'q', byte(j >> 8), byte(j)}
+		shorts = append(shorts, base.Item{Key: slices.Clone(head), Kind: base.KindValue, Value: []byte{}})
+		q := append(slices.Clone(head), bytes.Repeat([]byte{'z'}, p)...)
+		for i := range n {
+			runs = append(runs, base.Item{Key: append(slices.Clone(q), byte(i>>8), byte(i)), Kind: base.KindValue, Value: []byte{}})
 		}
-		checkFile(t, w, c.items, opts.Fixed.DataBlockSizeTarget)
+	}
+	return runs, shorts
+}
+
+// upperLevelKeys returns a short key, and then groups of three keys of
+// almost maxKey bytes that share all but their last byte, while the groups
+// differ in their first bytes. The first two keys of a group fill a data
+// block, which ends at a separator of a whole key, and the next separator is
+// short. Two handles fill an index block when one of them has a separator
+// of a whole key. An index block that ended after each such long separator
+// would put all of them into the level above.
+func upperLevelKeys() []base.Item {
+	out := []base.Item{{Key: []byte("a"), Kind: base.KindValue, Value: []byte{}}}
+	for j := range 200 {
+		q := append([]byte{'b', byte(j >> 8), byte(j)}, bytes.Repeat([]byte{'z'}, 4040)...)
+		for i := range 3 {
+			out = append(out, base.Item{Key: append(slices.Clone(q), byte('1'+i)), Kind: base.KindValue, Value: []byte{}})
+		}
+	}
+	return out
+}
+
+// mergedItems returns the items of a and b in the order of their keys.
+func mergedItems(a, b []base.Item) []base.Item {
+	return sortedUnique(append(slices.Clone(a), b...))
+}
+
+// boundCases returns the cases of the bound of a file: the keys of the
+// issue, the runs that a merge breaks, the upper levels of the index, keys
+// of 4 KiB that differ early, items that are alone in their blocks, values
+// in value files, and large values of many groups.
+func boundCases() []longPrefixCase {
+	out := longPrefixCases()
+	for _, c := range []struct{ p, n int }{{700, 5}, {200, 10}, {1000, 20}} {
+		runs, shorts := runKeys(c.p, c.n)
+		out = append(out, longPrefixCase{fmt.Sprintf("runs of %d keys that share %d bytes, after short keys", c.n, c.p), mergedItems(runs, shorts)})
+	}
+	out = append(out, longPrefixCase{"groups of three keys of 4 KiB, after a short key", upperLevelKeys()})
+	var early, alone, refs, groups []base.Item
+	for i := range 500 {
+		early = append(early, base.Item{Key: append(fmt.Appendf(nil, "%05d", i), bytes.Repeat([]byte{'y'}, maxKey-5)...), Kind: base.KindValue, Value: []byte{}})
+		alone = append(alone, base.Item{Key: fmt.Appendf(nil, "k%09d", i), Kind: base.KindValue, Value: bytes.Repeat([]byte{'v'}, 2040)})
+		refs = append(refs, base.Item{Key: fmt.Appendf(nil, "r%09d", i), Kind: base.KindValueRef, Ref: base.ValueRef{File: 1, Ordinal: uint32(i), Size: 1 << 20}})
+		groups = append(groups, base.Item{Key: fmt.Appendf(nil, "%c%09d", 'A'+i%50, i), Kind: base.KindValue, Value: bytes.Repeat([]byte{'v'}, 16<<10)})
+	}
+	return append(out,
+		longPrefixCase{"keys of 4 KiB that differ early", early},
+		longPrefixCase{"10-byte keys alone in their blocks", alone},
+		longPrefixCase{"value references", refs},
+		longPrefixCase{"large values of 50 groups", sortedUnique(groups)},
+	)
+}
+
+// fileBound returns the bound of the bytes of a data file that the writer
+// reported in res, with the fixed values f.
+func fileBound(f base.Fixed, res Result) int64 {
+	return int64(res.Properties.RawBytes) + int64(res.Properties.Items)*ItemOverhead(f) + FileOverhead(f)
+}
+
+// rawBytes returns the sum of the raw bytes of the items.
+func rawBytes(f base.Fixed, items []base.Item) uint64 {
+	n := uint64(0)
+	for _, it := range items {
+		valueLen := len(it.Value)
+		if it.Kind == base.KindValueRef {
+			valueLen = base.ValueRefSize
+		}
+		n += f.RawBytes(len(it.Key), it.Kind, valueLen)
+	}
+	return n
+}
+
+// TestAFileHoldsItsBound writes each case into one data file, with the fixed
+// values of the release build, and with small blocks. The file has at most
+// the raw bytes of its items, ItemOverhead for each item, and FileOverhead.
+// Its properties count the raw bytes of its items.
+func TestAFileHoldsItsBound(t *testing.T) {
+	small := releaseOptions()
+	small.Fixed.DataBlockSizeTarget = 512
+	for _, opts := range []Options{releaseOptions(), small} {
+		for _, c := range boundCases() {
+			w := write(t, c.items, opts)
+			if got, want := w.res.Properties.RawBytes, rawBytes(opts.Fixed, c.items); got != want {
+				t.Errorf("with %s, the properties count %d raw bytes, want %d", c.name, got, want)
+			}
+			if size, limit := int64(len(w.bytes)), fileBound(opts.Fixed, w.res); size > limit {
+				t.Errorf("with %s and blocks of %d bytes, a data file of %d items has %d bytes, more than its bound %d", c.name, opts.Fixed.DataBlockSizeTarget, len(c.items), size, limit)
+			}
+			checkFile(t, w, c.items)
+		}
 	}
 }
 
-// TestAMergeOfLongSharedPrefixesHoldsTheBound splits the items of each case
-// into two files, the even items and the odd items, as two runs of a level,
-// and writes all the items into one file, as a merge does. The merged file
-// has at most the bytes of the two files and OutputFileOverhead (SE-11). In
-// each of the two files, the pairs differ in their first bytes, so their
-// separators are short; in the merged file, the two keys of a pair are
-// neighbours.
-func TestAMergeOfLongSharedPrefixesHoldsTheBound(t *testing.T) {
+// TestTheBoundOfAFileFindsAWriterWithoutAGuard leaves out, as a deliberate
+// defect, the rule that a data block ends only after a separator that it
+// pays for, and then the same rule of an index block. Each defect makes a
+// case of TestAFileHoldsItsBound break the bound: the pairs of keys of 4 KiB
+// get a separator of a whole key for each pair, and the groups of three keys
+// put a separator of a whole key into the level above for each group.
+func TestTheBoundOfAFileFindsAWriterWithoutAGuard(t *testing.T) {
 	opts := releaseOptions()
-	for _, c := range longPrefixCases() {
-		var even, odd []base.Item
-		for i, it := range c.items {
-			if i%2 == 0 {
-				even = append(even, it)
-			} else {
-				odd = append(odd, it)
+	var pairs []base.Item
+	for i := range 1000 {
+		pairs = append(pairs, base.Item{Key: longKey([]byte{byte(i >> 9), byte(i >> 1)}, []byte{byte(i & 1)}), Kind: base.KindValue, Value: []byte{}})
+	}
+	for _, c := range []struct {
+		name   string
+		items  []base.Item
+		defect func(w *Writer)
+	}{
+		{"no rule for the separator of a data block", pairs, func(w *Writer) { w.noBlockGuard = true }},
+		{"no rule for the separator of an index block", upperLevelKeys(), func(w *Writer) { w.noIndexGuard = true }},
+	} {
+		w, err := Create(disk.New(vfs.NewMem(), nil), "f", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.defect(w)
+		for _, it := range c.items {
+			if err := w.Add(it); err != nil {
+				t.Fatal(err)
 			}
 		}
-		in := int64(len(write(t, even, opts).bytes) + len(write(t, odd, opts).bytes))
-		w := write(t, c.items, opts)
-		if size, limit := int64(len(w.bytes)), in+opts.Fixed.OutputFileOverhead; size > limit {
-			t.Errorf("with %s, the merge of two files of %d bytes has %d bytes, more than %d", c.name, in, size, limit)
+		res, err := w.Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if limit := fileBound(opts.Fixed, res); res.Size <= limit {
+			t.Errorf("with %s, the file has %d bytes, within its bound %d", c.name, res.Size, limit)
+		} else {
+			t.Logf("with %s, the file has %d bytes, more than its bound %d", c.name, res.Size, limit)
 		}
 	}
 }
 
 // checkFile opens the file w, checks its reads against items, and checks its
 // cuts.
-func checkFile(t *testing.T, w written, items []base.Item, target int64) {
+func checkFile(t *testing.T, w written, items []base.Item) {
 	t.Helper()
 	r := mustOpen(t, w)
 	for _, check := range readChecks(items, rand.New(rand.NewPCG(5, 5))) {
@@ -135,7 +228,7 @@ func checkFile(t *testing.T, w written, items []base.Item, target int64) {
 			t.Fatal(err)
 		}
 	}
-	if err := checkCuts(r, target); err != nil {
+	if err := checkCuts(r); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -155,24 +248,27 @@ func prefixLen(first, last []byte, n int) int {
 }
 
 // checkCuts returns an error unless the blocks of r end as the writer ends
-// them. Each data block but the last pays for its separator: the separator
-// has at most freeSeparator bytes more than the bytes that the shared prefix
-// of the block saves. Each index block of three handles or more has at most
-// target bytes after the prefix that its separators share.
-func checkCuts(r *Reader, target int64) error {
-	type dataBlock struct {
+// them: each data block but the last, and each index block but the last of
+// its level, pays for its separator. The separator has at most
+// freeSeparator bytes more than the bytes that the prefix of the block
+// saves. The separator of an index block is its last separator, which the
+// level above holds. Each index block holds two handles or more, but the
+// last of its level.
+func checkCuts(r *Reader) error {
+	type cut struct {
 		sep     []byte
 		n, save int
 	}
-	var blocks []dataBlock
+	// levels[0] are the data blocks, and levels[i] the index blocks i
+	// levels above them, each in the order of the keys.
+	levels := make([][]cut, r.tail.Height+1)
 	var errs []error
-	var walk func(x block.Index, size uint32, level uint32)
-	walk = func(x block.Index, size uint32, level uint32) {
+	var walk func(x block.Index, level uint32, sep []byte)
+	walk = func(x block.Index, level uint32, sep []byte) {
 		n := x.Len()
 		first, last := x.AppendSeparator(nil, 0), x.AppendSeparator(nil, n-1)
-		if after := int64(size) - int64(prefixLen(first, last, n)); n >= 3 && after > target {
-			errs = append(errs, fmt.Errorf("an index block of %d handles at the level %d has %d bytes after its prefix, more than the target %d", n, level, after, target))
-		}
+		height := int(r.tail.Height - level + 1)
+		levels[height] = append(levels[height], cut{sep: sep, n: n, save: (n - 1) * prefixLen(first, last, n)})
 		for i := range n {
 			h := x.Handle(i)
 			blk, err := r.read(h, uint64(r.f.Size()))
@@ -188,47 +284,57 @@ func checkCuts(r *Reader, target int64) error {
 				}
 				k := d.Len()
 				p := prefixLen(d.AppendKey(nil, 0), d.AppendKey(nil, k-1), k)
-				blocks = append(blocks, dataBlock{sep: x.AppendSeparator(nil, i), n: k, save: (k - 1) * p})
+				levels[0] = append(levels[0], cut{sep: x.AppendSeparator(nil, i), n: k, save: (k - 1) * p})
 			} else {
 				child, err := block.DecodeIndex(blk.Bytes())
 				if err != nil {
 					errs = append(errs, err)
 					return
 				}
-				walk(child, h.Size, level+1)
+				walk(child, level+1, x.AppendSeparator(nil, i))
 			}
 			blk.Release()
 		}
 	}
-	walk(r.root, r.tail.Root.Size, 1)
-	for i, b := range blocks[:len(blocks)-1] {
-		if len(b.sep) > freeSeparator+b.save {
-			errs = append(errs, fmt.Errorf("the data block %d of %d items ends at a separator of %d bytes, and its prefix saves %d bytes", i, b.n, len(b.sep), b.save))
+	walk(r.root, 1, nil)
+	for height, blocks := range levels {
+		what := "data block"
+		if height > 0 {
+			what = fmt.Sprintf("index block %d levels above the data", height)
+		}
+		for i, b := range blocks[:len(blocks)-1] {
+			if len(b.sep) > freeSeparator+b.save {
+				errs = append(errs, fmt.Errorf("the %s %d of %d entries ends at a separator of %d bytes, and its prefix saves %d bytes", what, i, b.n, len(b.sep), b.save))
+			}
+			if height > 0 && b.n < 2 {
+				errs = append(errs, fmt.Errorf("the %s %d holds %d handle, and it is not the last of its level", what, i, b.n))
+			}
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// TestTheCheckOfTheCutsFindsALongSeparatorAndAFullIndexBlock assembles two
-// files by hand. In the first, each key of a pair is alone in its block, so
-// the block of the first key ends at a separator of a whole key. In the
-// second, an index block of three handles has more than the target after its
-// prefix. The check of the cuts reports each.
-func TestTheCheckOfTheCutsFindsALongSeparatorAndAFullIndexBlock(t *testing.T) {
+// TestTheCheckOfTheCutsFindsALongSeparator assembles two files by hand. In
+// the first, each key of a pair is alone in its block, so the block of the
+// first key ends at a separator of a whole key. In the second, a leaf index
+// block that is not the last of its level ends at a separator of 102 bytes
+// that the block does not pay for, while its data block pays for it. The check of the cuts reports each.
+func TestTheCheckOfTheCutsFindsALongSeparator(t *testing.T) {
 	a0, a1 := longKey([]byte("a"), []byte{0}), longKey([]byte("a"), []byte{1})
 	b0 := longKey([]byte("b"), []byte{0})
 	w := assemble(t, leaf([]string{string(a0), "b", string(b0)}, items(string(a0)), items(string(a1)), items(string(b0))), props(3, string(a0), string(b0)))
-	err := checkCuts(mustOpen(t, w), 1<<20)
-	if err == nil || !strings.Contains(err.Error(), "data block 0 of 1 items ends at a separator of 4096 bytes") {
+	err := checkCuts(mustOpen(t, w))
+	if err == nil || !strings.Contains(err.Error(), "data block 0 of 1 entries ends at a separator of 4096 bytes") {
 		t.Errorf("the check of a data block that ends at a separator of a whole key reports %v", err)
 	}
 	t.Logf("the check reports: %v", err)
 
-	long := func(c string) string { return c + strings.Repeat("x", 40) }
-	w = assemble(t, leaf([]string{long("a"), long("b"), "c"}, items("a"), items("b"), items("c")), props(3, "a", "c"))
-	err = checkCuts(mustOpen(t, w), 96)
-	if err == nil || !strings.Contains(err.Error(), "an index block of 3 handles") {
-		t.Errorf("the check of an index block of three handles with more than the target after its prefix reports %v", err)
+	long := "b" + strings.Repeat("x", 100)
+	root := node{seps: []string{long + "2", "c"}, children: []node{leaf([]string{"a", long + "2"}, items("a"), items(long+"1", long+"2")), leaf([]string{"c"}, items("c"))}}
+	w = assemble(t, root, props(4, "a", "c"))
+	err = checkCuts(mustOpen(t, w))
+	if err == nil || !strings.Contains(err.Error(), "index block 1 levels above the data 0 of 2 entries ends at a separator of 102 bytes") {
+		t.Errorf("the check of an index block that ends at a separator that it does not pay for reports %v", err)
 	}
 	t.Logf("the check reports: %v", err)
 }
@@ -247,7 +353,7 @@ func TestTheWriterCutsAsItsRules(t *testing.T) {
 			its = append(its, it)
 		}
 		its = sortedUnique(its)
-		checkFile(t, write(t, its, opts), its, opts.Fixed.DataBlockSizeTarget)
+		checkFile(t, write(t, its, opts), its)
 	}
 }
 

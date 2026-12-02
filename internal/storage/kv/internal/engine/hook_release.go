@@ -21,24 +21,24 @@ func hook(swapPoint) {}
 // The release build has no deliberate defect. The test-only build has
 // variables in their place.
 const (
-	splitSwap              = false
-	dropDeleteMarks        = false
-	level0AsLevel          = false
-	level0First            = false
-	moveIgnoresOverlap     = false
-	noGapCut               = false
-	dropMergeMarks         = false
-	loseItem               = false
-	marksBeforeDeletions   = false
-	keepPositions          = false
-	rewriteAsLevel         = false
-	noReadCheck            = false
-	keepDeletedSlices      = false
-	walkIgnoresRanges      = false
-	mergeKeepsOlder        = false
-	liveFromOldest         = false
-	noValueTimes           = false
-	noValueRow             = false
-	noFileOverhead         = false
-	thresholdIgnoresTarget = false
+	splitSwap            = false
+	dropDeleteMarks      = false
+	level0AsLevel        = false
+	level0First          = false
+	moveIgnoresOverlap   = false
+	noGapCut             = false
+	dropMergeMarks       = false
+	loseItem             = false
+	marksBeforeDeletions = false
+	keepPositions        = false
+	rewriteAsLevel       = false
+	noReadCheck          = false
+	keepDeletedSlices    = false
+	walkIgnoresRanges    = false
+	mergeKeepsOlder      = false
+	liveFromOldest       = false
+	noValueTimes         = false
+	noValueRow           = false
+	noFileOverhead       = false
+	thresholdWithoutBase = false
 )

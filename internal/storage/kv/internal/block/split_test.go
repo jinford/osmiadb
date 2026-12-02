@@ -123,3 +123,27 @@ func TestSizeAfterPrefixWithIsTheBlockWithoutItsPrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestTheFixedSizesAreThoseOfTheBlocks builds blocks of one and of two items
+// and handles, and checks the fixed sizes against them.
+func TestTheFixedSizesAreThoseOfTheBlocks(t *testing.T) {
+	var d DataBuilder
+	if err := d.Add(base.Item{Key: []byte("k"), Kind: base.KindValue, Value: []byte("vv")}); err != nil {
+		t.Fatal(err)
+	}
+	if phys, _ := Seal(d.Finish()); len(phys) != DataFixedSize+ItemFieldsSize+1+2 {
+		t.Errorf("a data block of one item of 3 raw bytes has %d bytes, want %d", len(phys), DataFixedSize+ItemFieldsSize+3)
+	}
+	var x IndexBuilder
+	for _, sep := range []string{"ab", "ac"} {
+		if err := x.Add([]byte(sep), Handle{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if x.PrefixLen() != 1 {
+		t.Errorf("PrefixLen of ab and ac = %d, want 1", x.PrefixLen())
+	}
+	if phys, _ := Seal(x.Finish()); len(phys) != IndexFixedSize+2*HandleFieldsSize+1+2 {
+		t.Errorf("an index block of ab and ac has %d bytes, want %d", len(phys), IndexFixedSize+2*HandleFieldsSize+3)
+	}
+}

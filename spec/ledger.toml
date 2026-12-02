@@ -15538,7 +15538,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = 'fc2b5f8c18b8'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheIndexOfAManyBlockFileHasSeveralLevels', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterCutsAsItsRules', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCheckOfTheCutsFindsALongSeparatorAndAFullIndexBlock']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheIndexOfAManyBlockFileHasSeveralLevels', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterCutsAsItsRules', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCheckOfTheCutsFindsALongSeparator']
 text = '索引。 ブロックの木である。葉は、データのブロックごとに、その位置と、大きさと、チェックサムと、区切りのキーを持つ。'
 
 [[item]]
@@ -15553,9 +15553,9 @@ text = 'フィルタ。 キーが、このファイルにないことを、フ�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
-hash = '7a0c7bbed5cf'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestDecodePropertiesRefusesBadProperties']
-text = '性質。 項目の数、削除の印の数、値の参照の数、まとまりごとの、そのまま入っている大きな値のバイト数、最小のキー、最大のキー、フォーマットの版、このファイルを書いたステップのマニフェストの世代、そのステップの中での番号。'
+hash = '79f6e6b093f3'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsTheirRawBytesAndTheLargeValuesOfEachGroup', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestDecodePropertiesRefusesBadProperties']
+text = '性質。 項目の数、削除の印の数、値の参照の数、項目の生のバイト数（ステップの大きさ）、まとまりごとの、そのまま入っている大きな値のバイト数、最小のキー、最大のキー、フォーマットの版、このファイルを書いたステップのマニフェストの世代、そのステップの中での番号。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15641,7 +15641,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '875df0589750'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsTheirRawBytesAndTheLargeValuesOfEachGroup']
 text = '値の大きさが、大きな値の閾値（決まった値）以上の値を、大きな値と呼ぶ。'
 
 [[item]]
@@ -15871,9 +15871,9 @@ text = 'レベルごとの、ランと区間。区間ごとに、データファ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = 'fc26c6f4a47a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself']
-text = 'データファイルごとの、大きさ、末尾のチェックサム、項目の数、削除の印の数、値の参照の数、範囲の削除を受けた最も古い時刻。'
+hash = '4d4231003ade'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestDecodeRefusesAStateThatBreaksARule']
+text = 'データファイルごとの、大きさ、末尾のチェックサム、項目の数、削除の印の数、値の参照の数、項目の生のバイト数、範囲の削除を受けた最も古い時刻。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17117,25 +17117,33 @@ text = '書き直しの入力は、ファイル 1 つである。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '74877db3056a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFixedAmountOfAnOutputFileHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFlushOfLongKeysThatShareAllButTheirLastByteHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfPairsOfLongKeysHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFileOfLongSharedPrefixesHoldsTheBoundOfAFlush', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAMergeOfLongSharedPrefixesHoldsTheBound']
-text = 'ステップが書くバイト数は、入力のバイト数を、出力のファイルごとの決まった量より多くは、超えない。'
+hash = '5e5c1a5fabf0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFlushOfLongKeysThatShareAllButTheirLastByteHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfPairsOfLongKeysHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeThatLosesTheSharedPrefixOfItsInputHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFileHoldsItsBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheBoundOfAFileFindsAWriterWithoutAGuard', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheSizeOfAValueFileIsItsRecordsKeysAndOverheads']
+text = 'ステップが書くバイト数は、入力の項目の生のバイト数に、項目ごとの決まった量と、出力のファイルごとの決まった量を足した量を、超えない。持ち主は、この量を、ステップを始める前に計算する。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '295510d701fe'
+hash = 'cab1cc6b83bb'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestRawBytesCountTheKeyAndTheValueAndTheCostOfAValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestTheMemtableCountsItsWritesAndTheirRawBytes']
+text = '項目の生のバイト数は、そのキーと値のバイト数である。大きな値を持つ項目は、キーをもう 1 回と、値の塊ごとのチェックサムも数える。値ファイルは、値ごとに、そのキーと、塊ごとのチェックサムを持つためである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'list_item'
+hash = '1262367a8b8c'
 not_a_rule = 'reason'
-text = '理由：出力のデータファイルは、それぞれ、末尾と、性質と、索引と、フィルタを持つ。出力を区切ると、これらの部分が増える。'
+text = '理由：データのブロックは、キーに共通の先頭の部分を 1 回だけ持つ。そのため、データファイルのバイト数は、項目のキーのバイト数の合計より、ずっと少ないことがある。ステップは、ブロックを区切り直すので、入力のブロックが 1 回だけ持っていた先頭の部分を、出力の項目ごとに持つことがある。入力のファイルのバイト数で数える上限は、成り立たない。生のバイト数で数える上限は、入力の区切り方によらない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '6f78171b4e3e'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheThresholdFindsAThresholdThatIgnoresTheTarget', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStatsOfTheStoreCountItsFiles']
-text = 'ストレージエンジンが、ステップのために一時的に使うディスクの量は、ステップが書くバイト数である。エントリのバッチだけを持つ memtable については、その最悪の値は、決まった値にある。書き込みを断る閾値（ディスクの空きと書き込みの失敗）は、この値を使う。'
+hash = 'eb77eaa32e1e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheThresholdFindsAThresholdWithoutTheBaseLevel', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStatsOfTheStoreCountItsFiles']
+text = 'ストレージエンジンが、ステップのために一時的に使うディスクの量は、ステップが書くバイト数である。書き込みを断る閾値（ディスクの空きと書き込みの失敗）は、今の状態で行いうるステップの、書くバイト数の上限のうち、最も大きいものを使う。この値は、状態と memtable とともに変わる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17567,9 +17575,9 @@ text = 'マニフェストの大きさ | データファイルの数と、余分
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = 'd373e13e0dd8'
+hash = '5a3fd93a3cfe'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheStatsOfTheStoreCountItsFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
-text = 'ステップが書くバイト数 | 決まった値 | — | `osmia_storage_step_bytes_total`（`kind` は、ステップの種類）'
+text = 'ステップが書くバイト数 | ステップの大きさ | — | `osmia_storage_step_bytes_total`（`kind` は、ステップの種類）'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17699,48 +17707,16 @@ text = 'エントリのバッチの大きさは、トランザクションの書
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
-hash = '20437529c228'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFixedAmountOfAnOutputFileHolds']
-text = 'ステップが書くバイト数の最悪の値は、レベル 0 の併合の入力の上限に、出力のファイルごとの決まった量（ステップの大きさ）を足した量である。入力の上限は、4 ×（memtable の大きさ + トランザクションの書き込みの上限）+ 基底のレベルの目標である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = 'f3318c390419'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0']
-text = 'レベル 0 のランは、多くても 4 つである。それぞれは、多くても、memtable の大きさにトランザクションの書き込みの上限を足した 80 MiB である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = 'c35a71da377b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds']
-text = '基底のレベルは、併合を始めるときは、多くても、その目標である（次のステップの決め方）。基底のレベルがレベル 6 のときは、目標の代わりに、基底の大きさを使う。そのとき、レベル 6 の大きさは、基底の大きさ以下である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = 'eb29a65c9a3f'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
-text = '基底のレベルの目標は、`h` が 6 より小さい間は、基底の大きさを超えない。`h` が 6 のときは、`S ÷ 倍率^5` である。そのため、`S` が、基底の大きさ × 倍率^5（64 MiB × 8^5 = 2 TiB）以下の間は、基底の大きさを超えない（レベルの大きさの目標）。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = '2a9b86058201'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
-text = '`step_bytes_worst` は、レベル 6 の大きさが 2 TiB 以下の間の、入力の上限である。4 × 80 MiB + 64 MiB = 384 MiB である。出力のファイルごとの決まった量は、含まない。'
+hash = '5d0696420d25'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
+text = 'ステップが書くバイト数の上限は、決まった値ではない。入力の項目の生のバイト数と数で決まるので、持ち主は、それを今の状態から計算する（ステップの大きさ）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = 'abdf2bebbf10'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheReleaseBuildHasTheFixedValuesOfTheList', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheSmallThresholdsKeepTheRatiosOfTheValues']
 text = 'memtable の大きさは、Go のランタイムのメモリの上限が小さいマシンでも、書き込みのためのメモリが小さく収まるように決めている。基底の大きさは、memtable の大きさの 4 倍である。'
 
 [[item]]
