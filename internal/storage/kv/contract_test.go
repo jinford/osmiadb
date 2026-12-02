@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -51,8 +50,8 @@ const tableFiles, tableBatches, tableKeys = 4, 20, 50
 func tableKey(f, b, k int) []byte { return fmt.Appendf(nil, "f%02d b%03d k%03d", f, b, k) }
 
 // fillTables writes the keys of the tables to s, and flushes after each file.
-// It waits until the compactions of Pebble ended, and returns the space that
-// the files use then.
+// It waits until the steps of the owner goroutine that need no time ended,
+// and returns the space that the files use then.
 func fillTables(t *testing.T, s kv.Store, fsys *vfs.Mem) uint64 {
 	t.Helper()
 	writeFiles(t, s, tableFiles, tableKey)
@@ -133,10 +132,10 @@ type deletedRange struct {
 }
 
 // deletedRanges are the deletes of the tests: one of all the keys, one that
-// covers two files only in part, and one of a small part of one file. Only a
-// compaction frees the space of the parts of the files. Pebble does not
-// choose a compaction of the last level on its own for a delete of a small
-// part of a file.
+// covers two files only in part, and one of a small part of one file. A
+// range that holds a file whole frees its space at the flush of the
+// deletion. Only the rewrite of a file frees the space of the part of the
+// file that a range holds.
 var deletedRanges = []deletedRange{
 	{"all the keys", nil, nil, 0},
 	{"the keys of two files and of parts of the files around them", tableKey(0, tableBatches/2, 0), tableKey(3, tableBatches/2, 0), 0.25},
@@ -173,10 +172,10 @@ func (r deletedRange) checkReclaimed(t *testing.T, fsys *vfs.Mem, full, others u
 }
 
 // spaceAfter returns the most space that the files may use after the
-// compactions of the delete r ended, when they used full before it. The
-// compactions free most of the space of the deleted keys. The other space is
-// the files of Pebble that describe the tables: a tenth of the deleted part,
-// and at least 4 KiB.
+// rewrites of the delete r ended, when they used full before it. The flush
+// and the rewrites free most of the space of the deleted keys. The other
+// space is the manifest and the parts of the data files that describe the
+// tables: a tenth of the deleted part, and at least 4 KiB.
 func (r deletedRange) spaceAfter(full uint64) uint64 {
 	deleted := float64(full) * (1 - r.kept)
 	return uint64(float64(full)*r.kept + max(deleted/10, 4096))
@@ -204,144 +203,181 @@ func count(t *testing.T, reader kv.Reader) int {
 }
 
 // TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall fills several
-// files of the tables, and deletes a range of the keys. The deletion stays
-// in memory, and Pebble does not flush it on its own. The Store flushes it,
-// and compacts the range, with no other write and no other call. The store
-// on the storage engine flushes it at once, which takes each file that the
-// range holds whole out of the state, and rewrites each file that it holds
-// in part after RewriteStartAge. The test runs in a bubble, so that
-// synctest.Wait waits until the compactions end, and the time is virtual.
+// files of the tables, and deletes a range of the keys. The Store flushes
+// the deletion at once, with no other write and no other call. The flush
+// takes each file that the range holds whole out of the state, so the space
+// of the range of all the keys comes back with no time. The Store rewrites
+// each file that the range holds in part at RewriteStartAge, so the test
+// moves the clock past it for the other ranges. The test runs in a bubble,
+// so that synctest.Wait waits until the steps end, and the time is virtual.
 func TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall(t *testing.T) {
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			for _, r := range deletedRanges {
-				t.Run(r.name, func(t *testing.T) {
-					synctest.Test(t, func(t *testing.T) {
-						fsys := vfs.NewMem()
-						s := open(t, im.open, fsys)
-						full := fillTables(t, s, fsys)
-						r.del(t, s)
-						reclaimWait(t, im)
-						r.checkReclaimed(t, fsys, full, 0, "after the Write of the deletion")
-					})
-				})
-			}
+	for _, r := range deletedRanges {
+		t.Run(r.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fsys := vfs.NewMem()
+				s := open(t, openStore, fsys)
+				full := fillTables(t, s, fsys)
+				r.del(t, s)
+				r.reclaimWait(t)
+				r.checkReclaimed(t, fsys, full, 0, "after the Write of the deletion")
+			})
 		})
 	}
 }
 
-// reclaimWait waits until the space of a deleted range can come back, and
-// until the store does nothing more: im.reclaim of virtual time, and the end
-// of the work in the bubble.
-func reclaimWait(t *testing.T, im impl) {
+// reclaimWait waits until the space of r can come back, and until the store
+// does nothing more: the end of the work in the bubble, and reclaim of
+// virtual time when r holds files in part.
+func (r deletedRange) reclaimWait(t *testing.T) {
+	t.Helper()
 	synctest.Wait()
-	if im.reclaim > 0 {
-		sleep(t, im.reclaim)
+	if r.kept > 0 {
+		sleep(t, reclaim)
 		synctest.Wait()
 	}
 }
 
 // TestContractAViewDelaysTheSpaceOfARangeDeletion takes a View before a
-// delete of a range, and one after it. The View before reads the keys of the
-// range, so the files keep them while it is open, also an hour later, and
-// after the time of the reclaim. The View after reads no key of the range,
-// and does not delay the space. When the View before closes, the space comes
-// back with no other call. The hour is virtual time.
+// delete of a range, and one after the flush of the deletion. The View
+// before reads the keys of the range, so the files keep them while it is
+// open, also an hour after RewriteStartAge. The View after reads no key of
+// the range, and does not delay the space. When the View before closes, the
+// space comes back with no other call. The time is virtual.
 func TestContractAViewDelaysTheSpaceOfARangeDeletion(t *testing.T) {
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			testAViewDelaysTheSpace(t, im)
+	r := deletedRanges[0]
+	synctest.Test(t, func(t *testing.T) {
+		fsys := vfs.NewMem()
+		s := open(t, openStore, fsys)
+		full := fillTables(t, s, fsys)
+		before := view(t, s)
+		r.del(t, s)
+		synctest.Wait()
+		after := view(t, s)
+		sleep(t, time.Hour+reclaim)
+		synctest.Wait()
+		if names := filesHolding(t, fsys, r.keys()); len(names) == 0 {
+			t.Errorf("an hour after the Write of the deletion, with a View from before it, no file holds the values of the deleted keys")
+		}
+		if got := used(t, fsys); got < full*9/10 {
+			t.Errorf("an hour after the Write of the deletion, with a View from before it, the files use %d bytes, less than 90%% of the %d bytes before", got, full)
+		}
+		if got, want := count(t, before), tableFiles*tableBatches*tableKeys; got != want {
+			t.Errorf("the View from before the deletion reads %d keys, want %d", got, want)
+		}
+		if got := count(t, after); got != 0 {
+			t.Errorf("the View from after the deletion reads %d keys, want 0", got)
+		}
+
+		if err := after.Close(); err != nil {
+			t.Fatalf("Close of the View from after the deletion: %v", err)
+		}
+		synctest.Wait()
+		if names := filesHolding(t, fsys, r.keys()); len(names) == 0 {
+			t.Errorf("after the Close of the View from after the deletion, no file holds the values of the deleted keys: the space did not wait for the View from before")
+		}
+		if err := before.Close(); err != nil {
+			t.Fatalf("Close of the View from before the deletion: %v", err)
+		}
+		r.reclaimWait(t)
+		r.checkReclaimed(t, fsys, full, 0, "after the Close of the View from before the deletion")
+	})
+}
+
+// TestContractAViewFromBeforeTheFlushOfADeletionDelaysTheSpace writes keys,
+// makes them durable, and deletes all of them. It takes a View after the
+// Write of the deletion and before the flush of the deletion switches the
+// state: the store runs its steps only when the test asks for them. The View
+// reads no key, and holds the files of the keys, which stay on the disk
+// after the flush. When the View closes, they leave the disk.
+func TestContractAViewFromBeforeTheFlushOfADeletionDelaysTheSpace(t *testing.T) {
+	fsys := vfs.NewMem()
+	s := open(t, openStepped(modelFixed()), fsys)
+	var keys [][]byte
+	for b := range tableBatches {
+		var batch kv.Batch
+		for k := range tableKeys {
+			key := tableKey(0, b, k)
+			keys = append(keys, key)
+			batch.Set(key, tableValue(key))
+		}
+		batch.SetApplied(fmt.Appendf(nil, "batch %d", b))
+		write(t, s, &batch)
+	}
+	flush(t, s)
+	if names := filesHolding(t, fsys, keys); len(names) == 0 {
+		t.Fatal("after the Flush, no file holds the values of the keys")
+	}
+	var del kv.Batch
+	del.DeleteRange(nil, nil)
+	del.SetApplied([]byte("deletion"))
+	write(t, s, &del)
+	v := view(t, s)
+	if got := count(t, v); got != 0 {
+		t.Errorf("the View from after the Write of the deletion reads %d keys, want 0", got)
+	}
+	stepped := s.(kv.SteppedStore)
+	if err := stepped.Step(); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if durable, err := stepped.DurableApplied(); err != nil || string(durable) != "deletion" {
+		t.Fatalf("after the step, DurableApplied = %q, %v, want the record of the deletion", durable, err)
+	}
+	if names := filesHolding(t, fsys, keys); len(names) == 0 {
+		t.Errorf("after the flush of the deletion, with a View from before its switch, no file holds the values of the deleted keys")
+	}
+	if err := v.Close(); err != nil {
+		t.Fatalf("Close of the View: %v", err)
+	}
+	if names := filesHolding(t, fsys, keys); len(names) > 0 {
+		t.Errorf("after the Close of the View, the files %v hold values of the deleted keys", names)
+	}
+}
+
+// TestContractTheSpaceOfARangeDeletionComesBackAfterAnOpen makes a delete of
+// a range durable while a View from before it is open, and closes the
+// Store, which closes the View. The durable state records the time of the
+// deletion in each file that the range holds in part. The Store that opens
+// again on the files frees the space of the range with no other call: the
+// files that the range holds whole are not in the state, and the files that
+// it holds in part get their rewrite.
+func TestContractTheSpaceOfARangeDeletionComesBackAfterAnOpen(t *testing.T) {
+	for _, r := range deletedRanges {
+		t.Run(r.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fsys := vfs.NewMem()
+				s := open(t, openStore, fsys)
+				full := fillTables(t, s, fsys)
+				view(t, s)
+				r.del(t, s)
+				flush(t, s)
+				if err := s.Close(); err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+				open(t, openStore, fsys)
+				r.reclaimWait(t)
+				r.checkReclaimed(t, fsys, full, 0, "after the open")
+			})
 		})
 	}
 }
 
-func testAViewDelaysTheSpace(t *testing.T, im impl) {
-	{
-		r := deletedRanges[0]
-		synctest.Test(t, func(t *testing.T) {
-			fsys := vfs.NewMem()
-			s := open(t, im.open, fsys)
-			full := fillTables(t, s, fsys)
-			before := view(t, s)
-			r.del(t, s)
-			after := view(t, s)
-			sleep(t, time.Hour+im.reclaim)
-			synctest.Wait()
-			if names := filesHolding(t, fsys, r.keys()); len(names) == 0 {
-				t.Errorf("an hour after the Write of the deletion, with a View from before it, no file holds the values of the deleted keys")
-			}
-			if got := used(t, fsys); got < full*9/10 {
-				t.Errorf("an hour after the Write of the deletion, with a View from before it, the files use %d bytes, less than 90%% of the %d bytes before", got, full)
-			}
-			if got, want := count(t, before), tableFiles*tableBatches*tableKeys; got != want {
-				t.Errorf("the View from before the deletion reads %d keys, want %d", got, want)
-			}
-			if got := count(t, after); got != 0 {
-				t.Errorf("the View from after the deletion reads %d keys, want 0", got)
-			}
-
-			if err := after.Close(); err != nil {
-				t.Fatalf("Close of the View from after the deletion: %v", err)
-			}
-			synctest.Wait()
-			if names := filesHolding(t, fsys, r.keys()); len(names) == 0 {
-				t.Errorf("after the Close of the View from after the deletion, no file holds the values of the deleted keys: the compaction did not wait for the View from before")
-			}
-			if err := before.Close(); err != nil {
-				t.Fatalf("Close of the View from before the deletion: %v", err)
-			}
-			reclaimWait(t, im)
-			r.checkReclaimed(t, fsys, full, 0, "after the Close of the View from before the deletion")
-		})
-	}
-}
-
-// TestContractOpenCompactsTheRangeDeletionsThatTheFilesHold makes a delete
-// of a range durable while a View from before it is open, and closes the
-// Store, which closes the View. The compaction of the range did not run, so
-// the files hold the deletion and the keys. The Store that opens again on
-// the files compacts the range with no other call.
-func TestContractOpenCompactsTheRangeDeletionsThatTheFilesHold(t *testing.T) {
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			for _, r := range deletedRanges {
-				t.Run(r.name, func(t *testing.T) {
-					synctest.Test(t, func(t *testing.T) {
-						fsys := vfs.NewMem()
-						s := open(t, im.open, fsys)
-						full := fillTables(t, s, fsys)
-						view(t, s)
-						r.del(t, s)
-						flush(t, s)
-						if err := s.Close(); err != nil {
-							t.Fatalf("Close: %v", err)
-						}
-						open(t, im.open, fsys)
-						reclaimWait(t, im)
-						r.checkReclaimed(t, fsys, full, 0, "after the open")
-					})
-				})
-			}
-		})
-	}
-}
-
-// TestADeleteOfAnEmptyRangeNeedsNoCompaction deletes a range whose lower
-// bound is its upper bound. It deletes no key, so the Store starts no
-// compaction for it, and the Store keeps working.
-func TestADeleteOfAnEmptyRangeNeedsNoCompaction(t *testing.T) {
-	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
-		synctest.Test(t, func(t *testing.T) {
-			s := open(t, f, vfs.NewMem())
-			var b kv.Batch
-			b.Set([]byte("b"), []byte("1"))
-			b.DeleteRange([]byte("b"), []byte("b"))
-			write(t, s, &b)
-			synctest.Wait()
-			if got := s.WaitingRanges(); got != 0 {
-				t.Errorf("%d ranges wait for their compaction, want 0", got)
-			}
-			checkGet(t, s, "b", ptr("1"))
-		})
+// TestADeleteOfAnEmptyRangeStartsNoFlush deletes a range whose lower bound
+// is its upper bound. It deletes no key, so the Store does not freeze its
+// memtable for it and starts no flush, and the Store keeps working.
+func TestADeleteOfAnEmptyRangeStartsNoFlush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := open(t, openStore, vfs.NewMem())
+		var b kv.Batch
+		b.Set([]byte("b"), []byte("1"))
+		b.DeleteRange([]byte("b"), []byte("b"))
+		write(t, s, &b)
+		synctest.Wait()
+		// StepBytes[0] is the bytes of the flushes, the first kind of
+		// StepKindNames.
+		st := stats(t, s.(*kv.EngineStore))
+		if st.StepBytes[0] != 0 || st.DeletedDataFiles != 0 {
+			t.Errorf("after a delete of an empty range, the Store flushed %d bytes, and %d files wait for their rewrite, want none", st.StepBytes[0], st.DeletedDataFiles)
+		}
+		checkGet(t, s, "b", ptr("1"))
 	})
 }

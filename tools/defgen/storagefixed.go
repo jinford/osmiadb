@@ -35,6 +35,7 @@ var fixedUnits = map[string]fixedUnit{
 	"UNIT_BITS_PER_KEY":   {scale: 1, goType: "int64", cell: "%s bits per key", plural: ""},
 	"UNIT_HOURS":          {scale: 3600e9, goType: "time.Duration", goUnit: "* time.Hour", cell: "%s hour", plural: "%s hours"},
 	"UNIT_MIB_PER_SECOND": {scale: 1 << 20, goType: "int64", goUnit: "<< 20", cell: "%s MiB/s"},
+	"UNIT_SECONDS":        {scale: 1e9, goType: "time.Duration", goUnit: "* time.Second", cell: "%s second", plural: "%s seconds"},
 }
 
 // byteUnits are the units of a size, which a share of the memory limit can

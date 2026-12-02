@@ -22,7 +22,7 @@ func TestTheSmallThresholdsKeepTheRatiosOfTheValues(t *testing.T) {
 	if f.OverlapMax != 10*f.DataFileSizeTarget {
 		t.Errorf("the small limit of the overlap is %d, want ten data files of %d", f.OverlapMax, f.DataFileSizeTarget)
 	}
-	if f.DataBlockSizeTarget >= f.DataFileSizeTarget || f.LargeValueThreshold >= f.ValueSplitMin || f.ValueChunkSize >= f.ValueFileSizeTarget {
+	if f.DataBlockSizeTarget >= f.DataFileSizeTarget || f.LargeValueThreshold >= f.ValueSplitMin || f.ValueSplitMin >= f.MemtableSize || f.ValueChunkSize >= f.ValueFileSizeTarget {
 		t.Errorf("the small values %+v do not keep their order", f)
 	}
 	if f.StepBytesWorst != storagefixed.StepBytesWorst {

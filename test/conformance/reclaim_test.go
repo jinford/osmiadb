@@ -11,16 +11,17 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 )
 
-// The tests in this file are scale checks of the space of the disk that a
-// DROP TABLE frees. The server runs the test-only build with a data
-// directory and the small thresholds, so that the rows that a test inserts
-// reach the files of the Table / State layer before the drop.
-
-// faultReclaimHold is the disk fault that holds the compaction of the
-// deleted key ranges after it compacted every range that waited. A test
-// turns it on, and the stalled request answers when the space of the ranges
-// that were deleted before came back.
-const faultReclaimHold = "reclaim_hold"
+// The tests in this file are scale checks of the space of the disk that the
+// flush of a DROP TABLE frees. The server runs the test-only build with a
+// data directory and the small thresholds, so that the rows that a test
+// inserts reach the files of the Table / State layer before the drop. The
+// Table / State layer flushes the deletion of a drop at once, and the flush
+// takes each file that the dropped table holds whole out of the state. A
+// test stops the server with SIGTERM after the last drop, and measures the
+// files after the process ended. The stop flushes each deletion that the
+// layer did not flush yet, so the files then show the space of the flushes.
+// A file that holds rows of a dropped table and other data keeps the rows
+// until its rewrite at a later time, which these checks do not wait for.
 
 // The rows that each round of the checks inserts: reclaimBatches batches of
 // reclaimRowsPerBatch rows, each with a body of reclaimBodyBytes random
@@ -37,10 +38,9 @@ const reclaimRoundBytes = reclaimBatches * reclaimRowsPerBatch * reclaimBodyByte
 // reclaimServer is a server of the checks: the test-only build with a data
 // directory and the small thresholds.
 type reclaimServer struct {
-	s       *osmiaServer
-	cl      *client
-	control func(req string)
-	dir     string
+	s   *osmiaServer
+	cl  *client
+	dir string
 }
 
 // startReclaimServer starts a server of the checks.
@@ -51,15 +51,11 @@ func startReclaimServer(t *testing.T) *reclaimServer {
 	control(`{"op":"threshold","on":true}`)
 	control(`{"op":"resume"}`)
 	s := awaitServer(t, p)
-	// The cleanups run in the reverse order of their registration, so the
-	// hold ends before the stop of the server, which waits for the end of
-	// the compactions.
-	t.Cleanup(func() { control(`{"op":"fault","kind":"disk","name":"` + faultReclaimHold + `","on":false}`) })
-	return &reclaimServer{s: s, cl: newClient(t, s, entryGRPC), control: control, dir: dir}
+	return &reclaimServer{s: s, cl: newClient(t, s, entryGRPC), dir: dir}
 }
 
 // tableSpace returns the space that the files of the Table / State layer of
-// the server use. The compactions of the server can remove a file while
+// the server use. The steps of a server that runs can remove a file while
 // tableSpace walks the directory. Such a file uses no space, so tableSpace
 // does not count it.
 func (r *reclaimServer) tableSpace(t *testing.T) int64 {
@@ -105,21 +101,14 @@ func (r *reclaimServer) drop(t *testing.T, name string) {
 	r.cl.batch(t, sqlStep("DROP TABLE "+name))
 }
 
-// holdReclaim turns on the hold of the compaction of the deleted ranges.
-func (r *reclaimServer) holdReclaim() {
-	r.control(`{"op":"fault","kind":"disk","name":"` + faultReclaimHold + `","on":true}`)
-}
-
-// reclaimed waits until the compaction of the deleted ranges waits at its
-// hold, which follows the compaction of every range that a drop deleted
-// before, and returns the space of the files of the Table / State layer.
-// Then it ends the hold.
-func (r *reclaimServer) reclaimed(t *testing.T) int64 {
+// stopped stops the server with SIGTERM, and returns the space of the files
+// of the Table / State layer after the process ended.
+func (r *reclaimServer) stopped(t *testing.T) int64 {
 	t.Helper()
-	r.control(`{"op":"stalled","kind":"disk","name":"` + faultReclaimHold + `"}`)
-	space := r.tableSpace(t)
-	r.control(`{"op":"fault","kind":"disk","name":"` + faultReclaimHold + `","on":false}`)
-	return space
+	if code := r.s.stop(t); code != 0 {
+		t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
+	}
+	return r.tableSpace(t)
 }
 
 // randomLetters returns n random letters of rnd.
@@ -137,10 +126,11 @@ const reclaimRounds = 10
 
 // TestScaleTheSpaceOfADroppedTableComesBack inserts rows into a table, so
 // that they reach the files of the Table / State layer, and drops the table.
-// With no other write, the space of the files comes back to about the space
-// before the rows. A second server creates, fills, and drops a table
-// reclaimRounds times, and its files use about the space of the first
-// server: the space does not grow with the rounds.
+// With no other write, the flush of the drop brings the space of the files
+// back to about the space before the rows. A second server creates, fills,
+// and drops a table reclaimRounds times, and its files use about the space
+// of the first server: the space does not grow with the rounds. Each server
+// stops before the test measures the space after its drops.
 func TestScaleTheSpaceOfADroppedTableComesBack(t *testing.T) {
 	parallel(t)
 	one := startReclaimServer(t)
@@ -150,11 +140,8 @@ func TestScaleTheSpaceOfADroppedTableComesBack(t *testing.T) {
 	if full < empty+reclaimRoundBytes/2 {
 		t.Fatalf("after the inserts of %d bytes, the files use %d bytes, and %d bytes before: the rows did not reach the files", reclaimRoundBytes, full, empty)
 	}
-	// No range waits for its compaction before this drop, so the hold
-	// follows the compaction of the ranges of this drop.
-	one.holdReclaim()
 	one.drop(t, "round0")
-	afterOne := one.reclaimed(t)
+	afterOne := one.stopped(t)
 	if afterOne > empty+reclaimRoundBytes/8 {
 		t.Errorf("after the drop, the files use %d bytes, %d bytes with the rows, and %d bytes before them: want at most %d", afterOne, full, empty, empty+reclaimRoundBytes/8)
 	}
@@ -165,13 +152,7 @@ func TestScaleTheSpaceOfADroppedTableComesBack(t *testing.T) {
 		many.fill(t, name, rand.New(rand.NewPCG(7, uint64(i))))
 		many.drop(t, name)
 	}
-	// The ranges of the last rounds can wait for their compaction or be in
-	// it. A drop of an empty table after the hold is on makes the hold
-	// follow the compaction of every range before it.
-	many.cl.batch(t, sqlStep("CREATE TABLE sync (id INT64, PRIMARY KEY (id))"))
-	many.holdReclaim()
-	many.drop(t, "sync")
-	afterMany := many.reclaimed(t)
+	afterMany := many.stopped(t)
 	if afterMany > afterOne+reclaimRoundBytes/4 {
 		t.Errorf("after %d rounds that insert %d bytes each and drop them, the files use %d bytes, and after 1 round %d bytes: want at most %d", reclaimRounds, reclaimRoundBytes, afterMany, afterOne, afterOne+reclaimRoundBytes/4)
 	}

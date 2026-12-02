@@ -53,8 +53,8 @@ func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
 	}{
 		{"a failed sync of a WAL frame", serving(fault(DiskSync, ".wal", 6), writeFailed), ".wal"},
 		{"a write of a WAL frame with an I/O error", serving(fault(DiskWrite, ".wal", 8), writeFailed), ".wal"},
-		{"a failed sync of a file of the Table / State layer", serving(fault(DiskSync, ".sst", 0), writeFailed), ".sst"},
-		{"a write of a file of the Table / State layer with an I/O error", serving(fault(DiskWrite, ".sst", 1), writeFailed), ".sst"},
+		{"a failed sync of a manifest of the Table / State layer", serving(fault(DiskSync, ".manifest", 1), writeFailed), ".manifest"},
+		{"a write of a manifest of the Table / State layer with an I/O error", serving(fault(DiskWrite, ".manifest", 4), writeFailed), ".manifest"},
 		{"a failed sync of the checkpoint file", serving(fault(DiskSync, "checkpoint.meta", 1), writeFailed), "checkpoint.meta"},
 		{"a write of the checkpoint file with an I/O error", serving(fault(DiskWrite, "checkpoint.meta", 6), writeFailed), "checkpoint.meta"},
 		{"a failed sync of the snapshot file of the WAL", serving(fault(DiskSync, "snapshot", 0), writeFailed), "snapshot"},

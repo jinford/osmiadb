@@ -57,7 +57,7 @@ type env struct {
 // run and closes both at its end.
 func newEnv(t *testing.T, feed bool) *env {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("open the state machine: %v", err)
 	}

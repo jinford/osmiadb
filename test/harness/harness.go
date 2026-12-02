@@ -48,6 +48,7 @@ import (
 	"math/rand/v2"
 	"strconv"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
@@ -165,7 +166,7 @@ func newMachine() (*machine, error) {
 // keeps its two layers. The Table / State layer calls onBroken when it
 // breaks. onBroken can be nil.
 func openMachine(disk vfs.FS, dir string, onBroken func(err error)) (*machine, error) {
-	m, err := statemachine.Open(disk, dir, statemachine.Options{OnBroken: onBroken})
+	m, err := statemachine.Open(disk, dir, statemachine.Options{OnBroken: onBroken, Clock: clock.Real{}})
 	if err != nil {
 		return nil, err
 	}

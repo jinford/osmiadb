@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -80,7 +81,7 @@ func TestOpenRefusesACheckpointOfAnotherFormatVersion(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = Open(fsys, "state", Options{})
+	_, err = Open(fsys, "state", Options{Clock: clock.Real{}})
 	var fv *errFormatVersion
 	if !errors.As(err, &fv) || errors.Is(err, ErrDataCorrupted) {
 		t.Errorf("Open returned %v, want the error of the format version, without %v", err, ErrDataCorrupted)
@@ -92,7 +93,7 @@ func TestOpenRefusesACheckpointOfAnotherFormatVersion(t *testing.T) {
 // lost a flush of the layer leaves. Open fails with ErrDataCorrupted.
 func TestOpenRefusesATableLayerBehindTheCheckpoint(t *testing.T) {
 	fsys := vfs.NewMem()
-	m, err := Open(fsys, "state", Options{})
+	m, err := Open(fsys, "state", Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestOpenRefusesATableLayerBehindTheCheckpoint(t *testing.T) {
 	if err := writeCheckpoint(fsys, "state", checkpoint{lsn: 2, leaderTime: time.Unix(1, 0).UTC(), segments: segments}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(fsys, "state", Options{}); !errors.Is(err, ErrDataCorrupted) {
+	if _, err := Open(fsys, "state", Options{Clock: clock.Real{}}); !errors.Is(err, ErrDataCorrupted) {
 		t.Errorf("Open returned %v, want an error with %v", err, ErrDataCorrupted)
 	}
 }

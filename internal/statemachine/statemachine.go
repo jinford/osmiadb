@@ -30,11 +30,13 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -70,7 +72,7 @@ type Start struct {
 // Log Layer calls it from one goroutine. Other goroutines read the state
 // through Views.
 type Machine struct {
-	tables     kv.Store
+	tables     *kv.EngineStore
 	streams    *stream.Store
 	applied    LSN
 	leaderTime time.Time
@@ -98,22 +100,25 @@ const (
 	streamsDir = "streams"
 )
 
-// Options are the options of Open. The zero Options are valid.
+// Options are the options of Open.
 type Options struct {
 	// OnBroken is the function that the Table / State layer calls when it
 	// breaks, with the error that broke it. The layer writes its data to the
-	// disk in its own goroutines, so it can break while no method of the
-	// Machine runs. The goroutine of the layer that finds the failure calls
-	// OnBroken, once. The Machine does not call it. Each later method of the
-	// Machine that uses the layer returns the error. An Apply or a Restore
-	// that waits in a write to the layer when the layer breaks does not
-	// return, so OnBroken is the only way in which the owner learns of that
-	// break. A server passes a function that stops the process.
+	// disk in its own goroutine, so it can break while no method of the
+	// Machine runs. That goroutine calls OnBroken, once, with no lock of the
+	// layer held. The Machine does not call it. Each later method of the
+	// Machine that uses the layer returns the error, also an Apply or a
+	// Restore that waits in a write to the layer when the layer breaks. A
+	// server passes a function that stops the process.
 	//
 	// OnBroken must not call the Machine. The layer does not call it for a
 	// failure while the layer opens: Open returns that error. OnBroken can
 	// be nil.
 	OnBroken func(err error)
+	// Clock is the clock of the Table / State layer: the time of its storage
+	// engine, and the timers on which its goroutine waits. The Machine does
+	// not read it. It must not be nil.
+	Clock clock.Clock
 }
 
 // Open opens the Machine in the directory dir on fsys, and starts its state
@@ -151,7 +156,7 @@ func open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
 	if err := stream.Cut(fsys, filepath.Join(dir, streamsDir), cp.segments); err != nil {
 		return nil, err
 	}
-	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), kv.Options{OnBroken: o.OnBroken})
+	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), kv.Options{OnBroken: o.OnBroken, Clock: o.Clock, Group: keyenc.Group})
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +212,7 @@ func startCheckpoint(fsys vfs.FS, dir string) (checkpoint, error) {
 //
 // A Machine that New returns has no directory, so it keeps no checkpoint
 // file: Checkpoint only makes the layers durable.
-func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
+func New(tables *kv.EngineStore, streams *stream.Store, at Start) (*Machine, error) {
 	record, err := tables.Applied()
 	if err != nil {
 		return nil, fmt.Errorf("start the state machine at LSN %d: %w", at.LSN, err)
@@ -223,8 +228,9 @@ func New(tables kv.Store, streams *stream.Store, at Start) (*Machine, error) {
 }
 
 // Layers returns the two layers of m, so that a check can read them without
-// the Machine. The caller must not write to them or close them.
-func (m *Machine) Layers() (kv.Store, *stream.Store) { return m.tables, m.streams }
+// the Machine, and the server can read the numbers of the metrics of the
+// Table / State layer. The caller must not write to them or close them.
+func (m *Machine) Layers() (*kv.EngineStore, *stream.Store) { return m.tables, m.streams }
 
 // Views returns the Views of m, through which other goroutines read the
 // state while m applies entries.
@@ -259,8 +265,8 @@ func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 // that starts again from a point before the entry builds the state again.
 //
 // The Table / State layer makes a write wait while it has too much data to
-// flush. When the layer breaks during that wait, Apply does not return, and
-// the layer calls OnBroken of the Options.
+// flush. When the layer breaks during that wait, Apply returns the error
+// that broke it, and the layer calls OnBroken of the Options.
 func (m *Machine) Apply(lsn LSN, data []byte) error {
 	if m.failed != nil {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, m.stopped())
@@ -524,7 +530,7 @@ func (m *Machine) encodeState() ([]byte, error) {
 // between, Open starts at the empty state, and the Log Layer passes the
 // snapshot again. When a write fails, the Machine stops, as after a failed
 // Apply. When the Table / State layer breaks while it makes the write of
-// Restore wait, Restore does not return, as an Apply.
+// Restore wait, Restore returns the error that broke it, as an Apply.
 func (m *Machine) Restore(s Snapshot) error {
 	if m.failed != nil {
 		return fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, m.stopped())

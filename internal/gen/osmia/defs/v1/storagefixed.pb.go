@@ -42,6 +42,8 @@ const (
 	StorageFixedValue_UNIT_HOURS StorageFixedValue_Unit = 7
 	// A number of MiB for each second.
 	StorageFixedValue_UNIT_MIB_PER_SECOND StorageFixedValue_Unit = 8
+	// A number of seconds.
+	StorageFixedValue_UNIT_SECONDS StorageFixedValue_Unit = 9
 )
 
 // Enum value maps for StorageFixedValue_Unit.
@@ -56,6 +58,7 @@ var (
 		6: "UNIT_BITS_PER_KEY",
 		7: "UNIT_HOURS",
 		8: "UNIT_MIB_PER_SECOND",
+		9: "UNIT_SECONDS",
 	}
 	StorageFixedValue_Unit_value = map[string]int32{
 		"UNIT_UNSPECIFIED":    0,
@@ -67,6 +70,7 @@ var (
 		"UNIT_BITS_PER_KEY":   6,
 		"UNIT_HOURS":          7,
 		"UNIT_MIB_PER_SECOND": 8,
+		"UNIT_SECONDS":        9,
 	}
 )
 
@@ -246,13 +250,13 @@ const file_osmia_defs_v1_storagefixed_proto_rawDesc = "" +
 	" osmia/defs/v1/storagefixed.proto\x12\rosmia.defs.v1\"k\n" +
 	"\x15StorageFixedValueList\x128\n" +
 	"\x06values\x18\x01 \x03(\v2 .osmia.defs.v1.StorageFixedValueR\x06values\x12\x18\n" +
-	"\aretired\x18\x02 \x03(\tR\aretired\"\xf7\x02\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\x89\x03\n" +
 	"\x11StorageFixedValue\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x16\n" +
 	"\x06amount\x18\x03 \x01(\x04R\x06amount\x129\n" +
 	"\x04unit\x18\x04 \x01(\x0e2%.osmia.defs.v1.StorageFixedValue.UnitR\x04unit\x120\n" +
-	"\x14memory_limit_divisor\x18\x05 \x01(\rR\x12memoryLimitDivisor\"\xa6\x01\n" +
+	"\x14memory_limit_divisor\x18\x05 \x01(\rR\x12memoryLimitDivisor\"\xb8\x01\n" +
 	"\x04Unit\x12\x14\n" +
 	"\x10UNIT_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -265,7 +269,8 @@ const file_osmia_defs_v1_storagefixed_proto_rawDesc = "" +
 	"\x11UNIT_BITS_PER_KEY\x10\x06\x12\x0e\n" +
 	"\n" +
 	"UNIT_HOURS\x10\a\x12\x17\n" +
-	"\x13UNIT_MIB_PER_SECOND\x10\bB\xb8\x01\n" +
+	"\x13UNIT_MIB_PER_SECOND\x10\b\x12\x10\n" +
+	"\fUNIT_SECONDS\x10\tB\xb8\x01\n" +
 	"\x11com.osmia.defs.v1B\x11StoragefixedProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (

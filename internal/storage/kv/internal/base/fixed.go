@@ -37,6 +37,7 @@ type Fixed struct {
 	OpenFilesMax              int64
 	StepBytesWorst            int64
 	OutputFileOverhead        int64
+	RoomRetryInterval         time.Duration
 }
 
 // NoMemoryLimit is the memory limit of the Go runtime when there is no
@@ -50,7 +51,12 @@ const NoMemoryLimit = math.MaxInt64
 // sizes and the counts that grow with the data take small values, so that a
 // test reaches the behavior at each of them with little data. The small
 // values keep the ratios of the values: the base size is four memtables, and
-// the limit of the overlap is ten data files. The other values stay: the
+// the limit of the overlap is ten data files. A memtable counts the chunks of
+// its memory, which are 4 KiB at the least: the small memtable is full when
+// it takes a chunk after its first two, so that it holds a few KiB of
+// batches. So a run with the small thresholds flushes full memtables between
+// the checkpoints of a server, and the least amount to split is less than
+// the bytes of such a memtable, so that a flush splits large values. The other values stay: the
 // counts that are already small, the filter, the multiplier, the times,
 // which a test moves with its clock, the background speed, and the worst
 // case of the bytes of a step and the fixed amount of each output file,
@@ -62,12 +68,12 @@ func LoadFixed(memoryLimit int64) Fixed {
 		cache = memoryLimit / storagefixed.BlockCacheSizeMemoryLimitDivisor
 	}
 	return Fixed{
-		MemtableSize:              small(storagefixed.MemtableSize, 64<<10),
+		MemtableSize:              small(storagefixed.MemtableSize, 12<<10),
 		MemtableRangeDeletionsMax: small(storagefixed.MemtableRangeDeletionsMax, 4),
 		DataFileSizeTarget:        small(storagefixed.DataFileSizeTarget, 16<<10),
 		DataBlockSizeTarget:       small(storagefixed.DataBlockSizeTarget, 256),
 		FilterBitsPerKey:          storagefixed.FilterBitsPerKey,
-		BaseSize:                  small(storagefixed.BaseSize, 256<<10),
+		BaseSize:                  small(storagefixed.BaseSize, 48<<10),
 		LevelMultiplier:           storagefixed.LevelMultiplier,
 		Level0RunsMax:             storagefixed.Level0RunsMax,
 		Level0MergeRuns:           storagefixed.Level0MergeRuns,
@@ -75,7 +81,7 @@ func LoadFixed(memoryLimit int64) Fixed {
 		DataFileSlicesMax:         storagefixed.DataFileSlicesMax,
 		ExtraSlicesMax:            small(storagefixed.ExtraSlicesMax, 64),
 		LargeValueThreshold:       LargeValueThreshold(),
-		ValueSplitMin:             small(storagefixed.ValueSplitMin, 8<<10),
+		ValueSplitMin:             small(storagefixed.ValueSplitMin, 2<<10),
 		ValueFileSizeTarget:       small(storagefixed.ValueFileSizeTarget, 64<<10),
 		ValueChunkSize:            small(storagefixed.ValueChunkSize, 1<<10),
 		RewriteStartAge:           storagefixed.RewriteStartAge,
@@ -87,6 +93,7 @@ func LoadFixed(memoryLimit int64) Fixed {
 		OpenFilesMax:              small(storagefixed.OpenFilesMax, 8),
 		StepBytesWorst:            storagefixed.StepBytesWorst,
 		OutputFileOverhead:        storagefixed.OutputFileOverhead,
+		RoomRetryInterval:         storagefixed.RoomRetryInterval,
 	}
 }
 

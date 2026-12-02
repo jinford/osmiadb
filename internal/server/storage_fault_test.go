@@ -14,8 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -38,7 +40,7 @@ func TestStorageCloseFailsWhenTheCheckpointFails(t *testing.T) {
 		}
 		return nil
 	})
-	s, err := openStorage(t.Context(), fsys, config.Config{DataDir: dir}, h)
+	s, err := openStorage(t.Context(), fsys, config.Config{DataDir: dir}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -53,14 +55,14 @@ func TestStorageCloseFailsWhenTheCheckpointFails(t *testing.T) {
 	}
 
 	failing.Store(false)
-	s, err = openStorage(t.Context(), fsys, config.Config{DataDir: dir}, h)
+	s, err = openStorage(t.Context(), fsys, config.Config{DataDir: dir}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage again: %v", err)
 	}
 	if err := s.close(true); err != nil {
 		t.Fatalf("close the storage again: %v", err)
 	}
-	s, err = openStorage(t.Context(), fsys, config.Config{DataDir: dir}, h)
+	s, err = openStorage(t.Context(), fsys, config.Config{DataDir: dir}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage a third time: %v", err)
 	}
@@ -72,19 +74,23 @@ func TestStorageCloseFailsWhenTheCheckpointFails(t *testing.T) {
 	}
 }
 
-// The Table / State layer writes its data to the disk in its own goroutines.
+// The Table / State layer writes its data to the disk in its own goroutine.
 // When such a write fails while the Log Layer passes no entry to the State
 // Machine, no call returns the error. The goroutine that meets the failure
 // stops the process through the Halter, with write_failed, and the layer does
 // not try the write again.
 func TestStorageStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	errDisk := errors.New("the disk failed")
-	// The first write of a file of the tables waits in the disk until
-	// release closes, and then fails.
+	// The first write of a new data file or value file of the tables, which
+	// the first flush makes, waits in the disk until release closes, and
+	// then fails. The tables write each such file under a temporary name,
+	// and the manifest under a name with .manifest.
 	started, release := make(chan struct{}), make(chan struct{})
 	var failed atomic.Int64
+	tables := filepath.Join(stateDir, "kv")
 	fsys := vfs.NewFault(vfs.OS{}, func(class vfs.Class, path string) error {
-		if class == vfs.ClassWrite && strings.HasSuffix(path, ".sst") {
+		newFile := strings.HasSuffix(filepath.Dir(path), tables) && strings.HasSuffix(path, ".tmp") && !strings.Contains(filepath.Base(path), ".manifest")
+		if class == vfs.ClassWrite && newFile {
 			if failed.Add(1) == 1 {
 				close(started)
 			}
@@ -96,7 +102,7 @@ func TestStorageStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	var buf bytes.Buffer
 	stopped := make(chan int, 8)
 	h := halt.New(logging.New(&buf, slog.LevelInfo), func(code int) { stopped <- code })
-	s, err := openStorage(t.Context(), fsys, config.Config{DataDir: filepath.Join(t.TempDir(), "data")}, h)
+	s, err := openStorage(t.Context(), fsys, config.Config{DataDir: filepath.Join(t.TempDir(), "data")}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -106,12 +112,12 @@ func TestStorageStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	if err := <-s.ran; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the Log Layer stopped passing entries with %v, want %v", err, context.Canceled)
 	}
-	// Each entry has one put of 1 MiB. The Table / State layer flushes on
-	// its own when it has 2 MiB to flush, which the first three entries give
-	// it. It makes a write wait only when it has 8 MiB, so each Apply of the
-	// four entries returns.
+	// Each entry has one put of 1 MiB. The Table / State layer freezes its
+	// memtable at the first write after the memtable is full, and its
+	// goroutine flushes it. It makes a write wait only when the next
+	// memtable is full too, so each Apply returns.
 	value := make([]byte, 1<<20)
-	for i := range 4 {
+	for i := range storagefixed.MemtableSize/int64(len(value)) + 1 {
 		data, err := statemachine.EncodeEntry(statemachine.Entry{
 			LeaderTime: time.Unix(int64(i), 0),
 			Effects:    []statemachine.Effect{statemachine.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: value}},
@@ -133,7 +139,7 @@ func TestStorageStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	if code := <-stopped; code != 1 {
 		t.Errorf("the stop has the exit code %d, want 1", code)
 	}
-	if got := buf.String(); !strings.Contains(got, `"event":"write_failed"`) || !strings.Contains(got, ".sst") {
+	if got := buf.String(); !strings.Contains(got, `"event":"write_failed"`) || !strings.Contains(got, tables) {
 		t.Errorf("the stop wrote %q, want a line of write_failed with the file of the tables", got)
 	}
 	if err := s.log.Close(); err != nil {
@@ -166,7 +172,7 @@ func TestStorageStopsWhenACheckpointWhileItRunsFails(t *testing.T) {
 		return nil
 	})
 	entries, size := sizedEntries(t, 4)
-	s, err := openSized(t.Context(), fsys, config.Config{DataDir: dir}, h, sizes{checkpoint: 4 * size})
+	s, err := openSized(t.Context(), fsys, config.Config{DataDir: dir}, clock.Real{}, h, sizes{checkpoint: 4 * size})
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -187,7 +193,7 @@ func TestStorageStopsWhenACheckpointWhileItRunsFails(t *testing.T) {
 	}
 
 	failing.Store(false)
-	s, err = openSized(t.Context(), fsys, config.Config{DataDir: dir}, h, sizes{checkpoint: 4 * size})
+	s, err = openSized(t.Context(), fsys, config.Config{DataDir: dir}, clock.Real{}, h, sizes{checkpoint: 4 * size})
 	if err != nil {
 		t.Fatalf("open the storage again: %v", err)
 	}

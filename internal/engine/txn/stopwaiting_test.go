@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
@@ -32,7 +33,7 @@ func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
+		m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/metrics"
 )
@@ -24,31 +25,72 @@ func TestMetricThatCannotBeReadAnswers500(t *testing.T) {
 	}
 }
 
-// TestTheGaugeOfDeletedRangesReadsTheStorage reads the gauge of the deleted
-// ranges that wait for their compaction. Before the server watches the
-// storage, the gauge is 0. After it, the gauge gives the number that the
-// storage gives at each scrape.
-func TestTheGaugeOfDeletedRangesReadsTheStorage(t *testing.T) {
+// TestTheMetricsOfTheStorageReadTheStorage reads the metrics of the storage
+// engine. Before the server observes the storage, each metric without a
+// label is 0, and a metric with the label kind has no series. After it, each
+// series gives the number that the storage gives at each scrape. When the
+// storage cannot give its numbers, /metrics answers 500.
+func TestTheMetricsOfTheStorageReadTheStorage(t *testing.T) {
 	r, err := NewRegistry(func() uint64 { return 0 })
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
-	if got := scrapeLine(t, r, "osmia_deleted_ranges_waiting"); got != "osmia_deleted_ranges_waiting 0" {
+	if got := scrapeLine(t, r, "osmia_storage_deleted_data_files"); got != "osmia_storage_deleted_data_files 0" {
 		t.Errorf("before the storage, /metrics has %q, want the gauge at 0", got)
 	}
-	waiting := 3
-	r.WatchDeletedRanges(func() int { return waiting })
-	if got := scrapeLine(t, r, "osmia_deleted_ranges_waiting"); got != "osmia_deleted_ranges_waiting 3" {
-		t.Errorf("with 3 ranges that wait, /metrics has %q, want the gauge at 3", got)
+	if got := scrapeLine(t, r, `osmia_storage_files{kind="data"}`); got != "" {
+		t.Errorf("before the storage, /metrics has %q, want no series of osmia_storage_files", got)
 	}
-	waiting = 1024
-	if got := scrapeLine(t, r, "osmia_deleted_ranges_waiting"); got != "osmia_deleted_ranges_waiting 1024" {
-		t.Errorf("with 1024 ranges that wait, /metrics has %q, want the gauge at 1024", got)
+	s := Storage{
+		WriteBufferBytes: 1, WriteBufferRangeDeletions: 2, WriteStall: 3 * time.Second, Level0Runs: 4,
+		MergePendingBytes: 5, ExtraSlices: 6, ManifestBytes: 7,
+		StepBytes:         []StepBytes{{"flush", 8}, {"level0_merge", 9}},
+		PinnedMemoryBytes: 10, PinnedDiskBytes: 11, CacheBytes: 12, OpenFiles: 13,
+		DeletedDataFiles: 14, DeletedDataOldestAge: 15 * time.Second, ValueGarbageBytes: 16, DataFiles: 17, ValueFiles: 18,
+	}
+	var readErr error
+	r.ObserveStorage(func() (Storage, error) { return s, readErr })
+	want := []string{
+		"osmia_storage_write_buffer_bytes 1",
+		"osmia_storage_write_buffer_range_deletions 2",
+		"osmia_storage_write_stall_seconds_total 3",
+		"osmia_storage_level0_runs 4",
+		"osmia_storage_merge_pending_bytes 5",
+		"osmia_storage_extra_slices 6",
+		"osmia_storage_manifest_bytes 7",
+		`osmia_storage_step_bytes_total{kind="flush"} 8`,
+		`osmia_storage_step_bytes_total{kind="level0_merge"} 9`,
+		`osmia_storage_pinned_bytes{kind="memory"} 10`,
+		`osmia_storage_pinned_bytes{kind="disk"} 11`,
+		"osmia_storage_cache_bytes 12",
+		"osmia_storage_open_files 13",
+		"osmia_storage_deleted_data_files 14",
+		"osmia_storage_deleted_data_oldest_age_seconds 15",
+		"osmia_storage_value_garbage_bytes 16",
+		`osmia_storage_files{kind="data"} 17`,
+		`osmia_storage_files{kind="value"} 18`,
+	}
+	for _, line := range want {
+		name, _, _ := strings.Cut(line, " ")
+		if got := scrapeLine(t, r, name); got != line {
+			t.Errorf("/metrics has %q, want %q", got, line)
+		}
+	}
+	s.DeletedDataFiles = 0
+	if got := scrapeLine(t, r, "osmia_storage_deleted_data_files"); got != "osmia_storage_deleted_data_files 0" {
+		t.Errorf("after the storage changed, /metrics has %q, want the gauge at 0", got)
+	}
+	readErr = errors.New("the key-value store is closed")
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("GET /metrics with a storage that cannot give its numbers = %d, want 500", rec.Code)
 	}
 }
 
-// scrapeLine returns the line of the series of the metric name without
-// labels in the answer of /metrics of r, or "".
+// scrapeLine returns the line of the series name in the answer of /metrics
+// of r, or "". name is the name of the metric, with the labels of the series
+// when it has labels.
 func scrapeLine(t *testing.T, r *Registry, name string) string {
 	t.Helper()
 	rec := httptest.NewRecorder()

@@ -60,4 +60,6 @@ const (
 	StepBytesWorst int64 = 384 << 20
 	// OutputFileOverhead is the value output_file_overhead, 64 KiB. The fixed amount of each output file of a step: the most bytes that one new data file or value file adds to the bytes of the input of the step.
 	OutputFileOverhead int64 = 64 << 10
+	// RoomRetryInterval is the value room_retry_interval, 1 second. The time after which the owner of the storage engine reads the free space of the disk again, when the disk had no room for the next step.
+	RoomRetryInterval time.Duration = 1 * time.Second
 )

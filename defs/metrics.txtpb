@@ -136,12 +136,6 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
-  name: "osmia_deleted_ranges_waiting"
-  type: METRIC_TYPE_GAUGE
-  description: "The number of the deleted key ranges of the KV Store that wait for their compaction, because a snapshot from before the delete is open"
-  nodes: METRIC_NODES_ALL
-}
-metrics {
   name: "osmia_table_rows"
   type: METRIC_TYPE_GAUGE
   labels: "schema_name"
@@ -500,3 +494,4 @@ metrics {
   description: "The number of the files of the state of the storage engine. `kind` is `data` or `value`"
   nodes: METRIC_NODES_ALL
 }
+retired: "osmia_deleted_ranges_waiting"

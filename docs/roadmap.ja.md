@@ -133,7 +133,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * 障害を注入する口。ディスク、時計、ネットワークの障害を起こす。
 * 場面を数える口。外からは見えない状況が起きた回数を返す。
 * 欠陥を仕込むスイッチ。決まった不具合を、わざと起こす。
-* 内部の閾値を小さくする口。WAL のセグメント、Stream のセグメント、Pebble の memtable の大きさを、小さな値にする。公開しているフラグではない。
+* 内部の閾値を小さくする口。WAL のセグメント、Stream のセグメント、ストレージエンジンの決まった値のうちデータとともに増える大きさと数（[決まった値](design/storage-engine.ja.md#決まった値)）を、小さな値にする。公開しているフラグではない。
 
 これらは、リリースするバイナリに含めない。公開している RPC にも、足さない。プロセスの強制終了と、ディスク上のデータの書き換えは、外から行えるので、リリースするバイナリに対しても行う。
 
@@ -154,7 +154,6 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `os_clock` | clock_fault | The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it |
 | `stall` | disk_fault | Each sync on the disk blocks while the fault is on, as on a disk that stalls |
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
-| `reclaim_hold` | disk_fault | The compaction of the deleted key ranges of the KV Store waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait |
 | `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |
 | `batch_hold_all` | disk_fault | Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |

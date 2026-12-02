@@ -30,21 +30,19 @@ func checkEveryStop(f kvtest.Factory, o kvtest.Options) (int, error) {
 	return r.Boundaries(), testworkers.Each(r.Boundaries(), r.CheckStop)
 }
 
-// TestTheStoreMatchesTheModelAfterAStop records lists of operations on each
-// implementation, and stops the disk at each boundary of each recording.
-// After each stop, the Store that opens holds the batches up to some batch
-// that is not before the last Flush, and no part of a later batch.
+// TestTheStoreMatchesTheModelAfterAStop records lists of operations on the
+// Store, and stops the disk at each boundary of each recording. After each
+// stop, the Store that opens holds exactly the batches of the last flush
+// that ended, and no part of a later batch. The random fates of a stop keep
+// or lose each change of a name on its own: the Store does not rely on a
+// file system that keeps the changes of the names in their order.
 func TestTheStoreMatchesTheModelAfterAStop(t *testing.T) {
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			for _, seed := range stopSeeds {
-				n, err := checkEveryStop(im.model, kvtest.Options{Seed: seed, Ops: stopOps, NamesInOrder: im.namesInOrder, Exact: im.exact})
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Logf("the recording of the seed %d has %d boundaries", seed, n)
-			}
-		})
+	for _, seed := range stopSeeds {
+		n, err := checkEveryStop(openStepped(modelFixed()), kvtest.Options{Seed: seed, Ops: stopOps, Exact: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("the recording of the seed %d has %d boundaries", seed, n)
 	}
 }
 
@@ -53,17 +51,13 @@ func TestTheStoreMatchesTheModelAfterAStop(t *testing.T) {
 // matches the model, so only a stop shows the defect: the Store that opens
 // after it lacks batches that a Flush returned for.
 func TestTheModelTestFindsAFlushThatIsNotDurable(t *testing.T) {
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			f := withDefect(im.model, func(s kv.Store) kv.Store { return noFlush{s} })
-			o := kvtest.Options{Seed: stopSeeds[0], Ops: stopOps, NamesInOrder: im.namesInOrder, Exact: im.exact}
-			if err := kvtest.Run(f, vfs.NewMem(), o); err != nil {
-				t.Fatalf("without a stop, the model test of the store with the defect failed: %v", err)
-			}
-			if _, err := checkEveryStop(f, o); !errors.Is(err, kvtest.ErrMismatch) {
-				t.Fatalf("the model test of the store with the defect returned %v, want an error with %v", err, kvtest.ErrMismatch)
-			}
-		})
+	f := withDefect(openStepped(modelFixed()), func(s kv.Store) kv.Store { return noFlush{s} })
+	o := kvtest.Options{Seed: stopSeeds[0], Ops: stopOps, Exact: true}
+	if err := kvtest.Run(f, vfs.NewMem(), o); err != nil {
+		t.Fatalf("without a stop, the model test of the store with the defect failed: %v", err)
+	}
+	if _, err := checkEveryStop(f, o); !errors.Is(err, kvtest.ErrMismatch) {
+		t.Fatalf("the model test of the store with the defect returned %v, want an error with %v", err, kvtest.ErrMismatch)
 	}
 }
 
@@ -72,18 +66,14 @@ func TestTheModelTestFindsAFlushThatIsNotDurable(t *testing.T) {
 // without the option Exact, and fails it with Exact, because a stop after a
 // Write leaves a batch that no Flush made durable.
 func TestExactFindsABatchThatIsDurableBeforeAFlush(t *testing.T) {
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			f := withDefect(im.model, func(s kv.Store) kv.Store { return flushEachWrite{s} })
-			o := kvtest.Options{Seed: stopSeeds[0], Ops: stopOps / 3, NamesInOrder: im.namesInOrder}
-			if _, err := checkEveryStop(f, o); err != nil {
-				t.Fatalf("without Exact: %v", err)
-			}
-			o.Exact = true
-			if _, err := checkEveryStop(f, o); !errors.Is(err, kvtest.ErrMismatch) {
-				t.Fatalf("with Exact, the model test returned %v, want an error with %v", err, kvtest.ErrMismatch)
-			}
-		})
+	f := withDefect(openStepped(modelFixed()), func(s kv.Store) kv.Store { return flushEachWrite{s} })
+	o := kvtest.Options{Seed: stopSeeds[0], Ops: stopOps / 3}
+	if _, err := checkEveryStop(f, o); err != nil {
+		t.Fatalf("without Exact: %v", err)
+	}
+	o.Exact = true
+	if _, err := checkEveryStop(f, o); !errors.Is(err, kvtest.ErrMismatch) {
+		t.Fatalf("with Exact, the model test returned %v, want an error with %v", err, kvtest.ErrMismatch)
 	}
 }
 

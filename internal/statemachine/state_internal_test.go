@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -178,7 +179,7 @@ func fullState(t *testing.T) *Machine {
 // Machine at the end of the test.
 func openState(t *testing.T) *Machine {
 	t.Helper()
-	m, err := Open(vfs.NewMem(), "state", Options{})
+	m, err := Open(vfs.NewMem(), "state", Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

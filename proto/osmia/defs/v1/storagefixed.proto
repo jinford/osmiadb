@@ -34,6 +34,8 @@ message StorageFixedValue {
     UNIT_HOURS = 7;
     // A number of MiB for each second.
     UNIT_MIB_PER_SECOND = 8;
+    // A number of seconds.
+    UNIT_SECONDS = 9;
   }
 
   // The name of the value: lowercase words joined by "_".

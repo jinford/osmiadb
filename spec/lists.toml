@@ -627,11 +627,6 @@ milestone = 22
 
 [[item]]
 kind = 'metric'
-name = 'osmia_deleted_ranges_waiting'
-milestone = 3
-
-[[item]]
-kind = 'metric'
 name = 'osmia_table_rows'
 milestone = 10
 
@@ -2928,11 +2923,6 @@ milestone = 3
 [[item]]
 kind = 'limit'
 name = 'Query の結果'
-milestone = 3
-
-[[item]]
-kind = 'limit'
-name = 'コンパクションを待つ、消した範囲'
 milestone = 3
 
 [[item]]

@@ -131,9 +131,9 @@ func TestAReaderRefusesAFileOfTheWrongShape(t *testing.T) {
 			"the last separator of the root index block is not the largest key",
 		},
 		{
-			"a data block whose last key is not its separator",
+			"a data block whose last key is after its separator",
 			leaf([]string{"b", "d"}, items("a", "c"), items("d")), props(3, "a", "d"),
-			"the last key of a data block is not the separator",
+			"the last key of a data block is after the separator",
 		},
 		{
 			"a data block whose first key is not after the separator before it",
