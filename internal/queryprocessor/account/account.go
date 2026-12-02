@@ -1,0 +1,297 @@
+// Package account counts what one request holds, and the work of its loops,
+// against the limits of their owners.
+//
+// The accounts nest as their owners do. A Request has one Transaction at a
+// time: each run of a batch, and the read of a query, has its own. A
+// Transaction has one Statement at a time. The account of a query is a
+// Transaction too: a query holds a snapshot as a transaction does, and adds
+// nothing to the writes or to the record of the reads.
+//
+// Each owner has its limits:
+//
+//	owner        quantity                      limit          error
+//	statement    working memory                MemoryMax      SIZE_LIMIT_EXCEEDED, limit=statement_memory
+//	transaction  writes                        WritesMax      TX_TOO_LARGE, limit=writes
+//	transaction  record of the reads           ReadRecordMax  TX_TOO_LARGE, limit=read_record
+//	transaction  time that it holds a snapshot given by its expired function
+//	request      cancellation                  —              the error of its context
+//
+// The size of a request message and of the response of a batch are limits
+// on one message, which the server measures once. They are not in the
+// account.
+//
+// A structure that grows adds to the account and subtracts from it, and
+// holds no count of its own. The account counts encoded bytes, with one
+// function for each rule: WriteSize, KeyReadSize, RangeReadSize, and
+// RowSize. A test recounts the content of a structure with the same function,
+// and compares the result with the count of the account.
+//
+// An account refuses a growth over a limit: it does not count it, and
+// returns the error of the limit. The structure then does not take the item.
+// So the count of a limit is never over the limit, and a test reaches the
+// limit exactly, and passes it by one byte.
+//
+// A loop that runs once for each row or key calls Pass for each turn. After
+// a fixed amount of work, Pass checks that the request was not canceled, and
+// that the transaction has not held its snapshot past its limit.
+//
+// An account is not safe for concurrent use.
+package account
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/keyspace"
+)
+
+// The limits of the quantities in bytes.
+const (
+	// MemoryMax is the limit of the working memory of a statement: the rows
+	// that the statement holds, such as to sort them.
+	MemoryMax = 64 << 20
+	// WritesMax is the limit of the writes of a transaction.
+	WritesMax = 64 << 20
+	// ReadRecordMax is the limit of the record of the reads of a
+	// transaction.
+	ReadRecordMax = 4 << 20
+)
+
+// passWork is the amount of work after which Pass checks the cancellation
+// and the snapshot. A turn of a loop is one unit of work, and each KiB that
+// the turn handles is one more unit. So a loop checks at least once for
+// each passWork rows or keys, and for each passWork KiB.
+//
+// A check reads the leader time under a lock that every request shares. It
+// takes about as long as four comparisons of a sort, the cheapest turn, and
+// half a turn of a scan of small rows. At this amount, the checks take less
+// than 0.5% of the time of a sort, and less of the other loops. A loop runs
+// for a small part of a millisecond between two checks, and a row of the
+// largest size takes a few milliseconds alone. The benchmarks of the Query
+// Processor measure these times.
+const passWork = 1024
+
+// passUnitBytes is the number of the bytes that make one unit of work.
+const passUnitBytes = 1024
+
+// Class is the class of the work of a request.
+type Class uint8
+
+const (
+	// User is the work that a client asks for.
+	User Class = iota + 1
+	// Internal is the work that the server does for itself.
+	Internal
+	// Background is the work of a job.
+	Background
+)
+
+// Request is the account of one request. It carries the tenant and the
+// class of the request, and the context whose end cancels it.
+type Request struct {
+	ctx    context.Context
+	tenant keyspace.Tenant
+	class  Class
+}
+
+// NewRequest returns the account of a request of the tenant tenant and of
+// the class class, which ctx cancels.
+func NewRequest(ctx context.Context, tenant keyspace.Tenant, class Class) *Request {
+	return &Request{ctx: ctx, tenant: tenant, class: class}
+}
+
+// Tenant returns the tenant of the request.
+func (r *Request) Tenant() keyspace.Tenant { return r.tenant }
+
+// Class returns the class of the work of the request.
+func (r *Request) Class() Class { return r.class }
+
+// Transaction returns the account of a new transaction of r, or of the read
+// of a query. expired returns SNAPSHOT_EXPIRED when the transaction has held
+// its snapshot past its limit, and nil before.
+func (r *Request) Transaction(expired func() error) *Transaction {
+	return &Transaction{req: r, expired: expired}
+}
+
+// Transaction is the account of one transaction: its writes, the record of
+// its reads, and the time for which it holds its snapshot.
+type Transaction struct {
+	req     *Request
+	expired func() error
+	// writes and reads are the counts of the writes and of the record of
+	// the reads.
+	writes, reads int64
+	// work is the work of the loops since the last check.
+	work int
+	// err is the first failure of the transaction: a growth over a limit,
+	// the end of the snapshot, or the cancellation of the request.
+	err error
+}
+
+// Request returns the account of the request of t.
+func (t *Transaction) Request() *Request { return t.req }
+
+// Err returns the first failure of t, or nil.
+func (t *Transaction) Err() error { return t.err }
+
+// Check checks now that the request of t was not canceled, and that t has
+// not held its snapshot past its limit. It returns the first failure of t,
+// and keeps returning it.
+func (t *Transaction) Check() error {
+	if t.err != nil {
+		return t.err
+	}
+	if err := t.req.ctx.Err(); err != nil {
+		return t.fail(err)
+	}
+	if err := t.expired(); err != nil {
+		return t.fail(err)
+	}
+	return nil
+}
+
+// Pass counts one turn of a loop that runs once for each row or key, which
+// handles size bytes. After passWork units of work, Pass checks t as Check
+// does. It returns the first failure of t, at once when t failed before.
+func (t *Transaction) Pass(size int) error {
+	if t.err != nil {
+		return t.err
+	}
+	if t.work += 1 + size/passUnitBytes; t.work < passWork {
+		return nil
+	}
+	t.work = 0
+	return t.Check()
+}
+
+// fail keeps err as the failure of t, unless t failed before, and returns
+// the failure of t.
+func (t *Transaction) fail(err error) error {
+	if t.err == nil {
+		t.err = err
+	}
+	return t.err
+}
+
+// Writes returns the count of the writes of t.
+func (t *Transaction) Writes() int64 { return t.writes }
+
+// ReadRecord returns the count of the record of the reads of t.
+func (t *Transaction) ReadRecord() int64 { return t.reads }
+
+// WriteSize returns the size of the last write of a transaction at key: the
+// bytes of key and of value. value is nil for a delete, which counts its key
+// alone.
+func WriteSize(key, value []byte) int64 { return int64(len(key) + len(value)) }
+
+// Write counts the write of value at key, the first write of t at key. value
+// is nil for a delete. It refuses the write with TX_TOO_LARGE when the writes
+// would grow over WritesMax, or when t failed before.
+func (t *Transaction) Write(key, value []byte) error {
+	return t.changeWrites(0, WriteSize(key, value))
+}
+
+// Replace counts the write of value at key, which replaces old, the last
+// write of t at key. value and old are nil for a delete. It refuses the write
+// as Write does, when the writes grow. A write that does not make the writes
+// grow is always counted.
+func (t *Transaction) Replace(key, old, value []byte) error {
+	return t.changeWrites(WriteSize(key, old), WriteSize(key, value))
+}
+
+// Unwrite removes value, the last write of t at key, from the count of the
+// writes. value is nil for a delete.
+func (t *Transaction) Unwrite(key, value []byte) { t.writes -= WriteSize(key, value) }
+
+// changeWrites removes the size removed from the count of the writes, and
+// adds the size added, unless the count grows over WritesMax, or grows when
+// t failed before.
+func (t *Transaction) changeWrites(removed, added int64) error {
+	n := t.writes - removed + added
+	if added > removed {
+		if t.err != nil {
+			return t.err
+		}
+		if n > WritesMax {
+			return t.fail(dberr.New(reasons.TxTooLarge, fmt.Sprintf("the writes of the transaction reach %d bytes, over the limit of %d bytes", n, WritesMax),
+				dberr.Field(reasons.MetadataLimit, "writes")))
+		}
+	}
+	t.writes = n
+	return nil
+}
+
+// KeyReadSize returns the size of the read of key alone in the record of the
+// reads: the bytes of key.
+func KeyReadSize(key []byte) int64 { return int64(len(key)) }
+
+// RangeReadSize returns the size of the read of the range from lower up to
+// upper in the record of the reads: the bytes of its two ends. A nil upper
+// counts no byte.
+func RangeReadSize(lower, upper []byte) int64 { return int64(len(lower) + len(upper)) }
+
+// ReadKey counts the read of key alone in the record of the reads. It
+// refuses the read with TX_TOO_LARGE when the record would grow over
+// ReadRecordMax, or when t failed before.
+func (t *Transaction) ReadKey(key []byte) error { return t.addRead(KeyReadSize(key)) }
+
+// ReadRange counts the read of the range from lower up to upper in the
+// record of the reads. It refuses the read as ReadKey does.
+func (t *Transaction) ReadRange(lower, upper []byte) error {
+	return t.addRead(RangeReadSize(lower, upper))
+}
+
+// addRead adds the size n to the record of the reads, unless the record
+// grows over ReadRecordMax, or t failed before.
+func (t *Transaction) addRead(n int64) error {
+	if t.err != nil {
+		return t.err
+	}
+	if total := t.reads + n; total > ReadRecordMax {
+		return t.fail(dberr.New(reasons.TxTooLarge, fmt.Sprintf("the record of the ranges that the transaction read reaches %d bytes, over the limit of %d bytes", total, ReadRecordMax),
+			dberr.Field(reasons.MetadataLimit, "read_record")))
+	}
+	t.reads += n
+	return nil
+}
+
+// Statement returns the account of a new statement of t.
+func (t *Transaction) Statement() *Statement { return &Statement{tx: t} }
+
+// Statement is the account of one statement: its working memory. The
+// statement holds its rows until it ends, and its account ends with it.
+type Statement struct {
+	tx *Transaction
+	// memory is the count of the working memory.
+	memory int64
+}
+
+// Transaction returns the account of the transaction of s.
+func (s *Statement) Transaction() *Transaction { return s.tx }
+
+// Memory returns the count of the working memory of s.
+func (s *Statement) Memory() int64 { return s.memory }
+
+// RowSize returns the size of a row that a statement holds in its working
+// memory: the bytes of the key and of the value of the row as the table
+// stores them. A row of a table whose columns are all in the primary key has
+// an empty value, and still counts its key.
+func RowSize(key, value []byte) int64 { return int64(len(key) + len(value)) }
+
+// Hold counts the row with the key key and the value value, which s holds
+// until it ends. It refuses the row with SIZE_LIMIT_EXCEEDED when the
+// working memory would grow over MemoryMax.
+func (s *Statement) Hold(key, value []byte) error {
+	n := s.memory + RowSize(key, value)
+	if n > MemoryMax {
+		return dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("the rows that the statement holds reach %d bytes, over the limit of %d bytes of the working memory of a statement", n, MemoryMax),
+			dberr.Field(reasons.MetadataLimit, "statement_memory"))
+	}
+	s.memory = n
+	return nil
+}
+
+// Pass counts one turn of a loop of s, as the Pass of its transaction does.
+func (s *Statement) Pass(size int) error { return s.tx.Pass(size) }

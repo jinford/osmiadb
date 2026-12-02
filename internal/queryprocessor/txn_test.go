@@ -62,7 +62,7 @@ type env struct {
 // newEnv returns an env with the empty state. With feed, a run of the Log
 // Layer passes each committed entry to the State Machine. The test ends the
 // run and closes both at its end.
-func newEnv(t *testing.T, feed bool) *env {
+func newEnv(t testing.TB, feed bool) *env {
 	t.Helper()
 	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
@@ -89,7 +89,7 @@ func newEnv(t *testing.T, feed bool) *env {
 }
 
 // start starts a leader on e with the clock c.
-func (e *env) start(t *testing.T, c clock.Clock) *Processor {
+func (e *env) start(t testing.TB, c clock.Clock) *Processor {
 	t.Helper()
 	l, err := startOn(t.Context(), e.log, e.machine.Views(), c, nil)
 	if err != nil {
@@ -182,7 +182,7 @@ func (r *testAlone) End() {
 func step(sql string, params ...types.Value) Step { return Step{SQL: sql, Params: params} }
 
 // batch runs the steps as one batch, and fails the test on an error.
-func batch(t *testing.T, l *Processor, steps ...Step) []exec.Result {
+func batch(t testing.TB, l *Processor, steps ...Step) []exec.Result {
 	t.Helper()
 	res, err := l.ExecuteTx(t.Context(), steps, nil)
 	if err != nil {
@@ -310,7 +310,7 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s)
+	tx := l.newTx(s, newRequest(t.Context()))
 	defer func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)

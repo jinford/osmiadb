@@ -102,7 +102,7 @@ func (p *Processor) failLong(ctx context.Context, b *batchRun, limit time.Durati
 	if err != nil {
 		return err
 	}
-	tx := p.newTx(s)
+	tx := p.newTx(s, b.req)
 	if err := p.again(s, *b); err != nil {
 		return abort(tx, err)
 	}

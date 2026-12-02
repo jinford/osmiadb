@@ -35,7 +35,7 @@ func runDelete(r *run, s *syntax.Delete) (Result, error) {
 		return Result{}, err
 	}
 	var removed [][]byte
-	err = r.scan(kr, where, func(key []byte, _ []types.Value, _ int) (bool, error) {
+	err = r.scan(kr, where, func(key, _ []byte, _ []types.Value) (bool, error) {
 		removed = append(removed, slices.Clone(key))
 		return true, nil
 	})
@@ -44,6 +44,9 @@ func runDelete(r *run, s *syntax.Delete) (Result, error) {
 	}
 	for _, key := range removed {
 		r.tx.Delete(key)
+		if err := r.acct.Pass(len(key)); err != nil {
+			return Result{}, err
+		}
 	}
 	if len(removed) > 0 {
 		r.wroteRows(t, name)

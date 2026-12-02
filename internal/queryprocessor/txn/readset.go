@@ -1,18 +1,10 @@
 package txn
 
 import (
-	"fmt"
-
-	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 )
-
-// maxReadBytes is the limit of the size of the record of the reads of a
-// transaction. A read of one key counts the bytes of the key. A read of a
-// range counts the bytes of its first key and of the key after its last.
-const maxReadBytes = 4 << 20
 
 // Read is one read of a transaction that decides its conflicts: the keys
 // from Lower up to Upper. Lower is in the range, and Upper is not. A nil
@@ -40,12 +32,13 @@ type Read struct {
 	point bool
 }
 
-// size returns the size that the read adds to the record of the reads.
-func (r Read) size() int {
+// size returns the size of the read in the record of the reads, by the rule
+// of the account.
+func (r Read) size() int64 {
 	if r.point {
-		return len(r.Lower)
+		return account.KeyReadSize(r.Lower)
 	}
-	return len(r.Lower) + len(r.Upper)
+	return account.RangeReadSize(r.Lower, r.Upper)
 }
 
 // pointRead returns the read of key alone by the statement step. Lower and
@@ -83,30 +76,29 @@ func readObject(key []byte) (keys.Kind, uint64) {
 }
 
 // readSet is the record of the reads of a transaction, in the order of the
-// reads. It keeps each read as its own range, and never merges two.
+// reads. It keeps each read as its own range, and never merges two. The
+// account of the transaction counts the reads.
 type readSet struct {
+	acct  *account.Transaction
 	reads []Read
-	// size is the size of the record: the sum of the sizes of the reads.
-	size int
 }
 
-// key records the read of key by the statement step.
-func (s *readSet) key(step int, key []byte) error { return s.add(pointRead(step, key)) }
+// key records the read of key by the statement step. It fails when the
+// account refuses the read, and then records nothing.
+func (s *readSet) key(step int, key []byte) error {
+	if err := s.acct.ReadKey(key); err != nil {
+		return err
+	}
+	s.reads = append(s.reads, pointRead(step, key))
+	return nil
+}
 
 // span records the read of the range from lower up to upper by the
-// statement step.
+// statement step. It fails as key does.
 func (s *readSet) span(step int, lower, upper []byte) error {
-	return s.add(spanRead(step, lower, upper))
-}
-
-// add records r. It fails with TX_TOO_LARGE when the record would grow over
-// its limit, and then keeps failing.
-func (s *readSet) add(r Read) error {
-	s.size += r.size()
-	if s.size > maxReadBytes {
-		return dberr.New(reasons.TxTooLarge, fmt.Sprintf("the record of the ranges that the transaction read reached %d bytes, over the limit of %d bytes", s.size, maxReadBytes),
-			dberr.Field(reasons.MetadataLimit, "read_record"))
+	if err := s.acct.ReadRange(lower, upper); err != nil {
+		return err
 	}
-	s.reads = append(s.reads, r)
+	s.reads = append(s.reads, spanRead(step, lower, upper))
 	return nil
 }

@@ -9,13 +9,18 @@
 // the Txn the names and the definitions that it only uses, because a
 // statement that only uses a definition does not conflict on it.
 //
+// A statement counts the rows that it holds in the account of the
+// statement, and passes each turn of a loop that runs once for each row or
+// key through it. The account refuses the rows over the limit of the
+// working memory, and stops the loops when the request was canceled, or the
+// transaction held its snapshot past its limit.
+//
 // Each kind of statement that the executor runs has its function in the file
 // of the statement. The table runners names them. A kind that the table does
 // not name gets UNIMPLEMENTED.
 package exec
 
 import (
-	"context"
 	"fmt"
 	"slices"
 
@@ -71,6 +76,21 @@ type Txn interface {
 	// its commit when a transaction that committed after its snapshot
 	// dropped the table.
 	UseTable(id catalog.ObjectID)
+}
+
+// Account is the account of the statement that runs.
+type Account interface {
+	// Hold counts the row with the key key and the value value, as the
+	// table stores them, which the statement holds until it ends. It fails
+	// with SIZE_LIMIT_EXCEEDED when the working memory of the statement
+	// would grow over its limit.
+	Hold(key, value []byte) error
+	// Pass counts one turn of a loop of the statement that runs once for
+	// each row or key, which handles size bytes. After a fixed amount of
+	// work, it checks that the request was not canceled, and that the
+	// transaction has not held its snapshot past its limit. It returns the
+	// first failure of the transaction.
+	Pass(size int) error
 }
 
 // Catalog gives the names and the definitions of the objects of the catalog.
@@ -173,8 +193,8 @@ func notSendable(kind syntax.StatementKind, e Entry) error {
 
 // run is one statement as it runs.
 type run struct {
-	ctx    context.Context
 	tx     Txn
+	acct   Account
 	params []types.Value
 }
 
@@ -199,15 +219,15 @@ func typed[S syntax.Statement](f func(r *run, s S) (Result, error)) runner {
 }
 
 // Execute runs the statement p with the values params of its parameters in
-// tx, and returns its result. Check must have accepted p and params. When
-// Execute fails, tx can hold a part of the writes of the statement, and the
-// transaction must not commit.
-func Execute(ctx context.Context, tx Txn, p *syntax.Parsed, params []types.Value) (Result, error) {
+// tx, with the account acct of the statement, and returns its result. Check
+// must have accepted p and params. When Execute fails, tx can hold a part of
+// the writes of the statement, and the transaction must not commit.
+func Execute(tx Txn, acct Account, p *syntax.Parsed, params []types.Value) (Result, error) {
 	f, ok := runners[p.Statement.Kind()]
 	if !ok {
 		return Result{}, notBuilt("this server does not run " + p.Statement.Kind().String())
 	}
-	return f(&run{ctx: ctx, tx: tx, params: params}, p.Statement)
+	return f(&run{tx: tx, acct: acct, params: params}, p.Statement)
 }
 
 // Stream runs the query p with the values params of its parameters in tx,
@@ -217,12 +237,12 @@ func Execute(ctx context.Context, tx Txn, p *syntax.Parsed, params []types.Value
 // more meanwhile. When Stream fails after it passed rows, those rows are the
 // first rows of the result. Check must have accepted p and params for
 // EntryQuery.
-func Stream(ctx context.Context, tx Txn, p *syntax.Parsed, params []types.Value, out Rows) error {
+func Stream(tx Txn, acct Account, p *syntax.Parsed, params []types.Value, out Rows) error {
 	if q, ok := p.Statement.(*syntax.Query); ok && p.Statement.Kind() == syntax.KindSelect {
-		_, err := (&run{ctx: ctx, tx: tx, params: params}).selectRows(q, out)
+		_, err := (&run{tx: tx, acct: acct, params: params}).selectRows(q, out)
 		return err
 	}
-	res, err := Execute(ctx, tx, p, params)
+	res, err := Execute(tx, acct, p, params)
 	if err != nil {
 		return err
 	}

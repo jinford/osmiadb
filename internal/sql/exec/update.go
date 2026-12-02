@@ -61,7 +61,7 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 		oldKey, key, value []byte
 	}
 	var changes []change
-	err = r.scan(kr, where, func(key []byte, row []types.Value, _ int) (bool, error) {
+	err = r.scan(kr, where, func(key, _ []byte, row []types.Value) (bool, error) {
 		next := slices.Clone(row)
 		for i, x := range values {
 			v, err := x.eval(row)
@@ -84,6 +84,9 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 		if string(c.oldKey) != string(c.key) {
 			r.tx.Delete(c.oldKey)
 		}
+		if err := r.acct.Pass(len(c.oldKey)); err != nil {
+			return Result{}, err
+		}
 	}
 	for i, c := range changes {
 		if string(c.oldKey) != string(c.key) {
@@ -96,6 +99,9 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 			}
 		}
 		r.tx.Put(c.key, c.value)
+		if err := r.acct.Pass(len(c.key) + len(c.value)); err != nil {
+			return Result{}, err
+		}
 	}
 	if len(changes) > 0 {
 		r.wroteRows(t, name)

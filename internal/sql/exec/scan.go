@@ -173,34 +173,35 @@ func (kr *keyRange) span() (start, end []byte, empty bool, err error) {
 // errStop stops a scan before its end.
 var errStop = errors.New("stop the scan")
 
-// scan reads the rows of the range kr through Scan, and calls fn with each
-// row for which where holds. fn returns false to stop the scan. The scan
-// does not read a range that holds no row.
-func (r *run) scan(kr *keyRange, where *expr, fn func(key []byte, row []types.Value, size int) (bool, error)) error {
+// scan reads the rows of the range kr through Scan, and calls fn with the
+// key, the value, and the decoded row of each row for which where holds. fn
+// does not keep key or value after it returns, and returns false to stop the
+// scan. The scan passes each key through the account of the statement, also
+// when where does not hold. It does not read a range that holds no row.
+func (r *run) scan(kr *keyRange, where *expr, fn func(key, value []byte, row []types.Value) (bool, error)) error {
 	start, end, empty, err := kr.span()
 	if err != nil || empty {
 		return err
 	}
 	err = r.tx.Scan(start, end, func(key, value []byte) error {
-		if err := r.ctx.Err(); err != nil {
-			return err
-		}
 		row, err := kr.table.DecodeRow(key, value)
 		if err != nil {
 			return err
 		}
 		ok, err := holds(where, row)
-		if err != nil || !ok {
-			return err
-		}
-		more, err := fn(key, row, len(key)+len(value))
 		if err != nil {
 			return err
 		}
-		if !more {
-			return errStop
+		if ok {
+			more, err := fn(key, value, row)
+			if err != nil {
+				return err
+			}
+			if !more {
+				return errStop
+			}
 		}
-		return nil
+		return r.acct.Pass(len(key) + len(value))
 	})
 	if errors.Is(err, errStop) {
 		return nil

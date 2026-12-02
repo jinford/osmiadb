@@ -66,6 +66,9 @@ func runInsert(r *run, s *syntax.Insert) (Result, error) {
 			return Result{}, duplicateKey(t, name, rowNumber(i, "VALUES"))
 		}
 		r.tx.Put(key, value)
+		if err := r.acct.Pass(len(key) + len(value)); err != nil {
+			return Result{}, err
+		}
 	}
 	r.wroteRows(t, name)
 	return Result{Count: uint64(len(s.Values)), HasCount: true}, nil

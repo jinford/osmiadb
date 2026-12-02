@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
@@ -53,7 +54,7 @@ func (p *Processor) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec
 		return nil, err
 	}
 	defer p.end(kindBatch)
-	results, err := p.runBatch(ctx, &batchRun{parsed: parsed, steps: steps, fit: fit})
+	results, err := p.runBatch(ctx, &batchRun{req: newRequest(ctx), parsed: parsed, steps: steps, fit: fit})
 	if err != nil {
 		return nil, err
 	}
@@ -61,9 +62,11 @@ func (p *Processor) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec
 	return results, nil
 }
 
-// batchRun is a batch that ExecuteTx runs: its steps, the steps parsed,
-// and the check of its results before the commit, or nil.
+// batchRun is a batch that ExecuteTx runs: the account of its request, its
+// steps, the steps parsed, and the check of its results before the commit,
+// or nil.
 type batchRun struct {
+	req    *account.Request
 	parsed []*syntax.Parsed
 	steps  []Step
 	fit    func([]exec.Result) error
@@ -94,7 +97,7 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 	if err != nil {
 		return nil, err
 	}
-	tx := p.newTx(s)
+	tx := p.newTx(s, b.req)
 	if b.runs > 0 {
 		if err := p.again(s, *b); err != nil {
 			return nil, abort(tx, err)
@@ -102,7 +105,7 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 	}
 	b.runs++
 	start := p.wall.Now()
-	results, err := run(ctx, tx, *b)
+	results, err := run(tx, *b)
 	b.took = p.wall.Now().Sub(start)
 	if err != nil {
 		return nil, abort(tx, err)
@@ -134,11 +137,11 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 	if err != nil {
 		return nil, err
 	}
-	tx := p.newTx(s)
+	tx := p.newTx(s, b.req)
 	if err := p.again(s, b); err != nil {
 		return nil, abort(tx, err)
 	}
-	results, err := run(ctx, tx, b)
+	results, err := run(tx, b)
 	if err != nil {
 		return nil, abort(tx, err)
 	}
@@ -148,15 +151,14 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 	return results, nil
 }
 
-// run runs the steps of the batch b in tx, checks the assertion of each
-// step, and returns the result of each step. Then it checks the results with
-// the fit of b. When a step fails, run returns its error with the index of
-// the step.
-func run(ctx context.Context, tx *txn.Tx, b batchRun) ([]exec.Result, error) {
+// run runs the steps of the batch b in tx, each with the account of its
+// statement, checks the assertion of each step, and returns the result of
+// each step. Then it checks the results with the fit of b. When a step
+// fails, run returns its error with the index of the step.
+func run(tx *txn.Tx, b batchRun) ([]exec.Result, error) {
 	results := make([]exec.Result, len(b.steps))
 	for i, s := range b.steps {
-		tx.Statement(i)
-		res, err := exec.Execute(ctx, tx, b.parsed[i], s.Params)
+		res, err := exec.Execute(tx, tx.Statement(i), b.parsed[i], s.Params)
 		if err == nil {
 			err = tx.Failed()
 		}

@@ -19,6 +19,11 @@
 // the names and the definitions that they use from the decoded catalog of
 // that version, which the package catalog keeps, so a statement on an object
 // whose definition did not change decodes no definition.
+//
+// Each batch and each query has the account of its request, of the class
+// account.User and with no tenant. Each run of a batch, and the read of a
+// query, has the account of a transaction in it, which ends the run when it
+// holds its snapshot past snapshotHoldMax.
 package queryprocessor
 
 import (
@@ -32,7 +37,9 @@ import (
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
@@ -259,8 +266,16 @@ func (p *Processor) Snapshots() *Snapshots { return p.snapshots }
 // took, and each version that a live snapshot holds.
 func (p *Processor) CatalogVersions() int { return p.catalogs.Len() }
 
-// newTx returns the transaction that reads s.
-func (p *Processor) newTx(s *snapshot) *txn.Tx { return txn.New(s, p.adj) }
+// newTx returns the transaction of the request req that reads s.
+func (p *Processor) newTx(s *snapshot, req *account.Request) *txn.Tx {
+	return txn.New(s, p.adj, req)
+}
+
+// newRequest returns the account of a request of a client, which ctx
+// cancels. The server builds no tenant, so the request has none.
+func newRequest(ctx context.Context) *account.Request {
+	return account.NewRequest(ctx, keyspace.NoTenant(), account.User)
+}
 
 // stateStopped is the error of a transaction or a query that cannot read
 // the state, because the State Machine stopped after a failed write or

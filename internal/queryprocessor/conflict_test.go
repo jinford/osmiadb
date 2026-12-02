@@ -25,13 +25,13 @@ import (
 // begin returns a transaction on the last committed state, as a batch that
 // runs at the same time as the others takes it. The test closes it at its
 // end, when nothing closed it before.
-func begin(t *testing.T, l *Processor) *txn.Tx {
+func begin(t testing.TB, l *Processor) *txn.Tx {
 	t.Helper()
 	s, err := l.snapshot(t.Context(), l.journal.CommittedLSN(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s)
+	tx := l.newTx(s, newRequest(t.Context()))
 	t.Cleanup(func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)
@@ -41,7 +41,7 @@ func begin(t *testing.T, l *Processor) *txn.Tx {
 }
 
 // parseSteps parses the statements of steps for ExecuteTx.
-func parseSteps(t *testing.T, steps []Step) []*syntax.Parsed {
+func parseSteps(t testing.TB, steps []Step) []*syntax.Parsed {
 	t.Helper()
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
@@ -54,12 +54,17 @@ func parseSteps(t *testing.T, steps []Step) []*syntax.Parsed {
 	return parsed
 }
 
-// runIn runs the steps in tx, and fails the test on an error.
-func runIn(t *testing.T, tx *txn.Tx, steps ...Step) []exec.Result {
+// runIn runs the steps in tx, and fails the test on an error. Then it
+// checks that the account of tx counts the content of its writes and of its
+// record of the reads.
+func runIn(t testing.TB, tx *txn.Tx, steps ...Step) []exec.Result {
 	t.Helper()
-	res, err := run(t.Context(), tx, batchRun{parsed: parseSteps(t, steps), steps: steps})
+	res, err := run(tx, batchRun{parsed: parseSteps(t, steps), steps: steps})
 	if err != nil {
 		t.Fatalf("run %v: %v", steps, err)
+	}
+	if err := tx.Recount(); err != nil {
+		t.Errorf("after %v: %v", steps, err)
 	}
 	return res
 }
@@ -202,7 +207,7 @@ func TestAConflictingBatchRunsAgainAlone(t *testing.T) {
 	if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
-	res, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps})
+	res, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context()), parsed: parseSteps(t, steps), steps: steps})
 	if err != nil {
 		t.Fatalf("the run of A alone: %v", err)
 	}
@@ -381,7 +386,7 @@ func TestAQueryRunsWithoutTheAdjudicator(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
-	if err := r.query(t.Context(), parsed, nil, res); err != nil {
+	if err := r.query(t.Context(), newRequest(t.Context()), parsed, nil, res); err != nil {
 		t.Fatalf("the query of the reader: %v", err)
 	}
 	res.Count = uint64(len(res.Rows))
