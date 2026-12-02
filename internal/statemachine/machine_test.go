@@ -12,7 +12,6 @@ import (
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -86,38 +85,18 @@ func emit(stream statemachine.StreamID, position uint64, events ...string) state
 	return a
 }
 
-// layers are the two layers of a Machine, which a test opens itself so that
-// it can read them.
-type layers struct {
-	tables  *kv.EngineStore
-	streams *stream.Store
-}
+// smallSegments makes a segment of the Stream layer end after about two
+// events, so that the tests write many segments.
+const smallSegments = 40
 
-// smallSegments makes a segment end after about two events, so that the
-// tests write many segments.
-var smallSegments = stream.Options{SegmentSize: 40}
-
-// openLayers opens the two layers on fsys.
-func openLayers(t *testing.T, fsys vfs.FS, opts stream.Options) layers {
+// openMachine opens a Machine in the directory "state" on fsys, with the
+// segment size size of the Stream layer. It closes the Machine at the end of
+// the test, unless the test closed it.
+func openMachine(t *testing.T, fsys vfs.FS, size int64) *statemachine.Machine {
 	t.Helper()
-	tables, err := kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}, StreamSegmentSize: size})
 	if err != nil {
-		t.Fatalf("kv.Open: %v", err)
-	}
-	streams, err := stream.Open(fsys, "streams", opts)
-	if err != nil {
-		t.Fatalf("stream.Open: %v", err)
-	}
-	return layers{tables: tables, streams: streams}
-}
-
-// start returns a Machine on l whose state starts at at. It closes the
-// Machine at the end of the test.
-func (l layers) start(t *testing.T, at statemachine.Start) *statemachine.Machine {
-	t.Helper()
-	m, err := statemachine.New(l.tables, l.streams, at)
-	if err != nil {
-		t.Fatalf("New at LSN %d: %v", at.LSN, err)
+		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() {
 		// A test that closes the Machine itself makes this Close fail
@@ -231,7 +210,7 @@ func TestDigestDoesNotDependOnTheSegments(t *testing.T) {
 	}
 	var digests []statemachine.Digest
 	for _, size := range []int64{1, 40, stream.DefaultSegmentSize} {
-		m := openLayers(t, vfs.NewMem(), stream.Options{SegmentSize: size}).start(t, statemachine.Start{})
+		m := openMachine(t, vfs.NewMem(), size)
 		applyAll(t, m, entries...)
 		digests = append(digests, digest(t, m))
 	}
@@ -262,6 +241,10 @@ func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
 		{"a range deletion whose lower key is its upper key", 2, rangeEntry("a", "a")},
 		{"a range deletion whose lower key is after its upper key", 2, rangeEntry("b", "a")},
 		{"a range deletion with two empty keys", 2, rangeEntry("", "")},
+		{"a put of the end of a stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{put(endKey(1), "x")}})},
+		{"a delete of the end of a stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{del(endKey(1))}})},
+		{"a range deletion of the ends of the streams", 2, encoded(entry{at: t0, effects: []statemachine.Effect{delRange("", "a")}})},
+		{"a range deletion that ends in an end of a stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{delRange("\x13", endKey(0)+"\x00")}})},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

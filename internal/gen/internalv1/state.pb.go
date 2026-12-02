@@ -9,6 +9,7 @@ package internalv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -22,15 +23,24 @@ const (
 )
 
 // AppliedRecord is the record that each batch of the Table / State layer
-// carries. It names the entry that made the batch, so that a State Machine
-// that starts again can tell whether the layer lost writes.
+// carries. It names the entry that made the batch. The record of the durable
+// state of the layer names the point at which a State Machine starts: the
+// layer is the root of the durable state.
 //
 // The encoding is forward compatible. A build that does not know a field
 // skips it.
 type AppliedRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The LSN of the entry that made the batch.
-	Lsn           uint64 `protobuf:"varint,1,opt,name=lsn,proto3" json:"lsn,omitempty"`
+	Lsn uint64 `protobuf:"varint,1,opt,name=lsn,proto3" json:"lsn,omitempty"`
+	// The leader time of the entry that made the batch. The leader time of
+	// the next entry must not go back from it.
+	//
+	// Skip: an old binary that skips this field reads the leader time of its
+	// start from a checkpoint file, which a new binary does not write. It
+	// finds the layers with no checkpoint file, and refuses to start, so it
+	// never builds another state.
+	LeaderTime    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=leader_time,json=leaderTime,proto3" json:"leader_time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -72,13 +82,22 @@ func (x *AppliedRecord) GetLsn() uint64 {
 	return 0
 }
 
+func (x *AppliedRecord) GetLeaderTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LeaderTime
+	}
+	return nil
+}
+
 var File_internal_v1_state_proto protoreflect.FileDescriptor
 
 const file_internal_v1_state_proto_rawDesc = "" +
 	"\n" +
-	"\x17internal/v1/state.proto\x12\vinternal.v1\"!\n" +
+	"\x17internal/v1/state.proto\x12\vinternal.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"^\n" +
 	"\rAppliedRecord\x12\x10\n" +
-	"\x03lsn\x18\x01 \x01(\x04R\x03lsnB\x9c\x01\n" +
+	"\x03lsn\x18\x01 \x01(\x04R\x03lsn\x12;\n" +
+	"\vleader_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"leaderTimeB\x9c\x01\n" +
 	"\x0fcom.internal.v1B\n" +
 	"StateProtoP\x01Z0github.com/osmiadb/osmia/internal/gen/internalv1\xa2\x02\x03IXX\xaa\x02\vInternal.V1\xca\x02\vInternal\\V1\xe2\x02\x17Internal\\V1\\GPBMetadata\xea\x02\fInternal::V1b\x06proto3"
 
@@ -96,14 +115,16 @@ func file_internal_v1_state_proto_rawDescGZIP() []byte {
 
 var file_internal_v1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
 var file_internal_v1_state_proto_goTypes = []any{
-	(*AppliedRecord)(nil), // 0: internal.v1.AppliedRecord
+	(*AppliedRecord)(nil),         // 0: internal.v1.AppliedRecord
+	(*timestamppb.Timestamp)(nil), // 1: google.protobuf.Timestamp
 }
 var file_internal_v1_state_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	1, // 0: internal.v1.AppliedRecord.leader_time:type_name -> google.protobuf.Timestamp
+	1, // [1:1] is the sub-list for method output_type
+	1, // [1:1] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_internal_v1_state_proto_init() }

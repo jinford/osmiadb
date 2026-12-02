@@ -8,10 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
-	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 )
 
@@ -58,23 +54,15 @@ func (v *View) Close() error { return v.tables.Close() }
 // concurrent use.
 //
 // The Machine publishes the LSN of each entry after it applied the entry,
-// and View then reads the state at that LSN or at a later one. While the
-// Machine applies again the entries whose writes the Table / State layer held
-// when the Machine started, the layer does not hold the state at one LSN. So
-// the Machine publishes no LSN until it applied those entries.
+// and View then reads the state at that LSN or at a later one.
 type Views struct {
 	tables kv.Store
 
 	mu sync.Mutex
-	// ready is true after the Machine published the first LSN.
-	ready bool
 	// published is the last LSN that the Machine published, and leaderTime
 	// is the leader time of the entry at that LSN.
 	published  LSN
 	leaderTime time.Time
-	// replay is the LSN of the last entry whose writes the Table / State
-	// layer held when the Machine started.
-	replay LSN
 	// stopped holds the error of a Machine that stopped after a failed write,
 	// or that closed. Then View fails.
 	stopped error
@@ -96,22 +84,17 @@ var closedChan = func() chan struct{} {
 	return c
 }()
 
-// newViews returns the Views of a Machine on tables that starts at start,
-// while tables holds the writes of the entries up to written.
-func newViews(tables kv.Store, start Start, written LSN) *Views {
-	v := &Views{tables: tables, replay: written}
-	if start.LSN == written {
-		v.ready, v.published, v.leaderTime = true, start.LSN, start.LeaderTime
-	}
-	return v
+// newViews returns the Views of a Machine on tables that starts at the LSN
+// lsn, whose entry has the leader time at.
+func newViews(tables kv.Store, lsn LSN, at time.Time) *Views {
+	return &Views{tables: tables, published: lsn, leaderTime: at}
 }
 
 // View returns a View of the state at the last LSN that the Machine
 // published, or at a later LSN. The caller must close the View.
 //
-// View fails before the Machine published an LSN, after the Machine stopped
-// after a failed write, and after the Machine closed, with ErrClosed in the
-// chain.
+// View fails after the Machine stopped after a failed write, and after the
+// Machine closed, with ErrClosed in the chain.
 func (v *Views) View() (*View, error) {
 	tables, err := v.view()
 	if err != nil {
@@ -120,7 +103,7 @@ func (v *Views) View() (*View, error) {
 	record, err := tables.Applied()
 	if err == nil {
 		var lsn LSN
-		if lsn, err = recordLSN(record); err == nil {
+		if lsn, _, err = decodeRecord(record); err == nil {
 			return &View{tables: tables, lsn: lsn}, nil
 		}
 	}
@@ -130,18 +113,14 @@ func (v *Views) View() (*View, error) {
 	return nil, fmt.Errorf("take a view of the state: %w", err)
 }
 
-// view returns a view of the Table / State layer, when the layer holds the
-// state at one LSN. Its applied record names that LSN: the batch of each
-// entry carries the record, and the Machine publishes the LSN after it wrote
-// the batch.
+// view returns a view of the Table / State layer. Its applied record names
+// the LSN of its state: the batch of each entry carries the record, and the
+// Machine publishes the LSN after it wrote the batch.
 func (v *Views) view() (kv.View, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	switch {
-	case v.stopped != nil:
+	if v.stopped != nil {
 		return nil, v.stopped
-	case !v.ready:
-		return nil, fmt.Errorf("the state machine applies again the entries up to LSN %d whose writes the table / state layer held, so the layer does not hold the state at one LSN", v.replay)
 	}
 	return v.tables.View()
 }
@@ -155,7 +134,7 @@ func (v *Views) view() (kv.View, error) {
 func (v *Views) Wait(lsn LSN) <-chan struct{} {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.stopped != nil || (v.ready && v.published >= lsn) {
+	if v.stopped != nil || v.published >= lsn {
 		return closedChan
 	}
 	i, found := slices.BinarySearchFunc(v.waiters, lsn, func(w waiter, lsn LSN) int { return cmp.Compare(w.lsn, lsn) })
@@ -165,8 +144,8 @@ func (v *Views) Wait(lsn LSN) <-chan struct{} {
 	return v.waiters[i].done
 }
 
-// Applied returns the last LSN that the Machine published, or 0 before it
-// published one. It returns an error after the Machine stopped after a failed
+// Applied returns the last LSN that the Machine published: the LSN at which
+// it started, or the LSN of a later entry. It returns an error after the Machine stopped after a failed
 // write, and after the Machine closed, with ErrClosed in the chain.
 func (v *Views) Applied() (LSN, error) {
 	v.mu.Lock()
@@ -176,8 +155,7 @@ func (v *Views) Applied() (LSN, error) {
 
 // LeaderTime returns the leader time of the entry at the LSN that Applied
 // returns: the time that the next entry must not go back from. It returns
-// the zero time for the empty state, and before the Machine published an
-// LSN.
+// the zero time for the empty state.
 func (v *Views) LeaderTime() time.Time {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -190,7 +168,7 @@ func (v *Views) LeaderTime() time.Time {
 func (v *Views) publish(lsn LSN, at time.Time) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.ready, v.published, v.leaderTime = true, lsn, at
+	v.published, v.leaderTime = lsn, at
 	n := 0
 	for n < len(v.waiters) && v.waiters[n].lsn <= lsn {
 		close(v.waiters[n].done)
@@ -211,18 +189,4 @@ func (v *Views) stop(err error) {
 		close(w.done)
 	}
 	v.waiters = nil
-}
-
-// recordLSN returns the LSN that the applied record names, or 0 for no
-// record. It fails, with ErrDataCorrupted in the chain, when the record is
-// not valid.
-func recordLSN(record []byte) (LSN, error) {
-	if record == nil {
-		return 0, nil
-	}
-	var msg internalv1.AppliedRecord
-	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(record, &msg); err != nil {
-		return 0, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer is not valid: %w", err))
-	}
-	return LSN(msg.GetLsn()), nil
 }

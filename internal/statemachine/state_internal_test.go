@@ -2,6 +2,8 @@ package statemachine
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"maps"
 	"reflect"
 	"slices"
@@ -13,16 +15,16 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// stateItem is one item of the state of a Machine: a part that a snapshot
-// holds and that the state digest hashes.
+// stateItem is one item of the state of a Machine: a part that the state
+// digest hashes.
 type stateItem struct {
 	name string
 	// field is the field of Machine that holds the item.
 	field string
 	// read returns the item in m, as a value that reflect.DeepEqual compares.
 	read func(t *testing.T, m *Machine) any
-	// change changes the item in m, and no other item.
-	change func(t *testing.T, m *Machine)
+	// change changes the item in m, whose disk is fsys, and no other item.
+	change func(t *testing.T, m *Machine, fsys vfs.FS)
 }
 
 // stateItems are the items of the state. A field of Machine that holds a part
@@ -32,48 +34,47 @@ var stateItems = []stateItem{
 		name:   "the applied LSN",
 		field:  "applied",
 		read:   func(_ *testing.T, m *Machine) any { return m.applied },
-		change: func(_ *testing.T, m *Machine) { m.applied++ },
+		change: func(_ *testing.T, m *Machine, _ vfs.FS) { m.applied++ },
 	},
 	{
 		name:   "the leader time",
 		field:  "leaderTime",
 		read:   func(_ *testing.T, m *Machine) any { return m.leaderTime.UnixNano() },
-		change: func(_ *testing.T, m *Machine) { m.leaderTime = m.leaderTime.Add(time.Nanosecond) },
+		change: func(_ *testing.T, m *Machine, _ vfs.FS) { m.leaderTime = m.leaderTime.Add(time.Nanosecond) },
 	},
 	{
 		name:   "a key of the Table / State layer",
 		field:  "tables",
 		read:   readTables,
-		change: func(t *testing.T, m *Machine) { writeTable(t, m, "b", "1") },
+		change: func(t *testing.T, m *Machine, _ vfs.FS) { writeTable(t, m, "b", "1") },
 	},
 	{
 		name:   "a value of the Table / State layer",
 		field:  "tables",
 		read:   readTables,
-		change: func(t *testing.T, m *Machine) { writeTable(t, m, "a", "2") },
+		change: func(t *testing.T, m *Machine, _ vfs.FS) { writeTable(t, m, "a", "2") },
 	},
 	{
 		name:   "a stream of the Stream layer",
 		field:  "streams",
 		read:   readStreams,
-		change: func(t *testing.T, m *Machine) { appendEvents(t, m, 8, 0, "e") },
+		change: func(t *testing.T, m *Machine, _ vfs.FS) { appendEvents(t, m, 8, 0, "e") },
 	},
 	{
 		name:   "the number of events of a stream",
 		field:  "streams",
 		read:   readStreams,
-		change: func(t *testing.T, m *Machine) { appendEvents(t, m, 3, m.streams.Len(3), "e") },
+		change: func(t *testing.T, m *Machine, _ vfs.FS) { appendEvents(t, m, 3, m.streams.Load().Len(3), "e") },
 	},
 	{
 		name:  "an event of a stream",
 		field: "streams",
 		read:  readStreams,
-		change: func(t *testing.T, m *Machine) {
-			n := m.streams.Len(3)
-			if err := m.streams.Truncate(3, n-1); err != nil {
-				t.Fatalf("Truncate: %v", err)
-			}
-			appendEvents(t, m, 3, n-1, "f")
+		change: func(t *testing.T, _ *Machine, fsys vfs.FS) {
+			// The second event of stream 3 is "e1", after the record of
+			// "e0" in the first segment. A record of the same size with a
+			// good checksum takes its place.
+			writeRecord(t, fsys, "state/streams/00000000000000000003/00000000000000000000.seg", 14, "f1")
 		},
 	},
 }
@@ -81,18 +82,15 @@ var stateItems = []stateItem{
 // notState holds each field of Machine that is not a part of the state, and
 // why.
 var notState = map[string]string{
-	"written": "the Table / State layer can hold the writes of entries after the applied LSN; the applied LSN is the state",
-	"views":   "the Views read the Table / State layer, which is an item of the state",
-	"fsys":    "the disk of the checkpoint file",
-	"dir":     "the directory of the checkpoint file",
-	"failed":  "a Machine with a failed write has no digest and no snapshot",
-	"closed":  "a closed Machine has no state to read",
+	"views":  "the Views read the Table / State layer, which is an item of the state",
+	"failed": "a Machine with a failed write has no digest",
+	"closed": "a closed Machine has no state to read",
 }
 
 // TestEachFieldOfAMachineIsAnItemOfTheStateOrNot fails when a field of
 // Machine is neither an item of the state nor in notState. A new field of the
 // state then fails the test until the test has an item for it, and so until
-// the test checks that the digest and the snapshot hold it.
+// the test checks that the digest holds it.
 func TestEachFieldOfAMachineIsAnItemOfTheStateOrNot(t *testing.T) {
 	items := map[string]bool{}
 	for _, item := range stateItems {
@@ -117,32 +115,22 @@ func TestEachFieldOfAMachineIsAnItemOfTheStateOrNot(t *testing.T) {
 	}
 }
 
-// TestEachItemOfTheStateIsInTheDigestAndTheSnapshot builds a state in which
-// every item has a value. It changes one item at a time. The digest must
-// change, and a snapshot restored into another Machine must keep the item.
-func TestEachItemOfTheStateIsInTheDigestAndTheSnapshot(t *testing.T) {
-	base := stateDigest(t, fullState(t))
+// TestEachItemOfTheStateIsInTheDigest builds a state in which every item has
+// a value. It changes one item at a time. The digest must change. The tests
+// of Open check that the durable state keeps each item.
+func TestEachItemOfTheStateIsInTheDigest(t *testing.T) {
+	m, _ := fullState(t)
+	base := stateDigest(t, m)
 	for _, item := range stateItems {
 		t.Run(item.name, func(t *testing.T) {
-			m := fullState(t)
-			item.change(t, m)
-			d := stateDigest(t, m)
-			if d == base {
+			m, fsys := fullState(t)
+			before := item.read(t, m)
+			item.change(t, m, fsys)
+			if reflect.DeepEqual(item.read(t, m), before) {
+				t.Fatalf("the change of %s does not change it", item.name)
+			}
+			if stateDigest(t, m) == base {
 				t.Errorf("a change of %s does not change the state digest", item.name)
-			}
-			s, err := m.Snapshot()
-			if err != nil {
-				t.Fatalf("Snapshot: %v", err)
-			}
-			r := openState(t)
-			if err := r.Restore(s); err != nil {
-				t.Fatalf("Restore: %v", err)
-			}
-			if got, want := item.read(t, r), item.read(t, m); !reflect.DeepEqual(got, want) {
-				t.Errorf("after a snapshot and a restore, %s is %v, want %v", item.name, got, want)
-			}
-			if got := stateDigest(t, r); got != d {
-				t.Errorf("after a snapshot and a restore, the state digest is %s, want %s", got, d)
 			}
 		})
 	}
@@ -151,9 +139,10 @@ func TestEachItemOfTheStateIsInTheDigestAndTheSnapshot(t *testing.T) {
 // fullState returns a Machine in which every item of the state has a value
 // that is not the zero value. It fails the test when an item has the zero
 // value, so that each change of an item changes a value that is there.
-func fullState(t *testing.T) *Machine {
+func fullState(t *testing.T) (*Machine, vfs.FS) {
 	t.Helper()
-	m := openState(t)
+	fsys := vfs.NewMem()
+	m := openState(t, fsys)
 	data, err := EncodeEntry(Entry{
 		LeaderTime: time.Date(2026, 12, 1, 9, 0, 0, 5, time.UTC),
 		Effects: []Effect{
@@ -172,14 +161,14 @@ func fullState(t *testing.T) *Machine {
 			t.Fatalf("%s has the zero value in the full state; give it a value", item.name)
 		}
 	}
-	return m
+	return m, fsys
 }
 
-// openState returns a Machine on new empty layers in memory. It closes the
+// openState returns a Machine on new empty layers on fsys. It closes the
 // Machine at the end of the test.
-func openState(t *testing.T) *Machine {
+func openState(t *testing.T, fsys vfs.FS) *Machine {
 	t.Helper()
-	m, err := Open(vfs.NewMem(), "state", Options{Clock: clock.Real{}})
+	m, err := Open(fsys, "state", Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -219,9 +208,10 @@ func readTables(t *testing.T, m *Machine) any {
 func readStreams(t *testing.T, m *Machine) any {
 	t.Helper()
 	out := map[uint64][]string{}
-	for _, id := range m.streams.Streams() {
+	streams := m.streams.Load()
+	for _, id := range streams.Streams() {
 		events := []string{}
-		if err := m.streams.Scan(id, func(event []byte) error {
+		if err := streams.Scan(id, func(event []byte) error {
 			events = append(events, string(bytes.Clone(event)))
 			return nil
 		}); err != nil {
@@ -249,7 +239,28 @@ func appendEvents(t *testing.T, m *Machine, id, position uint64, events ...strin
 	for _, e := range events {
 		evs = append(evs, []byte(e))
 	}
-	if err := m.streams.Append(id, position, slices.Clip(evs)); err != nil {
+	if err := m.streams.Load().Append(id, position, slices.Clip(evs)); err != nil {
 		t.Fatalf("Append: %v", err)
+	}
+}
+
+// writeRecord writes the record of the event at the offset off of the
+// segment at path: its length, its checksum, and its bytes.
+func writeRecord(t *testing.T, fsys vfs.FS, path string, off int64, event string) {
+	t.Helper()
+	record := binary.BigEndian.AppendUint64(nil, uint64(len(event)))
+	sum := crc32.Update(crc32.Checksum(record, crc32.MakeTable(crc32.Castagnoli)), crc32.MakeTable(crc32.Castagnoli), []byte(event))
+	record = append(binary.BigEndian.AppendUint32(record, sum), event...)
+	f, err := fsys.OpenReadWrite(path)
+	if err != nil {
+		t.Fatalf("OpenReadWrite: %v", err)
+	}
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+	if _, err := f.WriteAt(record, off); err != nil {
+		t.Fatalf("WriteAt: %v", err)
 	}
 }

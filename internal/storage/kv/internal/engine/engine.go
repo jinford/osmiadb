@@ -74,14 +74,14 @@ type Options struct {
 type Engine struct {
 	fs *disk.FS
 	// path is the directory of the engine.
-	path     string
-	dir      *manifest.Dir
-	files    *cache.Files
-	blocks   *cache.Cache
-	tables   tables
-	fixed    base.Fixed
-	group    base.GroupFunc
-	clock    clock.Clock
+	path        string
+	dir         *manifest.Dir
+	files       *cache.Files
+	blocks      *cache.Cache
+	tables      tables
+	fixed       base.Fixed
+	group       base.GroupFunc
+	clock       clock.Clock
 	wake        func()
 	onStall     func() func()
 	onBroken    func(err error)
@@ -170,10 +170,10 @@ func Open(o Options) (*Engine, error) {
 		return nil, errors.New("the storage engine got no clock")
 	}
 	e := &Engine{
-		path:     o.Dir,
-		fixed:    o.Fixed,
-		group:    o.Group,
-		clock:    o.Clock,
+		path:        o.Dir,
+		fixed:       o.Fixed,
+		group:       o.Group,
+		clock:       o.Clock,
 		wake:        o.Wake,
 		onStall:     o.OnStall,
 		onBroken:    o.OnBroken,
