@@ -42,4 +42,4 @@ func recordingDisk(string, string) (vfs.FS, func() error, error) {
 
 // watchSteps does nothing in the release build, whose storage engine tells
 // no step.
-func watchSteps() {}
+func watchSteps(<-chan struct{}) {}

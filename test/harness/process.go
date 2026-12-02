@@ -143,14 +143,18 @@ const (
 // storage engine of the Table / State layer while a step of that kind runs:
 // StepFlush, or StepMerge for a merge of level 0 and a push-down. With
 // Kill, the process kills itself with SIGKILL at the start of the operation,
-// in place of its failure. Both need the test-only build.
+// in place of its failure. Both need the test-only build. With Served, the
+// fault counts only the operations after a server process wrote its line of
+// server_started, so that the fault lands after the start, whatever the start
+// reads. In a child process that runs no server, such a fault never lands.
 type DiskFault struct {
-	Op    string        `json:"op"`
-	File  string        `json:"file"`
-	After int           `json:"after"`
-	Errno syscall.Errno `json:"errno"`
-	Step  string        `json:"step,omitempty"`
-	Kill  bool          `json:"kill,omitempty"`
+	Op     string        `json:"op"`
+	File   string        `json:"file"`
+	After  int           `json:"after"`
+	Errno  syscall.Errno `json:"errno"`
+	Step   string        `json:"step,omitempty"`
+	Kill   bool          `json:"kill,omitempty"`
+	Served bool          `json:"served,omitempty"`
 }
 
 // The kinds of the steps of the storage engine that a DiskFault can wait

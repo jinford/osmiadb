@@ -80,6 +80,9 @@ func (in *injector) inject(class vfs.Class, path string) error {
 		if f.Step != "" && (!engineFile(path) || !stepIs(f.Step, stepNow())) {
 			continue
 		}
+		if f.Served && !served.Load() {
+			continue
+		}
 		in.seen[i]++
 		if in.seen[i] == f.After+1 {
 			if in.injected != nil {
@@ -102,9 +105,15 @@ func (in *injector) inject(class vfs.Class, path string) error {
 var runningStep atomic.Pointer[string]
 
 // watchSteps makes the storage engine of this process tell runningStep the
-// kind of each step that runs.
-func watchSteps() {
-	kv.SetStepHook(func(kind string) { runningStep.Store(&kind) })
+// kind of each step that runs. When hold is not nil, each step waits until
+// hold is closed before it runs.
+func watchSteps(hold <-chan struct{}) {
+	kv.SetStepHook(func(kind string) {
+		if hold != nil && kind != "" {
+			<-hold
+		}
+		runningStep.Store(&kind)
+	})
 }
 
 // stepNow returns the kind of the step of the storage engine that runs now,
