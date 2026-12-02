@@ -390,7 +390,7 @@ func TestNewWriterClosesTheFileOnWrongOptions(t *testing.T) {
 func TestTheIndexOfLongKeysThatDifferEarlyIsSmall(t *testing.T) {
 	const keys, keySize = 2000, 4 << 10
 	opts := testOptions()
-	opts.Fixed = base.LoadFixed(base.NoMemoryLimit)
+	opts.Fixed = base.LoadFixed(0)
 	var items []base.Item
 	itemBytes := 0
 	for i := range keys {

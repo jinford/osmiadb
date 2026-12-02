@@ -12,7 +12,7 @@ import (
 func TestTheSmallThresholdsKeepTheRatiosOfTheValues(t *testing.T) {
 	testport.SetSmallThresholds(true)
 	t.Cleanup(func() { testport.SetSmallThresholds(false) })
-	f := LoadFixed(NoMemoryLimit)
+	f := LoadFixed(0)
 	if f.MemtableSize >= storagefixed.MemtableSize || f.BlockCacheSize >= storagefixed.BlockCacheSizeWithoutMemoryLimit {
 		t.Fatalf("LoadFixed = %+v, want small values", f)
 	}
@@ -26,7 +26,7 @@ func TestTheSmallThresholdsKeepTheRatiosOfTheValues(t *testing.T) {
 		t.Errorf("the small values %+v do not keep their order", f)
 	}
 	testport.SetSmallThresholds(false)
-	if got := LoadFixed(NoMemoryLimit); got.MemtableSize != storagefixed.MemtableSize {
+	if got := LoadFixed(0); got.MemtableSize != storagefixed.MemtableSize {
 		t.Errorf("LoadFixed after the small thresholds went off = %+v", got)
 	}
 }

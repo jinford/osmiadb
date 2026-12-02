@@ -38,12 +38,10 @@ type Fixed struct {
 	RoomRetryInterval         time.Duration
 }
 
-// NoMemoryLimit is the memory limit of the Go runtime when there is no
-// limit.
-const NoMemoryLimit = math.MaxInt64
-
-// LoadFixed returns the fixed values. memoryLimit is the memory limit of the
-// Go runtime, or NoMemoryLimit. The size of the block cache comes from it.
+// LoadFixed returns the fixed values. memoryBudget is the memory that the
+// owner gives the store, in bytes. The size of the block cache comes from it.
+// 0, a negative budget, and math.MaxInt64, which is the memory limit of the
+// Go runtime when there is no limit, mean no budget.
 //
 // In the test-only build, when a test turns the small thresholds on, the
 // sizes and the counts that grow with the data take small values, so that a
@@ -57,11 +55,11 @@ const NoMemoryLimit = math.MaxInt64
 // the bytes of such a memtable, so that a flush splits large values. The other values stay: the
 // counts that are already small, the filter, the multiplier, the times,
 // which a test moves with its clock, and the background speed.
-func LoadFixed(memoryLimit int64) Fixed {
+func LoadFixed(memoryBudget int64) Fixed {
 	small := testport.Threshold
 	cache := storagefixed.BlockCacheSizeWithoutMemoryLimit
-	if memoryLimit != NoMemoryLimit {
-		cache = memoryLimit / storagefixed.BlockCacheSizeMemoryLimitDivisor
+	if memoryBudget > 0 && memoryBudget != math.MaxInt64 {
+		cache = memoryBudget / storagefixed.BlockCacheSizeMemoryLimitDivisor
 	}
 	return Fixed{
 		MemtableSize:              small(storagefixed.MemtableSize, 12<<10),

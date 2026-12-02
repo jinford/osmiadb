@@ -63,7 +63,7 @@ func TestValuesOfSizesAroundTheChunkSizeReadBackWholeAndInParts(t *testing.T) {
 }
 
 func TestValuesOfTheFixedChunkSizeReadBackWholeAndInParts(t *testing.T) {
-	fixed := base.LoadFixed(base.NoMemoryLimit)
+	fixed := base.LoadFixed(0)
 	c := int(fixed.ValueChunkSize)
 	rng := rand.New(rand.NewPCG(3, 4))
 	vals := randomValues(rng, 3, 2*c+5, c, 1)

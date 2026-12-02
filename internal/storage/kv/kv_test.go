@@ -42,7 +42,7 @@ const reclaim = storagefixed.RewriteStartAge + time.Minute
 // and blocks, so that a flush writes several files, and a small base size,
 // so that the steps merge.
 func modelFixed() base.Fixed {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	f.DataFileSizeTarget = 256
 	f.DataBlockSizeTarget = 64
 	f.BaseSize = 1 << 10

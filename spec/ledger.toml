@@ -18492,7 +18492,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'list_item'
 hash = '6f8fea1513a4'
-test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheCacheIsAQuarterOfTheMemoryLimit']
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheCacheIsAQuarterOfTheMemoryBudget']
 text = 'メモリは、すべて、Go のランタイムのメモリの上限の中の予算から取る（メモリの上限）。'
 
 [[item]]
