@@ -15157,9 +15157,9 @@ text = '最後のバッチの適用の記録を返す呼び出しは、memtable 
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
-hash = 'f1174ec11629'
+hash = 'e59bf89594cc'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestFlushWaitsForTheStepOfTheOwner', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerWaitsBetweenBackgroundStepsAtTheBackgroundSpeed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
-text = '持ち主は、ステップを呼ぶ goroutine を 1 つ持つ。`Write` と `Flush` は、その goroutine に、仕事があることを知らせる。'
+text = '持ち主は、ステップを呼ぶ goroutine を 1 つ持つ。どの呼び出しが、その goroutine を起こすかは、ステップを進める速さにある。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17162,6 +17162,22 @@ text = '理由：スナップショットと写しが保持するファイルは
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'list_item'
+hash = '4bee9ba87c8a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerStartsAStepWhenTheSpaceComesBack']
+text = '空きが足りずにステップを始めなかったとき、持ち主は、次のうち最も早いものの後に、空きをもう一度読む。持ち主を起こす呼び出し（ステップを進める速さ）、スナップショットを放す呼び出し、時計の抽象で 1 秒。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'list_item'
+hash = '0f53e9551876'
+not_a_rule = 'reason'
+text = '理由：ストレージエンジンへの呼び出しがなくても、空きは戻ることがある。たとえば、別の仕事が、WAL のセグメントを消す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
 kind = 'list_item'
 hash = '97fb6716af0c'
@@ -17202,8 +17218,9 @@ text = '次のステップの決め方の 2 か 3 に当てはまる。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
 kind = 'list_item'
-hash = 'a8763c0f4438'
-text = 'それ以外の場合は、持ち主は、ステップが読んだバイト数と書いたバイト数の和を、バックグラウンドの速さ（決まった値）で割った時間だけ、次のステップを待つ。待ちは、時計の抽象で行う。`Write` と `Flush` は、この待ちを終わらせる。'
+hash = '9178d08627f8'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerWaitsBetweenBackgroundStepsAtTheBackgroundSpeed']
+text = 'それ以外の場合は、持ち主は、ステップが読んだバイト数と書いたバイト数の和を、バックグラウンドの速さ（決まった値）で割った時間だけ、次のステップを待つ。待ちは、時計の抽象で行う。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17217,9 +17234,57 @@ text = '理由：併合と書き直しは、WAL と、同じディスクの帯�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
 kind = 'list_item'
-hash = '9e2e67adfc1c'
+hash = '71c023cb3bc1'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
+text = '次の呼び出しは、持ち主を起こす。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'list_item'
+hash = 'dda59a6bf824'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
+text = '現役の memtable を凍結する `Write`。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'list_item'
+hash = '8e92f4207afa'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
+text = '範囲の削除を持つ `Write`。この `Write` は、現役の memtable の凍結を求める（memtable）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'list_item'
+hash = '96530a6acf85'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
+text = '凍結だけの呼び出しと、`Flush`。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'list_item'
+hash = 'c12dbe8ce597'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerWaitsBetweenBackgroundStepsAtTheBackgroundSpeed']
+text = '待ちの間に起こされた持ち主は、次のステップが、待たずに続けて呼ぶ場合に当てはまるときだけ、待ちを終わらせて、すぐにそのステップを呼ぶ。当てはまらないときは、待ちの残りを待つ。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'list_item'
+hash = '51b49fff80d0'
+not_a_rule = 'reason'
+text = '理由：フラッシュは、進める速さを待たない。すべての `Write` が待ちを終わらせると、書き込みが多いときに、速さを抑えなくなる。それは、上の理由が速さを抑える場合である。また、すべての `Write` が持ち主を起こすと、書き込みのたびに、goroutine を起こす費用がかかる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'list_item'
+hash = '306bd70cdd4d'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerRunsTheRewriteAtItsTime', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerStartsAStepWhenTheSpaceComesBack', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
-text = '行うステップがないとき、持ち主は、次のどれかまで待つ。`Write`、`Flush`、スナップショットを放す呼び出し、書き直しを始める時間。'
+text = '行うステップがないとき、持ち主は、次のどれかまで待つ。持ち主を起こす呼び出し、スナップショットを放す呼び出し、書き直しを始める時間。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
