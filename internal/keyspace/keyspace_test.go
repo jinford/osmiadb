@@ -53,6 +53,7 @@ func TestTheKeysHaveTheBytesOfTheirParts(t *testing.T) {
 		{"an idempotency key with no tenant", key(keyspace.IdempotencyKeyPrefix(keyspace.NoTenant())), []byte{0x05, 0x00}},
 		{"an idempotency key of a tenant", key(keyspace.IdempotencyKeyPrefix(keyspace.ForTenant("t1"))), []byte{0x05, 't', '1', 0x00}},
 		{"the state of a Consumer with no tenant", key(keyspace.ConsumerStatePrefix(9, keyspace.NoTenant())), []byte{0x0b, 0x09, 0x00}},
+		{"the end of a Stream", keyspace.StreamEndKey(9), []byte{0x14, 0x09}},
 		{"a kind whose parts the list does not describe", keyspace.RolePrefix(), []byte{0x0d}},
 	}
 	for _, tt := range tests {

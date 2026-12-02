@@ -35,6 +35,7 @@ func TestTheGroupIsTheTagAndTheFirstPart(t *testing.T) {
 		{"the prefix of the rows of a table", keyenc.AppendUint(keys.TableRow.Tag(), 1000), 4},
 		{"an index entry", keyenc.AppendString(keyenc.AppendUint(keyenc.AppendUint(keys.IndexEntry.Tag(), 9), 2), "v"), 2},
 		{"a descriptor", keyenc.AppendUint(keys.Descriptor.Tag(), 300), 4},
+		{"the end of a Stream", keyenc.AppendUint(keys.StreamEnd.Tag(), 300), 4},
 		{"an idempotency key with a tenant ID", append(tenant, "k1"...), 6},
 		{"an idempotency key with no tenant ID", append(noTenant, "k1"...), 2},
 		{"the id_counter key", keys.IdCounter.Tag(), 1},
