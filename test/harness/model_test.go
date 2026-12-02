@@ -9,10 +9,14 @@ import (
 )
 
 // goodModel returns the content of the layers of goodRecord, written by
-// hand.
+// hand: the keys, the end of each stream, and the events.
 func goodModel() harness.Model {
 	return harness.Model{
-		Tables:  map[string]string{"k1": "e"},
+		Tables: map[string]string{
+			"k1":                    "e",
+			harness.StreamEndKey(1): harness.StreamEndValue(3),
+			harness.StreamEndKey(2): harness.StreamEndValue(1),
+		},
 		Streams: map[logentry.StreamID][]string{1: {"a.e0", "a.e1", "c.e0"}, 2: {"e.e0"}},
 	}
 }
@@ -30,7 +34,7 @@ func TestModelOfAppliesTheCommittedEntriesWithoutAStateMachine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelOf up to LSN 1: %v", err)
 	}
-	if len(before.Tables) != 1 || before.Tables["k1"] != "a" || len(before.Streams[1]) != 2 {
+	if len(before.Tables) != 2 || before.Tables["k1"] != "a" || before.Tables[harness.StreamEndKey(1)] != harness.StreamEndValue(2) || len(before.Streams[1]) != 2 {
 		t.Errorf("ModelOf up to LSN 1 = %v, want only the mutations of the entry at LSN 1", before)
 	}
 }

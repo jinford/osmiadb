@@ -52,9 +52,9 @@ const (
 	// is before the reading before it.
 	SceneClockBack = "os_clock_goes_back"
 	// SceneKillInCheckpoint is a kill with SIGKILL in the middle of a
-	// checkpoint: at a write, a sync, or a rename of the checkpoint file of
-	// the State Machine or of the snapshot file of the WAL, or at the
-	// removal of a WAL segment after the snapshot.
+	// checkpoint: at a create, a write, a sync, or a rename of a manifest of
+	// the KV Store, the root of the durable state, or at the removal of a
+	// WAL segment after a checkpoint.
 	SceneKillInCheckpoint = "kill_in_checkpoint"
 )
 

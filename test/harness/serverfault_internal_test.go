@@ -73,7 +73,7 @@ func TestTraceTellsWhereAKillLanded(t *testing.T) {
 	}{
 		{"at the sync of a frame", []traceLine{frame, {Op: traceKill, File: "1.wal"}}, true, false},
 		{"at the sync of a frame, with no line of the kill", []traceLine{frame}, true, false},
-		{"in a checkpoint after a frame", []traceLine{frame, {Op: traceKillCheckpoint, File: "snapshot"}}, true, true},
+		{"in a checkpoint after a frame", []traceLine{frame, {Op: traceKillCheckpoint, File: "00000000000000000003.manifest"}}, true, true},
 		{"in a checkpoint after a sync", []traceLine{frame, {Op: traceSync, File: "1.wal"}, {Op: traceKillCheckpoint, File: "1.wal"}}, false, true},
 		{"after a sync", []traceLine{frame, {Op: traceSync, File: "1.wal"}}, false, false},
 	} {

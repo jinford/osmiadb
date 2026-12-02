@@ -252,11 +252,11 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		res.Commits = t.commits
 		res.Replays = []Replay{replay}
 		if len(t.commits) > 0 {
-			fromSnapshot, err := replayFromSnapshot(ctx, open, t.commits)
+			fromCheckpoint, err := replayFromCheckpoint(ctx, open, t.commits)
 			if err != nil {
-				return fmt.Errorf("replay from a snapshot: %w", err)
+				return fmt.Errorf("replay from a checkpoint: %w", err)
 			}
-			res.Replays = append(res.Replays, fromSnapshot)
+			res.Replays = append(res.Replays, fromCheckpoint)
 		}
 		cerr := open.Close()
 		open = nil
@@ -331,10 +331,6 @@ const (
 
 func (s *liveMachine) AppliedLSN() logentry.LSN { return s.m.AppliedLSN() }
 
-func (s *liveMachine) Restore(snap logentry.Snapshot) error {
-	return s.m.Restore(snap)
-}
-
 func (s *liveMachine) Apply(lsn logentry.LSN, data []byte) error {
 	if err := s.m.Apply(lsn, data); err != nil {
 		return err
@@ -355,13 +351,11 @@ func (s *liveMachine) Apply(lsn logentry.LSN, data []byte) error {
 }
 
 // tap is the State Machine that reads the data directory. It records each
-// committed entry, and replays it into a new Machine. It accepts every entry,
-// also after the Machine refuses one, so that the record has every commit.
+// committed entry after the state of its Machine, and applies it to the
+// Machine. It accepts every entry, also after the Machine refuses one, so
+// that the record has every commit.
 type tap struct {
 	m *statemachine.Machine
-	// restores says that the tap passes a snapshot to its Machine. A tap
-	// that records every commit refuses a snapshot.
-	restores bool
 
 	// The goroutine of Run writes these fields. The run reads them after Run
 	// returns.
@@ -372,22 +366,6 @@ type tap struct {
 }
 
 func (t *tap) AppliedLSN() logentry.LSN { return t.applied }
-
-// Restore passes the snapshot to the Machine of a tap that restores. Any
-// other tap fails, because the commit order before a snapshot is not in the
-// data directory.
-func (t *tap) Restore(s logentry.Snapshot) error {
-	if !t.restores {
-		return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
-	}
-	if t.refused == nil {
-		if err := t.m.Restore(s); err != nil {
-			t.refused = err
-		}
-	}
-	t.applied = s.LSN
-	return nil
-}
 
 func (t *tap) Apply(lsn logentry.LSN, data []byte) error {
 	t.commits = append(t.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
@@ -405,7 +383,7 @@ func (t *tap) Apply(lsn logentry.LSN, data []byte) error {
 // and why m refused an entry. readBack returns an error when Run stops before
 // the last committed entry. Then the tap holds what Run passed.
 func readBack(ctx context.Context, l loglayer.Log, m *statemachine.Machine) (*tap, error) {
-	t := &tap{m: m}
+	t := &tap{m: m, applied: m.AppliedLSN()}
 	return t, runTap(ctx, l, t)
 }
 
@@ -424,36 +402,38 @@ func runTap(ctx context.Context, l loglayer.Log, t *tap) error {
 	return nil
 }
 
-// replayFromSnapshot writes the snapshot at the middle of the commits, which
-// a Machine builds from the empty state, and gives it to l, which can then
-// drop the entries up to it. A new Machine then reads l, which passes the
-// snapshot and the entries after it. It returns an error only when it cannot
-// build the snapshot, which is a defect in the harness. The commits are in
-// the order in which the Log Layer passed them from the empty state.
-func replayFromSnapshot(ctx context.Context, l loglayer.Log, commits []Commit) (_ Replay, err error) {
-	replay := Replay{Path: PathSnapshot}
-	source, err := newMachine()
+// replayFromCheckpoint builds the state at the middle of the commits from
+// the empty state, on a disk of its own, and closes its Machine, which makes
+// a checkpoint. It passes the LSN of the checkpoint to l, which can then drop
+// the entries up to it. A new Machine then opens on that disk at the
+// checkpoint, and l passes it the entries after it. This is the path of every
+// start: a state at one LSN, and the entries after it. It returns an error
+// only when it cannot build the checkpoint, which is a defect in the
+// harness. The commits are in the order in which the Log Layer passed them
+// from the empty state.
+func replayFromCheckpoint(ctx context.Context, l loglayer.Log, commits []Commit) (_ Replay, err error) {
+	replay := Replay{Path: PathCheckpoint}
+	disk := vfs.NewMem()
+	source, err := openMachine(disk, "state", nil)
 	if err != nil {
 		return replay, err
 	}
-	for _, c := range commits[:(len(commits)+1)/2] {
+	half := commits[:(len(commits)+1)/2]
+	for _, c := range half {
 		if err := source.Apply(c.LSN, c.Data); err != nil {
 			replay.Error = fmt.Sprintf("the entry at LSN %d does not apply: %v", c.LSN, err)
 			return replay, source.Close()
 		}
 	}
-	snap, err := source.Snapshot()
-	if cerr := source.Close(); cerr != nil {
-		err = errors.Join(err, cerr)
-	}
-	if err != nil {
+	if err := source.Close(); err != nil {
 		return replay, err
 	}
-	if err := l.SaveSnapshot(snap); err != nil {
-		replay.Error = fmt.Sprintf("the log layer did not save the snapshot at LSN %d: %v", snap.LSN, err)
+	at := half[len(half)-1].LSN
+	if err := l.Checkpointed(at); err != nil {
+		replay.Error = fmt.Sprintf("the log layer did not take the checkpoint at LSN %d: %v", at, err)
 		return replay, nil
 	}
-	m, err := newMachine()
+	m, err := openMachine(disk, "state", nil)
 	if err != nil {
 		return replay, err
 	}
@@ -462,7 +442,8 @@ func replayFromSnapshot(ctx context.Context, l loglayer.Log, commits []Commit) (
 			err = errors.Join(err, cerr)
 		}
 	}()
-	t := &tap{m: m.Machine, restores: true}
+	replay.From = m.AppliedLSN()
+	t := &tap{m: m.Machine, applied: m.AppliedLSN()}
 	rerr := runTap(ctx, l, t)
 	if replay.State, err = stateOf(m.Machine); err != nil {
 		return replay, err

@@ -25,6 +25,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -60,7 +61,7 @@ func entries(b *testing.B, puts int) [][]byte {
 // closes the Machine at the end of the benchmark.
 func machine(b *testing.B) *statemachine.Machine {
 	b.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		b.Fatalf("Open: %v", err)
 	}

@@ -18,7 +18,10 @@
 //	checksum 4 bytes, big endian: the CRC-32C of length and the event
 //	event    the bytes of the event
 //
-// A write to a segment is durable only after Sync.
+// A write to a segment is durable only after Sync. The Store keeps no record
+// of what is durable. The owner keeps the end of each stream in the root of
+// its durable state, and calls Cut with those ends before Open, so that a
+// stream holds exactly the events that the root names.
 //
 // The errors of the disk have a mark: a write or a sync that fails has
 // diskerr.ErrWriteFailed, and a segment that the Store cannot read correctly
@@ -40,6 +43,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
@@ -82,8 +86,9 @@ const segmentSuffix = ".seg"
 // crcTable is the table of CRC-32C.
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
-// Store is the Stream layer in one directory. A Store is not safe for
-// concurrent use.
+// Store is the Stream layer in one directory. Its methods are safe for
+// concurrent use: one method runs at a time, and a method waits for the one
+// that runs. So a Sync can run on another goroutine than the Appends.
 //
 // When a write or a sync fails, the Store breaks, because the files can then
 // hold a part of the write. Every later method returns the error that broke
@@ -92,7 +97,10 @@ type Store struct {
 	fs          vfs.FS
 	dir         string
 	segmentSize int64
-	streams     map[uint64]*stream
+
+	// mu guards the fields below.
+	mu      sync.Mutex
+	streams map[uint64]*stream
 	// rootDirty says that a stream directory was made or removed since the
 	// last Sync.
 	rootDirty bool
@@ -197,6 +205,8 @@ func (s *Store) load(id uint64, path string) (*stream, error) {
 // Streams returns the IDs of the streams that have at least one event, in
 // increasing order.
 func (s *Store) Streams() []uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var ids []uint64
 	for id, st := range s.streams {
 		if st.length() > 0 {
@@ -210,6 +220,13 @@ func (s *Store) Streams() []uint64 {
 // Len returns the number of events of the stream id. A stream that never
 // got an event has 0.
 func (s *Store) Len(id uint64) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.length(id)
+}
+
+// length returns the number of events of the stream id. The caller holds mu.
+func (s *Store) length(id uint64) uint64 {
 	if st, ok := s.streams[id]; ok {
 		return st.length()
 	}
@@ -235,6 +252,8 @@ func (s *Store) fail(err error) error {
 // events at that fixed position, and fails when the stream has another
 // number of events.
 func (s *Store) Append(id, position uint64, events [][]byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -318,10 +337,12 @@ func (s *Store) appendable(st *stream, next int64) (*segment, error) {
 }
 
 // Scan calls fn with each event of the stream id, in the order of the
-// positions. fn must not keep event after it returns. Scan stops at the first
-// error of fn, and returns it. Scan fails when a segment does not hold what
-// the Store wrote to it.
+// positions. fn must not keep event after it returns, and must not call the
+// Store. Scan stops at the first error of fn, and returns it. Scan fails when
+// a segment does not hold what the Store wrote to it.
 func (s *Store) Scan(id uint64, fn func(event []byte) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -341,61 +362,40 @@ func (s *Store) Scan(id uint64, fn func(event []byte) error) error {
 	return nil
 }
 
-// Segment is one segment file of a Store, and the size of the records in it.
-type Segment struct {
-	// Stream is the ID of the stream of the segment.
-	Stream uint64
-	// First is the position of the first event of the segment.
-	First uint64
-	// Size is the size in bytes of the records of the segment.
-	Size int64
-}
+// ErrMissingData is in the chain of the error of Cut when a stream has fewer
+// whole events than its end. The disk then lost data that a Sync made
+// durable.
+var ErrMissingData = errors.New("a stream does not hold the events that a sync made durable")
 
-// Segments returns the segments of every stream, in the order of the streams
-// and then of the positions. After Sync, each Size is durable.
-func (s *Store) Segments() []Segment {
-	var out []Segment
-	for _, id := range slices.Sorted(maps.Keys(s.streams)) {
-		for _, seg := range s.streams[id].segments {
-			out = append(out, Segment{Stream: id, First: seg.first, Size: seg.size})
-		}
-	}
-	return out
-}
-
-// ErrMissingData is in the chain of the error of Cut when a segment of the
-// valid list is not on the disk, or is shorter than its size. The disk then
-// lost data that a Sync made durable.
-var ErrMissingData = errors.New("a segment does not hold the data that a sync made durable")
-
-// Cut cuts the store in the directory dir on fsys back to valid, before Open.
-// valid lists segments that Segments returned after a Sync. Cut truncates each
-// segment of valid to its size, and removes every other segment, and every
-// stream that has no segment in valid. A crash can leave written bytes after
-// the size, and segments and streams that a later Sync did not make durable,
-// so Open would refuse the store without the cut. Cut syncs what it changes.
+// Cut cuts the store in the directory dir on fsys back to ends, before Open.
+// ends holds the end of each stream: the number of events that the stream
+// keeps. Cut cuts the last record that a stream keeps loose from the bytes
+// after it, removes the segments after it, and removes every stream that has
+// no end in ends, or the end 0. A crash can leave written bytes after the
+// end, a part of a record, and segments and streams that no Sync made
+// durable, so Open would refuse the store without the cut. Cut syncs what it
+// changes.
 //
 // Cut fails, with ErrMissingData and diskerr.ErrDataCorrupted in the chain,
-// when a segment of valid does not exist, or is shorter than its size. A
-// failed read has diskerr.ErrDataCorrupted, and a failed write or sync has
+// when a stream has fewer whole events than its end. A failed read, and a
+// record with a checksum that does not match before the end, have
+// diskerr.ErrDataCorrupted, and a failed write or sync has
 // diskerr.ErrWriteFailed, as in the other methods. Cut leaves the names that
 // are not streams and segments to Open, which refuses them.
-func Cut(fsys vfs.FS, dir string, valid []Segment) error {
-	if err := cut(fsys, dir, valid); err != nil {
-		return fmt.Errorf("cut the stream store in %s back to %d segments: %w", dir, len(valid), err)
+func Cut(fsys vfs.FS, dir string, ends map[uint64]uint64) error {
+	if err := cut(fsys, dir, ends); err != nil {
+		return fmt.Errorf("cut the stream store in %s back to the ends of %d streams: %w", dir, len(ends), err)
 	}
 	return nil
 }
 
-func cut(fsys vfs.FS, dir string, valid []Segment) error {
-	// keep holds the size of each segment of valid, by stream and by first
-	// position.
-	keep := map[uint64]map[uint64]int64{}
-	for _, seg := range valid {
-		if keep[seg.Stream] == nil {
-			keep[seg.Stream] = map[uint64]int64{}
+func cut(fsys vfs.FS, dir string, ends map[uint64]uint64) error {
+	// keep holds the end of each stream that keeps an event.
+	keep := map[uint64]uint64{}
+	for id, end := range ends {
+		if end > 0 {
+			keep[id] = end
 		}
-		keep[seg.Stream][seg.First] = seg.Size
 	}
 	var names []string
 	switch info, err := fsys.Stat(dir); {
@@ -416,22 +416,22 @@ func cut(fsys vfs.FS, dir string, valid []Segment) error {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		if keep[id] == nil {
+		end, kept := keep[id]
+		if !kept {
 			if err := vfs.RemoveAll(fsys, path); err != nil {
 				return diskerr.WriteFailed(err)
 			}
 			rootDirty = true
 			continue
 		}
-		if err := cutStream(fsys, id, path, keep[id]); err != nil {
+		if err := cutStream(fsys, id, path, end); err != nil {
 			return err
 		}
 		delete(keep, id)
 	}
 	if len(keep) > 0 {
 		id := slices.Min(slices.Collect(maps.Keys(keep)))
-		first := slices.Min(slices.Collect(maps.Keys(keep[id])))
-		return diskerr.Corrupted(fmt.Errorf("segment %s of stream %d: %w: the stream does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData))
+		return diskerr.Corrupted(fmt.Errorf("stream %d: %w: the stream does not exist, and its end is %d", id, ErrMissingData, keep[id]))
 	}
 	if rootDirty {
 		return diskerr.WriteFailed(syncDir(fsys, dir))
@@ -439,13 +439,17 @@ func cut(fsys vfs.FS, dir string, valid []Segment) error {
 	return nil
 }
 
-// cutStream cuts the segments of the stream id in the directory path back to
-// the sizes of keep, by first position.
-func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error {
+// cutStream cuts the stream id in the directory path back to end events,
+// which is not 0.
+func cutStream(fsys vfs.FS, id uint64, path string, end uint64) error {
 	names, err := fsys.List(path)
 	if err != nil {
 		return diskerr.Corrupted(err)
 	}
+	// last is the name and the first position of the segment that holds
+	// the event before end.
+	var last string
+	var lastFirst uint64
 	dirDirty := false
 	for _, name := range names {
 		digits, isSegment := strings.CutSuffix(name, segmentSuffix)
@@ -453,23 +457,22 @@ func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error
 		if !isSegment || !ok {
 			continue
 		}
-		file := filepath.Join(path, name)
-		size, ok := keep[first]
-		if !ok {
-			if err := fsys.Remove(file); err != nil {
+		if first >= end {
+			if err := fsys.Remove(filepath.Join(path, name)); err != nil {
 				return diskerr.WriteFailed(err)
 			}
 			dirDirty = true
 			continue
 		}
-		delete(keep, first)
-		if err := cutFile(fsys, file, size); err != nil {
-			return fmt.Errorf("segment %s of stream %d: %w", name, id, err)
+		if last == "" || first > lastFirst {
+			last, lastFirst = name, first
 		}
 	}
-	if len(keep) > 0 {
-		first := slices.Min(slices.Collect(maps.Keys(keep)))
-		return diskerr.Corrupted(fmt.Errorf("segment %s of stream %d: %w: the segment does not exist", formatNumber(first)+segmentSuffix, id, ErrMissingData))
+	if last == "" {
+		return diskerr.Corrupted(fmt.Errorf("stream %d: %w: the stream has no segment before position %d", id, ErrMissingData, end))
+	}
+	if err := cutSegment(fsys, filepath.Join(path, last), end-lastFirst); err != nil {
+		return fmt.Errorf("segment %s of stream %d: %w", last, id, err)
 	}
 	if dirDirty {
 		return diskerr.WriteFailed(syncDir(fsys, path))
@@ -477,116 +480,89 @@ func cutStream(fsys vfs.FS, id uint64, path string, keep map[uint64]int64) error
 	return nil
 }
 
-// cutFile truncates the file at path to size, and syncs it. It fails when
-// the file is shorter than size.
-func cutFile(fsys vfs.FS, path string, size int64) (err error) {
-	info, err := fsys.Stat(path)
+// cutSegment cuts the segment at path after its first n events, and syncs
+// it when it changes. It fails when the segment holds fewer than n whole
+// events.
+func cutSegment(fsys vfs.FS, path string, n uint64) (err error) {
+	f, err := fsys.Open(path)
 	if err != nil {
 		return diskerr.Corrupted(err)
 	}
-	switch have := info.Size(); {
-	case have < size:
-		return diskerr.Corrupted(fmt.Errorf("%w: the segment has %d bytes, and %d bytes were durable", ErrMissingData, have, size))
-	case have == size:
+	info, err := fsys.Stat(path)
+	if err != nil {
+		return errors.Join(diskerr.Corrupted(err), closeRead(f))
+	}
+	size := info.Size()
+	keep, count, err := wholeRecords(f, size, n)
+	if cerr := closeRead(f); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if count < n {
+		return diskerr.Corrupted(fmt.Errorf("%w: the segment holds %d whole events, and %d were durable", ErrMissingData, count, n))
+	}
+	if keep == size {
 		return nil
 	}
-	f, err := fsys.OpenReadWrite(path)
+	w, err := fsys.OpenReadWrite(path)
 	if err != nil {
 		return diskerr.WriteFailed(err)
 	}
 	defer func() {
-		if cerr := f.Close(); cerr != nil {
+		if cerr := w.Close(); cerr != nil {
 			err = errors.Join(err, diskerr.WriteFailed(cerr))
 		}
 	}()
-	if err := f.Truncate(size); err != nil {
+	if err := w.Truncate(keep); err != nil {
 		return diskerr.WriteFailed(err)
 	}
-	return diskerr.WriteFailed(f.Sync())
+	return diskerr.WriteFailed(w.Sync())
 }
 
-// Truncate keeps the first n events of the stream id, and removes the
-// events after them. It fails when the stream has fewer than n events.
-func (s *Store) Truncate(id, n uint64) error {
-	if err := s.check(); err != nil {
-		return err
-	}
-	have := s.Len(id)
-	if n > have {
-		return fmt.Errorf("truncate stream %d to %d events: the stream has %d events", id, n, have)
-	}
-	if n == have {
-		return nil
-	}
-	if err := s.truncate(s.streams[id], n); err != nil {
-		return s.fail(fmt.Errorf("truncate stream %d to %d events: %w", id, n, err))
+// closeRead closes f, which a read opened.
+func closeRead(f vfs.File) error {
+	if err := f.Close(); err != nil {
+		return diskerr.Corrupted(err)
 	}
 	return nil
 }
 
-// truncate keeps the first n events of st. st has more than n events.
-func (s *Store) truncate(st *stream, n uint64) error {
-	for len(st.segments) > 0 {
-		last := st.segments[len(st.segments)-1]
-		if last.first < n {
+// wholeRecords reads the records of the file f of size bytes, up to n
+// events, and returns the size of the records that it read and their
+// number. It stops at the end of the file, and before a part of a record.
+// It fails when a record before them has a checksum that does not match.
+func wholeRecords(f vfs.File, size int64, n uint64) (int64, uint64, error) {
+	r := bufio.NewReaderSize(io.NewSectionReader(f, 0, size), readBufferSize)
+	var header [headerSize]byte
+	off, count := int64(0), uint64(0)
+	for count < n && size-off >= headerSize {
+		if _, err := io.ReadFull(r, header[:]); err != nil {
+			return 0, 0, diskerr.Corrupted(err)
+		}
+		length := binary.BigEndian.Uint64(header[:8])
+		if length > uint64(size-off-headerSize) {
 			break
 		}
-		if last.file != nil {
-			if err := last.file.Close(); err != nil {
-				return diskerr.WriteFailed(err)
-			}
-			last.file = nil
+		event := make([]byte, length)
+		if _, err := io.ReadFull(r, event); err != nil {
+			return 0, 0, diskerr.Corrupted(err)
 		}
-		if err := s.fs.Remove(last.path); err != nil {
-			return diskerr.WriteFailed(err)
+		if got, want := checksum(header[:8], event), binary.BigEndian.Uint32(header[8:]); got != want {
+			return 0, 0, diskerr.Corrupted(fmt.Errorf("the event at offset %d has the checksum %08x, and its bytes have the checksum %08x", off, want, got))
 		}
-		st.segments = st.segments[:len(st.segments)-1]
-		st.dirDirty = true
+		off += headerSize + int64(length)
+		count++
 	}
-	if len(st.segments) == 0 {
-		if err := s.fs.Remove(st.dir); err != nil {
-			return diskerr.WriteFailed(err)
-		}
-		delete(s.streams, st.id)
-		s.rootDirty = true
-		return nil
-	}
-	last := st.segments[len(st.segments)-1]
-	if last.first+last.count == n {
-		return nil
-	}
-	// keep is the number of bytes of the records of the events that last
-	// keeps.
-	var keep int64
-	var kept uint64
-	if _, err := s.read(last, func(ev []byte) error {
-		if kept < n-last.first {
-			keep += recordSize(ev)
-			kept++
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if last.file == nil {
-		f, err := s.fs.OpenReadWrite(last.path)
-		if err != nil {
-			return diskerr.WriteFailed(err)
-		}
-		last.file = f
-	}
-	if err := last.file.Truncate(keep); err != nil {
-		return diskerr.WriteFailed(err)
-	}
-	last.size = keep
-	last.count = n - last.first
-	last.dirty = true
-	return nil
+	return off, count, nil
 }
 
 // Sync makes every write before it durable: the events, the new segments and
 // streams, and the removed ones.
 func (s *Store) Sync() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -640,12 +616,16 @@ func (s *Store) sync() error {
 // that returns an error returns ErrClosed. When the Store is broken, Close
 // closes the files, and returns the error that broke it.
 func (s *Store) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
 	}
 	err := s.broken
 	if err == nil {
-		err = s.Sync()
+		if serr := s.sync(); serr != nil {
+			err = s.fail(fmt.Errorf("sync the stream store in %s: %w", s.dir, diskerr.WriteFailed(serr)))
+		}
 	}
 	s.closed = true
 	for _, st := range s.streams {

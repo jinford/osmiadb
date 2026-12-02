@@ -152,10 +152,10 @@ func buildStates(commits []Commit, order []int, encoded [][]byte) (_ State, _ []
 // path.
 type Replay struct {
 	// Path names the path, such as a replay from the empty state or from a
-	// snapshot.
+	// checkpoint.
 	Path string
 	// From is the LSN of the state at which the path started: 0 from the
-	// empty state, or the LSN of a checkpoint or of a snapshot.
+	// empty state, or the LSN of a checkpoint.
 	From logentry.LSN
 	// State is the state that the path built.
 	State State
@@ -169,13 +169,9 @@ const (
 	// PathEmpty is the path of a replay of every committed entry from the
 	// empty state.
 	PathEmpty = "replay from the empty state"
-	// PathSnapshot is the path of a replay from a snapshot that the Log
-	// Layer keeps: the Log Layer passes the snapshot, and then the
-	// committed entries after it.
-	PathSnapshot = "replay from a snapshot"
-	// PathCheckpoint is the path of a start of a State Machine that keeps
-	// its layers on the disk: it opens the layers at their last checkpoint,
-	// and the Log Layer passes the committed entries after it.
+	// PathCheckpoint is the path of a start from a checkpoint: a State
+	// Machine opens its layers at their checkpoint, and the Log Layer passes
+	// the committed entries after it.
 	PathCheckpoint = "start from the checkpoint"
 )
 

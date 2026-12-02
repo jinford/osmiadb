@@ -43,7 +43,7 @@ type life struct {
 // of a Log Layer in memory. The test stops the life with stop, or at its end.
 func openLife(t *testing.T, fsys vfs.FS) *life {
 	t.Helper()
-	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open the state machine: %v", err)
 	}
@@ -174,7 +174,7 @@ func readState(t *testing.T, e *life, read func(state kv.Reader)) {
 // The test closes it at its end.
 func openMachine(t *testing.T, fsys vfs.FS) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open the state machine: %v", err)
 	}

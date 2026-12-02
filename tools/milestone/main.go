@@ -274,9 +274,9 @@ var steps = [][]step{
 		// corrupted data.
 		{name: "run the stop check", group: groupCheck, check: passed(harnessPackage, "TestStopCheckOnCorruptedData", "TestStopCheckDoesNotStopOnATornTail", "TestStopCheckOnFaultsOfTheDisk", "TestStopCheckOnFaultsOfTheStorageLayers")},
 		// The replay check: the state from the empty state and from a
-		// snapshot has the state digest of the run.
-		{name: "run the replay check", group: groupCheck, check: passed(harnessPackage, "TestShortRun", "TestRunReplaysFromASnapshot")},
-		{name: "check that the State Machine recovers from the snapshot and the WAL", group: groupCheck, check: passed(recoveryPackage, "TestRecoversFromTheSnapshotAndTheWAL")},
+		// checkpoint has the state digest of the run.
+		{name: "run the replay check", group: groupCheck, check: passed(harnessPackage, "TestShortRun", "TestRunReplaysFromACheckpoint")},
+		{name: "check that the State Machine recovers from its checkpoint and the WAL", group: groupCheck, check: passed(recoveryPackage, "TestRecoversFromTheCheckpointAndTheWAL")},
 		{name: "check that the leader time does not go back across a clock that goes back and a restart (TX-7)", group: groupCheck, check: passed(leaderTimePackage, "TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts")},
 		{name: "check that a build skips a field of the encoding that it does not know and builds the same state", group: groupCheck, check: passed(stateMachinePackage, "TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState")},
 		// The check of the verification harness itself: with a defect of the

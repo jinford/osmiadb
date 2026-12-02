@@ -2,7 +2,6 @@ package wal
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"math"
 	"runtime"
@@ -133,38 +132,6 @@ func FuzzScanSegment(f *testing.F) {
 		}
 		if again, ok := reencodeSegment(t, data, s, 5); ok && !bytes.Equal(again, data[:s.end]) {
 			t.Fatalf("the %d bytes that scanSegment accepted encode again to other bytes:\n% x\n% x", s.end, data[:s.end], again)
-		}
-	})
-}
-
-// FuzzDecodeSnapshot checks that decodeSnapshot does not fail in other ways
-// than with an error on any data, that the bytes that it accepts encode again
-// to the same bytes, and that it allocates no more than allocBound.
-func FuzzDecodeSnapshot(f *testing.F) {
-	snap := logentry.Snapshot{LSN: 3, Data: []byte("state")}
-	valid := append(encodeSnapshotHeader(snap), snap.Data...)
-	f.Add(valid)
-	f.Add(valid[:snapshotHeaderSize])
-	f.Add(valid[:10])
-	f.Add([]byte{})
-	f.Fuzz(func(t *testing.T, data []byte) {
-		var s logentry.Snapshot
-		var err error
-		checkAlloc(t, len(data), func() { s, err = decodeSnapshot(data) })
-		if err != nil {
-			var ev *errFormatVersion
-			if !errors.Is(err, loglayer.ErrDataCorrupted) && !errors.As(err, &ev) {
-				t.Fatalf("decodeSnapshot = %v, want an error of corrupted data or of the format version", err)
-			}
-			return
-		}
-		// A snapshot with an extension has bytes that this build reads and
-		// does not write.
-		if binary.LittleEndian.Uint32(data[32:]) != 0 {
-			return
-		}
-		if again := append(encodeSnapshotHeader(s), s.Data...); !bytes.Equal(again, data) {
-			t.Fatalf("the %d bytes that decodeSnapshot accepted encode again to other bytes:\n% x\n% x", len(data), data, again)
 		}
 	})
 }

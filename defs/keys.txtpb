@@ -145,4 +145,11 @@ kinds {
   value: "The disk format that the cluster writes, and how far the data migrations have gone"
   description: "The result of finalize that all the nodes share. The instance has one key of this kind"
 }
+kinds {
+  name: "stream_end"
+  tag: "14"
+  parts: "stream ID"
+  value: "The number of events of the Stream: the position after its last event"
+  description: "The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it"
+}
 retired: "reclaim"

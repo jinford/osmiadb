@@ -50,6 +50,15 @@ type Options struct {
 	// that it returns is called when the wait ends. It must not call the
 	// engine. It can be nil.
 	OnStall func() (end func())
+	// BeforeFlush is called by each flush step, before the step writes a
+	// file, with no lock of the engine held. The memtable that the step
+	// flushes is frozen then, so it takes no more batches. The owner makes
+	// durable there the data outside the engine that the batches of the
+	// memtable name. A crash then leaves no manifest that names such data
+	// before it is durable, also after a flush of a memtable that a Write
+	// froze. When it fails, the engine breaks with its error, and the step
+	// switches no manifest. It must not call the engine. It can be nil.
+	BeforeFlush func() error
 }
 
 // Engine is the storage engine. Its methods are safe for concurrent use,
@@ -65,17 +74,18 @@ type Options struct {
 type Engine struct {
 	fs *disk.FS
 	// path is the directory of the engine.
-	path     string
-	dir      *manifest.Dir
-	files    *cache.Files
-	blocks   *cache.Cache
-	tables   tables
-	fixed    base.Fixed
-	group    base.GroupFunc
-	clock    clock.Clock
-	wake     func()
-	onStall  func() func()
-	onBroken func(err error)
+	path        string
+	dir         *manifest.Dir
+	files       *cache.Files
+	blocks      *cache.Cache
+	tables      tables
+	fixed       base.Fixed
+	group       base.GroupFunc
+	clock       clock.Clock
+	wake        func()
+	onStall     func() func()
+	onBroken    func(err error)
+	beforeFlush func() error
 	// opened is true after Open returned the engine. Before it, a break is
 	// the error of Open.
 	opened atomic.Bool
@@ -160,15 +170,16 @@ func Open(o Options) (*Engine, error) {
 		return nil, errors.New("the storage engine got no clock")
 	}
 	e := &Engine{
-		path:     o.Dir,
-		fixed:    o.Fixed,
-		group:    o.Group,
-		clock:    o.Clock,
-		wake:     o.Wake,
-		onStall:  o.OnStall,
-		onBroken: o.OnBroken,
-		broken:   make(chan struct{}),
-		changed:  make(chan struct{}),
+		path:        o.Dir,
+		fixed:       o.Fixed,
+		group:       o.Group,
+		clock:       o.Clock,
+		wake:        o.Wake,
+		onStall:     o.OnStall,
+		onBroken:    o.OnBroken,
+		beforeFlush: o.BeforeFlush,
+		broken:      make(chan struct{}),
+		changed:     make(chan struct{}),
 	}
 	e.fs = disk.New(o.FS, e.brokenBy)
 	dir, err := manifest.Open(e.fs, o.Dir)
@@ -530,7 +541,9 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 	case StepNone:
 	case StepFlush:
 		r.Full = f.full
-		err = e.flush(f, applied, times, cur)
+		if err = e.callBeforeFlush(cur); err == nil {
+			err = e.flush(f, applied, times, cur)
+		}
 	case StepPushDown, StepMergeLevel0:
 		err = e.merge(cur, st)
 	case StepRewrite:
@@ -553,6 +566,18 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 		err = e.checkNames(false)
 	}
 	return r, err
+}
+
+// callBeforeFlush calls the function BeforeFlush of the owner before the
+// flush of a step on the state cur. A failure breaks the engine.
+func (e *Engine) callBeforeFlush(cur *manifest.State) error {
+	if e.beforeFlush == nil {
+		return nil
+	}
+	if err := e.beforeFlush(); err != nil {
+		return e.fs.Fail(fmt.Errorf("make durable the data outside the storage engine before the flush to the generation %d: %w", cur.Generation()+1, err))
+	}
+	return nil
 }
 
 // Close makes durable each batch that a Write finished, as Flush does, and

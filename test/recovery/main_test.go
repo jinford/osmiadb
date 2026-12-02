@@ -1,14 +1,13 @@
 // Package recovery holds the tests of recovery on the WAL and the State
-// Machine together: a restart of the State Machine from its checkpoint, a
-// new State Machine from the snapshot that the WAL keeps, and a crash at
-// each boundary of a checkpoint. Each recovery must build the state digest of
+// Machine together: a restart of the State Machine from its checkpoint, and a
+// crash at each write and each sync of a node that makes checkpoints. Each
+// recovery must start every store at one LSN, and build the state digest of
 // a replay of every committed entry from the empty state.
 package recovery_test
 
 import (
 	"context"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -72,51 +72,24 @@ func appendCommitted(t testing.TB, l loglayer.Log, entries ...[]byte) {
 	}
 }
 
-// restoring passes the calls of the Log Layer to its Machine, and records the
-// snapshots that the Machine restores.
-type restoring struct {
-	*statemachine.Machine
-
-	mu       sync.Mutex
-	restored []logentry.LSN
-}
-
-func (s *restoring) Restore(snap logentry.Snapshot) error {
-	if err := s.Machine.Restore(snap); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.restored = append(s.restored, snap.LSN)
-	return nil
-}
-
 // runTo runs l on m until m has the entries up to target, and no entry after
-// it. It returns the LSNs of the snapshots that m restored.
-func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) []logentry.LSN {
+// it.
+func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) {
 	t.Helper()
-	restored, err := tryRunTo(t.Context(), l, m, target)
-	if err != nil {
+	if err := tryRunTo(t.Context(), l, m, target); err != nil {
 		t.Fatal(err)
 	}
-	return restored
 }
 
 // tryRunTo is runTo that returns its error.
-func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) ([]logentry.LSN, error) {
-	s := &restoring{Machine: m}
-	if err := logtest.RunTo(ctx, l, s, target); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.restored, nil
+func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) error {
+	return logtest.RunTo(ctx, l, m, target)
 }
 
 // openMachine opens the Machine in dir on disk.
 func openMachine(t testing.TB, disk vfs.FS, dir string) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(disk, dir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(disk, dir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open the state machine in %s: %v", dir, err)
 	}

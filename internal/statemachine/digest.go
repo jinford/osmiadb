@@ -42,11 +42,12 @@ func (m *Machine) Digest() (Digest, error) {
 		return Digest{}, fmt.Errorf("compute the state digest: %w", err)
 	}
 	w.uint(endMark)
-	for _, id := range m.streams.Streams() {
+	streams := m.streams.Load()
+	for _, id := range streams.Streams() {
 		w.uint(itemMark)
 		w.uint(id)
-		w.uint(m.streams.Len(id))
-		if err := m.streams.Scan(id, func(event []byte) error {
+		w.uint(streams.Len(id))
+		if err := streams.Scan(id, func(event []byte) error {
 			w.bytes(event)
 			return nil
 		}); err != nil {
