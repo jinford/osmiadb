@@ -48,7 +48,7 @@ type Request struct {
 }
 
 // Statement is a statement after bind: *Select, *Insert, *Update, *Delete,
-// *CreateTable, *DropTable, or *Nothing.
+// *TruncateTable, *CreateTable, *DropTable, or *Nothing.
 type Statement interface {
 	bound()
 }
@@ -119,6 +119,11 @@ type Delete struct {
 	Where *Expr
 }
 
+// TruncateTable is a TRUNCATE TABLE without FOR TENANT.
+type TruncateTable struct {
+	Table Table
+}
+
 // CreateTable is a CREATE TABLE of a table whose name no object has.
 type CreateTable struct {
 	// Namespace is the namespace of the table, and Name the name of the
@@ -144,13 +149,14 @@ type DropTable struct {
 // of a table that does not exist.
 type Nothing struct{}
 
-func (*Select) bound()      {}
-func (*Insert) bound()      {}
-func (*Update) bound()      {}
-func (*Delete) bound()      {}
-func (*CreateTable) bound() {}
-func (*DropTable) bound()   {}
-func (*Nothing) bound()     {}
+func (*Select) bound()        {}
+func (*Insert) bound()        {}
+func (*Update) bound()        {}
+func (*Delete) bound()        {}
+func (*TruncateTable) bound() {}
+func (*CreateTable) bound()   {}
+func (*DropTable) bound()     {}
+func (*Nothing) bound()       {}
 
 // binder binds one statement.
 type binder struct {
@@ -162,12 +168,13 @@ type binder struct {
 // binders holds the function that binds each kind of statement that this
 // server runs.
 var binders = map[syntax.StatementKind]func(b *binder, s syntax.Statement) (Statement, error){
-	syntax.KindSelect:      typed((*binder).bindSelect),
-	syntax.KindInsert:      typed((*binder).bindInsert),
-	syntax.KindUpdate:      typed((*binder).bindUpdate),
-	syntax.KindDelete:      typed((*binder).bindDelete),
-	syntax.KindCreateTable: typed((*binder).bindCreateTable),
-	syntax.KindDropTable:   typed((*binder).bindDropTable),
+	syntax.KindSelect:        typed((*binder).bindSelect),
+	syntax.KindInsert:        typed((*binder).bindInsert),
+	syntax.KindUpdate:        typed((*binder).bindUpdate),
+	syntax.KindDelete:        typed((*binder).bindDelete),
+	syntax.KindTruncateTable: typed((*binder).bindTruncateTable),
+	syntax.KindCreateTable:   typed((*binder).bindCreateTable),
+	syntax.KindDropTable:     typed((*binder).bindDropTable),
 }
 
 // typed returns the function that passes the statement to f as the type of

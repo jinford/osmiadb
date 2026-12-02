@@ -31,7 +31,7 @@ CREATE TABLE t ( ... );
 balance INT64 AS (balance * 100) STORED,
 ` + "```\n\n" + "```sql\n" + `-- A statement that the parser knows only by its first keywords is not
 -- checked.
-TRUNCATE TABLE invoices;
+TRUNCATE STREAM invoices FOR NO TENANT;
 EMIT INTO s TYPE 'a' PAYLOAD ?;
 EMIT INTO s TYPE 'a' PAYLOAD ? ? @;
 ` + "```\n\n" + "```go\nSELECT FROM;\n```\n",
@@ -86,7 +86,7 @@ func TestSQLExamplesFailAtTheirLines(t *testing.T) {
 
 func TestSQLExampleInsideAnotherStatement(t *testing.T) {
 	root := writeTree(t, map[string]string{
-		"a.md": "```sql\nTRUNCATE TABLE invoices;\nEXPLAIN SELECT FROM;\n```\n",
+		"a.md": "```sql\nTRUNCATE STREAM invoices;\nEXPLAIN SELECT FROM;\n```\n",
 	})
 	code, stdout, stderr := runDoccheck("-sql", root)
 	want := "a.md:3: the EXPLAIN example does not parse: "
@@ -102,6 +102,8 @@ func TestParsedInFull(t *testing.T) {
 		syntax.KindUpdate:            true,
 		syntax.KindDelete:            true,
 		syntax.KindDeleteDeadLetters: true,
+		syntax.KindTruncateTable:     true,
+		syntax.KindPurgeTenant:       true,
 		syntax.KindCreateTable:       true,
 		syntax.KindDropTable:         true,
 		syntax.KindExplain:           true,

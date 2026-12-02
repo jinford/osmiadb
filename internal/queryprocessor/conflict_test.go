@@ -154,7 +154,9 @@ func TestTheRecordKeepsEachReadWithItsStatementAndObject(t *testing.T) {
 // A conflicts when B wrote into a range that A read: the range that SELECT,
 // UPDATE, or DELETE scanned, narrowed by a condition on the primary key, the
 // key that INSERT read as absent, and the name that CREATE TABLE read as
-// unused. A that only reads never conflicts.
+// unused. The rows that TRUNCATE TABLE removes are such a write. TRUNCATE
+// TABLE reads nothing, so it does not conflict with a later write into its
+// table. A that only reads never conflicts.
 func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -173,6 +175,9 @@ func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 		{"a delete of a range, and an insert into the range", []Step{step("DELETE FROM t WHERE id >= 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, true},
 		{"a delete by the primary key, and an insert of another key", []Step{step("DELETE FROM t WHERE id = 1")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
 		{"only reads, and an insert into its table", []Step{step("SELECT * FROM t")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
+		{"a scan by the primary key, and a truncate of its table", []Step{step("SELECT * FROM t WHERE id = 1"), step("INSERT INTO u VALUES (1)")}, []Step{step("TRUNCATE TABLE t")}, true},
+		{"a scan, and a truncate of another table", []Step{step("SELECT * FROM t"), step("INSERT INTO t VALUES (3, 'c')")}, []Step{step("TRUNCATE TABLE u")}, false},
+		{"a truncate, and an insert into its table", []Step{step("TRUNCATE TABLE t")}, []Step{step("INSERT INTO t VALUES (2, 'b')")}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l := newEnv(t, true).start(t, &fixedClock{t0})
