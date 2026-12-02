@@ -137,7 +137,7 @@ func TestATransactionThatFailedCountsOnlyWhatShrinks(t *testing.T) {
 		"a check":                    tx.Check(),
 		"a pass":                     tx.Pass(0),
 	} {
-		if err != first {
+		if !errors.Is(err, first) {
 			t.Errorf("%s after the failure = %v, want the first failure %v", what, err, first)
 		}
 	}
@@ -189,7 +189,7 @@ func TestPassChecksAfterAFixedAmountOfWork(t *testing.T) {
 	if turns != passWork || checks != 3 {
 		t.Errorf("the loop stopped after %d turns and %d checks, want %d turns and 3 checks", turns, checks, passWork)
 	}
-	if err := tx.Pass(0); err != expired || checks != 3 {
+	if err := tx.Pass(0); !errors.Is(err, expired) || checks != 3 {
 		t.Errorf("a pass after the end = %v after %d checks, want the end without a check", err, checks)
 	}
 }
