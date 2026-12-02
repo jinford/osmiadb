@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"

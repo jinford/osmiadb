@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/adjudicator"
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // setClock is a clock that a test sets to any time, also to an earlier one.

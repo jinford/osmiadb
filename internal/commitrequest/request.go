@@ -9,7 +9,7 @@
 // Adjudicator fills.
 package commitrequest
 
-import "github.com/osmiadb/osmia/internal/logentry"
+import "github.com/osmiadb/osmia/internal/format/logentry"
 
 // Request is a commit request: what a transaction read, what it wrote, and
 // its outcome.

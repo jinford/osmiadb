@@ -3,7 +3,7 @@ package adjudicator
 import (
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // A set of ranges holds the key of a point, the keys of a range up to its

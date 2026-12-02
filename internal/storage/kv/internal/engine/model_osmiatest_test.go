@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/engine"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/testworkers"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // stopSeeds are the seeds of the lists that the model test records, each of

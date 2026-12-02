@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // fixture is what a call of a failure test runs on.

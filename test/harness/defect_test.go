@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 	"github.com/osmiadb/osmia/test/harness"
 )
 

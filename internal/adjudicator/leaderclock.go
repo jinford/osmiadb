@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // LeaderClock is the clock of the leader time: the commit timestamp of each

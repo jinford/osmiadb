@@ -3,7 +3,7 @@ package catalog
 import (
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // state is a state of the catalog in memory, which counts its reads.

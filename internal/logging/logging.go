@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
 )

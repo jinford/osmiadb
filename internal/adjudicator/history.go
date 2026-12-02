@@ -7,7 +7,7 @@ import (
 	"sort"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // maxHistoryBytes is the budget of the history, for the whole instance: the

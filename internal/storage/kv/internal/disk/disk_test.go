@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // faultFS is a vfs.FS on vfs.Mem that fails the operation named in fail,

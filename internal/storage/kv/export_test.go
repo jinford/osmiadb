@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // RangeDeletionsLast returns a copy of b in which each delete of a range

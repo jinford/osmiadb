@@ -4,7 +4,7 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/test/harness"
 )
 

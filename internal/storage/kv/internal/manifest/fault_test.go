@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // errDisk is the error of an operation that a faultFS fails.

@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // t0 is the leader time of the first entry.
@@ -59,7 +59,7 @@ func entries(t testing.TB, n int) [][]byte {
 
 // appendCommitted appends the entries to l, and waits until each one is
 // committed.
-func appendCommitted(t testing.TB, l loglayer.Log, entries ...[]byte) {
+func appendCommitted(t testing.TB, l journal.Log, entries ...[]byte) {
 	t.Helper()
 	for _, data := range entries {
 		lsn, err := l.Append(t.Context(), data)
@@ -74,7 +74,7 @@ func appendCommitted(t testing.TB, l loglayer.Log, entries ...[]byte) {
 
 // runTo runs l on m until m has the entries up to target, and no entry after
 // it.
-func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) {
+func runTo(t testing.TB, l journal.Log, m *statemachine.Machine, target logentry.LSN) {
 	t.Helper()
 	if err := tryRunTo(t.Context(), l, m, target); err != nil {
 		t.Fatal(err)
@@ -82,8 +82,8 @@ func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target logentr
 }
 
 // tryRunTo is runTo that returns its error.
-func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) error {
-	return logtest.RunTo(ctx, l, m, target)
+func tryRunTo(ctx context.Context, l journal.Log, m *statemachine.Machine, target logentry.LSN) error {
+	return journaltest.RunTo(ctx, l, m, target)
 }
 
 // openMachine opens the Machine in dir on disk.

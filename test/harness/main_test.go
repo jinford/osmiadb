@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/leakcheck"
+	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 	"github.com/osmiadb/osmia/test/harness"
 )
 

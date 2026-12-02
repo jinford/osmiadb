@@ -15,8 +15,8 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // The serial run of a run on a server sends the batches of the run again,

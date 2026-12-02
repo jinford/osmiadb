@@ -8,8 +8,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/osmiadb/osmia/internal/keyspace"
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 )

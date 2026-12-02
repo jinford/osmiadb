@@ -1,0 +1,151 @@
+// Package halt stops the process in the cases where the server stops itself:
+// a write that could not be made durable, a write or a sync on the disk that
+// did not return in time, committed data that could not be read correctly,
+// and a defect in the DB. Before it stops the process, it
+// writes one error line with the event of the case. Then it ends the process
+// with the exit code 1. When the line is not written within LineLimit, or
+// its write fails, it ends the process with the exit code 4 instead. It does
+// not try the failed operation again, and it does not restart the process.
+//
+// The server and the child processes of the verification harness stop
+// through a Halter. Each part that meets a failure gets Stop as a function:
+// the node wraps its Journal, so that each failure of the Journal in one of
+// these cases calls it. The Table / State layer writes its data in its own
+// goroutines, where no call returns a failure. It calls a function of its
+// owner when it breaks, and the owner passes a function that calls Stop.
+//
+// No setting turns a stop off. A check that finds one of these cases always
+// stops the process: a process that keeps running after it would turn the
+// defect into wrong data.
+package halt
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
+	"github.com/osmiadb/osmia/internal/logging"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
+)
+
+// LineLimit is the longest time for which Stop waits for the write of the
+// line. The exit protects the data, and the line only helps the operator, so
+// an output that blocks does not keep the process from its exit.
+const LineLimit = 5 * time.Second
+
+// faultLineLimit is the clock fault that makes LineLimit pass at once.
+const faultLineLimit = "stop_line"
+
+// lineLimit returns how long Stop waits for the write of the line.
+func lineLimit() time.Duration {
+	if testport.Enabled && testport.Fault(testport.Clock, faultLineLimit) {
+		return 0
+	}
+	return LineLimit
+}
+
+// Halter stops the process once. Its methods are safe for concurrent use.
+type Halter struct {
+	logger *logging.Logger
+	exit   func(code int)
+
+	mu sync.Mutex
+	// stopped is the error of the first stop, or nil before it.
+	stopped *Error
+}
+
+// New returns a Halter that writes the line to logger, and ends the process
+// with exit. A process passes os.Exit. A test passes a function that records
+// the code.
+func New(logger *logging.Logger, exit func(code int)) *Halter {
+	return &Halter{logger: logger, exit: exit}
+}
+
+// Stop writes the line of the case of err, and calls exit with the exit code
+// 1. When the line is not written within LineLimit, or its write fails, Stop
+// calls exit with the exit code 4. Only the first call writes a line. A call while the first one runs
+// waits for it, and a later call writes nothing. With os.Exit, Stop does not
+// return. When exit returns, Stop returns the *Error of the first call.
+func (h *Halter) Stop(ctx context.Context, err error) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopped != nil {
+		return h.stopped
+	}
+	r := Record(err)
+	code := serverexitcodes.Code1
+	if !h.writeLine(context.WithoutCancel(ctx), r) {
+		code = serverexitcodes.Code4
+	}
+	h.stopped = &Error{Event: r.Event(), err: err}
+	h.exit(code.Code())
+	return h.stopped
+}
+
+// writeLine writes the line r, and reports whether it was written within the
+// limit. A write that does not return keeps its goroutine until the process
+// ends.
+func (h *Halter) writeLine(ctx context.Context, r events.Record) bool {
+	written := make(chan bool, 1)
+	go func() { written <- h.logger.TryLog(ctx, r) }()
+	limit, cancel := context.WithTimeout(context.Background(), lineLimit())
+	defer cancel()
+	select {
+	case ok := <-written:
+		return ok
+	case <-limit.Done():
+		return false
+	}
+}
+
+// Error is the error of a stop whose line is written.
+type Error struct {
+	// Event is the event of the line.
+	Event string
+	err   error
+}
+
+func (e *Error) Error() string { return e.err.Error() }
+
+func (e *Error) Unwrap() error { return e.err }
+
+// Record returns the line of the case of err: data_corrupted for committed
+// data that could not be read correctly, write_failed for a write that could
+// not be made durable, write_stalled for a write or a sync on the disk that
+// did not return in time, and bug_detected for any other error, which is a
+// defect in the DB. The line has the message of err in the field error.
+func Record(err error) events.Record {
+	switch {
+	case corrupted(err):
+		//msgcheck:allow the line of a stop carries the error that stopped the server, for the operator; the layers that keep data build these errors from paths, positions, sizes, and the errors of the disk, and not from data values
+		return events.DataCorrupted(err.Error())
+	case errors.Is(err, diskerr.ErrWriteFailed):
+		//msgcheck:allow the line of a stop carries the error that stopped the server, for the operator; the layers that keep data build these errors from paths, positions, sizes, and the errors of the disk, and not from data values
+		return events.WriteFailed(err.Error())
+	case errors.Is(err, vfs.ErrStalled):
+		//msgcheck:allow the error of a stalled call holds only the operation, the path of the file, and the limit
+		return events.WriteStalled(err.Error())
+	}
+	//msgcheck:allow the line of a defect carries the error of the defect, for the operator; the code of the DB builds its errors from names, positions, and sizes, and not from data values
+	return events.BugDetected(err.Error())
+}
+
+// Fatal reports whether err is a write that could not be made durable, or
+// committed data that could not be read correctly. The process must stop
+// after such an error, and must not try the operation again.
+func Fatal(err error) bool {
+	return corrupted(err) || errors.Is(err, diskerr.ErrWriteFailed)
+}
+
+// corrupted reports whether err is committed data that could not be read
+// correctly: a checksum that does not match, a read with an I/O error, or an
+// mutation of a kind that this build does not know.
+func corrupted(err error) bool {
+	return errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, logentry.ErrUnknownMutation)
+}

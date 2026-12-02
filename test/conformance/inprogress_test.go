@@ -10,7 +10,7 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // maxInProgress is the limit of the transactions and the queries in

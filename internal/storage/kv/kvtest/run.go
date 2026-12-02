@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Factory opens a Store in the directory dir on fsys, as kv.Open does. The

@@ -1,6 +1,6 @@
 package engine
 
-import "github.com/osmiadb/osmia/internal/testport"
+import "github.com/osmiadb/osmia/internal/testkit/testport"
 
 // The defect switches of the test-only build that a test turns on through
 // the port of the defects, also in a server process. Each one breaks one

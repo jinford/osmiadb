@@ -33,9 +33,9 @@ import (
 	"io/fs"
 	"sync"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // FS is a vfs.FS that marks its errors, and that the first failure breaks.

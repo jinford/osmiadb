@@ -8,8 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // TestAWaitingWriteAndFlushReturnTheFirstError makes a Write and a Flush

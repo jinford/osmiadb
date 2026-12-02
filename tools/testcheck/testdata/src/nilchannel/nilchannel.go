@@ -27,7 +27,7 @@ func (c *collector) Apply(lsn int) error {
 	return nil
 }
 
-// log is a Log Layer that passes its committed entries, and then waits for
+// log is a Journal that passes its committed entries, and then waits for
 // the end of its context.
 type log struct{ committed int }
 

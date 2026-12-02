@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/adjudicator"
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // load is the load of a run: the operations of each worker. The seed decides
@@ -124,7 +124,7 @@ func (c *seedClock) Now() time.Time {
 // the LSNs is the order of the leader times, of the positions, and of the
 // starts in the history.
 type leader struct {
-	log loglayer.Log
+	log journal.Log
 	// clock gives the leader times. They do not go back, also when the
 	// clock of the run goes back.
 	clock   *adjudicator.LeaderClock
@@ -138,7 +138,7 @@ type leader struct {
 
 // newLeader returns the leader of a run with the empty state, on the clock c
 // of the run.
-func newLeader(l loglayer.Log, c clock.Clock, h *recorder) *leader {
+func newLeader(l journal.Log, c clock.Clock, h *recorder) *leader {
 	return &leader{log: l, clock: adjudicator.NewLeaderClock(c, time.Time{}), history: h, lengths: map[logentry.StreamID]uint64{}}
 }
 

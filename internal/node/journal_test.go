@@ -10,10 +10,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/halt"
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
 	"github.com/osmiadb/osmia/internal/logging"
-	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/process/halt"
 )
 
 // exits records the calls of the exit function of a Halter.
@@ -47,7 +47,7 @@ type noMachine struct{}
 func (noMachine) AppliedLSN() logentry.LSN         { return 0 }
 func (noMachine) Apply(logentry.LSN, []byte) error { return nil }
 
-// failingLog is a Log Layer whose calls return the errors of its fields.
+// failingLog is a Journal whose calls return the errors of its fields.
 type failingLog struct {
 	appendErr, waitErr, runErr, checkpointErr, closeErr error
 }
@@ -60,7 +60,7 @@ func (l *failingLog) Append(context.Context, []byte) (logentry.LSN, error) {
 }
 func (l *failingLog) WaitCommitted(context.Context, logentry.LSN) error { return l.waitErr }
 func (l *failingLog) CommittedLSN() logentry.LSN                        { return 0 }
-func (l *failingLog) Run(ctx context.Context, _ loglayer.StateMachine) error {
+func (l *failingLog) Run(ctx context.Context, _ journal.StateMachine) error {
 	if l.runErr != nil {
 		return l.runErr
 	}
@@ -71,32 +71,32 @@ func (l *failingLog) Checkpointed(logentry.LSN) error { return l.checkpointErr }
 func (l *failingLog) Close() error                    { return l.closeErr }
 
 func TestStopOnFailureStopsOnAFailedWriteAndOnCorruptedData(t *testing.T) {
-	writeFailed := fmt.Errorf("sync: %w", loglayer.ErrWriteFailed)
-	corrupted := fmt.Errorf("read: %w", loglayer.ErrDataCorrupted)
+	writeFailed := fmt.Errorf("sync: %w", journal.ErrWriteFailed)
+	corrupted := fmt.Errorf("read: %w", journal.ErrDataCorrupted)
 	refused := errors.New("pass the entry at LSN 3 to the state machine: the leader time goes back")
 	cases := []struct {
 		name  string
 		log   *failingLog
-		call  func(ctx context.Context, l loglayer.Log) error
+		call  func(ctx context.Context, l journal.Log) error
 		event string
 	}{
-		{"Append after a failed write", &failingLog{appendErr: writeFailed}, func(ctx context.Context, l loglayer.Log) error {
+		{"Append after a failed write", &failingLog{appendErr: writeFailed}, func(ctx context.Context, l journal.Log) error {
 			_, err := l.Append(ctx, []byte("x"))
 			return err
 		}, "write_failed"},
-		{"WaitCommitted after a failed write", &failingLog{waitErr: writeFailed}, func(ctx context.Context, l loglayer.Log) error {
+		{"WaitCommitted after a failed write", &failingLog{waitErr: writeFailed}, func(ctx context.Context, l journal.Log) error {
 			return l.WaitCommitted(ctx, 1)
 		}, "write_failed"},
-		{"Run on corrupted data", &failingLog{runErr: corrupted}, func(ctx context.Context, l loglayer.Log) error {
+		{"Run on corrupted data", &failingLog{runErr: corrupted}, func(ctx context.Context, l journal.Log) error {
 			return l.Run(ctx, noMachine{})
 		}, "data_corrupted"},
-		{"Run after the state machine refused an entry", &failingLog{runErr: refused}, func(ctx context.Context, l loglayer.Log) error {
+		{"Run after the state machine refused an entry", &failingLog{runErr: refused}, func(ctx context.Context, l journal.Log) error {
 			return l.Run(ctx, noMachine{})
 		}, "bug_detected"},
-		{"Checkpointed after a failed write", &failingLog{checkpointErr: writeFailed}, func(_ context.Context, l loglayer.Log) error {
+		{"Checkpointed after a failed write", &failingLog{checkpointErr: writeFailed}, func(_ context.Context, l journal.Log) error {
 			return l.Checkpointed(1)
 		}, "write_failed"},
-		{"Close after a failed write", &failingLog{closeErr: writeFailed}, func(_ context.Context, l loglayer.Log) error {
+		{"Close after a failed write", &failingLog{closeErr: writeFailed}, func(_ context.Context, l journal.Log) error {
 			return l.Close()
 		}, "write_failed"},
 	}
@@ -125,25 +125,25 @@ func TestStopOnFailurePassesTheErrorsAfterWhichTheProcessKeepsRunning(t *testing
 	cases := []struct {
 		name string
 		log  *failingLog
-		call func(l loglayer.Log) error
+		call func(l journal.Log) error
 		want error
 	}{
-		{"Append of a too large entry", &failingLog{appendErr: tooLarge}, func(l loglayer.Log) error {
+		{"Append of a too large entry", &failingLog{appendErr: tooLarge}, func(l journal.Log) error {
 			_, err := l.Append(t.Context(), []byte("x"))
 			return err
 		}, tooLarge},
-		{"WaitCommitted after the end of its context", &failingLog{waitErr: context.Canceled}, func(l loglayer.Log) error {
+		{"WaitCommitted after the end of its context", &failingLog{waitErr: context.Canceled}, func(l journal.Log) error {
 			return l.WaitCommitted(canceled, 1)
 		}, context.Canceled},
-		{"Run after the end of its context", &failingLog{}, func(l loglayer.Log) error {
+		{"Run after the end of its context", &failingLog{}, func(l journal.Log) error {
 			return l.Run(canceled, noMachine{})
 		}, context.Canceled},
-		{"Run after Close", &failingLog{runErr: loglayer.ErrClosed}, func(l loglayer.Log) error {
+		{"Run after Close", &failingLog{runErr: journal.ErrClosed}, func(l journal.Log) error {
 			return l.Run(t.Context(), noMachine{})
-		}, loglayer.ErrClosed},
-		{"Close of a closed log layer", &failingLog{closeErr: loglayer.ErrClosed}, func(l loglayer.Log) error {
+		}, journal.ErrClosed},
+		{"Close of a closed log layer", &failingLog{closeErr: journal.ErrClosed}, func(l journal.Log) error {
 			return l.Close()
-		}, loglayer.ErrClosed},
+		}, journal.ErrClosed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

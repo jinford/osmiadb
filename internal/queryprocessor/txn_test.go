@@ -12,20 +12,20 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/adjudicator"
-	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/mem"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // t0 is the time of the clock of the tests.
@@ -36,7 +36,7 @@ type fixedClock struct{ now time.Time }
 
 func (c *fixedClock) Now() time.Time { return c.now }
 
-// recordingLog is a Log Layer in memory that keeps the bytes of each entry
+// recordingLog is a Journal in memory that keeps the bytes of each entry
 // that Append took, in the order of their LSNs.
 type recordingLog struct {
 	*mem.Log
@@ -51,12 +51,12 @@ func (l *recordingLog) Append(ctx context.Context, data []byte) (logentry.LSN, e
 	return lsn, err
 }
 
-// env is a Log Layer in memory and a State Machine in memory that the Log
+// env is a Journal in memory and a State Machine in memory that the Log
 // Layer feeds.
 type env struct {
 	log     *recordingLog
 	machine *statemachine.Machine
-	run     *logtest.Run
+	run     *journaltest.Run
 }
 
 // newEnv returns an env with the empty state. With feed, a run of the Log
@@ -70,7 +70,7 @@ func newEnv(t testing.TB, feed bool) *env {
 	}
 	e := &env{log: &recordingLog{Log: mem.New()}, machine: m}
 	if feed {
-		e.run = logtest.Start(t.Context(), e.log, m)
+		e.run = journaltest.Start(t.Context(), e.log, m)
 	}
 	t.Cleanup(func() {
 		if e.run != nil {
@@ -108,7 +108,7 @@ type testMetrics interface {
 // startOn starts the term of a leader on log and views, as the node does: a
 // new Adjudicator, and the Query Processor on it. Both run on the clock c,
 // and record their metrics in m, which can be nil.
-func startOn(ctx context.Context, log loglayer.Log, views *statemachine.Views, c clock.Clock, m testMetrics) (*Processor, error) {
+func startOn(ctx context.Context, log journal.Log, views *statemachine.Views, c clock.Clock, m testMetrics) (*Processor, error) {
 	state := stateViews{views}
 	highest, err := HighestObjectID(state)
 	if err != nil {
@@ -123,7 +123,7 @@ func startOn(ctx context.Context, log loglayer.Log, views *statemachine.Views, c
 	}
 	adj := adjudicator.Start(adjudicator.Config{
 		Journal:    log,
-		Closed:     loglayer.ErrClosed,
+		Closed:     journal.ErrClosed,
 		Clock:      c,
 		LeaderTime: views.LeaderTime(),
 		Floor:      log.CommittedLSN(),

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
 )
 
 // starterEnv names the environment variable that makes

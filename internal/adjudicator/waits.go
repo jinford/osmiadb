@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // waits holds the commits that wait for the Journal, and the commits whose

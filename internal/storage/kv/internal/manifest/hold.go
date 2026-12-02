@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // Hold keeps the files that a state names on the disk, until Release. A

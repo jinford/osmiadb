@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // TestCrashPointReportsAnAcknowledgedEntryThatTheCrashLost moves each event

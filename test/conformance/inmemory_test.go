@@ -15,7 +15,7 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
 )
 
 // osClock is the clock of the operating system. The tests compare the

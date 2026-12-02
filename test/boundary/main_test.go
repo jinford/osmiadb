@@ -1,8 +1,8 @@
 // Package boundary holds the boundary tests. They check, in the process, the
-// promises that a Log Layer keeps toward the State Machine. They call the Log
-// Layer through the interface loglayer.Log, and they stand in for the State
-// Machine with a recorder. Each test runs on every Log Layer of logLayers, so
-// that one Log Layer can replace another.
+// promises that a Journal keeps toward the State Machine. They call the Log
+// Layer through the interface journal.Log, and they stand in for the State
+// Machine with a recorder. Each test runs on every Journal of logLayers, so
+// that one Journal can replace another.
 package boundary_test
 
 import (
@@ -14,35 +14,35 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/mem"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/mem"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 )
 
-// logLayer is a Log Layer that the boundary tests run on.
+// logLayer is a Journal that the boundary tests run on.
 type logLayer struct {
 	name string
-	// open returns a new Log Layer with no entries.
-	open func(t *testing.T) loglayer.Log
-	// restart closes l, opens the Log Layer again on what l stored, and
-	// returns it. It is nil for a Log Layer that keeps nothing across a
+	// open returns a new Journal with no entries.
+	open func(t *testing.T) journal.Log
+	// restart closes l, opens the Journal again on what l stored, and
+	// returns it. It is nil for a Journal that keeps nothing across a
 	// restart.
-	restart func(t *testing.T, l loglayer.Log) loglayer.Log
+	restart func(t *testing.T, l journal.Log) journal.Log
 }
 
-// logLayers are the Log Layers that the boundary tests run on.
+// logLayers are the Journals that the boundary tests run on.
 var logLayers = []logLayer{{
 	name: "mem",
-	open: func(*testing.T) loglayer.Log { return mem.New() },
+	open: func(*testing.T) journal.Log { return mem.New() },
 }, {
 	name: "wal",
-	open: func(t *testing.T) loglayer.Log {
+	open: func(t *testing.T) journal.Log {
 		return openWAL(t, filepath.Join(t.TempDir(), "wal"))
 	},
-	restart: func(t *testing.T, l loglayer.Log) loglayer.Log {
+	restart: func(t *testing.T, l journal.Log) journal.Log {
 		dir, ok := walDirs.Load(l)
 		if !ok {
 			t.Fatalf("restart of a log layer that openWAL did not open")
@@ -52,7 +52,7 @@ var logLayers = []logLayer{{
 		}
 		next := openWAL(t, dir.(string))
 		t.Cleanup(func() {
-			if err := next.Close(); err != nil && !errors.Is(err, loglayer.ErrClosed) {
+			if err := next.Close(); err != nil && !errors.Is(err, journal.ErrClosed) {
 				t.Errorf("Close after the restart: %v", err)
 			}
 		})
@@ -68,7 +68,7 @@ const walSegmentSize = 128
 var walDirs sync.Map
 
 // openWAL opens the WAL in dir on the disk of the operating system.
-func openWAL(t *testing.T, dir string) loglayer.Log {
+func openWAL(t *testing.T, dir string) journal.Log {
 	t.Helper()
 	l, err := wal.Open(vfs.OS{}, dir, wal.Options{SegmentSize: walSegmentSize})
 	if err != nil {
@@ -78,8 +78,8 @@ func openWAL(t *testing.T, dir string) loglayer.Log {
 	return l
 }
 
-// forEachLogLayer runs f on each Log Layer, in a subtest with the name of the
-// Log Layer.
+// forEachLogLayer runs f on each Journal, in a subtest with the name of the
+// Journal.
 func forEachLogLayer(t *testing.T, f func(t *testing.T, ll logLayer)) {
 	t.Helper()
 	for _, ll := range logLayers {
@@ -87,12 +87,12 @@ func forEachLogLayer(t *testing.T, f func(t *testing.T, ll logLayer)) {
 	}
 }
 
-// openLog opens the Log Layer, and closes it at the end of the test.
-func (ll logLayer) openLog(t *testing.T) loglayer.Log {
+// openLog opens the Journal, and closes it at the end of the test.
+func (ll logLayer) openLog(t *testing.T) journal.Log {
 	t.Helper()
 	l := ll.open(t)
 	t.Cleanup(func() {
-		if err := l.Close(); err != nil && !errors.Is(err, loglayer.ErrClosed) {
+		if err := l.Close(); err != nil && !errors.Is(err, journal.ErrClosed) {
 			t.Errorf("Close: %v", err)
 		}
 	})
@@ -101,7 +101,7 @@ func (ll logLayer) openLog(t *testing.T) loglayer.Log {
 
 func payload(i int) []byte { return fmt.Appendf(nil, "entry %d", i) }
 
-func mustAppend(t *testing.T, l loglayer.Log, data []byte) logentry.LSN {
+func mustAppend(t *testing.T, l journal.Log, data []byte) logentry.LSN {
 	t.Helper()
 	lsn, err := l.Append(t.Context(), data)
 	if err != nil {
@@ -111,7 +111,7 @@ func mustAppend(t *testing.T, l loglayer.Log, data []byte) logentry.LSN {
 }
 
 // appendCommitted appends the entries, and waits until each is committed.
-func appendCommitted(t *testing.T, l loglayer.Log, entries ...[]byte) {
+func appendCommitted(t *testing.T, l journal.Log, entries ...[]byte) {
 	t.Helper()
 	for _, data := range entries {
 		lsn := mustAppend(t, l, data)
@@ -130,7 +130,7 @@ func payloads(from, to int) [][]byte {
 	return out
 }
 
-// event is one call of the Log Layer to the State Machine.
+// event is one call of the Journal to the State Machine.
 type event struct {
 	// lsn is the LSN of the entry.
 	lsn logentry.LSN
@@ -153,11 +153,11 @@ func appliedFrom(first logentry.LSN, entries [][]byte) []event {
 }
 
 // recorder stands in for the State Machine. It records each call, and
-// reports a call that breaks a promise of the Log Layer: an entry that is not
+// reports a call that breaks a promise of the Journal: an entry that is not
 // the one after the last, and an entry that is not committed.
 type recorder struct {
 	t   *testing.T
-	log loglayer.Log
+	log journal.Log
 	// failAt makes Apply of the entry at this LSN fail, once, when it is not
 	// 0.
 	failAt logentry.LSN
@@ -172,7 +172,7 @@ var errApply = errors.New("the recorder fails the entry on purpose")
 
 // newRecorder returns a recorder whose state has the entries up to LSN
 // applied.
-func newRecorder(t *testing.T, l loglayer.Log, applied logentry.LSN) *recorder {
+func newRecorder(t *testing.T, l journal.Log, applied logentry.LSN) *recorder {
 	return &recorder{t: t, log: l, applied: applied}
 }
 
@@ -183,7 +183,7 @@ func (r *recorder) AppliedLSN() logentry.LSN {
 }
 
 func (r *recorder) Apply(lsn logentry.LSN, data []byte) error {
-	// The Log Layer holds no lock while it calls the State Machine, so this
+	// The Journal holds no lock while it calls the State Machine, so this
 	// call does not wait.
 	committed := r.log.CommittedLSN()
 	r.mu.Lock()
@@ -211,15 +211,15 @@ func (r *recorder) calls() []event {
 }
 
 // run is one call of Run in its own goroutine.
-type run struct{ *logtest.Run }
+type run struct{ *journaltest.Run }
 
 // start calls l.Run(ctx, r) in a new goroutine. The test ends the call at
 // its end, when it did not stop it.
-func start(t *testing.T, l loglayer.Log, r *recorder) run {
+func start(t *testing.T, l journal.Log, r *recorder) run {
 	t.Helper()
-	ru := run{logtest.Start(t.Context(), l, r)}
+	ru := run{journaltest.Start(t.Context(), l, r)}
 	t.Cleanup(func() {
-		if err := ru.Stop(); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, loglayer.ErrClosed) {
+		if err := ru.Stop(); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, journal.ErrClosed) {
 			t.Errorf("Run: %v", err)
 		}
 	})

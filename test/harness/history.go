@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // Outcome is how an operation ended, as its worker saw it.
@@ -22,7 +22,7 @@ const (
 	// mutations of the request must stay.
 	OK Outcome = "ok"
 	// Fail says that Append returned an error. The entry got no LSN, and the
-	// Log Layer never commits it. The mutations of the entry must not appear.
+	// Journal never commits it. The mutations of the entry must not appear.
 	// For a request to a server, it says that the server answered with an
 	// error that says that the request did not run. The mutations of the
 	// request must not appear.
@@ -50,7 +50,7 @@ type Event struct {
 	Worker int `json:"worker"`
 	// Type is "invoke" for the start, and the Outcome for the end.
 	Type string `json:"type"`
-	// Entry is the entry that the operation sent to the Log Layer, and
+	// Entry is the entry that the operation sent to the Journal, and
 	// Request is the request that the operation sent to a server. Only the
 	// start has one of them.
 	Entry   *EntryRecord `json:"entry,omitempty"`
@@ -172,7 +172,7 @@ func (r *EntryRecord) entry() (logentry.Entry, error) {
 type Op struct {
 	ID     int
 	Worker int
-	// Entry is the entry that the operation sent to the Log Layer. It is
+	// Entry is the entry that the operation sent to the Journal. It is
 	// empty for an operation that sent a request to a server.
 	Entry logentry.Entry
 	// Request is the request that the operation sent to a server, or nil

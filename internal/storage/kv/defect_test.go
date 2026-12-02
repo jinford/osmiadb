@@ -7,9 +7,9 @@ package kv_test
 // shows.
 
 import (
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // withDefect returns the function that opens a Store with f, and wraps it

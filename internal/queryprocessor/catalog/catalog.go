@@ -16,7 +16,7 @@
 // entries, and of the counters of a table begin with the ID of the table, so
 // each of these kinds holds the keys of one table in one range.
 //
-// The package internal/keyspace builds and reads the keys. Its code is
+// The package internal/format/keyspace builds and reads the keys. Its code is
 // generated from the definition file of the kinds of keys.
 //
 // # Catalog versions
@@ -48,7 +48,7 @@ package catalog
 import (
 	"sync"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // Versions keeps the decoded catalog of each catalog version that a live

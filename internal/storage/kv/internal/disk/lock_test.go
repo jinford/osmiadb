@@ -5,8 +5,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // lockFS is a vfs.FS that fails a lock or the release of a lock on demand,

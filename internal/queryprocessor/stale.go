@@ -1,6 +1,6 @@
 package queryprocessor
 
-import "github.com/osmiadb/osmia/internal/testport"
+import "github.com/osmiadb/osmia/internal/testkit/testport"
 
 // defectStaleSnapshot is the defect of the test-only build that gives a
 // transaction that does not run alone, or a query, the view of the state

@@ -33,9 +33,9 @@ The rules below are for tests. They keep the result of a test the same from run 
 
 * Test code starts no goroutine, has no `select` with two or more channel cases, and gives no context a time limit. Test code is the files `*_test.go` and the packages under `test/`. A helper package does these things for the tests. `tools/testcheck` checks this rule.
 * A goroutine and a time limit are allowed in a bubble of `testing/synctest`. In another place that needs one of the three, write `//testcheck:allow` and the reason on the line above.
-* A test that runs its parts on several goroutines uses `internal/testworkers`.
-* Each test package has a `TestMain` that runs its tests through `internal/leakcheck`. The test binary fails when a goroutine remains after the tests. `tools/testcheck` checks this rule.
-* To run a Journal for a test, use `internal/loglayer/logtest`. Its `RunTo` calls `Run` in the goroutine of the test, stops it from the State Machine, and decides after `Run` returns.
+* A test that runs its parts on several goroutines uses `internal/testkit/testworkers`.
+* Each test package has a `TestMain` that runs its tests through `internal/testkit/leakcheck`. The test binary fails when a goroutine remains after the tests. `tools/testcheck` checks this rule.
+* To run a Journal for a test, use `internal/journal/journaltest`. Its `RunTo` calls `Run` in the goroutine of the test, stops it from the State Machine, and decides after `Run` returns.
 * A conformance test starts the server on the port 0, and waits for the line of `server_started`, which has the address. The process helper wakes the test on each line.
 * The fix of a bug adds a test that fails without the fix and passes with it. The description of the pull request says that the test fails without the fix. A test that passes before the fix does not guard against the bug.
 * The fix of a race adds a test that forces the order with a pipe, a hook, or a bubble. A count of runs is not a test.

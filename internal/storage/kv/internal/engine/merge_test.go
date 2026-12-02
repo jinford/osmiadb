@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // keyState returns a hand-made state whose places hold the keys: places[0]

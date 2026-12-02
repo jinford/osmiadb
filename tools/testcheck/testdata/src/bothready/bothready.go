@@ -33,7 +33,7 @@ func (s *tracked) Apply(lsn int) error {
 	return nil
 }
 
-// log is a Log Layer that passes its committed entries without a look at its
+// log is a Journal that passes its committed entries without a look at its
 // context, and returns the error of the first entry that the State Machine
 // refuses.
 type log struct{ committed int }

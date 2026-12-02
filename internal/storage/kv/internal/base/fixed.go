@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // Fixed holds the fixed values of the storage engine. A size is in bytes, and
