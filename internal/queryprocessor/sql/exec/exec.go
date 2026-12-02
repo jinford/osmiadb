@@ -1,24 +1,20 @@
-// Package exec runs one SQL statement in a transaction.
+// Package exec is the last stage of SQL: it runs the plan of one statement
+// in a transaction, with the values of the parameters.
 //
-// The executor reads and writes the Table / State layer only through a Txn,
-// and through package access, which turns the rows of the statements into
-// keys. The Txn reads the state at the snapshot of the transaction, with the
+// The executor reads and writes the Table / State layer only through
+// package access, which turns the rows of the statements into keys, and a
+// Txn. The Txn reads the state at the snapshot of the transaction, with the
 // writes of the earlier statements of the transaction over it, and keeps the
 // writes until the commit. A statement reads through Get and Scan what
 // decides the conflicts of the transaction: the keys and the ranges that it
-// reads, and the conditions that DDL checks. It reads through the Catalog of
-// the Txn the names and the definitions that it only uses, because a
-// statement that only uses a definition does not conflict on it.
+// reads. The executor reads no name and builds no key: the plan holds the
+// tables, and access builds the keys.
 //
 // A statement counts the rows that it holds in the account of the
 // statement, and passes each turn of a loop that runs once for each row or
 // key through it. The account refuses the rows over the limit of the
 // working memory, and stops the loops when the request was canceled, or the
 // transaction held its snapshot past its limit.
-//
-// Each kind of statement that the executor runs has its function in the file
-// of the statement. The table runners names them. A kind that the table does
-// not name gets UNIMPLEMENTED.
 package exec
 
 import (
@@ -30,6 +26,8 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
@@ -38,20 +36,15 @@ import (
 // writes the keys of the tables through package access.
 type Txn interface {
 	access.Txn
-	// Catalog returns the catalog of the transaction: the names and the
-	// definitions of the objects at its snapshot, with its writes over
-	// them. A statement reads with it the names and the definitions that it
-	// only uses. Its reads are not reads of the transaction.
-	Catalog() catalog.Reader
 	// NewObjectID returns an object ID that the instance never gave, for a
 	// new object. It is not a read of the transaction, so transactions that
 	// create objects at the same time do not conflict on it. The commit of
 	// the transaction keeps the counter of the IDs above it.
 	NewObjectID() (catalog.ObjectID, error)
 	// UseTable records that a statement used the definition of the table
-	// id, which it read with Lookup. A transaction that wrote conflicts at
-	// its commit when a transaction that committed after its snapshot
-	// dropped the table.
+	// id, which bind read from the catalog of the transaction. A
+	// transaction that wrote conflicts at its commit when a transaction that
+	// committed after its snapshot dropped the table.
 	UseTable(id catalog.ObjectID)
 }
 
@@ -81,10 +74,7 @@ type Rows interface {
 }
 
 // Column is a column of the rows of a result.
-type Column struct {
-	Name string
-	Type types.Type
-}
+type Column = bind.Column
 
 // Entry is the RPC that sends a statement.
 type Entry uint8
@@ -141,48 +131,47 @@ type run struct {
 	params []types.Value
 }
 
-// runner runs one statement of its kind.
-type runner func(r *run, s syntax.Statement) (Result, error)
-
-// runners holds the function of each kind of statement that the executor
-// runs.
-var runners = map[syntax.StatementKind]runner{
-	syntax.KindSelect:      typed(runSelect),
-	syntax.KindInsert:      typed(runInsert),
-	syntax.KindUpdate:      typed(runUpdate),
-	syntax.KindDelete:      typed(runDelete),
-	syntax.KindCreateTable: typed(runCreateTable),
-	syntax.KindDropTable:   typed(runDropTable),
-}
-
-// typed returns the runner that passes the statement to f as the type of
-// the syntax tree of its kind.
-func typed[S syntax.Statement](f func(r *run, s S) (Result, error)) runner {
-	return func(r *run, s syntax.Statement) (Result, error) { return f(r, s.(S)) }
-}
-
-// Execute runs the statement p with the values params of its parameters in
-// tx, with the account acct of the statement, and returns its result. Check
-// must have accepted p and params. When Execute fails, tx can hold a part of
-// the writes of the statement, and the transaction must not commit.
-func Execute(tx Txn, acct *account.Statement, p *syntax.Parsed, params []types.Value) (Result, error) {
-	f, ok := runners[p.Statement.Kind()]
-	if !ok {
-		return Result{}, notBuilt("this server does not run " + p.Statement.Kind().String())
+// Execute runs the plan p with the values params of its parameters in tx,
+// with the account acct of the statement, and returns its result. params
+// has a value of the kind that bind took for
+// each parameter. When Execute fails, tx can hold a part of the writes of
+// the statement, and the transaction must not commit.
+func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value) (Result, error) {
+	r := &run{tx: tx, acct: acct, params: params}
+	switch p := p.(type) {
+	case *plan.Select:
+		res := collected{rows: [][]types.Value{}}
+		n, err := r.selectRows(p, &res)
+		if err != nil {
+			return Result{}, err
+		}
+		return Result{Count: n, HasCount: true, Columns: res.columns, Rows: res.rows}, nil
+	case *plan.Insert:
+		return r.insert(p)
+	case *plan.Update:
+		return r.update(p)
+	case *plan.Delete:
+		return r.delete(p)
+	case *plan.CreateTable:
+		return r.createTable(p)
+	case *plan.DropTable:
+		access.DropTable(tx, p.Namespace, p.Name, p.ID)
+		return Result{}, nil
+	case *plan.Nothing:
+		return Result{}, nil
 	}
-	return f(&run{tx: tx, acct: acct, params: params}, p.Statement)
+	return Result{}, fmt.Errorf("the executor has no function for the plan %T", p)
 }
 
-// Stream runs the query p with the values params of its parameters in tx,
-// as Execute does. It passes the columns of the result to out, and then each
-// row, in the order of the result. A SELECT passes each row as soon as it
-// has it, so out can make the statement wait, and the statement reads no
-// more meanwhile. When Stream fails after it passed rows, those rows are the
-// first rows of the result. Check must have accepted p and params for
-// EntryQuery.
-func Stream(tx Txn, acct *account.Statement, p *syntax.Parsed, params []types.Value, out Rows) error {
-	if q, ok := p.Statement.(*syntax.Query); ok && p.Statement.Kind() == syntax.KindSelect {
-		_, err := (&run{tx: tx, acct: acct, params: params}).selectRows(q, out)
+// Stream runs the plan p of a query with the values params of its
+// parameters in tx, as Execute does. It passes the columns of the result to
+// out, and then each row, in the order of the result. A SELECT passes each
+// row as soon as it has it, so out can make the statement wait, and the
+// statement reads no more meanwhile. When Stream fails after it passed rows,
+// those rows are the first rows of the result.
+func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, out Rows) error {
+	if s, ok := p.(*plan.Select); ok {
+		_, err := (&run{tx: tx, acct: acct, params: params}).selectRows(s, out)
 		return err
 	}
 	res, err := Execute(tx, acct, p, params)
@@ -198,11 +187,4 @@ func Stream(tx Txn, acct *account.Statement, p *syntax.Parsed, params []types.Va
 		}
 	}
 	return nil
-}
-
-// notBuilt returns the UNIMPLEMENTED error for a request that uses a feature
-// that this server does not build. msg says what the feature is.
-func notBuilt(msg string) error {
-	//msgcheck:allow the callers pass messages built from constants and the names of the kinds of statements
-	return dberr.New(reasons.Unimplemented, msg)
 }

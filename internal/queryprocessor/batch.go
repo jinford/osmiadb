@@ -158,7 +158,12 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 func run(tx *txn.Tx, b batchRun) ([]exec.Result, error) {
 	results := make([]exec.Result, len(b.steps))
 	for i, s := range b.steps {
-		res, err := exec.Execute(tx, tx.Statement(i), b.parsed[i], s.Params)
+		acct := tx.Statement(i)
+		var res exec.Result
+		p, err := prepare(tx, b.parsed[i], s.Params)
+		if err == nil {
+			res, err = exec.Execute(tx, acct, p, s.Params)
+		}
 		if err == nil {
 			err = tx.Failed()
 		}

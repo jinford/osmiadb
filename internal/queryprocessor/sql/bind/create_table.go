@@ -1,13 +1,13 @@
-package exec
+package bind
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -28,65 +28,76 @@ var columnKinds = map[syntax.TypeKind]types.Kind{
 	syntax.TypeBool:   types.Bool,
 }
 
-// runCreateTable runs CREATE TABLE [IF NOT EXISTS] <table> (<column> <type>,
-// ..., [CONSTRAINT <name>] PRIMARY KEY (<column>, ...)). It reads the names
-// of the namespace and of the table through Get, so the transaction reads
-// that the name is not used. The table gets an object ID that the instance
-// never gave, which is not a read of the transaction, so two transactions
-// that create tables of other names at the same time do not conflict. With
-// IF NOT EXISTS, a name that a table already has leaves the catalog as it
-// is, and the statement does not check its definition. DDL has no count.
-func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
+// bindCreateTable binds CREATE TABLE [IF NOT EXISTS] <table> (<column>
+// <type>, ..., [CONSTRAINT <name>] PRIMARY KEY (<column>, ...)). It reads the
+// names of the namespace and of the table through Reads, so the transaction
+// reads that the name is not used. With IF NOT EXISTS, a name that an object
+// already has binds to Nothing, and the statement does not check its
+// definition.
+func (b *binder) bindCreateTable(s *syntax.CreateTable) (Statement, error) {
 	if s.TenantBy != nil {
-		return Result{}, notBuilt("this server does not run TENANT BY")
+		return nil, notBuilt("this server does not run TENANT BY")
 	}
-	ns, nsName, err := namespace(s.Name.Schema, reads(r.tx))
+	ns, nsName, err := namespace(s.Name.Schema, b.catalog.Reads)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	name := s.Name.Name.Name
 	full := nsName + "." + name
-	_, found, err := reads(r.tx).Name(ns, name)
+	_, found, err := b.catalog.Reads.Name(ns, name)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
 	if found {
 		if s.IfNotExists {
-			return Result{}, nil
+			return &Nothing{}, nil
 		}
 		//msgcheck:allow the message and the metadata hold the type and the name of an object, which the rule allows
-		return Result{}, dberr.New(reasons.ObjectAlreadyExists, fmt.Sprintf("the namespace %s already has an object with the name of the table %s", nsName, full),
+		return nil, dberr.New(reasons.ObjectAlreadyExists, fmt.Sprintf("the namespace %s already has an object with the name of the table %s", nsName, full),
 			dberr.Field(reasons.MetadataObjectType, "table"),
 			//msgcheck:allow the name of an object is allowed in an error
 			dberr.Field(reasons.MetadataObjectName, full))
 	}
-	id, err := r.tx.NewObjectID()
+	t, err := tableDefinition(s, full)
 	if err != nil {
-		return Result{}, err
+		return nil, err
 	}
-	t, err := tableDefinition(id, s, full)
-	if err != nil {
-		return Result{}, err
-	}
-	if err := access.CreateTable(r.tx, ns, name, t); err != nil {
-		return Result{}, err
-	}
-	return Result{}, nil
+	return &CreateTable{Namespace: ns, Name: name, Def: t}, nil
 }
 
-// tableDefinition returns the definition of the table with the object ID id
-// that the statement s creates. full is the name of the table, with its
+// bindDropTable binds DROP TABLE [IF EXISTS] <table> [CASCADE]. It reads the
+// names of the namespace and of the table, and the definition of the table,
+// through Reads, so the transaction reads the definition that it changes. No
+// object depends on a table, so CASCADE binds to the same. With IF EXISTS, a
+// table that does not exist binds to Nothing.
+func (b *binder) bindDropTable(s *syntax.DropTable) (Statement, error) {
+	t, _, err := table(s.Name, b.catalog.Reads)
+	if err != nil {
+		if e, ok := errors.AsType[*dberr.Error](err); ok && s.IfExists && e.Reason() == reasons.ObjectNotFound {
+			return &Nothing{}, nil
+		}
+		return nil, err
+	}
+	ns, _, err := namespace(s.Name.Schema, b.catalog.Uses)
+	if err != nil {
+		return nil, err
+	}
+	return &DropTable{Namespace: ns, Name: s.Name.Name.Name, ID: t.ID}, nil
+}
+
+// tableDefinition returns the definition of the table that the statement s
+// creates, with the object ID 0. full is the name of the table, with its
 // namespace.
 //
 // The names of the table, of its columns, and of its primary key follow the
 // rule of the names of objects. Two columns with one name give
 // OBJECT_ALREADY_EXISTS, as the name of an object that exists does.
-func tableDefinition(id catalog.ObjectID, s *syntax.CreateTable, full string) (*catalog.Table, error) {
+func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error) {
 	short := s.Name.Name.Name
 	if err := checkName("table", short); err != nil {
 		return nil, err
 	}
-	t := catalog.NewTable(id)
+	t := catalog.NewTable(0)
 	for _, c := range s.Columns {
 		if err := checkName("column", c.Name.Name); err != nil {
 			return nil, err

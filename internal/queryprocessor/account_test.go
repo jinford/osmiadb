@@ -38,11 +38,15 @@ func TestTheAccountOfAStatementCountsTheRowsThatItHolds(t *testing.T) {
 		{"SELECT * FROM t WHERE id <= 25 ORDER BY s", held},
 		{"SELECT * FROM t WHERE id <= 25 ORDER BY id", 0},
 	} {
-		p, err := parse(c.sql, 0, exec.EntryTransaction)
+		parsed, err := parse(c.sql, 0, exec.EntryTransaction)
 		if err != nil {
 			t.Fatal(err)
 		}
 		st := tx.Statement(i)
+		p, err := prepare(tx, parsed, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.sql, err)
+		}
 		if _, err := exec.Execute(tx, st, p, nil); err != nil {
 			t.Fatalf("%s: %v", c.sql, err)
 		}

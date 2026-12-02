@@ -14856,7 +14856,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'paragraph'
 hash = 'e3e9aa9bcb83'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/plan.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引である。'
 
 [[item]]
@@ -14864,7 +14864,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'd550aa495f22'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/plan.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '範囲を狭める条件は、`WHERE` と、そのテーブルを結合する `JOIN ... ON` の条件のうち、一番外側で `AND` でつながった、次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。前に結合したテーブルの列、外側のクエリの列、パラメータ、リテラルを含められる。'
 
 [[item]]
@@ -14872,7 +14872,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'dbc88b96ca90'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/plan.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`'
 
 [[item]]
@@ -14880,7 +14880,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'd3f1d0dc6b5f'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/plan.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`'
 
 [[item]]
@@ -14888,7 +14888,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = '1775693989c7'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/plan.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '`<式> = <列>` も、`<列> = <式>` と同じに範囲を狭める。`=` の結果は両辺の順によらないので、書き方によって読む範囲が変わらないようにするためである。'
 
 [[item]]
@@ -14904,7 +14904,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'ea09209c327c'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/plan.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = 'キーごとに、先頭の列から順に、等しい条件のある列を数える。その次の列に範囲の条件があれば、その列も数える。数えた列が、`EXPLAIN` の `range_columns` になる。'
 
 [[item]]
@@ -14920,7 +14920,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'e238f80485a8'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/plan.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '`range_columns` が空になるキーしかない場合は、主キーで全件を走査する。'
 
 [[item]]

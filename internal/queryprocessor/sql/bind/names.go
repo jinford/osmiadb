@@ -1,4 +1,4 @@
-package exec
+package bind
 
 import (
 	"fmt"
@@ -6,6 +6,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
 // nameMaxBytes is the limit of the length of the name of an object, in
@@ -42,4 +44,58 @@ func checkName(objectType, name string) error {
 		}
 	}
 	return nil
+}
+
+// namespace returns the ID and the name of the namespace schema, or of the
+// namespace public when schema is nil. It reads the name of the namespace
+// from c. It returns OBJECT_NOT_FOUND when the namespace does not exist.
+func namespace(schema *syntax.Ident, c catalog.Reader) (catalog.ObjectID, string, error) {
+	if schema == nil {
+		return catalog.PublicID, catalog.PublicName, nil
+	}
+	name := schema.Name
+	target, found, err := c.Name(catalog.NoNamespace, name)
+	if err != nil {
+		return 0, "", err
+	}
+	if !found {
+		return 0, "", notFound("schema", name)
+	}
+	if target.Kind != catalog.KindNamespace {
+		return 0, "", fmt.Errorf("the name key of the namespace %q names a %s", name, target.Kind)
+	}
+	return target.ID, name, nil
+}
+
+// table returns the definition of the table name, and the name of its
+// namespace. It reads the names and the definition from c. It returns
+// OBJECT_NOT_FOUND when the namespace or the table does not exist.
+func table(name *syntax.ObjectName, c catalog.Reader) (*catalog.Table, string, error) {
+	ns, nsName, err := namespace(name.Schema, c)
+	if err != nil {
+		return nil, "", err
+	}
+	full := nsName + "." + name.Name.Name
+	target, found, err := c.Name(ns, name.Name.Name)
+	if err != nil {
+		return nil, "", err
+	}
+	if !found {
+		return nil, "", notFound("table", full)
+	}
+	if target.Kind != catalog.KindTable {
+		return nil, "", notFound("table", full)
+	}
+	d, found, err := c.Descriptor(target.ID)
+	if err != nil {
+		return nil, "", err
+	}
+	if !found {
+		return nil, "", fmt.Errorf("the table %d has a name and no descriptor", target.ID)
+	}
+	t, ok := d.(*catalog.Table)
+	if !ok {
+		return nil, "", fmt.Errorf("the name of the table %d names a descriptor of a %s", target.ID, d.Object().Kind)
+	}
+	return t, nsName, nil
 }

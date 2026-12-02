@@ -284,11 +284,16 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	}()
 	runIn := func(sql string) {
 		t.Helper()
-		p, err := parse(sql, 0, exec.EntryTransaction)
+		parsed, err := parse(sql, 0, exec.EntryTransaction)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := exec.Execute(tx, tx.Statement(0), p, nil); err != nil {
+		acct := tx.Statement(0)
+		p, err := prepare(tx, parsed, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		if _, err := exec.Execute(tx, acct, p, nil); err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
