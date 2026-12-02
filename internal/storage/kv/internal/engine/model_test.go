@@ -33,7 +33,7 @@ import (
 // that they drop blocks and close files. Level 0 takes runs with no merge,
 // so that the runs of many flushes stay.
 func modelFixed() base.Fixed {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	f.MemtableSize = 1 << 30
 	f.DataFileSizeTarget = 256
 	f.DataBlockSizeTarget = 64

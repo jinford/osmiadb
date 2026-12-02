@@ -27,7 +27,7 @@ func RangeDeletionsLast(b *Batch) *Batch {
 }
 
 // OpenWith opens a Store as Open does, with the fixed values f in place of
-// the fixed values of the memory limit when f is not nil. With stepped, the
+// the fixed values of the memory budget when f is not nil. With stepped, the
 // owner goroutine runs steps only when Step of a SteppedStore asks for them.
 func OpenWith(fsys vfs.FS, dir string, o Options, f *base.Fixed, stepped bool) (*EngineStore, error) {
 	o.fixed, o.stepped = f, stepped

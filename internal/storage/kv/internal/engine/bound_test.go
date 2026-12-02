@@ -17,7 +17,7 @@ import (
 // that a test fills only when it means to, and a merge of level 0 at two
 // runs.
 func boundFixed() base.Fixed {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	f.MemtableSize = 1 << 30
 	f.Level0RunsMax = 4
 	f.Level0MergeRuns = 2

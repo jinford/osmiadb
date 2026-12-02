@@ -18,7 +18,7 @@ import (
 // testFixed returns fixed values with small blocks, so that a small file
 // has many blocks and an index of several levels.
 func testFixed() base.Fixed {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	f.DataBlockSizeTarget = 96
 	f.SyncInterval = 256
 	f.LargeValueThreshold = 24

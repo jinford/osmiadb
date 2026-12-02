@@ -52,12 +52,29 @@ linters:
         # internal/logentry.
         - pattern: ^uuid\.New.*$
           msg: the state machine generates no UUID; the leader generates it
+        # The process decides the memory limit once, and passes it down in
+        # the options, so that one process can hold several nodes. The
+        # exclusions below allow it only where the process sets the limit.
+        - pattern: ^debug\.SetMemoryLimit$
+          pkg: ^runtime/debug$
+          msg: the memory limit is a state of the whole process; take the memory budget from the options
   exclusions:
     rules:
       - path-except: internal/(statemachine|logentry)/
         linters:
           - forbidigo
         text: uuid\.New
+      # The process sets the memory limit here, and passes it down.
+      - path: ^(internal/memlimit|cmd/osmia)/
+        linters:
+          - forbidigo
+        text: the memory limit is a state of the whole process
+      # The test harness starts the process of a server in place of the
+      # command osmia, and passes the memory limit down as it does.
+      - path: ^test/harness/server\.go$
+        linters:
+          - forbidigo
+        text: the memory limit is a state of the whole process
       # The clock of the operating system is the one place that reads it.
       - path: internal/clock/clock\.go
         linters:
