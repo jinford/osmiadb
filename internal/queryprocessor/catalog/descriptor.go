@@ -50,8 +50,8 @@ type KeyVersion uint32
 
 // KeyVersion1 is the first version of the encoding of the keys of the rows.
 // After the tag and the table ID, the key has the value of each column of the
-// primary key, in the order of the key, each in the encoding of package
-// keyenc for its kind.
+// primary key, in the order of the key, each in the encoding that
+// internal/keyspace gives to its kind.
 const KeyVersion1 KeyVersion = 1
 
 // NewTableKeyVersion is the version of the encoding of the keys of the rows
@@ -150,16 +150,6 @@ func (t *Table) ColumnIndexByName(name string) (i int, found bool) {
 		}
 	}
 	return 0, false
-}
-
-// inPrimaryKey reports whether the column id is a column of the primary key.
-func (t *Table) inPrimaryKey(id ColumnID) bool {
-	for _, c := range t.PrimaryKey.Columns {
-		if c == id {
-			return true
-		}
-	}
-	return false
 }
 
 // validate checks that t is a definition that a build can read and write:

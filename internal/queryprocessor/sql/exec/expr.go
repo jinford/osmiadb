@@ -10,6 +10,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -63,6 +64,8 @@ type expr struct {
 // scope holds the columns that the expressions of a statement can read: the
 // columns of the table that the statement reads, or no column.
 type scope struct {
+	// rows is the table as the statement reads and writes it.
+	rows access.Table
 	// table is the definition of the table, or nil when the statement reads
 	// no table.
 	table *catalog.Table
@@ -77,11 +80,11 @@ type scope struct {
 	qualifiers [][]string
 }
 
-// tableScope returns the scope of the table t with the name full, with its
-// namespace. from is the name that the statement writes, and alias is the
-// name that AS gives, or nil.
-func tableScope(t *catalog.Table, full string, from *syntax.ObjectName, alias *syntax.Ident) *scope {
-	s := &scope{table: t, name: full, short: from.Name.Name}
+// tableScope returns the scope of the table t. from is the name that the
+// statement writes, and alias is the name that AS gives, or nil.
+func tableScope(t access.Table, from *syntax.ObjectName, alias *syntax.Ident) *scope {
+	full := t.Name
+	s := &scope{rows: t, table: t.Def, name: full, short: from.Name.Name}
 	if alias != nil {
 		s.qualifiers = [][]string{{alias.Name}}
 		return s

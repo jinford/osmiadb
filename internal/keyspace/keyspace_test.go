@@ -7,7 +7,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/keyspace"
-	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
+	"github.com/osmiadb/osmia/internal/keyspace/internal/keyenc"
 )
 
 // tenantID appends the encoding of a tenant ID that has no byte 00.

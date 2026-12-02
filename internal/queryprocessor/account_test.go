@@ -3,8 +3,7 @@ package queryprocessor
 import (
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/queryprocessor/account"
-	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 )
 
@@ -21,11 +20,11 @@ func TestTheAccountOfAStatementCountsTheRowsThatItHolds(t *testing.T) {
 	// held is the size of the rows with an id up to 25, as the table
 	// stores them.
 	var held int64
-	span := catalog.RowSpan(tbl.ID)
+	span := access.RowSpan(tbl.ID)
 	err := tx.Scan(span.Start, span.End, func(key, value []byte) error {
-		row, err := tbl.DecodeRow(key, value)
+		row, err := access.Table{Def: tbl}.DecodeRow(key, value)
 		if err == nil && row[0].AsInt64() <= 25 {
-			held += account.RowSize(key, value)
+			held += int64(len(key) + len(value))
 		}
 		return err
 	})

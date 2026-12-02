@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"fmt"
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"os"
 	"path/filepath"
@@ -79,7 +81,7 @@ func droppedID(t *testing.T, c Commit) catalog.ObjectID {
 
 // putIn returns the key and the value of a put of the entry of the commit c
 // in span.
-func putIn(t *testing.T, c Commit, span catalog.Span) (string, string) {
+func putIn(t *testing.T, c Commit, span keyspace.Span) (string, string) {
 	t.Helper()
 	for _, eff := range effectsOf(t, c) {
 		if p, ok := eff.(logentry.TablePut); ok && span.Contains(p.Key) {
@@ -91,8 +93,8 @@ func putIn(t *testing.T, c Commit, span catalog.Span) (string, string) {
 }
 
 // keySpan returns the span that holds only key.
-func keySpan(key []byte) catalog.Span {
-	return catalog.Span{Start: key, End: append(slices.Clone(key), 0)}
+func keySpan(key []byte) keyspace.Span {
+	return keyspace.Span{Start: key, End: append(slices.Clone(key), 0)}
 }
 
 func TestTheChecksFindNoViolationInTheScriptWithDrops(t *testing.T) {
@@ -116,15 +118,15 @@ func TestCheckDroppedTablesReportsAKeyOfADroppedTable(t *testing.T) {
 	dropC, recreate := commits[commitOf(t, commits, markerDropC)], commits[commitOf(t, commits, markerRecreateT0)]
 	c, oldT0 := droppedID(t, dropC), droppedID(t, recreate)
 	create := commits[commitOf(t, commits, 4)]
-	rowKey, rowValue := putIn(t, create, catalog.RowSpan(c))
+	rowKey, rowValue := putIn(t, create, access.RowSpan(c))
 	descriptor, descriptorValue := putIn(t, create, keySpan(catalog.DescriptorKey(c)))
 	name, nameValue := putIn(t, create, keySpan(catalog.NameKey(catalog.PublicID, "t1")))
-	oldRow, oldRowValue := putIn(t, commits[commitOf(t, commits, 2)], catalog.RowSpan(oldT0))
+	oldRow, oldRowValue := putIn(t, commits[commitOf(t, commits, 2)], access.RowSpan(oldT0))
 	oldName, err := catalog.EncodeNameTarget(catalog.NameTarget{Kind: catalog.KindTable, ID: oldT0})
 	if err != nil {
 		t.Fatal(err)
 	}
-	spans := catalog.TableSpans(c)
+	spans := access.TableSpans(c)
 	droppedAt := fmt.Sprintf("which the committed entry at LSN %d dropped", dropC.LSN)
 	recreatedAt := fmt.Sprintf("which the committed entry at LSN %d dropped", recreate.LSN)
 	for _, tc := range []struct {
@@ -159,7 +161,7 @@ func TestCheckDroppedTablesReportsAKeyOfADroppedTable(t *testing.T) {
 func TestCheckDroppedTablesReadsOnlyTheEntriesUpToTheState(t *testing.T) {
 	_, commits, state, layers := dropScript(t)
 	d := commitOf(t, commits, markerDropC)
-	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], catalog.RowSpan(droppedID(t, commits[d])))
+	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], access.RowSpan(droppedID(t, commits[d])))
 	m := Model{Tables: maps.Clone(layers.Tables), Streams: layers.Streams}
 	m.Tables[rowKey] = rowValue
 	if vs := CheckDroppedTables(commits, State{LSN: commits[d].LSN - 1}, m); len(vs) > 0 {
@@ -181,8 +183,8 @@ func TestCheckTransactionsReportsADropThatTheEntryDoesNotDo(t *testing.T) {
 	}{
 		{"a range", func(eff logentry.Mutation) bool {
 			r, ok := eff.(logentry.TableDeleteRange)
-			return ok && bytes.Equal(r.Lower, catalog.RowSpan(c).Start)
-		}, []string{fmt.Sprintf("does not delete the range [%x, %x) of its statements", catalog.RowSpan(c).Start, catalog.RowSpan(c).End)}},
+			return ok && bytes.Equal(r.Lower, access.RowSpan(c).Start)
+		}, []string{fmt.Sprintf("does not delete the range [%x, %x) of its statements", access.RowSpan(c).Start, access.RowSpan(c).End)}},
 		{"the descriptor", func(eff logentry.Mutation) bool {
 			k, ok := eff.(logentry.TableDelete)
 			return ok && bytes.Equal(k.Key, catalog.DescriptorKey(c))
@@ -211,9 +213,9 @@ func TestCheckTransactionsReportsARowOfNoTable(t *testing.T) {
 	ops, commits, _, _ := dropScript(t)
 	dropC := commitOf(t, commits, markerDropC)
 	c := droppedID(t, commits[dropC])
-	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], catalog.RowSpan(c))
+	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], access.RowSpan(c))
 	never := catalog.ObjectID(1 << 30)
-	neverKey := append(slices.Clone(catalog.RowSpan(never).Start), 0x80)
+	neverKey := append(slices.Clone(access.RowSpan(never).Start), 0x80)
 	// The last batch with a marker reads t0 after it creates it again.
 	last := commitOf(t, commits, markerRecreateT0)
 	for _, tc := range []struct {

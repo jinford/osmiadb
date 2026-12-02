@@ -6,6 +6,8 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
@@ -159,24 +161,16 @@ func DecodeIDCounter(value []byte) (ObjectID, error) {
 	return ObjectID(msg.GetHighestId()), nil
 }
 
-// Span is the range of the keys from Start up to End. Start is in the range,
-// and End is not.
-type Span = keyspace.Span
-
-// TableSpans returns the spans that hold every key of the table id: the
-// rows, the index entries, the unique entries, and the counters of the
-// AUTO_INCREMENT columns, in that order. They hold no key of another table.
-func TableSpans(id ObjectID) []Span {
-	return []Span{
-		keyspace.TableRowGroupSpan(uint64(id)),
-		keyspace.IndexEntryGroupSpan(uint64(id)),
-		keyspace.UniqueEntryGroupSpan(uint64(id)),
-		keyspace.AutoIncrementGroupSpan(uint64(id)),
-	}
+// NotFound returns the OBJECT_NOT_FOUND error of the object of the type
+// objectType with the name name.
+func NotFound(objectType, name string) error {
+	//msgcheck:allow the message and the metadata hold the type and the name of an object, which the rule allows
+	return dberr.New(reasons.ObjectNotFound, fmt.Sprintf("the %s %s does not exist", objectType, name),
+		//msgcheck:allow the type of an object is a constant of the callers
+		dberr.Field(reasons.MetadataObjectType, objectType),
+		//msgcheck:allow the name of an object is allowed in an error
+		dberr.Field(reasons.MetadataObjectName, name))
 }
-
-// RowSpan returns the span of the keys of the rows of the table id.
-func RowSpan(id ObjectID) Span { return keyspace.TableRowGroupSpan(uint64(id)) }
 
 // Bootstrap returns the mutations of the entry that starts the catalog of a new
 // instance: the namespace public at PublicID, its name, and the counter of

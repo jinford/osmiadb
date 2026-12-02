@@ -78,8 +78,7 @@ var limits = []limit{
 	}},
 	{"the working memory of a statement", MemoryMax, reasons.SizeLimitExceeded, "statement_memory", func(t *testing.T) (func(int) error, func() int64) {
 		st := newTransaction(t).Statement()
-		// A row with a key of one byte, and a value of the rest.
-		return func(n int) error { return st.Hold([]byte{0}, make([]byte, n-1)) }, st.Memory
+		return st.Hold, st.Memory
 	}},
 }
 

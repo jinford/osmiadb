@@ -7,6 +7,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -45,8 +46,7 @@ func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 	}
 	name := s.Name.Name.Name
 	full := nsName + "." + name
-	nameKey := catalog.NameKey(ns, name)
-	_, found, err := r.tx.Get(nameKey)
+	_, found, err := reads(r.tx).Name(ns, name)
 	if err != nil {
 		return Result{}, err
 	}
@@ -68,16 +68,9 @@ func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	descriptor, err := catalog.EncodeDescriptor(t)
-	if err != nil {
+	if err := access.CreateTable(r.tx, ns, name, t); err != nil {
 		return Result{}, err
 	}
-	target, err := catalog.EncodeNameTarget(t.Object())
-	if err != nil {
-		return Result{}, err
-	}
-	r.tx.Put(catalog.DescriptorKey(t.ID), descriptor)
-	r.tx.Put(nameKey, target)
 	return Result{}, nil
 }
 

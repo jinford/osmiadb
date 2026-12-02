@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"strings"
 	"testing"
 
@@ -56,7 +57,7 @@ func blobBody(t *testing.T, tbl *catalog.Table, id int64, letter string, size in
 	n := size
 	for {
 		body := strings.Repeat(letter, n)
-		k, v, err := tbl.EncodeRow([]types.Value{types.Int64Value(id), types.StringValue(body)})
+		k, v, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(id), types.StringValue(body)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +117,7 @@ func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 	// The combinations share the bodies, which are large.
 	tbl := blobsTable(t)
 	first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
-	k1, v1, err := tbl.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
+	k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
 	if err != nil {
 		t.Fatal(err)
 	}

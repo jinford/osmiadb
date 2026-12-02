@@ -6,8 +6,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // runUpdate runs UPDATE <table> SET <column> = <expression>, ... [WHERE
@@ -26,15 +26,15 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 	case s.InBackground:
 		return Result{}, notBuilt("this server does not run IN BACKGROUND")
 	}
-	t, name, err := r.useTable(s.Table)
+	t, err := r.useTable(s.Table)
 	if err != nil {
 		return Result{}, err
 	}
-	sc := tableScope(t, name, s.Table, nil)
+	sc := tableScope(t, s.Table, nil)
 	targets := make([]int, len(s.Set))
 	values := make([]*expr, len(s.Set))
 	for i, a := range s.Set {
-		pos, ok := t.ColumnIndexByName(a.Column.Name)
+		pos, ok := t.Def.ColumnIndexByName(a.Column.Name)
 		if !ok {
 			return Result{}, notFound("column", s.Table.Name.Name+"."+a.Column.Name)
 		}
@@ -43,7 +43,7 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 			return Result{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the statement sets the column %s twice", a.Column.Name))
 		}
 		targets[i] = pos
-		if values[i], err = r.assigned(a.Value, t.Columns[pos], sc); err != nil {
+		if values[i], err = r.assigned(a.Value, t.Def.Columns[pos], sc); err != nil {
 			return Result{}, err
 		}
 	}
@@ -57,54 +57,31 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	type change struct {
-		oldKey, key, value []byte
-	}
-	var changes []change
-	err = r.scan(kr, where, func(key, _ []byte, row []types.Value) (bool, error) {
-		next := slices.Clone(row)
+	var changes []access.Change
+	err = r.scan(kr, where, func(old access.Row, _ int) (bool, error) {
+		row := slices.Clone(old.Values)
 		for i, x := range values {
-			v, err := x.eval(row)
+			v, err := x.eval(old.Values)
 			if err != nil {
 				return false, err
 			}
-			next[targets[i]] = v
+			row[targets[i]] = v
 		}
-		newKey, value, err := encodeRow(t, name, next)
+		next, err := access.Encode(t, row)
 		if err != nil {
 			return false, err
 		}
-		changes = append(changes, change{oldKey: slices.Clone(key), key: newKey, value: value})
+		changes = append(changes, access.Change{Old: &old, New: &next, N: len(changes)})
 		return true, nil
 	})
 	if err != nil {
 		return Result{}, err
 	}
-	for _, c := range changes {
-		if string(c.oldKey) != string(c.key) {
-			r.tx.Delete(c.oldKey)
-		}
-		if err := r.acct.Pass(len(c.oldKey)); err != nil {
-			return Result{}, err
-		}
-	}
-	for i, c := range changes {
-		if string(c.oldKey) != string(c.key) {
-			_, found, err := r.tx.Get(c.key)
-			if err != nil {
-				return Result{}, err
-			}
-			if found {
-				return Result{}, duplicateKey(t, name, rowNumber(i, "the rows that the statement changes"))
-			}
-		}
-		r.tx.Put(c.key, c.value)
-		if err := r.acct.Pass(len(c.key) + len(c.value)); err != nil {
-			return Result{}, err
-		}
+	if err := access.Apply(r.tx, r.acct, t, "the rows that the statement changes", changes...); err != nil {
+		return Result{}, err
 	}
 	if len(changes) > 0 {
-		r.wroteRows(t, name)
+		access.Wrote(r.tx, t)
 	}
 	return Result{Count: uint64(len(changes)), HasCount: true}, nil
 }

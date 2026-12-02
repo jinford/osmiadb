@@ -24,9 +24,10 @@
 //
 // A structure that grows adds to the account and subtracts from it, and
 // holds no count of its own. The account counts encoded bytes, with one
-// function for each rule: WriteSize, KeyReadSize, RangeReadSize, and
-// RowSize. A test recounts the content of a structure with the same function,
-// and compares the result with the count of the account.
+// function for each rule: WriteSize, KeyReadSize, and RangeReadSize. A row
+// that a statement holds counts the size that the scan of the rows gives. A
+// test recounts the content of a structure with the same rule, and compares
+// the result with the count of the account.
 //
 // An account refuses a growth over a limit: it does not count it, and
 // returns the error of the limit. The structure then does not take the item.
@@ -276,17 +277,14 @@ func (s *Statement) Transaction() *Transaction { return s.tx }
 // Memory returns the count of the working memory of s.
 func (s *Statement) Memory() int64 { return s.memory }
 
-// RowSize returns the size of a row that a statement holds in its working
-// memory: the bytes of the key and of the value of the row as the table
-// stores them. A row of a table whose columns are all in the primary key has
-// an empty value, and still counts its key.
-func RowSize(key, value []byte) int64 { return int64(len(key) + len(value)) }
-
-// Hold counts the row with the key key and the value value, which s holds
-// until it ends. It refuses the row with SIZE_LIMIT_EXCEEDED when the
-// working memory would grow over MemoryMax.
-func (s *Statement) Hold(key, value []byte) error {
-	n := s.memory + RowSize(key, value)
+// Hold counts a row of size bytes, which s holds until it ends. The size of
+// a row is the bytes of its key and of its value as the table stores them,
+// which the scan of the rows gives. A row of a table whose columns are all in
+// the primary key has an empty value, and still counts its key. Hold refuses
+// the row with SIZE_LIMIT_EXCEEDED when the working memory would grow over
+// MemoryMax.
+func (s *Statement) Hold(size int) error {
+	n := s.memory + int64(size)
 	if n > MemoryMax {
 		return dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("the rows that the statement holds reach %d bytes, over the limit of %d bytes of the working memory of a statement", n, MemoryMax),
 			dberr.Field(reasons.MetadataLimit, "statement_memory"))

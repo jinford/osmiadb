@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
@@ -96,7 +97,7 @@ func tableOf(t *testing.T, l *Processor, name string) *catalog.Table {
 // id.
 func rowKey(t *testing.T, tab *catalog.Table, id int64) []byte {
 	t.Helper()
-	key, err := tab.RowKey(row(i64(id)))
+	key, err := access.Table{Def: tab}.RowKey(row(i64(id)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func TestTheRecordKeepsEachReadWithItsStatementAndObject(t *testing.T) {
 	tab := tableOf(t, l, "t")
 	tx := begin(t, l)
 	runIn(t, tx, step("SELECT * FROM t"), step("INSERT INTO t VALUES (7)"))
-	span := catalog.RowSpan(tab.ID)
+	span := access.RowSpan(tab.ID)
 	key := rowKey(t, tab, 7)
 	got := tx.Reads()
 	if len(got) != 2 {

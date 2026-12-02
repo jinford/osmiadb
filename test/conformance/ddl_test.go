@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"strings"
 	"testing"
 
@@ -315,7 +316,7 @@ func keyString(t *testing.T, tbl *catalog.Table, size int, row ...types.Value) s
 	t.Helper()
 	for n := size; n > 0; n-- {
 		v := strings.Repeat("k", n)
-		k, _, err := tbl.EncodeRow(append([]types.Value{types.StringValue(v)}, row...))
+		k, _, err := access.Table{Def: tbl}.EncodeRow(append([]types.Value{types.StringValue(v)}, row...))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1207,7 +1207,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '8065590a7e7b'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestEachKeyBeginsWithTheTagOfItsKind', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestEachKeyBeginsWithTheTagOfItsKind', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheSpansOfATableBeginWithTheTagOfTheirKindAndTheTableID', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
 text = 'KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。'
 
 [[item]]
@@ -1271,7 +1271,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'b218da512faf'
-test = ['github.com/osmiadb/osmia/internal/keyspace/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt']
+test = ['github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheSpanOfTheFirstValuesOfAPrimaryKeyHoldsTheRowsThatBeginWithThem']
 text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
 
 [[item]]
@@ -1295,7 +1295,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '9f9bf95fe40a'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestTheSpansOfATableHoldOnlyTheKeysOfThatTable']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheSpansOfATableHoldOnlyTheKeysOfThatTable']
 text = 'キーは、テーブル、索引またはユニーク制約、テナント ID の順に絞れる。そのため、1 つのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタは、それぞれ 1 つの範囲である。1 つの索引のエントリと、1 つのユニーク制約のエントリも、それぞれ 1 つの範囲である。1 つのテーブルの行、1 つの索引のエントリ、1 つのユニーク制約のエントリのうち、1 つのテナントの分も、それぞれ 1 つの範囲である。テーブルへの操作が使う範囲の数は、カタログにあるテーブル、索引、ユニーク制約、`AUTO_INCREMENT` の列の数で決まり、テナントの数によらない。'
 
 [[item]]
@@ -23836,7 +23836,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '文字列とバイト列（`STRING`、`BYTES`）']
 kind = 'list_item'
 hash = '62abbf9cf44e'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestLexerErrors', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestEncodeRowRefusesAValueThatDoesNotFitItsColumn']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestLexerErrors', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestEncodeRowRefusesAValueThatDoesNotFitItsColumn']
 text = '`STRING` は、入力時に UTF-8 として正しいことを検証する。'
 
 [[item]]

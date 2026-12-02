@@ -5,6 +5,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
@@ -72,11 +73,11 @@ func (r *run) selectRows(q *syntax.Query, out Rows) (uint64, error) {
 		if !ok {
 			return 0, notBuilt("this server does not run the functions in FROM")
 		}
-		t, name, err := r.useTable(from.Name)
+		t, err := r.useTable(from.Name)
 		if err != nil {
 			return 0, err
 		}
-		sc = tableScope(t, name, from.Name, from.Alias)
+		sc = tableScope(t, from.Name, from.Alias)
 	}
 	cols, items, err := r.selectItems(s.Items, sc)
 	if err != nil {
@@ -249,13 +250,14 @@ func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey
 	if inKeyOrder(order, sc) {
 		// The scan gives the rows in the order. It stops after the rows that
 		// the statement returns.
-		return r.scan(kr, where, func(_, _ []byte, row []types.Value) (bool, error) {
-			return w.add(row)
+		return r.scan(kr, where, func(row access.Row, _ int) (bool, error) {
+			return w.add(row.Values)
 		})
 	}
 	var all []held
-	err = r.scan(kr, where, func(key, value []byte, row []types.Value) (bool, error) {
-		if err := r.acct.Hold(key, value); err != nil {
+	err = r.scan(kr, where, func(rd access.Row, size int) (bool, error) {
+		row := rd.Values
+		if err := r.acct.Hold(size); err != nil {
 			return false, err
 		}
 		keys := make([]types.Value, len(order))

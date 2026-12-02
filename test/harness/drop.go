@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"fmt"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"slices"
 
@@ -62,7 +63,7 @@ func CheckDroppedTables(commits []Commit, state State, layers Model) []Violation
 	sorted := slices.Sorted(maps.Keys(layers.Tables))
 	for _, id := range slices.Sorted(maps.Keys(dropped)) {
 		lsn := dropped[id]
-		for _, span := range catalog.TableSpans(id) {
+		for _, span := range access.TableSpans(id) {
 			i, _ := slices.BinarySearch(sorted, string(span.Start))
 			for ; i < len(sorted) && span.Contains([]byte(sorted[i])); i++ {
 				add("the state at LSN %d has the key %x of the table %d, which the committed entry at LSN %d dropped", state.LSN, sorted[i], id, lsn)

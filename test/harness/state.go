@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"fmt"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"slices"
 	"strings"
@@ -154,7 +155,7 @@ func decodeState(m Model) (decodedState, []Violation) {
 // It returns "" for a row that breaks no rule, and a nil row for a row that
 // does not decode.
 func checkRow(t *catalog.Table, key, value []byte) ([]types.Value, string) {
-	row, err := nullable(t).DecodeRow(key, value)
+	row, err := access.Table{Def: nullable(t)}.DecodeRow(key, value)
 	if err != nil {
 		return nil, fmt.Sprintf("does not decode: %v", err)
 	}
