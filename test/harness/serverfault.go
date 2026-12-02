@@ -97,6 +97,9 @@ type serverLife struct {
 	// stops with data_corrupted, when it read the bit, or ends without a
 	// stop, and reads what the life before it read. It needs restore.
 	engineFlip *Flip
+	// holdSteps makes each step of the storage engine of the life wait
+	// until SIGTERM. It needs the test-only build.
+	holdSteps bool
 }
 
 // serverKill is the point at which SIGKILL ends a server process. Exactly
@@ -348,7 +351,7 @@ func (l *serverLives) life(ctx context.Context, i int, life serverLife) (_ Stop,
 	injected := filepath.Join(l.dir, fmt.Sprintf("life-%d.injected", i))
 	scenes := filepath.Join(l.dir, fmt.Sprintf("life-%d.scenes", i))
 	spec := serverSpec{
-		Args: serverArgs(l.dataDir), KeepWAL: filepath.Join(l.dir, removedWALDir), SmallThresholds: life.small,
+		Args: serverArgs(l.dataDir), KeepWAL: filepath.Join(l.dir, removedWALDir), SmallThresholds: life.small, HoldSteps: life.holdSteps,
 		Defects: l.run.defects, Disk: life.disk, Injected: injected, Trace: tracePath, Scenes: scenes,
 	}
 	if k := life.kill; k != nil {

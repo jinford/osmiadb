@@ -78,17 +78,16 @@ func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
 }
 
 // TestStopCheckOnAReadOfADataFileAfterTheStart fails the first read of a
-// data file of the storage engine after the reads of the start. The first
-// life writes data files with the small thresholds. The second life has the
-// thresholds of the build, with which no step of the storage engine reads a
-// data file. Its start reads the data files five times, for the key of the
-// ID counter, and serves. The reads of every table then read the data files,
-// and the server stops by itself before SIGTERM.
+// data file of the storage engine after the server served, whatever its
+// start read. The steps of the storage engine of that life wait until
+// SIGTERM, so only the requests and the stop read a data file after the
+// start. The reads of every table read the data files, and the server stops
+// by itself before SIGTERM.
 func TestStopCheckOnAReadOfADataFileAfterTheStart(t *testing.T) {
 	const corrupted = "data_corrupted"
 	lives := []serverLife{
 		{load: true, small: true},
-		{disk: []DiskFault{{Op: DiskRead, File: ".data", After: 5, Errno: syscall.EIO}}, want: corrupted},
+		{disk: []DiskFault{{Op: DiskRead, File: ".data", Errno: syscall.EIO, Served: true}}, holdSteps: true, want: corrupted},
 		{},
 	}
 	res := runServerFaultLives(t, serverRun{seed: 5, lives: lives})

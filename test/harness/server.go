@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -88,6 +89,10 @@ type serverSpec struct {
 	// of batches aims at, when it ends without a kill: after the stop that
 	// SIGTERM asks for, and at a stop of the server.
 	Scenes string `json:"scenes,omitempty"`
+	// HoldSteps makes each step of the storage engine wait until the
+	// process gets SIGTERM, so that no step reads or writes a file of the
+	// storage engine while the server serves. It needs the test-only build.
+	HoldSteps bool `json:"hold_steps,omitempty"`
 }
 
 // runServer runs the server of the spec in the file at path, as the osmia
@@ -120,11 +125,18 @@ func runServer(path string) serverexitcodes.Item {
 		return startupFailed(ctx, logging.New(os.Stdout, slog.LevelInfo), err)
 	}
 	testport.SetSmallThresholds(spec.SmallThresholds)
-	disk, t, finish, err := serverDisk(spec, cfg.DataDir)
+	var hold <-chan struct{}
+	if spec.HoldSteps {
+		if !testport.Enabled {
+			failChild(errors.New("the hold of the steps of the storage engine needs the test-only build; run the tests with -tags osmiatest"))
+		}
+		hold = ctx.Done()
+	}
+	disk, t, finish, err := serverDisk(spec, cfg.DataDir, hold)
 	if err != nil {
 		failChild(err)
 	}
-	logger := logging.New(os.Stdout, cfg.LogLevel)
+	logger := logging.New(startedWriter{os.Stdout}, cfg.LogLevel)
 	halter := halt.New(logger, func(code int) {
 		writeScenes(spec.Scenes)
 		os.Exit(code)
@@ -147,6 +159,23 @@ func runServer(path string) serverexitcodes.Item {
 		}
 	}
 	return serverexitcodes.Code0
+}
+
+// served says that the server of this process wrote its line of
+// server_started. A fault of the disk with Served counts only the operations
+// after it.
+var served atomic.Bool
+
+// startedWriter passes each write to w. It sets served before it passes the
+// line of server_started, so that served is set before the parent reads the
+// line. The logger writes each line in one write.
+type startedWriter struct{ w io.Writer }
+
+func (s startedWriter) Write(p []byte) (int, error) {
+	if !served.Load() && bytes.Contains(p, []byte(`"event":"`+events.ServerStarted("", "", nil).Event()+`"`)) {
+		served.Store(true)
+	}
+	return s.w.Write(p)
 }
 
 // writeScenes writes the counts of batchScenes to the file at path, as a
@@ -195,7 +224,7 @@ func readScenes(path string) (Scenes, error) {
 // serverDisk returns the disk of the server of spec, whose data directory
 // is dataDir, and its tracer, or nil without a trace. finish, when it is not
 // nil, ends the disk after the server stopped.
-func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish func() error, _ error) {
+func serverDisk(spec serverSpec, dataDir string, hold <-chan struct{}) (_ vfs.FS, _ *tracer, finish func() error, _ error) {
 	var base vfs.FS = vfs.OS{}
 	keep := linkInto(spec.KeepWAL)
 	if spec.Record != "" {
@@ -225,7 +254,7 @@ func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish fu
 			}
 		}
 	}
-	watchSteps()
+	watchSteps(hold)
 	disk, err := faultDisk(base, spec.Disk, injected, after)
 	if err != nil {
 		return nil, nil, nil, err
