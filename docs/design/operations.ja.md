@@ -61,7 +61,7 @@
 * `SIGTERM` を受けたら、新しいリクエストを断ってから、終了する。
   * 新しいリクエストを断った後、実行中のトランザクションを最大 25 秒待つ（一般的なコンテナ環境の停止猶予 30 秒に対して 5 秒の余裕を残す）。
   * トランザクションでない実行中のリクエストも、同じ上限まで待つ。上限を過ぎたら、残った接続を閉じて、終了コード `0` で終了する。
-  * 上限を過ぎた時点で Log Layer の確定を待っているコミットには、接続を閉じる前に、`COMMIT_RESULT_UNKNOWN` を返す。Log Layer がエントリを受け取った後なので、確定したかどうかが分からないためである（[レイヤ分離と「決定論的ステートマシン」境界](architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）。
+  * 上限を過ぎた時点で Journal の確定を待っているコミットには、接続を閉じる前に、`COMMIT_RESULT_UNKNOWN` を返す。Journal がエントリを受け取った後なので、確定したかどうかが分からないためである（[責務と、その境界](architecture.ja.md#責務とその境界)）。
   * トランザクションを待った後、`Consume` ストリームを閉じて、ワーカーにつなぎ直させる。
   * `Consume` ストリームを閉じた後、WAL を書き切ってから終了する。
   * 高可用性構成のリーダーは、可能ならフォロワーへリーダー権限を移譲してから終了する。
@@ -205,9 +205,9 @@
 | `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |
 | `process_open_fds` | gauge | — | The number of file descriptors that the process has open | all |
 | `process_max_fds` | gauge | — | The largest number of file descriptors that the process can open | all |
-| `osmia_storage_write_buffer_bytes` | gauge | — | The memory of the batches of the Table / State layer that are not in a file yet: the active memtable and the memtable that waits for its flush | all |
-| `osmia_storage_write_stall_seconds_total` | counter | — | The time for which the writes of the Table / State layer waited for the flush of a memtable | all |
-| `osmia_storage_write_buffer_range_deletions` | gauge | — | The number of the range deletions of the active memtable of the Table / State layer | all |
+| `osmia_storage_write_buffer_bytes` | gauge | — | The memory of the batches of the KV Store that are not in a file yet: the active memtable and the memtable that waits for its flush | all |
+| `osmia_storage_write_stall_seconds_total` | counter | — | The time for which the writes of the KV Store waited for the flush of a memtable | all |
+| `osmia_storage_write_buffer_range_deletions` | gauge | — | The number of the range deletions of the active memtable of the KV Store | all |
 | `osmia_storage_level0_runs` | gauge | — | The number of the runs of level 0 of the storage engine | all |
 | `osmia_storage_merge_pending_bytes` | gauge | — | The sum of the bytes by which each level from 1 to 5 of the storage engine is larger than its target | all |
 | `osmia_storage_extra_slices` | gauge | — | The number of the slices of the storage engine beyond one slice for each data file | all |
@@ -229,7 +229,7 @@
 * `osmia_disk_space_low` の見込みの立て方は、[ディスクの空きと書き込みの失敗](#ディスクの空きと書き込みの失敗)にある。
 * `osmia_stream_cron_skipped_total` が数える、出さなかった回は、[出す規則](streams.ja.md#出す規則)にある。
 * 削除されたテーブルに書き込んだトランザクションのコミットの失敗（[実行中のトランザクションへの影響](schema-changes.ja.md#実行中のトランザクションへの影響)）は、`osmia_tx_conflicts_total` に数えない。スキーマの変更による失敗は、競合ではないためである。
-* 一括トランザクションは、競合をクライアントに見せない。そのため、コミットした書き込みの履歴の上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。
+* 一括トランザクションは、競合をクライアントに見せない。そのため、conflict history の上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。
 
 ## ログ
 
@@ -248,7 +248,7 @@
 * `fsync` が失敗した場合は、再試行せずにプロセスを止める。OS のページキャッシュから未書き込みデータが破棄されることがあり、再試行が成功しても永続化が保証できないためである。再起動して WAL から復旧する。
 * 書き込みと `fsync` が、60 秒たっても返らない場合も、プロセスを止める。止まったディスクでは、エラーが返らず、コミットが終わらないまま待つためである。`fsync` の失敗と同じく、データが永続化したかを知れないので、動き続けない。止まれば、プロセスを管理する仕組みが再起動でき、高可用性構成では他のノードがリーダーになれる。
   * 60 秒は、固定の値で、設定はない。Linux のブロック層は、ディスクへの 1 回の命令を、既定で 30 秒で時間切れにする。60 秒は、その時間切れを 1 回やり直しても返らない長さである。遅いが正常なディスクで、再起動を起こさないためである。
-  * 時間は、VFS で測る（[テストでの差し替えと検査基盤](architecture.ja.md#テストでの差し替えと検査基盤)）。WAL、Stream 層、Table / State 層のすべてのファイルに、同じ規則が当たる。
+  * 時間は、VFS で測る（[テストでの差し替えと検査基盤](architecture.ja.md#テストでの差し替えと検査基盤)）。WAL、Stream Store、KV Store のすべてのファイルに、同じ規則が当たる。
 * 書き込みの I/O エラーでも、プロセスを止める。空きが尽きて、書き込みが失敗した場合を含む。閾値は、これが起きる前に、書き込みを断るためのものである。他のプロセスがディスクを使い切った場合などには、閾値で断っていても、起きうる。その場合は、ディスクの空きを作ってから、起動する。
 * DB が書くファイル（WAL、Stream のセグメント、`checkpoint.meta`、ストレージエンジンのファイル）は、ファイルシステムが同じディレクトリの中の名前の変更を行った順に残すことに頼らない。名前を変えた後は、ディレクトリを `fsync` する。
 
@@ -304,7 +304,7 @@
 * 上限を過ぎた後は、その場所のどのファイルも、消したデータのバイト列を持たない。
 * 時間は、その文のエントリを適用した時点から数える。高可用性構成では、ノードごとに、そのノードが適用した時点から数える。送り先では、リーダーが適用した時点から数える。
 * WAL の上限は、チェックポイントで守る。DB は、前のチェックポイントの後にエントリを適用したら、WAL の上限の時間の中で、次のチェックポイントを取る。チェックポイントは、WAL の新しいセグメントを始めて、チェックポイントの位置までのエントリだけを持つセグメントを消す。
-  * 理由：チェックポイントの費用は、Table / State 層の memtable のフラッシュで、小さい。上限を短くすると、小さなファイルが増える。高可用性構成では、止まっていたフォロワーに、ログの代わりにスナップショットを送ることが増える。
+  * 理由：チェックポイントの費用は、KV Store の memtable のフラッシュで、小さい。上限を短くすると、小さなファイルが増える。高可用性構成では、止まっていたフォロワーに、ログの代わりにスナップショットを送ることが増える。
 * データディレクトリの上限は、範囲の削除のフラッシュと、ファイルの書き直しで守る（[範囲の削除](storage-engine.ja.md#範囲の削除)）。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメントと、ストレージエンジンのデータファイルと値ファイルが、これに当たる。
   * 理由：24 時間は、それより前のスナップショットを待つ時間（[スナップショットを保持できる時間](limits.ja.md#大きさと時間の上限)）と、書き直しの時間を含む。書き直しの費用は、書き直すファイルの大きさに比例し、消したデータの量によらない。`PURGE TENANT` は、そのテナントのデータを持つ、多くのファイルを書き直させる。24 時間にすれば、書き直しをまとめて行える。テナントを何度も消す使い方でも、1 つのファイルを書き直す回数は、消した回数ではなく、時間で決まる。
 * 送り先の上限は、データディレクトリの上限の後に作るベースのスナップショットで守る。そのスナップショットは、消したデータを持たない。それより前のファイルは、そのスナップショットの時刻から保持の期間がたつと、どの復元にも使わなくなり、消える（[バックアップと復元](#バックアップと復元)）。
@@ -342,12 +342,12 @@
 * フォーマットを変えるリリースは、起動後しばらくは古いフォーマットで書き続ける（互換モード / compatibility mode）。この間は古いバイナリへ戻せる。`osmia finalize` を実行するか、次にフォーマットを変えるリリースへ上げたときに、新しいフォーマットへ切り替わる。`osmia finalize` は、稼働中のサーバーに対して `ALTER CLUSTER FINALIZE UPGRADE` を実行する（[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)）。
 * 新しいフォーマットを前提にした機能は、finalize するまで使えない。使おうとした場合は、finalize が必要であることをエラー（`INVALID_STATE`）で伝える。互換モードの間に新しいフォーマットで書いてしまい、古いバイナリへ戻せなくなるのを防ぐためである。
 * 戻せるのは、直前のフォーマットを扱えるリリースまでとする。古いリリースから一気に上げた場合、途中のフォーマットへの切り替えは自動で済ませる。
-* フォーマットの切り替えと、データの移行は、リーダーが作るエントリで行う。どちらも Log Layer を通して、すべてのノードに同じ位置で届く（[レイヤ分離](architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）。各ノードが自分でデータを書き換えると、書き換える位置と結果が、ノードによって違いうるためである（[不変条件](architecture.ja.md#不変条件)の OP-3）。単一ノード構成でも、同じ形で行う。
+* フォーマットの切り替えと、データの移行は、リーダーが作るエントリで行う。どちらも Journal を通して、すべてのノードに同じ位置で届く（[責務と、その境界](architecture.ja.md#責務とその境界)）。各ノードが自分でデータを書き換えると、書き換える位置と結果が、ノードによって違いうるためである（[不変条件](architecture.ja.md#不変条件)の OP-3）。単一ノード構成でも、同じ形で行う。
   * フォーマットの切り替えは、finalize のエントリで行う。新しいフォーマットは、そのエントリの位置から始まる。`osmia finalize` のときも、途中のフォーマットへ自動で切り替えるときも、同じである。
-  * 前からあるデータを新しいフォーマットへ書き換える移行は、finalize のエントリの後に、リーダーが移行のエントリを作って行う。移行のエントリは、[トランザクションの書き込みの上限](limits.ja.md#大きさと時間の上限)に収まる塊に分ける。塊ごとに、トランザクションと同じくコミットの検証を通してから、Log Layer へ渡す。移行と並行に書いた値を、古い値で上書きしないためである。
+  * 前からあるデータを新しいフォーマットへ書き換える移行は、finalize のエントリの後に、リーダーが移行のエントリを作って行う。移行のエントリは、[トランザクションの書き込みの上限](limits.ja.md#大きさと時間の上限)に収まる塊に分ける。塊ごとに、トランザクションと同じくコミットの検証を通してから、Journal へ渡す。移行と並行に書いた値を、古い値で上書きしないためである。
   * 移行の間も、読み書きは止めない。finalize は、移行のエントリがすべて確定したときに終わる。
-  * どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。Table / State 層の `cluster_state` のキーに持つ（[キーの種類](architecture.ja.md#キーの種類)）。そのため、スナップショットと状態の要約に入り（[バックアップ・復旧・スナップショット統一](architecture.ja.md#バックアップ復旧スナップショット統一)）、WAL から再生される。
-    * 理由：finalize の後に、書くフォーマットがノードによって違うと、同じ WAL から違う状態ができ、OP-3 を破る。Log Layer が 1 つの `LSN` に並べる状態に置くと、すべてのノードが、同じ位置で切り替わる。
+  * どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。KV Store の `cluster_state` のキーに持つ（[キーの種類](architecture.ja.md#キーの種類)）。そのため、スナップショットと状態の要約に入り（[バックアップ・復旧・スナップショット統一](architecture.ja.md#バックアップ復旧スナップショット統一)）、WAL から再生される。
+    * 理由：finalize の後に、書くフォーマットがノードによって違うと、同じ WAL から違う状態ができ、OP-3 を破る。Journal が 1 つの `LSN` に並べる状態に置くと、すべてのノードが、同じ位置で切り替わる。
   * これとは別に、ディスクにあるファイルのバイト列がどのフォーマットかは、ノードごとの事実である。WAL のセグメント、スナップショットのファイル、`checkpoint.meta` は、それぞれ、自分のフォーマットの版をヘッダに持つ。ノードは、各ファイルを、そのヘッダの版で読む。
     * 理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、ストレージエンジンを開く前に行う。そのため、この版は、ストレージエンジンのファイルではなく、上の 3 つのファイルのヘッダに持つ。
   * WAL のエントリのフォーマットは、ログの中の位置で決まる。finalize のエントリより後のエントリは、すべて新しいフォーマットである。フォーマットは、エントリを追記するときに決まる。確定や適用のときには決まらない。
@@ -412,4 +412,4 @@
 * **仮想時計とテスト支援：** テスト専用の gRPC サービス `osmia.v1.TestService`（[テスト用サービス](api.ja.md#テスト用サービス)）で仮想時計を進められる。時刻指定イベントや `ack_wait` の期限切れを実時間を待たずに検証できる。仮想時計の操作は `--in-memory` で起動したインスタンスでのみ許可し、通常起動のサーバーでは拒否する（`INVALID_STATE`）。
   * 仮想時計の時刻は、OS の時計に、進めた分を足した時刻である。起動した時点では、OS の時計と同じである。実時間とともに進む。
   * 仮想時計は、進めることだけができる。戻す操作と、時刻を指定して合わせる操作は、持たない。
-  * `AdvanceClock` は、進めた後の時刻までに起きるはずの、時間駆動の遷移（[レイヤ分離](architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）を確定してから、応答を返す。時刻指定のイベントが見えるようになること、`ack_wait` の期限切れ、cron による合図が、これに当たる。ワーカーへの配信は、その後に行われる。
+  * `AdvanceClock` は、進めた後の時刻までに起きるはずの、時間駆動の遷移（[責務と、その境界](architecture.ja.md#責務とその境界)）を確定してから、応答を返す。時刻指定のイベントが見えるようになること、`ack_wait` の期限切れ、cron による合図が、これに当たる。ワーカーへの配信は、その後に行われる。

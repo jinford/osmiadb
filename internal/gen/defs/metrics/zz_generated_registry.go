@@ -1763,7 +1763,7 @@ type OsmiaStorageWriteBufferBytesMetric struct {
 // RegisterOsmiaStorageWriteBufferBytes registers the gauge osmia_storage_write_buffer_bytes in r.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaStorageWriteBufferBytes() (*OsmiaStorageWriteBufferBytesMetric, error) {
-	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_storage_write_buffer_bytes", Help: "The memory of the batches of the Table / State layer that are not in a file yet: the active memtable and the memtable that waits for its flush"}, nil)
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_storage_write_buffer_bytes", Help: "The memory of the batches of the KV Store that are not in a file yet: the active memtable and the memtable that waits for its flush"}, nil)
 	if err := r.reg.Register(v); err != nil {
 		return nil, err
 	}
@@ -1778,7 +1778,7 @@ func (m *OsmiaStorageWriteBufferBytesMetric) Set(n float64) { m.v.WithLabelValue
 // When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaStorageWriteBufferBytesFunc(f func() (float64, error)) error {
-	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_storage_write_buffer_bytes", "The memory of the batches of the Table / State layer that are not in a file yet: the active memtable and the memtable that waits for its flush", nil, nil), typ: prometheus.GaugeValue, f: f})
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_storage_write_buffer_bytes", "The memory of the batches of the KV Store that are not in a file yet: the active memtable and the memtable that waits for its flush", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaStorageWriteStallSecondsTotalMetric is the counter osmia_storage_write_stall_seconds_total in a Registry.
@@ -1789,7 +1789,7 @@ type OsmiaStorageWriteStallSecondsTotalMetric struct {
 // RegisterOsmiaStorageWriteStallSecondsTotal registers the counter osmia_storage_write_stall_seconds_total in r.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaStorageWriteStallSecondsTotal() (*OsmiaStorageWriteStallSecondsTotalMetric, error) {
-	v := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "osmia_storage_write_stall_seconds_total", Help: "The time for which the writes of the Table / State layer waited for the flush of a memtable"}, nil)
+	v := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "osmia_storage_write_stall_seconds_total", Help: "The time for which the writes of the KV Store waited for the flush of a memtable"}, nil)
 	if err := r.reg.Register(v); err != nil {
 		return nil, err
 	}
@@ -1807,7 +1807,7 @@ func (m *OsmiaStorageWriteStallSecondsTotalMetric) Add(n float64) { m.v.WithLabe
 // When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaStorageWriteStallSecondsTotalFunc(f func() (float64, error)) error {
-	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_storage_write_stall_seconds_total", "The time for which the writes of the Table / State layer waited for the flush of a memtable", nil, nil), typ: prometheus.CounterValue, f: f})
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_storage_write_stall_seconds_total", "The time for which the writes of the KV Store waited for the flush of a memtable", nil, nil), typ: prometheus.CounterValue, f: f})
 }
 
 // OsmiaStorageWriteBufferRangeDeletionsMetric is the gauge osmia_storage_write_buffer_range_deletions in a Registry.
@@ -1818,7 +1818,7 @@ type OsmiaStorageWriteBufferRangeDeletionsMetric struct {
 // RegisterOsmiaStorageWriteBufferRangeDeletions registers the gauge osmia_storage_write_buffer_range_deletions in r.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaStorageWriteBufferRangeDeletions() (*OsmiaStorageWriteBufferRangeDeletionsMetric, error) {
-	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_storage_write_buffer_range_deletions", Help: "The number of the range deletions of the active memtable of the Table / State layer"}, nil)
+	v := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "osmia_storage_write_buffer_range_deletions", Help: "The number of the range deletions of the active memtable of the KV Store"}, nil)
 	if err := r.reg.Register(v); err != nil {
 		return nil, err
 	}
@@ -1833,7 +1833,7 @@ func (m *OsmiaStorageWriteBufferRangeDeletionsMetric) Set(n float64) { m.v.WithL
 // When f fails, r cannot collect the metric.
 // It fails when r has the metric already.
 func (r *Registry) RegisterOsmiaStorageWriteBufferRangeDeletionsFunc(f func() (float64, error)) error {
-	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_storage_write_buffer_range_deletions", "The number of the range deletions of the active memtable of the Table / State layer", nil, nil), typ: prometheus.GaugeValue, f: f})
+	return r.reg.Register(funcCollector{desc: prometheus.NewDesc("osmia_storage_write_buffer_range_deletions", "The number of the range deletions of the active memtable of the KV Store", nil, nil), typ: prometheus.GaugeValue, f: f})
 }
 
 // OsmiaStorageLevel0RunsMetric is the gauge osmia_storage_level0_runs in a Registry.

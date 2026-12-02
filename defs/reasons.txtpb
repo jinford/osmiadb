@@ -200,7 +200,7 @@ errors {
 }
 errors {
   code: CANCELLED
-  situation: "The client canceled the request. If the server had already handed the commit to the Log Layer, the result is not known"
+  situation: "The client canceled the request. If the server had already handed the commit to the Journal, the result is not known"
   retry: RETRY_NEVER
 }
 errors {

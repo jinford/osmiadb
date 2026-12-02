@@ -44,8 +44,8 @@ Some tables are generated from definition files. For these tables, the definitio
 | [High availability](design/high-availability.ja.md) | Fault tolerance, Raft cluster setup, client routing, leader changes, read consistency, membership changes, and recovery |
 | [Limits and naming rules](design/limits.ja.md) | Size and time limits, error codes, ranges of setting values, type limits, and the characters allowed in names |
 | [Errors and logs](design/errors-and-logs.ja.md) | Channels for each kind of information, kinds of failure, when the process stops and how to recover, rules for errors, log lines and the list of events, audit lines, and what errors and logs must not contain |
-| [Internal architecture](design/architecture.ja.md) | Layers, storage, the delivery scheduler, snapshots, and invariants |
-| [Storage engine](design/storage-engine.ja.md) | The files of the Table / State layer, the state after a crash, steps, range deletion, large values, failures, limits, and metrics |
+| [Internal architecture](design/architecture.ja.md) | Responsibilities and their boundaries, storage, the delivery scheduler, snapshots, and invariants |
+| [Storage engine](design/storage-engine.ja.md) | The files of the KV Store, the state after a crash, steps, range deletion, large values, failures, limits, and metrics |
 
 ## Plans
 
