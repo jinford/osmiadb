@@ -161,7 +161,13 @@ func writeScenes(path string) {
 	}
 	b, err := json.Marshal(s)
 	if err == nil {
-		err = os.WriteFile(path, b, 0o644)
+		// The harness can kill the process while it writes the file, so the
+		// counts go to a file of their own first. The file at path is then
+		// whole, or absent.
+		err = os.WriteFile(path+".tmp", b, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(path+".tmp", path)
 	}
 	if err != nil {
 		failChild(fmt.Errorf("write the counts of the scenes of the server: %w", err))
