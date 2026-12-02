@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 func TestAWriteIsReadByTheLaterSnapshotsOnly(t *testing.T) {

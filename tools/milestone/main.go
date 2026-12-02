@@ -163,12 +163,12 @@ const (
 	harnessPackage      = module + "/test/harness"
 	recoveryPackage     = module + "/test/recovery"
 	leaderTimePackage   = module + "/test/leadertime"
-	walPackage          = module + "/internal/loglayer/wal"
-	stateMachinePackage = module + "/internal/statemachine"
+	walPackage          = module + "/internal/journal/wal"
+	stateMachinePackage = module + "/internal/storage/statemachine"
 	txnPackage          = module + "/internal/queryprocessor"
 	defgenPackage       = module + "/tools/defgen"
 	milestonePackage    = module + "/tools/milestone"
-	leakcheckPackage    = module + "/internal/leakcheck"
+	leakcheckPackage    = module + "/internal/testkit/leakcheck"
 	kvPackage           = module + "/internal/storage/kv"
 	enginePackage       = kvPackage + "/internal/engine"
 	manifestPackage     = kvPackage + "/internal/manifest"
@@ -378,7 +378,7 @@ var steps = [][]step{
 				passed(memtablePackage, "FuzzDecodeMovedItem", "FuzzMovedReadsAsTheMemtable")(r),
 			)
 		}},
-		{name: "check that no entry of internal/leakcheck allows a goroutine of the storage engine", group: groupCheck, check: passed(leakcheckPackage, "TestNoEntryAllowsAGoroutineOfTheStore")},
+		{name: "check that no entry of internal/testkit/leakcheck allows a goroutine of the storage engine", group: groupCheck, check: passed(leakcheckPackage, "TestNoEntryAllowsAGoroutineOfTheStore")},
 		// The scale check: on a server with no other write, after DROP TABLE,
 		// the space comes back within the limit of the data directory, and no
 		// file holds the bytes of a deleted row (SE-8). The defect of the
@@ -792,7 +792,7 @@ func passed(pkg string, names ...string) func(*testResults) error {
 
 // passedOnEach returns a check that passes when the package pkg has a test,
 // and each test of pkg passed with a subtest for each of names that passed.
-// The boundary tests have a subtest for each Log Layer.
+// The boundary tests have a subtest for each Journal.
 func passedOnEach(pkg string, names ...string) func(*testResults) error {
 	return func(r *testResults) error {
 		var tests []string

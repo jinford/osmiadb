@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 )
 

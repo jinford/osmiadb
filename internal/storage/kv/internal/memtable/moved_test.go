@@ -9,13 +9,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/datafile"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // The tests of a moved memtable write a frozen memtable into a data file,

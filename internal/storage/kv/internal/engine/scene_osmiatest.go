@@ -8,7 +8,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // The scenes of the storage engine that the test-only build counts.

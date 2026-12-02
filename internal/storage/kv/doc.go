@@ -1,6 +1,6 @@
 // Package kv is the Table / State layer: a sorted key-value store. Store is
 // the abstraction, and Open gives the Store on the storage engine of this
-// module, EngineStore. The Store reaches the disk through an internal/vfs FS.
+// module, EngineStore. The Store reaches the disk through an internal/environment/vfs FS.
 // A Store on vfs.Mem keeps nothing on a disk, for a server that does not
 // persist its data.
 //
@@ -18,7 +18,7 @@
 // # Durability
 //
 // Write does not make a batch durable. The storage engine has no write-ahead
-// log of its own, because the Log Layer keeps the entries. A batch is
+// log of its own, because the Journal keeps the entries. A batch is
 // durable when a flush of the storage engine wrote its memtable. The owner
 // goroutine flushes a memtable that a Write froze, because it was full or
 // because it holds a delete of a range, and a memtable that Flush or Freeze
@@ -69,7 +69,7 @@
 //
 // The disk keeps every batch that a flush made durable before the failure.
 // It can lose the batches after that flush, so the owner of the Store stops
-// the process. The next start gets those batches from the Log Layer again.
+// the process. The next start gets those batches from the Journal again.
 //
 // # Space of a range deletion
 //

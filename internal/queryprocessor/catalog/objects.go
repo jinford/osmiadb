@@ -7,10 +7,10 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
-	"github.com/osmiadb/osmia/internal/keyspace"
-	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // ObjectID is the ID of a namespace, table, Stream, Consumer, or token. The

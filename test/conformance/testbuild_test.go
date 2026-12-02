@@ -19,7 +19,7 @@ import (
 // build, and not in the release build.
 
 // testportPackage is the import path of the package that holds the ports.
-const testportPackage = "github.com/osmiadb/osmia/internal/testport"
+const testportPackage = "github.com/osmiadb/osmia/internal/testkit/testport"
 
 // controlEnv names the environment variable that gives the test-only build
 // the path of the control socket.

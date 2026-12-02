@@ -9,11 +9,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/datafile"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // dir is the directory of the engine in the tests.

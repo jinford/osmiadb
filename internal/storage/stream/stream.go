@@ -1,5 +1,5 @@
 // Package stream is the Stream layer. It keeps the events of each stream in
-// append-only segment files on an internal/vfs FS.
+// append-only segment files on an internal/environment/vfs FS.
 //
 // The data in the directory of a Store has this shape:
 //
@@ -46,9 +46,9 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // DefaultSegmentSize is the size at which a segment ends, when Options does

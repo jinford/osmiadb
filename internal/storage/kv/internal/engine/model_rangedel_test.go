@@ -3,9 +3,9 @@ package engine_test
 import (
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // rewriteModelFixed returns the fixed values of the model test of the

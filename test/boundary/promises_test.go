@@ -7,13 +7,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
-// TestAssignsLSNsInTheOrderOfReceipt checks that the Log Layer gives the
+// TestAssignsLSNsInTheOrderOfReceipt checks that the Journal gives the
 // entries LSNs in the order in which it receives them.
 func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 	forEachLogLayer(t, func(t *testing.T, ll logLayer) {
@@ -74,7 +74,7 @@ func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 	})
 }
 
-// TestKeepsCommittedEntries checks that the Log Layer does not lose an entry
+// TestKeepsCommittedEntries checks that the Journal does not lose an entry
 // that it reported as committed.
 func TestKeepsCommittedEntries(t *testing.T) {
 	forEachLogLayer(t, func(t *testing.T, ll logLayer) {
@@ -127,7 +127,7 @@ func TestKeepsCommittedEntries(t *testing.T) {
 	})
 }
 
-// TestPassesOnlyCommittedEntriesInLSNOrderOnce checks that the Log Layer
+// TestPassesOnlyCommittedEntriesInLSNOrderOnce checks that the Journal
 // passes to the State Machine only the committed entries, in LSN order, each
 // one once. The recorder reports an entry that is not committed when the Log
 // Layer passes it, and an entry that is not the one after the last.
@@ -193,19 +193,19 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 	})
 }
 
-// TestStartsAStateMachineAfterTheCheckpoint checks that the Log Layer keeps
+// TestStartsAStateMachineAfterTheCheckpoint checks that the Journal keeps
 // every committed entry after the last checkpoint that it got, and passes to
 // a State Machine that starts the entries after its state, in the order in
 // which a State Machine that ran from the start got them. A State Machine
 // whose state is before the checkpoint gets the entries after its state when
-// the Log Layer still keeps them, or Run fails with corrupted data: the state
+// the Journal still keeps them, or Run fails with corrupted data: the state
 // lost what the checkpoint made durable.
 func TestStartsAStateMachineAfterTheCheckpoint(t *testing.T) {
 	const checkpoint = 4
 	// setup appends 8 entries while a first state machine runs, and passes
 	// the checkpoint after the sixth. The first state machine gets every
 	// entry.
-	setup := func(t *testing.T, ll logLayer) loglayer.Log {
+	setup := func(t *testing.T, ll logLayer) journal.Log {
 		l := ll.openLog(t)
 		first := newRecorder(t, l, 0)
 		ru := start(t, l, first)
@@ -250,11 +250,11 @@ func TestStartsAStateMachineAfterTheCheckpoint(t *testing.T) {
 			for applied := range logentry.LSN(checkpoint) {
 				l := setup(t, ll)
 				r := newRecorder(t, l, applied)
-				err := logtest.RunTo(t.Context(), l, r, 8)
+				err := journaltest.RunTo(t.Context(), l, r, 8)
 				switch {
 				case err == nil:
 					r.checkEvents(t, appliedFrom(applied+1, payloads(int(applied)+1, 8)))
-				case !errors.Is(err, loglayer.ErrDataCorrupted):
+				case !errors.Is(err, journal.ErrDataCorrupted):
 					t.Errorf("Run for a state at LSN %d = %v, want the entries or an error of corrupted data", applied, err)
 				default:
 					r.checkEvents(t, nil)
@@ -276,7 +276,7 @@ func TestStartsAStateMachineAfterTheCheckpoint(t *testing.T) {
 	})
 }
 
-// TestFailsAsTheInterfaceSays checks the errors that loglayer.Log gives.
+// TestFailsAsTheInterfaceSays checks the errors that journal.Log gives.
 func TestFailsAsTheInterfaceSays(t *testing.T) {
 	forEachLogLayer(t, func(t *testing.T, ll logLayer) {
 		t.Run("WaitCommitted of an LSN that no entry has", func(t *testing.T) {
@@ -319,7 +319,7 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			ru := start(t, l, r)
 			ru.wait(t, 1)
 			err := l.Run(t.Context(), newRecorder(t, l, 0))
-			if err == nil || errors.Is(err, loglayer.ErrClosed) {
+			if err == nil || errors.Is(err, journal.ErrClosed) {
 				t.Errorf("the second Run returned %v, want an error that is not ErrClosed", err)
 			}
 			ru.stopCanceled(t)
@@ -346,7 +346,7 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			l := ll.openLog(t)
 			appendCommitted(t, l, payload(1))
 			err := l.Run(t.Context(), newRecorder(t, l, 2))
-			if err == nil || errors.Is(err, loglayer.ErrClosed) {
+			if err == nil || errors.Is(err, journal.ErrClosed) {
 				t.Errorf("Run returned %v, want an error that is not ErrClosed", err)
 			}
 		})
@@ -360,22 +360,22 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			if err := l.Close(); err != nil {
 				t.Fatalf("Close: %v", err)
 			}
-			if err := ru.Wait(t.Context()); !errors.Is(err, loglayer.ErrClosed) {
+			if err := ru.Wait(t.Context()); !errors.Is(err, journal.ErrClosed) {
 				t.Errorf("the Run at Close returned %v, want ErrClosed", err)
 			}
-			if lsn, err := l.Append(t.Context(), payload(2)); !errors.Is(err, loglayer.ErrClosed) {
+			if lsn, err := l.Append(t.Context(), payload(2)); !errors.Is(err, journal.ErrClosed) {
 				t.Errorf("Append = %d, %v, want ErrClosed", lsn, err)
 			}
-			if err := l.WaitCommitted(t.Context(), 1); !errors.Is(err, loglayer.ErrClosed) {
+			if err := l.WaitCommitted(t.Context(), 1); !errors.Is(err, journal.ErrClosed) {
 				t.Errorf("WaitCommitted = %v, want ErrClosed", err)
 			}
-			if err := l.Run(t.Context(), newRecorder(t, l, 0)); !errors.Is(err, loglayer.ErrClosed) {
+			if err := l.Run(t.Context(), newRecorder(t, l, 0)); !errors.Is(err, journal.ErrClosed) {
 				t.Errorf("Run = %v, want ErrClosed", err)
 			}
-			if err := l.Checkpointed(1); !errors.Is(err, loglayer.ErrClosed) {
+			if err := l.Checkpointed(1); !errors.Is(err, journal.ErrClosed) {
 				t.Errorf("Checkpointed = %v, want ErrClosed", err)
 			}
-			if err := l.Close(); !errors.Is(err, loglayer.ErrClosed) {
+			if err := l.Close(); !errors.Is(err, journal.ErrClosed) {
 				t.Errorf("the second Close = %v, want ErrClosed", err)
 			}
 		})

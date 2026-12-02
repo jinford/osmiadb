@@ -61,7 +61,7 @@ func TestRunnerListsTheSourcesOfOsmia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"cmd/osmia", "internal/server", "internal/testport", "api/go/osmia/v1", "go.mod", "go.sum", "api/go/go.mod", "go.work"} {
+	for _, name := range []string{"cmd/osmia", "internal/server", "internal/testkit/testport", "api/go/osmia/v1", "go.mod", "go.sum", "api/go/go.mod", "go.work"} {
 		if path := filepath.Join(root, filepath.FromSlash(name)); !slices.Contains(sources, path) {
 			t.Errorf("the sources of osmia do not hold %s: %q", path, sources)
 		}

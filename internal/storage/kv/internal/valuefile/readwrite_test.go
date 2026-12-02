@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // chunkTestSizes are sizes around the chunk size 8: no byte, one byte, one

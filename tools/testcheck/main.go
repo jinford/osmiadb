@@ -1,6 +1,6 @@
 // Command testcheck checks that test code does not run something beside a
 // test, or wait for it, by hand. A helper package does that for the tests,
-// such as internal/loglayer/logtest. Test code is every file whose name ends
+// such as internal/journal/journaltest. Test code is every file whose name ends
 // in _test.go, and every file of a package under test/. In test code,
 // testcheck reports:
 //
@@ -11,11 +11,11 @@
 //   - a use of context.WithTimeout, context.WithDeadline, or one of their
 //     forms with a cause, because a test does not wait on real time,
 //   - a call of testing.M.Run, because the tests run through
-//     internal/leakcheck, which checks that no goroutine remains after them.
+//     internal/testkit/leakcheck, which checks that no goroutine remains after them.
 //
 // It also reports a test binary of the module github.com/osmiadb/osmia that
 // has no TestMain, because only TestMain can run the tests through
-// internal/leakcheck. The other modules of the repository cannot import it.
+// internal/testkit/leakcheck. The other modules of the repository cannot import it.
 //
 // It does not report a start of a goroutine or a time limit in the function
 // literal that testing/synctest.Test runs. In that bubble, the test waits for

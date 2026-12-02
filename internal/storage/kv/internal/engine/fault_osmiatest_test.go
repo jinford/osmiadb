@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
-	"github.com/osmiadb/osmia/internal/testworkers"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // nth is a vfs.Injector that fails the n-th operation of one class, from 1,

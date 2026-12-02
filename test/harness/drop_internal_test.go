@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"fmt"
-	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"os"
@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 

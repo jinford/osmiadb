@@ -15,7 +15,7 @@
 // It checks every package that it gets. Run it on the packages of the State
 // Machine:
 //
-//	go run ./tools/detcheck ./internal/statemachine/...
+//	go run ./tools/detcheck ./internal/storage/statemachine/...
 //
 // To check the files of the test-only build, set GOFLAGS=-tags=osmiatest.
 // The exit code is 0 when it finds nothing, 3 when it reports a finding, and

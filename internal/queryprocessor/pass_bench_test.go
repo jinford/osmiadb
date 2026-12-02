@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
 )
 
 // The benchmarks of this file measure what decides the amount of work

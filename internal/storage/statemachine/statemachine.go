@@ -1,0 +1,420 @@
+// Package statemachine is the State Machine. It applies the committed
+// entries that the Journal passes to it, in LSN order, to the Table / State
+// layer and to the Stream layer.
+//
+// The State Machine is deterministic. The same entries in the same order
+// build the same state on every node and in every run, so the package reads
+// no clock, no random source, and no environment. It starts no goroutine,
+// waits in no select, and ranges over no map without sorting its keys first.
+// The lint configuration and tools/detcheck check these rules. The two layers
+// do the I/O: the Table / State layer is a kv.Store, and the Stream layer is
+// a stream.Store.
+//
+// The Table / State layer is the root of the durable state. Its applied
+// record names the last entry in its durable state, and it holds the end of
+// each stream at that entry. Before each flush of the layer, the Machine
+// syncs the Stream layer, so the durable state of the Stream layer always
+// holds the events up to those ends. Open opens the Table / State layer at
+// its durable state, cuts each stream back to its end, and so starts both
+// layers at the LSN of the applied record. The Journal then passes the
+// entries after it. A flush of the Table / State layer is a checkpoint.
+//
+// The goroutines that run transactions and queries read the state through
+// the Views of a Machine, while the Journal applies entries. A View reads
+// the Table / State layer at the LSN of one entry.
+//
+// The catalog version of a state is the LSN of the last entry that wrote or
+// deleted a key of a kind of the catalog, or 0 when none did. The Machine
+// looks only at the kinds of the keys of each entry, and decodes no
+// definition. The applied record of each entry holds the catalog version of
+// the state after the entry, in the same batch as the entry, so a View reads
+// the data, the LSN, and the catalog version of one state.
+package statemachine
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
+)
+
+// Machine is the State Machine. A Machine is not safe for concurrent use. The
+// Journal calls it from one goroutine. Other goroutines read the state
+// through Views.
+type Machine struct {
+	tables *kv.EngineStore
+	// streams is the Stream layer. The owner goroutine of the Table / State
+	// layer reads it to sync it before each flush.
+	streams    atomic.Pointer[stream.Store]
+	applied    logentry.LSN
+	leaderTime time.Time
+	// catalog is the catalog version of the state that the Machine applied.
+	catalog logentry.LSN
+	// views gives the state to other goroutines.
+	views *Views
+	// failed holds the error of a write to a layer that failed. The layers
+	// can then hold a part of an entry, so the Machine applies no more
+	// entries.
+	failed error
+	closed bool
+}
+
+// The directories of the two layers, in the directory that Open gets.
+const (
+	tablesDir  = "kv"
+	streamsDir = "streams"
+)
+
+// Options are the options of Open.
+type Options struct {
+	// Tables are the options of the Table / State layer. Open sets their
+	// Group and their BeforeFlush. Their Clock is the clock of the storage
+	// engine and of the timers on which its goroutine waits. The Machine
+	// does not read it. It must not be nil.
+	//
+	// Their OnBroken is the function that the layer calls when it breaks,
+	// with the error that broke it. The layer writes its data to the disk in
+	// its own goroutine, so it can break while no method of the Machine
+	// runs. That goroutine calls OnBroken, once, with no lock of the layer
+	// held. The Machine does not call it. Each later method of the Machine
+	// that uses the layer returns the error, also an Apply or a Checkpoint
+	// that waits for the layer when the layer breaks. A server passes a
+	// function that stops the process. OnBroken must not call the Machine.
+	// The layer does not call it for a failure while the layer opens: Open
+	// returns that error. OnBroken can be nil.
+	Tables kv.Options
+	// StreamSegmentSize is the size in bytes at which a segment of the
+	// Stream layer ends. 0 means the size of the build.
+	StreamSegmentSize int64
+}
+
+// Open opens the Machine in the directory dir on fsys. It makes the
+// directory and an empty state when dir holds no Machine.
+//
+// Open opens the Table / State layer at its durable state, and reads the
+// LSN, the leader time, and the catalog version of the applied record of that
+// state, and the end of each stream. It cuts each stream of the Stream layer back to its end, and
+// removes each stream that has no end. Then both layers hold the state at
+// that LSN, and the Machine starts there. The Journal then passes the
+// entries after it. The leader time of the applied record is the leader time
+// that the next entry must not go back from.
+//
+// Open fails, with ErrDataCorrupted in the chain, when the disk does not hold
+// what the Machine made durable: the Table / State layer fails its checks,
+// its applied record or the end of a stream is not valid, or a stream has
+// fewer events than its end.
+func Open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
+	m, err := open(fsys, dir, o)
+	if err != nil {
+		return nil, fmt.Errorf("open the state machine in %s: %w", dir, err)
+	}
+	return m, nil
+}
+
+func open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
+	if err := makeDir(fsys, dir); err != nil {
+		return nil, err
+	}
+	m := &Machine{}
+	o.Tables.Group, o.Tables.BeforeFlush = keyspace.Group, m.syncStreams
+	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), o.Tables)
+	if err != nil {
+		return nil, err
+	}
+	r, err := readRoot(tables)
+	if err != nil {
+		return nil, errors.Join(err, tables.Close())
+	}
+	if err := stream.Cut(fsys, filepath.Join(dir, streamsDir), r.ends); err != nil {
+		return nil, errors.Join(err, tables.Close())
+	}
+	streams, err := stream.Open(fsys, filepath.Join(dir, streamsDir), stream.Options{SegmentSize: o.StreamSegmentSize})
+	if err != nil {
+		return nil, errors.Join(err, tables.Close())
+	}
+	m.tables, m.applied, m.leaderTime, m.catalog = tables, r.lsn, r.leaderTime, r.catalog
+	m.streams.Store(streams)
+	m.views = newViews(tables, r.lsn, r.leaderTime)
+	return m, nil
+}
+
+// syncStreams makes the events that the Machine appended durable. The Table
+// / State layer calls it before each flush, from its owner goroutine, so
+// that a flush never makes durable the end of a stream before the events up
+// to that end.
+func (m *Machine) syncStreams() error {
+	streams := m.streams.Load()
+	if streams == nil {
+		// The Machine has written nothing to the Table / State layer yet.
+		return nil
+	}
+	return streams.Sync()
+}
+
+// Layers returns the two layers of m, so that a check can read them without
+// the Machine, and the server can read the numbers of the metrics of the
+// Table / State layer. The caller must not write to them or close them.
+func (m *Machine) Layers() (*kv.EngineStore, *stream.Store) { return m.tables, m.streams.Load() }
+
+// Views returns the Views of m, through which other goroutines read the
+// state while m applies entries.
+func (m *Machine) Views() *Views { return m.views }
+
+// AppliedLSN returns the LSN of the last entry that the Machine applied, or
+// 0 before the first entry.
+func (m *Machine) AppliedLSN() logentry.LSN { return m.applied }
+
+// LeaderTime returns the leader time of the last entry that the Machine
+// applied, or the zero time before the first entry.
+func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
+
+// CatalogVersion returns the catalog version of the state that the Machine
+// applied.
+func (m *Machine) CatalogVersion() logentry.LSN { return m.catalog }
+
+// Apply applies the committed entry at lsn, which EncodeEntry encoded in
+// data. lsn must follow the LSN of the last entry that the Machine applied.
+// Apply writes the events to the Stream layer, and then the table changes of
+// the entry to the Table / State layer as one batch, with the end of each
+// stream that the entry appends to, and an applied record that names lsn,
+// the leader time of the entry, and the catalog version after the entry:
+// lsn when a mutation of the entry changes the catalog, as
+// logentry.ChangesCatalog tells, and the catalog version before the entry
+// when none does. Then Apply publishes lsn to the Views.
+//
+// Apply fails, and leaves the state as it is, when lsn does not follow, when
+// data is not an entry that this build can apply, when the leader time goes
+// back, when a TableDeleteRange does not have Lower before Upper, or when a
+// StreamAppend does not start at the end of its stream. Each
+// of these is a defect in the leader or in the Journal, or data that the
+// disk did not keep.
+//
+// Apply also fails when a write to a layer fails. Then the Stream layer can
+// hold a part of the entry, so the Machine refuses every later entry. A
+// Machine that opens again starts from the durable state, which holds no part
+// of the entry.
+//
+// The Table / State layer makes a write wait while it has too much data to
+// flush. When the layer breaks during that wait, Apply returns the error
+// that broke it, and the layer calls OnBroken of the Options.
+func (m *Machine) Apply(lsn logentry.LSN, data []byte) error {
+	if m.failed != nil {
+		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, m.stopped())
+	}
+	if lsn != m.applied+1 {
+		return fmt.Errorf("apply the entry at LSN %d: the state machine applied up to LSN %d, so the next entry is at LSN %d", lsn, m.applied, m.applied+1)
+	}
+	e, err := logentry.DecodeEntry(lsn, data)
+	if err != nil {
+		return err
+	}
+	if err := m.check(e); err != nil {
+		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
+	}
+	r := record{lsn: lsn, leaderTime: e.LeaderTime, catalog: m.catalog}
+	if slices.ContainsFunc(e.Mutations, logentry.ChangesCatalog) {
+		r.catalog = lsn
+	}
+	record, err := r.encode()
+	if err != nil {
+		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
+	}
+	if err := m.write(e, record); err != nil {
+		m.fail(fmt.Errorf("write the entry at LSN %d: %w", lsn, err))
+		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
+	}
+	m.applied, m.leaderTime, m.catalog = lsn, e.LeaderTime, r.catalog
+	m.views.publish(lsn, e.LeaderTime)
+	return nil
+}
+
+// fail stops m after err, a failed write. The layers can then hold a part of
+// an entry, so m applies no more entries, and Views gives no more Views.
+func (m *Machine) fail(err error) {
+	m.failed = err
+	m.views.stop(m.stopped())
+}
+
+// stopped returns the error of a Machine that stopped after a failed write.
+func (m *Machine) stopped() error {
+	return fmt.Errorf("the state machine stopped after a failed write: %w", m.failed)
+}
+
+// The defect switches of the State Machine. Each one makes every Machine of
+// the process write the same wrong state, so a replay through a Machine
+// builds that wrong state too, and only a check that does not use a Machine
+// sees it.
+const (
+	// defectWrongTableValue writes each value of a TablePut with one more
+	// byte at its end.
+	defectWrongTableValue = "wrong_table_value"
+	// defectWrongStreamEvent writes each event of a StreamAppend with one
+	// more byte at its end.
+	defectWrongStreamEvent = "wrong_stream_event"
+	// defectEventsWithoutTableChanges writes only the events of an entry
+	// that has an event, and drops the table changes of the entry.
+	defectEventsWithoutTableChanges = "events_without_table_changes"
+)
+
+// wrong returns b with one more byte at its end, in a new slice.
+func wrong(b []byte) []byte { return append(append([]byte{}, b...), 0) }
+
+// write writes the mutations of e to the two layers. It writes the events
+// first, and then the batch of the table changes, which carries the end of
+// each stream that e appends to, and record.
+func (m *Machine) write(e logentry.Entry, record []byte) error {
+	dropTables := testport.Enabled && testport.Defect(defectEventsWithoutTableChanges) && hasEvent(e)
+	streams := m.streams.Load()
+	// ends holds the end of each stream that e appends to.
+	ends := map[logentry.StreamID]uint64{}
+	var b kv.Batch
+	for _, eff := range e.Mutations {
+		switch eff := eff.(type) {
+		case logentry.TablePut:
+			if dropTables {
+				continue
+			}
+			value := eff.Value
+			if testport.Enabled && testport.Defect(defectWrongTableValue) {
+				value = wrong(value)
+			}
+			b.Set(eff.Key, value)
+		case logentry.TableDelete:
+			if dropTables {
+				continue
+			}
+			b.Delete(eff.Key)
+		case logentry.TableDeleteRange:
+			if dropTables {
+				continue
+			}
+			b.DeleteRange(eff.Lower, eff.Upper)
+		case logentry.StreamAppend:
+			if len(eff.Events) > 0 {
+				events := eff.Events
+				if testport.Enabled && testport.Defect(defectWrongStreamEvent) {
+					events = make([][]byte, len(eff.Events))
+					for i, ev := range eff.Events {
+						events[i] = wrong(ev)
+					}
+				}
+				if err := streams.Append(uint64(eff.Stream), eff.Position, events); err != nil {
+					return err
+				}
+				ends[eff.Stream] = eff.Position + uint64(len(eff.Events))
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(ends)) {
+		b.Set(streamEndKey(id), streamEndValue(ends[id]))
+	}
+	b.SetApplied(record)
+	return m.tables.Write(&b)
+}
+
+// hasEvent reports whether e appends an event to a stream.
+func hasEvent(e logentry.Entry) bool {
+	for _, eff := range e.Mutations {
+		if a, ok := eff.(logentry.StreamAppend); ok && len(a.Events) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// check reports why e cannot follow the state, before Apply changes the
+// state.
+func (m *Machine) check(e logentry.Entry) error {
+	if e.LeaderTime.Before(m.leaderTime) {
+		return fmt.Errorf("the leader time %s is before the leader time %s of the entry at LSN %d", e.LeaderTime.Format(time.RFC3339Nano), m.leaderTime.Format(time.RFC3339Nano), m.applied)
+	}
+	// lengths holds the number of events of each stream that an earlier
+	// mutation of e appends to.
+	lengths := map[logentry.StreamID]uint64{}
+	for i, eff := range e.Mutations {
+		switch eff := eff.(type) {
+		case logentry.TablePut:
+			if err := checkKey(i, len(e.Mutations), eff.Key); err != nil {
+				return err
+			}
+		case logentry.TableDelete:
+			if err := checkKey(i, len(e.Mutations), eff.Key); err != nil {
+				return err
+			}
+		case logentry.TableDeleteRange:
+			if err := logentry.CheckRange(i, len(e.Mutations), eff); err != nil {
+				return err
+			}
+			if err := checkRangeOfEnds(i, len(e.Mutations), eff); err != nil {
+				return err
+			}
+		case logentry.StreamAppend:
+			n, ok := lengths[eff.Stream]
+			if !ok {
+				n = m.streams.Load().Len(uint64(eff.Stream))
+			}
+			if eff.Position != n {
+				return fmt.Errorf("mutation %d of %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Mutations), eff.Stream, eff.Position, n)
+			}
+			lengths[eff.Stream] = n + uint64(len(eff.Events))
+		default:
+			return fmt.Errorf("mutation %d of %d has the type %T, which is not a mutation", i, len(e.Mutations), eff)
+		}
+	}
+	return nil
+}
+
+// Checkpoint makes the state durable at the LSN of the last entry that the
+// Machine applied: it flushes the Table / State layer, which syncs the
+// Stream layer before it writes. Open starts again at that LSN, or at a later
+// one. The Journal can drop the entries up to the LSN of a checkpoint, and
+// no others.
+//
+// When Checkpoint fails, the Machine stops, as after a failed Apply. A sync
+// that failed cannot be tried again, because the disk can have dropped the
+// data that the sync did not make durable.
+func (m *Machine) Checkpoint() error {
+	if m.failed != nil {
+		return fmt.Errorf("make a checkpoint at LSN %d: %w", m.applied, m.stopped())
+	}
+	if err := m.tables.Flush(); err != nil {
+		m.fail(fmt.Errorf("make a checkpoint at LSN %d: %w", m.applied, err))
+		return m.failed
+	}
+	testport.Scene(sceneCheckpointWritten)
+	return nil
+}
+
+// sceneCheckpointWritten is the scene of a checkpoint that a Machine made
+// durable.
+const sceneCheckpointWritten = "checkpoint_written"
+
+// Close makes a checkpoint, as Checkpoint does, and closes the two layers.
+// After a failed write, it only closes the layers, and returns the error of
+// the write. Views gives no View after Close, and each View that is open
+// then fails, because its layer closed.
+func (m *Machine) Close() error {
+	var err error
+	switch {
+	case m.closed:
+	case m.failed != nil:
+		err = m.stopped()
+	default:
+		err = m.Checkpoint()
+	}
+	m.closed = true
+	m.views.stop(ErrClosed)
+	// The Table / State layer syncs the Stream layer before a flush, so it
+	// closes first.
+	return errors.Join(err, m.tables.Close(), m.streams.Load().Close())
+}

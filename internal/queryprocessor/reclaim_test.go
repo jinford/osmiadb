@@ -12,15 +12,15 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/mem"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // The tests in this file drop a table, and look at the files of the Table /
@@ -34,14 +34,14 @@ const stateDir = "state"
 const kvDir = stateDir + "/kv"
 
 // life is one life of a server on a disk: a State Machine in stateDir, and
-// a Log Layer in memory whose run passes it each committed entry.
+// a Journal in memory whose run passes it each committed entry.
 type life struct {
 	*env
 	stopped bool
 }
 
 // openLife opens the State Machine in stateDir on fsys, and starts the run
-// of a Log Layer in memory. The test stops the life with stop, or at its end.
+// of a Journal in memory. The test stops the life with stop, or at its end.
 func openLife(t *testing.T, fsys vfs.FS) *life {
 	t.Helper()
 	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
@@ -49,13 +49,13 @@ func openLife(t *testing.T, fsys vfs.FS) *life {
 		t.Fatalf("open the state machine: %v", err)
 	}
 	e := &life{env: &env{log: &recordingLog{Log: mem.New()}, machine: m}}
-	e.run = logtest.Start(t.Context(), e.log, m)
+	e.run = journaltest.Start(t.Context(), e.log, m)
 	t.Cleanup(func() { e.stop(t) })
 	return e
 }
 
-// stop ends the run of the Log Layer, and closes the State Machine and the
-// Log Layer, unless the life stopped before. The State Machine makes a
+// stop ends the run of the Journal, and closes the State Machine and the
+// Journal, unless the life stopped before. The State Machine makes a
 // checkpoint when it closes.
 func (e *life) stop(t *testing.T) {
 	t.Helper()
@@ -171,7 +171,7 @@ func readState(t *testing.T, e *life, read func(state kv.Reader)) {
 }
 
 // openMachine opens the State Machine in stateDir on fsys, as a start of a
-// server does before its Log Layer passes the entries after the checkpoint.
+// server does before its Journal passes the entries after the checkpoint.
 // The test closes it at its end.
 func openMachine(t *testing.T, fsys vfs.FS) *statemachine.Machine {
 	t.Helper()

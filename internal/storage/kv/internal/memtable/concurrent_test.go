@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // The concurrent test inserts versions of one state, and readers on other

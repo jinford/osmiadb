@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // keepEnv names the environment variable with the directory for the files of

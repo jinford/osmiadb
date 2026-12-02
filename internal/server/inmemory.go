@@ -3,7 +3,7 @@ package server
 import (
 	"errors"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 )
 

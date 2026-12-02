@@ -7,14 +7,14 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // batchKey marks the context of a batch, so that the test finds it among
@@ -24,9 +24,9 @@ type batchKey struct{}
 // TestStopWaitingEndsTheWaitsForTheLogLayer holds the sync of the WAL for
 // the entry of a batch. StopWaiting returns the context of the batch, and
 // the batch returns COMMIT_RESULT_UNKNOWN. A batch that hands its entry to
-// the Log Layer after StopWaiting returns COMMIT_RESULT_UNKNOWN too, while
+// the Journal after StopWaiting returns COMMIT_RESULT_UNKNOWN too, while
 // the sync still waits. When the sync returns, both entries are committed:
-// the Log Layer took them, so their results were unknown.
+// the Journal took them, so their results were unknown.
 func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fsys := &gatedFS{FS: vfs.NewMem()}
@@ -38,7 +38,7 @@ func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		run := logtest.Start(t.Context(), log, m)
+		run := journaltest.Start(t.Context(), log, m)
 		defer func() {
 			if err := log.Close(); err != nil {
 				t.Errorf("close the log layer: %v", err)
@@ -85,7 +85,7 @@ func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 }
 
 // TestStopWaitingDoesNotWaitForTheStateMachine commits a batch whose entry
-// the State Machine does not apply, because the run of the Log Layer
+// the State Machine does not apply, because the run of the Journal
 // stopped. The batch waits for the apply. StopWaiting ends that wait, and
 // the batch returns its results: its entry is committed.
 func TestStopWaitingDoesNotWaitForTheStateMachine(t *testing.T) {

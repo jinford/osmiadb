@@ -54,7 +54,7 @@ type allowance struct {
 
 // helper is the function that runs the tests of a test binary, and checks
 // the goroutines that remain after them.
-const helper = "github.com/osmiadb/osmia/internal/leakcheck.Run"
+const helper = "github.com/osmiadb/osmia/internal/testkit/leakcheck.Run"
 
 // module is the module whose test binaries run their tests through the
 // helper. The other modules of the repository cannot import its internal

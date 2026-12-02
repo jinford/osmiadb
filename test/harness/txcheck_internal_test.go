@@ -1,15 +1,15 @@
 package harness
 
 import (
-	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // The operations of scriptRequests, by their numbers in the history.

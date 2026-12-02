@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 )
 
@@ -64,7 +64,7 @@ type send func(context.Context, commitrequest.Request) (commitrequest.Answer, er
 // of tx again from its rows, with the new catalog, and sends the request
 // again. It does not read again.
 //
-// The entry joins the group of the entries that the Log Layer makes durable
+// The entry joins the group of the entries that the Journal makes durable
 // together, so the commits that arrive together share one sync.
 func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
 	if err := tx.Failed(); err != nil {
@@ -137,7 +137,7 @@ func (p *Processor) buildAgain(ctx context.Context, tx *txn.Tx, req commitreques
 }
 
 // applied waits until the State Machine applied the entry at lsn, which the
-// Log Layer committed, and then releases the commit of the entry in the
+// Journal committed, and then releases the commit of the entry in the
 // Adjudicator. When StopWaiting ends the wait first, applied returns nil:
 // the entry is committed, and a later start applies it.
 func (p *Processor) applied(ctx context.Context, lsn logentry.LSN) error {

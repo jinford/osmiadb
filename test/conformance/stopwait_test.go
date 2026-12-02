@@ -12,7 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // stopWaitPatience is how long the test waits for osmia to exit after the
@@ -220,15 +220,15 @@ func TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests(t *testing.T) {
 // it is on.
 const faultStall = "stall"
 
-// A commit that still waits for the Log Layer when the limit of the wait
+// A commit that still waits for the Journal when the limit of the wait
 // after SIGTERM passes gets COMMIT_RESULT_UNKNOWN, before its connection
 // closes. The disk fault holds the sync of the WAL, so the commit waits for
 // it. The clock fault makes the limit pass at once. Then the disk goes on,
-// the server writes out the WAL, and exits with 0. The Log Layer had the
+// the server writes out the WAL, and exits with 0. The Journal had the
 // entry, so a restart finds the row: the result was unknown, and the batch
 // committed.
 //
-// The scenario runs only on a disk. With --in-memory, the Log Layer commits
+// The scenario runs only on a disk. With --in-memory, the Journal commits
 // each entry when it takes it, so no commit waits for it.
 func TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit(t *testing.T) {
 	parallel(t)

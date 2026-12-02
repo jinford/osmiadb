@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 )
 
 // A child process traces the writes, the truncates, and the syncs of the WAL

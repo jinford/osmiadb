@@ -16,7 +16,7 @@ var seedFlag = flag.String("seed", "", "the seed, in decimal: the short run runs
 // osmia-harness in the temporary directory of the operating system.
 const keepEnv = "OSMIA_HARNESS_KEEP"
 
-// logLayers are the Log Layers that the short run runs on.
+// logLayers are the Journals that the short run runs on.
 var logLayers = []harness.LogLayer{harness.Mem}
 
 // keepRoot returns the directory for the runs that find a violation. It is
@@ -44,7 +44,7 @@ func shortRunSeeds(t *testing.T) []harness.Seed {
 }
 
 // TestShortRun is the short run: the load of every fixed seed and of one new
-// seed, on every Log Layer and on a server through its public entries, and
+// seed, on every Journal and on a server through its public entries, and
 // the faults of the short size with each of these seeds. It passes when the
 // checkers find no violation, when the run injects each fault of the size,
 // and when each scene of the faults of the size happens.

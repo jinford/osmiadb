@@ -57,18 +57,18 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/adjudicator"
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/mem"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/mem"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/queryprocessor"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // The directories in the data directory.
@@ -131,7 +131,7 @@ type Options struct {
 
 // Node is a node. Open returns it.
 type Node struct {
-	journal loglayer.Log
+	journal journal.Log
 	machine *statemachine.Machine
 	// durable is true when the node keeps its data on a disk.
 	durable bool
@@ -216,7 +216,7 @@ func Open(o Options) (*Node, error) {
 // checkpoint after each amount of entries, and at the time of the next
 // checkpoint. When Run of l ends before Close, l has stopped the owner, and
 // failed receives the error of that stop.
-func start(l loglayer.Log, m *statemachine.Machine, durable bool, o Options) *Node {
+func start(l journal.Log, m *statemachine.Machine, durable bool, o Options) *Node {
 	ctx, stopRun := context.WithCancel(context.Background())
 	n := &Node{journal: l, machine: m, durable: durable, amount: o.CheckpointAmount, stopRun: stopRun, ran: make(chan error, 1), failed: make(chan error, 1), o: o, saved: m.AppliedLSN(), dueSet: make(chan struct{}, 1), timed: make(chan struct{})}
 	if o.Metrics != nil {
@@ -324,7 +324,7 @@ func (n *Node) Lead(ctx context.Context) (*queryprocessor.Processor, error) {
 	}
 	adj := adjudicator.Start(adjudicator.Config{
 		Journal:    n.journal,
-		Closed:     loglayer.ErrClosed,
+		Closed:     journal.ErrClosed,
 		Clock:      n.o.Clock,
 		LeaderTime: views.LeaderTime(),
 		Floor:      n.journal.CommittedLSN(),
@@ -532,7 +532,7 @@ func (n *Node) Machine() *statemachine.Machine { return n.machine }
 
 // Journal returns the Journal of n, so that a check can append entries. The
 // caller must not close it, or run it.
-func (n *Node) Journal() loglayer.Log { return n.journal }
+func (n *Node) Journal() journal.Log { return n.journal }
 
 // storageStats returns the function that reads the numbers of the metrics of
 // the storage engine of the KV Store from tables.

@@ -6,7 +6,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/leakcheck"
+	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 )
 
 // fakeGoEnv names the environment variable that makes the test binary act as

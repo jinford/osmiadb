@@ -3,8 +3,8 @@ package manifest
 import (
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // sizeOf returns the size of the files of fs.

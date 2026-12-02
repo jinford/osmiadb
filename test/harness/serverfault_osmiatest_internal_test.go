@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // TestKillOfAServerInTheMiddleOfACheckpoint kills a server process at an

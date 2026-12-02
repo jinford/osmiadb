@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // diskFaultsBuilt says whether this build can inject the faults of the disk.

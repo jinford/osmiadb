@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // The types and the values of the commit requests, under shorter names for

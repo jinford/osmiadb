@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // checkMovePoints pins a memtable in a snapshot, with no memory for pinned

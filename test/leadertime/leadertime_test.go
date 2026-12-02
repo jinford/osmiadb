@@ -1,10 +1,10 @@
 // Package leadertime_test checks, in the process, that the leader time does
 // not go back (TX-7): not when the clock of the operating system goes back,
-// and not across a restart. The node in the test is the WAL Log Layer and
+// and not across a restart. The node in the test is the WAL Journal and
 // the State Machine on one disk in memory. The test stands in for the
 // leader: it reads the leader time of each entry from an
 // adjudicator.LeaderClock on a clock that it sets, and appends the entry to
-// the Log Layer.
+// the Journal.
 package leadertime_test
 
 import (
@@ -16,13 +16,13 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/adjudicator"
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // walDir is the directory of the WAL on the disk of the node.
@@ -117,12 +117,12 @@ func TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts(t *testing.T) {
 	n.close(t)
 }
 
-// node is the WAL Log Layer, a State Machine that Run feeds, and the clock
+// node is the WAL Journal, a State Machine that Run feeds, and the clock
 // of the leader.
 type node struct {
 	log    *wal.Log
 	sm     *machine
-	run    *logtest.Run
+	run    *journaltest.Run
 	leader *adjudicator.LeaderClock
 	closed bool
 }
@@ -143,7 +143,7 @@ func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 		t.Fatalf("open the state machine: %v", errors.Join(err, l.Close()))
 	}
 	n := &node{log: l, sm: &machine{m: m}}
-	n.run = logtest.Start(t.Context(), l, n.sm)
+	n.run = journaltest.Start(t.Context(), l, n.sm)
 	// A test that fails before it closes the node closes it here.
 	t.Cleanup(func() {
 		if !n.closed {
@@ -217,7 +217,7 @@ func (n *node) shutdown() error {
 	return errors.Join(errs...)
 }
 
-// machine passes the calls of the Log Layer to a Machine under a lock, and
+// machine passes the calls of the Journal to a Machine under a lock, and
 // records the leader time of each entry that the Machine applied. So the
 // test reads the Machine while Run runs.
 type machine struct {

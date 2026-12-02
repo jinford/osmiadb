@@ -5,16 +5,16 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // The tests in this file run a batch A whose check of its results, fit,
@@ -212,7 +212,7 @@ func TestALongBatchWhoseTableWasDroppedFailsWithObjectNotFound(t *testing.T) {
 }
 
 // A run after a conflict reads the state with the entry that the run before
-// it conflicted with, also when the Log Layer has not committed that entry
+// it conflicted with, also when the Journal has not committed that entry
 // yet when the conflict is found. So the batch does not conflict with the
 // same entry again.
 func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
@@ -226,7 +226,7 @@ func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		run := logtest.Start(t.Context(), log, m)
+		run := journaltest.Start(t.Context(), log, m)
 		defer func() {
 			if err := log.Close(); err != nil {
 				t.Errorf("close the log layer: %v", err)

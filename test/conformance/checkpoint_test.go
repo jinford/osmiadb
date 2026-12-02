@@ -12,13 +12,13 @@ import (
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // The server keeps the WAL in the directory wal of the data directory, and
@@ -260,7 +260,7 @@ func checkNotes(t *testing.T, what string, cl *client) {
 // a set amount of WAL, and not before. With a data directory, the WAL then
 // drops the segments whose entries are all in the checkpoint. A server that starts after SIGKILL starts from the checkpoint,
 // because the WAL no longer has the first entries, and reads every committed
-// row. With --in-memory, the Log Layer in memory drops the entries up to the
+// row. With --in-memory, the Journal in memory drops the entries up to the
 // checkpoint, and the server reads every committed row.
 func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 	parallel(t)

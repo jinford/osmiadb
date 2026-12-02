@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // checkSwitchPoints flushes a memtable, makes a snapshot at each point of

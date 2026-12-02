@@ -11,11 +11,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/testports"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // A run of a fault on a server is a run on a server whose lives inject one
@@ -748,7 +748,7 @@ func planServerRead(s Seed) []serverLife {
 	corrupted := events.DataCorrupted("").Event()
 	switch r.IntN(3) {
 	case 0:
-		// The Log Layer reads each committed frame from its segment, and
+		// The Journal reads each committed frame from its segment, and
 		// passes its entries to the State Machine.
 		return []serverLife{
 			{load: true, small: true, disk: []DiskFault{{Op: DiskRead, File: ".wal", After: r.IntN(40), Errno: syscall.EIO}}, want: corrupted},

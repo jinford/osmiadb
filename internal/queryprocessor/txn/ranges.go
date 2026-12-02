@@ -3,7 +3,7 @@ package txn
 import (
 	"bytes"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // delRange records the delete of every key from lower up to upper: the keys

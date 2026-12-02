@@ -13,14 +13,14 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/config"
-	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/node"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/process/config"
+	"github.com/osmiadb/osmia/internal/process/halt"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // Deps is what the server needs from the process.
@@ -206,7 +206,7 @@ func stopStarting(ctx context.Context, d Deps, st *state, hs *http.Server, serve
 // of Serve of hs. serve returns nil after a stop that SIGTERM began, and an
 // error when the server stops itself. failed receives the error of a stop
 // that the node made. stopWaiting ends the waits of the commits for the
-// Log Layer, and returns the contexts of the commits that waited.
+// Journal, and returns the contexts of the commits that waited.
 func serve(ctx context.Context, d Deps, st *state, hs *http.Server, ln net.Listener, served <-chan error, failed <-chan error, stopWaiting func() []context.Context) error {
 	// The server writes the line of server_started before it answers 200 on
 	// /readyz, and before it runs any RPC. So a client that gets such an
@@ -257,7 +257,7 @@ func serve(ctx context.Context, d Deps, st *state, hs *http.Server, ln net.Liste
 	}
 	err := hs.Shutdown(waitCtx)
 	if errors.Is(err, context.DeadlineExceeded) {
-		// After the limit, a commit that waits for the Log Layer gets
+		// After the limit, a commit that waits for the Journal gets
 		// COMMIT_RESULT_UNKNOWN, and its connection closes after that
 		// answer. The other connections close at once, and that ends the
 		// remaining requests.

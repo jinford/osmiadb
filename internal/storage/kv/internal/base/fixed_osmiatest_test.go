@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 func TestTheSmallThresholdsKeepTheRatiosOfTheValues(t *testing.T) {

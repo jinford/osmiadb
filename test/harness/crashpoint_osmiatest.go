@@ -10,12 +10,12 @@ import (
 	"os"
 	"strings"
 
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/testworkers"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // A crash point run records a scenario on a disk in memory that records each
@@ -36,7 +36,7 @@ const (
 // small, so that the scenario starts new segments.
 const crashSegmentSize = 512
 
-// crashLogLayer is the name of the Log Layer of a crash point run.
+// crashLogLayer is the name of the Journal of a crash point run.
 const crashLogLayer = "wal-recording"
 
 // crashLoad returns the load of a crash scenario: the first operations of the
@@ -67,7 +67,7 @@ func recordScenario(ctx context.Context, s Seed) (_ *scenario, err error) {
 		return nil, fmt.Errorf("open the WAL: %w", err)
 	}
 	defer func() {
-		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
+		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
 			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
 		}
 	}()
@@ -76,7 +76,7 @@ func recordScenario(ctx context.Context, s Seed) (_ *scenario, err error) {
 		return nil, fmt.Errorf("open the state machine: %w", err)
 	}
 	live := &liveMachine{m: m.Machine, every: checkpointEvery(s.Rand(StreamFaults))}
-	liveRun := logtest.Start(ctx, l, live)
+	liveRun := journaltest.Start(ctx, l, live)
 	ld := newLeader(l, newSeedClock(s), sc.rec)
 	werr := runWorkers(ctx, ld, crashLoad(s))
 	var last logentry.LSN
@@ -238,7 +238,7 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 		return stopped("the WAL did not open after the crash: %v", err)
 	}
 	defer func() {
-		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
+		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
 			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
 		}
 	}()
@@ -308,12 +308,12 @@ func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 
 // runUntil runs l on sm until sm has the entries up to the last committed
 // entry of l. It returns an error when Run stops before it.
-func runUntil(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine) error {
+func runUntil(ctx context.Context, l journal.Log, sm journal.StateMachine) error {
 	target := l.CommittedLSN()
 	if sm.AppliedLSN() >= target {
 		return nil
 	}
-	r := logtest.Start(ctx, l, sm)
+	r := journaltest.Start(ctx, l, sm)
 	werr := r.WaitApplied(ctx, target)
 	if err := stopRun(r); err != nil {
 		return err
