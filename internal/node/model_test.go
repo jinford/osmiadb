@@ -253,9 +253,9 @@ func fates(s modelStream) []keep {
 	return out
 }
 
-// start starts a node on what the crash c kept of the streams, by the fates
-// f, and reports the first rule that the start breaks, or "".
-func start(v variant, c model, f [modelStreams]keep) string {
+// startModel starts a node on what the crash c kept of the streams, by the
+// fates f, and reports the first rule that the start breaks, or "".
+func startModel(v variant, c model, f [modelStreams]keep) string {
 	ends := endsAt(c.root)
 	for s := range c.streams {
 		have := c.streams[s].synced + f[s].kept
@@ -314,7 +314,7 @@ func check(v variant, n int) (string, int) {
 			for _, f0 := range fates(c.state.streams[0]) {
 				for _, f1 := range fates(c.state.streams[1]) {
 					starts++
-					if broken := start(v, c.state, [modelStreams]keep{f0, f1}); broken != "" {
+					if broken := startModel(v, c.state, [modelStreams]keep{f0, f1}); broken != "" {
 						return fmt.Sprintf("program %v, crash after %q, fates %+v %+v: %s", p, c.step, f0, f1, broken), starts
 					}
 				}

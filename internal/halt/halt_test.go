@@ -259,12 +259,11 @@ func TestFatal(t *testing.T) {
 type noMachine struct{}
 
 func (noMachine) AppliedLSN() statemachine.LSN         { return 0 }
-func (noMachine) Restore(statemachine.Snapshot) error  { return nil }
 func (noMachine) Apply(statemachine.LSN, []byte) error { return nil }
 
 // failingLog is a Log Layer whose calls return the errors of its fields.
 type failingLog struct {
-	appendErr, waitErr, runErr, snapErr, closeErr error
+	appendErr, waitErr, runErr, checkpointErr, closeErr error
 }
 
 func (l *failingLog) Append(context.Context, []byte) (statemachine.LSN, error) {
@@ -282,8 +281,8 @@ func (l *failingLog) Run(ctx context.Context, _ loglayer.StateMachine) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (l *failingLog) SaveSnapshot(statemachine.Snapshot) error { return l.snapErr }
-func (l *failingLog) Close() error                             { return l.closeErr }
+func (l *failingLog) Checkpointed(statemachine.LSN) error { return l.checkpointErr }
+func (l *failingLog) Close() error                        { return l.closeErr }
 
 func TestLogStopsOnAFailedWriteAndOnCorruptedData(t *testing.T) {
 	writeFailed := fmt.Errorf("sync: %w", loglayer.ErrWriteFailed)
@@ -308,8 +307,8 @@ func TestLogStopsOnAFailedWriteAndOnCorruptedData(t *testing.T) {
 		{"Run after the state machine refused an entry", &failingLog{runErr: refused}, func(ctx context.Context, l *halt.Log) error {
 			return l.Run(ctx, noMachine{})
 		}, "bug_detected"},
-		{"SaveSnapshot after a failed write", &failingLog{snapErr: writeFailed}, func(_ context.Context, l *halt.Log) error {
-			return l.SaveSnapshot(statemachine.Snapshot{LSN: 1})
+		{"Checkpointed after a failed write", &failingLog{checkpointErr: writeFailed}, func(_ context.Context, l *halt.Log) error {
+			return l.Checkpointed(1)
 		}, "write_failed"},
 		{"Close after a failed write", &failingLog{closeErr: writeFailed}, func(_ context.Context, l *halt.Log) error {
 			return l.Close()
@@ -319,7 +318,7 @@ func TestLogStopsOnAFailedWriteAndOnCorruptedData(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var b bytes.Buffer
 			h, e := newHalter(&b)
-			err := c.call(t.Context(), halt.NewLog(c.log, h))
+			err := c.call(t.Context(), halt.NewLog(c.log, h.Stop))
 			if got := e.got(); len(got) != 1 || got[0] != 1 {
 				t.Fatalf("the call exited with %v, want exit(1) once", got)
 			}
@@ -364,7 +363,7 @@ func TestLogPassesTheErrorsAfterWhichTheProcessKeepsRunning(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var b bytes.Buffer
 			h, e := newHalter(&b)
-			if err := c.call(halt.NewLog(c.log, h)); !errors.Is(err, c.want) {
+			if err := c.call(halt.NewLog(c.log, h.Stop)); !errors.Is(err, c.want) {
 				t.Errorf("the call returned %v, want %v", err, c.want)
 			}
 			if got := e.got(); len(got) != 0 || b.Len() != 0 {

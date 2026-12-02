@@ -8,31 +8,33 @@ import (
 	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
-// Log is a Log Layer that passes each call to another Log Layer, and stops
-// the process through a Halter when that Log Layer could not make a write
-// durable, or could not read committed data correctly. Run also stops the
-// process when it ends for another reason than the end of its context or
-// Close: then the State Machine refused a committed entry, or the Log Layer
-// has a defect.
+// Log is a Log Layer that passes each call to another Log Layer, and calls a
+// stop function when that Log Layer could not make a write durable, or could
+// not read committed data correctly. Run also calls it when it ends for
+// another reason than the end of its context or Close: then the State
+// Machine refused a committed entry, or the Log Layer has a defect.
 //
-// The call that stops the process does not return while the process ends.
-// So no caller sees the error, and no caller can try the operation again.
+// With Stop of a Halter as the stop function, the call that stops the
+// process does not return while the process ends. So no caller sees the
+// error, and no caller can try the operation again.
 type Log struct {
-	log loglayer.Log
-	h   *Halter
+	log  loglayer.Log
+	stop func(ctx context.Context, err error) error
 }
 
 var _ loglayer.Log = (*Log)(nil)
 
-// NewLog returns a Log Layer that passes each call to l, and stops the
-// process through h.
-func NewLog(l loglayer.Log, h *Halter) *Log { return &Log{log: l, h: h} }
+// NewLog returns a Log Layer that passes each call to l, and calls stop with
+// each failure that stops the process. The call returns the error of stop.
+func NewLog(l loglayer.Log, stop func(ctx context.Context, err error) error) *Log {
+	return &Log{log: l, stop: stop}
+}
 
-// stopOnFatal stops the process when err is fatal, and returns err
+// stopOnFatal calls the stop function when err is fatal, and returns err
 // otherwise.
 func (l *Log) stopOnFatal(ctx context.Context, err error) error {
 	if err != nil && Fatal(err) {
-		return l.h.Stop(ctx, err)
+		return l.stop(ctx, err)
 	}
 	return err
 }
@@ -59,11 +61,11 @@ func (l *Log) Run(ctx context.Context, sm loglayer.StateMachine) error {
 	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
 		return err
 	}
-	return l.h.Stop(ctx, err)
+	return l.stop(ctx, err)
 }
 
-func (l *Log) SaveSnapshot(s statemachine.Snapshot) error {
-	return l.stopOnFatal(context.Background(), l.log.SaveSnapshot(s))
+func (l *Log) Checkpointed(lsn statemachine.LSN) error {
+	return l.stopOnFatal(context.Background(), l.log.Checkpointed(lsn))
 }
 
 func (l *Log) Close() error {

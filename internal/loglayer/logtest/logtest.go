@@ -92,14 +92,6 @@ type upTo struct {
 
 func (s *upTo) AppliedLSN() statemachine.LSN { return s.sm.AppliedLSN() }
 
-func (s *upTo) Restore(snap statemachine.Snapshot) error {
-	if err := s.sm.Restore(snap); err != nil {
-		return err
-	}
-	s.check()
-	return nil
-}
-
 func (s *upTo) Apply(lsn statemachine.LSN, data []byte) error {
 	if lsn > s.target {
 		return errPastTarget
@@ -172,14 +164,6 @@ type tracked struct {
 }
 
 func (t tracked) AppliedLSN() statemachine.LSN { return t.sm.AppliedLSN() }
-
-func (t tracked) Restore(snap statemachine.Snapshot) error {
-	if err := t.sm.Restore(snap); err != nil {
-		return err
-	}
-	t.run.advance(snap.LSN)
-	return nil
-}
 
 func (t tracked) Apply(lsn statemachine.LSN, data []byte) error {
 	if err := t.sm.Apply(lsn, data); err != nil {
