@@ -31,7 +31,7 @@ func (p *Processor) Query(ctx context.Context, sql string, params []types.Value,
 		return err
 	}
 	defer p.end(kindQuery)
-	return p.reader.query(ctx, parsed, params, out)
+	return p.query(ctx, parsed, params, out)
 }
 
 // query runs the parsed query with the values params of its parameters on

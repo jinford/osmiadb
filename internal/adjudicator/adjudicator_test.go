@@ -79,6 +79,9 @@ func TestARequestThatTheJournalDoesNotConfirmIsUnknown(t *testing.T) {
 	}
 }
 
+// commitKey is the key of the name of a commit in its context.
+type commitKey struct{}
+
 // StopWaiting ends the wait of a commit for the Journal, and returns its
 // context. It also returns the context of a commit that the Adjudicator
 // answered Committed, until its caller calls Release.
@@ -86,14 +89,14 @@ func TestStopWaitingEndsTheWaitsForTheJournal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		j := newJournal(0)
 		a := Start(Config{Journal: j, Clock: fixedClock{}})
-		committedCtx := context.WithValue(t.Context(), struct{}{}, "committed")
+		committedCtx := context.WithValue(t.Context(), commitKey{}, "committed")
 		done, err := a.Commit(committedCtx, write(0, "a"))
 		if err != nil || done.Kind != Committed {
 			t.Fatalf("Commit: %+v, %v", done, err)
 		}
 
 		j.block = true
-		waitingCtx := context.WithValue(t.Context(), struct{}{}, "waiting")
+		waitingCtx := context.WithValue(t.Context(), commitKey{}, "waiting")
 		answers := make(chan Answer, 1)
 		go func() {
 			ans, _ := a.Commit(waitingCtx, write(1, "b"))

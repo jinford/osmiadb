@@ -61,20 +61,6 @@ func checkIDs(t *testing.T, what string, res exec.Result, ids ...int64) {
 	}
 }
 
-// conflictOf names the failure err of a commit: "none", "conflict",
-// "history limit", or the text of another error.
-func conflictOf(err error) string {
-	switch {
-	case err == nil:
-		return "none"
-	case errors.Is(err, errHistoryLimit):
-		return "history limit"
-	case errors.Is(err, errConflict):
-		return "conflict"
-	}
-	return err.Error()
-}
-
 // TestTheTransactionsAndQueriesInProgressHaveALimit takes the transactions
 // and the queries in progress to their limit with begin. ExecuteTx and Query
 // then fail with SERVER_BUSY before they run, and the batch writes nothing.

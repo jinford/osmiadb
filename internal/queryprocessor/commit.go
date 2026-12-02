@@ -96,6 +96,7 @@ func (p *Processor) commit(ctx context.Context, tx *txn.Tx, send send) error {
 			continue
 		case commitrequest.Unknown:
 			return ans.Err
+		case commitrequest.Committed:
 		}
 		if failure != nil {
 			return failure
