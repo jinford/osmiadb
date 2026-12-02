@@ -69,38 +69,40 @@ func TestStopCheckOnFaultsOfTheDisk(t *testing.T) {
 
 // TestStopCheckOnFaultsOfTheStorageLayers checks EL-3 for the faults of the
 // disk under the State Machine. The State Machine of the life keeps its two
-// layers on the disk: the Table / State layer in the files of the tables of
-// Pebble, and the Stream layer in segments. Each fault fails one operation on
-// the files of one layer. The life writes the layers while it applies the
-// entries, syncs them when it closes the State Machine, and reads them when
-// it opens the State Machine again. The restart rebuilds the state from the
-// WAL, and the history check passes on it.
+// layers on the disk: the Table / State layer in data files and value files
+// that a manifest names, and the Stream layer in segments. Each fault fails
+// one operation on the files of one layer. The life writes the layers while
+// it applies the entries, syncs them when it closes the State Machine, and
+// reads them when it opens the State Machine again. The restart rebuilds the
+// state from the WAL, and the history check passes on it.
 func TestStopCheckOnFaultsOfTheStorageLayers(t *testing.T) {
 	layers := []struct {
 		name string
 		// file is in the names of the files of the layer.
 		file string
-		// writes is the number of writes of the layer that succeed before
-		// the one that fails.
-		writes int
+		// writes and syncs are the numbers of the writes and of the syncs
+		// of the files of the layer that succeed before the one that fails.
+		// The open of the empty Table / State layer writes the manifest of
+		// the empty state: a create, a write, and a rename, and one sync.
+		writes, syncs int
 	}{
-		{name: "the Table / State layer", file: ".sst", writes: 0},
-		{name: "the Stream layer", file: ".seg", writes: 2},
+		{name: "the Table / State layer", file: ".manifest", writes: 3, syncs: 1},
+		{name: "the Stream layer", file: ".seg", writes: 2, syncs: 0},
 	}
 	faults := []struct {
 		name  string
 		op    string
-		after func(writes int) int
+		after func(writes, syncs int) int
 		want  string
 	}{
-		{"a failed fsync", harness.DiskSync, func(int) int { return 0 }, "write_failed"},
-		{"a write with an I/O error", harness.DiskWrite, func(w int) int { return w }, "write_failed"},
-		{"a read with an I/O error", harness.DiskRead, func(int) int { return 0 }, "data_corrupted"},
+		{"a failed fsync", harness.DiskSync, func(_, s int) int { return s }, "write_failed"},
+		{"a write with an I/O error", harness.DiskWrite, func(w, _ int) int { return w }, "write_failed"},
+		{"a read with an I/O error", harness.DiskRead, func(int, int) int { return 0 }, "data_corrupted"},
 	}
 	for _, layer := range layers {
 		for _, f := range faults {
 			t.Run(layer.name+"/"+f.name, func(t *testing.T) {
-				fault := harness.DiskFault{Op: f.op, File: layer.file, After: f.after(layer.writes), Errno: syscall.EIO}
+				fault := harness.DiskFault{Op: f.op, File: layer.file, After: f.after(layer.writes, layer.syncs), Errno: syscall.EIO}
 				res := runLives(t, []harness.Life{
 					{Load: true, StateOnDisk: true, Disk: []harness.DiskFault{fault}, Want: f.want},
 					{StateOnDisk: true},

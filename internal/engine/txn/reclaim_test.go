@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
@@ -41,7 +42,7 @@ type life struct {
 // of a Log Layer in memory. The test stops the life with stop, or at its end.
 func openLife(t *testing.T, fsys vfs.FS) *life {
 	t.Helper()
-	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{})
+	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("open the state machine: %v", err)
 	}
@@ -74,8 +75,9 @@ func (e *life) stop(t *testing.T) {
 // The tables of the tests: the table t that the tests drop, and the table u
 // that stays. Each batch inserts rowsPerBatch rows of t and keptPerDropped
 // times as many rows of u, so that the rows of t are a small part of each
-// file. Pebble then chooses no compaction of its own for the drop: it
-// chooses one only for a delete of a whole file, or of a tenth of a file.
+// file. The drop then takes no file whole out of the state, and the bytes of
+// the rows leave the files only through a merge or the rewrite of a file at
+// RewriteStartAge.
 const (
 	droppedBatches = 20
 	rowsPerBatch   = 10
@@ -152,7 +154,8 @@ func filesWithNames(t *testing.T, fsys vfs.FS, names [][]byte) []string {
 }
 
 // readState calls read with a view of the last committed state of e, and
-// closes the view, so that it does not delay a compaction.
+// closes the view, so that it does not keep the files that the state no
+// longer names.
 func readState(t *testing.T, e *life, read func(state kv.Reader)) {
 	t.Helper()
 	v, err := e.machine.Views().View()
@@ -170,7 +173,7 @@ func readState(t *testing.T, e *life, read func(state kv.Reader)) {
 // The test closes it at its end.
 func openMachine(t *testing.T, fsys vfs.FS) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{})
+	m, err := statemachine.Open(fsys, stateDir, statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("open the state machine: %v", err)
 	}
@@ -212,9 +215,10 @@ func checkRowsRead(t *testing.T, tx *Tx, names [][]byte, when string) {
 // share their file with the rows of another table. The transaction still
 // reads every row after the drop, and the files of the Table / State layer
 // keep the rows, also an hour later. When the transaction ends, no file
-// holds the bytes of a row with no other write, and the state has no key of
-// the table, also after a restart. The test runs in a bubble, so that the
-// hour is virtual time, and synctest.Wait waits until the compactions end.
+// holds the bytes of a row RewriteStartAge later with no other write, and
+// the state has no key of the table, also after a restart. The test runs in
+// a bubble, so that the time is virtual, and synctest.Wait waits until the
+// steps end.
 func TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fsys := vfs.NewMem()
@@ -236,9 +240,10 @@ func TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots(t *testing.T) 
 		if err := a.close(); err != nil {
 			t.Fatalf("close the transaction: %v", err)
 		}
+		sleep(t, storagefixed.RewriteStartAge)
 		synctest.Wait()
 		if files := filesWithNames(t, fsys, names); len(files) > 0 {
-			t.Errorf("after the snapshot from before the drop closed, the files %v hold rows of t", files)
+			t.Errorf("RewriteStartAge after the snapshot from before the drop closed, the files %v hold rows of t", files)
 		}
 		readState(t, e, func(state kv.Reader) {
 			if keys := keysOfTable(t, state, id); len(keys) > 0 {
@@ -308,10 +313,11 @@ func copyTree(t *testing.T, from, to vfs.FS, dir string) {
 // transaction from before the drop is open, and flushes the Table / State
 // layer, so that its files hold the deletion and the rows. The process
 // stops there: the test copies the files, as a process that stops at once
-// leaves them. After a start on the copy, with no write, no file holds the
-// bytes of a row, and the state has no key of the table. The test runs in a
-// bubble, so that synctest.Wait waits until no goroutine writes, and the copy
-// is the disk at one moment.
+// leaves them. After a start on the copy, the state has no key of the
+// table, and RewriteStartAge later with no write, no file holds the bytes of
+// a row. The test runs in a bubble, so that synctest.Wait waits until no
+// goroutine writes, the copy is the disk at one moment, and the time is
+// virtual.
 func TestTheFilesDropTheRowsOfADroppedTableAfterARestart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fsys := vfs.NewMem()
@@ -331,13 +337,14 @@ func TestTheFilesDropTheRowsOfADroppedTableAfterARestart(t *testing.T) {
 		disk := vfs.NewMem()
 		copyTree(t, fsys, disk, stateDir)
 		if files := filesWithNames(t, disk, names); len(files) == 0 {
-			t.Fatalf("when the process stops, no file holds the rows of t, so the test checks no compaction after the start")
+			t.Fatalf("when the process stops, no file holds the rows of t, so the test checks no rewrite after the start")
 		}
 
 		tables, _ = openMachine(t, disk).Layers()
+		sleep(t, storagefixed.RewriteStartAge)
 		synctest.Wait()
 		if files := filesWithNames(t, disk, names); len(files) > 0 {
-			t.Errorf("after the start, the files %v hold rows of t", files)
+			t.Errorf("RewriteStartAge after the start, the files %v hold rows of t", files)
 		}
 		if keys := keysOfTable(t, tables, id); len(keys) > 0 {
 			t.Errorf("after the start, the state has the keys %x of t", keys)
@@ -373,7 +380,7 @@ const (
 // Table / State layer use at the end, less the space that they used when it
 // took the snapshot. It flushes the layer before each measure, so that the
 // measure holds the writes that the layer keeps only in memory, and it waits
-// until the compactions end.
+// until the steps of the layer end.
 func oldVersionsGrowth(t *testing.T, rate int) uint64 {
 	t.Helper()
 	var growth uint64

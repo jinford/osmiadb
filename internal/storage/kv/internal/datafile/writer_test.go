@@ -3,6 +3,7 @@ package datafile
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"syscall"
@@ -375,5 +376,30 @@ func TestNewWriterClosesTheFileOnWrongOptions(t *testing.T) {
 	}
 	if got := fsys.ops; len(got) != 2 || got[1] != "close" {
 		t.Fatalf("the operations are %q, want a create and a close", got)
+	}
+}
+
+// TestTheIndexOfLongKeysThatDifferEarlyIsSmall writes items whose keys have
+// the most bytes of a key, 4 KiB, and differ in their first bytes, with the
+// data blocks of the fixed values. Each data block holds one item. The
+// separators are short, so the index adds a small part of the bytes of the
+// keys, and the file holds about the bytes of its items. With the largest
+// key of each block as its separator, each level of the index would have
+// about the bytes of the level below, and the file would have about three
+// times the bytes of its items.
+func TestTheIndexOfLongKeysThatDifferEarlyIsSmall(t *testing.T) {
+	const keys, keySize = 2000, 4 << 10
+	opts := testOptions()
+	opts.Fixed = base.LoadFixed(base.NoMemoryLimit)
+	var items []base.Item
+	itemBytes := 0
+	for i := range keys {
+		key := append(fmt.Appendf(nil, "%07d", i), bytes.Repeat([]byte{'y'}, keySize-7)...)
+		items = append(items, base.Item{Key: key, Kind: base.KindValue, Value: []byte{}})
+		itemBytes += len(key)
+	}
+	w := write(t, items, opts)
+	if limit := itemBytes + itemBytes/20 + int(opts.Fixed.OutputFileOverhead); len(w.bytes) > limit {
+		t.Fatalf("a data file of %d keys of %d bytes has %d bytes, want at most %d: the bytes of the keys and 5%% more, and the fixed amount of a file", keys, keySize, len(w.bytes), limit)
 	}
 }

@@ -17,14 +17,14 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// EngineOptions are the options of OpenEngine.
-type EngineOptions struct {
+// Options are the options of Open.
+type Options struct {
 	// OnBroken is the function that the Store calls once when it breaks,
 	// with the error that broke it. The owner goroutine of the Store calls
 	// it with no lock of the Store or of the storage engine held, so it may
 	// call the Store, also Close. Close calls it when the Store breaks while
-	// Close runs. The Store does not call it for a failure while OpenEngine
-	// runs: OpenEngine returns that error. It can be nil.
+	// Close runs. The Store does not call it for a failure while Open runs:
+	// Open returns that error. It can be nil.
 	OnBroken func(err error)
 	// Clock gives the time of the storage engine, and the timers on which
 	// the owner goroutine waits, through clock.NewTimer.
@@ -43,8 +43,8 @@ type EngineOptions struct {
 	stepped bool
 }
 
-// EngineStore is a Store on the storage engine of this module. The package
-// documentation says how it differs from the Store on Pebble.
+// EngineStore is the Store on the storage engine of this module, as the
+// package documentation describes it.
 type EngineStore struct {
 	e        *engine.Engine
 	dir      string
@@ -118,18 +118,17 @@ func kindIndex(k engine.StepKind) (int, bool) {
 
 var _ Store = (*EngineStore)(nil)
 
-// retryRoom is the time after which the owner goroutine reads the free space
-// of the disk again, when the disk had no room for the next step. A file
-// that leaves the disk of the Store wakes it at once, but another process
-// can free space with no such wake.
-const retryRoom = time.Second
+// sceneMemTableFlushed is the scene of a flush of a memtable that a Write
+// froze because it was full, while no call of Flush or Freeze asked for it.
+const sceneMemTableFlushed = "memtable_flushed"
 
-// OpenEngine opens the Store on the storage engine in the directory dir on
-// fsys, and makes the directory when it does not exist. The size of the
-// cache of blocks comes from the memory limit of the Go runtime. The Store
-// starts its owner goroutine, which ends at Close, and after the Store broke.
-// Only one Store can be open on a directory at a time.
-func OpenEngine(fsys vfs.FS, dir string, o EngineOptions) (*EngineStore, error) {
+// Open opens the Store in the directory dir on fsys, and makes the directory
+// when it does not exist. A Store that opens finds every batch that a Flush
+// or a Close made durable before. The size of the cache of blocks comes from
+// the memory limit of the Go runtime. The Store starts its owner goroutine,
+// which ends at Close, and after the Store broke. Only one Store can be open
+// on a directory at a time.
+func Open(fsys vfs.FS, dir string, o Options) (*EngineStore, error) {
 	if o.Clock == nil || o.Group == nil {
 		return nil, fmt.Errorf("open the key-value store in %s: the options have no clock or no function for the groups of the keys", dir)
 	}
@@ -286,9 +285,11 @@ func (s *EngineStore) idle(rewrite time.Time) {
 
 // noRoom waits after the disk had no room for the next step: until a Write
 // freezes a memtable or asks for a freeze, a Freeze, a Flush, the Close of a
-// View, or retryRoom.
+// View, or RoomRetryInterval of the fixed values. A file that leaves the
+// disk of the Store wakes the owner goroutine at once through the Close of a
+// View, but another process can free space with no such wake.
 func (s *EngineStore) noRoom() {
-	t := clock.NewTimer(s.clock, retryRoom)
+	t := clock.NewTimer(s.clock, s.fixed.RoomRetryInterval)
 	defer t.Stop()
 	select {
 	case <-s.wake:
@@ -517,19 +518,6 @@ func (s *EngineStore) Flush() error {
 		return ErrClosed
 	}
 	return s.storeErr(s.e.Flush())
-}
-
-// WaitingRanges returns the number of the data files and the value files
-// that hold the data of a deleted range, and wait for their rewrite. A
-// deleted range that holds a whole file takes it out of the state at the
-// flush, so only the files that keep other data wait. The number has no
-// limit of its own: it is at most the number of the files.
-func (s *EngineStore) WaitingRanges() int {
-	st, err := s.e.Stats()
-	if err != nil {
-		return 0
-	}
-	return st.DeletedFiles
 }
 
 func (s *EngineStore) View() (View, error) {

@@ -170,7 +170,6 @@
 | `osmia_queries_active` | gauge | `kind` | The number of running `Query` calls and transactions | leader |
 | `osmia_snapshot_oldest_age_seconds` | gauge | — | The age of the oldest live snapshot of a transaction or a `Query`, in the time of the leader. 0 when no snapshot is live | leader |
 | `osmia_jobs_active` | gauge | `state` | The number of jobs that are not complete (`RUNNING`, `PAUSED`, and `FAILED` of DML jobs) | leader |
-| `osmia_deleted_ranges_waiting` | gauge | — | The number of the deleted key ranges of the Table / State layer that wait for their compaction, because a snapshot from before the delete is open | all |
 | `osmia_table_rows` | gauge | `schema_name`, `table_name` | The number of rows (approximate) | leader |
 | `osmia_table_size_bytes` | gauge | `schema_name`, `table_name` | The size of the table and its indexes | leader |
 | `osmia_stream_events` | gauge | `schema_name`, `stream_name` | The number of events that the stream keeps | leader |
@@ -251,8 +250,7 @@
   * 60 秒は、固定の値で、設定はない。Linux のブロック層は、ディスクへの 1 回の命令を、既定で 30 秒で時間切れにする。60 秒は、その時間切れを 1 回やり直しても返らない長さである。遅いが正常なディスクで、再起動を起こさないためである。
   * 時間は、VFS で測る（[テストでの差し替えと検査基盤](architecture.ja.md#テストでの差し替えと検査基盤)）。WAL、Stream 層、Table / State 層のすべてのファイルに、同じ規則が当たる。
 * 書き込みの I/O エラーでも、プロセスを止める。空きが尽きて、書き込みが失敗した場合を含む。閾値は、これが起きる前に、書き込みを断るためのものである。他のプロセスがディスクを使い切った場合などには、閾値で断っていても、起きうる。その場合は、ディスクの空きを作ってから、起動する。
-* データディレクトリを置くファイルシステムは、同じディレクトリの中の名前の変更（作成、削除、名前の変更）を、行った順に残すものとする。クラッシュの後に、前の変更が消えて後の変更だけが残ることはない。ext4 や XFS のように、名前の変更をジャーナルに書くファイルシステムは、この条件を満たす。理由：組み込みのストレージエンジン（Pebble）が、この順を前提にするためである。
-* DB が自分で書くファイル（WAL、Stream のセグメント、`checkpoint.meta`）は、この順に頼らない。名前を変えた後は、ディレクトリを `fsync` する。
+* DB が書くファイル（WAL、Stream のセグメント、`checkpoint.meta`、ストレージエンジンのファイル）は、ファイルシステムが同じディレクトリの中の名前の変更を行った順に残すことに頼らない。名前を変えた後は、ディレクトリを `fsync` する。
 
 ## バックアップと復元
 

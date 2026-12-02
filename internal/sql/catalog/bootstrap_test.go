@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -13,7 +14,7 @@ import (
 // closes the Machine at the end of the test.
 func openMachine(t *testing.T) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

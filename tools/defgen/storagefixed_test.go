@@ -19,6 +19,8 @@ func TestTheCellOfAFixedValueShowsItsAmountAndUnit(t *testing.T) {
 		{fixedValue{amount: 1, unit: "UNIT_HOURS"}, "1 hour"},
 		{fixedValue{amount: 12, unit: "UNIT_HOURS"}, "12 hours"},
 		{fixedValue{amount: 32, unit: "UNIT_MIB_PER_SECOND"}, "32 MiB/s"},
+		{fixedValue{amount: 1, unit: "UNIT_SECONDS"}, "1 second"},
+		{fixedValue{amount: 30, unit: "UNIT_SECONDS"}, "30 seconds"},
 		{fixedValue{amount: 256, unit: "UNIT_MIB", divisor: 4}, "1/4 of the memory limit, or 256 MiB when there is no memory limit"},
 	}
 	for _, c := range cases {
@@ -37,6 +39,7 @@ func TestTheGoExpressionOfAFixedValueIsInTheBaseUnit(t *testing.T) {
 		{fixedValue{amount: 16, unit: "UNIT_MIB"}, "16 << 20"},
 		{fixedValue{amount: 12, unit: "UNIT_HOURS"}, "12 * time.Hour"},
 		{fixedValue{amount: 32, unit: "UNIT_MIB_PER_SECOND"}, "32 << 20"},
+		{fixedValue{amount: 30, unit: "UNIT_SECONDS"}, "30 * time.Second"},
 	}
 	for _, c := range cases {
 		if got := c.v.goExpr(); got != c.want {

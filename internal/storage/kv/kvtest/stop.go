@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -196,52 +195,22 @@ func (r *Recording) fates(b int) []fate {
 	return []fate{
 		{"lose each operation that is not durable", vfs.LoseUnsynced},
 		{"keep each operation that is not durable", vfs.KeepUnsynced},
-		{"keep, lose, or tear each operation that is not durable at random", randomFate(rand.New(rand.NewPCG(r.o.Seed, uint64(b))), r.o.NamesInOrder)},
+		{"keep, lose, or tear each operation that is not durable at random", randomFate(rand.New(rand.NewPCG(r.o.Seed, uint64(b))))},
 		{"keep each operation that is not durable, with a torn last write", tornLastWrite(r.disk[:b])},
 	}
 }
 
-// randomFate keeps, loses, or tears each operation at random. With
-// namesInOrder, it keeps the changes of the names in each directory as a
-// prefix, as Options.NamesInOrder says.
-func randomFate(r *rand.Rand, namesInOrder bool) vfs.Crash {
-	// lost holds the directories that lost a change of a name.
-	lost := map[string]bool{}
+// randomFate keeps, loses, or tears each operation at random. It keeps or
+// loses each change of a name on its own, as a file system that does not
+// keep the changes of the names in their order can.
+func randomFate(r *rand.Rand) vfs.Crash {
 	return func(_ int, op vfs.Op) vfs.Fate {
 		f := vfs.Fate{Keep: r.IntN(2) == 0}
 		if op.Kind == vfs.OpWrite && f.Keep && len(op.Data) > 1 && r.IntN(2) == 0 {
 			f.Torn = 1 + r.IntN(len(op.Data)-1)
 		}
-		if !namesInOrder {
-			return f
-		}
-		dirs := namedDirs(op)
-		for _, d := range dirs {
-			if lost[d] {
-				f.Keep = false
-			}
-		}
-		if !f.Keep {
-			for _, d := range dirs {
-				lost[d] = true
-			}
-		}
 		return f
 	}
-}
-
-// namedDirs returns the directories whose names op changes.
-func namedDirs(op vfs.Op) []string {
-	switch op.Kind {
-	case vfs.OpCreate, vfs.OpMkdir, vfs.OpRemove:
-		return []string{filepath.Dir(op.Path)}
-	case vfs.OpLink:
-		return []string{filepath.Dir(op.NewPath)}
-	case vfs.OpRename:
-		return []string{filepath.Dir(op.Path), filepath.Dir(op.NewPath)}
-	case vfs.OpWrite, vfs.OpTruncate, vfs.OpSync, vfs.OpSyncDir:
-	}
-	return nil
 }
 
 // tornLastWrite returns the Crash after the operations ops that keeps each

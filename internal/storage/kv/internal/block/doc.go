@@ -51,9 +51,9 @@
 // # Index block
 //
 // An index block holds n handles (n is 1 or more). A handle is the position
-// of a child block in the file, its size, its checksum, and its separator:
-// the largest key of the child. The separators are in order, with no key
-// twice. They share a prefix in the same way as the keys of a data block.
+// of a child block in the file, its size, its checksum, and its separator: a
+// key that is not before any key of the child, and that is before each key
+// of the next child. The separators are in order, with no key twice. They share a prefix in the same way as the keys of a data block.
 // The body is:
 //
 //	offset  size  field

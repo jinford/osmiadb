@@ -643,8 +643,18 @@ func planServerWrite(s Seed, sync bool) []serverLife {
 	}
 	switch r.IntN(6) {
 	case 0:
-		// A checkpoint flushes the Table / State layer to a new file.
-		f.File, f.After = ".sst", pick(2, 1)
+		// The first start writes the manifest of the empty Table / State
+		// layer: a create, a write, and a rename, and one sync. A flush of
+		// the layer, at a checkpoint or of a full memtable, writes the next
+		// manifest in the same way. The failed operation is on the
+		// manifest of the first flush: its create or its write, or its
+		// sync.
+		f.File, f.After = ".manifest", pick(2, 1)
+		if sync {
+			f.After++
+		} else {
+			f.After += 3
+		}
 	case 1:
 		// The first start writes the checkpoint file of the empty state,
 		// and each checkpoint writes it again: a remove of the file that a

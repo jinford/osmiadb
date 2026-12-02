@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/osmiadb/osmia/internal/loglayer"
@@ -142,36 +141,15 @@ func tearHalf(_ int, op vfs.Op) vfs.Fate {
 	return vfs.Fate{}
 }
 
-// randomFate keeps, loses, or tears each operation at random, except that it
-// keeps the names in the directory of the Table / State layer in their
-// order. Pebble creates a file and then a marker file that names it, and
-// syncs the directory once after both. So it relies on a file system that
-// does not keep the later name without the earlier one, as a file system
-// that journals its names does. The files of the WAL, of the Stream layer,
-// and the checkpoint file get no such order.
+// randomFate keeps, loses, or tears each operation at random. It keeps or
+// loses each change of a name on its own, also in the directory of the Table
+// / State layer: no layer relies on a file system that keeps the changes of
+// the names in their order.
 func randomFate(r *rand.Rand) vfs.Crash {
-	// lost holds the directories of the Table / State layer that lost a
-	// name.
-	lost := map[string]bool{}
 	return func(_ int, op vfs.Op) vfs.Fate {
 		f := vfs.Fate{Keep: r.IntN(2) == 0}
-		switch op.Kind {
-		case vfs.OpWrite:
-			if f.Keep && len(op.Data) > 1 && r.IntN(2) == 0 {
-				f.Torn = 1 + r.IntN(len(op.Data)-1)
-			}
-		case vfs.OpTruncate, vfs.OpSync, vfs.OpSyncDir:
-		case vfs.OpCreate, vfs.OpMkdir, vfs.OpLink, vfs.OpRename, vfs.OpRemove:
-			dir := filepath.Dir(op.Path)
-			if filepath.Base(dir) != "kv" {
-				break
-			}
-			if lost[dir] {
-				f.Keep = false
-			}
-			if !f.Keep {
-				lost[dir] = true
-			}
+		if op.Kind == vfs.OpWrite && f.Keep && len(op.Data) > 1 && r.IntN(2) == 0 {
+			f.Torn = 1 + r.IntN(len(op.Data)-1)
 		}
 		return f
 	}

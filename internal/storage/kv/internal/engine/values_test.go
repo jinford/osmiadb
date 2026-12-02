@@ -11,6 +11,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/datafile"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -207,15 +208,18 @@ func TestTheFlushSplitsTheGroupsThatReachTheLeastAmount(t *testing.T) {
 	if n := len(valueFileNames(t, mem)); n != 4 {
 		t.Fatalf("the directory holds %d value files, want 4", n)
 	}
-	// The data file counts the large values that it holds as values: the
+	// The data files count the large values that they hold as values: the
 	// group b, and not the references.
-	run := e.current().Runs(0)[0]
-	rd, err := e.reader(run.Files()[0])
-	if err != nil {
-		t.Fatal(err)
+	var g []datafile.GroupBytes
+	for _, f := range e.current().Runs(0)[0].Files() {
+		rd, err := e.reader(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g = append(g, rd.Properties().Groups...)
 	}
-	if g := rd.Properties().Groups; len(g) != 1 || string(g[0].Prefix) != "b" || g[0].Bytes != 30 {
-		t.Fatalf("the data file counts the large values %+v, want 30 bytes of the group b", g)
+	if len(g) != 1 || string(g[0].Prefix) != "b" || g[0].Bytes != 30 {
+		t.Fatalf("the data files count the large values %+v, want 30 bytes of the group b", g)
 	}
 	mustContain(t, e, bigValues(map[string]string{}, ops...))
 }

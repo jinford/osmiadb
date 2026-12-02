@@ -57,7 +57,7 @@ func (v Port) String() string {
 
 // All returns every item, in the order of the list.
 func All() []Item {
-	return []Item{StopWait, StopLine, ShortBatchLimit, DiskStall, OsClock, Stall, StartupStall, ReclaimHold, BatchHold, BatchHoldAll, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, CommitWithoutConflictCheck, SnapshotMissesLastCommit, NullInNotNullColumn, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten, BatchSerialized, BatchRetried}
+	return []Item{StopWait, StopLine, ShortBatchLimit, DiskStall, OsClock, Stall, StartupStall, BatchHold, BatchHoldAll, ServeTwice, InternalError, ErrorAtSizeLimit, ErrorOverSizeLimit, LeaderTimeGoesBack, CommitWithoutFsync, IgnoreFailedFsync, WrongTableValue, WrongStreamEvent, EventsWithoutTableChanges, CommitWithoutConflictCheck, SnapshotMissesLastCommit, NullInNotNullColumn, WalSegmentStarted, StreamSegmentStarted, MemtableFlushed, CheckpointWritten, BatchSerialized, BatchRetried}
 }
 
 // The items of the list, in the order of the list.
@@ -69,7 +69,6 @@ var (
 	OsClock                    = Item{f: fields{Name: "os_clock", Port: PortClockFault, Description: "The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it"}}
 	Stall                      = Item{f: fields{Name: "stall", Port: PortDiskFault, Description: "Each sync on the disk blocks while the fault is on, as on a disk that stalls"}}
 	StartupStall               = Item{f: fields{Name: "startup_stall", Port: PortDiskFault, Description: "The server waits before it opens the storage, as a long replay of the WAL would"}}
-	ReclaimHold                = Item{f: fields{Name: "reclaim_hold", Port: PortDiskFault, Description: "The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"}}
 	BatchHold                  = Item{f: fields{Name: "batch_hold", Port: PortDiskFault, Description: "One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait"}}
 	BatchHoldAll               = Item{f: fields{Name: "batch_hold_all", Port: PortDiskFault, Description: "Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would"}}
 	ServeTwice                 = Item{f: fields{Name: "serve_twice", Port: PortDefect, Description: "The server begins to serve a second time after it began to serve"}}

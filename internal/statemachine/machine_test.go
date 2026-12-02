@@ -7,10 +7,12 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -24,7 +26,7 @@ type entry struct {
 // Machine at the end of the test.
 func newMachine(t *testing.T) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -87,7 +89,7 @@ func emit(stream statemachine.StreamID, position uint64, events ...string) state
 // layers are the two layers of a Machine, which a test opens itself so that
 // it can read them.
 type layers struct {
-	tables  kv.Store
+	tables  *kv.EngineStore
 	streams *stream.Store
 }
 
@@ -98,7 +100,7 @@ var smallSegments = stream.Options{SegmentSize: 40}
 // openLayers opens the two layers on fsys.
 func openLayers(t *testing.T, fsys vfs.FS, opts stream.Options) layers {
 	t.Helper()
-	tables, err := kv.Open(fsys, "kv", kv.Options{})
+	tables, err := kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
 	if err != nil {
 		t.Fatalf("kv.Open: %v", err)
 	}

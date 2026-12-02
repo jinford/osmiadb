@@ -87,8 +87,9 @@ type IndexBuilder struct {
 	handles []Handle
 }
 
-// Add adds the handle of a child whose largest key is separator. The
-// separator must be after the separator before it. Add copies the
+// Add adds the handle of a child with its separator, a key that is not
+// before any key of the child. The separator must be after the separator
+// before it. Add copies the
 // separator. It fails, and adds nothing, when the separator is not after the
 // one before it.
 func (b *IndexBuilder) Add(separator []byte, h Handle) error {

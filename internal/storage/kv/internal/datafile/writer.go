@@ -151,7 +151,7 @@ func (w *Writer) Add(it base.Item) error {
 		return w.fail(fmt.Errorf("the group of the key of the item %d of a data file has the length %d, which is not from 0 to the %d bytes of the key", w.props.Items, group, len(it.Key)))
 	}
 	if w.data.Len() > 0 && int64(w.data.Size()+itemSize(it)) > w.opts.Fixed.DataBlockSizeTarget {
-		if err := w.finishData(); err != nil {
+		if err := w.finishData(separator(w.lastKey, it.Key)); err != nil {
 			return err
 		}
 	}
@@ -216,16 +216,34 @@ func (w *Writer) writeBytes(b []byte) error {
 }
 
 // finishData writes the data block that the writer fills, and adds its
-// handle to the index.
-func (w *Writer) finishData() error {
+// handle to the index with the separator sep.
+func (w *Writer) finishData(sep []byte) error {
 	h, err := w.write(block.Seal(w.data.Finish()))
 	if err != nil {
 		return err
 	}
-	return w.addHandle(0, w.lastKey, h)
+	return w.addHandle(0, sep, h)
 }
 
-// addHandle adds the handle of a child whose largest key is sep to the index
+// separator returns the separator of a data block whose largest key is last,
+// when the next data block starts with the key next, which is after last:
+// the shortest prefix of next that is after last and before next, or last
+// when no prefix of next is. The prefix is the common prefix of last and
+// next and one more byte of next. It is after last, because that byte is
+// after the byte of last at its place, or last ends before it. It is before
+// next, because it is shorter than next.
+func separator(last, next []byte) []byte {
+	n := 0
+	for n < len(last) && n < len(next) && last[n] == next[n] {
+		n++
+	}
+	if n+1 < len(next) {
+		return next[:n+1]
+	}
+	return last
+}
+
+// addHandle adds the handle of a child with the separator sep to the index
 // block of the level, and writes that block when it is full.
 func (w *Writer) addHandle(level int, sep []byte, h block.Handle) error {
 	if level == len(w.levels) {
@@ -285,7 +303,7 @@ func (w *Writer) closeAfter(err error) error {
 }
 
 func (w *Writer) finish() (Result, error) {
-	if err := w.finishData(); err != nil {
+	if err := w.finishData(w.lastKey); err != nil {
 		return Result{}, err
 	}
 	var t Tail
