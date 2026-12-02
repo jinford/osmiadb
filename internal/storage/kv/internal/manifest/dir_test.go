@@ -116,31 +116,78 @@ func TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName(t *testing.T) 
 	}
 }
 
-func TestTheOpenOfADirectoryWithOnlyTemporaryFilesWritesTheEmptyState(t *testing.T) {
-	mem := vfs.NewMem()
-	if err := mem.Mkdir("kv"); err != nil {
-		t.Fatal(err)
+// leftByFirstOpen makes the directory "kv" on mem with each name that a
+// stop of the first open of a new directory can leave, and an empty
+// temporary area: the lock file, and the manifest of the generation 1 under
+// its temporary name.
+func leftByFirstOpen(t *testing.T, mem *vfs.Mem) {
+	t.Helper()
+	for _, dir := range []string{"kv", "kv/" + TempDir} {
+		if err := mem.Mkdir(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
-	put(t, mem, "kv/1"+TempSuffix, []byte("a new file"))
+	put(t, mem, "kv/"+LockName, nil)
 	put(t, mem, "kv/"+Name(1)+TempSuffix, []byte("a manifest"))
+}
+
+func TestTheOpenOfADirectoryThatAFirstOpenLeftWritesTheEmptyState(t *testing.T) {
+	mem := vfs.NewMem()
+	leftByFirstOpen(t, mem)
 	d := mustOpen(t, mem)
 	defer mustClose(t, d)
-	sameState(t, "the state of a directory with only temporary files", d.Current(), Empty())
-	if got := list(t, mem, "kv"); !slices.Equal(got, []string{Name(1), LockName}) {
+	sameState(t, "the state of a directory that a first open left", d.Current(), Empty())
+	if got := list(t, mem, "kv"); !slices.Equal(got, []string{Name(1), LockName, TempDir}) {
 		t.Errorf("the directory has %v", got)
 	}
 }
 
-func TestADirectoryWithNoManifestAndADataFileIsCorruptedData(t *testing.T) {
-	for _, kind := range []base.FileKind{base.DataFile, base.ValueFile} {
-		t.Run(kind.String(), func(t *testing.T) {
-			mem := vfs.NewMem()
-			if err := mem.Mkdir("kv"); err != nil {
+// TestADirectoryWithNoManifestAndAnotherNameIsCorruptedData adds to the names
+// that a first open leaves one name that a new directory of the storage
+// engine does not have. The open stops with the mark of corrupted data, and
+// removes nothing: the directory has the same names, and the temporary area
+// keeps what it had.
+func TestADirectoryWithNoManifestAndAnotherNameIsCorruptedData(t *testing.T) {
+	cases := []struct {
+		name string
+		add  func(t *testing.T, mem *vfs.Mem)
+	}{
+		{"a data file", func(t *testing.T, mem *vfs.Mem) {
+			put(t, mem, "kv/"+fileName(base.DataFile, "left").String(), []byte("left"))
+		}},
+		{"a value file", func(t *testing.T, mem *vfs.Mem) {
+			put(t, mem, "kv/"+fileName(base.ValueFile, "left").String(), []byte("left"))
+		}},
+		{"a file of another program", func(t *testing.T, mem *vfs.Mem) {
+			put(t, mem, "kv/000042.log", []byte("an entry"))
+		}},
+		{"a directory", func(t *testing.T, mem *vfs.Mem) {
+			if err := mem.Mkdir("kv/sub"); err != nil {
 				t.Fatal(err)
 			}
-			name := "kv/" + fileName(kind, "left").String()
-			put(t, mem, name, []byte("left"))
-			put(t, mem, "kv/1"+TempSuffix, []byte("temp"))
+		}},
+		{"a new data file under its temporary name", func(t *testing.T, mem *vfs.Mem) {
+			put(t, mem, "kv/1"+TempSuffix, []byte("a new file"))
+		}},
+		{"a manifest of the generation 2 under its temporary name", func(t *testing.T, mem *vfs.Mem) {
+			put(t, mem, "kv/"+Name(2)+TempSuffix, []byte("a manifest"))
+		}},
+		{"a file in the temporary area", func(t *testing.T, mem *vfs.Mem) {
+			put(t, mem, "kv/"+TempDir+"/1"+TempSuffix, []byte("a moved memtable"))
+		}},
+		{"a file in place of the temporary area", func(t *testing.T, mem *vfs.Mem) {
+			if err := mem.Remove("kv/" + TempDir); err != nil {
+				t.Fatal(err)
+			}
+			put(t, mem, "kv/"+TempDir, []byte("not a directory"))
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mem := vfs.NewMem()
+			leftByFirstOpen(t, mem)
+			c.add(t, mem)
+			before, inTemp := list(t, mem, "kv"), tempNames(t, mem)
 			fsys, b := newDisk(mem)
 			if _, err := Open(fsys, "kv"); !errors.Is(err, diskerr.ErrDataCorrupted) {
 				t.Fatalf("Open = %v, want corrupted data", err)
@@ -148,11 +195,28 @@ func TestADirectoryWithNoManifestAndADataFileIsCorruptedData(t *testing.T) {
 			if b.count() != 1 {
 				t.Errorf("the FS broke %d times, want once", b.count())
 			}
-			if got := list(t, mem, "kv"); !slices.Equal(got, []string{"1" + TempSuffix, filepath.Base(name), LockName}) {
-				t.Errorf("the failed open changed the directory to %v", got)
+			if got := list(t, mem, "kv"); !slices.Equal(got, before) {
+				t.Errorf("the failed open changed the directory from %v to %v", before, got)
+			}
+			if got := tempNames(t, mem); !slices.Equal(got, inTemp) {
+				t.Errorf("the failed open changed the temporary area from %v to %v", inTemp, got)
 			}
 		})
 	}
+}
+
+// tempNames returns the names in the temporary area of the directory "kv"
+// on mem, or nil when it is not a directory.
+func tempNames(t *testing.T, mem *vfs.Mem) []string {
+	t.Helper()
+	info, err := mem.Stat("kv/" + TempDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	return list(t, mem, "kv/"+TempDir)
 }
 
 // TestAManifestThatFailsACheckStopsTheOpen breaks the manifest of the
