@@ -13,7 +13,7 @@ import (
 // remains of each batch, and the sum of their raw bytes. A range deletion is
 // not a write.
 func TestTheMemtableCountsItsWritesAndTheirRawBytes(t *testing.T) {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	m := New(f)
 	large := bytes.Repeat([]byte{'v'}, int(f.LargeValueThreshold))
 	mustInsert(t, m, 1, Set(key("a"), key("1")), Set(key("a"), key("22")), Delete(key("bb")), Set(key("c"), large), DeleteRange(rng("x", "y")))

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
-	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -38,9 +37,14 @@ type Options struct {
 	// says, with no lock of the Store held. It must not call the Store. It
 	// can be nil.
 	BeforeFlush func() error
+	// MemoryBudget is the memory that the owner of the Store gives it, in
+	// bytes. The cache of blocks takes a part of it. 0 means no budget, and
+	// the cache takes the size of the build for no memory limit. The Store
+	// does not read the memory limit of the Go runtime.
+	MemoryBudget int64
 
 	// fixed, when it is not nil, takes the place of the fixed values of
-	// the memory limit, for a test.
+	// the memory budget, for a test.
 	fixed *base.Fixed
 	// stepped makes the owner goroutine run steps only when a test asks
 	// for them, through step.
@@ -129,14 +133,14 @@ const sceneMemTableFlushed = "memtable_flushed"
 // Open opens the Store in the directory dir on fsys, and makes the directory
 // when it does not exist. A Store that opens finds every batch that a Flush
 // or a Close made durable before. The size of the cache of blocks comes from
-// the memory limit of the Go runtime. The Store starts its owner goroutine,
+// o.MemoryBudget. The Store starts its owner goroutine,
 // which ends at Close, and after the Store broke. Only one Store can be open
 // on a directory at a time.
 func Open(fsys vfs.FS, dir string, o Options) (*EngineStore, error) {
 	if o.Clock == nil || o.Group == nil {
 		return nil, fmt.Errorf("open the key-value store in %s: the options have no clock or no function for the groups of the keys", dir)
 	}
-	fixed := base.LoadFixed(debug.SetMemoryLimit(-1))
+	fixed := base.LoadFixed(o.MemoryBudget)
 	if o.fixed != nil {
 		fixed = *o.fixed
 	}

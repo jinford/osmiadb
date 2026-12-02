@@ -24,7 +24,7 @@ const dir = "kv"
 // level 0 that takes runs with no merge, so that only the tests of the
 // merges merge.
 func testFixed() base.Fixed {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	f.MemtableSize = 1 << 30
 	f.DataFileSizeTarget = 512
 	f.DataBlockSizeTarget = 96

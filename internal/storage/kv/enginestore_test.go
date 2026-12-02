@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"runtime/debug"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -45,7 +44,7 @@ func (s *spaceFS) set(avail uint64) {
 // small data files, a merge of level 0 at two runs, and a background speed
 // of 1 MiB/s.
 func ownerFixed() base.Fixed {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	f.DataFileSizeTarget = 1 << 10
 	f.DataBlockSizeTarget = 256
 	f.BackgroundSpeed = 1 << 20
@@ -256,12 +255,10 @@ func TestAWriteThatWaitsCountsItsStall(t *testing.T) {
 	})
 }
 
-// TestTheCacheIsAQuarterOfTheMemoryLimit opens the store with a memory limit
-// of the Go runtime. The cache of blocks takes a quarter of it.
-func TestTheCacheIsAQuarterOfTheMemoryLimit(t *testing.T) {
-	old := debug.SetMemoryLimit(4 << 30)
-	t.Cleanup(func() { debug.SetMemoryLimit(old) })
-	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{Clock: clock.Real{}, Group: keyspace.Group})
+// TestTheCacheIsAQuarterOfTheMemoryBudget opens the store with a memory
+// budget in its options. The cache of blocks takes a quarter of it.
+func TestTheCacheIsAQuarterOfTheMemoryBudget(t *testing.T) {
+	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{Clock: clock.Real{}, Group: keyspace.Group, MemoryBudget: 4 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +268,7 @@ func TestTheCacheIsAQuarterOfTheMemoryLimit(t *testing.T) {
 		}
 	}()
 	if got := s.Fixed().BlockCacheSize; got != 1<<30 {
-		t.Fatalf("the cache of blocks with a memory limit of 4 GiB is %d bytes, want 1 GiB", got)
+		t.Fatalf("the cache of blocks with a memory budget of 4 GiB is %d bytes, want 1 GiB", got)
 	}
 }
 

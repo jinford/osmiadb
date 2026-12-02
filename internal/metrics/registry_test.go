@@ -31,7 +31,7 @@ func TestMetricThatCannotBeReadAnswers500(t *testing.T) {
 // series gives the number that the storage gives at each scrape. When the
 // storage cannot give its numbers, /metrics answers 500.
 func TestTheMetricsOfTheStorageReadTheStorage(t *testing.T) {
-	r, err := NewRegistry(func() uint64 { return 0 })
+	r, err := NewRegistry(func() uint64 { return 0 }, 0)
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -40,9 +39,11 @@ type Registry struct {
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
-// logWriteFailures returns the number
-// of log lines that the server could not write.
-func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
+// logWriteFailures returns the number of log lines that the server could not
+// write. memoryLimit is the memory limit that the process set, in bytes. 0, a
+// negative limit, and math.MaxInt64, which is the memory limit of the Go
+// runtime when there is no limit, mean no limit.
+func NewRegistry(logWriteFailures func() uint64, memoryLimit int64) (*Registry, error) {
 	r := &Registry{reg: metrics.NewRegistry()}
 	build, err := r.reg.RegisterOsmiaBuildInfo()
 	if err != nil {
@@ -52,10 +53,9 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	if err := r.reg.RegisterOsmiaLogWriteFailuresTotalFunc(func() (float64, error) { return float64(logWriteFailures()), nil }); err != nil {
 		return nil, fmt.Errorf("register osmia_log_write_failures_total: %w", err)
 	}
-	// The server sets the limit once at startup. A runtime with no limit has
-	// no series.
-	if limit := debug.SetMemoryLimit(-1); limit != math.MaxInt64 {
-		if err := r.reg.RegisterOsmiaMemoryLimitBytesFunc(func() (float64, error) { return float64(limit), nil }); err != nil {
+	// The process sets the limit once at startup. No limit has no series.
+	if memoryLimit > 0 && memoryLimit != math.MaxInt64 {
+		if err := r.reg.RegisterOsmiaMemoryLimitBytesFunc(func() (float64, error) { return float64(memoryLimit), nil }); err != nil {
 			return nil, fmt.Errorf("register osmia_memory_limit_bytes: %w", err)
 		}
 	}
