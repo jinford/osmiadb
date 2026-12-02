@@ -8,8 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
@@ -20,7 +20,7 @@ func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 		t.Run("one caller", func(t *testing.T) {
 			l := ll.openLog(t)
 			for i := 1; i <= 5; i++ {
-				if got := mustAppend(t, l, payload(i)); got != statemachine.LSN(i) {
+				if got := mustAppend(t, l, payload(i)); got != logentry.LSN(i) {
 					t.Fatalf("Append of entry %d returned LSN %d, want %d", i, got, i)
 				}
 			}
@@ -36,7 +36,7 @@ func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 			l := ll.openLog(t)
 			// got[c] holds the LSNs that Append returned to caller c, in the
 			// order of its calls.
-			got := make([][]statemachine.LSN, callers)
+			got := make([][]logentry.LSN, callers)
 			data := func(c, i int) []byte { return fmt.Appendf(nil, "caller %d entry %d", c, i) }
 			appends := testworkers.Start(callers, func(c int) error {
 				for i := range each {
@@ -67,7 +67,7 @@ func TestAssignsLSNsInTheOrderOfReceipt(t *testing.T) {
 			}
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
-			ru.wait(t, statemachine.LSN(len(want)))
+			ru.wait(t, logentry.LSN(len(want)))
 			ru.stopCanceled(t)
 			r.checkEvents(t, appliedFrom(1, want))
 		})
@@ -140,7 +140,7 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 			r := newRecorder(t, l, 0)
 			ru := start(t, l, r)
 			var mu sync.Mutex
-			want := make(map[statemachine.LSN][]byte)
+			want := make(map[logentry.LSN][]byte)
 			appends := testworkers.Start(callers, func(c int) error {
 				for i := range each {
 					data := fmt.Appendf(nil, "caller %d entry %d", c, i)
@@ -157,11 +157,11 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 			if err := appends.Wait(); err != nil {
 				t.Fatal(err)
 			}
-			last := statemachine.LSN(3 + callers*each)
+			last := logentry.LSN(3 + callers*each)
 			ru.wait(t, last)
 			ru.stopCanceled(t)
 			entries := payloads(1, 3)
-			for lsn := statemachine.LSN(4); lsn <= last; lsn++ {
+			for lsn := logentry.LSN(4); lsn <= last; lsn++ {
 				entries = append(entries, want[lsn])
 			}
 			r.checkEvents(t, appliedFrom(1, entries))
@@ -199,7 +199,7 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 // got them. A State Machine restarts with its own state, and a new one starts
 // with the empty state.
 func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
-	snap := statemachine.Snapshot{LSN: 4, Data: []byte("state at LSN 4")}
+	snap := logentry.Snapshot{LSN: 4, Data: []byte("state at LSN 4")}
 	// setup appends 8 entries while a first state machine runs, and saves the
 	// snapshot after the fourth. The first state machine gets every entry,
 	// and no snapshot, because it is ahead of the snapshot.
@@ -223,7 +223,7 @@ func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
 		name string
 		// applied is the LSN up to which the state of the state machine
 		// has the entries when it starts.
-		applied statemachine.LSN
+		applied logentry.LSN
 		want    []event
 	}{
 		{"a new state machine", 0, fromSnapshot},
@@ -269,7 +269,7 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 		t.Run("WaitCommitted of an LSN that no entry has", func(t *testing.T) {
 			l := ll.openLog(t)
 			appendCommitted(t, l, payload(1))
-			for _, lsn := range []statemachine.LSN{0, 2} {
+			for _, lsn := range []logentry.LSN{0, 2} {
 				if err := l.WaitCommitted(t.Context(), lsn); err == nil {
 					t.Errorf("WaitCommitted(%d) = nil, want an error", lsn)
 				}
@@ -279,17 +279,17 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 		t.Run("SaveSnapshot at an LSN that it cannot keep", func(t *testing.T) {
 			l := ll.openLog(t)
 			appendCommitted(t, l, payloads(1, 3)...)
-			if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 4}); err == nil {
+			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 4}); err == nil {
 				t.Error("SaveSnapshot after the last committed LSN succeeded, want an error")
 			}
-			if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 0}); err == nil {
+			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 0}); err == nil {
 				t.Error("SaveSnapshot at LSN 0 succeeded, want an error")
 			}
-			if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 2}); err != nil {
+			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 2}); err != nil {
 				t.Fatalf("SaveSnapshot at LSN 2: %v", err)
 			}
-			for _, lsn := range []statemachine.LSN{1, 2} {
-				if err := l.SaveSnapshot(statemachine.Snapshot{LSN: lsn}); err == nil {
+			for _, lsn := range []logentry.LSN{1, 2} {
+				if err := l.SaveSnapshot(logentry.Snapshot{LSN: lsn}); err == nil {
 					t.Errorf("SaveSnapshot at LSN %d after the snapshot at LSN 2 succeeded, want an error", lsn)
 				}
 			}
@@ -362,7 +362,7 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			if err := l.Run(t.Context(), newRecorder(t, l, 0)); !errors.Is(err, loglayer.ErrClosed) {
 				t.Errorf("Run = %v, want ErrClosed", err)
 			}
-			if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 1}); !errors.Is(err, loglayer.ErrClosed) {
+			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 1}); !errors.Is(err, loglayer.ErrClosed) {
 				t.Errorf("SaveSnapshot = %v, want ErrClosed", err)
 			}
 			if err := l.Close(); !errors.Is(err, loglayer.ErrClosed) {

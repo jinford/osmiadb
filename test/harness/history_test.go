@@ -5,34 +5,34 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/test/harness"
 )
 
 // invoke returns the start of op by worker, with the entry e.
-func invoke(t *testing.T, index, op, worker int, e statemachine.Entry) harness.Event {
+func invoke(t *testing.T, index, op, worker int, e logentry.Entry) harness.Event {
 	t.Helper()
-	var effects []harness.EffectRecord
-	for _, eff := range e.Effects {
+	var mutations []harness.EffectRecord
+	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case statemachine.TablePut:
-			effects = append(effects, harness.EffectRecord{Put: &harness.PutRecord{Key: string(eff.Key), Value: string(eff.Value)}})
-		case statemachine.TableDelete:
-			effects = append(effects, harness.EffectRecord{Delete: &harness.DeleteRecord{Key: string(eff.Key)}})
-		case statemachine.StreamAppend:
+		case logentry.TablePut:
+			mutations = append(mutations, harness.EffectRecord{Put: &harness.PutRecord{Key: string(eff.Key), Value: string(eff.Value)}})
+		case logentry.TableDelete:
+			mutations = append(mutations, harness.EffectRecord{Delete: &harness.DeleteRecord{Key: string(eff.Key)}})
+		case logentry.StreamAppend:
 			a := &harness.AppendRecord{Stream: eff.Stream, Position: eff.Position}
 			for _, ev := range eff.Events {
 				a.Events = append(a.Events, string(ev))
 			}
-			effects = append(effects, harness.EffectRecord{Append: a})
+			mutations = append(mutations, harness.EffectRecord{Append: a})
 		default:
-			t.Fatalf("effect of the type %T", eff)
+			t.Fatalf("mutation of the type %T", eff)
 		}
 	}
-	return harness.Event{Index: index, Op: op, Worker: worker, Type: "invoke", Entry: &harness.EntryRecord{LeaderTime: e.LeaderTime, Effects: effects}}
+	return harness.Event{Index: index, Op: op, Worker: worker, Type: "invoke", Entry: &harness.EntryRecord{LeaderTime: e.LeaderTime, Effects: mutations}}
 }
 
-func end(index, op, worker int, o harness.Outcome, lsn statemachine.LSN, err string) harness.Event {
+func end(index, op, worker int, o harness.Outcome, lsn logentry.LSN, err string) harness.Event {
 	return harness.Event{Index: index, Op: op, Worker: worker, Type: string(o), LSN: lsn, Error: err}
 }
 
@@ -88,7 +88,7 @@ func TestOpsRefusesAHistoryThatTheHarnessDoesNotRecord(t *testing.T) {
 		{"an operation that ends twice", append(h[:4:4], end(4, 0, 0, harness.OK, 1, ""))},
 		{"an end by another worker", []harness.Event{invoke(t, 0, 0, 0, entryA), end(1, 0, 1, harness.OK, 1, "")}},
 		{"an unknown type", []harness.Event{invoke(t, 0, 0, 0, entryA), {Index: 1, Op: 0, Type: "done"}}},
-		{"an effect with two members", []harness.Event{{Index: 0, Op: 0, Type: "invoke", Entry: &harness.EntryRecord{
+		{"a mutation with two members", []harness.Event{{Index: 0, Op: 0, Type: "invoke", Entry: &harness.EntryRecord{
 			LeaderTime: at(0),
 			Effects:    []harness.EffectRecord{{Put: &harness.PutRecord{Key: "k"}, Delete: &harness.DeleteRecord{Key: "k"}}},
 		}}}},
@@ -142,7 +142,7 @@ func TestCountScenes(t *testing.T) {
 	}
 	r2 := newRecord(t)
 	r2.commit(t, entryB)
-	r2.commit(t, statemachine.Entry{LeaderTime: entryB.LeaderTime, Effects: []statemachine.Effect{put("k9", "x")}})
+	r2.commit(t, logentry.Entry{LeaderTime: entryB.LeaderTime, Mutations: []logentry.Mutation{put("k9", "x")}})
 	if n := harness.CountScenes(nil, r2.commits)[harness.SceneSameLeaderTime]; n != 1 {
 		t.Errorf("CountScenes counted %d entries with the leader time of the entry before, want 1", n)
 	}
@@ -153,9 +153,9 @@ func TestCountScenes(t *testing.T) {
 
 func TestCountScenesCountsARangeDeleteAsATableChange(t *testing.T) {
 	r := newRecord(t)
-	r.commit(t, statemachine.Entry{LeaderTime: at(0), Effects: []statemachine.Effect{
+	r.commit(t, logentry.Entry{LeaderTime: at(0), Mutations: []logentry.Mutation{
 		emit(1, 0, "a.e0"),
-		statemachine.TableDeleteRange{Lower: []byte("k1"), Upper: []byte("k2")},
+		logentry.TableDeleteRange{Lower: []byte("k1"), Upper: []byte("k2")},
 	}})
 	if n := harness.CountScenes(nil, r.commits)[harness.SceneTableAndStream]; n != 1 {
 		t.Errorf("CountScenes counted %d entries with a table change and an event, want 1", n)

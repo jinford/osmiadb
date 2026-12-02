@@ -11,8 +11,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -156,7 +156,7 @@ func TestSaveSnapshotRemovesSegments(t *testing.T) {
 	if got := len(segments(t, fsys)); got != 6 {
 		t.Fatalf("the WAL has %d segments, want 6", got)
 	}
-	if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 4, Data: []byte("state 4")}); err != nil {
+	if err := l.SaveSnapshot(logentry.Snapshot{LSN: 4, Data: []byte("state 4")}); err != nil {
 		t.Fatalf("SaveSnapshot: %v", err)
 	}
 	if got, want := segments(t, fsys), []string{segmentName(5), segmentName(6)}; !slices.Equal(got, want) {
@@ -165,7 +165,7 @@ func TestSaveSnapshotRemovesSegments(t *testing.T) {
 	checkCollected(t, collect(t, l), 4, []byte("state 4"), payloads(5, 6))
 
 	// A snapshot at the last entry keeps the last segment.
-	if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 6, Data: []byte("state 6")}); err != nil {
+	if err := l.SaveSnapshot(logentry.Snapshot{LSN: 6, Data: []byte("state 6")}); err != nil {
 		t.Fatalf("SaveSnapshot: %v", err)
 	}
 	if got, want := segments(t, fsys), []string{segmentName(6)}; !slices.Equal(got, want) {
@@ -191,7 +191,7 @@ func TestOpenFinishesWhatACrashStopped(t *testing.T) {
 	l := mustOpen(t, fsys, opts)
 	appendCommitted(t, l, payloads(1, 4)...)
 	f.arm(opRemove, isSegment)
-	if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 3}); !errors.Is(err, loglayer.ErrWriteFailed) {
+	if err := l.SaveSnapshot(logentry.Snapshot{LSN: 3}); !errors.Is(err, loglayer.ErrWriteFailed) {
 		t.Fatalf("SaveSnapshot with a failed removal = %v, want an error of a failed write", err)
 	}
 	f.disarm()
@@ -236,7 +236,7 @@ func TestOpenCutsATornTail(t *testing.T) {
 	check := func(t *testing.T, fsys vfs.FS, kept int) {
 		t.Helper()
 		l := mustOpen(t, fsys, Options{})
-		if got := l.CommittedLSN(); got != statemachine.LSN(kept) {
+		if got := l.CommittedLSN(); got != logentry.LSN(kept) {
 			t.Fatalf("CommittedLSN after Open = %d, want %d", got, kept)
 		}
 		checkCollected(t, collect(t, l), 0, nil, payloads(1, kept))
@@ -361,7 +361,7 @@ func TestOpenReportsCorruptedData(t *testing.T) {
 		fsys := vfs.NewMem()
 		l := mustOpen(t, fsys, Options{SegmentSize: 1})
 		appendCommitted(t, l, payloads(1, 4)...)
-		if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 1, Data: []byte("state 1")}); err != nil {
+		if err := l.SaveSnapshot(logentry.Snapshot{LSN: 1, Data: []byte("state 1")}); err != nil {
 			t.Fatalf("SaveSnapshot: %v", err)
 		}
 		mustClose(t, l)
@@ -414,7 +414,7 @@ func TestOpenReportsCorruptedData(t *testing.T) {
 	})
 	t.Run("a snapshot after the last entry", func(t *testing.T) {
 		fsys, _ := build(t, payload(4))
-		s := statemachine.Snapshot{LSN: 6, Data: []byte("state 6")}
+		s := logentry.Snapshot{LSN: 6, Data: []byte("state 6")}
 		if err := writeFile(fsys, dir+"/"+snapshotName, append(encodeSnapshotHeader(s), s.Data...)); err != nil {
 			t.Fatal(err)
 		}
@@ -449,7 +449,7 @@ func TestOpenRefusesAnotherFormatVersion(t *testing.T) {
 			fsys := vfs.NewMem()
 			l := mustOpen(t, fsys, Options{})
 			appendCommitted(t, l, payload(1))
-			if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 1}); err != nil {
+			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 1}); err != nil {
 				t.Fatal(err)
 			}
 			mustClose(t, l)
@@ -604,14 +604,14 @@ func TestSaveSnapshotWriteFailures(t *testing.T) {
 			l := mustOpen(t, &hookFS{FS: mem, hook: f.hook}, Options{})
 			appendCommitted(t, l, payloads(1, 3)...)
 			f.arm(op, isSnapshot)
-			if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 2, Data: []byte("state 2")}); !errors.Is(err, loglayer.ErrWriteFailed) {
+			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 2, Data: []byte("state 2")}); !errors.Is(err, loglayer.ErrWriteFailed) {
 				t.Fatalf("SaveSnapshot = %v, want an error of a failed write", err)
 			}
 			f.disarm()
 			appendCommitted(t, l, payload(4))
 			checkCollected(t, collect(t, l), 0, nil, payloads(1, 4))
 			// A second try writes the snapshot.
-			if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 2, Data: []byte("state 2")}); err != nil {
+			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 2, Data: []byte("state 2")}); err != nil {
 				t.Fatalf("SaveSnapshot after the failure: %v", err)
 			}
 			mustClose(t, l)
@@ -628,7 +628,7 @@ func TestReadFailures(t *testing.T) {
 		mem := vfs.NewMem()
 		l := mustOpen(t, mem, Options{})
 		appendCommitted(t, l, payloads(1, 3)...)
-		if err := l.SaveSnapshot(statemachine.Snapshot{LSN: 1}); err != nil {
+		if err := l.SaveSnapshot(logentry.Snapshot{LSN: 1}); err != nil {
 			t.Fatal(err)
 		}
 		mustClose(t, l)

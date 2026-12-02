@@ -57,6 +57,7 @@ import (
 	"strconv"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
@@ -130,14 +131,14 @@ func NewSeed() Seed { return Seed(rand.Uint64()) }
 // Commit is one committed entry, as the Log Layer passed it to a State
 // Machine.
 type Commit struct {
-	LSN  statemachine.LSN
+	LSN  logentry.LSN
 	Data []byte
 }
 
 // State is a state of the State Machine, as its digest shows it.
 type State struct {
 	// LSN is the LSN of the last entry in the state.
-	LSN statemachine.LSN
+	LSN logentry.LSN
 	// Digest is the state digest.
 	Digest statemachine.Digest
 }

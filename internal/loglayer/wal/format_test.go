@@ -8,13 +8,13 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // buildSegment returns the data of a segment whose first entry has the LSN
 // first, with one frame for each group.
-func buildSegment(first statemachine.LSN, groups ...[][]byte) []byte {
+func buildSegment(first logentry.LSN, groups ...[][]byte) []byte {
 	data := encodeSegmentHeader(first)
 	lsn := first
 	for _, g := range groups {
@@ -24,7 +24,7 @@ func buildSegment(first statemachine.LSN, groups ...[][]byte) []byte {
 		}
 		sealFrame(buf, lsn, len(g))
 		data = append(data, buf...)
-		lsn += statemachine.LSN(len(g))
+		lsn += logentry.LSN(len(g))
 	}
 	return data
 }
@@ -68,7 +68,7 @@ func checkAlloc(t *testing.T, n int, decode func()) {
 // reencodeSegment encodes again what scanSegment accepted in data: the
 // header, and each whole frame. It reports false when the header or a frame
 // has an extension, which this build reads and does not write.
-func reencodeSegment(t *testing.T, data []byte, s scanned, first statemachine.LSN) ([]byte, bool) {
+func reencodeSegment(t *testing.T, data []byte, s scanned, first logentry.LSN) ([]byte, bool) {
 	t.Helper()
 	if s.start != segmentHeaderSize {
 		return nil, false
@@ -141,14 +141,14 @@ func FuzzScanSegment(f *testing.F) {
 // than with an error on any data, that the bytes that it accepts encode again
 // to the same bytes, and that it allocates no more than allocBound.
 func FuzzDecodeSnapshot(f *testing.F) {
-	snap := statemachine.Snapshot{LSN: 3, Data: []byte("state")}
+	snap := logentry.Snapshot{LSN: 3, Data: []byte("state")}
 	valid := append(encodeSnapshotHeader(snap), snap.Data...)
 	f.Add(valid)
 	f.Add(valid[:snapshotHeaderSize])
 	f.Add(valid[:10])
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		var s statemachine.Snapshot
+		var s logentry.Snapshot
 		var err error
 		checkAlloc(t, len(data), func() { s, err = decodeSnapshot(data) })
 		if err != nil {
@@ -198,7 +198,7 @@ func FuzzScanSegmentCutsATornTail(f *testing.F) {
 		if err != nil {
 			t.Fatalf("scanSegment of the segment cut at %d of %d bytes: %v", at, len(data), err)
 		}
-		if s.end != int64(end) || s.last != statemachine.LSN(want) {
+		if s.end != int64(end) || s.last != logentry.LSN(want) {
 			t.Fatalf("scanSegment of the segment cut at %d kept the frames up to %d with the last LSN %d, want up to %d with LSN %d", at, s.end, s.last, end, want)
 		}
 		if s.torn != (at != end) {

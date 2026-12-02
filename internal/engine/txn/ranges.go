@@ -3,7 +3,7 @@ package txn
 import (
 	"bytes"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // delRange records the delete of every key from lower up to upper: the keys
@@ -15,7 +15,7 @@ func (b *buffer) delRange(lower, upper []byte) {
 		b.size -= len(k) + len(b.writes[k].value)
 		delete(b.writes, k)
 	}
-	b.ranges = append(b.ranges, statemachine.TableDeleteRange{Lower: lower, Upper: upper})
+	b.ranges = append(b.ranges, logentry.TableDeleteRange{Lower: lower, Upper: upper})
 }
 
 // dropped reports whether key is in a range that the transaction deleted.

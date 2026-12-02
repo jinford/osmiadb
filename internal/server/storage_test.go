@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -33,9 +34,9 @@ func TestStorageCloseWritesOutTheEntriesThatWait(t *testing.T) {
 	}
 	const n = 50
 	for i := range n {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{
+		data, err := logentry.EncodeEntry(logentry.Entry{
 			LeaderTime: time.Unix(int64(i), 0),
-			Effects:    []statemachine.Effect{statemachine.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: []byte("v")}},
+			Mutations:  []logentry.Mutation{logentry.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: []byte("v")}},
 		})
 		if err != nil {
 			t.Fatalf("encode entry %d: %v", i, err)
@@ -180,11 +181,11 @@ func testHalter() (*halt.Halter, *bytes.Buffer, *[]int) {
 // with one put and the leader time i, and waits for their commit.
 func appendCommitted(t *testing.T, s *storage, from, to int) {
 	t.Helper()
-	var last statemachine.LSN
+	var last logentry.LSN
 	for i := from; i < to; i++ {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{
+		data, err := logentry.EncodeEntry(logentry.Entry{
 			LeaderTime: time.Unix(int64(i), 0),
-			Effects:    []statemachine.Effect{statemachine.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: []byte("v")}},
+			Mutations:  []logentry.Mutation{logentry.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: []byte("v")}},
 		})
 		if err != nil {
 			t.Fatalf("encode entry %d: %v", i, err)
@@ -256,9 +257,9 @@ func sizedEntries(t *testing.T, n int) ([][]byte, int64) {
 	t.Helper()
 	out := make([][]byte, n)
 	for i := range n {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{
+		data, err := logentry.EncodeEntry(logentry.Entry{
 			LeaderTime: time.Unix(int64(1_700_000_000+i), 0),
-			Effects:    []statemachine.Effect{statemachine.TablePut{Key: fmt.Appendf(nil, "k%03d", i), Value: bytes.Repeat([]byte("v"), 100)}},
+			Mutations:  []logentry.Mutation{logentry.TablePut{Key: fmt.Appendf(nil, "k%03d", i), Value: bytes.Repeat([]byte("v"), 100)}},
 		})
 		if err != nil {
 			t.Fatalf("encode entry %d: %v", i, err)
@@ -290,13 +291,13 @@ func applyEach(t *testing.T, s *storage, entries [][]byte) {
 
 // walFiles returns the first LSN of each segment in the WAL directory dir,
 // and whether dir holds the snapshot file.
-func walFiles(t *testing.T, dir string) ([]statemachine.LSN, bool) {
+func walFiles(t *testing.T, dir string) ([]logentry.LSN, bool) {
 	t.Helper()
 	names, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("list the WAL directory: %v", err)
 	}
-	var firsts []statemachine.LSN
+	var firsts []logentry.LSN
 	snapshot := false
 	for _, e := range names {
 		if e.Name() == "snapshot" {
@@ -307,7 +308,7 @@ func walFiles(t *testing.T, dir string) ([]statemachine.LSN, bool) {
 			if err != nil {
 				t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
 			}
-			firsts = append(firsts, statemachine.LSN(n))
+			firsts = append(firsts, logentry.LSN(n))
 		}
 	}
 	return firsts, snapshot
@@ -381,7 +382,7 @@ func digestOf(t *testing.T, entries [][]byte) statemachine.Digest {
 		t.Fatalf("open a state machine in memory: %v", err)
 	}
 	for i, data := range entries {
-		if err := m.Apply(statemachine.LSN(i+1), data); err != nil {
+		if err := m.Apply(logentry.LSN(i+1), data); err != nil {
 			t.Fatalf("apply the entry at LSN %d: %v", i+1, err)
 		}
 	}

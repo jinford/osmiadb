@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
@@ -71,7 +72,7 @@ type storage struct {
 	// LSN of the checkpoint of the State Machine at open, of the snapshot
 	// of the Log Layer that Run restored, or of the last snapshot that the
 	// storage saved in the Log Layer.
-	saved statemachine.LSN
+	saved logentry.LSN
 	// unsaved is the sum of the sizes of the entries that the State Machine
 	// applied after the last checkpoint that the storage made, or after
 	// open. The metric of the checkpoint reads it at any time.
@@ -184,9 +185,9 @@ func startStorage(l loglayer.Log, m *statemachine.Machine, durable bool, amount 
 // process.
 type applier struct{ s *storage }
 
-func (a applier) AppliedLSN() statemachine.LSN { return a.s.machine.AppliedLSN() }
+func (a applier) AppliedLSN() logentry.LSN { return a.s.machine.AppliedLSN() }
 
-func (a applier) Restore(snap statemachine.Snapshot) error {
+func (a applier) Restore(snap logentry.Snapshot) error {
 	if err := a.s.machine.Restore(snap); err != nil {
 		return err
 	}
@@ -195,7 +196,7 @@ func (a applier) Restore(snap statemachine.Snapshot) error {
 	return nil
 }
 
-func (a applier) Apply(lsn statemachine.LSN, data []byte) error {
+func (a applier) Apply(lsn logentry.LSN, data []byte) error {
 	if err := a.s.machine.Apply(lsn, data); err != nil {
 		return err
 	}
@@ -286,17 +287,17 @@ func (s *storage) applyCommitted() error {
 // Machine has applied the entries up to target.
 type untilApplied struct {
 	applier
-	target statemachine.LSN
+	target logentry.LSN
 	done   func()
 }
 
-func (u *untilApplied) Restore(snap statemachine.Snapshot) error {
+func (u *untilApplied) Restore(snap logentry.Snapshot) error {
 	err := u.applier.Restore(snap)
 	u.check()
 	return err
 }
 
-func (u *untilApplied) Apply(lsn statemachine.LSN, data []byte) error {
+func (u *untilApplied) Apply(lsn logentry.LSN, data []byte) error {
 	err := u.applier.Apply(lsn, data)
 	u.check()
 	return err

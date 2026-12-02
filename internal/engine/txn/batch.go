@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -78,7 +78,7 @@ type batchRun struct {
 	took time.Duration
 	// seen is the LSN of the last entry when the last run conflicted. The
 	// next run reads the state at seen or after it.
-	seen statemachine.LSN
+	seen logentry.LSN
 }
 
 // runConcurrent runs the batch b on the last committed state, at the same

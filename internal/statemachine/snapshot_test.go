@@ -5,12 +5,13 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // snapshot returns the snapshot of m.
-func snapshot(t *testing.T, m *statemachine.Machine) statemachine.Snapshot {
+func snapshot(t *testing.T, m *statemachine.Machine) logentry.Snapshot {
 	t.Helper()
 	s, err := m.Snapshot()
 	if err != nil {
@@ -20,7 +21,7 @@ func snapshot(t *testing.T, m *statemachine.Machine) statemachine.Snapshot {
 }
 
 // restore restores s into m, and fails the test on an error.
-func restore(t *testing.T, m *statemachine.Machine, s statemachine.Snapshot) {
+func restore(t *testing.T, m *statemachine.Machine, s logentry.Snapshot) {
 	t.Helper()
 	if err := m.Restore(s); err != nil {
 		t.Fatalf("Restore at LSN %d: %v", s.LSN, err)
@@ -36,11 +37,11 @@ func TestRestoreBuildsTheStateOfTheSnapshot(t *testing.T) {
 	for k := range len(history) + 1 {
 		m := build(t, history[:k]...)
 		s := snapshot(t, m)
-		if s.LSN != statemachine.LSN(k) {
+		if s.LSN != logentry.LSN(k) {
 			t.Fatalf("the snapshot after %d entries is at LSN %d", k, s.LSN)
 		}
 		other := build(t,
-			entry{at: t0, effects: []statemachine.Effect{put("a", "other"), put("z", "other"), emit(1, 0, "o0", "o1", "o2"), emit(7, 0, "o")}},
+			entry{at: t0, mutations: []logentry.Mutation{put("a", "other"), put("z", "other"), emit(1, 0, "o0", "o1", "o2"), emit(7, 0, "o")}},
 			entry{at: t0.Add(time.Hour)},
 		)
 		restore(t, other, s)
@@ -80,28 +81,28 @@ func TestSnapshotDoesNotChangeTheState(t *testing.T) {
 // next entry.
 func TestRestoreRefusesDataThatIsNotASnapshot(t *testing.T) {
 	cases := []struct {
-		name    string
-		effects []statemachine.Effect
-		data    []byte
+		name      string
+		mutations []logentry.Mutation
+		data      []byte
 	}{
 		{name: "data that is not an entry", data: []byte{0xff}},
-		{name: "a delete", effects: []statemachine.Effect{put("a", "1"), del("b")}},
-		{name: "a key before the key before it", effects: []statemachine.Effect{put("b", "1"), put("a", "1")}},
-		{name: "a key twice", effects: []statemachine.Effect{put("a", "1"), put("a", "2")}},
-		{name: "an append after position 0", effects: []statemachine.Effect{emit(1, 1, "x")}},
-		{name: "an append with no event", effects: []statemachine.Effect{emit(1, 0)}},
-		{name: "a stream before the stream before it", effects: []statemachine.Effect{emit(2, 0, "x"), emit(1, 0, "y")}},
-		{name: "a stream twice", effects: []statemachine.Effect{emit(1, 0, "x"), emit(1, 0, "y")}},
+		{name: "a delete", mutations: []logentry.Mutation{put("a", "1"), del("b")}},
+		{name: "a key before the key before it", mutations: []logentry.Mutation{put("b", "1"), put("a", "1")}},
+		{name: "a key twice", mutations: []logentry.Mutation{put("a", "1"), put("a", "2")}},
+		{name: "an append after position 0", mutations: []logentry.Mutation{emit(1, 1, "x")}},
+		{name: "an append with no event", mutations: []logentry.Mutation{emit(1, 0)}},
+		{name: "a stream before the stream before it", mutations: []logentry.Mutation{emit(2, 0, "x"), emit(1, 0, "y")}},
+		{name: "a stream twice", mutations: []logentry.Mutation{emit(1, 0, "x"), emit(1, 0, "y")}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			data := c.data
 			if data == nil {
-				data = mustEncode(t, statemachine.Entry{LeaderTime: t0, Effects: c.effects})
+				data = mustEncode(t, logentry.Entry{LeaderTime: t0, Mutations: c.mutations})
 			}
 			m := build(t, history[:2]...)
 			want := digest(t, m)
-			if err := m.Restore(statemachine.Snapshot{LSN: 5, Data: data}); err == nil {
+			if err := m.Restore(logentry.Snapshot{LSN: 5, Data: data}); err == nil {
 				t.Fatal("Restore succeeded, want an error")
 			}
 			if got := digest(t, m); got != want || m.AppliedLSN() != 2 {
@@ -122,7 +123,7 @@ func TestRestoredStateIsDurable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	applyAll(t, m, entry{at: t0, effects: []statemachine.Effect{put("gone", "1"), emit(9, 0, "gone")}})
+	applyAll(t, m, entry{at: t0, mutations: []logentry.Mutation{put("gone", "1"), emit(9, 0, "gone")}})
 	restore(t, m, s)
 	if err := m.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -172,7 +173,7 @@ func TestSnapshotWaitsForTheWritesThatTheTableLayerHeld(t *testing.T) {
 			t.Fatalf("Snapshot at LSN %d succeeded on a table / state layer with the writes up to LSN %d, want an error", m.AppliedLSN(), len(history))
 		}
 		applyAll(t, m, history[i])
-		if got := appliedLSN(t, l.tables); got != statemachine.LSN(len(history)) {
+		if got := appliedLSN(t, l.tables); got != logentry.LSN(len(history)) {
 			t.Errorf("after LSN %d, the applied record names LSN %d, want LSN %d", m.AppliedLSN(), got, len(history))
 		}
 	}

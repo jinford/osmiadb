@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -90,16 +91,16 @@ func TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot(t *testing.T) 
 		t.Fatalf("EncodeIDCounter: %v", err)
 	}
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	for i, effects := range [][]statemachine.Effect{bootstrap, {
-		statemachine.TablePut{Key: DescriptorKey(tbl.ID), Value: descriptor},
-		statemachine.TablePut{Key: NameKey(PublicID, "accounts"), Value: name},
-		statemachine.TablePut{Key: IDCounterKey(), Value: counter},
+	for i, mutations := range [][]logentry.Mutation{bootstrap, {
+		logentry.TablePut{Key: DescriptorKey(tbl.ID), Value: descriptor},
+		logentry.TablePut{Key: NameKey(PublicID, "accounts"), Value: name},
+		logentry.TablePut{Key: IDCounterKey(), Value: counter},
 	}} {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: at, Effects: effects})
+		data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: at, Mutations: mutations})
 		if err != nil {
 			t.Fatalf("EncodeEntry: %v", err)
 		}
-		if err := m.Apply(statemachine.LSN(i+1), data); err != nil {
+		if err := m.Apply(logentry.LSN(i+1), data); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
 	}

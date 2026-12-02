@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -97,7 +98,7 @@ func TestOpenRefusesATableLayerBehindTheCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := EncodeEntry(Entry{LeaderTime: time.Unix(1, 0).UTC(), Effects: []Effect{TablePut{Key: []byte("a"), Value: []byte("1")}}})
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: time.Unix(1, 0).UTC(), Mutations: []logentry.Mutation{logentry.TablePut{Key: []byte("a"), Value: []byte("1")}}})
 	if err != nil {
 		t.Fatal(err)
 	}

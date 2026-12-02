@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/version"
 )
 
@@ -53,13 +53,13 @@ func checksum(parts ...[]byte) uint32 {
 
 // segmentName returns the name of the segment whose first entry has the LSN
 // first.
-func segmentName(first statemachine.LSN) string {
+func segmentName(first logentry.LSN) string {
 	return fmt.Sprintf("%0*d%s", lsnDigits, uint64(first), segmentSuffix)
 }
 
 // parseSegmentName returns the LSN in the name of a segment. It reports false
 // when name is not the name of a segment.
-func parseSegmentName(name string) (statemachine.LSN, bool) {
+func parseSegmentName(name string) (logentry.LSN, bool) {
 	digits, ok := strings.CutSuffix(name, segmentSuffix)
 	if !ok || len(digits) != lsnDigits {
 		return 0, false
@@ -68,7 +68,7 @@ func parseSegmentName(name string) (statemachine.LSN, bool) {
 	if err != nil || n == 0 {
 		return 0, false
 	}
-	return statemachine.LSN(n), true
+	return logentry.LSN(n), true
 }
 
 // A segment starts with this header:
@@ -87,7 +87,7 @@ var segmentMagic = [8]byte{'O', 'S', 'M', 'I', 'A', 'W', 'A', 'L'}
 
 // encodeSegmentHeader returns the header of a segment whose first entry has
 // the LSN first.
-func encodeSegmentHeader(first statemachine.LSN) []byte {
+func encodeSegmentHeader(first logentry.LSN) []byte {
 	b := make([]byte, segmentHeaderSize)
 	copy(b, segmentMagic[:])
 	binary.LittleEndian.PutUint64(b[8:], formatVersion)
@@ -110,7 +110,7 @@ func (e *errFormatVersion) Error() string {
 // decodeSegmentHeader checks the header at the start of the data of a
 // segment, and returns the size of the header with its extension. first is
 // the LSN in the name of the segment.
-func decodeSegmentHeader(data []byte, first statemachine.LSN) (int64, error) {
+func decodeSegmentHeader(data []byte, first logentry.LSN) (int64, error) {
 	if len(data) < segmentHeaderSize {
 		return 0, fmt.Errorf("the segment has %d bytes, fewer than the %d bytes of its header", len(data), segmentHeaderSize)
 	}
@@ -128,7 +128,7 @@ func decodeSegmentHeader(data []byte, first statemachine.LSN) (int64, error) {
 	if v := binary.LittleEndian.Uint64(data[8:]); v != formatVersion {
 		return 0, &errFormatVersion{file: "the segment", version: v}
 	}
-	if got := statemachine.LSN(binary.LittleEndian.Uint64(data[16:])); got != first {
+	if got := logentry.LSN(binary.LittleEndian.Uint64(data[16:])); got != first {
 		return 0, fmt.Errorf("the header of the segment says that its first LSN is %d, and its name says %d", got, first)
 	}
 	return size, nil
@@ -155,7 +155,7 @@ const (
 type frameHeader struct {
 	ext     uint32
 	payload uint32
-	first   statemachine.LSN
+	first   logentry.LSN
 	count   uint32
 	dataCRC uint32
 }
@@ -166,8 +166,8 @@ func (h frameHeader) size() int64 {
 }
 
 // last returns the LSN of the last entry of the frame.
-func (h frameHeader) last() statemachine.LSN {
-	return h.first + statemachine.LSN(h.count) - 1
+func (h frameHeader) last() logentry.LSN {
+	return h.first + logentry.LSN(h.count) - 1
 }
 
 // decodeFrameHeader decodes the fixed part of the header at the start of b.
@@ -181,7 +181,7 @@ func decodeFrameHeader(b []byte) (frameHeader, error) {
 	h := frameHeader{
 		ext:     binary.LittleEndian.Uint32(b[0:]),
 		payload: binary.LittleEndian.Uint32(b[4:]),
-		first:   statemachine.LSN(binary.LittleEndian.Uint64(b[8:])),
+		first:   logentry.LSN(binary.LittleEndian.Uint64(b[8:])),
 		count:   binary.LittleEndian.Uint32(b[16:]),
 		dataCRC: binary.LittleEndian.Uint32(b[20:]),
 	}
@@ -199,7 +199,7 @@ func decodeFrameHeader(b []byte) (frameHeader, error) {
 // part of the header of the frame, and fails when that part is not whole or
 // its checksum does not match. A tool that sees the write of a frame learns
 // from it how many entries one sync makes durable.
-func FrameEntries(b []byte) (first statemachine.LSN, count int, err error) {
+func FrameEntries(b []byte) (first logentry.LSN, count int, err error) {
 	h, err := decodeFrameHeader(b)
 	if err != nil {
 		return 0, 0, err
@@ -256,7 +256,7 @@ func appendEntry(buf, data []byte) []byte {
 
 // sealFrame fills the header of the frame in buf. buf starts with
 // frameHeaderSize bytes for the header, and the payload follows them.
-func sealFrame(buf []byte, first statemachine.LSN, count int) {
+func sealFrame(buf []byte, first logentry.LSN, count int) {
 	payload := buf[frameHeaderSize:]
 	binary.LittleEndian.PutUint32(buf[0:], 0)
 	binary.LittleEndian.PutUint32(buf[4:], uint32(len(payload)))
@@ -274,7 +274,7 @@ type scanned struct {
 	end int64
 	// last is the LSN of the last entry, or the first LSN minus 1 when the
 	// segment has no frame.
-	last statemachine.LSN
+	last logentry.LSN
 	// torn reports that bytes after end are the torn tail of a crash.
 	torn bool
 }
@@ -283,7 +283,7 @@ type scanned struct {
 // Each frame must be whole, and must start at the LSN after the frame before
 // it. isLast reports that the segment is the last one. Only the last segment
 // can end in a torn tail. Any other data that fails a check is corrupted.
-func scanSegment(data []byte, first statemachine.LSN, isLast bool) (scanned, error) {
+func scanSegment(data []byte, first logentry.LSN, isLast bool) (scanned, error) {
 	start, err := decodeSegmentHeader(data, first)
 	if err != nil {
 		var ev *errFormatVersion
@@ -385,7 +385,7 @@ const snapshotHeaderSize = 44
 var snapshotMagic = [8]byte{'O', 'S', 'M', 'I', 'A', 'S', 'N', 'P'}
 
 // encodeSnapshotHeader returns the header of the snapshot file of s.
-func encodeSnapshotHeader(s statemachine.Snapshot) []byte {
+func encodeSnapshotHeader(s logentry.Snapshot) []byte {
 	b := make([]byte, snapshotHeaderSize)
 	copy(b, snapshotMagic[:])
 	binary.LittleEndian.PutUint64(b[8:], formatVersion)
@@ -399,31 +399,31 @@ func encodeSnapshotHeader(s statemachine.Snapshot) []byte {
 
 // decodeSnapshot checks the data of a snapshot file, and returns the
 // snapshot. The data of the snapshot shares the memory of data.
-func decodeSnapshot(data []byte) (statemachine.Snapshot, error) {
+func decodeSnapshot(data []byte) (logentry.Snapshot, error) {
 	if len(data) < snapshotHeaderSize {
-		return statemachine.Snapshot{}, corrupted(fmt.Errorf("the snapshot file has %d bytes, fewer than the %d bytes of its header", len(data), snapshotHeaderSize))
+		return logentry.Snapshot{}, corrupted(fmt.Errorf("the snapshot file has %d bytes, fewer than the %d bytes of its header", len(data), snapshotHeaderSize))
 	}
 	if !bytes.Equal(data[:8], snapshotMagic[:]) {
-		return statemachine.Snapshot{}, corrupted(errors.New("the snapshot file does not start with the magic bytes of a snapshot"))
+		return logentry.Snapshot{}, corrupted(errors.New("the snapshot file does not start with the magic bytes of a snapshot"))
 	}
 	if checksum(data[:40]) != binary.LittleEndian.Uint32(data[40:]) {
-		return statemachine.Snapshot{}, corrupted(errors.New("the checksum of the snapshot header does not match"))
+		return logentry.Snapshot{}, corrupted(errors.New("the checksum of the snapshot header does not match"))
 	}
 	if v := binary.LittleEndian.Uint64(data[8:]); v != formatVersion {
-		return statemachine.Snapshot{}, &errFormatVersion{file: "the snapshot file", version: v}
+		return logentry.Snapshot{}, &errFormatVersion{file: "the snapshot file", version: v}
 	}
-	lsn := statemachine.LSN(binary.LittleEndian.Uint64(data[16:]))
+	lsn := logentry.LSN(binary.LittleEndian.Uint64(data[16:]))
 	size := binary.LittleEndian.Uint64(data[24:])
 	ext := uint64(binary.LittleEndian.Uint32(data[32:]))
 	if uint64(len(data)-snapshotHeaderSize) != ext+size {
-		return statemachine.Snapshot{}, corrupted(fmt.Errorf("the snapshot file has %d bytes after its header, and its header says %d", len(data)-snapshotHeaderSize, ext+size))
+		return logentry.Snapshot{}, corrupted(fmt.Errorf("the snapshot file has %d bytes after its header, and its header says %d", len(data)-snapshotHeaderSize, ext+size))
 	}
 	body := data[snapshotHeaderSize:]
 	if checksum(body) != binary.LittleEndian.Uint32(data[36:]) {
-		return statemachine.Snapshot{}, corrupted(errors.New("the checksum of the snapshot data does not match"))
+		return logentry.Snapshot{}, corrupted(errors.New("the checksum of the snapshot data does not match"))
 	}
 	if lsn == 0 {
-		return statemachine.Snapshot{}, corrupted(errors.New("the snapshot is at LSN 0"))
+		return logentry.Snapshot{}, corrupted(errors.New("the snapshot is at LSN 0"))
 	}
-	return statemachine.Snapshot{LSN: lsn, Data: body[ext:]}, nil
+	return logentry.Snapshot{LSN: lsn, Data: body[ext:]}, nil
 }

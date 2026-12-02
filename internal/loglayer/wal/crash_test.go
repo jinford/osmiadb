@@ -8,14 +8,14 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // savedSnapshot is a snapshot that SaveSnapshot saved, and the boundary of
 // the recording at which SaveSnapshot returned.
 type savedSnapshot struct {
-	statemachine.Snapshot
+	logentry.Snapshot
 	boundary int
 }
 
@@ -48,13 +48,13 @@ func TestRecoversFromACrashAtEveryBoundary(t *testing.T) {
 			mustAppend(t, l, payload(n))
 		}
 		for lsn := first; lsn <= n; lsn++ {
-			if err := l.WaitCommitted(t.Context(), statemachine.LSN(lsn)); err != nil {
+			if err := l.WaitCommitted(t.Context(), logentry.LSN(lsn)); err != nil {
 				t.Fatalf("WaitCommitted(%d): %v", lsn, err)
 			}
 			acked = append(acked, len(rec.Ops()))
 		}
 		if round == 5 || round == 10 {
-			s := statemachine.Snapshot{LSN: statemachine.LSN(n - 1), Data: fmt.Appendf(nil, "state at LSN %d", n-1)}
+			s := logentry.Snapshot{LSN: logentry.LSN(n - 1), Data: fmt.Appendf(nil, "state at LSN %d", n-1)}
 			if err := l.SaveSnapshot(s); err != nil {
 				t.Fatalf("SaveSnapshot: %v", err)
 			}
@@ -104,7 +104,7 @@ func TestRecoversFromACrashAtEveryBoundary(t *testing.T) {
 				mustHave = i + 1
 			}
 		}
-		var snap statemachine.LSN
+		var snap logentry.LSN
 		for _, s := range snaps {
 			if s.boundary <= b {
 				snap = s.LSN
@@ -154,7 +154,7 @@ func opBefore(ops []vfs.Op, b int) string {
 // The workload appended the entries up to LSN appended. The Log reported the
 // entries up to LSN mustHave as committed, and saved the snapshot at LSN snap,
 // before the crash.
-func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave int, snap statemachine.LSN, snaps []savedSnapshot) error {
+func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave int, snap logentry.LSN, snaps []savedSnapshot) error {
 	t.Helper()
 	rec := vfs.NewRecording(disk)
 	l, err := Open(rec, dir, opts)
@@ -177,7 +177,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave
 	if _, err := l.Append(t.Context(), afterCrash); err != nil {
 		return fmt.Errorf("Append after the crash: %w", err)
 	}
-	if err := l.WaitCommitted(t.Context(), statemachine.LSN(committed+1)); err != nil {
+	if err := l.WaitCommitted(t.Context(), logentry.LSN(committed+1)); err != nil {
 		return fmt.Errorf("WaitCommitted after the crash: %w", err)
 	}
 	if err := l.Close(); err != nil {
@@ -209,7 +209,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave
 
 // checkState checks that got is a snapshot that SaveSnapshot saved, at snap
 // or after it, and then the entries up to LSN committed with their data.
-func checkState(got collected, committed int, snap statemachine.LSN, snaps []savedSnapshot) error {
+func checkState(got collected, committed int, snap logentry.LSN, snaps []savedSnapshot) error {
 	if got.snapshot.LSN < snap {
 		return fmt.Errorf("the WAL passed the snapshot at LSN %d, want the snapshot at LSN %d or one after it", got.snapshot.LSN, snap)
 	}

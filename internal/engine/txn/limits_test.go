@@ -11,9 +11,9 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -124,7 +124,7 @@ func TestTheHistoryKeepsItsSizeWithinItsLimit(t *testing.T) {
 	reads := newReadIndex([]Read{pointRead(0, []byte("\x01z"))})
 	type state struct {
 		size           int64
-		floor, limited statemachine.LSN
+		floor, limited logentry.LSN
 		entries        int
 	}
 	check := func(what string, want state) {

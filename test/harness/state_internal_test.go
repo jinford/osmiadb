@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -115,14 +115,14 @@ func TestCheckTransactionsReportsAnEntryThatWritesANullInAColumnThatDoesNotAllow
 	commits = slices.Clone(commits)
 	t0 := tableOf(t, m, "t0")
 	a := commitOf(t, commits, 2)
-	commits[a] = editEntry(t, commits[a], func(effects []statemachine.Effect) []statemachine.Effect {
-		for i, eff := range effects {
-			if p, ok := eff.(statemachine.TablePut); ok && catalog.RowSpan(t0.ID).Contains(p.Key) {
-				effects[i] = statemachine.TablePut{Key: p.Key, Value: withNull(t, t0, p.Key, p.Value, "w")}
+	commits[a] = editEntry(t, commits[a], func(mutations []logentry.Mutation) []logentry.Mutation {
+		for i, eff := range mutations {
+			if p, ok := eff.(logentry.TablePut); ok && catalog.RowSpan(t0.ID).Contains(p.Key) {
+				mutations[i] = logentry.TablePut{Key: p.Key, Value: withNull(t, t0, p.Key, p.Value, "w")}
 				break
 			}
 		}
-		return effects
+		return mutations
 	})
 	vs, err := CheckTransactions(ops, commits)
 	if err != nil {

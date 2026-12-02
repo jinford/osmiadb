@@ -13,6 +13,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -85,10 +86,10 @@ func highestID(t *testing.T, state kv.Reader) catalog.ObjectID {
 }
 
 // lastEntry returns the last entry that the leaders of e appended.
-func lastEntry(t *testing.T, e *env) statemachine.Entry {
+func lastEntry(t *testing.T, e *env) logentry.Entry {
 	t.Helper()
 	n := len(e.log.entries)
-	entry, err := statemachine.DecodeEntry(statemachine.LSN(n), e.log.entries[n-1])
+	entry, err := logentry.DecodeEntry(logentry.LSN(n), e.log.entries[n-1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +124,13 @@ func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
 	}
 	batch(t, l, step("DROP TABLE t"))
 
-	var want []statemachine.Effect
+	var want []logentry.Mutation
 	for _, s := range catalog.TableSpans(id) {
-		want = append(want, statemachine.TableDeleteRange{Lower: s.Start, Upper: s.End})
+		want = append(want, logentry.TableDeleteRange{Lower: s.Start, Upper: s.End})
 	}
-	want = append(want, statemachine.TableDelete{Key: catalog.DescriptorKey(id)}, statemachine.TableDelete{Key: catalog.NameKey(catalog.PublicID, "t")})
-	if got := lastEntry(t, e).Effects; !reflect.DeepEqual(got, want) {
-		t.Errorf("the entry of DROP TABLE has the effects %v, want %v", got, want)
+	want = append(want, logentry.TableDelete{Key: catalog.DescriptorKey(id)}, logentry.TableDelete{Key: catalog.NameKey(catalog.PublicID, "t")})
+	if got := lastEntry(t, e).Mutations; !reflect.DeepEqual(got, want) {
+		t.Errorf("the entry of DROP TABLE has the mutations %v, want %v", got, want)
 	}
 	state := lastState(t, e)
 	for _, s := range catalog.TableSpans(id) {
@@ -154,8 +155,8 @@ func TestABatchThatDropsItsNewTableWritesNoRow(t *testing.T) {
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"), step("DROP TABLE t"))
 	id := before + 1
 	rows := catalog.RowSpan(id)
-	for _, eff := range lastEntry(t, e).Effects {
-		if p, ok := eff.(statemachine.TablePut); ok && rows.Contains(p.Key) {
+	for _, eff := range lastEntry(t, e).Mutations {
+		if p, ok := eff.(logentry.TablePut); ok && rows.Contains(p.Key) {
 			t.Errorf("the entry writes the row %x of the dropped table", p.Key)
 		}
 	}
@@ -250,9 +251,9 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, [][]byte{key(4)}) {
 		t.Errorf("Scan of the range after its delete = %x, %v; want only the row 4", got, err)
 	}
-	want := []statemachine.Effect{
-		statemachine.TableDeleteRange{Lower: rows.Start, Upper: rows.End},
-		statemachine.TablePut{Key: key(4), Value: []byte("after")},
+	want := []logentry.Mutation{
+		logentry.TableDeleteRange{Lower: rows.Start, Upper: rows.End},
+		logentry.TablePut{Key: key(4), Value: []byte("after")},
 	}
 	if got := tx.Writes(); !reflect.DeepEqual(got, want) {
 		t.Errorf("the writes of the transaction are %v, want %v", got, want)

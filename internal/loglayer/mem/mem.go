@@ -11,8 +11,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // Log is the Log Layer for --in-memory. It keeps every entry after the last
@@ -25,7 +25,7 @@ type Log struct {
 	closed  bool
 	running bool
 	// snapshot is the last snapshot. Its LSN is 0 when there is none.
-	snapshot statemachine.Snapshot
+	snapshot logentry.Snapshot
 	// entries holds the entries after the snapshot. entries[i] has the LSN
 	// snapshot.LSN + 1 + i. The Log never changes an entry after Append.
 	entries [][]byte
@@ -39,8 +39,8 @@ func New() *Log {
 }
 
 // last returns the LSN of the last entry. l.mu must be held.
-func (l *Log) last() statemachine.LSN {
-	return l.snapshot.LSN + statemachine.LSN(len(l.entries))
+func (l *Log) last() logentry.LSN {
+	return l.snapshot.LSN + logentry.LSN(len(l.entries))
 }
 
 // notify wakes the Run that waits for a change. l.mu must be held.
@@ -50,7 +50,7 @@ func (l *Log) notify() {
 }
 
 // Append receives the entry, and commits it at once.
-func (l *Log) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+func (l *Log) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("append an entry: %w", err)
 	}
@@ -66,7 +66,7 @@ func (l *Log) Append(ctx context.Context, data []byte) (statemachine.LSN, error)
 
 // WaitCommitted returns nil when Append gave lsn, because the Log commits
 // each entry when it receives it.
-func (l *Log) WaitCommitted(_ context.Context, lsn statemachine.LSN) error {
+func (l *Log) WaitCommitted(_ context.Context, lsn logentry.LSN) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -79,7 +79,7 @@ func (l *Log) WaitCommitted(_ context.Context, lsn statemachine.LSN) error {
 }
 
 // CommittedLSN returns the LSN of the last entry.
-func (l *Log) CommittedLSN() statemachine.LSN {
+func (l *Log) CommittedLSN() logentry.LSN {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.last()
@@ -149,7 +149,7 @@ func (l *Log) Run(ctx context.Context, sm loglayer.StateMachine) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			lsn := first + statemachine.LSN(i)
+			lsn := first + logentry.LSN(i)
 			if err := sm.Apply(lsn, data); err != nil {
 				return fmt.Errorf("pass the entry at LSN %d to the state machine: %w", lsn, err)
 			}
@@ -159,7 +159,7 @@ func (l *Log) Run(ctx context.Context, sm loglayer.StateMachine) error {
 }
 
 // SaveSnapshot keeps s, and drops the entries up to s.LSN.
-func (l *Log) SaveSnapshot(s statemachine.Snapshot) error {
+func (l *Log) SaveSnapshot(s logentry.Snapshot) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {
@@ -171,7 +171,7 @@ func (l *Log) SaveSnapshot(s statemachine.Snapshot) error {
 		return fmt.Errorf("save the snapshot at LSN %d: the last committed LSN is %d, and a snapshot cannot be after it", s.LSN, l.last())
 	}
 	l.entries = slices.Clone(l.entries[s.LSN-l.snapshot.LSN:])
-	l.snapshot = statemachine.Snapshot{LSN: s.LSN, Data: bytes.Clone(s.Data)}
+	l.snapshot = logentry.Snapshot{LSN: s.LSN, Data: bytes.Clone(s.Data)}
 	l.notify()
 	return nil
 }
@@ -185,7 +185,7 @@ func (l *Log) Close() error {
 	}
 	l.closed = true
 	l.entries = nil
-	l.snapshot = statemachine.Snapshot{}
+	l.snapshot = logentry.Snapshot{}
 	l.notify()
 	return nil
 }

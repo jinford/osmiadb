@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -55,7 +55,7 @@ func mustClose(t *testing.T, l *Log) {
 	}
 }
 
-func mustAppend(t *testing.T, l *Log, data []byte) statemachine.LSN {
+func mustAppend(t *testing.T, l *Log, data []byte) logentry.LSN {
 	t.Helper()
 	lsn, err := l.Append(t.Context(), data)
 	if err != nil {
@@ -78,7 +78,7 @@ func appendCommitted(t *testing.T, l *Log, entries ...[]byte) {
 
 // segmentPath returns the path of the segment whose first entry has the LSN
 // first.
-func segmentPath(first statemachine.LSN) string {
+func segmentPath(first logentry.LSN) string {
 	return filepath.Join(dir, segmentName(first))
 }
 
@@ -188,7 +188,7 @@ func frameCounts(t *testing.T, fsys vfs.FS, path string) []int {
 type collected struct {
 	// snapshot is the snapshot that Run passed. Its LSN is 0 when Run passed
 	// none.
-	snapshot statemachine.Snapshot
+	snapshot logentry.Snapshot
 	// entries are the entries after the snapshot, in LSN order.
 	entries [][]byte
 }
@@ -197,24 +197,24 @@ type collected struct {
 type collector struct {
 	mu      sync.Mutex
 	got     collected
-	applied statemachine.LSN
+	applied logentry.LSN
 }
 
-func (c *collector) AppliedLSN() statemachine.LSN {
+func (c *collector) AppliedLSN() logentry.LSN {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.applied
 }
 
-func (c *collector) Restore(s statemachine.Snapshot) error {
+func (c *collector) Restore(s logentry.Snapshot) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.got = collected{snapshot: statemachine.Snapshot{LSN: s.LSN, Data: bytes.Clone(s.Data)}}
+	c.got = collected{snapshot: logentry.Snapshot{LSN: s.LSN, Data: bytes.Clone(s.Data)}}
 	c.applied = s.LSN
 	return nil
 }
 
-func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
+func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if lsn != c.applied+1 {
@@ -251,7 +251,7 @@ func tryCollect(t *testing.T, l *Log) (collected, error) {
 
 // checkCollected fails the test when got is not the snapshot at snap with
 // the data snapData, and then the entries.
-func checkCollected(t *testing.T, got collected, snap statemachine.LSN, snapData []byte, entries [][]byte) {
+func checkCollected(t *testing.T, got collected, snap logentry.LSN, snapData []byte, entries [][]byte) {
 	t.Helper()
 	if got.snapshot.LSN != snap || !bytes.Equal(got.snapshot.Data, snapData) {
 		t.Fatalf("the state machine got the snapshot at LSN %d with %q, want LSN %d with %q", got.snapshot.LSN, got.snapshot.Data, snap, snapData)

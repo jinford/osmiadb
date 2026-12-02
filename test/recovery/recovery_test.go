@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -37,13 +37,13 @@ func closeWAL(t testing.TB, l loglayer.Log) {
 
 // walSegments returns the first LSN of each segment of the WAL in the
 // directory "wal" on disk, in order.
-func walSegments(t testing.TB, disk vfs.FS) []statemachine.LSN {
+func walSegments(t testing.TB, disk vfs.FS) []logentry.LSN {
 	t.Helper()
 	names, err := disk.List("wal")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	var firsts []statemachine.LSN
+	var firsts []logentry.LSN
 	for _, name := range names {
 		digits, ok := strings.CutSuffix(name, ".wal")
 		if !ok {
@@ -53,7 +53,7 @@ func walSegments(t testing.TB, disk vfs.FS) []statemachine.LSN {
 		if err != nil {
 			t.Fatalf("the WAL segment %s has no LSN in its name: %v", name, err)
 		}
-		firsts = append(firsts, statemachine.LSN(n))
+		firsts = append(firsts, logentry.LSN(n))
 	}
 	return firsts
 }
@@ -126,7 +126,7 @@ func TestRecoversFromTheSnapshotAndTheWAL(t *testing.T) {
 		name string
 		dir  string
 		// from is the LSN that the Machine starts at after Open.
-		from statemachine.LSN
+		from logentry.LSN
 		// restores says that the Log Layer passes the snapshot.
 		restores bool
 	}{
@@ -142,9 +142,9 @@ func TestRecoversFromTheSnapshotAndTheWAL(t *testing.T) {
 			if m.AppliedLSN() != c.from {
 				t.Fatalf("Open started at LSN %d, want LSN %d", m.AppliedLSN(), c.from)
 			}
-			var wantRestored []statemachine.LSN
+			var wantRestored []logentry.LSN
 			if c.restores {
-				wantRestored = []statemachine.LSN{snapAt}
+				wantRestored = []logentry.LSN{snapAt}
 			}
 			if restored := runTo(t, l, m, last); !slices.Equal(restored, wantRestored) {
 				t.Errorf("the Machine restored the snapshots at the LSNs %v, want %v", restored, wantRestored)
