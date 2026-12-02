@@ -80,8 +80,9 @@ func invoice(tenant string, id, amount int64) *osmiav1.Row {
 }
 
 // A transaction with a tenant ID reads and writes only the rows of its
-// tenant in a table with TENANT BY: SELECT, UPDATE, and DELETE see no row of
-// another tenant, and the primary key is unique in each tenant. INSERT fills
+// tenant in a table with TENANT BY: SELECT, UPDATE, DELETE, and TRUNCATE
+// TABLE see no row of another tenant, and the primary key is unique in each
+// tenant. INSERT fills
 // the tenant column that it does not name with the tenant ID. A transaction
 // and a query without a tenant ID read and write the rows of every tenant,
 // and ORDER BY orders them over the tenants. Every transaction reads and
@@ -147,11 +148,16 @@ func TestATransactionWithATenantIDReadsAndWritesTheRowsOfItsTenant(t *testing.T)
 			cl.checkIn(t, "007", "SELECT * FROM members", members, nil, false)
 			cl.checkIn(t, "", "SELECT * FROM members", members, []*osmiav1.Row{values(int64Value(7), int64Value(1)), values(int64Value(-7), int64Value(1))}, false)
 
+			// TRUNCATE TABLE removes the rows of the tenant alone.
+			cl.batchIn(t, "b", sqlStep("TRUNCATE TABLE invoices"))
+			cl.checkIn(t, "", "SELECT * FROM invoices", invoicesColumns, []*osmiav1.Row{invoice("a", 2, 0), invoice("a", 3, 31)}, false)
+
 			// The rows stay apart after the server starts again.
 			if c.configuration == configSingleNode {
 				s = s.restart(t)
 				cl = newClient(t, s, c.entryPoint)
-				cl.checkIn(t, "b", "SELECT * FROM invoices", invoicesColumns, []*osmiav1.Row{invoice("b", 1, 0), invoice("b", 4, 40)}, false)
+				cl.checkIn(t, "a", "SELECT * FROM invoices", invoicesColumns, []*osmiav1.Row{invoice("a", 2, 0), invoice("a", 3, 31)}, false)
+				cl.checkIn(t, "b", "SELECT * FROM invoices", invoicesColumns, nil, false)
 			}
 		},
 	})
@@ -241,7 +247,7 @@ func TestTheTenantOfARequestFollowsTheRuleOfTenantIDs(t *testing.T) {
 
 // Two transactions with different tenant IDs do not conflict on a table with
 // TENANT BY: each reads and writes the keys of its tenant alone, also when it
-// scans the whole table. A transaction with no tenant ID that scans the
+// scans the whole table, or removes it with TRUNCATE TABLE. A transaction with no tenant ID that scans the
 // table reads the keys of every tenant, so it conflicts with a write of any
 // tenant. Transactions of one tenant conflict as other transactions do, and
 // so do transactions of different tenants on a table without TENANT BY. The
@@ -301,6 +307,12 @@ func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *test
 					conflict: true,
 					check:    wantSelect(1, 2, 3),
 				},
+				{
+					name:  "a scan of the tenant b, and a truncate of the tenant a",
+					a:     inTenant("b", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u VALUES (4)")),
+					b:     inTenant("a", sqlStep("TRUNCATE TABLE t")),
+					check: wantSelect(1, 2, 5, 7),
+				},
 			} {
 				got, res := heldBatch(t, cl, control, cc.a, func() {
 					if got := cl.executeTx(t, cc.b); got.code != 0 {
@@ -317,13 +329,12 @@ func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *test
 					t.Fatalf("%s: the metrics of BATCH_TX are %+v, want %+v", cc.name, got, want)
 				}
 			}
-			cl.checkIn(t, "a", "SELECT * FROM t", []*osmiav1.Column{{Name: "tenant_id", Type: "STRING"}, {Name: "id", Type: "INT64"}, {Name: "n", Type: "INT64"}},
+			cl.checkIn(t, "", "SELECT * FROM t", []*osmiav1.Column{{Name: "tenant_id", Type: "STRING"}, {Name: "id", Type: "INT64"}, {Name: "n", Type: "INT64"}},
 				[]*osmiav1.Row{
-					values(stringValue("a"), int64Value(1), int64Value(1)),
-					values(stringValue("a"), int64Value(5), int64Value(0)),
-					values(stringValue("a"), int64Value(10), int64Value(0)),
-					values(stringValue("a"), int64Value(20), int64Value(0)),
-					values(stringValue("a"), int64Value(30), int64Value(0)),
+					values(stringValue("b"), int64Value(1), int64Value(1)),
+					values(stringValue("b"), int64Value(2), int64Value(0)),
+					values(stringValue("b"), int64Value(5), int64Value(0)),
+					values(stringValue("b"), int64Value(7), int64Value(0)),
 				}, false)
 		},
 	})
