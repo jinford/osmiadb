@@ -16957,17 +16957,17 @@ text = '生きている値がない場合は、その値ファイルを、マニ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
-hash = '2d70dd275804'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteClearsTheTimeOfAValueFileWithEachValueLive']
-text = '確かめた値がすべて生きている場合は、ファイルを書かない。'
+hash = '0e37bd94c151'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRow8DissolvesASmallValueFileWithEachValueLive']
+text = '生きている値のバイト数が、分ける最小の量の半分に満たず、このステップが次のステップの決め方の 8 で選ばれた場合は、生きている値を、そのまま入った項目として、新しいデータファイルに書く。そのデータファイルを、レベル 0 の新しいランとして足す。値ファイルは、マニフェストから外す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
-hash = '0e37bd94c151'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRow8DissolvesASmallValueFileWithEachValueLive']
-text = '生きている値のバイト数が、分ける最小の量の半分に満たず、このステップが次のステップの決め方の 8 で選ばれた場合は、生きている値を、そのまま入った項目として、新しいデータファイルに書く。そのデータファイルを、レベル 0 の新しいランとして足す。値ファイルは、マニフェストから外す。'
+hash = '2d70dd275804'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteClearsTheTimeOfAValueFileWithEachValueLive']
+text = '確かめた値がすべて生きている場合は、ファイルを書かない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16984,6 +16984,14 @@ kind = 'list_item'
 hash = 'fbd6381552ee'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteClearsTheTimeOfAValueFileWithEachValueLive']
 text = 'どの場合も、マニフェストで、参照されている値のバイト数の見積もりを実際の量に直し、範囲の削除を受けた時刻を消す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'list_item'
+hash = '88443073b4a7'
+not_a_rule = 'reason'
+text = '理由：すべての値が生きていることを先に確かめると、すべての値が生きている小さな値ファイルは、ファイルを書かれず、見積もりも小さいまま残る。次のステップの決め方の 8 が、その値ファイルを何度でも選び続ける。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
