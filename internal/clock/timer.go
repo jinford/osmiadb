@@ -1,0 +1,43 @@
+package clock
+
+import "time"
+
+// Timer wakes a goroutine once a duration has passed on a clock. Its channel
+// gets one value, the time at which it fired. Stop stops a timer that did not
+// fire, so that its channel never gets a value, and reports whether it
+// stopped the timer.
+type Timer interface {
+	C() <-chan time.Time
+	Stop() bool
+}
+
+// Timers is a Clock that makes its own timers. A clock that moves only when a
+// test moves it is one: it fires each timer whose time it passes.
+type Timers interface {
+	Clock
+	NewTimer(d time.Duration) Timer
+}
+
+// NewTimer returns a Timer that fires once d has passed on c: the timer of c
+// when c is a Timers, and a timer of the operating system otherwise.
+//
+// A timer of the operating system measures d on the monotonic clock of the
+// operating system. It does not follow a clock that jumps, such as a Virtual
+// that a test advances, or the clock of the operating system that a test of
+// the test-only build stops and moves. So a goroutine that waits on it for a
+// time of such a clock can wake before that time or after it, and reads the
+// clock again when it wakes. In a bubble of testing/synctest, the timer of
+// the operating system runs on the virtual time of the bubble.
+func NewTimer(c Clock, d time.Duration) Timer {
+	if t, ok := c.(Timers); ok {
+		return t.NewTimer(d)
+	}
+	return osTimer{time.NewTimer(d)}
+}
+
+// osTimer is a timer of the operating system.
+type osTimer struct{ t *time.Timer }
+
+func (o osTimer) C() <-chan time.Time { return o.t.C }
+
+func (o osTimer) Stop() bool { return o.t.Stop() }

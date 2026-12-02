@@ -1,0 +1,674 @@
+package kv
+
+import (
+	"errors"
+	"fmt"
+	"math/bits"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/engine"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
+	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// EngineOptions are the options of OpenEngine.
+type EngineOptions struct {
+	// OnBroken is the function that the Store calls once when it breaks,
+	// with the error that broke it. The owner goroutine of the Store calls
+	// it with no lock of the Store or of the storage engine held, so it may
+	// call the Store, also Close. Close calls it when the Store breaks while
+	// Close runs. The Store does not call it for a failure while OpenEngine
+	// runs: OpenEngine returns that error. It can be nil.
+	OnBroken func(err error)
+	// Clock gives the time of the storage engine, and the timers on which
+	// the owner goroutine waits, through clock.NewTimer.
+	Clock clock.Clock
+	// Group gives the group of a key: the length of the prefix of the key
+	// that names its group. The storage engine puts the large values of one
+	// group into value files of that group alone. It returns the same
+	// length for the same key, from 0 to the length of the key.
+	Group func(key []byte) int
+
+	// fixed, when it is not nil, takes the place of the fixed values of
+	// the memory limit, for a test.
+	fixed *base.Fixed
+	// stepped makes the owner goroutine run steps only when a test asks
+	// for them, through step.
+	stepped bool
+}
+
+// EngineStore is a Store on the storage engine of this module. The package
+// documentation says how it differs from the Store on Pebble.
+type EngineStore struct {
+	e        *engine.Engine
+	dir      string
+	clock    clock.Clock
+	fixed    base.Fixed
+	onBroken func(err error)
+
+	// writeMu lets one Write at a time use ops, the operations of a batch
+	// for the storage engine.
+	writeMu sync.Mutex
+	ops     []memtable.Op
+
+	// wake gets a value when a Write froze a memtable or asked for a freeze,
+	// and at each Freeze and Flush. released gets a value at the Close of
+	// each View. Both hold one value at most, so that a send never waits.
+	wake, released chan struct{}
+	// broken is closed when the storage engine breaks, and err holds the
+	// error that broke it.
+	broken     chan struct{}
+	brokenOnce sync.Once
+	err        atomic.Pointer[error]
+	// reported is true after the Store called OnBroken.
+	reported atomic.Bool
+	// quit is closed by Close, and done when the owner goroutine returns.
+	quit, done chan struct{}
+	closed     atomic.Bool
+	// steps takes the steps that a test asks for, when the options ask for
+	// steps.
+	steps chan chan error
+
+	// stalled is the time in nanoseconds for which Writes waited for a
+	// flush, and stepBytes the bytes that the steps wrote, by their kinds.
+	stalled   atomic.Int64
+	stepBytes [stepKinds]atomic.Uint64
+}
+
+// The kinds of the steps, as the metric of the bytes that the steps write
+// names them.
+const (
+	kindFlush = iota
+	kindMergeLevel0
+	kindPushDown
+	kindRewriteData
+	kindRewriteValue
+	stepKinds
+)
+
+// StepKindNames are the names of the kinds of the steps in the label kind of
+// the metric of the bytes that the steps write, in the order of
+// EngineStats.StepBytes.
+var StepKindNames = [stepKinds]string{"flush", "level0_merge", "push_down", "data_file_rewrite", "value_file_rewrite"}
+
+// kindIndex returns the index of the kind k in StepKindNames, and false for
+// no step.
+func kindIndex(k engine.StepKind) (int, bool) {
+	switch k {
+	case engine.StepFlush:
+		return kindFlush, true
+	case engine.StepMergeLevel0:
+		return kindMergeLevel0, true
+	case engine.StepPushDown:
+		return kindPushDown, true
+	case engine.StepRewrite:
+		return kindRewriteData, true
+	case engine.StepRewriteValue:
+		return kindRewriteValue, true
+	case engine.StepNone:
+	}
+	return 0, false
+}
+
+var _ Store = (*EngineStore)(nil)
+
+// retryRoom is the time after which the owner goroutine reads the free space
+// of the disk again, when the disk had no room for the next step. A file
+// that leaves the disk of the Store wakes it at once, but another process
+// can free space with no such wake.
+const retryRoom = time.Second
+
+// OpenEngine opens the Store on the storage engine in the directory dir on
+// fsys, and makes the directory when it does not exist. The size of the
+// cache of blocks comes from the memory limit of the Go runtime. The Store
+// starts its owner goroutine, which ends at Close, and after the Store broke.
+// Only one Store can be open on a directory at a time.
+func OpenEngine(fsys vfs.FS, dir string, o EngineOptions) (*EngineStore, error) {
+	if o.Clock == nil || o.Group == nil {
+		return nil, fmt.Errorf("open the key-value store in %s: the options have no clock or no function for the groups of the keys", dir)
+	}
+	fixed := base.LoadFixed(debug.SetMemoryLimit(-1))
+	if o.fixed != nil {
+		fixed = *o.fixed
+	}
+	s := &EngineStore{
+		dir: dir, clock: o.Clock, fixed: fixed, onBroken: o.OnBroken,
+		wake: make(chan struct{}, 1), released: make(chan struct{}, 1),
+		broken: make(chan struct{}), quit: make(chan struct{}), done: make(chan struct{}),
+	}
+	if o.stepped {
+		s.steps = make(chan chan error)
+	}
+	e, err := engine.Open(engine.Options{
+		FS: fsys, Dir: dir, Fixed: fixed, Group: o.Group, Clock: o.Clock,
+		OnBroken: s.brokenBy,
+		Wake:     func() { signal(s.wake) },
+		OnStall:  s.stall,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open the key-value store in %s: %w", dir, err)
+	}
+	s.e = e
+	go s.run()
+	return s, nil
+}
+
+// signal puts a value in c, unless it holds one. It does not wait.
+func signal(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
+	}
+}
+
+// brokenBy is the function that the storage engine calls once, from the
+// goroutine that broke it, which can hold a lock of the storage engine. It
+// keeps the error and wakes the owner goroutine, which calls OnBroken. It
+// does not wait.
+func (s *EngineStore) brokenBy(err error) {
+	s.brokenOnce.Do(func() {
+		s.err.Store(&err)
+		close(s.broken)
+	})
+}
+
+// isBroken reports whether the storage engine broke.
+func (s *EngineStore) isBroken() bool {
+	select {
+	case <-s.broken:
+		return true
+	default:
+		return false
+	}
+}
+
+// report calls OnBroken with the error that broke the Store, once. The
+// caller holds no lock.
+func (s *EngineStore) report() {
+	if s.onBroken == nil || skipReport || !s.reported.CompareAndSwap(false, true) {
+		return
+	}
+	s.onBroken(*s.err.Load())
+}
+
+// stall is the function OnStall of the storage engine: it measures the
+// wait of a Write on the clock of the Store.
+func (s *EngineStore) stall() func() {
+	start := s.clock.Now()
+	return func() { s.stalled.Add(int64(s.clock.Now().Sub(start))) }
+}
+
+// run is the owner goroutine. It runs the steps one after another, and waits
+// between them, until Close or until the Store breaks. After a break, it
+// calls OnBroken, and returns.
+func (s *EngineStore) run() {
+	defer close(s.done)
+	for {
+		select {
+		case <-s.broken:
+			s.report()
+			return
+		case <-s.quit:
+			return
+		default:
+		}
+		if s.steps != nil {
+			s.serve()
+			continue
+		}
+		s.next()
+	}
+}
+
+// next runs the next step and the wait after it, or waits when there is no
+// step to run. A failure ends next: the storage engine broke, or it closed.
+func (s *EngineStore) next() {
+	p, err := s.e.Plan()
+	if err != nil {
+		s.waitEnd()
+		return
+	}
+	if p.Kind == engine.StepNone {
+		s.idle(p.Rewrite)
+		return
+	}
+	r, err := s.e.StepIfRoom()
+	switch {
+	case err != nil:
+		s.waitEnd()
+	case r.NoRoom:
+		s.noRoom()
+	case r.Ran():
+		if k, ok := kindIndex(r.Kind); ok {
+			s.stepBytes[k].Add(r.Written)
+		}
+		if r.Kind == engine.StepFlush && r.Full {
+			testport.Scene(sceneMemTableFlushed)
+		}
+		s.pace(r)
+	}
+}
+
+// waitEnd waits until the Store breaks or Close starts, after a call of the
+// storage engine failed. A failed call broke the storage engine, or found it
+// closed, so the wait is short.
+func (s *EngineStore) waitEnd() {
+	select {
+	case <-s.broken:
+	case <-s.quit:
+	}
+}
+
+// idle waits while there is no step: until a Write freezes a memtable or
+// asks for a freeze, a Freeze, a Flush, the Close of a View, or the time
+// rewrite of the engine, when it is not zero.
+func (s *EngineStore) idle(rewrite time.Time) {
+	var at <-chan time.Time
+	if !rewrite.IsZero() {
+		t := clock.NewTimer(s.clock, rewrite.Sub(s.clock.Now()))
+		defer t.Stop()
+		at = t.C()
+	}
+	select {
+	case <-s.wake:
+	case <-s.released:
+	case <-at:
+	case <-s.broken:
+	case <-s.quit:
+	}
+}
+
+// noRoom waits after the disk had no room for the next step: until a Write
+// freezes a memtable or asks for a freeze, a Freeze, a Flush, the Close of a
+// View, or retryRoom.
+func (s *EngineStore) noRoom() {
+	t := clock.NewTimer(s.clock, retryRoom)
+	defer t.Stop()
+	select {
+	case <-s.wake:
+	case <-s.released:
+	case <-t.C():
+	case <-s.broken:
+	case <-s.quit:
+	}
+}
+
+// pace waits after the step r for the bytes that r read and wrote divided
+// by the background speed, on the clock of the Store. It does not wait, or
+// stops the wait, when the next step is urgent: a frozen memtable waits for
+// its flush, or the row 2 or the row 3 of the order of the steps chose the
+// step. A Write that freezes a memtable, a Freeze, and a Flush wake it to
+// look at the next step again. It does not wait when there is no next step:
+// then the owner goroutine waits in idle.
+func (s *EngineStore) pace(r engine.Result) {
+	end := s.clock.Now().Add(paceOf(r.Read+r.Written, s.fixed.BackgroundSpeed))
+	for {
+		p, err := s.e.Plan()
+		if err != nil || p.Urgent || p.Kind == engine.StepNone {
+			return
+		}
+		left := end.Sub(s.clock.Now())
+		if left <= 0 {
+			return
+		}
+		t := clock.NewTimer(s.clock, left)
+		select {
+		case <-t.C():
+		case <-s.wake:
+		case <-s.broken:
+			t.Stop()
+			return
+		case <-s.quit:
+			t.Stop()
+			return
+		}
+		t.Stop()
+	}
+}
+
+// paceOf returns the time to wait after a step that read and wrote n bytes
+// at the speed in bytes for each second: n ÷ speed seconds, rounded down to
+// a nanosecond. A speed that is not positive waits for no time.
+func paceOf(n uint64, speed int64) time.Duration {
+	if speed <= 0 {
+		return 0
+	}
+	hi, lo := bits.Mul64(n, uint64(time.Second))
+	if hi >= uint64(speed) {
+		return time.Duration(1<<63 - 1)
+	}
+	q, _ := bits.Div64(hi, lo, uint64(speed))
+	return time.Duration(min(q, 1<<63-1))
+}
+
+// serve takes the steps that a test asks for, until Close or until the Store
+// breaks.
+func (s *EngineStore) serve() {
+	select {
+	case req := <-s.steps:
+		req <- s.runSteps()
+	case <-s.broken:
+	case <-s.quit:
+	}
+}
+
+// runSteps runs the steps of the storage engine until there is none, or
+// until a step made more batches durable. When there was no step, it
+// freezes the active memtable, so that the next step flushes it. So each
+// call makes the batches of one flush durable at most.
+func (s *EngineStore) runSteps() error {
+	before, err := s.e.DurableApplied()
+	if err != nil {
+		return err
+	}
+	for n := 0; ; n++ {
+		r, err := s.e.StepIfRoom()
+		if err != nil {
+			return err
+		}
+		if !r.Ran() {
+			if n == 0 {
+				return s.e.Freeze()
+			}
+			return nil
+		}
+		after, err := s.e.DurableApplied()
+		if err != nil {
+			return err
+		}
+		if string(before) != string(after) || (before == nil) != (after == nil) {
+			return nil
+		}
+	}
+}
+
+// step asks the owner goroutine to run steps, as runSteps says, and waits
+// for them. It returns the error that broke the Store, or ErrClosed after
+// Close.
+func (s *EngineStore) step() error {
+	req := make(chan error, 1)
+	select {
+	case s.steps <- req:
+	case <-s.done:
+		return s.check()
+	}
+	return s.storeErr(<-req)
+}
+
+// check returns the error that every method returns now, or nil.
+func (s *EngineStore) check() error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	if err := s.err.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+// storeErr returns ErrClosed after Close, in place of the error of a call of
+// the storage engine, which has its own error for a closed engine.
+func (s *EngineStore) storeErr(err error) error {
+	if err != nil && (s.closed.Load() || errors.Is(err, engine.ErrClosed)) {
+		return ErrClosed
+	}
+	return err
+}
+
+func (s *EngineStore) Get(key []byte) ([]byte, bool, error) {
+	if s.closed.Load() {
+		return nil, false, ErrClosed
+	}
+	v, ok, err := s.e.Get(key)
+	return v, ok, s.storeErr(err)
+}
+
+func (s *EngineStore) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	return s.storeErr(s.e.Scan(rangeOf(lower, upper), fn))
+}
+
+// rangeOf returns the range of the storage engine from lower up to upper. A
+// nil upper is after every key.
+func rangeOf(lower, upper []byte) base.Range {
+	r := base.Range{Lower: lower, Upper: base.NoUpper()}
+	if upper != nil {
+		r.Upper = base.UpperAt(upper)
+	}
+	return r
+}
+
+// Write gives the writes of b to the storage engine as one batch. It waits
+// while a memtable waits for its flush and the active memtable is full. A
+// Write that waits when the Store breaks returns the error that broke it.
+// The storage engine keeps the large values of b and its applied record, and
+// b never changes them.
+func (s *EngineStore) Write(b *Batch) error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	if len(b.ops) == 0 && b.applied == nil {
+		return s.check()
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	ops := s.ops[:0]
+	for i := range b.ops {
+		o := &b.ops[i]
+		switch o.kind {
+		case opSet:
+			ops = append(ops, memtable.Set(b.keyOf(o), b.valueOf(o)))
+		case opDelete:
+			ops = append(ops, memtable.Delete(b.keyOf(o)))
+		case opDeleteRange:
+			ops = append(ops, memtable.DeleteRange(rangeOf(b.keyOf(o), b.endOf(o))))
+		default:
+			return fmt.Errorf("write a batch to the key-value store in %s: the write %d of the batch has the kind %d, which is not a kind", s.dir, i, o.kind)
+		}
+	}
+	err := s.e.Write(ops, b.applied)
+	clear(ops)
+	s.ops = ops[:0]
+	return s.storeErr(err)
+}
+
+func (s *EngineStore) Applied() ([]byte, error) {
+	if s.closed.Load() {
+		return nil, ErrClosed
+	}
+	rec, err := s.e.Applied()
+	return rec, s.storeErr(err)
+}
+
+// DurableApplied returns the applied record of the durable state: the record
+// of the last batch that a flush made durable, or nil when there is none.
+func (s *EngineStore) DurableApplied() ([]byte, error) {
+	if s.closed.Load() {
+		return nil, ErrClosed
+	}
+	rec, err := s.e.DurableApplied()
+	return rec, s.storeErr(err)
+}
+
+// Freeze freezes the active memtable, so that the owner goroutine flushes
+// it, and does not wait for the flush. Flush is Freeze, and then a wait
+// until DurableApplied returns the applied record of each batch that a Write
+// made before.
+func (s *EngineStore) Freeze() error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	return s.storeErr(s.e.Freeze())
+}
+
+// Flush freezes the active memtable and waits until the owner goroutine
+// flushed it, so that each batch that a Write made before is durable. A
+// Flush that waits when the Store breaks returns the error that broke it.
+func (s *EngineStore) Flush() error {
+	if s.closed.Load() {
+		return ErrClosed
+	}
+	return s.storeErr(s.e.Flush())
+}
+
+// WaitingRanges returns the number of the data files and the value files
+// that hold the data of a deleted range, and wait for their rewrite. A
+// deleted range that holds a whole file takes it out of the state at the
+// flush, so only the files that keep other data wait. The number has no
+// limit of its own: it is at most the number of the files.
+func (s *EngineStore) WaitingRanges() int {
+	st, err := s.e.Stats()
+	if err != nil {
+		return 0
+	}
+	return st.DeletedFiles
+}
+
+func (s *EngineStore) View() (View, error) {
+	if s.closed.Load() {
+		return nil, ErrClosed
+	}
+	snap, err := s.e.View()
+	if err != nil {
+		return nil, s.storeErr(err)
+	}
+	return &engineView{s: s, snap: snap}, nil
+}
+
+// Close makes each batch durable, as Flush does, and closes the Store and
+// each View of it. It stops the owner goroutine first, and runs the flushes
+// itself. After the Store broke, it flushes nothing, and returns the error
+// that broke the Store. Then the owner goroutine ends after OnBroken
+// returns, so OnBroken may call Close.
+func (s *EngineStore) Close() error {
+	if s.closed.Swap(true) {
+		return ErrClosed
+	}
+	close(s.quit)
+	if !s.isBroken() {
+		<-s.done
+	}
+	err := s.e.Close()
+	if s.isBroken() {
+		s.report()
+		return *s.err.Load()
+	}
+	if errors.Is(err, engine.ErrClosed) {
+		return ErrClosed
+	}
+	if err != nil {
+		return fmt.Errorf("close the key-value store in %s: %w", s.dir, err)
+	}
+	return nil
+}
+
+// StepBytesMax returns the most bytes that a step of the storage engine may
+// write on its current levels. The threshold of the free space at which the
+// owner of the Store refuses writes holds this amount, so that each step can
+// start.
+func (s *EngineStore) StepBytesMax() int64 { return s.e.StepBytesMax() }
+
+// EngineStats are the numbers of the metrics of the Store.
+type EngineStats struct {
+	// WriteBufferBytes is the memory of the active memtable and of the
+	// memtable that waits for its flush, and WriteBufferRangeDeletions the
+	// number of the range deletions of the active memtable.
+	WriteBufferBytes          int64
+	WriteBufferRangeDeletions int64
+	// WriteStall is the time for which Writes waited for a flush, since the
+	// open.
+	WriteStall time.Duration
+	// Level0Runs is the number of the runs of level 0.
+	Level0Runs int
+	// MergePendingBytes is the sum of the bytes by which each level from 1
+	// to 5 is larger than its target.
+	MergePendingBytes uint64
+	// ExtraSlices is the number of the slices beyond one for each data file.
+	ExtraSlices int64
+	// ManifestBytes is the size of the manifest.
+	ManifestBytes int
+	// StepBytes are the bytes that the steps wrote since the open, by the
+	// kinds of StepKindNames.
+	StepBytes [stepKinds]uint64
+	// PinnedMemoryBytes is the memory of the memtables that only Views
+	// keep, and PinnedDiskBytes the bytes of the files that only Views keep.
+	PinnedMemoryBytes, PinnedDiskBytes int64
+	// CacheBytes is the memory of the cache of blocks, and OpenFiles the
+	// number of the open files.
+	CacheBytes int64
+	OpenFiles  int
+	// DeletedDataFiles is the number of the files that hold the data of a
+	// deleted range and wait for their rewrite, and DeletedDataOldestAge the
+	// age of the oldest such deletion, or 0 when there is none.
+	DeletedDataFiles     int
+	DeletedDataOldestAge time.Duration
+	// ValueGarbageBytes is the bytes of the values of the value files that
+	// no reference refers to, by the estimate of the manifest.
+	ValueGarbageBytes uint64
+	// DataFiles and ValueFiles are the numbers of the files of the state.
+	DataFiles, ValueFiles int
+}
+
+// Stats returns the numbers of the metrics of the Store. The age of the
+// oldest deletion is on the clock of the Store.
+func (s *EngineStore) Stats() (EngineStats, error) {
+	if s.closed.Load() {
+		return EngineStats{}, ErrClosed
+	}
+	st, err := s.e.Stats()
+	if err != nil {
+		return EngineStats{}, s.storeErr(err)
+	}
+	out := EngineStats{
+		WriteBufferBytes: st.MemtableBytes, WriteBufferRangeDeletions: st.RangeDeletions,
+		WriteStall: time.Duration(s.stalled.Load()), Level0Runs: st.Level0Runs,
+		MergePendingBytes: st.MergePendingBytes, ExtraSlices: st.ExtraSlices, ManifestBytes: st.ManifestBytes,
+		PinnedMemoryBytes: st.PinnedMemory, PinnedDiskBytes: st.PinnedDisk,
+		CacheBytes: st.CacheBytes, OpenFiles: st.OpenFiles,
+		DeletedDataFiles: st.DeletedFiles, ValueGarbageBytes: st.ValueGarbageBytes,
+		DataFiles: st.DataFiles, ValueFiles: st.ValueFiles,
+	}
+	for i := range out.StepBytes {
+		out.StepBytes[i] = s.stepBytes[i].Load()
+	}
+	if !st.DeletedOldest.IsZero() {
+		out.DeletedDataOldestAge = max(s.clock.Now().Sub(st.DeletedOldest), 0)
+	}
+	return out, nil
+}
+
+// engineView is a View on a snapshot of the storage engine.
+type engineView struct {
+	s    *EngineStore
+	snap *engine.Snapshot
+}
+
+func (v *engineView) Get(key []byte) ([]byte, bool, error) {
+	val, ok, err := v.snap.Get(key)
+	return val, ok, v.s.storeErr(err)
+}
+
+func (v *engineView) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	return v.s.storeErr(v.snap.Scan(rangeOf(lower, upper), fn))
+}
+
+func (v *engineView) Applied() ([]byte, error) {
+	rec, err := v.snap.Applied()
+	return rec, v.s.storeErr(err)
+}
+
+// Close releases the snapshot, which removes the files that only it kept,
+// and wakes the owner goroutine: the free space can let a step start.
+func (v *engineView) Close() error {
+	err := v.snap.Close()
+	signal(v.s.released)
+	return v.s.storeErr(err)
+}

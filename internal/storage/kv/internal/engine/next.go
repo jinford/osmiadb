@@ -9,38 +9,38 @@ import (
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 )
 
-// stepKind is the kind of a step.
-type stepKind int
+// StepKind is the kind of a step.
+type StepKind int
 
 const (
-	// stepNone is no step: no row of the order holds.
-	stepNone stepKind = iota
-	// stepFlush is the flush of the frozen memtable.
-	stepFlush
-	// stepPushDown is the push-down from a level to the next one.
-	stepPushDown
-	// stepMergeLevel0 is the merge of level 0 into the base level.
-	stepMergeLevel0
-	// stepRewrite is the rewrite of a data file.
-	stepRewrite
-	// stepRewriteValue is the rewrite of a value file.
-	stepRewriteValue
+	// StepNone is no step: no row of the order holds.
+	StepNone StepKind = iota
+	// StepFlush is the flush of the frozen memtable.
+	StepFlush
+	// StepPushDown is the push-down from a level to the next one.
+	StepPushDown
+	// StepMergeLevel0 is the merge of level 0 into the base level.
+	StepMergeLevel0
+	// StepRewrite is the rewrite of a data file.
+	StepRewrite
+	// StepRewriteValue is the rewrite of a value file.
+	StepRewriteValue
 )
 
 // String names the kind, for the messages of the tests.
-func (k stepKind) String() string {
+func (k StepKind) String() string {
 	switch k {
-	case stepNone:
+	case StepNone:
 		return "no step"
-	case stepFlush:
+	case StepFlush:
 		return "flush"
-	case stepPushDown:
+	case StepPushDown:
 		return "push-down"
-	case stepMergeLevel0:
+	case StepMergeLevel0:
 		return "merge of level 0"
-	case stepRewrite:
+	case StepRewrite:
 		return "rewrite"
-	case stepRewriteValue:
+	case StepRewriteValue:
 		return "rewrite of a value file"
 	}
 	return "unknown step"
@@ -51,7 +51,7 @@ func (k stepKind) String() string {
 // for the rewrite of a data file the data file, and for the rewrite of a
 // value file its ID.
 type step struct {
-	kind  stepKind
+	kind  StepKind
 	row   int
 	level int
 	file  base.FileName
@@ -109,7 +109,7 @@ func nextStep(s *manifest.State, frozen bool, now, floor time.Time, f *base.Fixe
 			return st
 		}
 	}
-	return step{kind: stepNone}
+	return step{kind: StepNone}
 }
 
 // flushRow is the row 1: a frozen memtable waits, and level 0 has fewer runs
@@ -118,7 +118,7 @@ func flushRow(in *stepInput) (step, bool) {
 	if !in.frozen || int64(len(in.state.Runs(0))) >= in.fixed.Level0RunsMax {
 		return step{}, false
 	}
-	return step{kind: stepFlush}, true
+	return step{kind: StepFlush}, true
 }
 
 // swapRows returns a copy of rows with the rows of the numbers a and b in
@@ -155,7 +155,7 @@ func slicesRow(in *stepInput) (step, bool) {
 	if c.extra <= in.fixed.ExtraSlicesMax {
 		return step{}, false
 	}
-	return step{kind: stepRewrite, file: c.file}, true
+	return step{kind: StepRewrite, file: c.file}, true
 }
 
 // fileSlicesRow is the row 6: a data file has more than DataFileSlicesMax
@@ -165,7 +165,7 @@ func fileSlicesRow(in *stepInput) (step, bool) {
 	if c.most <= in.fixed.DataFileSlicesMax {
 		return step{}, false
 	}
-	return step{kind: stepRewrite, file: c.file}, true
+	return step{kind: StepRewrite, file: c.file}, true
 }
 
 // rewriteRow is the row 7: a data file or a value file whose time of a
@@ -186,7 +186,7 @@ func valueRow(in *stepInput) (step, bool) {
 	split := uint64(max(in.fixed.ValueSplitMin, 0))
 	for _, f := range in.state.ValueFiles() {
 		if underHalf(f.ReferencedBytes, f.ValueBytes) || underHalf(f.ReferencedBytes, split) {
-			return step{kind: stepRewriteValue, value: f.ID}, true
+			return step{kind: StepRewriteValue, value: f.ID}, true
 		}
 	}
 	return step{}, false
@@ -225,7 +225,7 @@ func rewriteDue(in *stepInput, age time.Duration) (step, bool) {
 					continue
 				}
 				if !found || at.Before(oldest) || (at.Equal(oldest) && nameBefore(f.Name, best.file)) {
-					best, oldest, found = step{kind: stepRewrite, file: f.Name}, at, true
+					best, oldest, found = step{kind: StepRewrite, file: f.Name}, at, true
 				}
 			}
 		}
@@ -238,7 +238,7 @@ func rewriteDue(in *stepInput, age time.Duration) (step, bool) {
 			continue
 		}
 		if !found || at.Before(oldest) {
-			best, oldest, found = step{kind: stepRewriteValue, value: f.ID}, at, true
+			best, oldest, found = step{kind: StepRewriteValue, value: f.ID}, at, true
 		}
 	}
 	return best, found
@@ -300,7 +300,7 @@ func (in *stepInput) counts() *sliceCounts {
 func pushDownRow(in *stepInput) (step, bool) {
 	for level := manifest.NumLevels - 2; level >= 1; level-- {
 		if levelSize(in.state, level) > in.targets.size[level] {
-			return step{kind: stepPushDown, level: level}, true
+			return step{kind: StepPushDown, level: level}, true
 		}
 	}
 	return step{}, false
@@ -313,7 +313,7 @@ func mergeLevel0Row(in *stepInput) (step, bool) {
 	if n == 0 || n < in.fixed.Level0MergeRuns {
 		return step{}, false
 	}
-	return step{kind: stepMergeLevel0}, true
+	return step{kind: StepMergeLevel0}, true
 }
 
 // levelTargets are the targets of the levels, from the size of level 6.

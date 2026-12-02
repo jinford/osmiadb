@@ -32,8 +32,13 @@ var allowed = []entry{
 	},
 	{
 		binaries: brokenStores,
-		creator:  "github.com/osmiadb/osmia/internal/storage/kv",
-		reason:   "the call of Pebble that a broken key-value store started, an open or a flush, waits in the failed write of the disk until the process ends",
+		creator:  "github.com/osmiadb/osmia/internal/storage/kv.Open",
+		reason:   "the call of Pebble that a broken key-value store on Pebble started, an open, waits in the failed write of the disk until the process ends",
+	},
+	{
+		binaries: brokenStores,
+		creator:  "github.com/osmiadb/osmia/internal/storage/kv.(*pebbleStore)",
+		reason:   "the call of Pebble that a broken key-value store on Pebble started, a flush, waits in the failed write of the disk until the process ends",
 	},
 	{
 		binaries: []string{"github.com/osmiadb/osmia/internal/storage/kv"},

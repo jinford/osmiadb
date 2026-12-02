@@ -29,11 +29,38 @@
 // # Calls
 //
 // The engine starts no goroutine. The owner has one goroutine that calls
-// Step while Step reports that it ran a step. A step is the flush of the
-// frozen memtable, the rewrite of a data file, the merge of level 0, a
-// push-down, or the rewrite of a value file, in the order of the steps
-// below. Write, Freeze, and Flush call the function Wake of the owner, so
-// that it calls Step.
+// Step or StepIfRoom while they report that they ran a step. A step is the
+// flush of the frozen memtable, the rewrite of a data file, the merge of
+// level 0, a push-down, or the rewrite of a value file, in the order of the
+// steps below. Freeze and Flush call the function Wake of the owner, so that
+// it calls a step. A Write calls Wake only when it froze the active memtable
+// or asked for a freeze: a Write that does neither changes no step that the
+// order chooses, so it does not wake the owner.
+//
+// StepIfRoom chooses the next step, and runs it only when the free space of
+// the disk is at least the bytes that the step may write: the bytes of its
+// input, and OutputFileOverhead for each file that it may write. The input
+// of a flush is the memory of its memtable, of a merge the data files that
+// it rewrites, and of a rewrite its file. A step may write a new data file
+// at DataFileSizeTarget, before each slice of the destination in the range
+// of its input that is not an input, and before each data file of the level
+// after the destination that overlaps that range, and a new value file at
+// ValueFileSizeTarget and for each group of at least ValueSplitMin bytes.
+// Without room, StepIfRoom runs nothing and reports it, which is not a
+// failure. Its result gives the kind and the row of the step, the bytes
+// that it read and wrote, and whether a flush flushed a memtable that a
+// Write froze because it was full.
+//
+// Plan returns what the owner needs to wait between the steps: the kind of
+// the next step, whether it is urgent (a frozen memtable waits, or the row
+// 2 or the row 3 chose it), and the earliest time at which the row 7 holds
+// for a file. StepBytesMax returns the most bytes that a step may write on
+// the current levels: the largest of the bound of the merge of level 0,
+// with the target of the base level in place of BaseSize when the target is
+// larger, of the push-down of each data file, and of the rewrite of each
+// file. The threshold of the free space at which the owner refuses writes
+// holds it. Stats returns the numbers of the metrics, and OnStall tells the
+// owner when a Write starts and ends a wait for a flush.
 //
 // Write freezes the active memtable before the batch when the memtable is
 // full: when it uses MemtableSize or more, or holds MemtableRangeDeletionsMax
@@ -444,8 +471,11 @@
 // each key whose first item in the state is a value reference, the state
 // names the value file of the ID, the file holds the ordinal with the size
 // and the checksum of the reference, and the value reads whole and matches
-// its checksums. That check reads the files, also after a flush. A failed
-// check breaks the engine.
+// its checksums. That check reads the files, also after a flush. Then it
+// checks that the step wrote at most the bytes that it may write (SE-11),
+// and that a step that is not a flush may write at most the bound of its
+// kind that StepBytesMax takes on the state before it. A failed check breaks
+// the engine.
 //
 // # Files
 //

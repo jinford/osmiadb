@@ -286,7 +286,7 @@ func checkAboveTheBase(t *testing.T) error {
 		6: {{file(val("b", "6"))}},
 	})
 	var first error
-	if st := nextStep(e.current(), false, noTime, noTime, &e.fixed); st.kind != stepPushDown || st.level != 3 {
+	if st := nextStep(e.current(), false, noTime, noTime, &e.fixed); st.kind != StepPushDown || st.level != 3 {
 		first = fmt.Errorf("the first step is the %v of row %d, want the push-down from level 3", st.kind, st.row)
 	}
 	for {
@@ -449,7 +449,7 @@ func TestCloseRunsTheMergeThatAFlushWaitsFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustWrite(t, e, "d", set("d", "1"))
-	if st := nextStep(e.current(), true, noTime, noTime, &f); st.kind != stepMergeLevel0 {
+	if st := nextStep(e.current(), true, noTime, noTime, &f); st.kind != StepMergeLevel0 {
 		t.Fatalf("with a full level 0, the next step is the %v, want the merge of level 0", st.kind)
 	}
 	if err := e.Close(); err != nil {
@@ -491,7 +491,7 @@ func TestReadersOnSnapshotsSeeWholeBatchesWhileTheStepsMerge(t *testing.T) {
 	f.LevelMultiplier = 2
 	f.OverlapMax = 1 << 10
 	e := mustOpen(t, options(vfs.NewMem(), f, nil))
-	var kinds [stepMergeLevel0 + 1]int
+	var kinds [StepMergeLevel0 + 1]int
 	readWhileWriting(t, e, func() (bool, error) {
 		for {
 			e.mu.Lock()
@@ -504,8 +504,8 @@ func TestReadersOnSnapshotsSeeWholeBatchesWhileTheStepsMerge(t *testing.T) {
 			}
 		}
 	})
-	if kinds[stepMergeLevel0] < 5 || kinds[stepPushDown] < 5 {
-		t.Fatalf("the steps ran %d merges of level 0 and %d push-downs, want 5 of each or more", kinds[stepMergeLevel0], kinds[stepPushDown])
+	if kinds[StepMergeLevel0] < 5 || kinds[StepPushDown] < 5 {
+		t.Fatalf("the steps ran %d merges of level 0 and %d push-downs, want 5 of each or more", kinds[StepMergeLevel0], kinds[StepPushDown])
 	}
 }
 

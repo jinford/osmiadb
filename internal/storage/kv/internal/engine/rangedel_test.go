@@ -332,7 +332,7 @@ func TestAfterTheOpenAnOldTimeCountsFromTheOpen(t *testing.T) {
 	c.Advance(72 * time.Hour)
 	e = mustOpen(t, o)
 	next := func() step { return nextStep(e.current(), false, e.tick(), e.floor, &e.fixed) }
-	if st := next(); st.kind != stepRewrite || st.row != 7 || st.file != name {
+	if st := next(); st.kind != StepRewrite || st.row != 7 || st.file != name {
 		t.Fatalf("after the open, the next step is %+v, want the rewrite of row 7 of %s", st, name)
 	}
 	// With no floor, the time of the file is three days old, and the rewrite
@@ -357,7 +357,7 @@ func TestAfterTheOpenAnOldTimeCountsFromTheOpen(t *testing.T) {
 func runRewrite(e *Engine, name base.FileName) error {
 	e.stepMu.Lock()
 	defer e.stepMu.Unlock()
-	if err := e.rewrite(e.current(), step{kind: stepRewrite, row: 7, file: name}); err != nil {
+	if err := e.rewrite(e.current(), step{kind: StepRewrite, row: 7, file: name}); err != nil {
 		return err
 	}
 	return e.checkRuns(true)
@@ -442,7 +442,7 @@ func rewriteLevelZero(t *testing.T) error {
 		cur, frozen := e.state, e.frozen != nil
 		e.mu.Unlock()
 		st := nextStep(cur, frozen, e.tick(), e.floor, &e.fixed)
-		if st.kind == stepRewrite {
+		if st.kind == StepRewrite {
 			if st.row != 6 {
 				t.Fatalf("the rewrite was chosen by row %d, want 6", st.row)
 			}

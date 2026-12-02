@@ -6,9 +6,14 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
 	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
+	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -21,14 +26,63 @@ import (
 type impl struct {
 	name string
 	open kvtest.Factory
-	// namesInOrder is the option NamesInOrder of the model test that the
-	// implementation needs.
-	namesInOrder bool
+	// model opens the Store of the model test. The Store on the storage
+	// engine gives the runner its steps, so that the runner knows each point
+	// at which batches become durable.
+	model kvtest.Factory
+	// namesInOrder and exact are the options NamesInOrder and Exact of the
+	// model test that the implementation needs and keeps.
+	namesInOrder, exact bool
+	// reclaim is the time after which the space of a deleted range comes
+	// back: the store on the storage engine rewrites a data file that a
+	// deleted range narrowed at RewriteStartAge, and waits between the
+	// rewrites at the background speed, a short time.
+	reclaim time.Duration
 }
 
 // impls are the implementations of Store that the contract tests check.
 var impls = []impl{
-	{name: "pebble", open: kv.Open, namesInOrder: true},
+	{name: "pebble", open: kv.Open, model: kv.Open, namesInOrder: true},
+	{name: "engine", open: openEngine, model: openStepped(modelFixed()), exact: true, reclaim: storagefixed.RewriteStartAge + time.Minute},
+}
+
+// openEngine opens the Store on the storage engine, on the clock of the
+// operating system, which is the virtual time in a bubble of
+// testing/synctest, and with the groups of the keys of the Table / State
+// layer.
+func openEngine(fsys vfs.FS, dir string, o kv.Options) (kv.Store, error) {
+	s, err := kv.OpenEngine(fsys, dir, kv.EngineOptions{OnBroken: o.OnBroken, Clock: clock.Real{}, Group: keyenc.Group})
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// modelFixed returns the fixed values of the model test of the store on the
+// storage engine: small data files and blocks, so that a flush writes
+// several files, and a small base size, so that the steps merge.
+func modelFixed() base.Fixed {
+	f := base.LoadFixed(base.NoMemoryLimit)
+	f.DataFileSizeTarget = 256
+	f.DataBlockSizeTarget = 64
+	f.BaseSize = 1 << 10
+	f.LevelMultiplier = 2
+	f.OverlapMax = 4 << 10
+	return f
+}
+
+// openStepped returns the function that opens the Store on the storage
+// engine with the fixed values f, whose steps the runner gives. Each Store
+// that it opens reads one TestClock, so the time goes on across the opens.
+func openStepped(f base.Fixed) kvtest.Factory {
+	c := kv.NewTestClock(time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC))
+	return func(fsys vfs.FS, dir string, o kv.Options) (kv.Store, error) {
+		s, err := kv.OpenEngineWith(fsys, dir, kv.EngineOptions{OnBroken: o.OnBroken, Clock: c, Group: keyenc.Group}, &f, true)
+		if err != nil {
+			return nil, err
+		}
+		return kv.SteppedStore{EngineStore: s, Clock: c}, nil
+	}
 }
 
 // eachImpl runs test as a subtest for each implementation of impls, with

@@ -146,3 +146,9 @@ values {
   amount: 384
   unit: UNIT_MIB
 }
+values {
+  name: "output_file_overhead"
+  description: "The fixed amount of each output file of a step: the most bytes that one new data file or value file adds to the bytes of the input of the step"
+  amount: 64
+  unit: UNIT_KIB
+}

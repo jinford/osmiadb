@@ -1,5 +1,6 @@
 // Package kv is the Table / State layer: a sorted key-value store. Store is
-// the abstraction, and Open gives a Store on Pebble that reaches the disk
+// the abstraction. Open gives a Store on Pebble, and OpenEngine gives a Store
+// on the storage engine of this module, EngineStore. Both reach the disk
 // through an internal/vfs FS. A Store on vfs.Mem keeps nothing on a disk,
 // for a server that does not persist its data.
 //
@@ -10,7 +11,8 @@
 //
 // # Contract
 //
-// The sections below are the contract of the Store on Pebble. They are the
+// The sections below, up to the store on the storage engine, are the
+// contract of the Store on Pebble. They are the
 // properties of Pebble that the callers of the Store rely on. The contract
 // tests of this package check each property against Pebble. So a new
 // version of Pebble that changes a property fails a test before the change
@@ -75,4 +77,72 @@
 // holds every batch of the Store only after a Flush. The applied record of a
 // checkpoint is the record of the last batch in the checkpoint, and it can
 // be older than the applied record of the Store.
+//
+// # The store on the storage engine
+//
+// EngineStore keeps the contract of Store, and the contract tests check it
+// as they check the Store on Pebble. It differs from the Store on Pebble in
+// the points below.
+//
+// A batch is durable when a flush of the storage engine wrote its memtable.
+// Flush freezes the active memtable and waits until the batches that a
+// Write finished before it are durable. Freeze freezes the active memtable
+// and does not wait, and DurableApplied returns the applied record of the
+// durable state, so that a checkpoint waits for the durability with no stop
+// of the writes. A flush writes whole memtables, in the order of the
+// batches, so after a crash the store holds exactly the batches of the last
+// flush that ended, and the model test checks it with the option Exact.
+//
+// A failure breaks the store: a failed write, sync, rename, remove, or read
+// of the disk, bytes that do not match their checksum, and a defect that
+// the storage engine finds. The storage engine calls a function of the store
+// from the goroutine that found the failure, which can hold a lock of the
+// storage engine. That function keeps the error and wakes the owner
+// goroutine, with no wait, so a failed read of an idle store also reaches
+// it. The owner goroutine calls OnBroken once, with no lock held, and ends.
+// OnBroken may call the store, also Close. Each call after the break returns
+// the first error, and a Write or a Flush that waits returns it. No write
+// reaches the disk after the failure, and no goroutine of the store remains.
+//
+// The space of a deleted range comes back with no other call. The batch of
+// the delete freezes its memtable, and the owner goroutine flushes it at
+// once. The flush takes each data file and value file that the deleted
+// range holds whole out of the state, and the files leave the disk when no
+// View holds them. A file that the range holds in part stays until its
+// rewrite, when the time of the deletion is RewriteStartAge old on the clock
+// of the store, or earlier through a merge. WaitingRanges returns the number
+// of such files. It has no limit of its own.
+//
+// # The owner goroutine
+//
+// The store has one goroutine, the owner of the storage engine, which runs
+// the steps one after another. Before a step, it reads the free space of the
+// disk, and does not start a step that may write more bytes than that: the
+// storage engine reports no room, and does not break. Then the owner waits
+// for a Write that freezes a memtable or asks for a freeze, a Freeze, a
+// Flush, the Close of a View, or retryRoom on the clock of the store, and
+// reads the free space again: another process can free space with no wake
+// of the owner.
+//
+// After a step, the owner waits for the bytes that the step read and wrote
+// divided by BackgroundSpeed, on the clock of the store, before the next
+// step. It does not wait when the next step is urgent: a frozen memtable
+// waits for its flush, or the row 2 or the row 3 of the order of the steps
+// holds. A Write wakes the owner only when it freezes a memtable or asks for
+// a freeze, and each Freeze and Flush wakes it. A wake ends the wait when
+// the next step is then urgent; otherwise the owner keeps the rest of the
+// wait. So a flush never waits for the background speed, and the writes
+// that freeze no memtable do not end the wait of the background steps, and
+// do not wake the owner. With no step, the owner waits for a Write that
+// freezes a memtable or asks for a freeze, a Freeze, a Flush, the Close of a
+// View, or the time at which the next rewrite starts.
+//
+// Close stops the owner goroutine and waits for it, and then runs the
+// flushes itself. After a break, Close does not wait for the owner
+// goroutine, which ends after OnBroken returns, so that OnBroken may call
+// Close.
+//
+// The cache of blocks takes its size from the memory limit of the Go
+// runtime, as the fixed values say. Stats returns the numbers of the
+// metrics of the store.
 package kv

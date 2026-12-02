@@ -206,45 +206,72 @@ func count(t *testing.T, reader kv.Reader) int {
 // TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall fills several
 // files of the tables, and deletes a range of the keys. The deletion stays
 // in memory, and Pebble does not flush it on its own. The Store flushes it,
-// and compacts the range, with no other write and no other call. The test
-// runs in a bubble, so that synctest.Wait waits until the compactions end.
+// and compacts the range, with no other write and no other call. The store
+// on the storage engine flushes it at once, which takes each file that the
+// range holds whole out of the state, and rewrites each file that it holds
+// in part after RewriteStartAge. The test runs in a bubble, so that
+// synctest.Wait waits until the compactions end, and the time is virtual.
 func TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall(t *testing.T) {
-	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
-		for _, r := range deletedRanges {
-			t.Run(r.name, func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					fsys := vfs.NewMem()
-					s := open(t, f, fsys)
-					full := fillTables(t, s, fsys)
-					r.del(t, s)
-					synctest.Wait()
-					r.checkReclaimed(t, fsys, full, 0, "after the Write of the deletion")
+	for _, im := range impls {
+		t.Run(im.name, func(t *testing.T) {
+			for _, r := range deletedRanges {
+				t.Run(r.name, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						fsys := vfs.NewMem()
+						s := open(t, im.open, fsys)
+						full := fillTables(t, s, fsys)
+						r.del(t, s)
+						reclaimWait(t, im)
+						r.checkReclaimed(t, fsys, full, 0, "after the Write of the deletion")
+					})
 				})
-			})
-		}
-	})
+			}
+		})
+	}
+}
+
+// reclaimWait waits until the space of a deleted range can come back, and
+// until the store does nothing more: im.reclaim of virtual time, and the end
+// of the work in the bubble.
+func reclaimWait(t *testing.T, im impl) {
+	synctest.Wait()
+	if im.reclaim > 0 {
+		sleep(t, im.reclaim)
+		synctest.Wait()
+	}
 }
 
 // TestContractAViewDelaysTheSpaceOfARangeDeletion takes a View before a
 // delete of a range, and one after it. The View before reads the keys of the
-// range, so the files keep them while it is open, also an hour later. The
-// View after reads no key of the range, and does not delay the space. When
-// the View before closes, the space comes back with no other call. The hour
-// is virtual time.
+// range, so the files keep them while it is open, also an hour later, and
+// after the time of the reclaim. The View after reads no key of the range,
+// and does not delay the space. When the View before closes, the space comes
+// back with no other call. The hour is virtual time.
 func TestContractAViewDelaysTheSpaceOfARangeDeletion(t *testing.T) {
-	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
+	for _, im := range impls {
+		t.Run(im.name, func(t *testing.T) {
+			testAViewDelaysTheSpace(t, im)
+		})
+	}
+}
+
+func testAViewDelaysTheSpace(t *testing.T, im impl) {
+	{
 		r := deletedRanges[0]
 		synctest.Test(t, func(t *testing.T) {
 			fsys := vfs.NewMem()
-			s := open(t, f, fsys)
+			s := open(t, im.open, fsys)
 			full := fillTables(t, s, fsys)
 			before := view(t, s)
 			r.del(t, s)
 			after := view(t, s)
-			sleep(t, time.Hour)
+			sleep(t, time.Hour+im.reclaim)
 			synctest.Wait()
-			if got := used(t, fsys); got < full {
-				t.Errorf("an hour after the Write of the deletion, with a View from before it, the files use %d bytes, less than the %d bytes before", got, full)
+			if names := filesHolding(t, fsys, r.keys()); len(names) == 0 {
+				t.Errorf("an hour after the Write of the deletion, with a View from before it, no file holds the values of the deleted keys")
+			}
+			if got := used(t, fsys); got < full*9/10 {
+				t.Errorf("an hour after the Write of the deletion, with a View from before it, the files use %d bytes, less than 90%% of the %d bytes before", got, full)
 			}
 			if got, want := count(t, before), tableFiles*tableBatches*tableKeys; got != want {
 				t.Errorf("the View from before the deletion reads %d keys, want %d", got, want)
@@ -257,16 +284,16 @@ func TestContractAViewDelaysTheSpaceOfARangeDeletion(t *testing.T) {
 				t.Fatalf("Close of the View from after the deletion: %v", err)
 			}
 			synctest.Wait()
-			if got := used(t, fsys); got < full {
-				t.Errorf("after the Close of the View from after the deletion, the files use %d bytes, less than the %d bytes before: the compaction did not wait for the View from before", got, full)
+			if names := filesHolding(t, fsys, r.keys()); len(names) == 0 {
+				t.Errorf("after the Close of the View from after the deletion, no file holds the values of the deleted keys: the compaction did not wait for the View from before")
 			}
 			if err := before.Close(); err != nil {
 				t.Fatalf("Close of the View from before the deletion: %v", err)
 			}
-			synctest.Wait()
+			reclaimWait(t, im)
 			r.checkReclaimed(t, fsys, full, 0, "after the Close of the View from before the deletion")
 		})
-	})
+	}
 }
 
 // TestContractOpenCompactsTheRangeDeletionsThatTheFilesHold makes a delete
@@ -275,26 +302,28 @@ func TestContractAViewDelaysTheSpaceOfARangeDeletion(t *testing.T) {
 // the files hold the deletion and the keys. The Store that opens again on
 // the files compacts the range with no other call.
 func TestContractOpenCompactsTheRangeDeletionsThatTheFilesHold(t *testing.T) {
-	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
-		for _, r := range deletedRanges {
-			t.Run(r.name, func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					fsys := vfs.NewMem()
-					s := open(t, f, fsys)
-					full := fillTables(t, s, fsys)
-					view(t, s)
-					r.del(t, s)
-					flush(t, s)
-					if err := s.Close(); err != nil {
-						t.Fatalf("Close: %v", err)
-					}
-					open(t, f, fsys)
-					synctest.Wait()
-					r.checkReclaimed(t, fsys, full, 0, "after the open")
+	for _, im := range impls {
+		t.Run(im.name, func(t *testing.T) {
+			for _, r := range deletedRanges {
+				t.Run(r.name, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						fsys := vfs.NewMem()
+						s := open(t, im.open, fsys)
+						full := fillTables(t, s, fsys)
+						view(t, s)
+						r.del(t, s)
+						flush(t, s)
+						if err := s.Close(); err != nil {
+							t.Fatalf("Close: %v", err)
+						}
+						open(t, im.open, fsys)
+						reclaimWait(t, im)
+						r.checkReclaimed(t, fsys, full, 0, "after the open")
+					})
 				})
-			})
-		}
-	})
+			}
+		})
+	}
 }
 
 // TestADeleteOfAnEmptyRangeNeedsNoCompaction deletes a range whose lower

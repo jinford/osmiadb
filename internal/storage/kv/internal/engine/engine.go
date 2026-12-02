@@ -39,10 +39,17 @@ type Options struct {
 	// hold a lock of the engine, so OnBroken must not call the engine. It
 	// can be nil.
 	OnBroken func(err error)
-	// Wake is called after each Write and after each call of Freeze and
-	// Flush, with no lock of the engine held, so that the owner calls Step.
-	// It must not wait, and must not call the engine. It can be nil.
+	// Wake is called after each call of Freeze and Flush, and after each
+	// Write that froze the active memtable or asked for a freeze, with no
+	// lock of the engine held, so that the owner calls Step. A Write that
+	// does neither changes no step that the order chooses. Wake must not
+	// wait, and must not call the engine. It can be nil.
 	Wake func()
+	// OnStall is called when a Write starts to wait for the flush of the
+	// frozen memtable, with no lock of the engine held, and the function
+	// that it returns is called when the wait ends. It must not call the
+	// engine. It can be nil.
+	OnStall func() (end func())
 }
 
 // Engine is the storage engine. Its methods are safe for concurrent use,
@@ -67,6 +74,7 @@ type Engine struct {
 	group    base.GroupFunc
 	clock    clock.Clock
 	wake     func()
+	onStall  func() func()
 	onBroken func(err error)
 	// opened is true after Open returned the engine. Before it, a break is
 	// the error of Open.
@@ -78,6 +86,9 @@ type Engine struct {
 	writeMu sync.Mutex
 	// stepMu lets one step run at a time, and makes Close wait for it.
 	stepMu sync.Mutex
+	// done is what the last step read and wrote. The step sets it with
+	// stepMu held.
+	done stepBytes
 
 	// mu guards the fields below. The state, the memtables, the number of
 	// the last batch, and the applied record change under it, so that a
@@ -129,6 +140,8 @@ type mem struct {
 	applied []byte
 	// h is the memtable as the snapshots hold it.
 	h *heldMem
+	// full is true when a Write froze the memtable because it was full.
+	full bool
 	// times are the batches of the memtable with a delete of a range, in
 	// the order of their numbers, each with the time of the engine at which
 	// Write took it. The engine adds to it under its lock.
@@ -152,6 +165,7 @@ func Open(o Options) (*Engine, error) {
 		group:    o.Group,
 		clock:    o.Clock,
 		wake:     o.Wake,
+		onStall:  o.OnStall,
 		onBroken: o.OnBroken,
 		broken:   make(chan struct{}),
 		changed:  make(chan struct{}),
@@ -243,17 +257,31 @@ func (e *Engine) freeze() {
 }
 
 // freezeIfWanted freezes the active memtable when a freeze was asked and can
-// run now. A freeze of an active memtable with no batch does nothing. The
-// caller holds mu.
-func (e *Engine) freezeIfWanted() {
+// run now, and reports whether it froze it. A freeze of an active memtable
+// with no batch does nothing. The caller holds mu.
+func (e *Engine) freezeIfWanted() bool {
 	if !e.freezeWanted || e.frozen != nil || e.writing {
-		return
+		return false
 	}
 	if e.active.m.Last() == 0 {
 		e.freezeWanted = false
-		return
+		return false
 	}
 	e.freeze()
+	return true
+}
+
+// stall calls the function OnStall of the owner, when it is set, and returns
+// the function to call when the stall ends. The caller holds mu, and holds it
+// again when stall returns.
+func (e *Engine) stall() func() {
+	if e.onStall == nil {
+		return func() {}
+	}
+	e.mu.Unlock()
+	end := e.onStall()
+	e.mu.Lock()
+	return end
 }
 
 // Write makes the operations of a batch, in their order, at once, with the
@@ -281,23 +309,39 @@ func (e *Engine) Write(ops []memtable.Op, applied []byte) error {
 		at = e.tick()
 	}
 	e.mu.Lock()
+	froze := false
+	var endStall func()
 	for {
 		if err := e.usable(); err != nil {
 			e.mu.Unlock()
+			if endStall != nil {
+				endStall()
+			}
 			return err
 		}
 		if !e.active.m.Full() {
 			break
 		}
 		if e.frozen == nil {
+			e.active.full = true
 			e.freeze()
+			froze = true
 			break
+		}
+		if endStall == nil {
+			// The state can change while stall gives up the lock, so the
+			// loop looks at it again.
+			endStall = e.stall()
+			continue
 		}
 		e.wait()
 	}
 	m, seq := e.active, e.seq+1
 	e.writing = true
 	e.mu.Unlock()
+	if endStall != nil {
+		endStall()
+	}
 
 	err := m.m.Insert(seq, ops)
 
@@ -313,14 +357,21 @@ func (e *Engine) Write(ops []memtable.Op, applied []byte) error {
 			e.freezeWanted = true
 		}
 	}
-	e.freezeIfWanted()
+	// A Freeze or a Flush that ran while the batch went in asked for a
+	// freeze that runs now, after its call of Wake, so the Write wakes the
+	// owner again.
+	if e.freezeIfWanted() {
+		froze = true
+	}
 	e.mu.Unlock()
 	if err != nil {
 		// The engine gave the memtable a number that it takes, and the
 		// operations have kinds, so a failed Insert is a defect.
 		return e.fs.Fail(fmt.Errorf("the insert of the batch %d: %w", seq, err))
 	}
-	e.tell()
+	if froze || ranges {
+		e.tell()
+	}
 	return nil
 }
 
@@ -404,17 +455,18 @@ func (e *Engine) DurableApplied() ([]byte, error) {
 // Step runs the next step, and reports whether there was one: the flush of
 // the frozen memtable, the rewrite of a data file, the push-down from a
 // level, the merge of level 0, or the rewrite of a value file, in the order
-// of the steps. It reads the
-// clock to choose the step. A failure breaks the engine, and Step returns
-// the first error.
+// of the steps. It reads the clock to choose the step. A failure breaks the
+// engine, and Step returns the first error.
 func (e *Engine) Step() (bool, error) {
 	e.stepMu.Lock()
 	defer e.stepMu.Unlock()
-	return e.step()
+	r, err := e.step(false)
+	return r.Ran(), err
 }
 
-// step runs the next step. The caller holds stepMu.
-func (e *Engine) step() (bool, error) {
+// step runs the next step. With checkRoom, it runs no step when the disk has
+// less free space than the step may write. The caller holds stepMu.
+func (e *Engine) step(checkRoom bool) (Result, error) {
 	e.mu.Lock()
 	err := e.usable()
 	f, cur := e.frozen, e.state
@@ -425,28 +477,47 @@ func (e *Engine) step() (bool, error) {
 	}
 	e.mu.Unlock()
 	if err != nil {
-		return false, err
+		return Result{}, err
 	}
 	st := nextStep(cur, f != nil, e.tick(), e.floor, &e.fixed)
+	if st.kind == StepNone {
+		return Result{}, nil
+	}
+	r := Result{Kind: st.kind, Row: st.row, MayWrite: e.mayWrite(cur, st, f)}
+	if checkRoom {
+		ok, err := e.room(r.MayWrite)
+		if err != nil {
+			return Result{}, err
+		}
+		if !ok {
+			r.NoRoom = true
+			return r, nil
+		}
+	}
+	e.done = stepBytes{}
 	switch st.kind {
-	case stepNone:
-		return false, nil
-	case stepFlush:
+	case StepNone:
+	case StepFlush:
+		r.Full = f.full
 		err = e.flush(f, applied, times, cur)
-	case stepPushDown, stepMergeLevel0:
+	case StepPushDown, StepMergeLevel0:
 		err = e.merge(cur, st)
-	case stepRewrite:
+	case StepRewrite:
 		err = e.rewrite(cur, st)
-	case stepRewriteValue:
+	case StepRewriteValue:
 		err = e.rewriteValue(cur, st)
 	}
+	r.Read, r.Written, r.Files = e.done.read, e.done.written, e.done.files
 	if err == nil {
-		err = e.checkRuns(st.kind != stepFlush)
+		err = e.checkBytes(cur, r)
+	}
+	if err == nil {
+		err = e.checkRuns(st.kind != StepFlush)
 	}
 	if err == nil {
 		err = e.checkRefs()
 	}
-	return true, err
+	return r, err
 }
 
 // Close makes durable each batch that a Write finished, as Flush does, and
@@ -498,11 +569,11 @@ func (e *Engine) flushAll() error {
 		if !waits {
 			return nil
 		}
-		ran, err := e.step()
+		r, err := e.step(false)
 		if err != nil {
 			return err
 		}
-		if !ran {
+		if !r.Ran() {
 			return e.fs.Fail(errors.New("a frozen memtable waits for its flush, and the order of the steps has no step"))
 		}
 	}

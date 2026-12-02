@@ -393,6 +393,13 @@ func (d *Dir) SetOnRemove(fn func(base.FileName) error) {
 	d.onRemove = fn
 }
 
+// ManifestBytes returns the size of the manifest of the current state.
+func (d *Dir) ManifestBytes() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.manifest)
+}
+
 // Current returns the state of the manifest of the highest generation.
 func (d *Dir) Current() *State {
 	d.mu.Lock()

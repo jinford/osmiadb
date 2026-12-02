@@ -18,6 +18,8 @@ type faultFS struct {
 	vfs.FS
 	fail string // the operation that fails, such as "write"
 	ops  []string
+	// unsupported makes Statfs fail with errors.ErrUnsupported.
+	unsupported bool
 }
 
 // errDisk is the error of a failed operation.
@@ -86,6 +88,18 @@ func (f *faultFS) List(name string) ([]string, error) {
 		return nil, err
 	}
 	return f.FS.List(name)
+}
+
+// Statfs reads the space of the disk, or fails with errors.ErrUnsupported
+// while unsupported is true.
+func (f *faultFS) Statfs(name string) (vfs.DiskSpace, error) {
+	if f.unsupported {
+		return vfs.DiskSpace{}, errors.ErrUnsupported
+	}
+	if err := f.op("statfs"); err != nil {
+		return vfs.DiskSpace{}, err
+	}
+	return f.FS.Statfs(name)
 }
 
 func (f *faultFS) Stat(name string) (fs.FileInfo, error) {
@@ -217,6 +231,23 @@ func TestTheOperationsReachTheDisk(t *testing.T) {
 	}
 }
 
+// TestAvailReadsTheFreeSpace reads the free space of a disk in memory, and
+// of a disk whose file system cannot read it. Neither is a failure.
+func TestAvailReadsTheFreeSpace(t *testing.T) {
+	d, ffs, b := newFS(t)
+	avail, ok, err := d.Avail(".")
+	if err != nil || !ok || avail == 0 {
+		t.Fatalf("Avail = %d, %t, %v, want the free space of the disk in memory", avail, ok, err)
+	}
+	ffs.unsupported = true
+	if avail, ok, err := d.Avail("."); err != nil || ok || avail != 0 {
+		t.Fatalf("Avail on a file system that cannot read the space = %d, %t, %v, want 0, false, nil", avail, ok, err)
+	}
+	if d.Err() != nil || len(b.errs) != 0 {
+		t.Fatalf("the FS broke: %v", d.Err())
+	}
+}
+
 func TestAWriterCountsItsBytes(t *testing.T) {
 	d, _, _ := newFS(t)
 	w, err := d.Create("h")
@@ -290,6 +321,7 @@ var failures = []failure{
 	}},
 	{"list", "list", diskerr.ErrDataCorrupted, func(d *FS) error { _, err := d.List("."); return err }},
 	{"stat", "stat", diskerr.ErrDataCorrupted, func(d *FS) error { _, err := d.Stat("f"); return err }},
+	{"read of the free space", "statfs", diskerr.ErrDataCorrupted, func(d *FS) error { _, _, err := d.Avail("."); return err }},
 }
 
 func TestEachFailureBreaksTheFSWithItsMark(t *testing.T) {

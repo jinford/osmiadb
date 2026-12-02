@@ -57,6 +57,7 @@ func (e *Engine) flush(f *mem, applied []byte, times []rangeTime, cur *manifest.
 	}); err != nil {
 		return err
 	}
+	e.done = stepBytes{written: out.bytes, files: len(out.news)}
 	return e.movePinned()
 }
 

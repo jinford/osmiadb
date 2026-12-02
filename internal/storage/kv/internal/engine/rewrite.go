@@ -79,6 +79,7 @@ func (e *Engine) rewrite(cur *manifest.State, st step) error {
 	if checkErr != nil {
 		return e.fs.Fail(fmt.Errorf("%s: %w", what, checkErr))
 	}
+	e.done = stepBytes{read: stats.read, written: stats.written, files: len(out.news)}
 	rewriteDone(stats)
 	return nil
 }

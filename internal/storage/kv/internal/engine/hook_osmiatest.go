@@ -107,4 +107,10 @@ var (
 	noValueTimes bool
 	// noValueRow takes the row 8 out of the order of the steps.
 	noValueRow bool
+	// noFileOverhead makes the bound of the bytes of a step leave out the
+	// fixed amount of each new file.
+	noFileOverhead bool
+	// thresholdIgnoresTarget makes StepBytesMax take BaseSize for the base
+	// level of a merge of level 0, also when its target is larger.
+	thresholdIgnoresTarget bool
 )

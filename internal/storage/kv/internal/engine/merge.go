@@ -106,7 +106,7 @@ func (s *sourceRun) slices() []base.Slice {
 
 // mergePlan is what a merge or a push-down reads, moves, and writes.
 type mergePlan struct {
-	kind stepKind
+	kind StepKind
 	// from is the level from which the data goes down: 0 for a merge of
 	// level 0. to is the destination.
 	from, to int
@@ -122,7 +122,7 @@ type mergePlan struct {
 
 // describe names the step, for an error.
 func (p *mergePlan) describe(gen uint64) string {
-	if p.kind == stepMergeLevel0 {
+	if p.kind == StepMergeLevel0 {
 		return fmt.Sprintf("the merge of level 0 into the level %d of the generation %d", p.to, gen)
 	}
 	return fmt.Sprintf("the push-down from the level %d into the level %d of the generation %d", p.from, p.to, gen)
@@ -199,7 +199,7 @@ func (e *Engine) movable(s *manifest.State, to int, in *input) bool {
 // them. A data file of level 0 moves when it overlaps no other input and is
 // movable.
 func (e *Engine) planLevel0(s *manifest.State, to int) *mergePlan {
-	p := &mergePlan{kind: stepMergeLevel0, from: 0, to: to}
+	p := &mergePlan{kind: StepMergeLevel0, from: 0, to: to}
 	runs := s.Runs(0)
 	var all []base.Slice
 	for i := len(runs) - 1; i >= 0; i-- {
@@ -244,7 +244,7 @@ func (e *Engine) planPushDown(s *manifest.State, from int) *mergePlan {
 	src, dst := runOf(s, from), runOf(s, to)
 	files := filesOf(src, func(base.FileName) bool { return true })
 	k := chosen(src, files, s.MergePosition(from))
-	p := &mergePlan{kind: stepPushDown, from: from, to: to, taken: map[base.FileName]bool{}}
+	p := &mergePlan{kind: StepPushDown, from: from, to: to, taken: map[base.FileName]bool{}}
 	first := files[k]
 	names := overlapping(dst, first.slices)
 	if len(names) == 0 && e.movable(s, to, first) {
@@ -287,7 +287,7 @@ func chosen(r *manifest.Run, files []*input, pos manifest.Position) int {
 
 // mergeStats are the counts and the sizes of one merge or push-down.
 type mergeStats struct {
-	kind     stepKind
+	kind     StepKind
 	from, to int
 	// readFrom and readTo are the sums of the sizes of the inputs that the
 	// step rewrote, of the level from and of the destination. moved is the
@@ -317,16 +317,16 @@ func (e *Engine) merge(cur *manifest.State, st step) error {
 	var p *mergePlan
 	var baseTarget uint64
 	switch st.kind {
-	case stepMergeLevel0:
+	case StepMergeLevel0:
 		t := targetsOf(cur, &e.fixed)
 		p = e.planLevel0(cur, t.base)
 		baseTarget = t.size[t.base]
 		if t.base == manifest.NumLevels-1 {
 			baseTarget = uint64(e.fixed.BaseSize)
 		}
-	case stepPushDown:
+	case StepPushDown:
 		p = e.planPushDown(cur, st.level)
-	case stepNone, stepFlush, stepRewrite, stepRewriteValue:
+	case StepNone, StepFlush, StepRewrite, StepRewriteValue:
 		return e.fs.Fail(fmt.Errorf("the merge got the step %v", st.kind))
 	}
 	what := p.describe(gen)
@@ -356,6 +356,7 @@ func (e *Engine) merge(cur *manifest.State, st step) error {
 	if checkErr != nil {
 		return e.fs.Fail(fmt.Errorf("%s: %w", what, checkErr))
 	}
+	e.done = stepBytes{read: stats.readFrom + stats.readTo, written: stats.written, files: len(out.news)}
 	stepDone(stats)
 	return nil
 }
@@ -643,7 +644,7 @@ func (e *Engine) mergeState(cur *manifest.State, p *mergePlan, out *outputs, dro
 	var largest []byte
 	for _, src := range p.sources[:len(p.sources)-1] {
 		for _, in := range src.inputs {
-			if p.kind == stepPushDown {
+			if p.kind == StepPushDown {
 				key, err := e.largestKey(in.file)
 				if err != nil {
 					return nil, err
@@ -673,9 +674,9 @@ func (e *Engine) mergeState(cur *manifest.State, p *mergePlan, out *outputs, dro
 		return nil, err
 	}
 	switch p.kind {
-	case stepMergeLevel0:
+	case StepMergeLevel0:
 		b.SetRuns(0, nil)
-	case stepPushDown:
+	case StepPushDown:
 		var rest []base.Slice
 		var restFacts []manifest.DataFile
 		for _, f := range filesOf(runOf(cur, p.from), func(n base.FileName) bool { return !p.taken[n] }) {
@@ -686,7 +687,7 @@ func (e *Engine) mergeState(cur *manifest.State, p *mergePlan, out *outputs, dro
 			return nil, err
 		}
 		b.SetMergePosition(p.from, manifest.PositionAt(largest))
-	case stepNone, stepFlush, stepRewrite, stepRewriteValue:
+	case StepNone, StepFlush, StepRewrite, StepRewriteValue:
 		return nil, errors.New("a merge has the kind of another step")
 	}
 	return e.build(b)

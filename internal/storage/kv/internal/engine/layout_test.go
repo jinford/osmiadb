@@ -155,10 +155,10 @@ func runStep(e *Engine, st step) error {
 }
 
 // pushDown returns the step of a push-down from the level.
-func pushDown(level int) step { return step{kind: stepPushDown, row: 4, level: level} }
+func pushDown(level int) step { return step{kind: StepPushDown, row: 4, level: level} }
 
 // mergeLevel0 is the step of the merge of level 0.
-var mergeLevel0 = step{kind: stepMergeLevel0, row: 5}
+var mergeLevel0 = step{kind: StepMergeLevel0, row: 5}
 
 // current returns the current state of the engine.
 func (e *Engine) current() *manifest.State {

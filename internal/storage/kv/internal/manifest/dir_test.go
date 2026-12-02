@@ -88,6 +88,9 @@ func TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName(t *testing.T) 
 	}
 	defer mustClose(t, d)
 	sameState(t, "the opened state", d.Current(), f.state)
+	if got, want := d.ManifestBytes(), len(f.state.Encode()); got != want {
+		t.Errorf("ManifestBytes = %d after the open, want the %d bytes of the manifest", got, want)
+	}
 	want := append(namesOf(f.state), TempDir)
 	slices.Sort(want)
 	if got := list(t, f.mem, "kv"); !slices.Equal(got, want) {
