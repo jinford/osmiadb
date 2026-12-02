@@ -146,13 +146,13 @@ func urgentRow(in *stepInput) (step, bool) {
 }
 
 // slicesRow is the row 3: the extra slices of the state, the slices beyond
-// one for each data file, are more than SlicesMax. The rewrite is of the
-// data file with the most slices. Only a range deletion makes an extra
+// one for each data file, are more than ExtraSlicesMax. The rewrite is of
+// the data file with the most slices. Only a range deletion makes an extra
 // slice, and a rewrite leaves new files of one slice each, so the rewrites
 // of the row end.
 func slicesRow(in *stepInput) (step, bool) {
 	c := in.counts()
-	if c.extra <= in.fixed.SlicesMax {
+	if c.extra <= in.fixed.ExtraSlicesMax {
 		return step{}, false
 	}
 	return step{kind: stepRewrite, file: c.file}, true

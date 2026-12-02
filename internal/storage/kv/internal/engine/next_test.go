@@ -236,7 +236,7 @@ func rewriteShape(t *testing.T, runs int, files ...rf) *manifest.State {
 func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
 	f := nextFixed()
 	f.DataFileSlicesMax = 2
-	f.SlicesMax = 3
+	f.ExtraSlicesMax = 3
 	now := Start.Add(100 * time.Hour)
 	start, urgent := f.RewriteStartAge, f.RewriteUrgentAge
 	rewrite := func(row int, name string) step {
@@ -274,11 +274,11 @@ func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
 		{"a full level 0 makes the flush wait for row 2", 4, []rf{{"a", 1, now.Add(-urgent)}}, true, time.Time{}, rewrite(2, "a")},
 		{"row 2 before row 5", 2, []rf{{"a", 1, now.Add(-urgent)}}, false, time.Time{}, rewrite(2, "a")},
 		{"row 5 before row 7", 2, []rf{{"a", 1, now.Add(-start)}}, false, time.Time{}, merge0},
-		{"row 3: more extra slices than SlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 4, time.Time{}}}, false, time.Time{}, rewrite(3, "b")},
+		{"row 3: more extra slices than ExtraSlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 4, time.Time{}}}, false, time.Time{}, rewrite(3, "b")},
 		{"row 3 before row 5", 2, []rf{{"a", 4, time.Time{}}, {"b", 2, time.Time{}}}, false, time.Time{}, rewrite(3, "a")},
 		{"row 3 takes the smaller name of the most slices", 0, []rf{{"a", 3, time.Time{}}, {"b", 3, time.Time{}}, {"c", 1, time.Time{}}}, false, time.Time{}, rewrite(3, smaller("a", "b"))},
 		{"row 2 before row 3", 0, []rf{{"a", 1, now.Add(-urgent)}, {"b", 7, time.Time{}}}, false, time.Time{}, rewrite(2, "a")},
-		{"SlicesMax extra slices are not more", 0, []rf{{"a", 2, time.Time{}}, {"b", 2, time.Time{}}, {"c", 2, time.Time{}}}, false, time.Time{}, none},
+		{"ExtraSlicesMax extra slices are not more", 0, []rf{{"a", 2, time.Time{}}, {"b", 2, time.Time{}}, {"c", 2, time.Time{}}}, false, time.Time{}, none},
 		{"row 3 counts the extra slices, not all the slices", 0, []rf{{"a", 1, time.Time{}}, {"b", 1, time.Time{}}, {"c", 1, time.Time{}}, {"d", 1, time.Time{}}, {"e", 1, time.Time{}}, {"f", 1, time.Time{}}, {"g", 1, time.Time{}}}, false, time.Time{}, none},
 		{"row 3 counts the extra slices of each run", 2, []rf{{"a", 2, time.Time{}}, {"b", 2, time.Time{}}, {"c", 2, time.Time{}}, {"d", 2, time.Time{}}}, false, time.Time{}, rewrite(3, smaller(smaller("a", "b"), smaller("c", "d")))},
 		{"row 6: more slices than DataFileSlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 2, time.Time{}}}, false, time.Time{}, rewrite(6, "a")},

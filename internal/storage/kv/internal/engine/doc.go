@@ -251,8 +251,8 @@
 //	2    a data file or a value file has a time of a      the rewrite of the
 //	     range deletion RewriteUrgentAge old or older     one with the oldest
 //	                                                      time
-//	3    the state has more than SlicesMax extra slices   the rewrite of the
-//	                                                      data file with the
+//	3    the state has more than ExtraSlicesMax extra     the rewrite of the
+//	     slices                                           data file with the
 //	                                                      most slices
 //	4    a level from 1 to 5 is larger than its target    the push-down from
 //	                                                      the highest such

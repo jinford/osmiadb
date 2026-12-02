@@ -15996,8 +15996,8 @@ text = '理由：差を追記する形では、消したファイルのキーの
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = '165c3087f500'
-text = 'マニフェストの大きさは、区間の数と、値ファイルの数に比例する。どちらにも、上限がある（上限と監視指標）。'
+hash = 'e8de894d77e4'
+text = 'マニフェストの大きさは、区間の数と、値ファイルの数に比例する。区間の数は、データファイルの数と、余分な区間の数（範囲の削除）の和である。余分な区間の数には、上限がある。データファイルの数と、値ファイルの数は、データの量で決まる（上限と監視指標）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16461,9 +16461,25 @@ text = '1 つのデータファイルを指す区間の数が上限を超えた�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
-hash = 'c1c0d1cd481e'
+hash = 'cf909bc4efe2'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
+text = '余分な区間の数が上限を超えたら、区間の最も多いデータファイルを、他の併合より先に書き直す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = 'eadd94a2ca19'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites']
-text = '区間の総数が上限を超えたら、区間の最も多いデータファイルを、他の併合より先に書き直す。'
+text = '余分な区間の数とは、区間の数から、データファイルの数を引いた数である。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'list_item'
+hash = '976fd294da97'
+not_a_rule = 'reason'
+text = '理由：データファイルは、どれも、1 つ以上の区間を持つ。区間を 1 つだけ持つのが、普通の状態である。区間の総数に上限を設けると、データの量だけで、上限を超える。そのとき、区間を 1 つだけ持つデータファイルを書き直しても、区間は減らない。余分な区間を増やすのは、範囲の削除が区間を 2 つに分けることだけである。書き直しが書くデータファイルは、どれも、区間を 1 つだけ持つ。そのため、書き直しは、余分な区間を減らす。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16596,9 +16612,9 @@ text = '2 | 範囲の削除を受けた時刻から、急ぐ時間（決まっ�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
-hash = '5f225ad4445e'
+hash = '56bc5b44873b'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
-text = '3 | 区間の総数が、上限を超えている | 区間の最も多いデータファイルの、書き直し'
+text = '3 | 余分な区間の数（範囲の削除）が、上限を超えている | 区間の最も多いデータファイルの、書き直し'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17512,15 +17528,15 @@ text = '目標を超えたレベルの、超えた分 | レベル 0 のランの
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '842b800f09e9'
-text = '区間の数 | 決まった値 | 区間の最も多いデータファイルを、書き直す | `osmia_storage_slices`'
+hash = '036dc057d1b1'
+text = '余分な区間の数（範囲の削除） | 決まった値 | 区間の最も多いデータファイルを、書き直す | `osmia_storage_extra_slices`（余分な区間の数を数える）'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = '8093edf5e570'
-text = 'マニフェストの大きさ | 区間の数と、値ファイルの数の上限で抑える | — | `osmia_storage_manifest_bytes`'
+hash = 'e9e24287e431'
+text = 'マニフェストの大きさ | データファイルの数と、余分な区間の数の上限と、値ファイルの数で抑える | — | `osmia_storage_manifest_bytes`'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
