@@ -142,7 +142,7 @@ values {
 }
 values {
   name: "step_bytes_worst"
-  description: "The worst case of the bytes that a step writes"
+  description: "The worst case of the bytes that a step reads, while level 6 is at most 2 TiB"
   amount: 384
   unit: UNIT_MIB
 }
