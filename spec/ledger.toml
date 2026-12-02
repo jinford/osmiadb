@@ -15227,9 +15227,9 @@ text = '最後のバッチの適用の記録を返す呼び出しは、memtable 
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
-hash = 'f1174ec11629'
+hash = 'e59bf89594cc'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestFlushWaitsForTheStepOfTheOwner', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerWaitsBetweenBackgroundStepsAtTheBackgroundSpeed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
-text = '持ち主は、ステップを呼ぶ goroutine を 1 つ持つ。`Write` と `Flush` は、その goroutine に、仕事があることを知らせる。'
+text = '持ち主は、ステップを呼ぶ goroutine を 1 つ持つ。どの呼び出しが、その goroutine を起こすかは、ステップを進める速さにある。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
