@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -501,18 +502,18 @@ func replayCommits(ctx context.Context, commits []Commit) (_ Replay, err error) 
 type snapshotCollector struct {
 	// The goroutine of Run writes these fields. The check reads them after
 	// Run returns.
-	applied statemachine.LSN
+	applied logentry.LSN
 	commits []Commit
 }
 
-func (c *snapshotCollector) AppliedLSN() statemachine.LSN { return c.applied }
+func (c *snapshotCollector) AppliedLSN() logentry.LSN { return c.applied }
 
-func (c *snapshotCollector) Restore(s statemachine.Snapshot) error {
+func (c *snapshotCollector) Restore(s logentry.Snapshot) error {
 	c.applied = s.LSN
 	return nil
 }
 
-func (c *snapshotCollector) Apply(lsn statemachine.LSN, data []byte) error {
+func (c *snapshotCollector) Apply(lsn logentry.LSN, data []byte) error {
 	c.commits = append(c.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
 	c.applied = lsn
 	return nil
@@ -525,8 +526,8 @@ type serverRestart struct {
 	m *statemachine.Machine
 }
 
-func (r *serverRestart) AppliedLSN() statemachine.LSN { return r.m.AppliedLSN() }
+func (r *serverRestart) AppliedLSN() logentry.LSN { return r.m.AppliedLSN() }
 
-func (r *serverRestart) Restore(s statemachine.Snapshot) error { return r.m.Restore(s) }
+func (r *serverRestart) Restore(s logentry.Snapshot) error { return r.m.Restore(s) }
 
-func (r *serverRestart) Apply(lsn statemachine.LSN, data []byte) error { return r.m.Apply(lsn, data) }
+func (r *serverRestart) Apply(lsn logentry.LSN, data []byte) error { return r.m.Apply(lsn, data) }

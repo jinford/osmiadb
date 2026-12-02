@@ -1,4 +1,4 @@
-package statemachine
+package logentry
 
 import "time"
 
@@ -10,24 +10,24 @@ type LSN uint64
 // Entry is a committed entry: the result of the writes of a transaction, or
 // of a transition that the leader decided, such as one that time drives. The
 // leader resolves every value that is not deterministic before it makes the
-// entry, so that the State Machine applies the effects and runs no SQL.
+// entry, so that the State Machine applies the mutations and runs no SQL.
 type Entry struct {
 	// LSN is the position of the entry in the log. The Log Layer gives it.
 	LSN LSN
 	// LeaderTime is the time of the leader for the entry. The leader times of
 	// the entries in LSN order do not go back.
 	LeaderTime time.Time
-	// Effects are the absolute writes of the entry, in the order in which the
+	// Mutations are the absolute writes of the entry, in the order in which the
 	// State Machine applies them.
-	Effects []Effect
+	Mutations []Mutation
 }
 
-// Effect is one absolute write of an entry. An effect gives the value that
+// Mutation is one absolute write of an entry. A mutation gives the value that
 // it writes, and never a change to the value that the state has, so that
 // applying an entry again builds the same state. The types of this package
-// are the only effects.
-type Effect interface {
-	isEffect()
+// are the only mutations.
+type Mutation interface {
+	isMutation()
 }
 
 // TablePut writes Value at Key in the Table / State layer. It replaces the
@@ -45,7 +45,7 @@ type TableDelete struct {
 
 // TableDeleteRange removes every key of the Table / State layer from Lower up
 // to Upper. Lower is in the range, and Upper is not. Lower must be before
-// Upper. A later effect of the entry, and a later entry, can write a key in
+// Upper. A later mutation of the entry, and a later entry, can write a key in
 // the range again. A View taken before the entry still reads the keys of the
 // range.
 type TableDeleteRange struct {
@@ -66,7 +66,7 @@ type StreamAppend struct {
 	Events   [][]byte
 }
 
-func (TablePut) isEffect()         {}
-func (TableDelete) isEffect()      {}
-func (TableDeleteRange) isEffect() {}
-func (StreamAppend) isEffect()     {}
+func (TablePut) isMutation()         {}
+func (TableDelete) isMutation()      {}
+func (TableDeleteRange) isMutation() {}
+func (StreamAppend) isMutation()     {}

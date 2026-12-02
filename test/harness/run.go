@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
@@ -191,7 +192,7 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	// of the last entry that Append took before it reads the committed LSN.
 	// Otherwise the Log Layer can commit an entry after the State Machine
 	// of the run stopped.
-	var last statemachine.LSN
+	var last logentry.LSN
 	for _, ev := range res.History {
 		last = max(last, ev.LSN)
 	}
@@ -328,13 +329,13 @@ const (
 	viewsMax  = 4
 )
 
-func (s *liveMachine) AppliedLSN() statemachine.LSN { return s.m.AppliedLSN() }
+func (s *liveMachine) AppliedLSN() logentry.LSN { return s.m.AppliedLSN() }
 
-func (s *liveMachine) Restore(snap statemachine.Snapshot) error {
+func (s *liveMachine) Restore(snap logentry.Snapshot) error {
 	return s.m.Restore(snap)
 }
 
-func (s *liveMachine) Apply(lsn statemachine.LSN, data []byte) error {
+func (s *liveMachine) Apply(lsn logentry.LSN, data []byte) error {
 	if err := s.m.Apply(lsn, data); err != nil {
 		return err
 	}
@@ -364,18 +365,18 @@ type tap struct {
 
 	// The goroutine of Run writes these fields. The run reads them after Run
 	// returns.
-	applied statemachine.LSN
+	applied logentry.LSN
 	commits []Commit
 	// refused says why the Machine refused an entry, or is nil.
 	refused error
 }
 
-func (t *tap) AppliedLSN() statemachine.LSN { return t.applied }
+func (t *tap) AppliedLSN() logentry.LSN { return t.applied }
 
 // Restore passes the snapshot to the Machine of a tap that restores. Any
 // other tap fails, because the commit order before a snapshot is not in the
 // data directory.
-func (t *tap) Restore(s statemachine.Snapshot) error {
+func (t *tap) Restore(s logentry.Snapshot) error {
 	if !t.restores {
 		return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
 	}
@@ -388,7 +389,7 @@ func (t *tap) Restore(s statemachine.Snapshot) error {
 	return nil
 }
 
-func (t *tap) Apply(lsn statemachine.LSN, data []byte) error {
+func (t *tap) Apply(lsn logentry.LSN, data []byte) error {
 	t.commits = append(t.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
 	if t.refused == nil {
 		if err := t.m.Apply(lsn, data); err != nil {

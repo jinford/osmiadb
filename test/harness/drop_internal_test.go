@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // opDropC is the operation of dropRequests that drops the table t1, which
@@ -67,7 +67,7 @@ func dropScript(t *testing.T) ([]Op, []Commit, State, Model) {
 func droppedID(t *testing.T, c Commit) catalog.ObjectID {
 	t.Helper()
 	for _, eff := range effectsOf(t, c) {
-		if d, ok := eff.(statemachine.TableDelete); ok {
+		if d, ok := eff.(logentry.TableDelete); ok {
 			if id, err := catalog.DecodeDescriptorKey(d.Key); err == nil {
 				return id
 			}
@@ -82,7 +82,7 @@ func droppedID(t *testing.T, c Commit) catalog.ObjectID {
 func putIn(t *testing.T, c Commit, span catalog.Span) (string, string) {
 	t.Helper()
 	for _, eff := range effectsOf(t, c) {
-		if p, ok := eff.(statemachine.TablePut); ok && span.Contains(p.Key) {
+		if p, ok := eff.(logentry.TablePut); ok && span.Contains(p.Key) {
 			return string(p.Key), string(p.Value)
 		}
 	}
@@ -176,26 +176,26 @@ func TestCheckTransactionsReportsADropThatTheEntryDoesNotDo(t *testing.T) {
 	c := droppedID(t, commits[d])
 	for _, tc := range []struct {
 		name   string
-		remove func(statemachine.Effect) bool
+		remove func(logentry.Mutation) bool
 		words  []string
 	}{
-		{"a range", func(eff statemachine.Effect) bool {
-			r, ok := eff.(statemachine.TableDeleteRange)
+		{"a range", func(eff logentry.Mutation) bool {
+			r, ok := eff.(logentry.TableDeleteRange)
 			return ok && bytes.Equal(r.Lower, catalog.RowSpan(c).Start)
 		}, []string{fmt.Sprintf("does not delete the range [%x, %x) of its statements", catalog.RowSpan(c).Start, catalog.RowSpan(c).End)}},
-		{"the descriptor", func(eff statemachine.Effect) bool {
-			k, ok := eff.(statemachine.TableDelete)
+		{"the descriptor", func(eff logentry.Mutation) bool {
+			k, ok := eff.(logentry.TableDelete)
 			return ok && bytes.Equal(k.Key, catalog.DescriptorKey(c))
 		}, []string{fmt.Sprintf("does not delete the key %x of its statements", catalog.DescriptorKey(c))}},
-		{"the name", func(eff statemachine.Effect) bool {
-			k, ok := eff.(statemachine.TableDelete)
+		{"the name", func(eff logentry.Mutation) bool {
+			k, ok := eff.(logentry.TableDelete)
 			return ok && bytes.Equal(k.Key, catalog.NameKey(catalog.PublicID, "t1"))
 		}, []string{fmt.Sprintf("does not delete the key %x of its statements", catalog.NameKey(catalog.PublicID, "t1"))}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edited := slices.Clone(commits)
-			edited[d] = editEntry(t, edited[d], func(effects []statemachine.Effect) []statemachine.Effect {
-				return slices.DeleteFunc(effects, tc.remove)
+			edited[d] = editEntry(t, edited[d], func(mutations []logentry.Mutation) []logentry.Mutation {
+				return slices.DeleteFunc(mutations, tc.remove)
 			})
 			checkReports(t, ops, edited, "TX-2", append(tc.words, fmt.Sprintf("operation %d", opDropC))...)
 		})
@@ -226,15 +226,15 @@ func TestCheckTransactionsReportsARowOfNoTable(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			edited := slices.Clone(commits)
-			edited[dropC+1] = editEntry(t, edited[dropC+1], func(effects []statemachine.Effect) []statemachine.Effect {
-				return append(effects, statemachine.TablePut{Key: tc.key, Value: []byte(rowValue)})
+			edited[dropC+1] = editEntry(t, edited[dropC+1], func(mutations []logentry.Mutation) []logentry.Mutation {
+				return append(mutations, logentry.TablePut{Key: tc.key, Value: []byte(rowValue)})
 			})
 			at := fmt.Sprintf("the committed entry at LSN %d writes the row %x of the table %d, which has no descriptor", edited[dropC+1].LSN, tc.key, tc.id)
 			checkReports(t, ops, edited, "TX-5", at)
 			// The check of the later entries goes on: a change of the last
 			// entry is reported too.
-			edited[last] = editEntry(t, edited[last], func(effects []statemachine.Effect) []statemachine.Effect {
-				return append([]statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte{0xfe}, Upper: []byte{0xff}}}, effects...)
+			edited[last] = editEntry(t, edited[last], func(mutations []logentry.Mutation) []logentry.Mutation {
+				return append([]logentry.Mutation{logentry.TableDeleteRange{Lower: []byte{0xfe}, Upper: []byte{0xff}}}, mutations...)
 			})
 			checkReports(t, ops, edited, "TX-2", fmt.Sprintf("the committed entry at LSN %d", edited[last].LSN), "deletes the range [fe, ff), which no statement of the batch deletes")
 		})
@@ -245,16 +245,16 @@ func TestCheckTransactionsReportsARangeThatNoStatementDeletes(t *testing.T) {
 	ops, commits, _, _ := dropScript(t)
 	commits = slices.Clone(commits)
 	a := commitOf(t, commits, 2)
-	commits[a] = editEntry(t, commits[a], func(effects []statemachine.Effect) []statemachine.Effect {
-		return append([]statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte{0xfe}, Upper: []byte{0xff}}}, effects...)
+	commits[a] = editEntry(t, commits[a], func(mutations []logentry.Mutation) []logentry.Mutation {
+		return append([]logentry.Mutation{logentry.TableDeleteRange{Lower: []byte{0xfe}, Upper: []byte{0xff}}}, mutations...)
 	})
 	checkReports(t, ops, commits, "TX-2", "operation 1", "deletes the range [fe, ff), which no statement of the batch deletes")
 }
 
 func TestTheHistoryKeepsARangeDelete(t *testing.T) {
-	e := statemachine.Entry{LeaderTime: time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC), Effects: []statemachine.Effect{
-		statemachine.TablePut{Key: []byte("k1"), Value: []byte("a")},
-		statemachine.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")},
+	e := logentry.Entry{LeaderTime: time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC), Mutations: []logentry.Mutation{
+		logentry.TablePut{Key: []byte("k1"), Value: []byte("a")},
+		logentry.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")},
 	}}
 	r := &recorder{}
 	if _, err := r.start(0, e); err != nil {
@@ -272,11 +272,11 @@ func TestTheHistoryKeepsARangeDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := statemachine.EncodeEntry(e)
+	want, err := logentry.EncodeEntry(e)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := statemachine.EncodeEntry(ops[0].Entry)
+	got, err := logentry.EncodeEntry(ops[0].Entry)
 	if err != nil {
 		t.Fatal(err)
 	}

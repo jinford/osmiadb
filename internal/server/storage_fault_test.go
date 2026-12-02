@@ -19,8 +19,8 @@ import (
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/logging"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -118,14 +118,14 @@ func TestStorageStopsWhenTheTablesFailWhileNoEntryIsApplied(t *testing.T) {
 	// memtable is full too, so each Apply returns.
 	value := make([]byte, 1<<20)
 	for i := range storagefixed.MemtableSize/int64(len(value)) + 1 {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{
+		data, err := logentry.EncodeEntry(logentry.Entry{
 			LeaderTime: time.Unix(int64(i), 0),
-			Effects:    []statemachine.Effect{statemachine.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: value}},
+			Mutations:  []logentry.Mutation{logentry.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: value}},
 		})
 		if err != nil {
 			t.Fatalf("encode entry %d: %v", i, err)
 		}
-		if err := s.machine.Apply(statemachine.LSN(i+1), data); err != nil {
+		if err := s.machine.Apply(logentry.LSN(i+1), data); err != nil {
 			t.Fatalf("apply entry %d: %v", i, err)
 		}
 	}

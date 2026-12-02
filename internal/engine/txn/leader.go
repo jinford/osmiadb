@@ -27,6 +27,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -62,7 +63,7 @@ type Leader struct {
 	serial chan struct{}
 	// appended is the LSN of the last entry that the leader appended. Only
 	// the holder of the token of serial uses it.
-	appended statemachine.LSN
+	appended logentry.LSN
 	// history is the history of the committed writes. Only the holder of
 	// the token of serial uses it.
 	history history
@@ -158,11 +159,11 @@ func (l *Leader) bootstrap(ctx context.Context) error {
 		l.ids.highest, err = catalog.DecodeIDCounter(value)
 		return err
 	}
-	effects, err := catalog.Bootstrap()
+	mutations, err := catalog.Bootstrap()
 	if err != nil {
 		return err
 	}
-	if err := l.appendEntry(ctx, effects); err != nil {
+	if err := l.appendEntry(ctx, mutations); err != nil {
 		return err
 	}
 	l.ids.highest = catalog.PublicID
@@ -192,7 +193,7 @@ func stateStopped() error {
 // snapshot waits until the State Machine applied the entries up to lsn, and
 // returns a view of the state and its entry in the registry. The caller
 // closes the view and releases the snapshot.
-func (l *Leader) snapshot(ctx context.Context, lsn statemachine.LSN) (*statemachine.View, *Snapshot, error) {
+func (l *Leader) snapshot(ctx context.Context, lsn logentry.LSN) (*statemachine.View, *Snapshot, error) {
 	if err := l.waitApplied(ctx, lsn); err != nil {
 		return nil, nil, err
 	}
@@ -206,7 +207,7 @@ func (l *Leader) snapshot(ctx context.Context, lsn statemachine.LSN) (*statemach
 
 // waitApplied waits until the State Machine applied the entries up to lsn.
 // It fails when ctx ends first, and when the State Machine stopped.
-func (l *Leader) waitApplied(ctx context.Context, lsn statemachine.LSN) error {
+func (l *Leader) waitApplied(ctx context.Context, lsn logentry.LSN) error {
 	select {
 	case <-l.views.Wait(lsn):
 	case <-ctx.Done():

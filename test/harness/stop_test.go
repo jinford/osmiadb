@@ -67,7 +67,7 @@ func flipCommittedByte(dir string) error {
 	return os.WriteFile(names[0], data, 0o600)
 }
 
-// unknownEffectEntry returns the bytes of an entry with an effect of a kind
+// unknownEffectEntry returns the bytes of an entry with a mutation of a kind
 // that this build does not know, as a later build writes it.
 func unknownEffectEntry(t *testing.T) []byte {
 	t.Helper()
@@ -98,7 +98,7 @@ func TestStopCheckOnCorruptedData(t *testing.T) {
 			t.Error("the run read back no commits before the change of the byte")
 		}
 	})
-	t.Run("an effect of a kind that this build does not know", func(t *testing.T) {
+	t.Run("a mutation of a kind that this build does not know", func(t *testing.T) {
 		res := runLives(t, []harness.Life{
 			{Load: true, Foreign: [][]byte{unknownEffectEntry(t)}},
 			{Want: "data_corrupted"},

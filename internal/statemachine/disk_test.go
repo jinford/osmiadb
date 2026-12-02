@@ -10,6 +10,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -52,7 +53,7 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 			if err := c.meet(l); err != nil && !errors.Is(err, errDisk) {
 				t.Fatalf("the layer failed with %v, want %v", err, errDisk)
 			}
-			if err := m.Apply(2, mustEncode(t, statemachine.Entry{LeaderTime: history[1].at, Effects: history[1].effects})); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
+			if err := m.Apply(2, mustEncode(t, logentry.Entry{LeaderTime: history[1].at, Mutations: history[1].mutations})); !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
 				t.Fatalf("Apply returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
 			}
 			if m.AppliedLSN() != 1 {
@@ -68,7 +69,7 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 				t.Errorf("View after the failed Apply returned %v, want %v", err, errDisk)
 			}
 			failing.Store(false)
-			if err := m.Apply(2, mustEncode(t, statemachine.Entry{LeaderTime: history[1].at})); !errors.Is(err, errDisk) {
+			if err := m.Apply(2, mustEncode(t, logentry.Entry{LeaderTime: history[1].at})); !errors.Is(err, errDisk) {
 				t.Errorf("Apply after the failed Apply returned %v, want %v", err, errDisk)
 			}
 			if _, err := m.Digest(); !errors.Is(err, errDisk) {
@@ -146,7 +147,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 				t.Fatalf("Checkpoint returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
 			}
 			failing.Store(false)
-			if err := m.Apply(5, mustEncode(t, statemachine.Entry{LeaderTime: history[4].at, Effects: history[4].effects})); !errors.Is(err, errDisk) {
+			if err := m.Apply(5, mustEncode(t, logentry.Entry{LeaderTime: history[4].at, Mutations: history[4].mutations})); !errors.Is(err, errDisk) {
 				t.Errorf("Apply after the failed Checkpoint returned %v, want %v", err, errDisk)
 			}
 			if err := m.Checkpoint(); !errors.Is(err, errDisk) {
@@ -203,7 +204,7 @@ func TestRestoreStopsAfterAFailedWrite(t *testing.T) {
 				t.Fatalf("Restore returned %v, want %v", err, errDisk)
 			}
 			failing.Store(false)
-			if err := m.Apply(3, mustEncode(t, statemachine.Entry{LeaderTime: history[2].at, Effects: history[2].effects})); !errors.Is(err, errDisk) {
+			if err := m.Apply(3, mustEncode(t, logentry.Entry{LeaderTime: history[2].at, Mutations: history[2].mutations})); !errors.Is(err, errDisk) {
 				t.Errorf("Apply after the failed Restore returned %v, want %v", err, errDisk)
 			}
 			if err := m.Restore(s); !errors.Is(err, errDisk) {

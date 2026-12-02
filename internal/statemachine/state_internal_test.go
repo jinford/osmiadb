@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -154,11 +155,11 @@ func TestEachItemOfTheStateIsInTheDigestAndTheSnapshot(t *testing.T) {
 func fullState(t *testing.T) *Machine {
 	t.Helper()
 	m := openState(t)
-	data, err := EncodeEntry(Entry{
+	data, err := logentry.EncodeEntry(logentry.Entry{
 		LeaderTime: time.Date(2026, 12, 1, 9, 0, 0, 5, time.UTC),
-		Effects: []Effect{
-			TablePut{Key: []byte("a"), Value: []byte("1")},
-			StreamAppend{Stream: 3, Position: 0, Events: [][]byte{[]byte("e0"), []byte("e1")}},
+		Mutations: []logentry.Mutation{
+			logentry.TablePut{Key: []byte("a"), Value: []byte("1")},
+			logentry.StreamAppend{Stream: 3, Position: 0, Events: [][]byte{[]byte("e0"), []byte("e1")}},
 		},
 	})
 	if err != nil {

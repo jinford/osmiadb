@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/testworkers"
@@ -53,7 +54,7 @@ func modelAt(n int) *model {
 }
 
 // checkView fails the test when v does not read the tables of md at lsn.
-func checkView(t *testing.T, v *statemachine.View, md *model, lsn statemachine.LSN) {
+func checkView(t *testing.T, v *statemachine.View, md *model, lsn logentry.LSN) {
 	t.Helper()
 	if v.LSN() != lsn {
 		t.Errorf("the View is at LSN %d, want LSN %d", v.LSN(), lsn)
@@ -72,8 +73,8 @@ func checkView(t *testing.T, v *statemachine.View, md *model, lsn statemachine.L
 	// writes.
 	keys := []string{"never"}
 	for _, e := range history {
-		for _, eff := range e.effects {
-			if p, ok := eff.(statemachine.TablePut); ok {
+		for _, eff := range e.mutations {
+			if p, ok := eff.(logentry.TablePut); ok {
 				keys = append(keys, string(p.Key))
 			}
 		}
@@ -102,11 +103,11 @@ func TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries(t *testing
 			if err := m.Checkpoint(); err != nil {
 				t.Fatalf("Checkpoint: %v", err)
 			}
-			checkView(t, v, modelAt(k), statemachine.LSN(k))
+			checkView(t, v, modelAt(k), logentry.LSN(k))
 
 			last := view(t, m)
 			defer closeView(t, last)
-			checkView(t, last, modelAt(len(history)), statemachine.LSN(len(history)))
+			checkView(t, last, modelAt(len(history)), logentry.LSN(len(history)))
 		})
 	}
 }
@@ -226,7 +227,7 @@ func TestViewsWaitForTheEntriesThatTheTableLayerHeld(t *testing.T) {
 	}
 	v := view(t, m)
 	defer closeView(t, v)
-	checkView(t, v, modelAt(len(history)), statemachine.LSN(len(history)))
+	checkView(t, v, modelAt(len(history)), logentry.LSN(len(history)))
 }
 
 // TestViewsGiveTheStateOfARestoredSnapshot restores a snapshot at LSN 5 into
@@ -254,24 +255,24 @@ func TestViewsGiveWholeEntriesWhileTheMachineApplies(t *testing.T) {
 	const entries, readers, viewsPerReader, keys = 100, 4, 200, 3
 	var data [][]byte
 	for n := 1; n <= entries; n++ {
-		effects := []statemachine.Effect{delRange("k", "l")}
+		mutations := []logentry.Mutation{delRange("k", "l")}
 		for k := range keys {
-			effects = append(effects, put(fmt.Sprintf("k%d", k), strconv.Itoa(n)))
+			mutations = append(mutations, put(fmt.Sprintf("k%d", k), strconv.Itoa(n)))
 		}
-		data = append(data, mustEncode(t, statemachine.Entry{LeaderTime: t0, Effects: effects}))
+		data = append(data, mustEncode(t, logentry.Entry{LeaderTime: t0, Mutations: mutations}))
 	}
 	m := newMachine(t)
 	err := testworkers.Start(1+readers, func(i int) error {
 		if i == 0 {
 			for n, d := range data {
-				if err := m.Apply(statemachine.LSN(n+1), d); err != nil {
+				if err := m.Apply(logentry.LSN(n+1), d); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
 		for j := range viewsPerReader {
-			lsn := statemachine.LSN(1 + (i*viewsPerReader+j)%entries)
+			lsn := logentry.LSN(1 + (i*viewsPerReader+j)%entries)
 			done, err := checkWholeEntry(m.Views(), lsn, entries, keys)
 			if err != nil || done {
 				return err
@@ -287,7 +288,7 @@ func TestViewsGiveWholeEntriesWhileTheMachineApplies(t *testing.T) {
 // checkWholeEntry checks one View of views, and reports whether it is at the
 // LSN last. It fails when the View does not read one entry whole, or when the
 // channel of Wait(lsn) closed before the View, and the View is before lsn.
-func checkWholeEntry(views *statemachine.Views, lsn, last statemachine.LSN, keys int) (done bool, err error) {
+func checkWholeEntry(views *statemachine.Views, lsn, last logentry.LSN, keys int) (done bool, err error) {
 	waited := isClosed(views.Wait(lsn))
 	v, err := views.View()
 	if err != nil {

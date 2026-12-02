@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/exec"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -115,11 +115,11 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 func TestAScanStopsWhenItsTransactionPassesTheLimit(t *testing.T) {
 	e := newEnv(t, true)
 	const keys = 3 * scanCheckKeys
-	effects := make([]statemachine.Effect, keys)
-	for i := range effects {
-		effects[i] = statemachine.TablePut{Key: fmt.Appendf(nil, "k%05d", i), Value: []byte("v")}
+	mutations := make([]logentry.Mutation, keys)
+	for i := range mutations {
+		mutations[i] = logentry.TablePut{Key: fmt.Appendf(nil, "k%05d", i), Value: []byte("v")}
 	}
-	data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: t0, Effects: effects})
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: t0, Mutations: mutations})
 	if err != nil {
 		t.Fatal(err)
 	}

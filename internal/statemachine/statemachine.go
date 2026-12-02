@@ -33,6 +33,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/testport"
@@ -40,30 +41,11 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// Snapshot is the state at one LSN. The State Machine writes it. The Log
-// Layer keeps it, and passes it to a State Machine that starts before its
-// LSN.
-//
-// The Data that Machine.Snapshot writes is the encoding of one entry that
-// builds the state from the empty state: the leader time of the state, a
-// TablePut for each key of the Table / State layer in the order of the keys,
-// and then a StreamAppend at position 0 with all the events of each stream,
-// in the order of the streams. So a snapshot has the forward compatible
-// encoding of an entry: a build skips the fields that it does not know, and
-// refuses a kind of effect that it does not know.
-type Snapshot struct {
-	// LSN is the LSN of the last entry in the state.
-	LSN LSN
-	// Data is what the State Machine needs to restore the state. The Log
-	// Layer does not read it.
-	Data []byte
-}
-
 // Start is the point where the state of a Machine starts: the last entry in
 // the state. The zero Start is the empty state, before the first entry.
 type Start struct {
 	// LSN is the LSN of the last entry in the state.
-	LSN LSN
+	LSN logentry.LSN
 	// LeaderTime is the leader time of that entry.
 	LeaderTime time.Time
 }
@@ -74,7 +56,7 @@ type Start struct {
 type Machine struct {
 	tables     *kv.EngineStore
 	streams    *stream.Store
-	applied    LSN
+	applied    logentry.LSN
 	leaderTime time.Time
 	// views gives the state to other goroutines.
 	views *Views
@@ -82,7 +64,7 @@ type Machine struct {
 	// layer can hold. It is after applied while the Machine applies again
 	// the entries that the layer held when the Machine started. The state is
 	// then not the state at one LSN.
-	written LSN
+	written logentry.LSN
 	// fsys and dir hold the checkpoint file of a Machine that Open opened.
 	// dir is "" for a Machine that New returned.
 	fsys vfs.FS
@@ -238,7 +220,7 @@ func (m *Machine) Views() *Views { return m.views }
 
 // AppliedLSN returns the LSN of the last entry that the Machine applied, or
 // 0 before the first entry.
-func (m *Machine) AppliedLSN() LSN { return m.applied }
+func (m *Machine) AppliedLSN() logentry.LSN { return m.applied }
 
 // LeaderTime returns the leader time of the last entry that the Machine
 // applied, or the zero time before the first entry.
@@ -267,14 +249,14 @@ func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 // The Table / State layer makes a write wait while it has too much data to
 // flush. When the layer breaks during that wait, Apply returns the error
 // that broke it, and the layer calls OnBroken of the Options.
-func (m *Machine) Apply(lsn LSN, data []byte) error {
+func (m *Machine) Apply(lsn logentry.LSN, data []byte) error {
 	if m.failed != nil {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, m.stopped())
 	}
 	if lsn != m.applied+1 {
 		return fmt.Errorf("apply the entry at LSN %d: the state machine applied up to LSN %d, so the next entry is at LSN %d", lsn, m.applied, m.applied+1)
 	}
-	e, err := DecodeEntry(lsn, data)
+	e, err := logentry.DecodeEntry(lsn, data)
 	if err != nil {
 		return err
 	}
@@ -307,7 +289,7 @@ func (m *Machine) fail(err error) {
 }
 
 // appliedRecord returns the applied record that names lsn.
-func appliedRecord(lsn LSN) ([]byte, error) {
+func appliedRecord(lsn logentry.LSN) ([]byte, error) {
 	record, err := proto.MarshalOptions{Deterministic: true}.Marshal(&internalv1.AppliedRecord{Lsn: uint64(lsn)})
 	if err != nil {
 		return nil, fmt.Errorf("encode the applied record: %w", err)
@@ -339,14 +321,14 @@ const (
 // wrong returns b with one more byte at its end, in a new slice.
 func wrong(b []byte) []byte { return append(append([]byte{}, b...), 0) }
 
-// write writes the effects of e to the two layers. It writes the events
+// write writes the mutations of e to the two layers. It writes the events
 // first, and then the batch of the table changes, which carries record.
-func (m *Machine) write(e Entry, record []byte) error {
+func (m *Machine) write(e logentry.Entry, record []byte) error {
 	dropTables := testport.Enabled && testport.Defect(defectEventsWithoutTableChanges) && hasEvent(e)
 	var b kv.Batch
-	for _, eff := range e.Effects {
+	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case TablePut:
+		case logentry.TablePut:
 			if dropTables {
 				continue
 			}
@@ -355,17 +337,17 @@ func (m *Machine) write(e Entry, record []byte) error {
 				value = wrong(value)
 			}
 			b.Set(eff.Key, value)
-		case TableDelete:
+		case logentry.TableDelete:
 			if dropTables {
 				continue
 			}
 			b.Delete(eff.Key)
-		case TableDeleteRange:
+		case logentry.TableDeleteRange:
 			if dropTables {
 				continue
 			}
 			b.DeleteRange(eff.Lower, eff.Upper)
-		case StreamAppend:
+		case logentry.StreamAppend:
 			if len(eff.Events) > 0 {
 				events := eff.Events
 				if testport.Enabled && testport.Defect(defectWrongStreamEvent) {
@@ -385,9 +367,9 @@ func (m *Machine) write(e Entry, record []byte) error {
 }
 
 // hasEvent reports whether e appends an event to a stream.
-func hasEvent(e Entry) bool {
-	for _, eff := range e.Effects {
-		if a, ok := eff.(StreamAppend); ok && len(a.Events) > 0 {
+func hasEvent(e logentry.Entry) bool {
+	for _, eff := range e.Mutations {
+		if a, ok := eff.(logentry.StreamAppend); ok && len(a.Events) > 0 {
 			return true
 		}
 	}
@@ -396,31 +378,31 @@ func hasEvent(e Entry) bool {
 
 // check reports why e cannot follow the state, before Apply changes the
 // state.
-func (m *Machine) check(e Entry) error {
+func (m *Machine) check(e logentry.Entry) error {
 	if e.LeaderTime.Before(m.leaderTime) {
 		return fmt.Errorf("the leader time %s is before the leader time %s of the entry at LSN %d", e.LeaderTime.Format(time.RFC3339Nano), m.leaderTime.Format(time.RFC3339Nano), m.applied)
 	}
 	// lengths holds the number of events of each stream that an earlier
-	// effect of e appends to.
-	lengths := map[StreamID]uint64{}
-	for i, eff := range e.Effects {
+	// mutation of e appends to.
+	lengths := map[logentry.StreamID]uint64{}
+	for i, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case TablePut, TableDelete:
-		case TableDeleteRange:
-			if err := checkRange(i, len(e.Effects), eff); err != nil {
+		case logentry.TablePut, logentry.TableDelete:
+		case logentry.TableDeleteRange:
+			if err := logentry.CheckRange(i, len(e.Mutations), eff); err != nil {
 				return err
 			}
-		case StreamAppend:
+		case logentry.StreamAppend:
 			n, ok := lengths[eff.Stream]
 			if !ok {
 				n = m.streams.Len(uint64(eff.Stream))
 			}
 			if eff.Position != n {
-				return fmt.Errorf("effect %d of %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Effects), eff.Stream, eff.Position, n)
+				return fmt.Errorf("mutation %d of %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Mutations), eff.Stream, eff.Position, n)
 			}
 			lengths[eff.Stream] = n + uint64(len(eff.Events))
 		default:
-			return fmt.Errorf("effect %d of %d has the type %T, which is not an effect", i, len(e.Effects), eff)
+			return fmt.Errorf("mutation %d of %d has the type %T, which is not a mutation", i, len(e.Mutations), eff)
 		}
 	}
 	return nil
@@ -482,43 +464,43 @@ func (m *Machine) Replaying() bool { return m.applied < m.written }
 // Snapshot fails, and changes nothing, while the Machine applies again the
 // entries that the Table / State layer held when the Machine started
 // (Replaying). It succeeds again after the Machine applied those entries.
-func (m *Machine) Snapshot() (Snapshot, error) {
+func (m *Machine) Snapshot() (logentry.Snapshot, error) {
 	if m.failed != nil {
-		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: %w", m.applied, m.stopped())
+		return logentry.Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: %w", m.applied, m.stopped())
 	}
 	if m.Replaying() {
-		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: the table / state layer can hold the writes of the entries up to LSN %d, so the state is not the state at one LSN until the state machine applies them", m.applied, m.written)
+		return logentry.Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: the table / state layer can hold the writes of the entries up to LSN %d, so the state is not the state at one LSN until the state machine applies them", m.applied, m.written)
 	}
 	if err := m.Checkpoint(); err != nil {
-		return Snapshot{}, fmt.Errorf("write a snapshot: %w", err)
+		return logentry.Snapshot{}, fmt.Errorf("write a snapshot: %w", err)
 	}
 	data, err := m.encodeState()
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: %w", m.applied, err)
+		return logentry.Snapshot{}, fmt.Errorf("write a snapshot at LSN %d: %w", m.applied, err)
 	}
-	return Snapshot{LSN: m.applied, Data: data}, nil
+	return logentry.Snapshot{LSN: m.applied, Data: data}, nil
 }
 
 // encodeState returns the data of a snapshot of the state.
 func (m *Machine) encodeState() ([]byte, error) {
-	e := Entry{LeaderTime: m.leaderTime}
+	e := logentry.Entry{LeaderTime: m.leaderTime}
 	if err := m.tables.Scan(nil, nil, func(key, value []byte) error {
-		e.Effects = append(e.Effects, TablePut{Key: bytes.Clone(key), Value: bytes.Clone(value)})
+		e.Mutations = append(e.Mutations, logentry.TablePut{Key: bytes.Clone(key), Value: bytes.Clone(value)})
 		return nil
 	}); err != nil {
 		return nil, err
 	}
 	for _, id := range m.streams.Streams() {
-		a := StreamAppend{Stream: StreamID(id)}
+		a := logentry.StreamAppend{Stream: logentry.StreamID(id)}
 		if err := m.streams.Scan(id, func(event []byte) error {
 			a.Events = append(a.Events, bytes.Clone(event))
 			return nil
 		}); err != nil {
 			return nil, err
 		}
-		e.Effects = append(e.Effects, a)
+		e.Mutations = append(e.Mutations, a)
 	}
-	return EncodeEntry(e)
+	return logentry.EncodeEntry(e)
 }
 
 // Restore replaces the state with the state of the snapshot s, which
@@ -531,7 +513,7 @@ func (m *Machine) encodeState() ([]byte, error) {
 // snapshot again. When a write fails, the Machine stops, as after a failed
 // Apply. When the Table / State layer breaks while it makes the write of
 // Restore wait, Restore returns the error that broke it, as an Apply.
-func (m *Machine) Restore(s Snapshot) error {
+func (m *Machine) Restore(s logentry.Snapshot) error {
 	if m.failed != nil {
 		return fmt.Errorf("restore the snapshot at LSN %d: %w", s.LSN, m.stopped())
 	}
@@ -547,7 +529,7 @@ func (m *Machine) Restore(s Snapshot) error {
 }
 
 // restore replaces the two layers with the state of e at lsn.
-func (m *Machine) restore(lsn LSN, e Entry) error {
+func (m *Machine) restore(lsn logentry.LSN, e logentry.Entry) error {
 	if m.dir != "" {
 		if err := writeCheckpoint(m.fsys, m.dir, checkpoint{}); err != nil {
 			return err
@@ -564,11 +546,11 @@ func (m *Machine) restore(lsn LSN, e Entry) error {
 	}
 	var b kv.Batch
 	b.DeleteRange(nil, nil)
-	for _, eff := range e.Effects {
+	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case TablePut:
+		case logentry.TablePut:
 			b.Set(eff.Key, eff.Value)
-		case StreamAppend:
+		case logentry.StreamAppend:
 			if err := m.streams.Append(uint64(eff.Stream), 0, eff.Events); err != nil {
 				return err
 			}
@@ -584,38 +566,38 @@ func (m *Machine) restore(lsn LSN, e Entry) error {
 }
 
 // decodeSnapshot decodes the data of s, and checks that it has the shape
-// that Snapshot writes: TablePut effects in the order of their keys, each key
-// once, and StreamAppend effects at position 0 with at least one event, in
+// that Snapshot writes: TablePut mutations in the order of their keys, each key
+// once, and StreamAppend mutations at position 0 with at least one event, in
 // the order of their streams, each stream once.
-func decodeSnapshot(s Snapshot) (Entry, error) {
-	e, err := DecodeEntry(s.LSN, s.Data)
+func decodeSnapshot(s logentry.Snapshot) (logentry.Entry, error) {
+	e, err := logentry.DecodeEntry(s.LSN, s.Data)
 	if err != nil {
-		return Entry{}, err
+		return logentry.Entry{}, err
 	}
 	var lastKey []byte
-	var lastStream StreamID
+	var lastStream logentry.StreamID
 	puts, appends := 0, 0
-	for i, eff := range e.Effects {
+	for i, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case TablePut:
+		case logentry.TablePut:
 			if puts > 0 && bytes.Compare(eff.Key, lastKey) <= 0 {
-				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot puts a key that is not after the key before it", i, len(e.Effects))
+				return logentry.Entry{}, fmt.Errorf("mutation %d of %d of the snapshot puts a key that is not after the key before it", i, len(e.Mutations))
 			}
 			lastKey = eff.Key
 			puts++
-		case StreamAppend:
+		case logentry.StreamAppend:
 			switch {
 			case eff.Position != 0:
-				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot appends to stream %d at position %d, and a snapshot appends at position 0", i, len(e.Effects), eff.Stream, eff.Position)
+				return logentry.Entry{}, fmt.Errorf("mutation %d of %d of the snapshot appends to stream %d at position %d, and a snapshot appends at position 0", i, len(e.Mutations), eff.Stream, eff.Position)
 			case len(eff.Events) == 0:
-				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot appends no event to stream %d", i, len(e.Effects), eff.Stream)
+				return logentry.Entry{}, fmt.Errorf("mutation %d of %d of the snapshot appends no event to stream %d", i, len(e.Mutations), eff.Stream)
 			case appends > 0 && eff.Stream <= lastStream:
-				return Entry{}, fmt.Errorf("effect %d of %d of the snapshot appends to stream %d, which is not after the stream %d before it", i, len(e.Effects), eff.Stream, lastStream)
+				return logentry.Entry{}, fmt.Errorf("mutation %d of %d of the snapshot appends to stream %d, which is not after the stream %d before it", i, len(e.Mutations), eff.Stream, lastStream)
 			}
 			lastStream = eff.Stream
 			appends++
 		default:
-			return Entry{}, fmt.Errorf("effect %d of %d of the snapshot has the type %T, and a snapshot has only TablePut and StreamAppend effects", i, len(e.Effects), eff)
+			return logentry.Entry{}, fmt.Errorf("mutation %d of %d of the snapshot has the type %T, and a snapshot has only TablePut and StreamAppend mutations", i, len(e.Mutations), eff)
 		}
 	}
 	return e, nil

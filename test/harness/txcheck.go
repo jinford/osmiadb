@@ -11,9 +11,9 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 	"github.com/osmiadb/osmia/internal/types/keyenc"
 )
@@ -29,7 +29,7 @@ import (
 // server runs them, and give the writes that the entry must have.
 //
 //   - TX-1: the marker of a batch that succeeded is committed. A read after a
-//     restart sees the effects of the batches that succeeded before it.
+//     restart sees the mutations of the batches that succeeded before it.
 //   - TX-2: the marker of a batch that failed is not committed, and no
 //     marker is committed twice. A committed entry has the marker of one
 //     batch, a write at each key and only at the keys that the statements
@@ -63,7 +63,7 @@ func CheckTransactions(ops []Op, commits []Commit) ([]Violation, error) {
 // checkTransactions runs the checks of CheckTransactions, and returns the
 // checker with what it read.
 func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
-	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]statemachine.LSN{}}
+	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{}}
 	if err := c.readRequests(); err != nil {
 		return nil, err
 	}
@@ -92,10 +92,10 @@ type txChecker struct {
 	byMarker map[int64]int
 	// committed holds the LSNs of the commits of the marker of each
 	// operation, and commitOp the operation of each commit with a marker.
-	committed map[int][]statemachine.LSN
-	commitOp  map[statemachine.LSN]int
+	committed map[int][]logentry.LSN
+	commitOp  map[logentry.LSN]int
 	// lsns are the LSNs of the commits, in order.
-	lsns       []statemachine.LSN
+	lsns       []logentry.LSN
 	violations []Violation
 }
 
@@ -107,7 +107,7 @@ func (c *txChecker) add(invariant, format string, args ...any) {
 // of each batch.
 func (c *txChecker) readRequests() error {
 	c.statements = make([][]syntax.Statement, len(c.ops))
-	c.commitOp = map[statemachine.LSN]int{}
+	c.commitOp = map[logentry.LSN]int{}
 	for i, op := range c.ops {
 		if op.Request == nil {
 			return fmt.Errorf("operation %d sent no request to a server", op.ID)
@@ -166,7 +166,7 @@ func markerOf(s syntax.Statement, params []Value) (int64, bool, error) {
 // apply checks the commit cm against the batch of its marker, and applies it
 // to the model.
 func (c *txChecker) apply(cm Commit) error {
-	e, err := statemachine.DecodeEntry(cm.LSN, cm.Data)
+	e, err := logentry.DecodeEntry(cm.LSN, cm.Data)
 	if err != nil {
 		return fmt.Errorf("decode the committed entry at LSN %d: %w", cm.LSN, err)
 	}
@@ -240,7 +240,7 @@ func describeError(op Op) string {
 // batch does not give the result of the run of the batches one at a time, in
 // the commit order. checkEntry returns an error for a statement that the
 // checks do not run.
-func (c *txChecker) checkEntry(lsn statemachine.LSN, i int, ch *entryChanges) error {
+func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error {
 	op := c.ops[i]
 	add := func(invariant, format string, args ...any) {
 		c.add(invariant, "the committed entry at LSN %d of the batch of operation %d %s", lsn, op.ID, fmt.Sprintf(format, args...))
@@ -534,7 +534,7 @@ func (c *txChecker) done() []int {
 // lower to upper. lower is the LSN of the latest commit of an operation of
 // done that succeeded before operation i started, and last is that
 // operation, or -1. done is what c.done returns.
-func (c *txChecker) window(i int, done []int) (lower, upper statemachine.LSN, last int) {
+func (c *txChecker) window(i int, done []int) (lower, upper logentry.LSN, last int) {
 	last = -1
 	for _, d := range done {
 		if c.ops[d].Ended > c.ops[i].Invoked {
@@ -550,12 +550,12 @@ func (c *txChecker) window(i int, done []int) (lower, upper statemachine.LSN, la
 // upper returns the last LSN whose state operation i can read: the LSN
 // before the commit of its batch, or the last LSN of a commit whose
 // operation started before operation i ended.
-func (c *txChecker) upper(i int) statemachine.LSN {
+func (c *txChecker) upper(i int) logentry.LSN {
 	if at := c.committed[i]; len(at) == 1 {
 		return at[0] - 1
 	}
 	end := c.ops[i].Ended
-	var upper statemachine.LSN
+	var upper logentry.LSN
 	for _, lsn := range c.lsns {
 		if j, ok := c.commitOp[lsn]; ok && end >= 0 && c.ops[j].Invoked > end {
 			continue
@@ -567,7 +567,7 @@ func (c *txChecker) upper(i int) statemachine.LSN {
 
 // matchIn reports whether the observations are the state at one LSN from
 // lower to upper.
-func (c *txChecker) matchIn(obs []observation, lower, upper statemachine.LSN) (bool, error) {
+func (c *txChecker) matchIn(obs []observation, lower, upper logentry.LSN) (bool, error) {
 	for _, lsn := range c.model.changes(obs, lower, upper) {
 		if ok, err := c.model.matches(obs, lsn); ok || err != nil {
 			return ok, err
@@ -578,7 +578,7 @@ func (c *txChecker) matchIn(obs []observation, lower, upper statemachine.LSN) (b
 
 // matchBefore returns the last LSN before lower whose state the observations
 // are.
-func (c *txChecker) matchBefore(obs []observation, lower statemachine.LSN) (statemachine.LSN, bool, error) {
+func (c *txChecker) matchBefore(obs []observation, lower logentry.LSN) (logentry.LSN, bool, error) {
 	if lower == 0 {
 		return 0, false, nil
 	}
@@ -628,7 +628,7 @@ type txModel struct {
 // tableVersion is the state of a name from LSN up to the next version: the
 // table of the name and its rows, or no table.
 type tableVersion struct {
-	lsn   statemachine.LSN
+	lsn   logentry.LSN
 	table *catalog.Table
 	rows  [][]types.Value
 	// all is the set of the texts of all the rows.
@@ -659,20 +659,20 @@ type entryChanges struct {
 	// any other write.
 	deletes, other [][]byte
 	// ranges are the ranges of the keys that the entry deletes, in the
-	// order of its effects.
-	ranges []statemachine.TableDeleteRange
+	// order of its mutations.
+	ranges []logentry.TableDeleteRange
 	// system says that the entry writes the catalog of the instance: the
 	// namespaces.
 	system bool
 }
 
 // decode returns the changes of the entry e on the state of m.
-func (m *txModel) decode(e statemachine.Entry) (*entryChanges, error) {
+func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
 	ch := &entryChanges{names: map[string]catalog.ObjectID{}, tables: map[catalog.ObjectID]*catalog.Table{}, puts: map[string][]byte{}, rowTables: map[string]*catalog.Table{}}
-	var rowPuts []statemachine.TablePut
-	for _, eff := range e.Effects {
+	var rowPuts []logentry.TablePut
+	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case statemachine.TablePut:
+		case logentry.TablePut:
 			switch {
 			case bytes.HasPrefix(eff.Key, keys.Descriptor.Tag()):
 				id, err := catalog.DecodeDescriptorKey(eff.Key)
@@ -710,12 +710,12 @@ func (m *txModel) decode(e statemachine.Entry) (*entryChanges, error) {
 			default:
 				ch.other = append(ch.other, eff.Key)
 			}
-		case statemachine.TableDelete:
+		case logentry.TableDelete:
 			ch.deletes = append(ch.deletes, eff.Key)
-		case statemachine.TableDeleteRange:
+		case logentry.TableDeleteRange:
 			ch.ranges = append(ch.ranges, eff)
 		default:
-			return nil, fmt.Errorf("an effect of the type %T, which the load does not cause", eff)
+			return nil, fmt.Errorf("a mutation of the type %T, which the load does not cause", eff)
 		}
 	}
 	for _, p := range rowPuts {
@@ -790,7 +790,7 @@ func (ch *entryChanges) tableEffects() []string {
 // of each name that the changes change. The ranges come first, as in the
 // entry, and then the deletes: the entry holds one write for each key, and
 // a write after a range stays.
-func (m *txModel) apply(lsn statemachine.LSN, ch *entryChanges) error {
+func (m *txModel) apply(lsn logentry.LSN, ch *entryChanges) error {
 	changed := map[string]bool{}
 	// tableChanged marks the names of the table id as changed.
 	tableChanged := func(id catalog.ObjectID) {
@@ -876,7 +876,7 @@ func (m *txModel) apply(lsn statemachine.LSN, ch *entryChanges) error {
 }
 
 // version returns the state of the table name at lsn.
-func (m *txModel) version(name string, lsn statemachine.LSN) tableVersion {
+func (m *txModel) version(name string, lsn logentry.LSN) tableVersion {
 	vs := m.versions[name]
 	k := sort.Search(len(vs), func(k int) bool { return vs[k].lsn > lsn })
 	if k == 0 {
@@ -888,8 +888,8 @@ func (m *txModel) version(name string, lsn statemachine.LSN) tableVersion {
 // changes returns the LSNs from lower to upper at which the state of a
 // table of the observations can differ from the LSN before: lower, and each
 // LSN after it up to upper at which a version starts.
-func (m *txModel) changes(obs []observation, lower, upper statemachine.LSN) []statemachine.LSN {
-	set := map[statemachine.LSN]bool{lower: true}
+func (m *txModel) changes(obs []observation, lower, upper logentry.LSN) []logentry.LSN {
+	set := map[logentry.LSN]bool{lower: true}
 	for _, o := range obs {
 		for _, v := range m.versions[o.table] {
 			if v.lsn > lower && v.lsn <= upper {
@@ -904,7 +904,7 @@ func (m *txModel) changes(obs []observation, lower, upper statemachine.LSN) []st
 
 // matches reports whether each observation is the state of its table at
 // lsn.
-func (m *txModel) matches(obs []observation, lsn statemachine.LSN) (bool, error) {
+func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 	for _, o := range obs {
 		v := m.version(o.table, lsn)
 		if (v.table != nil) != o.exists {

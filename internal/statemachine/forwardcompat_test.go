@@ -32,7 +32,7 @@ func testOnlyFields() protoreflect.RawFields {
 	return b
 }
 
-// entryMessage returns the encoding of an entry with every kind of effect.
+// entryMessage returns the encoding of an entry with every kind of mutation.
 // With testOnly, every message of the entry also has the test-only fields.
 func entryMessage(testOnly bool) *internalv1.Entry {
 	put := &internalv1.TablePut{Key: []byte("k1"), Value: []byte("v1")}

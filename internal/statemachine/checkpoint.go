@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/version"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -74,7 +75,7 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 // checkpoint is the content of the checkpoint file. The zero checkpoint is
 // the empty state.
 type checkpoint struct {
-	lsn        LSN
+	lsn        logentry.LSN
 	leaderTime time.Time
 	segments   []stream.Segment
 }
@@ -132,7 +133,7 @@ func decodeCheckpoint(data []byte) (checkpoint, error) {
 		return checkpoint{}, &errFormatVersion{version: v}
 	}
 	c := checkpoint{
-		lsn:        LSN(binary.LittleEndian.Uint64(data[16:])),
+		lsn:        logentry.LSN(binary.LittleEndian.Uint64(data[16:])),
 		leaderTime: time.Unix(int64(binary.LittleEndian.Uint64(data[24:])), int64(binary.LittleEndian.Uint32(data[32:]))).UTC(),
 	}
 	for rest := data[checkpointHeaderSize+ext:]; len(rest) > 0; rest = rest[checkpointSegmentSize:] {

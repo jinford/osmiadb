@@ -6,7 +6,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // maxWriteBytes is the limit of the size of the writes of a transaction. A
@@ -24,7 +24,7 @@ type buffer struct {
 	size int
 	// ranges are the ranges that the transaction deleted, in the order of
 	// the deletes.
-	ranges []statemachine.TableDeleteRange
+	ranges []logentry.TableDeleteRange
 }
 
 // write is the last write of a transaction at one key.
@@ -83,24 +83,24 @@ func (b *buffer) keys(lower, upper []byte) []string {
 	return keys
 }
 
-// effects returns the writes as the effects of an entry: a
+// mutations returns the writes as the mutations of an entry: a
 // TableDeleteRange for each range that the transaction deleted, in the order
 // of the deletes, and then, in the order of keys, a TablePut for each value
 // and a TableDelete for each delete. keys are keys that the transaction
 // wrote. The ranges come first, so that they do not remove the keys that the
 // transaction wrote after it deleted them.
-func (b *buffer) effects(keys []string) []statemachine.Effect {
-	effects := make([]statemachine.Effect, 0, len(b.ranges)+len(keys))
+func (b *buffer) mutations(keys []string) []logentry.Mutation {
+	mutations := make([]logentry.Mutation, 0, len(b.ranges)+len(keys))
 	for _, r := range b.ranges {
-		effects = append(effects, r)
+		mutations = append(mutations, r)
 	}
 	for _, k := range keys {
 		w := b.writes[k]
 		if w.deleted {
-			effects = append(effects, statemachine.TableDelete{Key: []byte(k)})
+			mutations = append(mutations, logentry.TableDelete{Key: []byte(k)})
 		} else {
-			effects = append(effects, statemachine.TablePut{Key: []byte(k), Value: w.value})
+			mutations = append(mutations, logentry.TablePut{Key: []byte(k), Value: w.value})
 		}
 	}
-	return effects
+	return mutations
 }

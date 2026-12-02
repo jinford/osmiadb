@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testworkers"
@@ -376,7 +377,7 @@ func replayDigests(t testing.TB, entries [][]byte) []statemachine.Digest {
 	defer closeMachine(t, m)
 	digests := []statemachine.Digest{digestOf(t, m)}
 	for i, data := range entries {
-		if err := m.Apply(statemachine.LSN(i+1), data); err != nil {
+		if err := m.Apply(logentry.LSN(i+1), data); err != nil {
 			t.Fatalf("Apply the entry at LSN %d: %v", i+1, err)
 		}
 		digests = append(digests, digestOf(t, m))

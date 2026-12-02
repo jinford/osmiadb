@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -214,7 +214,7 @@ type batchRun struct {
 	writes map[string]batchWrite
 	// ranges are the ranges of the keys that the statements delete, in
 	// order.
-	ranges []statemachine.TableDeleteRange
+	ranges []logentry.TableDeleteRange
 	// created holds the statements that create a table.
 	created map[string]*syntax.CreateTable
 	// wrong holds what the entry lacks for the statements to run.
@@ -338,7 +338,7 @@ func (b *batchRun) run(s syntax.Statement, params []Value) error {
 					delete(b.writes, key)
 				}
 			}
-			b.ranges = append(b.ranges, statemachine.TableDeleteRange{Lower: span.Start, Upper: span.End})
+			b.ranges = append(b.ranges, logentry.TableDeleteRange{Lower: span.Start, Upper: span.End})
 		}
 		return nil
 	case *syntax.Insert:

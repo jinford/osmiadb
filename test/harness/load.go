@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
@@ -23,9 +23,9 @@ type load struct {
 
 // plannedOp is one operation that a worker runs.
 type plannedOp struct {
-	// effects are the effects of the entry. The position of each
+	// mutations are the mutations of the entry. The position of each
 	// StreamAppend is 0. The leader gives the positions.
-	effects []statemachine.Effect
+	mutations []logentry.Mutation
 	// cancel says that the worker cancels the request before Append.
 	cancel bool
 	// noWait says that the worker does not wait for the commit, so the
@@ -37,7 +37,7 @@ type plannedOp struct {
 }
 
 // newLoad returns the load that seed decides. Each value and each event names
-// the worker, the operation, and the effect, so that no two operations send
+// the worker, the operation, and the mutation, so that no two operations send
 // the same entry. Each entry starts with a TablePut or a StreamAppend, which
 // holds such a value.
 func newLoad(seed Seed) load {
@@ -53,25 +53,25 @@ func newLoad(seed Seed) load {
 		for i := range ops {
 			n := 1 + rng.IntN(5)
 			op := plannedOp{
-				effects: make([]statemachine.Effect, n),
-				cancel:  rng.IntN(100) < 4,
-				noWait:  rng.IntN(100) < 6,
-				yield:   rng.IntN(100) < 50,
+				mutations: make([]logentry.Mutation, n),
+				cancel:    rng.IntN(100) < 4,
+				noWait:    rng.IntN(100) < 6,
+				yield:     rng.IntN(100) < 50,
 			}
 			for j := range n {
 				name := fmt.Sprintf("w%d.%d.%d", w, i, j)
 				key := []byte(fmt.Sprintf("k%02d", rng.IntN(keys)))
 				switch k := rng.IntN(100); {
 				case j == 0 && k < 50, j > 0 && k < 45:
-					op.effects[j] = statemachine.TablePut{Key: key, Value: []byte(name)}
+					op.mutations[j] = logentry.TablePut{Key: key, Value: []byte(name)}
 				case j > 0 && k < 64:
-					op.effects[j] = statemachine.TableDelete{Key: key}
+					op.mutations[j] = logentry.TableDelete{Key: key}
 				case j > 0 && k < 65:
 					// A delete of a range of the keys, which the storage
 					// engine applies to its files. It freezes the memtable,
 					// so it is rare, and the memtables still fill.
 					lower := rng.IntN(keys)
-					op.effects[j] = statemachine.TableDeleteRange{
+					op.mutations[j] = logentry.TableDeleteRange{
 						Lower: []byte(fmt.Sprintf("k%02d", lower)),
 						Upper: []byte(fmt.Sprintf("k%02d", lower+1+rng.IntN(4))),
 					}
@@ -80,7 +80,7 @@ func newLoad(seed Seed) load {
 					for e := range events {
 						events[e] = []byte(fmt.Sprintf("%s.e%d", name, e))
 					}
-					op.effects[j] = statemachine.StreamAppend{Stream: statemachine.StreamID(1 + rng.IntN(streams)), Events: events}
+					op.mutations[j] = logentry.StreamAppend{Stream: logentry.StreamID(1 + rng.IntN(streams)), Events: events}
 				}
 			}
 			ops[i] = op
@@ -132,29 +132,29 @@ type leader struct {
 	mu sync.Mutex
 	// lengths holds the number of events of each stream in the entries
 	// that Append took.
-	lengths map[statemachine.StreamID]uint64
+	lengths map[logentry.StreamID]uint64
 }
 
 // newLeader returns the leader of a run with the empty state, on the clock c
 // of the run.
 func newLeader(l loglayer.Log, c clock.Clock, h *recorder) *leader {
-	return &leader{log: l, clock: clock.NewLeader(c, time.Time{}), history: h, lengths: map[statemachine.StreamID]uint64{}}
+	return &leader{log: l, clock: clock.NewLeader(c, time.Time{}), history: h, lengths: map[logentry.StreamID]uint64{}}
 }
 
-// appendEntry makes the entry of the effects, records the start of the
+// appendEntry makes the entry of the mutations, records the start of the
 // operation of worker, and appends the entry. It returns the number of the
 // operation, and what Append returned. It returns an error in err only when
 // it cannot make or record the entry, which is a defect in the harness.
-func (ld *leader) appendEntry(ctx context.Context, worker int, effects []statemachine.Effect) (op int, lsn statemachine.LSN, appendErr, err error) {
+func (ld *leader) appendEntry(ctx context.Context, worker int, mutations []logentry.Mutation) (op int, lsn logentry.LSN, appendErr, err error) {
 	ld.mu.Lock()
 	defer ld.mu.Unlock()
-	e := statemachine.Entry{LeaderTime: ld.clock.Now(), Effects: make([]statemachine.Effect, len(effects))}
+	e := logentry.Entry{LeaderTime: ld.clock.Now(), Mutations: make([]logentry.Mutation, len(mutations))}
 	// lengths holds the lengths of the streams that this entry appends to.
-	lengths := map[statemachine.StreamID]uint64{}
-	for i, eff := range effects {
-		a, ok := eff.(statemachine.StreamAppend)
+	lengths := map[logentry.StreamID]uint64{}
+	for i, eff := range mutations {
+		a, ok := eff.(logentry.StreamAppend)
 		if !ok {
-			e.Effects[i] = eff
+			e.Mutations[i] = eff
 			continue
 		}
 		n, ok := lengths[a.Stream]
@@ -163,9 +163,9 @@ func (ld *leader) appendEntry(ctx context.Context, worker int, effects []statema
 		}
 		a.Position = n
 		lengths[a.Stream] = n + uint64(len(a.Events))
-		e.Effects[i] = a
+		e.Mutations[i] = a
 	}
-	data, err := statemachine.EncodeEntry(e)
+	data, err := logentry.EncodeEntry(e)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("worker %d: %w", worker, err)
 	}
@@ -207,7 +207,7 @@ func runWorker(ctx context.Context, ld *leader, w int, ops []plannedOp) error {
 			cancel()
 			opCtx = c
 		}
-		op, lsn, appendErr, err := ld.appendEntry(opCtx, w, p.effects)
+		op, lsn, appendErr, err := ld.appendEntry(opCtx, w, p.mutations)
 		if p.yield {
 			runtime.Gosched()
 		}

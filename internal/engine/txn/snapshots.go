@@ -7,7 +7,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // snapshotHoldMax is the longest leader time for which a transaction or a
@@ -36,7 +36,7 @@ type Snapshots struct {
 // Snapshot is one live snapshot.
 type Snapshot struct {
 	// LSN is the LSN of the state that the snapshot reads.
-	LSN statemachine.LSN
+	LSN logentry.LSN
 	// Taken is the leader time at which the leader took the snapshot.
 	Taken time.Time
 }
@@ -49,7 +49,7 @@ func newSnapshots(now func() time.Time) *Snapshots {
 
 // add registers the snapshot of the state at lsn that the leader took at
 // the leader time taken.
-func (s *Snapshots) add(lsn statemachine.LSN, taken time.Time) *Snapshot {
+func (s *Snapshots) add(lsn logentry.LSN, taken time.Time) *Snapshot {
 	snap := &Snapshot{LSN: lsn, Taken: taken}
 	s.mu.Lock()
 	defer s.mu.Unlock()

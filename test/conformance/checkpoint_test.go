@@ -13,6 +13,7 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -31,21 +32,21 @@ const (
 // no entry. Each other entry has one put and one event of a stream.
 func checkpointEntries(t *testing.T, n int) [][]byte {
 	t.Helper()
-	effects, err := catalog.Bootstrap()
+	mutations, err := catalog.Bootstrap()
 	if err != nil {
-		t.Fatalf("the effects of the catalog: %v", err)
+		t.Fatalf("the mutations of the catalog: %v", err)
 	}
-	first, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: time.Unix(1_700_000_000, 0), Effects: effects})
+	first, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: time.Unix(1_700_000_000, 0), Mutations: mutations})
 	if err != nil {
 		t.Fatalf("encode the entry of the catalog: %v", err)
 	}
 	out := [][]byte{first}
 	for i := range n - 1 {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{
+		data, err := logentry.EncodeEntry(logentry.Entry{
 			LeaderTime: time.Unix(int64(1_700_000_001+i), 0),
-			Effects: []statemachine.Effect{
-				statemachine.TablePut{Key: fmt.Appendf(nil, "k%03d", i), Value: fmt.Appendf(nil, "v%d", i)},
-				statemachine.StreamAppend{Stream: 1, Position: uint64(i), Events: [][]byte{fmt.Appendf(nil, "e%d", i)}},
+			Mutations: []logentry.Mutation{
+				logentry.TablePut{Key: fmt.Appendf(nil, "k%03d", i), Value: fmt.Appendf(nil, "v%d", i)},
+				logentry.StreamAppend{Stream: 1, Position: uint64(i), Events: [][]byte{fmt.Appendf(nil, "e%d", i)}},
 			},
 		})
 		if err != nil {
@@ -64,7 +65,7 @@ func writeWAL(t *testing.T, dir string, entries [][]byte) {
 	if err != nil {
 		t.Fatalf("open the WAL: %v", err)
 	}
-	var last statemachine.LSN
+	var last logentry.LSN
 	for _, e := range entries {
 		if last, err = l.Append(t.Context(), e); err != nil {
 			t.Fatalf("append an entry to the WAL: %v", err)
@@ -87,7 +88,7 @@ func wantDigest(t *testing.T, entries [][]byte) statemachine.Digest {
 		t.Fatalf("open a state machine in memory: %v", err)
 	}
 	for i, e := range entries {
-		if err := m.Apply(statemachine.LSN(i+1), e); err != nil {
+		if err := m.Apply(logentry.LSN(i+1), e); err != nil {
 			t.Fatalf("apply the entry at LSN %d: %v", i+1, err)
 		}
 	}
@@ -104,7 +105,7 @@ func wantDigest(t *testing.T, entries [][]byte) statemachine.Digest {
 // checkpointState checks that the data directory dir has the checkpoint
 // file of the State Machine and the snapshot file of the WAL. It returns the
 // LSN at which the State Machine starts, and its state digest.
-func checkpointState(t *testing.T, dir string) (statemachine.LSN, statemachine.Digest) {
+func checkpointState(t *testing.T, dir string) (logentry.LSN, statemachine.Digest) {
 	t.Helper()
 	for _, name := range []string{filepath.Join(stateDir, "checkpoint.meta"), filepath.Join(walDir, "snapshot")} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
@@ -191,13 +192,13 @@ func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64)
 
 // walSegments returns the first LSN of each segment of the WAL of the data
 // directory dir, and whether the WAL has a snapshot file.
-func walSegments(t *testing.T, dir string) ([]statemachine.LSN, bool) {
+func walSegments(t *testing.T, dir string) ([]logentry.LSN, bool) {
 	t.Helper()
 	names, err := os.ReadDir(filepath.Join(dir, walDir))
 	if err != nil {
 		t.Fatalf("list the WAL of the data directory: %v", err)
 	}
-	var firsts []statemachine.LSN
+	var firsts []logentry.LSN
 	snapshot := false
 	for _, e := range names {
 		if e.Name() == "snapshot" {
@@ -208,7 +209,7 @@ func walSegments(t *testing.T, dir string) ([]statemachine.LSN, bool) {
 			if err != nil {
 				t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
 			}
-			firsts = append(firsts, statemachine.LSN(n))
+			firsts = append(firsts, logentry.LSN(n))
 		}
 	}
 	return firsts, snapshot

@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 	"github.com/osmiadb/osmia/test/harness"
 )
@@ -30,13 +30,13 @@ type collector struct {
 	data [][]byte
 }
 
-func (c *collector) AppliedLSN() statemachine.LSN { return statemachine.LSN(len(c.data)) }
+func (c *collector) AppliedLSN() logentry.LSN { return logentry.LSN(len(c.data)) }
 
-func (c *collector) Restore(s statemachine.Snapshot) error {
+func (c *collector) Restore(s logentry.Snapshot) error {
 	return errors.New("the collector has no snapshot")
 }
 
-func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
+func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 	c.data = append(c.data, bytes.Clone(data))
 	return nil
 }
@@ -166,12 +166,12 @@ type otherSnapshotLog struct {
 	*mem.Log
 }
 
-func (l otherSnapshotLog) SaveSnapshot(s statemachine.Snapshot) error {
-	empty, err := statemachine.EncodeEntry(statemachine.Entry{})
+func (l otherSnapshotLog) SaveSnapshot(s logentry.Snapshot) error {
+	empty, err := logentry.EncodeEntry(logentry.Entry{})
 	if err != nil {
 		return err
 	}
-	return l.Log.SaveSnapshot(statemachine.Snapshot{LSN: s.LSN, Data: empty})
+	return l.Log.SaveSnapshot(logentry.Snapshot{LSN: s.LSN, Data: empty})
 }
 
 // TestRunReplaysFromASnapshot checks the replay from a snapshot. On a Log
@@ -316,17 +316,17 @@ type lateLog struct {
 	pending [][]byte
 }
 
-func (l *lateLog) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+func (l *lateLog) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.pending = append(l.pending, bytes.Clone(data))
-	return l.CommittedLSN() + statemachine.LSN(len(l.pending)), nil
+	return l.CommittedLSN() + logentry.LSN(len(l.pending)), nil
 }
 
-func (l *lateLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
+func (l *lateLog) WaitCommitted(ctx context.Context, lsn logentry.LSN) error {
 	if err := l.commit(lsn); err != nil {
 		return err
 	}
@@ -334,7 +334,7 @@ func (l *lateLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error
 }
 
 // commit commits the entries up to lsn.
-func (l *lateLog) commit(lsn statemachine.LSN) error {
+func (l *lateLog) commit(lsn logentry.LSN) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for len(l.pending) > 0 && l.CommittedLSN() < lsn {
@@ -395,7 +395,7 @@ type uncommittingLog struct {
 	*mem.Log
 }
 
-func (uncommittingLog) WaitCommitted(context.Context, statemachine.LSN) error { return errDiskFailed }
+func (uncommittingLog) WaitCommitted(context.Context, logentry.LSN) error { return errDiskFailed }
 
 func TestRunReportsAStopWhenTheLastEntryIsNotCommitted(t *testing.T) {
 	ll := harness.LogLayer{

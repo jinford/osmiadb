@@ -22,7 +22,7 @@ import (
 	"errors"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // Log is a Log Layer. Its methods are safe for concurrent use.
@@ -35,18 +35,18 @@ type Log interface {
 	// When Append returns an error, the entry got no LSN, and the Log Layer
 	// never commits it. Append does not keep data after it returns, so the
 	// caller can use data again.
-	Append(ctx context.Context, data []byte) (statemachine.LSN, error)
+	Append(ctx context.Context, data []byte) (logentry.LSN, error)
 
 	// WaitCommitted waits until the entry that Append gave lsn is committed,
 	// and returns nil. A committed entry is never lost. WaitCommitted
 	// returns an error when the Log Layer cannot commit the entry, when it
 	// cannot tell whether the entry is committed, or when ctx ends first.
-	WaitCommitted(ctx context.Context, lsn statemachine.LSN) error
+	WaitCommitted(ctx context.Context, lsn logentry.LSN) error
 
 	// CommittedLSN returns the LSN of the last committed entry, or 0 when no
 	// entry is committed. The committed entries are the entries at this LSN
 	// and before it.
-	CommittedLSN() statemachine.LSN
+	CommittedLSN() logentry.LSN
 
 	// Run passes the committed entries to sm, in LSN order, each one once.
 	// It starts after sm.AppliedLSN(). When the Log Layer no longer has the
@@ -64,7 +64,7 @@ type Log interface {
 	// up to s.LSN. The Log Layer keeps s, and can drop the entries up to
 	// s.LSN. It fails when s.LSN is not after the LSN of the snapshot that
 	// the Log Layer keeps, or is after CommittedLSN.
-	SaveSnapshot(s statemachine.Snapshot) error
+	SaveSnapshot(s logentry.Snapshot) error
 
 	// Close stops the Log Layer. After Close, Run returns ErrClosed, and the
 	// other methods that return an error return ErrClosed. Close of a closed
@@ -73,20 +73,17 @@ type Log interface {
 }
 
 // StateMachine is the State Machine as the Log Layer sees it.
-// statemachine.Machine is one.
 type StateMachine interface {
 	// AppliedLSN returns the LSN of the last entry in the state, or 0 for
 	// the empty state.
-	AppliedLSN() statemachine.LSN
+	AppliedLSN() logentry.LSN
 	// Restore replaces the state with the state of the snapshot s. Restore
 	// must not change s.Data.
-	Restore(s statemachine.Snapshot) error
+	Restore(s logentry.Snapshot) error
 	// Apply applies the committed entry at lsn with the bytes data. lsn
 	// follows AppliedLSN. Apply must not change data.
-	Apply(lsn statemachine.LSN, data []byte) error
+	Apply(lsn logentry.LSN, data []byte) error
 }
-
-var _ StateMachine = (*statemachine.Machine)(nil)
 
 // ErrClosed is the error of a Log Layer after Close.
 var ErrClosed = errors.New("the log layer is closed")

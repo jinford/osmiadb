@@ -27,7 +27,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/types/keyenc"
 )
 
@@ -249,12 +249,12 @@ func rowPrefix(id ObjectID) []byte {
 	return keyenc.AppendUint(keys.TableRow.Tag(), uint64(id))
 }
 
-// Bootstrap returns the effects of the entry that starts the catalog of a new
+// Bootstrap returns the mutations of the entry that starts the catalog of a new
 // instance: the namespace public at PublicID, its name, and the counter of
 // the object IDs at PublicID. A Table / State layer without the id_counter
 // key has no catalog, and gets this entry before any transaction reads the
 // catalog.
-func Bootstrap() ([]statemachine.Effect, error) {
+func Bootstrap() ([]logentry.Mutation, error) {
 	descriptor, err := EncodeDescriptor(&Namespace{ID: PublicID})
 	if err != nil {
 		return nil, err
@@ -267,10 +267,10 @@ func Bootstrap() ([]statemachine.Effect, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []statemachine.Effect{
-		statemachine.TablePut{Key: DescriptorKey(PublicID), Value: descriptor},
-		statemachine.TablePut{Key: NameKey(NoNamespace, PublicName), Value: name},
-		statemachine.TablePut{Key: IDCounterKey(), Value: counter},
+	return []logentry.Mutation{
+		logentry.TablePut{Key: DescriptorKey(PublicID), Value: descriptor},
+		logentry.TablePut{Key: NameKey(NoNamespace, PublicName), Value: name},
+		logentry.TablePut{Key: IDCounterKey(), Value: counter},
 	}, nil
 }
 

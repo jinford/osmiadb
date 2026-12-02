@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/testport"
 )
 
@@ -210,19 +210,19 @@ func CountScenes(h []Event, commits []Commit) Scenes {
 	s[SceneUnknown] += uint64(len(running))
 
 	// prev is the entry of the commit before, when it is an entry.
-	var prev *statemachine.Entry
+	var prev *logentry.Entry
 	for _, c := range commits {
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			prev = nil
 			continue
 		}
 		var table, stream bool
-		for _, eff := range e.Effects {
+		for _, eff := range e.Mutations {
 			switch eff.(type) {
-			case statemachine.TablePut, statemachine.TableDelete, statemachine.TableDeleteRange:
+			case logentry.TablePut, logentry.TableDelete, logentry.TableDeleteRange:
 				table = true
-			case statemachine.StreamAppend:
+			case logentry.StreamAppend:
 				stream = true
 			}
 		}
