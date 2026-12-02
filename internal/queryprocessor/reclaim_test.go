@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
@@ -98,7 +99,7 @@ func letters(r *rand.Rand, n int) string {
 // fillT creates the tables t and u, and inserts their rows. Each name of t
 // is 64 random letters. It flushes the Table / State layer, so that the rows
 // are in its files, and returns the names of t.
-func fillT(t *testing.T, e *life, l *Leader) [][]byte {
+func fillT(t *testing.T, e *life, l *Processor) [][]byte {
 	t.Helper()
 	batch(t, l, step(createT), step("CREATE TABLE u (id INT64, v STRING, PRIMARY KEY (id))"))
 	r := rand.New(rand.NewPCG(3, 4))
@@ -197,7 +198,7 @@ func keysOfTable(t *testing.T, state kv.Reader, id catalog.ObjectID) []string {
 }
 
 // checkRowsRead checks that tx reads every row of t, with the names.
-func checkRowsRead(t *testing.T, tx *Tx, names [][]byte, when string) {
+func checkRowsRead(t *testing.T, tx *txn.Tx, names [][]byte, when string) {
 	t.Helper()
 	res := runIn(t, tx, step("SELECT * FROM t ORDER BY id"))
 	if len(res[0].Rows) != len(names) {
@@ -237,7 +238,7 @@ func TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots(t *testing.T) 
 		if files := filesWithNames(t, fsys, names); len(files) == 0 {
 			t.Errorf("an hour after the drop, while a snapshot from before it is open, no file holds the rows of t")
 		}
-		if err := a.close(); err != nil {
+		if err := a.Close(); err != nil {
 			t.Fatalf("close the transaction: %v", err)
 		}
 		sleep(t, storagefixed.RewriteStartAge)

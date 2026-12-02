@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/types"
 )
@@ -43,7 +42,7 @@ func (c *setClock) advance(d time.Duration) func() {
 
 // fill creates the table t with the columns id and s, and inserts the rows
 // with the ids from 1 up to n, each with the string of its id.
-func fill(t *testing.T, l *Leader, n int) {
+func fill(t *testing.T, l *Processor, n int) {
 	t.Helper()
 	batch(t, l, step("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
 	var sql strings.Builder
@@ -74,7 +73,7 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 	e := newEnv(t, true)
 	metrics := newRecordedMetrics()
 	c := &setClock{now: t0}
-	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: c, Metrics: metrics})
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), c, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,68 +104,6 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 	}
 	if n := l.Snapshots().Len(); n != 0 {
 		t.Errorf("%d snapshots live after the batches ended, want 0", n)
-	}
-}
-
-// A scan of a transaction checks the limit of its snapshot again after
-// each scanCheckKeys keys. The clock passes the limit during the scan, so
-// the scan stops at the next check, and the later reads fail too. A scan
-// whose clock stops at the limit reads every key.
-func TestAScanStopsWhenItsTransactionPassesTheLimit(t *testing.T) {
-	e := newEnv(t, true)
-	const keys = 3 * scanCheckKeys
-	mutations := make([]logentry.Mutation, keys)
-	for i := range mutations {
-		mutations[i] = logentry.TablePut{Key: fmt.Appendf(nil, "k%05d", i), Value: []byte("v")}
-	}
-	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: t0, Mutations: mutations})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lsn, err := e.log.Append(t.Context(), data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.run.WaitApplied(t.Context(), lsn); err != nil {
-		t.Fatal(err)
-	}
-	c := &setClock{now: t0}
-	l := e.start(t, c)
-	for _, s := range []struct {
-		name string
-		held time.Duration
-		// want is the number of the keys that the scan passes.
-		want int
-	}{
-		{"for the limit", snapshotHoldMax, keys},
-		{"past the limit", snapshotHoldMax + time.Nanosecond, scanCheckKeys},
-	} {
-		view, snap, err := l.snapshot(t.Context(), l.appended)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tx := l.newTx(view, snap)
-		move := c.advance(s.held)
-		passed := 0
-		err = tx.Scan([]byte("k"), []byte("l"), func(_, _ []byte) error {
-			if passed++; passed == 10 {
-				move()
-			}
-			return nil
-		})
-		if passed != s.want {
-			t.Errorf("a scan that held its snapshot %s passed %d keys, want %d", s.name, passed, s.want)
-		}
-		if s.want < keys {
-			wantReason(t, "the scan past the limit", err, reasons.SnapshotExpired)
-			_, _, err := tx.Get([]byte("k00000"))
-			wantReason(t, "a Get after the scan past the limit", err, reasons.SnapshotExpired)
-		} else if err != nil {
-			t.Errorf("the scan that held its snapshot %s = %v, want nil", s.name, err)
-		}
-		if err := tx.close(); err != nil {
-			t.Error(err)
-		}
 	}
 }
 

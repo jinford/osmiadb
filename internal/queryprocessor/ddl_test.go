@@ -14,6 +14,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -22,9 +23,9 @@ import (
 )
 
 // startLeader starts a leader on e.
-func startLeader(t *testing.T, e *env) *Leader {
+func startLeader(t *testing.T, e *env) *Processor {
 	t.Helper()
-	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: &fixedClock{t0}})
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), &fixedClock{t0}, nil)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -221,13 +222,13 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 		}
 		return k
 	}
-	view, snap, err := l.snapshot(t.Context(), l.appended)
+	s, err := l.snapshot(t.Context(), l.journal.CommittedLSN(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(view, snap)
+	tx := l.newTx(s)
 	defer func() {
-		if err := tx.close(); err != nil {
+		if err := tx.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -270,13 +271,13 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
-	view, snap, err := l.snapshot(t.Context(), l.appended)
+	s, err := l.snapshot(t.Context(), l.journal.CommittedLSN(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(view, snap)
+	tx := l.newTx(s)
 	defer func() {
-		if err := tx.close(); err != nil {
+		if err := tx.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -298,24 +299,24 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 		"INSERT INTO u VALUES (1)",
 	} {
 		runIn(sql)
-		if n := len(tx.preconditions); n != 0 {
+		if n := len(tx.Preconditions()); n != 0 {
 			t.Fatalf("after %s, the transaction has %d conditions, want none", sql, n)
 		}
 	}
 	for _, sql := range []string{"INSERT INTO t VALUES (2, 'b', NULL)", "UPDATE t SET name = 'c' WHERE id = 1", "DELETE FROM t WHERE id = 1"} {
-		before := len(tx.preconditions)
+		before := len(tx.Preconditions())
 		runIn(sql)
-		if n := len(tx.preconditions); n != before+1 {
+		if n := len(tx.Preconditions()); n != before+1 {
 			t.Fatalf("after %s, the transaction has %d conditions, want %d", sql, n, before+1)
 		}
 	}
-	for _, p := range tx.preconditions {
-		if err := p.Check(tx.view); err != nil {
+	for _, p := range tx.Preconditions() {
+		if err := p.Check(tx.Snapshot()); err != nil {
 			t.Errorf("the condition on the state at the snapshot = %v, want it to hold", err)
 		}
 	}
 	batch(t, l, step("DROP TABLE t"))
-	for _, p := range tx.preconditions {
+	for _, p := range tx.Preconditions() {
 		err := p.Check(lastState(t, e))
 		de, ok := errors.AsType[*dberr.Error](err)
 		if !ok || de.Reason() != reasons.ObjectNotFound {
@@ -345,10 +346,10 @@ func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 	a := begin(t, l)
 	runIn(t, a, steps...)
 	batch(t, l, step("DROP TABLE t"), step(createT))
-	if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
+	if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
-	_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.preconditions})
+	_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
 	wantReason(t, "the run of A alone", err, reasons.ObjectNotFound)
 	if got := query(t, l, "SELECT * FROM t"); len(got.Rows) != 0 {
 		t.Errorf("the table t created again has the rows %v, want none", got.Rows)
@@ -367,7 +368,7 @@ func TestAReaderOfADroppedTableCommits(t *testing.T) {
 	res := runIn(t, a, step("SELECT * FROM t"), step("UPDATE t SET name = 'b' WHERE id = 9"))
 	checkRows(t, "the SELECT of A", res[0], [][]types.Value{{i64(1), str("a"), types.Null()}})
 	batch(t, l, step("DROP TABLE t"))
-	if err := l.commit(t.Context(), a); err != nil {
+	if err := l.commit(t.Context(), a, l.adj.Commit); err != nil {
 		t.Fatalf("the commit of A, which wrote nothing, = %v, want no conflict", err)
 	}
 }
@@ -398,15 +399,15 @@ func TestAReaderOfADroppedTableThatWroteConflicts(t *testing.T) {
 		steps := []Step{step(c.read), step("INSERT INTO u VALUES (?)", i64(int64(i)))}
 		a := begin(t, l)
 		runIn(t, a, steps...)
-		readKeys := slices.ContainsFunc(a.Reads(), func(r Read) bool { return r.Kind == keys.TableRow && r.Object == id })
+		readKeys := slices.ContainsFunc(a.Reads(), func(r txn.Read) bool { return r.Kind == keys.TableRow && r.Object == id })
 		if readKeys != c.readsKeys {
 			t.Fatalf("%s: A read keys of t: %v, want %v", c.read, readKeys, c.readsKeys)
 		}
 		batch(t, l, step("DROP TABLE t"))
-		if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
+		if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 			t.Fatalf("%s: the commit of A = %v, want a conflict", c.read, err)
 		}
-		_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.preconditions})
+		_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
 		wantReason(t, c.read+": the run of A alone", err, reasons.ObjectNotFound)
 		if de, ok := errors.AsType[*dberr.Error](err); ok {
 			if got := stepIndex(t, de); got != "0" {

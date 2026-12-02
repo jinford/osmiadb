@@ -32,7 +32,7 @@ var (
 
 // aRun is what a test saw in a run of batch A.
 type aRun struct {
-	// alone is true when the run held the token of serial.
+	// alone is true when the run was a run alone.
 	alone bool
 	// snapshot is the snapshot of the run.
 	snapshot Snapshot
@@ -44,7 +44,7 @@ type aRun struct {
 // that the run takes that time.
 type contender struct {
 	t      *testing.T
-	l      *Leader
+	l      *Processor
 	clock  *fixedClock
 	others [][]Step
 	took   time.Duration
@@ -61,17 +61,17 @@ func (c *contender) fit([]exec.Result) error {
 	if !ok {
 		c.t.Fatal("no snapshot lives in a run of A")
 	}
-	r := aRun{alone: len(c.l.serial) == 1, snapshot: snap}
+	r := aRun{alone: c.l.adj.(*testAdjudicator).alone.Load(), snapshot: snap}
 	c.runs = append(c.runs, r)
 	if concurrent := len(c.runs) - 1; !r.alone && concurrent < len(c.others) {
 		batch(c.t, c.l, c.others[concurrent]...)
-		c.committed = append(c.committed, c.l.log.CommittedLSN())
+		c.committed = append(c.committed, c.l.journal.CommittedLSN())
 	}
 	c.clock.now = c.clock.now.Add(c.took)
 	return nil
 }
 
-// alone returns the number of the runs of A that held the token of serial.
+// alone returns the number of the runs of A that ran alone.
 func (c *contender) alone() int {
 	n := 0
 	for _, r := range c.runs {
@@ -84,10 +84,10 @@ func (c *contender) alone() int {
 
 // startW starts a leader with the clock c and the metrics m, and creates the
 // table w with its row.
-func startW(t *testing.T, c *fixedClock, m Metrics) *Leader {
+func startW(t *testing.T, c *fixedClock, m testMetrics) *Processor {
 	t.Helper()
 	e := newEnv(t, true)
-	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: c, Metrics: m})
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), c, m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func startW(t *testing.T, c *fixedClock, m Metrics) *Leader {
 }
 
 // nOfW returns the value of n in the row of w.
-func nOfW(t *testing.T, l *Leader) types.Value {
+func nOfW(t *testing.T, l *Processor) types.Value {
 	t.Helper()
 	res := query(t, l, "SELECT n FROM w")
 	if len(res.Rows) != 1 {
@@ -238,7 +238,7 @@ func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 			}
 		}()
 		metrics := newRecordedMetrics()
-		l, err := Start(t.Context(), Config{Log: log, Views: m.Views(), Clock: &fixedClock{t0}, Metrics: metrics})
+		l, err := startOn(t.Context(), log, m.Views(), &fixedClock{t0}, metrics)
 		if err != nil {
 			t.Fatal(err)
 		}

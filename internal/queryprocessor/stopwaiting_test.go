@@ -49,7 +49,7 @@ func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 				t.Errorf("close the state machine: %v", err)
 			}
 		}()
-		l, err := Start(t.Context(), Config{Log: log, Views: m.Views(), Clock: &fixedClock{t0}})
+		l, err := startOn(t.Context(), log, m.Views(), &fixedClock{t0}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

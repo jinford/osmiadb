@@ -4,18 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"reflect"
-	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types"
 )
@@ -27,15 +25,15 @@ import (
 // begin returns a transaction on the last committed state, as a batch that
 // runs at the same time as the others takes it. The test closes it at its
 // end, when nothing closed it before.
-func begin(t *testing.T, l *Leader) *Tx {
+func begin(t *testing.T, l *Processor) *txn.Tx {
 	t.Helper()
-	view, snap, err := l.snapshot(t.Context(), l.log.CommittedLSN())
+	s, err := l.snapshot(t.Context(), l.journal.CommittedLSN(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(view, snap)
+	tx := l.newTx(s)
 	t.Cleanup(func() {
-		if err := tx.close(); err != nil {
+		if err := tx.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -57,7 +55,7 @@ func parseSteps(t *testing.T, steps []Step) []*syntax.Parsed {
 }
 
 // runIn runs the steps in tx, and fails the test on an error.
-func runIn(t *testing.T, tx *Tx, steps ...Step) []exec.Result {
+func runIn(t *testing.T, tx *txn.Tx, steps ...Step) []exec.Result {
 	t.Helper()
 	res, err := run(t.Context(), tx, batchRun{parsed: parseSteps(t, steps), steps: steps})
 	if err != nil {
@@ -68,7 +66,7 @@ func runIn(t *testing.T, tx *Tx, steps ...Step) []exec.Result {
 
 // tableOf returns the definition of the table name of the namespace public
 // in the last committed state.
-func tableOf(t *testing.T, l *Leader, name string) *catalog.Table {
+func tableOf(t *testing.T, l *Processor, name string) *catalog.Table {
 	t.Helper()
 	tx := begin(t, l)
 	value, found, err := tx.Lookup(catalog.NameKey(catalog.PublicID, name))
@@ -111,16 +109,13 @@ func TestTheRecordKeepsEachReadWithItsStatementAndObject(t *testing.T) {
 	create := begin(t, l)
 	runIn(t, create, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 	nameKey := catalog.NameKey(catalog.PublicID, "t")
-	want := []Read{
-		{Step: 0, Kind: keys.Name, Object: uint64(catalog.PublicID), Lower: nameKey, Upper: append(bytes.Clone(nameKey), 0), point: true},
-	}
-	if got := create.Reads(); !reflect.DeepEqual(got, want) {
-		t.Errorf("the reads of CREATE TABLE are %+v, want %+v", got, want)
+	if got := create.Reads(); len(got) != 1 || got[0].Step != 0 || got[0].Kind != keys.Name || got[0].Object != uint64(catalog.PublicID) || !bytes.Equal(got[0].Lower, nameKey) || !bytes.Equal(got[0].Upper, append(bytes.Clone(nameKey), 0)) {
+		t.Errorf("the reads of CREATE TABLE are %+v, want the read of the name key %x alone", got, nameKey)
 	}
 	if n := len(create.Writes()); n != 2 {
 		t.Errorf("CREATE TABLE wrote %d keys, want 2: the descriptor and the name", n)
 	}
-	if err := l.commit(t.Context(), create); err != nil {
+	if err := l.commit(t.Context(), create, l.adj.Commit); err != nil {
 		t.Fatal(err)
 	}
 
@@ -144,9 +139,6 @@ func TestTheRecordKeepsEachReadWithItsStatementAndObject(t *testing.T) {
 		if r.Step != c.step || r.Kind != keys.TableRow || r.Object != uint64(tab.ID) || !bytes.Equal(r.Lower, c.lower) || !bytes.Equal(r.Upper, c.upper) {
 			t.Errorf("the read %d is %+v, want the statement %d, the rows of the table %d, and the range %x to %x", i, r, c.step, tab.ID, c.lower, c.upper)
 		}
-	}
-	if s, want := tx.reads.size, len(span.Start)+len(span.End)+len(key); s != want {
-		t.Errorf("the record of the reads has the size %d, want %d: the two keys of the range, and the key that INSERT read", s, want)
 	}
 }
 
@@ -181,7 +173,7 @@ func TestAConflictNeedsAWriteIntoARangeThatTheTransactionRead(t *testing.T) {
 			a := begin(t, l)
 			runIn(t, a, c.a...)
 			batch(t, l, c.b...)
-			err := l.commit(t.Context(), a)
+			err := l.commit(t.Context(), a, l.adj.Commit)
 			switch {
 			case c.conflict && !errors.Is(err, errConflict):
 				t.Errorf("the commit of A = %v, want a conflict", err)
@@ -207,7 +199,7 @@ func TestAConflictingBatchRunsAgainAlone(t *testing.T) {
 		t.Fatalf("the first run of A read %d rows, want 1", len(res[0].Rows))
 	}
 	batch(t, l, step("INSERT INTO t VALUES (2, 'b', NULL)"))
-	if err := l.commit(t.Context(), a); !errors.Is(err, errConflict) {
+	if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
 	res, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps})
@@ -234,7 +226,7 @@ func TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice(t *testing.T) {
 	a := begin(t, l)
 	runIn(t, a, step("CREATE TABLE y (id INT64, PRIMARY KEY (id))"))
 	batch(t, l, step("CREATE TABLE x (id INT64, PRIMARY KEY (id))"))
-	if err := l.commit(t.Context(), a); err != nil {
+	if err := l.commit(t.Context(), a, l.adj.Commit); err != nil {
 		t.Fatalf("the commit of A = %v, want no conflict", err)
 	}
 	x, y := tableOf(t, l, "x").ID, tableOf(t, l, "y").ID
@@ -298,238 +290,13 @@ func TestAPreconditionIsCheckedOnTheSnapshotAndItsReadsJoinTheConflicts(t *testi
 			} else {
 				b.Put(catalog.NameKey(catalog.PublicID, "elsewhere"), []byte("b"))
 			}
-			if err := l.commit(t.Context(), b); err != nil {
+			if err := l.commit(t.Context(), b, l.adj.Commit); err != nil {
 				t.Fatal(err)
 			}
-			if err := l.commit(t.Context(), a); !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
+			if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
 				t.Errorf("the commit of A = %v, want %v", err, c.err)
 			}
 		})
-	}
-}
-
-// orderedLog is a Log Layer in memory that passes the entries to the State
-// Machine in the goroutine of the leader. So it fixes the order of two steps
-// of a commit: the State Machine applies the entry, and the leader reads
-// the LSN that the State Machine applied, after it added the entry to the
-// history. With applyFirst, Append passes the entry before it returns, and
-// the leader reads the entry applied. Otherwise WaitCommitted passes it,
-// after that read.
-type orderedLog struct {
-	*recordingLog
-	machine    *statemachine.Machine
-	applyFirst bool
-}
-
-func (l *orderedLog) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
-	lsn, err := l.recordingLog.Append(ctx, data)
-	if err != nil || !l.applyFirst {
-		return lsn, err
-	}
-	return lsn, logtest.RunTo(ctx, l.recordingLog, l.machine, lsn)
-}
-
-func (l *orderedLog) WaitCommitted(ctx context.Context, lsn logentry.LSN) error {
-	if err := logtest.RunTo(ctx, l.recordingLog, l.machine, lsn); err != nil {
-		return err
-	}
-	return l.recordingLog.WaitCommitted(ctx, lsn)
-}
-
-// TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore commits batches while
-// a transaction holds an old snapshot. The history keeps the entries after
-// that snapshot, and drops them after the transaction ends.
-//
-// With no live snapshot, a commit drops the entries up to the LSN that the
-// State Machine applied when the commit read it. The State Machine can
-// apply the entry of the commit before that read. The commit then drops its
-// own entry too, and a transaction whose snapshot is before that entry
-// conflicts. The test runs in both orders.
-func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
-	for _, c := range []struct {
-		name       string
-		applyFirst bool
-		// kept is the count of the last entries that the history keeps
-		// after a commit with no live snapshot.
-		kept int
-	}{
-		{"the entry applied after the read of the applied LSN", false, 1},
-		{"the entry applied before the read of the applied LSN", true, 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			e := newEnv(t, false)
-			l, err := Start(t.Context(), Config{
-				Log:   &orderedLog{recordingLog: e.log, machine: e.machine, applyFirst: c.applyFirst},
-				Views: e.machine.Views(),
-				Clock: &fixedClock{t0},
-			})
-			if err != nil {
-				t.Fatalf("Start: %v", err)
-			}
-			checkLast := func(when string) {
-				t.Helper()
-				n, floor, want := len(l.history.entries), l.history.floor, l.appended-logentry.LSN(c.kept)
-				if n != c.kept || floor != want {
-					t.Errorf("the history %s has %d entries after LSN %d, want %d after LSN %d", when, n, floor, c.kept, want)
-				}
-			}
-			batch(t, l, step("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
-			checkLast("while no snapshot lives")
-			old := begin(t, l)
-			runIn(t, old, step("SELECT * FROM t"))
-			for i := range 3 {
-				batch(t, l, step("INSERT INTO t VALUES (?)", i64(int64(i))))
-			}
-			if n := len(l.history.entries); n != 3 {
-				t.Errorf("the history has %d entries after the old snapshot, want 3", n)
-			}
-			if err := l.commit(t.Context(), old); err != nil {
-				t.Fatal(err)
-			}
-			batch(t, l, step("INSERT INTO t VALUES (9)"))
-			checkLast("after the old snapshot ended")
-		})
-	}
-}
-
-// TestTheHistoryCountsADroppedEntryAsAConflict checks a transaction whose
-// snapshot is before the entries that the history dropped. The history no
-// longer knows what they wrote, so the transaction conflicts.
-func TestTheHistoryCountsADroppedEntryAsAConflict(t *testing.T) {
-	var h history
-	reads := newReadIndex([]Read{pointRead(0, []byte("\x01a"))})
-	h.add(5, []string{"\x01b"}, nil)
-	h.add(6, []string{"\x01c"}, nil)
-	if h.conflicts(4, reads, nil) != nil {
-		t.Error("a read of a key that no entry wrote conflicts")
-	}
-	h.drop(5)
-	if got := conflictOf(h.conflicts(4, reads, nil)); got != "conflict" {
-		t.Errorf("a snapshot before the dropped entries gets %s, want conflict", got)
-	}
-	if h.conflicts(5, reads, nil) != nil {
-		t.Error("a snapshot at the dropped entries conflicts")
-	}
-	if len(h.entries) != 1 || h.entries[0].lsn != 6 {
-		t.Errorf("the history after the drop at LSN 5 has %+v, want the entry at LSN 6", h.entries)
-	}
-	h.add(7, []string{"\x01a"}, nil)
-	if conflictOf(h.conflicts(6, reads, nil)) != "conflict" || h.conflicts(7, reads, nil) != nil {
-		t.Error("the entry at LSN 7 wrote the key of the read: a snapshot at LSN 6 must conflict, and one at LSN 7 must not")
-	}
-}
-
-// TestAReadHoldsTheKeysOfItsRange checks which keys a set of reads holds:
-// the key of a point read, the keys of a range up to its end, and every key
-// after the start of a range with no end. Both ways of the search give the
-// same answers.
-func TestAReadHoldsTheKeysOfItsRange(t *testing.T) {
-	reads := newReadIndex([]Read{
-		spanRead(0, []byte("\x01c"), []byte("\x01f")),
-		pointRead(1, []byte("\x01a")),
-		spanRead(2, []byte("\x01d"), []byte("\x01e")),
-		spanRead(3, []byte("\x01x"), nil),
-	})
-	for key, want := range map[string]bool{
-		"\x01":      false,
-		"\x01a":     true,
-		"\x01a\x00": false,
-		"\x01b":     false,
-		"\x01c":     true,
-		"\x01e":     true,
-		"\x01ez":    true,
-		"\x01f":     false,
-		"\x01w":     false,
-		"\x01x":     true,
-		"\x02":      true,
-	} {
-		if got := reads.holds(key); got != want {
-			t.Errorf("holds(%q) = %t, want %t", key, got, want)
-		}
-		// More keys than reads search the keys for each read.
-		many := []string{key, key + "\xff1", key + "\xff2", key + "\xff3", key + "\xff4"}
-		if got := reads.overlaps(many[:1]); got != want {
-			t.Errorf("overlaps(%q) = %t, want %t", key, got, want)
-		}
-		if got, wantMany := reads.overlaps(many), want || inAnyRead(reads, many[1:]); got != wantMany {
-			t.Errorf("overlaps(%q) = %t, want %t", many, got, wantMany)
-		}
-	}
-}
-
-// inAnyRead reports whether a key of keys is in a read of x, by a check of
-// each read.
-func inAnyRead(x *readIndex, keys []string) bool {
-	for _, k := range keys {
-		for _, r := range x.reads {
-			if k >= string(r.Lower) && (r.Upper == nil || k < string(r.Upper)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// TestTheSizesOfTheWritesAndTheReadsHaveLimits fills the writes and the
-// record of the reads of transactions up to their limits. A transaction at
-// a limit goes on. One byte more fails with TX_TOO_LARGE, also at each later
-// read. A write counts its key and its value, a write again at a key counts
-// only its last value, and a delete counts its key.
-func TestTheSizesOfTheWritesAndTheReadsHaveLimits(t *testing.T) {
-	l := newEnv(t, true).start(t, &fixedClock{t0})
-	probe := catalog.NameKey(catalog.PublicID, "probe")
-
-	b := newBuffer()
-	b.put([]byte("key"), []byte("value"))
-	b.put([]byte("key"), []byte("v"))
-	b.del([]byte("gone"))
-	if b.size != len("key")+len("v")+len("gone") {
-		t.Errorf("the size of the writes is %d, want %d", b.size, len("key")+len("v")+len("gone"))
-	}
-
-	key := catalog.NameKey(catalog.PublicID, "big")
-	for _, over := range []int{0, 1} {
-		tx := begin(t, l)
-		tx.Put(key, make([]byte, maxWriteBytes-len(key)+over))
-		_, _, err := tx.Get(probe)
-		if over == 0 && (err != nil || tx.failed() != nil) {
-			t.Errorf("a read after writes of %d bytes = %v, want nil", maxWriteBytes, err)
-		}
-		if over == 1 {
-			wantReason(t, "a read after writes of one byte over the limit", err, reasons.TxTooLarge)
-			_, _, err = tx.Lookup(probe)
-			wantReason(t, "a second read after writes of one byte over the limit", err, reasons.TxTooLarge)
-		}
-		tx.Delete(key)
-		if over == 1 {
-			wantReason(t, "the failure after a delete brings the writes under the limit", tx.failed(), reasons.TxTooLarge)
-		}
-	}
-
-	for _, over := range []int{0, 1} {
-		tx := begin(t, l)
-		// One range, and then reads of one key up to the limit. A second
-		// read of a key counts again.
-		lower, upper := catalog.NamePrefix(catalog.PublicID), catalog.NamePrefix(catalog.PublicID+1)
-		err := tx.Scan(lower, upper, func(_, _ []byte) error { return nil })
-		size := len(lower) + len(upper)
-		empty := len(catalog.NameKey(catalog.PublicID, ""))
-		for err == nil && size < maxReadBytes+over {
-			k := catalog.NameKey(catalog.PublicID, strings.Repeat("a", min(1000, maxReadBytes+over-size-empty)))
-			_, _, err = tx.Get(k)
-			size += len(k)
-		}
-		if size != maxReadBytes+over {
-			t.Fatalf("the reads add up to %d bytes, want %d", size, maxReadBytes+over)
-		}
-		if over == 0 && err != nil {
-			t.Errorf("reads of %d bytes = %v, want nil", maxReadBytes, err)
-		}
-		if over == 1 {
-			wantReason(t, "reads of one byte over the limit", err, reasons.TxTooLarge)
-			err = tx.Scan(lower, upper, func(_, _ []byte) error { return nil })
-			wantReason(t, "a scan after reads of one byte over the limit", err, reasons.TxTooLarge)
-		}
 	}
 }
 
@@ -541,12 +308,85 @@ func TestTheCommitOfAFailedTransactionAppendsNothing(t *testing.T) {
 	l := e.start(t, &fixedClock{t0})
 	before := e.log.CommittedLSN()
 	tx := begin(t, l)
-	tx.Put(catalog.NameKey(catalog.PublicID, "big"), make([]byte, maxWriteBytes))
-	wantReason(t, "the commit of writes over the limit", l.commit(t.Context(), tx), reasons.TxTooLarge)
+	tx.Put(catalog.NameKey(catalog.PublicID, "big"), make([]byte, 64<<20))
+	wantReason(t, "the commit of writes over the limit", l.commit(t.Context(), tx, l.adj.Commit), reasons.TxTooLarge)
 	if after := e.log.CommittedLSN(); after != before {
 		t.Errorf("the failed commit appended the entries up to LSN %d after LSN %d, want none", after, before)
 	}
 	if n := l.Snapshots().Len(); n != 0 {
 		t.Errorf("%d snapshots live after the failed commit, want 0", n)
+	}
+}
+
+// A transaction that wrote rows of a table, while another transaction
+// created a table after its snapshot, gets BuildAgain at its commit: the
+// catalog changed. It sends its mutations again with the new catalog, does
+// not read again, and commits. A transaction that also read the name of the
+// new table conflicts instead, before the check of the catalog.
+func TestACommitAfterAChangeOfTheCatalogIsBuiltAgain(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		steps []Step
+		// conflict is true when the commit conflicts.
+		conflict bool
+	}{
+		{"a write of rows", []Step{step("INSERT INTO t VALUES (2, 'b', NULL)")}, false},
+		{"a write of rows and a read of the name", []Step{step("INSERT INTO t VALUES (2, 'b', NULL)"), step("DROP TABLE IF EXISTS u")}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := newEnv(t, true).start(t, &fixedClock{t0})
+			batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+			a := begin(t, l)
+			runIn(t, a, c.steps...)
+			batch(t, l, step("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
+			catalogAt := l.journal.CommittedLSN()
+			var answers []commitrequest.Answer
+			var catalogs []logentry.LSN
+			send := func(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
+				ans, err := l.adj.Commit(ctx, req)
+				answers = append(answers, ans)
+				catalogs = append(catalogs, req.Catalog)
+				return ans, err
+			}
+			err := l.commit(t.Context(), a, send)
+			if c.conflict {
+				if !errors.Is(err, errConflict) || len(answers) != 1 {
+					t.Fatalf("the commit of A = %v after %d requests, want a conflict after one", err, len(answers))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the commit of A = %v, want nil", err)
+			}
+			if len(answers) != 2 || answers[0].Kind != commitrequest.BuildAgain || answers[0].Catalog != catalogAt || answers[1].Kind != commitrequest.Committed || catalogs[1] != catalogAt {
+				t.Errorf("the requests of A were built with the catalogs %v, and got %+v; want BuildAgain with the catalog at LSN %d, and then Committed", catalogs, answers, catalogAt)
+			}
+			checkRows(t, "t after A", query(t, l, "SELECT * FROM t"), [][]types.Value{
+				{i64(1), str("a"), types.Null()},
+				{i64(2), str("b"), types.Null()},
+			})
+		})
+	}
+}
+
+// A query reads with a reader alone: a snapshot from the State Machine at
+// the LSN that the Journal committed. It takes no part of the Adjudicator.
+func TestAQueryRunsWithoutTheAdjudicator(t *testing.T) {
+	e := newEnv(t, true)
+	l := e.start(t, &fixedClock{t0})
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
+	r := &reader{journal: e.log, storage: stateViews{e.machine.Views()}, now: (&fixedClock{t0}).Now, snapshots: newSnapshots((&fixedClock{t0}).Now)}
+	parsed, err := parse("SELECT * FROM t", 0, exec.EntryQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
+	if err := r.query(t.Context(), parsed, nil, res); err != nil {
+		t.Fatalf("the query of the reader: %v", err)
+	}
+	res.Count = uint64(len(res.Rows))
+	checkRows(t, "the query of the reader", res.Result, [][]types.Value{{i64(1), str("a"), types.Null()}})
+	if n := r.snapshots.Len(); n != 0 {
+		t.Errorf("%d snapshots live after the query, want 0", n)
 	}
 }

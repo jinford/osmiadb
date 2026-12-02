@@ -5,14 +5,19 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/adjudicator"
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
@@ -83,20 +88,100 @@ func newEnv(t *testing.T, feed bool) *env {
 }
 
 // start starts a leader on e with the clock c.
-func (e *env) start(t *testing.T, c clock.Clock) *Leader {
+func (e *env) start(t *testing.T, c clock.Clock) *Processor {
 	t.Helper()
-	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: c})
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), c, nil)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	return l
 }
 
+// testMetrics records the metrics of the Query Processor and of the
+// Adjudicator.
+type testMetrics interface {
+	Metrics
+	adjudicator.Metrics
+}
+
+// startOn starts the term of a leader on log and views, as the node does: a
+// new Adjudicator, and the Query Processor on it. Both run on the clock c,
+// and record their metrics in m, which can be nil.
+func startOn(ctx context.Context, log loglayer.Log, views *statemachine.Views, c clock.Clock, m testMetrics) (*Processor, error) {
+	state := stateViews{views}
+	highest, err := HighestObjectID(state)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		adjMetrics adjudicator.Metrics
+		metrics    Metrics
+	)
+	if m != nil {
+		adjMetrics, metrics = m, m
+	}
+	adj := adjudicator.Start(adjudicator.Config{
+		Journal:    log,
+		Closed:     loglayer.ErrClosed,
+		Clock:      c,
+		LeaderTime: views.LeaderTime(),
+		Floor:      log.CommittedLSN(),
+		ObjectIDs:  highest,
+		Metrics:    adjMetrics,
+	})
+	return Start(ctx, Config{Storage: state, Journal: log, Adjudicator: &testAdjudicator{Adjudicator: adj}, Clock: c, Metrics: metrics})
+}
+
+// stateViews is the State Machine as the Query Processor asks it for
+// snapshots.
+type stateViews struct{ *statemachine.Views }
+
+func (s stateViews) View() (View, error) {
+	v, err := s.Views.View()
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// testAdjudicator is the Adjudicator of the tests. It tells whether a run
+// alone lasts.
+type testAdjudicator struct {
+	*adjudicator.Adjudicator
+	// alone is true while a run alone lasts.
+	alone atomic.Bool
+}
+
+func (a *testAdjudicator) Alone(ctx context.Context) (Alone, error) {
+	r, err := a.Adjudicator.Alone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a.alone.Store(true)
+	return &testAlone{Alone: r, a: a}, nil
+}
+
+// testAlone is a run alone of a testAdjudicator.
+type testAlone struct {
+	*adjudicator.Alone
+	a *testAdjudicator
+}
+
+func (r *testAlone) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
+	r.a.alone.Store(false)
+	return r.Alone.Commit(ctx, req)
+}
+
+func (r *testAlone) End() {
+	r.a.alone.Store(false)
+	r.Alone.End()
+}
+
 // step returns the step of the statement sql with the values params.
 func step(sql string, params ...types.Value) Step { return Step{SQL: sql, Params: params} }
 
 // batch runs the steps as one batch, and fails the test on an error.
-func batch(t *testing.T, l *Leader, steps ...Step) []exec.Result {
+func batch(t *testing.T, l *Processor, steps ...Step) []exec.Result {
 	t.Helper()
 	res, err := l.ExecuteTx(t.Context(), steps, nil)
 	if err != nil {
@@ -107,7 +192,7 @@ func batch(t *testing.T, l *Leader, steps ...Step) []exec.Result {
 
 // query runs the query sql, and fails the test on an error. The result has
 // the count of the rows.
-func query(t *testing.T, l *Leader, sql string) exec.Result {
+func query(t *testing.T, l *Processor, sql string) exec.Result {
 	t.Helper()
 	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
 	if err := l.Query(t.Context(), sql, nil, res); err != nil {
@@ -220,13 +305,13 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := e.start(t, &fixedClock{t0})
-	view, snap, err := l.snapshot(t.Context(), l.appended)
+	s, err := l.snapshot(t.Context(), l.journal.CommittedLSN(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(view, snap)
+	tx := l.newTx(s)
 	defer func() {
-		if err := tx.close(); err != nil {
+		if err := tx.Close(); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -315,12 +400,11 @@ func TestStartCommitsTheCatalogOnce(t *testing.T) {
 
 // sortedMutations returns the puts of mutations in the order of their keys.
 func sortedMutations(mutations []logentry.Mutation) []logentry.Mutation {
-	b := newBuffer()
-	for _, eff := range mutations {
-		p := eff.(logentry.TablePut)
-		b.put(p.Key, p.Value)
-	}
-	return b.mutations(b.keys(nil, nil))
+	sorted := slices.Clone(mutations)
+	slices.SortFunc(sorted, func(a, b logentry.Mutation) int {
+		return bytes.Compare(a.(logentry.TablePut).Key, b.(logentry.TablePut).Key)
+	})
+	return sorted
 }
 
 // TestStartRefusesAStateBehindTheCommittedEntries starts a leader on a State
@@ -334,7 +418,7 @@ func TestStartRefusesAStateBehindTheCommittedEntries(t *testing.T) {
 	if _, err := e.log.Append(t.Context(), data); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: &fixedClock{t0}}); err == nil {
+	if _, err := startOn(t.Context(), e.log, e.machine.Views(), &fixedClock{t0}, nil); err == nil {
 		t.Error("Start succeeded on a state machine that applied no entry, while the log layer committed 1")
 	}
 }

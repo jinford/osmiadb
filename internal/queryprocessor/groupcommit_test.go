@@ -160,7 +160,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 			}
 		}()
 		metrics := newRecordedMetrics()
-		l, err := Start(t.Context(), Config{Log: log, Views: m.Views(), Clock: &fixedClock{t0}, Metrics: metrics})
+		l, err := startOn(t.Context(), log, m.Views(), &fixedClock{t0}, metrics)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +212,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 func TestABatchThatOnlyReadsCountsAsACommitWithNoTime(t *testing.T) {
 	e := newEnv(t, true)
 	metrics := newRecordedMetrics()
-	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: &fixedClock{t0}, Metrics: metrics})
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), &fixedClock{t0}, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}

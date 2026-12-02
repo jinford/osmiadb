@@ -1,6 +1,7 @@
 package queryprocessor
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"reflect"
@@ -9,23 +10,22 @@ import (
 	"connectrpc.com/connect/v2/connectproto"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
 // idleLeader returns a leader that runs nothing, with no transaction in
 // progress: enough for begin, end, and Drain.
-func idleLeader() *Leader { return &Leader{metrics: noMetrics{}, kinds: map[string]int{}} }
+func idleLeader() *Processor { return &Processor{metrics: noMetrics{}, kinds: map[string]int{}} }
 
 // startWith starts a leader on a new env, with the metrics m.
-func startWith(t *testing.T, m Metrics) *Leader {
+func startWith(t *testing.T, m testMetrics) *Processor {
 	t.Helper()
 	e := newEnv(t, true)
-	l, err := Start(t.Context(), Config{Log: e.log, Views: e.machine.Views(), Clock: &fixedClock{t0}, Metrics: m})
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), &fixedClock{t0}, m)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -114,111 +114,32 @@ func TestTheTransactionsAndQueriesInProgressHaveALimit(t *testing.T) {
 	}
 }
 
-// TestTheHistoryKeepsItsSizeWithinItsLimit checks the size and the floors
-// of a history with a limit of 10 bytes after each change. The limit drops
-// the oldest entries while the size is over it. A snapshot before an entry
-// that the limit dropped gets errHistoryLimit, and one before an entry that
-// only drop dropped gets errConflict.
-func TestTheHistoryKeepsItsSizeWithinItsLimit(t *testing.T) {
-	h := history{max: 10}
-	reads := newReadIndex([]Read{pointRead(0, []byte("\x01z"))})
-	type state struct {
-		size           int64
-		floor, limited logentry.LSN
-		entries        int
-	}
-	check := func(what string, want state) {
-		t.Helper()
-		if got := (state{h.size, h.floor, h.limited, len(h.entries)}); got != want {
-			t.Errorf("after %s: %+v, want %+v", what, got, want)
-		}
-	}
-	h.add(1, []string{"\x01a", "\x01b"}, nil)
-	h.limit()
-	check("4 bytes", state{size: 4, entries: 1})
-	h.add(2, []string{"\x01cdefg"}, nil)
-	h.limit()
-	check("10 bytes, at the limit", state{size: 10, entries: 2})
-	if got := conflictOf(h.conflicts(0, reads, nil)); got != "none" {
-		t.Errorf("a snapshot before every entry at the limit gets %s, want none", got)
-	}
-	h.add(3, []string{"\x01g"}, nil)
-	h.limit()
-	check("12 bytes, over the limit", state{size: 8, floor: 1, limited: 1, entries: 2})
-	if err := h.conflicts(0, reads, nil); conflictOf(err) != "history limit" || !errors.Is(err, errConflict) {
-		t.Errorf("a snapshot before the entry that the limit dropped = %v, want errHistoryLimit, which is a conflict", err)
-	}
-	if got := conflictOf(h.conflicts(1, reads, nil)); got != "none" {
-		t.Errorf("a snapshot at the entry that the limit dropped gets %s, want none", got)
-	}
-	h.drop(2)
-	check("the drop at LSN 2", state{size: 2, floor: 2, limited: 1, entries: 1})
-	if got := conflictOf(h.conflicts(1, reads, nil)); got != "conflict" {
-		t.Errorf("a snapshot before the entry that the drop dropped gets %s, want conflict", got)
-	}
-	h.add(4, []string{"\x01hijklmnopq"}, nil)
-	h.limit()
-	check("an entry of 11 bytes", state{size: 0, floor: 4, limited: 4, entries: 0})
-	if got := conflictOf(h.conflicts(3, reads, nil)); got != "history limit" {
-		t.Errorf("a snapshot before the entry over the limit by itself gets %s, want history limit", got)
-	}
-}
-
-// TestTheHistoryCountsTheIDsOfTheDroppedObjects adds an entry that dropped
-// two objects. The history counts the bytes of each ID with the bytes of the
-// keys, and a drop of the entry takes them away.
-func TestTheHistoryCountsTheIDsOfTheDroppedObjects(t *testing.T) {
-	h := history{max: 1 << 20}
-	h.add(1, []string{"\x01a"}, []catalog.ObjectID{7, 9})
-	if want := int64(2 + 2*objectIDBytes); h.size != want || h.entries[0].size != want {
-		t.Errorf("the history has the size %d and its entry %d, want %d each", h.size, h.entries[0].size, want)
-	}
-	h.drop(1)
-	if h.size != 0 {
-		t.Errorf("the history has the size %d after the drop of its only entry, want 0", h.size)
-	}
-}
-
-// TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts holds a writer A and a
-// reader R while batches commit keys of the size of the limit of the
-// history, and then one more key. A commits after the keys of the limit. After
-// the key more, the limit drops the oldest entry: A conflicts, runs again,
-// and both metrics of the conflicts count it. R only reads, so it commits.
-func TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts(t *testing.T) {
+// A batch that the Adjudicator aborts because its history dropped an entry
+// after the snapshot at its budget runs again, and commits there. Both
+// metrics of the conflicts count it. A reader sends no request, so it
+// commits. The test answers the commit of the batch itself, as the
+// Adjudicator answers at its budget.
+func TestABatchAbortedAtTheBudgetOfTheHistoryRunsAgain(t *testing.T) {
 	m := newRecordedMetrics()
 	l := startWith(t, m)
-	batch(t, l, step("CREATE TABLE x (id INT64, PRIMARY KEY (id))"), step("CREATE TABLE y (id INT64, PRIMARY KEY (id))"))
-	key := int64(len(rowKey(t, tableOf(t, l, "y"), 1)))
-	l.history.max = 3 * key
+	batch(t, l, step("CREATE TABLE x (id INT64, PRIMARY KEY (id))"))
+	a := begin(t, l)
+	runIn(t, a, step("INSERT INTO x VALUES (1)"))
+	r := begin(t, l)
+	runIn(t, r, step("SELECT * FROM x"))
+	if err := l.commit(t.Context(), r, l.adj.Commit); err != nil {
+		t.Errorf("the commit of the reader R = %v, want nil", err)
+	}
+	limit := func(context.Context, commitrequest.Request) (commitrequest.Answer, error) {
+		return commitrequest.Answer{Kind: commitrequest.Aborted, Reason: commitrequest.HistoryLimit, LSN: l.journal.CommittedLSN()}, nil
+	}
+	err := l.commit(t.Context(), a, limit)
+	if !errors.Is(err, errHistoryLimit) || !errors.Is(err, errConflict) {
+		t.Fatalf("the commit of A at the budget of the history = %v, want errHistoryLimit, which is a conflict", err)
+	}
 	writes := []Step{step("INSERT INTO x VALUES (1)")}
-	for over, ids := range [][]int64{{1, 2, 3}, {4, 5, 6, 7}} {
-		a := begin(t, l)
-		runIn(t, a, writes...)
-		r := begin(t, l)
-		runIn(t, r, step("SELECT * FROM x"))
-		for _, id := range ids {
-			batch(t, l, step("INSERT INTO y VALUES (?)", i64(id)))
-		}
-		if m.history != 3*key {
-			t.Errorf("the metric of the history has %d bytes, want %d", m.history, 3*key)
-		}
-		if err := l.commit(t.Context(), r); err != nil {
-			t.Errorf("the commit of the reader R = %v, want nil", err)
-		}
-		err := l.commit(t.Context(), a)
-		if over == 0 {
-			if err != nil {
-				t.Fatalf("the commit of A after keys of the size of the limit = %v, want nil", err)
-			}
-			batch(t, l, step("DELETE FROM x"))
-			continue
-		}
-		if !errors.Is(err, errHistoryLimit) {
-			t.Fatalf("the commit of A after keys over the limit = %v, want errHistoryLimit", err)
-		}
-		if _, err := l.runConcurrent(t.Context(), &batchRun{parsed: parseSteps(t, writes), steps: writes, limited: true, runs: 1}); err != nil {
-			t.Fatalf("the run of A again: %v", err)
-		}
+	if _, err := l.runConcurrent(t.Context(), &batchRun{parsed: parseSteps(t, writes), steps: writes, limited: true, runs: 1}); err != nil {
+		t.Fatalf("the run of A again: %v", err)
 	}
 	if m.conflicts[kindBatch] != 1 || m.limited[kindBatch] != 1 {
 		t.Errorf("the metrics count %d conflicts and %d conflicts of the limit, want 1 and 1", m.conflicts[kindBatch], m.limited[kindBatch])
