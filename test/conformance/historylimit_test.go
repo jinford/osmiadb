@@ -14,10 +14,6 @@ import (
 // the whole instance: the bytes of the keys of its entries.
 const maxHistoryBytes = 128 << 20
 
-// historyLimit is the name of the limit of the history of the committed
-// writes, in the log lines that cover it.
-const historyLimit = "conflict history"
-
 // historyRowsPerBatch is the number of the rows of y that one batch of the
 // test of the history writes. An INSERT reads the key of each row, so the
 // keys of one batch stay under the limit of the record of the reads, 4 MiB.
@@ -131,17 +127,10 @@ func TestTheHistoryOfTheCommittedWritesHasALimit(t *testing.T) {
 				if n := batchTxCounts(t, s); n.conflicts != float64(over) || limited != float64(over) {
 					t.Errorf("after keys of %d bytes, the metrics count %v conflicts and %v conflicts of the limit, want %d and %d", maxHistoryBytes+over, n.conflicts, limited, over, over)
 				}
-				if over == 0 {
-					t.Logf("covers limit/at " + historyLimit)
-				} else {
-					t.Logf("covers limit/over " + historyLimit)
-				}
 				if code := s.stop(t); code != 0 {
 					t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
 				}
 			}
-			t.Logf("covers metric osmia_tx_history_bytes")
-			t.Logf("covers metric osmia_tx_history_limit_conflicts_total")
 		},
 	})
 }

@@ -44,7 +44,4 @@ func TestConfigSyntaxErrorDoesNotShowTheValue(t *testing.T) {
 			}
 		})
 	}
-	t.Logf("covers event startup_failed")
-	t.Logf("covers server_exit_code 3")
-	t.Logf("covers server_flag --config")
 }

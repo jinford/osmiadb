@@ -66,7 +66,6 @@ func TestARequestOverTheSizeLimitFails(t *testing.T) {
 			if got.code != 0 || len(res.GetResults()) != len(at.GetStatements()) {
 				t.Errorf("ExecuteTx of %d bytes = %v, want a result for each of its %d statements", requestMaxBytes, got, len(at.GetStatements()))
 			}
-			t.Logf("covers limit/at リクエスト（Query を含む）と応答（Query を除く）")
 			got = cl.executeTx(t, sizedRequest(t, requestMaxBytes+1))
 			if got.code != connect.CodeResourceExhausted || got.reason != "SIZE_LIMIT_EXCEEDED" || !maps.Equal(got.metadata, map[string]string{"limit": "request"}) {
 				t.Errorf("ExecuteTx of %d bytes = %v, want RESOURCE_EXHAUSTED with SIZE_LIMIT_EXCEEDED and limit=request", requestMaxBytes+1, got)
@@ -74,10 +73,6 @@ func TestARequestOverTheSizeLimitFails(t *testing.T) {
 			if got := cl.getServerInfo(t); got.code != 0 {
 				t.Errorf("GetServerInfo after the large request = %v, want a response", got)
 			}
-			t.Logf("covers reason SIZE_LIMIT_EXCEEDED")
-			t.Logf("covers metadata limit")
-			t.Logf("covers metadata_value limit=request")
-			t.Logf("covers limit/over リクエスト（Query を含む）と応答（Query を除く）")
 		},
 	})
 }

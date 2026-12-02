@@ -35,11 +35,9 @@ func TestInMemoryStartsQuicklyWarnsAndWritesNoFiles(t *testing.T) {
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
 	}
-	t.Logf("covers server_exit_code 0")
 	if took := osClock.Now().Sub(start); took > quickLifetime {
 		t.Errorf("osmia took %s to start and stop, want at most %s", took, quickLifetime)
 	}
-	t.Logf("covers server_flag --in-memory")
 
 	lines := s.p.logLines()
 	var warns []outputLine
@@ -56,7 +54,6 @@ func TestInMemoryStartsQuicklyWarnsAndWritesNoFiles(t *testing.T) {
 	if warned < 0 || started < 0 || warned > started {
 		t.Errorf("in_memory_mode is not written before server_started: %q", lines)
 	}
-	t.Logf("covers event in_memory_mode")
 
 	files, err := os.ReadDir(s.p.dir)
 	if err != nil {
@@ -80,12 +77,10 @@ func TestInMemoryRefusesSettingsThatPersist(t *testing.T) {
 			if code := p.wait(t); code != 3 {
 				t.Errorf("osmia exited with %d, want 3", code)
 			}
-			t.Logf("covers server_exit_code 3")
 			lines := p.logLines()
 			if !slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "startup_failed" }) {
 				t.Errorf("no log line of startup_failed: %q", lines)
 			}
-			t.Logf("covers event startup_failed")
 			if slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "server_started" }) {
 				t.Errorf("osmia wrote server_started: %q", lines)
 			}
@@ -96,8 +91,6 @@ func TestInMemoryRefusesSettingsThatPersist(t *testing.T) {
 			if len(files) != 0 {
 				t.Errorf("osmia left files in its working directory: %v", files)
 			}
-			t.Logf("covers server_flag --in-memory")
-			t.Logf("covers server_flag %s", flag)
 		})
 	}
 }
@@ -158,7 +151,6 @@ func TestAdvanceClockMovesTheVirtualClock(t *testing.T) {
 				t.Errorf("the virtual clock moved by %s between two calls, want at least %s", got, time.Hour+wait)
 			}
 			checkClock(t, cl, 24*time.Hour, 25*time.Hour+time.Nanosecond)
-			t.Logf("covers server_flag --in-memory")
 		},
 	})
 }
@@ -181,9 +173,7 @@ func refuseDeltas(t *testing.T, e entryPoint, refused map[string]*osmiav1.Advanc
 			t.Errorf("AdvanceClock with %s = %+v, want INVALID_ARGUMENT with INVALID_VALUE and no metadata", name, got)
 		}
 	}
-	t.Logf("covers reason INVALID_VALUE")
 	checkClock(t, cl, time.Nanosecond, years200+time.Nanosecond)
-	t.Logf("covers server_flag --in-memory")
 }
 
 // AdvanceClock fails with INVALID_VALUE when delta is 0 or less, or when the

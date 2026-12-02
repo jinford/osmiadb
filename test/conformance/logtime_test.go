@@ -35,5 +35,4 @@ func TestLogTimeStaysTheOSClockAfterTheVirtualClockMoves(t *testing.T) {
 			t.Errorf("the time of %s is %s, want the time of the operating system between %s and %s", l.fields["event"], at, before, after)
 		}
 	}
-	t.Logf("covers server_flag --in-memory")
 }

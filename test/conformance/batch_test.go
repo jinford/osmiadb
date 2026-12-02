@@ -151,23 +151,6 @@ func TestBatchesAndQueriesReadTheCommittedRows(t *testing.T) {
 				checkSelect(t, "a batch after the restart", got, res)
 				checkQuery(t, "a Query after the restart", cl)
 			}
-			for _, item := range []string{
-				"rpc DatabaseService.ExecuteTx", "rpc DatabaseService.Query",
-				"statement CREATE TABLE", "statement INSERT", "statement SELECT",
-				"type INT64", "type STRING", "type BOOL",
-				"message ExecuteTxRequest", "field ExecuteTxRequest.statements",
-				"message SqlStep", "field SqlStep.sql", "field SqlStep.params",
-				"message ExecuteTxResponse", "field ExecuteTxResponse.results",
-				"message StepResult", "field StepResult.count", "field StepResult.rows",
-				"message ResultSet", "field ResultSet.columns", "field ResultSet.rows",
-				"message Column", "field Column.name", "field Column.type",
-				"message Row", "field Row.values",
-				"message Value", "field Value.null", "field Value.bool_value", "field Value.int64_value", "field Value.string_value",
-				"message QueryRequest", "field QueryRequest.sql",
-				"message QueryResponse", "field QueryResponse.columns", "field QueryResponse.rows",
-			} {
-				t.Logf("covers %s", item)
-			}
 		},
 	})
 }
@@ -228,7 +211,6 @@ func TestAnEmptyBatchAndAWrongNumberOfValuesAreInvalidRequests(t *testing.T) {
 			if got.code != 0 || len(res.GetRows()) != 0 {
 				t.Errorf("Query after the refused batches = %v, want no row", got)
 			}
-			t.Logf("covers field QueryRequest.params")
 		},
 	})
 }

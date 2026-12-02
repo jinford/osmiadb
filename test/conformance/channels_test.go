@@ -87,7 +87,6 @@ func TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine(t *testing.T) {
 					t.Fatalf("GetServerInfo with a request that cannot be decoded = %v, want INVALID_REQUEST", o)
 				}
 			}
-			t.Logf("covers reason INVALID_REQUEST")
 
 			// The server answered with errors and did not crash: it still
 			// serves the next request.
@@ -103,8 +102,6 @@ func TestChannelsFailedRequestGetsAnErrorAndACountButNoLogLine(t *testing.T) {
 			if got := channelsRequests(t, s, ok); got != 1 {
 				t.Errorf("osmia_rpc_requests_total%v = %v, want 1", ok, got)
 			}
-			t.Logf("covers metric osmia_rpc_requests_total")
-			t.Logf("covers endpoint /metrics")
 
 			if code := s.stop(t); code != 0 {
 				t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
@@ -127,7 +124,6 @@ func TestChannelsServerEventsAreLogLinesWithNoPeriodicLine(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startServer(t)
 			awaitLogLines(t, s.p, 1, eventLine("server_started"))
-			t.Logf("covers event server_started")
 			before := len(channelsInfoLines(s.p.logLines()))
 
 			cl := newClient(t, s, c.entryPoint)
@@ -164,8 +160,6 @@ func TestChannelsServerEventsAreLogLinesWithNoPeriodicLine(t *testing.T) {
 				t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
 			}
 			channelsCheckLifecycle(t, s.p.logLines())
-			t.Logf("covers event server_stopping")
-			t.Logf("covers event server_stopped")
 		},
 	})
 }
@@ -188,7 +182,6 @@ func TestChannelsInternalErrorIsAlsoAnErrorLogLine(t *testing.T) {
 			if o.code != connect.CodeInternal {
 				t.Fatalf("GetServerInfo with the defect %s = %v, want INTERNAL", internalErrorDefect, o)
 			}
-			t.Logf("covers grpc_code INTERNAL")
 			ce, _ := errors.AsType[*connect.Error](err)
 			message := ce.Message()
 			ids := channelsTraceID.FindAllString(message, -1)
@@ -213,7 +206,6 @@ func TestChannelsInternalErrorIsAlsoAnErrorLogLine(t *testing.T) {
 				t.Errorf("the line of internal_error %q has the trace_id %v, want %s, the trace ID in the message of the error",
 					l.text, l.fields["trace_id"], ids[0])
 			}
-			t.Logf("covers event internal_error")
 
 			// The details of the defect go to the log line, and not to the
 			// caller.

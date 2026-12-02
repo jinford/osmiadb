@@ -75,8 +75,6 @@ func TestStopWaitClosesTheRequestsInProgressAfterTheLimit(t *testing.T) {
 	}
 	if code := p.wait(t); code != 0 {
 		t.Errorf("osmia exited with %d after the limit of the wait, want 0", code)
-	} else {
-		t.Logf("covers server_exit_code 0")
 	}
 	if res, err := http.ReadResponse(br, nil); err == nil {
 		t.Errorf("the request in progress got the response %d, want a closed connection", res.StatusCode)
@@ -88,9 +86,6 @@ func TestStopWaitClosesTheRequestsInProgressAfterTheLimit(t *testing.T) {
 	i := slices.Index(events, any("server_stopping"))
 	if i < 0 || !slices.Equal(events[i:], []any{"server_stopping", "server_stopped"}) {
 		t.Errorf("the log ends with the events %q, want server_stopping and then server_stopped", events)
-	} else {
-		t.Logf("covers event server_stopping")
-		t.Logf("covers event server_stopped")
 	}
 }
 
@@ -150,7 +145,6 @@ func wantStoppedWith0(t *testing.T, s *osmiaServer) {
 	if code := s.p.wait(t); code != 0 {
 		t.Fatalf("osmia exited with %d after SIGTERM, want 0: %q", code, s.p.logLines())
 	}
-	t.Logf("covers server_exit_code 0")
 	var events []any
 	for _, l := range s.p.logLines() {
 		events = append(events, l.fields["event"])
@@ -198,8 +192,6 @@ func TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests(t *testing.T) {
 				refused := later.executeTx(t, sqlBatch("INSERT INTO t VALUES (2)"))
 				if refused.code != connect.CodeUnavailable || refused.reason != "LEADER_UNAVAILABLE" {
 					t.Errorf("a batch after SIGTERM on a connection from before = %v, want UNAVAILABLE with the reason LEADER_UNAVAILABLE", refused)
-				} else {
-					t.Logf("covers reason LEADER_UNAVAILABLE")
 				}
 				if connects(t, s.addr) {
 					t.Errorf("%s accepts a new connection after the line of server_stopping", s.addr)
@@ -270,8 +262,6 @@ func TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit(t *testing.T) {
 			}
 			if got := record(t, "ExecuteTx", res, err); got.code != connect.CodeUnknown || got.reason != "COMMIT_RESULT_UNKNOWN" {
 				t.Errorf("the batch that waits for the sync at the limit = %v, want UNKNOWN with the reason COMMIT_RESULT_UNKNOWN", got)
-			} else {
-				t.Logf("covers reason COMMIT_RESULT_UNKNOWN")
 			}
 			control(`{"op":"fault","kind":"disk","name":"` + faultStall + `","on":false}`)
 			wantStoppedWith0(t, s)

@@ -50,8 +50,6 @@ func TestScaleLogLinesDoNotGrowWithRequests(t *testing.T) {
 			// that state comes once, and does not repeat under load.
 			if large["in_memory_mode"] != 1 {
 				t.Errorf("%d rounds of requests gave %d lines of in_memory_mode, want 1", scaleRequests*scaleFactor, large["in_memory_mode"])
-			} else {
-				t.Logf("covers %s %s", "event", "in_memory_mode")
 			}
 		},
 	})

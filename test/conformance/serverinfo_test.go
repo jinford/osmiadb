@@ -23,8 +23,6 @@ func TestGetServerInfoOfABuildWithoutAVersion(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			checkServerInfo(t, s, c.entryPoint, "0.0")
-			t.Logf("covers %s %s", "service", "DatabaseService")
-			t.Logf("covers %s %s", "rpc", "DatabaseService.GetServerInfo")
 		},
 	})
 }
@@ -39,8 +37,6 @@ func TestGetServerInfoOfAReleaseBuild(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startServerAt(t, path, c.configuration)
 			checkServerInfo(t, s, c.entryPoint, "26.2")
-			t.Logf("covers %s %s", "service", "DatabaseService")
-			t.Logf("covers %s %s", "rpc", "DatabaseService.GetServerInfo")
 		},
 	})
 }
@@ -56,10 +52,6 @@ func checkServerInfo(t *testing.T, s *osmiaServer, e entryPoint, want string) {
 	if got.response != wantOutcome.response || got.code != 0 {
 		t.Fatalf("GetServerInfo = %+v, want %+v", got, wantOutcome)
 	}
-	t.Logf("covers message GetServerInfoRequest")
-	t.Logf("covers message GetServerInfoResponse")
-	t.Logf("covers field GetServerInfoResponse.version")
-	t.Logf("covers field GetServerInfoResponse.feature_level")
 	if code := s.stop(t); code != 0 {
 		t.Fatalf("osmia exited with %d after SIGTERM, want 0", code)
 	}

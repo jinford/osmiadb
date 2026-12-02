@@ -201,9 +201,6 @@ func TestStopCheckOnAChangedBitOfAFrameOfAServer(t *testing.T) {
 		}
 		wantServerRecovered(t, res)
 	}
-	if !t.Failed() {
-		t.Log("covers invariant EL-3")
-	}
 }
 
 // TestFlipFrameChangesTheLastFrameThatEndsInAZero changes a bit of a last

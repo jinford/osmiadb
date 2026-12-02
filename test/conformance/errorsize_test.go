@@ -11,9 +11,6 @@ import (
 // of one error: 2 KiB.
 const errorSizeLimit = 2048
 
-// errorSizeItem is the name of the limit in the list of limits.
-const errorSizeItem = "エラー 1 つ（message と metadata の合計）"
-
 // The defect switches of the test-only build that make each request fail with
 // OBJECT_NOT_FOUND, whose message and metadata have exactly errorSizeLimit
 // bytes, or one byte more.
@@ -44,18 +41,17 @@ func TestErrorsSizeLimitAtItsBoundary(t *testing.T) {
 			for _, tc := range []struct {
 				defect string
 				check  func(t *testing.T, size int)
-				covers string
 			}{
 				{errorAtSizeLimitDefect, func(t *testing.T, size int) {
 					if size != errorSizeLimit {
 						t.Errorf("the error at the limit has %d bytes, want all of its %d bytes", size, errorSizeLimit)
 					}
-				}, "limit/at"},
+				}},
 				{errorOverSizeLimitDefect, func(t *testing.T, size int) {
 					if size > errorSizeLimit {
 						t.Errorf("the error over the limit has %d bytes, want at most %d", size, errorSizeLimit)
 					}
-				}, "limit/over"},
+				}},
 			} {
 				t.Run(tc.defect, func(t *testing.T) {
 					s, _ := startServerWithDefect(t, tc.defect)
@@ -63,9 +59,6 @@ func TestErrorsSizeLimitAtItsBoundary(t *testing.T) {
 					w := decodeError(t, err)
 					checkListed(t, w, reasons.ObjectNotFound)
 					tc.check(t, errorSize(w))
-					if !t.Failed() {
-						t.Logf("covers %s %s", tc.covers, errorSizeItem)
-					}
 				})
 			}
 		},

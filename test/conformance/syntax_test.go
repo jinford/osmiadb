@@ -90,8 +90,6 @@ func TestASyntaxErrorHasTheOffsetInTheStatement(t *testing.T) {
 			if got.code != 0 || len(res.GetRows()) != 0 {
 				t.Errorf("Query after the batches with a syntax error = %v, want no row", got)
 			}
-			t.Logf("covers reason SQL_SYNTAX")
-			t.Logf("covers metadata sqlOffset")
 		},
 	})
 }
@@ -159,7 +157,6 @@ func TestAStatementOverTheSizeLimitFails(t *testing.T) {
 			if got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: at}); got.code != 0 {
 				t.Errorf("Query of a statement of %d bytes = %v, want the rows", statementMaxBytes, got)
 			}
-			t.Logf("covers limit/at SQL の文")
 			got = cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: over}}})
 			if got.code != connect.CodeInvalidArgument || got.reason != "INVALID_VALUE" {
 				t.Errorf("ExecuteTx of a statement of %d bytes = %v, want INVALID_ARGUMENT with INVALID_VALUE", statementMaxBytes+1, got)
@@ -170,8 +167,6 @@ func TestAStatementOverTheSizeLimitFails(t *testing.T) {
 			if got := cl.getServerInfo(t); got.code != 0 {
 				t.Errorf("GetServerInfo after the large statements = %v, want a response", got)
 			}
-			t.Logf("covers reason INVALID_VALUE")
-			t.Logf("covers limit/over SQL の文")
 		},
 	})
 }
@@ -228,7 +223,6 @@ func TestAStatementOverTheNestingLimitFails(t *testing.T) {
 			if got.code != 0 || len(res.GetResults()) != 1 || res.GetResults()[0].GetCount() != 1 {
 				t.Errorf("ExecuteTx of an INSERT that nests %d levels = %v, want the count 1", statementMaxDepth, got)
 			}
-			t.Logf("covers limit/at SQL の文の入れ子")
 
 			// The parser counts the levels before the server runs the
 			// statement, so a statement at the limit gets no INVALID_VALUE,
@@ -256,7 +250,6 @@ func TestAStatementOverTheNestingLimitFails(t *testing.T) {
 			if got.code != 0 || len(qres.GetRows()) != 1 {
 				t.Errorf("Query after the nested statements = %v, want the one row that the INSERT at the limit wrote", got)
 			}
-			t.Logf("covers limit/over SQL の文の入れ子")
 		},
 	})
 }

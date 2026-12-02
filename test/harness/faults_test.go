@@ -132,11 +132,6 @@ func TestStopCheckOnAChangedBitOfACommittedFrame(t *testing.T) {
 			})
 		}
 	}
-	t.Cleanup(func() {
-		if !t.Failed() {
-			t.Log("covers invariant EL-3")
-		}
-	})
 }
 
 // TestRunFaultsInjectsTheClockJumps runs the clock jumps of a run of the
@@ -147,9 +142,6 @@ func TestRunFaultsInjectsTheClockJumps(t *testing.T) {
 	rep := runFaults(t, 7, size)
 	if rep.Injected[harness.FaultClock] != size.ClockJumps || rep.Scenes[harness.SceneClockBack] == 0 {
 		t.Errorf("the run injected %v, and counted the scenes %v, want %d clock jumps and the scene %s", rep.Injected, rep.Scenes, size.ClockJumps, harness.SceneClockBack)
-	}
-	if !t.Failed() {
-		t.Log("covers invariant TX-7")
 	}
 }
 

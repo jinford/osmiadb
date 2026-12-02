@@ -53,7 +53,6 @@ func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
 	s.p.await(t, "the log line of server_stopping", func(lines []outputLine) bool {
 		return slices.ContainsFunc(lines, eventLine("server_stopping"))
 	})
-	t.Logf("covers event server_stopping")
 
 	// The server refuses a new connection while a request is in progress. It
 	// writes no line when it begins to refuse, so the test connects again and
@@ -90,7 +89,6 @@ func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
 	if code := s.p.wait(t); code != 0 {
 		t.Errorf("osmia exited with %d after SIGTERM, want 0", code)
 	}
-	t.Logf("covers server_exit_code 0")
 	var events []any
 	for _, l := range s.p.logLines() {
 		events = append(events, l.fields["event"])
@@ -98,8 +96,6 @@ func TestShutdownRefusesNewRequestsOnSIGTERM(t *testing.T) {
 	i := slices.Index(events, any("server_stopping"))
 	if i < 0 || !slices.Equal(events[i:], []any{"server_stopping", "server_stopped"}) {
 		t.Errorf("the log ends with the events %q, want server_stopping and then server_stopped", events)
-	} else {
-		t.Logf("covers event server_stopped")
 	}
 }
 
@@ -117,8 +113,6 @@ func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
 			p := startOsmia(t, tc.args, nil)
 			if code := p.wait(t); code != 3 {
 				t.Errorf("osmia exited with %d, want 3", code)
-			} else {
-				t.Logf("covers server_exit_code 3")
 			}
 			lines := p.logLines()
 			if len(lines) != 1 {
@@ -127,8 +121,6 @@ func TestShutdownWritesOneErrorLineWhenTheServerDoesNotStart(t *testing.T) {
 			f := lines[0].fields
 			if f["level"] != "error" || f["event"] != "startup_failed" {
 				t.Errorf("the log line has the level %v and the event %v, want error and startup_failed", f["level"], f["event"])
-			} else {
-				t.Logf("covers event startup_failed")
 			}
 			if e, ok := f["error"].(string); !ok || e == "" {
 				t.Errorf("the line of startup_failed has the error %v, want a string that is not empty", f["error"])
@@ -162,8 +154,6 @@ func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
 
 	if code := p.wait(t); code != 1 {
 		t.Errorf("osmia exited with %d, want 1", code)
-	} else {
-		t.Logf("covers server_exit_code 1")
 	}
 	lines := p.logLines()
 	var bugs []outputLine
@@ -184,7 +174,6 @@ func TestShutdownStopsWithExitCode1WhenTheServerFindsADefect(t *testing.T) {
 	if e, ok := bugs[0].fields["error"].(string); !ok || e == "" {
 		t.Errorf("the line of bug_detected has the error %v, want a string that is not empty", bugs[0].fields["error"])
 	}
-	t.Logf("covers event bug_detected")
 
 	// The server does not start again by itself. The server listened before
 	// it found the defect, and the line of server_started has its address.
@@ -213,7 +202,6 @@ func TestShutdownLeavesSIGQUITToTheGoRuntime(t *testing.T) {
 	if code := s.p.wait(t); code != 2 {
 		t.Fatalf("osmia exited with %d after SIGQUIT, want 2", code)
 	}
-	t.Logf("covers server_exit_code 2")
 	if lines := s.p.stderrLines(); len(lines) == 0 || lines[0].text != "SIGQUIT: quit" {
 		t.Errorf("osmia wrote %q to stderr after SIGQUIT, want the stacks of the Go runtime", lines)
 	}
@@ -283,7 +271,6 @@ func TestShutdownTreatsSIGINTAsSIGTERM(t *testing.T) {
 	if code := s.p.wait(t); code != 0 {
 		t.Errorf("osmia exited with %d after SIGINT, want 0", code)
 	}
-	t.Logf("covers server_exit_code 0")
 	if !slices.ContainsFunc(s.p.logLines(), eventLine("server_stopped")) {
 		t.Errorf("osmia wrote no line of server_stopped after SIGINT: %q", s.p.logLines())
 	}

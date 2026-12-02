@@ -106,9 +106,6 @@ func TestStopCheckOnCorruptedData(t *testing.T) {
 		})
 		wantStop(t, res, "data_corrupted")
 	})
-	if !t.Failed() {
-		t.Log("covers invariant EL-3")
-	}
 }
 
 // TestStopCheckDoesNotStopOnATornTail checks that a WAL tail that a crash
@@ -133,9 +130,6 @@ func TestStopCheckDoesNotStopOnATornTail(t *testing.T) {
 	}
 	if got := res.Replays[0].State.LSN; got != res.Live.LSN {
 		t.Errorf("the restart after the cut read back the entries up to LSN %d, want up to LSN %d, before the torn tail", got, res.Live.LSN)
-	}
-	if !t.Failed() {
-		t.Log("covers invariant EL-3")
 	}
 }
 

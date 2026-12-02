@@ -28,7 +28,6 @@ func TestRPCThatTheServerDoesNotBuildFailsWithUnimplemented(t *testing.T) {
 					t.Errorf("osmia_rpc_requests_total counts %v requests of %s with UNIMPLEMENTED and no reason, want 1", n, got.method)
 				}
 			}
-			t.Logf("covers grpc_code UNIMPLEMENTED")
 		},
 	})
 }

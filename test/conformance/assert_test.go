@@ -73,12 +73,6 @@ func TestAssertChecksTheCountOfItsStatement(t *testing.T) {
 			if got.code != 0 || len(rows.GetRows()) != 1 {
 				t.Errorf("Query after the batches whose assert failed = %v with %d rows, want the one row of the batch that committed", got, len(rows.GetRows()))
 			}
-			for _, item := range []string{
-				"reason ASSERTION_FAILED", "message Assertion", "field SqlStep.assert",
-				"field Assertion.count_eq", "field Assertion.count_min", "field Assertion.count_max",
-			} {
-				t.Logf("covers %s", item)
-			}
 		},
 	})
 }

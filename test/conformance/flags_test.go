@@ -23,8 +23,6 @@ func TestFlagsTakeAValueInBothForms(t *testing.T) {
 			}) {
 				t.Errorf("no line of server_started with the settings log_level debug and listen %s: %q", listenAnyPort, lines)
 			}
-			t.Logf("covers server_flag --listen")
-			t.Logf("covers server_flag --log-level")
 		})
 	}
 }
@@ -42,7 +40,6 @@ func TestFlagsBoolForms(t *testing.T) {
 			}) {
 				t.Errorf("no line of server_started with the setting in_memory %t: %q", want, lines)
 			}
-			t.Logf("covers server_flag --in-memory")
 		})
 	}
 	for _, args := range [][]string{

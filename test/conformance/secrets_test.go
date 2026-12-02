@@ -67,9 +67,6 @@ func TestSecretsAdminTokenStaysOutOfTheLog(t *testing.T) {
 				t.Fatalf("the last log line is not startup_failed: %q", lines)
 			}
 			secretsCheckLines(t, p)
-			t.Logf("covers server_flag --admin-token")
-			t.Logf("covers event startup_failed")
-			t.Logf("covers server_exit_code 3")
 		})
 	}
 }
@@ -202,7 +199,6 @@ func TestSecretsAndDataValuesStayOutOfErrorsAndLogs(t *testing.T) {
 				t.Errorf("osmia wrote no debug line at the level debug: %q", s.p.logLines())
 			}
 			secretsCheckLines(t, s.p)
-			t.Logf("covers server_flag --log-level")
 		},
 	})
 }
