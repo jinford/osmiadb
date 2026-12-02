@@ -87,11 +87,13 @@ type NewFile struct {
 // state that it returns is durable. Then it removes every other name, except
 // the lock file and the temporary area, and empties the temporary area.
 //
-// A directory with no manifest and no data file or value file is the empty
-// state: Open writes the manifest of the generation 1 with nothing in it. A
-// directory with no manifest and a data file or a value file is corrupted
-// data. A manifest that fails a check is corrupted data, and Open does not
-// go back to the manifest of an earlier generation. Each failure breaks fsys.
+// A directory with no manifest is the empty state when it has no name but
+// the lock file, an empty temporary area, and the manifest of the generation
+// 1 under its temporary name: Open writes the manifest of the generation 1
+// with nothing in it. A directory with no manifest and any other name is
+// corrupted data, and Open removes nothing. A manifest that fails a check is
+// corrupted data, and Open does not go back to the manifest of an earlier
+// generation. Each failure breaks fsys.
 func Open(fsys *disk.FS, path string) (*Dir, error) { return open(fsys, path, syncSkips{}) }
 
 // open is Open with the deliberate defects of skip.
@@ -199,12 +201,32 @@ func (d *Dir) load() error {
 	return nil
 }
 
-// loadEmpty opens a directory with no manifest.
+// loadEmpty opens a directory with no manifest. Such a directory is the
+// empty state only when it has no name but the lock file, an empty temporary
+// area, and the manifest of the generation 1 under its temporary name, which
+// a stop of the first open leaves. Any other name is corrupted data, and the
+// open removes nothing: the directory can be one that lost its manifest, a
+// directory of another program, or a wrong path, and an open that took it as
+// the empty state would remove its files with no error.
 func (d *Dir) loadEmpty(names []string) error {
 	for _, n := range names {
+		switch n {
+		case LockName, Name(1) + TempSuffix:
+			continue
+		case TempDir:
+			empty, err := d.emptyDir(d.join(n))
+			if err != nil {
+				return err
+			}
+			if empty {
+				continue
+			}
+			return d.fs.Fail(corrupted("the directory %s has no manifest, and its temporary area %s is not an empty directory", d.path, d.join(n)))
+		}
 		if f, ok := base.ParseFileName(n); ok {
 			return d.fs.Fail(corrupted("the directory %s has no manifest, and has the %s %s", d.path, f.Kind(), n))
 		}
+		return d.fs.Fail(corrupted("the directory %s has no manifest, and has the name %s, which a new directory of the storage engine does not have", d.path, n))
 	}
 	if err := d.removeOthers(names, map[string]bool{LockName: true}); err != nil {
 		return err
@@ -309,6 +331,17 @@ func (d *Dir) removeIn(path string) error {
 		}
 	}
 	return nil
+}
+
+// emptyDir reports whether the name at the path, which the listing of its
+// directory holds, is a directory with nothing in it.
+func (d *Dir) emptyDir(path string) (bool, error) {
+	info, err := d.stat(path)
+	if err != nil || !info.IsDir() {
+		return false, err
+	}
+	names, err := d.fs.List(path)
+	return len(names) == 0, err
 }
 
 // stat describes the name at the path, which the listing of its directory

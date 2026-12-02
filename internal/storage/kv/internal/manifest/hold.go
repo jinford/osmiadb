@@ -3,6 +3,8 @@ package manifest
 import (
 	"cmp"
 	"slices"
+
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // Hold keeps the files that a state names on the disk, until Release. A
@@ -164,9 +166,13 @@ func (d *Dir) unhold(s *State) error {
 		if err == nil && d.onRemove != nil {
 			err = d.onRemove(f.Name)
 		}
-		if err == nil {
+		if err == nil && !testport.Defect(defectFilesStay) {
 			err = d.fs.Remove(d.Path(f.Name))
 		}
 	}
 	return err
 }
+
+// defectFilesStay is the defect switch of the test-only build that keeps
+// each data file and value file on the disk when no state keeps it (SE-5).
+const defectFilesStay = "files_stay_after_their_state"

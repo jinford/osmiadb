@@ -56,10 +56,6 @@ const (
 	BlockCacheSizeWithoutMemoryLimit int64 = 256 << 20
 	// OpenFilesMax is the value open_files_max, 1,024. The most open files.
 	OpenFilesMax int64 = 1024
-	// StepBytesWorst is the value step_bytes_worst, 384 MiB. The worst case of the bytes that a step reads, while level 6 is at most 2 TiB.
-	StepBytesWorst int64 = 384 << 20
-	// OutputFileOverhead is the value output_file_overhead, 64 KiB. The fixed amount of each output file of a step: the most bytes that one new data file or value file adds to the bytes of the input of the step.
-	OutputFileOverhead int64 = 64 << 10
 	// RoomRetryInterval is the value room_retry_interval, 1 second. The time after which the owner of the storage engine reads the free space of the disk again, when the disk had no room for the next step.
 	RoomRetryInterval time.Duration = 1 * time.Second
 )

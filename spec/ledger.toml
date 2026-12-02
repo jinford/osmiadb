@@ -2186,7 +2186,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '94bf1d019a5c'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheBoundsFindAMoveThatIgnoresTheOverlap']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheBoundsFindAMoveThatIgnoresTheOverlap', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFlushOfLongKeysThatShareAllButTheirLastByteHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfPairsOfLongKeysHoldsTheBound']
 text = 'SE-11 | ステップが書くバイト数は、ステップの大きさの上限を超えない。状態のすべてを 1 つのバッチで置き換える書き込みのフラッシュは、除く | ステップの大きさ'
 
 [[item]]
@@ -11568,6 +11568,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'table_row'
 hash = 'd8dcc1a2af68'
+later = 11
 text = 'WAL のセグメント。高可用性構成では、Raft ログのセグメント | 1 時間'
 
 [[item]]
@@ -11591,6 +11592,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = 'ccbbfa3b281c'
+test = ['github.com/osmiadb/osmia/test/conformance.TestScaleTheDataOfADroppedTableLeavesEveryFileWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestScaleTheSpaceOfADroppedTableComesBack']
 text = '対象は、`DROP`、`TRUNCATE`、`PURGE TENANT` と、領域の回収が挙げる DDL が、消したデータである。消すものと、読み取りと配信から消える時点は、それぞれの文の節にある（削除、`TRUNCATE` と `PURGE`）。'
 
 [[item]]
@@ -11598,6 +11600,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '717f3e4f7e4e'
+test = ['github.com/osmiadb/osmia/test/conformance.TestScaleTheDataOfADroppedTableLeavesEveryFileWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestTheCheckOfTheDroppedTableFindsAFlushThatRecordsNoDeletionTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheValuesOfADeletedRangeOfAGroupAfterTheTime']
 text = '上限を過ぎた後は、その場所のどのファイルも、消したデータのバイト列を持たない。'
 
 [[item]]
@@ -11605,6 +11608,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '434b4b0db3fc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTimeOfARangeDeletionNeverGoesBack']
 text = '時間は、その文のエントリを適用した時点から数える。高可用性構成では、ノードごとに、そのノードが適用した時点から数える。送り先では、リーダーが適用した時点から数える。'
 
 [[item]]
@@ -11612,6 +11616,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '6ae2cb46b525'
+later = 11
 text = 'WAL の上限は、チェックポイントで守る。DB は、前のチェックポイントの後にエントリを適用したら、WAL の上限の時間の中で、次のチェックポイントを取る。チェックポイントは、WAL の新しいセグメントを始めて、チェックポイントの位置までのエントリだけを持つセグメントを消す。'
 
 [[item]]
@@ -11627,6 +11632,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = 'dfa105680eb3'
+test = ['github.com/osmiadb/osmia/test/conformance.TestScaleTheDataOfADroppedTableLeavesEveryFileWithinTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileKeepsTheValuesThatTheirKeysFindFirst']
 text = 'データディレクトリの上限は、範囲の削除のフラッシュと、ファイルの書き直しで守る（範囲の削除）。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメントと、ストレージエンジンのデータファイルと値ファイルが、これに当たる。'
 
 [[item]]
@@ -11698,6 +11704,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '82a9868e5368'
+test = ['github.com/osmiadb/osmia/test/conformance.TestScaleTheDataOfADroppedTableLeavesEveryFileWithinTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackAfterAnOpen', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAfterTheOpenAnOldTimeCountsFromTheOpen']
 text = 'WAL とデータディレクトリの上限を過ぎる前に、プロセスが止まった場合は、次に起動した時点から数え直す。'
 
 [[item]]
@@ -11737,6 +11744,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = 'b7af2a58c3fc'
+not_a_rule = 'non_guarantee'
 text = '`DELETE` で消した行と、`UPDATE` が書き換える前の値。これらが消える時点は、決めない。'
 
 [[item]]
@@ -11760,6 +11768,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '60bb1e0e7cda'
+not_a_rule = 'non_guarantee'
 text = 'ファイルを消した後に、ファイルシステムとディスクに残るブロック。DB は、ファイルの外のブロックを書き換えられない。'
 
 [[item]]
@@ -15007,6 +15016,206 @@ text = 'この文書が定めるのは、ディスク上の形、クラッシュ
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'paragraph'
+hash = '60778d3edd23'
+not_a_rule = 'label'
+text = '節ごとに、規範か参考かを示す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'list_item'
+hash = '334085726de4'
+not_a_rule = 'label'
+text = '規範： 利用者と運用者が観察できる振る舞いと、正しさを定める不変条件である。変えるには、仕様の変更の承認が要る。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'list_item'
+hash = '994f9fbbec09'
+not_a_rule = 'label'
+text = '参考： 今のストレージエンジンの作り方の説明である。参考の節については、コードのパッケージの文書が正である。参考の節の内容を変えることは、仕様の変更ではない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '8e6eaad397dd'
+not_a_rule = 'label'
+text = '前提 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '87663f789baa'
+not_a_rule = 'label'
+text = '設計の選び方 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'df72ede53703'
+not_a_rule = 'label'
+text = '構造の規則 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'fdbe3ee288b7'
+not_a_rule = 'label'
+text = '用語 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '7c1b13c33863'
+not_a_rule = 'label'
+text = '呼び出し | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '2cbad4e4ac0a'
+not_a_rule = 'label'
+text = 'データの形 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'ef3706222d41'
+not_a_rule = 'label'
+text = '読み取りとスナップショット：スナップショットが読むもの | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'f959a000cb7f'
+not_a_rule = 'label'
+text = '読み取りとスナップショット：ファイルを消す時点 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '48db5e20571d'
+not_a_rule = 'label'
+text = '読み取りとスナップショット：スナップショットとメモリ | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '418a4c2b9062'
+not_a_rule = 'label'
+text = '範囲の削除 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'b16131141bfe'
+not_a_rule = 'label'
+text = 'ステップ：ステップの種類、次のステップの決め方、フラッシュ、併合、書き直し | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '4ea2dffe5dbb'
+not_a_rule = 'label'
+text = 'ステップ：入れ替えの手順 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '14d775a432e7'
+not_a_rule = 'label'
+text = 'ステップ：ステップの大きさ | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'c6dbc35719d8'
+not_a_rule = 'label'
+text = 'ステップ：ステップを進める速さ | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '418350545029'
+not_a_rule = 'label'
+text = '起動とクラッシュ | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '84ac7406274c'
+not_a_rule = 'label'
+text = '失敗の扱い | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '4986087f28c1'
+not_a_rule = 'label'
+text = '上限と監視指標 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '1dab87a3989f'
+not_a_rule = 'label'
+text = '永続した状態の写し | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '89750a9d7db5'
+not_a_rule = 'label'
+text = 'フォーマットの版 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '890aa0a6a8ed'
+not_a_rule = 'label'
+text = '不変条件 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'list_item'
+hash = 'e5e539b20337'
+not_a_rule = 'label'
+text = '読み取りとスナップショットと、ステップは、小節ごとに位置づけが違う。位置づけは、小節ごとに示す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '前提']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '前提']
 kind = 'paragraph'
 hash = '4b9ef9c72839'
@@ -15052,6 +15261,13 @@ kind = 'list_item'
 hash = 'aae17ab0165f'
 not_a_rule = 'pointer'
 text = 'すべての入出力は、`VFS` を通る（テストでの差し替えと検査基盤）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '設計の選び方']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15145,6 +15361,13 @@ text = '代償。 キャッシュにあるデータの読み取りは、B が最
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '構造の規則']
 kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '構造の規則']
+kind = 'paragraph'
 hash = '9ef78996e358'
 not_a_rule = 'label'
 text = 'ストレージエンジンの全体は、次の 5 つの規則でできている。後の節は、これらを細かく定める。'
@@ -15207,6 +15430,13 @@ kind = 'list_item'
 hash = 'cf5fbc930aa7'
 not_a_rule = 'reason'
 text = '理由：写像したファイルの読み書きの失敗は、エラーではなく、シグナルで届く。止まる理由の行を書けない。止まったディスクの検知（ディスクの空きと書き込みの失敗）と、障害の注入も、写像には届かない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '用語']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15310,6 +15540,14 @@ text = '持ち主 | ストレージエンジンを開き、ステップを呼ぶ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'paragraph'
 hash = 'aa5698b5bfc9'
 not_a_rule = 'label'
 text = '`KVStore` の境界の呼び出しは、次のとおりに働く。'
@@ -15407,6 +15645,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '0ecbeaa3b15d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheGroupsOfTheKeysChangeNoRead']
 text = 'ストレージエンジンは、この関数を、値ファイルを分ける場所を決めるためだけに使う。関数が何を返しても、読み取りの結果は変わらない。'
 
 [[item]]
@@ -15416,6 +15655,13 @@ kind = 'list_item'
 hash = '504d46fe8bcf'
 not_a_rule = 'reason'
 text = '理由：1 つのテーブルの大きな値を、そのテーブルだけの値ファイルに置くためである。テーブルを消したときに、その値ファイルを、読まずに消せる（範囲の削除）。ストレージエンジンは、キーの中身を読まないので、境目は、持ち主が教える。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15763,7 +16009,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = 'eec3196b37bf'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestASeekAndAWalkOfADataBlockAgreeWithASortedList', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestAnEmptyValueHasNoBytes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestASeekAndAWalkOfADataBlockAgreeWithASortedList', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestAnEmptyValueHasNoBytes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestFinishFirstWritesTheBlockOfTheFirstItemsAndKeepsTheOthers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestKeyAndPrefixLenDescribeTheItemsOfTheBuilder']
 text = 'データのブロック。 項目を、キーの順に持つ。ブロックは、その中のキーに共通の先頭の部分を 1 回だけ持つ。項目ごとの決まった幅の欄を、欄の種類ごとの配列として持ち、ブロックの中の任意の項目に、前の項目を読まずに届く。配列の 1 つは、共通の部分に続くキーの先頭の 4 バイトである。キーを探すときは、まず、この配列だけを比べる。空の値は、値のバイト列を持たない。'
 
 [[item]]
@@ -15771,7 +16017,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = 'fc2b5f8c18b8'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheIndexOfAManyBlockFileHasSeveralLevels', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheIndexOfAManyBlockFileHasSeveralLevels', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterCutsAsItsRules', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCheckOfTheCutsFindsALongSeparator']
 text = '索引。 ブロックの木である。葉は、データのブロックごとに、その位置と、大きさと、チェックサムと、区切りのキーを持つ。'
 
 [[item]]
@@ -15786,9 +16032,9 @@ text = 'フィルタ。 キーが、このファイルにないことを、フ�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
-hash = '7a0c7bbed5cf'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestDecodePropertiesRefusesBadProperties']
-text = '性質。 項目の数、削除の印の数、値の参照の数、まとまりごとの、そのまま入っている大きな値のバイト数、最小のキー、最大のキー、フォーマットの版、このファイルを書いたステップのマニフェストの世代、そのステップの中での番号。'
+hash = '79f6e6b093f3'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsTheirRawBytesAndTheLargeValuesOfEachGroup', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestDecodePropertiesRefusesBadProperties']
+text = '性質。 項目の数、削除の印の数、値の参照の数、項目の生のバイト数（ステップの大きさ）、まとまりごとの、そのまま入っている大きな値のバイト数、最小のキー、最大のキー、フォーマットの版、このファイルを書いたステップのマニフェストの世代、そのステップの中での番号。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15874,7 +16120,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '875df0589750'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestThePropertiesCountTheItemsTheirRawBytesAndTheLargeValuesOfEachGroup']
 text = '値の大きさが、大きな値の閾値（決まった値）以上の値を、大きな値と呼ぶ。'
 
 [[item]]
@@ -16104,9 +16350,9 @@ text = 'レベルごとの、ランと区間。区間ごとに、データファ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'マニフェスト']
 kind = 'list_item'
-hash = 'fc26c6f4a47a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself']
-text = 'データファイルごとの、大きさ、末尾のチェックサム、項目の数、削除の印の数、値の参照の数、範囲の削除を受けた最も古い時刻。'
+hash = '4d4231003ade'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestStoredBytesOfTheFormatVersion1Decode', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestARandomStateEncodesAndDecodesToItself', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestDecodeRefusesAStateThatBreaksARule']
+text = 'データファイルごとの、大きさ、末尾のチェックサム、項目の数、削除の印の数、値の参照の数、項目の生のバイト数、範囲の削除を受けた最も古い時刻。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16260,6 +16506,21 @@ text = '検査は、無効にできない（プロセスを止める場合）。
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット']
+kind = 'paragraph'
+hash = 'adf9e44f5e67'
+not_a_rule = 'label'
+text = '位置づけ：小節ごとに示す'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '8bd29c2d3d21'
@@ -16355,6 +16616,14 @@ text = 'スナップショットを作ることと、放すことは、ステッ
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '5f166e878ebb'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldKeepsTheFilesOfItsStateUntilTheLastRelease', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt']
@@ -16405,7 +16674,15 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '4f9791b7d14d'
+test = ['github.com/osmiadb/osmia/internal/engine/txn.TestScaleOldVersionsUnderAHeldSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestHeldBytesCountTheFilesThatOnlyHoldsKeep', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestPinnedBytesCountTheFilesThatOnlyHoldsKeep']
 text = 'スナップショットを保持している間に増えるディスクの使用量は、その間のステップが置き換えたファイルの量である。その量は、その間の書き込みの量に比例する（スナップショットを保持できる時間）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットとメモリ']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16452,6 +16729,13 @@ section = ['ストレージエンジン', '読み取りとスナップショッ�
 kind = 'list_item'
 hash = '52975c56ef3e'
 text = 'メモリの上のマニフェストの状態は、レベルごとの区間の並びを、前の状態と共有する。スナップショットが保持する古い状態が使うメモリは、その間のステップが変えたレベルの分だけである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16671,6 +16955,21 @@ text = '範囲の削除を持つ memtable は、前のフラッシュが終わ�
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ']
+kind = 'paragraph'
+hash = 'adf9e44f5e67'
+not_a_rule = 'label'
+text = '位置づけ：小節ごとに示す'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
 hash = 'ba52ba9dc865'
@@ -16747,6 +17046,13 @@ kind = 'list_item'
 hash = '2af101ac68b7'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineReadsTheClockOnlyAtTheOpenADeleteOfARangeAndAStep']
 text = 'ストレージエンジンが時計を読むのは、起動のときと、範囲の削除を持つバッチを受け取るときと、次のステップを決めるときだけである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16887,6 +17193,13 @@ text = '6 から 8 を 5 より後にするのは、急がない書き直しが�
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
 hash = 'db56a9004e2c'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfARangeIsReadAtOnceAndFreezesItsMemtable']
@@ -16939,6 +17252,13 @@ kind = 'list_item'
 hash = '0907f9abd890'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithNoKeyWritesOnlyTheManifest', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteMarkIsWrittenOnlyWhenAnOlderSliceHoldsItsKey']
 text = '書くキーがない memtable のフラッシュは、データファイルを書かず、マニフェストだけを入れ替える。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17087,6 +17407,13 @@ text = '併合は、読んだ項目の数と、書いた項目の数と、捨て
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '6db328b2ab68'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteThatLosesAnItemBreaksTheEngine']
@@ -17184,6 +17511,14 @@ text = '理由：書き直しを始める時間まで待つのは、書き直し
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
+kind = 'paragraph'
 hash = 'd9ca3dc1340a'
 not_a_rule = 'label'
 text = 'ステップは、次の順で、永続した状態を変える。'
@@ -17265,6 +17600,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
 kind = 'list_item'
 hash = '2c6713c03a6b'
+not_a_rule = 'reason'
 text = '1 で、書いている間に `fsync` するのは、溜まった書き込みを OS がまとめて書き戻して、WAL の `fsync` を長く待たせるのを防ぐためである。'
 
 [[item]]
@@ -17298,6 +17634,14 @@ kind = 'list_item'
 hash = 'c214192bcb3d'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
 text = 'どの手順で止まっても、ディスクは、前の世代か、次の世代の、どちらかのマニフェストを、完全な形で持つ。4 と 5 から、世代の名前を持つマニフェストは、いつも、書き終えて `fsync` したものである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17344,37 +17688,47 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
 hash = 'a303db2be34b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds']
 text = '書き直しの入力は、ファイル 1 つである。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '74877db3056a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFixedAmountOfAnOutputFileHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
-text = 'ステップが書くバイト数は、入力のバイト数を、出力のファイルごとの決まった量より多くは、超えない。'
+hash = '5e5c1a5fabf0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFlushOfLongKeysThatShareAllButTheirLastByteHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfPairsOfLongKeysHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeThatLosesTheSharedPrefixOfItsInputHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFileHoldsItsBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheBoundOfAFileFindsAWriterWithoutAGuard', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheSizeOfAValueFileIsItsRecordsKeysAndOverheads']
+text = 'ステップが書くバイト数は、入力の項目の生のバイト数に、項目ごとの決まった量と、出力のファイルごとの決まった量を足した量を、超えない。持ち主は、この量を、ステップを始める前に計算する。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '295510d701fe'
+hash = 'cab1cc6b83bb'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestRawBytesCountTheKeyAndTheValueAndTheCostOfAValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestTheMemtableCountsItsWritesAndTheirRawBytes']
+text = '項目の生のバイト数は、そのキーと値のバイト数である。大きな値を持つ項目は、キーをもう 1 回と、値の塊ごとのチェックサムも数える。値ファイルは、値ごとに、そのキーと、塊ごとのチェックサムを持つためである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'list_item'
+hash = '1262367a8b8c'
 not_a_rule = 'reason'
-text = '理由：出力のデータファイルは、それぞれ、末尾と、性質と、索引と、フィルタを持つ。出力を区切ると、これらの部分が増える。'
+text = '理由：データのブロックは、キーに共通の先頭の部分を 1 回だけ持つ。そのため、データファイルのバイト数は、項目のキーのバイト数の合計より、ずっと少ないことがある。ステップは、ブロックを区切り直すので、入力のブロックが 1 回だけ持っていた先頭の部分を、出力の項目ごとに持つことがある。入力のファイルのバイト数で数える上限は、成り立たない。生のバイト数で数える上限は、入力の区切り方によらない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '6f78171b4e3e'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheThresholdFindsAThresholdThatIgnoresTheTarget', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStatsOfTheStoreCountItsFiles']
-text = 'ストレージエンジンが、ステップのために一時的に使うディスクの量は、ステップが書くバイト数である。エントリのバッチだけを持つ memtable については、その最悪の値は、決まった値にある。書き込みを断る閾値（ディスクの空きと書き込みの失敗）は、この値を使う。'
+hash = 'eb77eaa32e1e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheThresholdFindsAThresholdWithoutTheBaseLevel', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStatsOfTheStoreCountItsFiles']
+text = 'ストレージエンジンが、ステップのために一時的に使うディスクの量は、ステップが書くバイト数である。書き込みを断る閾値（ディスクの空きと書き込みの失敗）は、今の状態で行いうるステップの、書くバイト数の上限のうち、最も大きいものを使う。この値は、状態と memtable とともに変わる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
 hash = '245d7b301c3b'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot', 'github.com/osmiadb/osmia/internal/statemachine.TestRestoredStateIsDurable', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput']
 text = '状態のすべてを 1 つのバッチで置き換える書き込みは、上限のない大きさの memtable を作る。スナップショットから状態を作るときの書き込みが、これに当たる（バックアップ・復旧・スナップショット統一）。そのフラッシュが書くバイト数は、状態の大きさである。フラッシュが書いたデータファイルは、他のファイルと重ならないので、併合は、それらを書き直さずに移す。'
 
 [[item]]
@@ -17408,6 +17762,13 @@ kind = 'list_item'
 hash = '0f53e9551876'
 not_a_rule = 'reason'
 text = '理由：ストレージエンジンへの呼び出しがなくても、空きは戻ることがある。たとえば、別の仕事が、WAL のセグメントを消す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17522,6 +17883,14 @@ text = '行うステップがないとき、持ち主は、次のどれかまで
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = 'cf94e0e8a57d'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder']
@@ -17619,31 +17988,40 @@ text = '扱えるより新しいフォーマットの版を持つマニフェス
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '776e40bb7d45'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfADirectoryWithOnlyTemporaryFilesWritesTheEmptyState']
-text = 'マニフェストがなく、データファイルも値ファイルもないディレクトリは、空の状態である。起動は、世代 1 の、空のマニフェストを書く。'
+hash = '459a53ae6ab0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfADirectoryThatAFirstOpenLeftWritesTheEmptyState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
+text = 'マニフェストがなく、排他のためのファイルと、空の一時の領域と、一時の名前の世代 1 のマニフェストのほかに名前を持たないディレクトリは、空の状態である。起動は、世代 1 の、空のマニフェストを書く。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '1d0d431d5731'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestADirectoryWithNoManifestAndADataFileIsCorruptedData']
-text = 'マニフェストがなく、データファイルか値ファイルがあるディレクトリは、データの破損である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '起動とクラッシュ']
-kind = 'list_item'
-hash = 'a5d96198d011'
+hash = 'c9d6965f5b5d'
 not_a_rule = 'reason'
-text = '理由：マニフェストを失ったディレクトリを、空の状態として開くと、起動が、残ったデータを、すべて消す。'
+text = '理由：最初の起動が、世代 1 のマニフェストを書いている途中で止まると、その一時の名前が残る。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = '13a259a64280'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestADirectoryWithNoManifestAndAnotherNameIsCorruptedData']
+text = 'マニフェストがなく、ほかの名前を持つディレクトリは、データの破損である。起動は、何も消さない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = 'c700eeb3ad37'
+not_a_rule = 'reason'
+text = '理由：マニフェストを失ったディレクトリや、別のビルドのディレクトリや、誤ったパスを、空の状態として開くと、起動が、そこにあるファイルを、エラーなしに消す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '36f161687a58'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/test/harness.TestRunFaultsReportsAFlushThatDropsAnItem']
 text = '起動の後の状態は、マニフェストの適用の記録が表すバッチまでを、すべて持つ。それより後のバッチは、1 つも持たない。'
 
 [[item]]
@@ -17661,6 +18039,14 @@ kind = 'list_item'
 hash = '028254be6f2f'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenReadsTheHighestGenerationAndRemovesEveryOtherName']
 text = '起動は、編集の再生も、ファイルの中身の走査も、行わない。起動の時間は、ファイルの数に比例し、データの量によらない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '失敗の扱い']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17715,6 +18101,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '81fa88df55c2'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestAFailureAtEachPlaceBreaksTheStore', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnFaultsOfTheStorageLayers', 'github.com/osmiadb/osmia/test/harness.TestShortRun']
 text = '持ち主は、壊れたことを知ったら、プロセスを止める（プロセスを止める場合）。'
 
 [[item]]
@@ -17740,6 +18127,14 @@ kind = 'list_item'
 hash = '9e34733e72ae'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRefusesADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFileAtTheFinalNameOfANewFileIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldOfAStateThatNothingKeepsIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReferenceToAValueFileThatTheStateDoesNotNameBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeThatLosesAnItemBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestALiveReferenceWithAnotherChecksumBreaksTheRewrite', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileTheStateDoesNotHoldBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseBreaksTheEngineWhenNoStepFlushesAFrozenMemtable']
 text = 'ストレージエンジンが、自分の不変条件の違反を見つけた場合は、DB の不具合である。壊れた状態になり、持ち主は、プロセスを `bug_detected` で止める。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17770,6 +18165,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
 hash = '2b28e2ec10b9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0WaitsWhileALevelAboveTheBaseHoldsData', 'github.com/osmiadb/osmia/test/conformance.TestTheMetricsOfTheStorageEngineShowItsState']
 text = '目標を超えたレベルの、超えた分 | レベル 0 のランの数の上限で抑える | レベル 0 の併合が、押し下げを待つ | `osmia_storage_merge_pending_bytes`'
 
 [[item]]
@@ -17792,9 +18188,9 @@ text = 'マニフェストの大きさ | データファイルの数と、余分
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
-hash = 'd373e13e0dd8'
+hash = '5a3fd93a3cfe'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheStatsOfTheStoreCountItsFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
-text = 'ステップが書くバイト数 | 決まった値 | — | `osmia_storage_step_bytes_total`（`kind` は、ステップの種類）'
+text = 'ステップが書くバイト数 | ステップの大きさ | — | `osmia_storage_step_bytes_total`（`kind` は、ステップの種類）'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17857,6 +18253,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'list_item'
 hash = '1eaf88112332'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricsOfTheStorageEngineShowItsState']
 text = 'これらの上限は、どれも、インスタンス全体の上限である。'
 
 [[item]]
@@ -17904,6 +18301,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = '3a00707d5840'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheReleaseBuildHasTheFixedValuesOfTheList']
 text = 'これらは、決まった値である。設定項目にしない（上限の決め方）。'
 
 [[item]]
@@ -17911,6 +18309,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = '89c495d860f4'
+not_a_rule = 'pointer'
 text = 'ブロックのキャッシュの大きさが使うメモリの上限と、上限を設けない場合は、メモリの上限にある。'
 
 [[item]]
@@ -17918,54 +18317,23 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = '48dfd50e5755'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFullMemtableIsFrozenBeforeTheNextBatch', 'github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
 text = 'エントリのバッチの大きさは、トランザクションの書き込みの上限を超えない。そのため、エントリのバッチだけを持つ memtable の量は、memtable の大きさに、その上限を足した量を超えない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
-hash = '20437529c228'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFixedAmountOfAnOutputFileHolds']
-text = 'ステップが書くバイト数の最悪の値は、レベル 0 の併合の入力の上限に、出力のファイルごとの決まった量（ステップの大きさ）を足した量である。入力の上限は、4 ×（memtable の大きさ + トランザクションの書き込みの上限）+ 基底のレベルの目標である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = 'f3318c390419'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0']
-text = 'レベル 0 のランは、多くても 4 つである。それぞれは、多くても、memtable の大きさにトランザクションの書き込みの上限を足した 80 MiB である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = 'c35a71da377b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds']
-text = '基底のレベルは、併合を始めるときは、多くても、その目標である（次のステップの決め方）。基底のレベルがレベル 6 のときは、目標の代わりに、基底の大きさを使う。そのとき、レベル 6 の大きさは、基底の大きさ以下である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = 'eb29a65c9a3f'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
-text = '基底のレベルの目標は、`h` が 6 より小さい間は、基底の大きさを超えない。`h` が 6 のときは、`S ÷ 倍率^5` である。そのため、`S` が、基底の大きさ × 倍率^5（64 MiB × 8^5 = 2 TiB）以下の間は、基底の大きさを超えない（レベルの大きさの目標）。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '上限と監視指標', '決まった値']
-kind = 'list_item'
-hash = '2a9b86058201'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
-text = '`step_bytes_worst` は、レベル 6 の大きさが 2 TiB 以下の間の、入力の上限である。4 × 80 MiB + 64 MiB = 384 MiB である。出力のファイルごとの決まった量は、含まない。'
+hash = '5d0696420d25'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
+text = 'ステップが書くバイト数の上限は、決まった値ではない。入力の項目の生のバイト数と数で決まるので、持ち主は、それを今の状態から計算する（ステップの大きさ）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = 'abdf2bebbf10'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheWorstStepIsTheLimitOfTheInputOfAMergeOfLevel0']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheReleaseBuildHasTheFixedValuesOfTheList', 'github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheSmallThresholdsKeepTheRatiosOfTheValues']
 text = 'memtable の大きさは、Go のランタイムのメモリの上限が小さいマシンでも、書き込みのためのメモリが小さく収まるように決めている。基底の大きさは、memtable の大きさの 4 倍である。'
 
 [[item]]
@@ -17973,7 +18341,16 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標', '決まった値']
 kind = 'list_item'
 hash = '92ef66239f86'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheSmallThresholdsKeepTheRatiosOfTheValues']
 text = 'テスト専用のビルドは、これらの値を小さくできる（テストでの差し替えと検査基盤）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '永続した状態の写し']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17988,6 +18365,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = '3d6faab1e9ff'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState']
 text = '写しは、マニフェストの適用の記録が表すバッチまでを、すべて持つ。それより後のバッチは、持たない。'
 
 [[item]]
@@ -18011,6 +18389,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = '0b871df3942f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/base.TestTheNameOfAFileIsTheSHA256OfItsBytesAndTheExtensionOfItsKind']
 text = '名前は、内容の SHA-256 である。受け取った側は、ファイルを読んで、名前と比べることで、内容を確かめる。'
 
 [[item]]
@@ -18018,7 +18397,16 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = 'bad83a463155'
+later = 12
 text = 'バックアップのベースのスナップショットと、Raft のスナップショットの転送は、この写しを使う（バックアップ・復旧・スナップショット統一）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'フォーマットの版']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -18041,6 +18429,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'フォーマットの版']
 kind = 'list_item'
 hash = '4ba652b9fa89'
+later = 25
 text = '古い版のファイルは、併合と書き直しで、新しい版のファイルに置き換わる。'
 
 [[item]]
@@ -18048,7 +18437,16 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'フォーマットの版']
 kind = 'list_item'
 hash = '0079ce25d29c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestEachDecoderOfTheDiskHasAFuzzTarget', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheCheckOfTheDecodersFindsADecoderWithNoFuzzTarget']
 text = 'ファイルの形を読む復号は、すべて、ファズテストの対象である（テストでの差し替えと検査基盤）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '不変条件']
+kind = 'paragraph'
+hash = '07495dce54bd'
+not_a_rule = 'label'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'

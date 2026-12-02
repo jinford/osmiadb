@@ -60,6 +60,7 @@
 //	8     the number of the items           upper bound, or a key
 //	8     the number of the delete marks
 //	8     the number of the value references
+//	8     the raw bytes of the items (base.Fixed.RawBytes)
 //	1+8   the time of the oldest range deletion, flagged
 //	4+e   the extension of the record, which this build skips
 //

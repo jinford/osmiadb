@@ -141,18 +141,6 @@ values {
   unit: UNIT_COUNT
 }
 values {
-  name: "step_bytes_worst"
-  description: "The worst case of the bytes that a step reads, while level 6 is at most 2 TiB"
-  amount: 384
-  unit: UNIT_MIB
-}
-values {
-  name: "output_file_overhead"
-  description: "The fixed amount of each output file of a step: the most bytes that one new data file or value file adds to the bytes of the input of the step"
-  amount: 64
-  unit: UNIT_KIB
-}
-values {
   name: "room_retry_interval"
   description: "The time after which the owner of the storage engine reads the free space of the disk again, when the disk had no room for the next step"
   amount: 1

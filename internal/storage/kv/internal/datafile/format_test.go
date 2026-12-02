@@ -76,15 +76,15 @@ func storedFile(t testing.TB) []byte {
 		"080d5c095114095c",
 		// the properties
 		"00",
-		"0400000000000000 0100000000000000 0100000000000000 0500000000000000 02000000",
+		"0400000000000000 0100000000000000 0100000000000000 3b00000000000000 0500000000000000 02000000",
 		"05000000 06000000 01000000 00000000",
 		"6170706c65", "62616e616e61",
 		"01000000 61 0100000000000000",
 		// the tail
 		"8e00000000000000 47000000 6f121e46",
 		"d500000000000000 11000000 21814e3e",
-		"e600000000000000 4d000000 ca49bf16",
-		"3301000000000000 00000000 00000000",
+		"e600000000000000 55000000 7ddc6d9a",
+		"3b01000000000000 00000000 00000000",
 		"01000000 01000000 01000000",
 	)
 }
@@ -106,7 +106,7 @@ func TestReadAStoredFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Properties{
-		Version: FormatVersion1, Items: 4, Deletes: 1, ValueRefs: 1, Generation: 5, Number: 2,
+		Version: FormatVersion1, Items: 4, Deletes: 1, ValueRefs: 1, RawBytes: 59, Generation: 5, Number: 2,
 		Smallest: []byte("apple"), Largest: []byte("banana"),
 		Groups: []GroupBytes{{Prefix: []byte("a"), Bytes: 1}},
 	}
@@ -183,7 +183,7 @@ func TestDecodeTailRefusesABadTail(t *testing.T) {
 // storedProps returns the body of good properties.
 func storedProps() Properties {
 	return Properties{
-		Items: 5, Deletes: 2, ValueRefs: 3, Generation: 9, Number: 1,
+		Items: 5, Deletes: 2, ValueRefs: 3, RawBytes: 100, Generation: 9, Number: 1,
 		Smallest: []byte("a"), Largest: []byte("z"),
 		Groups: []GroupBytes{{Prefix: []byte(""), Bytes: 1}, {Prefix: []byte("a"), Bytes: 2}},
 	}
@@ -201,6 +201,7 @@ func TestDecodePropertiesRefusesBadProperties(t *testing.T) {
 		{"one item with two keys", func(p *Properties) { p.Items, p.Deletes, p.ValueRefs = 1, 0, 0 }, "one item"},
 		{"keys out of order", func(p *Properties) { p.Smallest, p.Largest = p.Largest, p.Smallest }, "not before the largest"},
 		{"the same key twice", func(p *Properties) { p.Largest = p.Smallest }, "not before the largest"},
+		{"fewer raw bytes than the keys", func(p *Properties) { p.RawBytes = 1 }, "fewer than the 2 bytes"},
 		{"a group of no bytes", func(p *Properties) { p.Groups[1].Bytes = 0 }, "0 bytes of large values"},
 		{"groups out of order", func(p *Properties) { p.Groups[0], p.Groups[1] = p.Groups[1], p.Groups[0] }, "not after the group before it"},
 		{"the same group twice", func(p *Properties) { p.Groups[1].Prefix = nil }, "not after the group before it"},
@@ -225,7 +226,7 @@ func TestDecodePropertiesRefusesBadProperties(t *testing.T) {
 		{"a byte after the end", append(slices.Clone(good), 0)},
 		{"too many groups", func() []byte {
 			b := slices.Clone(good)
-			binary.LittleEndian.PutUint32(b[44:], 1<<30)
+			binary.LittleEndian.PutUint32(b[52:], 1<<30)
 			return b
 		}()},
 	} {

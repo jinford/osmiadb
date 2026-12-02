@@ -29,7 +29,7 @@ const (
 	timeSize = 1 + 8
 	// dataFileSize is the size of the record of a data file with no
 	// extension.
-	dataFileSize = sha256.Size + 8 + 4 + 3*8 + timeSize + 4
+	dataFileSize = sha256.Size + 8 + 4 + 4*8 + timeSize + 4
 	// sliceSize is the size of a slice with two empty keys.
 	sliceSize = 4 + 4 + 1 + 4
 	// runSize is the size of the smallest run: one data file, one slice.
@@ -137,6 +137,7 @@ func appendDataFile(b []byte, f *DataFile) []byte {
 	b = le.AppendUint64(b, f.Items)
 	b = le.AppendUint64(b, f.DeleteMarks)
 	b = le.AppendUint64(b, f.ValueRefs)
+	b = le.AppendUint64(b, f.RawBytes)
 	b = appendTime(b, f.RangeDeleted)
 	return appendBytes(b, f.ext)
 }
@@ -387,6 +388,7 @@ func (r *reader) dataFile(f *DataFile) {
 	f.Items = r.u64()
 	f.DeleteMarks = r.u64()
 	f.ValueRefs = r.u64()
+	f.RawBytes = r.u64()
 	f.RangeDeleted = r.time()
 	f.ext = r.bytes()
 }

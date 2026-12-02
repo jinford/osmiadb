@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -137,7 +138,14 @@ func faultVariants(fault string) []faultVariant {
 		// The server makes checkpoints while the load runs only with the
 		// small thresholds of the test-only build.
 		if testport.Enabled {
-			vs = append(vs, faultVariant{"a kill of a server in the middle of a checkpoint", []string{SceneKillInCheckpoint}, serverFaultRun(serverKill(serverKillInCheckpoint))})
+			stepKill := func(step string) func(Seed) []serverLife {
+				return func(s Seed) []serverLife { return planServerStepKill(s, step) }
+			}
+			vs = append(vs,
+				faultVariant{"a kill of a server in the middle of a checkpoint", []string{SceneKillInCheckpoint}, serverFaultRun(serverKill(serverKillInCheckpoint))},
+				faultVariant{"a kill of a server in the middle of a flush of the storage engine", []string{SceneKillInFlush}, serverFaultRun(stepKill(StepFlush))},
+				faultVariant{"a kill of a server in the middle of a merge of the storage engine", []string{SceneKillInMerge}, serverFaultRun(stepKill(StepMerge))},
+			)
 		}
 	case FaultWrite:
 		if !diskFaultsBuilt {
@@ -147,11 +155,16 @@ func faultVariants(fault string) []faultVariant {
 		serverWrite := func(sync bool) func(Seed) []serverLife {
 			return func(s Seed) []serverLife { return planServerWrite(s, sync) }
 		}
+		stepWrite := func(step string) func(Seed) []serverLife {
+			return func(s Seed) []serverLife { return planServerStepWrite(s, step) }
+		}
 		vs = []faultVariant{
 			{"a failed sync in a child process", []string{SceneStopOnFailedSync}, processRun(write(0))},
 			{"a write with an I/O error in a child process", []string{SceneStopOnWriteError}, processRun(write(1))},
 			{"a failed sync of a server", []string{SceneStopOnFailedSync}, serverFaultRun(serverWrite(true))},
 			{"a write with an I/O error of a server", []string{SceneStopOnWriteError}, serverFaultRun(serverWrite(false))},
+			{"a failed write or sync of a server in the middle of a flush of the storage engine", []string{SceneStopOnFlushFailure}, serverFaultRun(stepWrite(StepFlush))},
+			{"a failed write or sync of a server in the middle of a merge of the storage engine", []string{SceneStopOnMergeFailure}, serverFaultRun(stepWrite(StepMerge))},
 		}
 	case FaultCorruption:
 		corrupt := func(variant int) func(Seed) []Life { return func(s Seed) []Life { return planCorruption(s, variant) } }
@@ -168,6 +181,8 @@ func faultVariants(fault string) []faultVariant {
 			vs = append(vs,
 				faultVariant{"a read with an I/O error in a child process", []string{SceneStopOnReadError}, processRun(corrupt(2))},
 				faultVariant{"a read with an I/O error of a server", []string{SceneStopOnReadError}, serverFaultRun(planServerRead)},
+				faultVariant{"a changed bit of a committed file of the storage engine of a server", []string{SceneEngineByteChanged}, serverFaultRun(planServerEngineFlip)},
+				faultVariant{"a read with an I/O error of a data file of the storage engine of a server", []string{SceneStopOnReadError}, serverFaultRun(planServerEngineRead)},
 			)
 		}
 	case FaultClock:
@@ -257,6 +272,12 @@ type FaultConfig struct {
 	// Each child process turns them on too. Any other code of the DB that
 	// runs in this process meanwhile has them on as well.
 	Defects []string
+	// Variant, when it is not "", makes each fault run only its variants
+	// whose names hold Variant, in turn, as many times as the size says. A
+	// fault with no such variant runs none of its runs. The crash points
+	// run only the kinds of scenarios whose names hold Variant. A run of a
+	// defect switch takes the variants that reach the defect.
+	Variant string
 }
 
 // checkDefects returns an error when this build cannot turn on the defect
@@ -335,8 +356,17 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 	var runs []faultRun
 	add := func(f int, n int) {
 		vs := faultVariants(FaultNames[f])
+		var take []int
+		for v := range vs {
+			if strings.Contains(vs[v].name, cfg.Variant) {
+				take = append(take, v)
+			}
+		}
+		if len(take) == 0 {
+			return
+		}
 		for i := range n {
-			v := i % len(vs)
+			v := take[i%len(take)]
 			runs = append(runs, faultRun{fault: FaultNames[f], variant: v, seed: faultSeed(cfg.Seed, f, i), name: vs[v].name})
 		}
 	}
@@ -359,8 +389,14 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 	// The scenarios of the crash points run one after the other, of each
 	// kind in turn, until the crash points reach the size, and each kind
 	// ran. Each one runs its crash points in parallel.
-	for i := 0; cfg.Size.CrashPoints > 0 && (rep.Injected[FaultCrashPoint] < cfg.Size.CrashPoints || i < len(crashKinds)); i++ {
-		k := i % len(crashKinds)
+	var kinds []int
+	for k := range crashKinds {
+		if strings.Contains(crashKinds[k].name, cfg.Variant) {
+			kinds = append(kinds, k)
+		}
+	}
+	for i := 0; cfg.Size.CrashPoints > 0 && len(kinds) > 0 && (rep.Injected[FaultCrashPoint] < cfg.Size.CrashPoints || i < len(kinds)); i++ {
+		k := kinds[i%len(kinds)]
 		fr := faultRun{fault: FaultCrashPoint, variant: k, seed: faultSeed(cfg.Seed, 1, i), name: crashKinds[k].name}
 		res, points, err := crashKinds[k].run(ctx, cfg.Root, fr.seed, parallel, cfg.Defects)
 		if err != nil {

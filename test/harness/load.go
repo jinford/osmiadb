@@ -64,8 +64,17 @@ func newLoad(seed Seed) load {
 				switch k := rng.IntN(100); {
 				case j == 0 && k < 50, j > 0 && k < 45:
 					op.effects[j] = statemachine.TablePut{Key: key, Value: []byte(name)}
-				case j > 0 && k < 65:
+				case j > 0 && k < 64:
 					op.effects[j] = statemachine.TableDelete{Key: key}
+				case j > 0 && k < 65:
+					// A delete of a range of the keys, which the storage
+					// engine applies to its files. It freezes the memtable,
+					// so it is rare, and the memtables still fill.
+					lower := rng.IntN(keys)
+					op.effects[j] = statemachine.TableDeleteRange{
+						Lower: []byte(fmt.Sprintf("k%02d", lower)),
+						Upper: []byte(fmt.Sprintf("k%02d", lower+1+rng.IntN(4))),
+					}
 				default:
 					events := make([][]byte, 1+rng.IntN(3))
 					for e := range events {

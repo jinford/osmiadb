@@ -25,13 +25,19 @@ func (e *Engine) checkStep(cur, next *manifest.State) error {
 }
 
 // checkBytes returns an error when the step r on the state cur wrote more
-// bytes than it may write (SE-11), or when a step that is not a flush may
-// write more than the bound of its kind that StepBytesMax takes on cur. A
-// failed check breaks the engine. The threshold of the owner holds the flush
-// apart, so the check of a flush is only its own bound.
+// bytes than its bound (SE-11): the raw bytes of the items of its input, a
+// fixed amount for each of them, and a fixed amount for each file that it
+// wrote. It also returns an error when the step wrote more files than its
+// bound before it counted, and when a step that is not a flush may write
+// more than the bound of its kind that StepBytesMax takes on cur. A failed
+// check breaks the engine. A memtable takes writes until its freeze, so the
+// check of a flush is only its own bound.
 func (e *Engine) checkBytes(cur *manifest.State, r Result) error {
+	in := boundInput{raw: r.Raw, items: r.Items}
 	var err error
 	switch {
+	case r.Written > e.boundFor(in, uint64(max(r.Files, 0))):
+		err = fmt.Errorf("the %s wrote %d bytes in %d files, more than its bound of %d bytes for %d items of %d raw bytes (SE-11)", r.Kind, r.Written, r.Files, e.boundFor(in, uint64(max(r.Files, 0))), r.Items, r.Raw)
 	case r.Written > uint64(max(r.MayWrite, 0)):
 		err = fmt.Errorf("the %s wrote %d bytes in %d files, more than the %d bytes that it may write (SE-11)", r.Kind, r.Written, r.Files, r.MayWrite)
 	case r.Kind != StepFlush && r.MayWrite > e.boundsOf(cur).of(r.Kind):
@@ -263,4 +269,16 @@ func (b stepBounds) of(k StepKind) int64 {
 	case StepNone, StepFlush:
 	}
 	return 0
+}
+
+// checkNames breaks the engine unless each name in its directory is one that
+// SE-5 allows: the manifest, a file that a held state names, the lock file,
+// or the temporary area. With opened, the temporary area must be empty, as
+// the open leaves it. Open calls it at its end, and each step before it
+// returns.
+func (e *Engine) checkNames(opened bool) error {
+	if err := e.dir.CheckNames(opened); err != nil {
+		return e.fs.Fail(err)
+	}
+	return nil
 }

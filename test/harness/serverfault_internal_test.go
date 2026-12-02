@@ -1,6 +1,8 @@
 package harness
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -236,5 +238,32 @@ func TestFlipFrameChangesTheLastFrameThatEndsInAZero(t *testing.T) {
 		if err := c.undo(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestAKillWhileTheScenesAreWrittenLeavesNoPartOfTheFile checks the file of
+// the counts of the scenes of a server process. A kill of the process in the
+// middle of the write leaves the file that the process writes first, and no
+// file at the path that the harness reads: the harness reads no counts, and
+// no part of a file. A write that ends leaves the whole file at the path.
+func TestAKillWhileTheScenesAreWrittenLeavesNoPartOfTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "life-0.scenes")
+	// The state that a kill in the middle of the write leaves.
+	if err := os.WriteFile(path+".tmp", []byte(`{"batch_re`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readScenes(path); err != nil || len(got) != 0 {
+		t.Fatalf("readScenes after a kill in the middle of the write = %v, %v, want no counts and no error", got, err)
+	}
+	writeScenes(path)
+	got, err := readScenes(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := len(batchScenes); len(got) != want {
+		t.Errorf("readScenes after the write = %v, want the %d counts of batchScenes", got, want)
+	}
+	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("after the write, the file %s.tmp exists: %v", path, err)
 	}
 }

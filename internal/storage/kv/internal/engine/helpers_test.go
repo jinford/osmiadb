@@ -267,7 +267,7 @@ func addRun(t testing.TB, e *Engine, items []base.Item) base.FileName {
 	}
 	run, err := manifest.NewRun(
 		[]base.Slice{{File: res.Name, Range: base.RangeOf(res.Properties.Smallest, res.Properties.Largest)}},
-		[]manifest.DataFile{{Name: res.Name, Size: uint64(res.Size), TailChecksum: res.TailChecksum, Items: res.Properties.Items, DeleteMarks: res.Properties.Deletes, ValueRefs: res.Properties.ValueRefs}},
+		[]manifest.DataFile{{Name: res.Name, Size: uint64(res.Size), TailChecksum: res.TailChecksum, Items: res.Properties.Items, DeleteMarks: res.Properties.Deletes, ValueRefs: res.Properties.ValueRefs, RawBytes: res.Properties.RawBytes}},
 	)
 	if err != nil {
 		t.Fatal(err)

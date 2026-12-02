@@ -135,6 +135,7 @@ func TestTwoRunsOfOneListMakeTheSameDisk(t *testing.T) {
 			t.Fatalf("the seed %d: %v", seed, err)
 		}
 	}
+	t.Log("covers invariant SE-9")
 }
 
 // TestTheComparisonOfTwoRunsFindsAnotherFile runs one list with two targets

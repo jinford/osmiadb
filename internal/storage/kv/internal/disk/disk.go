@@ -34,6 +34,7 @@ import (
 	"sync"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -80,8 +81,16 @@ func (d *FS) Fail(err error) error {
 // writeFailed breaks the FS with the failure of an operation that changes
 // the disk, and returns the first error.
 func (d *FS) writeFailed(what string, err error) error {
+	if testport.Defect(defectKeepsNoFailure) {
+		return nil
+	}
 	return d.Fail(diskerr.WriteFailed(fmt.Errorf("%s: %w", what, err)))
 }
+
+// defectKeepsNoFailure is the defect switch of the test-only build that makes
+// the FS take a failed operation that changes the disk as one that did not
+// fail: it does not break, so the storage engine goes on writing (SE-10).
+const defectKeepsNoFailure = "disk_keeps_no_failure"
 
 // readFailed breaks the FS with the failure of an operation that reads the
 // disk, and returns the first error.

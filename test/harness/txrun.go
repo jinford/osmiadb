@@ -116,6 +116,10 @@ func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) err
 // checkpoint, and with serial, it runs the serial run.
 func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean, serial bool) error {
 	commits, err := readCommits(ctx, filepath.Join(dataDir, serverWALDir), filepath.Join(dir, removedWALDir), filepath.Join(dir, "readback"))
+	if v, ok := engineFailure(err); ok {
+		res.Violations = append(res.Violations, v)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -148,6 +152,10 @@ func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean
 			}
 			if cerr := m.Close(); cerr != nil {
 				err = errors.Join(err, cerr)
+			}
+			if v, ok := engineFailure(err); ok {
+				res.Violations = append(res.Violations, v)
+				return nil
 			}
 			if err != nil {
 				return fmt.Errorf("read the state that the server kept at its stop: %w", err)

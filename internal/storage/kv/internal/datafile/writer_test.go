@@ -399,7 +399,7 @@ func TestTheIndexOfLongKeysThatDifferEarlyIsSmall(t *testing.T) {
 		itemBytes += len(key)
 	}
 	w := write(t, items, opts)
-	if limit := itemBytes + itemBytes/20 + int(opts.Fixed.OutputFileOverhead); len(w.bytes) > limit {
+	if limit := itemBytes + itemBytes/20 + int(FileOverhead(opts.Fixed)); len(w.bytes) > limit {
 		t.Fatalf("a data file of %d keys of %d bytes has %d bytes, want at most %d: the bytes of the keys and 5%% more, and the fixed amount of a file", keys, keySize, len(w.bytes), limit)
 	}
 }

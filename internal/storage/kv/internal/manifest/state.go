@@ -31,6 +31,9 @@ type DataFile struct {
 	DeleteMarks uint64
 	// ValueRefs is the number of the value references among the items.
 	ValueRefs uint64
+	// RawBytes is the sum of the raw bytes (base.Fixed.RawBytes) of the
+	// items, which the bound of a step that reads the file counts.
+	RawBytes uint64
 	// RangeDeleted is the oldest time at which a range deletion hit the
 	// file, or the zero time when none did.
 	RangeDeleted time.Time
@@ -227,6 +230,8 @@ func (f *DataFile) check() error {
 		return fmt.Errorf("the data file %s has no item", f.Name)
 	case f.DeleteMarks > f.Items || f.ValueRefs > f.Items-f.DeleteMarks:
 		return fmt.Errorf("the data file %s has %d delete marks and %d value references, more than its %d items", f.Name, f.DeleteMarks, f.ValueRefs, f.Items)
+	case f.RawBytes < f.ValueRefs*base.ValueRefSize:
+		return fmt.Errorf("the data file %s has %d raw bytes, fewer than the %d bytes of its %d value references", f.Name, f.RawBytes, f.ValueRefs*base.ValueRefSize, f.ValueRefs)
 	case len(f.ext) > math.MaxUint32:
 		return fmt.Errorf("the extension of the data file %s has %d bytes, more than the %d that a manifest holds", f.Name, len(f.ext), uint32(math.MaxUint32))
 	}

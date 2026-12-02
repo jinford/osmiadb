@@ -164,7 +164,7 @@ func TestTheSameItemsGenerationAndNumberGiveTheSameBytesAndName(t *testing.T) {
 	}
 }
 
-func TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup(t *testing.T) {
+func TestThePropertiesCountTheItemsTheirRawBytesAndTheLargeValuesOfEachGroup(t *testing.T) {
 	// The group of a key is its first two bytes when it starts with "z", and
 	// its first byte otherwise, so the groups do not come in the order of
 	// their prefixes.
@@ -189,6 +189,9 @@ func TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup(t *testing.T) {
 	w := write(t, items, opts)
 	want := Properties{
 		Version: FormatVersion1, Items: 7, Deletes: 1, ValueRefs: 1, Generation: 7, Number: 3,
+		// A large value counts its key twice and the checksum of its one
+		// chunk; a reference counts base.ValueRefSize bytes.
+		RawBytes: (2*2 + 24 + 4) + (2 + 23) + (2*2 + 25 + 4) + 2 + (2 + base.ValueRefSize) + (2*1 + 24 + 4) + (2*2 + 24 + 4),
 		Smallest: []byte("a1"), Largest: []byte("za"),
 		Groups: []GroupBytes{{Prefix: []byte("a"), Bytes: 24 + 25}, {Prefix: []byte("z"), Bytes: 24}, {Prefix: []byte("za"), Bytes: 24}},
 	}
@@ -202,7 +205,7 @@ func TestThePropertiesCountTheItemsAndTheLargeValuesOfEachGroup(t *testing.T) {
 
 // sameProperties reports whether a and b are the same properties.
 func sameProperties(a, b Properties) bool {
-	return a.Version == b.Version && a.Items == b.Items && a.Deletes == b.Deletes && a.ValueRefs == b.ValueRefs &&
+	return a.Version == b.Version && a.Items == b.Items && a.Deletes == b.Deletes && a.ValueRefs == b.ValueRefs && a.RawBytes == b.RawBytes &&
 		a.Generation == b.Generation && a.Number == b.Number && bytes.Equal(a.Smallest, b.Smallest) && bytes.Equal(a.Largest, b.Largest) &&
 		slices.EqualFunc(a.Groups, b.Groups, func(x, y GroupBytes) bool { return bytes.Equal(x.Prefix, y.Prefix) && x.Bytes == y.Bytes })
 }
@@ -235,7 +238,11 @@ func dataBlocks(t *testing.T, r *Reader) []block.Handle {
 	return out
 }
 
-func TestOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.T) {
+// TestWithShortSeparatorsOnlyABlockOfOneItemIsLargerThanTheTarget writes
+// short keys, so that each separator is short and a block may end after any
+// item. A block larger than the target then holds one item: an item larger
+// than the target.
+func TestWithShortSeparatorsOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.T) {
 	target := testFixed().DataBlockSizeTarget
 	items := []base.Item{
 		{Key: []byte("a"), Kind: base.KindValue, Value: []byte("small")},

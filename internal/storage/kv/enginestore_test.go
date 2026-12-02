@@ -305,11 +305,16 @@ func TestTheStatsOfTheStoreCountItsFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		data, manifests := 0, 0
-		var manifestSize int64
+		var manifestSize, largestData int64
 		for _, n := range names {
 			switch {
 			case bytes.HasSuffix([]byte(n), []byte(".data")):
 				data++
+				info, err := fsys.Stat("kv/" + n)
+				if err != nil {
+					t.Fatal(err)
+				}
+				largestData = max(largestData, info.Size())
 			case bytes.HasSuffix([]byte(n), []byte(".manifest")):
 				manifests++
 				info, err := fsys.Stat("kv/" + n)
@@ -324,8 +329,8 @@ func TestTheStatsOfTheStoreCountItsFiles(t *testing.T) {
 			st.StepBytes[0] == 0 || st.StepBytes[1] == 0 || st.Level0Runs != 0 || st.MergePendingBytes != 0 {
 			t.Fatalf("Stats = %+v, and the directory has %d data files and %d manifests of %d bytes", st, data, manifests, manifestSize)
 		}
-		if got := s.StepBytesMax(); got < base.LoadFixed(base.NoMemoryLimit).StepBytesWorst {
-			t.Fatalf("StepBytesMax = %d, want at least StepBytesWorst", got)
+		if got := s.StepBytesMax(); got < largestData {
+			t.Fatalf("StepBytesMax = %d, want at least the %d bytes of the largest data file, which its rewrite may write", got, largestData)
 		}
 	})
 }

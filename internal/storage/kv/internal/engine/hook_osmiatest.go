@@ -110,7 +110,7 @@ var (
 	// noFileOverhead makes the bound of the bytes of a step leave out the
 	// fixed amount of each new file.
 	noFileOverhead bool
-	// thresholdIgnoresTarget makes StepBytesMax take BaseSize for the base
-	// level of a merge of level 0, also when its target is larger.
-	thresholdIgnoresTarget bool
+	// thresholdWithoutBase makes StepBytesMax leave out the data files of
+	// the base level from the bound of a merge of level 0.
+	thresholdWithoutBase bool
 )

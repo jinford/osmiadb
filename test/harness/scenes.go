@@ -6,6 +6,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // The scenes that the harness counts. A scene is a situation that the harness
@@ -90,9 +91,53 @@ const (
 	SceneCreatesOfOneName = "creates_of_one_name_overlap"
 )
 
+// The scenes of the storage engine of the Table / State layer. The harness
+// counts the kills and the failures from what it injects, with the kind of
+// the step that runs, which the test-only build tells to the disk of the
+// process. A process of the test-only build counts the others.
+const (
+	// SceneKillInFlush is a kill of a server with SIGKILL at a write of a
+	// file of the storage engine while a flush runs.
+	SceneKillInFlush = "kill_in_flush"
+	// SceneKillInMerge is a kill of a server with SIGKILL at a write of a
+	// file of the storage engine while a merge runs.
+	SceneKillInMerge = "kill_in_merge"
+	// SceneStopOnFlushFailure is a stop with write_failed after a failed
+	// write or sync of a file of the storage engine while a flush runs.
+	SceneStopOnFlushFailure = "stop_on_flush_failure"
+	// SceneStopOnMergeFailure is a stop with write_failed after a failed
+	// write or sync of a file of the storage engine while a merge runs.
+	SceneStopOnMergeFailure = "stop_on_merge_failure"
+	// SceneEngineByteChanged is a change of a bit of a committed file of the
+	// storage engine, after which the server reads every table.
+	SceneEngineByteChanged = "engine_byte_changed"
+	// SceneMergeWithOlderSnapshot is a merge or a rewrite of a data file
+	// that a range deletion narrowed, while a snapshot of a state before
+	// that range deletion is open. It is a scene of the test-only build.
+	SceneMergeWithOlderSnapshot = "deleted_range_merge_with_older_snapshot"
+	// SceneReadAfterFailure is a read of the storage engine that started
+	// before the engine broke, and returned after the break. It is a scene
+	// of the test-only build.
+	SceneReadAfterFailure = "read_returned_after_failure"
+)
+
+// EngineSceneNames are the scenes of the storage engine that a process of
+// the test-only build counts. A run of many faults reaches each of them.
+var EngineSceneNames = []string{SceneMergeWithOlderSnapshot, SceneReadAfterFailure}
+
+// engineScenes returns the counts of EngineSceneNames in this process. They
+// are 0 in the release build.
+func engineScenes() Scenes {
+	s := Scenes{}
+	for _, name := range EngineSceneNames {
+		s[name] = testport.SceneCount(name)
+	}
+	return s
+}
+
 // batchScenes are the scenes of the test-only build that a server process
 // counts, and writes when it ends without a kill.
-var batchScenes = []string{SceneRetried, SceneSerialized}
+var batchScenes = []string{SceneRetried, SceneSerialized, SceneMergeWithOlderSnapshot, SceneReadAfterFailure}
 
 // TxSceneNames are the names of the scenes of the load of batches on a
 // server. A run of many faults on servers reaches each of them: a single

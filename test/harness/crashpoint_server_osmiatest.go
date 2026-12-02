@@ -427,6 +427,10 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 	if err != nil {
 		return stopped("the state machine did not open after the crash: %v", err)
 	}
+	opened, err := readOpened(m.tables)
+	if err != nil {
+		return stopped("the table / state layer could not be read after the crash: %v", errors.Join(err, m.Close()))
+	}
 	r := &serverRestart{m: m.Machine}
 	rerr := error(nil)
 	if m.AppliedLSN() < committed {
@@ -457,6 +461,7 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 	vs = append(vs, tc.violations...)
 	vs = append(vs, CheckState(layers)...)
 	vs = append(vs, CheckDroppedTables(commits, state, layers)...)
+	vs = append(vs, CheckOpened(commits, opened)...)
 	vs = append(vs, CheckLeaderTime(commits)...)
 	scenes.Add(CountScenes(h, commits))
 	return vs, scenes, nil

@@ -15,7 +15,7 @@ const diskFaultsBuilt = false
 
 // faultDisk returns disk. It fails when faults has a fault, because this
 // build cannot inject it.
-func faultDisk(disk vfs.FS, faults []DiskFault, _ func()) (vfs.FS, error) {
+func faultDisk(disk vfs.FS, faults []DiskFault, _ func(), _ func(string)) (vfs.FS, error) {
 	if len(faults) > 0 {
 		return nil, errors.New("the faults of the disk need the test-only build; run the tests with -tags osmiatest")
 	}
@@ -39,3 +39,7 @@ func runServerCrashPoints(context.Context, string, Seed, int, []string) (*Result
 func recordingDisk(string, string) (vfs.FS, func() error, error) {
 	return nil, nil, errors.New("the recording of the disk of a server needs the test-only build; run the tests with -tags osmiatest")
 }
+
+// watchSteps does nothing in the release build, whose storage engine tells
+// no step.
+func watchSteps() {}
