@@ -56,6 +56,6 @@ const (
 	BlockCacheSizeWithoutMemoryLimit int64 = 256 << 20
 	// OpenFilesMax is the value open_files_max, 1,024. The most open files.
 	OpenFilesMax int64 = 1024
-	// StepBytesWorst is the value step_bytes_worst, 384 MiB. The worst case of the bytes that a step writes.
+	// StepBytesWorst is the value step_bytes_worst, 384 MiB. The worst case of the bytes that a step reads, while level 6 is at most 2 TiB.
 	StepBytesWorst int64 = 384 << 20
 )
