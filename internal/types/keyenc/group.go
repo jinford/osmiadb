@@ -33,6 +33,7 @@ var firstParts = map[keys.Kind]firstPart{
 	keys.IdCounter:      noPart, // no part
 	keys.ConsumerState:  idPart, // consumer ID
 	keys.StreamState:    idPart, // stream ID
+	keys.StreamEnd:      idPart, // stream ID
 	keys.Role:           noPart, // unspecified parts
 	keys.Grant:          noPart, // unspecified parts
 	keys.Token:          idPart, // token ID

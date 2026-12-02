@@ -61,7 +61,7 @@ var logLayers = []logLayer{{
 }}
 
 // walSegmentSize is the segment size of the WAL in the boundary tests. It is
-// small, so that the tests cross segments, and SaveSnapshot removes some.
+// small, so that the tests cross segments, and Checkpointed removes some.
 const walSegmentSize = 128
 
 // walDirs holds the directory of each WAL that openWAL opened.
@@ -132,25 +132,15 @@ func payloads(from, to int) [][]byte {
 
 // event is one call of the Log Layer to the State Machine.
 type event struct {
-	restore bool
-	// lsn is the LSN of the entry, or of the snapshot.
+	// lsn is the LSN of the entry.
 	lsn logentry.LSN
-	// data is the data of the entry, or of the snapshot.
+	// data is the data of the entry.
 	data []byte
 }
 
-func (e event) String() string {
-	if e.restore {
-		return fmt.Sprintf("Restore(LSN %d, %q)", e.lsn, e.data)
-	}
-	return fmt.Sprintf("Apply(LSN %d, %q)", e.lsn, e.data)
-}
+func (e event) String() string { return fmt.Sprintf("Apply(LSN %d, %q)", e.lsn, e.data) }
 
 func applied(lsn logentry.LSN, data []byte) event { return event{lsn: lsn, data: data} }
-
-func restored(lsn logentry.LSN, data []byte) event {
-	return event{restore: true, lsn: lsn, data: data}
-}
 
 // appliedFrom returns the events of Apply for the entries from LSN first,
 // with the data of entries in order.
@@ -190,14 +180,6 @@ func (r *recorder) AppliedLSN() logentry.LSN {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.applied
-}
-
-func (r *recorder) Restore(s logentry.Snapshot) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, restored(s.LSN, bytes.Clone(s.Data)))
-	r.applied = s.LSN
-	return nil
 }
 
 func (r *recorder) Apply(lsn logentry.LSN, data []byte) error {
@@ -270,7 +252,7 @@ func (r *recorder) checkEvents(t *testing.T, want []event) {
 		t.Fatalf("the state machine got %d calls, want %d:\ngot  %v\nwant %v", len(got), len(want), got, want)
 	}
 	for i := range want {
-		if got[i].restore != want[i].restore || got[i].lsn != want[i].lsn || !bytes.Equal(got[i].data, want[i].data) {
+		if got[i].lsn != want[i].lsn || !bytes.Equal(got[i].data, want[i].data) {
 			t.Fatalf("call %d of the state machine is %v, want %v:\ngot  %v\nwant %v", i, got[i], want[i], got, want)
 		}
 	}

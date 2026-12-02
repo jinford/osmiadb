@@ -17,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/node"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -113,7 +114,7 @@ func runLife(path string) error {
 		}
 		return fmt.Errorf("open the WAL: %w", err)
 	}
-	l := halt.NewLog(w, h)
+	l := node.StopOnFailure(w, h.Stop)
 	machines := stateMachines{h: h, disk: disk, dir: spec.State}
 	var out *lifeRecord
 	if spec.Load {
@@ -456,7 +457,7 @@ func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ 
 	}()
 	r := &restart{m: m.Machine, from: m.AppliedLSN()}
 	if machines.dir != "" {
-		opened, err := readOpened(m.tables)
+		opened, err := readOpened(m.tables, m.streams)
 		if err != nil {
 			return nil, State{}, Model{}, machines.stop(ctx, "read the table / state layer that the start opened", err)
 		}
@@ -497,12 +498,6 @@ type restart struct {
 }
 
 func (r *restart) AppliedLSN() logentry.LSN { return r.m.AppliedLSN() }
-
-// Restore fails, because the commit order before a snapshot is not in the
-// data directory.
-func (r *restart) Restore(s logentry.Snapshot) error {
-	return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
-}
 
 func (r *restart) Apply(lsn logentry.LSN, data []byte) error {
 	r.commits = append(r.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})

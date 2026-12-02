@@ -26,8 +26,17 @@
 // a Write finished before it are durable. When Flush returns nil, every
 // batch whose Write returned before the call of Flush is durable. Freeze
 // freezes the active memtable and does not wait, and DurableApplied returns
-// the applied record of the durable state, so that a checkpoint waits for
-// the durability with no stop of the writes.
+// the applied record of the durable state, so that an owner can wait for the
+// durability with no stop of the writes.
+//
+// Each flush first calls BeforeFlush of the options, and then writes its
+// files and switches the manifest. The flushes that the owner goroutine runs
+// by itself call it too, not only Flush and Close. The memtable of the flush
+// takes no batch after its freeze, so each batch that the flush makes durable
+// came before the call. The owner of the Store makes durable there the data
+// of other stores that the batches name, so that no crash leaves a durable
+// batch that names data that the crash lost. When BeforeFlush fails, the
+// Store breaks with its error, and the flush switches no manifest.
 //
 // A flush writes whole memtables, in the order of the batches. So after a
 // crash, the Store holds exactly the batches of the last flush that ended:
@@ -89,15 +98,15 @@
 // such time that is older than RewriteStartAge before the time of the open
 // as that time, so the time that the store was closed does not count.
 //
-// # Checkpoints
+// # Copies of the durable state
 //
-// A checkpoint is a copy of the files of the durable state at one point. The
-// Store has no method that makes one. A checkpoint holds only the batches
-// that a flush made durable before it, because the storage engine has no
-// write-ahead log. So a checkpoint holds every batch of the Store only after
-// a Flush. The applied record of a checkpoint is the record of the last
-// batch in the checkpoint, and it can be older than the applied record of
-// the Store.
+// A copy of the durable state is a copy of the files of the durable state at
+// one point. The Store has no method that makes one. A copy holds only the
+// batches that a flush made durable before it, because the storage engine
+// has no write-ahead log. So a copy holds every batch of the Store only
+// after a Flush. The applied record of a copy is the record of the last
+// batch in the copy, and it can be older than the applied record of the
+// Store.
 //
 // # The owner goroutine
 //

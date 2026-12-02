@@ -27,9 +27,6 @@ var errApply = errors.New("the state machine of the test refuses the entry")
 // say. The entries have no data.
 type script struct {
 	loglayer.Log
-	// snapshot, when it is after the state of the State Machine, makes Run
-	// pass a snapshot at this LSN first.
-	snapshot logentry.LSN
 	// last is the LSN of the last entry that Run passes.
 	last logentry.LSN
 	// eager makes Run pass every entry without a look at its context. A Run
@@ -45,11 +42,6 @@ type script struct {
 }
 
 func (l *script) Run(ctx context.Context, sm loglayer.StateMachine) error {
-	if l.snapshot > sm.AppliedLSN() {
-		if err := sm.Restore(logentry.Snapshot{LSN: l.snapshot}); err != nil {
-			return err
-		}
-	}
 	for lsn := sm.AppliedLSN() + 1; lsn <= l.last; lsn++ {
 		if !l.eager && ctx.Err() != nil {
 			return ctx.Err()
@@ -81,13 +73,6 @@ func (m *machine) AppliedLSN() logentry.LSN {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.applied
-}
-
-func (m *machine) Restore(s logentry.Snapshot) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.applied = s.LSN
-	return nil
 }
 
 func (m *machine) Apply(lsn logentry.LSN, _ []byte) error {
@@ -125,10 +110,8 @@ func appendCommitted(t *testing.T, l loglayer.Log, n int) {
 
 func TestRunToStopsAtTheTarget(t *testing.T) {
 	for name, l := range map[string]*script{
-		"a log layer that looks at its context before each entry":                               {last: 5},
-		"a log layer that passes the entry after the target at once":                            {last: 5, eager: true},
-		"a log layer that passes a snapshot at the target, and the entry after it at once":      {snapshot: 3, last: 5, eager: true},
-		"a log layer that passes a snapshot before the target, and looks at its context before": {snapshot: 2, last: 5},
+		"a log layer that looks at its context before each entry":    {last: 5},
+		"a log layer that passes the entry after the target at once": {last: 5, eager: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := &machine{}
@@ -246,9 +229,7 @@ func TestWaitAppliedWaitsForTheEntriesThatCommitWhileRunRuns(t *testing.T) {
 // wait for them does not fail, and the wait for a later entry does.
 func TestWaitAppliedTakesTheEntriesOfARunThatReturned(t *testing.T) {
 	for name, l := range map[string]*script{
-		"entries":             {last: 3, end: errEnd},
-		"a snapshot":          {snapshot: 3, last: 3, end: errEnd},
-		"a snapshot, entries": {snapshot: 1, last: 3, end: errEnd},
+		"entries": {last: 3, end: errEnd},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := logtest.Start(t.Context(), l, &machine{})

@@ -87,8 +87,9 @@ func TestStopsWithDataCorruptedWhenACommittedFrameDoesNotMatchItsChecksum(t *tes
 }
 
 // A checkpoint at the stop that the server cannot write stops the server
-// with write_failed, and not with the exit code 0. The next start builds the
-// state again from the WAL, and stops in order.
+// with write_failed, and not with the exit code 0: the KV Store cannot write
+// the files of its flush. The next start builds the state again from the
+// WAL, and stops in order.
 func TestStopsWithWriteFailedWhenTheCheckpointAtTheStopCannotBeWritten(t *testing.T) {
 	parallel(t)
 	if os.Geteuid() == 0 {
@@ -98,7 +99,7 @@ func TestStopsWithWriteFailedWhenTheCheckpointAtTheStopCannotBeWritten(t *testin
 	const n = 10
 	entries := checkpointEntries(t, n)
 	writeWAL(t, dir, entries)
-	state := filepath.Join(dir, stateDir)
+	state := filepath.Join(dir, stateDir, "kv")
 
 	s := startDiskServer(t, []string{"--data-dir", dir}, nil)
 	if err := os.Chmod(state, 0o500); err != nil {
@@ -170,11 +171,11 @@ func TestStopsWithWriteStalledWhenASyncDoesNotReturn(t *testing.T) {
 // connection. The client of a batch in progress gets no answer, so it does
 // not know whether the batch committed: a batch sends its commit with its
 // request. A batch waits at the hold point of the test-only build. Then the
-// state directory refuses new files, and another batch writes more than the
-// amount of entries after which the server makes a checkpoint, with the
-// small thresholds of the test-only build. The checkpoint cannot write its
-// file, so the server stops with write_failed while the first batch is in
-// progress.
+// directory of the KV Store refuses new files, and another batch writes more
+// than the amount of entries after which the server makes a checkpoint, with
+// the small thresholds of the test-only build. The flush of the checkpoint
+// cannot write its files, so the server stops with write_failed while the
+// first batch is in progress.
 //
 // The scenario runs only on a disk, because the checkpoint writes to the
 // disk.
@@ -205,7 +206,7 @@ func TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself(t *test
 			})
 			ask(`{"op":"stalled","kind":"disk","name":"` + faultBatchHold + `"}`)
 
-			state := filepath.Join(dir, stateDir)
+			state := filepath.Join(dir, stateDir, "kv")
 			if err := os.Chmod(state, 0o500); err != nil {
 				t.Fatal(err)
 			}

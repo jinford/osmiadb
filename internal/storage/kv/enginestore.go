@@ -34,6 +34,10 @@ type Options struct {
 	// group into value files of that group alone. It returns the same
 	// length for the same key, from 0 to the length of the key.
 	Group func(key []byte) int
+	// BeforeFlush is called before each flush, as the package documentation
+	// says, with no lock of the Store held. It must not call the Store. It
+	// can be nil.
+	BeforeFlush func() error
 
 	// fixed, when it is not nil, takes the place of the fixed values of
 	// the memory limit, for a test.
@@ -146,9 +150,10 @@ func Open(fsys vfs.FS, dir string, o Options) (*EngineStore, error) {
 	}
 	e, err := engine.Open(engine.Options{
 		FS: fsys, Dir: dir, Fixed: fixed, Group: o.Group, Clock: o.Clock,
-		OnBroken: s.brokenBy,
-		Wake:     func() { signal(s.wake) },
-		OnStall:  s.stall,
+		OnBroken:    s.brokenBy,
+		Wake:        func() { signal(s.wake) },
+		OnStall:     s.stall,
+		BeforeFlush: o.BeforeFlush,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open the key-value store in %s: %w", dir, err)

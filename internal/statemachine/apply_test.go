@@ -1,20 +1,24 @@
 package statemachine_test
 
 import (
+	"encoding/binary"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/stream"
+	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -22,7 +26,8 @@ import (
 // and remove the values of earlier ones, and append to the same streams, so
 // that only the LSN order builds the state of the end. A range deletion
 // removes keys that earlier entries wrote, and the same entry and a later one
-// write keys in the range again.
+// write keys in the range again. No range holds the keys of the ends of the
+// streams, which the State Machine writes.
 var history = []entry{
 	{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "1"), emit(1, 0, "e0", "e1")}},
 	{at: t0.Add(time.Second), mutations: []logentry.Mutation{put("a", "2"), del("b"), emit(1, 2, "e2"), emit(2, 0, "f0")}},
@@ -31,10 +36,12 @@ var history = []entry{
 	{at: t0.Add(3 * time.Second), mutations: []logentry.Mutation{del("c"), del("never"), put("", "empty key"), emit(3, 0, "")}},
 	{at: t0.Add(3 * time.Second), mutations: []logentry.Mutation{put("b", ""), emit(2, 3, "f3"), emit(3, 1, "g1")}},
 	{at: t0.Add(4 * time.Second), mutations: []logentry.Mutation{put("c", "7"), delRange("a", "c"), put("a\x00", "7"), delRange("x", "y"), emit(1, 7, "e7")}},
-	{at: t0.Add(4 * time.Second), mutations: []logentry.Mutation{put("b", "8"), delRange("", "a\x00"), put("a", "8")}},
+	{at: t0.Add(4 * time.Second), mutations: []logentry.Mutation{put("b", "8"), delRange("", "\x14"), delRange("\x15", "a\x00"), put("a", "8")}},
 }
 
 // model is the state that a list of entries builds, applied in LSN order.
+// tables holds the keys of the Table / State layer, also the end of each
+// stream, which the State Machine writes.
 type model struct {
 	tables  map[string]string
 	streams map[uint64][]string
@@ -43,6 +50,12 @@ type model struct {
 func newModel() *model {
 	return &model{tables: map[string]string{}, streams: map[uint64][]string{}}
 }
+
+// endKey returns the key of the end of the stream id.
+func endKey(id uint64) string { return string(keyenc.AppendUint(keys.StreamEnd.Tag(), id)) }
+
+// endValue returns the value of the key of the end n of a stream.
+func endValue(n int) string { return string(binary.BigEndian.AppendUint64(nil, uint64(n))) }
 
 // apply applies the mutations of e to the model.
 func (md *model) apply(e entry) {
@@ -57,19 +70,25 @@ func (md *model) apply(e entry) {
 				return k >= string(eff.Lower) && k < string(eff.Upper)
 			})
 		case logentry.StreamAppend:
+			id := uint64(eff.Stream)
 			for _, ev := range eff.Events {
-				md.streams[uint64(eff.Stream)] = append(md.streams[uint64(eff.Stream)], string(ev))
+				md.streams[id] = append(md.streams[id], string(ev))
+			}
+			if len(eff.Events) > 0 {
+				md.tables[endKey(id)] = endValue(len(md.streams[id]))
 			}
 		}
 	}
 }
 
-// check fails the test when the layers do not hold the state of the model,
-// and when the applied record of the Table / State layer does not name lsn.
-func (md *model) check(t *testing.T, l layers, lsn logentry.LSN) {
+// check fails the test when the layers of m do not hold the state of the
+// model, and when the applied record of the Table / State layer does not
+// name lsn.
+func (md *model) check(t *testing.T, m *statemachine.Machine, lsn logentry.LSN) {
 	t.Helper()
+	tables, streams := m.Layers()
 	var keys []string
-	if err := l.tables.Scan(nil, nil, func(key, value []byte) error {
+	if err := tables.Scan(nil, nil, func(key, value []byte) error {
 		keys = append(keys, string(key))
 		if want, ok := md.tables[string(key)]; !ok || want != string(value) {
 			t.Errorf("after LSN %d, the table / state layer has %q at %q, want %q (present: %t)", lsn, value, key, want, ok)
@@ -81,17 +100,17 @@ func (md *model) check(t *testing.T, l layers, lsn logentry.LSN) {
 	if want := slices.Sorted(maps.Keys(md.tables)); !slices.Equal(keys, want) {
 		t.Errorf("after LSN %d, the table / state layer has the keys %q, want %q", lsn, keys, want)
 	}
-	if got := appliedLSN(t, l.tables); got != lsn {
+	if got := appliedLSN(t, tables); got != lsn {
 		t.Errorf("after LSN %d, the applied record of the table / state layer names LSN %d", lsn, got)
 	}
 
-	if got, want := l.streams.Streams(), slices.Sorted(maps.Keys(md.streams)); !slices.Equal(got, want) {
+	if got, want := streams.Streams(), slices.Sorted(maps.Keys(md.streams)); !slices.Equal(got, want) {
 		t.Errorf("after LSN %d, the stream layer has the streams %v, want %v", lsn, got, want)
 	}
 	for _, id := range slices.Sorted(maps.Keys(md.streams)) {
 		want := md.streams[id]
 		var got []string
-		if err := l.streams.Scan(id, func(ev []byte) error {
+		if err := streams.Scan(id, func(ev []byte) error {
 			got = append(got, string(ev))
 			return nil
 		}); err != nil {
@@ -120,74 +139,19 @@ func appliedLSN(t *testing.T, tables kv.Store) logentry.LSN {
 
 // TestApplyWritesEachEntryToBothLayersInLSNOrder applies the committed
 // entries one at a time, and reads the two layers after each one. Each
-// entry adds its table changes to the Table / State layer and its events to
-// the Stream layer, on top of the entries before it.
+// entry adds its table changes and the ends of its streams to the Table /
+// State layer and its events to the Stream layer, on top of the entries
+// before it.
 func TestApplyWritesEachEntryToBothLayersInLSNOrder(t *testing.T) {
-	l := openLayers(t, vfs.NewMem(), smallSegments)
-	m := l.start(t, statemachine.Start{})
+	m := openMachine(t, vfs.NewMem(), smallSegments)
 	md := newModel()
-	md.check(t, l, 0)
+	md.check(t, m, 0)
 	for i, e := range history {
 		lsn := logentry.LSN(i + 1)
 		applyAll(t, m, e)
 		md.apply(e)
-		md.check(t, l, lsn)
+		md.check(t, m, lsn)
 	}
-}
-
-// TestApplyingEntriesASecondTimeLeavesTheSameDigest applies the entries
-// after an LSN a second time, on layers that already hold their writes. The
-// Table / State layer keeps the writes of every entry, and the Stream layer
-// goes back to the events up to the LSN, as when the state starts again from
-// a checkpoint at that LSN. The state digest after the second apply is the
-// digest after the first one.
-func TestApplyingEntriesASecondTimeLeavesTheSameDigest(t *testing.T) {
-	for k := range history {
-		t.Run(fmt.Sprintf("after LSN %d", k), func(t *testing.T) {
-			fsys := vfs.NewMem()
-			m := openLayers(t, fsys, smallSegments).start(t, statemachine.Start{})
-			// starts[j] and lengths[j] are the start and the lengths of the
-			// streams after the first j entries.
-			starts := []statemachine.Start{{}}
-			lengths := []map[uint64]uint64{{}}
-			for _, e := range history {
-				applyAll(t, m, e)
-				starts = append(starts, statemachine.Start{LSN: m.AppliedLSN(), LeaderTime: m.LeaderTime()})
-				lengths = append(lengths, streamLengths(e, lengths[len(lengths)-1]))
-			}
-			want := digest(t, m)
-			if err := m.Close(); err != nil {
-				t.Fatalf("Close: %v", err)
-			}
-
-			again := openLayers(t, fsys, smallSegments)
-			for _, id := range again.streams.Streams() {
-				if err := again.streams.Truncate(id, lengths[k][id]); err != nil {
-					t.Fatalf("Truncate stream %d: %v", id, err)
-				}
-			}
-			if got := appliedLSN(t, again.tables); got != logentry.LSN(len(history)) {
-				t.Fatalf("the table / state layer has the writes up to LSN %d, want up to LSN %d", got, len(history))
-			}
-			m = again.start(t, starts[k])
-			applyAll(t, m, history[k:]...)
-			if got := digest(t, m); got != want {
-				t.Errorf("the state digest after the second apply is %s, want %s", got, want)
-			}
-		})
-	}
-}
-
-// streamLengths returns the number of events of each stream after e, from
-// the lengths before e.
-func streamLengths(e entry, before map[uint64]uint64) map[uint64]uint64 {
-	after := maps.Clone(before)
-	for _, eff := range e.mutations {
-		if a, ok := eff.(logentry.StreamAppend); ok {
-			after[uint64(a.Stream)] += uint64(len(a.Events))
-		}
-	}
-	return after
 }
 
 // TestOpenStartsAgainAtTheCheckpointOfAClosedMachine closes a Machine, which
@@ -196,82 +160,104 @@ func streamLengths(e entry, before map[uint64]uint64) map[uint64]uint64 {
 // next entry.
 func TestOpenStartsAgainAtTheCheckpointOfAClosedMachine(t *testing.T) {
 	fsys := vfs.NewMem()
-	first, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	first := openMachine(t, fsys, smallSegments)
 	applyAll(t, first, history[:3]...)
 	want := digest(t, first)
 	if err := first.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 
-	second, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
-	if err != nil {
-		t.Fatalf("Open again: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := second.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
+	second := openMachine(t, fsys, smallSegments)
 	if second.AppliedLSN() != 3 || !second.LeaderTime().Equal(history[2].at) {
 		t.Errorf("after Open, the state is at LSN %d with the leader time %s, want LSN 3 and %s", second.AppliedLSN(), second.LeaderTime(), history[2].at)
 	}
 	if got := digest(t, second); got != want {
 		t.Errorf("the state digest after Open is %s, want %s", got, want)
 	}
+	modelAt(3).check(t, second, 3)
 	applyAll(t, second, history[3:]...)
 	if got, want := digest(t, second), digest(t, build(t, history...)); got != want {
 		t.Errorf("the state digest after the next entries is %s, want %s", got, want)
 	}
 }
 
-// TestNewRefusesATableLayerThatLostWrites starts a Machine at an LSN after
-// the applied record of the Table / State layer. The layer lost the writes
-// in between, so New fails, and reports corrupted data.
-func TestNewRefusesATableLayerThatLostWrites(t *testing.T) {
-	t.Run("the record names an earlier entry", func(t *testing.T) {
-		fsys := vfs.NewMem()
-		m := openLayers(t, fsys, smallSegments).start(t, statemachine.Start{})
-		applyAll(t, m, history[:2]...)
-		if err := m.Close(); err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-		l := openLayers(t, fsys, smallSegments)
-		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{LSN: 3, LeaderTime: t0}); !errors.Is(err, statemachine.ErrDataCorrupted) {
-			t.Fatalf("New at LSN 3 on a layer with the writes up to LSN 2 returned %v, want an error with %v", err, statemachine.ErrDataCorrupted)
-		}
-		closeLayers(t, l)
-	})
-	t.Run("no record", func(t *testing.T) {
-		l := openLayers(t, vfs.NewMem(), smallSegments)
-		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{LSN: 1, LeaderTime: t0}); !errors.Is(err, statemachine.ErrDataCorrupted) {
-			t.Fatalf("New at LSN 1 on an empty layer returned %v, want an error with %v", err, statemachine.ErrDataCorrupted)
-		}
-		closeLayers(t, l)
-	})
-	t.Run("a record that is not valid", func(t *testing.T) {
-		l := openLayers(t, vfs.NewMem(), smallSegments)
-		var b kv.Batch
-		b.SetApplied([]byte{0xff})
-		if err := l.tables.Write(&b); err != nil {
-			t.Fatalf("Write: %v", err)
-		}
-		if _, err := statemachine.New(l.tables, l.streams, statemachine.Start{}); !errors.Is(err, statemachine.ErrDataCorrupted) {
-			t.Fatalf("New on a layer whose applied record is not valid returned %v, want an error with %v", err, statemachine.ErrDataCorrupted)
-		}
-		closeLayers(t, l)
-	})
+// writeRoot writes the batch b to the Table / State layer of a Machine in the
+// directory "state" on fsys, and closes the layer, which makes b durable.
+func writeRoot(t *testing.T, fsys vfs.FS, b *kv.Batch) {
+	t.Helper()
+	if err := fsys.Mkdir("state"); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+	tables, err := kv.Open(fsys, "state/kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
+	if err != nil {
+		t.Fatalf("kv.Open: %v", err)
+	}
+	if err := tables.Write(b); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := tables.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
 }
 
-// closeLayers closes the two layers of l.
-func closeLayers(t *testing.T, l layers) {
+// record returns an applied record with the LSN lsn and the leader time at,
+// or with no leader time when at is nil.
+func record(t *testing.T, lsn uint64, at *timestamppb.Timestamp) []byte {
 	t.Helper()
-	if err := l.streams.Close(); err != nil {
-		t.Errorf("Close of the stream layer: %v", err)
+	return marshal(t, &internalv1.AppliedRecord{Lsn: lsn, LeaderTime: at})
+}
+
+// TestOpenRefusesARootThatIsNotValid writes a root that no Machine writes to
+// the Table / State layer. Open fails, and reports corrupted data.
+func TestOpenRefusesARootThatIsNotValid(t *testing.T) {
+	cases := []struct {
+		name  string
+		batch func(t *testing.T) *kv.Batch
+		// missing is true when a stream lacks events that the root names.
+		missing bool
+	}{
+		{"a record that is not valid", func(*testing.T) *kv.Batch {
+			var b kv.Batch
+			b.SetApplied([]byte{0xff})
+			return &b
+		}, false},
+		{"a record with no leader time", func(t *testing.T) *kv.Batch {
+			var b kv.Batch
+			b.SetApplied(record(t, 1, nil))
+			return &b
+		}, false},
+		{"a key of an end with bytes after the stream", func(t *testing.T) *kv.Batch {
+			var b kv.Batch
+			b.Set([]byte(endKey(1)+"x"), []byte(endValue(1)))
+			b.SetApplied(record(t, 1, timestamppb.New(t0)))
+			return &b
+		}, false},
+		{"an end that is not 8 bytes", func(t *testing.T) *kv.Batch {
+			var b kv.Batch
+			b.Set([]byte(endKey(1)), []byte{1})
+			b.SetApplied(record(t, 1, timestamppb.New(t0)))
+			return &b
+		}, false},
+		{"an end of a stream with fewer events", func(t *testing.T) *kv.Batch {
+			var b kv.Batch
+			b.Set([]byte(endKey(1)), []byte(endValue(1)))
+			b.SetApplied(record(t, 1, timestamppb.New(t0)))
+			return &b
+		}, true},
 	}
-	if err := l.tables.Close(); err != nil {
-		t.Errorf("Close of the table / state layer: %v", err)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fsys := vfs.NewMem()
+			writeRoot(t, fsys, c.batch(t))
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
+			if err == nil {
+				if cerr := m.Close(); cerr != nil {
+					t.Errorf("Close: %v", cerr)
+				}
+			}
+			if !errors.Is(err, statemachine.ErrDataCorrupted) || errors.Is(err, stream.ErrMissingData) != c.missing {
+				t.Fatalf("Open returned %v, want an error with %v (with %v: %t)", err, statemachine.ErrDataCorrupted, stream.ErrMissingData, c.missing)
+			}
+		})
 	}
 }

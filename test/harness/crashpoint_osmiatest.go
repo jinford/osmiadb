@@ -256,7 +256,7 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 	if err != nil {
 		return stopped("the state machine did not open after the crash: %v", err)
 	}
-	opened, err := readOpened(m.tables)
+	opened, err := readOpened(m.tables, m.streams)
 	if err != nil {
 		return stopped("the table / state layer could not be read after the crash: %v", errors.Join(err, m.Close()))
 	}
@@ -299,12 +299,6 @@ type collector struct {
 }
 
 func (c *collector) AppliedLSN() logentry.LSN { return c.applied }
-
-// Restore fails, because the commit order before a snapshot is not in the
-// data directory.
-func (c *collector) Restore(s logentry.Snapshot) error {
-	return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
-}
 
 func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 	c.commits = append(c.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})

@@ -92,14 +92,6 @@ type upTo struct {
 
 func (s *upTo) AppliedLSN() logentry.LSN { return s.sm.AppliedLSN() }
 
-func (s *upTo) Restore(snap logentry.Snapshot) error {
-	if err := s.sm.Restore(snap); err != nil {
-		return err
-	}
-	s.check()
-	return nil
-}
-
 func (s *upTo) Apply(lsn logentry.LSN, data []byte) error {
 	if lsn > s.target {
 		return errPastTarget
@@ -148,8 +140,8 @@ type Run struct {
 // call ends when ctx ends, at Stop, or when Run returns by itself. Stop or
 // Wait waits for its end.
 //
-// The Log Layer gets sm inside a State Machine that records each entry and
-// each snapshot that sm took. So WaitApplied does not read sm.
+// The Log Layer gets sm inside a State Machine that records each entry that
+// sm took. So WaitApplied does not read sm.
 func Start(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine) *Run {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &Run{cancel: cancel, applied: sm.AppliedLSN()}
@@ -172,14 +164,6 @@ type tracked struct {
 }
 
 func (t tracked) AppliedLSN() logentry.LSN { return t.sm.AppliedLSN() }
-
-func (t tracked) Restore(snap logentry.Snapshot) error {
-	if err := t.sm.Restore(snap); err != nil {
-		return err
-	}
-	t.run.advance(snap.LSN)
-	return nil
-}
 
 func (t tracked) Apply(lsn logentry.LSN, data []byte) error {
 	if err := t.sm.Apply(lsn, data); err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/node"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -62,9 +63,9 @@ func Run(ctx context.Context, d Deps) error {
 		return d.Halt.Stop(ctx, fmt.Errorf("make the registry of the metrics: %w", err))
 	}
 	st := newState(d)
-	// The port opens before the storage, so a probe can tell a server that
-	// starts from one that does not run, also while the server replays a
-	// long WAL.
+	// The port opens before the node, so a probe can tell a server that
+	// starts from one that does not run, also while the node replays a long
+	// WAL.
 	ln, err := net.Listen("tcp", d.Config.Listen)
 	if err != nil {
 		return &StartupError{fmt.Errorf("listen on %s: %w", d.Config.Listen, err)}
@@ -75,38 +76,30 @@ func Run(ctx context.Context, d Deps) error {
 	go func() { served <- hs.Serve(ln) }()
 	stallStartup()
 	fsys := disk(d.Disk, d.Halt)
-	// The storage writes nothing after Run returns.
+	// The node writes nothing after Run returns.
 	defer fsys.Close()
-	store, err := openStorage(ctx, fsys, d.Config, d.Clock, d.Halt)
+	n, err := openNode(ctx, d, fsys, reg)
 	if err != nil {
 		if cerr := closeHTTP(hs, served, d.Config.Listen); cerr != nil {
 			err = errors.Join(err, cerr)
 		}
 		return err
 	}
-	tables, _ := store.machine.Layers()
-	reg.ObserveStorage(storageStats(tables))
-	reg.ObserveCheckpoint(store.pending)
-	lead, err := startLeader(ctx, d, store, reg)
+	lead, err := n.Lead(ctx)
 	if err == nil {
-		reg.ObserveSnapshots(lead.Snapshots().OldestAge)
 		db.leader.Store(lead)
-		err = serve(ctx, d, st, hs, ln, served, store.failed, lead.StopWaiting)
-		// Close of the HTTP server ends the requests in progress, and does not
-		// wait for their handlers. A handler that still runs ends when its
-		// request ends. The storage must not close while a transaction or a
-		// query reads it.
-		if derr := lead.Drain(context.WithoutCancel(ctx)); derr != nil {
-			err = errors.Join(err, derr)
-		}
+		err = serve(ctx, d, st, hs, ln, served, n.Failed(), lead.StopWaiting)
 	} else {
 		err = stopStarting(ctx, d, st, hs, served, err)
 	}
-	// The server writes out the WAL after it stopped serving, also when it
-	// stops itself. After a stop that SIGTERM began, it also makes a
-	// checkpoint of the State Machine. A server that stops itself makes
-	// none, because its state can be wrong.
-	if cerr := store.close(err == nil); cerr != nil {
+	// Close of the HTTP server ends the requests in progress, and does not
+	// wait for their handlers. A handler that still runs ends when its
+	// request ends. The node waits for them before its stores close. The
+	// node writes out the WAL after the server stopped serving, also when
+	// the server stops itself. After a stop that SIGTERM began, it also makes
+	// a checkpoint. A server that stops itself makes none, because its state
+	// can be wrong.
+	if cerr := n.Close(context.WithoutCancel(ctx), err == nil); cerr != nil {
 		if err != nil {
 			return errors.Join(err, cerr)
 		}
@@ -119,8 +112,28 @@ func Run(ctx context.Context, d Deps) error {
 	return nil
 }
 
+// openNode opens the node of the settings of d on fsys, which records its
+// metrics in reg. With --in-memory, the node keeps its data in memory.
+// Otherwise, it keeps it in the data directory, which it makes when it does
+// not exist. The node stops the process through d.Halt after a failure. When
+// opening finds such a failure, openNode also stops the process. Any other
+// failure to open returns a *StartupError.
+func openNode(ctx context.Context, d Deps, fsys vfs.FS, reg *metrics.Registry) (*node.Node, error) {
+	n, err := node.Open(node.Options{
+		FS: fsys, Dir: d.Config.DataDir, InMemory: d.Config.InMemory,
+		Clock: d.Clock, Metrics: reg, Stop: d.Halt.Stop,
+	})
+	if err != nil {
+		if halt.Fatal(err) {
+			return nil, d.Halt.Stop(ctx, err)
+		}
+		return nil, &StartupError{err}
+	}
+	return n, nil
+}
+
 // faultStartupStall is the disk fault that makes the server wait before it
-// opens the storage, as a long replay of the WAL would.
+// opens the node, as a long replay of the WAL would.
 const faultStartupStall = "startup_stall"
 
 // stallStartup waits while the fault faultStartupStall is on.
@@ -187,7 +200,7 @@ func stopStarting(ctx context.Context, d Deps, st *state, hs *http.Server, serve
 // hs on ln until ctx ends. Then it stops serving. served receives the result
 // of Serve of hs. serve returns nil after a stop that SIGTERM began, and an
 // error when the server stops itself. failed receives the error of a stop
-// that the storage made. stopWaiting ends the waits of the commits for the
+// that the node made. stopWaiting ends the waits of the commits for the
 // Log Layer, and returns the contexts of the commits that waited.
 func serve(ctx context.Context, d Deps, st *state, hs *http.Server, ln net.Listener, served <-chan error, failed <-chan error, stopWaiting func() []context.Context) error {
 	// The server writes the line of server_started before it answers 200 on

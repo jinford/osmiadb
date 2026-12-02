@@ -26,8 +26,9 @@ import (
 // landed, to find the cut of a torn tail, and to find the committed frames.
 //
 // The trace also counts the operations of the checkpoints: the creates, the
-// writes, the syncs, and the renames of the files that only a checkpoint
-// writes (checkpointFiles), and the removes of the WAL segments. A process
+// writes, the syncs, and the renames of the manifests of the KV Store, whose
+// switch makes the state durable (checkpointFile), and the removes of the WAL
+// segments. A process
 // that kills itself writes a line of the kill first, which names the file of
 // the operation at whose start the kill lands.
 
@@ -43,21 +44,16 @@ const (
 	traceKillCheckpoint = "kill_in_checkpoint"
 )
 
-// checkpointFiles are the names of the files that only a checkpoint writes,
-// without .tmp: the checkpoint file of the State Machine, and the snapshot
-// file of the WAL.
-var checkpointFiles = []string{"checkpoint.meta", "snapshot"}
+// manifestSuffix ends the name of each manifest of the KV Store, without
+// .tmp.
+const manifestSuffix = ".manifest"
 
-// checkpointFile reports whether the file at path is one of checkpointFiles,
-// also under its name that ends in .tmp.
+// checkpointFile reports whether the file at path is a manifest of the KV
+// Store, also under its name that ends in .tmp. A checkpoint is a flush of
+// the KV Store, which switches the manifest. The other flushes and steps of
+// the KV Store switch it too, so the kills land also there.
 func checkpointFile(path string) bool {
-	name := strings.TrimSuffix(filepath.Base(path), ".tmp")
-	for _, f := range checkpointFiles {
-		if name == f {
-			return true
-		}
-	}
-	return false
+	return strings.HasSuffix(strings.TrimSuffix(filepath.Base(path), ".tmp"), manifestSuffix)
 }
 
 // traceLine is one line of a trace: an operation on a WAL segment that

@@ -145,7 +145,7 @@ func TestWaitClosesWhenTheMachineAppliesTheEntry(t *testing.T) {
 // and a channel of Wait waits. The channel closes, the Views and the View
 // fail, and the Close of the Machine succeeds.
 func TestViewsFailAfterTheMachineCloses(t *testing.T) {
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -183,67 +183,30 @@ func TestViewsFailAfterTheMachineCloses(t *testing.T) {
 	}
 }
 
-// TestViewsWaitForTheEntriesThatTheTableLayerHeld starts a Machine at LSN 2
-// on a Table / State layer that holds the writes of every entry of the
-// history. Until the Machine applied those entries again, the layer does not
-// hold the state at one LSN: View fails, and Wait does not close, also for
-// LSN 2. After the last entry, the Views give the last state.
-func TestViewsWaitForTheEntriesThatTheTableLayerHeld(t *testing.T) {
-	const start = 2
+// TestViewsStartAtTheLSNOfTheRoot opens a Machine on the directory of a
+// closed Machine. Its Views give the state at the LSN of the root at once, with
+// the leader time of the entry at that LSN.
+func TestViewsStartAtTheLSNOfTheRoot(t *testing.T) {
 	fsys := vfs.NewMem()
-	m := openLayers(t, fsys, smallSegments).start(t, statemachine.Start{})
-	applyAll(t, m, history...)
-	if err := m.Close(); err != nil {
+	first := openMachine(t, fsys, smallSegments)
+	applyAll(t, first, history[:4]...)
+	if err := first.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	lengths := map[uint64]uint64{}
-	for _, e := range history[:start] {
-		lengths = streamLengths(e, lengths)
-	}
-	l := openLayers(t, fsys, smallSegments)
-	for _, id := range l.streams.Streams() {
-		if err := l.streams.Truncate(id, lengths[id]); err != nil {
-			t.Fatalf("Truncate stream %d: %v", id, err)
-		}
-	}
-	m = l.start(t, statemachine.Start{LSN: start, LeaderTime: history[start-1].at})
+	m := openMachine(t, fsys, smallSegments)
 	views := m.Views()
-	waits := views.Wait(start)
-	for i := start; i < len(history); i++ {
-		if v, err := views.View(); err == nil {
-			closeView(t, v)
-			t.Fatalf("View at LSN %d returned a View at LSN %d, want an error", m.AppliedLSN(), v.LSN())
-		}
-		if isClosed(waits) {
-			t.Fatalf("at LSN %d, the channel of Wait(%d) is closed, want it open", m.AppliedLSN(), start)
-		}
-		if lsn, err := views.Applied(); lsn != 0 || err != nil {
-			t.Fatalf("Applied = %d, %v at LSN %d, want 0 and no error", lsn, err, m.AppliedLSN())
-		}
-		applyAll(t, m, history[i])
+	if !isClosed(views.Wait(4)) {
+		t.Error("after Open at LSN 4, the channel of Wait(4) is open, want it closed")
 	}
-	if !isClosed(waits) {
-		t.Fatalf("after the last entry, the channel of Wait(%d) is open, want it closed", start)
+	if lsn, err := views.Applied(); lsn != 4 || err != nil {
+		t.Errorf("Applied = %d, %v after Open, want 4 and no error", lsn, err)
+	}
+	if at := views.LeaderTime(); !at.Equal(history[3].at) {
+		t.Errorf("LeaderTime after Open = %v, want %v", at, history[3].at)
 	}
 	v := view(t, m)
 	defer closeView(t, v)
-	checkView(t, v, modelAt(len(history)), logentry.LSN(len(history)))
-}
-
-// TestViewsGiveTheStateOfARestoredSnapshot restores a snapshot at LSN 5 into
-// a Machine at LSN 1. The channel of Wait for an LSN in between closes, and
-// a View reads the state of the snapshot.
-func TestViewsGiveTheStateOfARestoredSnapshot(t *testing.T) {
-	s := snapshot(t, build(t, history[:5]...))
-	m := build(t, history[:1]...)
-	waits := m.Views().Wait(3)
-	restore(t, m, s)
-	if !isClosed(waits) {
-		t.Error("after the restore of the snapshot at LSN 5, the channel of Wait(3) is open, want it closed")
-	}
-	v := view(t, m)
-	defer closeView(t, v)
-	checkView(t, v, modelAt(5), 5)
+	checkView(t, v, modelAt(4), 4)
 }
 
 // TestViewsGiveWholeEntriesWhileTheMachineApplies applies entries on one
@@ -322,8 +285,7 @@ func checkWholeEntry(views *statemachine.Views, lsn, last logentry.LSN, keys int
 }
 
 // TestViewsGiveTheLeaderTimeOfThePublishedEntry checks that the leader time
-// of the Views follows the LSN that it publishes: after an entry, after a
-// restore, and at a start whose layers hold the writes of later entries.
+// of the Views follows the LSN that it publishes.
 func TestViewsGiveTheLeaderTimeOfThePublishedEntry(t *testing.T) {
 	m := newMachine(t)
 	if at := m.Views().LeaderTime(); !at.IsZero() {
@@ -332,35 +294,5 @@ func TestViewsGiveTheLeaderTimeOfThePublishedEntry(t *testing.T) {
 	applyAll(t, m, history[:4]...)
 	if at := m.Views().LeaderTime(); !at.Equal(history[3].at) {
 		t.Errorf("LeaderTime after LSN 4 = %v, want %v", at, history[3].at)
-	}
-	restore(t, m, snapshot(t, build(t, history[:7]...)))
-	if at := m.Views().LeaderTime(); !at.Equal(history[6].at) {
-		t.Errorf("LeaderTime after the restore of LSN 7 = %v, want %v", at, history[6].at)
-	}
-
-	const start = 2
-	fsys := vfs.NewMem()
-	held := openLayers(t, fsys, smallSegments).start(t, statemachine.Start{})
-	applyAll(t, held, history[:3]...)
-	if err := held.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	lengths := map[uint64]uint64{}
-	for _, e := range history[:start] {
-		lengths = streamLengths(e, lengths)
-	}
-	l := openLayers(t, fsys, smallSegments)
-	for _, id := range l.streams.Streams() {
-		if err := l.streams.Truncate(id, lengths[id]); err != nil {
-			t.Fatalf("Truncate stream %d: %v", id, err)
-		}
-	}
-	held = l.start(t, statemachine.Start{LSN: start, LeaderTime: history[start-1].at})
-	if at := held.Views().LeaderTime(); !at.IsZero() {
-		t.Errorf("LeaderTime while the Machine applies again the entries that the layer held = %v, want the zero time", at)
-	}
-	applyAll(t, held, history[start])
-	if at := held.Views().LeaderTime(); !at.Equal(history[start].at) {
-		t.Errorf("LeaderTime after the entries that the layer held = %v, want %v", at, history[start].at)
 	}
 }
