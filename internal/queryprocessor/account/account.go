@@ -9,16 +9,18 @@
 //
 // Each owner has its limits:
 //
-//	owner        quantity                      limit          error
-//	statement    working memory                MemoryMax      SIZE_LIMIT_EXCEEDED, limit=statement_memory
-//	transaction  writes                        WritesMax      TX_TOO_LARGE, limit=writes
-//	transaction  record of the reads           ReadRecordMax  TX_TOO_LARGE, limit=read_record
-//	transaction  time that it holds a snapshot given by its expired function
-//	request      cancellation                  —              the error of its context
+//	owner        quantity                       limit          error
+//	statement    working memory                 MemoryMax      SIZE_LIMIT_EXCEEDED, limit=statement_memory
+//	transaction  writes                         WritesMax      TX_TOO_LARGE, limit=writes
+//	transaction  record of the reads            ReadRecordMax  TX_TOO_LARGE, limit=read_record
+//	transaction  time that it holds a snapshot  expired        SNAPSHOT_EXPIRED
 //
-// The size of a request message and of the response of a batch are limits
-// on one message, which the server measures once. They are not in the
-// account.
+// The function expired, which Request.Transaction takes, decides the end of
+// the snapshot. The request has no limit of its own. The end of its context
+// cancels it, and each of its accounts then fails with the error of the
+// context. The size of a request message and of the response of a batch are
+// limits on one message, which the server measures once, so they are not in
+// the account.
 //
 // A structure that grows adds to the account and subtracts from it, and
 // holds no count of its own. The account counts encoded bytes, with one
