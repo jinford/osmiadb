@@ -4,9 +4,9 @@
 // entries, and on the state.
 //
 // Run and RunProcess run the load in the process, at the boundary between
-// the Log Layer and the State Machine: a leader appends encoded entries to a
-// loglayer.Log, and the Log Layer passes the committed entries to a
-// statemachine.Machine. The harness runs on any Log Layer that a LogLayer
+// the Journal and the State Machine: a leader appends encoded entries to a
+// journal.Log, and the Journal passes the committed entries to a
+// statemachine.Machine. The harness runs on any Journal that a LogLayer
 // opens.
 //
 // RunServer runs the load through the public entries of a server: batches of
@@ -56,17 +56,17 @@ import (
 	"math/rand/v2"
 	"strconv"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/stream"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Seed decides the load of a run and the plan of its faults. Two runs with
 // the same seed run the same operations. The order in which concurrent
-// workers reach the Log Layer is not part of the seed.
+// workers reach the Journal is not part of the seed.
 type Seed uint64
 
 // String returns the seed in decimal.
@@ -128,7 +128,7 @@ func FixedSeeds() []Seed { return append([]Seed(nil), fixedSeeds...) }
 // random source that the process seeds.
 func NewSeed() Seed { return Seed(rand.Uint64()) }
 
-// Commit is one committed entry, as the Log Layer passed it to a State
+// Commit is one committed entry, as the Journal passed it to a State
 // Machine.
 type Commit struct {
 	LSN  logentry.LSN

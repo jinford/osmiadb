@@ -27,7 +27,7 @@ package txn
 import (
 	"fmt"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )

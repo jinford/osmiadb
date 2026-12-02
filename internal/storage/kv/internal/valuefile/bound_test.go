@@ -4,7 +4,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // TestTheSizeOfAValueFileIsItsRecordsKeysAndOverheads writes value files of

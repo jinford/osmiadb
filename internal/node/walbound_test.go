@@ -10,11 +10,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // walBound is the time from the apply of the entry that deletes data to the

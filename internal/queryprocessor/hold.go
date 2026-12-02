@@ -1,6 +1,6 @@
 package queryprocessor
 
-import "github.com/osmiadb/osmia/internal/testport"
+import "github.com/osmiadb/osmia/internal/testkit/testport"
 
 // The disk faults of the hold point between the reads of a batch and the
 // check of its conflicts, as a batch whose reads are slow would wait there.

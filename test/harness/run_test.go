@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/mem"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/mem"
 	"github.com/osmiadb/osmia/test/harness"
 )
 
@@ -38,21 +38,21 @@ func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 }
 
 // entriesOf returns the data of every committed entry of l.
-func entriesOf(l loglayer.Log) ([][]byte, error) {
+func entriesOf(l journal.Log) ([][]byte, error) {
 	c := &collector{}
-	if err := logtest.RunTo(context.Background(), l, c, l.CommittedLSN()); err != nil {
+	if err := journaltest.RunTo(context.Background(), l, c, l.CommittedLSN()); err != nil {
 		return nil, err
 	}
 	return c.data, nil
 }
 
-// restartable is a Log Layer that keeps its entries across a restart. It
-// stands in for a Log Layer on a disk. On a restart, it loses its last lose
+// restartable is a Journal that keeps its entries across a restart. It
+// stands in for a Journal on a disk. On a restart, it loses its last lose
 // entries. It writes the file "log" in its data directory.
 func restartable(lose int) harness.LogLayer {
 	return harness.LogLayer{
 		Name: "restartable",
-		Open: func(disk vfs.FS, dir string) (loglayer.Log, error) {
+		Open: func(disk vfs.FS, dir string) (journal.Log, error) {
 			f, err := disk.Create(filepath.Join(dir, "log"))
 			if err != nil {
 				return nil, err
@@ -62,7 +62,7 @@ func restartable(lose int) harness.LogLayer {
 			}
 			return mem.New(), nil
 		},
-		Reopen: func(l loglayer.Log, _ vfs.FS, _ string) (loglayer.Log, error) {
+		Reopen: func(l journal.Log, _ vfs.FS, _ string) (journal.Log, error) {
 			entries, err := entriesOf(l)
 			if err != nil {
 				return nil, err
@@ -156,7 +156,7 @@ func TestRunReadsTheDataDirectoryAfterARestart(t *testing.T) {
 	}
 }
 
-// overCheckpointLog is a Log Layer that drops one entry more than each
+// overCheckpointLog is a Journal that drops one entry more than each
 // checkpoint holds.
 type overCheckpointLog struct {
 	*mem.Log
@@ -170,8 +170,8 @@ func (l overCheckpointLog) Checkpointed(lsn logentry.LSN) error {
 }
 
 // TestRunReplaysFromACheckpoint checks the replay from a checkpoint. On a
-// Log Layer that drops only the entries that the checkpoint holds, both
-// replays build the state of the run. On a Log Layer that drops one entry
+// Journal that drops only the entries that the checkpoint holds, both
+// replays build the state of the run. On a Journal that drops one entry
 // more, only the replay from the empty state does, and the replay check finds
 // a violation of TX-1 on the path of the checkpoint.
 func TestRunReplaysFromACheckpoint(t *testing.T) {
@@ -205,7 +205,7 @@ func TestRunReplaysFromACheckpoint(t *testing.T) {
 	t.Run("a log layer that drops one entry more", func(t *testing.T) {
 		ll := harness.LogLayer{
 			Name: "over-checkpoint",
-			Open: func(vfs.FS, string) (loglayer.Log, error) { return overCheckpointLog{mem.New()}, nil },
+			Open: func(vfs.FS, string) (journal.Log, error) { return overCheckpointLog{mem.New()}, nil },
 		}
 		res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
 		if err != nil {
@@ -273,19 +273,19 @@ func TestRunKeepsTheSeedTheHistoryAndTheDataDirectoryOfARunWithAViolation(t *tes
 	}
 }
 
-// stoppingLog is a Log Layer whose Run stops at once.
+// stoppingLog is a Journal whose Run stops at once.
 type stoppingLog struct {
 	*mem.Log
 }
 
 var errDiskFailed = errors.New("the disk failed")
 
-func (stoppingLog) Run(context.Context, loglayer.StateMachine) error { return errDiskFailed }
+func (stoppingLog) Run(context.Context, journal.StateMachine) error { return errDiskFailed }
 
 func TestRunReportsAStopThatNoFaultCauses(t *testing.T) {
 	ll := harness.LogLayer{
 		Name: "stopping",
-		Open: func(vfs.FS, string) (loglayer.Log, error) { return stoppingLog{mem.New()}, nil },
+		Open: func(vfs.FS, string) (journal.Log, error) { return stoppingLog{mem.New()}, nil },
 	}
 	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
 	if err != nil {
@@ -301,7 +301,7 @@ func TestRunReportsAStopThatNoFaultCauses(t *testing.T) {
 	}
 }
 
-// lateLog is a Log Layer that commits an entry only when a caller waits for
+// lateLog is a Journal that commits an entry only when a caller waits for
 // its commit, or at a restart. So an entry that no caller waits for stays
 // uncommitted, as an entry of the WAL stays uncommitted until its sync
 // returns.
@@ -344,12 +344,12 @@ func (l *lateLog) commit(lsn logentry.LSN) error {
 	return nil
 }
 
-// lateLayer is the Log Layer of a lateLog. A restart commits every entry
+// lateLayer is the Journal of a lateLog. A restart commits every entry
 // that waits, and keeps every committed entry.
 var lateLayer = harness.LogLayer{
 	Name: "late",
-	Open: func(vfs.FS, string) (loglayer.Log, error) { return &lateLog{Log: mem.New()}, nil },
-	Reopen: func(l loglayer.Log, _ vfs.FS, _ string) (loglayer.Log, error) {
+	Open: func(vfs.FS, string) (journal.Log, error) { return &lateLog{Log: mem.New()}, nil },
+	Reopen: func(l journal.Log, _ vfs.FS, _ string) (journal.Log, error) {
 		ll, ok := l.(*lateLog)
 		if !ok {
 			return nil, fmt.Errorf("the late log layer reopens a %T", l)
@@ -361,7 +361,7 @@ var lateLayer = harness.LogLayer{
 	},
 }
 
-// TestRunWaitsForTheEntriesThatNoWorkerWaitsFor runs the load on a Log Layer
+// TestRunWaitsForTheEntriesThatNoWorkerWaitsFor runs the load on a Journal
 // that commits an entry only when a caller waits for its commit, or at the
 // restart. In the load of the seed 452, the last operation of each worker
 // that appends does not wait for the commit. So no worker waits for the entry
@@ -388,7 +388,7 @@ func TestRunWaitsForTheEntriesThatNoWorkerWaitsFor(t *testing.T) {
 	}
 }
 
-// uncommittingLog is a Log Layer whose WaitCommitted fails.
+// uncommittingLog is a Journal whose WaitCommitted fails.
 type uncommittingLog struct {
 	*mem.Log
 }
@@ -398,7 +398,7 @@ func (uncommittingLog) WaitCommitted(context.Context, logentry.LSN) error { retu
 func TestRunReportsAStopWhenTheLastEntryIsNotCommitted(t *testing.T) {
 	ll := harness.LogLayer{
 		Name: "uncommitting",
-		Open: func(vfs.FS, string) (loglayer.Log, error) { return uncommittingLog{mem.New()}, nil },
+		Open: func(vfs.FS, string) (journal.Log, error) { return uncommittingLog{mem.New()}, nil },
 	}
 	res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
 	if err != nil {

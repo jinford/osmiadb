@@ -10,15 +10,15 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/config"
+	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
-	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
-	"github.com/osmiadb/osmia/internal/memlimit"
+	"github.com/osmiadb/osmia/internal/process/config"
+	"github.com/osmiadb/osmia/internal/process/halt"
+	"github.com/osmiadb/osmia/internal/process/memlimit"
 	"github.com/osmiadb/osmia/internal/server"
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // logOutput is where the server writes its log.

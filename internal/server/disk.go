@@ -4,10 +4,10 @@ import (
 	"context"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/halt"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/process/halt"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // faultStallLimit is the clock fault that makes the limit of a write or a

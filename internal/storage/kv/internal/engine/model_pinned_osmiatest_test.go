@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/engine"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/testworkers"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // TestTheEngineWithMovedMemtablesMatchesTheModelAfterAStop records lists on

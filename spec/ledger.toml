@@ -786,7 +786,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'table_row'
 hash = 'd5ad18a83160'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries']
 text = 'Storage | 段階 4。エントリを適用し、スナップショットを渡す | 永続する。失っても、エントリの列から作り直せる'
 
 [[item]]
@@ -802,7 +802,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'a3a684d8f558'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries']
 text = 'Storage は、Query Processor に、スナップショットを渡す。スナップショットは、1 つの `LSN` の時点の状態である。'
 
 [[item]]
@@ -818,7 +818,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '976d49b59af9'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites']
 text = 'Adjudicator は、Journal に、エントリを渡す。エントリは、mutation の列である。mutation は、絶対値の書き込みである（適用の冪等性）。'
 
 [[item]]
@@ -834,7 +834,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'paragraph'
 hash = '20719add0e08'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites']
 text = 'エントリは、SQL の文ではなく、文を実行した結果の書き込みを持つ。現在の時刻、乱数、採番の値、トランザクションの順序は、段階 2 までに決まり、エントリに入る。そのため、段階 4 は、同じエントリの列から、いつでも、どのノードでも、同じ状態を作る。'
 
 [[item]]
@@ -842,7 +842,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'paragraph'
 hash = '25cb6877cd62'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL']
 text = 'テーブルの行、Stream のイベント、カタログは、確定したエントリを `LSN` の順に適用した結果である。再起動、バックアップからの復元、新しいノードの追加は、どれも、ある `LSN` の時点の永続した状態に、その後のエントリを適用して、状態を作る。この永続した状態を、チェックポイントと呼ぶ。チェックポイントを置く元だけが違う。再起動ではローカルのディスク、復元ではバックアップ、新しいノードではリーダーである。'
 
 [[item]]
@@ -858,7 +858,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '96044ae892b2'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'Storage は、State Machine、KV Store、Stream Store からなる。State Machine が、エントリを適用する。KV Store と Stream Store が、状態を保つ。'
 
 [[item]]
@@ -986,7 +986,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '51a7efc44d5c'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'トランザクションは、リーダーがスナップショット（MVCC）に対して並行に実行する。コミットの検証（競合の条件）と `LSN` の採番だけを直列に行い、エントリを Journal へ渡す。State Machine は SQL を再実行せず、エントリの mutation を適用するだけにする。これにより、フォロワーが SQL の再実行で遅れるのを防ぎ、バージョンの異なるノードが混在しても、古い WAL を新しいバージョンで復元しても、状態が一致する。'
 
 [[item]]
@@ -1042,7 +1042,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '5758207e5d8c'
-test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenReportsCorruptedData']
+test = ['github.com/osmiadb/osmia/internal/journal/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/journal/wal.TestOpenReportsCorruptedData']
 text = '複数トランザクションの「Table 差分＋Stream イベント群＋決着・`SEEK` 操作＋冪等キー＋定義の変更」を束ね、CRC チェックサム付きで 1 回のシーケンシャル `write` と明示的 `fsync` で確定させ、グローバル `LSN` を採番する。非同期フラッシュによる永続性の欠損は許容しない。'
 
 [[item]]
@@ -1050,7 +1050,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'd871c6f7603c'
-test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments']
+test = ['github.com/osmiadb/osmia/internal/journal/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/journal/wal.TestCheckpointedRemovesSegments']
 text = '単一ノード構成： ローカル WAL セグメントに書き込み、オブジェクトストレージへ非同期で WAL をアーカイブする（バックアップと復元）。'
 
 [[item]]
@@ -1114,7 +1114,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'a531ac16f36b'
-test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments']
+test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/internal/journal/wal.TestCheckpointedRemovesSegments']
 text = '状態が永続した `LSN` を、チェックポイントの `LSN` として受け取る。それより後の、確定したエントリを、すべて保つ。それまでのエントリは、捨ててよい。状態の写しは、持たない。'
 
 [[item]]
@@ -1122,7 +1122,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '9a201581ab98'
-test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments']
+test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL', 'github.com/osmiadb/osmia/internal/journal/wal.TestCheckpointedRemovesSegments']
 text = '起動した State Machine には、その状態の `LSN` より後のエントリを、同じ順で渡す。その `LSN` より後のエントリを捨てていた場合は、データの破損として止まる。その状態は、チェックポイントが永続させたものを失っているためである。'
 
 [[item]]
@@ -1138,7 +1138,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'd40d6b3e7392'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash']
 text = 'Journal から確定済みエントリを `LSN` 順に受け取り、副作用なく完全に決定論的に、KV Store と Stream Store の 2 系統へ反映する。'
 
 [[item]]
@@ -1146,7 +1146,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '0c5f8c2095fd'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/node.TestCloseMakesACheckpoint', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewGivesTheCatalogVersionOfItsState']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/node.TestCloseMakesACheckpoint', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestAViewGivesTheCatalogVersionOfItsState']
 text = 'Storage の永続した状態の根は、KV Store のマニフェスト 1 つである（マニフェスト）。適用の記録は、エントリの `LSN`、コミット時刻、カタログの版（カタログ）を持つ。各 Stream の終わりの位置は、KV Store の状態である（`stream_end`）。KV Store のフラッシュが、チェックポイントである。'
 
 [[item]]
@@ -1154,7 +1154,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'd87cc2dc55a4'
-test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash', 'github.com/osmiadb/osmia/internal/node.TestTheRootRulesKeepEveryStoreAtOneLSNAfterEveryCrash']
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash', 'github.com/osmiadb/osmia/internal/node.TestTheRootRulesKeepEveryStoreAtOneLSNAfterEveryCrash']
 text = '起動した Storage では、すべての Store が、KV Store のマニフェストの適用の記録が表す `LSN` の状態にある。'
 
 [[item]]
@@ -1271,7 +1271,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'b218da512faf'
-test = ['github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/internal/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheSpanOfTheFirstValuesOfAPrimaryKeyHoldsTheRowsThatBeginWithThem']
+test = ['github.com/osmiadb/osmia/internal/format/keyspace/internal/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/format/keyspace/internal/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/format/keyspace/internal/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/format/keyspace/internal/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/queryprocessor/access.TestTheSpanOfTheFirstValuesOfAPrimaryKeyHoldsTheRowsThatBeginWithThem']
 text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
 
 [[item]]
@@ -1391,7 +1391,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '13b61ea829b9'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/format/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys']
 text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、キーの種類の表で、分類が `catalog` のものである。どれも、テナント ID の部分を持たない。'
 
 [[item]]
@@ -1487,7 +1487,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '81bd1ac26384'
-test = ['github.com/osmiadb/osmia/internal/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewGivesTheCatalogVersionOfItsState', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewGivesTheDataAndTheCatalogVersionOfOneEntry']
+test = ['github.com/osmiadb/osmia/internal/format/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestAViewGivesTheCatalogVersionOfItsState', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestAViewGivesTheDataAndTheCatalogVersionOfOneEntry']
 text = 'カタログの版は、カタログのキーの種類のキーを書いた、または消した、最後のエントリの `LSN` である。State Machine は、エントリが書いたキーの種類だけを見て、版を決める。適用の記録は、カタログの版を持ち、エントリと同じ書き込みで永続する。そのため、スナップショットは、データ、`LSN`、カタログの版を、1 つの状態から渡す。'
 
 [[item]]
@@ -1695,7 +1695,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '26fa252176b6'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries', 'github.com/osmiadb/osmia/internal/statemachine.TestViewsGiveWholeEntriesWhileTheMachineApplies']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestViewsGiveWholeEntriesWhileTheMachineApplies']
 text = 'トランザクションと `Query` のスナップショットは、KV Store のストレージのスナップショットである。リーダーは、スナップショットの `LSN` のエントリを適用した直後に、それを取る。'
 
 [[item]]
@@ -1719,7 +1719,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '995ddd27db5c'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'キーの範囲を消す操作は、ストレージの範囲の削除で、範囲を消す。範囲の削除は、その操作のエントリを State Machine が適用するときに行う。そのため、すべてのノードが、同じ位置で消す（不変条件の OP-3）。範囲を消す操作と、その操作のエントリは、`TRUNCATE` と `PURGE` と 領域の回収 にある。'
 
 [[item]]
@@ -1751,7 +1751,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '982168732138'
-test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/kv.TestDeleteRangeRemovesTheKeysFromLowerUpToUpper']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/kv.TestDeleteRangeRemovesTheKeysFromLowerUpToUpper']
 text = '範囲の削除は、それより後に書いたキーを消さない。後のエントリが書いたキーも、同じトランザクションの後の文が書いたキーも、消さない。'
 
 [[item]]
@@ -1921,7 +1921,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・チェックポイント統一']
 kind = 'paragraph'
 hash = '6fcb78ce0326'
-test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine']
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine']
 text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計・最後の照合の時刻・フォーマットの版と移行の進み具合のすべてを、「単一の `LSN = N` 時点の一貫したチェックポイント」として書き出せる設計にする。'
 
 [[item]]
@@ -1945,7 +1945,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'バックアップ・復旧・チェックポイント統一']
 kind = 'list_item'
 hash = '5924f0c9e61f'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestDigestCoversAllState', 'github.com/osmiadb/osmia/internal/statemachine.TestDigestDoesNotDependOnTheSegments']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestDigestCoversAllState', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestDigestDoesNotDependOnTheSegments']
 text = '状態の要約： チェックポイントが含むすべての状態から計算する値である。2 つの状態が同じであれば、同じ値になる。状態が違えば、違う値になる。検証ハーネスの照合と、高可用性構成のノードの照合（状態の照合）に使う。'
 
 [[item]]
@@ -2350,7 +2350,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
 kind = 'list_item'
 hash = '0f165d177948'
-text = '`internal/statemachine` から、`os`、`net`、`runtime`、`math/rand`、`math/rand/v2`、`crypto/rand` を参照することを禁止する（`depguard`）。'
+text = '`internal/storage/statemachine` から、`os`、`net`、`runtime`、`math/rand`、`math/rand/v2`、`crypto/rand` を参照することを禁止する（`depguard`）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2364,14 +2364,14 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
 kind = 'list_item'
 hash = '01b6a0d2753e'
-text = '`internal/statemachine` で、UUID の生成（`uuid.New*`）を禁止する（`forbidigo`）。生成はリーダーの前処理で行う。'
+text = '`internal/storage/statemachine` で、UUID の生成（`uuid.New*`）を禁止する（`forbidigo`）。生成はリーダーの前処理で行う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
 kind = 'list_item'
 hash = '816c8694370b'
-text = '`internal/statemachine` で、`map` の巡回順に依存する処理、goroutine の起動、`select` を禁止する。`map` を巡回するときは、キーを並べ替えてから巡回する。Go の `map` の巡回順と `select` の選択は実行ごとに変わり、`golangci-lint` の既存の検査では防げないため、自作の analyzer（`tools/detcheck`）で検査する。'
+text = '`internal/storage/statemachine` で、`map` の巡回順に依存する処理、goroutine の起動、`select` を禁止する。`map` を巡回するときは、キーを並べ替えてから巡回する。Go の `map` の巡回順と `select` の選択は実行ごとに変わり、`golangci-lint` の既存の検査では防げないため、自作の analyzer（`tools/detcheck`）で検査する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2490,7 +2490,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = 'fecbb5b6f515'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash', 'github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash', 'github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint']
 text = '1 つの根からのチェックポイントと復旧： KV Store のマニフェストが、永続した状態の唯一の根である。他の Store は、KV Store が名前を挙げるところまでのデータを持つ。'
 
 [[item]]
@@ -2506,7 +2506,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = 'af1d06faf3c6'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyRefusesAnEntryThatCannotFollowTheState']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestApplyRefusesAnEntryThatCannotFollowTheState']
 text = 'State Machine は、エントリのバッチに、そのエントリが追記した Stream の終わりの位置（`stream_end`）と、適用の記録（`LSN` とコミット時刻）を入れる。リーダーの時刻が戻らないことの検査は、適用の記録のコミット時刻から始める。'
 
 [[item]]
@@ -2514,7 +2514,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = '45aa90d86feb'
-test = ['github.com/osmiadb/osmia/internal/storage/stream.TestCutGoesBackToTheEnds', 'github.com/osmiadb/osmia/internal/storage/stream.TestCutRefusesStreamsThatLostData', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesARootThatIsNotValid']
+test = ['github.com/osmiadb/osmia/internal/storage/stream.TestCutGoesBackToTheEnds', 'github.com/osmiadb/osmia/internal/storage/stream.TestCutRefusesStreamsThatLostData', 'github.com/osmiadb/osmia/internal/storage/statemachine.TestOpenRefusesARootThatIsNotValid']
 text = '起動は、KV Store をマニフェストの状態で開き、各 Stream を、KV Store が示す終わりの位置まで切り戻す。KV Store が示さない Stream は、消す。Stream が、終わりの位置より少ないイベントしか持たない場合は、データの破損として止まる。その後、Journal から、適用の記録の `LSN` より後のエントリを受け取る。'
 
 [[item]]
@@ -2522,7 +2522,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
 hash = 'bff17606eb98'
-test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedWriteFailures', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary', 'github.com/osmiadb/osmia/test/conformance.TestTheServerMakesACheckpointAfterASetAmountOfWAL']
+test = ['github.com/osmiadb/osmia/internal/journal/wal.TestCheckpointedRemovesSegments', 'github.com/osmiadb/osmia/internal/journal/wal.TestCheckpointedWriteFailures', 'github.com/osmiadb/osmia/internal/journal/wal.TestRecoversFromACrashAtEveryBoundary', 'github.com/osmiadb/osmia/test/conformance.TestTheServerMakesACheckpointAfterASetAmountOfWAL']
 text = 'ノードは、KV Store のフラッシュが終わった後に、その `LSN` を Journal に渡す。WAL は、その `LSN` 以下のエントリだけを持つセグメントを、古いものから 1 つずつ消し、そのたびにディレクトリを `fsync` する。そのため、クラッシュの後のセグメントは、ある `LSN` から抜けずに並ぶ。'
 
 [[item]]
@@ -4903,7 +4903,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合']
 kind = 'list_item'
 hash = '6371a84290bf'
-test = ['github.com/osmiadb/osmia/test/conformance.TestStopExitsWith4WhenTheLineOfTheStopBlocks', 'github.com/osmiadb/osmia/internal/halt.TestStopExitsWith4WithoutTheLine']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopExitsWith4WhenTheLineOfTheStopBlocks', 'github.com/osmiadb/osmia/internal/process/halt.TestStopExitsWith4WithoutTheLine']
 text = 'その行を書くのを待つのは、5 秒までである。5 秒たっても書き終わらない場合と、書くのに失敗した場合は、その行なしで、終了コード `4` で止まる。理由：止めることはデータを守り、行は運用者を助けるだけである。そのため、ログの出力先が止まっても、プロセスは止まる。運用者は、行を失ったことを、終了コードで知る。'
 
 [[item]]
@@ -5071,7 +5071,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '983cd77659a3'
-test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/osmiadb/osmia/test/harness.TestStopCheckDoesNotStopOnATornTail']
+test = ['github.com/osmiadb/osmia/internal/journal/wal.TestOpenCutsATornTail', 'github.com/osmiadb/osmia/test/harness.TestStopCheckDoesNotStopOnATornTail']
 text = 'クラッシュで書きかけになった WAL の末尾は、確定していないデータであり、破損として扱わない。'
 
 [[item]]
@@ -5079,7 +5079,7 @@ file = 'docs/design/errors-and-logs.ja.md'
 section = ['エラーとログ', 'プロセスを止める場合', '止まり続けるときの復旧']
 kind = 'list_item'
 hash = '8de854c87259'
-test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenReportsCorruptedData', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenCutsATornTail', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnAChangedBitOfACommittedFrame']
+test = ['github.com/osmiadb/osmia/internal/journal/wal.TestOpenReportsCorruptedData', 'github.com/osmiadb/osmia/internal/journal/wal.TestOpenCutsATornTail', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnAChangedBitOfACommittedFrame']
 text = 'WAL の最後のフレームが、クラッシュでは説明できない形で壊れている場合は、破損として扱う。クラッシュで説明できる形とは、ファイルがフレームの途中で終わっている場合、ある位置からファイルの終わりまでが 0 の場合、フレームの中に 0 だけのセクタがある場合である。理由：確定したデータを、黙って捨てないためである。'
 
 [[item]]
@@ -11028,7 +11028,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'メモリの上限']
 kind = 'list_item'
 hash = 'c3737ab0fa47'
-test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsable']
+test = ['github.com/osmiadb/osmia/internal/process/memlimit.TestUsable']
 text = '使えるメモリは、プロセスの cgroup と、その親の cgroup のメモリの上限のうち、最も小さいものである。cgroup の版 2 と、版 1 のメモリのコントローラを読む。どの cgroup にも上限がない場合と、ホストのメモリの方が小さい場合は、ホストのメモリとする。'
 
 [[item]]
@@ -11066,7 +11066,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'メモリの上限']
 kind = 'list_item'
 hash = 'f636e3b07f91'
-test = ['github.com/osmiadb/osmia/internal/memlimit.TestUsableFailsOnAFileThatItCannotRead']
+test = ['github.com/osmiadb/osmia/internal/process/memlimit.TestUsableFailsOnAFileThatItCannotRead']
 text = 'cgroup やホストのメモリを読めない場合は、起動しない（`startup_failed`）。終了コードは `3` である（終了コード）。'
 
 [[item]]
@@ -11581,7 +11581,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'f070e90d7498'
-test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn', 'github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/internal/vfs.TestWatchDoesNotReportACallThatReturnsWithinTheLimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn', 'github.com/osmiadb/osmia/internal/environment/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/internal/environment/vfs.TestWatchDoesNotReportACallThatReturnsWithinTheLimit']
 text = '書き込みと `fsync` が、60 秒たっても返らない場合も、プロセスを止める。止まったディスクでは、エラーが返らず、コミットが終わらないまま待つためである。`fsync` の失敗と同じく、データが永続化したかを知れないので、動き続けない。止まれば、プロセスを管理する仕組みが再起動でき、高可用性構成では他のノードがリーダーになれる。'
 
 [[item]]
@@ -11589,7 +11589,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'b7309b2d51bb'
-test = ['github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit']
+test = ['github.com/osmiadb/osmia/internal/environment/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit']
 text = '60 秒は、固定の値で、設定はない。Linux のブロック層は、ディスクへの 1 回の命令を、既定で 30 秒で時間切れにする。60 秒は、その時間切れを 1 回やり直しても返らない長さである。遅いが正常なディスクで、再起動を起こさないためである。'
 
 [[item]]
@@ -11597,7 +11597,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = '00a800961ff4'
-test = ['github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn']
+test = ['github.com/osmiadb/osmia/internal/environment/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn']
 text = '時間は、VFS で測る（テストでの差し替えと検査基盤）。WAL、Stream Store、KV Store のすべてのファイルに、同じ規則が当たる。'
 
 [[item]]
@@ -11613,7 +11613,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
 hash = 'c7aaf0578c1d'
-test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreMatchesTheModelAfterAStop']
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/journal/wal.TestRecoversFromACrashAtEveryBoundary', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreMatchesTheModelAfterAStop']
 text = 'DB が書くファイル（WAL、Stream のセグメント、ストレージエンジンのファイル）は、ファイルシステムが同じディレクトリの中の名前の変更を行った順に残すことに頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
 
 [[item]]
@@ -12315,7 +12315,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = '152bcf9f49a0'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState']
 text = 'フォーマットを変えるリリース自体を減らすため、WAL・チェックポイント・KV の符号化は、後から項目を足しても古いバイナリが読み飛ばせる前方互換な形式とする。項目追加程度の変更ではフォーマットの切り替えも finalize も要らない。'
 
 [[item]]
@@ -12323,7 +12323,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
 hash = 'cade8f79fafa'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnCorruptedData']
+test = ['github.com/osmiadb/osmia/internal/storage/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState', 'github.com/osmiadb/osmia/test/harness.TestStopCheckOnCorruptedData']
 text = '古いバイナリが読み飛ばしてよいのは、State Machine が書く状態を変えない項目だけである。状態を変える項目（新しい種類の効果など）を足すことは、フォーマットを変えることであり、finalize するまで書かない。同じ WAL から、バイナリの版によって違う状態ができるのを防ぐためである（不変条件の OP-3）。'
 
 [[item]]
@@ -15932,7 +15932,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '1aba8dee4ce0'
-test = ['github.com/osmiadb/osmia/internal/keyspace.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/keyspace.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenNeedsAClockAndGroups']
+test = ['github.com/osmiadb/osmia/internal/format/keyspace.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/format/keyspace.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenNeedsAClockAndGroups']
 text = '持ち主は、開くときに、時計と、キーのまとまりを返す関数を渡す。関数は、キーを受け取り、そのキーのまとまりを表す先頭の部分の長さを返す。同じキーには、いつも同じ長さを返す。KV Store では、まとまりは、キーの種類のタグと、それに続く最初の部分である（キーの種類）。'
 
 [[item]]
@@ -18396,7 +18396,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '01282996e446'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv.TestAFailureAtEachPlaceBreaksTheStore', 'github.com/osmiadb/osmia/internal/leakcheck.TestNoEntryAllowsAGoroutineOfTheStore']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv.TestAFailureAtEachPlaceBreaksTheStore', 'github.com/osmiadb/osmia/internal/testkit/leakcheck.TestNoEntryAllowsAGoroutineOfTheStore']
 text = '失敗の後に、ストレージエンジンのために動き続ける goroutine はない。'
 
 [[item]]

@@ -4,9 +4,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // The scenes that the harness counts. A scene is a situation that the harness

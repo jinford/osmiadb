@@ -13,16 +13,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // The faults that a run of the faults injects. Each fault has variants that
 // inject it into a child process, which runs the load at the boundary
-// between the Log Layer and the State Machine, and variants that inject it
+// between the Journal and the State Machine, and variants that inject it
 // into a server process, which serves the batches of the load through the
 // public entries (faultVariants).
 const (
@@ -104,7 +104,7 @@ func serverFaultRun(plan func(s Seed) []serverLife) func(context.Context, string
 }
 
 // clockRun runs the jumps of the clock under the leader clock of a run of
-// the load in the process, on the Log Layer in memory.
+// the load in the process, on the Journal in memory.
 func clockRun(ctx context.Context, root string, s Seed, _ []string) (*Result, int, error) {
 	faults := newClockFaults(s)
 	res, err := Run(ctx, Config{Seed: s, LogLayer: Mem, Root: root, Faults: faults})
@@ -116,7 +116,7 @@ func clockRun(ctx context.Context, root string, s Seed, _ []string) (*Result, in
 
 // faultVariants returns the variants of the fault that this build can
 // inject. Each fault has variants in child processes, with the load at the
-// boundary between the Log Layer and the State Machine, which writes events
+// boundary between the Journal and the State Machine, which writes events
 // too, and variants on a server, with the load of batches through the
 // public entries.
 func faultVariants(fault string) []faultVariant {

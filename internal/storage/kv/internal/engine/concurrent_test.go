@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
-	"github.com/osmiadb/osmia/internal/testworkers"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // The concurrent test writes versions of one state. The batch of the version

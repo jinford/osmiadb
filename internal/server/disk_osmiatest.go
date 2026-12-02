@@ -3,8 +3,8 @@
 package server
 
 import (
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // faultStall is the disk fault that makes each sync on the disk block while

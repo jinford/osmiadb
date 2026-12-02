@@ -10,8 +10,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 )
 
 // A run on a server runs the load of batches and queries of a seed through
@@ -41,7 +41,7 @@ import (
 // the batches again, one at a time, to a new server, and CheckSerial and
 // CheckSerialState check it.
 
-// ServerLogLayer is the name of the Log Layer of a run on a server: the WAL
+// ServerLogLayer is the name of the Journal of a run on a server: the WAL
 // in the data directory of the server.
 const ServerLogLayer = "server"
 

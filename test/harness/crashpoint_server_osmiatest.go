@@ -15,12 +15,12 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/statemachine"
-	"github.com/osmiadb/osmia/internal/testworkers"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // A crash point run on a server records a fixed scenario of batches on a
@@ -39,7 +39,7 @@ import (
 // against the state that the start built, the committed state (TX-5), the
 // keys of the dropped tables in that state, and the leader times.
 
-// crashServerLogLayer is the name of the Log Layer of a crash point run on a
+// crashServerLogLayer is the name of the Journal of a crash point run on a
 // server.
 const crashServerLogLayer = "server-recording"
 
@@ -399,7 +399,7 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 		return stopped("the WAL did not open after the crash: %v", err)
 	}
 	defer func() {
-		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
+		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
 			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
 		}
 	}()

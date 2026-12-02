@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // The lists of the model test come from fixed seeds and have fixed sizes, so

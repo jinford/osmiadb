@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/osmiadb/osmia/internal/halt"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/process/halt"
 )
 
 // stoppingLog is a Journal that passes each call to another Journal, and
@@ -20,14 +20,14 @@ import (
 // process does not return while the process ends. So no caller sees the
 // error, and no caller can try the operation again.
 type stoppingLog struct {
-	log  loglayer.Log
+	log  journal.Log
 	stop func(ctx context.Context, err error) error
 }
 
 // StopOnFailure returns a Journal that passes each call to l, and calls stop
 // with each failure after which the owner stops. The call returns the error
 // of stop.
-func StopOnFailure(l loglayer.Log, stop func(ctx context.Context, err error) error) loglayer.Log {
+func StopOnFailure(l journal.Log, stop func(ctx context.Context, err error) error) journal.Log {
 	return &stoppingLog{log: l, stop: stop}
 }
 
@@ -54,10 +54,10 @@ func (l *stoppingLog) WaitCommitted(ctx context.Context, lsn logentry.LSN) error
 
 func (l *stoppingLog) CommittedLSN() logentry.LSN { return l.log.CommittedLSN() }
 
-func (l *stoppingLog) Run(ctx context.Context, sm loglayer.StateMachine) error {
+func (l *stoppingLog) Run(ctx context.Context, sm journal.StateMachine) error {
 	err := l.log.Run(ctx, sm)
 	switch {
-	case err == nil, errors.Is(err, loglayer.ErrClosed):
+	case err == nil, errors.Is(err, journal.ErrClosed):
 		return err
 	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
 		return err

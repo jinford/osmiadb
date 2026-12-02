@@ -16,7 +16,7 @@ import (
 	"testing"
 
 	"github.com/bufbuild/protocompile"
-	"github.com/osmiadb/osmia/internal/leakcheck"
+	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"

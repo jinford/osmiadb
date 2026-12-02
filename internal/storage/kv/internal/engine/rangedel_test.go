@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // delRange is the delete of the range from lower up to upper, or up to no

@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/config"
-	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/node"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/process/config"
+	"github.com/osmiadb/osmia/internal/process/halt"
 )
 
 // testHalter returns a Halter whose exit function records the codes instead

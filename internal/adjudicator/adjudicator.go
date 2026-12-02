@@ -30,14 +30,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/logentry"
 )
 
-// Journal is the Journal as the Adjudicator uses it. A loglayer.Log is one.
+// Journal is the Journal as the Adjudicator uses it. A journal.Log is one.
 type Journal interface {
 	// Append takes the entry with the bytes data, and returns its LSN. When
 	// it returns an error, the entry got no LSN, and never commits.

@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/keyspace"
 )
 
 func TestEachKeyBeginsWithTheTagOfItsKind(t *testing.T) {

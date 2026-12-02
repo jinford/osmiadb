@@ -8,8 +8,8 @@ import (
 	"testing/synctest"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // errClosed is the error of the journal of the tests after it closed.

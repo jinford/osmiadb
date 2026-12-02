@@ -5,16 +5,16 @@ package queryprocessor
 import (
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // TestASnapshotStaysInTheMemoryOfTheLeader runs a batch that only reads and
 // a query, each from its snapshot. While the query holds its snapshot, and
 // after both end, the State Machine has made no change and no sync of its
-// disk, and the leader has appended no entry to the Log Layer. The entries
-// of the Log Layer are what the other nodes get.
+// disk, and the leader has appended no entry to the Journal. The entries
+// of the Journal are what the other nodes get.
 func TestASnapshotStaysInTheMemoryOfTheLeader(t *testing.T) {
 	disk := vfs.NewRecording(vfs.NewMem())
 	e := openLife(t, disk)

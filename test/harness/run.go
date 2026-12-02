@@ -7,45 +7,45 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/mem"
-	"github.com/osmiadb/osmia/internal/statemachine"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/mem"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
-// LogLayer is a Log Layer that the harness runs on.
+// LogLayer is a Journal that the harness runs on.
 type LogLayer struct {
 	Name string
-	// Open opens a new Log Layer with no entries, which keeps its data in the
-	// directory dir of disk. A Log Layer that keeps nothing on a disk
+	// Open opens a new Journal with no entries, which keeps its data in the
+	// directory dir of disk. A Journal that keeps nothing on a disk
 	// ignores disk and dir.
-	Open func(disk vfs.FS, dir string) (loglayer.Log, error)
-	// Reopen closes l, and opens the Log Layer again on what l stored in dir
-	// of disk. It is nil for a Log Layer that keeps nothing across a
+	Open func(disk vfs.FS, dir string) (journal.Log, error)
+	// Reopen closes l, and opens the Journal again on what l stored in dir
+	// of disk. It is nil for a Journal that keeps nothing across a
 	// restart. Then the harness reads the committed entries from l itself.
-	Reopen func(l loglayer.Log, disk vfs.FS, dir string) (loglayer.Log, error)
+	Reopen func(l journal.Log, disk vfs.FS, dir string) (journal.Log, error)
 }
 
-// Mem is the Log Layer for --in-memory.
+// Mem is the Journal for --in-memory.
 var Mem = LogLayer{
 	Name: "mem",
-	Open: func(vfs.FS, string) (loglayer.Log, error) { return mem.New(), nil },
+	Open: func(vfs.FS, string) (journal.Log, error) { return mem.New(), nil },
 }
 
 // Faults injects faults into a run. The run calls it at each point where a
 // fault can happen. NoFaults injects none.
 type Faults interface {
-	// Disk returns the disk that the Log Layer of the run reads and writes.
+	// Disk returns the disk that the Journal of the run reads and writes.
 	// disk is the disk that holds the directory of the run.
 	Disk(disk vfs.FS) vfs.FS
 	// Clock returns the clock that the leader of the run reads. c is the
 	// clock that the seed moves.
 	Clock(c clock.Clock) clock.Clock
-	// BeforeReopen runs after the load, before the run opens the Log Layer
-	// again on its data directory dir of disk. It runs only on a Log Layer
+	// BeforeReopen runs after the load, before the run opens the Journal
+	// again on its data directory dir of disk. It runs only on a Journal
 	// with Reopen.
 	BeforeReopen(disk vfs.FS, dir string) error
 	// Stop returns the event that the table of the cases where the DB stops
@@ -102,7 +102,7 @@ type Result struct {
 	Kept string
 }
 
-// Run runs the load of cfg.Seed on the Log Layer of cfg, checks the record of
+// Run runs the load of cfg.Seed on the Journal of cfg, checks the record of
 // the run, and returns it. A run that finds a violation keeps its record and
 // its data directory in its directory under cfg.Root. Result.Kept names that
 // directory.
@@ -152,14 +152,14 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	if err != nil {
 		return fmt.Errorf("open the log layer: %w", err)
 	}
-	// open is the Log Layer that the run has open. A run that fails closes
+	// open is the Journal that the run has open. A run that fails closes
 	// it here.
 	open := l
 	defer func() {
 		if open == nil {
 			return
 		}
-		if cerr := open.Close(); cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
+		if cerr := open.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
 			err = errors.Join(err, fmt.Errorf("close the log layer: %w", cerr))
 		}
 	}()
@@ -174,7 +174,7 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		}
 	}()
 	live := &liveMachine{m: lm.Machine}
-	liveRun := logtest.Start(ctx, l, live)
+	liveRun := journaltest.Start(ctx, l, live)
 	rec := &recorder{}
 	ld := newLeader(l, cfg.Faults.Clock(newSeedClock(cfg.Seed)), rec)
 	workersErr := runWorkers(ctx, ld, newLoad(cfg.Seed))
@@ -188,9 +188,9 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 
 	var stops []error
 	// An operation whose worker does not wait for the commit ends while the
-	// Log Layer can still commit its entry. So the run waits for the commit
+	// Journal can still commit its entry. So the run waits for the commit
 	// of the last entry that Append took before it reads the committed LSN.
-	// Otherwise the Log Layer can commit an entry after the State Machine
+	// Otherwise the Journal can commit an entry after the State Machine
 	// of the run stopped.
 	var last logentry.LSN
 	for _, ev := range res.History {
@@ -204,7 +204,7 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 	var lag *Violation
 	target := l.CommittedLSN()
 	switch err := liveRun.WaitApplied(ctx, target); {
-	case errors.Is(err, logtest.ErrStopped):
+	case errors.Is(err, journaltest.ErrStopped):
 	case err != nil:
 		lag = &Violation{Check: CheckNameHistory, Invariant: "TX-1", Message: fmt.Sprintf("the log layer did not pass the committed entries up to LSN %d to the state machine of the run: %v", target, err)}
 	}
@@ -260,8 +260,8 @@ func run(ctx context.Context, cfg Config, dataDir string, res *Result) (err erro
 		}
 		cerr := open.Close()
 		open = nil
-		// A Log Layer that stopped by itself can be closed already.
-		if cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
+		// A Journal that stopped by itself can be closed already.
+		if cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
 			return fmt.Errorf("close the log layer: %w", cerr)
 		}
 	}
@@ -382,15 +382,15 @@ func (t *tap) Apply(lsn logentry.LSN, data []byte) error {
 // m, which has the empty state. The tap that it returns holds the commits,
 // and why m refused an entry. readBack returns an error when Run stops before
 // the last committed entry. Then the tap holds what Run passed.
-func readBack(ctx context.Context, l loglayer.Log, m *statemachine.Machine) (*tap, error) {
+func readBack(ctx context.Context, l journal.Log, m *statemachine.Machine) (*tap, error) {
 	t := &tap{m: m, applied: m.AppliedLSN()}
 	return t, runTap(ctx, l, t)
 }
 
 // runTap runs l on t until t has every committed entry. It returns an error
 // when Run stops before the last committed entry.
-func runTap(ctx context.Context, l loglayer.Log, t *tap) error {
-	r := logtest.Start(ctx, l, t)
+func runTap(ctx context.Context, l journal.Log, t *tap) error {
+	r := journaltest.Start(ctx, l, t)
 	target := l.CommittedLSN()
 	werr := r.WaitApplied(ctx, target)
 	if err := stopRun(r); err != nil {
@@ -409,9 +409,9 @@ func runTap(ctx context.Context, l loglayer.Log, t *tap) error {
 // checkpoint, and l passes it the entries after it. This is the path of every
 // start: a state at one LSN, and the entries after it. It returns an error
 // only when it cannot build the checkpoint, which is a defect in the
-// harness. The commits are in the order in which the Log Layer passed them
+// harness. The commits are in the order in which the Journal passed them
 // from the empty state.
-func replayFromCheckpoint(ctx context.Context, l loglayer.Log, commits []Commit) (_ Replay, err error) {
+func replayFromCheckpoint(ctx context.Context, l journal.Log, commits []Commit) (_ Replay, err error) {
 	replay := Replay{Path: PathCheckpoint}
 	disk := vfs.NewMem()
 	source, err := openMachine(disk, "state", nil)
@@ -459,7 +459,7 @@ func replayFromCheckpoint(ctx context.Context, l loglayer.Log, commits []Commit)
 
 // stopRun stops r. It returns the error of Run, or nil when Run ended because
 // its context ended.
-func stopRun(r *logtest.Run) error {
+func stopRun(r *journaltest.Run) error {
 	if err := r.Stop(); !errors.Is(err, context.Canceled) {
 		return err
 	}
@@ -467,7 +467,7 @@ func stopRun(r *logtest.Run) error {
 }
 
 // readViews reads each view that the Machine of the run holds, and closes
-// it. It runs after the Run of the Log Layer returned.
+// it. It runs after the Run of the Journal returned.
 func (s *liveMachine) readViews() ([]TableState, error) {
 	var out []TableState
 	var errs []error

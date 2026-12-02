@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // The files that keep a run, next to its data directory "data".
 const (
-	// fileRun holds the seed, the Log Layer, the states, the fault, the
+	// fileRun holds the seed, the Journal, the states, the fault, the
 	// stop, the scenes, and the violations.
 	fileRun = "run.json"
 	// fileHistory holds the history, one event on each line.

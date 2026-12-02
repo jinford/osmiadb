@@ -11,16 +11,16 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/halt"
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/logging"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/node"
-	"github.com/osmiadb/osmia/internal/statemachine"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/process/halt"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // ChildMain runs one life of a run in child processes, or a server process
@@ -123,7 +123,7 @@ func runLife(path string) error {
 		out, err = readLife(ctx, l, machines)
 	}
 	if err != nil {
-		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, loglayer.ErrClosed) {
+		if cerr := l.Close(); cerr != nil && !errors.Is(cerr, journal.ErrClosed) {
 			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
 		}
 		return err
@@ -288,7 +288,7 @@ var errCut = errors.New("the harness cuts the write of the entry in the middle, 
 // After the load, it waits until every entry that got an LSN is committed,
 // and the State Machine of the life applied it. Then it appends the foreign
 // entries and the entry of a torn tail.
-func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stateMachines, rec *recorder) (_ *lifeRecord, err error) {
+func loadLife(ctx context.Context, spec childSpec, l journal.Log, machines stateMachines, rec *recorder) (_ *lifeRecord, err error) {
 	lm, err := machines.open(ctx)
 	if err != nil {
 		return nil, err
@@ -303,7 +303,7 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stat
 		}
 	}()
 	live := &liveMachine{m: lm.Machine, every: spec.Checkpoint, hold: true}
-	liveRun := logtest.Start(ctx, l, live)
+	liveRun := journaltest.Start(ctx, l, live)
 	ld := newLeader(l, newSeedClock(spec.Seed), rec)
 	plan := newLoad(spec.Seed)
 	if err := runWorkers(ctx, ld, plan); err != nil {
@@ -420,7 +420,7 @@ func fileSizes(dir string) (map[string]int64, error) {
 // server does when it starts: the State Machine opens its layers at their
 // last checkpoint, and l passes it the entries after the checkpoint. A
 // refused entry stops the process, because the Run of l then fails.
-func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (*lifeRecord, error) {
+func readLife(ctx context.Context, l journal.Log, machines stateMachines) (*lifeRecord, error) {
 	r, state, layers, err := replayLife(ctx, l, stateMachines{h: machines.h})
 	if err != nil {
 		return nil, err
@@ -441,7 +441,7 @@ func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (*lif
 
 // replayLife opens a State Machine of machines, runs l on it up to the last
 // committed entry, and returns what it applied, its state, and its layers.
-func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ *restart, _ State, _ Model, err error) {
+func replayLife(ctx context.Context, l journal.Log, machines stateMachines) (_ *restart, _ State, _ Model, err error) {
 	m, err := machines.open(ctx)
 	if err != nil {
 		return nil, State{}, Model{}, err
@@ -465,7 +465,7 @@ func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ 
 	}
 	target := l.CommittedLSN()
 	if m.AppliedLSN() < target {
-		run := logtest.Start(ctx, l, r)
+		run := journaltest.Start(ctx, l, r)
 		werr := run.WaitApplied(ctx, target)
 		if err := stopRun(run); err != nil {
 			return nil, State{}, Model{}, fmt.Errorf("the replay of the data directory stopped: %w", err)

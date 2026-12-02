@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/engine"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // The model test gives the lists of kvtest to the engine through store, an

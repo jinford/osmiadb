@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/leakcheck"
+	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 )
 
 // helperArg is the first argument that makes the test binary run as a command

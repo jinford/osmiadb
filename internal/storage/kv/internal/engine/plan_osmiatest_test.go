@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles makes the

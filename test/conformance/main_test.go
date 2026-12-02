@@ -25,7 +25,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/leakcheck"
+	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 )
 
 // osmiaPackage is the import path of the osmia command.

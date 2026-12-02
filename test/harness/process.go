@@ -36,7 +36,7 @@ import (
 //		os.Exit(m.Run())
 //	}
 
-// ProcessLogLayer is the name of the Log Layer of a run in child processes.
+// ProcessLogLayer is the name of the Journal of a run in child processes.
 const ProcessLogLayer = "wal"
 
 // Life is one life of the DB in a run in child processes.

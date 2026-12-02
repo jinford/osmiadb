@@ -71,16 +71,16 @@ func (p *Processor) Drain(ctx context.Context) error {
 	}
 }
 
-// StopWaiting ends the wait of each commit for the Log Layer. A commit whose
-// entry the Log Layer has not committed returns COMMIT_RESULT_UNKNOWN at
-// once, because the Log Layer took the entry and can still commit it. A
+// StopWaiting ends the wait of each commit for the Journal. A commit whose
+// entry the Journal has not committed returns COMMIT_RESULT_UNKNOWN at
+// once, because the Journal took the entry and can still commit it. A
 // commit whose entry is committed returns nil at once, without waiting for
 // the State Machine to apply the entry. The commits that hand their entries
-// to the Log Layer after StopWaiting do not wait either.
+// to the Journal after StopWaiting do not wait either.
 //
 // StopWaiting returns the contexts of the commits that wait for the Log
 // Layer or for the State Machine when it is called: the commits that hand
-// their entries to the Log Layer, and the commits whose entries it took.
+// their entries to the Journal, and the commits whose entries it took.
 // Each context is the one that the caller gave to ExecuteTx. The server
 // calls StopWaiting when the limit of the wait after SIGTERM passes, and
 // answers these commits before it closes their connections.

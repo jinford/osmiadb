@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/format/logentry"
 )
 
 // CheckHistory checks TX-1 and TX-2 at the unit of an entry. ops is the
@@ -170,7 +170,7 @@ const (
 	// empty state.
 	PathEmpty = "replay from the empty state"
 	// PathCheckpoint is the path of a start from a checkpoint: a State
-	// Machine opens its layers at their checkpoint, and the Log Layer passes
+	// Machine opens its layers at their checkpoint, and the Journal passes
 	// the committed entries after it.
 	PathCheckpoint = "start from the checkpoint"
 )

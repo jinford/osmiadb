@@ -13,10 +13,10 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/config"
+	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/process/config"
 )
 
 // pipeListener is a listener whose connections are pipes in memory. A

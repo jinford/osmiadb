@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/statemachine"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // walOptions makes segments small, so that the entries fill many segments,
@@ -28,7 +28,7 @@ func openWAL(t testing.TB, disk vfs.FS) *wal.Log {
 }
 
 // closeWAL closes l, and fails the test on an error.
-func closeWAL(t testing.TB, l loglayer.Log) {
+func closeWAL(t testing.TB, l journal.Log) {
 	t.Helper()
 	if err := l.Close(); err != nil {
 		t.Fatalf("Close the WAL: %v", err)
@@ -60,7 +60,7 @@ func walSegments(t testing.TB, disk vfs.FS) []logentry.LSN {
 
 // checkpoint makes a checkpoint of m, and passes its LSN to l, as a node
 // does.
-func checkpoint(t testing.TB, l loglayer.Log, m *statemachine.Machine) {
+func checkpoint(t testing.TB, l journal.Log, m *statemachine.Machine) {
 	t.Helper()
 	if err := m.Checkpoint(); err != nil {
 		t.Fatalf("Checkpoint: %v", err)
@@ -140,7 +140,7 @@ func TestRecoversFromTheCheckpointAndTheWAL(t *testing.T) {
 			}
 			err := tryRunTo(t.Context(), l, m, last)
 			if !c.recovers {
-				if !errors.Is(err, loglayer.ErrDataCorrupted) {
+				if !errors.Is(err, journal.ErrDataCorrupted) {
 					t.Errorf("Run = %v, want an error of corrupted data", err)
 				}
 				return

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
 )
 
 // Recording is a run of a list of operations on a vfs.Recording, with what

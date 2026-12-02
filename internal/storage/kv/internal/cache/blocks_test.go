@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/testworkers"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // fileNames are the names of a few files of the tests.

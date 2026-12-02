@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
 
 // faultMerges are the states of the tests of the failures of the merges, and

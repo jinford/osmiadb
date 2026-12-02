@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/leakcheck"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
+	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 )
 
 func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }

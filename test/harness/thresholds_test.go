@@ -6,22 +6,22 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 	"github.com/osmiadb/osmia/test/harness"
 )
 
-// walLayer is the WAL Log Layer, in the directory wal of the data directory.
+// walLayer is the WAL Journal, in the directory wal of the data directory.
 // It opens the WAL with the zero Options, so the WAL takes the segment size
 // of the build.
 var walLayer = harness.LogLayer{
 	Name: "wal",
-	Open: func(disk vfs.FS, dir string) (loglayer.Log, error) {
+	Open: func(disk vfs.FS, dir string) (journal.Log, error) {
 		return wal.Open(disk, filepath.Join(dir, "wal"), wal.Options{})
 	},
-	Reopen: func(l loglayer.Log, disk vfs.FS, dir string) (loglayer.Log, error) {
+	Reopen: func(l journal.Log, disk vfs.FS, dir string) (journal.Log, error) {
 		if err := l.Close(); err != nil {
 			return nil, err
 		}

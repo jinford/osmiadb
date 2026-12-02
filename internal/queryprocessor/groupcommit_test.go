@@ -6,12 +6,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/vfs"
+	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
 
 // gatedFS is an FS whose file syncs wait while its gate is shut. It counts
@@ -148,7 +148,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		run := logtest.Start(t.Context(), log, m)
+		run := journaltest.Start(t.Context(), log, m)
 		defer func() {
 			if err := log.Close(); err != nil {
 				t.Errorf("close the log layer: %v", err)
