@@ -58,6 +58,19 @@ linters:
         - pattern: ^debug\.SetMemoryLimit$
           pkg: ^runtime/debug$
           msg: the memory limit is a state of the whole process; take the memory budget from the options
+        # The server returns only the errors of the generated list, and
+        # writes a log line of info or higher only with a generated event.
+        # The exclusions below allow these calls only in the packages that
+        # take an error or an event of the list, and in the tests.
+        - pattern: ^connect\.NewError$
+          pkg: ^connectrpc\.com/connect/v2$
+          msg: build an error of the server with dberr.New, which takes an error of the generated list
+        - pattern: ^slog\.(NewRecord|(Logger\.)?(Info|Warn|Error|Log|LogAttrs)(Context)?)$
+          pkg: ^log/slog$
+          msg: write a log line with internal/logging, which takes a generated event
+        - pattern: ^log\.(Logger\.)?(Print|Fatal|Panic).*$
+          pkg: ^log$
+          msg: write a log line with internal/logging, which takes a generated event
   exclusions:
     rules:
       - path-except: internal/(statemachine|logentry)/
@@ -75,6 +88,23 @@ linters:
         linters:
           - forbidigo
         text: the memory limit is a state of the whole process
+      # The package of errors builds the error of the server from an error
+      # of the generated list.
+      - path: ^internal/dberr/
+        linters:
+          - forbidigo
+        text: build an error of the server with dberr\.New
+      # The package of logs writes the line of a generated event.
+      - path: ^internal/logging/
+        linters:
+          - forbidigo
+        text: write a log line with internal/logging
+      # A test builds an error and a log line of its own, to give them to
+      # the code that reads them.
+      - path: (_test\.go|^test/|^tools/)
+        linters:
+          - forbidigo
+        text: (build an error of the server with dberr\.New|write a log line with internal/logging)
       # The clock of the operating system is the one place that reads it.
       - path: internal/environment/clock/clock\.go
         linters:
