@@ -120,7 +120,9 @@ func idsOfSize(t *testing.T, prefix string, n int, size func(id string) int) []s
 // have one byte more fails with TX_TOO_LARGE and limit=writes. Each write of
 // a row counts the bytes of its key and of its value, and each delete of a
 // row counts the bytes of its key. Each batch deletes rows of some KiB, and
-// inserts rows up to its size.
+// inserts rows up to its size. The rows that TRUNCATE TABLE removes count
+// nothing: a batch that removes more than 64 MiB of rows with it, and then
+// writes exactly 64 MiB, commits.
 func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -168,6 +170,20 @@ func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 				if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1", "limit": "writes"}) {
 					t.Fatalf("a batch whose writes have %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and limit=writes at the step 1", maxTxWriteBytes+1, got)
 				}
+			}
+			// The table holds the rows of the batch at the limit, 64 MiB, and
+			// the rows of e. The count of the writes does not depend on where
+			// the server keeps its data, so one configuration checks it.
+			if c.configuration != configInMemory {
+				return
+			}
+			ids := idsOfSize(t, "2", maxTxWriteBytes, func(id string) int {
+				_, all := rowBytes(t, tab, id)
+				return all
+			})
+			got, res := cl.executeTxResponse(t, sqlBatch("TRUNCATE TABLE wide", insertWide(ids)))
+			if got.code != 0 || res.GetResults()[1].GetCount() != uint64(len(ids)) {
+				t.Fatalf("a batch that truncates the table, and writes %d bytes, = %v, want the count %d", maxTxWriteBytes, got, len(ids))
 			}
 		},
 	})

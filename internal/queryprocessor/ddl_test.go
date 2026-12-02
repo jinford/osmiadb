@@ -147,6 +147,39 @@ func TestTheEntryOfADropDeletesTheRangesOfTheTable(t *testing.T) {
 	}
 }
 
+// The entry of TRUNCATE TABLE deletes the ranges of the rows, the index
+// entries, and the unique entries of the table, and keeps the counters of
+// its AUTO_INCREMENT columns and its definition. A row that the same batch
+// writes after the TRUNCATE stays.
+func TestTheEntryOfATruncateDeletesTheRowsAndKeepsTheCounters(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL), (2, 'b', TRUE)"))
+	tbl := definitionIn(t, lastState(t, e), "t")
+	batch(t, l, step("TRUNCATE TABLE t"), step("INSERT INTO t VALUES (3, 'c', NULL)"))
+
+	spans := access.TableSpans(tbl.ID)
+	key, value, err := access.Table{Def: tbl}.EncodeRow(row(i64(3), str("c"), types.Null()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []logentry.Mutation
+	for _, s := range spans[:3] {
+		want = append(want, logentry.TableDeleteRange{Lower: s.Start, Upper: s.End})
+	}
+	want = append(want, logentry.TablePut{Key: key, Value: value})
+	if got := lastEntry(t, e).Mutations; !reflect.DeepEqual(got, want) {
+		t.Errorf("the entry of TRUNCATE TABLE and INSERT has the mutations %v, want %v", got, want)
+	}
+	state := lastState(t, e)
+	if got := keysIn(t, state, spans[0].Start, spans[0].End); !reflect.DeepEqual(got, []string{string(key)}) {
+		t.Errorf("the table has the rows %x after the batch, want only the row 3", got)
+	}
+	if got := definitionIn(t, state, "t"); got.ID != tbl.ID {
+		t.Errorf("the table t has the ID %d after TRUNCATE TABLE, want %d", got.ID, tbl.ID)
+	}
+}
+
 // A batch that creates a table, writes rows of it, and drops it writes no
 // row in its entry: the delete of the ranges removes the earlier writes of
 // the batch. The ID of the table is not given again.

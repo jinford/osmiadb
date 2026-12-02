@@ -155,6 +155,8 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value)
 		return r.update(p)
 	case *plan.Delete:
 		return r.delete(p)
+	case *plan.TruncateTable:
+		return r.truncateTable(p), nil
 	case *plan.CreateTable:
 		return r.createTable(p)
 	case *plan.DropTable:

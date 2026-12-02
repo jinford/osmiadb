@@ -107,6 +107,17 @@ func (r *run) delete(p *plan.Delete) (Result, error) {
 	return Result{Count: uint64(len(removed)), HasCount: true}, nil
 }
 
+// truncateTable runs the plan p of a TRUNCATE TABLE. It removes the rows of
+// the table as ranges of keys, so it reads no row, and holds none. The rows
+// that the transaction writes after it stay. The statement has no count.
+func (r *run) truncateTable(p *plan.TruncateTable) Result {
+	t := p.Table.Table
+	r.tx.UseTable(t.Def.ID)
+	access.TruncateTable(r.tx, t.Def.ID)
+	access.Wrote(r.tx, t)
+	return Result{}
+}
+
 // createTable runs the plan p of a CREATE TABLE. The table gets an object ID
 // that the instance never gave, which is not a read of the transaction, so
 // two transactions that create tables of other names at the same time do

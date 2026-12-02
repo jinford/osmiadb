@@ -77,8 +77,9 @@ func TestAssertChecksTheCountOfItsStatement(t *testing.T) {
 	})
 }
 
-// assert on a statement that has no count, such as DDL, is an invalid
-// request, and so is assert with no condition. The batch applies nothing.
+// assert on a statement that has no count, such as DDL and TRUNCATE TABLE,
+// is an invalid request, and so is assert with no condition. The batch
+// applies nothing.
 func TestAssertOnAStatementWithNoCountIsAnInvalidRequest(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -94,6 +95,7 @@ func TestAssertOnAStatementWithNoCountIsAnInvalidRequest(t *testing.T) {
 				{"count_eq 0 on CREATE TABLE", []*osmiav1.SqlStep{{Sql: createAccounts, Assert: countEq(0)}}},
 				{"count_max 0 on CREATE TABLE", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: createAccounts, Assert: countMax(0)}}},
 				{"assert with no condition", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: createAccounts, Assert: &osmiav1.Assertion{}}}},
+				{"count_eq 0 on TRUNCATE TABLE", []*osmiav1.SqlStep{{Sql: "CREATE TABLE others (id INT64, PRIMARY KEY (id))"}, {Sql: "TRUNCATE TABLE others", Assert: countEq(0)}}},
 			} {
 				got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: c.steps})
 				wantError(t, "ExecuteTx with "+c.name, got, connect.CodeInvalidArgument, "INVALID_REQUEST", map[string]string{"stepIndex": fmt.Sprint(len(c.steps) - 1)})
