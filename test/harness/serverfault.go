@@ -245,6 +245,8 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 		// clean says that the last life that ran is the last life of the
 		// run, and that SIGTERM stopped it.
 		clean bool
+		// killed are the lives that a kill ended.
+		killed []int
 	)
 	for i, life := range run.lives {
 		if life.flip != nil {
@@ -302,6 +304,7 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 		res.Scenes[SceneSharedSync] += uint64(sharedSyncs(trace))
 		if stop.Killed {
 			res.Killed++
+			killed = append(killed, i)
 			if killedInGroupCommit(trace) {
 				res.Scenes[SceneKillInGroupCommit]++
 			}
@@ -341,7 +344,7 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 		}
 	}
 	res.Scenes.Add(l.scenes)
-	return jumps, checkServerRun(ctx, dir, l.dataDir, res, clean, run.serial)
+	return jumps, checkServerRun(ctx, dir, l.dataDir, res, clean, run.serial, killed)
 }
 
 // life runs life i. It returns how the server ended, the trace of its

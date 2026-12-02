@@ -17,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // CheckTransactions checks TX-1 and TX-2 at the unit of a transaction, and
@@ -41,6 +42,12 @@ import (
 //     commit of any batch that succeeded before the read started. A read is
 //     a SELECT of a batch that succeeded, a Query that succeeded, and a
 //     Query that found no table.
+//   - TN-1: the committed entry of a batch with a tenant ID writes and
+//     deletes only rows of that tenant in the tables with a tenant column,
+//     and a read with a tenant ID that succeeded returns only rows of that
+//     tenant of such a table.
+//   - TN-2: a read that succeeded after the commit of PURGE TENANT returns
+//     no row of the tenant that a batch committed before the purge wrote.
 //
 // A committed batch whose statement fails on the state before its entry, or
 // whose entry writes another value than its statements, is a violation of
@@ -77,6 +84,8 @@ func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 	if err := c.checkReads(); err != nil {
 		return nil, err
 	}
+	c.checkTenantReads()
+	c.checkPurgedReads()
 	return c, nil
 }
 
@@ -198,6 +207,7 @@ func (c *txChecker) apply(cm Commit) error {
 		if err := c.checkEntry(cm.LSN, i, ch); err != nil {
 			return err
 		}
+		c.checkTenantWrites(cm.LSN, i, ch)
 	default:
 		if names := ch.tableEffects(); len(names) > 0 {
 			c.add("TX-2", "the committed entry at LSN %d has no marker, and changes the tables %v, which only a batch changes", cm.LSN, names)
@@ -246,7 +256,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 	add := func(invariant, format string, args ...any) {
 		c.add(invariant, "the committed entry at LSN %d of the batch of operation %d %s", lsn, op.ID, fmt.Sprintf(format, args...))
 	}
-	b := newBatchRun(c.model, ch)
+	b := newBatchRun(c.model, ch, op.Request.Tenant)
 	for j, s := range c.statements[i] {
 		err := b.run(s, op.Request.Steps[j].Params)
 		if errors.Is(err, errNotRun) {
@@ -350,16 +360,30 @@ type keyValue struct {
 }
 
 // insertRows returns the rows that the insert s with the parameters params
-// writes into t.
-func insertRows(t *catalog.Table, s *syntax.Insert, params []Value) []keyValue {
+// writes into t, in a batch with the tenant ID tn, or with none when tn is
+// "". In a batch with a tenant ID, a row of a table with a tenant column
+// whose insert leaves out the tenant column gets the tenant ID, and a row of
+// another tenant fails.
+func insertRows(t *catalog.Table, s *syntax.Insert, params []Value, tn string) []keyValue {
 	var out []keyValue
+	fill := -1
+	if pos, ok := t.ColumnIndex(t.TenantColumn); ok && tn != "" && t.HasTenant() && s.Columns != nil &&
+		!slices.ContainsFunc(s.Columns, func(c *syntax.Ident) bool { return c.Name == t.Columns[pos].Name }) {
+		fill = pos
+	}
 	for _, tuple := range s.Values {
 		row := make([]types.Value, len(t.Columns))
 		for i := range row {
 			row[i] = types.Null()
 		}
 		var err error
+		if fill >= 0 {
+			row[fill], err = tenantValue(t.Columns[fill], tn)
+		}
 		for k, e := range tuple {
+			if err != nil {
+				break
+			}
 			col := k
 			if s.Columns != nil {
 				pos, found := t.ColumnIndexByName(s.Columns[k].Name)
@@ -378,6 +402,9 @@ func insertRows(t *catalog.Table, s *syntax.Insert, params []Value) []keyValue {
 				break
 			}
 		}
+		if err == nil && tn != "" && !rowTenantIs(t, row, tn) {
+			err = fmt.Errorf("a row of the table %d has another tenant than the batch", t.ID)
+		}
 		if err != nil {
 			out = append(out, keyValue{err: err})
 			continue
@@ -388,8 +415,22 @@ func insertRows(t *catalog.Table, s *syntax.Insert, params []Value) []keyValue {
 	return out
 }
 
-// sameDefinition returns an error when the table t does not have the columns
-// and the primary key of the statement s.
+// tenantValue returns the value of the tenant column c whose tenant ID is
+// tn.
+func tenantValue(c catalog.Column, tn string) (types.Value, error) {
+	id, err := tenant.Parse(tn, "the tenant ID of a batch")
+	if err != nil {
+		return types.Value{}, err
+	}
+	v, ok := id.Value(c.Type.Kind)
+	if !ok {
+		return types.Value{}, fmt.Errorf("no value of the tenant column %s has the tenant ID of the batch", c.Name)
+	}
+	return v, nil
+}
+
+// sameDefinition returns an error when the table t does not have the columns,
+// the primary key, and the tenant column of the statement s.
 func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 	if t == nil {
 		return errors.New("the entry has no descriptor of the table")
@@ -425,6 +466,20 @@ func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 	if !slices.Equal(got, pk) {
 		return fmt.Errorf("the primary key is %v in the descriptor, and %v in the statement", got, pk)
 	}
+	var tenantBy, gotTenant string
+	if s.TenantBy != nil {
+		tenantBy = s.TenantBy.Name
+	}
+	if t.HasTenant() {
+		i, ok := t.ColumnIndex(t.TenantColumn)
+		if !ok {
+			return fmt.Errorf("the tenant column has the column ID %d, which the table does not have", t.TenantColumn)
+		}
+		gotTenant = t.Columns[i].Name
+	}
+	if gotTenant != tenantBy {
+		return fmt.Errorf("the tenant column is %q in the descriptor, and %q in the statement", gotTenant, tenantBy)
+	}
 	return nil
 }
 
@@ -446,6 +501,10 @@ func typeOf(typ *syntax.Type) (types.Type, error) {
 // condition holds, or that the table does not exist.
 type observation struct {
 	table string
+	// tenant is the tenant ID of the read, or "" for none. A read with a
+	// tenant ID sees only the rows of the tenant of a table with a tenant
+	// column.
+	tenant string
 	// where is the condition of the read, or nil, and params are the
 	// parameters of its statement.
 	where  syntax.Expr
@@ -467,7 +526,7 @@ func (c *txChecker) observations(i int) ([]observation, error) {
 		if err != nil {
 			return nil, fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
 		}
-		o := observation{table: name, where: where, params: op.Request.Steps[j].Params}
+		o := observation{table: name, tenant: op.Request.Tenant, where: where, params: op.Request.Steps[j].Params}
 		switch {
 		case op.Outcome == OK:
 			if op.Response == nil || len(op.Response.Results) != len(c.statements[i]) {
@@ -915,9 +974,12 @@ func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 			continue
 		}
 		want := v.all
-		if o.where != nil {
+		if o.where != nil || o.tenant != "" && v.table.HasTenant() {
 			var rows [][]types.Value
 			for _, row := range v.rows {
+				if o.tenant != "" && !rowTenantIs(v.table, row, o.tenant) {
+					continue
+				}
 				ok, err := holds(o.where, v.table, row, o.params)
 				if errors.Is(err, errNotRun) {
 					return false, err

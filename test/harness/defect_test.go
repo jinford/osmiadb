@@ -195,3 +195,28 @@ func TestRunFaultsReportsASnapshotThatMissesTheLastCommit(t *testing.T) {
 func TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
 	runDefect(t, "null_in_not_null_column", "TX-5", harness.Size{ClockJumps: 40})
 }
+
+// TestRunFaultsReportsAStatementThatIgnoresItsTenant runs clock jumps with a
+// defect of the statements: the tables of a statement of a transaction with
+// a tenant ID do not get the tenant ID. A read of a table with a tenant
+// column in a batch or a Query with a tenant ID then returns the rows of
+// every tenant, and an UPDATE, a DELETE, or a TRUNCATE TABLE changes or
+// removes them. The history check reports TN-1. The setup inserts rows of
+// each tenant into the tables with a tenant column, and many requests of the
+// load read or write such a table with a tenant ID, so almost every run on a
+// server meets the defect.
+func TestRunFaultsReportsAStatementThatIgnoresItsTenant(t *testing.T) {
+	runDefect(t, "statement_ignores_tenant", "TN-1", harness.Size{ClockJumps: 24})
+}
+
+// TestRunFaultsReportsAPurgeThatKeepsRowsOfLaterTables runs clock jumps with
+// a defect of PURGE TENANT: it removes the rows of the tenant only from the
+// first table with a tenant column. The setup creates two such tables, with
+// rows of each tenant, and about two requests of the load in a hundred purge
+// a tenant. A read after the purge, at the latest the read of every table in
+// the last life, then returns a row of the tenant that a batch before the
+// purge wrote, and the history check reports TN-2. About four runs on a
+// server in five meet the defect.
+func TestRunFaultsReportsAPurgeThatKeepsRowsOfLaterTables(t *testing.T) {
+	runDefect(t, "purge_keeps_later_tables", "TN-2", harness.Size{ClockJumps: 30})
+}

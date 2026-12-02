@@ -36,7 +36,7 @@ import (
 // them with CheckTransactions. It also checks each stop with CheckStop, the
 // replay of the committed entries from the empty state against the
 // checkpoint that the server made at its last stop with CheckReplay, the
-// state of that checkpoint with CheckState and CheckDroppedTables, and the
+// state of that checkpoint with CheckState and CheckRemovedKeys, and the
 // leader times of the entries with CheckLeaderTime. Then a serial run sends
 // the batches again, one at a time, to a new server, and CheckSerial and
 // CheckSerialState check it.
@@ -113,8 +113,9 @@ func runServerLives(ctx context.Context, seed Seed, dir string, res *Result) err
 // res. clean says that the last life of the run ended with the stop that
 // SIGTERM asks for, so that the checkpoint of that stop holds every
 // committed entry. Then checkServerRun also checks the state of that
-// checkpoint, and with serial, it runs the serial run.
-func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean, serial bool) error {
+// checkpoint, and with serial, it runs the serial run. killed are the lives
+// that a kill ended.
+func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean, serial bool, killed []int) error {
 	commits, err := readCommits(ctx, filepath.Join(dataDir, serverWALDir), filepath.Join(dir, removedWALDir), filepath.Join(dir, "readback"))
 	if v, ok := engineFailure(err); ok {
 		res.Violations = append(res.Violations, v)
@@ -163,7 +164,7 @@ func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean
 			res.Live = state
 			res.Violations = append(res.Violations, CheckReplay(res.Live, res.Replays)...)
 			res.Violations = append(res.Violations, CheckState(res.Layers)...)
-			res.Violations = append(res.Violations, CheckDroppedTables(res.Commits, res.Live, res.Layers)...)
+			res.Violations = append(res.Violations, CheckRemovedKeys(res.Commits, res.Live, res.Layers)...)
 			if serial {
 				sv, err := checkSerial(ctx, filepath.Join(dir, "serial"), tc, res.Layers)
 				if err != nil {
@@ -176,6 +177,7 @@ func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean
 	res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
 	res.Scenes.Add(CountScenes(res.History, res.Commits))
 	res.Scenes.Add(countTxScenes(ops, len(res.History)))
+	res.Scenes[SceneKillAfterPurge] += countKillsAfterPurge(tc, killed)
 	return nil
 }
 

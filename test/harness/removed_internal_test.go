@@ -105,15 +105,15 @@ func TestTheChecksFindNoViolationInTheScriptWithDrops(t *testing.T) {
 	if vs := CheckState(layers); len(vs) > 0 {
 		t.Errorf("CheckState reported %v on the script with drops, want none", vs)
 	}
-	if vs := CheckDroppedTables(commits, state, layers); len(vs) > 0 {
-		t.Errorf("CheckDroppedTables reported %v on the script with drops, want none", vs)
+	if vs := CheckRemovedKeys(commits, state, layers); len(vs) > 0 {
+		t.Errorf("CheckRemovedKeys reported %v on the script with drops, want none", vs)
 	}
 	if vs := runSerialCheck(t, ops, commits, layers); len(vs) > 0 {
 		t.Errorf("the checks of the serial run reported %v on the script with drops, want none", vs)
 	}
 }
 
-func TestCheckDroppedTablesReportsAKeyOfADroppedTable(t *testing.T) {
+func TestCheckRemovedKeysReportsAKeyOfADroppedTable(t *testing.T) {
 	_, commits, state, layers := dropScript(t)
 	dropC, recreate := commits[commitOf(t, commits, markerDropC)], commits[commitOf(t, commits, markerRecreateT0)]
 	c, oldT0 := droppedID(t, dropC), droppedID(t, recreate)
@@ -145,9 +145,9 @@ func TestCheckDroppedTablesReportsAKeyOfADroppedTable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := Model{Tables: maps.Clone(layers.Tables), Streams: layers.Streams}
 			m.Tables[tc.key] = tc.value
-			vs := CheckDroppedTables(commits, state, m)
+			vs := CheckRemovedKeys(commits, state, m)
 			if len(vs) != 1 || vs[0].Invariant != "TX-2" || vs[0].Check != CheckNameHistory {
-				t.Fatalf("CheckDroppedTables reported %v, want one violation of TX-2", vs)
+				t.Fatalf("CheckRemovedKeys reported %v, want one violation of TX-2", vs)
 			}
 			for _, w := range tc.words {
 				if !strings.Contains(vs[0].Message, w) {
@@ -158,17 +158,17 @@ func TestCheckDroppedTablesReportsAKeyOfADroppedTable(t *testing.T) {
 	}
 }
 
-func TestCheckDroppedTablesReadsOnlyTheEntriesUpToTheState(t *testing.T) {
+func TestCheckRemovedKeysReadsOnlyTheEntriesUpToTheState(t *testing.T) {
 	_, commits, state, layers := dropScript(t)
 	d := commitOf(t, commits, markerDropC)
 	rowKey, rowValue := putIn(t, commits[commitOf(t, commits, 4)], access.RowSpan(droppedID(t, commits[d])))
 	m := Model{Tables: maps.Clone(layers.Tables), Streams: layers.Streams}
 	m.Tables[rowKey] = rowValue
-	if vs := CheckDroppedTables(commits, State{LSN: commits[d].LSN - 1}, m); len(vs) > 0 {
-		t.Errorf("CheckDroppedTables reported %v on a state before the drop, want none", vs)
+	if vs := CheckRemovedKeys(commits, State{LSN: commits[d].LSN - 1}, m); len(vs) > 0 {
+		t.Errorf("CheckRemovedKeys reported %v on a state before the drop, want none", vs)
 	}
-	if vs := CheckDroppedTables(commits, state, m); len(vs) != 1 {
-		t.Errorf("CheckDroppedTables reported %v on the state after the drop, want one violation", vs)
+	if vs := CheckRemovedKeys(commits, state, m); len(vs) != 1 {
+		t.Errorf("CheckRemovedKeys reported %v on the state after the drop, want one violation", vs)
 	}
 }
 
