@@ -11,7 +11,10 @@
 // tables, and access builds the keys.
 //
 // A statement counts the rows that it holds in the account of the
-// statement, and passes each turn of a loop that runs once for each row or
+// statement: the rows that it sorts, the changes of an UPDATE, the rows that
+// a DELETE removes, and the values of the rows of the result that Execute
+// returns. It
+// passes each turn of a loop that runs once for each row or
 // key through it. The account refuses the rows over the limit of the
 // working memory, and stops the loops when the request was canceled, or the
 // transaction held its snapshot past its limit.
@@ -140,7 +143,7 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value)
 	r := &run{tx: tx, acct: acct, params: params}
 	switch p := p.(type) {
 	case *plan.Select:
-		res := collected{rows: [][]types.Value{}}
+		res := collected{acct: acct, rows: [][]types.Value{}}
 		n, err := r.selectRows(p, &res)
 		if err != nil {
 			return Result{}, err

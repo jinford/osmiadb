@@ -210,6 +210,37 @@ func checkValue(t *catalog.Table, c catalog.Column, v types.Value) error {
 	return nil
 }
 
+// ValuesSize returns the size of the values of a row of a result: for each
+// value, the bytes of the field that the value of a row of a table stores
+// for it, without the ID of the column. A row of a result has no column of
+// a table, so its values have no ID.
+func ValuesSize(values []types.Value) int {
+	n := 0
+	for _, v := range values {
+		n += fieldValueSize(v)
+	}
+	return n
+}
+
+// fieldValueSize returns the bytes that appendField appends for the value
+// v after the ID of the column.
+func fieldValueSize(v types.Value) int {
+	var payload int
+	switch v.Kind() {
+	case types.Int64:
+		var buf [binary.MaxVarintLen64]byte
+		payload = binary.PutVarint(buf[:], v.AsInt64())
+	case types.String:
+		payload = len(v.AsString())
+	case types.Bool:
+		payload = 1
+	default:
+		return 1
+	}
+	var buf [binary.MaxVarintLen64]byte
+	return binary.PutUvarint(buf[:], uint64(payload)+1) + payload
+}
+
 // appendField appends the field of the value v of the column c to dst. v
 // fits c.
 func appendField(dst []byte, c catalog.Column, v types.Value) []byte {

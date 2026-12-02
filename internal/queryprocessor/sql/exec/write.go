@@ -42,12 +42,14 @@ func (r *run) insert(p *plan.Insert) (Result, error) {
 // over the statement as a whole: the statement first removes the rows that
 // move, and then writes them, so that a row can take the key that another
 // row of the statement leaves. The count is the number of the rows for
-// which WHERE holds, also those whose values do not change.
+// which WHERE holds, also those whose values do not change. The statement
+// holds each change until it writes them, and counts the row before and the
+// row after in its working memory.
 func (r *run) update(p *plan.Update) (Result, error) {
 	t := p.Scan.Table.Table
 	r.tx.UseTable(t.Def.ID)
 	var changes []access.Change
-	err := r.scan(&p.Scan, p.Where, func(old access.Row, _ int) (bool, error) {
+	err := r.scan(&p.Scan, p.Where, func(old access.Row, size int) (bool, error) {
 		row := slices.Clone(old.Values)
 		for i, x := range p.Values {
 			v, err := x.Eval(old.Values, r.params)
@@ -58,6 +60,9 @@ func (r *run) update(p *plan.Update) (Result, error) {
 		}
 		next, err := access.Encode(t, row)
 		if err != nil {
+			return false, err
+		}
+		if err := r.acct.Hold(size + next.Size()); err != nil {
 			return false, err
 		}
 		changes = append(changes, access.Change{Old: &old, New: &next, N: len(changes)})
@@ -77,12 +82,16 @@ func (r *run) update(p *plan.Update) (Result, error) {
 
 // delete runs the plan p of a DELETE. It reads the range of the scan through
 // Scan, and removes each row for which WHERE holds. The count is the number
-// of the rows that it removes.
+// of the rows that it removes. The statement holds each row that it removes
+// until it writes them, and counts it in its working memory.
 func (r *run) delete(p *plan.Delete) (Result, error) {
 	t := p.Scan.Table.Table
 	r.tx.UseTable(t.Def.ID)
 	var removed []access.Change
-	err := r.scan(&p.Scan, p.Where, func(old access.Row, _ int) (bool, error) {
+	err := r.scan(&p.Scan, p.Where, func(old access.Row, size int) (bool, error) {
+		if err := r.acct.Hold(size); err != nil {
+			return false, err
+		}
 		removed = append(removed, access.Change{Old: &old, N: len(removed)})
 		return true, nil
 	})

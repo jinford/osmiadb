@@ -6,13 +6,17 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// collected is the Rows that keeps the columns and every row.
+// collected is the Rows that keeps the columns and every row. It counts
+// the values of each row that it keeps in the working memory of the
+// statement acct, with the size that access.ValuesSize gives.
 type collected struct {
+	acct    *account.Statement
 	columns []Column
 	rows    [][]types.Value
 }
@@ -23,6 +27,9 @@ func (c *collected) Columns(cols []Column) error {
 }
 
 func (c *collected) Row(values []types.Value) error {
+	if err := c.acct.Hold(access.ValuesSize(values)); err != nil {
+		return err
+	}
 	c.rows = append(c.rows, values)
 	return nil
 }

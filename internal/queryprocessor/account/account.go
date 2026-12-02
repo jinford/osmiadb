@@ -25,7 +25,9 @@
 // A structure that grows adds to the account and subtracts from it, and
 // holds no count of its own. The account counts encoded bytes, with one
 // function for each rule: WriteSize, KeyReadSize, and RangeReadSize. A row
-// that a statement holds counts the size that the scan of the rows gives. A
+// that a statement holds counts the bytes of its key and of its value as the
+// table stores them: the size that the scan of the rows gives, or for a row
+// that an UPDATE writes, the size of the encoded row. A
 // test recounts the content of a structure with the same rule, and compares
 // the result with the count of the account.
 //

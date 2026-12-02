@@ -142,6 +142,10 @@ func Encode(t Table, values []types.Value) (Row, error) {
 	return Row{Values: values, key: key, value: value}, nil
 }
 
+// Size returns the size of the row r from Encode as the table stores it: the
+// bytes of its key and of its value.
+func (r Row) Size() int { return len(r.key) + len(r.value) }
+
 // nullable returns a copy of t whose columns all allow NULL.
 func nullable(t *catalog.Table) *catalog.Table {
 	c := *t
