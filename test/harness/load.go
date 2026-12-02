@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/adjudicator"
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
@@ -126,7 +127,7 @@ type leader struct {
 	log loglayer.Log
 	// clock gives the leader times. They do not go back, also when the
 	// clock of the run goes back.
-	clock   *clock.Leader
+	clock   *adjudicator.LeaderClock
 	history *recorder
 
 	mu sync.Mutex
@@ -138,7 +139,7 @@ type leader struct {
 // newLeader returns the leader of a run with the empty state, on the clock c
 // of the run.
 func newLeader(l loglayer.Log, c clock.Clock, h *recorder) *leader {
-	return &leader{log: l, clock: clock.NewLeader(c, time.Time{}), history: h, lengths: map[logentry.StreamID]uint64{}}
+	return &leader{log: l, clock: adjudicator.NewLeaderClock(c, time.Time{}), history: h, lengths: map[logentry.StreamID]uint64{}}
 }
 
 // appendEntry makes the entry of the mutations, records the start of the

@@ -64,6 +64,9 @@ func TestAStoppedTimerNeverFires(t *testing.T) {
 	})
 }
 
+// t0 is a time of the clocks of the tests.
+var t0 = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 // stepClock is a clock that moves only when the test moves it, and fires
 // each timer whose time it passes.
 type stepClock struct {
