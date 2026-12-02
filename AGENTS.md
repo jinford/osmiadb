@@ -3,17 +3,24 @@
 ## Documents
 
 * `docs/README.md` is the map of all documents. Start there.
-* The documents in `docs/` are the specification.
+* The documents in `docs/` hold the specification. [`docs/README.md`](docs/README.md#the-specification) says what the specification is, and which parts of the documents are not part of it.
 * Some tables in `docs/` are generated from definition files. For these tables, the definition files are the specification. A definition file is neither a document nor code. The code and the tables are both generated from it. The [roadmap](docs/roadmap.ja.md#定義ファイルを正本にする一覧) names the lists and gives the rules.
-* Parts of `docs/design/architecture.ja.md` are marked as reference. They are not normative.
 
 ## Rules for the specification
 
 * Write each fact in one place only. In other places, link to it. Do not copy it.
 * Make decisions that agree with the design principles. `docs/README.md` links to them. If a decision does not agree with a principle, write the reason next to the decision.
-* If the code and the specification do not agree, report it. Do not change the code or the specification to make them agree without approval.
-* If you find a contradiction or a gap in the specification, report it. Do not fix it without approval.
+* Write a promise only when a user or an operator needs it to use the DB. Do not write how the code keeps the promise. The package documentation of the code holds that.
+* When a user is likely to depend on a behavior that is not a promise, do one of these. Hide the behavior. Make it a promise. Or write in the specification that it is not a promise.
 * A change to the specification needs approval from a maintainer.
+* The specification does not define every behavior. Decide a behavior that it does not define in the code, and follow the design principles. Do not create an issue for it.
+* Report a gap in the specification only when a user or an operator cannot use a feature without the missing statement. Report a contradiction between two promises. Do not fix either without approval.
+* When the code does not do what a sentence of a document says, check these points in order.
+  1. Read the whole section, and find the promise that the sentence states or serves.
+  2. Does a milestone that is not complete build that promise? The [roadmap](docs/roadmap.ja.md) says which milestone builds each section. If so, the sentence describes planned work. Change nothing.
+  3. Does the code break that promise? If so, report it. Do not change the code or the specification to make them agree without approval.
+  4. If the code keeps the promise, or the sentence serves no promise, the sentence only describes a behavior. The code is right. Remove the sentence in the same pull request, and say so in its description. Do not write the new behavior in its place. Do not create an issue.
+* A conformance test checks the promises of the specification, and nothing else. The [roadmap](docs/roadmap.ja.md#適合テスト) gives its rules.
 * Do not keep a list in both the documents and the code. When the implementation of a list starts, move the list to a definition file. Generate both the code and the table in the document from it. Do this only when each item has a name, and each item fits in one row of a table.
 * A change to a definition file is a change to the specification.
 

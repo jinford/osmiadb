@@ -7,9 +7,7 @@
 //     link, and in a sentence,
 //   - the anchor of a link to the heading of a milestone, "#milestone-N",
 //   - a number in a cell of a table, in a column whose header has the word
-//     "Milestone", such as "5 から" or "[4：テナント](#milestone-4テナント)",
-//   - "later = N" in spec/ledger.toml,
-//   - "milestone = N" in spec/lists.toml.
+//     "Milestone", such as "5 から" or "[4：テナント](#milestone-4テナント)".
 //
 // The Markdown files are the files *.md in the root of the repository and
 // under docs. A line in a fenced code block does not change. "Milestone 1 つ"
@@ -54,18 +52,14 @@ const (
 	kindText
 	kindAnchor
 	kindCell
-	kindLater
-	kindListMilestone
 	numKinds
 )
 
 var kindNames = [numKinds]string{
-	kindHeading:       "headings",
-	kindText:          "texts",
-	kindAnchor:        "anchors",
-	kindCell:          "table cells",
-	kindLater:         "later marks",
-	kindListMilestone: "list milestones",
+	kindHeading: "headings",
+	kindText:    "texts",
+	kindAnchor:  "anchors",
+	kindCell:    "table cells",
 }
 
 // counts holds the number of the changes of each kind.
@@ -88,17 +82,6 @@ func (c counts) String() string {
 		return "no change"
 	}
 	return strings.Join(parts, ", ")
-}
-
-// The definition files that hold milestone numbers, and the key of the
-// number in each of them.
-var tomlFiles = []struct {
-	path string
-	key  string
-	kind kind
-}{
-	{"spec/ledger.toml", "later", kindLater},
-	{"spec/lists.toml", "milestone", kindListMilestone},
 }
 
 func main() {
@@ -151,13 +134,6 @@ func renumber(root string, from int, stdout io.Writer) error {
 	var changes []change
 	for _, rel := range docs {
 		ch, err := read(root, rel, func(s string) (string, counts) { return renumberMarkdown(s, from) })
-		if err != nil {
-			return err
-		}
-		changes = append(changes, ch)
-	}
-	for _, f := range tomlFiles {
-		ch, err := read(root, f.path, func(s string) (string, counts) { return renumberTOML(s, f.key, f.kind, from) })
 		if err != nil {
 			return err
 		}
@@ -391,26 +367,4 @@ func replace(line string, spans []span, from int) (string, counts) {
 		c[s.kind]++
 	}
 	return line, c
-}
-
-// renumberTOML returns the TOML text src with each line "key = N" with N of
-// at least from moved up by one, and the number of the changes.
-func renumberTOML(src, key string, k kind, from int) (string, counts) {
-	prefix := key + " = "
-	lines := strings.SplitAfter(src, "\n")
-	var c counts
-	for i, line := range lines {
-		body := strings.TrimRight(line, "\r\n")
-		rest, ok := strings.CutPrefix(body, prefix)
-		if !ok {
-			continue
-		}
-		n, err := strconv.Atoi(rest)
-		if err != nil || n < from {
-			continue
-		}
-		lines[i] = prefix + strconv.Itoa(n+1) + line[len(body):]
-		c[k]++
-	}
-	return strings.Join(lines, ""), c
 }

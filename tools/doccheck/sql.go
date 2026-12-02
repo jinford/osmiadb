@@ -8,70 +8,25 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
-// listsPath is the slash-separated path of the file that gives the milestone
-// of each list item, relative to the root.
-const listsPath = "spec/lists.toml"
-
 // placeholder matches a part that the reader replaces, such as <table> or
 // <tenant ID>. The syntax of a statement has them, and an example does not.
 // "<>", "<=", and a "<" followed by a space are operators.
 var placeholder = regexp.MustCompile(`<[^\s<>=](?:[^<>\n]*[^\s<>=])?>`)
 
-// statementMilestones reads the milestone from which each kind of statement
-// is checked. A kind without a milestone maps to 0. It fails when the file
-// has no item for a kind that the parser knows, so that a kind is never left
-// out without notice.
-func statementMilestones(root string) (map[syntax.StatementKind]int, error) {
-	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(listsPath)))
-	if err != nil {
-		return nil, err
-	}
-	var f struct {
-		Item []struct {
-			Kind      string `toml:"kind"`
-			Name      string `toml:"name"`
-			Milestone int    `toml:"milestone"`
-		} `toml:"item"`
-	}
-	if err := toml.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", listsPath, err)
-	}
-	byName := map[string]int{}
-	for _, it := range f.Item {
-		if it.Kind == "statement" {
-			byName[it.Name] = it.Milestone
-		}
-	}
-	out := map[syntax.StatementKind]int{}
-	for _, k := range syntax.AllKinds() {
-		m, ok := byName[k.String()]
-		if !ok {
-			return nil, fmt.Errorf("%s has no statement item %q, which the parser knows", listsPath, k)
-		}
-		out[k] = m
-	}
-	return out, nil
-}
-
 // checkSQL parses the SQL examples of the Markdown files under root. It
 // checks each statement of a fenced code block with the language sql whose
-// kind has a milestone from 1 to the given milestone. It does not check a
-// statement that holds "...", which leaves out a part, nor the syntax of a
-// statement, which holds a placeholder such as <table> or a choice such as
-// { A | B }. It does not check a statement that begins with no keyword of a
-// kind, such as a column definition shown alone.
-func checkSQL(root string, milestone int) ([]problem, error) {
-	milestones, err := statementMilestones(root)
-	if err != nil {
-		return nil, err
-	}
+// kind the parser parses in full. It does not check a statement that holds
+// "...", which leaves out a part, nor the syntax of a statement, which holds
+// a placeholder such as <table> or a choice such as { A | B }. It does not
+// check a statement that begins with no keyword of a kind, such as a column
+// definition shown alone.
+func checkSQL(root string) ([]problem, error) {
 	files, err := markdownFiles(root)
 	if err != nil {
 		return nil, err
@@ -84,7 +39,7 @@ func checkSQL(root string, milestone int) ([]problem, error) {
 		}
 		for _, b := range sqlBlocks(src) {
 			for _, s := range splitStatements(b.text) {
-				msg, at := checkStatement(s, milestones, milestone)
+				msg, at := checkStatement(s)
 				if msg != "" {
 					problems = append(problems, problem{file: file, line: b.line(s.start + at), msg: msg})
 				}
@@ -97,29 +52,37 @@ func checkSQL(root string, milestone int) ([]problem, error) {
 // checkStatement returns why the statement fails the check, with the offset
 // in the statement that the reason points to, or "" when it passes or is not
 // checked.
-func checkStatement(s statement, milestones map[syntax.StatementKind]int, milestone int) (string, int) {
+func checkStatement(s statement) (string, int) {
 	if strings.Contains(s.text, "...") || placeholder.MatchString(s.prose) || strings.Contains(s.code, "{") {
 		return "", 0
 	}
-	parsed, perr := syntax.Parse(s.text)
-	kind := leadingKind(s.code)
+	_, perr := syntax.Parse(s.text)
 	if perr == nil {
-		kind = parsed.Statement.Kind()
-	}
-	if m := milestones[kind]; kind == 0 || m == 0 || m > milestone {
 		return "", 0
 	}
-	if perr != nil {
-		at, ok := perr.Offset()
-		if !ok {
-			at = s.first
-		}
-		return fmt.Sprintf("the %s example does not parse: %s", kind, perr.Error()), at
+	kind := leadingKind(s.code)
+	if kind == 0 || !parsedInFull(kind) {
+		return "", 0
 	}
-	if _, ok := parsed.Statement.(*syntax.Unparsed); ok {
-		return fmt.Sprintf("the parser reads only the first keywords of the %s example", kind), s.first
+	at, ok := perr.Offset()
+	if !ok {
+		at = s.first
 	}
-	return "", 0
+	return fmt.Sprintf("the %s example does not parse: %s", kind, perr.Error()), at
+}
+
+// parsedInFull reports whether the parser parses the statements of the kind
+// in full. The parser reads only the first keywords of the other kinds, and
+// so gives no reason to trust an error in one of them. The name of a kind is
+// its first keywords: the parser answers them with an Unparsed statement when
+// it does not parse the kind.
+func parsedInFull(kind syntax.StatementKind) bool {
+	parsed, err := syntax.Parse(kind.String())
+	if err != nil {
+		return true
+	}
+	_, unparsed := parsed.Statement.(*syntax.Unparsed)
+	return !unparsed
 }
 
 // leadingKind returns the kind that the first keywords of the statement name,

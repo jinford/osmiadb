@@ -425,7 +425,7 @@ Go の型検査では防げない誤りを抑えるため、CI の静的解析�
   * 定期のジョブ（`.github/workflows/fuzz.yml`）が、毎日、それぞれの対象を決まった時間だけ動かす。このジョブは、必須のチェックではない。
     * 理由：CI のテストは、残した入力だけを流す。残した入力は、一度見つけたものを再生するだけで、新しい入力を探さない。
   * 対象を壊す入力を見つけたジョブは、失敗し、その入力を実行の成果物に残す。不具合を直す変更は、その入力を、その対象の `testdata/fuzz` に足す。以後のテストの実行は、毎回それを再生する。
-* **検査ツールと外部基準：** 文書の検査・規則の台帳・網羅の検査は Go と `github.com/yuin/goldmark` で実装する。独立したテスト用基準として、10 進数には Go 標準 `math/big.Rat`、JSON には公開テスト集を使う。Unicode には、`unicode.Version` と同じ版の Unicode Character Database のファイル（`test/testdata/ucd/`）を使う。タイムゾーンには、`internal/tzdata/` に同梱したデータの元ファイルを使う。
+* **検査ツールと外部基準：** 文書の検査は Go と `github.com/yuin/goldmark` で実装する。独立したテスト用基準として、10 進数には Go 標準 `math/big.Rat`、JSON には公開テスト集を使う。Unicode には、`unicode.Version` と同じ版の Unicode Character Database のファイル（`test/testdata/ucd/`）を使う。タイムゾーンには、`internal/tzdata/` に同梱したデータの元ファイルを使う。
 * **SDK の契約テスト：** `spec/sdk-contract/` には、言語に依存しない形（入力、サーバーの応答、期待する SDK の振る舞い）でケースを置く。Go の実行器は `test/sdkcontract/` に置く。2 つ目以降の言語の SDK は、同じケースを自分の言語の実行器で流す。
 
 ### 定義ファイル
@@ -456,7 +456,7 @@ defs/<一覧>.txtpb                 # データ（項目の並び）
 * **定義にない項目を出せない構造：** 生成した Go のコードは、項目を、外のパッケージから値を作れない型で持つ。外のパッケージが作れるのはゼロ値だけであり、ゼロ値はどの関数も受け付けない。
   * `event` は、項目ごとに生成した関数でだけログに書ける。関数の引数は、その `event` のフィールドだけである。
   * 指標は、生成したコードだけが、独自 `Registry` に登録できる。
-  * RPC、CLI のコマンド、システムビューのように実装を結び付ける項目は、生成したインターフェースを実装して結び付ける。実装していない項目は、`UNIMPLEMENTED` を返す、生成した `Unimplemented` の型を埋め込んで満たす（gRPC の Go のコードと同じ形である）。網羅の検査は、`Unimplemented` から来たメソッドを、実装にない項目として数える。
+  * RPC、CLI のコマンド、システムビューのように実装を結び付ける項目は、生成したインターフェースを実装して結び付ける。実装していない項目は、`UNIMPLEMENTED` を返す、生成した `Unimplemented` の型を埋め込んで満たす（gRPC の Go のコードと同じ形である）。
 * **文：** 定義ファイルの文は英語で書く（[AGENTS.md](../../AGENTS.md)）。同じ文を、プログラムの出力にもそのまま使う。指標の文は `/metrics` の `# HELP` に、フラグと CLI のコマンドの文は `--help` に出る。
 * **仕様へのリンク：** 定義ファイルの文は、仕様の節を参照しない（[AGENTS.md](../../AGENTS.md)）。表の中にあるリンクは、定義ファイルに移すとき、生成した範囲の外の本文へ移す。
 * **承認：** `defs/` と `proto/` を変えることは、設計書を変えることである。`.github/CODEOWNERS` で、この 2 つのディレクトリの変更に、メンテナーのレビューを必須にする。レビューでは、生成し直した表の差分を見る。
@@ -512,8 +512,8 @@ osmiadb/
 │   ├── cli/                        # サブコマンド群
 │   └── config/                     # 設定の読み込みと検証（TOML は DisallowUnknownFields）
 ├── sdk/go/                         # 公式 Go SDK（独立 go.mod、package osmiadb、driver/）
-├── spec/                           # 検証の基準データ（ledger.toml / compat/ / sdk-contract/）
-├── tools/                          # 生成と検査のコマンド（defgen / doccheck / specaudit / compatcheck / archcheck / detcheck）
+├── spec/                           # 検証の基準データ（compat/ / sdk-contract/）
+├── tools/                          # 生成と検査のコマンド（defgen / doccheck / compatcheck / archcheck / detcheck）
 └── test/                           # conformance / harness / scale / sdkcontract / testdata
 ```
 

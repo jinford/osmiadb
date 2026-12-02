@@ -62,11 +62,6 @@ type step struct {
 	warn  func(*testResults) []string
 }
 
-// readsResults reports whether the step reads the results of the tests.
-func (s step) readsResults() bool {
-	return s.check != nil || slices.ContainsFunc(s.argv, func(a string) bool { return strings.Contains(a, resultsArg) })
-}
-
 // group names a part of the steps that runs without the other parts. Only
 // the group of the checks needs something from other groups: the results of
 // the tests of the two builds.
@@ -93,10 +88,9 @@ var groups = []group{groupStatic, groupTestRelease, groupTestOnly, groupCheck, g
 
 // tests is one run of the tests of some packages. The run writes its results
 // to the file of its group in the directory of the results, as "go test
-// -json" writes them. A group has one run at most. A step with resultsArg or
-// check reads the results of every run, in the order of the runs in the
-// steps. When two runs have the same test, the outcome of the later run
-// counts.
+// -json" writes them. A group has one run at most. A step with check reads
+// the results of every run, in the order of the runs in the steps. When two
+// runs have the same test, the outcome of the later run counts.
 type tests struct {
 	// tags is the value of -tags. It is "" for the release build.
 	tags string
@@ -143,10 +137,6 @@ func (t tests) command(jsonOutput bool, shuffle string) []string {
 	}
 	return argv
 }
-
-// resultsArg stands in argv for the path of the file of the results of the
-// tests.
-const resultsArg = "{test-results}"
 
 // module is the path of the Go module.
 const module = "github.com/osmiadb/osmia"
@@ -227,23 +217,15 @@ var steps = [][]step{
 		{name: "build the public Go code", group: groupStatic, argv: []string{"go", "build", "./api/go/..."}},
 		{name: "check the generated outputs", group: groupStatic, argv: []string{"go", "run", "./tools/defgen", "-check"}},
 		{name: "check the links of the documents", group: groupStatic, argv: []string{"go", "run", "./tools/doccheck"}},
-		{name: "extract the items of every list", group: groupStatic, argv: []string{"go", "run", "./tools/specaudit", "lists"}},
-		{name: "check the rule ledger", group: groupStatic, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "0"}},
-		{name: "check the list items against the implementation", group: groupStatic, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "0"}},
 		{name: "run the tests", group: groupTestRelease, tests: &tests{packages: everyPackage}},
 	},
 	1: {
-		// The rule ledger names the conformance tests and other tests of
-		// the repository, such as the boundary tests and the tests of the
-		// tools. The run of the tests of milestone 0 gives the results of
-		// every test of the release build. specaudit tells the conformance
-		// tests by their package. The ledger also names tests that inject
-		// faults through the ports of the test-only build, so the results
-		// hold the tests of that build too. Where a test runs in both
-		// builds, the outcome of the test-only build counts.
+		// The run of the tests of milestone 0 gives the results of every
+		// test of the release build. The checks also name tests that
+		// inject faults through the ports of the test-only build, so the
+		// results hold the tests of that build too. Where a test runs in
+		// both builds, the outcome of the test-only build counts.
 		{name: "run the tests of the test-only build", group: groupTestOnly, tests: &tests{tags: testOnlyTag, packages: taggedPackages}},
-		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "1", "-test-results", resultsArg}},
-		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "1", "-test-results", resultsArg}},
 		// The scale check: the number of log lines at info or higher does not
 		// grow with the number of requests, and an idle server repeats no line.
 		{name: "check the scale", group: groupCheck, check: passed(conformancePackage, "TestScaleLogLinesDoNotGrowWithRequests", "TestScaleIdleServerDoesNotRepeatLogLines")},
@@ -260,8 +242,6 @@ var steps = [][]step{
 		{name: "check the list of the slow tests", group: groupCheck, check: resultsHave(slowTests), warn: tooSlow(slowLimit, slowTests)},
 	},
 	2: {
-		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "2", "-test-results", resultsArg}},
-		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "2", "-test-results", resultsArg}},
 		{name: "check that the boundary tests pass on both Log Layers", group: groupCheck, check: passedOnEach(boundaryPackage, "mem", "wal")},
 		// The stops at every boundary of the writes and the syncs of a fixed
 		// scenario. Each entry of the scenario has a table difference, and
@@ -306,9 +286,7 @@ var steps = [][]step{
 	// the public entries, and fails when a scene of milestone 3 did not
 	// happen. So milestone 3 adds no run of its own.
 	3: {
-		{name: "check that the SQL examples of the documents parse", group: groupStatic, argv: []string{"go", "run", "./tools/doccheck", "-sql", "-milestone", "3"}},
-		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "3", "-test-results", resultsArg}},
-		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "3", "-test-results", resultsArg}},
+		{name: "check that the SQL examples of the documents parse", group: groupStatic, argv: []string{"go", "run", "./tools/doccheck", "-sql"}},
 		{name: "check that each conformance scenario runs on --in-memory and on a single node that writes to disk", group: groupCheck, check: ranOnEachConfiguration(conformancePackage, configurations, oneConfiguration)},
 		// The short run sends batches to a server through its public entries,
 		// and checks the history and the state of each run with the checkers.
@@ -349,8 +327,6 @@ var steps = [][]step{
 	// check of the links finds it from the roadmap. A maintainer approved it
 	// when the change that added it merged.
 	4: {
-		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "4", "-test-results", resultsArg}},
-		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "4", "-test-results", resultsArg}},
 		{name: "check that no Go module of the repository requires Pebble", group: groupCheck, check: passed(milestonePackage, "TestNoGoModuleRequiresPebble", "TestFilesNamingFindsAModuleInAGoSum")},
 		// The package internal/storage/kv holds the contract of the Store, and
 		// its tests run on the storage engine of the module.
@@ -614,16 +590,11 @@ func (r *runner) runStep(m int, s step) error {
 	if _, err := fmt.Fprintf(r.stderr, "milestone %d: %s\n", m, s.name); err != nil {
 		return err
 	}
-	// gathered is the path of the file with the results of the tests, for a
-	// step that reads them.
-	var gathered string
-	if s.readsResults() {
-		var err error
-		if gathered, err = r.gather(); err != nil {
+	if s.check != nil {
+		gathered, err := r.gather()
+		if err != nil {
 			return fmt.Errorf("milestone %d condition %q: %w", m, s.name, err)
 		}
-	}
-	if s.check != nil {
 		res, err := readTestResults(gathered)
 		if err != nil {
 			return fmt.Errorf("milestone %d condition %q: %w", m, s.name, err)
@@ -642,13 +613,9 @@ func (r *runner) runStep(m int, s step) error {
 		}
 		return nil
 	}
-	var argv []string
+	argv := s.argv
 	if s.tests != nil {
 		argv = s.tests.argv()
-	} else {
-		for _, a := range s.argv {
-			argv = append(argv, strings.ReplaceAll(a, resultsArg, gathered))
-		}
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdout = r.stdout

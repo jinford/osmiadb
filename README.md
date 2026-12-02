@@ -77,7 +77,7 @@ OsmiaDB is not compatible with PostgreSQL or MySQL clients. You connect with gRP
 
 ## Documentation
 
-* [Design documents](docs/README.md): the specification.
+* [Design documents](docs/README.md): the specification and the design.
 * [Roadmap](docs/roadmap.ja.md)
 
 ## Contributing

@@ -77,7 +77,7 @@ PostgreSQL や MySQL のクライアントとの互換性はありません。�
 
 ## ドキュメント
 
-* [設計文書](docs/README.ja.md)：仕様です。
+* [設計文書](docs/README.ja.md)：仕様と設計です。
 * [ロードマップ](docs/roadmap.ja.md)
 
 ## コントリビュート

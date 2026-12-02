@@ -2,9 +2,21 @@
 
 English | [日本語](README.ja.md)
 
-The documents here are the design specification. Each file is the specification for its topic.
+The documents here are the design documents of OsmiaDB. They hold the specification, and they explain the design that keeps it.
 
-Some tables are generated from definition files. For these tables, the definition files are the specification ([Lists whose specification is a definition file](roadmap.ja.md#定義ファイルを正本にする一覧)).
+## The specification
+
+The specification is what a user or an operator can depend on. It exists because they cannot use the DB without it.
+
+* A statement of the specification is a promise. A user writes a program against the promises. An operator runs the DB by them.
+* What the documents do not state is not a promise. It is only the behavior of the current code, and it can change. A program must not depend on it.
+* Where a user is likely to depend on a behavior that is not a promise, the documents say that it is not a promise.
+* A sentence that only says how the DB keeps a promise is not a promise. The code can keep the promise in another way.
+* The [internal architecture](design/architecture.ja.md) and the [storage engine](design/storage-engine.ja.md) mark each section as normative or reference. A reference section explains how the current code is built. It is not part of the specification, and the code can differ from it.
+* A normative section of the internal architecture can hold a rule of the internal structure. No user depends on such a rule. The implementation must still keep it, and a change to it needs the same approval as a change to the specification.
+* The documents describe the whole design, also the parts that are not built yet. The [roadmap](roadmap.ja.md) says which milestone builds each section. Until that milestone is complete, the section is a plan. A difference between a plan and the code is not a disagreement.
+* Some tables are generated from definition files. For these tables, the definition files are the specification ([Lists whose specification is a definition file](roadmap.ja.md#定義ファイルを正本にする一覧)).
+* The rules for a person or an agent who writes or changes the specification are in [AGENTS.md](../AGENTS.md).
 
 ## Language of the documents
 
