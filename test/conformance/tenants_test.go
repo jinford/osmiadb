@@ -218,7 +218,7 @@ func TestTheTenantOfARequestFollowsTheRuleOfTenantIDs(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
