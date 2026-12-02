@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
 )
 
 // state is a state of the catalog in memory, which counts its reads.
@@ -14,20 +13,20 @@ type state struct {
 }
 
 // stateWith returns a state with the namespace public, whose definition has
-// the ID catalog.PublicID.
+// the ID PublicID.
 func stateWith(t *testing.T) *state {
 	t.Helper()
-	descriptor, err := catalog.EncodeDescriptor(&catalog.Namespace{ID: catalog.PublicID})
+	descriptor, err := EncodeDescriptor(&Namespace{ID: PublicID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := catalog.EncodeNameTarget(catalog.NameTarget{Kind: catalog.KindNamespace, ID: catalog.PublicID})
+	target, err := EncodeNameTarget(NameTarget{Kind: KindNamespace, ID: PublicID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &state{values: map[string][]byte{
-		string(catalog.DescriptorKey(catalog.PublicID)):                  descriptor,
-		string(catalog.NameKey(catalog.NoNamespace, catalog.PublicName)): target,
+		string(DescriptorKey(PublicID)):          descriptor,
+		string(NameKey(NoNamespace, PublicName)): target,
 	}}
 }
 
@@ -46,15 +45,15 @@ func TestAVersionDecodesEachObjectOnce(t *testing.T) {
 	first, second := stateWith(t), stateWith(t)
 	for _, s := range []*state{first, second} {
 		r := v.Reader(s.get)
-		target, found, err := r.Name(catalog.NoNamespace, catalog.PublicName)
-		if err != nil || !found || target != (catalog.NameTarget{Kind: catalog.KindNamespace, ID: catalog.PublicID}) {
+		target, found, err := r.Name(NoNamespace, PublicName)
+		if err != nil || !found || target != (NameTarget{Kind: KindNamespace, ID: PublicID}) {
 			t.Fatalf("the name public gives %+v, %t, %v", target, found, err)
 		}
-		d, found, err := r.Descriptor(catalog.PublicID)
+		d, found, err := r.Descriptor(PublicID)
 		if err != nil || !found || d.Object() != target {
 			t.Fatalf("the definition of public gives %v, %t, %v", d, found, err)
 		}
-		if _, found, err := r.Name(catalog.NoNamespace, "none"); found || err != nil {
+		if _, found, err := r.Name(NoNamespace, "none"); found || err != nil {
 			t.Fatalf("the name none gives %t, %v, want no object", found, err)
 		}
 	}

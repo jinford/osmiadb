@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // opReadOnly is the operation of serialRequests that only reads.

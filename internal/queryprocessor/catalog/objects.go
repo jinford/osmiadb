@@ -1,21 +1,3 @@
-// Package catalog encodes the catalog and the rows of the tables as keys and
-// values of the Table / State layer.
-//
-// The catalog is the definitions of the objects, their names, and the
-// counter of the object IDs. The definition of an object is the value of a
-// descriptor key, at the ID of the object. A name is a name key, at the ID of
-// its namespace and the name, and its value is the kind and the ID of the
-// object. The counter is the value of the one id_counter key. No key of the
-// catalog has a tenant ID.
-//
-// A row of a table is a table_row key, at the ID of the table and the values
-// of the primary key. Its value holds the other columns, each under the ID of
-// its column. The keys of the rows, of the index entries, of the unique
-// entries, and of the counters of a table begin with the ID of the table, so
-// each of these kinds holds the keys of one table in one range.
-//
-// The package internal/keyspace builds and reads the keys. Its code is
-// generated from the definition file of the kinds of keys.
 package catalog
 
 import (

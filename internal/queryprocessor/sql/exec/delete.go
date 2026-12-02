@@ -3,8 +3,8 @@ package exec
 import (
 	"slices"
 
-	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // runDelete runs DELETE FROM <table> [WHERE <condition>]. It reads the range

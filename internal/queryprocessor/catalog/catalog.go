@@ -1,8 +1,27 @@
-// Package catalog keeps the decoded catalog of the Query Processor: the names
-// and the definitions of the objects that the statements use.
+// Package catalog holds the catalog of the Query Processor: the encoding of
+// the names and the definitions of the objects as keys and values of the
+// KV Store, the encoding of the rows of the tables, and the decoded catalog
+// of each catalog version.
 //
-// The catalog is the keys of the kinds of the catalog in the state. A
-// snapshot gives its catalog version with its data and its LSN: the LSN of
+// The catalog is the definitions of the objects, their names, and the
+// counter of the object IDs. The definition of an object is the value of a
+// descriptor key, at the ID of the object. A name is a name key, at the ID of
+// its namespace and the name, and its value is the kind and the ID of the
+// object. The counter is the value of the one id_counter key. No key of the
+// catalog has a tenant ID.
+//
+// A row of a table is a table_row key, at the ID of the table and the values
+// of the primary key. Its value holds the other columns, each under the ID of
+// its column. The keys of the rows, of the index entries, of the unique
+// entries, and of the counters of a table begin with the ID of the table, so
+// each of these kinds holds the keys of one table in one range.
+//
+// The package internal/keyspace builds and reads the keys. Its code is
+// generated from the definition file of the kinds of keys.
+//
+// # Catalog versions
+//
+// A snapshot gives its catalog version with its data and its LSN: the LSN of
 // the last entry that wrote or deleted a key of a kind of the catalog.
 // Decoding is a pure function of the state, so the catalog of one catalog
 // version decodes the same from every snapshot of that version. The package
@@ -30,7 +49,6 @@ import (
 	"sync"
 
 	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
 )
 
 // Versions keeps the decoded catalog of each catalog version that a live
@@ -59,7 +77,7 @@ func (vs *Versions) Take(version logentry.LSN) *Version {
 	defer vs.mu.Unlock()
 	v, ok := vs.kept[version]
 	if !ok {
-		v = &Version{version: version, names: map[name]catalog.NameTarget{}, descriptors: map[catalog.ObjectID]catalog.Descriptor{}}
+		v = &Version{version: version, names: map[name]NameTarget{}, descriptors: map[ObjectID]Descriptor{}}
 		vs.kept[version] = v
 	}
 	v.holds++
@@ -101,13 +119,13 @@ type Version struct {
 	mu sync.RWMutex
 	// names holds the objects of the names that exist, and descriptors the
 	// definitions of the objects that exist, each decoded at its first use.
-	names       map[name]catalog.NameTarget
-	descriptors map[catalog.ObjectID]catalog.Descriptor
+	names       map[name]NameTarget
+	descriptors map[ObjectID]Descriptor
 }
 
 // name is a name of an object in its namespace.
 type name struct {
-	ns   catalog.ObjectID
+	ns   ObjectID
 	name string
 }
 
@@ -119,19 +137,18 @@ func (v *Version) Version() logentry.LSN { return v.version }
 // reader reads an object from get at its first use in v, and gives the
 // decoded object at each later use, also to the statements of other
 // snapshots.
-func (v *Version) Reader(get catalog.Get) Reader { return Reader{v: v, get: get} }
+func (v *Version) Reader(get Get) Reader { return versionReader{v: v, get: get} }
 
-// Reader is the catalog of a Version, as the statements of one snapshot read
-// it. A definition that it returns is shared, so the caller does not change
-// it.
-type Reader struct {
+// versionReader is the catalog of a Version, as the statements of one
+// snapshot read it.
+type versionReader struct {
 	v   *Version
-	get catalog.Get
+	get Get
 }
 
 // Name returns the kind and the ID of the object that has the name n in the
 // namespace ns. found is false when no object has the name.
-func (r Reader) Name(ns catalog.ObjectID, n string) (target catalog.NameTarget, found bool, err error) {
+func (r versionReader) Name(ns ObjectID, n string) (target NameTarget, found bool, err error) {
 	k := name{ns: ns, name: n}
 	r.v.mu.RLock()
 	target, found = r.v.names[k]
@@ -141,7 +158,7 @@ func (r Reader) Name(ns catalog.ObjectID, n string) (target catalog.NameTarget, 
 	}
 	target, found, err = r.get.Name(ns, n)
 	if err != nil || !found {
-		return catalog.NameTarget{}, false, err
+		return NameTarget{}, false, err
 	}
 	r.v.mu.Lock()
 	defer r.v.mu.Unlock()
@@ -154,7 +171,7 @@ func (r Reader) Name(ns catalog.ObjectID, n string) (target catalog.NameTarget, 
 
 // Descriptor returns the definition of the object id. found is false when
 // the object has no definition.
-func (r Reader) Descriptor(id catalog.ObjectID) (d catalog.Descriptor, found bool, err error) {
+func (r versionReader) Descriptor(id ObjectID) (d Descriptor, found bool, err error) {
 	r.v.mu.RLock()
 	d, found = r.v.descriptors[id]
 	r.v.mu.RUnlock()

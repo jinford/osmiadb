@@ -238,7 +238,7 @@ func TestLoadFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range []Key{{"statement", "SELECT"}, {"operator", "+"}} {
-		if got := impl.unresolved[k]; !strings.Contains(got, "the package example.com/noparser/internal/sql/syntax does not exist") {
+		if got := impl.unresolved[k]; !strings.Contains(got, "the package example.com/noparser/internal/queryprocessor/sql/syntax does not exist") {
 			t.Errorf("unresolved[%s] = %q, want an error about the missing parser", k, got)
 		}
 	}

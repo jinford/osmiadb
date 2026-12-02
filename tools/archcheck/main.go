@@ -10,8 +10,11 @@
 // package of a responsibility does not use a package of another
 // responsibility. A package under a package of the table, such as loglayer/wal,
 // belongs to the layer of that package, and the packages under one package of
-// the table may use each other. Only test files use a package of the layer
-// テスト. Every package under internal/ belongs to a layer.
+// the table may use each other. The table can also name a package under
+// another package of the table, such as queryprocessor/txn: a package then
+// belongs to the package of the table with the longest path that holds it.
+// Only test files use a package of the layer テスト. Every package under
+// internal/ belongs to a layer.
 //
 // archcheck lists the dependencies with go list -deps, without the test files,
 // for the release build and for the test-only build. Run it from the root of
@@ -226,23 +229,23 @@ func check(layers map[string]Layer, pkgs []Package) []string {
 		if !ok {
 			continue
 		}
-		fromTop := top(from)
-		fromLayer, ok := layers[fromTop]
+		fromRow, ok := row(layers, from)
 		if !ok {
-			findings = append(findings, fmt.Sprintf("internal/%s has no layer: add internal/%s to the table of layers", from, fromTop))
+			findings = append(findings, fmt.Sprintf("internal/%s has no layer: add internal/%s to the table of layers", from, top(from)))
 			continue
 		}
+		fromLayer := layers[fromRow]
 		for _, imp := range p.Imports {
 			to, ok := strings.CutPrefix(imp, prefix)
 			if !ok {
 				continue
 			}
-			toTop := top(to)
-			toLayer, ok := layers[toTop]
-			if !ok || toTop == fromTop {
+			toRow, ok := row(layers, to)
+			if !ok || toRow == fromRow {
 				// The package without a layer has its own finding.
 				continue
 			}
+			toLayer := layers[toRow]
 			switch {
 			case toLayer.Test:
 				findings = append(findings, fmt.Sprintf("internal/%s imports internal/%s, which only test files use", from, to))
@@ -259,8 +262,24 @@ func check(layers map[string]Layer, pkgs []Package) []string {
 	return findings
 }
 
-// top returns the first element of the path of a package under internal/:
-// the package of the table that the package belongs to.
+// row returns the package of the table that the package with the path path
+// under internal/ belongs to: the package of the table with the longest
+// path that is path or a parent of path. It is false when no package of the
+// table holds path.
+func row(layers map[string]Layer, path string) (string, bool) {
+	for p := path; ; {
+		if _, ok := layers[p]; ok {
+			return p, true
+		}
+		i := strings.LastIndexByte(p, '/')
+		if i < 0 {
+			return "", false
+		}
+		p = p[:i]
+	}
+}
+
+// top returns the first element of the path of a package under internal/.
 func top(path string) string {
 	first, _, _ := strings.Cut(path, "/")
 	return first

@@ -7,7 +7,7 @@ import (
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 
-	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
 // maxHistoryBytes is the limit of the history of the committed writes, for

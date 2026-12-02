@@ -3,7 +3,7 @@ package types_test
 import (
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 func TestTypeNamesAreTheNamesOfSQL(t *testing.T) {

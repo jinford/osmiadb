@@ -10,7 +10,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // The methods of this file encode and decode the rows of a table. They take

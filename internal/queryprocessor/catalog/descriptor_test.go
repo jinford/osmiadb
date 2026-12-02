@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // someDescriptors are definitions that a build can read and write.
