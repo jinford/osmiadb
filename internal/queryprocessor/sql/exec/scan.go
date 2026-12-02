@@ -1,11 +1,9 @@
 package exec
 
 import (
-	"bytes"
 	"errors"
 
-	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
-	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
@@ -34,7 +32,7 @@ type bound struct {
 
 // keyRange is the range of the primary key that a statement reads.
 type keyRange struct {
-	table *catalog.Table
+	table access.Table
 	// equal holds the conditions of '=' on the first columns of the key, one
 	// for each column.
 	equal []*expr
@@ -61,7 +59,7 @@ var lowerOps = map[syntax.BinaryOp]bool{syntax.OpGt: true, syntax.OpGe: true}
 // statement with the condition where reads. where is nil when the statement
 // has no WHERE.
 func (r *run) chooseRange(where syntax.Expr, sc *scope) (*keyRange, error) {
-	kr := &keyRange{table: sc.table}
+	kr := &keyRange{table: sc.rows}
 	if where == nil {
 		return kr, nil
 	}
@@ -120,80 +118,58 @@ func (r *run) chooseRange(where syntax.Expr, sc *scope) (*keyRange, error) {
 	return kr, nil
 }
 
-// span returns the keys from start up to end that the range holds with the
-// values of its conditions. empty is true when no row can be in the range: a
-// value is NULL, or the lower end is not before the upper end.
-func (kr *keyRange) span() (start, end []byte, empty bool, err error) {
-	pk := make([]types.Value, len(kr.equal), len(kr.equal)+1)
+// values returns the range of the primary key that kr gives with the
+// values of its conditions. It evaluates the conditions in the order of the
+// key, and then the lower and the upper ends. ok is false when no row can be
+// in the range, because a value is NULL. The values of the conditions after
+// a NULL are not evaluated.
+func (kr *keyRange) values() (r access.Range, ok bool, err error) {
+	r.Equal = make([]types.Value, len(kr.equal))
 	for i, e := range kr.equal {
-		if pk[i], err = e.eval(nil); err != nil || pk[i].IsNull() {
-			return nil, nil, true, err
+		if r.Equal[i], err = e.eval(nil); err != nil || r.Equal[i].IsNull() {
+			return access.Range{}, false, err
 		}
 	}
-	prefix, err := kr.table.RowPrefix(pk)
-	if err != nil {
-		return nil, nil, true, err
+	bounds := func(conds []bound, inclusive syntax.BinaryOp) ([]access.Bound, bool, error) {
+		var out []access.Bound
+		for _, b := range conds {
+			v, err := b.value.eval(nil)
+			if err != nil || v.IsNull() {
+				return nil, false, err
+			}
+			out = append(out, access.Bound{Value: v, Inclusive: b.op == inclusive})
+		}
+		return out, true, nil
 	}
-	start, end = prefix, keyenc.PrefixEnd(prefix)
-	key := func(b bound) ([]byte, bool, error) {
-		v, err := b.value.eval(nil)
-		if err != nil || v.IsNull() {
-			return nil, false, err
-		}
-		k, err := kr.table.RowPrefix(append(pk, v))
-		return k, true, err
+	if r.Lower, ok, err = bounds(kr.lower, syntax.OpGe); !ok {
+		return access.Range{}, false, err
 	}
-	for _, b := range kr.lower {
-		k, ok, err := key(b)
-		if err != nil || !ok {
-			return nil, nil, true, err
-		}
-		if b.op == syntax.OpGt {
-			k = keyenc.PrefixEnd(k)
-		}
-		if bytes.Compare(k, start) > 0 {
-			start = k
-		}
+	if r.Upper, ok, err = bounds(kr.upper, syntax.OpLe); !ok {
+		return access.Range{}, false, err
 	}
-	for _, b := range kr.upper {
-		k, ok, err := key(b)
-		if err != nil || !ok {
-			return nil, nil, true, err
-		}
-		if b.op == syntax.OpLe {
-			k = keyenc.PrefixEnd(k)
-		}
-		if bytes.Compare(k, end) < 0 {
-			end = k
-		}
-	}
-	return start, end, bytes.Compare(start, end) >= 0, nil
+	return r, true, nil
 }
 
 // errStop stops a scan before its end.
 var errStop = errors.New("stop the scan")
 
 // scan reads the rows of the range kr through Scan, and calls fn with each
-// row for which where holds. fn returns false to stop the scan. The scan
-// does not read a range that holds no row.
-func (r *run) scan(kr *keyRange, where *expr, fn func(key []byte, row []types.Value, size int) (bool, error)) error {
-	start, end, empty, err := kr.span()
-	if err != nil || empty {
+// row for which where holds, and its size. fn returns false to stop the
+// scan. The scan does not read a range that holds no row.
+func (r *run) scan(kr *keyRange, where *expr, fn func(row access.Row, size int) (bool, error)) error {
+	rng, ok, err := kr.values()
+	if err != nil || !ok {
 		return err
 	}
-	err = r.tx.Scan(start, end, func(key, value []byte) error {
+	err = access.Scan(r.tx, kr.table, rng, func(row access.Row, size int) error {
 		if err := r.ctx.Err(); err != nil {
 			return err
 		}
-		row, err := kr.table.DecodeRow(key, value)
-		if err != nil {
-			return err
-		}
-		ok, err := holds(where, row)
+		ok, err := holds(where, row.Values)
 		if err != nil || !ok {
 			return err
 		}
-		more, err := fn(key, row, len(key)+len(value))
+		more, err := fn(row, size)
 		if err != nil {
 			return err
 		}

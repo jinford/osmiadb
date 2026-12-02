@@ -6,15 +6,17 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // runInsert runs INSERT INTO <table> [(<column>, ...)] VALUES (...), ....
-// A column that the statement does not name gets NULL. Each row reads its
-// primary key through Get, so the transaction reads that the key does not
-// exist. The count is the number of the rows.
+// A column that the statement does not name gets NULL. Each row is written
+// before the next is evaluated, and reads its primary key through Get, so
+// the transaction reads that the key does not exist. The count is the number
+// of the rows.
 func runInsert(r *run, s *syntax.Insert) (Result, error) {
 	switch {
 	case s.Query != nil:
@@ -26,11 +28,11 @@ func runInsert(r *run, s *syntax.Insert) (Result, error) {
 	case s.InBackground:
 		return Result{}, notBuilt("this server does not run IN BACKGROUND")
 	}
-	t, name, err := r.useTable(s.Table)
+	t, err := r.useTable(s.Table)
 	if err != nil {
 		return Result{}, err
 	}
-	targets, err := insertColumns(s.Columns, t.Columns, s.Table.Name.Name)
+	targets, err := insertColumns(s.Columns, t.Def.Columns, s.Table.Name.Name)
 	if err != nil {
 		return Result{}, err
 	}
@@ -42,32 +44,27 @@ func runInsert(r *run, s *syntax.Insert) (Result, error) {
 		}
 		rows[i] = make([]*expr, len(values))
 		for j, e := range values {
-			if rows[i][j], err = r.assigned(e, t.Columns[targets[j]], &scope{}); err != nil {
+			if rows[i][j], err = r.assigned(e, t.Def.Columns[targets[j]], &scope{}); err != nil {
 				return Result{}, err
 			}
 		}
 	}
 	for i, values := range rows {
-		row := make([]types.Value, len(t.Columns))
+		row := make([]types.Value, len(t.Def.Columns))
 		for j, x := range values {
 			if row[targets[j]], err = x.eval(nil); err != nil {
 				return Result{}, err
 			}
 		}
-		key, value, err := encodeRow(t, name, row)
+		next, err := access.Encode(t, row)
 		if err != nil {
 			return Result{}, err
 		}
-		_, found, err := r.tx.Get(key)
-		if err != nil {
+		if err := access.Apply(r.tx, t, "VALUES", access.Change{New: &next, N: i}); err != nil {
 			return Result{}, err
 		}
-		if found {
-			return Result{}, duplicateKey(t, name, rowNumber(i, "VALUES"))
-		}
-		r.tx.Put(key, value)
 	}
-	r.wroteRows(t, name)
+	access.Wrote(r.tx, t)
 	return Result{Count: uint64(len(s.Values)), HasCount: true}, nil
 }
 

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"slices"
 	"sort"
@@ -11,7 +13,6 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
@@ -381,7 +382,7 @@ func insertRows(t *catalog.Table, s *syntax.Insert, params []Value) []keyValue {
 			out = append(out, keyValue{err: err})
 			continue
 		}
-		key, value, err := t.EncodeRow(row)
+		key, value, err := access.Table{Def: t}.EncodeRow(row)
 		out = append(out, keyValue{key: key, value: value, err: err})
 	}
 	return out
@@ -739,7 +740,7 @@ func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
 
 // rowTable returns the ID of the table of the row whose key is key.
 func rowTable(key []byte) (catalog.ObjectID, error) {
-	id, _, err := keyenc.DecodeUint(key[len(keys.TableRow.Tag()):])
+	id, _, _, err := keyspace.DecodeTableRowPrefix(key, false)
 	if err != nil {
 		return 0, fmt.Errorf("decode the key of a row: %w", err)
 	}
@@ -761,7 +762,7 @@ func (ch *entryChanges) markers(m *txModel) []int64 {
 		if t.ID != id {
 			continue
 		}
-		row, err := t.DecodeRow([]byte(key), ch.puts[key])
+		row, err := access.Table{Def: t}.DecodeRow([]byte(key), ch.puts[key])
 		if err != nil || len(row) != 1 || row[0].IsNull() || row[0].Kind() != types.Int64 {
 			continue
 		}
@@ -801,7 +802,7 @@ func (m *txModel) apply(lsn logentry.LSN, ch *entryChanges) error {
 		}
 	}
 	for _, r := range ch.ranges {
-		span := catalog.Span{Start: r.Lower, End: r.Upper}
+		span := keyspace.Span{Start: r.Lower, End: r.Upper}
 		for id, rows := range m.rows {
 			for key := range rows {
 				if span.Contains([]byte(key)) {
@@ -852,7 +853,7 @@ func (m *txModel) apply(lsn logentry.LSN, ch *entryChanges) error {
 		// The model keeps a NULL in a column that does not allow NULL, and
 		// has no row at a key whose value does not decode: the check of TX-5
 		// reports both.
-		if row, err := nullable(t).DecodeRow([]byte(key), value); err == nil {
+		if row, err := (access.Table{Def: nullable(t)}).DecodeRow([]byte(key), value); err == nil {
 			m.rows[t.ID][key] = row
 		} else {
 			delete(m.rows[t.ID], key)

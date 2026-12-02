@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"fmt"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"slices"
 	"strings"
@@ -84,7 +85,7 @@ func rowBytes(t *testing.T, tab *catalog.Table, id string) (key, all int) {
 	for i := 1; i < len(row); i++ {
 		row[i] = types.Null()
 	}
-	k, v, err := tab.EncodeRow(row)
+	k, v, err := access.Table{Def: tab}.EncodeRow(row)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestTheRecordOfTheReadsOfATransactionHasALimit(t *testing.T) {
 			if got := cl.executeTx(t, sqlBatch("CREATE TABLE empty (id INT64, PRIMARY KEY (id))", "CREATE TABLE keys (id STRING, PRIMARY KEY (id))")); got.code != 0 {
 				t.Fatalf("CREATE TABLE = %v, want its results", got)
 			}
-			span := catalog.RowSpan(catalog.PublicID + 1)
+			span := access.RowSpan(catalog.PublicID + 1)
 			scan := len(span.Start) + len(span.End)
 			tab := stringKeyTable(t, 0)
 			// Each key has about 2 KiB, so that the request stays far below

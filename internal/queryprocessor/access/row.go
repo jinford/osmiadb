@@ -1,4 +1,4 @@
-package catalog
+package access
 
 import (
 	"cmp"
@@ -9,16 +9,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/osmiadb/osmia/internal/keyspace"
-	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// The methods of this file encode and decode the rows of a table. They take
-// a definition that EncodeDescriptor accepts, such as one that
-// DecodeDescriptor returns.
+// The functions of this file encode and decode the rows of a table. They take
+// a table whose definition catalog.EncodeDescriptor accepts, such as one that
+// catalog.DecodeDescriptor returns.
 //
-// The key of a row is the tag of table_row, the table ID, and the values of
-// the primary key in the encoding of the key version of the table.
+// The key of a row is the tag of table_row, the table ID, the tenant ID when
+// the row has a tenant, and the values of the primary key in the encoding of
+// the key version of the table. Package keyspace builds and reads it.
 //
 // The value of a row holds the value of each column that is not in the
 // primary key, as a field: the column ID, a header, and the bytes of the
@@ -38,29 +39,39 @@ import (
 // RowKey returns the key of the row of t whose primary key has the values
 // pk, one for each column of the primary key, in the order of the key. It
 // fails when a value does not fit its column.
-func (t *Table) RowKey(pk []types.Value) ([]byte, error) {
-	if len(pk) != len(t.PrimaryKey.Columns) {
-		return nil, fmt.Errorf("encode the key of a row of the table %d: the key has %d values, and the primary key has %d columns", t.ID, len(pk), len(t.PrimaryKey.Columns))
+func (t Table) RowKey(pk []types.Value) ([]byte, error) {
+	if len(pk) != len(t.Def.PrimaryKey.Columns) {
+		return nil, fmt.Errorf("encode the key of a row of the table %d: the key has %d values, and the primary key has %d columns", t.Def.ID, len(pk), len(t.Def.PrimaryKey.Columns))
 	}
-	return t.RowPrefix(pk)
-}
-
-// RowPrefix returns the bytes at the start of the keys of the rows of t whose
-// primary key begins with the values pk, one for each of the first len(pk)
-// columns of the primary key. The keys from RowPrefix(pk) up to
-// keyenc.PrefixEnd(RowPrefix(pk)) are those rows. It fails when pk has more
-// values than the primary key has columns, or when a value does not fit its
-// column.
-func (t *Table) RowPrefix(pk []types.Value) ([]byte, error) {
-	if len(pk) > len(t.PrimaryKey.Columns) {
-		return nil, fmt.Errorf("encode the key of a row of the table %d: the key has %d values, and the primary key has %d columns", t.ID, len(pk), len(t.PrimaryKey.Columns))
-	}
-	key, err := keyspace.TableRowPrefix(uint64(t.ID), keyspace.NoTenant())
+	values, err := keyValues(t.Def, pk)
 	if err != nil {
 		return nil, err
 	}
+	return keyspace.TableRowKey(uint64(t.Def.ID), t.Tenant, values)
+}
+
+// keySpan returns the range of the keys of the rows of t whose primary key
+// begins with the values pk, one for each of the first len(pk) columns of
+// the primary key. It fails when pk has more values than the primary key
+// has columns, or when a value does not fit its column.
+func (t Table) keySpan(pk []types.Value) (keyspace.Span, error) {
+	values, err := keyValues(t.Def, pk)
+	if err != nil {
+		return keyspace.Span{}, err
+	}
+	return keyspace.TableRowValuesSpan(uint64(t.Def.ID), t.Tenant, values)
+}
+
+// keyValues returns the values pk of the first len(pk) columns of the
+// primary key of t as the values of a key. It fails when pk has more values
+// than the primary key has columns, or when a value does not fit its column.
+func keyValues(t *catalog.Table, pk []types.Value) ([]keyspace.Value, error) {
+	if len(pk) > len(t.PrimaryKey.Columns) {
+		return nil, fmt.Errorf("encode the key of a row of the table %d: the key has %d values, and the primary key has %d columns", t.ID, len(pk), len(t.PrimaryKey.Columns))
+	}
+	values := make([]keyspace.Value, len(pk))
 	for i, v := range pk {
-		c, err := t.keyColumn(i)
+		c, err := keyColumn(t, i)
 		if err != nil {
 			return nil, err
 		}
@@ -69,75 +80,80 @@ func (t *Table) RowPrefix(pk []types.Value) ([]byte, error) {
 		}
 		switch c.Type.Kind {
 		case types.Int64:
-			key = keyenc.AppendInt64(key, v.AsInt64())
+			values[i] = keyspace.Int64(v.AsInt64())
 		case types.String:
-			key = keyenc.AppendString(key, v.AsString())
+			values[i] = keyspace.String(v.AsString())
 		case types.Bool:
-			key = keyenc.AppendBool(key, v.AsBool())
+			values[i] = keyspace.Bool(v.AsBool())
 		}
 	}
-	return key, nil
+	return values, nil
 }
 
 // keyColumn returns the column i of the primary key of t.
-func (t *Table) keyColumn(i int) (Column, error) {
+func keyColumn(t *catalog.Table, i int) (catalog.Column, error) {
 	id := t.PrimaryKey.Columns[i]
 	pos, found := t.ColumnIndex(id)
 	if !found {
-		return Column{}, fmt.Errorf("the primary key %q of the table %d has the column ID %d, which is no column of the table", t.PrimaryKey.Name, t.ID, id)
+		return catalog.Column{}, fmt.Errorf("the primary key %q of the table %d has the column ID %d, which is no column of the table", t.PrimaryKey.Name, t.ID, id)
 	}
 	return t.Columns[pos], nil
 }
 
-// DecodeRowKey returns the values of the primary key in the key of a row of
-// t, in the order of the key.
-func (t *Table) DecodeRowKey(key []byte) ([]types.Value, error) {
-	id, _, rest, err := keyspace.DecodeTableRowPrefix(key, false)
-	if err != nil {
-		return nil, fmt.Errorf("decode the key of a row of the table %d: %w", t.ID, err)
-	}
-	if ObjectID(id) != t.ID {
-		return nil, fmt.Errorf("decode the key of a row of the table %d: the key is of the table %d", t.ID, id)
-	}
-	pk := make([]types.Value, len(t.PrimaryKey.Columns))
-	for i := range pk {
-		c, err := t.keyColumn(i)
+// keyKinds holds the kind of a value in a key for each kind of a column.
+var keyKinds = map[types.Kind]keyspace.ValueKind{
+	types.Int64:  keyspace.Int64Kind,
+	types.String: keyspace.StringKind,
+	types.Bool:   keyspace.BoolKind,
+}
+
+// decodeRowKey returns the values of the primary key in the key of a row of
+// t, in the order of the key. hasTenant says whether the key has a tenant
+// ID.
+func decodeRowKey(t *catalog.Table, hasTenant bool, key []byte) ([]types.Value, error) {
+	cols := make([]catalog.Column, len(t.PrimaryKey.Columns))
+	kinds := make([]keyspace.ValueKind, len(cols))
+	for i := range cols {
+		c, err := keyColumn(t, i)
 		if err != nil {
 			return nil, err
 		}
-		switch c.Type.Kind {
-		case types.Int64:
-			var v int64
-			v, rest, err = keyenc.DecodeInt64(rest)
-			pk[i] = types.Int64Value(v)
-		case types.String:
-			var s string
-			s, rest, err = keyenc.DecodeString(rest)
-			if err == nil && !utf8.ValidString(s) {
-				err = fmt.Errorf("the STRING value is not valid UTF-8")
-			}
-			pk[i] = types.StringValue(s)
-		case types.Bool:
-			var v bool
-			v, rest, err = keyenc.DecodeBool(rest)
-			pk[i] = types.BoolValue(v)
-		default:
-			err = fmt.Errorf("the column has a type that this build does not know")
+		kind, ok := keyKinds[c.Type.Kind]
+		if !ok {
+			return nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key has a type that this build does not know", t.ID, c.Name)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key: %w", t.ID, c.Name, err)
-		}
+		cols[i], kinds[i] = c, kind
 	}
-	if len(rest) != 0 {
-		return nil, fmt.Errorf("decode the key of a row of the table %d: the key has %d bytes after the primary key", t.ID, len(rest))
+	id, _, values, err := keyspace.DecodeTableRowKey(key, hasTenant, kinds)
+	if err != nil {
+		return nil, fmt.Errorf("decode the key of a row of the table %d: %w", t.ID, err)
+	}
+	if catalog.ObjectID(id) != t.ID {
+		return nil, fmt.Errorf("decode the key of a row of the table %d: the key is of the table %d", t.ID, id)
+	}
+	pk := make([]types.Value, len(values))
+	for i, v := range values {
+		switch v.Kind() {
+		case keyspace.Int64Kind:
+			pk[i] = types.Int64Value(v.AsInt64())
+		case keyspace.StringKind:
+			if !utf8.ValidString(v.AsString()) {
+				return nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key: the STRING value is not valid UTF-8", t.ID, cols[i].Name)
+			}
+			pk[i] = types.StringValue(v.AsString())
+		case keyspace.BoolKind:
+			pk[i] = types.BoolValue(v.AsBool())
+		}
 	}
 	return pk, nil
 }
 
 // EncodeRow returns the key and the value of the row of t with the values
-// row, one for each column of t, in the order of t.Columns. It fails when a
-// value does not fit its column.
-func (t *Table) EncodeRow(row []types.Value) (key, value []byte, err error) {
+// row, one for each column of t, in the order of its columns. It fails when
+// a value does not fit its column. It checks no limit of the size of a row:
+// Encode does.
+func (tbl Table) EncodeRow(row []types.Value) (key, value []byte, err error) {
+	t := tbl.Def
 	if len(row) != len(t.Columns) {
 		return nil, nil, fmt.Errorf("encode a row of the table %d: the row has %d values, and the table has %d columns", t.ID, len(row), len(t.Columns))
 	}
@@ -149,11 +165,11 @@ func (t *Table) EncodeRow(row []types.Value) (key, value []byte, err error) {
 		}
 		pk[i] = row[pos]
 	}
-	key, err = t.RowKey(pk)
+	key, err = tbl.RowKey(pk)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, pos := range t.valueColumns() {
+	for _, pos := range valueColumns(t) {
 		c := t.Columns[pos]
 		if err := checkValue(t, c, row[pos]); err != nil {
 			return nil, nil, fmt.Errorf("encode a row: %w", err)
@@ -163,12 +179,18 @@ func (t *Table) EncodeRow(row []types.Value) (key, value []byte, err error) {
 	return key, value, nil
 }
 
+// inPrimaryKey reports whether the column id is a column of the primary key
+// of t.
+func inPrimaryKey(t *catalog.Table, id catalog.ColumnID) bool {
+	return slices.Contains(t.PrimaryKey.Columns, id)
+}
+
 // valueColumns returns the positions in t.Columns of the columns that are
 // not in the primary key, in the order of their IDs.
-func (t *Table) valueColumns() []int {
+func valueColumns(t *catalog.Table) []int {
 	pos := make([]int, 0, len(t.Columns))
 	for i, c := range t.Columns {
-		if !t.inPrimaryKey(c.ID) {
+		if !inPrimaryKey(t, c.ID) {
 			pos = append(pos, i)
 		}
 	}
@@ -178,7 +200,7 @@ func (t *Table) valueColumns() []int {
 
 // checkValue checks that v fits the column c of t: v is NULL and c allows
 // NULL, or v has the kind of c. A STRING value must be valid UTF-8.
-func checkValue(t *Table, c Column, v types.Value) error {
+func checkValue(t *catalog.Table, c catalog.Column, v types.Value) error {
 	switch {
 	case v.IsNull():
 		if !c.Type.Nullable {
@@ -194,7 +216,7 @@ func checkValue(t *Table, c Column, v types.Value) error {
 
 // appendField appends the field of the value v of the column c to dst. v
 // fits c.
-func appendField(dst []byte, c Column, v types.Value) []byte {
+func appendField(dst []byte, c catalog.Column, v types.Value) []byte {
 	dst = binary.AppendUvarint(dst, uint64(c.ID))
 	if v.IsNull() {
 		return append(dst, 0)
@@ -217,11 +239,13 @@ func appendField(dst []byte, c Column, v types.Value) []byte {
 }
 
 // DecodeRow returns the values of the row of t with the key and the value,
-// one for each column of t, in the order of t.Columns. It skips the field of
-// a column that t does not have. It fails when the value has no field of a
-// column of t that is not in the primary key.
-func (t *Table) DecodeRow(key, value []byte) ([]types.Value, error) {
-	pk, err := t.DecodeRowKey(key)
+// one for each column of t, in the order of its columns. It skips the field
+// of a column that t does not have. It fails when the value has no field of
+// a column of t that is not in the primary key.
+func (tbl Table) DecodeRow(key, value []byte) ([]types.Value, error) {
+	t := tbl.Def
+	_, hasTenant := tbl.Tenant.ID()
+	pk, err := decodeRowKey(t, hasTenant, key)
 	if err != nil {
 		return nil, err
 	}
@@ -257,12 +281,12 @@ func (t *Table) DecodeRow(key, value []byte) ([]types.Value, error) {
 			}
 			payload, rest = rest[:header-1], rest[header-1:]
 		}
-		pos, found := t.ColumnIndex(ColumnID(id))
+		pos, found := t.ColumnIndex(catalog.ColumnID(id))
 		if !found {
 			continue
 		}
 		c := t.Columns[pos]
-		if t.inPrimaryKey(c.ID) {
+		if inPrimaryKey(t, c.ID) {
 			return nil, fmt.Errorf("decode the value of a row of the table %d: the value has a field of the column %q of the primary key", t.ID, c.Name)
 		}
 		v, err := decodeField(c, header == 0, payload)
@@ -273,7 +297,7 @@ func (t *Table) DecodeRow(key, value []byte) ([]types.Value, error) {
 		seen[pos] = true
 	}
 	for pos, c := range t.Columns {
-		if !seen[pos] && !t.inPrimaryKey(c.ID) {
+		if !seen[pos] && !inPrimaryKey(t, c.ID) {
 			return nil, fmt.Errorf("decode the value of a row of the table %d: the value has no field of the column %q", t.ID, c.Name)
 		}
 	}
@@ -282,7 +306,7 @@ func (t *Table) DecodeRow(key, value []byte) ([]types.Value, error) {
 
 // decodeField returns the value of the column c in a field: NULL when null
 // is true, and otherwise the value whose bytes are payload.
-func decodeField(c Column, null bool, payload []byte) (types.Value, error) {
+func decodeField(c catalog.Column, null bool, payload []byte) (types.Value, error) {
 	if null {
 		if !c.Type.Nullable {
 			return types.Value{}, fmt.Errorf("the value is NULL, and the column does not allow NULL")

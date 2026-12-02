@@ -7,16 +7,10 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/keyspace"
 )
 
 func TestEachKeyBeginsWithTheTagOfItsKind(t *testing.T) {
-	tbl := composite(t, 9)
-	row, err := tbl.RowKey([]types.Value{types.StringValue("a"), types.BoolValue(true), types.Int64Value(1)})
-	if err != nil {
-		t.Fatalf("RowKey: %v", err)
-	}
 	for _, c := range []struct {
 		name string
 		key  []byte
@@ -26,16 +20,9 @@ func TestEachKeyBeginsWithTheTagOfItsKind(t *testing.T) {
 		{"the name key of a table", NameKey(PublicID, "t"), keys.Name},
 		{"the name key of a namespace", NameKey(NoNamespace, PublicName), keys.Name},
 		{"the id_counter key", IDCounterKey(), keys.IdCounter},
-		{"the key of a row", row, keys.TableRow},
 	} {
 		if got, found := keys.KindOf(c.key); !found || got != c.kind {
 			t.Errorf("%s %x is a key of the kind %q, want %q", c.name, c.key, got.Name(), c.kind.Name())
-		}
-	}
-	for i, kind := range []keys.Kind{keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.AutoIncrement} {
-		s := TableSpans(9)[i]
-		if got, _ := keys.KindOf(s.Start); got != kind || !bytes.Equal(s.Start, keyenc.AppendUint(kind.Tag(), 9)) {
-			t.Errorf("the span %d of the table 9 starts at %x, want the tag of %q and the table ID", i, s.Start, kind.Name())
 		}
 	}
 }
@@ -77,66 +64,14 @@ func TestCatalogKeysDecodeToTheirParts(t *testing.T) {
 func TestTheNamesOfOneNamespaceAreOneRange(t *testing.T) {
 	namespaces := []ObjectID{NoNamespace, PublicID, 2, 0xf7, 0xf8, 0x100}
 	for _, a := range namespaces {
-		s := Span{Start: NamePrefix(a), End: keyenc.PrefixEnd(NamePrefix(a))}
+		s := keyspace.NameGroupSpan(uint64(a))
+		if !bytes.Equal(s.Start, NamePrefix(a)) {
+			t.Errorf("the range of the names of the namespace %d starts at %x, want the prefix %x", a, s.Start, NamePrefix(a))
+		}
 		for _, b := range namespaces {
 			for _, name := range someStrings {
 				if got := s.Contains(NameKey(b, name)); got != (a == b) {
 					t.Errorf("the range of the names of the namespace %d holds the name %q of the namespace %d: %v", a, name, b, got)
-				}
-			}
-		}
-	}
-}
-
-func TestTheSpansOfATableHoldOnlyTheKeysOfThatTable(t *testing.T) {
-	tables := []ObjectID{PublicID, 2, 0xf7, 0xf8, 0xff, 0x100, 0x101, 1 << 32, math.MaxUint64}
-	for _, b := range tables {
-		tbl := composite(t, b)
-		// One key of each kind of the spans of a table, in their order. The
-		// keys after the table ID of the kinds other than the rows are not
-		// built by this package, so these have parts in the order of the
-		// list: an index or constraint ID, a value, and a primary key; or a
-		// column ID.
-		var tableKeys [4][][]byte
-		for _, pk := range [][]types.Value{
-			{types.StringValue(""), types.BoolValue(false), types.Int64Value(math.MinInt64)},
-			{types.StringValue("\x00"), types.BoolValue(true), types.Int64Value(0)},
-			{types.StringValue("zz"), types.BoolValue(true), types.Int64Value(math.MaxInt64)},
-		} {
-			key, err := tbl.RowKey(pk)
-			if err != nil {
-				t.Fatalf("RowKey: %v", err)
-			}
-			tableKeys[0] = append(tableKeys[0], key)
-		}
-		for _, sub := range []uint64{1, 0xff} {
-			for i, kind := range []keys.Kind{keys.IndexEntry, keys.UniqueEntry} {
-				key := keyenc.AppendUint(keyenc.AppendUint(kind.Tag(), uint64(b)), sub)
-				key = keyenc.AppendInt64(keyenc.AppendString(key, "v"), 1)
-				tableKeys[1+i] = append(tableKeys[1+i], key)
-			}
-			tableKeys[3] = append(tableKeys[3], keyenc.AppendUint(keyenc.AppendUint(keys.AutoIncrement.Tag(), uint64(b)), sub))
-		}
-		for _, a := range tables {
-			spans := TableSpans(a)
-			if len(spans) != 4 {
-				t.Fatalf("TableSpans(%d) has %d spans, want 4", a, len(spans))
-			}
-			if got := RowSpan(a); !bytes.Equal(got.Start, spans[0].Start) || !bytes.Equal(got.End, spans[0].End) {
-				t.Errorf("RowSpan(%d) = [%x, %x), and the span of the rows of TableSpans is [%x, %x)", a, got.Start, got.End, spans[0].Start, spans[0].End)
-			}
-			for i, s := range spans {
-				for j, ks := range tableKeys {
-					for _, key := range ks {
-						if got, want := s.Contains(key), a == b && i == j; got != want {
-							t.Errorf("the span %d of the table %d holds the key %x of the kind %d of the table %d: %v, want %v", i, a, key, j, b, got, want)
-						}
-					}
-				}
-				for _, key := range [][]byte{DescriptorKey(b), NameKey(b, ""), IDCounterKey()} {
-					if s.Contains(key) {
-						t.Errorf("the span %d of the table %d holds the catalog key %x", i, a, key)
-					}
 				}
 			}
 		}

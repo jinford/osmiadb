@@ -5,9 +5,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 )
 
 // runDropTable runs DROP TABLE [IF EXISTS] <table> [CASCADE]. It reads the
@@ -30,42 +29,6 @@ func runDropTable(r *run, s *syntax.DropTable) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r.tx.Delete(catalog.NameKey(ns, s.Name.Name.Name))
-	r.tx.Delete(catalog.DescriptorKey(t.ID))
-	for _, span := range catalog.TableSpans(t.ID) {
-		r.tx.DeleteRange(span.Start, span.End)
-	}
+	access.DropTable(r.tx, ns, s.Name.Name.Name, t.ID)
 	return Result{}, nil
-}
-
-// tableExists is the condition that the table with the object ID id, whose
-// name with its namespace is name, still exists at the commit. A
-// transaction that wrote rows of the table, which another transaction
-// dropped after its snapshot, fails with OBJECT_NOT_FOUND.
-type tableExists struct {
-	id   catalog.ObjectID
-	name string
-}
-
-// Check returns OBJECT_NOT_FOUND when state has no definition of the table.
-func (c tableExists) Check(state txn.State) error {
-	_, found, err := state.Get(catalog.DescriptorKey(c.id))
-	if err != nil {
-		return err
-	}
-	if !found {
-		return notFound("table", c.name)
-	}
-	return nil
-}
-
-// wroteRows adds to the transaction the condition that the table t, whose
-// name with its namespace is name, still exists at the commit. A statement
-// calls it after it wrote rows of t. A table that the transaction created
-// needs no condition, because no other transaction sees it before the
-// commit. The transaction wrote the definition of such a table.
-func (r *run) wroteRows(t *catalog.Table, name string) {
-	if !r.tx.Wrote(catalog.DescriptorKey(t.ID)) {
-		r.tx.Require(tableExists{id: t.ID, name: name})
-	}
 }

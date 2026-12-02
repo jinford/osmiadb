@@ -3,8 +3,7 @@ package exec
 import (
 	"fmt"
 
-	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
@@ -69,28 +68,22 @@ func table(name *syntax.ObjectName, c catalog.Reader) (*catalog.Table, string, e
 	return t, full, nil
 }
 
-// useTable returns the definition of the table name, which the statement
-// only uses, and the name of the table with its namespace. It reads the
-// names and the definition from the catalog of the transaction, and records
-// the use of the table in the transaction. A statement that names a table
-// depends on it, also when it reads no key of the table. The definition is
-// shared, so the statement does not change it.
-func (r *run) useTable(name *syntax.ObjectName) (*catalog.Table, string, error) {
+// useTable returns the table name, which the statement only uses, as the
+// statement reads and writes it. It reads the names and the definition from
+// the catalog of the transaction, and records the use of the table in the
+// transaction. A statement that names a table depends on it, also when it
+// reads no key of the table. The definition is shared, so the statement does
+// not change it. A table has no tenant column, so the keys of its rows have
+// no tenant: the zero Tenant.
+func (r *run) useTable(name *syntax.ObjectName) (access.Table, error) {
 	t, full, err := table(name, r.tx.Catalog())
 	if err != nil {
-		return nil, "", err
+		return access.Table{}, err
 	}
 	r.tx.UseTable(t.ID)
-	return t, full, nil
+	return access.Table{Def: t, Name: full}, nil
 }
 
 // notFound returns the OBJECT_NOT_FOUND error of the object of the type
 // objectType with the name name.
-func notFound(objectType, name string) error {
-	//msgcheck:allow the message and the metadata hold the type and the name of an object, which the rule allows
-	return dberr.New(reasons.ObjectNotFound, fmt.Sprintf("the %s %s does not exist", objectType, name),
-		//msgcheck:allow the type of an object is a constant of the callers
-		dberr.Field(reasons.MetadataObjectType, objectType),
-		//msgcheck:allow the name of an object is allowed in an error
-		dberr.Field(reasons.MetadataObjectName, name))
-}
+func notFound(objectType, name string) error { return catalog.NotFound(objectType, name) }
