@@ -177,28 +177,6 @@ func testHalter() (*halt.Halter, *bytes.Buffer, *[]int) {
 	return halt.New(logging.New(&buf, slog.LevelInfo), func(code int) { codes = append(codes, code) }), &buf, &codes
 }
 
-// appendCommitted appends the entries from to to-1 to the node s, each
-// with one put and the leader time i, and waits for their commit.
-func appendCommitted(t *testing.T, s *Node, from, to int) {
-	t.Helper()
-	var last logentry.LSN
-	for i := from; i < to; i++ {
-		data, err := logentry.EncodeEntry(logentry.Entry{
-			LeaderTime: time.Unix(int64(i), 0),
-			Mutations:  []logentry.Mutation{logentry.TablePut{Key: fmt.Appendf(nil, "k%d", i), Value: []byte("v")}},
-		})
-		if err != nil {
-			t.Fatalf("encode entry %d: %v", i, err)
-		}
-		if last, err = s.journal.Append(t.Context(), data); err != nil {
-			t.Fatalf("append entry %d: %v", i, err)
-		}
-	}
-	if err := s.journal.WaitCommitted(t.Context(), last); err != nil {
-		t.Fatalf("wait for the commit of LSN %d: %v", last, err)
-	}
-}
-
 // A close with a checkpoint makes the checkpoint of the State Machine at the
 // last committed entry, and passes it to the WAL, which drops the segments
 // before it. The next node starts at the checkpoint. A close without a

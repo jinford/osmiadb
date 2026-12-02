@@ -13,13 +13,6 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// openMachine returns a State Machine on new empty layers in memory. It
-// closes the Machine at the end of the test.
-func openMachine(t *testing.T) *statemachine.Machine {
-	t.Helper()
-	return openMachineOn(t, vfs.NewMem())
-}
-
 // openMachineOn returns a State Machine in the directory "state" on fsys. It
 // closes the Machine at the end of the test, unless the test closed it.
 func openMachineOn(t *testing.T, fsys vfs.FS) *statemachine.Machine {
