@@ -5,9 +5,9 @@
 // writes of the earlier statements of the transaction over it, and keeps the
 // writes until the commit. A statement reads through Get and Scan what
 // decides the conflicts of the transaction: the keys and the ranges that it
-// reads, and the conditions that DDL checks. It reads through Lookup the
-// definitions that it only uses, because a statement that only uses a
-// definition does not conflict on it.
+// reads, and the conditions that DDL checks. It reads through the Catalog of
+// the Txn the names and the definitions that it only uses, because a
+// statement that only uses a definition does not conflict on it.
 //
 // Each kind of statement that the executor runs has its function in the file
 // of the statement. The table runners names them. A kind that the table does
@@ -38,10 +38,11 @@ type Txn interface {
 	// after every key. fn must not keep key or value after it returns. Scan
 	// stops at the first error of fn, and returns it.
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
-	// Lookup returns the value at key, and does not add key to the reads of
-	// the transaction. A statement reads with it the definitions that it
-	// only uses.
-	Lookup(key []byte) (value []byte, found bool, err error)
+	// Catalog returns the catalog of the transaction: the names and the
+	// definitions of the objects at its snapshot, with its writes over
+	// them. A statement reads with it the names and the definitions that it
+	// only uses. Its reads are not reads of the transaction.
+	Catalog() Catalog
 	// Put writes value at key. The transaction keeps key and value, so the
 	// caller does not change them after the call.
 	Put(key, value []byte)
@@ -70,6 +71,18 @@ type Txn interface {
 	// its commit when a transaction that committed after its snapshot
 	// dropped the table.
 	UseTable(id catalog.ObjectID)
+}
+
+// Catalog gives the names and the definitions of the objects of the catalog.
+// A definition that it returns can be shared, so the caller does not change
+// it.
+type Catalog interface {
+	// Name returns the kind and the ID of the object that has the name name
+	// in the namespace ns. found is false when no object has the name.
+	Name(ns catalog.ObjectID, name string) (target catalog.NameTarget, found bool, err error)
+	// Descriptor returns the definition of the object id. found is false
+	// when the object has no definition.
+	Descriptor(id catalog.ObjectID) (d catalog.Descriptor, found bool, err error)
 }
 
 // Precondition is a condition on the state at the commit of a transaction.

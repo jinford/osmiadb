@@ -14,8 +14,9 @@ import (
 
 // keyList is the list of the kinds of keys of the KV Store. Each
 // key begins with the tag of its kind. The Go package of the list has the
-// tag of each kind, the upper bound of a scan of each kind, and the function
-// that finds the kind of a key.
+// tag of each kind, the upper bound of a scan of each kind, whether the keys
+// of each kind are a part of the catalog, and the function that finds the
+// kind of a key.
 type keyList struct {
 	*list
 	kinds []keyKind
@@ -24,10 +25,15 @@ type keyList struct {
 // keyKind is one item of the list of the kinds of keys, as the Go code uses
 // it.
 type keyKind struct {
-	name  string
-	tag   []byte
-	parts []keyPart
+	name    string
+	tag     []byte
+	parts   []keyPart
+	catalog bool
 }
+
+// classCatalog is the class of the kinds whose keys are a part of the
+// catalog, as a cell of the table shows it.
+const classCatalog = "catalog"
 
 // keyPart is one part of the keys of a kind: its name in the list, and its
 // encoding.
@@ -47,7 +53,7 @@ const (
 
 // keysDocColumns is the number of the columns of the table of the kinds in
 // the documents. The table does not show the encodings.
-const keysDocColumns = 5
+const keysDocColumns = 6
 
 // readKeys reads the list of the kinds of keys. listRules checks the tags
 // while readList reads the list.
@@ -64,14 +70,14 @@ func readKeys(root fs.FS, p string, files *protoregistry.Files) (source, error) 
 		if err != nil {
 			return nil, fmt.Errorf("%s: item %d: %w", p, i+1, err)
 		}
-		kk := keyKind{name: names[i], tag: tag}
+		kk := keyKind{name: names[i], tag: tag, catalog: shortName(l.value(item, "class").enum) == classCatalog}
 		encodings := l.value(item, "encodings").strs
 		for j, part := range l.value(item, "parts").strs {
 			kk.parts = append(kk.parts, keyPart{name: part, encoding: encodings[j]})
 		}
 		k.kinds = append(k.kinds, kk)
 	}
-	idents := map[string]string{"Kind": "the type Kind", "KindOf": "the function KindOf"}
+	idents := map[string]string{"Kind": "the type Kind", "KindOf": "the function KindOf", "Kinds": "the function Kinds"}
 	if err := checkItemNames(p, names, idents); err != nil {
 		return nil, err
 	}
@@ -173,6 +179,7 @@ func (k *keyList) rows(table string, body []string) ([]string, error) {
 			partsCell(k.value(item, "parts").strs),
 			k.value(item, "value").str,
 			k.value(item, "description").str,
+			shortName(k.value(item, "class").enum),
 		}
 	}
 	return tableRows(k.path, keysDocColumns, body, cells)
@@ -206,9 +213,10 @@ type Kind struct {
 }
 
 type fields struct {
-	name string
-	tag  string
-	end  string
+	name    string
+	tag     string
+	end     string
+	catalog bool
 }
 
 // Name returns the name of the kind.
@@ -221,6 +229,9 @@ func (k Kind) Tag() []byte { return []byte(k.f.tag) }
 // scan of all the keys of the kind.
 func (k Kind) End() []byte { return []byte(k.f.end) }
 
+// Catalog reports whether the keys of the kind are a part of the catalog.
+func (k Kind) Catalog() bool { return k.f.catalog }
+
 // KindOf returns the kind of key: the kind whose tag begins key. found is
 // false when no tag begins key.
 func KindOf(key []byte) (k Kind, found bool) {
@@ -232,11 +243,14 @@ func KindOf(key []byte) (k Kind, found bool) {
 	return Kind{}, false
 }
 
+// Kinds returns the kinds of the list, in its order.
+func Kinds() []Kind { return append([]Kind(nil), kinds...) }
+
 // The kinds, in the order of the list.
 var (
 `)
 	for _, kk := range k.kinds {
-		fmt.Fprintf(&b, "\t%s = Kind{f: fields{name: %s, tag: %s, end: %s}}\n", goName(kk.name), strconv.Quote(kk.name), strconv.Quote(string(kk.tag)), strconv.Quote(string(tagEnd(kk.tag))))
+		fmt.Fprintf(&b, "\t%s = Kind{f: fields{name: %s, tag: %s, end: %s, catalog: %t}}\n", goName(kk.name), strconv.Quote(kk.name), strconv.Quote(string(kk.tag)), strconv.Quote(string(tagEnd(kk.tag))), kk.catalog)
 	}
 	b.WriteString(")\n\n// kinds are the kinds of the list, in its order.\nvar kinds = []Kind{")
 	for i, kk := range k.kinds {

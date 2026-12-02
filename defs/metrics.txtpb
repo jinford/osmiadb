@@ -129,6 +129,12 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
+  name: "osmia_catalog_versions"
+  type: METRIC_TYPE_GAUGE
+  description: "The number of catalog versions whose decoded catalog the leader keeps: the newest one, and each one that a live snapshot of a transaction or a `Query` holds"
+  nodes: METRIC_NODES_LEADER
+}
+metrics {
   name: "osmia_jobs_active"
   type: METRIC_TYPE_GAUGE
   labels: "state"

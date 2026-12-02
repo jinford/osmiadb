@@ -1,0 +1,175 @@
+// Package catalog keeps the decoded catalog of the Query Processor: the names
+// and the definitions of the objects that the statements use.
+//
+// The catalog is the keys of the kinds of the catalog in the state. A
+// snapshot gives its catalog version with its data and its LSN: the LSN of
+// the last entry that wrote or deleted a key of a kind of the catalog.
+// Decoding is a pure function of the state, so the catalog of one catalog
+// version decodes the same from every snapshot of that version. The package
+// keeps the decoded objects under the catalog version, and invalidates
+// nothing: a change of the catalog makes a new version.
+//
+// A Version decodes an object when a statement first uses it, from the
+// snapshot of that statement, and gives the decoded object to each later
+// statement of a snapshot of that version. It keeps only the objects that
+// exist: a name that no object has is read again at each use.
+//
+// Versions keeps the newest catalog version that a snapshot took, and each
+// version that a live snapshot holds. A transaction or a query holds the
+// version of its snapshot from its start to its end, so Versions keeps at
+// most one version more than the live snapshots. A version that is older
+// than the newest one and that no snapshot holds is dropped: a later
+// snapshot reads the state at a later LSN, so it has the newest version or
+// a later one.
+//
+// A transaction that wrote a key of the catalog does not read this form. It
+// reads the catalog from its own writes over its snapshot.
+package catalog
+
+import (
+	"sync"
+
+	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/sql/catalog"
+)
+
+// Versions keeps the decoded catalog of each catalog version that a live
+// snapshot holds, and of the newest version that a snapshot took. Its
+// methods are safe for concurrent use.
+type Versions struct {
+	mu sync.Mutex
+	// kept holds the kept versions by their catalog versions.
+	kept map[logentry.LSN]*Version
+	// newest is the version with the highest catalog version that a
+	// snapshot took, or nil before the first one. It stays kept when no
+	// snapshot holds it, for the next snapshots.
+	newest *Version
+}
+
+// NewVersions returns a Versions that keeps no version.
+func NewVersions() *Versions {
+	return &Versions{kept: map[logentry.LSN]*Version{}}
+}
+
+// Take returns the decoded catalog of the catalog version version, for a
+// snapshot whose state has that catalog version. The snapshot holds it
+// until it passes it to Release.
+func (vs *Versions) Take(version logentry.LSN) *Version {
+	vs.mu.Lock()
+	defer vs.mu.Unlock()
+	v, ok := vs.kept[version]
+	if !ok {
+		v = &Version{version: version, names: map[name]catalog.NameTarget{}, descriptors: map[catalog.ObjectID]catalog.Descriptor{}}
+		vs.kept[version] = v
+	}
+	v.holds++
+	if old := vs.newest; old == nil || version > old.version {
+		vs.newest = v
+		if old != nil && old.holds == 0 {
+			delete(vs.kept, old.version)
+		}
+	}
+	return v
+}
+
+// Release ends the hold of v that Take gave. A version older than the
+// newest one that no snapshot holds any more is dropped.
+func (vs *Versions) Release(v *Version) {
+	vs.mu.Lock()
+	defer vs.mu.Unlock()
+	v.holds--
+	if v.holds == 0 && v != vs.newest {
+		delete(vs.kept, v.version)
+	}
+}
+
+// Len returns the number of the versions that vs keeps.
+func (vs *Versions) Len() int {
+	vs.mu.Lock()
+	defer vs.mu.Unlock()
+	return len(vs.kept)
+}
+
+// Version is the decoded catalog of one catalog version. Its methods are
+// safe for concurrent use.
+type Version struct {
+	version logentry.LSN
+	// holds is the number of the snapshots that hold the version. The mutex
+	// of Versions guards it.
+	holds int
+
+	mu sync.RWMutex
+	// names holds the objects of the names that exist, and descriptors the
+	// definitions of the objects that exist, each decoded at its first use.
+	names       map[name]catalog.NameTarget
+	descriptors map[catalog.ObjectID]catalog.Descriptor
+}
+
+// name is a name of an object in its namespace.
+type name struct {
+	ns   catalog.ObjectID
+	name string
+}
+
+// Version returns the catalog version of v.
+func (v *Version) Version() logentry.LSN { return v.version }
+
+// Reader returns the catalog of v as a statement reads it: get reads the
+// snapshot of the statement, whose state has the catalog version of v. The
+// reader reads an object from get at its first use in v, and gives the
+// decoded object at each later use, also to the statements of other
+// snapshots.
+func (v *Version) Reader(get catalog.Get) Reader { return Reader{v: v, get: get} }
+
+// Reader is the catalog of a Version, as the statements of one snapshot read
+// it. A definition that it returns is shared, so the caller does not change
+// it.
+type Reader struct {
+	v   *Version
+	get catalog.Get
+}
+
+// Name returns the kind and the ID of the object that has the name n in the
+// namespace ns. found is false when no object has the name.
+func (r Reader) Name(ns catalog.ObjectID, n string) (target catalog.NameTarget, found bool, err error) {
+	k := name{ns: ns, name: n}
+	r.v.mu.RLock()
+	target, found = r.v.names[k]
+	r.v.mu.RUnlock()
+	if found {
+		return target, true, nil
+	}
+	target, found, err = r.get.Name(ns, n)
+	if err != nil || !found {
+		return catalog.NameTarget{}, false, err
+	}
+	r.v.mu.Lock()
+	defer r.v.mu.Unlock()
+	if kept, ok := r.v.names[k]; ok {
+		return kept, true, nil
+	}
+	r.v.names[k] = target
+	return target, true, nil
+}
+
+// Descriptor returns the definition of the object id. found is false when
+// the object has no definition.
+func (r Reader) Descriptor(id catalog.ObjectID) (d catalog.Descriptor, found bool, err error) {
+	r.v.mu.RLock()
+	d, found = r.v.descriptors[id]
+	r.v.mu.RUnlock()
+	if found {
+		return d, true, nil
+	}
+	d, found, err = r.get.Descriptor(id)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	r.v.mu.Lock()
+	defer r.v.mu.Unlock()
+	if kept, ok := r.v.descriptors[id]; ok {
+		return kept, true, nil
+	}
+	r.v.descriptors[id] = d
+	return d, true, nil
+}

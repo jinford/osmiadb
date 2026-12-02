@@ -34,4 +34,18 @@ message KeyKind {
   // The parts with the encoding "opaque" come after all the others. The
   // generated code builds and reads the parts before them.
   repeated string encodings = 6;
+  // Whether the keys of the kind are a part of the catalog.
+  KeyClass class = 7;
+}
+
+// KeyClass tells whether the keys of a kind are a part of the catalog. The
+// catalog version of a state is the LSN of the last entry that wrote or
+// deleted a key of the class catalog.
+enum KeyClass {
+  KEY_CLASS_UNSPECIFIED = 0;
+  // A part of the catalog: the names and the definitions of the objects,
+  // the counter of their IDs, the roles, the grants, and the tokens.
+  KEY_CLASS_CATALOG = 1;
+  // Not a part of the catalog: the rows of the tables, and the other state.
+  KEY_CLASS_DATA = 2;
 }

@@ -14,6 +14,11 @@
 // A commit returns after the State Machine applied its entry. So a
 // transaction or a query that starts after the commit returned reads the
 // writes.
+//
+// A snapshot gives its catalog version with its data. The statements read
+// the names and the definitions that they use from the decoded catalog of
+// that version, which the package catalog keeps, so a statement on an object
+// whose definition did not change decodes no definition.
 package queryprocessor
 
 import (
@@ -28,6 +33,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/logentry"
+	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 )
@@ -55,6 +61,11 @@ type View interface {
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
 	// LSN returns the LSN of the state.
 	LSN() logentry.LSN
+	// CatalogVersion returns the catalog version of the state: the LSN of
+	// the last entry up to LSN that wrote or deleted a key of a kind of the
+	// catalog. The view reads it with LSN, from the state that it reads, so
+	// two views with one catalog version read the same catalog.
+	CatalogVersion() logentry.LSN
 	// Close ends the view.
 	Close() error
 }
@@ -163,7 +174,7 @@ func Start(ctx context.Context, c Config) (*Processor, error) {
 		return nil, fmt.Errorf("start the leader: %w", err)
 	}
 	p := &Processor{
-		reader:  &reader{journal: c.Journal, storage: c.Storage, now: c.Adjudicator.LeaderTime, snapshots: newSnapshots(c.Adjudicator.LeaderTime)},
+		reader:  newReader(c.Journal, c.Storage, c.Adjudicator.LeaderTime),
 		adj:     c.Adjudicator,
 		wall:    c.Clock,
 		metrics: c.Metrics,
@@ -243,6 +254,11 @@ func (p *Processor) bootstrap(ctx context.Context, lsn logentry.LSN) error {
 // Snapshots returns the registry of the live snapshots.
 func (p *Processor) Snapshots() *Snapshots { return p.snapshots }
 
+// CatalogVersions returns the number of the catalog versions whose decoded
+// catalog the Query Processor keeps: the newest version that a snapshot
+// took, and each version that a live snapshot holds.
+func (p *Processor) CatalogVersions() int { return p.catalogs.Len() }
+
 // newTx returns the transaction that reads s.
 func (p *Processor) newTx(s *snapshot) *txn.Tx { return txn.New(s, p.adj) }
 
@@ -262,19 +278,35 @@ type reader struct {
 	// now gives the leader time of the snapshots.
 	now       func() time.Time
 	snapshots *Snapshots
+	// catalogs keeps the decoded catalog of the catalog versions of the
+	// snapshots.
+	catalogs *qpcatalog.Versions
 	// stale is the view that a defect of the test-only build gives to the
 	// next snapshot, or nil. staleMu guards it.
 	staleMu sync.Mutex
 	stale   View
 }
 
-// snapshot is a view of the state at one LSN, and its entry in the registry
-// of the live snapshots. It is the txn.Snapshot of a transaction.
+// newReader returns the reader of the snapshots of storage at the LSNs that
+// journal committed, which measures the limit of a snapshot in the leader
+// time that now gives.
+func newReader(journal Journal, storage Storage, now func() time.Time) *reader {
+	return &reader{journal: journal, storage: storage, now: now, snapshots: newSnapshots(now), catalogs: qpcatalog.NewVersions()}
+}
+
+// snapshot is a view of the state at one LSN, its entry in the registry of
+// the live snapshots, and the decoded catalog of its catalog version, which
+// it holds. It is the txn.Snapshot of a transaction.
 type snapshot struct {
 	View
 	entry     *Snapshot
 	snapshots *Snapshots
+	catalog   *qpcatalog.Version
+	catalogs  *qpcatalog.Versions
 }
+
+// Catalog returns the decoded catalog of the catalog version of the state.
+func (s *snapshot) Catalog() *qpcatalog.Version { return s.catalog }
 
 // Check returns SNAPSHOT_EXPIRED when the transaction held the snapshot past
 // its limit.
@@ -282,9 +314,11 @@ func (s *snapshot) Check() error { return s.snapshots.check(s.entry, holderTrans
 
 var _ txn.Snapshot = (*snapshot)(nil)
 
-// Close removes the snapshot from the registry, and closes its view.
+// Close removes the snapshot from the registry, releases its catalog, and
+// closes its view.
 func (s *snapshot) Close() error {
 	s.snapshots.release(s.entry)
+	s.catalogs.Release(s.catalog)
 	return s.View.Close()
 }
 
@@ -302,7 +336,13 @@ func (r *reader) snapshot(ctx context.Context, lsn logentry.LSN, alone bool) (*s
 	if !alone {
 		view = r.staleView(view)
 	}
-	return &snapshot{View: view, entry: r.snapshots.add(view.LSN(), r.now()), snapshots: r.snapshots}, nil
+	return &snapshot{
+		View:      view,
+		entry:     r.snapshots.add(view.LSN(), r.now()),
+		snapshots: r.snapshots,
+		catalog:   r.catalogs.Take(view.CatalogVersion()),
+		catalogs:  r.catalogs,
+	}, nil
 }
 
 // waitApplied waits until the State Machine applied the entries up to lsn.

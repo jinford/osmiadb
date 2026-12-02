@@ -225,6 +225,11 @@ func TestOpenRefusesARootThatIsNotValid(t *testing.T) {
 			b.SetApplied(record(t, 1, nil))
 			return &b
 		}, false},
+		{"a record with a catalog version after its LSN", func(t *testing.T) *kv.Batch {
+			var b kv.Batch
+			b.SetApplied(marshal(t, &internalv1.AppliedRecord{Lsn: 1, LeaderTime: timestamppb.New(t0), CatalogVersion: 2}))
+			return &b
+		}, false},
 		{"a key of an end with bytes after the stream", func(t *testing.T) *kv.Batch {
 			var b kv.Batch
 			b.Set([]byte(endKey(1)+"x"), []byte(endValue(1)))

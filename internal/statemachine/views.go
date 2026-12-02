@@ -29,12 +29,20 @@ var ErrClosed = errors.New("the state machine is closed")
 // returns an error with kv.ErrClosed in its chain.
 type View struct {
 	tables kv.View
-	lsn    logentry.LSN
+	// record names the entry whose state v reads. v reads it from the
+	// applied record of the same state of the layer as its keys.
+	record record
 }
 
 // LSN returns the LSN of the entry whose state v reads, or 0 for the empty
 // state before the first entry.
-func (v *View) LSN() logentry.LSN { return v.lsn }
+func (v *View) LSN() logentry.LSN { return v.record.lsn }
+
+// CatalogVersion returns the catalog version of the state that v reads: the
+// LSN of the last entry up to LSN that wrote or deleted a key of a kind of
+// the catalog. v reads it from the same applied record as LSN, so two Views
+// with the same catalog version read the same keys of the catalog.
+func (v *View) CatalogVersion() logentry.LSN { return v.record.catalog }
 
 // Get returns the value at key in the state of v.
 func (v *View) Get(key []byte) (value []byte, found bool, err error) {
@@ -101,11 +109,11 @@ func (v *Views) View() (*View, error) {
 	if err != nil {
 		return nil, fmt.Errorf("take a view of the state: %w", err)
 	}
-	record, err := tables.Applied()
+	data, err := tables.Applied()
 	if err == nil {
-		var lsn logentry.LSN
-		if lsn, _, err = decodeRecord(record); err == nil {
-			return &View{tables: tables, lsn: lsn}, nil
+		var r record
+		if r, err = decodeRecord(data); err == nil {
+			return &View{tables: tables, record: r}, nil
 		}
 	}
 	if cerr := tables.Close(); cerr != nil {

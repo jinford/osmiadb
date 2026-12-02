@@ -36,6 +36,9 @@ type Registry struct {
 	// until the server sets it, and its gauge is 0 then.
 	pending     atomic.Pointer[func() int64]
 	snapshotAge atomic.Pointer[func() time.Duration]
+	// catalogVersions gives the value of osmia_catalog_versions. It is nil
+	// until the server sets it, and the gauge is 0 then.
+	catalogVersions atomic.Pointer[func() int]
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
@@ -76,6 +79,15 @@ func NewRegistry(logWriteFailures func() uint64, memoryLimit int64) (*Registry, 
 	})
 	if err != nil {
 		return nil, fmt.Errorf("register osmia_snapshot_oldest_age_seconds: %w", err)
+	}
+	err = r.reg.RegisterOsmiaCatalogVersionsFunc(func() (float64, error) {
+		if f := r.catalogVersions.Load(); f != nil {
+			return float64((*f)()), nil
+		}
+		return 0, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("register osmia_catalog_versions: %w", err)
 	}
 	if r.rpcRequests, err = r.reg.RegisterOsmiaRpcRequestsTotal(); err != nil {
 		return nil, fmt.Errorf("register osmia_rpc_requests_total: %w", err)
@@ -157,3 +169,8 @@ func (r *Registry) ObserveCheckpoint(pending func() int64) { r.pending.Store(&pe
 // ObserveSnapshots makes osmia_snapshot_oldest_age_seconds return the value
 // of age: the age of the oldest live snapshot in the leader time.
 func (r *Registry) ObserveSnapshots(age func() time.Duration) { r.snapshotAge.Store(&age) }
+
+// ObserveCatalog makes osmia_catalog_versions return the value of versions:
+// the number of the catalog versions whose decoded catalog the leader
+// keeps.
+func (r *Registry) ObserveCatalog(versions func() int) { r.catalogVersions.Store(&versions) }

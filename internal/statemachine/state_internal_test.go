@@ -86,6 +86,8 @@ var notState = map[string]string{
 	"views":  "the Views read the Table / State layer, which is an item of the state",
 	"failed": "a Machine with a failed write has no digest",
 	"closed": "a closed Machine has no state to read",
+	"catalog": "the catalog version only names the catalog, which the keys of the Table / State layer hold: " +
+		"a start from a record of an older build, which has no catalog version, names the same catalog 0",
 }
 
 // TestEachFieldOfAMachineIsAnItemOfTheStateOrNot fails when a field of

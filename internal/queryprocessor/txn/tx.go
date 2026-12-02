@@ -2,7 +2,11 @@
 // writes of its statements over a snapshot, and its commit request.
 //
 // A transaction reads a view of the state at its snapshot, and keeps its
-// writes in a buffer that its later statements read. It records the keys and
+// writes in a buffer that its later statements read. Its statements read the
+// names and the definitions that they only use from the decoded catalog of
+// the catalog version of the snapshot, until the transaction writes a key of
+// the catalog. From then on, they read the catalog from the writes of the
+// transaction over its snapshot, and decode it at each use. It records the keys and
 // the ranges that its statements read, and the conditions that its commit
 // requires. At its commit, it turns all of these into a commit request: the
 // ranges that it read, the ranges that it wrote, its mutations, and the marks
@@ -11,6 +15,7 @@ package txn
 
 import (
 	"github.com/osmiadb/osmia/internal/logentry"
+	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 )
@@ -24,6 +29,9 @@ type Snapshot interface {
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
 	// LSN returns the LSN of the state.
 	LSN() logentry.LSN
+	// Catalog returns the decoded catalog of the catalog version of the
+	// state, which the snapshot holds until it closes.
+	Catalog() *qpcatalog.Version
 	// Check returns SNAPSHOT_EXPIRED when the transaction held the snapshot
 	// past its limit.
 	Check() error
@@ -52,6 +60,9 @@ type Tx struct {
 	ids ObjectIDs
 	// gaveIDs is true when tx took an object ID.
 	gaveIDs bool
+	// wroteCatalog is true when tx wrote or deleted a key of a kind of the
+	// catalog. Its statements then read the catalog from its writes.
+	wroteCatalog bool
 	// step is the index of the statement that runs, in its batch.
 	step int
 	// err is the first failure of the record of the reads or of the
@@ -218,6 +229,7 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 // fails with TX_TOO_LARGE.
 func (t *Tx) Put(key, value []byte) {
 	t.writes.put(key, value)
+	t.wrote(logentry.TablePut{Key: key})
 	t.checkWrites()
 }
 
@@ -225,7 +237,51 @@ func (t *Tx) Put(key, value []byte) {
 // with TX_TOO_LARGE.
 func (t *Tx) Delete(key []byte) {
 	t.writes.del(key)
+	t.wrote(logentry.TableDelete{Key: key})
 	t.checkWrites()
+}
+
+// wrote records that t wrote m, so that the statements of t read the
+// catalog from the writes of t when m changes the catalog.
+func (t *Tx) wrote(m logentry.Mutation) {
+	if !t.wroteCatalog && logentry.ChangesCatalog(m) {
+		t.wroteCatalog = true
+	}
+}
+
+// Catalog returns the catalog as the statements of t read it. Before t
+// wrote a key of the catalog, it is the decoded catalog of the catalog
+// version of the snapshot of t: an object that a statement of any snapshot
+// of that version decoded is not decoded again. After t wrote one, it is
+// the catalog of the writes of t over its snapshot, which is decoded at each
+// use. Its reads are not reads of t. They fail with the failure of t, as
+// Lookup does.
+func (t *Tx) Catalog() exec.Catalog {
+	if t.wroteCatalog {
+		return txCatalog{t: t, c: catalog.Get(t.Lookup)}
+	}
+	return txCatalog{t: t, c: t.snapshot.Catalog().Reader(t.snapshot.Get)}
+}
+
+// txCatalog is the catalog of a transaction: c, which reads only after the
+// transaction has not failed.
+type txCatalog struct {
+	t *Tx
+	c exec.Catalog
+}
+
+func (c txCatalog) Name(ns catalog.ObjectID, name string) (catalog.NameTarget, bool, error) {
+	if c.t.err != nil {
+		return catalog.NameTarget{}, false, c.t.err
+	}
+	return c.c.Name(ns, name)
+}
+
+func (c txCatalog) Descriptor(id catalog.ObjectID) (catalog.Descriptor, bool, error) {
+	if c.t.err != nil {
+		return nil, false, c.t.err
+	}
+	return c.c.Descriptor(id)
 }
 
 // Precondition is a condition that the commit of a transaction requires,

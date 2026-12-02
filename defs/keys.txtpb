@@ -12,6 +12,7 @@ kinds {
   encodings: "uint"
   encodings: "table_tenant"
   encodings: "opaque"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "index_entry"
@@ -28,6 +29,7 @@ kinds {
   encodings: "table_tenant"
   encodings: "opaque"
   encodings: "opaque"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "unique_entry"
@@ -44,6 +46,7 @@ kinds {
   encodings: "table_tenant"
   encodings: "opaque"
   encodings: "opaque"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "auto_increment"
@@ -56,6 +59,7 @@ kinds {
   encodings: "uint"
   encodings: "uint"
   encodings: "table_tenant"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "idempotency_key"
@@ -66,6 +70,7 @@ kinds {
   description: "One idempotency key that a committed transaction recorded"
   encodings: "tenant"
   encodings: "opaque"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "job"
@@ -74,6 +79,7 @@ kinds {
   value: "The statement, the state, and the progress of the job"
   description: "One registered job"
   encodings: "uint"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "statement_stats"
@@ -90,6 +96,7 @@ kinds {
   encodings: "opaque"
   encodings: "opaque"
   encodings: "opaque"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "descriptor"
@@ -98,6 +105,7 @@ kinds {
   value: "The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions. The definition of a Consumer holds whether it is paused"
   description: "The definition of one namespace, table, Stream, or Consumer"
   encodings: "uint"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "name"
@@ -108,12 +116,14 @@ kinds {
   description: "One name of a namespace, table, Stream, or Consumer"
   encodings: "uint"
   encodings: "string"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "id_counter"
   tag: "0a"
   value: "The highest object ID that the instance gave"
   description: "The counter of the object IDs. The instance has one key of this kind"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "consumer_state"
@@ -126,6 +136,7 @@ kinds {
   encodings: "uint"
   encodings: "tenant"
   encodings: "opaque"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "stream_state"
@@ -134,6 +145,7 @@ kinds {
   value: "The last scheduled time of the cron that the DB counted"
   description: "The state of one Stream that the KV Store keeps"
   encodings: "uint"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "role"
@@ -142,6 +154,7 @@ kinds {
   value: "The definition of the role"
   description: "One role"
   encodings: "opaque"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "grant"
@@ -150,6 +163,7 @@ kinds {
   value: "The privileges or the role that the grant gives"
   description: "One grant of privileges or of a role to a role"
   encodings: "opaque"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "token"
@@ -158,6 +172,7 @@ kinds {
   value: "The definition of the token: its name, its role, its expiry, and the hash of its value"
   description: "One token that the DB issued"
   encodings: "uint"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "issuer"
@@ -166,6 +181,7 @@ kinds {
   value: "The settings of the token issuer"
   description: "One token issuer"
   encodings: "opaque"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "token_hash"
@@ -174,12 +190,14 @@ kinds {
   value: "The token ID"
   description: "The token that has the hash. Authentication uses it to find the token of the value that a request sends"
   encodings: "opaque"
+  class: KEY_CLASS_CATALOG
 }
 kinds {
   name: "cluster_state"
   tag: "13"
   value: "The disk format that the cluster writes, and how far the data migrations have gone"
   description: "The result of finalize that all the nodes share. The instance has one key of this kind"
+  class: KEY_CLASS_DATA
 }
 kinds {
   name: "stream_end"
@@ -188,5 +206,6 @@ kinds {
   value: "The number of events of the Stream: the position after its last event"
   description: "The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it"
   encodings: "uint"
+  class: KEY_CLASS_DATA
 }
 retired: "reclaim"

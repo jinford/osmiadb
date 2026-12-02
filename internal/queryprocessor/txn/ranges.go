@@ -31,7 +31,10 @@ func (b *buffer) dropped(key []byte) bool {
 // DeleteRange removes every key from lower up to upper: the keys at the
 // snapshot, and the keys that tx wrote before the call. A key that tx writes
 // after the call stays. tx keeps lower and upper.
-func (t *Tx) DeleteRange(lower, upper []byte) { t.writes.delRange(lower, upper) }
+func (t *Tx) DeleteRange(lower, upper []byte) {
+	t.writes.delRange(lower, upper)
+	t.wrote(logentry.TableDeleteRange{Lower: lower, Upper: upper})
+}
 
 // Wrote reports whether tx wrote key: a Put or a Delete of key that no later
 // DeleteRange removed.

@@ -9,29 +9,26 @@ import (
 	"github.com/osmiadb/osmia/internal/sql/syntax"
 )
 
-// read reads the value at a key: Txn.Get for a read that decides the
-// conflicts of the transaction, or Txn.Lookup for a definition that the
-// statement only uses.
-type read func(key []byte) (value []byte, found bool, err error)
+// reads returns the catalog that tx reads with Get: each name and each
+// definition that a statement reads with it decides the conflicts of the
+// transaction, and is decoded at each read. DDL reads so the objects that it
+// changes, and the names that it checks.
+func reads(tx Txn) Catalog { return catalog.Get(tx.Get) }
 
 // namespace returns the ID and the name of the namespace schema, or of the
 // namespace public when schema is nil. It reads the name of the namespace
-// with get. It returns OBJECT_NOT_FOUND when the namespace does not exist.
-func namespace(schema *syntax.Ident, get read) (catalog.ObjectID, string, error) {
+// from c. It returns OBJECT_NOT_FOUND when the namespace does not exist.
+func namespace(schema *syntax.Ident, c Catalog) (catalog.ObjectID, string, error) {
 	if schema == nil {
 		return catalog.PublicID, catalog.PublicName, nil
 	}
 	name := schema.Name
-	value, found, err := get(catalog.NameKey(catalog.NoNamespace, name))
+	target, found, err := c.Name(catalog.NoNamespace, name)
 	if err != nil {
 		return 0, "", err
 	}
 	if !found {
 		return 0, "", notFound("schema", name)
-	}
-	target, err := catalog.DecodeNameTarget(value)
-	if err != nil {
-		return 0, "", err
 	}
 	if target.Kind != catalog.KindNamespace {
 		return 0, "", fmt.Errorf("the name key of the namespace %q names a %s", name, target.Kind)
@@ -40,38 +37,30 @@ func namespace(schema *syntax.Ident, get read) (catalog.ObjectID, string, error)
 }
 
 // table returns the definition of the table name, and the name of the table
-// with its namespace. It reads the names and the definition with get. It
+// with its namespace. It reads the names and the definition from c. It
 // returns OBJECT_NOT_FOUND when the namespace or the table does not exist.
-func table(name *syntax.ObjectName, get read) (*catalog.Table, string, error) {
-	ns, nsName, err := namespace(name.Schema, get)
+func table(name *syntax.ObjectName, c Catalog) (*catalog.Table, string, error) {
+	ns, nsName, err := namespace(name.Schema, c)
 	if err != nil {
 		return nil, "", err
 	}
 	full := nsName + "." + name.Name.Name
-	value, found, err := get(catalog.NameKey(ns, name.Name.Name))
+	target, found, err := c.Name(ns, name.Name.Name)
 	if err != nil {
 		return nil, "", err
 	}
 	if !found {
 		return nil, "", notFound("table", full)
 	}
-	target, err := catalog.DecodeNameTarget(value)
-	if err != nil {
-		return nil, "", err
-	}
 	if target.Kind != catalog.KindTable {
 		return nil, "", notFound("table", full)
 	}
-	value, found, err = get(catalog.DescriptorKey(target.ID))
+	d, found, err := c.Descriptor(target.ID)
 	if err != nil {
 		return nil, "", err
 	}
 	if !found {
 		return nil, "", fmt.Errorf("the table %d has a name and no descriptor", target.ID)
-	}
-	d, err := catalog.DecodeDescriptor(target.ID, value)
-	if err != nil {
-		return nil, "", err
 	}
 	t, ok := d.(*catalog.Table)
 	if !ok {
@@ -82,11 +71,12 @@ func table(name *syntax.ObjectName, get read) (*catalog.Table, string, error) {
 
 // useTable returns the definition of the table name, which the statement
 // only uses, and the name of the table with its namespace. It reads the
-// names and the definition with Lookup, and records the use of the table in
-// the transaction. A statement that names a table depends on it, also when
-// it reads no key of the table.
+// names and the definition from the catalog of the transaction, and records
+// the use of the table in the transaction. A statement that names a table
+// depends on it, also when it reads no key of the table. The definition is
+// shared, so the statement does not change it.
 func (r *run) useTable(name *syntax.ObjectName) (*catalog.Table, string, error) {
-	t, full, err := table(name, r.tx.Lookup)
+	t, full, err := table(name, r.tx.Catalog())
 	if err != nil {
 		return nil, "", err
 	}

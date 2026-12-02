@@ -38,29 +38,39 @@ var ErrDataCorrupted = diskerr.ErrDataCorrupted
 //
 // The durable state of the Table / State layer names everything that a
 // start needs: the applied record names the LSN and the leader time of the
-// last entry in it, and the keys of the kind stream_end hold the end of each
-// stream at that entry. The Stream layer holds the events up to those ends,
+// last entry in it, and the catalog version of the state, and the keys of the
+// kind stream_end hold the end of each stream at that entry. The Stream layer holds the events up to those ends,
 // and can hold more after a crash. No other file names a point of the state.
 
 // root is the point at which the durable state of the two layers starts.
 type root struct {
-	// lsn is the LSN of the last entry in the state, and leaderTime is the
-	// leader time of that entry.
-	lsn        logentry.LSN
-	leaderTime time.Time
+	// record names the last entry in the state.
+	record
 	// ends holds the end of each stream that has an event.
 	ends map[uint64]uint64
+}
+
+// record is what an applied record names: the last entry in a state of the
+// Table / State layer, and the catalog version of that state.
+type record struct {
+	// lsn is the LSN of the entry, and leaderTime is its leader time.
+	lsn        logentry.LSN
+	leaderTime time.Time
+	// catalog is the catalog version of the state: the LSN of the last
+	// entry up to lsn that changed the catalog. It is 0 when no entry did,
+	// and after a start from a record that has no catalog version.
+	catalog logentry.LSN
 }
 
 // readRoot reads the root of the durable state from tables, which has just
 // opened, so that it holds its durable state.
 func readRoot(tables kv.Store) (root, error) {
 	var r root
-	record, err := tables.Applied()
+	data, err := tables.Applied()
 	if err != nil {
 		return root{}, err
 	}
-	if r.lsn, r.leaderTime, err = decodeRecord(record); err != nil {
+	if r.record, err = decodeRecord(data); err != nil {
 		return root{}, err
 	}
 	r.ends = map[uint64]uint64{}
@@ -78,31 +88,37 @@ func readRoot(tables kv.Store) (root, error) {
 	return r, nil
 }
 
-// appliedRecord returns the applied record that names lsn and the leader time
-// at of the entry at lsn.
-func appliedRecord(lsn logentry.LSN, at time.Time) ([]byte, error) {
-	record, err := proto.MarshalOptions{Deterministic: true}.Marshal(&internalv1.AppliedRecord{Lsn: uint64(lsn), LeaderTime: timestamppb.New(at)})
+// encode returns the applied record that names r.
+func (r record) encode() ([]byte, error) {
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(&internalv1.AppliedRecord{
+		Lsn:            uint64(r.lsn),
+		LeaderTime:     timestamppb.New(r.leaderTime),
+		CatalogVersion: uint64(r.catalog),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("encode the applied record: %w", err)
 	}
-	return record, nil
+	return data, nil
 }
 
-// decodeRecord returns the LSN and the leader time that the applied record
-// names, or 0 and the zero time for no record. It fails, with
+// decodeRecord returns what the applied record data names, or the empty
+// state before the first entry for no record. It fails, with
 // ErrDataCorrupted in the chain, when the record is not valid.
-func decodeRecord(record []byte) (logentry.LSN, time.Time, error) {
-	if record == nil {
-		return 0, time.Time{}, nil
+func decodeRecord(data []byte) (record, error) {
+	if data == nil {
+		return record{}, nil
 	}
 	var msg internalv1.AppliedRecord
-	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(record, &msg); err != nil {
-		return 0, time.Time{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer is not valid: %w", err))
+	if err := (proto.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, &msg); err != nil {
+		return record{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer is not valid: %w", err))
 	}
 	if err := msg.GetLeaderTime().CheckValid(); err != nil {
-		return 0, time.Time{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer at LSN %d has no valid leader time: %w", msg.GetLsn(), err))
+		return record{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer at LSN %d has no valid leader time: %w", msg.GetLsn(), err))
 	}
-	return logentry.LSN(msg.GetLsn()), msg.GetLeaderTime().AsTime(), nil
+	if msg.GetCatalogVersion() > msg.GetLsn() {
+		return record{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer at LSN %d has the catalog version %d, after its LSN", msg.GetLsn(), msg.GetCatalogVersion()))
+	}
+	return record{lsn: logentry.LSN(msg.GetLsn()), leaderTime: msg.GetLeaderTime().AsTime(), catalog: logentry.LSN(msg.GetCatalogVersion())}, nil
 }
 
 // streamEndKey returns the key of the end of the stream id.

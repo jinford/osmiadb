@@ -22,4 +22,17 @@ message AppliedRecord {
   // finds the layers with no checkpoint file, and refuses to start, so it
   // never builds another state.
   google.protobuf.Timestamp leader_time = 2;
+  // The catalog version of the state after the entry: the LSN of the last
+  // entry up to this one that wrote or deleted a key of a kind of the
+  // catalog. A snapshot reads it from the same record as the LSN, so it
+  // gives the data, the LSN, and the catalog version of one state. A record
+  // without this field gives 0.
+  //
+  // Skip: an old binary that skips this field writes the same keys and
+  // values, because the State Machine only carries the version from entry
+  // to entry. Its records have no catalog version. A new binary that starts
+  // from such a record has the catalog version 0 until the next entry that
+  // writes the catalog, and 0 then names the catalog at its start: the
+  // catalog versions name the catalogs of the states that one start reads.
+  uint64 catalog_version = 3;
 }

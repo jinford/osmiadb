@@ -97,7 +97,7 @@
 
 3. **Storage（State Machine と、2 つの Store）**
    * Journal から確定済みエントリを `LSN` 順に受け取り、副作用なく完全に決定論的に、KV Store と Stream Store の 2 系統へ反映する。
-   * Storage の永続した状態の根は、KV Store のマニフェスト 1 つである（[マニフェスト](storage-engine.ja.md#マニフェスト)）。適用の記録は、エントリの `LSN` とコミット時刻を持つ。各 Stream の終わりの位置は、KV Store の状態である（`stream_end`）。KV Store のフラッシュが、チェックポイントである。
+   * Storage の永続した状態の根は、KV Store のマニフェスト 1 つである（[マニフェスト](storage-engine.ja.md#マニフェスト)）。適用の記録は、エントリの `LSN`、コミット時刻、カタログの版（[カタログ](#カタログ)）を持つ。各 Stream の終わりの位置は、KV Store の状態である（`stream_end`）。KV Store のフラッシュが、チェックポイントである。
    * 起動した Storage では、すべての Store が、KV Store のマニフェストの適用の記録が表す `LSN` の状態にある。
      * 理由：根が 1 つなら、起動は、根を比べなくてよい。クラッシュの後に確かめる場所は、マニフェストの入れ替えの 1 つだけになる（[検証できない保証は作らない](../principles.ja.md#検証できない保証は作らない)）。Store を足しても、根の規則は変わらない。
 
@@ -119,27 +119,27 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
 ### キーの種類
 
 <!-- defgen begin: defs/keys.txtpb -->
-| 種類 | タグ | タグの後の部分 | 値 | 内容 |
-| --- | --- | --- | --- | --- |
-| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table |
-| `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty | One entry of an index: the values of the indexed columns of one row, and the primary key of the row |
-| `unique_entry` | `03` | table ID, constraint ID, tenant ID, constrained values, primary key | Empty | One entry of a unique constraint: the values of the constrained columns of one row, and the primary key of the row |
-| `auto_increment` | `04` | table ID, column ID, tenant ID | The counter of the column | The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant |
-| `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, and the first response | One idempotency key that a committed transaction recorded |
-| `job` | `06` | job ID | The statement, the state, and the progress of the job | One registered job |
-| `statement_stats` | `07` | start of the period, tag, fingerprint, gRPC code, reason | The counts and the times of the row | One row of the statement statistics |
-| `descriptor` | `08` | object ID | The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions. The definition of a Consumer holds whether it is paused | The definition of one namespace, table, Stream, or Consumer |
-| `name` | `09` | namespace ID (empty for the name of a namespace), name | The kind and the ID of the object | One name of a namespace, table, Stream, or Consumer |
-| `id_counter` | `0a` | None | The highest object ID that the instance gave | The counter of the object IDs. The instance has one key of this kind |
-| `consumer_state` | `0b` | consumer ID, tenant ID (empty for state that belongs to no tenant), unspecified parts | One part of the state of the Consumer | The state of one Consumer: the positions of the events, the receipts, and the DLQ |
-| `stream_state` | `0c` | stream ID | The last scheduled time of the cron that the DB counted | The state of one Stream that the KV Store keeps |
-| `role` | `0d` | unspecified parts | The definition of the role | One role |
-| `grant` | `0e` | unspecified parts | The privileges or the role that the grant gives | One grant of privileges or of a role to a role |
-| `token` | `0f` | token ID | The definition of the token: its name, its role, its expiry, and the hash of its value | One token that the DB issued |
-| `issuer` | `10` | unspecified parts | The settings of the token issuer | One token issuer |
-| `token_hash` | `11` | hash of the value of a token | The token ID | The token that has the hash. Authentication uses it to find the token of the value that a request sends |
-| `cluster_state` | `13` | None | The disk format that the cluster writes, and how far the data migrations have gone | The result of finalize that all the nodes share. The instance has one key of this kind |
-| `stream_end` | `14` | stream ID | The number of events of the Stream: the position after its last event | The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it |
+| 種類 | タグ | タグの後の部分 | 値 | 内容 | 分類 |
+| --- | --- | --- | --- | --- | --- |
+| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table | data |
+| `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty | One entry of an index: the values of the indexed columns of one row, and the primary key of the row | data |
+| `unique_entry` | `03` | table ID, constraint ID, tenant ID, constrained values, primary key | Empty | One entry of a unique constraint: the values of the constrained columns of one row, and the primary key of the row | data |
+| `auto_increment` | `04` | table ID, column ID, tenant ID | The counter of the column | The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant | data |
+| `idempotency_key` | `05` | tenant ID (empty for a transaction with no tenant ID), idempotency key | The hash of the request, the commit time, and the first response | One idempotency key that a committed transaction recorded | data |
+| `job` | `06` | job ID | The statement, the state, and the progress of the job | One registered job | data |
+| `statement_stats` | `07` | start of the period, tag, fingerprint, gRPC code, reason | The counts and the times of the row | One row of the statement statistics | data |
+| `descriptor` | `08` | object ID | The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions. The definition of a Consumer holds whether it is paused | The definition of one namespace, table, Stream, or Consumer | catalog |
+| `name` | `09` | namespace ID (empty for the name of a namespace), name | The kind and the ID of the object | One name of a namespace, table, Stream, or Consumer | catalog |
+| `id_counter` | `0a` | None | The highest object ID that the instance gave | The counter of the object IDs. The instance has one key of this kind | catalog |
+| `consumer_state` | `0b` | consumer ID, tenant ID (empty for state that belongs to no tenant), unspecified parts | One part of the state of the Consumer | The state of one Consumer: the positions of the events, the receipts, and the DLQ | data |
+| `stream_state` | `0c` | stream ID | The last scheduled time of the cron that the DB counted | The state of one Stream that the KV Store keeps | data |
+| `role` | `0d` | unspecified parts | The definition of the role | One role | catalog |
+| `grant` | `0e` | unspecified parts | The privileges or the role that the grant gives | One grant of privileges or of a role to a role | catalog |
+| `token` | `0f` | token ID | The definition of the token: its name, its role, its expiry, and the hash of its value | One token that the DB issued | catalog |
+| `issuer` | `10` | unspecified parts | The settings of the token issuer | One token issuer | catalog |
+| `token_hash` | `11` | hash of the value of a token | The token ID | The token that has the hash. Authentication uses it to find the token of the value that a request sends | catalog |
+| `cluster_state` | `13` | None | The disk format that the cluster writes, and how far the data migrations have gone | The result of finalize that all the nodes share. The instance has one key of this kind | data |
+| `stream_end` | `14` | stream ID | The number of events of the Stream: the position after its last event | The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it | data |
 <!-- defgen end: defs/keys.txtpb -->
 
 * KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
@@ -168,7 +168,7 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
 
 ### カタログ
 
-* カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、`descriptor`、`name`、`id_counter`、`role`、`grant`、`token`、`issuer`、`token_hash` である。どれも、テナント ID の部分を持たない。
+* カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、[キーの種類](#キーの種類)の表で、分類が `catalog` のものである。どれも、テナント ID の部分を持たない。
   * 理由：カタログは、どのテナントにも属さない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。
 * 名前空間、テーブル、Stream、Consumer の定義は、`descriptor` のキーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。
   * 理由：DDL は、DML と混ぜたトランザクションで動く。DML は、読み書きするテーブルの定義を、自分のスナップショットで読む。定義を行と同じ KV のキーに置くと、定義の変更は、行の変更と同じエントリでコミットする。同じ定義を変える 2 つのトランザクションは、普通の競合の条件で競合する（[競合の条件](transactions.ja.md#競合の条件)）。特別な仕組みは要らない。
@@ -180,6 +180,10 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
   * 理由：これらは、トランザクションの中の文で変わる。定義と同じキーの空間に置くと、`REVOKE` と、同じ権限を変える、または確かめる並行の文は、普通の競合の条件で競合する（[競合の条件](transactions.ja.md#競合の条件)）。
 * DB が発行したトークンは、値のハッシュから、`token_hash` のキーで引く。
   * 理由：認証は、リクエストごとに行い、メモリにキャッシュする。キャッシュにないときは、リクエストが送った値から、トークンを引くキーが要る。
+* カタログの版は、カタログのキーの種類のキーを書いた、または消した、最後のエントリの `LSN` である。State Machine は、エントリが書いたキーの種類だけを見て、版を決める。適用の記録は、カタログの版を持ち、エントリと同じ書き込みで永続する。そのため、スナップショットは、データ、`LSN`、カタログの版を、1 つの状態から渡す。
+  * 理由：同じカタログの版のスナップショットは、同じカタログを持つ。そのため、Query Processor は、定義を、版ごとに 1 回だけ解けばよい。定義が変わらないテーブルへの文は、定義を解かない。版を状態とは別に読むと、ある `LSN` のデータと、別の `LSN` の定義を組み合わせうる。
+* 文は、自分のスナップショットのカタログの版の定義を使う。カタログのキーを書いたトランザクションの文は、そのトランザクションの書き込みを重ねたカタログを使う。
+  * 理由：版のカタログは、まだコミットしていない書き込みを含まない。同じトランザクションの `CREATE TABLE` の後の `INSERT` は、作ったテーブルの定義を使う。
 
 ### キーの符号化の版
 

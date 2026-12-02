@@ -375,7 +375,7 @@ func TestAQueryRunsWithoutTheAdjudicator(t *testing.T) {
 	e := newEnv(t, true)
 	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
-	r := &reader{journal: e.log, storage: stateViews{e.machine.Views()}, now: (&fixedClock{t0}).Now, snapshots: newSnapshots((&fixedClock{t0}).Now)}
+	r := newReader(e.log, stateViews{e.machine.Views()}, (&fixedClock{t0}).Now)
 	parsed, err := parse("SELECT * FROM t", 0, exec.EntryQuery)
 	if err != nil {
 		t.Fatal(err)

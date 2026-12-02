@@ -22,6 +22,13 @@
 // The goroutines that run transactions and queries read the state through
 // the Views of a Machine, while the Log Layer applies entries. A View reads
 // the Table / State layer at the LSN of one entry.
+//
+// The catalog version of a state is the LSN of the last entry that wrote or
+// deleted a key of a kind of the catalog, or 0 when none did. The Machine
+// looks only at the kinds of the keys of each entry, and decodes no
+// definition. The applied record of each entry holds the catalog version of
+// the state after the entry, in the same batch as the entry, so a View reads
+// the data, the LSN, and the catalog version of one state.
 package statemachine
 
 import (
@@ -51,6 +58,8 @@ type Machine struct {
 	streams    atomic.Pointer[stream.Store]
 	applied    logentry.LSN
 	leaderTime time.Time
+	// catalog is the catalog version of the state that the Machine applied.
+	catalog logentry.LSN
 	// views gives the state to other goroutines.
 	views *Views
 	// failed holds the error of a write to a layer that failed. The layers
@@ -92,9 +101,9 @@ type Options struct {
 // Open opens the Machine in the directory dir on fsys. It makes the
 // directory and an empty state when dir holds no Machine.
 //
-// Open opens the Table / State layer at its durable state, and reads the LSN
-// and the leader time of the applied record of that state, and the end of
-// each stream. It cuts each stream of the Stream layer back to its end, and
+// Open opens the Table / State layer at its durable state, and reads the
+// LSN, the leader time, and the catalog version of the applied record of that
+// state, and the end of each stream. It cuts each stream of the Stream layer back to its end, and
 // removes each stream that has no end. Then both layers hold the state at
 // that LSN, and the Machine starts there. The Log Layer then passes the
 // entries after it. The leader time of the applied record is the leader time
@@ -133,7 +142,7 @@ func open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
 	if err != nil {
 		return nil, errors.Join(err, tables.Close())
 	}
-	m.tables, m.applied, m.leaderTime = tables, r.lsn, r.leaderTime
+	m.tables, m.applied, m.leaderTime, m.catalog = tables, r.lsn, r.leaderTime, r.catalog
 	m.streams.Store(streams)
 	m.views = newViews(tables, r.lsn, r.leaderTime)
 	return m, nil
@@ -169,12 +178,19 @@ func (m *Machine) AppliedLSN() logentry.LSN { return m.applied }
 // applied, or the zero time before the first entry.
 func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 
+// CatalogVersion returns the catalog version of the state that the Machine
+// applied.
+func (m *Machine) CatalogVersion() logentry.LSN { return m.catalog }
+
 // Apply applies the committed entry at lsn, which EncodeEntry encoded in
 // data. lsn must follow the LSN of the last entry that the Machine applied.
 // Apply writes the events to the Stream layer, and then the table changes of
 // the entry to the Table / State layer as one batch, with the end of each
-// stream that the entry appends to, and an applied record that names lsn and
-// the leader time of the entry. Then Apply publishes lsn to the Views.
+// stream that the entry appends to, and an applied record that names lsn,
+// the leader time of the entry, and the catalog version after the entry:
+// lsn when a mutation of the entry changes the catalog, as
+// logentry.ChangesCatalog tells, and the catalog version before the entry
+// when none does. Then Apply publishes lsn to the Views.
 //
 // Apply fails, and leaves the state as it is, when lsn does not follow, when
 // data is not an entry that this build can apply, when the leader time goes
@@ -205,7 +221,11 @@ func (m *Machine) Apply(lsn logentry.LSN, data []byte) error {
 	if err := m.check(e); err != nil {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
-	record, err := appliedRecord(lsn, e.LeaderTime)
+	r := record{lsn: lsn, leaderTime: e.LeaderTime, catalog: m.catalog}
+	if slices.ContainsFunc(e.Mutations, logentry.ChangesCatalog) {
+		r.catalog = lsn
+	}
+	record, err := r.encode()
 	if err != nil {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
@@ -213,8 +233,7 @@ func (m *Machine) Apply(lsn logentry.LSN, data []byte) error {
 		m.fail(fmt.Errorf("write the entry at LSN %d: %w", lsn, err))
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, err)
 	}
-	m.applied = lsn
-	m.leaderTime = e.LeaderTime
+	m.applied, m.leaderTime, m.catalog = lsn, e.LeaderTime, r.catalog
 	m.views.publish(lsn, e.LeaderTime)
 	return nil
 }

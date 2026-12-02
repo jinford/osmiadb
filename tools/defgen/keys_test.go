@@ -13,7 +13,8 @@ func TestRendersTheListOfKeys(t *testing.T) {
 	const doc = "docs/design/architecture.ja.md"
 	got := readFile(t, "../../"+doc)
 	for _, row := range []string{
-		"| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table |\n",
+		"| `table_row` | `01` | table ID, tenant ID, primary key | The row | One row of a table | data |\n",
+		"| The definition of one namespace, table, Stream, or Consumer | catalog |\n",
 		"| `index_entry` | `02` | table ID, index ID, tenant ID, indexed values, primary key | Empty |",
 		"| `id_counter` | `0a` | None | ",
 	} {
@@ -33,8 +34,9 @@ func TestGeneratesTheTagAndTheEndOfEachKind(t *testing.T) {
 	}
 	src := string(want["internal/gen/defs/keys/zz_generated.go"])
 	for _, line := range []string{
-		`= Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02"}}`,
-		`= Kind{f: fields{name: "index_entry", tag: "\x02\xff", end: "\x03"}}`,
+		`= Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02", catalog: false}}`,
+		`= Kind{f: fields{name: "index_entry", tag: "\x02\xff", end: "\x03", catalog: false}}`,
+		`= Kind{f: fields{name: "descriptor", tag: "\b", end: "\t", catalog: true}}`,
 		"var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd}",
 	} {
 		if !strings.Contains(src, line) {
@@ -158,9 +160,14 @@ func TestRejectsABrokenListOfKeys(t *testing.T) {
 		{
 			name: "an item with another field",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, "proto/osmia/defs/v1/keys.proto", "  string description = 5;\n", "  string description = 5;\n  string note = 7;\n")
+				replace(t, dir, "proto/osmia/defs/v1/keys.proto", "  string description = 5;\n", "  string description = 5;\n  string note = 8;\n")
 			},
-			want: "defs/keys.txtpb: an item has the fields name string, tag string, parts repeated string, value string, description string, note string, encodings repeated string, but an item of this list must have the fields name string, tag string, parts repeated string, value string, description string, encodings repeated string",
+			want: "defs/keys.txtpb: an item has the fields name string, tag string, parts repeated string, value string, description string, note string, encodings repeated string, class enum, but an item of this list must have the fields name string, tag string, parts repeated string, value string, description string, encodings repeated string, class enum",
+		},
+		{
+			name: "a kind with no class",
+			edit: edit("  class: KEY_CLASS_DATA\n", ""),
+			want: "defs/keys.txtpb: item 1: the field class is not set, or has the zero value of the enum osmia.defs.v1.KeyClass; set one of the other values",
 		},
 	}
 	for _, tt := range tests {
