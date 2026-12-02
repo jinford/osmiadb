@@ -4,17 +4,26 @@
 // archcheck reads the table from the document, so the rule is written in one
 // place.
 //
-// A row of the table has a layer, the packages of the layer, and the
-// responsibility of the packages, which can be empty. A layer is a number, or
-// テスト. A package uses only the packages of a layer with a larger number. A
-// package of a responsibility does not use a package of another
-// responsibility. A package under a package of the table, such as loglayer/wal,
-// belongs to the layer of that package, and the packages under one package of
-// the table may use each other. The table can also name a package under
-// another package of the table, such as queryprocessor/txn: a package then
-// belongs to the package of the table with the longest path that holds it.
-// Only test files use a package of the layer テスト. Every package under
-// internal/ belongs to a layer.
+// A row of the table has a layer, the packages of the layer, the
+// responsibility of the packages, and a limit of the packages. The
+// responsibility and the limit can be empty. A layer is a number, or テスト.
+// A package uses only the packages of a layer with a larger number. A package
+// of a responsibility does not use a package of another responsibility. A
+// package under a package of the table, such as journal/wal, belongs to the
+// layer of that package, and the packages under one package of the table may
+// use each other. The table can also name a package under another package of
+// the table, such as queryprocessor/txn, or a package under a directory that
+// only groups packages, such as environment/clock: a package then belongs to
+// the package of the table with the longest path that holds it. Only test
+// files use a package of the layer テスト. Every package under internal/
+// belongs to a layer.
+//
+// A limit is one of two kinds. 使う側： names the packages of the table that
+// may use the packages of the row: only those packages, the packages under
+// them, and the packages of the row use them. 使わない： names the packages of
+// the table that the packages of the row do not use, and the packages under
+// them; 責務のパッケージ among them stands for every package with a
+// responsibility.
 //
 // archcheck lists the dependencies with go list -deps, without the test files,
 // for the release build and for the test-only build. Run it from the root of
@@ -56,7 +65,15 @@ const testLayer = "テスト"
 // the header row of the table.
 const (
 	heading = "### ディレクトリ構成"
-	header  = "| 層 | パッケージ | 責務 |"
+	header  = "| 層 | パッケージ | 責務 | 制限 |"
+)
+
+// The prefixes of the two kinds of limit, and the word that stands for every
+// package with a responsibility in a limit of the kind 使わない.
+const (
+	usersPrefix      = "使う側："
+	avoidPrefix      = "使わない："
+	responsibilities = "責務のパッケージ"
 )
 
 // tags are the build tags of the builds that archcheck checks: the release
@@ -115,10 +132,19 @@ func run(doc string, w io.Writer) (int, error) {
 // true for the layer of the packages that only test files use.
 // Responsibility is the responsibility of the package, or empty when the
 // package belongs to none.
+//
+// Users, when it is not nil, are the packages of the table that may use the
+// package, with the packages under them. Avoid are the packages of the table
+// that the package does not use, with the packages under them, and
+// AvoidResponsibilities is true when the package uses no package with a
+// responsibility.
 type Layer struct {
-	Rank           int
-	Test           bool
-	Responsibility string
+	Rank                  int
+	Test                  bool
+	Responsibility        string
+	Users                 []string
+	Avoid                 []string
+	AvoidResponsibilities bool
 }
 
 // codeSpan matches a code span of a cell.
@@ -144,8 +170,8 @@ func parseLayers(src []byte) (map[string]Layer, error) {
 		case table && strings.HasPrefix(line, "| ---"):
 		case table && strings.HasPrefix(line, "|"):
 			cells := strings.Split(strings.Trim(line, "|"), "|")
-			if len(cells) != 3 {
-				return nil, fmt.Errorf("the row %q has %d cells, want 3", line, len(cells))
+			if len(cells) != 4 {
+				return nil, fmt.Errorf("the row %q has %d cells, want 4", line, len(cells))
 			}
 			layer, err := parseLayer(strings.TrimSpace(cells[0]))
 			if err != nil {
@@ -155,15 +181,18 @@ func parseLayers(src []byte) (map[string]Layer, error) {
 			if layer.Test && layer.Responsibility != "" {
 				return nil, fmt.Errorf("the row %q gives a responsibility to the layer %s", line, testLayer)
 			}
-			names := codeSpan.FindAllStringSubmatch(cells[1], -1)
+			if err := parseLimit(strings.TrimSpace(cells[3]), &layer); err != nil {
+				return nil, fmt.Errorf("the row %q: %w", line, err)
+			}
+			names := codeSpans(cells[1])
 			if len(names) == 0 {
 				return nil, fmt.Errorf("the row %q names no package", line)
 			}
-			for _, m := range names {
-				if _, ok := layers[m[1]]; ok {
-					return nil, fmt.Errorf("the package %s is in two rows", m[1])
+			for _, name := range names {
+				if _, ok := layers[name]; ok {
+					return nil, fmt.Errorf("the package %s is in two rows", name)
 				}
-				layers[m[1]] = layer
+				layers[name] = layer
 			}
 		case table:
 			return layers, nil
@@ -188,6 +217,49 @@ func parseLayer(cell string) (Layer, error) {
 		return Layer{}, fmt.Errorf("the layer %q is not %s or a number from 1", cell, testLayer)
 	}
 	return Layer{Rank: n}, nil
+}
+
+// parseLimit parses the cell of a limit into layer.
+func parseLimit(cell string, layer *Layer) error {
+	if cell == "" {
+		return nil
+	}
+	if rest, ok := strings.CutPrefix(cell, usersPrefix); ok {
+		layer.Users = codeSpans(rest)
+		if len(layer.Users) == 0 {
+			return fmt.Errorf("the limit %q names no package", cell)
+		}
+		return nil
+	}
+	if rest, ok := strings.CutPrefix(cell, avoidPrefix); ok {
+		layer.AvoidResponsibilities = strings.Contains(codeSpan.ReplaceAllString(rest, ""), responsibilities)
+		layer.Avoid = codeSpans(rest)
+		if len(layer.Avoid) == 0 && !layer.AvoidResponsibilities {
+			return fmt.Errorf("the limit %q names no package", cell)
+		}
+		return nil
+	}
+	return fmt.Errorf("the limit %q starts with neither %s nor %s", cell, usersPrefix, avoidPrefix)
+}
+
+// codeSpans returns the text of each code span of s.
+func codeSpans(s string) []string {
+	var spans []string
+	for _, m := range codeSpan.FindAllStringSubmatch(s, -1) {
+		spans = append(spans, m[1])
+	}
+	return spans
+}
+
+// under reports whether the package with the path path under internal/ is
+// one of the packages of paths, or under one of them.
+func under(path string, paths []string) bool {
+	for _, p := range paths {
+		if path == p || strings.HasPrefix(path, p+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // Package is a package of the module, with the packages that its files other
@@ -231,7 +303,7 @@ func check(layers map[string]Layer, pkgs []Package) []string {
 		}
 		fromRow, ok := row(layers, from)
 		if !ok {
-			findings = append(findings, fmt.Sprintf("internal/%s has no layer: add internal/%s to the table of layers", from, top(from)))
+			findings = append(findings, fmt.Sprintf("internal/%s has no layer: add it, or a package that holds it, to the table of layers", from))
 			continue
 		}
 		fromLayer := layers[fromRow]
@@ -257,6 +329,15 @@ func check(layers map[string]Layer, pkgs []Package) []string {
 			if fromLayer.Responsibility != "" && toLayer.Responsibility != "" && fromLayer.Responsibility != toLayer.Responsibility {
 				findings = append(findings, fmt.Sprintf("internal/%s of the %s imports internal/%s of the %s; a package does not use a package of another responsibility", from, fromLayer.Responsibility, to, toLayer.Responsibility))
 			}
+			if toLayer.Users != nil && !under(from, toLayer.Users) {
+				findings = append(findings, fmt.Sprintf("internal/%s imports internal/%s; only %s use internal/%s", from, to, internalPaths(toLayer.Users), toRow))
+			}
+			if fromLayer.AvoidResponsibilities && toLayer.Responsibility != "" {
+				findings = append(findings, fmt.Sprintf("internal/%s imports internal/%s of the %s; internal/%s uses no package of a responsibility", from, to, toLayer.Responsibility, fromRow))
+			}
+			if under(to, fromLayer.Avoid) {
+				findings = append(findings, fmt.Sprintf("internal/%s imports internal/%s; internal/%s does not use it", from, to, fromRow))
+			}
 		}
 	}
 	return findings
@@ -279,8 +360,11 @@ func row(layers map[string]Layer, path string) (string, bool) {
 	}
 }
 
-// top returns the first element of the path of a package under internal/.
-func top(path string) string {
-	first, _, _ := strings.Cut(path, "/")
-	return first
+// internalPaths joins the paths of packages under internal/ for a message.
+func internalPaths(paths []string) string {
+	full := make([]string, len(paths))
+	for i, p := range paths {
+		full[i] = "internal/" + p
+	}
+	return strings.Join(full, ", ")
 }
