@@ -59,10 +59,12 @@ import (
 //     without a marker,
 //   - a batch that reads, and then writes rows,
 //   - a Query that reads a whole table, or a range of its keys,
-//   - a batch that truncates a table that no batch drops, and sometimes
-//     inserts rows into it after the truncate. With a tenant ID, it
-//     truncates only the rows of the tenant of a table with a tenant
-//     column,
+//   - a batch that truncates a table that no batch drops, sometimes with
+//     FOR TENANT, and sometimes inserts rows into it after the truncate.
+//     With a tenant ID, it truncates only the rows of the tenant of a table
+//     with a tenant column,
+//   - a batch that purges a tenant, its own with a tenant ID, and sometimes
+//     inserts rows into a table after the purge,
 //   - a batch that creates a table of txLoad.tables or of
 //     txLoad.tenantTables, sometimes with IF NOT EXISTS, and sometimes
 //     inserts rows into it. The tables that the setup does not create are
@@ -266,7 +268,7 @@ func (p *planner) next(rng *rand.Rand, created int) txOp {
 	// A batch that creates or drops a table has no tenant ID: a transaction
 	// with a tenant ID runs no DDL.
 	tn := ""
-	if k < 90 && rng.IntN(2) == 0 {
+	if k < 91 && rng.IntN(2) == 0 {
 		tn = p.tenants[rng.IntN(len(p.tenants))]
 	}
 	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
@@ -282,7 +284,7 @@ func (p *planner) next(rng *rand.Rand, created int) txOp {
 		return batch(p.marked(append(p.reads(rng, p.all()), p.writes(rng, tn)...)))
 	case k < 86:
 		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.read(rng, p.all())}}
-	case k < 90:
+	case k < 91:
 		return batch(p.marked(p.removal(rng, tn)))
 	case k < 95:
 		// A table that the setup does not create, or the last table that it
@@ -303,11 +305,25 @@ func (p *planner) next(rng *rand.Rand, created int) txOp {
 
 // removal returns statements that remove rows in a batch with the tenant ID
 // tn, or with none when tn is "": a truncate of a table that no batch drops,
-// sometimes with an insert into the table after it.
+// sometimes with FOR TENANT on a table with a tenant column, or a purge of a
+// tenant, which is tn in a batch with a tenant ID. An insert into a table
+// sometimes follows.
 func (p *planner) removal(rng *rand.Rand, tn string) []Step {
 	names := slices.Concat(p.tables, p.tenantTables)
 	name := names[rng.IntN(len(names))]
-	steps := []Step{{SQL: "TRUNCATE TABLE " + name}}
+	named := tn
+	if named == "" {
+		named = p.tenants[rng.IntN(len(p.tenants))]
+	}
+	var steps []Step
+	switch k := rng.IntN(4); {
+	case k < 2:
+		steps = []Step{{SQL: "PURGE TENANT ?", Params: []Value{StringValue(named)}}}
+	case k < 3 && isTenantTable(name):
+		steps = []Step{{SQL: "TRUNCATE TABLE " + name + " FOR TENANT ?", Params: []Value{StringValue(named)}}}
+	default:
+		steps = []Step{{SQL: "TRUNCATE TABLE " + name}}
+	}
 	if rng.IntN(2) == 0 {
 		s, _ := p.insert(rng, name, 0, tn)
 		steps = append(steps, s)

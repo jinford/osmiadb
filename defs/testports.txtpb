@@ -117,6 +117,11 @@ names {
   description: "The tables of a statement of a transaction with a tenant ID do not get the tenant ID, so the statement reads, changes, and removes the rows of every tenant of a table with a tenant column"
 }
 names {
+  name: "purge_keeps_later_tables"
+  port: PORT_DEFECT
+  description: "`PURGE TENANT` removes the rows of the tenant only from the first table with a tenant column, and keeps its rows in the other tables"
+}
+names {
   name: "flush_drops_an_item"
   port: PORT_DEFECT
   description: "The flush of a memtable of the storage engine leaves out the first item that it would write, and still writes the applied record of the memtable"

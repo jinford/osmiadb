@@ -208,3 +208,15 @@ func TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
 func TestRunFaultsReportsAStatementThatIgnoresItsTenant(t *testing.T) {
 	runDefect(t, "statement_ignores_tenant", "TN-1", harness.Size{ClockJumps: 24})
 }
+
+// TestRunFaultsReportsAPurgeThatKeepsRowsOfLaterTables runs clock jumps with
+// a defect of PURGE TENANT: it removes the rows of the tenant only from the
+// first table with a tenant column. The setup creates two such tables, with
+// rows of each tenant, and about two requests of the load in a hundred purge
+// a tenant. A read after the purge, at the latest the read of every table in
+// the last life, then returns a row of the tenant that a batch before the
+// purge wrote, and the history check reports TN-2. About four runs on a
+// server in five meet the defect.
+func TestRunFaultsReportsAPurgeThatKeepsRowsOfLaterTables(t *testing.T) {
+	runDefect(t, "purge_keeps_later_tables", "TN-2", harness.Size{ClockJumps: 30})
+}

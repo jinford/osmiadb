@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
@@ -175,4 +177,126 @@ func (m *txModel) tenantColumn(name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// purge is a committed PURGE TENANT: its tenant, the LSN of its commit, and
+// the operation of its batch.
+type purge struct {
+	tenant string
+	lsn    logentry.LSN
+	op     int
+}
+
+// purges returns the PURGE TENANT statements of the batches that are
+// committed once, in the order of the operations.
+func (c *txChecker) purges() []purge {
+	var out []purge
+	for i, op := range c.ops {
+		if len(c.committed[i]) != 1 {
+			continue
+		}
+		for j, s := range c.statements[i] {
+			p, ok := s.(*syntax.PurgeTenant)
+			if !ok {
+				continue
+			}
+			// The check of the entry reports a tenant ID that the batch
+			// cannot purge.
+			if tn, err := statementTenant(p.Tenant, op.Request.Steps[j].Params, op.Request.Tenant); err == nil {
+				out = append(out, purge{tenant: tn, lsn: c.committed[i][0], op: i})
+			}
+		}
+	}
+	return out
+}
+
+// checkPurgedReads checks TN-2 on the reads that succeeded. A read follows
+// a committed PURGE TENANT when the purge is not after the earliest state
+// that the read can see: when a batch that succeeded before the read
+// started is committed at the LSN of the purge or after it, or when the
+// purge is committed in an earlier life of the server, whose start applied
+// every committed entry. Such a read returns no row of the tenant of a table
+// with a tenant column whose writer, the batch of the marker in its column
+// w, is committed before the purge.
+func (c *txChecker) checkPurgedReads() {
+	purges := c.purges()
+	if len(purges) == 0 {
+		return
+	}
+	done := c.done()
+	for i, op := range c.ops {
+		if op.Outcome != OK || op.Response == nil {
+			continue
+		}
+		var follows []purge
+		lower, _, _ := c.window(i, done)
+		for _, p := range purges {
+			if p.lsn <= lower || c.ops[p.op].Request.Life < op.Request.Life {
+				follows = append(follows, p)
+			}
+		}
+		if len(follows) == 0 {
+			continue
+		}
+		for j, s := range c.statements[i] {
+			q, ok := s.(*syntax.Query)
+			if !ok || j >= len(op.Response.Results) {
+				continue
+			}
+			name, _, err := readOf(q)
+			if err != nil {
+				continue
+			}
+			col, ok := c.model.tenantColumn(name)
+			if !ok {
+				continue
+			}
+			res := op.Response.Results[j]
+			tenantPos := slices.IndexFunc(res.Columns, func(rc Column) bool { return rc.Name == col })
+			writerPos := slices.IndexFunc(res.Columns, func(rc Column) bool { return rc.Name == writerColumn })
+			if tenantPos < 0 || writerPos < 0 {
+				continue
+			}
+			for _, row := range res.Rows {
+				tn := valueTenant(row[tenantPos])
+				wrote, ok := c.writerCommit(row[writerPos])
+				if !ok {
+					continue
+				}
+				for _, p := range follows {
+					if p.tenant == tn && wrote < p.lsn {
+						c.add("TN-2", "statement %d of operation %d reads a row of the table %s of the tenant %s that a batch committed at LSN %d wrote, and the read follows the PURGE TENANT of operation %d, committed at LSN %d", j, op.ID, name, tn, wrote, c.ops[p.op].ID, p.lsn)
+						break
+					}
+				}
+			}
+		}
+	}
+}
+
+// writerColumn is the column of a table of the data that holds the marker
+// of the batch that wrote the row last.
+const writerColumn = "w"
+
+// writerCommit returns the LSN of the commit of the batch whose marker the
+// value w of the column writerColumn names. ok is false when w names no
+// batch that is committed once.
+func (c *txChecker) writerCommit(w Value) (logentry.LSN, bool) {
+	if w.String == nil {
+		return 0, false
+	}
+	text, ok := strings.CutPrefix(*w.String, "m")
+	if !ok {
+		return 0, false
+	}
+	text, _, _ = strings.Cut(text, ".")
+	m, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	i, ok := c.byMarker[m]
+	if !ok || len(c.committed[i]) != 1 {
+		return 0, false
+	}
+	return c.committed[i][0], true
 }

@@ -46,6 +46,8 @@ import (
 //     deletes only rows of that tenant in the tables with a tenant column,
 //     and a read with a tenant ID that succeeded returns only rows of that
 //     tenant of such a table.
+//   - TN-2: a read that succeeded after the commit of PURGE TENANT returns
+//     no row of the tenant that a batch committed before the purge wrote.
 //
 // A committed batch whose statement fails on the state before its entry, or
 // whose entry writes another value than its statements, is a violation of
@@ -83,6 +85,7 @@ func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 		return nil, err
 	}
 	c.checkTenantReads()
+	c.checkPurgedReads()
 	return c, nil
 }
 

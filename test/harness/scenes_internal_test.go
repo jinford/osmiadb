@@ -106,16 +106,24 @@ func TestCountTxScenesCountsTheScenesOfTheHistory(t *testing.T) {
 }
 
 // TestCountTxScenesCountsTheScenesOfTenants checks the scenes of the tenants
-// that the history shows: batches of two tenants that overlap, and a batch
-// that succeeded and wrote rows of a table with a tenant column and of a
-// table without one. Batches of one tenant, a batch without a tenant ID, a
-// write that changed no row, and a batch that failed do not count.
+// that the history shows: batches of two tenants that overlap, a batch that
+// succeeded and wrote rows of a table with a tenant column and of a table
+// without one, and a purge that overlaps a batch that writes rows of its
+// tenant. Batches of one tenant, a batch without a tenant ID, a write that
+// changed no row, a batch that failed, and a purge that overlaps writes of
+// another tenant do not count.
 func TestCountTxScenesCountsTheScenesOfTenants(t *testing.T) {
 	const (
 		tenantUpdate = "UPDATE tn0 SET n = n + 1 WHERE k = 1"
 		plainInsert  = "INSERT INTO t0 (k, w, b, n) VALUES (1, 'w', NULL, 100)"
 		marker       = "INSERT INTO " + markerTable + " (id) VALUES (1)"
 	)
+	// purge returns a batch without a tenant ID that purges the tenant tn.
+	purge := func(w, invoked, ended int, tn string) Op {
+		op := txOpOf(w, 0, invoked, ended, OK, "", "PURGE TENANT ?", marker)
+		op.Request.Steps[0].Params = []Value{StringValue(tn)}
+		return op
+	}
 	// in returns the batch of txOpOf with the tenant ID tn, and the counts
 	// counts of its statements when it succeeded.
 	in := func(tn string, counts []uint64, op Op) Op {
@@ -148,6 +156,15 @@ func TestCountTxScenesCountsTheScenesOfTenants(t *testing.T) {
 		{"a batch that writes a table with a tenant column and a table without one", []Op{
 			in("a", []uint64{1, 1, 1}, txOpOf(0, 0, 0, 1, OK, "", tenantUpdate, plainInsert, marker)),
 		}, Scenes{SceneTenantAndPlainTables: 1}},
+		{"a purge that overlaps writes of its tenant", []Op{
+			purge(0, 0, 3, "a"),
+			in("a", []uint64{1, 1}, txOpOf(1, 0, 1, 2, OK, "", tenantUpdate, marker)),
+		}, Scenes{ScenePurgeAndWrites: 1}},
+		{"no purge and writes of one tenant: another tenant, and one after the other", []Op{
+			purge(0, 0, 3, "b"),
+			in("a", []uint64{1, 1}, txOpOf(1, 0, 1, 2, OK, "", tenantUpdate, marker)),
+			in("b", []uint64{1, 1}, txOpOf(1, 0, 4, 5, OK, "", tenantUpdate, marker)),
+		}, Scenes{}},
 		{"no write of both tables: no changed row, a failure, and only the marker", []Op{
 			in("a", []uint64{0, 1, 1}, txOpOf(0, 0, 0, 1, OK, "", tenantUpdate, plainInsert, marker)),
 			in("a", nil, txOpOf(0, 0, 2, 3, Fail, "UNIQUE_VIOLATION", tenantUpdate, plainInsert, marker)),
@@ -155,7 +172,7 @@ func TestCountTxScenesCountsTheScenesOfTenants(t *testing.T) {
 		}, Scenes{}},
 	} {
 		got := countTxScenes(tc.ops, 10)
-		for _, name := range []string{SceneTenantsOverlap, SceneTenantAndPlainTables} {
+		for _, name := range []string{SceneTenantsOverlap, SceneTenantAndPlainTables, ScenePurgeAndWrites} {
 			if got[name] != tc.want[name] {
 				t.Errorf("%s: the scene %s has the count %d, want %d", tc.name, name, got[name], tc.want[name])
 			}

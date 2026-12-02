@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -20,13 +21,13 @@ import (
 // The checks run the statements of the load on the state that the
 // committed entries build, as the server runs them, to know the writes of a
 // batch and the rows of a read. They run only the forms that the load sends:
-// CREATE TABLE, DROP TABLE, TRUNCATE TABLE, INSERT ... VALUES with
-// parameters, UPDATE and DELETE with WHERE, and SELECT * with WHERE; and in
-// expressions, columns, parameters, literals, integer + and -, the
-// comparisons, AND, OR, and NOT. A statement of a batch with a tenant ID
-// sees only the rows of that tenant of a table with a tenant column, and an
-// insert into such a table that leaves out the tenant column gives it the
-// tenant ID.
+// CREATE TABLE, DROP TABLE, TRUNCATE TABLE with and without FOR TENANT,
+// PURGE TENANT, INSERT ... VALUES with parameters, UPDATE and DELETE with
+// WHERE, and SELECT * with WHERE; and in expressions, columns, parameters,
+// literals, integer + and -, the comparisons, AND, OR, and NOT. A statement
+// of a batch with a tenant ID sees only the rows of that tenant of a table
+// with a tenant column, and an insert into such a table that leaves out the
+// tenant column gives it the tenant ID.
 
 // errNotRun says that the checks cannot run a statement or an expression,
 // because the load does not send its form. It is a defect in the harness.
@@ -359,10 +360,11 @@ func (b *batchRun) deleteRanges(spans []keyspace.Span) {
 }
 
 // truncateSpans returns the ranges of the keys that TRUNCATE TABLE of t
-// deletes in a batch with the tenant ID tn, or with none when tn is "": the
-// rows of the tenant of a table with a tenant column, and otherwise every
-// row, index entry, and unique entry of t. It leaves out the counters of the
-// AUTO_INCREMENT columns, which a truncate keeps.
+// deletes for the tenant tn, which FOR TENANT or the batch names, or for no
+// tenant when tn is "": the rows of the tenant of a table with a tenant
+// column, and otherwise every row, index entry, and unique entry of t. It
+// leaves out the counters of the AUTO_INCREMENT columns, which a truncate
+// keeps.
 func truncateSpans(t *catalog.Table, tn string) ([]keyspace.Span, error) {
 	if tn == "" || !t.HasTenant() {
 		id := uint64(t.ID)
@@ -373,6 +375,53 @@ func truncateSpans(t *catalog.Table, tn string) ([]keyspace.Span, error) {
 		return nil, err
 	}
 	return []keyspace.Span{span}, nil
+}
+
+// purgeSpans returns the ranges of the keys that PURGE TENANT of the tenant
+// tn deletes on the state of the batch: the idempotency keys of the tenant,
+// and the rows of the tenant of each table with a tenant column, in the
+// order of the object IDs of the tables.
+func (b *batchRun) purgeSpans(tn string) ([]keyspace.Span, error) {
+	scope := keyspace.ForTenant(tn).Scope()
+	idempotency, err := keyspace.IdempotencyKeySpan(scope)
+	if err != nil {
+		return nil, err
+	}
+	spans := []keyspace.Span{idempotency}
+	for _, id := range slices.Sorted(maps.Keys(b.m.tables)) {
+		if !b.m.tables[id].HasTenant() {
+			continue
+		}
+		span, err := keyspace.TableRowSpan(uint64(id), scope)
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, span)
+	}
+	return spans, nil
+}
+
+// statementTenant returns the tenant ID of the expression e of FOR TENANT or
+// PURGE TENANT, with the parameters params, in a batch with the tenant ID
+// batch, or with none when batch is "". It fails when the value is no tenant
+// ID, or another tenant ID than that of the batch.
+func statementTenant(e syntax.Expr, params []Value, batch string) (string, error) {
+	v, err := eval(e, nil, nil, params)
+	if err != nil {
+		return "", err
+	}
+	if v.IsNull() {
+		return "", errors.New("the tenant ID of the statement is NULL")
+	}
+	id, err := tenant.Of(v, "the tenant ID of the statement")
+	if err != nil {
+		return "", err
+	}
+	tn, _ := id.Get()
+	if batch != "" && tn != batch {
+		return "", fmt.Errorf("the statement names the tenant %s, and the batch has the tenant %s", tn, batch)
+	}
+	return tn, nil
 }
 
 // run runs the statement s with the parameters params. It returns an error
@@ -419,14 +468,31 @@ func (b *batchRun) run(s syntax.Statement, params []Value) error {
 		b.deleteRanges(access.TableSpans(t.ID))
 		return nil
 	case *syntax.TruncateTable:
-		if s.Tenant != nil {
-			break
-		}
 		t, err := b.table(s.Table.Name.Name)
 		if err != nil {
 			return err
 		}
-		spans, err := truncateSpans(t, b.tenant)
+		tn := b.tenant
+		if s.Tenant != nil {
+			if !t.HasTenant() {
+				return fmt.Errorf("FOR TENANT of the table %s, which has no tenant column", s.Table.Name.Name)
+			}
+			if tn, err = statementTenant(s.Tenant, params, b.tenant); err != nil {
+				return err
+			}
+		}
+		spans, err := truncateSpans(t, tn)
+		if err != nil {
+			return err
+		}
+		b.deleteRanges(spans)
+		return nil
+	case *syntax.PurgeTenant:
+		tn, err := statementTenant(s.Tenant, params, b.tenant)
+		if err != nil {
+			return err
+		}
+		spans, err := b.purgeSpans(tn)
 		if err != nil {
 			return err
 		}
