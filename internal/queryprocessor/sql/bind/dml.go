@@ -8,6 +8,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // bindInsert binds INSERT INTO <table> [(<column>, ...)] VALUES (...), ....
@@ -170,15 +171,48 @@ func (b *binder) bindDelete(s *syntax.Delete) (Statement, error) {
 	return out, nil
 }
 
-// bindTruncateTable binds TRUNCATE TABLE <table>. The statement only uses
-// the definition of the table, as DELETE does.
+// bindTruncateTable binds TRUNCATE TABLE <table> [FOR TENANT <expression>].
+// The statement only uses the definition of the table, as DELETE does. FOR
+// TENANT fails with INVALID_REQUEST on a table without TENANT BY.
 func (b *binder) bindTruncateTable(s *syntax.TruncateTable) (Statement, error) {
-	if s.Tenant != nil {
-		return nil, notBuilt("this server does not run TRUNCATE TABLE ... FOR TENANT")
-	}
 	t, err := b.useTable(s.Table)
 	if err != nil {
 		return nil, err
 	}
-	return &TruncateTable{Table: t}, nil
+	out := &TruncateTable{Table: t}
+	if s.Tenant == nil {
+		return out, nil
+	}
+	if !t.Def.HasTenant() {
+		//msgcheck:allow the name of a table is allowed in an error
+		return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the table %s has no TENANT BY, so TRUNCATE TABLE cannot name a tenant with FOR TENANT", t.Name))
+	}
+	if out.Tenant, err = b.tenantID(s.Tenant, "FOR TENANT"); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// bindPurgeTenant binds PURGE TENANT <expression>.
+func (b *binder) bindPurgeTenant(s *syntax.PurgeTenant) (Statement, error) {
+	x, err := b.tenantID(s.Tenant, "PURGE TENANT")
+	if err != nil {
+		return nil, err
+	}
+	return &PurgeTenant{Tenant: x}, nil
+}
+
+// tenantID checks the expression e, which names a tenant ID in the clause
+// clause of a statement. It reads no column, and has the type STRING or
+// INT64, as a tenant column does: the tenant ID of an INT64 is its decimal.
+// A NULL fails when the statement runs.
+func (b *binder) tenantID(e syntax.Expr, clause string) (*Expr, error) {
+	x, err := b.compile(e, &scope{})
+	if err != nil {
+		return nil, err
+	}
+	if !x.typ.isNull() && !tenant.ColumnKind(x.typ.kind) {
+		return nil, mismatch(e.Pos(), fmt.Sprintf("%s takes a tenant ID of the type STRING or INT64, and the expression has the type %s", clause, x.typ))
+	}
+	return x, nil
 }

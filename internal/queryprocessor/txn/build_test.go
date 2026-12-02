@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
@@ -217,4 +218,122 @@ func sameMutation(a, b logentry.Mutation) bool {
 		return ok && string(a.Key) == string(b.Key)
 	}
 	return false
+}
+
+// tableRanges is a delete of ranges that depend on the catalog in a test:
+// the key "\x7fz" alone, and for each table, the keys that begin with
+// "\x7ft", the ID of the table, and "/".
+type tableRanges struct{}
+
+func (tableRanges) Build(tables []*catalog.Table) ([]keyspace.Span, error) {
+	spans := []keyspace.Span{{Start: []byte("\x7fz"), End: []byte("\x7fz\x00")}}
+	for _, tab := range tables {
+		spans = append(spans, keyspace.Span{Start: fmt.Appendf(nil, "\x7ft%d/", tab.ID), End: fmt.Appendf(nil, "\x7ft%d0", tab.ID)})
+	}
+	return spans, nil
+}
+
+// tableRange returns the mutation that deletes the range of tableRanges of
+// the table id.
+func tableRange(id catalog.ObjectID) logentry.Mutation {
+	return logentry.TableDeleteRange{Lower: fmt.Appendf(nil, "\x7ft%d/", id), Upper: fmt.Appendf(nil, "\x7ft%d0", id)}
+}
+
+// DeleteRanges deletes the ranges that it builds with the tables of the
+// catalog of the transaction: the catalog of the snapshot, with the table
+// that the transaction created. It removes the writes in the ranges before
+// it, and not the writes after it. BuildAgain builds the ranges again with
+// the tables of the new catalog, also of a table that another transaction
+// created after the snapshot. The writes stay as they were after the
+// statement.
+func TestBuildAgainBuildsTheRangesThatDependOnTheCatalog(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// created is true when the transaction creates the table 8.
+		created bool
+	}{
+		{name: "the tables of the snapshot"},
+		{name: "a table that the transaction created", created: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSnapshot(3, definition(t, 7, 1)...)
+			s.catalog = catalog.NewVersions().Take(2)
+			tx := New(s, &counter{}, request(t))
+			tables := []catalog.ObjectID{7}
+			if c.created {
+				created := definition(t, 8, 1)
+				tx.Put([]byte(created[0]), []byte(created[1]))
+				tables = append(tables, 8)
+			}
+			tx.Put([]byte("\x7ft7/before"), []byte("v"))
+			if err := tx.DeleteRanges(tableRanges{}); err != nil {
+				t.Fatal(err)
+			}
+			tx.Put([]byte("\x7ft7/after"), []byte("v"))
+			for key, want := range map[string]bool{"\x7ft7/before": false, "\x7ft7/after": true} {
+				if _, found, err := tx.Lookup([]byte(key)); err != nil || found != want {
+					t.Errorf("Lookup(%q) after DeleteRanges: found %v, error %v; want found %v", key, found, err, want)
+				}
+			}
+			mutations := func(tables ...catalog.ObjectID) []logentry.Mutation {
+				m := []logentry.Mutation{logentry.TableDeleteRange{Lower: []byte("\x7fz"), Upper: []byte("\x7fz\x00")}}
+				for _, id := range tables {
+					m = append(m, tableRange(id))
+				}
+				if c.created {
+					created := definition(t, 8, 1)
+					m = append(m, put(created[0], created[1]))
+				}
+				return append(m, put("\x7ft7/after", "v"))
+			}
+			req, failure, err := tx.Request()
+			if err != nil || failure != nil {
+				t.Fatalf("Request: %v, %v", failure, err)
+			}
+			if want := mutations(tables...); !slices.EqualFunc(req.Mutations, want, sameMutation) {
+				t.Errorf("the mutations of the request = %v, want %v", req.Mutations, want)
+			}
+			if err := tx.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			state := newSnapshot(9, append(definition(t, 7, 1), definition(t, 9, 1)...)...)
+			again, err := tx.BuildAgain(req, state, catalog.NewVersions().Take(6))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mutations(append(tables, 9)...)
+			if !slices.EqualFunc(again.Mutations, want, sameMutation) {
+				t.Errorf("the mutations built again = %v, want %v", again.Mutations, want)
+			}
+			if len(again.Writes) != len(want) {
+				t.Errorf("the request built again writes %v, want a range for each of %v", again.Writes, want)
+			}
+			recount(t, "BuildAgain", tx)
+		})
+	}
+}
+
+// fixedRanges is a delete of ranges in a test that builds the same spans in
+// every catalog.
+type fixedRanges []keyspace.Span
+
+func (r fixedRanges) Build([]*catalog.Table) ([]keyspace.Span, error) { return r, nil }
+
+// DeleteRanges fails, and deletes nothing, when the delete builds no range,
+// or an empty range: a request with no mutation commits without the check
+// of its catalog, so such a delete would not be built again at the commit.
+func TestDeleteRangesFailsWhenItBuildsNoRange(t *testing.T) {
+	for name, r := range map[string]fixedRanges{
+		"no range":       nil,
+		"an empty range": {{Start: []byte("\x7fb"), End: []byte("\x7fa")}},
+	} {
+		tx := New(newSnapshot(3), &counter{}, request(t))
+		if err := tx.DeleteRanges(r); err == nil {
+			t.Errorf("DeleteRanges of %s = nil, want an error", name)
+		}
+		if !tx.WroteNothing() {
+			t.Errorf("DeleteRanges of %s wrote %v, want nothing", name, tx.Writes())
+		}
+	}
 }

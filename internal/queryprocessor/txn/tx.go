@@ -13,10 +13,11 @@
 // of the values that the commit order fixes.
 //
 // A transaction keeps each write of a row as the row: its key and its value,
-// with the table whose definition encoded them. When the catalog changed
-// after the snapshot, the commit builds the key and the value of each row
-// again through its table, with the new definitions, and does not read
-// again.
+// with the table whose definition encoded them. It keeps a delete of the
+// ranges that depend on the catalog with what builds the ranges. When the
+// catalog changed after the snapshot, the commit builds the key and the
+// value of each row again through its table, with the new definitions, and
+// the ranges with the tables of the new catalog. It does not read again.
 //
 // The account of a transaction counts its writes and the record of its
 // reads. The buffer of the writes and the record of the reads hold no count
@@ -153,9 +154,7 @@ func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
 // writesOver is the state with the writes of the transaction t over it.
 type writesOver struct {
 	t     *Tx
-	state interface {
-		Get(key []byte) ([]byte, bool, error)
-	}
+	state State
 }
 
 // Get returns the last write of t at key, or the value in the state when t
@@ -181,6 +180,14 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	if err := t.reads.span(t.step, lower, upper); err != nil {
 		return err
 	}
+	return writesOver{t: t, state: t.snapshot}.Scan(lower, upper, fn)
+}
+
+// Scan calls fn with each key from lower up to upper and its value, in the
+// order of the keys: the last write of t at the key, or the value in the
+// state when t did not delete a range that holds the key.
+func (o writesOver) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	t := o.t
 	// pending holds the keys of the range that t wrote, which the scan has
 	// not passed yet.
 	pending := t.writes.keys(lower, upper)
@@ -198,7 +205,7 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 		}
 		return nil
 	}
-	err := t.snapshot.Scan(lower, upper, func(key, value []byte) error {
+	err := o.state.Scan(lower, upper, func(key, value []byte) error {
 		if err := written(key); err != nil {
 			return err
 		}

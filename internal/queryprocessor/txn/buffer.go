@@ -12,13 +12,14 @@ import (
 // buffer holds the writes of a transaction: for each key, the last value
 // that the transaction put there, or its delete, and the ranges of the keys
 // that the transaction deleted. A write of a row keeps the table of the row
-// too. The account of the transaction counts the last write at each key.
+// too, and a delete of ranges that depend on the catalog keeps what builds
+// them. The account of the transaction counts the last write at each key.
 type buffer struct {
 	acct   *account.Transaction
 	writes map[string]write
-	// ranges are the ranges that the transaction deleted, in the order of
-	// the deletes.
-	ranges []logentry.TableDeleteRange
+	// deletes are the deletes of ranges of the transaction, in their
+	// order.
+	deletes []deletion
 }
 
 // write is the last write of a transaction at one key.
@@ -72,7 +73,7 @@ func (b *buffer) get(key []byte) (write, bool) {
 }
 
 // empty reports whether the transaction wrote nothing.
-func (b *buffer) empty() bool { return len(b.writes) == 0 && len(b.ranges) == 0 }
+func (b *buffer) empty() bool { return len(b.writes) == 0 && len(b.deletes) == 0 }
 
 // keys returns the keys from lower up to upper that the transaction wrote,
 // in order. A nil upper is after every key.
@@ -98,11 +99,17 @@ func (b *buffer) keys(lower, upper []byte) []string {
 // each range that it deleted, and the point range of each key of keys. The
 // key of a mutation and its range share one copy of the key.
 func (b *buffer) mutations(keys []string) ([]logentry.Mutation, []commitrequest.Range) {
-	mutations := make([]logentry.Mutation, 0, len(b.ranges)+len(keys))
-	written := make([]commitrequest.Range, 0, len(b.ranges)+len(keys))
-	for _, r := range b.ranges {
-		mutations = append(mutations, r)
-		written = append(written, commitrequest.Range{Lower: r.Lower, Upper: r.Upper})
+	n := len(keys)
+	for _, d := range b.deletes {
+		n += len(d.ranges)
+	}
+	mutations := make([]logentry.Mutation, 0, n)
+	written := make([]commitrequest.Range, 0, n)
+	for _, d := range b.deletes {
+		for _, r := range d.ranges {
+			mutations = append(mutations, r)
+			written = append(written, commitrequest.Range{Lower: r.Lower, Upper: r.Upper})
+		}
 	}
 	for _, k := range keys {
 		buf := make([]byte, len(k)+1)
