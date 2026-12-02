@@ -258,7 +258,7 @@ func TestTheNodeStopsWhenACheckpointAtItsTimeFails(t *testing.T) {
 		entries, _ := sizedEntries(t, 3)
 		applyEach(t, s, entries)
 		failing.Store(true)
-		time.Sleep(checkpointTime)
+		sleep(t, checkpointTime)
 		synctest.Wait()
 		if got := *codes; len(got) != 1 || got[0] != 1 {
 			t.Errorf("the exit codes are %v after the checkpoint at its time failed, want [1]", got)

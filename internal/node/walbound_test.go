@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"context"
 	"math/rand/v2"
 	"path"
 	"strings"
@@ -141,7 +142,7 @@ func TestNoFileOfTheWALHoldsTheRowsOfADroppedTableAfterTheBound(t *testing.T) {
 		if got := walHolding(t, fsys, bodies); len(got) == 0 {
 			t.Fatal("right after the drop, no file of the WAL holds the bytes of a row of the dropped table, so the check reads nothing")
 		}
-		time.Sleep(walBound)
+		sleep(t, walBound)
 		synctest.Wait()
 		if got := walHolding(t, fsys, bodies); len(got) > 0 {
 			t.Errorf("%s after the apply of the drop, the files %v of the WAL hold the bytes of rows of the dropped table", walBound, got)
@@ -151,6 +152,14 @@ func TestNoFileOfTheWALHoldsTheRowsOfADroppedTableAfterTheBound(t *testing.T) {
 		}
 		closeBound(t, n, codes)
 	})
+}
+
+// sleep waits for d of the virtual time of the bubble of t.
+func sleep(t *testing.T, d time.Duration) {
+	//testcheck:allow only tests in a bubble of testing/synctest call sleep, so the limit is virtual time
+	ctx, cancel := context.WithTimeout(t.Context(), d)
+	defer cancel()
+	<-ctx.Done()
 }
 
 // walNames returns the names of the files of the WAL of the data directory
@@ -169,7 +178,7 @@ func walNames(t *testing.T, fsys vfs.FS) []string {
 func appendWaiting(t *testing.T, n *Node, key string) logentry.LSN {
 	t.Helper()
 	data, err := logentry.EncodeEntry(logentry.Entry{
-		LeaderTime: time.Now(),
+		LeaderTime: clock.Real{}.Now(),
 		Mutations:  []logentry.Mutation{logentry.TablePut{Key: []byte(key), Value: []byte("v")}},
 	})
 	if err != nil {
@@ -200,7 +209,7 @@ func checkpointWith(t *testing.T, n *Node, key string) logentry.LSN {
 	if n.saved >= lsn {
 		t.Fatalf("the checkpoint is at LSN %d, and holds the entry at LSN %d that waits for its apply", n.saved, lsn)
 	}
-	if want := time.Now().Add(checkpointTime); !n.due.Equal(want) {
+	if want := (clock.Real{}).Now().Add(checkpointTime); !n.due.Equal(want) {
 		t.Errorf("after a checkpoint that leaves the committed entry at LSN %d, the next checkpoint is at %v, want %v: %s after this one", lsn, n.due, want, checkpointTime)
 	}
 	return lsn
@@ -218,15 +227,15 @@ func TestTheWALKeepsItsBoundWhenEachCheckpointFindsAnEntryThatWaitsForItsApply(t
 		n, lead, codes := openBound(t, fsys)
 		bodies := fillGone(t, lead)
 		runBatch(t, lead, queryprocessor.Step{SQL: "DROP TABLE gone"})
-		start := time.Now()
+		start := clock.Real{}.Now()
 		// The State Machine applied the first entry after the open at the
 		// start, so each checkpoint below comes before the time of the
 		// next checkpoint.
-		time.Sleep(checkpointTime - time.Minute)
+		sleep(t, checkpointTime-time.Minute)
 		checkpointWith(t, n, "first")
-		time.Sleep(checkpointTime - time.Minute)
+		sleep(t, checkpointTime-time.Minute)
 		checkpointWith(t, n, "second")
-		time.Sleep(walBound - time.Since(start))
+		sleep(t, walBound-clock.Real{}.Now().Sub(start))
 		synctest.Wait()
 		if got := walHolding(t, fsys, bodies); len(got) > 0 {
 			t.Errorf("%s after the apply of the drop, the files %v of the WAL hold the bytes of rows of the dropped table", walBound, got)
