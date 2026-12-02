@@ -8222,6 +8222,30 @@ text = '作業メモリが持つ行のバイト数は、その行のキーのバ
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
+hash = '7f08640a6eab'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheRowsThatAStatementCollectsCountInTheWorkingMemory']
+text = '文が書き込みや応答のために集める行も、作業メモリで数える。`UPDATE` は、書き込む前に、変える行のすべての変更を持つ。`DELETE` は、書き込む前に、消す行をすべて持つ。`ExecuteTx` は、文の結果の行を、応答で返すまですべて持つ。どれも、後の上限（トランザクションの書き込みや応答）が断る前に、行の数とともに育つためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '2890f90fcd2a'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheRowsThatAStatementCollectsCountInTheWorkingMemory']
+text = '`UPDATE` は、変える行ごとに、変える前の行と変えた後の行の両方を数える。文は、書き込むまで両方を持つためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '13611088c98b'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheRowsThatAStatementCollectsCountInTheWorkingMemory']
+text = '`ExecuteTx` が集める結果の行は、その値のバイト数で数える。値 1 つのバイト数は、符号化した行の値でその値が占めるバイト数から、列の ID の分を除いたものとする。結果の行は、選んだ列の値だけを持ち、読んだ行の他の列は持たないためである。並べ替えのために持つ行は、それとは別に、テーブルが保存しているとおりのバイト数で数える。結果を作る間、文は両方を持つためである。`Query` は結果をストリームで返し、行を集めて持たないので、結果の行を数えない。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
 hash = 'db364a3efa9b'
 test = ['github.com/osmiadb/osmia/test/conformance.TestASortOverTheWorkingMemoryLimitFails']
 text = '作業メモリが上限を超えても、ディスクに書き出して続けることはしない。エラーとする。書き出すには、一時ファイルと、その上限と、その失敗の規則が要るためである。'
