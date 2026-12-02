@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 	"github.com/osmiadb/osmia/test/harness"
 )
@@ -30,13 +30,9 @@ type collector struct {
 	data [][]byte
 }
 
-func (c *collector) AppliedLSN() statemachine.LSN { return statemachine.LSN(len(c.data)) }
+func (c *collector) AppliedLSN() logentry.LSN { return logentry.LSN(len(c.data)) }
 
-func (c *collector) Restore(s statemachine.Snapshot) error {
-	return errors.New("the collector has no snapshot")
-}
-
-func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
+func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 	c.data = append(c.data, bytes.Clone(data))
 	return nil
 }
@@ -160,26 +156,25 @@ func TestRunReadsTheDataDirectoryAfterARestart(t *testing.T) {
 	}
 }
 
-// otherSnapshotLog is a Log Layer that keeps, in place of each snapshot, the
-// snapshot of the empty state at the same LSN.
-type otherSnapshotLog struct {
+// overCheckpointLog is a Log Layer that drops one entry more than each
+// checkpoint holds.
+type overCheckpointLog struct {
 	*mem.Log
 }
 
-func (l otherSnapshotLog) SaveSnapshot(s statemachine.Snapshot) error {
-	empty, err := statemachine.EncodeEntry(statemachine.Entry{})
-	if err != nil {
-		return err
+func (l overCheckpointLog) Checkpointed(lsn logentry.LSN) error {
+	if lsn < l.CommittedLSN() {
+		lsn++
 	}
-	return l.Log.SaveSnapshot(statemachine.Snapshot{LSN: s.LSN, Data: empty})
+	return l.Log.Checkpointed(lsn)
 }
 
-// TestRunReplaysFromASnapshot checks the replay from a snapshot. On a Log
-// Layer that keeps the snapshot, both replays build the state of the run. On
-// a Log Layer that keeps another snapshot, only the replay from the empty
-// state does, and the replay check finds a violation of TX-1 on the path of
-// the snapshot.
-func TestRunReplaysFromASnapshot(t *testing.T) {
+// TestRunReplaysFromACheckpoint checks the replay from a checkpoint. On a
+// Log Layer that drops only the entries that the checkpoint holds, both
+// replays build the state of the run. On a Log Layer that drops one entry
+// more, only the replay from the empty state does, and the replay check finds
+// a violation of TX-1 on the path of the checkpoint.
+func TestRunReplaysFromACheckpoint(t *testing.T) {
 	paths := func(rs []harness.Replay) []string {
 		var out []string
 		for _, r := range rs {
@@ -187,12 +182,12 @@ func TestRunReplaysFromASnapshot(t *testing.T) {
 		}
 		return out
 	}
-	t.Run("a log layer that keeps the snapshot", func(t *testing.T) {
+	t.Run("a log layer that drops the entries of the checkpoint", func(t *testing.T) {
 		res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: harness.Mem, Root: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := paths(res.Replays), []string{harness.PathEmpty, harness.PathSnapshot}; !slices.Equal(got, want) {
+		if got, want := paths(res.Replays), []string{harness.PathEmpty, harness.PathCheckpoint}; !slices.Equal(got, want) {
 			t.Fatalf("the run replayed along %q, want %q", got, want)
 		}
 		for _, r := range res.Replays {
@@ -200,14 +195,17 @@ func TestRunReplaysFromASnapshot(t *testing.T) {
 				t.Errorf("the %s built %v with the error %q, want the state %v", r.Path, r.State, r.Error, res.Live)
 			}
 		}
+		if res.Replays[1].From == 0 {
+			t.Errorf("the %s started at LSN 0, want the LSN of the checkpoint", res.Replays[1].Path)
+		}
 		if len(res.Violations) > 0 {
 			t.Errorf("the run found violations: %v", res.Violations)
 		}
 	})
-	t.Run("a log layer that keeps another snapshot", func(t *testing.T) {
+	t.Run("a log layer that drops one entry more", func(t *testing.T) {
 		ll := harness.LogLayer{
-			Name: "other-snapshot",
-			Open: func(vfs.FS, string) (loglayer.Log, error) { return otherSnapshotLog{mem.New()}, nil },
+			Name: "over-checkpoint",
+			Open: func(vfs.FS, string) (loglayer.Log, error) { return overCheckpointLog{mem.New()}, nil },
 		}
 		res, err := harness.Run(t.Context(), harness.Config{Seed: 7, LogLayer: ll, Root: t.TempDir()})
 		if err != nil {
@@ -218,12 +216,12 @@ func TestRunReplaysFromASnapshot(t *testing.T) {
 		}
 		var found []harness.Violation
 		for _, v := range res.Violations {
-			if v.Check == harness.CheckNameReplay && v.Invariant == "TX-1" && strings.Contains(v.Message, harness.PathSnapshot) {
+			if v.Check == harness.CheckNameReplay && v.Invariant == "TX-1" && strings.Contains(v.Message, harness.PathCheckpoint) {
 				found = append(found, v)
 			}
 		}
 		if len(found) != 1 || len(res.Violations) != 1 {
-			t.Errorf("the run found %v, want one violation of TX-1 on the %s", res.Violations, harness.PathSnapshot)
+			t.Errorf("the run found %v, want one violation of TX-1 on the %s", res.Violations, harness.PathCheckpoint)
 		}
 	})
 }
@@ -316,17 +314,17 @@ type lateLog struct {
 	pending [][]byte
 }
 
-func (l *lateLog) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+func (l *lateLog) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.pending = append(l.pending, bytes.Clone(data))
-	return l.CommittedLSN() + statemachine.LSN(len(l.pending)), nil
+	return l.CommittedLSN() + logentry.LSN(len(l.pending)), nil
 }
 
-func (l *lateLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
+func (l *lateLog) WaitCommitted(ctx context.Context, lsn logentry.LSN) error {
 	if err := l.commit(lsn); err != nil {
 		return err
 	}
@@ -334,7 +332,7 @@ func (l *lateLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error
 }
 
 // commit commits the entries up to lsn.
-func (l *lateLog) commit(lsn statemachine.LSN) error {
+func (l *lateLog) commit(lsn logentry.LSN) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for len(l.pending) > 0 && l.CommittedLSN() < lsn {
@@ -395,7 +393,7 @@ type uncommittingLog struct {
 	*mem.Log
 }
 
-func (uncommittingLog) WaitCommitted(context.Context, statemachine.LSN) error { return errDiskFailed }
+func (uncommittingLog) WaitCommitted(context.Context, logentry.LSN) error { return errDiskFailed }
 
 func TestRunReportsAStopWhenTheLastEntryIsNotCommitted(t *testing.T) {
 	ll := harness.LogLayer{

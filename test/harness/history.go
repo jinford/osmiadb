@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // Outcome is how an operation ended, as its worker saw it.
@@ -17,18 +17,18 @@ type Outcome string
 
 const (
 	// OK says that Append gave the entry an LSN, and that WaitCommitted
-	// reported the commit. The effects of the entry must stay. For a request
+	// reported the commit. The mutations of the entry must stay. For a request
 	// to a server, it says that the server answered with a response. The
-	// effects of the request must stay.
+	// mutations of the request must stay.
 	OK Outcome = "ok"
 	// Fail says that Append returned an error. The entry got no LSN, and the
-	// Log Layer never commits it. The effects of the entry must not appear.
+	// Log Layer never commits it. The mutations of the entry must not appear.
 	// For a request to a server, it says that the server answered with an
-	// error that says that the request did not run. The effects of the
+	// error that says that the request did not run. The mutations of the
 	// request must not appear.
 	Fail Outcome = "fail"
 	// Unknown says that the worker does not know whether the entry is
-	// committed. The effects of the entry appear all together, or not at all.
+	// committed. The mutations of the entry appear all together, or not at all.
 	// For a request to a server, it says that the worker does not know
 	// whether the request ran.
 	Unknown Outcome = "unknown"
@@ -57,7 +57,7 @@ type Event struct {
 	Request *Request     `json:"request,omitempty"`
 	// LSN is the LSN that Append gave the entry. It is 0 when Append gave
 	// none.
-	LSN statemachine.LSN `json:"lsn,omitzero"`
+	LSN logentry.LSN `json:"lsn,omitzero"`
 	// Response is the answer of the server to a request whose outcome is
 	// OK. Only the end has it.
 	Response *Response `json:"response,omitempty"`
@@ -78,7 +78,7 @@ type EntryRecord struct {
 	Effects    []EffectRecord `json:"effects"`
 }
 
-// EffectRecord is one effect of an entry. Exactly one of its members is set.
+// EffectRecord is one mutation of an entry. Exactly one of its members is set.
 type EffectRecord struct {
 	Put         *PutRecord         `json:"put,omitempty"`
 	Delete      *DeleteRecord      `json:"delete,omitempty"`
@@ -86,83 +86,83 @@ type EffectRecord struct {
 	Append      *AppendRecord      `json:"append,omitempty"`
 }
 
-// PutRecord is a statemachine.TablePut.
+// PutRecord is a logentry.TablePut.
 type PutRecord struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 }
 
-// DeleteRecord is a statemachine.TableDelete.
+// DeleteRecord is a logentry.TableDelete.
 type DeleteRecord struct {
 	Key string `json:"key"`
 }
 
-// DeleteRangeRecord is a statemachine.TableDeleteRange.
+// DeleteRangeRecord is a logentry.TableDeleteRange.
 type DeleteRangeRecord struct {
 	Lower string `json:"lower"`
 	Upper string `json:"upper"`
 }
 
-// AppendRecord is a statemachine.StreamAppend.
+// AppendRecord is a logentry.StreamAppend.
 type AppendRecord struct {
-	Stream   statemachine.StreamID `json:"stream"`
-	Position uint64                `json:"position"`
-	Events   []string              `json:"events"`
+	Stream   logentry.StreamID `json:"stream"`
+	Position uint64            `json:"position"`
+	Events   []string          `json:"events"`
 }
 
-// recordOf returns the record of e. It fails when an effect is not one of
-// the effects of the statemachine package.
-func recordOf(e statemachine.Entry) (*EntryRecord, error) {
-	r := &EntryRecord{LeaderTime: e.LeaderTime, Effects: make([]EffectRecord, len(e.Effects))}
-	for i, eff := range e.Effects {
+// recordOf returns the record of e. It fails when a mutation is not one of
+// the mutations of the statemachine package.
+func recordOf(e logentry.Entry) (*EntryRecord, error) {
+	r := &EntryRecord{LeaderTime: e.LeaderTime, Effects: make([]EffectRecord, len(e.Mutations))}
+	for i, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case statemachine.TablePut:
+		case logentry.TablePut:
 			r.Effects[i].Put = &PutRecord{Key: string(eff.Key), Value: string(eff.Value)}
-		case statemachine.TableDelete:
+		case logentry.TableDelete:
 			r.Effects[i].Delete = &DeleteRecord{Key: string(eff.Key)}
-		case statemachine.TableDeleteRange:
+		case logentry.TableDeleteRange:
 			r.Effects[i].DeleteRange = &DeleteRangeRecord{Lower: string(eff.Lower), Upper: string(eff.Upper)}
-		case statemachine.StreamAppend:
+		case logentry.StreamAppend:
 			a := &AppendRecord{Stream: eff.Stream, Position: eff.Position, Events: make([]string, len(eff.Events))}
 			for j, ev := range eff.Events {
 				a.Events[j] = string(ev)
 			}
 			r.Effects[i].Append = a
 		default:
-			return nil, fmt.Errorf("effect %d of %d has the type %T, which the history cannot record", i, len(e.Effects), eff)
+			return nil, fmt.Errorf("mutation %d of %d has the type %T, which the history cannot record", i, len(e.Mutations), eff)
 		}
 	}
 	return r, nil
 }
 
-// entry returns the entry of r. It fails when an effect does not have
+// entry returns the entry of r. It fails when a mutation does not have
 // exactly one member.
-func (r *EntryRecord) entry() (statemachine.Entry, error) {
-	e := statemachine.Entry{LeaderTime: r.LeaderTime, Effects: make([]statemachine.Effect, len(r.Effects))}
+func (r *EntryRecord) entry() (logentry.Entry, error) {
+	e := logentry.Entry{LeaderTime: r.LeaderTime, Mutations: make([]logentry.Mutation, len(r.Effects))}
 	for i, eff := range r.Effects {
 		set := 0
 		if eff.Put != nil {
 			set++
-			e.Effects[i] = statemachine.TablePut{Key: []byte(eff.Put.Key), Value: []byte(eff.Put.Value)}
+			e.Mutations[i] = logentry.TablePut{Key: []byte(eff.Put.Key), Value: []byte(eff.Put.Value)}
 		}
 		if eff.Delete != nil {
 			set++
-			e.Effects[i] = statemachine.TableDelete{Key: []byte(eff.Delete.Key)}
+			e.Mutations[i] = logentry.TableDelete{Key: []byte(eff.Delete.Key)}
 		}
 		if eff.DeleteRange != nil {
 			set++
-			e.Effects[i] = statemachine.TableDeleteRange{Lower: []byte(eff.DeleteRange.Lower), Upper: []byte(eff.DeleteRange.Upper)}
+			e.Mutations[i] = logentry.TableDeleteRange{Lower: []byte(eff.DeleteRange.Lower), Upper: []byte(eff.DeleteRange.Upper)}
 		}
 		if eff.Append != nil {
 			set++
-			a := statemachine.StreamAppend{Stream: eff.Append.Stream, Position: eff.Append.Position, Events: make([][]byte, len(eff.Append.Events))}
+			a := logentry.StreamAppend{Stream: eff.Append.Stream, Position: eff.Append.Position, Events: make([][]byte, len(eff.Append.Events))}
 			for j, ev := range eff.Append.Events {
 				a.Events[j] = []byte(ev)
 			}
-			e.Effects[i] = a
+			e.Mutations[i] = a
 		}
 		if set != 1 {
-			return statemachine.Entry{}, fmt.Errorf("effect %d of %d has %d of the members put, delete, delete_range, and append, and an effect has exactly 1", i, len(r.Effects), set)
+			return logentry.Entry{}, fmt.Errorf("mutation %d of %d has %d of the members put, delete, delete_range, and append, and a mutation has exactly 1", i, len(r.Effects), set)
 		}
 	}
 	return e, nil
@@ -174,13 +174,13 @@ type Op struct {
 	Worker int
 	// Entry is the entry that the operation sent to the Log Layer. It is
 	// empty for an operation that sent a request to a server.
-	Entry statemachine.Entry
+	Entry logentry.Entry
 	// Request is the request that the operation sent to a server, or nil
 	// for an operation that sent an entry.
 	Request *Request
 	Outcome Outcome
 	// LSN is the LSN that Append gave the entry, or 0 when it gave none.
-	LSN statemachine.LSN
+	LSN logentry.LSN
 	// Response is the answer of the server to a request whose outcome is
 	// OK. Code and Reason are the code and the reason of the error that
 	// ended a request.
@@ -337,7 +337,7 @@ func (r *recorder) add(ev Event) {
 
 // start records the start of an operation of worker that sends e, and
 // returns the number of the operation.
-func (r *recorder) start(worker int, e statemachine.Entry) (int, error) {
+func (r *recorder) start(worker int, e logentry.Entry) (int, error) {
 	rec, err := recordOf(e)
 	if err != nil {
 		return 0, err
@@ -382,7 +382,7 @@ func (r *recorder) answer(op, worker int, o Outcome, res *Response, code, reason
 
 // end records the end of the operation op of worker. An error of the sink
 // stays in the recorder, and err returns it.
-func (r *recorder) end(op, worker int, o Outcome, lsn statemachine.LSN, err error) {
+func (r *recorder) end(op, worker int, o Outcome, lsn logentry.LSN, err error) {
 	ev := Event{Op: op, Worker: worker, Type: string(o), LSN: lsn}
 	if err != nil {
 		ev.Error = err.Error()

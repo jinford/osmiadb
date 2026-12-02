@@ -13,9 +13,11 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -31,21 +33,21 @@ const (
 // no entry. Each other entry has one put and one event of a stream.
 func checkpointEntries(t *testing.T, n int) [][]byte {
 	t.Helper()
-	effects, err := catalog.Bootstrap()
+	mutations, err := catalog.Bootstrap()
 	if err != nil {
-		t.Fatalf("the effects of the catalog: %v", err)
+		t.Fatalf("the mutations of the catalog: %v", err)
 	}
-	first, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: time.Unix(1_700_000_000, 0), Effects: effects})
+	first, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: time.Unix(1_700_000_000, 0), Mutations: mutations})
 	if err != nil {
 		t.Fatalf("encode the entry of the catalog: %v", err)
 	}
 	out := [][]byte{first}
 	for i := range n - 1 {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{
+		data, err := logentry.EncodeEntry(logentry.Entry{
 			LeaderTime: time.Unix(int64(1_700_000_001+i), 0),
-			Effects: []statemachine.Effect{
-				statemachine.TablePut{Key: fmt.Appendf(nil, "k%03d", i), Value: fmt.Appendf(nil, "v%d", i)},
-				statemachine.StreamAppend{Stream: 1, Position: uint64(i), Events: [][]byte{fmt.Appendf(nil, "e%d", i)}},
+			Mutations: []logentry.Mutation{
+				logentry.TablePut{Key: fmt.Appendf(nil, "k%03d", i), Value: fmt.Appendf(nil, "v%d", i)},
+				logentry.StreamAppend{Stream: 1, Position: uint64(i), Events: [][]byte{fmt.Appendf(nil, "e%d", i)}},
 			},
 		})
 		if err != nil {
@@ -64,7 +66,7 @@ func writeWAL(t *testing.T, dir string, entries [][]byte) {
 	if err != nil {
 		t.Fatalf("open the WAL: %v", err)
 	}
-	var last statemachine.LSN
+	var last logentry.LSN
 	for _, e := range entries {
 		if last, err = l.Append(t.Context(), e); err != nil {
 			t.Fatalf("append an entry to the WAL: %v", err)
@@ -82,12 +84,12 @@ func writeWAL(t *testing.T, dir string, entries [][]byte) {
 // entries.
 func wantDigest(t *testing.T, entries [][]byte) statemachine.Digest {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open a state machine in memory: %v", err)
 	}
 	for i, e := range entries {
-		if err := m.Apply(statemachine.LSN(i+1), e); err != nil {
+		if err := m.Apply(logentry.LSN(i+1), e); err != nil {
 			t.Fatalf("apply the entry at LSN %d: %v", i+1, err)
 		}
 	}
@@ -101,17 +103,25 @@ func wantDigest(t *testing.T, entries [][]byte) statemachine.Digest {
 	return d
 }
 
-// checkpointState checks that the data directory dir has the checkpoint
-// file of the State Machine and the snapshot file of the WAL. It returns the
-// LSN at which the State Machine starts, and its state digest.
-func checkpointState(t *testing.T, dir string) (statemachine.LSN, statemachine.Digest) {
+// checkpointState checks that the data directory dir holds no checkpoint
+// file and no snapshot file: the State Machine has only its two stores, and
+// the WAL only its lock and its segments. It returns the LSN at which the
+// State Machine starts, and its state digest.
+func checkpointState(t *testing.T, dir string) (logentry.LSN, statemachine.Digest) {
 	t.Helper()
-	for _, name := range []string{filepath.Join(stateDir, "checkpoint.meta"), filepath.Join(walDir, "snapshot")} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Fatalf("the data directory has no %s after the stop: %v", name, err)
-		}
+	names, err := os.ReadDir(filepath.Join(dir, stateDir))
+	if err != nil {
+		t.Fatalf("list the state directory: %v", err)
 	}
-	m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{Clock: clock.Real{}})
+	var got []string
+	for _, e := range names {
+		got = append(got, e.Name())
+	}
+	if want := []string{"kv", "streams"}; !slices.Equal(got, want) {
+		t.Fatalf("the state directory holds %v after the stop, want %v", got, want)
+	}
+	walSegments(t, dir)
+	m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open the state machine of the data directory: %v", err)
 	}
@@ -128,8 +138,8 @@ func checkpointState(t *testing.T, dir string) (statemachine.LSN, statemachine.D
 }
 
 // After SIGTERM, the server makes a checkpoint of the State Machine at the
-// last committed entry, and saves its snapshot in the WAL, so the WAL keeps
-// only the segments after the checkpoint. The next server starts at the
+// last committed entry, and passes its LSN to the WAL, so the WAL keeps only
+// the segments after the checkpoint. The next server starts at the
 // checkpoint, and has the same state.
 func TestShutdownMakesACheckpoint(t *testing.T) {
 	parallel(t)
@@ -153,8 +163,8 @@ func TestShutdownMakesACheckpoint(t *testing.T) {
 	t.Logf("covers server_flag --data-dir")
 }
 
-// sceneCheckpointWritten is the scene of a checkpoint file that the State
-// Machine made durable.
+// sceneCheckpointWritten is the scene of a checkpoint that the State Machine
+// made durable.
 const sceneCheckpointWritten = "checkpoint_written"
 
 // startSmallIn starts the test-only osmia binary for the configuration cf,
@@ -190,28 +200,28 @@ func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64)
 }
 
 // walSegments returns the first LSN of each segment of the WAL of the data
-// directory dir, and whether the WAL has a snapshot file.
-func walSegments(t *testing.T, dir string) ([]statemachine.LSN, bool) {
+// directory dir. It fails the test when the WAL holds another file than its
+// lock and its segments: the WAL keeps no copy of the state.
+func walSegments(t *testing.T, dir string) []logentry.LSN {
 	t.Helper()
 	names, err := os.ReadDir(filepath.Join(dir, walDir))
 	if err != nil {
 		t.Fatalf("list the WAL of the data directory: %v", err)
 	}
-	var firsts []statemachine.LSN
-	snapshot := false
+	var firsts []logentry.LSN
 	for _, e := range names {
-		if e.Name() == "snapshot" {
-			snapshot = true
+		if e.Name() != "LOCK" && !strings.HasSuffix(e.Name(), ".wal") {
+			t.Errorf("the WAL holds the file %s, which is neither its lock nor a segment", e.Name())
 		}
 		if digits, ok := strings.CutSuffix(e.Name(), ".wal"); ok {
 			n, err := strconv.ParseUint(digits, 10, 64)
 			if err != nil {
 				t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
 			}
-			firsts = append(firsts, statemachine.LSN(n))
+			firsts = append(firsts, logentry.LSN(n))
 		}
 	}
-	return firsts, snapshot
+	return firsts
 }
 
 // The number of the batches of the checkpoint tests that insert rows into
@@ -249,8 +259,7 @@ func checkNotes(t *testing.T, what string, cl *client) {
 
 // A server that serves batches makes a checkpoint of the State Machine after
 // a set amount of WAL, and not before. With a data directory, the WAL then
-// keeps a snapshot, and drops the segments whose entries are all in the
-// checkpoint. A server that starts after SIGKILL starts from the checkpoint,
+// drops the segments whose entries are all in the checkpoint. A server that starts after SIGKILL starts from the checkpoint,
 // because the WAL no longer has the first entries, and reads every committed
 // row. With --in-memory, the Log Layer in memory drops the entries up to the
 // checkpoint, and the server reads every committed row.
@@ -285,10 +294,7 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 				return
 			}
 
-			firsts, snapshot := walSegments(t, s.dataDir)
-			if !snapshot {
-				t.Errorf("the WAL has no snapshot file after the checkpoints")
-			}
+			firsts := walSegments(t, s.dataDir)
 			if len(firsts) == 0 || firsts[0] <= 1 {
 				t.Errorf("the WAL segments start at the LSNs %v, want the segments up to a checkpoint dropped", firsts)
 			}
@@ -299,7 +305,7 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 			if code := s.p.wait(t); code != -1 {
 				t.Fatalf("osmia exited with %d after SIGKILL, want -1", code)
 			}
-			if after, _ := walSegments(t, s.dataDir); !slices.Equal(after, firsts) {
+			if after := walSegments(t, s.dataDir); !slices.Equal(after, firsts) {
 				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want %v", after, firsts)
 			}
 			next := startDiskServer(t, []string{"--data-dir", s.dataDir}, nil)
@@ -331,13 +337,15 @@ func gauge(t *testing.T, s *osmiaServer, name string) float64 {
 	return ms[0].GetGauge().GetValue()
 }
 
-// The size of the body of each row that the test of the metric of the
-// checkpoint inserts, and the most rows that it inserts. Each entry is a
-// small part of the amount of the test-only build, so several commits stay
-// under the amount before one reaches it.
+// The rows that the test of the metric of the checkpoint inserts. Each row
+// has a body of pendingBodyBytes, so each entry is a small part of the amount
+// of the test-only build. The entries of the first pendingUnderRows rows stay
+// under the amount. The entries of pendingRows rows reach the amount once,
+// some rows before the last one, and do not reach it a second time.
 const (
 	pendingBodyBytes = 256
-	pendingMaxRows   = 64
+	pendingUnderRows = 4
+	pendingRows      = 20
 )
 
 // osmia_checkpoint_pending_wal_bytes gives the entries that the server
@@ -349,8 +357,10 @@ const (
 // server counts the entry, and makes a checkpoint, after that apply and
 // before it passes the next entry. So after a commit, the metric and the
 // checkpoints count each entry before the one of the commit, and may not
-// count that one yet. The test commits one more batch after the batch that
-// reaches the amount, and then reads both.
+// count that one yet. The test therefore does not look for the commit that
+// reaches the amount. It commits a fixed number of batches, so that each
+// entry point makes the same calls, and reads the metric and the checkpoints
+// where a count that is one entry late gives the same answer.
 func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -364,41 +374,36 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 			}
 			const name = "osmia_checkpoint_pending_wal_bytes"
 			body := strings.Repeat("n", pendingBodyBytes)
-			insert := func(id int) {
-				t.Helper()
-				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO notes VALUES (?, ?)", int64Value(int64(id)), stringValue(body))}}
+			first, prev := 0.0, 0.0
+			for i := range pendingRows {
+				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO notes VALUES (?, ?)", int64Value(int64(i)), stringValue(body))}}
 				if got := cl.executeTx(t, req); got.code != 0 {
-					t.Fatalf("ExecuteTx of INSERT %d = %v, want a response", id, got)
+					t.Fatalf("ExecuteTx of INSERT %d = %v, want a response", i, got)
 				}
-			}
-			prev := 0.0
-			for i := range pendingMaxRows {
-				insert(i)
-				// The metric is read before the count, so a metric under the
-				// amount with no checkpoint means that no entry reached the
-				// amount yet.
-				pending := gauge(t, s, name)
-				if n := checkpoints(); n == 0 && pending < smallCheckpointAmount {
-					if pending < prev {
-						t.Fatalf("after INSERT %d, %s = %v with no checkpoint, want %v or more", i, name, pending, prev)
-					}
-					prev = pending
+				if i >= pendingUnderRows {
 					continue
 				}
-				if prev == 0 {
-					t.Fatalf("the server made a checkpoint, or counted %v, before a commit under the amount", pending)
+				// The metric is read before the count, so a checkpoint that
+				// the count does not show did not lower the metric.
+				pending := gauge(t, s, name)
+				if n := checkpoints(); n != 0 || pending <= 0 || pending < prev || pending >= smallCheckpointAmount {
+					t.Fatalf("after INSERT %d, %s = %v with %v checkpoints, want no checkpoint and a value from %v up to %d", i, name, pending, n, prev, smallCheckpointAmount)
 				}
-				insert(pendingMaxRows + i)
-				pending = gauge(t, s, name)
-				if n := checkpoints(); n != 1 || pending >= smallCheckpointAmount {
-					t.Fatalf("after the batch that reached the amount and one more, %s = %v with %v checkpoints, want one checkpoint and a value under %d", name, pending, n, smallCheckpointAmount)
+				if i == 0 {
+					first = pending
 				}
-				t.Logf("covers metric " + name)
-				t.Logf("covers limit/at " + checkpointLimit)
-				t.Logf("covers limit/over " + checkpointLimit)
-				return
+				prev = pending
 			}
-			t.Fatalf("%d commits of %d bytes made no checkpoint, want one at %d bytes", pendingMaxRows, pendingBodyBytes, smallCheckpointAmount)
+			if prev <= first {
+				t.Fatalf("after %d commits, %s = %v, want more than %v, its value after the first commit", pendingUnderRows, name, prev, first)
+			}
+			pending := gauge(t, s, name)
+			if n := checkpoints(); n != 1 || pending >= smallCheckpointAmount {
+				t.Fatalf("after %d commits of %d bytes, %s = %v with %v checkpoints, want one checkpoint at %d bytes and a value under it", pendingRows, pendingBodyBytes, name, pending, n, smallCheckpointAmount)
+			}
+			t.Logf("covers metric " + name)
+			t.Logf("covers limit/at " + checkpointLimit)
+			t.Logf("covers limit/over " + checkpointLimit)
 		},
 	})
 }
@@ -406,8 +411,8 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 // In the release build, a batch whose writes are at their limit takes the
 // entries after the last checkpoint over the amount by itself. After its
 // commit and the commit of one more batch, the server made a checkpoint: the
-// metric is under the amount, and the WAL has its snapshot file and no
-// longer the segment of the first entries.
+// metric is under the amount, and the WAL no longer has the segment of the
+// first entries.
 func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -423,8 +428,8 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 			if pending := gauge(t, s, name); pending <= 0 || pending >= checkpointAmount {
 				t.Fatalf("after CREATE TABLE, %s = %v, want a value under %d", name, pending, checkpointAmount)
 			}
-			if firsts, snapshot := walSegments(t, s.dataDir); snapshot || len(firsts) == 0 || firsts[0] != 1 {
-				t.Fatalf("before the batch, the WAL segments start at the LSNs %v and the snapshot file is there: %v, want the first segment at LSN 1 and no snapshot", firsts, snapshot)
+			if firsts := walSegments(t, s.dataDir); len(firsts) == 0 || firsts[0] != 1 {
+				t.Fatalf("before the batch, the WAL segments start at the LSNs %v, want the first segment at LSN 1", firsts)
 			}
 			tab := stringKeyTable(t, wideNullColumns)
 			ids := idsOfSize(t, "a", maxTxWriteBytes, func(id string) int {
@@ -443,10 +448,7 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 			if pending := gauge(t, s, name); pending >= checkpointAmount {
 				t.Errorf("after the batch, %s = %v, want a value under %d", name, pending, checkpointAmount)
 			}
-			firsts, snapshot := walSegments(t, s.dataDir)
-			if !snapshot {
-				t.Errorf("the WAL has no snapshot file after the batch")
-			}
+			firsts := walSegments(t, s.dataDir)
 			if len(firsts) == 0 || firsts[0] <= 1 {
 				t.Errorf("the WAL segments start at the LSNs %v after the batch, want the segments up to the checkpoint dropped", firsts)
 			}

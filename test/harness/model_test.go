@@ -4,16 +4,20 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/test/harness"
 )
 
 // goodModel returns the content of the layers of goodRecord, written by
-// hand.
+// hand: the keys, the end of each stream, and the events.
 func goodModel() harness.Model {
 	return harness.Model{
-		Tables:  map[string]string{"k1": "e"},
-		Streams: map[statemachine.StreamID][]string{1: {"a.e0", "a.e1", "c.e0"}, 2: {"e.e0"}},
+		Tables: map[string]string{
+			"k1":                    "e",
+			harness.StreamEndKey(1): harness.StreamEndValue(3),
+			harness.StreamEndKey(2): harness.StreamEndValue(1),
+		},
+		Streams: map[logentry.StreamID][]string{1: {"a.e0", "a.e1", "c.e0"}, 2: {"e.e0"}},
 	}
 }
 
@@ -30,8 +34,8 @@ func TestModelOfAppliesTheCommittedEntriesWithoutAStateMachine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelOf up to LSN 1: %v", err)
 	}
-	if len(before.Tables) != 1 || before.Tables["k1"] != "a" || len(before.Streams[1]) != 2 {
-		t.Errorf("ModelOf up to LSN 1 = %v, want only the effects of the entry at LSN 1", before)
+	if len(before.Tables) != 2 || before.Tables["k1"] != "a" || before.Tables[harness.StreamEndKey(1)] != harness.StreamEndValue(2) || len(before.Streams[1]) != 2 {
+		t.Errorf("ModelOf up to LSN 1 = %v, want only the mutations of the entry at LSN 1", before)
 	}
 }
 
@@ -40,8 +44,8 @@ func TestModelOfAppliesTheCommittedEntriesWithoutAStateMachine(t *testing.T) {
 func rangeRecord(t *testing.T) *record {
 	t.Helper()
 	r := newRecord(t)
-	r.commit(t, statemachine.Entry{LeaderTime: at(0), Effects: []statemachine.Effect{put("k1", "a"), put("k2", "a"), put("k3", "a"), put("k5", "a")}})
-	r.commit(t, statemachine.Entry{LeaderTime: at(1), Effects: []statemachine.Effect{statemachine.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")}, put("k3", "b")}})
+	r.commit(t, logentry.Entry{LeaderTime: at(0), Mutations: []logentry.Mutation{put("k1", "a"), put("k2", "a"), put("k3", "a"), put("k5", "a")}})
+	r.commit(t, logentry.Entry{LeaderTime: at(1), Mutations: []logentry.Mutation{logentry.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")}, put("k3", "b")}})
 	return r
 }
 
@@ -62,7 +66,7 @@ func TestModelOfAppliesARangeDelete(t *testing.T) {
 
 func TestCheckModelReportsAKeyThatARangeDeleteLeaves(t *testing.T) {
 	r := rangeRecord(t)
-	m := harness.Model{Tables: map[string]string{"k1": "a", "k2": "a", "k3": "b", "k5": "a"}, Streams: map[statemachine.StreamID][]string{}}
+	m := harness.Model{Tables: map[string]string{"k1": "a", "k2": "a", "k3": "b", "k5": "a"}, Streams: map[logentry.StreamID][]string{}}
 	wantViolations(t, harness.CheckModel(r.commits, r.state(t), m), `a value at key "k2"`, "TX-2")
 }
 
@@ -112,7 +116,7 @@ func TestCheckModelReportsCommitsThatBuildNoModel(t *testing.T) {
 		{"an append that does not start at the end of its stream", func(t *testing.T) []harness.Commit {
 			return []harness.Commit{
 				{LSN: 1, Data: encode(t, entryA)},
-				{LSN: 2, Data: encode(t, statemachine.Entry{LeaderTime: at(1), Effects: []statemachine.Effect{emit(1, 1, "x")}})},
+				{LSN: 2, Data: encode(t, logentry.Entry{LeaderTime: at(1), Mutations: []logentry.Mutation{emit(1, 1, "x")}})},
 				{LSN: 3, Data: encode(t, entryE)},
 			}
 		}, "appends to stream 1 at position 1, and the stream has 2 events"},

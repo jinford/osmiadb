@@ -179,7 +179,7 @@ names {
 names {
   name: "checkpoint_written"
   port: PORT_SCENE
-  description: "The State Machine makes a checkpoint file durable"
+  description: "The State Machine makes a checkpoint: a flush of the KV Store, which syncs the Stream Store first"
 }
 names {
   name: "batch_serialized"

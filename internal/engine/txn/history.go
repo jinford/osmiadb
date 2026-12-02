@@ -6,8 +6,8 @@ import (
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // maxHistoryBytes is the limit of the size of the history, for the whole
@@ -41,10 +41,10 @@ type history struct {
 	entries []historyEntry
 	// floor is the LSN up to which the history dropped the entries. The
 	// history does not know the writes of an entry at floor or before it.
-	floor statemachine.LSN
+	floor logentry.LSN
 	// limited is the LSN up to which the history dropped the entries to
 	// keep its size within max.
-	limited statemachine.LSN
+	limited logentry.LSN
 	// size is the sum of the sizes of entries.
 	size int64
 	// max is the limit of size.
@@ -53,7 +53,7 @@ type history struct {
 
 // historyEntry is the writes of one entry.
 type historyEntry struct {
-	lsn statemachine.LSN
+	lsn logentry.LSN
 	// keys are the keys that the entry wrote, in order.
 	keys []string
 	// dropped are the IDs of the objects whose definitions the entry
@@ -66,7 +66,7 @@ type historyEntry struct {
 // add adds the entry at lsn, which wrote keys, in order, and deleted the
 // definitions of the objects dropped. lsn is after the LSN of every entry of
 // h.
-func (h *history) add(lsn statemachine.LSN, keys []string, dropped []catalog.ObjectID) {
+func (h *history) add(lsn logentry.LSN, keys []string, dropped []catalog.ObjectID) {
 	size := int64(len(dropped)) * objectIDBytes
 	for _, k := range keys {
 		size += int64(len(k))
@@ -75,12 +75,12 @@ func (h *history) add(lsn statemachine.LSN, keys []string, dropped []catalog.Obj
 	h.size += size
 }
 
-// droppedObjects returns the IDs of the objects whose definitions effects
+// droppedObjects returns the IDs of the objects whose definitions mutations
 // delete.
-func droppedObjects(effects []statemachine.Effect) []catalog.ObjectID {
+func droppedObjects(mutations []logentry.Mutation) []catalog.ObjectID {
 	var ids []catalog.ObjectID
-	for _, e := range effects {
-		d, ok := e.(statemachine.TableDelete)
+	for _, e := range mutations {
+		d, ok := e.(logentry.TableDelete)
 		if !ok {
 			continue
 		}
@@ -108,12 +108,12 @@ func (h *history) limit() {
 
 // drop drops the entries at lsn and before it. A transaction whose snapshot
 // is before lsn can no longer learn what those entries wrote.
-func (h *history) drop(lsn statemachine.LSN) {
+func (h *history) drop(lsn logentry.LSN) {
 	if lsn <= h.floor {
 		return
 	}
 	h.floor = lsn
-	i, _ := slices.BinarySearchFunc(h.entries, lsn+1, func(e historyEntry, lsn statemachine.LSN) int {
+	i, _ := slices.BinarySearchFunc(h.entries, lsn+1, func(e historyEntry, lsn logentry.LSN) int {
 		return cmp.Compare(e.lsn, lsn)
 	})
 	for _, e := range h.entries[:i] {
@@ -136,14 +136,14 @@ func (h *history) cut(n int) {
 // of reads, or dropped a table of used. Otherwise it returns errConflict, or
 // errHistoryLimit when the history dropped an entry after snapshot at its
 // limit: it no longer knows what that entry wrote.
-func (h *history) conflicts(snapshot statemachine.LSN, reads *readIndex, used map[catalog.ObjectID]struct{}) error {
+func (h *history) conflicts(snapshot logentry.LSN, reads *readIndex, used map[catalog.ObjectID]struct{}) error {
 	if snapshot < h.limited {
 		return errHistoryLimit
 	}
 	if snapshot < h.floor {
 		return errConflict
 	}
-	i, _ := slices.BinarySearchFunc(h.entries, snapshot+1, func(e historyEntry, lsn statemachine.LSN) int {
+	i, _ := slices.BinarySearchFunc(h.entries, snapshot+1, func(e historyEntry, lsn logentry.LSN) int {
 		return cmp.Compare(e.lsn, lsn)
 	})
 	for _, e := range h.entries[i:] {

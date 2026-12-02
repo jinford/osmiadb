@@ -1,11 +1,15 @@
 package harness
 
 import (
+	bin "encoding/binary"
+	"encoding/hex"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 )
@@ -17,13 +21,23 @@ type Model struct {
 	Tables map[string]string `json:"tables"`
 	// Streams holds the events of each stream that has at least one event,
 	// in the order of their positions.
-	Streams map[statemachine.StreamID][]string `json:"streams"`
+	Streams map[logentry.StreamID][]string `json:"streams"`
 }
+
+// StreamEndKey returns the key of the kind stream_end of the stream id: its
+// tag, and the stream ID.
+func StreamEndKey(id logentry.StreamID) string {
+	return string(keyspace.StreamEndKey(uint64(id)))
+}
+
+// StreamEndValue returns the value of a key of the kind stream_end for the
+// end n of a stream: n as 8 bytes, big endian.
+func StreamEndValue(n int) string { return string(bin.BigEndian.AppendUint64(nil, uint64(n))) }
 
 // ReadLayers reads every key and value of tables and every event of
 // streams.
 func ReadLayers(tables kv.Store, streams *stream.Store) (Model, error) {
-	m := Model{Tables: map[string]string{}, Streams: map[statemachine.StreamID][]string{}}
+	m := Model{Tables: map[string]string{}, Streams: map[logentry.StreamID][]string{}}
 	if err := tables.Scan(nil, nil, func(key, value []byte) error {
 		m.Tables[string(key)] = string(value)
 		return nil
@@ -38,7 +52,7 @@ func ReadLayers(tables kv.Store, streams *stream.Store) (Model, error) {
 		}); err != nil {
 			return Model{}, fmt.Errorf("read stream %d of the stream layer: %w", id, err)
 		}
-		m.Streams[statemachine.StreamID(id)] = events
+		m.Streams[logentry.StreamID(id)] = events
 	}
 	return m, nil
 }
@@ -47,42 +61,51 @@ func ReadLayers(tables kv.Store, streams *stream.Store) (Model, error) {
 // commit order, without a State Machine. A TablePut sets the value of its
 // key, a TableDelete removes its key, a TableDeleteRange removes each key
 // from its Lower up to its Upper, and a StreamAppend adds its events to the
-// end of its stream. ModelOf fails when the commits do not reach lsn,
+// end of its stream. An entry that appends events to a stream also sets the
+// key of the kind stream_end of the stream to its end, after its other
+// mutations. ModelOf fails when the commits do not reach lsn,
 // when a commit is not an entry, and when a StreamAppend does not start at
 // the end of its stream.
-func ModelOf(commits []Commit, lsn statemachine.LSN) (Model, error) {
-	m := Model{Tables: map[string]string{}, Streams: map[statemachine.StreamID][]string{}}
-	var last statemachine.LSN
+func ModelOf(commits []Commit, lsn logentry.LSN) (Model, error) {
+	m := Model{Tables: map[string]string{}, Streams: map[logentry.StreamID][]string{}}
+	var last logentry.LSN
 	for _, c := range commits {
 		if c.LSN > lsn {
 			break
 		}
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			return Model{}, err
 		}
-		for i, eff := range e.Effects {
+		ends := map[logentry.StreamID]bool{}
+		for i, eff := range e.Mutations {
 			switch eff := eff.(type) {
-			case statemachine.TablePut:
+			case logentry.TablePut:
 				m.Tables[string(eff.Key)] = string(eff.Value)
-			case statemachine.TableDelete:
+			case logentry.TableDelete:
 				delete(m.Tables, string(eff.Key))
-			case statemachine.TableDeleteRange:
+			case logentry.TableDeleteRange:
 				for k := range m.Tables {
 					if k >= string(eff.Lower) && k < string(eff.Upper) {
 						delete(m.Tables, k)
 					}
 				}
-			case statemachine.StreamAppend:
+			case logentry.StreamAppend:
 				if n := uint64(len(m.Streams[eff.Stream])); eff.Position != n {
-					return Model{}, fmt.Errorf("effect %d of %d of the entry at LSN %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Effects), c.LSN, eff.Stream, eff.Position, n)
+					return Model{}, fmt.Errorf("mutation %d of %d of the entry at LSN %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Mutations), c.LSN, eff.Stream, eff.Position, n)
 				}
 				for _, ev := range eff.Events {
 					m.Streams[eff.Stream] = append(m.Streams[eff.Stream], string(ev))
 				}
+				if len(eff.Events) > 0 {
+					ends[eff.Stream] = true
+				}
 			default:
-				return Model{}, fmt.Errorf("effect %d of %d of the entry at LSN %d has the type %T, which the model cannot apply", i, len(e.Effects), c.LSN, eff)
+				return Model{}, fmt.Errorf("mutation %d of %d of the entry at LSN %d has the type %T, which the model cannot apply", i, len(e.Mutations), c.LSN, eff)
 			}
+		}
+		for id := range ends {
+			m.Tables[StreamEndKey(id)] = StreamEndValue(len(m.Streams[id]))
 		}
 		last = c.LSN
 	}
@@ -154,4 +177,64 @@ func CheckModel(commits []Commit, state State, layers Model) []Violation {
 		}
 	}
 	return vs
+}
+
+// hexTables returns tables with each key and each value in hexadecimal. A
+// key or a value of the Table / State layer can hold bytes that are not
+// UTF-8, such as the end of a stream, and a JSON string holds only UTF-8.
+func hexTables(tables map[string]string) map[string]string {
+	if tables == nil {
+		return nil
+	}
+	out := make(map[string]string, len(tables))
+	for k, v := range tables {
+		out[hex.EncodeToString([]byte(k))] = hex.EncodeToString([]byte(v))
+	}
+	return out
+}
+
+// unhexTables returns the tables that hexTables wrote as hex.
+func unhexTables(hexed map[string]string) (map[string]string, error) {
+	if hexed == nil {
+		return nil, nil
+	}
+	out := make(map[string]string, len(hexed))
+	for k, v := range hexed {
+		key, err := hex.DecodeString(k)
+		if err != nil {
+			return nil, fmt.Errorf("a key of the tables is not hexadecimal: %w", err)
+		}
+		value, err := hex.DecodeString(v)
+		if err != nil {
+			return nil, fmt.Errorf("a value of the tables is not hexadecimal: %w", err)
+		}
+		out[string(key)] = string(value)
+	}
+	return out, nil
+}
+
+// jsonModel is a Model as JSON holds it: its tables in hexadecimal.
+type jsonModel struct {
+	Tables  map[string]string              `json:"tables"`
+	Streams map[logentry.StreamID][]string `json:"streams"`
+}
+
+// MarshalJSON writes m with the keys and the values of its tables in
+// hexadecimal.
+func (m Model) MarshalJSON() ([]byte, error) {
+	return json.Marshal(jsonModel{Tables: hexTables(m.Tables), Streams: m.Streams})
+}
+
+// UnmarshalJSON reads a Model that MarshalJSON wrote.
+func (m *Model) UnmarshalJSON(b []byte) error {
+	var j jsonModel
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	tables, err := unhexTables(j.Tables)
+	if err != nil {
+		return err
+	}
+	m.Tables, m.Streams = tables, j.Streams
+	return nil
 }

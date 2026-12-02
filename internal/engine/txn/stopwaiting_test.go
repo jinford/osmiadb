@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -33,7 +34,7 @@ func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+		m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 		if err != nil {
 			t.Fatal(err)
 		}

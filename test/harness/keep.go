@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // The files that keep a run, next to its data directory "data".
@@ -36,24 +36,24 @@ type keptRun struct {
 }
 
 type keptState struct {
-	LSN    statemachine.LSN `json:"lsn"`
-	Digest string           `json:"digest"`
+	LSN    logentry.LSN `json:"lsn"`
+	Digest string       `json:"digest"`
 }
 
 type keptReplay struct {
-	Path  string           `json:"path"`
-	From  statemachine.LSN `json:"from,omitzero"`
-	State keptState        `json:"state"`
-	Error string           `json:"error,omitempty"`
+	Path  string       `json:"path"`
+	From  logentry.LSN `json:"from,omitzero"`
+	State keptState    `json:"state"`
+	Error string       `json:"error,omitempty"`
 }
 
 // keptCommit is one line of fileCommits. Entry is the decoded entry, when
 // the data is an entry. Data is the bytes, in base64.
 type keptCommit struct {
-	LSN   statemachine.LSN `json:"lsn"`
-	Entry *EntryRecord     `json:"entry,omitempty"`
-	Error string           `json:"error,omitempty"`
-	Data  []byte           `json:"data"`
+	LSN   logentry.LSN `json:"lsn"`
+	Entry *EntryRecord `json:"entry,omitempty"`
+	Error string       `json:"error,omitempty"`
+	Data  []byte       `json:"data"`
 }
 
 func keepState(s State) keptState { return keptState{LSN: s.LSN, Digest: s.Digest.String()} }
@@ -78,7 +78,7 @@ func (r *Result) Keep(dir string) error {
 	return writeFile(filepath.Join(dir, fileCommits), func(w *bufio.Writer) error {
 		for _, c := range r.Commits {
 			kc := keptCommit{LSN: c.LSN, Data: c.Data}
-			if e, err := statemachine.DecodeEntry(c.LSN, c.Data); err != nil {
+			if e, err := logentry.DecodeEntry(c.LSN, c.Data); err != nil {
 				kc.Error = err.Error()
 			} else if kc.Entry, err = recordOf(e); err != nil {
 				kc.Error = err.Error()

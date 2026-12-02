@@ -7,8 +7,8 @@ import (
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // CheckDroppedTables checks TX-2 on the keys of the dropped tables. commits
@@ -20,7 +20,7 @@ import (
 // that entry on, the Table / State layer holds no key that begins with the ID
 // of the object: no row, no index entry, no unique entry, and no counter. It
 // also holds no descriptor of the object, and no name of it. A key that
-// remains is a part of the effect of the drop that did not appear.
+// remains is a part of the mutation of the drop that did not appear.
 //
 // The check reads the keys of the layer, and not its files. A View that the
 // DB took before the drop still reads the keys, and the files keep their
@@ -31,18 +31,18 @@ func CheckDroppedTables(commits []Commit, state State, layers Model) []Violation
 		vs = append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-2", Message: fmt.Sprintf(format, args...)})
 	}
 	// dropped holds the LSN of the entry that dropped each object.
-	dropped := map[catalog.ObjectID]statemachine.LSN{}
+	dropped := map[catalog.ObjectID]logentry.LSN{}
 	for _, c := range commits {
 		if c.LSN > state.LSN {
 			break
 		}
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			add("the committed entry at LSN %d does not decode, so the check does not know whether it drops a table: %v", c.LSN, err)
 			continue
 		}
-		for _, eff := range e.Effects {
-			d, ok := eff.(statemachine.TableDelete)
+		for _, eff := range e.Mutations {
+			d, ok := eff.(logentry.TableDelete)
 			if !ok || !bytes.HasPrefix(d.Key, keys.Descriptor.Tag()) {
 				continue
 			}

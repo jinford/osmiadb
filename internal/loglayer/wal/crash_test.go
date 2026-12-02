@@ -8,26 +8,28 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// savedSnapshot is a snapshot that SaveSnapshot saved, and the boundary of
-// the recording at which SaveSnapshot returned.
-type savedSnapshot struct {
-	statemachine.Snapshot
+// checkpoint is a checkpoint that the workload passed to Checkpointed, and
+// the boundary of the recording at which the call started. The state is
+// durable at the checkpoint before the call.
+type checkpoint struct {
+	lsn      logentry.LSN
 	boundary int
 }
 
 // TestRecoversFromACrashAtEveryBoundary crashes the disk of a WAL at each
 // boundary of its recording, with several fates of what the disk did not
-// make durable. After each crash, Open must succeed, keep every entry and the
-// snapshot that the Log reported before the crash, and keep the entries in
-// order with their data. A crash never leaves data that Open takes for
-// corrupted. The disk that Open leaves must then survive a second crash.
+// make durable. After each crash, Open must succeed, keep every entry that
+// the Log reported as committed before the crash and that no checkpoint
+// holds, and keep the entries in order with their data. A crash never leaves
+// data that Open takes for corrupted. The disk that Open leaves must then
+// survive a second crash.
 func TestRecoversFromACrashAtEveryBoundary(t *testing.T) {
 	// Small segments, so that the recording starts segments, and the
-	// snapshots remove some.
+	// checkpoints remove some.
 	opts := Options{SegmentSize: 160}
 	rec := vfs.NewRecording(vfs.NewMem())
 	l, err := Open(rec, dir, opts)
@@ -37,7 +39,7 @@ func TestRecoversFromACrashAtEveryBoundary(t *testing.T) {
 	// acked[i] is the boundary at which WaitCommitted returned for the entry
 	// at LSN i+1.
 	var acked []int
-	var snaps []savedSnapshot
+	var checkpoints []checkpoint
 	n := 0
 	for round := range 14 {
 		// Some entries wait while the Log writes, so that some groups hold
@@ -48,23 +50,23 @@ func TestRecoversFromACrashAtEveryBoundary(t *testing.T) {
 			mustAppend(t, l, payload(n))
 		}
 		for lsn := first; lsn <= n; lsn++ {
-			if err := l.WaitCommitted(t.Context(), statemachine.LSN(lsn)); err != nil {
+			if err := l.WaitCommitted(t.Context(), logentry.LSN(lsn)); err != nil {
 				t.Fatalf("WaitCommitted(%d): %v", lsn, err)
 			}
 			acked = append(acked, len(rec.Ops()))
 		}
 		if round == 5 || round == 10 {
-			s := statemachine.Snapshot{LSN: statemachine.LSN(n - 1), Data: fmt.Appendf(nil, "state at LSN %d", n-1)}
-			if err := l.SaveSnapshot(s); err != nil {
-				t.Fatalf("SaveSnapshot: %v", err)
+			c := checkpoint{lsn: logentry.LSN(n - 1), boundary: len(rec.Ops())}
+			if err := l.Checkpointed(c.lsn); err != nil {
+				t.Fatalf("Checkpointed: %v", err)
 			}
-			snaps = append(snaps, savedSnapshot{s, len(rec.Ops())})
+			checkpoints = append(checkpoints, c)
 		}
 	}
 	mustClose(t, l)
 
 	ops := rec.Ops()
-	t.Logf("the recording has %d operations, %d entries, and %d snapshots", len(ops), n, len(snaps))
+	t.Logf("the recording has %d operations, %d entries, and %d checkpoints", len(ops), n, len(checkpoints))
 	if len(segments(t, rec)) < 2 {
 		t.Fatalf("the workload left %v, want more than one segment", segments(t, rec))
 	}
@@ -96,18 +98,18 @@ func TestRecoversFromACrashAtEveryBoundary(t *testing.T) {
 	}
 	for b := 0; b <= len(ops); b++ {
 		// mustHave is the last LSN that the Log reported as committed before
-		// the boundary b. snap is the last snapshot that SaveSnapshot saved
-		// before it.
+		// the boundary b. from is the last checkpoint whose call started
+		// before it: the LSN of the state after a crash at b.
 		mustHave := 0
 		for i, a := range acked {
 			if a <= b {
 				mustHave = i + 1
 			}
 		}
-		var snap statemachine.LSN
-		for _, s := range snaps {
-			if s.boundary <= b {
-				snap = s.LSN
+		var from logentry.LSN
+		for _, c := range checkpoints {
+			if c.boundary <= b {
+				from = c.lsn
 			}
 		}
 		for _, c := range crashes {
@@ -115,7 +117,7 @@ func TestRecoversFromACrashAtEveryBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Crash at boundary %d: %v", b, err)
 			}
-			if err := checkRecovery(t, disk, opts, n, mustHave, snap, snaps); err != nil {
+			if err := checkRecovery(t, disk, opts, n, mustHave, from); err != nil {
 				t.Fatalf("crash at boundary %d of %d, after %v, with the fate %q: %v", b, len(ops), opBefore(ops, b), c.name, err)
 			}
 		}
@@ -152,16 +154,16 @@ func opBefore(ops []vfs.Op, b int) string {
 
 // checkRecovery opens the WAL on the disk that a crash left, and checks it.
 // The workload appended the entries up to LSN appended. The Log reported the
-// entries up to LSN mustHave as committed, and saved the snapshot at LSN snap,
-// before the crash.
-func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave int, snap statemachine.LSN, snaps []savedSnapshot) error {
+// entries up to LSN mustHave as committed before the crash, and the state is
+// at the checkpoint at LSN from.
+func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave int, from logentry.LSN) error {
 	t.Helper()
 	rec := vfs.NewRecording(disk)
 	l, err := Open(rec, dir, opts)
 	if err != nil {
 		return fmt.Errorf("Open: %w", err)
 	}
-	got, err := tryCollect(t, l)
+	got, err := tryCollect(t, l, from)
 	if err != nil {
 		return fmt.Errorf("Run: %w", err)
 	}
@@ -169,7 +171,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave
 	if committed < mustHave || committed > appended {
 		return fmt.Errorf("the WAL has the entries up to LSN %d, want from LSN %d to LSN %d", committed, mustHave, appended)
 	}
-	if err := checkState(got, committed, snap, snaps); err != nil {
+	if err := checkState(got, committed); err != nil {
 		return err
 	}
 
@@ -177,7 +179,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave
 	if _, err := l.Append(t.Context(), afterCrash); err != nil {
 		return fmt.Errorf("Append after the crash: %w", err)
 	}
-	if err := l.WaitCommitted(t.Context(), statemachine.LSN(committed+1)); err != nil {
+	if err := l.WaitCommitted(t.Context(), logentry.LSN(committed+1)); err != nil {
 		return fmt.Errorf("WaitCommitted after the crash: %w", err)
 	}
 	if err := l.Close(); err != nil {
@@ -196,7 +198,7 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave
 			t.Errorf("Close after the second crash: %v", cerr)
 		}
 	}()
-	got2, err := tryCollect(t, l)
+	got2, err := tryCollect(t, l, from)
 	if err != nil {
 		return fmt.Errorf("Run after a second crash: %w", err)
 	}
@@ -204,27 +206,15 @@ func checkRecovery(t *testing.T, disk *vfs.Mem, opts Options, appended, mustHave
 		return fmt.Errorf("after a second crash, the last entry is not the entry after the first crash: %q", got2.entries)
 	}
 	got2.entries = got2.entries[:len(got2.entries)-1]
-	return checkState(got2, committed, snap, snaps)
+	return checkState(got2, committed)
 }
 
-// checkState checks that got is a snapshot that SaveSnapshot saved, at snap
-// or after it, and then the entries up to LSN committed with their data.
-func checkState(got collected, committed int, snap statemachine.LSN, snaps []savedSnapshot) error {
-	if got.snapshot.LSN < snap {
-		return fmt.Errorf("the WAL passed the snapshot at LSN %d, want the snapshot at LSN %d or one after it", got.snapshot.LSN, snap)
-	}
-	if got.snapshot.LSN > 0 {
-		found := false
-		for _, s := range snaps {
-			found = found || (s.LSN == got.snapshot.LSN && bytes.Equal(s.Data, got.snapshot.Data))
-		}
-		if !found {
-			return fmt.Errorf("the WAL passed the snapshot at LSN %d with %q, which SaveSnapshot did not save", got.snapshot.LSN, got.snapshot.Data)
-		}
-	}
-	first := int(got.snapshot.LSN) + 1
+// checkState checks that got is the entries after the LSN of its state up
+// to LSN committed, with their data.
+func checkState(got collected, committed int) error {
+	first := int(got.from) + 1
 	if want := committed - first + 1; len(got.entries) != want {
-		return fmt.Errorf("the WAL passed %d entries after the snapshot at LSN %d, want %d", len(got.entries), got.snapshot.LSN, want)
+		return fmt.Errorf("the WAL passed %d entries after LSN %d, want %d", len(got.entries), got.from, want)
 	}
 	for i, data := range got.entries {
 		if want := payload(first + i); !bytes.Equal(data, want) {

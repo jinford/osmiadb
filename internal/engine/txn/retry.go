@@ -8,8 +8,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/exec"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/testport"
 )
@@ -60,7 +60,7 @@ type conflictError struct {
 	// last is the LSN of the last entry that the leader had appended when
 	// it found the conflict. The state at last has the writes of each entry
 	// that the transaction conflicted with.
-	last statemachine.LSN
+	last logentry.LSN
 	// err is errConflict, or errHistoryLimit when the history dropped an
 	// entry after the snapshot of the transaction at its limit.
 	err error

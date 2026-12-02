@@ -1,25 +1,28 @@
 package catalog
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// openMachine returns a State Machine on new empty layers in memory. It
-// closes the Machine at the end of the test.
-func openMachine(t *testing.T) *statemachine.Machine {
+// openMachineOn returns a State Machine in the directory "state" on fsys. It
+// closes the Machine at the end of the test, unless the test closed it.
+func openMachineOn(t *testing.T, fsys vfs.FS) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := m.Close(); err != nil {
+		if err := m.Close(); err != nil && !errors.Is(err, kv.ErrClosed) {
 			t.Errorf("Close: %v", err)
 		}
 	})
@@ -65,8 +68,9 @@ func checkCatalog(t *testing.T, m *statemachine.Machine, tbl *Table) {
 	}
 }
 
-func TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot(t *testing.T) {
-	m := openMachine(t)
+func TestTheCatalogStartsWithTheNamespacePublicAndIsInTheCheckpoint(t *testing.T) {
+	fsys := vfs.NewMem()
+	m := openMachineOn(t, fsys)
 	tables, _ := m.Layers()
 	if _, found, err := tables.Get(IDCounterKey()); err != nil || found {
 		t.Fatalf("a new Table / State layer has the id_counter key: %v, %v", found, err)
@@ -90,28 +94,24 @@ func TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot(t *testing.T) 
 		t.Fatalf("EncodeIDCounter: %v", err)
 	}
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	for i, effects := range [][]statemachine.Effect{bootstrap, {
-		statemachine.TablePut{Key: DescriptorKey(tbl.ID), Value: descriptor},
-		statemachine.TablePut{Key: NameKey(PublicID, "accounts"), Value: name},
-		statemachine.TablePut{Key: IDCounterKey(), Value: counter},
+	for i, mutations := range [][]logentry.Mutation{bootstrap, {
+		logentry.TablePut{Key: DescriptorKey(tbl.ID), Value: descriptor},
+		logentry.TablePut{Key: NameKey(PublicID, "accounts"), Value: name},
+		logentry.TablePut{Key: IDCounterKey(), Value: counter},
 	}} {
-		data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: at, Effects: effects})
+		data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: at, Mutations: mutations})
 		if err != nil {
 			t.Fatalf("EncodeEntry: %v", err)
 		}
-		if err := m.Apply(statemachine.LSN(i+1), data); err != nil {
+		if err := m.Apply(logentry.LSN(i+1), data); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
 	}
 	checkCatalog(t, m, tbl)
 
-	s, err := m.Snapshot()
-	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
+	// Close makes a checkpoint, and a Machine that opens starts from it.
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
-	restored := openMachine(t)
-	if err := restored.Restore(s); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	checkCatalog(t, restored, tbl)
+	checkCatalog(t, openMachineOn(t, fsys), tbl)
 }

@@ -10,10 +10,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -79,7 +79,7 @@ func recordScenario(ctx context.Context, s Seed) (_ *scenario, err error) {
 	liveRun := logtest.Start(ctx, l, live)
 	ld := newLeader(l, newSeedClock(s), sc.rec)
 	werr := runWorkers(ctx, ld, crashLoad(s))
-	var last statemachine.LSN
+	var last logentry.LSN
 	for _, ev := range sc.rec.history() {
 		last = max(last, ev.LSN)
 	}
@@ -256,7 +256,7 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 	if err != nil {
 		return stopped("the state machine did not open after the crash: %v", err)
 	}
-	opened, err := readOpened(m.tables)
+	opened, err := readOpened(m.tables, m.streams)
 	if err != nil {
 		return stopped("the table / state layer could not be read after the crash: %v", errors.Join(err, m.Close()))
 	}
@@ -294,19 +294,13 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 type collector struct {
 	// The goroutine of Run writes these fields. The run reads them after Run
 	// returns.
-	applied statemachine.LSN
+	applied logentry.LSN
 	commits []Commit
 }
 
-func (c *collector) AppliedLSN() statemachine.LSN { return c.applied }
+func (c *collector) AppliedLSN() logentry.LSN { return c.applied }
 
-// Restore fails, because the commit order before a snapshot is not in the
-// data directory.
-func (c *collector) Restore(s statemachine.Snapshot) error {
-	return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
-}
-
-func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
+func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 	c.commits = append(c.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
 	c.applied = lsn
 	return nil

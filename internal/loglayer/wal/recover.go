@@ -6,25 +6,30 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// recover reads the snapshot and the segments of the directory, checks them,
-// and makes the Log continue after the last whole frame. It finishes what a
-// crash stopped: it removes the files that the Log did not rename yet, removes
-// the segments that the snapshot replaced, and cuts the torn tail of the last
-// segment. When the directory has no segment, it makes the first one.
+// recover reads the segments of the directory, checks them, and makes the
+// Log continue after the last whole frame. It finishes what a crash stopped:
+// it removes the segments that the Log did not rename yet, and cuts the torn
+// tail of the last segment. When the directory has no segment, it makes the
+// first one.
+//
+// The first segment can start after LSN 1: Checkpointed removed the segments
+// before it. It removes them one at a time, the oldest first, and syncs the
+// directory after each removal, so a crash leaves no gap between the
+// segments.
 func (l *Log) recover() error {
 	names, err := l.fsys.List(l.dir)
 	if err != nil {
 		return fmt.Errorf("list the WAL directory: %w", err)
 	}
-	var firsts []statemachine.LSN
-	hasSnapshot, changed := false, false
+	var firsts []logentry.LSN
+	changed := false
 	for _, name := range names {
 		if base, ok := strings.CutSuffix(name, tmpSuffix); ok {
-			if _, seg := parseSegmentName(base); seg || base == snapshotName {
+			if _, seg := parseSegmentName(base); seg {
 				if err := l.fsys.Remove(filepath.Join(l.dir, name)); err != nil {
 					return writeFailed(fmt.Errorf("remove the file %s that the WAL did not finish: %w", name, err))
 				}
@@ -32,34 +37,12 @@ func (l *Log) recover() error {
 			}
 			continue
 		}
-		if name == snapshotName {
-			hasSnapshot = true
-		} else if first, ok := parseSegmentName(name); ok {
+		if first, ok := parseSegmentName(name); ok {
 			// List sorts the names, and the names of the segments have the
 			// same length, so firsts is in LSN order.
 			firsts = append(firsts, first)
 		}
 	}
-	if hasSnapshot {
-		if l.snapshot, err = l.readSnapshot(); err != nil {
-			return err
-		}
-	}
-	snap := l.snapshot.LSN
-
-	// A segment before the last one ends before the next one starts. When the
-	// snapshot holds all of its entries, a crash stopped SaveSnapshot before
-	// it removed the segment.
-	k := 0
-	for k < len(firsts)-1 && firsts[k+1]-1 <= snap {
-		path := l.segmentPath(firsts[k])
-		if err := l.fsys.Remove(path); err != nil {
-			return writeFailed(fmt.Errorf("remove the WAL segment %s, whose entries are all in the snapshot at LSN %d: %w", path, snap, err))
-		}
-		k++
-		changed = true
-	}
-	firsts = firsts[k:]
 	if changed {
 		if err := syncDir(l.fsys, l.dir); err != nil {
 			return err
@@ -67,18 +50,12 @@ func (l *Log) recover() error {
 	}
 
 	if len(firsts) == 0 {
-		if snap > 0 {
-			return corrupted(fmt.Errorf("the WAL has a snapshot at LSN %d and no segment", snap))
-		}
 		seg, f, err := l.createSegment(1)
 		if err != nil {
 			return err
 		}
 		l.segments, l.file, l.next = []*segment{seg}, f, 1
 		return nil
-	}
-	if firsts[0] > snap+1 {
-		return corrupted(fmt.Errorf("the entries from LSN %d to LSN %d are missing: the snapshot holds the entries up to LSN %d, and the first WAL segment starts at LSN %d", snap+1, firsts[0]-1, snap, firsts[0]))
 	}
 	next := firsts[0]
 	for i, first := range firsts {
@@ -94,17 +71,13 @@ func (l *Log) recover() error {
 		l.segments = append(l.segments, seg)
 		next = seg.last + 1
 	}
-	last := next - 1
-	if last < snap {
-		return corrupted(fmt.Errorf("the entries from LSN %d to LSN %d are missing: the snapshot holds the entries up to LSN %d, and the last WAL segment ends at LSN %d", last+1, snap, snap, last))
-	}
-	l.next, l.committed = next, last
+	l.next, l.committed = next, next-1
 	return nil
 }
 
 // recoverSegment checks the segment at path, and returns it. For the last
 // segment, it cuts the torn tail, and opens the segment for writing.
-func (l *Log) recoverSegment(path string, first statemachine.LSN, isLast bool) (*segment, error) {
+func (l *Log) recoverSegment(path string, first logentry.LSN, isLast bool) (*segment, error) {
 	data, err := vfs.ReadFile(l.fsys, path)
 	if err != nil {
 		return nil, corrupted(fmt.Errorf("read the WAL segment %s: %w", path, err))
@@ -138,18 +111,4 @@ func (l *Log) recoverSegment(path string, first statemachine.LSN, isLast bool) (
 	}
 	l.file = f
 	return seg, nil
-}
-
-// readSnapshot reads the snapshot file, and checks it.
-func (l *Log) readSnapshot() (statemachine.Snapshot, error) {
-	path := filepath.Join(l.dir, snapshotName)
-	data, err := vfs.ReadFile(l.fsys, path)
-	if err != nil {
-		return statemachine.Snapshot{}, corrupted(fmt.Errorf("read the snapshot file %s: %w", path, err))
-	}
-	s, err := decodeSnapshot(data)
-	if err != nil {
-		return statemachine.Snapshot{}, fmt.Errorf("check the snapshot file %s: %w", path, err)
-	}
-	return s, nil
 }

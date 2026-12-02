@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // writeLines writes data to a new file in a directory of the test.
@@ -93,7 +93,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errSink }
 
 func TestRecorderReportsAFailedWriteOfTheHistory(t *testing.T) {
 	r := &recorder{sink: failingWriter{}}
-	if _, err := r.start(0, statemachine.Entry{}); !errors.Is(err, errSink) {
+	if _, err := r.start(0, logentry.Entry{}); !errors.Is(err, errSink) {
 		t.Errorf("start with a sink that fails returned %v, want %v", err, errSink)
 	}
 	r.end(0, 0, OK, 1, nil)

@@ -610,6 +610,33 @@ func ClusterStateKey() []byte {
 	return key
 }
 
+// StreamEndKey returns the key of the kind stream_end
+// with the stream ID.
+func StreamEndKey(streamID uint64) []byte {
+	key := keys.StreamEnd.Tag()
+	key = keyenc.AppendUint(key, streamID)
+	return key
+}
+
+// DecodeStreamEndKey reads the parts of a key of the kind
+// stream_end. It fails when the
+// key has bytes after them.
+func DecodeStreamEndKey(key []byte) (streamID uint64, err error) {
+	var rest []byte
+	rest, err = cutTag(key, keys.StreamEnd)
+	if err != nil {
+		return 0, err
+	}
+	streamID, rest, err = keyenc.DecodeUint(rest)
+	if err != nil {
+		return 0, fmt.Errorf("decode a stream_end key: %w", err)
+	}
+	if len(rest) != 0 {
+		return 0, fmt.Errorf("decode a stream_end key: the key has %d bytes after the stream ID", len(rest))
+	}
+	return streamID, nil
+}
+
 // Group returns the length of the prefix of key that names the group of key
 // in the storage engine: the tag of the kind of key and the first part after
 // the tag. So the rows of one table are one group, and the entries of the
@@ -634,7 +661,7 @@ func Group(key []byte) int {
 	var rest []byte
 	var err error
 	switch kind {
-	case keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.AutoIncrement, keys.Job, keys.Descriptor, keys.Name, keys.ConsumerState, keys.StreamState, keys.Token:
+	case keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.AutoIncrement, keys.Job, keys.Descriptor, keys.Name, keys.ConsumerState, keys.StreamState, keys.Token, keys.StreamEnd:
 		_, rest, err = keyenc.DecodeUint(key[tag:])
 	case keys.IdempotencyKey:
 		_, rest, err = keyenc.DecodeTenantID(key[tag:])
@@ -657,7 +684,7 @@ func GroupID(key []byte) (kind keys.Kind, id uint64, ok bool) {
 		return keys.Kind{}, 0, false
 	}
 	switch kind {
-	case keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.AutoIncrement, keys.Job, keys.Descriptor, keys.Name, keys.ConsumerState, keys.StreamState, keys.Token:
+	case keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.AutoIncrement, keys.Job, keys.Descriptor, keys.Name, keys.ConsumerState, keys.StreamState, keys.Token, keys.StreamEnd:
 		id, _, err := keyenc.DecodeUint(key[len(kind.Tag()):])
 		return kind, id, err == nil
 	}

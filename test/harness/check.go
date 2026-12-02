@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // CheckHistory checks TX-1 and TX-2 at the unit of an entry. ops is the
@@ -27,7 +27,7 @@ func CheckHistory(ops []Op, commits []Commit, state State) ([]Violation, error) 
 	byEntry := map[string]int{}
 	encoded := make([][]byte, len(ops))
 	for i, op := range ops {
-		data, err := statemachine.EncodeEntry(op.Entry)
+		data, err := logentry.EncodeEntry(op.Entry)
 		if err != nil {
 			return nil, fmt.Errorf("operation %d: %w", op.ID, err)
 		}
@@ -43,23 +43,23 @@ func CheckHistory(ops []Op, commits []Commit, state State) ([]Violation, error) 
 		vs = append(vs, Violation{Check: CheckNameHistory, Invariant: invariant, Message: fmt.Sprintf(format, args...)})
 	}
 	// committedAt holds the LSN of the commit of each operation.
-	committedAt := map[int]statemachine.LSN{}
+	committedAt := map[int]logentry.LSN{}
 	// order holds, for each commit, the index in ops of its operation.
 	order := make([]int, 0, len(commits))
 	for _, c := range commits {
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			add("TX-2", "the committed entry at LSN %d is not the entry of any operation: %v", c.LSN, err)
 			continue
 		}
-		data, err := statemachine.EncodeEntry(e)
+		data, err := logentry.EncodeEntry(e)
 		if err != nil {
 			add("TX-2", "the committed entry at LSN %d is not the entry of any operation: %v", c.LSN, err)
 			continue
 		}
 		i, ok := byEntry[string(data)]
 		if !ok {
-			add("TX-2", "the committed entry at LSN %d, with %d effects, is not the whole entry of any operation", c.LSN, len(e.Effects))
+			add("TX-2", "the committed entry at LSN %d, with %d mutations, is not the whole entry of any operation", c.LSN, len(e.Mutations))
 			continue
 		}
 		op := ops[i]
@@ -78,7 +78,7 @@ func CheckHistory(ops []Op, commits []Commit, state State) ([]Violation, error) 
 			}
 		}
 	}
-	last := statemachine.LSN(0)
+	last := logentry.LSN(0)
 	if len(commits) > 0 {
 		last = commits[len(commits)-1].LSN
 	}
@@ -107,7 +107,7 @@ func CheckHistory(ops []Op, commits []Commit, state State) ([]Violation, error) 
 			return vs, nil
 		}
 	}
-	add("TX-2", "the state (%s) is the state of no prefix of the committed entries, whose state is %s: the state has a part of an entry, or an effect of no committed entry", state, want)
+	add("TX-2", "the state (%s) is the state of no prefix of the committed entries, whose state is %s: the state has a part of an entry, or a mutation of no committed entry", state, want)
 	return vs, nil
 }
 
@@ -152,11 +152,11 @@ func buildStates(commits []Commit, order []int, encoded [][]byte) (_ State, _ []
 // path.
 type Replay struct {
 	// Path names the path, such as a replay from the empty state or from a
-	// snapshot.
+	// checkpoint.
 	Path string
 	// From is the LSN of the state at which the path started: 0 from the
-	// empty state, or the LSN of a checkpoint or of a snapshot.
-	From statemachine.LSN
+	// empty state, or the LSN of a checkpoint.
+	From logentry.LSN
 	// State is the state that the path built.
 	State State
 	// Error says why the path stopped before the last committed entry. It is
@@ -169,13 +169,9 @@ const (
 	// PathEmpty is the path of a replay of every committed entry from the
 	// empty state.
 	PathEmpty = "replay from the empty state"
-	// PathSnapshot is the path of a replay from a snapshot that the Log
-	// Layer keeps: the Log Layer passes the snapshot, and then the
-	// committed entries after it.
-	PathSnapshot = "replay from a snapshot"
-	// PathCheckpoint is the path of a start of a State Machine that keeps
-	// its layers on the disk: it opens the layers at their last checkpoint,
-	// and the Log Layer passes the committed entries after it.
+	// PathCheckpoint is the path of a start from a checkpoint: a State
+	// Machine opens its layers at their checkpoint, and the Log Layer passes
+	// the committed entries after it.
 	PathCheckpoint = "start from the checkpoint"
 )
 
@@ -201,9 +197,9 @@ func CheckReplay(ref State, replays []Replay) []Violation {
 func CheckLeaderTime(commits []Commit) []Violation {
 	var vs []Violation
 	var prev time.Time
-	var prevLSN statemachine.LSN
+	var prevLSN logentry.LSN
 	for _, c := range commits {
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			vs = append(vs, Violation{Check: CheckNameState, Invariant: "TX-7", Message: fmt.Sprintf("the leader time of the committed entry at LSN %d cannot be read: %v", c.LSN, err)})
 			continue

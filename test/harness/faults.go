@@ -15,7 +15,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/testworkers"
 )
@@ -594,8 +594,8 @@ func (l load) minStreamAppends() int {
 			if op.cancel {
 				continue
 			}
-			for _, eff := range op.effects {
-				if _, ok := eff.(statemachine.StreamAppend); ok {
+			for _, eff := range op.mutations {
+				if _, ok := eff.(logentry.StreamAppend); ok {
 					n++
 					break
 				}

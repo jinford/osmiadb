@@ -1,6 +1,7 @@
 package txn
 
 import (
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -49,9 +50,9 @@ func (t *Tx) Snapshot() *Snapshot { return t.snapshot }
 // the reads. The caller does not change them.
 func (t *Tx) Reads() []Read { return t.reads.reads }
 
-// Writes returns the writes of tx, as the effects of its entry, in the order
+// Writes returns the writes of tx, as the mutations of its entry, in the order
 // of the keys.
-func (t *Tx) Writes() []statemachine.Effect { return t.writes.effects(t.writes.keys(nil, nil)) }
+func (t *Tx) Writes() []logentry.Mutation { return t.writes.mutations(t.writes.keys(nil, nil)) }
 
 // failed returns the first failure of the record of the reads or of the
 // writes of tx, or nil. When tx did not fail before, failed checks that tx

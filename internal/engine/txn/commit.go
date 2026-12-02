@@ -8,8 +8,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // commit commits tx, which ran at the same time as other transactions, and
@@ -36,7 +36,7 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 	}
 	start := l.wall.Now()
 	keys := tx.writes.keys(nil, nil)
-	effects := tx.writes.effects(keys)
+	mutations := tx.writes.mutations(keys)
 	checks, failure, err := tx.checkPreconditions()
 	if err != nil {
 		return abort(tx, err)
@@ -54,12 +54,12 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 		l.unlock()
 		return abort(tx, failure)
 	}
-	effects, err = l.withCounter(tx, effects)
+	mutations, err = l.withCounter(tx, mutations)
 	if err != nil {
 		l.unlock()
 		return abort(tx, err)
 	}
-	lsn, err := l.appendTx(ctx, tx, keys, effects)
+	lsn, err := l.appendTx(ctx, tx, keys, mutations)
 	l.unlock()
 	if err != nil {
 		return err
@@ -73,7 +73,7 @@ func (l *Leader) commit(ctx context.Context, tx *Tx) error {
 // appends the entry of tx. It returns the LSN of the entry, or 0 when tx
 // wrote nothing. The caller gives back the token, and then waits for the
 // entry with committed.
-func (l *Leader) commitAlone(ctx context.Context, tx *Tx) (statemachine.LSN, error) {
+func (l *Leader) commitAlone(ctx context.Context, tx *Tx) (logentry.LSN, error) {
 	if err := tx.failed(); err != nil {
 		return 0, abort(tx, err)
 	}
@@ -86,27 +86,27 @@ func (l *Leader) commitAlone(ctx context.Context, tx *Tx) (statemachine.LSN, err
 		}
 	}
 	keys := tx.writes.keys(nil, nil)
-	effects, err := l.withCounter(tx, tx.writes.effects(keys))
+	mutations, err := l.withCounter(tx, tx.writes.mutations(keys))
 	if err != nil {
 		return 0, abort(tx, err)
 	}
-	return l.appendTx(ctx, tx, keys, effects)
+	return l.appendTx(ctx, tx, keys, mutations)
 }
 
-// appendTx closes tx, appends its entry of effects, which writes keys, and
+// appendTx closes tx, appends its entry of mutations, which writes keys, and
 // adds the entry to the history. Then it ends the snapshots of the queries
 // that passed their limit, drops the entries of the history that no live
 // snapshot is before, and drops its oldest entries while it is over its
 // limit. The caller holds the token of serial.
-func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []statemachine.Effect) (statemachine.LSN, error) {
+func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, mutations []logentry.Mutation) (logentry.LSN, error) {
 	if err := tx.close(); err != nil {
 		return 0, err
 	}
-	lsn, err := l.append(ctx, effects)
+	lsn, err := l.append(ctx, mutations)
 	if err != nil {
 		return 0, err
 	}
-	l.history.add(lsn, keys, droppedObjects(effects))
+	l.history.add(lsn, keys, droppedObjects(mutations))
 	// Each entry keeps more old versions for the live snapshots, so the
 	// snapshots that passed their limit end here.
 	l.snapshots.expire()
@@ -128,7 +128,7 @@ func (l *Leader) appendTx(ctx context.Context, tx *Tx, keys []string, effects []
 // committed waits until the State Machine applied the entry at lsn of a
 // transaction whose commit began at start, and records the commit in the
 // metrics.
-func (l *Leader) committed(ctx context.Context, lsn statemachine.LSN, start time.Time) error {
+func (l *Leader) committed(ctx context.Context, lsn logentry.LSN, start time.Time) error {
 	if err := l.await(ctx, lsn); err != nil {
 		return err
 	}
@@ -136,26 +136,26 @@ func (l *Leader) committed(ctx context.Context, lsn statemachine.LSN, start time
 	return nil
 }
 
-// appendEntry appends the entry of effects, and returns when the State
+// appendEntry appends the entry of mutations, and returns when the State
 // Machine applied it.
-func (l *Leader) appendEntry(ctx context.Context, effects []statemachine.Effect) error {
-	lsn, err := l.append(ctx, effects)
+func (l *Leader) appendEntry(ctx context.Context, mutations []logentry.Mutation) error {
+	lsn, err := l.append(ctx, mutations)
 	if err != nil {
 		return err
 	}
 	return l.await(ctx, lsn)
 }
 
-// append appends the entry of effects with the leader time of now, and
+// append appends the entry of mutations with the leader time of now, and
 // returns its LSN. The caller holds the token of serial, so the leader times
 // of the entries do not go back in the order of their LSNs.
 //
 // When append fails, the entry has no LSN, and the Log Layer never commits
 // it. It fails with LEADER_UNAVAILABLE when the Log Layer is closed.
-func (l *Leader) append(ctx context.Context, effects []statemachine.Effect) (statemachine.LSN, error) {
-	data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: l.clock.Now(), Effects: effects})
+func (l *Leader) append(ctx context.Context, mutations []logentry.Mutation) (logentry.LSN, error) {
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: l.clock.Now(), Mutations: mutations})
 	if err != nil {
-		return 0, fmt.Errorf("encode the entry of %d effects: %w", len(effects), err)
+		return 0, fmt.Errorf("encode the entry of %d mutations: %w", len(mutations), err)
 	}
 	l.waits.handOver(ctx)
 	lsn, err := l.log.Append(ctx, data)
@@ -169,7 +169,7 @@ func (l *Leader) append(ctx context.Context, effects []statemachine.Effect) (sta
 	case errors.Is(err, loglayer.ErrClosed):
 		return 0, dberr.New(reasons.LeaderUnavailable, "the log layer is closed, so the transaction did not commit")
 	}
-	return 0, fmt.Errorf("append the entry of %d effects: %w", len(effects), err)
+	return 0, fmt.Errorf("append the entry of %d mutations: %w", len(mutations), err)
 }
 
 // await waits until the Log Layer committed the entry at lsn, and until the
@@ -180,7 +180,7 @@ func (l *Leader) append(ctx context.Context, effects []statemachine.Effect) (sta
 // When the State Machine stops after the commit, await returns nil: the
 // entry is committed, and a later start applies it. The same holds when
 // StopWaiting ends the wait for the State Machine.
-func (l *Leader) await(ctx context.Context, lsn statemachine.LSN) error {
+func (l *Leader) await(ctx context.Context, lsn logentry.LSN) error {
 	defer l.waits.done(lsn)
 	wctx, stop := l.waits.until(ctx)
 	defer stop()

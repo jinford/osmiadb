@@ -8,11 +8,11 @@
 // not try the failed operation again, and it does not restart the process.
 //
 // The server and the child processes of the verification harness stop
-// through a Halter. Log wraps a Log Layer, so that each failure of the Log
-// Layer in one of these cases stops the process. The Table / State layer
-// writes its data in its own goroutines, where no call returns a failure. It
-// calls a function of its owner when it breaks, and the owner passes a
-// function that calls Stop.
+// through a Halter. Each part that meets a failure gets Stop as a function:
+// the node wraps its Journal, so that each failure of the Journal in one of
+// these cases calls it. The Table / State layer writes its data in its own
+// goroutines, where no call returns a failure. It calls a function of its
+// owner when it breaks, and the owner passes a function that calls Stop.
 //
 // No setting turns a stop off. A check that finds one of these cases always
 // stops the process: a process that keeps running after it would turn the
@@ -25,11 +25,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/logging"
-	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -125,7 +125,7 @@ func Record(err error) events.Record {
 	case corrupted(err):
 		//msgcheck:allow the line of a stop carries the error that stopped the server, for the operator; the layers that keep data build these errors from paths, positions, sizes, and the errors of the disk, and not from data values
 		return events.DataCorrupted(err.Error())
-	case errors.Is(err, loglayer.ErrWriteFailed):
+	case errors.Is(err, diskerr.ErrWriteFailed):
 		//msgcheck:allow the line of a stop carries the error that stopped the server, for the operator; the layers that keep data build these errors from paths, positions, sizes, and the errors of the disk, and not from data values
 		return events.WriteFailed(err.Error())
 	case errors.Is(err, vfs.ErrStalled):
@@ -140,12 +140,12 @@ func Record(err error) events.Record {
 // committed data that could not be read correctly. The process must stop
 // after such an error, and must not try the operation again.
 func Fatal(err error) bool {
-	return corrupted(err) || errors.Is(err, loglayer.ErrWriteFailed)
+	return corrupted(err) || errors.Is(err, diskerr.ErrWriteFailed)
 }
 
 // corrupted reports whether err is committed data that could not be read
 // correctly: a checksum that does not match, a read with an I/O error, or an
-// effect of a kind that this build does not know.
+// mutation of a kind that this build does not know.
 func corrupted(err error) bool {
-	return errors.Is(err, loglayer.ErrDataCorrupted) || errors.Is(err, statemachine.ErrUnknownEffect)
+	return errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, logentry.ErrUnknownMutation)
 }

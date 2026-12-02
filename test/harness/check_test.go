@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 	"github.com/osmiadb/osmia/test/harness"
 )
@@ -16,23 +18,23 @@ var start = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
 
 func at(ms int) time.Time { return start.Add(time.Duration(ms) * time.Millisecond) }
 
-func put(k, v string) statemachine.Effect {
-	return statemachine.TablePut{Key: []byte(k), Value: []byte(v)}
+func put(k, v string) logentry.Mutation {
+	return logentry.TablePut{Key: []byte(k), Value: []byte(v)}
 }
 
-func del(k string) statemachine.Effect { return statemachine.TableDelete{Key: []byte(k)} }
+func del(k string) logentry.Mutation { return logentry.TableDelete{Key: []byte(k)} }
 
-func emit(stream statemachine.StreamID, position uint64, events ...string) statemachine.Effect {
-	a := statemachine.StreamAppend{Stream: stream, Position: position}
+func emit(stream logentry.StreamID, position uint64, events ...string) logentry.Mutation {
+	a := logentry.StreamAppend{Stream: stream, Position: position}
 	for _, ev := range events {
 		a.Events = append(a.Events, []byte(ev))
 	}
 	return a
 }
 
-func encode(t *testing.T, e statemachine.Entry) []byte {
+func encode(t *testing.T, e logentry.Entry) []byte {
 	t.Helper()
-	data, err := statemachine.EncodeEntry(e)
+	data, err := logentry.EncodeEntry(e)
 	if err != nil {
 		t.Fatalf("EncodeEntry: %v", err)
 	}
@@ -51,7 +53,7 @@ type record struct {
 // closes at the end of the test.
 func newRecord(t *testing.T) *record {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open the state machine: %v", err)
 	}
@@ -64,15 +66,15 @@ func newRecord(t *testing.T) *record {
 }
 
 // op adds an operation to the history, and returns its index.
-func (r *record) op(o harness.Outcome, lsn statemachine.LSN, e statemachine.Entry) int {
+func (r *record) op(o harness.Outcome, lsn logentry.LSN, e logentry.Entry) int {
 	r.ops = append(r.ops, harness.Op{ID: len(r.ops), Worker: len(r.ops) % 2, Entry: e, Outcome: o, LSN: lsn})
 	return len(r.ops) - 1
 }
 
 // commit commits e at the next LSN, and applies it to the state.
-func (r *record) commit(t *testing.T, e statemachine.Entry) {
+func (r *record) commit(t *testing.T, e logentry.Entry) {
 	t.Helper()
-	lsn := statemachine.LSN(len(r.commits) + 1)
+	lsn := logentry.LSN(len(r.commits) + 1)
 	data := encode(t, e)
 	r.commits = append(r.commits, harness.Commit{LSN: lsn, Data: data})
 	if err := r.m.Apply(lsn, data); err != nil {
@@ -82,9 +84,9 @@ func (r *record) commit(t *testing.T, e statemachine.Entry) {
 
 // commitOnly commits e at the next LSN, and does not apply it, for a commit
 // order that the State Machine refuses.
-func (r *record) commitOnly(t *testing.T, e statemachine.Entry) {
+func (r *record) commitOnly(t *testing.T, e logentry.Entry) {
 	t.Helper()
-	r.commits = append(r.commits, harness.Commit{LSN: statemachine.LSN(len(r.commits) + 1), Data: encode(t, e)})
+	r.commits = append(r.commits, harness.Commit{LSN: logentry.LSN(len(r.commits) + 1), Data: encode(t, e)})
 }
 
 func (r *record) state(t *testing.T) harness.State {
@@ -98,11 +100,11 @@ func (r *record) state(t *testing.T) harness.State {
 
 // The entries of a history that keeps the invariants.
 var (
-	entryA = statemachine.Entry{LeaderTime: at(0), Effects: []statemachine.Effect{put("k1", "a"), emit(1, 0, "a.e0", "a.e1")}}
-	entryB = statemachine.Entry{LeaderTime: at(1), Effects: []statemachine.Effect{put("k2", "b")}}
-	entryC = statemachine.Entry{LeaderTime: at(1), Effects: []statemachine.Effect{emit(1, 2, "c.e0"), del("k1")}}
-	entryD = statemachine.Entry{LeaderTime: at(2), Effects: []statemachine.Effect{put("k3", "d")}}
-	entryE = statemachine.Entry{LeaderTime: at(3), Effects: []statemachine.Effect{put("k1", "e"), emit(2, 0, "e.e0")}}
+	entryA = logentry.Entry{LeaderTime: at(0), Mutations: []logentry.Mutation{put("k1", "a"), emit(1, 0, "a.e0", "a.e1")}}
+	entryB = logentry.Entry{LeaderTime: at(1), Mutations: []logentry.Mutation{put("k2", "b")}}
+	entryC = logentry.Entry{LeaderTime: at(1), Mutations: []logentry.Mutation{emit(1, 2, "c.e0"), del("k1")}}
+	entryD = logentry.Entry{LeaderTime: at(2), Mutations: []logentry.Mutation{put("k3", "d")}}
+	entryE = logentry.Entry{LeaderTime: at(3), Mutations: []logentry.Mutation{put("k1", "e"), emit(2, 0, "e.e0")}}
 )
 
 // goodRecord returns a record that keeps the invariants. It has an operation
@@ -181,10 +183,10 @@ func TestCheckHistoryReportsACommittedEntryOfAFailedOperation(t *testing.T) {
 func TestCheckHistoryReportsAPartOfAnEntry(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		part statemachine.Entry
+		part logentry.Entry
 	}{
-		{"the table change without the events", statemachine.Entry{LeaderTime: entryA.LeaderTime, Effects: entryA.Effects[:1]}},
-		{"the events without the table change", statemachine.Entry{LeaderTime: entryA.LeaderTime, Effects: entryA.Effects[1:]}},
+		{"the table change without the events", logentry.Entry{LeaderTime: entryA.LeaderTime, Mutations: entryA.Mutations[:1]}},
+		{"the events without the table change", logentry.Entry{LeaderTime: entryA.LeaderTime, Mutations: entryA.Mutations[1:]}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// An operation whose outcome is unknown may be committed or
@@ -227,7 +229,7 @@ func TestCheckHistoryReportsAStateWithAPartOfAnEntry(t *testing.T) {
 	part := newRecord(t)
 	part.commit(t, entryA)
 	part.commit(t, entryC)
-	part.commit(t, statemachine.Entry{LeaderTime: entryE.LeaderTime, Effects: entryE.Effects[:1]})
+	part.commit(t, logentry.Entry{LeaderTime: entryE.LeaderTime, Mutations: entryE.Mutations[:1]})
 	wantViolations(t, checkHistory(t, r, part.state(t)), "state of no prefix of the committed entries", "TX-2")
 }
 
@@ -275,7 +277,7 @@ func TestCheckLeaderTime(t *testing.T) {
 	commits := func(t *testing.T, times ...time.Time) []harness.Commit {
 		var cs []harness.Commit
 		for i, lt := range times {
-			cs = append(cs, harness.Commit{LSN: statemachine.LSN(i + 1), Data: encode(t, statemachine.Entry{LeaderTime: lt, Effects: []statemachine.Effect{put("k", "v")}})})
+			cs = append(cs, harness.Commit{LSN: logentry.LSN(i + 1), Data: encode(t, logentry.Entry{LeaderTime: lt, Mutations: []logentry.Mutation{put("k", "v")}})})
 		}
 		return cs
 	}

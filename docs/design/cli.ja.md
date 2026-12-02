@@ -35,7 +35,7 @@
 | `osmia create-admin-token` | 停止必須 | 紛失時に新しい `admin` トークンを発行する | [最初の管理者](security.ja.md#最初の管理者) |
 | `osmia cluster force-single` | 停止必須 | 過半数喪失時に生き残ったノードを単一ノードへ切り戻す | [過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧) |
 
-* 論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理スナップショットと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。`osmia schema inspect` が出力するのは、定義だけである。行とイベントは、出力しない。
+* 論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理的なチェックポイントと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。`osmia schema inspect` が出力するのは、定義だけである。行とイベントは、出力しない。
 
 ### ファイルだけを使うコマンド
 

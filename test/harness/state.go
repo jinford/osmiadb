@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
 )
 
@@ -183,7 +183,7 @@ func nullable(t *catalog.Table) *catalog.Table {
 
 // entryRowViolations returns the violations of TX-5 of the rows that the
 // entry at lsn with the changes ch writes.
-func entryRowViolations(lsn statemachine.LSN, ch *entryChanges) []Violation {
+func entryRowViolations(lsn logentry.LSN, ch *entryChanges) []Violation {
 	var vs []Violation
 	for _, key := range slices.Sorted(maps.Keys(ch.puts)) {
 		t := ch.rowTables[key]

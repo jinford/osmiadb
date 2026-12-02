@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/node"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -112,7 +114,7 @@ func runLife(path string) error {
 		}
 		return fmt.Errorf("open the WAL: %w", err)
 	}
-	l := halt.NewLog(w, h)
+	l := node.StopOnFailure(w, h.Stop)
 	machines := stateMachines{h: h, disk: disk, dir: spec.State}
 	var out *lifeRecord
 	if spec.Load {
@@ -310,7 +312,7 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stat
 		}
 		return nil, err
 	}
-	var last statemachine.LSN
+	var last logentry.LSN
 	for _, ev := range rec.history() {
 		last = max(last, ev.LSN)
 	}
@@ -364,8 +366,8 @@ func tornTail(ctx context.Context, dir string, ld *leader, w int) (*tailCut, err
 	if err != nil {
 		return nil, err
 	}
-	effects := []statemachine.Effect{statemachine.TablePut{Key: []byte("torn"), Value: []byte("the entry of the torn tail")}}
-	op, lsn, appendErr, err := ld.appendEntry(ctx, w, effects)
+	mutations := []logentry.Mutation{logentry.TablePut{Key: []byte("torn"), Value: []byte("the entry of the torn tail")}}
+	op, lsn, appendErr, err := ld.appendEntry(ctx, w, mutations)
 	switch {
 	case err != nil:
 		return nil, err
@@ -455,7 +457,7 @@ func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ 
 	}()
 	r := &restart{m: m.Machine, from: m.AppliedLSN()}
 	if machines.dir != "" {
-		opened, err := readOpened(m.tables)
+		opened, err := readOpened(m.tables, m.streams)
 		if err != nil {
 			return nil, State{}, Model{}, machines.stop(ctx, "read the table / state layer that the start opened", err)
 		}
@@ -488,22 +490,16 @@ type restart struct {
 	// from is the LSN of the state of the Machine when it opened, and
 	// opened is the Table / State layer that it opened from the disk, or
 	// nil for layers in memory.
-	from   statemachine.LSN
+	from   logentry.LSN
 	opened *TableState
 	// The goroutine of Run writes commits. The life reads it after Run
 	// returns.
 	commits []Commit
 }
 
-func (r *restart) AppliedLSN() statemachine.LSN { return r.m.AppliedLSN() }
+func (r *restart) AppliedLSN() logentry.LSN { return r.m.AppliedLSN() }
 
-// Restore fails, because the commit order before a snapshot is not in the
-// data directory.
-func (r *restart) Restore(s statemachine.Snapshot) error {
-	return fmt.Errorf("the log layer passed a snapshot at LSN %d, and the harness reads the commit order from the first entry", s.LSN)
-}
-
-func (r *restart) Apply(lsn statemachine.LSN, data []byte) error {
+func (r *restart) Apply(lsn logentry.LSN, data []byte) error {
 	r.commits = append(r.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
 	return r.m.Apply(lsn, data)
 }

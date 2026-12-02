@@ -5,8 +5,8 @@ import (
 	"math"
 	"sync"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // objectIDs gives the object IDs of the new objects of the transactions.
@@ -40,7 +40,7 @@ func (o *objectIDs) next() (catalog.ObjectID, error) {
 // transaction committed, and only grows. The caller holds the token of
 // serial, so the values that the entries write do not go back in the order
 // of their LSNs.
-func (o *objectIDs) counter() (statemachine.Effect, error) {
+func (o *objectIDs) counter() (logentry.Mutation, error) {
 	o.mu.Lock()
 	highest := o.highest
 	o.mu.Unlock()
@@ -48,7 +48,7 @@ func (o *objectIDs) counter() (statemachine.Effect, error) {
 	if err != nil {
 		return nil, err
 	}
-	return statemachine.TablePut{Key: catalog.IDCounterKey(), Value: value}, nil
+	return logentry.TablePut{Key: catalog.IDCounterKey(), Value: value}, nil
 }
 
 // NewObjectID returns an object ID that the instance never gave. It is not a
@@ -62,16 +62,16 @@ func (t *Tx) NewObjectID() (catalog.ObjectID, error) {
 	return id, nil
 }
 
-// withCounter returns effects, the effects of the entry of tx, with the
+// withCounter returns mutations, the mutations of the entry of tx, with the
 // write of the counter of the object IDs when tx took an ID. The caller
 // holds the token of serial.
-func (l *Leader) withCounter(tx *Tx, effects []statemachine.Effect) ([]statemachine.Effect, error) {
+func (l *Leader) withCounter(tx *Tx, mutations []logentry.Mutation) ([]logentry.Mutation, error) {
 	if !tx.gaveIDs {
-		return effects, nil
+		return mutations, nil
 	}
 	c, err := l.ids.counter()
 	if err != nil {
 		return nil, err
 	}
-	return append(effects, c), nil
+	return append(mutations, c), nil
 }

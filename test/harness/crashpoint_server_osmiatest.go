@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -408,28 +409,30 @@ func checkServerCrash(ctx context.Context, sc *serverScenario, b int, f crashFat
 			scenes[SceneTornTailCut]++
 		}
 	}
-	c := &snapshotCollector{}
+	// The WAL keeps the entries after the last checkpoint, and the state
+	// that the start opens is at that checkpoint or after it.
+	m, err := openMachine(disk, filepath.Join(crashDataDir, serverStateDir), nil)
+	if err != nil {
+		return stopped("the state machine did not open after the crash: %v", err)
+	}
+	opened, err := readOpened(m.tables, m.streams)
+	if err != nil {
+		return stopped("the table / state layer could not be read after the crash: %v", errors.Join(err, m.Close()))
+	}
+	c := &walCollector{applied: m.AppliedLSN()}
 	if err := runUntil(ctx, l, c); err != nil {
-		return stopped("the WAL did not pass its committed entries after the crash: %v", err)
+		return stopped("the WAL did not pass its committed entries after the state at LSN %d after the crash: %v", m.AppliedLSN(), errors.Join(err, m.Close()))
 	}
 	committed := l.CommittedLSN()
 	var vs []Violation
 	if int(committed) > len(sc.commits) {
-		return append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-1", Message: fmt.Sprintf("the WAL after the crash has the entries up to LSN %d, and the scenario committed the entries up to LSN %d", committed, len(sc.commits))}), scenes, nil
+		return append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-1", Message: fmt.Sprintf("the WAL after the crash has the entries up to LSN %d, and the scenario committed the entries up to LSN %d", committed, len(sc.commits))}), scenes, m.Close()
 	}
 	commits := sc.commits[:committed]
 	for _, cm := range c.commits {
 		if want := commits[cm.LSN-1]; string(cm.Data) != string(want.Data) {
 			vs = append(vs, Violation{Check: CheckNameHistory, Invariant: "TX-2", Message: fmt.Sprintf("the WAL after the crash has another entry at LSN %d than the scenario committed", cm.LSN)})
 		}
-	}
-	m, err := openMachine(disk, filepath.Join(crashDataDir, serverStateDir), nil)
-	if err != nil {
-		return stopped("the state machine did not open after the crash: %v", err)
-	}
-	opened, err := readOpened(m.tables)
-	if err != nil {
-		return stopped("the table / state layer could not be read after the crash: %v", errors.Join(err, m.Close()))
 	}
 	r := &serverRestart{m: m.Machine}
 	rerr := error(nil)
@@ -496,37 +499,30 @@ func replayCommits(ctx context.Context, commits []Commit) (_ Replay, err error) 
 	return replay, nil
 }
 
-// snapshotCollector is a State Machine that records each committed entry
-// after the snapshot of the WAL, and keeps no state.
-type snapshotCollector struct {
+// walCollector is a State Machine that records each committed entry after
+// the LSN at which it starts, and keeps no state.
+type walCollector struct {
 	// The goroutine of Run writes these fields. The check reads them after
 	// Run returns.
-	applied statemachine.LSN
+	applied logentry.LSN
 	commits []Commit
 }
 
-func (c *snapshotCollector) AppliedLSN() statemachine.LSN { return c.applied }
+func (c *walCollector) AppliedLSN() logentry.LSN { return c.applied }
 
-func (c *snapshotCollector) Restore(s statemachine.Snapshot) error {
-	c.applied = s.LSN
-	return nil
-}
-
-func (c *snapshotCollector) Apply(lsn statemachine.LSN, data []byte) error {
+func (c *walCollector) Apply(lsn logentry.LSN, data []byte) error {
 	c.commits = append(c.commits, Commit{LSN: lsn, Data: append([]byte(nil), data...)})
 	c.applied = lsn
 	return nil
 }
 
 // serverRestart is the State Machine of a start of a server after a crash:
-// it restores a snapshot of the WAL that is after its checkpoint, and
-// applies the entries after it.
+// it starts at the root of its durable state, and applies the entries after
+// it.
 type serverRestart struct {
 	m *statemachine.Machine
 }
 
-func (r *serverRestart) AppliedLSN() statemachine.LSN { return r.m.AppliedLSN() }
+func (r *serverRestart) AppliedLSN() logentry.LSN { return r.m.AppliedLSN() }
 
-func (r *serverRestart) Restore(s statemachine.Snapshot) error { return r.m.Restore(s) }
-
-func (r *serverRestart) Apply(lsn statemachine.LSN, data []byte) error { return r.m.Apply(lsn, data) }
+func (r *serverRestart) Apply(lsn logentry.LSN, data []byte) error { return r.m.Apply(lsn, data) }

@@ -13,8 +13,8 @@ import (
 )
 
 // TestSyncMakesTheWritesDurable crashes the disk before and after each Sync.
-// A crash keeps only what a Sync made durable: the events, the new segments
-// and streams, and the removed ones.
+// A crash keeps only what a Sync made durable: the events, and the new
+// segments and streams.
 func TestSyncMakesTheWritesDurable(t *testing.T) {
 	rec := vfs.NewRecording(vfs.NewMem())
 	s := open(t, rec, small)
@@ -48,24 +48,6 @@ func TestSyncMakesTheWritesDurable(t *testing.T) {
 		checkStream(t, after, 1, "e0", "e1", "e2")
 		checkStream(t, after, 2)
 	})
-	sync(t)
-	if err := s.Truncate(1, 1); err != nil {
-		t.Fatalf("Truncate: %v", err)
-	}
-	if err := s.Truncate(2, 0); err != nil {
-		t.Fatalf("Truncate: %v", err)
-	}
-	t.Run("after Truncate", func(t *testing.T) {
-		after := afterCrash(t)
-		checkStream(t, after, 1, "e0", "e1", "e2", "e3", "e4")
-		checkStream(t, after, 2, "f0")
-	})
-	sync(t)
-	t.Run("after Truncate and Sync", func(t *testing.T) {
-		after := afterCrash(t)
-		checkStream(t, after, 1, "e0")
-		checkStream(t, after, 2)
-	})
 }
 
 // errDisk is the error of the disk in the tests of failures.
@@ -84,7 +66,6 @@ func TestAFailedWriteBreaksTheStore(t *testing.T) {
 		{"a new segment", vfs.ClassWrite, func(s *stream.Store) error { return s.Append(1, 2, events("e2", "e3")) }},
 		{"a write to a segment", vfs.ClassWrite, func(s *stream.Store) error { return s.Append(1, 1, events("e1")) }},
 		{"a new stream", vfs.ClassWrite, func(s *stream.Store) error { return s.Append(2, 0, events("f0")) }},
-		{"a truncate", vfs.ClassWrite, func(s *stream.Store) error { return s.Truncate(1, 0) }},
 		{"a sync", vfs.ClassSync, func(s *stream.Store) error { return s.Sync() }},
 	}
 	for _, c := range cases {
@@ -109,11 +90,10 @@ func TestAFailedWriteBreaksTheStore(t *testing.T) {
 				t.Fatalf("the call returned %v, want %v with the mark of a failed write", err, errDisk)
 			}
 			calls := map[string]error{
-				"Append":   s.Append(3, 0, events("g0")),
-				"Scan":     s.Scan(1, func([]byte) error { return nil }),
-				"Truncate": s.Truncate(1, 0),
-				"Sync":     s.Sync(),
-				"Close":    s.Close(),
+				"Append": s.Append(3, 0, events("g0")),
+				"Scan":   s.Scan(1, func([]byte) error { return nil }),
+				"Sync":   s.Sync(),
+				"Close":  s.Close(),
 			}
 			for name, err := range calls {
 				if !errors.Is(err, errDisk) {

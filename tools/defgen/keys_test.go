@@ -35,7 +35,7 @@ func TestGeneratesTheTagAndTheEndOfEachKind(t *testing.T) {
 	for _, line := range []string{
 		`= Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02"}}`,
 		`= Kind{f: fields{name: "index_entry", tag: "\x02\xff", end: "\x03"}}`,
-		"var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState}",
+		"var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd}",
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q:\n%s", line, src)

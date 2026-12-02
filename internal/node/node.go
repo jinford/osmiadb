@@ -1,0 +1,427 @@
+// Package node is the node. It puts the responsibilities together: the
+// Journal, Storage, and the leader, which runs the Adjudicator and the Query
+// Processor. It starts them, holds the role, and stops them.
+//
+// A node touches no state of the whole process. Its owner gives it the disk,
+// the clock, the registry of the metrics, and the function that stops the
+// owner after a failure. So one process can hold several nodes, as a test
+// does.
+//
+// # Start
+//
+// Open opens the Journal and Storage. Storage starts at the root of its
+// durable state: the applied record of the KV Store names the LSN of the
+// state, and the State Machine cuts every other store back to that LSN. Then
+// the node passes the entries of the Journal after that LSN to the State
+// Machine, each when it commits. Lead waits until the State Machine applied
+// every entry that the Journal committed, and starts the leader. A start
+// after a restart, after a restore, and on a new replica differ only in where
+// the state at the first LSN comes from: the local disk, a backup, or the
+// leader. Only the local disk is built.
+//
+// # Checkpoints
+//
+// After each Options.CheckpointAmount bytes of entries that the State
+// Machine applied, the node makes a checkpoint: the State Machine flushes
+// the KV Store, which syncs the Stream Store before it writes. Then the node
+// passes the LSN of the checkpoint to the Journal, which can drop the entries
+// up to it. The Journal receives no copy of the state. The KV Store also
+// flushes by itself, and each of those flushes syncs the Stream Store first
+// too, so every flush leaves every store at one LSN after a crash.
+//
+// # Role
+//
+// The node of the single-node configuration has no election. It is the
+// leader of one term, from Lead until Close.
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"sync/atomic"
+
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/engine/txn"
+	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
+	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/mem"
+	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/testport"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// The directories in the data directory.
+const (
+	// WALDir holds the WAL Journal.
+	WALDir = "wal"
+	// StateDir holds the KV Store and the Stream Store of the State
+	// Machine.
+	StateDir = "state"
+)
+
+// The amount of entries after which the node makes a checkpoint while it
+// runs: the sum of the sizes of the entries that the State Machine applied
+// after the last checkpoint that the node made, or after Open.
+//
+// The amount is the size of a segment of the WAL, in each build. So the WAL
+// keeps about two segments, and a start after a crash applies about this
+// amount of entries again.
+const (
+	checkpointAmount = 64 << 20
+	// smallCheckpointAmount is the amount with the small thresholds of the
+	// test-only build.
+	smallCheckpointAmount = 4 << 10
+)
+
+// Options are the settings of a node.
+type Options struct {
+	// FS is the disk of the data directory Dir. Open makes the directory
+	// when it does not exist. With InMemory, the node keeps its data in
+	// memory, and does not use FS and Dir.
+	FS       vfs.FS
+	Dir      string
+	InMemory bool
+	// Clock is the clock of the leader and of the KV Store.
+	Clock clock.Clock
+	// Metrics is the registry in which the node records its metrics.
+	Metrics *metrics.Registry
+	// Stop is the function that the node calls when it finds a case where
+	// its owner stops: a write that could not be made durable, committed
+	// data that could not be read correctly, or a State Machine that
+	// refuses a committed entry. The node calls it once for each such
+	// failure, also from the goroutine of the KV Store, and returns its
+	// error. A server passes a function that stops the process.
+	Stop func(ctx context.Context, err error) error
+	// CheckpointAmount is the amount of entries, in bytes, after which the
+	// node makes a checkpoint. 0 means the amount of the build.
+	CheckpointAmount int64
+	// SegmentSize is the segment size of the WAL. 0 means the size of the
+	// build.
+	SegmentSize int64
+}
+
+// Node is a node. Open returns it.
+type Node struct {
+	journal loglayer.Log
+	machine *statemachine.Machine
+	// durable is true when the node keeps its data on a disk.
+	durable bool
+	// amount is the amount of entries, in bytes, after which the node makes
+	// a checkpoint.
+	amount int64
+	// stopRun ends the Run of the Journal.
+	stopRun context.CancelFunc
+	// ran receives the error with which Run of the Journal returned.
+	ran chan error
+	// failed receives the error of the stop when Run ends before Close.
+	failed chan error
+	// leader is the leader that Lead started, or nil.
+	leader *txn.Leader
+	o      Options
+
+	// Only Run changes the fields below, and Close reads them after Run
+	// returned.
+	//
+	// saved is the LSN of the last checkpoint that the Journal got: the LSN
+	// of the State Machine at Open, or of the last checkpoint that the node
+	// made.
+	saved logentry.LSN
+	// unsaved is the sum of the sizes of the entries that the State Machine
+	// applied after the last checkpoint that the node made, or after Open.
+	// The metric of the checkpoint reads it at any time.
+	unsaved atomic.Int64
+}
+
+// Open opens the Journal and Storage of the node, and starts to pass the
+// committed entries of the Journal to the State Machine.
+//
+// The Journal stops the owner through o.Stop when it could not make a write
+// durable, when it could not read committed data correctly, and when the
+// State Machine refuses a committed entry. The KV Store writes its data in
+// its own goroutine, and calls o.Stop when that goroutine meets a failure.
+// So the stop does not wait for the next entry. Open itself returns each
+// failure, and halt.Fatal tells the failures after which the owner stops.
+func Open(o Options) (*Node, error) {
+	if o.CheckpointAmount <= 0 {
+		o.CheckpointAmount = testport.Threshold(checkpointAmount, smallCheckpointAmount)
+	}
+	// Stop returns the error of the stop. The goroutine of the KV Store has
+	// no caller that could get it.
+	opts := statemachine.Options{Tables: kv.Options{OnBroken: func(err error) { _ = o.Stop(context.Background(), err) }, Clock: o.Clock}}
+	if o.InMemory {
+		m, err := statemachine.Open(vfs.NewMem(), StateDir, opts)
+		if err != nil {
+			return nil, fmt.Errorf("open the state machine in memory: %w", err)
+		}
+		return start(StopOnFailure(mem.New(), o.Stop), m, false, o), nil
+	}
+	if err := makeDataDir(o.FS, o.Dir); err != nil {
+		return nil, err
+	}
+	l, err := wal.Open(o.FS, filepath.Join(o.Dir, WALDir), wal.Options{SegmentSize: o.SegmentSize})
+	if err != nil {
+		return nil, fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), err)
+	}
+	m, err := statemachine.Open(o.FS, filepath.Join(o.Dir, StateDir), opts)
+	if err != nil {
+		err = fmt.Errorf("open the data directory %s (%s): %w", o.Dir, serverflags.DataDir.Name(), err)
+		if cerr := l.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the WAL: %w", cerr))
+		}
+		return nil, err
+	}
+	return start(StopOnFailure(l, o.Stop), m, true, o), nil
+}
+
+// start starts to pass the committed entries of l to m, and to make a
+// checkpoint after each amount of entries. When Run of l ends before Close,
+// l has stopped the owner, and failed receives the error of that stop.
+func start(l loglayer.Log, m *statemachine.Machine, durable bool, o Options) *Node {
+	ctx, stopRun := context.WithCancel(context.Background())
+	n := &Node{journal: l, machine: m, durable: durable, amount: o.CheckpointAmount, stopRun: stopRun, ran: make(chan error, 1), failed: make(chan error, 1), o: o, saved: m.AppliedLSN()}
+	if o.Metrics != nil {
+		tables, _ := m.Layers()
+		o.Metrics.ObserveStorage(storageStats(tables))
+		o.Metrics.ObserveCheckpoint(n.pending)
+	}
+	go func() {
+		err := l.Run(ctx, applier{n})
+		if ctx.Err() == nil {
+			n.failed <- err
+		}
+		n.ran <- err
+	}()
+	return n
+}
+
+// Failed receives the error of the stop that the node made, when the
+// Journal stopped passing entries before Close.
+func (n *Node) Failed() <-chan error { return n.failed }
+
+// Lead waits until the State Machine applied every entry that the Journal
+// committed, and starts the leader on it. The leader records the metrics of
+// the transactions in the registry of the node. A long wait is the replay of
+// the WAL after a start.
+//
+// Lead fails with the error of ctx when ctx ends first, and with the error
+// of the stop when the node stops its owner first. Lead starts one leader.
+func (n *Node) Lead(ctx context.Context) (*txn.Leader, error) {
+	if n.leader != nil {
+		return nil, errors.New("the node leads already")
+	}
+	views := n.machine.Views()
+	select {
+	case <-views.Wait(n.journal.CommittedLSN()):
+	case err := <-n.failed:
+		return nil, err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	lead, err := txn.Start(ctx, txn.Config{Log: n.journal, Views: views, Clock: n.o.Clock, Metrics: n.o.Metrics})
+	if err != nil {
+		return nil, err
+	}
+	if n.o.Metrics != nil {
+		n.o.Metrics.ObserveSnapshots(lead.Snapshots().OldestAge)
+	}
+	n.leader = lead
+	return lead, nil
+}
+
+// Close stops the node. It waits until the transactions and the queries of
+// the leader end, so that none reads the state after the stores close. Then
+// it stops passing entries to the State Machine, and closes the Journal and
+// then the State Machine. The Journal first writes out and syncs every entry
+// that it received, so a committed entry and an entry in a group that waits
+// are both on the disk after Close.
+//
+// With checkpoint, on a disk, Close first lets the State Machine apply every
+// committed entry, and makes a checkpoint, so that the Journal drops the
+// segments of the WAL whose entries are all in the checkpoint. The next start
+// applies only the entries after it. An entry that the Journal commits while
+// it writes out is after the checkpoint, and stays in the WAL. A node whose
+// owner stops after a failure closes with no checkpoint, because its state
+// can be wrong.
+//
+// Close returns the first failure of the leader, of Run, of the checkpoint,
+// or of a close. A checkpoint that could not be made durable has the mark of
+// a failed write.
+func (n *Node) Close(ctx context.Context, checkpoint bool) error {
+	var err error
+	if n.leader != nil {
+		if derr := n.leader.Drain(ctx); derr != nil {
+			err = fmt.Errorf("wait for the transactions and the queries of the leader: %w", derr)
+		}
+	}
+	n.stopRun()
+	if rerr := <-n.ran; !errors.Is(rerr, context.Canceled) {
+		err = errors.Join(err, fmt.Errorf("pass the committed entries to the state machine: %w", rerr))
+	} else if err == nil && checkpoint && n.durable {
+		if err = n.applyCommitted(); err == nil {
+			err = n.checkpoint()
+		}
+	}
+	if cerr := n.journal.Close(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("write out and close the journal: %w", cerr))
+	}
+	if cerr := n.machine.Close(); cerr != nil {
+		err = errors.Join(err, fmt.Errorf("close the state machine: %w", cerr))
+	}
+	return err
+}
+
+// applier is the State Machine to which Run of the Journal passes the
+// committed entries. It passes each call to the Machine of n. When the
+// entries that the Machine applied after the last checkpoint of n, or after
+// Open, reach the amount of n, it makes a checkpoint.
+//
+// The checkpoint runs in the goroutine of Run, because the Machine is not
+// safe for concurrent use. Run passes no entry while it runs, so the commits
+// that wait for the apply of their entry wait for the checkpoint too. When
+// the checkpoint fails, Apply returns the error, and the Journal stops the
+// owner.
+type applier struct{ n *Node }
+
+func (a applier) AppliedLSN() logentry.LSN { return a.n.machine.AppliedLSN() }
+
+func (a applier) Apply(lsn logentry.LSN, data []byte) error {
+	if err := a.n.machine.Apply(lsn, data); err != nil {
+		return err
+	}
+	if a.n.unsaved.Add(int64(len(data))) < a.n.amount {
+		return nil
+	}
+	return a.n.checkpoint()
+}
+
+// checkpoint makes a checkpoint of the State Machine, and passes its LSN to
+// the Journal. It does nothing when the State Machine applied no entry after
+// saved, because the Journal then has no entry to drop. Only the goroutine of
+// Run calls it, or Close after Run returned.
+func (n *Node) checkpoint() error {
+	lsn := n.machine.AppliedLSN()
+	if lsn <= n.saved {
+		return nil
+	}
+	if err := n.machine.Checkpoint(); err != nil {
+		return fmt.Errorf("make a checkpoint at LSN %d: %w", lsn, err)
+	}
+	if err := n.journal.Checkpointed(lsn); err != nil {
+		return fmt.Errorf("pass the checkpoint at LSN %d to the journal: %w", lsn, err)
+	}
+	n.saved = lsn
+	n.unsaved.Store(0)
+	return nil
+}
+
+// applyCommitted passes the committed entries after the state of the State
+// Machine to it, up to the last committed entry. Run must not run.
+func (n *Node) applyCommitted() error {
+	target := n.journal.CommittedLSN()
+	if n.machine.AppliedLSN() >= target {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := n.journal.Run(ctx, &untilApplied{applier: applier{n}, target: target, done: cancel})
+	if !errors.Is(err, context.Canceled) || n.machine.AppliedLSN() < target {
+		return fmt.Errorf("pass the committed entries up to LSN %d to the state machine before the checkpoint: %w", target, err)
+	}
+	return nil
+}
+
+// untilApplied is the applier of a node, which calls done when the Machine
+// has applied the entries up to target.
+type untilApplied struct {
+	applier
+	target logentry.LSN
+	done   func()
+}
+
+func (u *untilApplied) Apply(lsn logentry.LSN, data []byte) error {
+	err := u.applier.Apply(lsn, data)
+	if u.AppliedLSN() >= u.target {
+		u.done()
+	}
+	return err
+}
+
+// pending returns the sum of the sizes of the entries that the State Machine
+// applied after the last checkpoint that n made, or after Open.
+func (n *Node) pending() int64 { return n.unsaved.Load() }
+
+// Machine returns the State Machine of n, so that a check can read its
+// state. The caller must not apply entries to it or close it.
+func (n *Node) Machine() *statemachine.Machine { return n.machine }
+
+// Journal returns the Journal of n, so that a check can append entries. The
+// caller must not close it, or run it.
+func (n *Node) Journal() loglayer.Log { return n.journal }
+
+// storageStats returns the function that reads the numbers of the metrics of
+// the storage engine of the KV Store from tables.
+func storageStats(tables *kv.EngineStore) func() (metrics.Storage, error) {
+	return func() (metrics.Storage, error) {
+		st, err := tables.Stats()
+		if err != nil {
+			return metrics.Storage{}, err
+		}
+		steps := make([]metrics.StepBytes, len(st.StepBytes))
+		for i, b := range st.StepBytes {
+			steps[i] = metrics.StepBytes{Kind: kv.StepKindNames[i], Bytes: b}
+		}
+		return metrics.Storage{
+			WriteBufferBytes: st.WriteBufferBytes, WriteBufferRangeDeletions: st.WriteBufferRangeDeletions,
+			WriteStall: st.WriteStall, Level0Runs: st.Level0Runs, MergePendingBytes: st.MergePendingBytes,
+			ExtraSlices: st.ExtraSlices, ManifestBytes: st.ManifestBytes, StepBytes: steps,
+			PinnedMemoryBytes: st.PinnedMemoryBytes, PinnedDiskBytes: st.PinnedDiskBytes,
+			CacheBytes: st.CacheBytes, OpenFiles: st.OpenFiles,
+			DeletedDataFiles: st.DeletedDataFiles, DeletedDataOldestAge: st.DeletedDataOldestAge,
+			ValueGarbageBytes: st.ValueGarbageBytes, DataFiles: st.DataFiles, ValueFiles: st.ValueFiles,
+		}, nil
+	}
+}
+
+// makeDataDir makes the data directory dir and its missing parents, and
+// makes each new name durable. It fails when dir names a file that is not a
+// directory.
+func makeDataDir(fsys vfs.FS, dir string) error {
+	info, err := fsys.Stat(dir)
+	switch {
+	case err == nil && !info.IsDir():
+		return fmt.Errorf("the data directory %s (%s) is a file that is not a directory", dir, serverflags.DataDir.Name())
+	case err == nil:
+		return nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("read the data directory %s (%s): %w", dir, serverflags.DataDir.Name(), err)
+	}
+	parent := filepath.Dir(dir)
+	if parent != dir {
+		if err := makeDataDir(fsys, parent); err != nil {
+			return err
+		}
+	}
+	if err := fsys.Mkdir(dir); err != nil {
+		return fmt.Errorf("make the data directory %s (%s): %w", dir, serverflags.DataDir.Name(), err)
+	}
+	d, err := fsys.OpenDir(parent)
+	if err != nil {
+		return fmt.Errorf("open the directory %s to sync the new data directory %s: %w", parent, dir, err)
+	}
+	serr := d.Sync()
+	cerr := d.Close()
+	if serr != nil {
+		return fmt.Errorf("sync the directory %s after it got the data directory %s: %w", parent, dir, serr)
+	}
+	if cerr != nil {
+		return fmt.Errorf("close the directory %s after its sync: %w", parent, cerr)
+	}
+	return nil
+}

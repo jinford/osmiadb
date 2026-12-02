@@ -4,9 +4,11 @@
 // archcheck reads the table from the document, so the rule is written in one
 // place.
 //
-// A row of the table has a layer and the packages of the layer. A layer is a
-// number, or テスト. A package uses only the packages of a layer with a larger
-// number. A package under a package of the table, such as loglayer/wal,
+// A row of the table has a layer, the packages of the layer, and the
+// responsibility of the packages, which can be empty. A layer is a number, or
+// テスト. A package uses only the packages of a layer with a larger number. A
+// package of a responsibility does not use a package of another
+// responsibility. A package under a package of the table, such as loglayer/wal,
 // belongs to the layer of that package, and the packages under one package of
 // the table may use each other. Only test files use a package of the layer
 // テスト. Every package under internal/ belongs to a layer.
@@ -51,7 +53,7 @@ const testLayer = "テスト"
 // the header row of the table.
 const (
 	heading = "### ディレクトリ構成"
-	header  = "| 層 | パッケージ |"
+	header  = "| 層 | パッケージ | 責務 |"
 )
 
 // tags are the build tags of the builds that archcheck checks: the release
@@ -108,9 +110,12 @@ func run(doc string, w io.Writer) (int, error) {
 
 // Layer is the layer of a package. A larger Rank is a lower layer. Test is
 // true for the layer of the packages that only test files use.
+// Responsibility is the responsibility of the package, or empty when the
+// package belongs to none.
 type Layer struct {
-	Rank int
-	Test bool
+	Rank           int
+	Test           bool
+	Responsibility string
 }
 
 // codeSpan matches a code span of a cell.
@@ -136,12 +141,16 @@ func parseLayers(src []byte) (map[string]Layer, error) {
 		case table && strings.HasPrefix(line, "| ---"):
 		case table && strings.HasPrefix(line, "|"):
 			cells := strings.Split(strings.Trim(line, "|"), "|")
-			if len(cells) != 2 {
-				return nil, fmt.Errorf("the row %q has %d cells, want 2", line, len(cells))
+			if len(cells) != 3 {
+				return nil, fmt.Errorf("the row %q has %d cells, want 3", line, len(cells))
 			}
 			layer, err := parseLayer(strings.TrimSpace(cells[0]))
 			if err != nil {
 				return nil, err
+			}
+			layer.Responsibility = strings.TrimSpace(cells[2])
+			if layer.Test && layer.Responsibility != "" {
+				return nil, fmt.Errorf("the row %q gives a responsibility to the layer %s", line, testLayer)
 			}
 			names := codeSpan.FindAllStringSubmatch(cells[1], -1)
 			if len(names) == 0 {
@@ -241,6 +250,9 @@ func check(layers map[string]Layer, pkgs []Package) []string {
 				// A package that only test files use may use any layer.
 			case toLayer.Rank <= fromLayer.Rank:
 				findings = append(findings, fmt.Sprintf("internal/%s in layer %d imports internal/%s in layer %d; a package uses only the layers with a larger number", from, fromLayer.Rank, to, toLayer.Rank))
+			}
+			if fromLayer.Responsibility != "" && toLayer.Responsibility != "" && fromLayer.Responsibility != toLayer.Responsibility {
+				findings = append(findings, fmt.Sprintf("internal/%s of the %s imports internal/%s of the %s; a package does not use a package of another responsibility", from, fromLayer.Responsibility, to, toLayer.Responsibility))
 			}
 		}
 	}

@@ -24,8 +24,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // waitLimit is the longest time that a wait of this package waits. A Log
@@ -60,7 +60,7 @@ var errPastTarget = errors.New("the entry is after the target of the run")
 // RunTo decides only after Run returned, from whether sm reached target. It
 // returns an error when Run returned before that, with the error of Run in
 // the chain, and when Run returned another error than the one of its stop.
-func RunTo(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine, target statemachine.LSN) error {
+func RunTo(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine, target logentry.LSN) error {
 	if sm.AppliedLSN() >= target {
 		return nil
 	}
@@ -82,7 +82,7 @@ func RunTo(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine, target
 // target.
 type upTo struct {
 	sm     loglayer.StateMachine
-	target statemachine.LSN
+	target logentry.LSN
 	// stop ends the context of the run.
 	stop func()
 
@@ -90,17 +90,9 @@ type upTo struct {
 	reached bool
 }
 
-func (s *upTo) AppliedLSN() statemachine.LSN { return s.sm.AppliedLSN() }
+func (s *upTo) AppliedLSN() logentry.LSN { return s.sm.AppliedLSN() }
 
-func (s *upTo) Restore(snap statemachine.Snapshot) error {
-	if err := s.sm.Restore(snap); err != nil {
-		return err
-	}
-	s.check()
-	return nil
-}
-
-func (s *upTo) Apply(lsn statemachine.LSN, data []byte) error {
+func (s *upTo) Apply(lsn logentry.LSN, data []byte) error {
 	if lsn > s.target {
 		return errPastTarget
 	}
@@ -138,7 +130,7 @@ type Run struct {
 	mu      sync.Mutex
 	changed *sync.Cond
 	// applied is the LSN of the last entry that the State Machine has.
-	applied statemachine.LSN
+	applied logentry.LSN
 	// returned says that the call returned, with the error err.
 	returned bool
 	err      error
@@ -148,8 +140,8 @@ type Run struct {
 // call ends when ctx ends, at Stop, or when Run returns by itself. Stop or
 // Wait waits for its end.
 //
-// The Log Layer gets sm inside a State Machine that records each entry and
-// each snapshot that sm took. So WaitApplied does not read sm.
+// The Log Layer gets sm inside a State Machine that records each entry that
+// sm took. So WaitApplied does not read sm.
 func Start(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine) *Run {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &Run{cancel: cancel, applied: sm.AppliedLSN()}
@@ -171,17 +163,9 @@ type tracked struct {
 	run *Run
 }
 
-func (t tracked) AppliedLSN() statemachine.LSN { return t.sm.AppliedLSN() }
+func (t tracked) AppliedLSN() logentry.LSN { return t.sm.AppliedLSN() }
 
-func (t tracked) Restore(snap statemachine.Snapshot) error {
-	if err := t.sm.Restore(snap); err != nil {
-		return err
-	}
-	t.run.advance(snap.LSN)
-	return nil
-}
-
-func (t tracked) Apply(lsn statemachine.LSN, data []byte) error {
+func (t tracked) Apply(lsn logentry.LSN, data []byte) error {
 	if err := t.sm.Apply(lsn, data); err != nil {
 		return err
 	}
@@ -190,7 +174,7 @@ func (t tracked) Apply(lsn statemachine.LSN, data []byte) error {
 }
 
 // advance records that the State Machine has the entries up to lsn.
-func (r *Run) advance(lsn statemachine.LSN) {
+func (r *Run) advance(lsn logentry.LSN) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.applied = lsn
@@ -204,7 +188,7 @@ func (r *Run) advance(lsn statemachine.LSN) {
 // It returns an error with ErrStopped and the error of Run in its chain when
 // Run returned and the State Machine does not have the entries. It returns
 // an error when ctx ends first, or after 30 seconds.
-func (r *Run) WaitApplied(ctx context.Context, lsn statemachine.LSN) error {
+func (r *Run) WaitApplied(ctx context.Context, lsn logentry.LSN) error {
 	return r.wait(ctx, func() (bool, error) {
 		switch {
 		case r.applied >= lsn:

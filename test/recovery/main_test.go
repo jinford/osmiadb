@@ -1,21 +1,22 @@
 // Package recovery holds the tests of recovery on the WAL and the State
-// Machine together: a restart of the State Machine from its checkpoint, a
-// new State Machine from the snapshot that the WAL keeps, and a crash at
-// each boundary of a checkpoint. Each recovery must build the state digest of
+// Machine together: a restart of the State Machine from its checkpoint, and a
+// crash at each write and each sync of a node that makes checkpoints. Each
+// recovery must start every store at one LSN, and build the state digest of
 // a replay of every committed entry from the empty state.
 package recovery_test
 
 import (
 	"context"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -28,26 +29,26 @@ var t0 = time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
 // in it again after the delete.
 func entries(t testing.TB, n int) [][]byte {
 	t.Helper()
-	lengths := map[statemachine.StreamID]uint64{}
+	lengths := map[logentry.StreamID]uint64{}
 	var out [][]byte
 	for i := 1; i <= n; i++ {
 		key := []byte(fmt.Sprintf("k%d", i%7))
-		effects := []statemachine.Effect{statemachine.TablePut{Key: key, Value: fmt.Appendf(nil, "v%d", i)}}
+		mutations := []logentry.Mutation{logentry.TablePut{Key: key, Value: fmt.Appendf(nil, "v%d", i)}}
 		if i%3 == 0 {
-			effects = append(effects, statemachine.TableDelete{Key: []byte(fmt.Sprintf("k%d", (i+2)%7))})
+			mutations = append(mutations, logentry.TableDelete{Key: []byte(fmt.Sprintf("k%d", (i+2)%7))})
 		}
 		if i%5 == 0 {
-			effects = append(effects,
-				statemachine.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")},
-				statemachine.TablePut{Key: []byte("k3"), Value: fmt.Appendf(nil, "r%d", i)})
+			mutations = append(mutations,
+				logentry.TableDeleteRange{Lower: []byte("k2"), Upper: []byte("k5")},
+				logentry.TablePut{Key: []byte("k3"), Value: fmt.Appendf(nil, "r%d", i)})
 		}
 		if i%2 == 1 {
-			s := statemachine.StreamID(1 + i%3)
+			s := logentry.StreamID(1 + i%3)
 			events := [][]byte{fmt.Appendf(nil, "e%d.0", i), fmt.Appendf(nil, "e%d.1", i)}
-			effects = append(effects, statemachine.StreamAppend{Stream: s, Position: lengths[s], Events: events})
+			mutations = append(mutations, logentry.StreamAppend{Stream: s, Position: lengths[s], Events: events})
 			lengths[s] += uint64(len(events))
 		}
-		data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: t0.Add(time.Duration(i/2) * time.Millisecond), Effects: effects})
+		data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: t0.Add(time.Duration(i/2) * time.Millisecond), Mutations: mutations})
 		if err != nil {
 			t.Fatalf("EncodeEntry: %v", err)
 		}
@@ -71,51 +72,24 @@ func appendCommitted(t testing.TB, l loglayer.Log, entries ...[]byte) {
 	}
 }
 
-// restoring passes the calls of the Log Layer to its Machine, and records the
-// snapshots that the Machine restores.
-type restoring struct {
-	*statemachine.Machine
-
-	mu       sync.Mutex
-	restored []statemachine.LSN
-}
-
-func (s *restoring) Restore(snap statemachine.Snapshot) error {
-	if err := s.Machine.Restore(snap); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.restored = append(s.restored, snap.LSN)
-	return nil
-}
-
 // runTo runs l on m until m has the entries up to target, and no entry after
-// it. It returns the LSNs of the snapshots that m restored.
-func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target statemachine.LSN) []statemachine.LSN {
+// it.
+func runTo(t testing.TB, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) {
 	t.Helper()
-	restored, err := tryRunTo(t.Context(), l, m, target)
-	if err != nil {
+	if err := tryRunTo(t.Context(), l, m, target); err != nil {
 		t.Fatal(err)
 	}
-	return restored
 }
 
 // tryRunTo is runTo that returns its error.
-func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, target statemachine.LSN) ([]statemachine.LSN, error) {
-	s := &restoring{Machine: m}
-	if err := logtest.RunTo(ctx, l, s, target); err != nil {
-		return nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.restored, nil
+func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, target logentry.LSN) error {
+	return logtest.RunTo(ctx, l, m, target)
 }
 
 // openMachine opens the Machine in dir on disk.
 func openMachine(t testing.TB, disk vfs.FS, dir string) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(disk, dir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(disk, dir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open the state machine in %s: %v", dir, err)
 	}

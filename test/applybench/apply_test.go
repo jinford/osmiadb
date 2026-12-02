@@ -23,7 +23,9 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -42,11 +44,11 @@ func entries(b *testing.B, puts int) [][]byte {
 	value := make([]byte, 100)
 	encoded := make([][]byte, keys)
 	for i := range encoded {
-		e := statemachine.Entry{LeaderTime: leaderTime}
+		e := logentry.Entry{LeaderTime: leaderTime}
 		for p := range puts {
-			e.Effects = append(e.Effects, statemachine.TablePut{Key: fmt.Appendf(nil, "key %06d %02d", i, p), Value: value})
+			e.Mutations = append(e.Mutations, logentry.TablePut{Key: fmt.Appendf(nil, "key %06d %02d", i, p), Value: value})
 		}
-		data, err := statemachine.EncodeEntry(e)
+		data, err := logentry.EncodeEntry(e)
 		if err != nil {
 			b.Fatalf("EncodeEntry: %v", err)
 		}
@@ -59,7 +61,7 @@ func entries(b *testing.B, puts int) [][]byte {
 // closes the Machine at the end of the benchmark.
 func machine(b *testing.B) *statemachine.Machine {
 	b.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		b.Fatalf("Open: %v", err)
 	}
@@ -77,7 +79,7 @@ func apply(b *testing.B, m *statemachine.Machine, encoded [][]byte) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := m.Apply(statemachine.LSN(i+1), encoded[i%keys]); err != nil {
+		if err := m.Apply(logentry.LSN(i+1), encoded[i%keys]); err != nil {
 			b.Fatal(err)
 		}
 	}

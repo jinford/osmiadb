@@ -35,7 +35,7 @@
 //     Machine: it compares the two layers with a model of the committed
 //     entries.
 //   - CheckReplay checks that a replay of the committed entries builds the
-//     state of the run, from the empty state and from a snapshot.
+//     state of the run, from the empty state and from a checkpoint.
 //   - CheckLeaderTime checks TX-7 on the committed entries.
 //   - CheckStop checks EL-3 on a recorded stop. A stop after the storage
 //     engine of the test-only build found a violation of one of its
@@ -57,6 +57,7 @@ import (
 	"strconv"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
@@ -130,14 +131,14 @@ func NewSeed() Seed { return Seed(rand.Uint64()) }
 // Commit is one committed entry, as the Log Layer passed it to a State
 // Machine.
 type Commit struct {
-	LSN  statemachine.LSN
+	LSN  logentry.LSN
 	Data []byte
 }
 
 // State is a state of the State Machine, as its digest shows it.
 type State struct {
 	// LSN is the LSN of the last entry in the state.
-	LSN statemachine.LSN
+	LSN logentry.LSN
 	// Digest is the state digest.
 	Digest statemachine.Digest
 }
@@ -174,7 +175,7 @@ func newMachine() (*machine, error) {
 // keeps its two layers. The Table / State layer calls onBroken when it
 // breaks. onBroken can be nil.
 func openMachine(disk vfs.FS, dir string, onBroken func(err error)) (*machine, error) {
-	m, err := statemachine.Open(disk, dir, statemachine.Options{OnBroken: onBroken, Clock: clock.Real{}})
+	m, err := statemachine.Open(disk, dir, statemachine.Options{Tables: kv.Options{OnBroken: onBroken, Clock: clock.Real{}}})
 	if err != nil {
 		return nil, err
 	}

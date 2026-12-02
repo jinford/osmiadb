@@ -14,11 +14,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -61,7 +61,7 @@ var logLayers = []logLayer{{
 }}
 
 // walSegmentSize is the segment size of the WAL in the boundary tests. It is
-// small, so that the tests cross segments, and SaveSnapshot removes some.
+// small, so that the tests cross segments, and Checkpointed removes some.
 const walSegmentSize = 128
 
 // walDirs holds the directory of each WAL that openWAL opened.
@@ -101,7 +101,7 @@ func (ll logLayer) openLog(t *testing.T) loglayer.Log {
 
 func payload(i int) []byte { return fmt.Appendf(nil, "entry %d", i) }
 
-func mustAppend(t *testing.T, l loglayer.Log, data []byte) statemachine.LSN {
+func mustAppend(t *testing.T, l loglayer.Log, data []byte) logentry.LSN {
 	t.Helper()
 	lsn, err := l.Append(t.Context(), data)
 	if err != nil {
@@ -132,32 +132,22 @@ func payloads(from, to int) [][]byte {
 
 // event is one call of the Log Layer to the State Machine.
 type event struct {
-	restore bool
-	// lsn is the LSN of the entry, or of the snapshot.
-	lsn statemachine.LSN
-	// data is the data of the entry, or of the snapshot.
+	// lsn is the LSN of the entry.
+	lsn logentry.LSN
+	// data is the data of the entry.
 	data []byte
 }
 
-func (e event) String() string {
-	if e.restore {
-		return fmt.Sprintf("Restore(LSN %d, %q)", e.lsn, e.data)
-	}
-	return fmt.Sprintf("Apply(LSN %d, %q)", e.lsn, e.data)
-}
+func (e event) String() string { return fmt.Sprintf("Apply(LSN %d, %q)", e.lsn, e.data) }
 
-func applied(lsn statemachine.LSN, data []byte) event { return event{lsn: lsn, data: data} }
-
-func restored(lsn statemachine.LSN, data []byte) event {
-	return event{restore: true, lsn: lsn, data: data}
-}
+func applied(lsn logentry.LSN, data []byte) event { return event{lsn: lsn, data: data} }
 
 // appliedFrom returns the events of Apply for the entries from LSN first,
 // with the data of entries in order.
-func appliedFrom(first statemachine.LSN, entries [][]byte) []event {
+func appliedFrom(first logentry.LSN, entries [][]byte) []event {
 	var out []event
 	for i, data := range entries {
-		out = append(out, applied(first+statemachine.LSN(i), data))
+		out = append(out, applied(first+logentry.LSN(i), data))
 	}
 	return out
 }
@@ -170,10 +160,10 @@ type recorder struct {
 	log loglayer.Log
 	// failAt makes Apply of the entry at this LSN fail, once, when it is not
 	// 0.
-	failAt statemachine.LSN
+	failAt logentry.LSN
 
 	mu      sync.Mutex
-	applied statemachine.LSN
+	applied logentry.LSN
 	events  []event
 }
 
@@ -182,25 +172,17 @@ var errApply = errors.New("the recorder fails the entry on purpose")
 
 // newRecorder returns a recorder whose state has the entries up to LSN
 // applied.
-func newRecorder(t *testing.T, l loglayer.Log, applied statemachine.LSN) *recorder {
+func newRecorder(t *testing.T, l loglayer.Log, applied logentry.LSN) *recorder {
 	return &recorder{t: t, log: l, applied: applied}
 }
 
-func (r *recorder) AppliedLSN() statemachine.LSN {
+func (r *recorder) AppliedLSN() logentry.LSN {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.applied
 }
 
-func (r *recorder) Restore(s statemachine.Snapshot) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, restored(s.LSN, bytes.Clone(s.Data)))
-	r.applied = s.LSN
-	return nil
-}
-
-func (r *recorder) Apply(lsn statemachine.LSN, data []byte) error {
+func (r *recorder) Apply(lsn logentry.LSN, data []byte) error {
 	// The Log Layer holds no lock while it calls the State Machine, so this
 	// call does not wait.
 	committed := r.log.CommittedLSN()
@@ -255,7 +237,7 @@ func (ru run) stopCanceled(t *testing.T) {
 
 // wait waits until the state machine of the run has the entries up to LSN
 // lsn. It fails the test when Run returns before that, or after 30 seconds.
-func (ru run) wait(t *testing.T, lsn statemachine.LSN) {
+func (ru run) wait(t *testing.T, lsn logentry.LSN) {
 	t.Helper()
 	if err := ru.WaitApplied(t.Context(), lsn); err != nil {
 		t.Fatal(err)
@@ -270,7 +252,7 @@ func (r *recorder) checkEvents(t *testing.T, want []event) {
 		t.Fatalf("the state machine got %d calls, want %d:\ngot  %v\nwant %v", len(got), len(want), got, want)
 	}
 	for i := range want {
-		if got[i].restore != want[i].restore || got[i].lsn != want[i].lsn || !bytes.Equal(got[i].data, want[i].data) {
+		if got[i].lsn != want[i].lsn || !bytes.Equal(got[i].data, want[i].data) {
 			t.Fatalf("call %d of the state machine is %v, want %v:\ngot  %v\nwant %v", i, got[i], want[i], got, want)
 		}
 	}

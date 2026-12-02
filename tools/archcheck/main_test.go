@@ -12,9 +12,9 @@ func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }
 
 const doc = "# 内部アーキテクチャ\n\n### ディレクトリ構成\n\n" +
 	"* `internal/` の依存方向は、次の表のとおりとする。\n\n" +
-	"| 層 | パッケージ |\n| --- | --- |\n" +
-	"| 1 | `server` |\n| 2 | `loglayer`、`config` |\n| 3 | `statemachine` |\n| 4 | `vfs` |\n| テスト | `testworkers` |\n\n" +
-	"## 次の節\n\n| 層 | パッケージ |\n| --- | --- |\n| 1 | `other` |\n"
+	"| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n" +
+	"| 1 | `server` | |\n| 2 | `loglayer`、`config` | |\n| 3 | `statemachine` | |\n| 4 | `vfs` | |\n| テスト | `testworkers` | |\n\n" +
+	"## 次の節\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| 1 | `other` | |\n"
 
 func TestParseLayersReadsTheTableOfTheSection(t *testing.T) {
 	layers, err := parseLayers([]byte(doc))
@@ -37,13 +37,16 @@ func TestParseLayersReadsTheTableOfTheSection(t *testing.T) {
 
 func TestParseLayersRefusesABrokenTable(t *testing.T) {
 	cases := map[string]string{
-		"no table":       "### ディレクトリ構成\n\ntext\n",
-		"a bad layer":    "### ディレクトリ構成\n\n| 層 | パッケージ |\n| --- | --- |\n| top | `server` |\n",
-		"a layer 0":      "### ディレクトリ構成\n\n| 層 | パッケージ |\n| --- | --- |\n| 0 | `server` |\n",
-		"no package":     "### ディレクトリ構成\n\n| 層 | パッケージ |\n| --- | --- |\n| 1 | server |\n",
-		"two rows":       "### ディレクトリ構成\n\n| 層 | パッケージ |\n| --- | --- |\n| 1 | `server` |\n| 2 | `server` |\n",
-		"three cells":    "### ディレクトリ構成\n\n| 層 | パッケージ |\n| --- | --- |\n| 1 | `server` | x |\n",
-		"other sections": "### 別の節\n\n| 層 | パッケージ |\n| --- | --- |\n| 1 | `server` |\n",
+		"no table":                "### ディレクトリ構成\n\ntext\n",
+		"a bad layer":             "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| top | `server` | |\n",
+		"a layer 0":               "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| 0 | `server` | |\n",
+		"no package":              "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| 1 | server | |\n",
+		"two rows":                "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| 1 | `server` | |\n| 2 | `server` | |\n",
+		"two cells":               "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| 1 | `server` |\n",
+		"four cells":              "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| 1 | `server` | | x |\n",
+		"a responsibility of テスト": "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| テスト | `testworkers` | Journal |\n",
+		"the header without 責務":   "### ディレクトリ構成\n\n| 層 | パッケージ |\n| --- | --- |\n| 1 | `server` |\n",
+		"other sections":          "### 別の節\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n| 1 | `server` | |\n",
 	}
 	for name, src := range cases {
 		if layers, err := parseLayers([]byte(src)); err == nil {
@@ -61,8 +64,48 @@ func TestTheDesignDocumentHasTheTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layers["statemachine"].Rank <= layers["loglayer"].Rank {
-		t.Errorf("the table puts statemachine in layer %d, and loglayer in layer %d; statemachine must be lower", layers["statemachine"].Rank, layers["loglayer"].Rank)
+	if layers["logentry"].Responsibility != "" {
+		t.Errorf("the table gives logentry the responsibility %s; it belongs to none", layers["logentry"].Responsibility)
+	}
+	// The Journal and Storage do not import each other, in either direction,
+	// and both use logentry.
+	pkgs := []Package{
+		{ImportPath: prefix + "loglayer", Imports: []string{prefix + "statemachine", prefix + "logentry"}},
+		{ImportPath: prefix + "loglayer/wal", Imports: []string{prefix + "storage/kv"}},
+		{ImportPath: prefix + "statemachine", Imports: []string{prefix + "loglayer", prefix + "logentry"}},
+		{ImportPath: prefix + "storage/kv", Imports: []string{prefix + "loglayer/wal"}},
+	}
+	want := []string{
+		"internal/loglayer of the Journal imports internal/statemachine of the Storage; a package does not use a package of another responsibility",
+		"internal/loglayer/wal of the Journal imports internal/storage/kv of the Storage; a package does not use a package of another responsibility",
+		"internal/statemachine in layer 6 imports internal/loglayer in layer 5; a package uses only the layers with a larger number",
+		"internal/statemachine of the Storage imports internal/loglayer of the Journal; a package does not use a package of another responsibility",
+		"internal/storage/kv in layer 7 imports internal/loglayer/wal in layer 5; a package uses only the layers with a larger number",
+		"internal/storage/kv of the Storage imports internal/loglayer/wal of the Journal; a package does not use a package of another responsibility",
+	}
+	if got := check(layers, pkgs); !slices.Equal(got, want) {
+		t.Errorf("check =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestCheckReportsAnImportBetweenTwoResponsibilities(t *testing.T) {
+	src := "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n" +
+		"| 1 | `node` | |\n| 2 | `journal` | Journal |\n| 3 | `apply`、`apply2` | Storage |\n| 4 | `kv` | Storage |\n| 5 | `entry` | |\n"
+	layers, err := parseLayers([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs := []Package{
+		{ImportPath: prefix + "node", Imports: []string{prefix + "journal", prefix + "apply", prefix + "kv"}},
+		{ImportPath: prefix + "journal", Imports: []string{prefix + "apply", prefix + "entry"}},
+		{ImportPath: prefix + "apply", Imports: []string{prefix + "kv", prefix + "entry"}},
+		{ImportPath: prefix + "kv", Imports: []string{prefix + "entry"}},
+	}
+	want := []string{
+		"internal/journal of the Journal imports internal/apply of the Storage; a package does not use a package of another responsibility",
+	}
+	if got := check(layers, pkgs); !slices.Equal(got, want) {
+		t.Errorf("check =\n%q\nwant\n%q", got, want)
 	}
 }
 
