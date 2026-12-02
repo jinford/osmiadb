@@ -480,18 +480,37 @@ func TestCreateTempMakesNamesThatTheOpenRemoves(t *testing.T) {
 	mem := vfs.NewMem()
 	d := mustOpen(t, mem)
 	var names []string
-	for range 3 {
-		w, err := d.CreateTemp()
-		if err != nil {
-			t.Fatal(err)
+	for i := range 4 {
+		var name string
+		if i%2 == 0 {
+			w, err := d.CreateTemp()
+			if err != nil {
+				t.Fatal(err)
+			}
+			name = w.Name()
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			// A name of TempPath is a name that CreateTemp does not make,
+			// and the caller makes the file.
+			p, err := d.TempPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			name = p
+			f, err := mem.Create(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if filepath.Dir(w.Name()) != "kv" || !strings.HasSuffix(w.Name(), TempSuffix) || slices.Contains(names, w.Name()) {
-			t.Errorf("CreateTemp made %s, after %v", w.Name(), names)
+		if filepath.Dir(name) != "kv" || !strings.HasSuffix(name, TempSuffix) || slices.Contains(names, name) {
+			t.Errorf("the temporary name %d is %s, after %v", i, name, names)
 		}
-		names = append(names, w.Name())
-		if err := w.Close(); err != nil {
-			t.Fatal(err)
-		}
+		names = append(names, name)
 	}
 	mustClose(t, d)
 	d = mustOpen(t, mem)

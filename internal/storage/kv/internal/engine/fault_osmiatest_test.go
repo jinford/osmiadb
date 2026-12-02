@@ -149,6 +149,10 @@ func checkBroken(t *testing.T, e *Engine, d *faultDisk, b *breaks, first error, 
 // engine that opens on the disk afterwards holds the state before the flush
 // or after it, whole.
 func TestAFailureAtEachPlaceOfAFlushBreaksTheEngine(t *testing.T) {
+	// The check of the value references after each step reads the data
+	// files. The flush itself reads none, so the test turns the check off.
+	noRefCheck = true
+	t.Cleanup(func() { noRefCheck = false })
 	for _, class := range []vfs.Class{vfs.ClassWrite, vfs.ClassSync, vfs.ClassRead} {
 		// The run with no failure counts the operations of the class.
 		d := newFaultDisk(vfs.NewMem(), class, 0)

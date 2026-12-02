@@ -11,3 +11,8 @@ func (e *Engine) checkStep(_, _ *manifest.State) error { return nil }
 // checkRuns does nothing in the release build. In the test-only build, it
 // checks the rules of the runs after each step.
 func (e *Engine) checkRuns(bool) error { return nil }
+
+// checkRefs does nothing in the release build. In the test-only build, it
+// checks after each step that each first value reference names a value that
+// the state holds.
+func (e *Engine) checkRefs() error { return nil }
