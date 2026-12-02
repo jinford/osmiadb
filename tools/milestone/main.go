@@ -297,7 +297,7 @@ var steps = [][]step{
 			"TestCheckTransactionsReportsASuccessWhoseMarkerIsNotCommitted", // TX-1
 			"TestCheckTransactionsReportsAFailureWhoseMarkerIsCommitted",    // TX-2
 			"TestCheckTransactionsReportsAnEntryWithAPartOfItsBatch",        // TX-2
-			"TestCheckDroppedTablesReportsAKeyOfADroppedTable",              // TX-2
+			"TestCheckRemovedKeysReportsAKeyOfADroppedTable",                // TX-2
 			"TestCheckSerialReportsACommittedBatchWithAnotherResult",        // TX-3
 			"TestCheckSerialStateReportsARowThatTheSerialRunDoesNotWrite",   // TX-3
 			"TestCheckTransactionsReportsAReadThatMissesAnEarlierSuccess",   // TX-4
