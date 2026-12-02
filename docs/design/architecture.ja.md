@@ -470,7 +470,7 @@ osmiadb/
 ├── internal/
 │   ├── gen/                        # buf 生成コード（internalv1 / defsv1）
 │   ├── vfs/                        # VFS 抽象（OS / Mem / Fault / Recording）＋ Statfs / Flock
-│   ├── clock/                      # Clock 抽象（単調 LeaderClock / VirtualClock / 注入時計）
+│   ├── clock/                      # Clock 抽象（VirtualClock / 注入時計）
 │   ├── testctl/                    # //go:build osmiatest の制御ソケット・場面カウンタ・欠陥スイッチ
 │   ├── dberr/                      # AIP-193 reason・metadata・上限・秘密非混入ガード
 │   ├── logging/                    # slog JSON ラッパー（event 定数制約・監査ログ）
@@ -482,8 +482,10 @@ osmiadb/
 │   ├── loglayer/                   # Journal インターフェース ＋ wal / mem / raft
 │   ├── storage/                    # kv（自作のストレージエンジン）/ stream / checkpoint（checkpoint.meta）
 │   ├── logentry/                   # LSN・エントリ・mutation とその符号化（どの責務にも属さない）
+│   ├── commitrequest/              # commit request とその答え（どの責務にも属さない）
 │   ├── statemachine/               # 決定論的ステートマシン（os / net / rand / 時刻の取得を禁止）
-│   ├── engine/                     # tx / commithistory / scheduler / jobs / auth
+│   ├── queryprocessor/             # Query Processor（一括トランザクション・Query・txn）
+│   ├── adjudicator/                # Adjudicator（競合の検証・conflict history・mark・リーダーの時計）
 │   ├── backup/                     # BackupStore（S3/R2 + file://）・WAL アーカイブ・PITR 復元
 │   ├── server/                     # 単一ポート HTTP/gRPC/Connect 多重化・TestService
 │   ├── cli/                        # サブコマンド群
@@ -503,18 +505,23 @@ osmiadb/
   * 表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。
   * 責務の列が空でないパッケージは、責務の列が別の値のパッケージを使わない。層の番号の向きにかかわらない。Journal と Storage は、互いを知らずに、エントリだけを受け渡すからである（[責務と、その境界](#責務とその境界)）。
   * `logentry` は、`LSN`、エントリ、mutation、その符号化を定める。どの責務にも属さない。Adjudicator がエントリを作り、Journal がそのバイト列を保ち、Storage がそれを適用するので、3 つが同じ定義を使うためである。
-  * `statemachine` は、`sql`、`engine` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。
+  * `commitrequest` は、commit request とその答えを定める。どの責務にも属さない。Query Processor が commit request を作り、Adjudicator がそれを決めるので、2 つが同じ定義を使うためである。
+  * `adjudicator` は、`sql` より下の層に置く。commit request の範囲を不透明なバイト列として比べ、mark を埋めるだけで、SQL もカタログも知らないからである。
+  * `statemachine` は、`sql`、`queryprocessor` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。
   * `gen` は、`testport` より下の層に置く。`testport` は、口が受け付ける名前の一覧を、生成したコードから読む（[テスト専用のビルド](../roadmap.ja.md#テスト専用のビルド)）。生成したコードは、`internal/` の他のパッケージを使わない。
   * 番号が 8 以上の層のパッケージは、どの層からも使える。
 
 | 層 | パッケージ | 責務 |
 | --- | --- | --- |
 | 1 | `server`、`cli` | |
-| 2 | `engine`、`backup`、`config`、`halt` | |
+| 2 | `queryprocessor` | Query Processor |
+| 2 | `backup`、`config`、`halt` | |
 | 3 | `sql`、`cron` | |
+| 4 | `adjudicator` | Adjudicator |
 | 4 | `loglayer` | Journal |
 | 5 | `statemachine` | Storage |
 | 6 | `storage` | Storage |
+| 6 | `commitrequest` | |
 | 7 | `types`、`logentry` | |
 | 8 | `dberr`、`logging`、`metrics` | |
 | 9 | `clock` | |

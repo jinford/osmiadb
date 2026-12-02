@@ -6,11 +6,12 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // maxHistoryBytes is the budget of the history, for the whole instance: the
-// bytes of the write ranges of its entries, counted as Range.size counts
+// bytes of the write ranges of its entries, counted as rangeSize counts
 // them.
 const maxHistoryBytes = 128 << 20
 
@@ -66,28 +67,48 @@ func (h *history) add(lsn logentry.LSN, writes *rangeSet) {
 
 // check returns the reason of the abort of a request that read reads on the
 // state at snapshot, and false when the request does not abort.
-func (h *history) check(snapshot logentry.LSN, reads *rangeSet) (Reason, bool) {
+func (h *history) check(snapshot logentry.LSN, reads *rangeSet) (commitrequest.Reason, bool) {
 	if snapshot < h.floor {
-		return BeforeFloor, true
+		return commitrequest.BeforeFloor, true
 	}
 	if snapshot < h.limited {
-		return HistoryLimit, true
+		return commitrequest.HistoryLimit, true
 	}
 	i, _ := slices.BinarySearchFunc(h.entries, snapshot+1, func(e historyEntry, lsn logentry.LSN) int {
 		return cmp.Compare(e.lsn, lsn)
 	})
 	for _, e := range h.entries[i:] {
 		if reads.overlaps(e.writes) {
-			return Conflict, true
+			return commitrequest.Conflict, true
 		}
 	}
 	return 0, false
 }
 
+// point reports whether r is the range of the key Lower alone.
+func point(r commitrequest.Range) bool {
+	n := len(r.Lower)
+	return len(r.Upper) == n+1 && r.Upper[n] == 0 && bytes.Equal(r.Upper[:n], r.Lower)
+}
+
+// empty reports whether r holds no key.
+func empty(r commitrequest.Range) bool {
+	return r.Upper != nil && bytes.Compare(r.Lower, r.Upper) >= 0
+}
+
+// rangeSize returns the bytes that r counts in the history: the bytes of the
+// key of a point, and the bytes of both ends of another range.
+func rangeSize(r commitrequest.Range) int64 {
+	if point(r) {
+		return int64(len(r.Lower))
+	}
+	return int64(len(r.Lower) + len(r.Upper))
+}
+
 // rangeSet holds ranges in the order of their first keys, so that a check
 // finds the ranges that overlap a range with a binary search.
 type rangeSet struct {
-	ranges []Range
+	ranges []commitrequest.Range
 	// reach holds, for each i, the largest Upper of ranges[:i+1], and nil
 	// when one of them has no Upper. A range that starts before the end of
 	// ranges[i] overlaps one of ranges[:i+1] when it ends after reach[i].
@@ -98,16 +119,16 @@ type rangeSet struct {
 
 // newRangeSet returns the set of ranges. It leaves out the ranges that hold
 // no key. It does not change ranges.
-func newRangeSet(ranges []Range) *rangeSet {
-	sorted := make([]Range, 0, len(ranges))
+func newRangeSet(ranges []commitrequest.Range) *rangeSet {
+	sorted := make([]commitrequest.Range, 0, len(ranges))
 	var size int64
 	for _, r := range ranges {
-		if !r.empty() {
+		if !empty(r) {
 			sorted = append(sorted, r)
-			size += r.size()
+			size += rangeSize(r)
 		}
 	}
-	slices.SortFunc(sorted, func(a, b Range) int { return bytes.Compare(a.Lower, b.Lower) })
+	slices.SortFunc(sorted, func(a, b commitrequest.Range) int { return bytes.Compare(a.Lower, b.Lower) })
 	reach := make([][]byte, len(sorted))
 	var last []byte
 	for i, r := range sorted {
@@ -133,7 +154,7 @@ func (s *rangeSet) overlaps(o *rangeSet) bool {
 }
 
 // holds reports whether r overlaps a range of s.
-func (s *rangeSet) holds(r Range) bool {
+func (s *rangeSet) holds(r commitrequest.Range) bool {
 	// i is the number of the ranges that start before the end of r.
 	i := len(s.ranges)
 	if r.Upper != nil {

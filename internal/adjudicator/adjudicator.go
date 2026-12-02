@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/logentry"
@@ -81,7 +82,7 @@ type Config struct {
 type Adjudicator struct {
 	journal Journal
 	closed  error
-	clock   *clock.Leader
+	clock   *LeaderClock
 	metrics Metrics
 
 	// serial holds one token. A commit holds it while it decides its
@@ -113,7 +114,7 @@ func Start(c Config) *Adjudicator {
 	a := &Adjudicator{
 		journal:  c.Journal,
 		closed:   c.Closed,
-		clock:    clock.NewLeader(c.Clock, c.LeaderTime),
+		clock:    NewLeaderClock(c.Clock, c.LeaderTime),
 		metrics:  c.Metrics,
 		serial:   make(chan struct{}, 1),
 		appended: c.Floor,
@@ -127,6 +128,15 @@ func Start(c Config) *Adjudicator {
 	}
 	a.metrics.TxHistorySize(0)
 	return a
+}
+
+// checkMark returns an error when the Adjudicator cannot fill the mark m.
+func checkMark(m commitrequest.Mark) error {
+	switch m.Value {
+	case commitrequest.HighestObjectID:
+		return nil
+	}
+	return fmt.Errorf("a mark has the value %d, which has no meaning", m.Value)
 }
 
 // noMetrics records nothing.
@@ -162,18 +172,18 @@ func (a *Adjudicator) unlock() { <-a.serial }
 //
 // When the answer is Committed with an LSN, ctx stays among the contexts
 // that StopWaiting returns until the caller calls Release with the LSN.
-func (a *Adjudicator) Commit(ctx context.Context, req Request) (Answer, error) {
+func (a *Adjudicator) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
 	p, err := prepare(req)
 	if err != nil {
-		return Answer{}, err
+		return commitrequest.Answer{}, err
 	}
 	if err := a.lock(ctx); err != nil {
-		return Answer{}, err
+		return commitrequest.Answer{}, err
 	}
 	ans, err := a.decide(ctx, p)
 	a.unlock()
 	if err != nil {
-		return Answer{}, err
+		return commitrequest.Answer{}, err
 	}
 	return a.await(ctx, ans), nil
 }
@@ -205,16 +215,16 @@ func (r *Alone) LSN() logentry.LSN { return r.lsn }
 // Commit decides the request req of the run alone, and ends the run before
 // it waits for the Journal. Its answers and errors are those of
 // Adjudicator.Commit.
-func (r *Alone) Commit(ctx context.Context, req Request) (Answer, error) {
+func (r *Alone) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
 	p, err := prepare(req)
 	if err != nil {
 		r.End()
-		return Answer{}, err
+		return commitrequest.Answer{}, err
 	}
 	ans, err := r.a.decide(ctx, p)
 	r.End()
 	if err != nil {
-		return Answer{}, err
+		return commitrequest.Answer{}, err
 	}
 	return r.a.await(ctx, ans), nil
 }
@@ -230,16 +240,16 @@ func (r *Alone) End() {
 // prepared is a request with its ranges in sets, which a commit makes
 // before it takes the token of serial.
 type prepared struct {
-	req    Request
+	req    commitrequest.Request
 	reads  *rangeSet
 	writes *rangeSet
 }
 
 // prepare returns req with its ranges in sets. It fails when a mark of req
 // cannot be filled.
-func prepare(req Request) (prepared, error) {
+func prepare(req commitrequest.Request) (prepared, error) {
 	for _, m := range req.Marks {
-		if err := m.check(); err != nil {
+		if err := checkMark(m); err != nil {
 			return prepared{}, err
 		}
 	}
@@ -257,32 +267,32 @@ func prepare(req Request) (prepared, error) {
 // snapshot wrote, or when such an entry wrote into a range that it read. The
 // check comes before the check of the catalog, because a request that
 // aborts reads again. A request with no write gets the check only.
-func (a *Adjudicator) decide(ctx context.Context, p prepared) (Answer, error) {
+func (a *Adjudicator) decide(ctx context.Context, p prepared) (commitrequest.Answer, error) {
 	if reason, ok := a.history.check(p.req.Snapshot, p.reads); ok {
-		return Answer{Kind: Aborted, Reason: reason, LSN: a.appended}, nil
+		return commitrequest.Answer{Kind: commitrequest.Aborted, Reason: reason, LSN: a.appended}, nil
 	}
 	if p.req.NoWrite() {
-		return Answer{Kind: Committed}, nil
+		return commitrequest.Answer{Kind: commitrequest.Committed}, nil
 	}
 	if p.req.Catalog < a.catalog {
-		return Answer{Kind: BuildAgain, Catalog: a.catalog}, nil
+		return commitrequest.Answer{Kind: commitrequest.BuildAgain, Catalog: a.catalog}, nil
 	}
 	lsn, err := a.append(ctx, a.fill(p.req))
 	if err != nil {
-		return Answer{}, err
+		return commitrequest.Answer{}, err
 	}
 	a.history.add(lsn, p.writes)
 	if p.req.ChangesCatalog {
 		a.catalog = lsn
 	}
 	a.metrics.TxHistorySize(a.history.size)
-	return Answer{Kind: Committed, LSN: lsn}, nil
+	return commitrequest.Answer{Kind: commitrequest.Committed, LSN: lsn}, nil
 }
 
 // fill returns the mutations of the entry of req: its mutations, and then
 // the write of each of its marks. The caller holds the token of serial, so
 // the values of the marks follow the order of the LSNs.
-func (a *Adjudicator) fill(req Request) []logentry.Mutation {
+func (a *Adjudicator) fill(req commitrequest.Request) []logentry.Mutation {
 	if len(req.Marks) == 0 {
 		return req.Mutations
 	}
@@ -291,7 +301,7 @@ func (a *Adjudicator) fill(req Request) []logentry.Mutation {
 	for _, m := range req.Marks {
 		var v uint64
 		switch m.Value {
-		case HighestObjectID:
+		case commitrequest.HighestObjectID:
 			v = a.ids.last()
 		}
 		value := binary.AppendUvarint(append([]byte(nil), m.Prefix...), v)
@@ -331,8 +341,8 @@ func (a *Adjudicator) append(ctx context.Context, mutations []logentry.Mutation)
 // with COMMIT_RESULT_UNKNOWN when the Journal cannot tell whether the entry
 // is committed, and when StopWaiting ends the wait first. It answers Unknown
 // with the error of ctx when ctx ends first.
-func (a *Adjudicator) await(ctx context.Context, ans Answer) Answer {
-	if ans.Kind != Committed || ans.LSN == 0 {
+func (a *Adjudicator) await(ctx context.Context, ans commitrequest.Answer) commitrequest.Answer {
+	if ans.Kind != commitrequest.Committed || ans.LSN == 0 {
 		return ans
 	}
 	wctx, stop := a.waits.until(ctx)
@@ -344,11 +354,11 @@ func (a *Adjudicator) await(ctx context.Context, ans Answer) Answer {
 	a.waits.done(ans.LSN)
 	switch {
 	case ctx.Err() != nil:
-		return Answer{Kind: Unknown, Err: ctx.Err()}
+		return commitrequest.Answer{Kind: commitrequest.Unknown, Err: ctx.Err()}
 	case a.waits.passed():
-		return Answer{Kind: Unknown, Err: dberr.New(reasons.CommitResultUnknown, "the server stopped waiting for the log layer to confirm the commit of the entry of the transaction, because the wait for the transactions in progress reached its limit while the server stops; the transaction may have committed or not")}
+		return commitrequest.Answer{Kind: commitrequest.Unknown, Err: dberr.New(reasons.CommitResultUnknown, "the server stopped waiting for the log layer to confirm the commit of the entry of the transaction, because the wait for the transactions in progress reached its limit while the server stops; the transaction may have committed or not")}
 	}
-	return Answer{Kind: Unknown, Err: dberr.New(reasons.CommitResultUnknown, "the log layer did not confirm the commit of the entry of the transaction, so the transaction may have committed or not")}
+	return commitrequest.Answer{Kind: commitrequest.Unknown, Err: dberr.New(reasons.CommitResultUnknown, "the log layer did not confirm the commit of the entry of the transaction, so the transaction may have committed or not")}
 }
 
 // Release records that the caller of the commit of the entry at lsn, which

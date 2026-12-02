@@ -2,8 +2,9 @@
 // not go back (TX-7): not when the clock of the operating system goes back,
 // and not across a restart. The node in the test is the WAL Log Layer and
 // the State Machine on one disk in memory. The test stands in for the
-// leader: it reads the leader time of each entry from a clock.Leader on a
-// clock that it sets, and appends the entry to the Log Layer.
+// leader: it reads the leader time of each entry from an
+// adjudicator.LeaderClock on a clock that it sets, and appends the entry to
+// the Log Layer.
 package leadertime_test
 
 import (
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/adjudicator"
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
@@ -121,7 +123,7 @@ type node struct {
 	log    *wal.Log
 	sm     *machine
 	run    *logtest.Run
-	leader *clock.Leader
+	leader *adjudicator.LeaderClock
 	closed bool
 }
 
@@ -151,7 +153,7 @@ func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 		}
 	})
 	n.waitApplied(t, l.CommittedLSN())
-	n.leader = clock.NewLeader(base, n.sm.leaderTime())
+	n.leader = adjudicator.NewLeaderClock(base, n.sm.leaderTime())
 	return n
 }
 

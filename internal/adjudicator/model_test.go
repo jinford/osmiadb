@@ -10,8 +10,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/logentry"
 )
+
+// The types and the values of the commit requests, under shorter names for
+// the tests.
+type (
+	Request = commitrequest.Request
+	Answer  = commitrequest.Answer
+	Range   = commitrequest.Range
+	Mark    = commitrequest.Mark
+)
+
+const (
+	Committed       = commitrequest.Committed
+	Aborted         = commitrequest.Aborted
+	BuildAgain      = commitrequest.BuildAgain
+	Unknown         = commitrequest.Unknown
+	Conflict        = commitrequest.Conflict
+	HistoryLimit    = commitrequest.HistoryLimit
+	BeforeFloor     = commitrequest.BeforeFloor
+	HighestObjectID = commitrequest.HighestObjectID
+)
+
+// Point is commitrequest.Point.
+var Point = commitrequest.Point
 
 // t0 is the time of the clock of the tests.
 var t0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -133,7 +157,7 @@ type modelEntry struct {
 // overlap reports whether the ranges a and b hold a key in common. It does
 // not sort or index: it compares the ends of the two ranges.
 func overlap(a, b Range) bool {
-	if a.empty() || b.empty() {
+	if empty(a) || empty(b) {
 		return false
 	}
 	return (b.Upper == nil || bytes.Compare(a.Lower, b.Upper) < 0) && (a.Upper == nil || bytes.Compare(b.Lower, a.Upper) < 0)
@@ -299,7 +323,7 @@ func (m *model) decide(req Request) (Answer, []logentry.Mutation) {
 	m.log = append(m.log, modelEntry{lsn: lsn, writes: req.Writes})
 	var size int64
 	for _, w := range req.Writes {
-		if !w.empty() {
+		if !empty(w) {
 			size += rangeBytes(w)
 		}
 	}

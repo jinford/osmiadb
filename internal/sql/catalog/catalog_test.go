@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math"
 	"testing"
 
@@ -183,5 +184,24 @@ func TestTheIDCounterDecodesToWhatWasEncoded(t *testing.T) {
 	}
 	if got, err := DecodeIDCounter([]byte{0xff}); err == nil {
 		t.Errorf("DecodeIDCounter of bytes of no message = %d, want an error", got)
+	}
+}
+
+// The value of the counter that a writer builds from IDCounterPrefix and the
+// varint of the highest ID is the value of EncodeIDCounter, for each ID of 1
+// or more, and decodes to the ID.
+func TestTheIDCounterPrefixAndTheVarintOfAnIDAreItsValue(t *testing.T) {
+	for _, highest := range []ObjectID{PublicID, 0x7f, 0x80, 0x1234, 1 << 63, math.MaxUint64} {
+		value := binary.AppendUvarint(IDCounterPrefix(), uint64(highest))
+		want, err := EncodeIDCounter(highest)
+		if err != nil {
+			t.Fatalf("EncodeIDCounter(%d): %v", highest, err)
+		}
+		if !bytes.Equal(value, want) {
+			t.Errorf("the value of %d from the prefix is %x, want %x", highest, value, want)
+		}
+		if got, err := DecodeIDCounter(value); err != nil || got != highest {
+			t.Errorf("DecodeIDCounter of the value of %d from the prefix = %d, %v", highest, got, err)
+		}
 	}
 }
