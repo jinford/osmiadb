@@ -25,8 +25,9 @@
 //     and TX-4, on the history of the requests to a server. It also checks
 //     the writes of each committed batch against its statements, which run
 //     on the state before its entry (TX-3), the rows that each committed
-//     entry writes (TX-5), and the rows that a batch or a Query with a
-//     tenant ID reads and writes (TN-1).
+//     entry writes (TX-5), the rows that a batch or a Query with a tenant ID
+//     reads and writes (TN-1), and the rows that a read returns after a
+//     PURGE TENANT (TN-2).
 //   - CheckSerial and CheckSerialState check TX-3 on a serial run: the
 //     batches of a run on a server, sent again one at a time, in the commit
 //     order, to a new server.

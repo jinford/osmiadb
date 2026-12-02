@@ -332,7 +332,7 @@ func TestCheckTransactionsReportsARowOfAPurgedTenant(t *testing.T) {
 	ops, commits, _, _ := tenantScript(t)
 	purgeAt := commits[commitOf(t, commits, markerPurgeA)].LSN
 	wroteAt := commits[commitOf(t, commits, markerTruncateInA)].LSN
-	words := fmt.Sprintf("statement 0 of operation %d reads a row of the table tn0 of the tenant %s that a batch committed at LSN %d wrote, and the read follows the PURGE TENANT of operation %d, committed at LSN %d", opQueryAfterPurge, tenantA, wroteAt, opPurgeA, purgeAt)
+	words := fmt.Sprintf("statement 0 of operation %d reads 1 rows of purged tenants of the table tn0 after their purges, such as a row of the tenant %s that a batch committed at LSN %d wrote, before the PURGE TENANT of operation %d, committed at LSN %d", opQueryAfterPurge, tenantA, wroteAt, opPurgeA, purgeAt)
 	t.Run("a read after the success of the purge", func(t *testing.T) {
 		edited := slices.Clone(ops)
 		edited[opQueryAfterPurge] = withRow(edited[opQueryAfterPurge], 0, rowOfA5())

@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -369,13 +370,26 @@ func (p *planner) all() []string { return slices.Concat(p.tables, p.dropped, p.t
 // hotKey returns a hot key.
 func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.IntN(p.hot))) }
 
-// writer returns the value of the column w that the next batch writes.
+// writer returns the value of the column w that the next batch writes:
+// "m" and the marker of the batch, which writerMarker reads back.
 func (p *planner) writer() Value {
 	m := p.markers + 1
 	if m%longWriterEvery != 0 {
 		return StringValue(fmt.Sprintf("m%d", m))
 	}
 	return StringValue(fmt.Sprintf("m%d.%s", m, strings.Repeat("w", longWriterBytes)))
+}
+
+// writerMarker returns the marker of the batch that wrote the value w of the
+// column w, which writer returned. ok is false for another value.
+func writerMarker(w string) (int64, bool) {
+	text, ok := strings.CutPrefix(w, "m")
+	if !ok {
+		return 0, false
+	}
+	text, _, _ = strings.Cut(text, ".")
+	m, err := strconv.ParseInt(text, 10, 64)
+	return m, err == nil
 }
 
 // The batches of each longWriterEvery markers write a column w of

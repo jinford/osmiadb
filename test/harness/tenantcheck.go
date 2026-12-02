@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
@@ -257,6 +255,7 @@ func (c *txChecker) checkPurgedReads() {
 			if tenantPos < 0 || writerPos < 0 {
 				continue
 			}
+			var purged []string
 			for _, row := range res.Rows {
 				tn := valueTenant(row[tenantPos])
 				wrote, ok := c.writerCommit(row[writerPos])
@@ -265,10 +264,13 @@ func (c *txChecker) checkPurgedReads() {
 				}
 				for _, p := range follows {
 					if p.tenant == tn && wrote < p.lsn {
-						c.add("TN-2", "statement %d of operation %d reads a row of the table %s of the tenant %s that a batch committed at LSN %d wrote, and the read follows the PURGE TENANT of operation %d, committed at LSN %d", j, op.ID, name, tn, wrote, c.ops[p.op].ID, p.lsn)
+						purged = append(purged, fmt.Sprintf("a row of the tenant %s that a batch committed at LSN %d wrote, before the PURGE TENANT of operation %d, committed at LSN %d", tn, wrote, c.ops[p.op].ID, p.lsn))
 						break
 					}
 				}
+			}
+			if len(purged) > 0 {
+				c.add("TN-2", "statement %d of operation %d reads %d rows of purged tenants of the table %s after their purges, such as %s", j, op.ID, len(purged), name, purged[0])
 			}
 		}
 	}
@@ -285,13 +287,8 @@ func (c *txChecker) writerCommit(w Value) (logentry.LSN, bool) {
 	if w.String == nil {
 		return 0, false
 	}
-	text, ok := strings.CutPrefix(*w.String, "m")
+	m, ok := writerMarker(*w.String)
 	if !ok {
-		return 0, false
-	}
-	text, _, _ = strings.Cut(text, ".")
-	m, err := strconv.ParseInt(text, 10, 64)
-	if err != nil {
 		return 0, false
 	}
 	i, ok := c.byMarker[m]
