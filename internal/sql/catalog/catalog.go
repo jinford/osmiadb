@@ -14,7 +14,7 @@
 // entries, and of the counters of a table begin with the ID of the table, so
 // each of these kinds holds the keys of one table in one range.
 //
-// The package internal/types/keyspace builds and reads the keys. Its code is
+// The package internal/keyspace builds and reads the keys. Its code is
 // generated from the definition file of the kinds of keys.
 package catalog
 
@@ -24,8 +24,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/statemachine"
-	"github.com/osmiadb/osmia/internal/types/keyspace"
 )
 
 // ObjectID is the ID of a namespace, table, Stream, Consumer, or token. The

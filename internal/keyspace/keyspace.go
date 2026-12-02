@@ -20,7 +20,7 @@ import (
 	"fmt"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 )
 
 // Span is the range of the keys from Start up to End. Start is in the range,

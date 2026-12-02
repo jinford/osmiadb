@@ -11,11 +11,11 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/syntax"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/types"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 )
 
 // CheckTransactions checks TX-1 and TX-2 at the unit of a transaction, and

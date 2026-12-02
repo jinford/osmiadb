@@ -10,10 +10,10 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/types/keyspace"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 

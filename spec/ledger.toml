@@ -1231,7 +1231,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'b218da512faf'
-test = ['github.com/osmiadb/osmia/internal/types/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/sql/catalog.TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt']
+test = ['github.com/osmiadb/osmia/internal/keyspace/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/sql/catalog.TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt']
 text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
 
 [[item]]
@@ -15637,7 +15637,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '1aba8dee4ce0'
-test = ['github.com/osmiadb/osmia/internal/types/keyspace.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/types/keyspace.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenNeedsAClockAndGroups']
+test = ['github.com/osmiadb/osmia/internal/keyspace.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/keyspace.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenNeedsAClockAndGroups']
 text = '持ち主は、開くときに、時計と、キーのまとまりを返す関数を渡す。関数は、キーを受け取り、そのキーのまとまりを表す先頭の部分の長さを返す。同じキーには、いつも同じ長さを返す。KV Store では、まとまりは、キーの種類のタグと、それに続く最初の部分である（キーの種類）。'
 
 [[item]]

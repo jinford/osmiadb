@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
-	"github.com/osmiadb/osmia/internal/types/keyspace"
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 )
 
 // TestTheGroupIsTheTagAndTheFirstPart checks the group of keys of each kind

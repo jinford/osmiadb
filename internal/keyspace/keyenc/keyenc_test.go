@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 )
 
 // part is the encoding of one kind of part: its Append and Decode functions,

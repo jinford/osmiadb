@@ -6,7 +6,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/types/keyspace"
+	"github.com/osmiadb/osmia/internal/keyspace"
 )
 
 // maxReadBytes is the limit of the size of the record of the reads of a

@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 )
 
 // used keeps the imports in use when no kind needs one of them.

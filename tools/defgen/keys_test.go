@@ -179,7 +179,7 @@ func TestGeneratesTheCodecsOfEachKind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("defgen refused the sources: %v", err)
 	}
-	src := string(want["internal/types/keyspace/zz_generated.go"])
+	src := string(want["internal/keyspace/zz_generated.go"])
 	for _, line := range []string{
 		// A kind whose table can have a tenant column takes a Tenant.
 		"func TableRowPrefix(tableID uint64, tenant Tenant) ([]byte, error) {",
