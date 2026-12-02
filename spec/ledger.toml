@@ -1263,7 +1263,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'cce0e18a134c'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheEntryOfADropDeletesTheRangesOfTheTable']
 text = '`DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作成、ユニーク制約の追加、`FOR TENANT` のない `TRUNCATE TABLE`、テナント ID を指定していないトランザクションの走査、`system.table_tenants` の 1 行が、これに当たる。`DROP TABLE` は、そのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタの 4 つの範囲を消す。'
 
 [[item]]
@@ -1567,7 +1567,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '34da6ee42c5f'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice', 'github.com/osmiadb/osmia/test/conformance.TestBatchesCreateTablesAtTheSameTime']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestABatchThatDropsItsNewTableWritesNoRow', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice', 'github.com/osmiadb/osmia/test/conformance.TestBatchesCreateTablesAtTheSameTime']
 text = '名前空間、テーブル、列、索引、制約、Stream、Consumer、トークンは、作るときに ID を受け取る。一度与えた ID は、別のオブジェクトに与えない。オブジェクトを削除した後も、同じである。'
 
 [[item]]
@@ -1583,7 +1583,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fdc2242aff77'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice']
 text = 'テーブルごとに、そのテーブルが列、索引、制約のそれぞれに与えた最大の ID を持つ。名前空間、テーブル、Stream、Consumer、トークンの ID については、インスタンスが、これらに与えた最大の ID を 1 つ持つ（`id_counter`）。これらの値は、増えるだけである。新しい ID は、この値より大きい。'
 
 [[item]]
@@ -1631,7 +1631,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '8902a38eeec6'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestASnapshotStaysInTheMemoryOfTheLeader']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestASnapshotStaysInTheMemoryOfTheLeader']
 text = 'スナップショットは、リーダーのメモリにだけある。ディスクに書かず、他のノードにも伝えない。'
 
 [[item]]
@@ -1647,7 +1647,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '995ddd27db5c'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
 text = 'キーの範囲を消す操作は、ストレージの範囲の削除で、範囲を消す。範囲の削除は、その操作のエントリを State Machine が適用するときに行う。そのため、すべてのノードが、同じ位置で消す（不変条件の OP-3）。範囲を消す操作と、その操作のエントリは、`TRUNCATE` と `PURGE` と 領域の回収 にある。'
 
 [[item]]
@@ -1663,7 +1663,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = 'c1fe88545137'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion']
 text = '範囲の削除は、それより前に取ったストレージのスナップショットが読むものを変えない。そのスナップショットは、消した範囲のキーを、消す前のとおりに読む。'
 
 [[item]]
@@ -1679,7 +1679,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '982168732138'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/kv.TestDeleteRangeRemovesTheKeysFromLowerUpToUpper']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/storage/kv.TestDeleteRangeRemovesTheKeysFromLowerUpToUpper']
 text = '範囲の削除は、それより後に書いたキーを消さない。後のエントリが書いたキーも、同じトランザクションの後の文が書いたキーも、消さない。'
 
 [[item]]
@@ -1711,7 +1711,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = 'd733c61976ba'
-test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewFromBeforeTheFlushOfADeletionDelaysTheSpace', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots']
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewFromBeforeTheFlushOfADeletionDelaysTheSpace', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots']
 text = '範囲の削除で消したデータは、ストレージエンジンが、範囲の削除のフラッシュと、ファイルの書き直しで、ディスクから消す（範囲の削除）。ストレージのスナップショットが、消したデータを持つファイルをいつまで残すかは、ファイルを消す時点にある。トランザクションと `Query` のスナップショットを待つ時間は、長くてもスナップショットを保持できる時間である。'
 
 [[item]]
@@ -1727,7 +1727,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
 hash = '2a7d30d425dc'
-test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackAfterAnOpen', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterARestart', 'github.com/osmiadb/osmia/test/conformance.TestScaleTheSpaceOfADroppedTableComesBack']
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackAfterAnOpen', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheFilesDropTheRowsOfADroppedTableAfterARestart', 'github.com/osmiadb/osmia/test/conformance.TestScaleTheSpaceOfADroppedTableComesBack']
 text = 'ストレージエンジンは、範囲の削除のフラッシュとファイルの書き直しを、他の書き込みと呼び出しを待たずに行う（範囲の削除）。ディスクから消えるまでの上限は、消したデータが残る時間にある。'
 
 [[item]]
@@ -8009,7 +8009,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'f5ebead46ec7'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStackOfAChainAtTheStatementLimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestAStatementOfOneLongChainRunsInASmallStack']
+test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStackOfAChainAtTheStatementLimit', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAStatementOfOneLongChainRunsInASmallStack']
 text = '実装は、このまとまりを木の 1 つの節として持つ。1 MiB の文で `a + a + ...` のような連なりを書いても深い木ができず、木をたどる処理のスタックが入れ子の上限で決まるようにするためである。'
 
 [[item]]
@@ -8081,7 +8081,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '304a8be40403'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheHistoryKeepsItsSizeWithinItsLimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/adjudicator.TestTheHistoryKeepsItsSizeWithinItsBudget']
 text = 'conflict history の大きさは、エントリごとに、書いたキーのバイト数の合計で数える。読んだ範囲の記録と同じ数え方である。履歴が持つ他のもの（Stream の範囲、`NAMED` の名前、定義）も、そのバイト数で数える。'
 
 [[item]]
@@ -8105,7 +8105,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'c7964db7a797'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheHistoryKeepsItsSizeWithinItsLimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/adjudicator.TestTheHistoryKeepsItsSizeWithinItsBudget']
 text = 'リーダーは、履歴にエントリを足した後、大きさが上限以下になるまで、最も古いエントリから捨てる。'
 
 [[item]]
@@ -8121,7 +8121,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'fa55ddd10fda'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` の上限は、インスタンス全体の上限である。リーダーは、すべてのテナントの分を、1 つの数で数える。一括トランザクション、対話型トランザクション、`Query` は、この 1 つの数を分け合う。種類ごとに別の数にしないのは、利用者が覚える数を 1 つにするためである。'
 
 [[item]]
@@ -8129,7 +8129,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = '65269bcb1e31'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = 'トランザクションと `Query` は、リーダーが受け付けてから終わるまで、実行中とする。'
 
 [[item]]
@@ -8329,7 +8329,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
 hash = 'd08b9192774a'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheTransactionsAndQueriesInProgressHaveALimit']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheTransactionsInProgressHaveALimit', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheTransactionsAndQueriesInProgressHaveALimit']
 text = '実行中のトランザクションと `Query` が上限に達している場合は、新しい `ExecuteTx`、`Transaction`、`Query` を、スナップショットを取る前に断り、`SERVER_BUSY` を返す。`limit` は、`transactions_in_progress` とする。断ったリクエストは、何も読まず、何も書かず、`idempotency_key` も記録していないので、もう一度送ってよい。'
 
 [[item]]
@@ -13028,7 +13028,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'table_row'
 hash = 'cfee131d4f1b'
-test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableThatWroteConflicts', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAWriterOfADroppedTableFailsAndDoesNotRunAgain', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAReaderOfADroppedTableThatWroteConflicts', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAReaderOfADroppedTableCommits']
 text = 'テーブルの削除 | 削除されたテーブルに書き込んだトランザクションは `OBJECT_NOT_FOUND` のエラーとし、やり直さない。そのテーブルを読んだだけで、他に書き込んだトランザクションは、競合とする。書き込みのないトランザクションは成功する（競合の条件）'
 
 [[item]]
@@ -13044,7 +13044,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '実行中のトランザクションへの影響']
 kind = 'list_item'
 hash = '91a312251347'
-test = ['github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableThatWroteConflicts']
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropConflictsWithTheBatchesThatReadTheTable', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAReaderOfADroppedTableThatWroteConflicts']
 text = 'テーブルを読んだ文には、読むキーがなかった文も含める。例は、`WHERE` の条件から、読むキーの範囲が空になる文である。その文も、コミット順に実行すると、`OBJECT_NOT_FOUND` のエラーになるためである。'
 
 [[item]]
@@ -13116,7 +13116,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'paragraph'
 hash = '21efe650e939'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheEntryOfADropDeletesTheRangesOfTheTable', 'github.com/osmiadb/osmia/internal/queryprocessor.TestABatchThatDropsItsNewTableWritesNoRow']
 text = 'DDL が読めなくしたキーの範囲は、データを読めなくしたエントリで消す。消し方と、それより前のスナップショットからの読み取りは、スナップショットと範囲の削除にある。'
 
 [[item]]
@@ -13132,7 +13132,7 @@ file = 'docs/design/schema-changes.ja.md'
 section = ['スキーマの変更', '削除', '領域の回収']
 kind = 'list_item'
 hash = '28471c06d415'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestTheEntryOfADropDeletesTheRangesOfTheTable']
 text = 'オブジェクトの削除で消えるキーの範囲。テーブルの行、索引のエントリ、ユニーク制約のエントリ、`AUTO_INCREMENT` の列のカウンタ、Stream の状態、Consumer の状態である。削除をコミットしたエントリで消す。'
 
 [[item]]
@@ -14578,7 +14578,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = '686174c15588'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestARefusedOrFailedStatementCommitsNothing']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestARefusedOrFailedStatementCommitsNothing']
 text = '`INSERT ... VALUES` の 1 つの行の値の数が、挿入する列の数と違う場合は、エラー（`INVALID_REQUEST`）とする。値の数は文法では決まらず、文の形が列の数と合わないという誤りなので、パラメータの数の誤りと同じに扱う。'
 
 [[item]]
@@ -16723,7 +16723,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '4f9791b7d14d'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestScaleOldVersionsUnderAHeldSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestHeldBytesCountTheFilesThatOnlyHoldsKeep', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestPinnedBytesCountTheFilesThatOnlyHoldsKeep']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestScaleOldVersionsUnderAHeldSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestHeldBytesCountTheFilesThatOnlyHoldsKeep', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestPinnedBytesCountTheFilesThatOnlyHoldsKeep']
 text = 'スナップショットを保持している間に増えるディスクの使用量は、その間のステップが置き換えたファイルの量である。その量は、その間の書き込みの量に比例する（スナップショットを保持できる時間）。'
 
 [[item]]
@@ -22478,7 +22478,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '1dd5dd552e08'
-test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/engine/txn.TestAReaderOfADroppedTableCommits']
+test = ['github.com/osmiadb/osmia/test/conformance.TestADropFailsTheBatchesThatWroteTheTable', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAReaderOfADroppedTableCommits']
 text = '定義を使うだけの文（クエリと DML）は、定義を、読んだ範囲に含めない。使っている定義が途中で変わった場合の扱いは、実行中のトランザクションへの影響にある。'
 
 [[item]]
@@ -22494,7 +22494,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '68ea63ccbaf3'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts']
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/adjudicator.TestTheHistoryKeepsItsSizeWithinItsBudget', 'github.com/osmiadb/osmia/internal/queryprocessor.TestABatchAbortedAtTheBudgetOfTheHistoryRunsAgain']
 text = '書き込んだトランザクションのスナップショットが、conflict history が上限のために捨てたエントリより前にある場合も、競合とする（大きさと時間の上限）。リーダーは、スナップショットの後に何が書かれたかを、もう確かめられないためである。'
 
 [[item]]
@@ -22502,7 +22502,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
 hash = '64abc4d058ab'
-test = ['github.com/osmiadb/osmia/internal/engine/txn.TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts']
+test = ['github.com/osmiadb/osmia/internal/adjudicator.TestTheHistoryKeepsItsSizeWithinItsBudget', 'github.com/osmiadb/osmia/internal/queryprocessor.TestABatchAbortedAtTheBudgetOfTheHistoryRunsAgain']
 text = '履歴が上限に達したときに、古いスナップショットを `SNAPSHOT_EXPIRED` で終わらせずに、競合とするのは、履歴が要るのは書き込むトランザクションだけだからである。古いスナップショットを終わらせると、履歴を使わない長い読み取りも終わる。競合した後のやり直しは、新しいスナップショットを取るので、履歴の中に戻り、通る。'
 
 [[item]]
@@ -22598,7 +22598,7 @@ file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', 'トランザクションの時刻']
 kind = 'list_item'
 hash = '4afbb521927d'
-test = ['github.com/osmiadb/osmia/internal/clock.TestLeaderDoesNotGoBackWhenTheClockGoesBack', 'github.com/osmiadb/osmia/internal/clock.TestLeaderStartsAtTheFloor', 'github.com/osmiadb/osmia/internal/clock.TestLeaderGivesWallClockTimes', 'github.com/osmiadb/osmia/test/leadertime.TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts']
+test = ['github.com/osmiadb/osmia/internal/adjudicator.TestLeaderClockDoesNotGoBackWhenTheClockGoesBack', 'github.com/osmiadb/osmia/internal/adjudicator.TestLeaderClockStartsAtTheFloor', 'github.com/osmiadb/osmia/internal/adjudicator.TestLeaderClockGivesWallClockTimes', 'github.com/osmiadb/osmia/test/leadertime.TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts']
 text = 'リーダーの時刻は戻らない。OS の時計が後ろに飛んでも、前回の値と現在の時計の大きいほうを使う。これにより `uuidv7()` の単調性も守る。リーダーが替わっても戻らない。新しいリーダーは、前のリーダーが最後に使った時刻より前の時刻を使わない。'
 
 [[item]]
