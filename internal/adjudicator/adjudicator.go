@@ -214,8 +214,12 @@ func (r *Alone) LSN() logentry.LSN { return r.lsn }
 
 // Commit decides the request req of the run alone, and ends the run before
 // it waits for the Journal. Its answers and errors are those of
-// Adjudicator.Commit.
+// Adjudicator.Commit. A run alone decides one request: Commit after the end
+// of the run fails, and the request does not run.
 func (r *Alone) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
+	if r.ended {
+		return commitrequest.Answer{}, errors.New("the run alone ended before its commit, so the request did not run")
+	}
 	p, err := prepare(req)
 	if err != nil {
 		r.End()

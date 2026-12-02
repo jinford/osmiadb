@@ -159,6 +159,9 @@ func TestARunAloneDecidesNoOtherRequest(t *testing.T) {
 		}
 		a.Release(ans.LSN)
 		alone.End()
+		if _, err := alone.Commit(t.Context(), write(6, "b")); err == nil {
+			t.Error("a second commit of the run alone got no error")
+		}
 		if ans := <-answers; ans.Kind != Committed || ans.LSN != 7 {
 			t.Fatalf("the commit after the run alone got %+v, want Committed at LSN 7", ans)
 		}
