@@ -7,9 +7,9 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/types"
 )
 
 // rowMaxBytes is the limit of the size of a row, counted in the bytes of the

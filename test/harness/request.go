@@ -8,7 +8,7 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // The methods of the requests that the load of a server sends.

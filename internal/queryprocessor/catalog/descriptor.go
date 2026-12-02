@@ -5,7 +5,7 @@ import (
 	"math"
 
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // Descriptor is the definition of one object: a *Namespace or a *Table.

@@ -21,10 +21,10 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // Txn is the transaction in which a statement runs.
@@ -42,7 +42,7 @@ type Txn interface {
 	// definitions of the objects at its snapshot, with its writes over
 	// them. A statement reads with it the names and the definitions that it
 	// only uses. Its reads are not reads of the transaction.
-	Catalog() Catalog
+	Catalog() catalog.Reader
 	// Put writes value at key. The transaction keeps key and value, so the
 	// caller does not change them after the call.
 	Put(key, value []byte)
@@ -65,31 +65,12 @@ type Txn interface {
 	// the transaction keeps the counter of the IDs above it.
 	NewObjectID() (catalog.ObjectID, error)
 	// Require adds a condition that the state at the commit must meet.
-	Require(p Precondition)
+	Require(p txn.Precondition)
 	// UseTable records that a statement used the definition of the table
 	// id, which it read with Lookup. A transaction that wrote conflicts at
 	// its commit when a transaction that committed after its snapshot
 	// dropped the table.
 	UseTable(id catalog.ObjectID)
-}
-
-// Catalog gives the names and the definitions of the objects of the catalog.
-// A definition that it returns can be shared, so the caller does not change
-// it.
-type Catalog interface {
-	// Name returns the kind and the ID of the object that has the name name
-	// in the namespace ns. found is false when no object has the name.
-	Name(ns catalog.ObjectID, name string) (target catalog.NameTarget, found bool, err error)
-	// Descriptor returns the definition of the object id. found is false
-	// when the object has no definition.
-	Descriptor(id catalog.ObjectID) (d catalog.Descriptor, found bool, err error)
-}
-
-// Precondition is a condition on the state at the commit of a transaction.
-// The commit checks each condition of the transaction on the last committed
-// state, and fails with the error of the first condition that does not hold.
-type Precondition interface {
-	Check(state kv.Reader) error
 }
 
 // Result is the result of one statement: its count, and the rows that it

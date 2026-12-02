@@ -12,7 +12,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 
-	"github.com/osmiadb/osmia/internal/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
 // listsPath is the slash-separated path of the file that gives the milestone

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
 // listsTOML returns a scope file with an item for each kind of statement that

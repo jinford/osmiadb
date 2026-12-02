@@ -12,7 +12,7 @@ import (
 
 // syntaxDir is the package of the SQL parser, relative to the module path of
 // the root.
-const syntaxDir = "/internal/sql/syntax"
+const syntaxDir = "/internal/queryprocessor/sql/syntax"
 
 // The variables of the parser that name the statements and the types.
 const (

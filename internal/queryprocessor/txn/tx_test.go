@@ -14,9 +14,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/leakcheck"
 	"github.com/osmiadb/osmia/internal/logentry"
-	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
 func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }
@@ -27,14 +25,14 @@ type memSnapshot struct {
 	lsn     logentry.LSN
 	values  map[string][]byte
 	expired error
-	catalog *qpcatalog.Version
+	catalog *catalog.Version
 	gets    int
 }
 
 // newSnapshot returns a snapshot at lsn with the keys of kv, each with its
 // value. Its catalog version is 0, in a Versions of its own.
 func newSnapshot(lsn logentry.LSN, kv ...string) *memSnapshot {
-	s := &memSnapshot{lsn: lsn, values: map[string][]byte{}, catalog: qpcatalog.NewVersions().Take(0)}
+	s := &memSnapshot{lsn: lsn, values: map[string][]byte{}, catalog: catalog.NewVersions().Take(0)}
 	for i := 0; i < len(kv); i += 2 {
 		s.values[kv[i]] = []byte(kv[i+1])
 	}
@@ -47,7 +45,7 @@ func (s *memSnapshot) Get(key []byte) ([]byte, bool, error) {
 	return v, ok, nil
 }
 
-func (s *memSnapshot) Catalog() *qpcatalog.Version { return s.catalog }
+func (s *memSnapshot) Catalog() *catalog.Version { return s.catalog }
 
 func (s *memSnapshot) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	var keys []string
@@ -195,7 +193,7 @@ type keyIs struct {
 	key, want []byte
 }
 
-func (p keyIs) Check(state kv.Reader) error {
+func (p keyIs) Check(state State) error {
 	value, found, err := state.Get(p.key)
 	if err != nil {
 		return err
@@ -242,7 +240,7 @@ func TestTheRequestHoldsTheReadsTheWritesAndTheMarks(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSnapshot(7, string(checked), "yes")
-			s.catalog = qpcatalog.NewVersions().Take(5)
+			s.catalog = catalog.NewVersions().Take(5)
 			tx := New(s, &counter{highest: 40})
 			if _, _, err := tx.Get(read); err != nil {
 				t.Fatal(err)

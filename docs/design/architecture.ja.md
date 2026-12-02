@@ -491,16 +491,20 @@ osmiadb/
 │   ├── logging/                    # slog JSON ラッパー（event 定数制約・監査ログ）
 │   ├── metrics/                    # 独自 Prometheus Registry
 │   ├── tzdata/                     # //go:embed する zoneinfo.zip・version.txt・共通ローカル時刻解決
-│   ├── types/                      # 型・apd DECIMAL・jsontext JSON・厳密 UUID+v7
 │   ├── cron/                       # ビットマスク cron パーサ・DST 対応スケジュール計算
-│   ├── sql/                        # lexer / ast / parser / plan / eval
 │   ├── loglayer/                   # Journal インターフェース ＋ wal / mem / raft
 │   ├── storage/                    # kv（自作のストレージエンジン）/ stream
 │   ├── keyspace/                   # KV キーの組み立てと読み取り（生成）＋ keyenc（順序保存エンコード）（どの責務にも属さない）
 │   ├── logentry/                   # LSN・エントリ・mutation とその符号化（どの責務にも属さない）
 │   ├── commitrequest/              # commit request とその答え（どの責務にも属さない）
 │   ├── statemachine/               # 決定論的ステートマシン（os / net / rand / 時刻の取得を禁止）
-│   ├── queryprocessor/             # Query Processor（一括トランザクション・Query・txn）
+│   ├── queryprocessor/             # Query Processor の入り口（一括トランザクション・Query）
+│   │   ├── sql/                    # 文の段階：構文解析・束縛・計画・実行
+│   │   ├── access/                 # テーブルの読み書き：行とキー・mutation・競合の範囲の対応
+│   │   ├── txn/                    # トランザクション：スナップショットの上の読み書きと commit request
+│   │   ├── catalog/                # カタログ：定義の符号化と、カタログの版ごとの復号
+│   │   ├── account/                # リクエストの勘定
+│   │   └── types/                  # 型・apd DECIMAL・jsontext JSON・厳密 UUID+v7
 │   ├── adjudicator/                # Adjudicator（競合の検証・conflict history・mark・リーダーの時計）
 │   ├── backup/                     # BackupStore（S3/R2 + file://）・WAL アーカイブ・PITR 復元
 │   ├── node/                       # ノード：責務をまとめ、始め、役割を持ち、止める
@@ -518,16 +522,18 @@ osmiadb/
 * `internal/` の依存方向は、次の表のとおりとする。`tools/archcheck` は、`go list -deps` の結果をこの表と照合し、表に合わない依存があると失敗する。照合するのは、テストのファイルを除くコードである。通常のビルドと `osmiatest` のビルドの両方を照合する。
   * パッケージは、自分より番号の大きい層のパッケージだけを使う。同じ層のパッケージどうしは、互いに使わない。
   * 表のパッケージの下にあるパッケージ（例：`loglayer/wal`）は、そのパッケージと同じ層に属する。同じパッケージの下にあるパッケージどうしは、互いに使える。
+  * 表は、表のパッケージの下のパッケージにも、行を持てる（例：`queryprocessor/txn`）。パッケージは、表のパッケージのうち、自分か自分の親で、パスが最も長いものの層に属する。
   * 層が「テスト」のパッケージは、テストのファイルからだけ使う。
   * 表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。
   * 責務の列が空でないパッケージは、責務の列が別の値のパッケージを使わない。層の番号の向きにかかわらない。Journal と Storage は、互いを知らずに、エントリだけを受け渡すからである（[責務と、その境界](#責務とその境界)）。
   * `logentry` は、`LSN`、エントリ、mutation、その符号化を定める。どの責務にも属さない。Adjudicator がエントリを作り、Journal がそのバイト列を保ち、Storage がそれを適用するので、3 つが同じ定義を使うためである。
   * `commitrequest` は、commit request とその答えを定める。どの責務にも属さない。Query Processor が commit request を作り、Adjudicator がそれを決めるので、2 つが同じ定義を使うためである。
-  * `adjudicator` は、`sql` より下の層に置く。commit request の範囲を不透明なバイト列として比べ、mark を埋めるだけで、SQL もカタログも知らないからである。
-  * `statemachine` は、`sql`、`queryprocessor` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。
+  * Query Processor の中は、入り口（`queryprocessor`）、文の段階（`sql`）、テーブルの読み書き（`access`）、トランザクション（`txn`）、カタログ（`catalog`）、勘定（`account`）、型（`types`）の順に並ぶ。文の段階は、行をテーブルの読み書きに渡し、テーブルの読み書きは、行をキーにしてトランザクションに渡すからである。
+  * `adjudicator` は、Query Processor のパッケージを使わない。commit request の範囲を不透明なバイト列として比べ、mark を埋めるだけで、SQL もカタログも知らないからである。
+  * `statemachine` は、`queryprocessor` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。
   * `gen` は、`testport` より下の層に置く。`testport` は、口が受け付ける名前の一覧を、生成したコードから読む（[テスト専用のビルド](../roadmap.ja.md#テスト専用のビルド)）。生成したコードは、`internal/` の他のパッケージを使わない。
   * `node` は、責務を 1 つのノードにまとめるので、どの責務にも属さない。すべての責務のパッケージを使う。
-  * 番号が 9 以上の層のパッケージは、どの層からも使える。
+  * 番号が 13 以上の層のパッケージは、どの層からも使える。
 
 | 層 | パッケージ | 責務 |
 | --- | --- | --- |
@@ -535,17 +541,23 @@ osmiadb/
 | 2 | `node` | |
 | 3 | `queryprocessor` | Query Processor |
 | 3 | `backup`、`config`、`halt` | |
-| 4 | `sql`、`cron` | |
-| 5 | `adjudicator` | Adjudicator |
-| 5 | `loglayer` | Journal |
-| 6 | `statemachine` | Storage |
-| 7 | `storage` | Storage |
-| 7 | `commitrequest` | |
-| 8 | `types`、`logentry`、`keyspace` | |
-| 9 | `dberr`、`logging`、`metrics` | |
-| 10 | `clock` | |
-| 11 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | |
-| 12 | `gen` | |
+| 4 | `queryprocessor/sql` | Query Processor |
+| 4 | `cron` | |
+| 5 | `queryprocessor/access` | Query Processor |
+| 6 | `queryprocessor/txn` | Query Processor |
+| 7 | `queryprocessor/catalog` | Query Processor |
+| 8 | `queryprocessor/account` | Query Processor |
+| 9 | `queryprocessor/types` | Query Processor |
+| 9 | `adjudicator` | Adjudicator |
+| 9 | `loglayer` | Journal |
+| 10 | `statemachine` | Storage |
+| 11 | `storage` | Storage |
+| 11 | `commitrequest` | |
+| 12 | `logentry`、`keyspace` | |
+| 13 | `dberr`、`logging`、`metrics` | |
+| 14 | `clock` | |
+| 15 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | |
+| 16 | `gen` | |
 | テスト | `testworkers`、`leakcheck` | |
 
 ## 外部の部品の障害

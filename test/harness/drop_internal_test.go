@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
 // opDropC is the operation of dropRequests that drops the table t1, which

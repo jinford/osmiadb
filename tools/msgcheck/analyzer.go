@@ -33,8 +33,8 @@ const (
 // the data that the value holds, except the methods in dataValueMeta, which
 // return its type or whether it is NULL.
 var dataValues = map[string]string{
-	"github.com/osmiadb/osmia/internal/types":  "Value",
-	"github.com/osmiadb/osmia/api/go/osmia/v1": "Value",
+	"github.com/osmiadb/osmia/internal/queryprocessor/types": "Value",
+	"github.com/osmiadb/osmia/api/go/osmia/v1":               "Value",
 }
 
 // dataValueMeta are the methods of the types of dataValues that do not

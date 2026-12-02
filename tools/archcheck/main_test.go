@@ -67,6 +67,14 @@ func TestTheDesignDocumentHasTheTable(t *testing.T) {
 	if layers["logentry"].Responsibility != "" {
 		t.Errorf("the table gives logentry the responsibility %s; it belongs to none", layers["logentry"].Responsibility)
 	}
+	// The packages of the Query Processor are in this order, each above the
+	// next.
+	order := []string{"queryprocessor", "queryprocessor/sql", "queryprocessor/access", "queryprocessor/txn", "queryprocessor/catalog", "queryprocessor/account", "queryprocessor/types"}
+	for i := 1; i < len(order); i++ {
+		if above, below := layers[order[i-1]], layers[order[i]]; above.Rank == 0 || above.Rank >= below.Rank {
+			t.Errorf("the table puts %s in the layer %d and %s in the layer %d; want %s above %s", order[i-1], above.Rank, order[i], below.Rank, order[i-1], order[i])
+		}
+	}
 	// The Journal and Storage do not import each other, in either direction,
 	// and both use logentry.
 	pkgs := []Package{
@@ -78,9 +86,9 @@ func TestTheDesignDocumentHasTheTable(t *testing.T) {
 	want := []string{
 		"internal/loglayer of the Journal imports internal/statemachine of the Storage; a package does not use a package of another responsibility",
 		"internal/loglayer/wal of the Journal imports internal/storage/kv of the Storage; a package does not use a package of another responsibility",
-		"internal/statemachine in layer 6 imports internal/loglayer in layer 5; a package uses only the layers with a larger number",
+		"internal/statemachine in layer 10 imports internal/loglayer in layer 9; a package uses only the layers with a larger number",
 		"internal/statemachine of the Storage imports internal/loglayer of the Journal; a package does not use a package of another responsibility",
-		"internal/storage/kv in layer 7 imports internal/loglayer/wal in layer 5; a package uses only the layers with a larger number",
+		"internal/storage/kv in layer 11 imports internal/loglayer/wal in layer 9; a package uses only the layers with a larger number",
 		"internal/storage/kv of the Storage imports internal/loglayer/wal of the Journal; a package does not use a package of another responsibility",
 	}
 	if got := check(layers, pkgs); !slices.Equal(got, want) {
@@ -128,6 +136,32 @@ func TestCheckReportsTheDependenciesAgainstTheLayers(t *testing.T) {
 		"internal/loglayer/wal in layer 2 imports internal/server in layer 1; a package uses only the layers with a larger number",
 		"internal/statemachine imports internal/testworkers, which only test files use",
 		"internal/unknown/sub has no layer: add internal/unknown to the table of layers",
+	}
+	if got := check(layers, pkgs); !slices.Equal(got, want) {
+		t.Errorf("check =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A row of a package under another package of the table ranks that package
+// and the packages under it. The other packages under the outer package stay
+// in its layer.
+func TestCheckRanksTheRowsOfThePackagesUnderAPackage(t *testing.T) {
+	src := "### ディレクトリ構成\n\n| 層 | パッケージ | 責務 |\n| --- | --- | --- |\n" +
+		"| 1 | `qp` | QP |\n| 2 | `qp/sql` | QP |\n| 3 | `qp/txn` | QP |\n| 4 | `entry` | |\n"
+	layers, err := parseLayers([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs := []Package{
+		{ImportPath: prefix + "qp", Imports: []string{prefix + "qp/sql/exec", prefix + "qp/txn", prefix + "qp/other"}},
+		{ImportPath: prefix + "qp/other", Imports: []string{prefix + "qp", prefix + "qp/txn"}},
+		{ImportPath: prefix + "qp/sql/exec", Imports: []string{prefix + "qp/sql/syntax", prefix + "qp/txn", prefix + "entry"}},
+		{ImportPath: prefix + "qp/sql/syntax", Imports: []string{prefix + "qp/sql/exec"}},
+		{ImportPath: prefix + "qp/txn", Imports: []string{prefix + "qp/sql/syntax", prefix + "qp/other", prefix + "entry"}},
+	}
+	want := []string{
+		"internal/qp/txn in layer 3 imports internal/qp/sql/syntax in layer 2; a package uses only the layers with a larger number",
+		"internal/qp/txn in layer 3 imports internal/qp/other in layer 1; a package uses only the layers with a larger number",
 	}
 	if got := check(layers, pkgs); !slices.Equal(got, want) {
 		t.Errorf("check =\n%q\nwant\n%q", got, want)
