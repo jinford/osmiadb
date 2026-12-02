@@ -28,6 +28,11 @@
 // command writes each warning as a line to the standard error. In a job of
 // GitHub Actions the line is a workflow command, which makes an annotation of
 // the job, and the command adds a line to the job summary too.
+//
+// A condition can also give a measure that a person reads, and that has no
+// limit to judge: the cost that the range deletions of PURGE TENANT add to
+// the reads. The command writes it as a line to the standard error, and adds
+// a line to the job summary in a job of GitHub Actions.
 package main
 
 import (
@@ -51,8 +56,10 @@ import (
 // step is one completion condition. A step with argv passes when its command
 // exits with 0. A step with tests passes when the tests pass. A step with
 // check passes when check passes on the results of the tests. A step with
-// check can have warn too. warn returns the warnings of the step: what the
-// results tell a person, and what does not fail the step.
+// check can have warn and show too. warn returns the warnings of the step:
+// what the results tell a person, and what does not fail the step. show
+// returns the measures of the step, which the results hold for a person to
+// read, and which no check judges.
 type step struct {
 	name  string
 	group group
@@ -60,6 +67,7 @@ type step struct {
 	tests *tests
 	check func(*testResults) error
 	warn  func(*testResults) []string
+	show  func(*testResults) []string
 }
 
 // group names a part of the steps that runs without the other parts. Only
@@ -409,7 +417,54 @@ var steps = [][]step{
 		// a read that returns after the failure.
 		{name: "check that each scene of the storage engine happened in the completion run", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
+	// TENANT BY, the tenant of a request, TRUNCATE TABLE, and PURGE TENANT.
+	// The completion run of milestone 2 also runs the load of tenants on a
+	// server, and fails when a scene of tenants did not happen. So milestone
+	// 5 adds no run of its own.
+	5: {
+		// TN-1 and TN-2 for rows: the short run checks the history and the
+		// state of each run on a server, and each checker reports a history
+		// or a state with a violation. The checker of the removed keys also
+		// covers the ranges of TRUNCATE TABLE and PURGE TENANT.
+		{name: "check TN-1 and TN-2 for rows on a server", group: groupCheck, check: passed(harnessPackage, "TestShortRun")},
+		{name: "check that each checker of tenants reports a violation", group: groupCheck, check: passed(harnessPackage,
+			"TestCheckTransactionsReportsAReadOfAnotherTenant",     // TN-1
+			"TestCheckTransactionsReportsAWriteOfAnotherTenant",    // TN-1
+			"TestCheckTransactionsReportsATruncateOfAnotherTenant", // TN-1
+			"TestCheckTransactionsReportsARowOfAPurgedTenant",      // TN-2
+			"TestCheckRemovedKeysReportsARowThatATruncateLeaves",   // TX-2
+			"TestCheckRemovedKeysReportsARowThatAPurgeLeaves",      // TX-2
+			"TestTheChecksFindNoViolationInTheTenantScript",
+		)},
+		// The check of the verification harness itself: with a defect of the
+		// test-only build that breaks TN-1 or TN-2, the harness reports a
+		// violation of that invariant under the load of the completion run.
+		{name: "check that the verification harness reports a defect of TN-1 and of TN-2", group: groupCheck, check: passed(harnessPackage,
+			"TestRunFaultsReportsAStatementThatIgnoresItsTenant",    // TN-1
+			"TestRunFaultsReportsAPurgeThatKeepsRowsOfLaterTables", // TN-2
+		)},
+		// Transactions of different tenants on a table with TENANT BY: two
+		// batches that overlap commit both, and the metric of the conflicts
+		// does not count them.
+		{name: "check with the metric of the conflicts that transactions of different tenants do not conflict on a table with TENANT BY", group: groupCheck, check: passed(conformancePackage, "TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy")},
+		// The scenes of tenants: batches of several tenants that overlap,
+		// PURGE TENANT and a write of its tenant that overlap, a kill right
+		// after PURGE TENANT, and a batch that writes a table with TENANT BY
+		// and a table without it. TestCompletionRun fails when one of them
+		// did not happen. At its end, it measures the cost that the range
+		// deletions of PURGE TENANT add to the reads of a tenant that stays,
+		// with ten times as many range deletions in the second measure. The
+		// design gives no limit of the cost, so the step shows it, and does
+		// not judge it.
+		{name: "check that each scene of tenants happened in the completion run, and show the cost of the range deletions of PURGE TENANT", group: groupCompletion, check: func(r *testResults) error {
+			return errors.Join(passed(harnessPackage, "TestCompletionRun")(r), hasLine(harnessPackage, "TestCompletionRun", purgeCostLine)(r))
+		}, show: lines(harnessPackage, "TestCompletionRun", purgeCostLine)},
+	},
 }
+
+// purgeCostLine starts the line of the output of TestCompletionRun with the
+// cost of the range deletions of PURGE TENANT.
+const purgeCostLine = "the cost of the range deletions of PURGE TENANT: "
 
 // configurations are the names of the configurations that each conformance
 // scenario runs on: a server with --in-memory, and a single node that writes
@@ -608,6 +663,13 @@ func (r *runner) runStep(m int, s step) error {
 				}
 			}
 		}
+		if s.show != nil {
+			for _, line := range s.show(res) {
+				if err := r.note(line); err != nil {
+					return fmt.Errorf("milestone %d condition %q: %w", m, s.name, err)
+				}
+			}
+		}
 		if err := s.check(res); err != nil {
 			return fmt.Errorf("milestone %d condition %q failed: %w", m, s.name, err)
 		}
@@ -651,7 +713,7 @@ func (r *runner) runStep(m int, s step) error {
 // workflow command of a warning. GitHub shows it as an annotation of the job.
 // When GITHUB_STEP_SUMMARY names the file of the job summary, warn also adds
 // a line with message to that file.
-func (r *runner) warn(message string) (err error) {
+func (r *runner) warn(message string) error {
 	line := "milestone: warning: " + message
 	if r.getenv("GITHUB_ACTIONS") == "true" {
 		line = "::warning::" + commandData(message)
@@ -659,21 +721,36 @@ func (r *runner) warn(message string) (err error) {
 	if _, err := fmt.Fprintln(r.stderr, line); err != nil {
 		return err
 	}
+	return r.summarize("the warning", "- warning: "+markdownText(message))
+}
+
+// note tells a person a measure of a step. It writes line to stderr, and
+// adds it to the job summary when GITHUB_STEP_SUMMARY names its file.
+func (r *runner) note(line string) error {
+	if _, err := fmt.Fprintln(r.stderr, "milestone: "+line); err != nil {
+		return err
+	}
+	return r.summarize("the measure", "- "+markdownText(line))
+}
+
+// summarize adds line to the job summary of GitHub Actions, when
+// GITHUB_STEP_SUMMARY names its file. what names the line in an error.
+func (r *runner) summarize(what, line string) (err error) {
 	summary := r.getenv("GITHUB_STEP_SUMMARY")
 	if summary == "" {
 		return nil
 	}
 	f, err := os.OpenFile(summary, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
-		return fmt.Errorf("add the warning to the job summary: %w", err)
+		return fmt.Errorf("add %s to the job summary: %w", what, err)
 	}
 	defer func() {
 		if cerr := f.Close(); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("add the warning to the job summary: %w", cerr))
+			err = errors.Join(err, fmt.Errorf("add %s to the job summary: %w", what, cerr))
 		}
 	}()
-	if _, err := fmt.Fprintf(f, "- warning: %s\n", markdownText(message)); err != nil {
-		return fmt.Errorf("add the warning to the job summary: %w", err)
+	if _, err := fmt.Fprintln(f, line); err != nil {
+		return fmt.Errorf("add %s to the job summary: %w", what, err)
 	}
 	return nil
 }
@@ -817,6 +894,33 @@ func passedOnEach(pkg string, names ...string) func(*testResults) error {
 			}
 		}
 		return errors.Join(errs...)
+	}
+}
+
+// lines returns a function that gives the lines of the output of the test
+// name of the package pkg that start with prefix, with no prefix and no
+// space at their ends. A line of t.Log starts with the file and the line of
+// the call, which it leaves out.
+func lines(pkg, name, prefix string) func(*testResults) []string {
+	return func(r *testResults) []string {
+		var out []string
+		for _, line := range r.output[testID{pkg: pkg, name: name}] {
+			if _, rest, ok := strings.Cut(line, prefix); ok {
+				out = append(out, strings.TrimSpace(rest))
+			}
+		}
+		return out
+	}
+}
+
+// hasLine returns a check that passes when the output of the test name of
+// the package pkg has a line with prefix.
+func hasLine(pkg, name, prefix string) func(*testResults) error {
+	return func(r *testResults) error {
+		if len(lines(pkg, name, prefix)(r)) == 0 {
+			return fmt.Errorf("the output of the test %s has no line with %q", testID{pkg: pkg, name: name}, prefix)
+		}
+		return nil
 	}
 }
 

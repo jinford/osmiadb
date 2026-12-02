@@ -369,8 +369,8 @@ func TestARunOfTheTestsWritesJSONTakesNoResultFromTheCacheAndShufflesTheTests(t 
 // TestEachStepIsACommandARunOfTheTestsOrACheck checks that each step has
 // one way to pass, and that no step has a command of "go test" of its own.
 // Such a command could take a result from the cache of "go test". Only a
-// step with a check has warnings, because the run asks for them where it
-// runs the check.
+// step with a check has warnings or measures, because the run asks for them
+// where it runs the check.
 func TestEachStepIsACommandARunOfTheTestsOrACheck(t *testing.T) {
 	for m, ss := range steps {
 		for _, s := range ss {
@@ -388,6 +388,9 @@ func TestEachStepIsACommandARunOfTheTestsOrACheck(t *testing.T) {
 			}
 			if s.warn != nil && s.check == nil {
 				t.Errorf("the step %q of milestone %d has warnings and no check, so the run never asks for the warnings", s.name, m)
+			}
+			if s.show != nil && s.check == nil {
+				t.Errorf("the step %q of milestone %d has measures and no check, so the run never asks for the measures", s.name, m)
 			}
 		}
 	}
@@ -722,6 +725,68 @@ func TestAWarningInAJobOfGitHubActionsIsAnAnnotationAndALineOfTheJobSummary(t *t
 		"- warning: 50\\% of \\<b\\>TestA\\/a\\_b\\*\\<\\/b\\> took \\`1\\.5\\` s  and more\n"
 	if string(got) != wantSummary {
 		t.Errorf("the job summary is %q, want %q", got, wantSummary)
+	}
+}
+
+// measureEvents are results in which the test TestM of the harness wrote two
+// lines with purgeCostLine and one line without it, and passed.
+const measureEvents = `{"Action":"output","Package":"github.com/osmiadb/osmia/test/harness","Test":"TestM","Output":"    completion_test.go:40: ` + purgeCostLine + `1 -> 10 *x*\n"}
+{"Action":"output","Package":"github.com/osmiadb/osmia/test/harness","Test":"TestM","Output":"    completion_test.go:41: another line\n"}
+{"Action":"output","Package":"github.com/osmiadb/osmia/test/harness","Test":"TestM","Output":"    completion_test.go:42: ` + purgeCostLine + `2 -> 20\n"}
+{"Action":"pass","Package":"github.com/osmiadb/osmia/test/harness","Test":"TestM"}
+`
+
+// measureSteps returns a table with a run of the tests, a step that shows
+// the lines of TestM with purgeCostLine and checks that TestM has one, and
+// a step after it.
+func measureSteps() [][]step {
+	return [][]step{{
+		{name: "tests", group: groupTestRelease, tests: &tests{packages: []string{"./testdata/sample"}}},
+		{name: "the step that shows", group: groupCheck, check: hasLine(harnessPackage, "TestM", purgeCostLine), show: lines(harnessPackage, "TestM", purgeCostLine)},
+		{name: "the step after it", group: groupCheck, check: func(*testResults) error { return nil }},
+	}}
+}
+
+// TestAStepShowsItsMeasuresOnStderrAndInTheJobSummary runs a step that
+// shows the lines of a test with a prefix, in the environment of a job of
+// GitHub Actions. Each line is a line of stderr, without the place of the
+// call of the log, and a line of the job summary.
+func TestAStepShowsItsMeasuresOnStderrAndInTheJobSummary(t *testing.T) {
+	summary := filepath.Join(t.TempDir(), "summary.md")
+	env := map[string]string{"GITHUB_ACTIONS": "true", "GITHUB_STEP_SUMMARY": summary}
+	ran, lines, err := runChecks(t, measureSteps(), measureEvents, env)
+	if err != nil || ran != 2 {
+		t.Fatalf("the run passed %d steps and returned %v, want 2 steps and no error", ran, err)
+	}
+	want := []string{
+		"milestone 0: the step that shows",
+		"milestone: 1 -> 10 *x*",
+		"milestone: 2 -> 20",
+		"milestone 0: the step after it",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the run wrote the lines %q, want %q", lines, want)
+	}
+	got, err := os.ReadFile(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantSummary = "- 1 \\-\\> 10 \\*x\\*\n- 2 \\-\\> 20\n"
+	if string(got) != wantSummary {
+		t.Errorf("the job summary is %q, want %q", got, wantSummary)
+	}
+}
+
+// TestAStepThatShowsAMeasureFailsWithoutItsLine runs the step that shows
+// the lines of TestM on results in which TestM wrote no such line.
+func TestAStepThatShowsAMeasureFailsWithoutItsLine(t *testing.T) {
+	events := strings.ReplaceAll(measureEvents, purgeCostLine, "")
+	ran, lines, err := runChecks(t, measureSteps(), events, nil)
+	if err == nil || !strings.Contains(err.Error(), `milestone 0 condition "the step that shows" failed: the output of the test `+harnessPackage+`.TestM has no line with`) || ran != 0 {
+		t.Errorf("the run passed %d steps and returned %v, want 0 steps and an error that names TestM", ran, err)
+	}
+	if want := []string{"milestone 0: the step that shows"}; !slices.Equal(lines, want) {
+		t.Errorf("the run wrote the lines %q, want %q", lines, want)
 	}
 }
 
