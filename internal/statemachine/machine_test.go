@@ -9,16 +9,17 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// entry is one entry that a test applies: a leader time and the effects.
+// entry is one entry that a test applies: a leader time and the mutations.
 type entry struct {
-	at      time.Time
-	effects []statemachine.Effect
+	at        time.Time
+	mutations []logentry.Mutation
 }
 
 // newMachine returns a Machine on new empty layers in memory. It closes the
@@ -51,7 +52,7 @@ func applyAll(t *testing.T, m *statemachine.Machine, entries ...entry) {
 	t.Helper()
 	for _, e := range entries {
 		lsn := m.AppliedLSN() + 1
-		if err := m.Apply(lsn, mustEncode(t, statemachine.Entry{LeaderTime: e.at, Effects: e.effects})); err != nil {
+		if err := m.Apply(lsn, mustEncode(t, logentry.Entry{LeaderTime: e.at, Mutations: e.mutations})); err != nil {
 			t.Fatalf("Apply the entry at LSN %d: %v", lsn, err)
 		}
 	}
@@ -67,18 +68,18 @@ func digest(t *testing.T, m *statemachine.Machine) statemachine.Digest {
 	return d
 }
 
-func put(k, v string) statemachine.Effect {
-	return statemachine.TablePut{Key: []byte(k), Value: []byte(v)}
+func put(k, v string) logentry.Mutation {
+	return logentry.TablePut{Key: []byte(k), Value: []byte(v)}
 }
 
-func del(k string) statemachine.Effect { return statemachine.TableDelete{Key: []byte(k)} }
+func del(k string) logentry.Mutation { return logentry.TableDelete{Key: []byte(k)} }
 
-func delRange(lower, upper string) statemachine.Effect {
-	return statemachine.TableDeleteRange{Lower: []byte(lower), Upper: []byte(upper)}
+func delRange(lower, upper string) logentry.Mutation {
+	return logentry.TableDeleteRange{Lower: []byte(lower), Upper: []byte(upper)}
 }
 
-func emit(stream statemachine.StreamID, position uint64, events ...string) statemachine.Effect {
-	a := statemachine.StreamAppend{Stream: stream, Position: position}
+func emit(stream logentry.StreamID, position uint64, events ...string) logentry.Mutation {
+	a := logentry.StreamAppend{Stream: stream, Position: position}
 	for _, ev := range events {
 		a.Events = append(a.Events, []byte(ev))
 	}
@@ -123,36 +124,36 @@ func TestApplyKeepsTheLSNAndTheLeaderTime(t *testing.T) {
 }
 
 // TestApplyBuildsTheSameStateFromAbsoluteWrites builds the same state along
-// different paths. The state digest is the same, because each effect writes
+// different paths. The state digest is the same, because each mutation writes
 // an absolute value.
 func TestApplyBuildsTheSameStateFromAbsoluteWrites(t *testing.T) {
 	want := digest(t, build(t,
-		entry{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}},
-		entry{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+		entry{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}},
+		entry{at: t0, mutations: []logentry.Mutation{emit(2, 0, "z")}},
 	))
 	paths := []struct {
 		name    string
 		entries []entry
 	}{
 		{"keys in another order", []entry{
-			{at: t0, effects: []statemachine.Effect{put("b", "2"), emit(1, 0, "x", "y"), put("a", "1")}},
-			{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+			{at: t0, mutations: []logentry.Mutation{put("b", "2"), emit(1, 0, "x", "y"), put("a", "1")}},
+			{at: t0, mutations: []logentry.Mutation{emit(2, 0, "z")}},
 		}},
 		{"a value that a later put replaces", []entry{
-			{at: t0, effects: []statemachine.Effect{put("a", "0"), put("b", "2"), put("a", "1"), emit(1, 0, "x", "y")}},
-			{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+			{at: t0, mutations: []logentry.Mutation{put("a", "0"), put("b", "2"), put("a", "1"), emit(1, 0, "x", "y")}},
+			{at: t0, mutations: []logentry.Mutation{emit(2, 0, "z")}},
 		}},
 		{"a key that a later delete removes", []entry{
-			{at: t0, effects: []statemachine.Effect{put("a", "1"), put("c", "3"), emit(1, 0, "x")}},
-			{at: t0, effects: []statemachine.Effect{del("c"), put("b", "2"), del("never"), emit(1, 1, "y"), emit(2, 0, "z")}},
+			{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("c", "3"), emit(1, 0, "x")}},
+			{at: t0, mutations: []logentry.Mutation{del("c"), put("b", "2"), del("never"), emit(1, 1, "y"), emit(2, 0, "z")}},
 		}},
 		{"keys that a later range deletion removes", []entry{
-			{at: t0, effects: []statemachine.Effect{put("a", "0"), put("a\x00", "0"), put("c", "3"), emit(1, 0, "x")}},
-			{at: t0, effects: []statemachine.Effect{delRange("a", "d"), put("a", "1"), put("b", "2"), emit(1, 1, "y"), emit(2, 0, "z")}},
+			{at: t0, mutations: []logentry.Mutation{put("a", "0"), put("a\x00", "0"), put("c", "3"), emit(1, 0, "x")}},
+			{at: t0, mutations: []logentry.Mutation{delRange("a", "d"), put("a", "1"), put("b", "2"), emit(1, 1, "y"), emit(2, 0, "z")}},
 		}},
 		{"the events in two appends of one entry", []entry{
-			{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x"), emit(1, 1, "y")}},
-			{at: t0, effects: []statemachine.Effect{emit(2, 0), emit(2, 0, "z")}},
+			{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "2"), emit(1, 0, "x"), emit(1, 1, "y")}},
+			{at: t0, mutations: []logentry.Mutation{emit(2, 0), emit(2, 0, "z")}},
 		}},
 	}
 	for _, p := range paths {
@@ -168,26 +169,26 @@ func TestApplyBuildsTheSameStateFromAbsoluteWrites(t *testing.T) {
 // change gives another digest.
 func TestDigestCoversAllState(t *testing.T) {
 	base := []entry{
-		{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}},
-		{at: t0, effects: []statemachine.Effect{emit(2, 0, "z")}},
+		{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}},
+		{at: t0, mutations: []logentry.Mutation{emit(2, 0, "z")}},
 	}
 	variants := []struct {
 		name    string
 		entries []entry
 	}{
 		{"the applied LSN", append(base[:2:2], entry{at: t0})},
-		{"the leader time", []entry{base[0], {at: t0.Add(time.Nanosecond), effects: base[1].effects}}},
-		{"a value", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "3"), emit(1, 0, "x", "y")}}, base[1]}},
-		{"a key", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("c", "2"), emit(1, 0, "x", "y")}}, base[1]}},
-		{"an empty value", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), put("c", ""), emit(1, 0, "x", "y")}}, base[1]}},
-		{"an empty key", []entry{{at: t0, effects: []statemachine.Effect{put("", ""), put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}}, base[1]}},
-		{"a key and a value that split the same bytes", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b2", ""), emit(1, 0, "x", "y")}}, base[1]}},
-		{"an event", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "x", "w")}}, base[1]}},
-		{"the order of the events", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "y", "x")}}, base[1]}},
-		{"the events that split the same bytes", []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "2"), emit(1, 0, "xy")}}, base[1]}},
-		{"an empty event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(2, 0, "z", "")}}}},
-		{"the stream of an event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(3, 0, "z")}}}},
-		{"one more event", []entry{base[0], {at: t0, effects: []statemachine.Effect{emit(2, 0, "z", "z")}}}},
+		{"the leader time", []entry{base[0], {at: t0.Add(time.Nanosecond), mutations: base[1].mutations}}},
+		{"a value", []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "3"), emit(1, 0, "x", "y")}}, base[1]}},
+		{"a key", []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("c", "2"), emit(1, 0, "x", "y")}}, base[1]}},
+		{"an empty value", []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "2"), put("c", ""), emit(1, 0, "x", "y")}}, base[1]}},
+		{"an empty key", []entry{{at: t0, mutations: []logentry.Mutation{put("", ""), put("a", "1"), put("b", "2"), emit(1, 0, "x", "y")}}, base[1]}},
+		{"a key and a value that split the same bytes", []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b2", ""), emit(1, 0, "x", "y")}}, base[1]}},
+		{"an event", []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "2"), emit(1, 0, "x", "w")}}, base[1]}},
+		{"the order of the events", []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "2"), emit(1, 0, "y", "x")}}, base[1]}},
+		{"the events that split the same bytes", []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "2"), emit(1, 0, "xy")}}, base[1]}},
+		{"an empty event", []entry{base[0], {at: t0, mutations: []logentry.Mutation{emit(2, 0, "z", "")}}}},
+		{"the stream of an event", []entry{base[0], {at: t0, mutations: []logentry.Mutation{emit(3, 0, "z")}}}},
+		{"one more event", []entry{base[0], {at: t0, mutations: []logentry.Mutation{emit(2, 0, "z", "z")}}}},
 	}
 	want := digest(t, build(t, base...))
 	seen := map[statemachine.Digest]string{want: "the base state"}
@@ -205,8 +206,8 @@ func TestDigestCoversAllState(t *testing.T) {
 // of the state.
 func TestDigestDoesNotDependOnTheSegments(t *testing.T) {
 	entries := []entry{
-		{at: t0, effects: []statemachine.Effect{put("a", "1"), emit(1, 0, "first", "second", "third")}},
-		{at: t0, effects: []statemachine.Effect{emit(1, 3, "fourth"), emit(2, 0, "fifth")}},
+		{at: t0, mutations: []logentry.Mutation{put("a", "1"), emit(1, 0, "first", "second", "third")}},
+		{at: t0, mutations: []logentry.Mutation{emit(1, 3, "fourth"), emit(2, 0, "fifth")}},
 	}
 	var digests []statemachine.Digest
 	for _, size := range []int64{1, 40, stream.DefaultSegmentSize} {
@@ -222,10 +223,10 @@ func TestDigestDoesNotDependOnTheSegments(t *testing.T) {
 }
 
 func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
-	before := []entry{{at: t0, effects: []statemachine.Effect{put("a", "1"), emit(1, 0, "x")}}}
+	before := []entry{{at: t0, mutations: []logentry.Mutation{put("a", "1"), emit(1, 0, "x")}}}
 	cases := []struct {
 		name string
-		lsn  statemachine.LSN
+		lsn  logentry.LSN
 		data func(t *testing.T) []byte
 	}{
 		{"the same LSN again", 1, encoded(entry{at: t0})},
@@ -233,18 +234,18 @@ func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
 		{"LSN 0", 0, encoded(entry{at: t0})},
 		{"data that is not an entry", 2, func(*testing.T) []byte { return []byte{0xff} }},
 		{"a leader time that goes back", 2, encoded(entry{at: t0.Add(-time.Nanosecond)})},
-		{"an append after the end of the stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(1, 2, "y")}})},
-		{"an append before the end of the stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(1, 0, "y")}})},
-		{"an append to a new stream after position 0", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(9, 1, "y")}})},
-		{"a second append of one entry at the position of the first", 2, encoded(entry{at: t0, effects: []statemachine.Effect{emit(1, 1, "y"), emit(1, 1, "z")}})},
-		{"a bad append after a good effect", 2, encoded(entry{at: t0, effects: []statemachine.Effect{put("a", "2"), del("a"), emit(2, 0, "w"), emit(1, 5, "y")}})},
+		{"an append after the end of the stream", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{emit(1, 2, "y")}})},
+		{"an append before the end of the stream", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{emit(1, 0, "y")}})},
+		{"an append to a new stream after position 0", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{emit(9, 1, "y")}})},
+		{"a second append of one entry at the position of the first", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{emit(1, 1, "y"), emit(1, 1, "z")}})},
+		{"a bad append after a good mutation", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{put("a", "2"), del("a"), emit(2, 0, "w"), emit(1, 5, "y")}})},
 		{"a range deletion whose lower key is its upper key", 2, rangeEntry("a", "a")},
 		{"a range deletion whose lower key is after its upper key", 2, rangeEntry("b", "a")},
 		{"a range deletion with two empty keys", 2, rangeEntry("", "")},
-		{"a put of the end of a stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{put(endKey(1), "x")}})},
-		{"a delete of the end of a stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{del(endKey(1))}})},
-		{"a range deletion of the ends of the streams", 2, encoded(entry{at: t0, effects: []statemachine.Effect{delRange("", "a")}})},
-		{"a range deletion that ends in an end of a stream", 2, encoded(entry{at: t0, effects: []statemachine.Effect{delRange("\x13", endKey(0)+"\x00")}})},
+		{"a put of the end of a stream", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{put(endKey(1), "x")}})},
+		{"a delete of the end of a stream", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{del(endKey(1))}})},
+		{"a range deletion of the ends of the streams", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{delRange("", "a")}})},
+		{"a range deletion that ends in an end of a stream", 2, encoded(entry{at: t0, mutations: []logentry.Mutation{delRange("\x13", endKey(0)+"\x00")}})},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -257,7 +258,7 @@ func TestApplyRefusesAnEntryThatCannotFollowTheState(t *testing.T) {
 				t.Errorf("the failed Apply changed the state digest from %s to %s", want, got)
 			}
 			// The refused entry did not stop the Machine.
-			applyAll(t, m, entry{at: t0, effects: []statemachine.Effect{emit(1, 1, "y")}})
+			applyAll(t, m, entry{at: t0, mutations: []logentry.Mutation{emit(1, 1, "y")}})
 		})
 	}
 }
@@ -276,7 +277,7 @@ func rangeEntry(lower, upper string) func(t *testing.T) []byte {
 
 func encoded(e entry) func(t *testing.T) []byte {
 	return func(t *testing.T) []byte {
-		return mustEncode(t, statemachine.Entry{LeaderTime: e.at, Effects: e.effects})
+		return mustEncode(t, logentry.Entry{LeaderTime: e.at, Mutations: e.mutations})
 	}
 }
 

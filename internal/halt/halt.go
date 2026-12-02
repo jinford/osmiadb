@@ -27,9 +27,9 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -145,7 +145,7 @@ func Fatal(err error) bool {
 
 // corrupted reports whether err is committed data that could not be read
 // correctly: a checksum that does not match, a read with an I/O error, or an
-// effect of a kind that this build does not know.
+// mutation of a kind that this build does not know.
 func corrupted(err error) bool {
-	return errors.Is(err, loglayer.ErrDataCorrupted) || errors.Is(err, statemachine.ErrUnknownEffect)
+	return errors.Is(err, loglayer.ErrDataCorrupted) || errors.Is(err, logentry.ErrUnknownMutation)
 }

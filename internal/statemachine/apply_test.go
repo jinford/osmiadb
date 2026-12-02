@@ -14,6 +14,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
@@ -28,14 +29,14 @@ import (
 // write keys in the range again. No range holds the keys of the ends of the
 // streams, which the State Machine writes.
 var history = []entry{
-	{at: t0, effects: []statemachine.Effect{put("a", "1"), put("b", "1"), emit(1, 0, "e0", "e1")}},
-	{at: t0.Add(time.Second), effects: []statemachine.Effect{put("a", "2"), del("b"), emit(1, 2, "e2"), emit(2, 0, "f0")}},
-	{at: t0.Add(time.Second), effects: []statemachine.Effect{del("a"), put("b", "3"), put("c", "1"), emit(2, 1, "f1", "f2"), emit(1, 3, "e3")}},
-	{at: t0.Add(2 * time.Second), effects: []statemachine.Effect{put("a", "4"), put("a", "5"), emit(1, 4), emit(1, 4, "e4", "e5", "e6")}},
-	{at: t0.Add(3 * time.Second), effects: []statemachine.Effect{del("c"), del("never"), put("", "empty key"), emit(3, 0, "")}},
-	{at: t0.Add(3 * time.Second), effects: []statemachine.Effect{put("b", ""), emit(2, 3, "f3"), emit(3, 1, "g1")}},
-	{at: t0.Add(4 * time.Second), effects: []statemachine.Effect{put("c", "7"), delRange("a", "c"), put("a\x00", "7"), delRange("x", "y"), emit(1, 7, "e7")}},
-	{at: t0.Add(4 * time.Second), effects: []statemachine.Effect{put("b", "8"), delRange("", "\x14"), delRange("\x15", "a\x00"), put("a", "8")}},
+	{at: t0, mutations: []logentry.Mutation{put("a", "1"), put("b", "1"), emit(1, 0, "e0", "e1")}},
+	{at: t0.Add(time.Second), mutations: []logentry.Mutation{put("a", "2"), del("b"), emit(1, 2, "e2"), emit(2, 0, "f0")}},
+	{at: t0.Add(time.Second), mutations: []logentry.Mutation{del("a"), put("b", "3"), put("c", "1"), emit(2, 1, "f1", "f2"), emit(1, 3, "e3")}},
+	{at: t0.Add(2 * time.Second), mutations: []logentry.Mutation{put("a", "4"), put("a", "5"), emit(1, 4), emit(1, 4, "e4", "e5", "e6")}},
+	{at: t0.Add(3 * time.Second), mutations: []logentry.Mutation{del("c"), del("never"), put("", "empty key"), emit(3, 0, "")}},
+	{at: t0.Add(3 * time.Second), mutations: []logentry.Mutation{put("b", ""), emit(2, 3, "f3"), emit(3, 1, "g1")}},
+	{at: t0.Add(4 * time.Second), mutations: []logentry.Mutation{put("c", "7"), delRange("a", "c"), put("a\x00", "7"), delRange("x", "y"), emit(1, 7, "e7")}},
+	{at: t0.Add(4 * time.Second), mutations: []logentry.Mutation{put("b", "8"), delRange("", "\x14"), delRange("\x15", "a\x00"), put("a", "8")}},
 }
 
 // model is the state that a list of entries builds, applied in LSN order.
@@ -56,19 +57,19 @@ func endKey(id uint64) string { return string(keyenc.AppendUint(keys.StreamEnd.T
 // endValue returns the value of the key of the end n of a stream.
 func endValue(n int) string { return string(binary.BigEndian.AppendUint64(nil, uint64(n))) }
 
-// apply applies the effects of e to the model.
+// apply applies the mutations of e to the model.
 func (md *model) apply(e entry) {
-	for _, eff := range e.effects {
+	for _, eff := range e.mutations {
 		switch eff := eff.(type) {
-		case statemachine.TablePut:
+		case logentry.TablePut:
 			md.tables[string(eff.Key)] = string(eff.Value)
-		case statemachine.TableDelete:
+		case logentry.TableDelete:
 			delete(md.tables, string(eff.Key))
-		case statemachine.TableDeleteRange:
+		case logentry.TableDeleteRange:
 			maps.DeleteFunc(md.tables, func(k, _ string) bool {
 				return k >= string(eff.Lower) && k < string(eff.Upper)
 			})
-		case statemachine.StreamAppend:
+		case logentry.StreamAppend:
 			id := uint64(eff.Stream)
 			for _, ev := range eff.Events {
 				md.streams[id] = append(md.streams[id], string(ev))
@@ -83,7 +84,7 @@ func (md *model) apply(e entry) {
 // check fails the test when the layers of m do not hold the state of the
 // model, and when the applied record of the Table / State layer does not
 // name lsn.
-func (md *model) check(t *testing.T, m *statemachine.Machine, lsn statemachine.LSN) {
+func (md *model) check(t *testing.T, m *statemachine.Machine, lsn logentry.LSN) {
 	t.Helper()
 	tables, streams := m.Layers()
 	var keys []string
@@ -123,7 +124,7 @@ func (md *model) check(t *testing.T, m *statemachine.Machine, lsn statemachine.L
 
 // appliedLSN returns the LSN that the applied record of tables names, or 0
 // when it has none.
-func appliedLSN(t *testing.T, tables kv.Store) statemachine.LSN {
+func appliedLSN(t *testing.T, tables kv.Store) logentry.LSN {
 	t.Helper()
 	record, err := tables.Applied()
 	if err != nil {
@@ -133,7 +134,7 @@ func appliedLSN(t *testing.T, tables kv.Store) statemachine.LSN {
 	if err := proto.Unmarshal(record, &msg); err != nil {
 		t.Fatalf("the applied record %x is not valid: %v", record, err)
 	}
-	return statemachine.LSN(msg.GetLsn())
+	return logentry.LSN(msg.GetLsn())
 }
 
 // TestApplyWritesEachEntryToBothLayersInLSNOrder applies the committed
@@ -146,7 +147,7 @@ func TestApplyWritesEachEntryToBothLayersInLSNOrder(t *testing.T) {
 	md := newModel()
 	md.check(t, m, 0)
 	for i, e := range history {
-		lsn := statemachine.LSN(i + 1)
+		lsn := logentry.LSN(i + 1)
 		applyAll(t, m, e)
 		md.apply(e)
 		md.check(t, m, lsn)

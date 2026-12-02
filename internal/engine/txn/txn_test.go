@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
@@ -36,7 +37,7 @@ type recordingLog struct {
 	entries [][]byte
 }
 
-func (l *recordingLog) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+func (l *recordingLog) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
 	lsn, err := l.Log.Append(ctx, data)
 	if err == nil {
 		l.entries = append(l.entries, bytes.Clone(data))
@@ -203,10 +204,10 @@ func checkRows(t *testing.T, what string, res exec.Result, want [][]types.Value)
 // only Get and Scan record a read.
 func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 	e := newEnv(t, true)
-	data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: t0, Effects: []statemachine.Effect{
-		statemachine.TablePut{Key: []byte("b"), Value: []byte("b0")},
-		statemachine.TablePut{Key: []byte("d"), Value: []byte("d0")},
-		statemachine.TablePut{Key: []byte("f"), Value: []byte("f0")},
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: t0, Mutations: []logentry.Mutation{
+		logentry.TablePut{Key: []byte("b"), Value: []byte("b0")},
+		logentry.TablePut{Key: []byte("d"), Value: []byte("d0")},
+		logentry.TablePut{Key: []byte("f"), Value: []byte("f0")},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +296,7 @@ func TestStartCommitsTheCatalogOnce(t *testing.T) {
 	if n := len(e.log.entries); n != 1 {
 		t.Fatalf("the first leader appended %d entries, want 1", n)
 	}
-	got, err := statemachine.DecodeEntry(1, e.log.entries[0])
+	got, err := logentry.DecodeEntry(1, e.log.entries[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,8 +304,8 @@ func TestStartCommitsTheCatalogOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got.Effects, sortedEffects(want)) {
-		t.Errorf("the first entry has the effects %v, want the effects of catalog.Bootstrap %v", got.Effects, want)
+	if !reflect.DeepEqual(got.Mutations, sortedMutations(want)) {
+		t.Errorf("the first entry has the mutations %v, want the mutations of catalog.Bootstrap %v", got.Mutations, want)
 	}
 	e.start(t, &fixedClock{t0})
 	if n := len(e.log.entries); n != 1 {
@@ -312,21 +313,21 @@ func TestStartCommitsTheCatalogOnce(t *testing.T) {
 	}
 }
 
-// sortedEffects returns the puts of effects in the order of their keys.
-func sortedEffects(effects []statemachine.Effect) []statemachine.Effect {
+// sortedMutations returns the puts of mutations in the order of their keys.
+func sortedMutations(mutations []logentry.Mutation) []logentry.Mutation {
 	b := newBuffer()
-	for _, eff := range effects {
-		p := eff.(statemachine.TablePut)
+	for _, eff := range mutations {
+		p := eff.(logentry.TablePut)
 		b.put(p.Key, p.Value)
 	}
-	return b.effects(b.keys(nil, nil))
+	return b.mutations(b.keys(nil, nil))
 }
 
 // TestStartRefusesAStateBehindTheCommittedEntries starts a leader on a State
 // Machine that has not applied the committed entry.
 func TestStartRefusesAStateBehindTheCommittedEntries(t *testing.T) {
 	e := newEnv(t, false)
-	data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: t0})
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: t0})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +345,7 @@ func TestStartRefusesAStateBehindTheCommittedEntries(t *testing.T) {
 func TestTheLeaderTimeDoesNotGoBackFromTheLastEntry(t *testing.T) {
 	e := newEnv(t, true)
 	last := t0.Add(time.Hour)
-	data, err := statemachine.EncodeEntry(statemachine.Entry{LeaderTime: last})
+	data, err := logentry.EncodeEntry(logentry.Entry{LeaderTime: last})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +359,7 @@ func TestTheLeaderTimeDoesNotGoBackFromTheLastEntry(t *testing.T) {
 	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT))
 	for i, data := range e.log.entries[1:] {
-		got, err := statemachine.DecodeEntry(lsn+statemachine.LSN(i)+1, data)
+		got, err := logentry.DecodeEntry(lsn+logentry.LSN(i)+1, data)
 		if err != nil {
 			t.Fatal(err)
 		}

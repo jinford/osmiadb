@@ -1599,7 +1599,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '206b829cbb4e'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot']
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheCheckpoint']
 text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
 
 [[item]]
@@ -2889,8 +2889,22 @@ text = '表にないパッケージが `internal/` にあると、`tools/archche
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'bfc1f602f656'
-text = '`statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。'
+hash = 'b289342abaeb'
+text = '責務の列が空でないパッケージは、責務の列が別の値のパッケージを使わない。層の番号の向きにかかわらない。Journal と Storage は、互いを知らずに、エントリだけを受け渡すからである（責務と、その境界）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
+hash = 'ac13d834647e'
+text = '`logentry` は、`LSN`、エントリ、mutation、その符号化を定める。どの責務にも属さない。Adjudicator がエントリを作り、Journal がそのバイト列を保ち、Storage がそれを適用するので、3 つが同じ定義を使うためである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
+hash = '128fc9e63fc7'
+text = '`statemachine` は、`sql`、`engine` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2910,85 +2924,85 @@ text = '番号が 8 以上の層のパッケージは、どの層からも使え
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'f9c5515338d1'
-text = '1 | `server`、`cli`'
+hash = '39475793b3f9'
+text = '1 | `server`、`cli` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '871647c7d21d'
-text = '2 | `engine`、`backup`、`config`、`halt`'
+hash = '2d63f30a9b3e'
+text = '2 | `engine`、`backup`、`config`、`halt` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '7e8b3d3eccf6'
-text = '3 | `sql`、`cron`'
+hash = '19b433377814'
+text = '3 | `sql`、`cron` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '614075ef4041'
-text = '4 | `loglayer`'
+hash = 'c1d8aced7cf6'
+text = '4 | `loglayer` | Journal'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'fb33c774381c'
-text = '5 | `statemachine`'
+hash = '6d69656c9b84'
+text = '5 | `statemachine` | Storage'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '5d1999f19097'
-text = '6 | `storage`'
+hash = 'd47de79e9cd0'
+text = '6 | `storage` | Storage'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'b897d3e0d5dc'
-text = '7 | `types`'
+hash = '28af985e4208'
+text = '7 | `types`、`logentry` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '7352ea5f8472'
-text = '8 | `dberr`、`logging`、`metrics`'
+hash = 'f0345da8422a'
+text = '8 | `dberr`、`logging`、`metrics` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '54e8f2a65735'
-text = '9 | `clock`'
+hash = '907a68dfe677'
+text = '9 | `clock` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '5fccf175ba64'
-text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit`'
+hash = '239c59fbc9a9'
+text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '7fb16cc4c851'
-text = '11 | `gen`'
+hash = '0436fc747f27'
+text = '11 | `gen` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'cbaa6ee74911'
-text = 'テスト | `testworkers`、`leakcheck`'
+hash = 'a39236096e8d'
+text = 'テスト | `testworkers`、`leakcheck` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'

@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -55,7 +55,7 @@ func mustClose(t *testing.T, l *Log) {
 	}
 }
 
-func mustAppend(t *testing.T, l *Log, data []byte) statemachine.LSN {
+func mustAppend(t *testing.T, l *Log, data []byte) logentry.LSN {
 	t.Helper()
 	lsn, err := l.Append(t.Context(), data)
 	if err != nil {
@@ -78,7 +78,7 @@ func appendCommitted(t *testing.T, l *Log, entries ...[]byte) {
 
 // segmentPath returns the path of the segment whose first entry has the LSN
 // first.
-func segmentPath(first statemachine.LSN) string {
+func segmentPath(first logentry.LSN) string {
 	return filepath.Join(dir, segmentName(first))
 }
 
@@ -186,10 +186,9 @@ func frameCounts(t *testing.T, fsys vfs.FS, path string) []int {
 
 // collected is what a State Machine got from Run.
 type collected struct {
-	// snapshot is the snapshot that Run passed. Its LSN is 0 when Run passed
-	// none.
-	snapshot statemachine.Snapshot
-	// entries are the entries after the snapshot, in LSN order.
+	// from is the LSN of the state of the State Machine before Run.
+	from logentry.LSN
+	// entries are the entries after from, in LSN order.
 	entries [][]byte
 }
 
@@ -197,24 +196,16 @@ type collected struct {
 type collector struct {
 	mu      sync.Mutex
 	got     collected
-	applied statemachine.LSN
+	applied logentry.LSN
 }
 
-func (c *collector) AppliedLSN() statemachine.LSN {
+func (c *collector) AppliedLSN() logentry.LSN {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.applied
 }
 
-func (c *collector) Restore(s statemachine.Snapshot) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.got = collected{snapshot: statemachine.Snapshot{LSN: s.LSN, Data: bytes.Clone(s.Data)}}
-	c.applied = s.LSN
-	return nil
-}
-
-func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
+func (c *collector) Apply(lsn logentry.LSN, data []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if lsn != c.applied+1 {
@@ -225,11 +216,11 @@ func (c *collector) Apply(lsn statemachine.LSN, data []byte) error {
 	return nil
 }
 
-// collect runs l with a new State Machine until it has every committed
-// entry, and returns what it got.
-func collect(t *testing.T, l *Log) collected {
+// collect runs l with a new State Machine whose state is at LSN from until
+// it has every committed entry, and returns what it got.
+func collect(t *testing.T, l *Log, from logentry.LSN) collected {
 	t.Helper()
-	got, err := tryCollect(t, l)
+	got, err := tryCollect(t, l, from)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -238,9 +229,9 @@ func collect(t *testing.T, l *Log) collected {
 
 // tryCollect is collect, but it returns its error. The error of Run is in
 // its chain.
-func tryCollect(t *testing.T, l *Log) (collected, error) {
+func tryCollect(t *testing.T, l *Log, from logentry.LSN) (collected, error) {
 	t.Helper()
-	c := &collector{}
+	c := &collector{got: collected{from: from}, applied: from}
 	if err := logtest.RunTo(t.Context(), l, c, l.CommittedLSN()); err != nil {
 		return collected{}, err
 	}
@@ -249,19 +240,19 @@ func tryCollect(t *testing.T, l *Log) (collected, error) {
 	return c.got, nil
 }
 
-// checkCollected fails the test when got is not the snapshot at snap with
-// the data snapData, and then the entries.
-func checkCollected(t *testing.T, got collected, snap statemachine.LSN, snapData []byte, entries [][]byte) {
+// checkCollected fails the test when got is not the entries after the LSN
+// from.
+func checkCollected(t *testing.T, got collected, from logentry.LSN, entries [][]byte) {
 	t.Helper()
-	if got.snapshot.LSN != snap || !bytes.Equal(got.snapshot.Data, snapData) {
-		t.Fatalf("the state machine got the snapshot at LSN %d with %q, want LSN %d with %q", got.snapshot.LSN, got.snapshot.Data, snap, snapData)
+	if got.from != from {
+		t.Fatalf("the state machine started at LSN %d, want LSN %d", got.from, from)
 	}
 	if len(got.entries) != len(entries) {
-		t.Fatalf("the state machine got %d entries after the snapshot, want %d:\ngot  %q\nwant %q", len(got.entries), len(entries), got.entries, entries)
+		t.Fatalf("the state machine got %d entries after LSN %d, want %d:\ngot  %q\nwant %q", len(got.entries), from, len(entries), got.entries, entries)
 	}
 	for i := range entries {
 		if !bytes.Equal(got.entries[i], entries[i]) {
-			t.Fatalf("entry %d after the snapshot is %q, want %q", i+1, got.entries[i], entries[i])
+			t.Fatalf("entry %d after LSN %d is %q, want %q", i+1, from, got.entries[i], entries[i])
 		}
 	}
 }
@@ -434,13 +425,6 @@ func isSegment(path string) bool {
 	base, _ = strings.CutSuffix(base, tmpSuffix)
 	_, ok := parseSegmentName(base)
 	return ok
-}
-
-// isSnapshot reports whether path is the snapshot file, or the snapshot file
-// that the Log did not rename yet.
-func isSnapshot(path string) bool {
-	base, _ := strings.CutSuffix(filepath.Base(path), tmpSuffix)
-	return base == snapshotName
 }
 
 // anyPath reports true for every path.

@@ -5,7 +5,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 )
@@ -17,13 +17,13 @@ type Model struct {
 	Tables map[string]string `json:"tables"`
 	// Streams holds the events of each stream that has at least one event,
 	// in the order of their positions.
-	Streams map[statemachine.StreamID][]string `json:"streams"`
+	Streams map[logentry.StreamID][]string `json:"streams"`
 }
 
 // ReadLayers reads every key and value of tables and every event of
 // streams.
 func ReadLayers(tables kv.Store, streams *stream.Store) (Model, error) {
-	m := Model{Tables: map[string]string{}, Streams: map[statemachine.StreamID][]string{}}
+	m := Model{Tables: map[string]string{}, Streams: map[logentry.StreamID][]string{}}
 	if err := tables.Scan(nil, nil, func(key, value []byte) error {
 		m.Tables[string(key)] = string(value)
 		return nil
@@ -38,7 +38,7 @@ func ReadLayers(tables kv.Store, streams *stream.Store) (Model, error) {
 		}); err != nil {
 			return Model{}, fmt.Errorf("read stream %d of the stream layer: %w", id, err)
 		}
-		m.Streams[statemachine.StreamID(id)] = events
+		m.Streams[logentry.StreamID(id)] = events
 	}
 	return m, nil
 }
@@ -50,38 +50,38 @@ func ReadLayers(tables kv.Store, streams *stream.Store) (Model, error) {
 // end of its stream. ModelOf fails when the commits do not reach lsn,
 // when a commit is not an entry, and when a StreamAppend does not start at
 // the end of its stream.
-func ModelOf(commits []Commit, lsn statemachine.LSN) (Model, error) {
-	m := Model{Tables: map[string]string{}, Streams: map[statemachine.StreamID][]string{}}
-	var last statemachine.LSN
+func ModelOf(commits []Commit, lsn logentry.LSN) (Model, error) {
+	m := Model{Tables: map[string]string{}, Streams: map[logentry.StreamID][]string{}}
+	var last logentry.LSN
 	for _, c := range commits {
 		if c.LSN > lsn {
 			break
 		}
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			return Model{}, err
 		}
-		for i, eff := range e.Effects {
+		for i, eff := range e.Mutations {
 			switch eff := eff.(type) {
-			case statemachine.TablePut:
+			case logentry.TablePut:
 				m.Tables[string(eff.Key)] = string(eff.Value)
-			case statemachine.TableDelete:
+			case logentry.TableDelete:
 				delete(m.Tables, string(eff.Key))
-			case statemachine.TableDeleteRange:
+			case logentry.TableDeleteRange:
 				for k := range m.Tables {
 					if k >= string(eff.Lower) && k < string(eff.Upper) {
 						delete(m.Tables, k)
 					}
 				}
-			case statemachine.StreamAppend:
+			case logentry.StreamAppend:
 				if n := uint64(len(m.Streams[eff.Stream])); eff.Position != n {
-					return Model{}, fmt.Errorf("effect %d of %d of the entry at LSN %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Effects), c.LSN, eff.Stream, eff.Position, n)
+					return Model{}, fmt.Errorf("mutation %d of %d of the entry at LSN %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Mutations), c.LSN, eff.Stream, eff.Position, n)
 				}
 				for _, ev := range eff.Events {
 					m.Streams[eff.Stream] = append(m.Streams[eff.Stream], string(ev))
 				}
 			default:
-				return Model{}, fmt.Errorf("effect %d of %d of the entry at LSN %d has the type %T, which the model cannot apply", i, len(e.Effects), c.LSN, eff)
+				return Model{}, fmt.Errorf("mutation %d of %d of the entry at LSN %d has the type %T, which the model cannot apply", i, len(e.Mutations), c.LSN, eff)
 			}
 		}
 		last = c.LSN

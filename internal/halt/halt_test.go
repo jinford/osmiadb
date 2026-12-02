@@ -22,9 +22,9 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -72,17 +72,17 @@ func newHalter(b *bytes.Buffer) (*halt.Halter, *exits) {
 	return halt.New(logging.New(b, slog.LevelDebug), e.exit), e
 }
 
-// unknownEffect returns the error of an entry with an effect of a kind that
+// unknownMutation returns the error of an entry with a mutation of a kind that
 // this build does not know.
-func unknownEffect(t *testing.T) error {
+func unknownMutation(t *testing.T) error {
 	t.Helper()
 	data, err := proto.Marshal(&internalv1.Entry{LeaderTime: timestamppb.Now(), Effects: []*internalv1.Effect{{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = statemachine.DecodeEntry(1, data)
+	_, err = logentry.DecodeEntry(1, data)
 	if err == nil {
-		t.Fatal("DecodeEntry of an effect with no kind succeeded")
+		t.Fatal("DecodeEntry of a mutation with no kind succeeded")
 	}
 	return fmt.Errorf("pass the entry at LSN 1 to the state machine: %w", err)
 }
@@ -113,8 +113,8 @@ func TestStopWritesTheLineOfTheCaseAndExitsWith1(t *testing.T) {
 		err:   fmt.Errorf("read a frame: %w", errors.Join(loglayer.ErrDataCorrupted, syscall.EIO)),
 		event: "data_corrupted",
 	}, {
-		name:  "an effect of a kind that this build does not know",
-		err:   unknownEffect(t),
+		name:  "a mutation of a kind that this build does not know",
+		err:   unknownMutation(t),
 		event: "data_corrupted",
 	}, {
 		name:  "a defect",
@@ -243,7 +243,7 @@ func TestFatal(t *testing.T) {
 	}{
 		{fmt.Errorf("sync: %w", loglayer.ErrWriteFailed), true},
 		{fmt.Errorf("read: %w", loglayer.ErrDataCorrupted), true},
-		{unknownEffect(t), true},
+		{unknownMutation(t), true},
 		{loglayer.ErrClosed, false},
 		{context.Canceled, false},
 		{errors.New("append an entry of 2000 bytes: the WAL takes entries of at most 1000 bytes"), false},
@@ -258,22 +258,22 @@ func TestFatal(t *testing.T) {
 // noMachine is a State Machine that applies nothing.
 type noMachine struct{}
 
-func (noMachine) AppliedLSN() statemachine.LSN         { return 0 }
-func (noMachine) Apply(statemachine.LSN, []byte) error { return nil }
+func (noMachine) AppliedLSN() logentry.LSN         { return 0 }
+func (noMachine) Apply(logentry.LSN, []byte) error { return nil }
 
 // failingLog is a Log Layer whose calls return the errors of its fields.
 type failingLog struct {
 	appendErr, waitErr, runErr, checkpointErr, closeErr error
 }
 
-func (l *failingLog) Append(context.Context, []byte) (statemachine.LSN, error) {
+func (l *failingLog) Append(context.Context, []byte) (logentry.LSN, error) {
 	if l.appendErr != nil {
 		return 0, l.appendErr
 	}
 	return 1, nil
 }
-func (l *failingLog) WaitCommitted(context.Context, statemachine.LSN) error { return l.waitErr }
-func (l *failingLog) CommittedLSN() statemachine.LSN                        { return 0 }
+func (l *failingLog) WaitCommitted(context.Context, logentry.LSN) error { return l.waitErr }
+func (l *failingLog) CommittedLSN() logentry.LSN                        { return 0 }
 func (l *failingLog) Run(ctx context.Context, _ loglayer.StateMachine) error {
 	if l.runErr != nil {
 		return l.runErr
@@ -281,8 +281,8 @@ func (l *failingLog) Run(ctx context.Context, _ loglayer.StateMachine) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
-func (l *failingLog) Checkpointed(statemachine.LSN) error { return l.checkpointErr }
-func (l *failingLog) Close() error                        { return l.closeErr }
+func (l *failingLog) Checkpointed(logentry.LSN) error { return l.checkpointErr }
+func (l *failingLog) Close() error                    { return l.closeErr }
 
 func TestLogStopsOnAFailedWriteAndOnCorruptedData(t *testing.T) {
 	writeFailed := fmt.Errorf("sync: %w", loglayer.ErrWriteFailed)

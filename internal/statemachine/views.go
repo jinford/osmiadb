@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 )
 
@@ -28,12 +29,12 @@ var ErrClosed = errors.New("the state machine is closed")
 // returns an error with kv.ErrClosed in its chain.
 type View struct {
 	tables kv.View
-	lsn    LSN
+	lsn    logentry.LSN
 }
 
 // LSN returns the LSN of the entry whose state v reads, or 0 for the empty
 // state before the first entry.
-func (v *View) LSN() LSN { return v.lsn }
+func (v *View) LSN() logentry.LSN { return v.lsn }
 
 // Get returns the value at key in the state of v.
 func (v *View) Get(key []byte) (value []byte, found bool, err error) {
@@ -61,7 +62,7 @@ type Views struct {
 	mu sync.Mutex
 	// published is the last LSN that the Machine published, and leaderTime
 	// is the leader time of the entry at that LSN.
-	published  LSN
+	published  logentry.LSN
 	leaderTime time.Time
 	// stopped holds the error of a Machine that stopped after a failed write,
 	// or that closed. Then View fails.
@@ -73,7 +74,7 @@ type Views struct {
 
 // waiter is a channel of Wait, which closes when the Machine publishes lsn.
 type waiter struct {
-	lsn  LSN
+	lsn  logentry.LSN
 	done chan struct{}
 }
 
@@ -86,7 +87,7 @@ var closedChan = func() chan struct{} {
 
 // newViews returns the Views of a Machine on tables that starts at the LSN
 // lsn, whose entry has the leader time at.
-func newViews(tables kv.Store, lsn LSN, at time.Time) *Views {
+func newViews(tables kv.Store, lsn logentry.LSN, at time.Time) *Views {
 	return &Views{tables: tables, published: lsn, leaderTime: at}
 }
 
@@ -102,7 +103,7 @@ func (v *Views) View() (*View, error) {
 	}
 	record, err := tables.Applied()
 	if err == nil {
-		var lsn LSN
+		var lsn logentry.LSN
 		if lsn, _, err = decodeRecord(record); err == nil {
 			return &View{tables: tables, lsn: lsn}, nil
 		}
@@ -131,13 +132,13 @@ func (v *Views) view() (kv.View, error) {
 //
 // Wait is for an entry that the Log Layer committed. The Views keeps the
 // channel until the Machine applies the entry, stops, or closes.
-func (v *Views) Wait(lsn LSN) <-chan struct{} {
+func (v *Views) Wait(lsn logentry.LSN) <-chan struct{} {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.stopped != nil || v.published >= lsn {
 		return closedChan
 	}
-	i, found := slices.BinarySearchFunc(v.waiters, lsn, func(w waiter, lsn LSN) int { return cmp.Compare(w.lsn, lsn) })
+	i, found := slices.BinarySearchFunc(v.waiters, lsn, func(w waiter, lsn logentry.LSN) int { return cmp.Compare(w.lsn, lsn) })
 	if !found {
 		v.waiters = slices.Insert(v.waiters, i, waiter{lsn: lsn, done: make(chan struct{})})
 	}
@@ -147,7 +148,7 @@ func (v *Views) Wait(lsn LSN) <-chan struct{} {
 // Applied returns the last LSN that the Machine published: the LSN at which
 // it started, or the LSN of a later entry. It returns an error after the Machine stopped after a failed
 // write, and after the Machine closed, with ErrClosed in the chain.
-func (v *Views) Applied() (LSN, error) {
+func (v *Views) Applied() (logentry.LSN, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.published, v.stopped
@@ -165,7 +166,7 @@ func (v *Views) LeaderTime() time.Time {
 // publish publishes lsn, the LSN of the state that the Table / State layer
 // holds, with at, the leader time of the entry at lsn. It closes the channels
 // of Wait up to lsn.
-func (v *Views) publish(lsn LSN, at time.Time) {
+func (v *Views) publish(lsn logentry.LSN, at time.Time) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.published, v.leaderTime = lsn, at

@@ -15,7 +15,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -42,11 +42,11 @@ type SerialStep struct {
 	Op int `json:"op"`
 	// Commit is the LSN of the commit of the batch of the operation in the
 	// run, or 0 for a batch that only reads.
-	Commit statemachine.LSN `json:"commit,omitzero"`
+	Commit logentry.LSN `json:"commit,omitzero"`
 	// State is the LSN of the state of the run on which a batch that only
 	// reads runs: the serial run sends it after the batches that the run
 	// committed up to that LSN, and before the others.
-	State statemachine.LSN `json:"state,omitzero"`
+	State logentry.LSN `json:"state,omitzero"`
 	// Response is the answer of the server to a request that succeeded.
 	Response *Response `json:"response,omitempty"`
 	// Code, Reason, and Error are the code, the reason, and the text of the
@@ -227,7 +227,7 @@ func unionKeys[V any](a, b map[string]V) []string {
 // and commits c checked, without their answers.
 func (c *txChecker) serialSteps() ([]SerialStep, error) {
 	// commits are the LSNs of the commits of batches, in the commit order.
-	var commits []statemachine.LSN
+	var commits []logentry.LSN
 	for _, lsn := range c.lsns {
 		if _, ok := c.commitOp[lsn]; ok {
 			commits = append(commits, lsn)

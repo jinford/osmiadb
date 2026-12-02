@@ -12,8 +12,8 @@ import (
 	"sync"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 )
 
 // Log is the Log Layer for --in-memory. It keeps every entry after the last
@@ -26,7 +26,7 @@ type Log struct {
 	closed  bool
 	running bool
 	// checkpointed is the LSN of the last checkpoint, or 0.
-	checkpointed statemachine.LSN
+	checkpointed logentry.LSN
 	// entries holds the entries after the last checkpoint. entries[i] has
 	// the LSN checkpointed + 1 + i. The Log never changes an entry after
 	// Append.
@@ -41,8 +41,8 @@ func New() *Log {
 }
 
 // last returns the LSN of the last entry. l.mu must be held.
-func (l *Log) last() statemachine.LSN {
-	return l.checkpointed + statemachine.LSN(len(l.entries))
+func (l *Log) last() logentry.LSN {
+	return l.checkpointed + logentry.LSN(len(l.entries))
 }
 
 // notify wakes the Run that waits for a change. l.mu must be held.
@@ -52,7 +52,7 @@ func (l *Log) notify() {
 }
 
 // Append receives the entry, and commits it at once.
-func (l *Log) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+func (l *Log) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("append an entry: %w", err)
 	}
@@ -68,7 +68,7 @@ func (l *Log) Append(ctx context.Context, data []byte) (statemachine.LSN, error)
 
 // WaitCommitted returns nil when Append gave lsn, because the Log commits
 // each entry when it receives it.
-func (l *Log) WaitCommitted(_ context.Context, lsn statemachine.LSN) error {
+func (l *Log) WaitCommitted(_ context.Context, lsn logentry.LSN) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -81,7 +81,7 @@ func (l *Log) WaitCommitted(_ context.Context, lsn statemachine.LSN) error {
 }
 
 // CommittedLSN returns the LSN of the last entry.
-func (l *Log) CommittedLSN() statemachine.LSN {
+func (l *Log) CommittedLSN() logentry.LSN {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.last()
@@ -147,7 +147,7 @@ func (l *Log) Run(ctx context.Context, sm loglayer.StateMachine) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			lsn := first + statemachine.LSN(i)
+			lsn := first + logentry.LSN(i)
 			if err := sm.Apply(lsn, data); err != nil {
 				return fmt.Errorf("pass the entry at LSN %d to the state machine: %w", lsn, err)
 			}
@@ -157,7 +157,7 @@ func (l *Log) Run(ctx context.Context, sm loglayer.StateMachine) error {
 }
 
 // Checkpointed drops the entries up to lsn.
-func (l *Log) Checkpointed(lsn statemachine.LSN) error {
+func (l *Log) Checkpointed(lsn logentry.LSN) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch {

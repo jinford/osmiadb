@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -129,7 +129,7 @@ func commitOf(t *testing.T, commits []Commit, m int64) int {
 	t.Helper()
 	model := newTxModel()
 	for i, c := range commits {
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -154,7 +154,7 @@ func rowSpanOf(t *testing.T, commits []Commit, name string) catalog.Span {
 	t.Helper()
 	model := newTxModel()
 	for _, c := range commits {
-		e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+		e, err := logentry.DecodeEntry(c.LSN, c.Data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,29 +173,29 @@ func rowSpanOf(t *testing.T, commits []Commit, name string) catalog.Span {
 	return catalog.RowSpan(id)
 }
 
-// editEntry returns c with the effects of its entry changed by edit.
-func editEntry(t *testing.T, c Commit, edit func([]statemachine.Effect) []statemachine.Effect) Commit {
+// editEntry returns c with the mutations of its entry changed by edit.
+func editEntry(t *testing.T, c Commit, edit func([]logentry.Mutation) []logentry.Mutation) Commit {
 	t.Helper()
-	e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+	e, err := logentry.DecodeEntry(c.LSN, c.Data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.Effects = edit(e.Effects)
-	data, err := statemachine.EncodeEntry(e)
+	e.Mutations = edit(e.Mutations)
+	data, err := logentry.EncodeEntry(e)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return Commit{LSN: c.LSN, Data: data}
 }
 
-// effectsOf returns the effects of the entry of c.
-func effectsOf(t *testing.T, c Commit) []statemachine.Effect {
+// effectsOf returns the mutations of the entry of c.
+func effectsOf(t *testing.T, c Commit) []logentry.Mutation {
 	t.Helper()
-	e, err := statemachine.DecodeEntry(c.LSN, c.Data)
+	e, err := logentry.DecodeEntry(c.LSN, c.Data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return e.Effects
+	return e.Mutations
 }
 
 // checkReports runs CheckTransactions on ops and commits, and fails the test
@@ -259,12 +259,12 @@ func TestCheckTransactionsReportsAnEntryWithAPartOfItsBatch(t *testing.T) {
 	commits = slices.Clone(commits)
 	t0 := rowSpanOf(t, commits, "t0")
 	a := commitOf(t, commits, 2)
-	commits[a] = editEntry(t, commits[a], func(effects []statemachine.Effect) []statemachine.Effect {
-		i := slices.IndexFunc(effects, func(eff statemachine.Effect) bool {
-			p, ok := eff.(statemachine.TablePut)
+	commits[a] = editEntry(t, commits[a], func(mutations []logentry.Mutation) []logentry.Mutation {
+		i := slices.IndexFunc(mutations, func(eff logentry.Mutation) bool {
+			p, ok := eff.(logentry.TablePut)
 			return ok && t0.Contains(p.Key)
 		})
-		return slices.Delete(effects, i, i+1)
+		return slices.Delete(mutations, i, i+1)
 	})
 	checkReports(t, ops, commits, "TX-2", "operation 1", "does not write the row")
 }
@@ -273,10 +273,10 @@ func TestCheckTransactionsReportsAnEntryWithTheMarkersOfTwoBatches(t *testing.T)
 	ops, commits := scriptRun(t)
 	commits = slices.Clone(commits)
 	a, b := commitOf(t, commits, 2), commitOf(t, commits, 3)
-	// The entry of A also gets the effects of the entry of B.
+	// The entry of A also gets the mutations of the entry of B.
 	extra := effectsOf(t, commits[b])
-	commits[a] = editEntry(t, commits[a], func(effects []statemachine.Effect) []statemachine.Effect {
-		return append(effects, extra...)
+	commits[a] = editEntry(t, commits[a], func(mutations []logentry.Mutation) []logentry.Mutation {
+		return append(mutations, extra...)
 	})
 	checkReports(t, ops, commits, "TX-2", "markers [2 3]")
 }
@@ -286,9 +286,9 @@ func TestCheckTransactionsReportsAnEntryWithoutAMarkerThatWritesATable(t *testin
 	commits = slices.Clone(commits)
 	markers := rowSpanOf(t, commits, markerTable)
 	a := commitOf(t, commits, 2)
-	commits[a] = editEntry(t, commits[a], func(effects []statemachine.Effect) []statemachine.Effect {
-		return slices.DeleteFunc(effects, func(eff statemachine.Effect) bool {
-			p, ok := eff.(statemachine.TablePut)
+	commits[a] = editEntry(t, commits[a], func(mutations []logentry.Mutation) []logentry.Mutation {
+		return slices.DeleteFunc(mutations, func(eff logentry.Mutation) bool {
+			p, ok := eff.(logentry.TablePut)
 			return ok && markers.Contains(p.Key)
 		})
 	})
@@ -348,18 +348,18 @@ func TestCheckTransactionsReportsAWriteOfAnotherValue(t *testing.T) {
 	// The entry of E writes the row of key 1 with the value that A wrote, as
 	// a transfer that read an old state does.
 	a := effectsOf(t, commits[commitOf(t, commits, 2)])
-	first := a[slices.IndexFunc(a, func(eff statemachine.Effect) bool {
-		p, ok := eff.(statemachine.TablePut)
+	first := a[slices.IndexFunc(a, func(eff logentry.Mutation) bool {
+		p, ok := eff.(logentry.TablePut)
 		return ok && t0.Contains(p.Key)
-	})].(statemachine.TablePut)
+	})].(logentry.TablePut)
 	e := commitOf(t, commits, 6)
-	commits[e] = editEntry(t, commits[e], func(effects []statemachine.Effect) []statemachine.Effect {
-		for i, eff := range effects {
-			if p, ok := eff.(statemachine.TablePut); ok && string(p.Key) == string(first.Key) {
-				effects[i] = first
+	commits[e] = editEntry(t, commits[e], func(mutations []logentry.Mutation) []logentry.Mutation {
+		for i, eff := range mutations {
+			if p, ok := eff.(logentry.TablePut); ok && string(p.Key) == string(first.Key) {
+				mutations[i] = first
 			}
 		}
-		return effects
+		return mutations
 	})
 	checkReports(t, ops, commits, "TX-3", "operation 8", "writes the row", "on the state before the entry")
 }
@@ -380,9 +380,9 @@ func TestCheckTransactionsReportsADeleteThatTheEntryLacks(t *testing.T) {
 	ops, commits := scriptRun(t)
 	commits = slices.Clone(commits)
 	f := commitOf(t, commits, 7)
-	commits[f] = editEntry(t, commits[f], func(effects []statemachine.Effect) []statemachine.Effect {
-		return slices.DeleteFunc(effects, func(eff statemachine.Effect) bool {
-			_, ok := eff.(statemachine.TableDelete)
+	commits[f] = editEntry(t, commits[f], func(mutations []logentry.Mutation) []logentry.Mutation {
+		return slices.DeleteFunc(mutations, func(eff logentry.Mutation) bool {
+			_, ok := eff.(logentry.TableDelete)
 			return ok
 		})
 	})

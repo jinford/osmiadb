@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -161,9 +162,9 @@ func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 func (n *node) appendEntry(t *testing.T, i int) time.Time {
 	t.Helper()
 	at := n.leader.Now()
-	data, err := statemachine.EncodeEntry(statemachine.Entry{
+	data, err := logentry.EncodeEntry(logentry.Entry{
 		LeaderTime: at,
-		Effects:    []statemachine.Effect{statemachine.TablePut{Key: []byte("k"), Value: fmt.Appendf(nil, "op %d", i)}},
+		Mutations:  []logentry.Mutation{logentry.TablePut{Key: []byte("k"), Value: fmt.Appendf(nil, "op %d", i)}},
 	})
 	if err != nil {
 		t.Fatalf("encode the entry of operation %d: %v", i, err)
@@ -181,7 +182,7 @@ func (n *node) appendEntry(t *testing.T, i int) time.Time {
 
 // waitApplied waits until the State Machine applied the entries up to lsn.
 // It fails the test when Run returns before that, or after 30 seconds.
-func (n *node) waitApplied(t *testing.T, lsn statemachine.LSN) {
+func (n *node) waitApplied(t *testing.T, lsn logentry.LSN) {
 	t.Helper()
 	if err := n.run.WaitApplied(t.Context(), lsn); err != nil {
 		t.Fatal(err)
@@ -225,19 +226,19 @@ type machine struct {
 	times []time.Time
 }
 
-func (s *machine) AppliedLSN() statemachine.LSN {
+func (s *machine) AppliedLSN() logentry.LSN {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.m.AppliedLSN()
 }
 
-func (s *machine) Restore(snap statemachine.Snapshot) error {
+func (s *machine) Restore(snap logentry.Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.m.Restore(snap)
 }
 
-func (s *machine) Apply(lsn statemachine.LSN, data []byte) error {
+func (s *machine) Apply(lsn logentry.LSN, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.m.Apply(lsn, data); err != nil {

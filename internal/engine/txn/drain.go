@@ -7,7 +7,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 )
 
 // maxInProgress is the limit of the transactions and the queries in
@@ -100,7 +100,7 @@ type waits struct {
 	handing context.Context
 	// byLSN holds the context of each commit whose entry the Log Layer
 	// took, by the LSN of the entry, until the commit returns.
-	byLSN map[statemachine.LSN]context.Context
+	byLSN map[logentry.LSN]context.Context
 	// limit ends when stop is called. Then no commit waits for the Log
 	// Layer.
 	limit context.Context
@@ -108,7 +108,7 @@ type waits struct {
 }
 
 func newWaits() *waits {
-	w := &waits{byLSN: map[statemachine.LSN]context.Context{}}
+	w := &waits{byLSN: map[logentry.LSN]context.Context{}}
 	w.limit, w.pass = context.WithCancel(context.Background())
 	return w
 }
@@ -125,7 +125,7 @@ func (w *waits) handOver(ctx context.Context) {
 // recorded, and gave it lsn, when took is true. The commit then waits for
 // the entry until done. When took is false, the Log Layer did not take the
 // entry, and the commit waits for nothing.
-func (w *waits) handedOver(lsn statemachine.LSN, took bool) {
+func (w *waits) handedOver(lsn logentry.LSN, took bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if took {
@@ -135,7 +135,7 @@ func (w *waits) handedOver(lsn statemachine.LSN, took bool) {
 }
 
 // done records that the commit of the entry at lsn returned.
-func (w *waits) done(lsn statemachine.LSN) {
+func (w *waits) done(lsn logentry.LSN) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	delete(w.byLSN, lsn)

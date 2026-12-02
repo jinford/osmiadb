@@ -9,7 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 )
 
@@ -48,7 +48,7 @@ var engineInvariant = regexp.MustCompile(`\((SE-[0-9]+)\)`)
 // start opens after a crash, or what a view reads.
 type TableState struct {
 	// LSN is the LSN of the entry whose writes the layer holds last.
-	LSN statemachine.LSN `json:"lsn"`
+	LSN logentry.LSN `json:"lsn"`
 	// Tables maps each key of the layer to its value.
 	Tables map[string]string `json:"tables"`
 }
@@ -60,13 +60,13 @@ func readOpened(tables kv.Store) (TableState, error) {
 	if err != nil {
 		return TableState{}, fmt.Errorf("read the applied record of the table / state layer: %w", err)
 	}
-	var lsn statemachine.LSN
+	var lsn logentry.LSN
 	if record != nil {
 		var r internalv1.AppliedRecord
 		if err := proto.Unmarshal(record, &r); err != nil {
 			return TableState{}, fmt.Errorf("decode the applied record of the table / state layer: %w", err)
 		}
-		lsn = statemachine.LSN(r.GetLsn())
+		lsn = logentry.LSN(r.GetLsn())
 	}
 	ts := TableState{LSN: lsn, Tables: map[string]string{}}
 	if err := tables.Scan(nil, nil, func(key, value []byte) error {

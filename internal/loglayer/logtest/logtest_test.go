@@ -9,10 +9,10 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
@@ -27,11 +27,8 @@ var errApply = errors.New("the state machine of the test refuses the entry")
 // say. The entries have no data.
 type script struct {
 	loglayer.Log
-	// snapshot, when it is after the state of the State Machine, makes Run
-	// pass a snapshot at this LSN first.
-	snapshot statemachine.LSN
 	// last is the LSN of the last entry that Run passes.
-	last statemachine.LSN
+	last logentry.LSN
 	// eager makes Run pass every entry without a look at its context. A Run
 	// that is not eager returns the error of its context before an entry
 	// when the context has ended.
@@ -45,11 +42,6 @@ type script struct {
 }
 
 func (l *script) Run(ctx context.Context, sm loglayer.StateMachine) error {
-	if l.snapshot > sm.AppliedLSN() {
-		if err := sm.Restore(statemachine.Snapshot{LSN: l.snapshot}); err != nil {
-			return err
-		}
-	}
 	for lsn := sm.AppliedLSN() + 1; lsn <= l.last; lsn++ {
 		if !l.eager && ctx.Err() != nil {
 			return ctx.Err()
@@ -71,26 +63,19 @@ func (l *script) Run(ctx context.Context, sm loglayer.StateMachine) error {
 // machine is a State Machine that keeps only the LSN of its last entry. It
 // refuses the entry at failAt.
 type machine struct {
-	failAt statemachine.LSN
+	failAt logentry.LSN
 
 	mu      sync.Mutex
-	applied statemachine.LSN
+	applied logentry.LSN
 }
 
-func (m *machine) AppliedLSN() statemachine.LSN {
+func (m *machine) AppliedLSN() logentry.LSN {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.applied
 }
 
-func (m *machine) Restore(s statemachine.Snapshot) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.applied = s.LSN
-	return nil
-}
-
-func (m *machine) Apply(lsn statemachine.LSN, _ []byte) error {
+func (m *machine) Apply(lsn logentry.LSN, _ []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if lsn == m.failAt {
@@ -125,10 +110,8 @@ func appendCommitted(t *testing.T, l loglayer.Log, n int) {
 
 func TestRunToStopsAtTheTarget(t *testing.T) {
 	for name, l := range map[string]*script{
-		"a log layer that looks at its context before each entry":                               {last: 5},
-		"a log layer that passes the entry after the target at once":                            {last: 5, eager: true},
-		"a log layer that passes a snapshot at the target, and the entry after it at once":      {snapshot: 3, last: 5, eager: true},
-		"a log layer that passes a snapshot before the target, and looks at its context before": {snapshot: 2, last: 5},
+		"a log layer that looks at its context before each entry":    {last: 5},
+		"a log layer that passes the entry after the target at once": {last: 5, eager: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := &machine{}
@@ -143,7 +126,7 @@ func TestRunToStopsAtTheTarget(t *testing.T) {
 }
 
 func TestRunToDoesNotRunWhenTheStateMachineHasTheTarget(t *testing.T) {
-	for _, applied := range []statemachine.LSN{3, 4} {
+	for _, applied := range []logentry.LSN{3, 4} {
 		m := &machine{applied: applied}
 		// Run of this Log Layer would refuse a state machine ahead of it.
 		if err := logtest.RunTo(t.Context(), &script{last: 2, end: errEnd}, m, 3); err != nil {
@@ -167,7 +150,7 @@ func TestRunToReportsARunThatEndsBeforeTheTarget(t *testing.T) {
 		want error
 		// applied is the LSN of the last entry of the state machine after
 		// the run.
-		applied statemachine.LSN
+		applied logentry.LSN
 	}{
 		{"the log layer ends its Run", t.Context(), &script{last: 2, end: errEnd}, &machine{}, errEnd, 2},
 		{"the state machine refuses an entry", t.Context(), &script{last: 5}, &machine{failAt: 2}, errApply, 1},
@@ -225,7 +208,7 @@ func TestWaitAppliedWaitsForTheEntriesThatCommitWhileRunRuns(t *testing.T) {
 	// Each of the callers waits for another entry, and the entries commit
 	// while they wait.
 	waits := testworkers.Start(8, func(i int) error {
-		lsn := statemachine.LSN(3 + i)
+		lsn := logentry.LSN(3 + i)
 		if err := r.WaitApplied(t.Context(), lsn); err != nil {
 			return fmt.Errorf("WaitApplied(%d) = %w, want nil", lsn, err)
 		}
@@ -246,9 +229,7 @@ func TestWaitAppliedWaitsForTheEntriesThatCommitWhileRunRuns(t *testing.T) {
 // wait for them does not fail, and the wait for a later entry does.
 func TestWaitAppliedTakesTheEntriesOfARunThatReturned(t *testing.T) {
 	for name, l := range map[string]*script{
-		"entries":             {last: 3, end: errEnd},
-		"a snapshot":          {snapshot: 3, last: 3, end: errEnd},
-		"a snapshot, entries": {snapshot: 1, last: 3, end: errEnd},
+		"entries": {last: 3, end: errEnd},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := logtest.Start(t.Context(), l, &machine{})

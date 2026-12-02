@@ -34,8 +34,8 @@ import (
 	"sync"
 
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
-	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -98,12 +98,12 @@ type Log struct {
 	// no entry.
 	failed error
 	// next is the LSN that the next Append gives.
-	next statemachine.LSN
+	next logentry.LSN
 	// committed is the LSN of the last committed entry.
-	committed statemachine.LSN
+	committed logentry.LSN
 	// checkpointed is the LSN of the last checkpoint that Checkpointed got
 	// since Open, or 0.
-	checkpointed statemachine.LSN
+	checkpointed logentry.LSN
 	// segments are the segments in LSN order. The last one is the segment
 	// that the writer appends to.
 	segments []*segment
@@ -126,19 +126,19 @@ var _ loglayer.Log = (*Log)(nil)
 // segment, which the writer changes.
 type segment struct {
 	path  string
-	first statemachine.LSN
+	first logentry.LSN
 	// start is the offset of the first frame.
 	start int64
 	// end is the end of the last committed frame.
 	end int64
 	// last is the LSN of the last committed entry, or first - 1 when the
 	// segment has no frame.
-	last statemachine.LSN
+	last logentry.LSN
 }
 
 // group is the entries that the Log writes with one write.
 type group struct {
-	first statemachine.LSN
+	first logentry.LSN
 	count int
 	// buf holds frameHeaderSize bytes for the frame header, and then the
 	// payload.
@@ -233,7 +233,7 @@ func syncDir(fsys vfs.FS, dir string) error {
 	return nil
 }
 
-func (l *Log) segmentPath(first statemachine.LSN) string {
+func (l *Log) segmentPath(first logentry.LSN) string {
 	return filepath.Join(l.dir, segmentName(first))
 }
 
@@ -252,7 +252,7 @@ func (l *Log) wakeWriter() {
 }
 
 // Append gives the entry the next LSN, and passes it to the writer.
-func (l *Log) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+func (l *Log) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("append an entry: %w", err)
 	}
@@ -284,7 +284,7 @@ func (l *Log) Append(ctx context.Context, data []byte) (statemachine.LSN, error)
 }
 
 // WaitCommitted waits until the sync after the write of the entry returns.
-func (l *Log) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
+func (l *Log) WaitCommitted(ctx context.Context, lsn logentry.LSN) error {
 	l.mu.Lock()
 	for {
 		switch {
@@ -315,7 +315,7 @@ func (l *Log) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
 }
 
 // CommittedLSN returns the LSN of the last entry whose sync returned.
-func (l *Log) CommittedLSN() statemachine.LSN {
+func (l *Log) CommittedLSN() logentry.LSN {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.committed
@@ -359,7 +359,7 @@ func (l *Log) write() {
 		}
 		l.mu.Lock()
 		seg.end += int64(len(g.buf))
-		seg.last = g.first + statemachine.LSN(g.count) - 1
+		seg.last = g.first + logentry.LSN(g.count) - 1
 		l.committed = seg.last
 		l.notify()
 		l.mu.Unlock()
@@ -413,7 +413,7 @@ func (l *Log) fail(err error) {
 
 // startSegment makes a new last segment whose first entry has the LSN first,
 // and makes the writer append to it.
-func (l *Log) startSegment(first statemachine.LSN) (*segment, error) {
+func (l *Log) startSegment(first logentry.LSN) (*segment, error) {
 	seg, f, err := l.createSegment(first)
 	if err != nil {
 		return nil, err
@@ -432,7 +432,7 @@ func (l *Log) startSegment(first statemachine.LSN) (*segment, error) {
 // createSegment makes the segment file whose first entry has the LSN first,
 // with its header, and opens it for writing. The segment is durable under
 // its name before createSegment returns.
-func (l *Log) createSegment(first statemachine.LSN) (*segment, vfs.File, error) {
+func (l *Log) createSegment(first logentry.LSN) (*segment, vfs.File, error) {
 	path := l.segmentPath(first)
 	tmp := path + tmpSuffix
 	f, err := l.fsys.Create(tmp)
@@ -535,12 +535,12 @@ func (l *Log) Run(ctx context.Context, sm loglayer.StateMachine) error {
 type cursor struct {
 	path string
 	off  int64
-	lsn  statemachine.LSN
+	lsn  logentry.LSN
 }
 
 // entry is a committed entry that Run read.
 type entry struct {
-	lsn  statemachine.LSN
+	lsn  logentry.LSN
 	data []byte
 }
 
@@ -548,13 +548,13 @@ type entry struct {
 // first segment starts at first, after next. Checkpointed removed the entry,
 // so a checkpoint holds it, and the state that starts before it lost what
 // the checkpoint made durable.
-func dropped(next, first statemachine.LSN) error {
+func dropped(next, first logentry.LSN) error {
 	return corrupted(fmt.Errorf("pass the entry at LSN %d to the state machine: the WAL starts at LSN %d, because a checkpoint at LSN %d or after holds the entries before it, and the state is at LSN %d", next, first, first-1, next-1))
 }
 
 // read reads committed entries from LSN next on, from the segment that holds
 // next, up to about readSize bytes of frames. next must be committed.
-func (l *Log) read(c *cursor, next statemachine.LSN) ([]entry, error) {
+func (l *Log) read(c *cursor, next logentry.LSN) ([]entry, error) {
 	l.readMu.RLock()
 	defer l.readMu.RUnlock()
 	l.mu.Lock()
@@ -584,7 +584,7 @@ func (l *Log) read(c *cursor, next statemachine.LSN) ([]entry, error) {
 // readFrames reads the frames of the segment seg from the cursor c up to the
 // end of the committed frames, or up to about readSize bytes, and returns
 // their entries from LSN next on. It moves c past the frames that it read.
-func readFrames(f vfs.File, c *cursor, next statemachine.LSN, seg segment) ([]entry, error) {
+func readFrames(f vfs.File, c *cursor, next logentry.LSN, seg segment) ([]entry, error) {
 	var out []entry
 	header := make([]byte, frameHeaderSize)
 	for read := int64(0); c.off < seg.end && read < readSize; {
@@ -615,7 +615,7 @@ func readFrames(f vfs.File, c *cursor, next statemachine.LSN, seg segment) ([]en
 				return nil, where(err)
 			}
 			for j, data := range entries {
-				if lsn := h.first + statemachine.LSN(j); lsn >= next {
+				if lsn := h.first + logentry.LSN(j); lsn >= next {
 					out = append(out, entry{lsn: lsn, data: data})
 				}
 			}
@@ -643,7 +643,7 @@ func readAt(f vfs.File, p []byte, off int64) error {
 // it, except the last segment. It removes them one at a time, the oldest
 // first, and syncs the directory after each removal, so a crash leaves no
 // gap between the segments.
-func (l *Log) Checkpointed(lsn statemachine.LSN) error {
+func (l *Log) Checkpointed(lsn logentry.LSN) error {
 	l.checkpointMu.Lock()
 	defer l.checkpointMu.Unlock()
 	l.mu.Lock()

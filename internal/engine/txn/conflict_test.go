@@ -10,6 +10,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
@@ -320,7 +321,7 @@ type orderedLog struct {
 	applyFirst bool
 }
 
-func (l *orderedLog) Append(ctx context.Context, data []byte) (statemachine.LSN, error) {
+func (l *orderedLog) Append(ctx context.Context, data []byte) (logentry.LSN, error) {
 	lsn, err := l.recordingLog.Append(ctx, data)
 	if err != nil || !l.applyFirst {
 		return lsn, err
@@ -328,7 +329,7 @@ func (l *orderedLog) Append(ctx context.Context, data []byte) (statemachine.LSN,
 	return lsn, logtest.RunTo(ctx, l.recordingLog, l.machine, lsn)
 }
 
-func (l *orderedLog) WaitCommitted(ctx context.Context, lsn statemachine.LSN) error {
+func (l *orderedLog) WaitCommitted(ctx context.Context, lsn logentry.LSN) error {
 	if err := logtest.RunTo(ctx, l.recordingLog, l.machine, lsn); err != nil {
 		return err
 	}
@@ -367,7 +368,7 @@ func TestTheHistoryDropsTheEntriesThatNoSnapshotIsBefore(t *testing.T) {
 			}
 			checkLast := func(when string) {
 				t.Helper()
-				n, floor, want := len(l.history.entries), l.history.floor, l.appended-statemachine.LSN(c.kept)
+				n, floor, want := len(l.history.entries), l.history.floor, l.appended-logentry.LSN(c.kept)
 				if n != c.kept || floor != want {
 					t.Errorf("the history %s has %d entries after LSN %d, want %d after LSN %d", when, n, floor, c.kept, want)
 				}

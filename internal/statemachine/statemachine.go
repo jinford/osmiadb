@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/testport"
@@ -49,7 +50,7 @@ type Machine struct {
 	// streams is the Stream layer. The owner goroutine of the Table / State
 	// layer reads it to sync it before each flush.
 	streams    atomic.Pointer[stream.Store]
-	applied    LSN
+	applied    logentry.LSN
 	leaderTime time.Time
 	// views gives the state to other goroutines.
 	views *Views
@@ -163,7 +164,7 @@ func (m *Machine) Views() *Views { return m.views }
 
 // AppliedLSN returns the LSN of the last entry that the Machine applied, or
 // 0 before the first entry.
-func (m *Machine) AppliedLSN() LSN { return m.applied }
+func (m *Machine) AppliedLSN() logentry.LSN { return m.applied }
 
 // LeaderTime returns the leader time of the last entry that the Machine
 // applied, or the zero time before the first entry.
@@ -191,14 +192,14 @@ func (m *Machine) LeaderTime() time.Time { return m.leaderTime }
 // The Table / State layer makes a write wait while it has too much data to
 // flush. When the layer breaks during that wait, Apply returns the error
 // that broke it, and the layer calls OnBroken of the Options.
-func (m *Machine) Apply(lsn LSN, data []byte) error {
+func (m *Machine) Apply(lsn logentry.LSN, data []byte) error {
 	if m.failed != nil {
 		return fmt.Errorf("apply the entry at LSN %d: %w", lsn, m.stopped())
 	}
 	if lsn != m.applied+1 {
 		return fmt.Errorf("apply the entry at LSN %d: the state machine applied up to LSN %d, so the next entry is at LSN %d", lsn, m.applied, m.applied+1)
 	}
-	e, err := DecodeEntry(lsn, data)
+	e, err := logentry.DecodeEntry(lsn, data)
 	if err != nil {
 		return err
 	}
@@ -250,18 +251,18 @@ const (
 // wrong returns b with one more byte at its end, in a new slice.
 func wrong(b []byte) []byte { return append(append([]byte{}, b...), 0) }
 
-// write writes the effects of e to the two layers. It writes the events
+// write writes the mutations of e to the two layers. It writes the events
 // first, and then the batch of the table changes, which carries the end of
 // each stream that e appends to, and record.
-func (m *Machine) write(e Entry, record []byte) error {
+func (m *Machine) write(e logentry.Entry, record []byte) error {
 	dropTables := testport.Enabled && testport.Defect(defectEventsWithoutTableChanges) && hasEvent(e)
 	streams := m.streams.Load()
 	// ends holds the end of each stream that e appends to.
-	ends := map[StreamID]uint64{}
+	ends := map[logentry.StreamID]uint64{}
 	var b kv.Batch
-	for _, eff := range e.Effects {
+	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case TablePut:
+		case logentry.TablePut:
 			if dropTables {
 				continue
 			}
@@ -270,17 +271,17 @@ func (m *Machine) write(e Entry, record []byte) error {
 				value = wrong(value)
 			}
 			b.Set(eff.Key, value)
-		case TableDelete:
+		case logentry.TableDelete:
 			if dropTables {
 				continue
 			}
 			b.Delete(eff.Key)
-		case TableDeleteRange:
+		case logentry.TableDeleteRange:
 			if dropTables {
 				continue
 			}
 			b.DeleteRange(eff.Lower, eff.Upper)
-		case StreamAppend:
+		case logentry.StreamAppend:
 			if len(eff.Events) > 0 {
 				events := eff.Events
 				if testport.Enabled && testport.Defect(defectWrongStreamEvent) {
@@ -304,9 +305,9 @@ func (m *Machine) write(e Entry, record []byte) error {
 }
 
 // hasEvent reports whether e appends an event to a stream.
-func hasEvent(e Entry) bool {
-	for _, eff := range e.Effects {
-		if a, ok := eff.(StreamAppend); ok && len(a.Events) > 0 {
+func hasEvent(e logentry.Entry) bool {
+	for _, eff := range e.Mutations {
+		if a, ok := eff.(logentry.StreamAppend); ok && len(a.Events) > 0 {
 			return true
 		}
 	}
@@ -315,41 +316,41 @@ func hasEvent(e Entry) bool {
 
 // check reports why e cannot follow the state, before Apply changes the
 // state.
-func (m *Machine) check(e Entry) error {
+func (m *Machine) check(e logentry.Entry) error {
 	if e.LeaderTime.Before(m.leaderTime) {
 		return fmt.Errorf("the leader time %s is before the leader time %s of the entry at LSN %d", e.LeaderTime.Format(time.RFC3339Nano), m.leaderTime.Format(time.RFC3339Nano), m.applied)
 	}
 	// lengths holds the number of events of each stream that an earlier
-	// effect of e appends to.
-	lengths := map[StreamID]uint64{}
-	for i, eff := range e.Effects {
+	// mutation of e appends to.
+	lengths := map[logentry.StreamID]uint64{}
+	for i, eff := range e.Mutations {
 		switch eff := eff.(type) {
-		case TablePut:
-			if err := checkKey(i, len(e.Effects), eff.Key); err != nil {
+		case logentry.TablePut:
+			if err := checkKey(i, len(e.Mutations), eff.Key); err != nil {
 				return err
 			}
-		case TableDelete:
-			if err := checkKey(i, len(e.Effects), eff.Key); err != nil {
+		case logentry.TableDelete:
+			if err := checkKey(i, len(e.Mutations), eff.Key); err != nil {
 				return err
 			}
-		case TableDeleteRange:
-			if err := checkRange(i, len(e.Effects), eff); err != nil {
+		case logentry.TableDeleteRange:
+			if err := logentry.CheckRange(i, len(e.Mutations), eff); err != nil {
 				return err
 			}
-			if err := checkRangeOfEnds(i, len(e.Effects), eff); err != nil {
+			if err := checkRangeOfEnds(i, len(e.Mutations), eff); err != nil {
 				return err
 			}
-		case StreamAppend:
+		case logentry.StreamAppend:
 			n, ok := lengths[eff.Stream]
 			if !ok {
 				n = m.streams.Load().Len(uint64(eff.Stream))
 			}
 			if eff.Position != n {
-				return fmt.Errorf("effect %d of %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Effects), eff.Stream, eff.Position, n)
+				return fmt.Errorf("mutation %d of %d appends to stream %d at position %d, and the stream has %d events", i, len(e.Mutations), eff.Stream, eff.Position, n)
 			}
 			lengths[eff.Stream] = n + uint64(len(eff.Events))
 		default:
-			return fmt.Errorf("effect %d of %d has the type %T, which is not an effect", i, len(e.Effects), eff)
+			return fmt.Errorf("mutation %d of %d has the type %T, which is not a mutation", i, len(e.Mutations), eff)
 		}
 	}
 	return nil

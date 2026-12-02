@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -25,7 +25,7 @@ func (l *Log) recover() error {
 	if err != nil {
 		return fmt.Errorf("list the WAL directory: %w", err)
 	}
-	var firsts []statemachine.LSN
+	var firsts []logentry.LSN
 	changed := false
 	for _, name := range names {
 		if base, ok := strings.CutSuffix(name, tmpSuffix); ok {
@@ -77,7 +77,7 @@ func (l *Log) recover() error {
 
 // recoverSegment checks the segment at path, and returns it. For the last
 // segment, it cuts the torn tail, and opens the segment for writing.
-func (l *Log) recoverSegment(path string, first statemachine.LSN, isLast bool) (*segment, error) {
+func (l *Log) recoverSegment(path string, first logentry.LSN, isLast bool) (*segment, error) {
 	data, err := vfs.ReadFile(l.fsys, path)
 	if err != nil {
 		return nil, corrupted(fmt.Errorf("read the WAL segment %s: %w", path, err))

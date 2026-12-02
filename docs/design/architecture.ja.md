@@ -482,6 +482,7 @@ osmiadb/
 │   ├── sql/                        # lexer / ast / parser / plan / eval
 │   ├── loglayer/                   # Journal インターフェース ＋ wal / mem / raft
 │   ├── storage/                    # kv（自作のストレージエンジン）/ stream / checkpoint（checkpoint.meta）
+│   ├── logentry/                   # LSN・エントリ・mutation とその符号化（どの責務にも属さない）
 │   ├── statemachine/               # 決定論的ステートマシン（os / net / rand / 時刻の取得を禁止）
 │   ├── engine/                     # tx / commithistory / scheduler / jobs / auth
 │   ├── backup/                     # BackupStore（S3/R2 + file://）・WAL アーカイブ・PITR 復元
@@ -501,24 +502,28 @@ osmiadb/
   * 表のパッケージの下にあるパッケージ（例：`loglayer/wal`）は、そのパッケージと同じ層に属する。同じパッケージの下にあるパッケージどうしは、互いに使える。
   * 層が「テスト」のパッケージは、テストのファイルからだけ使う。
   * 表にないパッケージが `internal/` にあると、`tools/archcheck` は失敗する。
-  * `statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。
+  * 責務の列が空でないパッケージは、責務の列が別の値のパッケージを使わない。層の番号の向きにかかわらない。Journal と Storage は、互いを知らずに、エントリだけを受け渡すからである（[責務と、その境界](#責務とその境界)）。
+  * `logentry` は、`LSN`、エントリ、mutation、その符号化を定める。どの責務にも属さない。Adjudicator がエントリを作り、Journal がそのバイト列を保ち、Storage がそれを適用するので、3 つが同じ定義を使うためである。
+  * `statemachine` は、`sql`、`engine` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。
   * `gen` は、`testport` より下の層に置く。`testport` は、口が受け付ける名前の一覧を、生成したコードから読む（[テスト専用のビルド](../roadmap.ja.md#テスト専用のビルド)）。生成したコードは、`internal/` の他のパッケージを使わない。
-  * 番号が 8 以上の層のパッケージは、どの層からも使える。
+  * `node` は、責務を 1 つのノードにまとめるので、どの責務にも属さない。すべての責務のパッケージを使う。
+  * 番号が 9 以上の層のパッケージは、どの層からも使える。
 
-| 層 | パッケージ |
-| --- | --- |
-| 1 | `server`、`cli` |
-| 2 | `engine`、`backup`、`config`、`halt` |
-| 3 | `sql`、`cron` |
-| 4 | `loglayer` |
-| 5 | `statemachine` |
-| 6 | `storage` |
-| 7 | `types` |
-| 8 | `dberr`、`logging`、`metrics` |
-| 9 | `clock` |
-| 10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` |
-| 11 | `gen` |
-| テスト | `testworkers`、`leakcheck` |
+| 層 | パッケージ | 責務 |
+| --- | --- | --- |
+| 1 | `server`、`cli` | |
+| 2 | `node` | |
+| 3 | `engine`、`backup`、`config`、`halt` | |
+| 4 | `sql`、`cron` | |
+| 5 | `loglayer` | Journal |
+| 6 | `statemachine` | Storage |
+| 7 | `storage` | Storage |
+| 8 | `types`、`logentry` | |
+| 9 | `dberr`、`logging`、`metrics` | |
+| 10 | `clock` | |
+| 11 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | |
+| 12 | `gen` | |
+| テスト | `testworkers`、`leakcheck` | |
 
 ## 外部の部品の障害
 

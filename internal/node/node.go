@@ -47,6 +47,7 @@ import (
 	"github.com/osmiadb/osmia/internal/engine/txn"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 	"github.com/osmiadb/osmia/internal/halt"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
@@ -132,7 +133,7 @@ type Node struct {
 	// saved is the LSN of the last checkpoint that the Journal got: the LSN
 	// of the State Machine at Open, or of the last checkpoint that the node
 	// made.
-	saved statemachine.LSN
+	saved logentry.LSN
 	// unsaved is the sum of the sizes of the entries that the State Machine
 	// applied after the last checkpoint that the node made, or after Open.
 	// The metric of the checkpoint reads it at any time.
@@ -289,9 +290,9 @@ func (n *Node) Close(ctx context.Context, checkpoint bool) error {
 // owner.
 type applier struct{ n *Node }
 
-func (a applier) AppliedLSN() statemachine.LSN { return a.n.machine.AppliedLSN() }
+func (a applier) AppliedLSN() logentry.LSN { return a.n.machine.AppliedLSN() }
 
-func (a applier) Apply(lsn statemachine.LSN, data []byte) error {
+func (a applier) Apply(lsn logentry.LSN, data []byte) error {
 	if err := a.n.machine.Apply(lsn, data); err != nil {
 		return err
 	}
@@ -341,11 +342,11 @@ func (n *Node) applyCommitted() error {
 // has applied the entries up to target.
 type untilApplied struct {
 	applier
-	target statemachine.LSN
+	target logentry.LSN
 	done   func()
 }
 
-func (u *untilApplied) Apply(lsn statemachine.LSN, data []byte) error {
+func (u *untilApplied) Apply(lsn logentry.LSN, data []byte) error {
 	err := u.applier.Apply(lsn, data)
 	if u.AppliedLSN() >= u.target {
 		u.done()

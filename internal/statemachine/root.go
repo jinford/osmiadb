@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -45,7 +46,7 @@ var ErrDataCorrupted = diskerr.ErrDataCorrupted
 type root struct {
 	// lsn is the LSN of the last entry in the state, and leaderTime is the
 	// leader time of that entry.
-	lsn        LSN
+	lsn        logentry.LSN
 	leaderTime time.Time
 	// ends holds the end of each stream that has an event.
 	ends map[uint64]uint64
@@ -79,7 +80,7 @@ func readRoot(tables kv.Store) (root, error) {
 
 // appliedRecord returns the applied record that names lsn and the leader time
 // at of the entry at lsn.
-func appliedRecord(lsn LSN, at time.Time) ([]byte, error) {
+func appliedRecord(lsn logentry.LSN, at time.Time) ([]byte, error) {
 	record, err := proto.MarshalOptions{Deterministic: true}.Marshal(&internalv1.AppliedRecord{Lsn: uint64(lsn), LeaderTime: timestamppb.New(at)})
 	if err != nil {
 		return nil, fmt.Errorf("encode the applied record: %w", err)
@@ -90,7 +91,7 @@ func appliedRecord(lsn LSN, at time.Time) ([]byte, error) {
 // decodeRecord returns the LSN and the leader time that the applied record
 // names, or 0 and the zero time for no record. It fails, with
 // ErrDataCorrupted in the chain, when the record is not valid.
-func decodeRecord(record []byte) (LSN, time.Time, error) {
+func decodeRecord(record []byte) (logentry.LSN, time.Time, error) {
 	if record == nil {
 		return 0, time.Time{}, nil
 	}
@@ -101,11 +102,11 @@ func decodeRecord(record []byte) (LSN, time.Time, error) {
 	if err := msg.GetLeaderTime().CheckValid(); err != nil {
 		return 0, time.Time{}, diskerr.Corrupted(fmt.Errorf("the applied record of the table / state layer at LSN %d has no valid leader time: %w", msg.GetLsn(), err))
 	}
-	return LSN(msg.GetLsn()), msg.GetLeaderTime().AsTime(), nil
+	return logentry.LSN(msg.GetLsn()), msg.GetLeaderTime().AsTime(), nil
 }
 
 // streamEndKey returns the key of the end of the stream id.
-func streamEndKey(id StreamID) []byte {
+func streamEndKey(id logentry.StreamID) []byte {
 	return keyenc.AppendUint(keys.StreamEnd.Tag(), uint64(id))
 }
 
@@ -130,24 +131,24 @@ func decodeStreamEnd(key, value []byte) (uint64, uint64, error) {
 	return id, binary.BigEndian.Uint64(value), nil
 }
 
-// The keys of the kind stream_end belong to the State Machine. An effect
+// The keys of the kind stream_end belong to the State Machine. A mutation
 // that writes or deletes one is a defect of the leader: it would make the
 // Table / State layer name another end of a stream than the Stream layer
 // holds.
 
-// checkKey reports why effect i of n cannot write or delete key.
+// checkKey reports why mutation i of n cannot write or delete key.
 func checkKey(i, n int, key []byte) error {
 	if bytes.HasPrefix(key, keys.StreamEnd.Tag()) {
-		return fmt.Errorf("effect %d of %d writes a key of the kind %s, which only the state machine writes", i, n, keys.StreamEnd.Name())
+		return fmt.Errorf("mutation %d of %d writes a key of the kind %s, which only the state machine writes", i, n, keys.StreamEnd.Name())
 	}
 	return nil
 }
 
-// checkRangeOfEnds reports why effect i of n cannot delete the range r: it
+// checkRangeOfEnds reports why mutation i of n cannot delete the range r: it
 // holds keys of the kind stream_end.
-func checkRangeOfEnds(i, n int, r TableDeleteRange) error {
+func checkRangeOfEnds(i, n int, r logentry.TableDeleteRange) error {
 	if bytes.Compare(r.Lower, keys.StreamEnd.End()) < 0 && bytes.Compare(keys.StreamEnd.Tag(), r.Upper) < 0 {
-		return fmt.Errorf("effect %d of %d deletes a range that holds keys of the kind %s, which only the state machine writes", i, n, keys.StreamEnd.Name())
+		return fmt.Errorf("mutation %d of %d deletes a range that holds keys of the kind %s, which only the state machine writes", i, n, keys.StreamEnd.Name())
 	}
 	return nil
 }
