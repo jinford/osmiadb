@@ -227,7 +227,7 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s)
+	tx := l.newTx(s, newRequest(t.Context()))
 	defer func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)
@@ -276,7 +276,7 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s)
+	tx := l.newTx(s, newRequest(t.Context()))
 	defer func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)
@@ -288,7 +288,7 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := exec.Execute(t.Context(), tx, p, nil); err != nil {
+		if _, err := exec.Execute(tx, tx.Statement(0), p, nil); err != nil {
 			t.Fatalf("%s: %v", sql, err)
 		}
 	}
@@ -350,7 +350,7 @@ func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 	if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
-	_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
+	_, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context()), parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
 	wantReason(t, "the run of A alone", err, reasons.ObjectNotFound)
 	if got := query(t, l, "SELECT * FROM t"); len(got.Rows) != 0 {
 		t.Errorf("the table t created again has the rows %v, want none", got.Rows)
@@ -408,7 +408,7 @@ func TestAReaderOfADroppedTableThatWroteConflicts(t *testing.T) {
 		if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 			t.Fatalf("%s: the commit of A = %v, want a conflict", c.read, err)
 		}
-		_, err := l.runAlone(t.Context(), batchRun{parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
+		_, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context()), parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
 		wantReason(t, c.read+": the run of A alone", err, reasons.ObjectNotFound)
 		if de, ok := errors.AsType[*dberr.Error](err); ok {
 			if got := stepIndex(t, de); got != "0" {

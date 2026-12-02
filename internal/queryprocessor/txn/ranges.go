@@ -12,7 +12,7 @@ import (
 // stays. The buffer keeps lower and upper.
 func (b *buffer) delRange(lower, upper []byte) {
 	for _, k := range b.keys(lower, upper) {
-		b.size -= len(k) + len(b.writes[k].value)
+		b.acct.Unwrite([]byte(k), b.writes[k].value)
 		delete(b.writes, k)
 	}
 	b.ranges = append(b.ranges, logentry.TableDeleteRange{Lower: lower, Upper: upper})

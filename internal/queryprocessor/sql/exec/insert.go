@@ -60,7 +60,7 @@ func runInsert(r *run, s *syntax.Insert) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		if err := access.Apply(r.tx, t, "VALUES", access.Change{New: &next, N: i}); err != nil {
+		if err := access.Apply(r.tx, r.acct, t, "VALUES", access.Change{New: &next, N: i}); err != nil {
 			return Result{}, err
 		}
 	}

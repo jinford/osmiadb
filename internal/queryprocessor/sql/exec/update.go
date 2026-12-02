@@ -77,7 +77,7 @@ func runUpdate(r *run, s *syntax.Update) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := access.Apply(r.tx, t, "the rows that the statement changes", changes...); err != nil {
+	if err := access.Apply(r.tx, r.acct, t, "the rows that the statement changes", changes...); err != nil {
 		return Result{}, err
 	}
 	if len(changes) > 0 {

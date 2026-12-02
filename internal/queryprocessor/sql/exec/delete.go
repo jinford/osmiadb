@@ -40,7 +40,7 @@ func runDelete(r *run, s *syntax.Delete) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if err := access.Apply(r.tx, t, "the rows that the statement removes", removed...); err != nil {
+	if err := access.Apply(r.tx, r.acct, t, "the rows that the statement removes", removed...); err != nil {
 		return Result{}, err
 	}
 	if len(removed) > 0 {

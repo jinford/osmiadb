@@ -2,7 +2,6 @@ package exec
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
@@ -10,13 +9,6 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
-
-// statementMemoryMaxBytes is the limit of the working memory of one
-// statement. The working memory is counted in the bytes of the rows that the
-// statement holds to sort them: for each row, the bytes of its key and of
-// its value as the table stores them. A statement that holds more fails with
-// SIZE_LIMIT_EXCEEDED.
-const statementMemoryMaxBytes = 64 << 20
 
 // runSelect runs a SELECT, and returns its rows. The count is the number of
 // the rows that the statement returns.
@@ -54,7 +46,8 @@ func (c *collected) Row(values []types.Value) error {
 // ORDER BY that follows the columns of the primary key from the first, each
 // in ascending order, takes the rows in the order of the scan, so each row
 // goes to out before the scan reads the next. Another ORDER BY holds the
-// rows for which WHERE holds, sorts them, and then passes them to out.
+// rows for which WHERE holds, sorts them, and then passes them to out. It
+// counts each row that it holds in the working memory of the statement.
 func (r *run) selectRows(q *syntax.Query, out Rows) (uint64, error) {
 	switch {
 	case len(q.With) > 0:
@@ -261,18 +254,11 @@ func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey
 			return w.add(row.Values)
 		})
 	}
-	type held struct {
-		row  []types.Value
-		keys []types.Value
-	}
 	var all []held
-	memory := 0
 	err = r.scan(kr, where, func(rd access.Row, size int) (bool, error) {
 		row := rd.Values
-		memory += size
-		if memory > statementMemoryMaxBytes {
-			return false, dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("ORDER BY holds more than the limit of %d bytes of rows to sort them", statementMemoryMaxBytes),
-				dberr.Field(reasons.MetadataLimit, "statement_memory"))
+		if err := r.acct.Hold(size); err != nil {
+			return false, err
 		}
 		keys := make([]types.Value, len(order))
 		for i, k := range order {
@@ -288,7 +274,7 @@ func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey
 	if err != nil {
 		return err
 	}
-	slices.SortStableFunc(all, func(a, b held) int {
+	err = r.sortStable(all, func(a, b held) int {
 		for i, k := range order {
 			if c := compareSorted(a.keys[i], b.keys[i], k.desc); c != 0 {
 				return c
@@ -296,12 +282,56 @@ func (r *run) readRows(where *expr, cond syntax.Expr, sc *scope, order []sortKey
 		}
 		return 0
 	})
+	if err != nil {
+		return err
+	}
 	for _, h := range all {
 		more, err := w.add(h.row)
 		if err != nil || !more {
 			return err
 		}
+		if err := r.acct.Pass(0); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// held is a row that a statement holds to sort it: the row, and the value of
+// each item of ORDER BY for the row.
+type held struct {
+	row  []types.Value
+	keys []types.Value
+}
+
+// sortStable sorts rows by cmp, and keeps the order of the rows that cmp
+// finds equal. It is a merge sort, which passes each comparison through the
+// account of the statement, and stops at the first failure of the account.
+// It uses a second slice of the length of rows.
+func (r *run) sortStable(rows []held, cmp func(a, b held) int) error {
+	src, dst := rows, make([]held, len(rows))
+	for width := 1; width < len(rows); width *= 2 {
+		for lo := 0; lo < len(rows); lo += 2 * width {
+			mid, hi := min(lo+width, len(rows)), min(lo+2*width, len(rows))
+			i, j, k := lo, mid, lo
+			for ; i < mid && j < hi; k++ {
+				if err := r.acct.Pass(0); err != nil {
+					return err
+				}
+				if cmp(src[j], src[i]) < 0 {
+					dst[k] = src[j]
+					j++
+				} else {
+					dst[k] = src[i]
+					i++
+				}
+			}
+			k += copy(dst[k:], src[i:mid])
+			copy(dst[k:], src[j:hi])
+		}
+		src, dst = dst, src
+	}
+	copy(rows, src)
 	return nil
 }
 
