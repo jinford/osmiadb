@@ -30,9 +30,10 @@
 //
 // The engine starts no goroutine. The owner has one goroutine that calls
 // Step while Step reports that it ran a step. A step is the flush of the
-// frozen memtable, the rewrite of a data file, the merge of level 0, or a
-// push-down, in the order of the steps below. Write, Freeze, and Flush call
-// the function Wake of the owner, so that it calls Step.
+// frozen memtable, the rewrite of a data file, the merge of level 0, a
+// push-down, or the rewrite of a value file, in the order of the steps
+// below. Write, Freeze, and Flush call the function Wake of the owner, so
+// that it calls Step.
 //
 // Write freezes the active memtable before the batch when the memtable is
 // full: when it uses MemtableSize or more, or holds MemtableRangeDeletionsMax
@@ -63,9 +64,6 @@
 // the order has no step is a defect, which breaks the engine. Then Close
 // closes the manifest and the open files. Step and Close take turns, so the
 // owner may stop its goroutine before Close or not.
-//
-// The engine writes no value file, and reads no value reference: a data
-// file that holds one breaks the engine.
 //
 // # Time
 //
@@ -114,13 +112,25 @@
 // Reader reads blocks through the cache of blocks, and the file through the
 // cache of open files.
 //
+// When the first item of a key in the state of a snapshot is a value
+// reference, a get and a walk read the value whole from the value file of
+// that state, through a valuefile.Reader, and check the checksum of the list
+// of the chunk checksums and of each chunk. The engine opens the Reader of a
+// value file on its first read, keeps it until the file leaves the disk, and
+// reads the file through the cache of open files: the chunks of a value do
+// not go through the cache of blocks. A first reference to a value file that
+// the state does not name is a defect (SE-7), which breaks the engine. The
+// engine has no read of a part of a value.
+//
 // # The flush
 //
 // The flush first applies the range deletions of the frozen memtable to the
 // slices of the state, as the next section says. Then it walks the newest
 // item of each key of the memtable: the memtable gives no write that a later
 // range deletion of it holds, so the new files hold only the writes after
-// the range deletions. It drops a delete mark when no slice of the state
+// the range deletions. Before it writes the first item, it decides which
+// groups it splits, from the newest items of the memtable, as the section on
+// the large values says. It drops a delete mark when no slice of the state
 // after the range deletions holds its key, because no older item needs the
 // mark to hide it. It writes the items into new data files under temporary
 // names, and starts a new file when the file before it reached
@@ -161,8 +171,72 @@
 // does not keep the memory of the memtable. The flush cuts the range
 // deletions into pieces that do not overlap, each with the smallest number of
 // the range deletions that hold its keys, and finds the time of a piece from
-// its number. The engine writes no value file, so the flush has no value
-// file to change.
+// its number.
+//
+// The flush applies the deleted range to the value files too, and reads no
+// file. The keys of a value file are the range from its smallest key to its
+// largest key, which the manifest holds:
+//
+//   - a value file whose keys the deleted range holds whole leaves the
+//     state: each of its values is the value of a deleted key. A range that
+//     deletes a whole group, as the drop of a table does, takes each value
+//     file of the group out at the flush, and the switch removes them from
+//     the disk when no snapshot holds them;
+//   - a value file whose keys the deleted range holds in part gets the time
+//     of the oldest range deletion that overlaps them, unless it has an
+//     older time. The rewrite of the value file finds which of its values
+//     are deleted.
+//
+// # Large values
+//
+// A large value is a value of LargeValueThreshold bytes or more. A step that
+// writes items decides, for each group, before it writes its first item,
+// whether it writes the large values of the group into value files: it does
+// when the large values of the group that its inputs hold as values add up
+// to ValueSplitMin or more. Then each large value of the group that the step
+// writes goes into a value file, and the item holds a reference to it.
+// Otherwise each such value stays in its item. The inputs are:
+//
+//   - for a flush, the newest item of each key of the memtable, which are
+//     the items that the flush writes. The flush walks the memtable in
+//     memory to sum them;
+//   - for a merge and the rewrite of a data file, the data files that the
+//     step reads, from the bytes of each group in their properties. A data
+//     file that a merge moves is not an input that the step reads: the step
+//     writes none of its items. The properties count the large values of the
+//     whole file, also of the items that the step does not write.
+//
+// A merge alone knows the large values that it writes only at its end, so
+// the decision comes from the inputs, not from a first pass over the items.
+//
+// The value files of a step come one after the other, and one is open at a
+// time, across the data files of the step. A value file holds the values of
+// one group: it ends before a value of another group, and after the value
+// at which it reached ValueFileSizeTarget. A group whose keys are in one
+// range of the key order, as the groups of a table are, fills value files of
+// ValueFileSizeTarget. Each value file takes the next ID of the state, in the
+// order of the files, and the state that the step writes takes the ID after
+// the last one. A value file holds the generation of the manifest that the
+// step writes, and the chunks of ValueChunkSize bytes.
+//
+// A merge and the rewrite of a data file copy a value reference into the
+// output as it is: they read no value, and move none. The manifest holds,
+// for each value file, an estimate of the bytes of its values that a
+// reference refers to: all its bytes when a step writes it. Each step lowers
+// the estimate of a value file by the size of each reference that it read
+// and did not write: the older item of a key in a merge. The estimate does
+// not go below 0, and a reference to a value file that the state no longer
+// holds changes nothing. A reference that a step does not read, such as an
+// item outside the slices of a narrowed data file, keeps its bytes in the
+// estimate, and the rewrite of the value file corrects it.
+//
+// A value is live when the lookup of its key in the state, from the newest
+// place, finds first a reference to the ID of its value file and to its
+// ordinal. A reference that is not the first item of its key can name a
+// value that is gone: a merge keeps only the newest item of a key, so an
+// older item never comes above a newer one, and such a reference never
+// becomes first again. So only a first reference has to name a value of the
+// state (SE-7).
 //
 // # The order of the steps
 //
@@ -174,12 +248,12 @@
 //	row  condition                                        step
 //	1    a frozen memtable waits, and level 0 has fewer   the flush
 //	     runs than Level0RunsMax
-//	2    a data file has a time of a range deletion       the rewrite of the
-//	     RewriteUrgentAge old or older                    one with the oldest
+//	2    a data file or a value file has a time of a      the rewrite of the
+//	     range deletion RewriteUrgentAge old or older     one with the oldest
 //	                                                      time
-//	3    the state has more than SlicesMax slices, and a  the rewrite of the
-//	     data file has more than one                      one with the most
-//	                                                      slices
+//	3    the state has more than SlicesMax extra slices   the rewrite of the
+//	                                                      data file with the
+//	                                                      most slices
 //	4    a level from 1 to 5 is larger than its target    the push-down from
 //	                                                      the highest such
 //	                                                      level
@@ -187,30 +261,39 @@
 //	6    a data file has more than DataFileSlicesMax      the rewrite of the
 //	     slices                                           one with the most
 //	                                                      slices
-//	7    a data file has a time of a range deletion       the rewrite of the
-//	     RewriteStartAge old or older                     one with the oldest
+//	7    a data file or a value file has a time of a      the rewrite of the
+//	     range deletion RewriteStartAge old or older      one with the oldest
 //	                                                      time
+//	8    a value file has an estimate of the referenced   the rewrite of the
+//	     bytes under half of its bytes of values, or      one with the
+//	     under half of ValueSplitMin, and level 0 has     smallest ID
+//	     fewer runs than Level0RunsMax
 //
-// The rows keep the numbers that they have in the whole order of the steps.
-// The row 8 of that order rewrites a value file, and the engine writes no
-// value file, so its table has no row with this number. The age of a time is
-// the time of the engine minus the time, or minus the floor when the time is
-// before the floor. Of two data files that a row would take, it takes the
-// one with the smaller name.
+// The age of a time is the time of the engine minus the time, or minus the
+// floor when the time is before the floor. Of two files with the same time
+// that the row 2 or the row 7 would take, it takes a data file before a
+// value file, the data file with the smaller name, and the value file with
+// the smaller ID. Of two data files with the most slices that the row 3 or
+// the row 6 would take, it takes the one with the smaller name. The row 8
+// compares the halves as 2a < b, with no division that rounds.
 //
-// Row 3 holds only when a data file has more than one slice. A rewrite of a
-// data file with one slice makes no fewer slices, so a state of more than
-// SlicesMax data files of one slice would rewrite them one after the other,
-// before each merge, with no end. A rewrite of a data file with more slices
-// leaves new files of one slice each, so the rewrites of row 3 end.
+// The extra slices of the state are its slices beyond one for each data
+// file: the number of the slices minus the number of the data files. Each
+// data file has one slice or more, and one is the normal state, so a limit of
+// all the slices would hold back the merges for the amount of the data
+// alone, and a rewrite of a data file with one slice makes no fewer slices.
+// Only a range deletion makes an extra slice, when it splits a slice in two,
+// and a rewrite leaves new files of one slice each, so the rewrites of row 3
+// end.
 //
 // Row 2 comes before the merges, so that the deleted data leaves the disk in
 // its time also when the writes keep level 0 full: then the flush and Write
 // wait for the urgent rewrites. Row 3 comes before them too, so that the
 // number of the slices, and the size of the manifest, stay bounded. The rows
-// 6 and 7 come after the merges, so that the rewrites that are not urgent do
+// 6 to 8 come after the merges, so that the rewrites that are not urgent do
 // not hold back the merges, and a merge that takes a narrowed data file as
-// its input makes its rewrite needless.
+// its input makes its rewrite needless. The row 8 waits for room in level 0,
+// because its rewrite can add a run there.
 //
 // Row 4 comes before row 5 for two reasons, and both must hold. The merge of
 // level 0 writes into the base level, so data in a level above the base
@@ -284,7 +367,8 @@
 // in the level while that file can move, because each step writes a whole
 // manifest.
 //
-// A merge reads no value reference: an input with one breaks the engine.
+// A merge copies the value references of its inputs, and decides the
+// groups that it splits, as the section on the large values says.
 //
 // # Rewrites
 //
@@ -310,28 +394,69 @@
 // the file overlap more than OverlapMax bytes of the next level. A run of
 // level 0 has no next level for that cut, as the flush has none. The rewrite
 // counts the items that it reads, writes, and drops, and a count that does
-// not add up breaks the engine before the switch.
+// not add up breaks the engine before the switch. The rewrite copies the
+// value references, and decides the groups that it splits from the
+// properties of the data file.
+//
+// The rewrite of a value file checks each value of the file, in the order of
+// its ordinals: whether it is live in the state at the start of the step, as
+// the section on the large values says. A first reference to the ordinal
+// with another size or checksum than the file has is a defect. Then:
+//
+//   - with no live value, the value file leaves the state, and the rewrite
+//     writes no file;
+//   - when the row 8 chose the rewrite and the live values have fewer bytes
+//     than half of ValueSplitMin, the rewrite dissolves the value file: it
+//     reads each live value whole, with its checksums, and writes them as
+//     values, in the order of their keys, into new data files that end at
+//     DataFileSizeTarget, as the files of a flush do. The files are a new
+//     run of level 0, the newest, and the value file leaves the state. A
+//     live value is the first item of its key, so no place of the state
+//     holds a newer item of the key, and the new run reads the same. The
+//     old references stop being the first items of their keys;
+//   - when each value is live, the rewrite writes no file;
+//   - otherwise, the rewrite copies the live values into a new value file
+//     with the same ID, the same ordinals, and the generation of its
+//     manifest, with valuefile.Copy, which checks each chunk.
+//
+// In each case, the estimate of the referenced bytes becomes the bytes of
+// the live values, and the time of a range deletion goes. No data file
+// changes, and the references stay right: they hold the ID and the ordinal.
+// The dissolve comes before the case of each value live: a value file under
+// half of ValueSplitMin with each value live would otherwise stay as it is,
+// and the row 8 would take it again with no end. The check of the liveness
+// reads no value: it looks up the keys in the data files. The rewrite reads
+// the values only to dissolve or copy them.
 //
 // # Checks of the test-only build
 //
 // In the test-only build, the switch of each merge and each rewrite checks
 // that a walk and a get of each key read the same in the state before and in
-// the state after, while the files of both are on the disk. It also checks
+// the state after, while the files of both are on the disk. A rewrite of a
+// value file runs the same check. It also checks
 // that each data file that the step put into a level from 1 to 5 overlaps at
 // most OverlapMax bytes of the level after it, or only the data files that
 // its first key overlaps. After each step, the engine checks the rules of
 // the runs: the slices of a run are in order with no overlap, the slices of
 // a data file are in one run, and, after a merge or a rewrite, each slice is
 // within the keys of its data file. After a flush, that check reads no file,
-// as the flush reads none. A failed check breaks the engine.
+// as the flush reads none. Then, after each step, the engine checks SE-7: for
+// each key whose first item in the state is a value reference, the state
+// names the value file of the ID, the file holds the ordinal with the size
+// and the checksum of the reference, and the value reads whole and matches
+// its checksums. That check reads the files, also after a flush. A failed
+// check breaks the engine.
 //
 // # Files
 //
 // A file leaves the disk once, under the lock of the manifest: at the end of
 // the switch of a step, when no snapshot holds it, or at the Close of the
 // last snapshot that holds it. Close of the engine and Close of a snapshot
-// may run at the same time. Before a data file leaves the disk, the engine
-// forgets its Reader and closes it in the cache of open files.
+// may run at the same time. Before a data file or a value file leaves the
+// disk, the engine forgets its Reader and closes it in the cache of open
+// files. A value file leaves when the state no longer names its name: the
+// rewrite of a value file gives a new name to the same ID, and the old name
+// leaves.
 //
 // # Snapshots and memory
 //

@@ -403,13 +403,24 @@ func (d *Dir) Current() *State {
 // CreateTemp makes a new file under a temporary name in the directory, for
 // a new data file or value file of a switch.
 func (d *Dir) CreateTemp() (*disk.Writer, error) {
+	path, err := d.TempPath()
+	if err != nil {
+		return nil, err
+	}
+	return d.fs.Create(path)
+}
+
+// TempPath returns a new temporary name in the directory, which no other call
+// of TempPath or CreateTemp of the Dir returns, for a new data file or value
+// file of a switch that the caller makes itself.
+func (d *Dir) TempPath() (string, error) {
 	d.mu.Lock()
 	closed := d.closed
 	d.mu.Unlock()
 	if closed {
-		return nil, ErrClosed
+		return "", ErrClosed
 	}
-	return d.fs.Create(d.join(fmt.Sprintf("%d%s", d.temps.Add(1), TempSuffix)))
+	return d.join(fmt.Sprintf("%d%s", d.temps.Add(1), TempSuffix)), nil
 }
 
 // Switch changes the durable state from the current state to next, whose

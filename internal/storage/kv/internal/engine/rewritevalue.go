@@ -1,0 +1,215 @@
+package engine
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile"
+)
+
+// valueOutcome is what the rewrite of a value file does.
+type valueOutcome int
+
+const (
+	// valueRemoved: no value is live, and the value file leaves the state.
+	valueRemoved valueOutcome = iota + 1
+	// valueKept: each value is live, and the rewrite writes no file.
+	valueKept
+	// valueDissolved: the live values go into a new run of level 0 as
+	// values, and the value file leaves the state.
+	valueDissolved
+	// valueCopied: the live values go into a new value file with the same
+	// ID and the same ordinals.
+	valueCopied
+)
+
+// String names the outcome, for the messages of the tests.
+func (o valueOutcome) String() string {
+	switch o {
+	case valueRemoved:
+		return "removed"
+	case valueKept:
+		return "kept"
+	case valueDissolved:
+		return "dissolved"
+	case valueCopied:
+		return "copied"
+	}
+	return "unknown outcome"
+}
+
+// valueStats are the counts of one rewrite of a value file.
+type valueStats struct {
+	// row is the row of the order that chose the rewrite.
+	row     int
+	outcome valueOutcome
+	// checked is the number of the values that the rewrite checked, and live
+	// the number of the live ones, whose sizes add up to liveBytes.
+	checked, live int
+	liveBytes     uint64
+	// read is the size of the value file, and written the sum of the sizes
+	// of the new files.
+	read, written uint64
+}
+
+// rewriteValue runs the rewrite of the value file that st names, on the
+// state cur. It checks each value of the file, in the order of the
+// ordinals: a value is live when a lookup of its key in cur finds first a
+// reference to the ID and the ordinal of the value. Then:
+//
+//   - with no live value, the value file leaves the state;
+//   - for the row 8, when the live values have fewer than half of
+//     ValueSplitMin bytes, the live values go into new data files as
+//     values, in the order of their keys, which are a new run of level 0,
+//     the newest, and the value file leaves the state;
+//   - when each value is live, the rewrite writes no file;
+//   - otherwise, the live values go into a new value file with the same ID
+//     and the same ordinals.
+//
+// In each case, the estimate of the referenced bytes becomes the bytes of
+// the live values, and the time of a range deletion goes. No data file
+// changes. The caller holds stepMu. A failure breaks the engine, and
+// rewriteValue returns the first error.
+func (e *Engine) rewriteValue(cur *manifest.State, st step) error {
+	gen := cur.Generation() + 1
+	what := fmt.Sprintf("the rewrite of the value file %d into the generation %d", st.value, gen)
+	f, ok := cur.ValueFile(st.value)
+	if !ok {
+		return e.fs.Fail(fmt.Errorf("%s: the state has no such value file", what))
+	}
+	vr, err := e.valueReader(f)
+	if err != nil {
+		return err
+	}
+	l, err := e.liveValues(cur, f, vr)
+	if err != nil {
+		return e.fs.Fail(fmt.Errorf("%s: %w", what, err))
+	}
+	stats := valueStats{row: st.row, checked: l.checked, live: len(l.live), liveBytes: l.bytes, read: f.Size}
+	b := cur.Edit()
+	var news []manifest.NewFile
+	switch {
+	case len(l.live) == 0:
+		stats.outcome = valueRemoved
+		b.SetValueFiles(withoutValueFile(cur.ValueFiles(), f.ID))
+	case st.row == 8 && underHalf(l.bytes, uint64(max(e.fixed.ValueSplitMin, 0))):
+		stats.outcome = valueDissolved
+		out, err := e.dissolve(cur, vr, l.live, gen)
+		if err != nil {
+			return e.fs.Fail(fmt.Errorf("%s: %w", what, err))
+		}
+		news = out.news
+		stats.written = out.bytes
+		run, err := manifest.NewRun(out.slices, out.facts)
+		if err != nil {
+			return e.fs.Fail(fmt.Errorf("the state of %s: %w", what, err))
+		}
+		b.SetRuns(0, append(slices.Clip(cur.Runs(0)), run))
+		b.SetValueFiles(withoutValueFile(cur.ValueFiles(), f.ID))
+	case l.all():
+		stats.outcome = valueKept
+		f.ReferencedBytes, f.RangeDeleted = l.bytes, time.Time{}
+		b.SetValueFiles(withValueFile(cur.ValueFiles(), f))
+	default:
+		stats.outcome = valueCopied
+		nf, res, err := e.copyLive(vr, l.live, gen)
+		if err != nil {
+			return e.fs.Fail(fmt.Errorf("%s: %w", what, err))
+		}
+		news = []manifest.NewFile{nf}
+		stats.written = uint64(res.Size)
+		b.SetValueFiles(withValueFile(cur.ValueFiles(), valueFacts(f.ID, res)))
+	}
+	next, err := e.build(b)
+	if err != nil {
+		return e.fs.Fail(fmt.Errorf("the state of %s: %w", what, err))
+	}
+	var checkErr error
+	err = e.dir.Switch(next, news, func() {
+		checkErr = e.checkStep(cur, next)
+		e.mu.Lock()
+		e.state = next
+		e.mu.Unlock()
+	})
+	if err != nil {
+		return err
+	}
+	if checkErr != nil {
+		return e.fs.Fail(fmt.Errorf("%s: %w", what, checkErr))
+	}
+	valueDone(stats)
+	return nil
+}
+
+// dissolve writes the live values of the value file that vr reads into new
+// data files of the generation gen, as values, in the order of their keys.
+// It reads each value whole, and checks it against its checksums. The files
+// are a new run of level 0, so they end only at DataFileSizeTarget, as the
+// files of a flush do.
+func (e *Engine) dissolve(cur *manifest.State, vr *valuefile.Reader, live []valuefile.Entry, gen uint64) (*outputs, error) {
+	live = slices.Clone(live)
+	slices.SortFunc(live, func(a, b valuefile.Entry) int { return bytes.Compare(a.Key, b.Key) })
+	out := &outputs{e: e, gen: gen, nextID: cur.NextValueFileID()}
+	var value []byte
+	err := func() error {
+		for _, en := range live {
+			var err error
+			if value, err = vr.ReadValue(value[:0], en.Ref); err != nil {
+				return err
+			}
+			if out.open() && out.size() >= e.fixed.DataFileSizeTarget {
+				if err := out.finish(); err != nil {
+					return err
+				}
+			}
+			if err := out.add(base.Item{Key: en.Key, Kind: base.KindValue, Value: value}); err != nil {
+				return err
+			}
+		}
+		return out.finishAll()
+	}()
+	if err != nil {
+		return nil, out.abort(err)
+	}
+	return out, nil
+}
+
+// copyLive copies the live values of the value file that vr reads into a new
+// value file of the generation gen, with the same ID and the same ordinals,
+// under a temporary name. It checks each chunk that it copies.
+func (e *Engine) copyLive(vr *valuefile.Reader, live []valuefile.Entry, gen uint64) (manifest.NewFile, valuefile.Result, error) {
+	ordinals := make([]uint32, len(live))
+	for i, en := range live {
+		ordinals[i] = en.Ref.Ordinal
+	}
+	path, err := e.dir.TempPath()
+	if err != nil {
+		return manifest.NewFile{}, valuefile.Result{}, err
+	}
+	res, err := valuefile.Copy(e.fs, vr, ordinals, path, gen, e.fixed.SyncInterval)
+	if err != nil {
+		return manifest.NewFile{}, valuefile.Result{}, err
+	}
+	return manifest.NewFile{Temp: path, Name: res.Name}, res, nil
+}
+
+// withoutValueFile returns a copy of files without the value file of the ID.
+func withoutValueFile(files []manifest.ValueFile, id base.ValueFileID) []manifest.ValueFile {
+	return slices.DeleteFunc(slices.Clone(files), func(f manifest.ValueFile) bool { return f.ID == id })
+}
+
+// withValueFile returns a copy of files with f in the place of the value
+// file of its ID.
+func withValueFile(files []manifest.ValueFile, f manifest.ValueFile) []manifest.ValueFile {
+	out := slices.Clone(files)
+	for i := range out {
+		if out[i].ID == f.ID {
+			out[i] = f
+		}
+	}
+	return out
+}

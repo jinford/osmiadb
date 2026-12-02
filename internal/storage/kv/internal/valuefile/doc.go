@@ -103,5 +103,8 @@
 // group or a part beyond the end of a value, has no mark and does not break
 // the disk.FS. No error holds the bytes of a key or of a value.
 //
-// A Writer and a Reader are for one goroutine at a time.
+// A Writer is for one goroutine at a time. The methods of a Reader are safe
+// for concurrent use when the ReadAt of its File is. Open opens the file
+// itself, and Close of the Reader closes it. OpenFile reads a File that the
+// caller keeps open, such as a file of a cache of open files.
 package valuefile

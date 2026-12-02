@@ -338,28 +338,6 @@ func TestAWalkOfOneSourceReadsThatSource(t *testing.T) {
 	}
 }
 
-func TestAValueReferenceBreaksTheEngine(t *testing.T) {
-	for _, walk := range []bool{false, true} {
-		t.Run(fmt.Sprintf("walk %t", walk), func(t *testing.T) {
-			b := &breaks{}
-			e := mustOpen(t, options(vfs.NewMem(), testFixed(), b))
-			addRun(t, e, []base.Item{
-				{Key: []byte("a"), Kind: base.KindValue, Value: []byte("1")},
-				{Key: []byte("b"), Kind: base.KindValueRef, Ref: base.ValueRef{File: 1, Size: 10}},
-			})
-			var err error
-			if walk {
-				err = e.Scan(all, func([]byte, []byte) error { return nil })
-			} else {
-				_, _, err = e.Get([]byte("b"))
-			}
-			if err == nil || b.count() != 1 || !errors.Is(e.fs.Err(), err) {
-				t.Fatalf("a read of a value reference = %v with %d breaks, want the break", err, b.count())
-			}
-		})
-	}
-}
-
 func TestAfterCloseEachCallReturnsErrClosed(t *testing.T) {
 	mem := vfs.NewMem()
 	e := mustOpen(t, options(mem, testFixed(), nil))

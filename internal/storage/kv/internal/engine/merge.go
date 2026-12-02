@@ -294,6 +294,8 @@ type mergeStats struct {
 	// sum of the sizes of the moved files, and written of the new files.
 	readFrom, readTo, moved, written uint64
 	movedFiles, newFiles             int
+	// newValueFiles is the number of the new value files.
+	newValueFiles int
 	// largestTo is the size of the largest input of the destination, and
 	// baseTarget, for a merge of level 0, the target of the base level, or
 	// BaseSize when the base level is level 6.
@@ -324,19 +326,20 @@ func (e *Engine) merge(cur *manifest.State, st step) error {
 		}
 	case stepPushDown:
 		p = e.planPushDown(cur, st.level)
-	case stepNone, stepFlush, stepRewrite:
+	case stepNone, stepFlush, stepRewrite, stepRewriteValue:
 		return e.fs.Fail(fmt.Errorf("the merge got the step %v", st.kind))
 	}
 	what := p.describe(gen)
 	stats := mergeStats{kind: p.kind, from: p.from, to: p.to, baseTarget: baseTarget}
-	out, err := e.writeMerge(cur, p, gen, &stats)
+	drops := refDrops{}
+	out, err := e.writeMerge(cur, p, gen, &stats, drops)
 	if err != nil {
 		return e.fs.Fail(fmt.Errorf("%s: %w", what, err))
 	}
 	if dropped := stats.shadowed + stats.marksDropped; stats.itemsRead != stats.itemsWritten+dropped {
 		return e.fs.Fail(fmt.Errorf("%s read %d items, and wrote %d and dropped %d", what, stats.itemsRead, stats.itemsWritten, dropped))
 	}
-	next, err := e.mergeState(cur, p, out)
+	next, err := e.mergeState(cur, p, out, drops)
 	if err != nil {
 		return e.fs.Fail(fmt.Errorf("the state of %s: %w", what, err))
 	}
@@ -364,9 +367,25 @@ func (e *Engine) merge(cur *manifest.State, st step) error {
 // DataFileSizeTarget, before a key that would make the file overlap more
 // than OverlapMax bytes of the level after the destination, and before a key
 // when a slice of the destination that is not a new file lies between the
-// key before it and that key.
-func (e *Engine) writeMerge(cur *manifest.State, p *mergePlan, gen uint64, stats *mergeStats) (*outputs, error) {
-	out := &outputs{e: e, gen: gen, noFilter: p.to == manifest.NumLevels-1}
+// key before it and that key. It copies a value reference as it is, and adds
+// to drops each reference that it reads and does not write. Before the
+// first item, it sums the large values of each group that the inputs that it
+// reads hold as values, from their properties, and writes the large values
+// of each group whose sum reaches ValueSplitMin into new value files.
+func (e *Engine) writeMerge(cur *manifest.State, p *mergePlan, gen uint64, stats *mergeStats, drops refDrops) (*outputs, error) {
+	var read []manifest.DataFile
+	for i := range p.sources {
+		for _, in := range p.sources[i].inputs {
+			if !in.moved {
+				read = append(read, in.file)
+			}
+		}
+	}
+	inline, err := e.filesInline(read)
+	if err != nil {
+		return nil, err
+	}
+	out := &outputs{e: e, gen: gen, noFilter: p.to == manifest.NumLevels-1, split: e.splitOf(inline), nextID: cur.NextValueFileID()}
 	var srcs []base.Iterator
 	var obstacles []base.Slice
 	for i := range p.sources {
@@ -414,10 +433,10 @@ func (e *Engine) writeMerge(cur *manifest.State, p *mergePlan, gen uint64, stats
 	c := &cutter{fixed: &e.fixed, next: runOf(cur, p.to+1), obstacles: obstacles}
 	at := place{level: p.to}
 	lost := false
-	err := mergeItems(srcs, stats, func(it base.Item) error {
-		if it.Kind == base.KindValueRef {
-			return errors.New("a merge met a value reference, and the storage engine reads no value file")
-		}
+	if mergeKeepsOlder {
+		slices.Reverse(srcs)
+	}
+	err = mergeItems(srcs, stats, drops, func(it base.Item) error {
 		if it.Kind == base.KindDelete && (dropMergeMarks || !olderHolds(cur, at, it.Key)) {
 			stats.marksDropped++
 			return nil
@@ -446,22 +465,24 @@ func (e *Engine) writeMerge(cur *manifest.State, p *mergePlan, gen uint64, stats
 		}
 	}
 	if err == nil {
-		err = out.finish()
+		err = out.finishAll()
 	}
 	if err != nil {
 		return nil, out.abort(err)
 	}
 	stats.itemsWritten = out.items
 	stats.written = out.bytes
-	stats.newFiles = len(out.news)
+	stats.newFiles = len(out.facts)
+	stats.newValueFiles = len(out.values)
 	return out, nil
 }
 
 // mergeItems calls fn with the newest item of each key of the sources, which
 // are from the newest, in the order of the keys. It counts each item that it
-// reads, and each older item of a key, which it drops. fn must not keep the
-// item after it returns. The caller closes the sources.
-func mergeItems(srcs []base.Iterator, stats *mergeStats, fn func(base.Item) error) error {
+// reads, and each older item of a key, which it drops, and adds such an item
+// to drops when it is a value reference. fn must not keep the item after it
+// returns. The caller closes the sources.
+func mergeItems(srcs []base.Iterator, stats *mergeStats, drops refDrops, fn func(base.Item) error) error {
 	m := &merge{srcs: srcs, items: make([]base.Item, len(srcs))}
 	for i, src := range srcs {
 		if src.First() {
@@ -488,6 +509,7 @@ func mergeItems(srcs []base.Iterator, stats *mergeStats, fn func(base.Item) erro
 			i := m.h[0]
 			if i != top {
 				stats.shadowed++
+				drops.add(m.items[i])
 			}
 			if m.srcs[i].Next() {
 				m.items[i] = m.srcs[i].Item()
@@ -611,9 +633,11 @@ func (c *cutter) add(key []byte) {
 // mergeState returns the state after the merge p, whose new files out wrote:
 // the inputs leave their runs, the new files and the moved files join the
 // destination, and a push-down moves the merge position of its level to the
-// largest key of the data files that it took.
-func (e *Engine) mergeState(cur *manifest.State, p *mergePlan, out *outputs) (*manifest.State, error) {
+// largest key of the data files that it took. The estimates of the value
+// files go down by the references drops, and the new value files join.
+func (e *Engine) mergeState(cur *manifest.State, p *mergePlan, out *outputs, drops refDrops) (*manifest.State, error) {
 	b := cur.Edit()
+	setValueFiles(b, cur, drops, out)
 	ss := slices.Clone(out.slices)
 	facts := slices.Clone(out.facts)
 	var largest []byte
@@ -662,7 +686,7 @@ func (e *Engine) mergeState(cur *manifest.State, p *mergePlan, out *outputs) (*m
 			return nil, err
 		}
 		b.SetMergePosition(p.from, manifest.PositionAt(largest))
-	case stepNone, stepFlush, stepRewrite:
+	case stepNone, stepFlush, stepRewrite, stepRewriteValue:
 		return nil, errors.New("a merge has the kind of another step")
 	}
 	return e.build(b)

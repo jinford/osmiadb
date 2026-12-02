@@ -26,7 +26,7 @@ func countRewrites(rows map[int]int, errs *[]error) func(engine.RewriteCounts) {
 
 // TestTheListsOfTheRewritesReachEachRow runs the lists of the model test of
 // the rewrites, and counts the rewrites of each row of the order: the
-// urgent time (2), the total of the slices (3), the slices of one data file
+// urgent time (2), the extra slices of the state (3), the slices of one data file
 // (6), and the time to start a rewrite (7). Each row runs, so the model test
 // checks each of them.
 func TestTheListsOfTheRewritesReachEachRow(t *testing.T) {

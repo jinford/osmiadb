@@ -131,6 +131,10 @@ func (w *Writer) Add(key, value []byte) (base.ValueRef, error) {
 	})
 }
 
+// Size returns the number of the bytes that the Writer wrote: the records of
+// the values so far.
+func (w *Writer) Size() int64 { return w.f.Size() }
+
 // checkRoom returns an error when the table has no room for one more ordinal
 // with a key of keyLen bytes.
 func (w *Writer) checkRoom(keyLen int) error {

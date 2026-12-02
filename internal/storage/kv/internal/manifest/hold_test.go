@@ -198,6 +198,9 @@ func TestCloseReleasesEachHold(t *testing.T) {
 	if _, err := d.CreateTemp(); !errors.Is(err, ErrClosed) {
 		t.Errorf("CreateTemp after Close = %v, want ErrClosed", err)
 	}
+	if _, err := d.TempPath(); !errors.Is(err, ErrClosed) {
+		t.Errorf("TempPath after Close = %v, want ErrClosed", err)
+	}
 	if err := d.Switch(e.state, nil, func() {}); !errors.Is(err, ErrClosed) {
 		t.Errorf("Switch after Close = %v, want ErrClosed", err)
 	}

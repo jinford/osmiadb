@@ -10,6 +10,10 @@ func stepDone(mergeStats) {}
 // gives the counts of a rewrite to a test.
 func rewriteDone(rewriteStats) {}
 
+// valueDone does nothing in the release build. In the test-only build, it
+// gives the counts of a rewrite of a value file to a test.
+func valueDone(valueStats) {}
+
 // hook does nothing in the release build. In the test-only build, it runs
 // the hook of a test at a point of the switch of a flush.
 func hook(swapPoint) {}
@@ -31,4 +35,8 @@ const (
 	noReadCheck          = false
 	keepDeletedSlices    = false
 	walkIgnoresRanges    = false
+	mergeKeepsOlder      = false
+	liveFromOldest       = false
+	noValueTimes         = false
+	noValueRow           = false
 )

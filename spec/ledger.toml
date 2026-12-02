@@ -1921,7 +1921,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '14cd1e12473a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfAChangedByteOfAMovedMemtableBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAChangeOfAnyByteOfAMovedFileNeverGivesAWrongResult']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfAChangedByteOfAMovedMemtableBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAChangeOfAnyByteOfAMovedFileNeverGivesAWrongResult', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadChecksTheValueOfAReference']
 text = 'SE-6 | ストレージエンジンのファイルのバイト列が、書いたものと違う場合、読み取りは、誤ったデータを返さない。データの破損として止まる | チェックサム'
 
 [[item]]
@@ -1929,7 +1929,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '1581187f1360'
-later = 4
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithValueFilesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReferencesFindsAMergeThatPutsAnOlderItemAbove', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReferencesFindsALivenessCheckOfTheOldestItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReferenceToAValueFileThatTheStateDoesNotNameBreaksTheEngine']
 text = 'SE-7 | あるキーを新しい場所から順に探して、最初に見つかる項目が値の参照であるとき、その参照は、マニフェストが名前を挙げる値ファイルの、その番号の値を指す。その値のチェックサムは、参照が持つチェックサムと一致する | 大きな値'
 
 [[item]]
@@ -1937,7 +1937,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '405553837148'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheDeletedBytesFindsAMergePositionThatStays']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheDeletedBytesFindsAMergePositionThatStays', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheValuesOfADeletedRangeOfAGroupAfterTheTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTestOfSE8FindsAFlushThatRecordsNoTimeOnAValueFile']
 text = 'SE-8 | 範囲の削除を適用してから、データディレクトリの上限の時間がたった後、ストレージエンジンのどのファイルも、その範囲の、それより前に書いたキーと値のバイト列を持たない。時間の数え方は、消したデータが残る時間にある | 範囲の削除'
 
 [[item]]
@@ -1953,7 +1953,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '40b644b58926'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfARewriteBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfARewriteBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushOfValueFilesBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfACopyOfAValueFileBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfADissolveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeOfValueFilesBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadOfAValueBreaksTheEngine']
 text = 'SE-10 | ストレージエンジンの最初の失敗の後、ストレージエンジンは、ディスクに書かず、ファイルを消さない | 失敗の扱い'
 
 [[item]]
@@ -15718,6 +15718,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '885e046bc052'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushSplitsTheGroupsThatReachTheLeastAmount']
 text = 'ステップは、データファイルを書くときに、大きな値を、値ファイルへ分けて書ける。データファイルの項目は、値の代わりに、値の参照を持つ。'
 
 [[item]]
@@ -15757,6 +15758,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '3c8f1f5cd0f4'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushSplitsTheGroupsThatReachTheLeastAmount', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeSplitsByThePropertiesOfTheFilesThatItReads']
 text = '分けるかどうかは、ステップごと、まとまりごとに決める。ステップの入力が持つ、そのまとまりの、そのまま入っている大きな値のバイト数の合計が、分ける最小の量（決まった値）以上のとき、そのステップは、そのまとまりの大きな値を、すべて、値ファイルに書く。満たないときは、分けない。大きな値は、データファイルの項目に、そのまま入る。'
 
 [[item]]
@@ -15764,6 +15766,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'ce47fada81fc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushCountsTheValuesThatItWrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeSplitsByThePropertiesOfTheFilesThatItReads']
 text = '合計は、入力の memtable の書き込みと、入力のデータファイルの性質から数える。ステップは、項目を書き始める前に、これを決める。'
 
 [[item]]
@@ -15779,6 +15782,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'ebaec89e314e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushSplitsTheGroupsThatReachTheLeastAmount', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoValueFilesOfOneGroupInOneStepFollowTheKeys']
 text = 'ステップが 1 つのまとまりに書く値ファイルは、値ファイルの大きさの目標（決まった値）で区切る。区切ったファイルは、それぞれ、別の ID を持つ。'
 
 [[item]]
@@ -15786,6 +15790,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '0002710861a0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeCopiesAValueReferenceAndLowersTheEstimate']
 text = 'すでに値ファイルにある値は、併合で動かない。併合は、値の参照を、行き先のデータファイルへ写すだけである。'
 
 [[item]]
@@ -15801,7 +15806,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'c37cf251ff49'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestDecodeAStoredValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheWalkGivesTheOrdinalsWithTheirKeys']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestDecodeAStoredValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestTheWalkGivesTheOrdinalsWithTheirKeys', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushSplitsTheGroupsThatReachTheLeastAmount']
 text = '値ファイルは、値を、番号の順に持つ。値ごとに、その値を持つ項目のキーを持つ。番号から、位置とキーを引く表と、性質と、末尾を持つ。性質は、ID と、このファイルを書いたステップのマニフェストの世代を持つ。値ファイルの ID は、ストレージエンジンが与える、増えるだけの番号である。'
 
 [[item]]
@@ -15809,6 +15814,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'f031f85b70b4'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileKeepsTheValuesThatTheirKeysFindFirst', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReferencesFindsALivenessCheckOfTheOldestItem']
 text = 'ある値が生きているとは、永続した状態で、その値のキーを新しい場所から順に探して、最初に見つかった項目が、その値ファイルの ID とその番号を持つ値の参照であることである（レベル）。'
 
 [[item]]
@@ -15824,7 +15830,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '6c38edf793c9'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestACopyKeepsTheChosenOrdinalsAndHoldsNoByteOfTheOthers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestACopyOfACopyKeepsTheOrdinals']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestACopyKeepsTheChosenOrdinalsAndHoldsNoByteOfTheOthers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestACopyOfACopyKeepsTheOrdinals', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes']
 text = '値ファイルを書き直すときは、生きている値だけを、同じ番号のまま、新しいファイルに写す。値ファイルの ID は、変わらない。マニフェストが、ID から、今のファイルを引く。'
 
 [[item]]
@@ -15840,6 +15846,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'ac7b10c81aa0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeKeepsTheNewestReferenceOfAKey', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReferencesFindsAMergeThatPutsAnOlderItemAbove']
 text = '最初に見つからない項目が持つ値の参照は、もうない値を指していてよい。そのような項目は、最初に見つかる項目に戻らない。'
 
 [[item]]
@@ -15855,6 +15862,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'bc22a1617e6d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushSplitsTheGroupsThatReachTheLeastAmount']
 text = 'マニフェストは、値ファイルごとに、値の数と、値のバイト数と、参照されている値のバイト数の見積もりと、値のキーの最小と最大を持つ。'
 
 [[item]]
@@ -15862,6 +15870,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = 'fdc5580fab0a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeCopiesAValueReferenceAndLowersTheEstimate', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEstimateGoesDownToZeroAndNotBelow']
 text = 'ステップは、読んだ項目のうち、出力へ写さなかった値の参照の分を、見積もりから引く。見積もりは、0 より小さくしない。'
 
 [[item]]
@@ -15869,6 +15878,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '大きな値']
 kind = 'list_item'
 hash = '759893bb3a6f'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteClearsTheTimeOfAValueFileWithEachValueLive']
 text = '見積もりは、目安である。範囲の削除で、読まずに外した項目の分は、引いていない。値ファイルを確かめるステップが、見積もりを、実際の量に直す。'
 
 [[item]]
@@ -16042,7 +16052,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'チェックサム']
 kind = 'list_item'
 hash = 'cdeadbf1392b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCacheGetsOnlyCheckedBlocks', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAChangeOfAnyByteOfAMovedFileNeverGivesAWrongResult']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestAChangedByteIsReportedOnTheReadThatTouchesIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCacheGetsOnlyCheckedBlocks', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestAChangeOfAnyByteOfAMovedFileNeverGivesAWrongResult', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadChecksTheValueOfAReference']
 text = 'ディスクから読んだバイト列は、使う前に、すべて、チェックサムで確かめる。'
 
 [[item]]
@@ -16348,6 +16358,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'a0b92964c3ab'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfAWholeGroupRemovesItsValueFilesAtTheFlush', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfARangeInAGroupRecordsItsTimeOnTheValueFile']
 text = 'フラッシュは、値ファイルにも、範囲の削除を反映する。フラッシュは、すでにあるファイルを読まない。'
 
 [[item]]
@@ -16355,6 +16366,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'e76d7a4f1a31'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfAWholeGroupRemovesItsValueFilesAtTheFlush']
 text = '値のキーの最小から最大までが、消した範囲に、まるごと入る値ファイルは、マニフェストから外す。その値は、すべて、消した範囲のキーの値である。'
 
 [[item]]
@@ -16362,6 +16374,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '8d139cbc3d45'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfARangeInAGroupRecordsItsTimeOnTheValueFile']
 text = '値のキーの最小から最大までの一部が、消した範囲と重なる値ファイルには、範囲の削除を適用した時刻を記録する。消した範囲の値が、その値ファイルにあるかどうかは、書き直しのステップが、値を 1 つずつ確かめて決める。'
 
 [[item]]
@@ -16377,7 +16390,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '7b91bc7b52a0'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheValuesOfADeletedRangeOfAGroupAfterTheTime']
 text = '時刻を記録したデータファイルと値ファイルは、書き直しのステップで、消したデータを除いて書き直す。'
 
 [[item]]
@@ -16513,6 +16526,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
 hash = 'bc15a4d659a3'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes']
 text = '値ファイルの書き直し | 値ファイル 1 つ | 同じ ID の、新しい値ファイル。または、レベル 0 の新しいラン'
 
 [[item]]
@@ -16535,7 +16549,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'list_item'
 hash = '0da113c86908'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheSameItemsGenerationAndNumberGiveTheSameBytesAndName']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheSameItemsGenerationAndNumberGiveTheSameBytesAndName', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsWithValueFilesMakeTheSameDisk']
 text = 'ステップが書くデータファイルと値ファイルのバイト列は、ステップを始めるときのマニフェストと、入力のバイト列と、ステップの種類と、決まった値と、フォーマットの版だけで決まる。時刻、乱数、map の巡回順、goroutine の進み方、スナップショットの有無は、それを変えない。'
 
 [[item]]
@@ -16575,7 +16589,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = 'ae053a97f496'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewritesOfValueFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheValueFilesReachEachRowAndOutcome']
 text = '2 | 範囲の削除を受けた時刻から、急ぐ時間（決まった値）がたったデータファイルか値ファイルがある | 最も古い時刻のものの、書き直し'
 
 [[item]]
@@ -16615,7 +16629,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = 'd1d71041f96d'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewritesOfValueFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheValueFilesReachEachRowAndOutcome']
 text = '7 | 範囲の削除を受けた時刻から、書き直しを始める時間（決まった値）がたったデータファイルか値ファイルがある | 最も古い時刻のものの、書き直し'
 
 [[item]]
@@ -16623,6 +16637,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = 'a7e382ed5c88'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewritesOfValueFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheValueFilesReachEachRowAndOutcome', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAValueFileUnderHalfLiveIsRewrittenAndNoDataFileChanges']
 text = '8 | 参照されている値のバイト数の見積もりが、値のバイト数の半分か、分ける最小の量の半分に満たない値ファイルがあり、レベル 0 のランの数が、上限に満たない | ID が最も小さいものの、書き直し'
 
 [[item]]
@@ -16630,7 +16645,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
 hash = 'f09013848f16'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewritesOfValueFiles']
 text = '同じ順の中で、候補が複数ある場合は、データファイルを値ファイルより先に選び、その中では、名前か ID の小さいものを選ぶ。'
 
 [[item]]
@@ -16910,6 +16925,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '3e241d2f67e5'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes']
 text = '値ファイルの書き直しは、その値ファイルの値を、番号の順に、1 つずつ確かめる。確かめるのは、ステップを始めるときの永続した状態で、その値が生きているかどうかである（大きな値）。'
 
 [[item]]
@@ -16917,6 +16933,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '4136ddd3a031'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes']
 text = '生きている値がない場合は、その値ファイルを、マニフェストから外す。'
 
 [[item]]
@@ -16924,6 +16941,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '2d70dd275804'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteClearsTheTimeOfAValueFileWithEachValueLive']
 text = '確かめた値がすべて生きている場合は、ファイルを書かない。'
 
 [[item]]
@@ -16931,6 +16949,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '0e37bd94c151'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRow8DissolvesASmallValueFileWithEachValueLive']
 text = '生きている値のバイト数が、分ける最小の量の半分に満たず、このステップが次のステップの決め方の 8 で選ばれた場合は、生きている値を、そのまま入った項目として、新しいデータファイルに書く。そのデータファイルを、レベル 0 の新しいランとして足す。値ファイルは、マニフェストから外す。'
 
 [[item]]
@@ -16938,6 +16957,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = 'c1d12cc9bbf6'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAValueFileUnderHalfLiveIsRewrittenAndNoDataFileChanges']
 text = 'それ以外の場合は、生きている値を、同じ番号のまま、同じ ID の新しい値ファイルに写す。'
 
 [[item]]
@@ -16945,6 +16965,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = 'fbd6381552ee'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileHasFourOutcomes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteClearsTheTimeOfAValueFileWithEachValueLive']
 text = 'どの場合も、マニフェストで、参照されている値のバイト数の見積もりを実際の量に直し、範囲の削除を受けた時刻を消す。'
 
 [[item]]
@@ -17393,7 +17414,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'bc59d9944e0b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeIndexRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFailedReadIsCorruptedDataAndBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAManifestThatFailsACheckStopsTheOpen', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestAShortReadIsCorruptedData', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeIndexRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAChangeOfAnyByteNeverGivesAWrongItem', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFailedReadIsCorruptedDataAndBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAManifestThatFailsACheckStopsTheOpen', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadOfChangedBytesOnTheGoroutineOfASnapshotBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadOfAValueBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReadChecksTheValueOfAReference']
 text = '読み取りが失敗した場合と、チェックサムが合わない場合と、ファイルの形が正しくない場合も、壊れた状態になる。エラーは、データの破損の印を持つ。'
 
 [[item]]
@@ -17550,6 +17571,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'table_row'
 hash = '56581aac4948'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAValueFileUnderHalfLiveIsRewrittenAndNoDataFileChanges']
 text = '値ファイルの、参照されていない値のバイト数 | 値のバイト数の半分 | 書き直す | `osmia_storage_value_garbage_bytes`'
 
 [[item]]
@@ -17578,6 +17600,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '上限と監視指標']
 kind = 'list_item'
 hash = '40d01d66a537'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheNumberOfValueFilesStaysUnderTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheBoundFindsAnOrderWithoutTheRow8']
 text = 'データファイルの数は、データの量を、データファイルの大きさの目標で割った数ほどである。値ファイルの数は、参照されている大きな値のバイト数を、分ける最小の量の半分で割った数を超えない。それより小さな値ファイルは、書き直しが、なくす。'
 
 [[item]]

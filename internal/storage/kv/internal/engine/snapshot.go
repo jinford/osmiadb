@@ -71,16 +71,21 @@ func (s *Snapshot) Applied() ([]byte, error) {
 }
 
 // Get returns the value of key. found is false when key has no value. The
-// value is the caller's.
+// value is the caller's. The value of a value reference is read whole from
+// its value file, and checked against its checksums.
 func (s *Snapshot) Get(key []byte) (value []byte, found bool, err error) {
 	if err := s.usable(); err != nil {
 		return nil, false, err
 	}
 	it, ok, err := s.e.get(s, key)
-	if err != nil || !ok || it.Kind != base.KindValue {
+	if err != nil || !ok || it.Kind == base.KindDelete {
 		return nil, false, err
 	}
-	return append([]byte{}, it.Value...), true, nil
+	value, err = s.e.valueOf(s.state, it, []byte{})
+	if err != nil {
+		return nil, false, err
+	}
+	return value, true, nil
 }
 
 // Scan calls fn with each key of r and its value, in the order of the keys.

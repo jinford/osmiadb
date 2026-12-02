@@ -236,7 +236,7 @@ func rewriteShape(t *testing.T, runs int, files ...rf) *manifest.State {
 func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
 	f := nextFixed()
 	f.DataFileSlicesMax = 2
-	f.SlicesMax = 6
+	f.SlicesMax = 3
 	now := Start.Add(100 * time.Hour)
 	start, urgent := f.RewriteStartAge, f.RewriteUrgentAge
 	rewrite := func(row int, name string) step {
@@ -274,11 +274,13 @@ func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
 		{"a full level 0 makes the flush wait for row 2", 4, []rf{{"a", 1, now.Add(-urgent)}}, true, time.Time{}, rewrite(2, "a")},
 		{"row 2 before row 5", 2, []rf{{"a", 1, now.Add(-urgent)}}, false, time.Time{}, rewrite(2, "a")},
 		{"row 5 before row 7", 2, []rf{{"a", 1, now.Add(-start)}}, false, time.Time{}, merge0},
-		{"row 3: more slices than SlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 4, time.Time{}}}, false, time.Time{}, rewrite(3, "b")},
-		{"row 3 before row 5", 2, []rf{{"a", 3, time.Time{}}, {"b", 2, time.Time{}}}, false, time.Time{}, rewrite(3, "a")},
+		{"row 3: more extra slices than SlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 4, time.Time{}}}, false, time.Time{}, rewrite(3, "b")},
+		{"row 3 before row 5", 2, []rf{{"a", 4, time.Time{}}, {"b", 2, time.Time{}}}, false, time.Time{}, rewrite(3, "a")},
 		{"row 3 takes the smaller name of the most slices", 0, []rf{{"a", 3, time.Time{}}, {"b", 3, time.Time{}}, {"c", 1, time.Time{}}}, false, time.Time{}, rewrite(3, smaller("a", "b"))},
 		{"row 2 before row 3", 0, []rf{{"a", 1, now.Add(-urgent)}, {"b", 7, time.Time{}}}, false, time.Time{}, rewrite(2, "a")},
-		{"row 3 needs a data file of more than one slice", 0, []rf{{"a", 1, time.Time{}}, {"b", 1, time.Time{}}, {"c", 1, time.Time{}}, {"d", 1, time.Time{}}, {"e", 1, time.Time{}}, {"f", 1, time.Time{}}, {"g", 1, time.Time{}}}, false, time.Time{}, none},
+		{"SlicesMax extra slices are not more", 0, []rf{{"a", 2, time.Time{}}, {"b", 2, time.Time{}}, {"c", 2, time.Time{}}}, false, time.Time{}, none},
+		{"row 3 counts the extra slices, not all the slices", 0, []rf{{"a", 1, time.Time{}}, {"b", 1, time.Time{}}, {"c", 1, time.Time{}}, {"d", 1, time.Time{}}, {"e", 1, time.Time{}}, {"f", 1, time.Time{}}, {"g", 1, time.Time{}}}, false, time.Time{}, none},
+		{"row 3 counts the extra slices of each run", 2, []rf{{"a", 2, time.Time{}}, {"b", 2, time.Time{}}, {"c", 2, time.Time{}}, {"d", 2, time.Time{}}}, false, time.Time{}, rewrite(3, smaller(smaller("a", "b"), smaller("c", "d")))},
 		{"row 6: more slices than DataFileSlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 2, time.Time{}}}, false, time.Time{}, rewrite(6, "a")},
 		{"DataFileSlicesMax slices are not more", 0, []rf{{"a", 2, time.Time{}}}, false, time.Time{}, none},
 		{"row 5 before row 6", 2, []rf{{"a", 3, time.Time{}}}, false, time.Time{}, merge0},
@@ -288,6 +290,92 @@ func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
 			s := rewriteShape(t, c.runs, c.files...)
 			if got := nextStep(s, c.frozen, now, c.floor, &f); got != c.want {
 				t.Fatalf("the next step is %v of row %d of %s, want %v of row %d of %s", got.kind, got.row, got.file, c.want.kind, c.want.row, c.want.file)
+			}
+		})
+	}
+}
+
+// rv is a hand-made value file of the tests of the rows of the value files:
+// its ID, its bytes of values, its estimate of the referenced bytes, and
+// its time of a range deletion, or the zero time.
+type rv struct {
+	id                base.ValueFileID
+	bytes, referenced uint64
+	at                time.Time
+}
+
+// withValueFiles returns the state s with the value files files, which
+// exist only in the manifest.
+func withValueFiles(t *testing.T, s *manifest.State, files ...rv) *manifest.State {
+	t.Helper()
+	b := s.Edit()
+	var vfs []manifest.ValueFile
+	next := base.ValueFileID(1)
+	for _, f := range files {
+		vfs = append(vfs, manifest.ValueFile{
+			ID: f.id, Name: base.FileNameOf(base.ValueFile, fmt.Appendf(nil, "value %d", f.id)),
+			Values: 1, ValueBytes: f.bytes, ReferencedBytes: f.referenced,
+			Smallest: []byte("v"), Largest: []byte("v"), RangeDeleted: f.at,
+		})
+		next = max(next, f.id+1)
+	}
+	b.SetValueFiles(vfs)
+	b.SetNextValueFileID(next)
+	out, err := b.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestTheOrderOfTheStepsChoosesTheRewritesOfValueFiles(t *testing.T) {
+	f := nextFixed()
+	f.ValueSplitMin = 100
+	now := Start.Add(100 * time.Hour)
+	start, urgent := f.RewriteStartAge, f.RewriteUrgentAge
+	value := func(row int, id base.ValueFileID) step { return step{kind: stepRewriteValue, row: row, value: id} }
+	data := func(row int, name string) step {
+		return step{kind: stepRewrite, row: row, file: base.FileNameOf(base.DataFile, []byte(name))}
+	}
+	full := uint64(400)
+	none := step{kind: stepNone}
+	for _, c := range []struct {
+		name    string
+		runs    int
+		files   []rf
+		values  []rv
+		frozen  bool
+		floor   time.Time
+		noMerge bool
+		want    step
+	}{
+		{"no rewrite just before RewriteStartAge", 0, nil, []rv{{1, full, full, now.Add(-start + time.Nanosecond)}}, false, time.Time{}, false, none},
+		{"row 7: a value file RewriteStartAge old", 0, nil, []rv{{1, full, full, now.Add(-start)}}, false, time.Time{}, false, value(7, 1)},
+		{"row 2: a value file RewriteUrgentAge old", 0, nil, []rv{{1, full, full, now.Add(-urgent)}}, false, time.Time{}, false, value(2, 1)},
+		{"row 7 takes the oldest time of a value file", 0, nil, []rv{{1, full, full, now.Add(-13 * time.Hour)}, {2, full, full, now.Add(-14 * time.Hour)}}, false, time.Time{}, false, value(7, 2)},
+		{"of two value files with one time, the smaller ID", 0, nil, []rv{{2, full, full, now.Add(-13 * time.Hour)}, {3, full, full, now.Add(-13 * time.Hour)}}, false, time.Time{}, false, value(7, 2)},
+		{"of a data file and a value file with one time, the data file", 0, []rf{{"z", 1, now.Add(-13 * time.Hour)}}, []rv{{1, full, full, now.Add(-13 * time.Hour)}}, false, time.Time{}, false, data(7, "z")},
+		{"an older value file before a data file", 0, []rf{{"a", 1, now.Add(-21 * time.Hour)}}, []rv{{1, full, full, now.Add(-30 * time.Hour)}}, false, time.Time{}, false, value(2, 1)},
+		{"times before the floor tie, and the data file comes first", 0, []rf{{"a", 1, now.Add(-80 * time.Hour)}}, []rv{{1, full, full, now.Add(-90 * time.Hour)}}, false, now.Add(-start), false, data(7, "a")},
+		{"row 8: an estimate under half of the bytes", 0, nil, []rv{{1, full, full/2 - 1, time.Time{}}}, false, time.Time{}, false, value(8, 1)},
+		{"half of the bytes is not under it", 0, nil, []rv{{1, full, full / 2, time.Time{}}}, false, time.Time{}, false, none},
+		{"row 8: an estimate under half of ValueSplitMin", 0, nil, []rv{{1, 60, 49, time.Time{}}}, false, time.Time{}, false, value(8, 1)},
+		{"half of ValueSplitMin is not under it", 0, nil, []rv{{1, 60, 50, time.Time{}}}, false, time.Time{}, false, none},
+		{"row 8 takes the smallest ID", 0, nil, []rv{{1, full, full, time.Time{}}, {2, full, 10, time.Time{}}, {3, full, 0, time.Time{}}}, false, time.Time{}, false, value(8, 2)},
+		{"row 8 with room in level 0", 3, nil, []rv{{1, full, 0, time.Time{}}}, false, time.Time{}, true, value(8, 1)},
+		{"row 8 waits for room in level 0", 4, nil, []rv{{1, full, 0, time.Time{}}}, false, time.Time{}, true, none},
+		{"row 7 before row 8", 0, nil, []rv{{1, full, 0, time.Time{}}, {2, full, full, now.Add(-start)}}, false, time.Time{}, false, value(7, 2)},
+		{"row 5 before row 8", 2, nil, []rv{{1, full, 0, time.Time{}}}, false, time.Time{}, false, step{kind: stepMergeLevel0, row: 5}},
+		{"row 1 before row 8", 0, nil, []rv{{1, full, 0, time.Time{}}}, true, time.Time{}, false, step{kind: stepFlush, row: 1}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := f
+			if c.noMerge {
+				f.Level0MergeRuns = noMerge
+			}
+			s := withValueFiles(t, rewriteShape(t, c.runs, c.files...), c.values...)
+			if got := nextStep(s, c.frozen, now, c.floor, &f); got != c.want {
+				t.Fatalf("the next step is %v of row %d of %s and %d, want %v of row %d of %s and %d", got.kind, got.row, got.file, got.value, c.want.kind, c.want.row, c.want.file, c.want.value)
 			}
 		})
 	}
