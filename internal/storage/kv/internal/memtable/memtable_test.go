@@ -159,6 +159,30 @@ func TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers(t *testing.T) {
 	}
 }
 
+// piecesString describes the pieces of d with their numbers.
+func piecesString(d *Deletions) string {
+	var pieces []string
+	for i := range d.Len() {
+		r, seq := d.At(i)
+		pieces = append(pieces, fmt.Sprintf("%s@%d", rangeString(r), seq))
+	}
+	return strings.Join(pieces, " ")
+}
+
+func TestTheOldestDeletionsHoldTheSmallestNumberOfTheRangesThatHoldAKey(t *testing.T) {
+	m := New(modelFixed())
+	mustInsert(t, m, 1, DeleteRange(rng("b", "d")))
+	mustInsert(t, m, 2, DeleteRange(rng("a", "c")), DeleteRange(rng("f", "g")))
+	mustInsert(t, m, 3, DeleteRange(rng("c", "e")), DeleteRange(base.Range{Lower: key("x"), Upper: base.NoUpper()}))
+	if got, want := piecesString(m.OldestDeletions()), `["a", "b")@2 ["b", "d")@1 ["d", "e")@3 ["f", "g")@2 ["x", none)@3`; got != want {
+		t.Errorf("the oldest range deletions are %s, want %s", got, want)
+	}
+	// The pieces of the newest hold other numbers over the same keys.
+	if got, want := piecesString(m.DeletionsAt(math.MaxUint64)), `["a", "c")@2 ["c", "e")@3 ["f", "g")@2 ["x", none)@3`; got != want {
+		t.Errorf("the newest range deletions are %s, want %s", got, want)
+	}
+}
+
 func TestABatchOfOnlyEmptyRangeDeletionsStoresNothingAndDoesNotFillTheMemtable(t *testing.T) {
 	f := modelFixed()
 	f.MemtableRangeDeletionsMax = 1

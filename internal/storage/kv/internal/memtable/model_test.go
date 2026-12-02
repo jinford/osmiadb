@@ -181,6 +181,32 @@ func runModel(src source, batches int, insert insertFunc) error {
 			return err
 		}
 	}
+	return checkOldest(m, h)
+}
+
+// checkOldest checks the pieces of OldestDeletions against the model: each
+// probe key is in a piece when a range deletion holds it, and the piece has
+// the smallest number of those range deletions.
+func checkOldest(m *Memtable, h *history) error {
+	dels := m.OldestDeletions()
+	if err := checkPieces(dels); err != nil {
+		return fmt.Errorf("the oldest range deletions: %w", err)
+	}
+	for _, k := range probeKeys {
+		key := []byte(k)
+		var want uint64
+		wantOK := false
+		for i, ops := range h.batches {
+			for _, op := range ops {
+				if op.Kind == OpDeleteRange && op.Range.Contains(key) && !wantOK {
+					want, wantOK = h.seqs[i], true
+				}
+			}
+		}
+		if s, ok := dels.Covering(key); s != want || ok != wantOK {
+			return fmt.Errorf("OldestDeletions().Covering(%q) = %d, %t, want %d, %t in %s", key, s, ok, want, wantOK, h.String())
+		}
+	}
 	return nil
 }
 

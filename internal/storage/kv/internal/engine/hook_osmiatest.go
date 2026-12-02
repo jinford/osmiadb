@@ -24,6 +24,17 @@ func stepDone(s mergeStats) {
 	}
 }
 
+// onRewrite, when it is not nil, gets the counts of each rewrite that ends
+// with no failure.
+var onRewrite func(rewriteStats)
+
+// rewriteDone gives the counts of a rewrite to onRewrite.
+func rewriteDone(s rewriteStats) {
+	if onRewrite != nil {
+		onRewrite(s)
+	}
+}
+
 // The deliberate defects of the tests. Each one breaks one rule, so that a
 // test shows that its check finds the break. Only the test-only build has
 // them.
@@ -49,7 +60,26 @@ var (
 	// dropMergeMarks makes a merge drop every delete mark, and count it as
 	// dropped.
 	dropMergeMarks bool
-	// loseItem makes a merge leave out one item that it neither writes nor
-	// counts as dropped.
+	// loseItem makes a merge or a rewrite leave out one item that it
+	// neither writes nor counts as dropped.
 	loseItem bool
+	// marksBeforeDeletions makes the flush judge its delete marks by the
+	// slices before it applies its range deletions to them.
+	marksBeforeDeletions bool
+	// keepPositions makes the flush keep a merge position that its range
+	// deletions hold.
+	keepPositions bool
+	// rewriteAsLevel makes the places older than a run of level 0, for its
+	// rewrite, the levels 1 to 6 only, as for a level, with no older run of
+	// level 0.
+	rewriteAsLevel bool
+	// noReadCheck turns off the check of the reads after each step that is
+	// not a flush, so that a test sees what a read after the step finds.
+	noReadCheck bool
+	// keepDeletedSlices makes the flush apply no range deletion to the
+	// slices.
+	keepDeletedSlices bool
+	// walkIgnoresRanges makes a walk give the keys of an older source that
+	// a range deletion of a newer memtable holds.
+	walkIgnoresRanges bool
 )

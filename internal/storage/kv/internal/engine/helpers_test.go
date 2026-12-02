@@ -68,9 +68,10 @@ func (b *breaks) count() int {
 	return b.n
 }
 
-// options returns the options of an engine of the tests on fsys.
+// options returns the options of an engine of the tests on fsys, with a new
+// TestClock.
 func options(fsys vfs.FS, f base.Fixed, b *breaks) Options {
-	o := Options{FS: fsys, Dir: dir, Fixed: f, Group: firstByte}
+	o := Options{FS: fsys, Dir: dir, Fixed: f, Group: firstByte, Clock: NewTestClock()}
 	if b != nil {
 		o.OnBroken = b.on
 	}
@@ -323,3 +324,6 @@ func items(t testing.TB, e *Engine, name base.FileName) []base.Item {
 	}
 	return out
 }
+
+// clockOf returns the TestClock of the engine.
+func clockOf(e *Engine) *TestClock { return e.clock.(*TestClock) }

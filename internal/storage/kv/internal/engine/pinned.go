@@ -88,13 +88,17 @@ func (h *heldMem) get(key []byte, n uint64) (base.Item, memtable.Lookup, error) 
 	return it, l, nil
 }
 
-// walk returns an iterator over the keys of r at the number n.
-func (h *heldMem) walk(n uint64, r base.Range) base.Iterator {
+// walk returns an iterator over the keys of r at the number n, and the range
+// deletions of the memtable at n that overlap r, which hide the keys of the
+// older places.
+func (h *heldMem) walk(n uint64, r base.Range) (base.Iterator, *memtable.Deletions) {
 	src := h.src.Load()
 	if src.mv != nil {
-		return src.mv.Walk(n, r)
+		it := src.mv.Walk(n, r)
+		return it, it.Deletions()
 	}
-	return src.m.Walk(n, r)
+	it := src.m.Walk(n, r)
+	return it, it.Deletions()
 }
 
 // pin makes the memtable of h, whose flush ended and whose memory is size,

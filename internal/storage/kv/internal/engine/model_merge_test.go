@@ -9,9 +9,10 @@ import (
 )
 
 // mergeModelFixed returns the fixed values of the model test of the merges.
-// A list holds a few KiB of keys and values, much less than the small fixed
-// values of the test-only build, so the sizes are tens and hundreds of
-// bytes, and the multiplier is 2: the levels from 2 to 6 fill, the steps
+// A list holds a few KiB of keys and values, and its deletes of ranges
+// remove many of them: much less than the small fixed values of the
+// test-only build. So the sizes are tens and hundreds of bytes, and the
+// multiplier is 2: the levels from 2 to 6 fill, the steps
 // push data down, move data files, and cut new files at the target, at the
 // limit of the overlap, and before a slice that is not a new file. A data
 // file holds a few items, so that the inputs of a merge of level 0 leave
@@ -22,7 +23,7 @@ func mergeModelFixed() base.Fixed {
 	f.Level0MergeRuns = 2
 	f.DataFileSizeTarget = 64
 	f.DataBlockSizeTarget = 32
-	f.BaseSize = 256
+	f.BaseSize = 128
 	f.LevelMultiplier = 2
 	f.OverlapMax = 512
 	return f

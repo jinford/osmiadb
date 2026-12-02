@@ -6,28 +6,46 @@ import (
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
 )
 
 // flush runs the flush of the frozen memtable f, whose applied record is
-// applied, on the state cur. It writes the newest item of each key into new
+// applied and whose batches with a delete of a range took the times times,
+// on the state cur. It first applies the range deletions of the memtable to
+// each slice of cur. Then it writes the newest item of each key into new
 // data files, which are a new run of the level 0, and switches the manifest
 // and the memtables in one change. Then it moves pinned memtables to files
 // while their memory is above the limit. The caller holds stepMu. A failure
 // breaks the engine, and flush returns the first error.
-func (e *Engine) flush(f *mem, applied []byte, cur *manifest.State) error {
+func (e *Engine) flush(f *mem, applied []byte, times []rangeTime, cur *manifest.State) error {
 	gen := cur.Generation() + 1
-	run, files, err := e.writeRun(f, cur, gen)
+	b := cur.Edit()
+	dels := f.m.OldestDeletions()
+	if keepDeletedSlices {
+		dels = &memtable.Deletions{}
+	}
+	if err := applyDeletions(b, cur, dels, times); err != nil {
+		return e.fs.Fail(fmt.Errorf("the range deletions of the flush to the generation %d: %w", gen, err))
+	}
+	narrowed, err := b.Build()
+	if err != nil {
+		return e.fs.Fail(fmt.Errorf("the state of the range deletions of the flush to the generation %d: %w", gen, err))
+	}
+	marks := narrowed
+	if marksBeforeDeletions {
+		marks = cur
+	}
+	run, files, err := e.writeRun(f, marks, gen)
 	if err != nil {
 		return e.fs.Fail(fmt.Errorf("the flush to the generation %d: %w", gen, err))
 	}
-	b := cur.Edit()
 	if applied != nil {
 		b.SetApplied(applied)
 	}
 	if run != nil {
-		b.SetRuns(0, append(slices.Clip(cur.Runs(0)), run))
+		b.SetRuns(0, append(slices.Clip(narrowed.Runs(0)), run))
 	}
-	next, err := b.Build()
+	next, err := e.build(b)
 	if err != nil {
 		return e.fs.Fail(fmt.Errorf("the state of the flush to the generation %d: %w", gen, err))
 	}
@@ -64,9 +82,11 @@ func (e *Engine) swap(next *manifest.State, f *mem) {
 
 // writeRun writes the newest item of each key of the memtable f into new
 // data files of the generation gen, under temporary names, and returns the
-// run of their slices and the files. It drops a delete mark when no slice of
-// cur holds its key, because no older item needs it to hide it: the new run
-// is newer than each place of cur. A new file starts when the file before it
+// run of their slices and the files. The memtable gives no write that a
+// later range deletion of it holds. writeRun drops a delete mark when no
+// slice of cur holds its key, because no older item needs it to hide it: the
+// new run is newer than each place of cur, which is the state after the
+// range deletions of the memtable. A new file starts when the file before it
 // reached DataFileSizeTarget. writeRun reads no existing file. The run is nil
 // when the memtable has no item to write.
 func (e *Engine) writeRun(f *mem, cur *manifest.State, gen uint64) (*manifest.Run, []manifest.NewFile, error) {

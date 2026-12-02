@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -41,9 +42,6 @@ type Options struct {
 	// creates a file and then a marker file that names it, and syncs the
 	// directory once after both.
 	NamesInOrder bool
-	// NoRangeDeletions makes the list with no delete of a range, for a Store
-	// that refuses one.
-	NoRangeDeletions bool
 }
 
 // Stepper is a Store whose owner runs its work in steps. The runner gives
@@ -56,6 +54,13 @@ type Stepper interface {
 	// DurableApplied returns the applied record of the last batch that is
 	// durable, or nil when none is.
 	DurableApplied() ([]byte, error)
+}
+
+// Advancer is a Store whose clock the runner moves. The runner gives it
+// each OpAdvance.
+type Advancer interface {
+	// Advance moves the clock of the Store forward by d.
+	Advance(d time.Duration)
 }
 
 // BatchWriter is a Store that takes a batch as the Writes of this package.
@@ -285,6 +290,10 @@ func (r *runner) do(o Op) error {
 		if st, ok := r.s.(Stepper); ok {
 			_, err := r.step(st)
 			return err
+		}
+	case OpAdvance:
+		if a, ok := r.s.(Advancer); ok {
+			a.Advance(o.Advance)
 		}
 	case OpView:
 		if _, ok := r.views[o.View]; ok || o.View < 1 {
