@@ -152,16 +152,6 @@ func (t *Table) ColumnIndexByName(name string) (i int, found bool) {
 	return 0, false
 }
 
-// inPrimaryKey reports whether the column id is a column of the primary key.
-func (t *Table) inPrimaryKey(id ColumnID) bool {
-	for _, c := range t.PrimaryKey.Columns {
-		if c == id {
-			return true
-		}
-	}
-	return false
-}
-
 // validate checks that t is a definition that a build can read and write:
 // each ID is given and unique, each name is set and unique, each type and
 // the key version are known, and the primary key has at least one column,
