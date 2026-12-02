@@ -1478,33 +1478,33 @@ text = '理由：そのような操作は、範囲のデータを、それより
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = '1d49bebdf2ea'
+hash = 'd733c61976ba'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewFromBeforeTheFlushOfADeletionDelaysTheSpace', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots']
-text = '範囲の削除で消したデータは、それより前に取ったストレージのスナップショットがすべて終わった後に、コンパクションがディスクから消す。トランザクションと `Query` のスナップショットを待つ時間は、長くてもスナップショットを保持できる時間である。'
+text = '範囲の削除で消したデータは、ストレージエンジンが、範囲の削除のフラッシュと、ファイルの書き直しで、ディスクから消す（範囲の削除）。ストレージのスナップショットが、消したデータを持つファイルをいつまで残すかは、ファイルを消す時点にある。トランザクションと `Query` のスナップショットを待つ時間は、長くてもスナップショットを保持できる時間である。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = 'ab85df12636d'
+hash = '1cfab35c3707'
 not_a_rule = 'reason'
-text = '理由：スナップショットを保持できる時間に上限があるので、コンパクションを待つ時間にも上限がある。待っている間も、ディスクの使用量は、消す前より増えない。空きが戻るのが、遅れるだけである。'
+text = '理由：スナップショットを保持できる時間に上限があるので、ファイルが消えるのを待つ時間にも上限がある。空きが戻るのが、その分だけ遅れる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = '31ab0dc2c2e8'
+hash = '2a7d30d425dc'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackAfterAnOpen', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterARestart', 'github.com/osmiadb/osmia/test/conformance.TestScaleTheSpaceOfADroppedTableComesBack']
-text = 'DB は、それより前に取ったストレージのスナップショットがすべて終わったら、消した範囲のコンパクションを始める。ストレージが自分で選ぶコンパクションを待たない。ディスクから消えるまでの上限は、消したデータが残る時間にある。'
+text = 'ストレージエンジンは、範囲の削除のフラッシュとファイルの書き直しを、他の書き込みと呼び出しを待たずに行う（範囲の削除）。ディスクから消えるまでの上限は、消したデータが残る時間にある。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = '9f3d65c08863'
+hash = 'ffc20ecd1037'
 not_a_rule = 'reason'
-text = '理由：ストレージが自分で選ぶコンパクションは、書き込みの量で起きる。書き込みの少ないサーバーでは、消した範囲のコンパクションが、いつまでも起きないことがある。書き込みを断っている間に、空きを作るために消した場合が、これに当たる（ディスクの空きと書き込みの失敗）。'
+text = '理由：書き込みの少ないサーバーでも、消したデータの空きを戻すためである。書き込みを断っている間に、空きを作るために消した場合が、これに当たる（ディスクの空きと書き込みの失敗）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -11393,8 +11393,8 @@ text = '理由：チェックポイントの費用は、Table / State 層の mem
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = 'da4586010472'
-text = 'データディレクトリの上限は、消した範囲のコンパクション（スナップショットと範囲の削除）と、ファイルの書き直しで守る。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメントと、大きな値を分けて置くファイルが、これに当たる。'
+hash = 'dfa105680eb3'
+text = 'データディレクトリの上限は、範囲の削除のフラッシュと、ファイルの書き直しで守る（範囲の削除）。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメントと、ストレージエンジンのデータファイルと値ファイルが、これに当たる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11673,9 +11673,9 @@ text = 'これとは別に、ディスクにあるファイルのバイト列が
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '9d407d297a8c'
+hash = 'e2396bc988e4'
 not_a_rule = 'reason'
-text = '理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、Pebble を開く前に行う。そのため、この版は、Pebble の外に持つ。'
+text = '理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、ストレージエンジンを開く前に行う。そのため、この版は、ストレージエンジンのファイルではなく、上の 3 つのファイルのヘッダに持つ。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
