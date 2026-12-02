@@ -17164,9 +17164,9 @@ text = '理由：スナップショットと写しが保持するファイルは
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '4bee9ba87c8a'
+hash = '7f1cee8c6b43'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerStartsAStepWhenTheSpaceComesBack']
-text = '空きが足りずにステップを始めなかったとき、持ち主は、次のうち最も早いものの後に、空きをもう一度読む。持ち主を起こす呼び出し（ステップを進める速さ）、スナップショットを放す呼び出し、時計の抽象で 1 秒。'
+text = '空きが足りずにステップを始めなかったとき、持ち主は、次のうち最も早いものの後に、空きをもう一度読む。持ち主を起こす呼び出し（ステップを進める速さ）、スナップショットを放す呼び出し、時計の抽象で、空きを読み直す間隔（決まった値）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
