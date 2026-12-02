@@ -2987,6 +2987,13 @@ text = '表のパッケージの下にあるパッケージ（例：`loglayer/wa
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
+hash = 'e82cbd251c8a'
+text = '表は、表のパッケージの下のパッケージにも、行を持てる（例：`queryprocessor/txn`）。パッケージは、表のパッケージのうち、自分か自分の親で、パスが最も長いものの層に属する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
 hash = '0b69706e9c21'
 text = '層が「テスト」のパッケージは、テストのファイルからだけ使う。'
 
@@ -3022,15 +3029,22 @@ text = '`commitrequest` は、commit request とその答えを定める。ど�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '3917010da814'
-text = '`adjudicator` は、`sql` より下の層に置く。commit request の範囲を不透明なバイト列として比べ、mark を埋めるだけで、SQL もカタログも知らないからである。'
+hash = '8499e17dd48c'
+text = 'Query Processor の中は、入り口（`queryprocessor`）、文の段階（`sql`）、テーブルの読み書き（`access`）、トランザクション（`txn`）、カタログ（`catalog`）、勘定（`account`）、型（`types`）の順に並ぶ。文の段階は、行をテーブルの読み書きに渡し、テーブルの読み書きは、行をキーにしてトランザクションに渡すからである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'f3f4f43511a1'
-text = '`statemachine` は、`sql`、`queryprocessor` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。'
+hash = '0867194d5b7a'
+text = '`adjudicator` は、Query Processor のパッケージを使わない。commit request の範囲を不透明なバイト列として比べ、mark を埋めるだけで、SQL もカタログも知らないからである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
+hash = 'ba89b1d6f937'
+text = '`statemachine` は、`queryprocessor` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3050,8 +3064,8 @@ text = '`node` は、責務を 1 つのノードにまとめるので、どの�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '2b14422b3655'
-text = '番号が 9 以上の層のパッケージは、どの層からも使える。'
+hash = 'ec3e50bdc93a'
+text = '番号が 13 以上の層のパッケージは、どの層からも使える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3085,78 +3099,120 @@ text = '3 | `backup`、`config`、`halt` | '
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'dc705fff1264'
-text = '4 | `sql`、`cron` | '
+hash = 'e5db78132988'
+text = '4 | `queryprocessor/sql` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'b4126c9fa422'
-text = '5 | `adjudicator` | Adjudicator'
+hash = 'a0d02834b536'
+text = '4 | `cron` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'eda8319a4849'
-text = '5 | `loglayer` | Journal'
+hash = '41978375c349'
+text = '5 | `queryprocessor/access` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '44da82a15009'
-text = '6 | `statemachine` | Storage'
+hash = '4a9c9b6060a2'
+text = '6 | `queryprocessor/txn` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '1b77fcbb3665'
-text = '7 | `storage` | Storage'
+hash = 'af62e0e0f31d'
+text = '7 | `queryprocessor/catalog` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '12edaa36f031'
-text = '7 | `commitrequest` | '
+hash = '8276ca5a60a6'
+text = '8 | `queryprocessor/account` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '2928333ea2ff'
-text = '8 | `types`、`logentry`、`keyspace` | '
+hash = '5b484a49fa95'
+text = '9 | `queryprocessor/types` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '404c220a366f'
-text = '9 | `dberr`、`logging`、`metrics` | '
+hash = 'ee57d5e896cd'
+text = '9 | `adjudicator` | Adjudicator'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'b893114636b3'
-text = '10 | `clock` | '
+hash = 'faa84edd0388'
+text = '9 | `loglayer` | Journal'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '8568445c91f7'
-text = '11 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | '
+hash = 'c7fa6c2db935'
+text = '10 | `statemachine` | Storage'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '2cc12b1b5e1f'
-text = '12 | `gen` | '
+hash = '1630b67252e2'
+text = '11 | `storage` | Storage'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '3141c034655a'
+text = '11 | `commitrequest` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'e6022f52b4ce'
+text = '12 | `logentry`、`keyspace` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'e1f52aadbd6d'
+text = '13 | `dberr`、`logging`、`metrics` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'dfc08f26a79f'
+text = '14 | `clock` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'c2264cc32e8f'
+text = '15 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '5fb41e9569a2'
+text = '16 | `gen` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
