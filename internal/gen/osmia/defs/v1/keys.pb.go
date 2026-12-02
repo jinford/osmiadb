@@ -146,6 +146,16 @@ type KeyKind struct {
 	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	// What a key of the kind holds.
 	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	// The encoding of each part, in the order of parts:
+	//   "uint"          an unsigned integer, such as an object ID
+	//   "string"        a string
+	//   "tenant"        a tenant ID, which is empty for no tenant
+	//   "table_tenant"  a tenant ID that the key has only when its table has
+	//                   a tenant column
+	//   "opaque"        bytes that this list does not describe
+	// The parts with the encoding "opaque" come after all the others. The
+	// generated code builds and reads the parts before them.
+	Encodings []string `protobuf:"bytes,6,rep,name=encodings,proto3" json:"encodings,omitempty"`
 	// Whether the keys of the kind are a part of the catalog.
 	Class         KeyClass `protobuf:"varint,7,opt,name=class,proto3,enum=osmia.defs.v1.KeyClass" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -217,6 +227,13 @@ func (x *KeyKind) GetDescription() string {
 	return ""
 }
 
+func (x *KeyKind) GetEncodings() []string {
+	if x != nil {
+		return x.Encodings
+	}
+	return nil
+}
+
 func (x *KeyKind) GetClass() KeyClass {
 	if x != nil {
 		return x.Class
@@ -231,13 +248,14 @@ const file_osmia_defs_v1_keys_proto_rawDesc = "" +
 	"\x18osmia/defs/v1/keys.proto\x12\rosmia.defs.v1\"U\n" +
 	"\vKeyKindList\x12,\n" +
 	"\x05kinds\x18\x01 \x03(\v2\x16.osmia.defs.v1.KeyKindR\x05kinds\x12\x18\n" +
-	"\aretired\x18\x02 \x03(\tR\aretired\"\xac\x01\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\xca\x01\n" +
 	"\aKeyKind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x14\n" +
 	"\x05parts\x18\x03 \x03(\tR\x05parts\x12\x14\n" +
 	"\x05value\x18\x04 \x01(\tR\x05value\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescription\x12-\n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x1c\n" +
+	"\tencodings\x18\x06 \x03(\tR\tencodings\x12-\n" +
 	"\x05class\x18\a \x01(\x0e2\x17.osmia.defs.v1.KeyClassR\x05class*P\n" +
 	"\bKeyClass\x12\x19\n" +
 	"\x15KEY_CLASS_UNSPECIFIED\x10\x00\x12\x15\n" +

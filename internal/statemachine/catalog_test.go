@@ -10,8 +10,8 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
@@ -19,9 +19,15 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// catalogKey returns a key of the kind k, which the test uses as a key of
-// the catalog or as data, as the class of k says.
-func catalogKey(k keys.Kind, rest string) string { return string(k.Tag()) + rest }
+// The keys of the tests of the catalog version. A row of the table 1 is
+// data. The name of the table and the definition of the table are parts of
+// the catalog.
+var (
+	rows          = keyspace.TableRowGroupSpan(1)
+	rowKey        = string(rows.Start) + "r"
+	nameKey       = string(keyspace.NameKey(1, "t"))
+	descriptorKey = string(keyspace.DescriptorKey(1))
+)
 
 // catalogHistory writes and deletes keys of the catalog and data. want holds
 // the catalog version after each entry: the LSN of the last entry that wrote
@@ -30,15 +36,15 @@ var catalogHistory = []struct {
 	entry
 	want logentry.LSN
 }{
-	{entry{t0, []logentry.Mutation{put(catalogKey(keys.TableRow, "r"), "1")}}, 0},
-	{entry{t0, []logentry.Mutation{put(catalogKey(keys.Descriptor, "d"), "2"), put(catalogKey(keys.TableRow, "r"), "2")}}, 2},
-	{entry{t0, []logentry.Mutation{put(catalogKey(keys.TableRow, "r"), "3"), emit(1, 0, "e")}}, 2},
-	{entry{t0, []logentry.Mutation{del(catalogKey(keys.Name, "n"))}}, 4},
-	{entry{t0, []logentry.Mutation{delRange(catalogKey(keys.TableRow, ""), catalogKey(keys.IndexEntry, ""))}}, 4},
-	{entry{t0, []logentry.Mutation{put(catalogKey(keys.Name, "n"), "6"), put(catalogKey(keys.Descriptor, "d"), "6")}}, 6},
-	{entry{t0, []logentry.Mutation{put(catalogKey(keys.TableRow, "r"), "7")}}, 6},
-	{entry{t0, []logentry.Mutation{delRange(catalogKey(keys.Descriptor, ""), catalogKey(keys.Descriptor, "z"))}}, 8},
-	{entry{t0, []logentry.Mutation{put(catalogKey(keys.TableRow, "r"), "9")}}, 8},
+	{entry{t0, []logentry.Mutation{put(rowKey, "1")}}, 0},
+	{entry{t0, []logentry.Mutation{put(descriptorKey, "2"), put(rowKey, "2")}}, 2},
+	{entry{t0, []logentry.Mutation{put(rowKey, "3"), emit(1, 0, "e")}}, 2},
+	{entry{t0, []logentry.Mutation{del(nameKey)}}, 4},
+	{entry{t0, []logentry.Mutation{delRange(string(rows.Start), string(rows.End))}}, 4},
+	{entry{t0, []logentry.Mutation{put(nameKey, "6"), put(descriptorKey, "6")}}, 6},
+	{entry{t0, []logentry.Mutation{put(rowKey, "7")}}, 6},
+	{entry{t0, []logentry.Mutation{delRange(descriptorKey, string(keyspace.DescriptorKey(2)))}}, 8},
+	{entry{t0, []logentry.Mutation{put(rowKey, "9")}}, 8},
 }
 
 // catalogIn returns the keys of the kinds of the catalog in v, and their
@@ -98,7 +104,7 @@ func TestAViewGivesTheCatalogVersionOfItsState(t *testing.T) {
 		}
 		catalogs[want] = got
 	}
-	if catalogs[2][catalogKey(keys.Descriptor, "d")] != "2" || len(catalogs[8]) != 1 {
+	if catalogs[2][descriptorKey] != "2" || len(catalogs[8]) != 1 {
 		t.Errorf("the catalogs %v are not those that the entries wrote", catalogs)
 	}
 	for _, v := range views {
@@ -124,7 +130,7 @@ func TestAViewGivesTheCatalogVersionOfItsState(t *testing.T) {
 // catalog version of the View, the last multiple of 3 up to the LSN.
 func TestAViewGivesTheDataAndTheCatalogVersionOfOneEntry(t *testing.T) {
 	const entries, readers, viewsPerReader = 90, 4, 200
-	dataKey, catKey := []byte(catalogKey(keys.TableRow, "r")), []byte(catalogKey(keys.Descriptor, "d"))
+	dataKey, catKey := []byte(rowKey), []byte(descriptorKey)
 	var data [][]byte
 	for n := 1; n <= entries; n++ {
 		mutations := []logentry.Mutation{put(string(dataKey), strconv.Itoa(n))}
@@ -190,7 +196,7 @@ func TestAViewGivesTheDataAndTheCatalogVersionOfOneEntry(t *testing.T) {
 func TestARecordOfAnOlderBuildStartsAtTheCatalogVersion0(t *testing.T) {
 	fsys := vfs.NewMem()
 	var b kv.Batch
-	b.Set([]byte(catalogKey(keys.Descriptor, "d")), []byte("old"))
+	b.Set([]byte(descriptorKey), []byte("old"))
 	b.SetApplied(marshal(t, &internalv1.AppliedRecord{Lsn: 5, LeaderTime: timestamppb.New(t0)}))
 	writeRoot(t, fsys, &b)
 	m := openMachine(t, fsys, smallSegments)
@@ -199,14 +205,14 @@ func TestARecordOfAnOlderBuildStartsAtTheCatalogVersion0(t *testing.T) {
 	if m.AppliedLSN() != 5 || m.CatalogVersion() != 0 || v.CatalogVersion() != 0 {
 		t.Fatalf("after Open, the Machine is at LSN %d with the catalog version %d, and a View gives the catalog version %d; want 5, 0, and 0", m.AppliedLSN(), m.CatalogVersion(), v.CatalogVersion())
 	}
-	if got := catalogIn(t, v); got[catalogKey(keys.Descriptor, "d")] != "old" {
+	if got := catalogIn(t, v); got[descriptorKey] != "old" {
 		t.Errorf("the View at the catalog version 0 reads the catalog %q", got)
 	}
-	applyAll(t, m, entry{t0.Add(time.Second), []logentry.Mutation{put(catalogKey(keys.TableRow, "r"), "6")}})
+	applyAll(t, m, entry{t0.Add(time.Second), []logentry.Mutation{put(rowKey, "6")}})
 	if m.CatalogVersion() != 0 {
 		t.Errorf("after an entry of data, the catalog version is %d, want 0", m.CatalogVersion())
 	}
-	applyAll(t, m, entry{t0.Add(time.Second), []logentry.Mutation{put(catalogKey(keys.Descriptor, "d"), "new")}})
+	applyAll(t, m, entry{t0.Add(time.Second), []logentry.Mutation{put(descriptorKey, "new")}})
 	if m.CatalogVersion() != 7 {
 		t.Errorf("after an entry that writes the catalog at LSN 7, the catalog version is %d, want 7", m.CatalogVersion())
 	}

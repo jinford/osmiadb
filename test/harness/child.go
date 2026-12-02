@@ -97,7 +97,7 @@ func runLife(path string) error {
 		}
 		os.Exit(code)
 	})
-	watchSteps()
+	watchSteps(nil)
 	disk, err := faultDisk(vfs.OS{}, spec.Disk, nil, nil)
 	if err != nil {
 		return err

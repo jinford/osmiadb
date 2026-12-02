@@ -491,11 +491,12 @@ osmiadb/
 │   ├── logging/                    # slog JSON ラッパー（event 定数制約・監査ログ）
 │   ├── metrics/                    # 独自 Prometheus Registry
 │   ├── tzdata/                     # //go:embed する zoneinfo.zip・version.txt・共通ローカル時刻解決
-│   ├── types/                      # 型・apd DECIMAL・jsontext JSON・厳密 UUID+v7・順序保存エンコード
+│   ├── types/                      # 型・apd DECIMAL・jsontext JSON・厳密 UUID+v7
 │   ├── cron/                       # ビットマスク cron パーサ・DST 対応スケジュール計算
 │   ├── sql/                        # lexer / ast / parser / plan / eval
 │   ├── loglayer/                   # Journal インターフェース ＋ wal / mem / raft
 │   ├── storage/                    # kv（自作のストレージエンジン）/ stream
+│   ├── keyspace/                   # KV キーの組み立てと読み取り（生成）＋ keyenc（順序保存エンコード）（どの責務にも属さない）
 │   ├── logentry/                   # LSN・エントリ・mutation とその符号化（どの責務にも属さない）
 │   ├── commitrequest/              # commit request とその答え（どの責務にも属さない）
 │   ├── statemachine/               # 決定論的ステートマシン（os / net / rand / 時刻の取得を禁止）
@@ -540,7 +541,7 @@ osmiadb/
 | 6 | `statemachine` | Storage |
 | 7 | `storage` | Storage |
 | 7 | `commitrequest` | |
-| 8 | `types`、`logentry` | |
+| 8 | `types`、`logentry`、`keyspace` | |
 | 9 | `dberr`、`logging`、`metrics` | |
 | 10 | `clock` | |
 | 11 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | |

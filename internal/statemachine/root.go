@@ -15,9 +15,9 @@ import (
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -123,7 +123,7 @@ func decodeRecord(data []byte) (record, error) {
 
 // streamEndKey returns the key of the end of the stream id.
 func streamEndKey(id logentry.StreamID) []byte {
-	return keyenc.AppendUint(keys.StreamEnd.Tag(), uint64(id))
+	return keyspace.StreamEndKey(uint64(id))
 }
 
 // streamEndValue returns the value of the key of the end of a stream: the
@@ -134,10 +134,7 @@ func streamEndValue(end uint64) []byte { return binary.BigEndian.AppendUint64(ni
 // stream and its value hold. It fails, with ErrDataCorrupted in the chain,
 // when they are not valid.
 func decodeStreamEnd(key, value []byte) (uint64, uint64, error) {
-	id, rest, err := keyenc.DecodeUint(key[len(keys.StreamEnd.Tag()):])
-	if err == nil && len(rest) > 0 {
-		err = fmt.Errorf("%d bytes follow the stream ID", len(rest))
-	}
+	id, err := keyspace.DecodeStreamEndKey(key)
 	if err != nil {
 		return 0, 0, diskerr.Corrupted(fmt.Errorf("the key %x of the end of a stream is not valid: %w", key, err))
 	}

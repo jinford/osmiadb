@@ -12,13 +12,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -52,7 +51,7 @@ func newModel() *model {
 }
 
 // endKey returns the key of the end of the stream id.
-func endKey(id uint64) string { return string(keyenc.AppendUint(keys.StreamEnd.Tag(), id)) }
+func endKey(id uint64) string { return string(keyspace.StreamEndKey(id)) }
 
 // endValue returns the value of the key of the end n of a stream.
 func endValue(n int) string { return string(binary.BigEndian.AppendUint64(nil, uint64(n))) }
@@ -188,7 +187,7 @@ func writeRoot(t *testing.T, fsys vfs.FS, b *kv.Batch) {
 	if err := fsys.Mkdir("state"); err != nil {
 		t.Fatalf("Mkdir: %v", err)
 	}
-	tables, err := kv.Open(fsys, "state/kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
+	tables, err := kv.Open(fsys, "state/kv", kv.Options{Clock: clock.Real{}, Group: keyspace.Group})
 	if err != nil {
 		t.Fatalf("kv.Open: %v", err)
 	}

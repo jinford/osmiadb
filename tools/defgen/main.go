@@ -15,6 +15,8 @@
 //   - The Go code of the Protobuf packages, with "buf generate" and
 //     buf.gen.yaml.
 //   - For each list defs/<list>.txtpb, a Go package in internal/gen/defs/<list>.
+//   - For the list of the kinds of keys defs/keys.txtpb, also the functions
+//     that build and read the keys, in internal/keyspace.
 //   - For the list of errors defs/reasons.txtpb, also a Go package in
 //     api/go/reasons for the official Go SDK.
 //   - Each generated range in the Markdown files under docs. A range starts

@@ -8,11 +8,10 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 )
 
 // Model is the content of the Table / State layer and of the Stream layer,
@@ -28,7 +27,7 @@ type Model struct {
 // StreamEndKey returns the key of the kind stream_end of the stream id: its
 // tag, and the stream ID.
 func StreamEndKey(id logentry.StreamID) string {
-	return string(keyenc.AppendUint(keys.StreamEnd.Tag(), uint64(id)))
+	return string(keyspace.StreamEndKey(uint64(id)))
 }
 
 // StreamEndValue returns the value of a key of the kind stream_end for the

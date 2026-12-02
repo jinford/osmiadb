@@ -10,10 +10,10 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -24,7 +24,7 @@ import (
 // the virtual time in a bubble of testing/synctest, and with the groups of
 // the keys of the Table / State layer.
 func openStore(fsys vfs.FS, dir string, o kv.Options) (kv.Store, error) {
-	o.Clock, o.Group = clock.Real{}, keyenc.Group
+	o.Clock, o.Group = clock.Real{}, keyspace.Group
 	s, err := kv.Open(fsys, dir, o)
 	if err != nil {
 		return nil, err
@@ -57,7 +57,7 @@ func modelFixed() base.Fixed {
 func openStepped(f base.Fixed) kvtest.Factory {
 	c := kv.NewTestClock(time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC))
 	return func(fsys vfs.FS, dir string, o kv.Options) (kv.Store, error) {
-		o.Clock, o.Group = c, keyenc.Group
+		o.Clock, o.Group = c, keyspace.Group
 		s, err := kv.OpenWith(fsys, dir, o, &f, true)
 		if err != nil {
 			return nil, err

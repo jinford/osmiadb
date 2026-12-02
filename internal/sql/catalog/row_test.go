@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 	"github.com/osmiadb/osmia/internal/types"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 )
 
 func TestARowDecodesToTheValuesThatWereEncoded(t *testing.T) {

@@ -14,10 +14,8 @@
 // entries, and of the counters of a table begin with the ID of the table, so
 // each of these kinds holds the keys of one table in one range.
 //
-// The tags of the kinds of keys come from the definition file of the kinds,
-// through the package internal/gen/defs/keys. The parts after a tag are in
-// the encodings of the package internal/types/keyenc, which keep the order of
-// the values, and of which none begins another.
+// The package internal/keyspace builds and reads the keys. Its code is
+// generated from the definition file of the kinds of keys.
 package catalog
 
 import (
@@ -26,10 +24,9 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 )
 
 // ObjectID is the ID of a namespace, table, Stream, Consumer, or token. The
@@ -69,72 +66,34 @@ func (k ObjectKind) String() string {
 }
 
 // DescriptorKey returns the descriptor key of the object id.
-func DescriptorKey(id ObjectID) []byte {
-	return keyenc.AppendUint(keys.Descriptor.Tag(), uint64(id))
-}
+func DescriptorKey(id ObjectID) []byte { return keyspace.DescriptorKey(uint64(id)) }
 
 // DecodeDescriptorKey returns the object ID of the descriptor key key.
 func DecodeDescriptorKey(key []byte) (ObjectID, error) {
-	rest, err := cutTag(key, keys.Descriptor)
-	if err != nil {
-		return 0, err
-	}
-	id, rest, err := keyenc.DecodeUint(rest)
-	if err != nil {
-		return 0, fmt.Errorf("decode a descriptor key: %w", err)
-	}
-	if len(rest) != 0 {
-		return 0, fmt.Errorf("decode a descriptor key: the key has %d bytes after the object ID", len(rest))
-	}
-	return ObjectID(id), nil
+	id, err := keyspace.DecodeDescriptorKey(key)
+	return ObjectID(id), err
 }
 
 // NameKey returns the name key of the object name in the namespace
 // namespace. The key of the name of a namespace has NoNamespace.
 func NameKey(namespace ObjectID, name string) []byte {
-	return keyenc.AppendString(NamePrefix(namespace), name)
+	return keyspace.NameKey(uint64(namespace), name)
 }
 
 // NamePrefix returns the bytes at the start of the name keys of the objects
-// in namespace: the keys from NamePrefix(namespace) up to
-// keyenc.PrefixEnd(NamePrefix(namespace)) are the names of that namespace.
+// in namespace.
 func NamePrefix(namespace ObjectID) []byte {
-	return keyenc.AppendUint(keys.Name.Tag(), uint64(namespace))
+	return keyspace.NameGroupSpan(uint64(namespace)).Start
 }
 
 // DecodeNameKey returns the namespace ID and the name of the name key key.
 func DecodeNameKey(key []byte) (namespace ObjectID, name string, err error) {
-	rest, err := cutTag(key, keys.Name)
-	if err != nil {
-		return 0, "", err
-	}
-	ns, rest, err := keyenc.DecodeUint(rest)
-	if err != nil {
-		return 0, "", fmt.Errorf("decode a name key: %w", err)
-	}
-	name, rest, err = keyenc.DecodeString(rest)
-	if err != nil {
-		return 0, "", fmt.Errorf("decode a name key: %w", err)
-	}
-	if len(rest) != 0 {
-		return 0, "", fmt.Errorf("decode a name key: the key has %d bytes after the name", len(rest))
-	}
-	return ObjectID(ns), name, nil
+	ns, name, err := keyspace.DecodeNameKey(key)
+	return ObjectID(ns), name, err
 }
 
-// IDCounterKey returns the id_counter key. The kind has no part after its
-// tag, so the key is the tag alone, and the instance has one such key.
-func IDCounterKey() []byte { return keys.IdCounter.Tag() }
-
-// cutTag returns key without the tag of the kind k. It fails when key does
-// not begin with that tag.
-func cutTag(key []byte, k keys.Kind) ([]byte, error) {
-	got, found := keys.KindOf(key)
-	if !found || got != k {
-		return nil, fmt.Errorf("decode a %s key: the key does not begin with the tag of the kind", k.Name())
-	}
-	return key[len(k.Tag()):], nil
-}
+// IDCounterKey returns the id_counter key. The instance has one such key.
+func IDCounterKey() []byte { return keyspace.IdCounterKey() }
 
 // NameTarget is the value of a name key: the object that has the name.
 type NameTarget struct {
@@ -220,45 +179,22 @@ func DecodeIDCounter(value []byte) (ObjectID, error) {
 
 // Span is the range of the keys from Start up to End. Start is in the range,
 // and End is not.
-type Span struct {
-	Start, End []byte
-}
+type Span = keyspace.Span
 
-// Contains reports whether key is in s.
-func (s Span) Contains(key []byte) bool {
-	return string(key) >= string(s.Start) && string(key) < string(s.End)
-}
-
-// prefixSpan returns the span of the keys that begin with prefix. prefix
-// begins with a tag, and no tag is all ff, so the span has an end.
-func prefixSpan(prefix []byte) Span {
-	return Span{Start: prefix, End: keyenc.PrefixEnd(prefix)}
-}
-
-// tableKinds are the kinds of keys that begin with the ID of a table: the
+// TableSpans returns the spans that hold every key of the table id: the
 // rows, the index entries, the unique entries, and the counters of the
-// AUTO_INCREMENT columns.
-var tableKinds = []keys.Kind{keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.AutoIncrement}
-
-// TableSpans returns the spans that hold every key of the table id: one span
-// for each kind of tableKinds, in that order. They hold no key of another
-// table.
+// AUTO_INCREMENT columns, in that order. They hold no key of another table.
 func TableSpans(id ObjectID) []Span {
-	spans := make([]Span, len(tableKinds))
-	for i, k := range tableKinds {
-		spans[i] = prefixSpan(keyenc.AppendUint(k.Tag(), uint64(id)))
+	return []Span{
+		keyspace.TableRowGroupSpan(uint64(id)),
+		keyspace.IndexEntryGroupSpan(uint64(id)),
+		keyspace.UniqueEntryGroupSpan(uint64(id)),
+		keyspace.AutoIncrementGroupSpan(uint64(id)),
 	}
-	return spans
 }
 
 // RowSpan returns the span of the keys of the rows of the table id.
-func RowSpan(id ObjectID) Span { return prefixSpan(rowPrefix(id)) }
-
-// rowPrefix returns the bytes at the start of each key of a row of the table
-// id.
-func rowPrefix(id ObjectID) []byte {
-	return keyenc.AppendUint(keys.TableRow.Tag(), uint64(id))
-}
+func RowSpan(id ObjectID) Span { return keyspace.TableRowGroupSpan(uint64(id)) }
 
 // Bootstrap returns the mutations of the entry that starts the catalog of a new
 // instance: the namespace public at PublicID, its name, and the counter of

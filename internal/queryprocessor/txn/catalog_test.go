@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/sql/exec"
@@ -105,7 +106,10 @@ func TestARequestChangesTheCatalogWhenItWritesAKeyOfTheCatalog(t *testing.T) {
 		changes, own bool
 	}{
 		{"a row", func(tx *Tx) { tx.Put([]byte("\x7frow"), []byte("v")) }, false, false},
-		{"a delete of a range of rows", func(tx *Tx) { tx.DeleteRange(keys.TableRow.Tag(), keys.TableRow.End()) }, false, false},
+		{"a delete of the rows of a table", func(tx *Tx) {
+			rows := keyspace.TableRowGroupSpan(20)
+			tx.DeleteRange(rows.Start, rows.End)
+		}, false, false},
 		{"a name", func(tx *Tx) { tx.Put(catalog.NameKey(catalog.PublicID, "t"), []byte("v")) }, true, true},
 		{"a delete of a definition", func(tx *Tx) { tx.Delete(catalog.DescriptorKey(20)) }, true, true},
 		{"a delete of the range of the definitions", func(tx *Tx) { tx.DeleteRange(keys.Descriptor.Tag(), keys.Descriptor.End()) }, true, true},
