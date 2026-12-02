@@ -109,17 +109,21 @@
 //     values is at least the raw bytes of the values as items.
 //
 // Each item that the step writes goes into a data file in the form that its
-// input had, or, when the step moves its large value into a value file, as
-// a reference. A data file holds at most the raw bytes of its items,
+// input had, or, when the step moves its large value into a value file, as a
+// reference. A data file holds at most the raw bytes of its items,
 // datafile.ItemOverhead for each item, and datafile.FileOverhead (see the
 // package datafile). A value file holds at most the records and the keys of
 // its values, valuefile.ValueOverhead for each value, and
 // valuefile.FileOverhead. The raw bytes of a large value count its record
 // and its key in a value file, so a moved item adds at most the reference
 // (base.ValueRefSize) and valuefile.ValueOverhead to what a data file holds
-// for an item: itemOverhead is the sum. fileOverhead is the larger of the two
-// overheads of a file. The bound holds for keys of at most base.MaxKeySize
-// bytes, the keys of the Table / State layer.
+// for an item: itemOverhead is the sum. fileOverhead is the larger of the
+// two overheads of a file. The bound holds for keys of at most
+// base.MaxKeySize bytes, the keys of the Table / State layer. Write refuses
+// a batch with a longer key, or a longer bound of a range: the callers never
+// write one, so it is a defect of the DB. The error has no mark of the disk,
+// so the owner stops the process with bug_detected. Write takes no part of
+// that batch, and the engine stays usable, because nothing changed.
 //
 // Before the step, the engine does not know how many files it writes. It
 // counts the most files that the step may write: a new data file after the

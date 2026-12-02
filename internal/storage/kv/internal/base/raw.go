@@ -4,7 +4,7 @@ package base
 // writes. The bound of the bytes that a step writes counts this size for the
 // keys that a new file holds once more: the smallest and the largest key in
 // the properties of a data file, and the largest key at each level of its
-// index. The storage engine does not check the size of a key.
+// index. The storage engine refuses a write of a longer key.
 const MaxKeySize = 4 << 10
 
 // chunkChecksumSize is the size of the checksum of one chunk of a value in a

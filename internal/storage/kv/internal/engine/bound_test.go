@@ -2,9 +2,12 @@ package engine
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -174,4 +177,38 @@ func TestAMergeThatLosesTheSharedPrefixOfItsInputHoldsTheBound(t *testing.T) {
 			mergeOf(t, runs, shorts, 0)
 		})
 	}
+}
+
+// TestWriteRefusesAKeyLongerThanTheLargestKey writes batches with a key, a
+// delete, and each bound of a range, of base.MaxKeySize + 1 bytes, after a
+// set of a good key. Write returns an error with no mark of the disk, takes
+// no part of the batch, and the engine stays usable: it does not break, and
+// a key of base.MaxKeySize bytes goes in after the refusals.
+func TestWriteRefusesAKeyLongerThanTheLargestKey(t *testing.T) {
+	b := &breaks{}
+	e := mustOpen(t, options(vfs.NewMem(), testFixed(), b))
+	long := strings.Repeat("k", base.MaxKeySize+1)
+	good := set("good", "v")
+	for _, op := range []memtable.Op{
+		set(long, "v"),
+		del(long),
+		memtable.DeleteRange(base.Range{Lower: []byte(long), Upper: base.NoUpper()}),
+		memtable.DeleteRange(base.Range{Lower: []byte("a"), Upper: base.UpperAt([]byte(long))}),
+	} {
+		err := e.Write([]memtable.Op{good, op}, []byte("record"))
+		if err == nil || errors.Is(err, diskerr.ErrWriteFailed) || errors.Is(err, diskerr.ErrDataCorrupted) {
+			t.Fatalf("Write of a batch with a key of %d bytes = %v, want an error with no mark of the disk", len(long), err)
+		}
+	}
+	if b.count() != 0 || e.fs.Err() != nil {
+		t.Fatalf("the refusals broke the engine %d times: %v", b.count(), e.fs.Err())
+	}
+	if rec, err := e.Applied(); err != nil || rec != nil {
+		t.Fatalf("Applied after the refusals = %q, %v, want no record", rec, err)
+	}
+	mustContain(t, e, map[string]string{})
+	most := strings.Repeat("k", base.MaxKeySize)
+	mustWrite(t, e, "after", good, set(most, "w"))
+	mustFlush(t, e)
+	mustContain(t, e, map[string]string{"good": "v", most: "w"})
 }

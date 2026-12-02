@@ -53,6 +53,11 @@
 // or a Flush that waits returns it. No write reaches the disk after the
 // failure, and no goroutine of the store remains.
 //
+// A Write of a batch with a key, or a bound of a range, of more than 4 KiB,
+// the largest key of the Table / State layer, is not a failure of the store.
+// It returns an error with no mark of the disk, which is a defect of the DB,
+// and the store takes no part of the batch and stays usable.
+//
 // The disk keeps every batch that a flush made durable before the failure.
 // It can lose the batches after that flush, so the owner of the Store stops
 // the process. The next start gets those batches from the Log Layer again.
