@@ -3060,8 +3060,8 @@ text = '7 | `storage` | Storage'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '9cacc34cf1c3'
-text = '8 | `types`、`logentry` | '
+hash = '2928333ea2ff'
+text = '8 | `types`、`logentry`、`keyspace` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
