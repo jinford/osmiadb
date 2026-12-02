@@ -12,15 +12,16 @@
 //
 // The list does not describe every part. The values of a primary key, for
 // example, depend on the columns of the table. For such a kind, the generated
-// function returns the bytes at the start of the key, and the caller appends
-// the rest.
+// function returns the bytes at the start of the key. Another function of
+// this package appends the rest from a list of Values, so no code outside
+// this package builds a key from its parts.
 package keyspace
 
 import (
 	"fmt"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
+	"github.com/osmiadb/osmia/internal/keyspace/internal/keyenc"
 )
 
 // Span is the range of the keys from Start up to End. Start is in the range,

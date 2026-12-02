@@ -1,4 +1,4 @@
-package catalog
+package access
 
 import (
 	"bytes"
@@ -8,32 +8,33 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 func TestARowDecodesToTheValuesThatWereEncoded(t *testing.T) {
 	r := rand.New(rand.NewPCG(seed, 1))
-	for _, tbl := range []*Table{accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64)} {
+	for _, tbl := range []Table{accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64)} {
 		for range 500 {
 			row := randomRow(r, tbl)
 			key, value, err := tbl.EncodeRow(row)
 			if err != nil {
-				t.Fatalf("table %d: EncodeRow: %v", tbl.ID, err)
+				t.Fatalf("table %d: EncodeRow: %v", tbl.Def.ID, err)
 			}
-			if !RowSpan(tbl.ID).Contains(key) {
-				t.Errorf("table %d: the key %x is not in the span of the rows of the table", tbl.ID, key)
+			if !RowSpan(tbl.Def.ID).Contains(key) {
+				t.Errorf("table %d: the key %x is not in the span of the rows of the table", tbl.Def.ID, key)
 			}
 			got, err := tbl.DecodeRow(key, value)
 			if err != nil || !slices.Equal(got, row) {
-				t.Errorf("table %d: DecodeRow(EncodeRow(%#v)) = %#v, %v", tbl.ID, row, got, err)
+				t.Errorf("table %d: DecodeRow(EncodeRow(%#v)) = %#v, %v", tbl.Def.ID, row, got, err)
 			}
-			pk, err := tbl.DecodeRowKey(key)
+			pk, err := decodeRowKey(tbl.Def, false, key)
 			if err != nil || !slices.Equal(pk, primaryKey(tbl, row)) {
-				t.Errorf("table %d: DecodeRowKey of the row %#v = %#v, %v", tbl.ID, row, pk, err)
+				t.Errorf("table %d: DecodeRowKey of the row %#v = %#v, %v", tbl.Def.ID, row, pk, err)
 			}
 			if again, err := tbl.RowKey(pk); err != nil || !bytes.Equal(again, key) {
-				t.Errorf("table %d: RowKey of the primary key of the row %#v = %x, %v, want %x", tbl.ID, row, again, err, key)
+				t.Errorf("table %d: RowKey of the primary key of the row %#v = %x, %v, want %x", tbl.Def.ID, row, again, err, key)
 			}
 		}
 	}
@@ -88,7 +89,7 @@ func TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey(t *testing.T) {
 	}
 }
 
-func TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt(t *testing.T) {
+func TestTheSpanOfTheFirstValuesOfAPrimaryKeyHoldsTheRowsThatBeginWithThem(t *testing.T) {
 	r := rand.New(rand.NewPCG(seed, 3))
 	tbl := composite(t, 5)
 	var pks [][]types.Value
@@ -97,24 +98,23 @@ func TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt(t *testing.T) {
 	}
 	for _, p := range pks {
 		for n := range len(p) + 1 {
-			prefix, err := tbl.RowPrefix(p[:n])
+			s, err := tbl.keySpan(p[:n])
 			if err != nil {
-				t.Fatalf("RowPrefix: %v", err)
+				t.Fatalf("keySpan: %v", err)
 			}
-			s := Span{Start: prefix, End: keyenc.PrefixEnd(prefix)}
 			for _, k := range pks {
 				key, err := tbl.RowKey(k)
 				if err != nil {
 					t.Fatalf("RowKey: %v", err)
 				}
 				if got, want := s.Contains(key), slices.Equal(k[:n], p[:n]); got != want {
-					t.Errorf("the range of the prefix %#v holds the primary key %#v: %v, want %v", p[:n], k, got, want)
+					t.Errorf("the span of the values %#v holds the primary key %#v: %v, want %v", p[:n], k, got, want)
 				}
 			}
 		}
 	}
-	if empty, err := tbl.RowPrefix(nil); err != nil || !bytes.Equal(empty, RowSpan(5).Start) {
-		t.Errorf("RowPrefix(nil) = %x, %v, want the start of the span of the rows %x", empty, err, RowSpan(5).Start)
+	if all, err := tbl.keySpan(nil); err != nil || !bytes.Equal(all.Start, RowSpan(5).Start) || !bytes.Equal(all.End, RowSpan(5).End) {
+		t.Errorf("keySpan(nil) = [%x, %x), %v, want the span of the rows [%x, %x)", all.Start, all.End, err, RowSpan(5).Start, RowSpan(5).End)
 	}
 }
 
@@ -127,8 +127,8 @@ func TestDecodeRowSkipsTheValueOfADroppedColumn(t *testing.T) {
 			t.Fatalf("EncodeRow: %v", err)
 		}
 		after := accounts(t, 5)
-		pos, _ := after.ColumnIndexByName(dropped)
-		after.Columns = slices.Delete(after.Columns, pos, pos+1)
+		pos, _ := after.Def.ColumnIndexByName(dropped)
+		after.Def.Columns = slices.Delete(after.Def.Columns, pos, pos+1)
 		got, err := after.DecodeRow(key, value)
 		if want := slices.Delete(slices.Clone(row), pos, pos+1); err != nil || !slices.Equal(got, want) {
 			t.Errorf("after the drop of the column %s: DecodeRow = %#v, %v, want %#v", dropped, got, err, want)
@@ -166,8 +166,8 @@ func TestEncodeRowRefusesAValueThatDoesNotFitItsColumn(t *testing.T) {
 		}
 	}
 	tooMany := []types.Value{types.StringValue("a"), types.BoolValue(true), types.Int64Value(1), types.Int64Value(1)}
-	if prefix, err := c.RowPrefix(tooMany); err == nil {
-		t.Errorf("RowPrefix with more values than the primary key = %x, want an error", prefix)
+	if s, err := c.keySpan(tooMany); err == nil {
+		t.Errorf("keySpan with more values than the primary key = [%x, %x), want an error", s.Start, s.End)
 	}
 }
 
@@ -223,20 +223,31 @@ func TestDecodeRowRefusesBytesThatEncodeRowDoesNotWrite(t *testing.T) {
 	}
 	cValue := join(field(4, 0), field(5, 0))
 	prefix := RowSpan(6).Start
+	// rawKey returns the key of a row of the table 6 with the values, which
+	// need not fit the columns of the primary key.
+	rawKey := func(values ...keyspace.Value) []byte {
+		key, err := keyspace.TableRowKey(6, keyspace.NoTenant(), values)
+		if err != nil {
+			t.Fatalf("TableRowKey: %v", err)
+		}
+		return key
+	}
+	a, aTrue := rawKey(keyspace.String("a")), rawKey(keyspace.String("a"), keyspace.Bool(true))
+	one := rawKey(keyspace.String("a"), keyspace.Bool(true), keyspace.Int64(1))[len(aTrue):]
 	for name, k := range map[string][]byte{
-		"a key of another kind":                   DescriptorKey(6),
+		"a key of another kind":                   catalog.DescriptorKey(6),
 		"a key of another table":                  append(RowSpan(7).Start, cKey[len(prefix):]...),
 		"a key with a byte after the primary key": append(slices.Clone(cKey), 0),
 		"a key that ends in the primary key":      cKey[:len(cKey)-1],
 		"a key with no primary key":               prefix,
-		"a key whose STRING is not UTF-8":         keyenc.AppendInt64(keyenc.AppendBool(keyenc.AppendString(slices.Clone(prefix), "\xff"), true), 1),
-		"a key with a BOOL value of 02":           keyenc.AppendInt64(append(keyenc.AppendString(slices.Clone(prefix), "a"), 2), 1),
+		"a key whose STRING is not UTF-8":         rawKey(keyspace.String("\xff"), keyspace.Bool(true), keyspace.Int64(1)),
+		"a key with a BOOL value of 02":           append(append(slices.Clone(a), 2), one...),
 	} {
 		if got, err := c.DecodeRow(k, cValue); err == nil {
 			t.Errorf("%s: DecodeRow of the key %x = %#v, want an error", name, k, got)
 		}
-		if got, err := c.DecodeRowKey(k); err == nil {
-			t.Errorf("%s: DecodeRowKey of %x = %#v, want an error", name, k, got)
+		if got, err := decodeRowKey(c.Def, false, k); err == nil {
+			t.Errorf("%s: decodeRowKey of %x = %#v, want an error", name, k, got)
 		}
 	}
 }

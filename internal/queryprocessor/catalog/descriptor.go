@@ -50,8 +50,8 @@ type KeyVersion uint32
 
 // KeyVersion1 is the first version of the encoding of the keys of the rows.
 // After the tag and the table ID, the key has the value of each column of the
-// primary key, in the order of the key, each in the encoding of package
-// keyenc for its kind.
+// primary key, in the order of the key, each in the encoding that
+// internal/keyspace gives to its kind.
 const KeyVersion1 KeyVersion = 1
 
 // NewTableKeyVersion is the version of the encoding of the keys of the rows

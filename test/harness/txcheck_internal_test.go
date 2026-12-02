@@ -1,13 +1,14 @@
 package harness
 
 import (
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -150,7 +151,7 @@ func commitOf(t *testing.T, commits []Commit, m int64) int {
 
 // rowSpanOf returns the span of the rows of the table name after the
 // commits.
-func rowSpanOf(t *testing.T, commits []Commit, name string) catalog.Span {
+func rowSpanOf(t *testing.T, commits []Commit, name string) keyspace.Span {
 	t.Helper()
 	model := newTxModel()
 	for _, c := range commits {
@@ -170,7 +171,7 @@ func rowSpanOf(t *testing.T, commits []Commit, name string) catalog.Span {
 	if !ok {
 		t.Fatalf("the commits have no table %s", name)
 	}
-	return catalog.RowSpan(id)
+	return access.RowSpan(id)
 }
 
 // editEntry returns c with the mutations of its entry changed by edit.

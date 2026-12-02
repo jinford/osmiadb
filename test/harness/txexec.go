@@ -3,6 +3,7 @@ package harness
 import (
 	"errors"
 	"fmt"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"math"
 	"slices"
 	"strconv"
@@ -259,7 +260,7 @@ func (b *batchRun) rows(t *catalog.Table) ([]keyedRow, error) {
 	for key, row := range b.m.rows[t.ID] {
 		all[key] = row
 	}
-	span := catalog.RowSpan(t.ID)
+	span := access.RowSpan(t.ID)
 	for key, w := range b.writes {
 		if !span.Contains([]byte(key)) {
 			continue
@@ -268,7 +269,7 @@ func (b *batchRun) rows(t *catalog.Table) ([]keyedRow, error) {
 			delete(all, key)
 			continue
 		}
-		row, err := t.DecodeRow([]byte(key), w.value)
+		row, err := access.Table{Def: t}.DecodeRow([]byte(key), w.value)
 		if err != nil {
 			return nil, err
 		}
@@ -332,7 +333,7 @@ func (b *batchRun) run(s syntax.Statement, params []Value) error {
 		b.names[name] = nil
 		b.writes[string(catalog.NameKey(catalog.PublicID, name))] = batchWrite{deleted: true}
 		b.writes[string(catalog.DescriptorKey(t.ID))] = batchWrite{deleted: true}
-		for _, span := range catalog.TableSpans(t.ID) {
+		for _, span := range access.TableSpans(t.ID) {
 			for key := range b.writes {
 				if span.Contains([]byte(key)) {
 					delete(b.writes, key)
@@ -383,7 +384,7 @@ func (b *batchRun) run(s syntax.Statement, params []Value) error {
 					return err
 				}
 			}
-			key, value, err := t.EncodeRow(next)
+			key, value, err := access.Table{Def: t}.EncodeRow(next)
 			if err != nil {
 				return err
 			}

@@ -1,7 +1,8 @@
 // Package exec runs one SQL statement in a transaction.
 //
-// The executor reads and writes the Table / State layer only through a Txn.
-// The Txn reads the state at the snapshot of the transaction, with the
+// The executor reads and writes the Table / State layer only through a Txn,
+// and through package access, which turns the rows of the statements into
+// keys. The Txn reads the state at the snapshot of the transaction, with the
 // writes of the earlier statements of the transaction over it, and keeps the
 // writes until the commit. A statement reads through Get and Scan what
 // decides the conflicts of the transaction: the keys and the ranges that it
@@ -21,51 +22,26 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// Txn is the transaction in which a statement runs.
+// Txn is the transaction in which a statement runs. The statement reads and
+// writes the keys of the tables through package access.
 type Txn interface {
-	// Get returns the value at key, and adds key to the reads of the
-	// transaction.
-	Get(key []byte) (value []byte, found bool, err error)
-	// Scan calls fn with each key from lower up to upper and its value, in
-	// the order of the keys, and adds the range to the reads of the
-	// transaction. lower is in the range, and upper is not. A nil upper is
-	// after every key. fn must not keep key or value after it returns. Scan
-	// stops at the first error of fn, and returns it.
-	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+	access.Txn
 	// Catalog returns the catalog of the transaction: the names and the
 	// definitions of the objects at its snapshot, with its writes over
 	// them. A statement reads with it the names and the definitions that it
 	// only uses. Its reads are not reads of the transaction.
 	Catalog() catalog.Reader
-	// Put writes value at key. The transaction keeps key and value, so the
-	// caller does not change them after the call.
-	Put(key, value []byte)
-	// Delete removes key.
-	Delete(key []byte)
-	// DeleteRange removes every key from lower up to upper: the keys at the
-	// snapshot, and the keys that the transaction wrote before the call.
-	// lower is in the range, and upper is not. lower is before upper. A key
-	// that the transaction writes after the call stays, and later reads of
-	// the transaction see only those keys in the range. The transaction
-	// keeps lower and upper, so the caller does not change them after the
-	// call.
-	DeleteRange(lower, upper []byte)
-	// Wrote reports whether the transaction wrote key: a Put or a Delete of
-	// key, which no later DeleteRange removed.
-	Wrote(key []byte) bool
 	// NewObjectID returns an object ID that the instance never gave, for a
 	// new object. It is not a read of the transaction, so transactions that
 	// create objects at the same time do not conflict on it. The commit of
 	// the transaction keeps the counter of the IDs above it.
 	NewObjectID() (catalog.ObjectID, error)
-	// Require adds a condition that the state at the commit must meet.
-	Require(p txn.Precondition)
 	// UseTable records that a statement used the definition of the table
 	// id, which it read with Lookup. A transaction that wrote conflicts at
 	// its commit when a transaction that committed after its snapshot

@@ -1,0 +1,50 @@
+package access
+
+import (
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+)
+
+// CreateTable writes the definition of the new table t, and its name name in
+// the namespace ns.
+func CreateTable(tx Txn, ns catalog.ObjectID, name string, t *catalog.Table) error {
+	descriptor, err := catalog.EncodeDescriptor(t)
+	if err != nil {
+		return err
+	}
+	target, err := catalog.EncodeNameTarget(t.Object())
+	if err != nil {
+		return err
+	}
+	tx.Put(catalog.DescriptorKey(t.ID), descriptor)
+	tx.Put(catalog.NameKey(ns, name), target)
+	return nil
+}
+
+// DropTable removes the name name of the table id in the namespace ns, its
+// definition, and every key of the table: its rows, and the entries and the
+// counters that begin with the ID of the table.
+func DropTable(tx Txn, ns catalog.ObjectID, name string, id catalog.ObjectID) {
+	tx.Delete(catalog.NameKey(ns, name))
+	tx.Delete(catalog.DescriptorKey(id))
+	for _, span := range TableSpans(id) {
+		tx.DeleteRange(span.Start, span.End)
+	}
+}
+
+// RowSpan returns the span of the keys of the rows of the table id, of every
+// tenant.
+func RowSpan(id catalog.ObjectID) keyspace.Span { return keyspace.TableRowGroupSpan(uint64(id)) }
+
+// TableSpans returns the spans that hold every key of the table id: the
+// rows, the index entries, the unique entries, and the counters of the
+// AUTO_INCREMENT columns, in that order. They hold no key of another table,
+// and the keys of every tenant.
+func TableSpans(id catalog.ObjectID) []keyspace.Span {
+	return []keyspace.Span{
+		keyspace.TableRowGroupSpan(uint64(id)),
+		keyspace.IndexEntryGroupSpan(uint64(id)),
+		keyspace.UniqueEntryGroupSpan(uint64(id)),
+		keyspace.AutoIncrementGroupSpan(uint64(id)),
+	}
+}

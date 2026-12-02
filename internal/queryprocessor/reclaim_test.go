@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"io"
 	"math/rand/v2"
 	"path"
@@ -191,7 +192,7 @@ func openMachine(t *testing.T, fsys vfs.FS) *statemachine.Machine {
 func keysOfTable(t *testing.T, state kv.Reader, id catalog.ObjectID) []string {
 	t.Helper()
 	var out []string
-	for _, s := range catalog.TableSpans(id) {
+	for _, s := range access.TableSpans(id) {
 		out = append(out, keysIn(t, state, s.Start, s.End)...)
 	}
 	return out

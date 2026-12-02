@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"maps"
 	"slices"
 	"strings"
@@ -40,7 +41,7 @@ func tableOf(t *testing.T, m Model, name string) *catalog.Table {
 // with NULL in the column col.
 func withNull(t *testing.T, tbl *catalog.Table, key, value []byte, col string) []byte {
 	t.Helper()
-	row, err := tbl.DecodeRow(key, value)
+	row, err := access.Table{Def: tbl}.DecodeRow(key, value)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func withNull(t *testing.T, tbl *catalog.Table, key, value []byte, col string) [
 		t.Fatalf("the table %d has no column %s", tbl.ID, col)
 	}
 	row[i] = types.Null()
-	_, out, err := nullable(tbl).EncodeRow(row)
+	_, out, err := access.Table{Def: nullable(tbl)}.EncodeRow(row)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func TestCheckStateFindsNoViolationInTheScript(t *testing.T) {
 func TestCheckStateReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
 	m := scriptState(t)
 	t0 := tableOf(t, m, "t0")
-	key, err := t0.RowKey([]types.Value{types.Int64Value(1)})
+	key, err := access.Table{Def: t0}.RowKey([]types.Value{types.Int64Value(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestCheckStateReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
 func TestCheckStateReportsARowWhoseKeyIsNotAPrimaryKey(t *testing.T) {
 	m := scriptState(t)
 	t0 := tableOf(t, m, "t0")
-	key, err := t0.RowKey([]types.Value{types.Int64Value(1)})
+	key, err := access.Table{Def: t0}.RowKey([]types.Value{types.Int64Value(1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestCheckTransactionsReportsAnEntryThatWritesANullInAColumnThatDoesNotAllow
 	a := commitOf(t, commits, 2)
 	commits[a] = editEntry(t, commits[a], func(mutations []logentry.Mutation) []logentry.Mutation {
 		for i, eff := range mutations {
-			if p, ok := eff.(logentry.TablePut); ok && catalog.RowSpan(t0.ID).Contains(p.Key) {
+			if p, ok := eff.(logentry.TablePut); ok && access.RowSpan(t0.ID).Contains(p.Key) {
 				mutations[i] = logentry.TablePut{Key: p.Key, Value: withNull(t, t0, p.Key, p.Value, "w")}
 				break
 			}
