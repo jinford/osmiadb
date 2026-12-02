@@ -10,7 +10,10 @@
 // every key from its parts.
 //
 // The functions read and write through a Txn: the transaction of the
-// statement, which records the reads that decide its conflicts.
+// statement, which records the reads that decide its conflicts. The
+// transaction keeps the table with each write of a row. When the catalog
+// changed before the commit, it builds the row again through the table,
+// with the new definition.
 package access
 
 import (
@@ -45,6 +48,13 @@ type Txn interface {
 	Put(key, value []byte)
 	// Delete removes key.
 	Delete(key []byte)
+	// PutRow writes value at key, as Put does. key and value encode a row of
+	// rows. The transaction keeps rows, and builds the row again through it
+	// when the catalog changed before its commit.
+	PutRow(key, value []byte, rows txn.Rows)
+	// DeleteRow removes key, as Delete does. key is the key of a row of
+	// rows, which the transaction keeps as PutRow does.
+	DeleteRow(key []byte, rows txn.Rows)
 	// DeleteRange removes every key from lower up to upper: the keys at the
 	// snapshot, and the keys that the transaction wrote before the call.
 	// lower is in the range, and upper is not. lower is before upper. A key
@@ -158,13 +168,13 @@ func (c Change) moves() bool {
 	return c.Old != nil && (c.New == nil || string(c.Old.key) != string(c.New.key))
 }
 
-// writes returns the writes of the change c of a row: the keys that it
-// removes, and the key and the value that it writes, with whether the key
-// must be free. It is the one place that turns the change of a row into the
-// writes of a transaction.
-func writes(c Change) (removed [][]byte, put *Row, free bool) {
+// writes returns the writes of the change c of a row: the old row whose key
+// it removes, or nil, and the row that it writes, or nil, with whether the
+// key of that row must be free. It is the one place that turns the change of
+// a row into the writes of a transaction.
+func writes(c Change) (removed, put *Row, free bool) {
 	if c.moves() {
-		removed = [][]byte{c.Old.key}
+		removed = c.Old
 	}
 	return removed, c.New, c.New != nil && (c.Old == nil || c.moves())
 }
@@ -177,18 +187,21 @@ func writes(c Change) (removed [][]byte, put *Row, free bool) {
 // the same changes leaves. of names the rows of the statement in the error,
 // such as "VALUES".
 //
-// A statement that checks each row before the next passes one change at a
-// time. Apply passes each write through acct, the account of the statement,
-// and stops at the first failure of the account. When Apply fails, tx can
-// hold a part of the writes, and the transaction must not commit.
-func Apply(tx Txn, acct *account.Statement, t Table, of string, changes ...Change) error {
+// The transaction keeps t with each write, as the table of the row, so the
+// caller does not change t after the call. A statement that checks each row
+// before the next passes one change at a time, with the same t. Apply
+// passes each write through acct, the account of the statement, and stops
+// at the first failure of the account. When Apply fails, tx can hold a part
+// of the writes, and the transaction must not commit.
+func Apply(tx Txn, acct *account.Statement, t *Table, of string, changes ...Change) error {
 	for _, c := range changes {
 		removed, _, _ := writes(c)
-		for _, key := range removed {
-			tx.Delete(key)
-			if err := acct.Pass(len(key)); err != nil {
-				return err
-			}
+		if removed == nil {
+			continue
+		}
+		tx.DeleteRow(removed.key, (*rows)(t))
+		if err := acct.Pass(len(removed.key)); err != nil {
+			return err
 		}
 	}
 	for _, c := range changes {
@@ -202,10 +215,10 @@ func Apply(tx Txn, acct *account.Statement, t Table, of string, changes ...Chang
 				return err
 			}
 			if found {
-				return duplicateKey(t, "the row "+strconv.Itoa(c.N+1)+" of "+of)
+				return duplicateKey(*t, "the row "+strconv.Itoa(c.N+1)+" of "+of)
 			}
 		}
-		tx.Put(put.key, put.value)
+		tx.PutRow(put.key, put.value, (*rows)(t))
 		if err := acct.Pass(len(put.key) + len(put.value)); err != nil {
 			return err
 		}

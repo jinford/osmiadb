@@ -17,11 +17,13 @@ func (w *writeCounter) Get([]byte) ([]byte, bool, error) { return nil, false, ni
 func (w *writeCounter) Scan(_, _ []byte, _ func(key, value []byte) error) error {
 	return nil
 }
-func (w *writeCounter) Put(_, _ []byte)            { w.puts++ }
-func (w *writeCounter) Delete([]byte)              { w.deletes++ }
-func (w *writeCounter) DeleteRange(_, _ []byte)    {}
-func (w *writeCounter) Wrote([]byte) bool          { return false }
-func (w *writeCounter) Require(_ txn.Precondition) {}
+func (w *writeCounter) Put(_, _ []byte)                { w.puts++ }
+func (w *writeCounter) Delete([]byte)                  { w.deletes++ }
+func (w *writeCounter) PutRow(_, _ []byte, _ txn.Rows) { w.puts++ }
+func (w *writeCounter) DeleteRow(_ []byte, _ txn.Rows) { w.deletes++ }
+func (w *writeCounter) DeleteRange(_, _ []byte)        {}
+func (w *writeCounter) Wrote([]byte) bool              { return false }
+func (w *writeCounter) Require(_ txn.Precondition)     {}
 
 // The loops of Apply pass each write through the account of the statement.
 // When the transaction ended, Apply stops at the first check, after 1024
@@ -51,7 +53,7 @@ func TestApplyStopsAtTheEndOfItsTransaction(t *testing.T) {
 			changes[i] = c.change(i)
 		}
 		w := &writeCounter{}
-		err := Apply(w, acct, tbl, "the rows", changes...)
+		err := Apply(w, acct, &tbl, "the rows", changes...)
 		if !errors.Is(err, end) || c.writes(w) != 1024 {
 			t.Errorf("Apply of %d %s = %v after %d writes, want the end after 1024", len(rows), c.name, err, c.writes(w))
 		}
