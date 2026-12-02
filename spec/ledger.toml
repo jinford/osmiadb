@@ -14774,6 +14774,181 @@ text = 'この文書が定めるのは、ディスク上の形、クラッシュ
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'paragraph'
+hash = '60778d3edd23'
+text = '節ごとに、規範か参考かを示す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'list_item'
+hash = '334085726de4'
+text = '規範： 利用者と運用者が観察できる振る舞いと、正しさを定める不変条件である。変えるには、仕様の変更の承認が要る。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'list_item'
+hash = '994f9fbbec09'
+text = '参考： 今のストレージエンジンの作り方の説明である。参考の節については、コードのパッケージの文書が正である。参考の節の内容を変えることは、仕様の変更ではない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '8e6eaad397dd'
+text = '前提 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '87663f789baa'
+text = '設計の選び方 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'df72ede53703'
+text = '構造の規則 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'fdbe3ee288b7'
+text = '用語 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '7c1b13c33863'
+text = '呼び出し | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '2cbad4e4ac0a'
+text = 'データの形 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'ef3706222d41'
+text = '読み取りとスナップショット：スナップショットが読むもの | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'f959a000cb7f'
+text = '読み取りとスナップショット：ファイルを消す時点 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '48db5e20571d'
+text = '読み取りとスナップショット：スナップショットとメモリ | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '418a4c2b9062'
+text = '範囲の削除 | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'b16131141bfe'
+text = 'ステップ：ステップの種類、次のステップの決め方、フラッシュ、併合、書き直し | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '4ea2dffe5dbb'
+text = 'ステップ：入れ替えの手順 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '14d775a432e7'
+text = 'ステップ：ステップの大きさ | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = 'c6dbc35719d8'
+text = 'ステップ：ステップを進める速さ | 参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '418350545029'
+text = '起動とクラッシュ | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '84ac7406274c'
+text = '失敗の扱い | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '4986087f28c1'
+text = '上限と監視指標 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '1dab87a3989f'
+text = '永続した状態の写し | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '89750a9d7db5'
+text = 'フォーマットの版 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'table_row'
+hash = '890aa0a6a8ed'
+text = '不変条件 | 規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン']
+kind = 'list_item'
+hash = 'e5e539b20337'
+text = '読み取りとスナップショットと、ステップは、小節ごとに位置づけが違う。位置づけは、小節ごとに示す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '前提']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '前提']
 kind = 'paragraph'
 hash = '4b9ef9c72839'
@@ -14819,6 +14994,13 @@ kind = 'list_item'
 hash = 'aae17ab0165f'
 not_a_rule = 'pointer'
 text = 'すべての入出力は、`VFS` を通る（テストでの差し替えと検査基盤）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '設計の選び方']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -14912,6 +15094,13 @@ text = '代償。 キャッシュにあるデータの読み取りは、B が最
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '構造の規則']
 kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '構造の規則']
+kind = 'paragraph'
 hash = '9ef78996e358'
 not_a_rule = 'label'
 text = 'ストレージエンジンの全体は、次の 5 つの規則でできている。後の節は、これらを細かく定める。'
@@ -14974,6 +15163,13 @@ kind = 'list_item'
 hash = 'cf5fbc930aa7'
 not_a_rule = 'reason'
 text = '理由：写像したファイルの読み書きの失敗は、エラーではなく、シグナルで届く。止まる理由の行を書けない。止まったディスクの検知（ディスクの空きと書き込みの失敗）と、障害の注入も、写像には届かない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '用語']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15072,6 +15268,13 @@ section = ['ストレージエンジン', '用語']
 kind = 'table_row'
 hash = '04b96650212f'
 text = '持ち主 | ストレージエンジンを開き、ステップを呼ぶ部品'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15183,6 +15386,13 @@ kind = 'list_item'
 hash = '504d46fe8bcf'
 not_a_rule = 'reason'
 text = '理由：1 つのテーブルの大きな値を、そのテーブルだけの値ファイルに置くためである。テーブルを消したときに、その値ファイルを、読まずに消せる（範囲の削除）。ストレージエンジンは、キーの中身を読まないので、境目は、持ち主が教える。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'データの形']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16027,6 +16237,20 @@ text = '検査は、無効にできない（プロセスを止める場合）。
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット']
+kind = 'paragraph'
+hash = 'adf9e44f5e67'
+text = '位置づけ：小節ごとに示す'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットが読むもの']
 kind = 'list_item'
 hash = '8bd29c2d3d21'
@@ -16122,6 +16346,13 @@ text = 'スナップショットを作ることと、放すことは、ステッ
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '5f166e878ebb'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldKeepsTheFilesOfItsStateUntilTheLastRelease', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt']
@@ -16177,6 +16408,13 @@ text = 'スナップショットを保持している間に増えるディスク
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットとメモリ']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '読み取りとスナップショット', 'スナップショットとメモリ']
 kind = 'list_item'
 hash = '5f2fe90cb428'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotThatClosesWhileItsMemtableMovesLeavesNoFile']
@@ -16219,6 +16457,13 @@ section = ['ストレージエンジン', '読み取りとスナップショッ�
 kind = 'list_item'
 hash = '52975c56ef3e'
 text = 'メモリの上のマニフェストの状態は、レベルごとの区間の並びを、前の状態と共有する。スナップショットが保持する古い状態が使うメモリは、その間のステップが変えたレベルの分だけである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '範囲の削除']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16438,6 +16683,20 @@ text = '範囲の削除を持つ memtable は、前のフラッシュが終わ�
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ']
+kind = 'paragraph'
+hash = 'adf9e44f5e67'
+text = '位置づけ：小節ごとに示す'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
 hash = 'ba52ba9dc865'
@@ -16514,6 +16773,13 @@ kind = 'list_item'
 hash = '2af101ac68b7'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineReadsTheClockOnlyAtTheOpenADeleteOfARangeAndAStep']
 text = 'ストレージエンジンが時計を読むのは、起動のときと、範囲の削除を持つバッチを受け取るときと、次のステップを決めるときだけである。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16654,6 +16920,13 @@ text = '6 から 8 を 5 より後にするのは、急がない書き直しが�
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
 hash = 'db56a9004e2c'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfARangeIsReadAtOnceAndFreezesItsMemtable']
@@ -16706,6 +16979,13 @@ kind = 'list_item'
 hash = '0907f9abd890'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithNoKeyWritesOnlyTheManifest', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteMarkIsWrittenOnlyWhenAnOlderSliceHoldsItsKey']
 text = '書くキーがない memtable のフラッシュは、データファイルを書かず、マニフェストだけを入れ替える。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '併合']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16854,6 +17134,13 @@ text = '併合は、読んだ項目の数と、書いた項目の数と、捨て
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '6db328b2ab68'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteThatLosesAnItemBreaksTheEngine']
@@ -16946,6 +17233,13 @@ kind = 'list_item'
 hash = '04013da7dc42'
 not_a_rule = 'reason'
 text = '理由：書き直しを始める時間まで待つのは、書き直しをまとめるためである。その間に、併合が、そのファイルを入力にすれば、書き直しは要らなくなる。1 つのファイルを書き直す回数は、範囲を消した回数ではなく、時間で決まる。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', '入れ替えの手順']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17069,6 +17363,13 @@ text = 'どの手順で止まっても、ディスクは、前の世代か、次
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
 hash = 'eed27c0502c9'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles']
@@ -17179,6 +17480,13 @@ text = '理由：ストレージエンジンへの呼び出しがなくても、
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
+kind = 'paragraph'
+hash = 'dbfc01e928ed'
+text = '位置づけ：参考'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'ステップ', 'ステップを進める速さ']
 kind = 'list_item'
 hash = '97fb6716af0c'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerWaitsBetweenBackgroundStepsAtTheBackgroundSpeed', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall']
@@ -17285,6 +17593,13 @@ kind = 'list_item'
 hash = '306bd70cdd4d'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerRunsTheRewriteAtItsTime', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerStartsAStepWhenTheSpaceComesBack', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWakesTheOwnerWhenItFreezes']
 text = '行うステップがないとき、持ち主は、次のどれかまで待つ。持ち主を起こす呼び出し、スナップショットを放す呼び出し、書き直しを始める時間。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17432,6 +17747,13 @@ text = '起動は、編集の再生も、ファイルの中身の走査も、行
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'e9800b711584'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestEachFailureBreaksTheFSWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestEachFailureOfTheDiskFailsTheWriterWithItsMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFailureOfEachWriteAndEachSyncFailsTheWriter', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv.TestAFailureAtEachPlaceBreaksTheStore']
@@ -17507,6 +17829,13 @@ kind = 'list_item'
 hash = '9e34733e72ae'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRefusesADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFileAtTheFinalNameOfANewFileIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldOfAStateThatNothingKeepsIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAReferenceToAValueFileThatTheStateDoesNotNameBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeThatLosesAnItemBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestALiveReferenceWithAnotherChecksumBreaksTheRewrite', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRewriteOfAValueFileTheStateDoesNotHoldBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseBreaksTheEngineWhenNoStepFlushesAFrozenMemtable']
 text = 'ストレージエンジンが、自分の不変条件の違反を見つけた場合は、DB の不具合である。壊れた状態になり、持ち主は、プロセスを `bug_detected` で止める。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '上限と監視指標']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17745,6 +18074,13 @@ text = 'テスト専用のビルドは、これらの値を小さくできる（
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
 hash = 'ba5d63608f6b'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestACopyHoldsTheDurableState']
@@ -17790,6 +18126,13 @@ text = 'バックアップのベースのスナップショットと、Raft の�
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'フォーマットの版']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', 'フォーマットの版']
 kind = 'list_item'
 hash = 'c1510471aebf'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestDecodeAStoredValueFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/valuefile.TestOpenRefusesPartsThatDoNotFit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestDecodeTailRefusesABadTail']
@@ -17816,6 +18159,13 @@ section = ['ストレージエンジン', 'フォーマットの版']
 kind = 'list_item'
 hash = '0079ce25d29c'
 text = 'ファイルの形を読む復号は、すべて、ファズテストの対象である（テストでの差し替えと検査基盤）。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '不変条件']
+kind = 'paragraph'
+hash = '07495dce54bd'
+text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
