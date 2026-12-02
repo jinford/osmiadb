@@ -9,6 +9,14 @@
 // the tables that DDL writes are built here too. Package keyspace builds
 // every key from its parts.
 //
+// The definition of a table says whether the keys of its rows have a tenant
+// ID: they have one when the table has a tenant column. The tenant ID of the
+// key of a row is the tenant ID of the value of its tenant column. The tenant
+// ID of the transaction does not build a key: it limits the rows that a
+// statement reads and writes, and a row that the statement writes must have
+// it. So no caller gives the tenant ID of a key, and a key always has the
+// tenant ID of its row.
+//
 // The functions read and write through a Txn: the transaction of the
 // statement, which records the reads that decide its conflicts. The
 // transaction keeps the table with each write of a row. When the catalog
@@ -22,12 +30,12 @@ import (
 	"strconv"
 
 	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
@@ -77,10 +85,21 @@ type Table struct {
 	Def *catalog.Table
 	// Name is the name of the table with its namespace, for the errors.
 	Name string
-	// Tenant is the tenant of the keys of the rows that the statement reads
-	// and writes. The zero value is keyspace.NoTenant.
-	Tenant keyspace.Tenant
+	// Tenant is the tenant ID of the transaction of the statement, or the
+	// zero ID when the transaction has none. In a table with a tenant
+	// column, the statement reads and writes only the rows of Tenant, and
+	// with the zero ID the rows of every tenant. A table without a tenant
+	// column has no tenants, so the statement reads and writes each of its
+	// rows.
+	Tenant tenant.ID
 }
+
+// EveryTenant reports whether the statement reads the rows of every tenant
+// of t: t has a tenant column, and the transaction has no tenant ID. The key
+// of a row has the tenant ID before the primary key, so these rows are not in
+// the order of the primary key, and a range of the primary key is no range
+// of their keys.
+func (t Table) EveryTenant() bool { return t.Def.HasTenant() && t.Tenant == tenant.ID{} }
 
 // rowMaxBytes is the limit of the size of a row, counted in the bytes of the
 // encoded value of the row. A statement that writes a larger row fails with
@@ -108,11 +127,16 @@ type Row struct {
 
 // Encode checks the values of a row that a statement writes to t, and
 // returns the row. It fails with NOT_NULL_VIOLATION when the row has NULL in
-// a column that does not allow NULL, INVALID_VALUE when the key of the row
-// is larger than keyMaxBytes, and SIZE_LIMIT_EXCEEDED when the value of the
-// row is larger than rowMaxBytes.
+// a column that does not allow NULL, INVALID_VALUE when the value of the
+// tenant column breaks the rule of tenant IDs, TENANT_MISMATCH when the row
+// is of another tenant than the transaction, INVALID_VALUE when the key of
+// the row is larger than keyMaxBytes, and SIZE_LIMIT_EXCEEDED when the value
+// of the row is larger than rowMaxBytes.
 func Encode(t Table, values []types.Value) (Row, error) {
 	def := t.Def
+	if len(values) != len(def.Columns) {
+		return Row{}, fmt.Errorf("encode a row of the table %d: the row has %d values, and the table has %d columns", def.ID, len(values), len(def.Columns))
+	}
 	if testport.Enabled && testport.Defect(defectNullInNotNull) {
 		def = nullable(def)
 	}
@@ -126,7 +150,16 @@ func Encode(t Table, values []types.Value) (Row, error) {
 				dberr.Field(reasons.MetadataColumn, c.Name))
 		}
 	}
-	key, value, err := Table{Def: def, Name: t.Name, Tenant: t.Tenant}.EncodeRow(values)
+	id, err := rowTenant(def, t.Name, values)
+	if err != nil {
+		return Row{}, err
+	}
+	if _, ok := t.Tenant.Get(); ok && def.HasTenant() && id != t.Tenant {
+		pos, _ := def.ColumnIndex(def.TenantColumn)
+		//msgcheck:allow the message holds the names of a column and a table, which the rule allows
+		return Row{}, dberr.New(reasons.TenantMismatch, fmt.Sprintf("the tenant column %s of a row of the table %s has another tenant ID than the transaction; a transaction with a tenant ID writes only the rows of its tenant", def.Columns[pos].Name, t.Name))
+	}
+	key, value, err := encodeRow(def, id, values)
 	if err != nil {
 		return Row{}, err
 	}

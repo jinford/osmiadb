@@ -48,8 +48,8 @@ import (
 	"fmt"
 
 	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // The limits of the quantities in bytes.
@@ -93,22 +93,24 @@ const (
 	Background
 )
 
-// Request is the account of one request. It carries the tenant and the
+// Request is the account of one request. It carries the tenant ID and the
 // class of the request, and the context whose end cancels it.
 type Request struct {
 	ctx    context.Context
-	tenant keyspace.Tenant
+	tenant tenant.ID
 	class  Class
 }
 
-// NewRequest returns the account of a request of the tenant tenant and of
-// the class class, which ctx cancels.
-func NewRequest(ctx context.Context, tenant keyspace.Tenant, class Class) *Request {
+// NewRequest returns the account of a request with the tenant ID tenant, or
+// the zero ID for a request with none, and of the class class, which ctx
+// cancels.
+func NewRequest(ctx context.Context, tenant tenant.ID, class Class) *Request {
 	return &Request{ctx: ctx, tenant: tenant, class: class}
 }
 
-// Tenant returns the tenant of the request.
-func (r *Request) Tenant() keyspace.Tenant { return r.tenant }
+// Tenant returns the tenant ID of the request, or the zero ID when it has
+// none.
+func (r *Request) Tenant() tenant.ID { return r.tenant }
 
 // Class returns the class of the work of the request.
 func (r *Request) Class() Class { return r.class }

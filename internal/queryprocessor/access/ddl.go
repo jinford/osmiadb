@@ -32,13 +32,26 @@ func DropTable(tx Txn, ns catalog.ObjectID, name string, id catalog.ObjectID) {
 	}
 }
 
-// TruncateTable removes every row of the table id, of every tenant, with the
-// index entries and the unique entries of the rows. The counters of the
-// AUTO_INCREMENT columns stay.
-func TruncateTable(tx Txn, id catalog.ObjectID) {
-	for _, span := range rowSpans(id) {
-		tx.DeleteRange(span.Start, span.End)
+// TruncateTable removes the rows of t that the statement writes, with the
+// index entries and the unique entries of the rows: in a table with a tenant
+// column and a transaction with a tenant ID, the rows of that tenant, and
+// otherwise every row of t, of every tenant. A table has no index and no
+// unique constraint but its primary key, so the rows of one tenant are one
+// range. The counters of the AUTO_INCREMENT columns stay.
+func TruncateTable(tx Txn, t Table) error {
+	s, ok := t.Tenant.Get()
+	if !ok || !t.Def.HasTenant() {
+		for _, span := range rowSpans(t.Def.ID) {
+			tx.DeleteRange(span.Start, span.End)
+		}
+		return nil
 	}
+	span, err := keyspace.TableRowSpan(uint64(t.Def.ID), keyspace.ForTenant(s).Scope())
+	if err != nil {
+		return err
+	}
+	tx.DeleteRange(span.Start, span.End)
+	return nil
 }
 
 // RowSpan returns the span of the keys of the rows of the table id, of every

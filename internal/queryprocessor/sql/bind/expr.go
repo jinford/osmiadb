@@ -206,7 +206,8 @@ func (b *binder) compile(e syntax.Expr, sc *scope) (*Expr, error) {
 }
 
 // constant returns the expression whose value is v. v is the value of a
-// literal, which the text of the statement gives.
+// literal, which the text of the statement gives, or the value that an
+// INSERT fills in a column that it does not name.
 func constant(v types.Value) *Expr {
 	return &Expr{
 		typ:      exprType{kind: v.Kind()},

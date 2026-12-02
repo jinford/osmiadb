@@ -11,10 +11,12 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
-// Query runs the query sql with the values params of its parameters on the
-// last committed state. It passes the columns of the result to out, and then
+// Query runs the query sql with the values params of its parameters, and
+// with the tenant ID tn, or with none for the zero ID, on the last committed
+// state. It passes the columns of the result to out, and then
 // each row, as it reads them. A query runs at the same time as the
 // batches, and never conflicts.
 //
@@ -24,8 +26,8 @@ import (
 // holds its snapshot more than snapshotHoldMax of leader time, it fails with
 // SNAPSHOT_EXPIRED. The rows that it passed to out before an error are the
 // first rows of the result.
-func (p *Processor) Query(ctx context.Context, sql string, params []types.Value, out exec.Rows) error {
-	parsed, err := parse(sql, len(params), exec.EntryQuery)
+func (p *Processor) Query(ctx context.Context, tn tenant.ID, sql string, params []types.Value, out exec.Rows) error {
+	parsed, err := parse(sql, len(params), exec.EntryQuery, tn)
 	if err != nil {
 		return err
 	}
@@ -33,7 +35,7 @@ func (p *Processor) Query(ctx context.Context, sql string, params []types.Value,
 		return err
 	}
 	defer p.end(kindQuery)
-	return p.query(ctx, newRequest(ctx), parsed, params, out)
+	return p.query(ctx, newRequest(ctx, tn), parsed, params, out)
 }
 
 // query runs the parsed query of the request req with the values params of
@@ -208,6 +210,9 @@ func (q *queryRead) NewObjectID() (catalog.ObjectID, error) {
 
 // Require adds no condition, because a query does not commit.
 func (q *queryRead) Require(txn.Precondition) { q.wroteOnce() }
+
+// Tenant returns the tenant ID of the request of the query.
+func (q *queryRead) Tenant() tenant.ID { return q.acct.Request().Tenant() }
 
 // UseTable records nothing, because a query does not commit.
 func (q *queryRead) UseTable(catalog.ObjectID) {}

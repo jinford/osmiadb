@@ -11,6 +11,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // Step is one statement of a batch: its SQL, the values of its parameters,
@@ -21,8 +22,9 @@ type Step struct {
 	Assert Assertion
 }
 
-// ExecuteTx runs steps as one batch transaction, and returns the result of
-// each step, in the order of steps. It returns after the State Machine
+// ExecuteTx runs steps as one batch transaction with the tenant ID tn, or
+// with none for the zero ID, and returns the result of each step, in the
+// order of steps. It returns after the State Machine
 // applied the entry of the batch, so a later transaction reads its writes.
 // When a step fails, or its count does not meet its assertion, the batch
 // commits nothing, and ExecuteTx returns the error alone, with the index of
@@ -41,10 +43,10 @@ type Step struct {
 // that does not hold on the next snapshot fails the batch with its error,
 // and the batch does not run again: a schema change, such as a drop of a
 // table that the batch wrote, is not a conflict.
-func (p *Processor) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec.Result) error) ([]exec.Result, error) {
+func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
-		ps, err := parse(s.SQL, len(s.Params), exec.EntryTransaction)
+		ps, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, tn)
 		if err != nil {
 			return nil, AtStep(i, err)
 		}
@@ -54,7 +56,7 @@ func (p *Processor) ExecuteTx(ctx context.Context, steps []Step, fit func([]exec
 		return nil, err
 	}
 	defer p.end(kindBatch)
-	results, err := p.runBatch(ctx, &batchRun{req: newRequest(ctx), parsed: parsed, steps: steps, fit: fit})
+	results, err := p.runBatch(ctx, &batchRun{req: newRequest(ctx, tn), parsed: parsed, steps: steps, fit: fit})
 	if err != nil {
 		return nil, err
 	}
@@ -184,13 +186,13 @@ func run(tx *txn.Tx, b batchRun) ([]exec.Result, error) {
 }
 
 // parse parses the statement sql, and checks that the RPC e can send it with
-// params values of parameters.
-func parse(sql string, params int, e exec.Entry) (*syntax.Parsed, error) {
+// params values of parameters, with the tenant ID tn.
+func parse(sql string, params int, e exec.Entry, tn tenant.ID) (*syntax.Parsed, error) {
 	p, perr := syntax.Parse(sql)
 	if perr != nil {
 		return nil, perr.DBError()
 	}
-	if err := exec.Check(p, params, e); err != nil {
+	if err := exec.Check(p, params, e, tn); err != nil {
 		return nil, err
 	}
 	return p, nil

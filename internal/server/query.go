@@ -17,19 +17,20 @@ import (
 // its result.
 const queryPartBytes = 1 << 20
 
-// Query runs the query of the request on the last committed state, and
-// sends its rows in parts, as it reads them. The first part has the columns.
+// Query runs the query of the request on the last committed state, with the
+// tenant ID of the request, and sends its rows in parts, as it reads them. The first part has the columns.
 // A result with no row has one part. The response has no limit of size.
 //
 // A send waits while the client does not read, by the flow control of the
 // protocol, and the query reads no more meanwhile. When the query fails
 // after some parts, the client has those parts, and then gets the error.
 func (s *databaseService) Query(ctx context.Context, req *osmiav1.QueryRequest, stream osmiav1connect.DatabaseServiceQueryServerStream) error {
-	switch {
-	case req.GetTenant() != "":
-		return dberr.New(reasons.Unimplemented, "this server does not build the field tenant of QueryRequest")
-	case req.GetTag() != "":
+	if req.GetTag() != "" {
 		return dberr.New(reasons.Unimplemented, "this server does not build the field tag of QueryRequest")
+	}
+	tn, err := requestTenant(req.GetTenant(), "QueryRequest")
+	if err != nil {
+		return err
 	}
 	ps, err := params(req.GetParams(), "the query")
 	if err != nil {
@@ -40,7 +41,7 @@ func (s *databaseService) Query(ctx context.Context, req *osmiav1.QueryRequest, 
 		return err
 	}
 	out := &queryParts{stream: stream}
-	if err := l.Query(ctx, req.GetSql(), ps, out); err != nil {
+	if err := l.Query(ctx, tn, req.GetSql(), ps, out); err != nil {
 		return s.failed(ctx, err)
 	}
 	return out.flush()

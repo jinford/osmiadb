@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // walBound is the time from the apply of the entry that deletes data to the
@@ -65,7 +66,7 @@ func closeBound(t *testing.T, n *Node, codes *[]int) {
 // runBatch runs the statements as one batch on lead.
 func runBatch(t *testing.T, lead *queryprocessor.Processor, steps ...queryprocessor.Step) {
 	t.Helper()
-	if _, err := lead.ExecuteTx(t.Context(), steps, nil); err != nil {
+	if _, err := lead.ExecuteTx(t.Context(), tenant.ID{}, steps, nil); err != nil {
 		t.Fatalf("run the batch %v: %v", steps, err)
 	}
 }

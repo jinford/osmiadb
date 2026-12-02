@@ -108,14 +108,17 @@ func (r *run) delete(p *plan.Delete) (Result, error) {
 }
 
 // truncateTable runs the plan p of a TRUNCATE TABLE. It removes the rows of
-// the table as ranges of keys, so it reads no row, and holds none. The rows
-// that the transaction writes after it stay. The statement has no count.
-func (r *run) truncateTable(p *plan.TruncateTable) Result {
+// the table that the transaction writes, of its tenant or of every tenant,
+// as ranges of keys, so it reads no row, and holds none. The rows that the
+// transaction writes after it stay. The statement has no count.
+func (r *run) truncateTable(p *plan.TruncateTable) (Result, error) {
 	t := p.Table.Table
 	r.tx.UseTable(t.Def.ID)
-	access.TruncateTable(r.tx, t.Def.ID)
+	if err := access.TruncateTable(r.tx, t); err != nil {
+		return Result{}, err
+	}
 	access.Wrote(r.tx, t)
-	return Result{}
+	return Result{}, nil
 }
 
 // createTable runs the plan p of a CREATE TABLE. The table gets an object ID

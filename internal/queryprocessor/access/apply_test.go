@@ -4,10 +4,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // writeCounter is a Txn with no row. It counts the puts and the deletes.
@@ -47,7 +47,7 @@ func TestApplyStopsAtTheEndOfItsTransaction(t *testing.T) {
 		{"removals", func(i int) Change { return Change{Old: &rows[i], N: i} }, func(w *writeCounter) int { return w.deletes }},
 	} {
 		end := errors.New("the snapshot ended")
-		acct := account.NewRequest(t.Context(), keyspace.NoTenant(), account.User).Transaction(func() error { return end }).Statement()
+		acct := account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(func() error { return end }).Statement()
 		changes := make([]Change, len(rows))
 		for i := range changes {
 			changes[i] = c.change(i)

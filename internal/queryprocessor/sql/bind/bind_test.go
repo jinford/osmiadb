@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // items returns the table with the object ID 7:
@@ -97,8 +97,8 @@ func TestBindTakesTheTypesOfTheParametersFromTheRequest(t *testing.T) {
 }
 
 // A statement that only uses a table reads its name from Uses, and DDL
-// reads the names that it changes or checks from Reads. Each table gets no
-// tenant, because no table has a tenant column.
+// reads the names that it changes or checks from Reads. Each table gets the
+// tenant ID of the request, which is none here.
 func TestBindReadsTheNamesThatDDLChangesFromReads(t *testing.T) {
 	tbl := items(t)
 	for _, c := range []struct {
@@ -135,7 +135,7 @@ func TestBindReadsTheNamesThatDDLChangesFromReads(t *testing.T) {
 			tables = append(tables, s.Table)
 		}
 		for _, tb := range tables {
-			if tb.Tenant != keyspace.NoTenant() || tb.Name != "public.t" || tb.Schema != "public" || tb.Object != "t" {
+			if tb.Tenant != (tenant.ID{}) || tb.Name != "public.t" || tb.Schema != "public" || tb.Object != "t" {
 				t.Errorf("%q binds the table %+v, want public.t with no tenant", c.sql, tb)
 			}
 		}

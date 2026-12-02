@@ -42,12 +42,12 @@ import (
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/environment/clock"
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // Storage is the State Machine as the Query Processor asks it for
@@ -276,10 +276,10 @@ func (p *Processor) newTx(s *snapshot, req *account.Request) *txn.Tx {
 	return txn.New(s, p.adj, req)
 }
 
-// newRequest returns the account of a request of a client, which ctx
-// cancels. The server builds no tenant, so the request has none.
-func newRequest(ctx context.Context) *account.Request {
-	return account.NewRequest(ctx, keyspace.NoTenant(), account.User)
+// newRequest returns the account of a request of a client with the tenant
+// ID tn, which ctx cancels.
+func newRequest(ctx context.Context, tn tenant.ID) *account.Request {
+	return account.NewRequest(ctx, tn, account.User)
 }
 
 // stateStopped is the error of a transaction or a query that cannot read

@@ -267,8 +267,15 @@ type TableDescriptor struct {
 	MaxColumnId     uint32 `protobuf:"varint,4,opt,name=max_column_id,json=maxColumnId,proto3" json:"max_column_id,omitempty"`
 	MaxIndexId      uint32 `protobuf:"varint,5,opt,name=max_index_id,json=maxIndexId,proto3" json:"max_index_id,omitempty"`
 	MaxConstraintId uint32 `protobuf:"varint,6,opt,name=max_constraint_id,json=maxConstraintId,proto3" json:"max_constraint_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The ID of the column of TENANT BY, or 0 when the table has no TENANT
+	// BY. The key of a row of a table with TENANT BY has the tenant ID that
+	// the value of this column gives, after the table ID.
+	//
+	// Skip: an old binary that skips this field applies each entry as a new
+	// binary does, because the State Machine never reads a descriptor.
+	TenantColumnId uint32 `protobuf:"varint,7,opt,name=tenant_column_id,json=tenantColumnId,proto3" json:"tenant_column_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TableDescriptor) Reset() {
@@ -339,6 +346,13 @@ func (x *TableDescriptor) GetMaxIndexId() uint32 {
 func (x *TableDescriptor) GetMaxConstraintId() uint32 {
 	if x != nil {
 		return x.MaxConstraintId
+	}
+	return 0
+}
+
+func (x *TableDescriptor) GetTenantColumnId() uint32 {
+	if x != nil {
+		return x.TenantColumnId
 	}
 	return 0
 }
@@ -633,7 +647,7 @@ const file_internal_v1_catalog_proto_rawDesc = "" +
 	"\tnamespace\x18\x01 \x01(\v2 .internal.v1.NamespaceDescriptorH\x00R\tnamespace\x124\n" +
 	"\x05table\x18\x02 \x01(\v2\x1c.internal.v1.TableDescriptorH\x00R\x05tableB\x06\n" +
 	"\x04kind\"\x15\n" +
-	"\x13NamespaceDescriptor\"\xa1\x02\n" +
+	"\x13NamespaceDescriptor\"\xcb\x02\n" +
 	"\x0fTableDescriptor\x127\n" +
 	"\acolumns\x18\x01 \x03(\v2\x1d.internal.v1.ColumnDescriptorR\acolumns\x12B\n" +
 	"\vprimary_key\x18\x02 \x01(\v2!.internal.v1.PrimaryKeyDescriptorR\n" +
@@ -643,7 +657,8 @@ const file_internal_v1_catalog_proto_rawDesc = "" +
 	"\rmax_column_id\x18\x04 \x01(\rR\vmaxColumnId\x12 \n" +
 	"\fmax_index_id\x18\x05 \x01(\rR\n" +
 	"maxIndexId\x12*\n" +
-	"\x11max_constraint_id\x18\x06 \x01(\rR\x0fmaxConstraintId\"c\n" +
+	"\x11max_constraint_id\x18\x06 \x01(\rR\x0fmaxConstraintId\x12(\n" +
+	"\x10tenant_column_id\x18\a \x01(\rR\x0etenantColumnId\"c\n" +
 	"\x10ColumnDescriptor\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12+\n" +

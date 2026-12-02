@@ -8,6 +8,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // TestASnapshotStaysInTheMemoryOfTheLeader runs a batch that only reads and
@@ -44,7 +45,7 @@ func TestASnapshotStaysInTheMemoryOfTheLeader(t *testing.T) {
 
 	q := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
 	q.wait = func() { unchanged("while a query holds its snapshot") }
-	if err := l.Query(t.Context(), "SELECT * FROM t", nil, q); err != nil {
+	if err := l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, q); err != nil {
 		t.Fatalf("Query: %v", err)
 	}
 	q.Count = uint64(len(q.Rows))

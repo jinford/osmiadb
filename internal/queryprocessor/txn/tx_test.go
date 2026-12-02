@@ -12,11 +12,11 @@ import (
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 )
 
@@ -90,7 +90,7 @@ func wantReason(t *testing.T, what string, err error, want reasons.Error) {
 // request returns the account of a request of a client with no tenant,
 // which the end of the test cancels.
 func request(t *testing.T) *account.Request {
-	return account.NewRequest(t.Context(), keyspace.NoTenant(), account.User)
+	return account.NewRequest(t.Context(), tenant.ID{}, account.User)
 }
 
 // recount fails the test when the account of tx counts other sizes than the

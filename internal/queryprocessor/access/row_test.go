@@ -29,7 +29,7 @@ func TestARowDecodesToTheValuesThatWereEncoded(t *testing.T) {
 			if err != nil || !slices.Equal(got, row) {
 				t.Errorf("table %d: DecodeRow(EncodeRow(%#v)) = %#v, %v", tbl.Def.ID, row, got, err)
 			}
-			pk, err := decodeRowKey(tbl.Def, false, key)
+			_, pk, err := decodeRowKey(tbl.Def, key)
 			if err != nil || !slices.Equal(pk, primaryKey(tbl, row)) {
 				t.Errorf("table %d: DecodeRowKey of the row %#v = %#v, %v", tbl.Def.ID, row, pk, err)
 			}
@@ -246,7 +246,7 @@ func TestDecodeRowRefusesBytesThatEncodeRowDoesNotWrite(t *testing.T) {
 		if got, err := c.DecodeRow(k, cValue); err == nil {
 			t.Errorf("%s: DecodeRow of the key %x = %#v, want an error", name, k, got)
 		}
-		if got, err := decodeRowKey(c.Def, false, k); err == nil {
+		if _, got, err := decodeRowKey(c.Def, k); err == nil {
 			t.Errorf("%s: decodeRowKey of %x = %#v, want an error", name, k, got)
 		}
 	}
