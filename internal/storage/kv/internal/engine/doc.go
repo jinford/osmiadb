@@ -29,9 +29,10 @@
 // # Calls
 //
 // The engine starts no goroutine. The owner has one goroutine that calls
-// Step while Step reports that it ran a step. The only step is the flush of
-// the frozen memtable. Write, Freeze, and Flush call the function Wake of
-// the owner, so that it calls Step.
+// Step while Step reports that it ran a step. A step is the flush of the
+// frozen memtable, the merge of level 0, or a push-down, in the order of the
+// steps below. Write, Freeze, and Flush call the function Wake of the owner,
+// so that it calls Step.
 //
 // Write freezes the active memtable before the batch when the memtable is
 // full. When a memtable already waits for its flush, Write waits for that
@@ -47,9 +48,12 @@
 // batch is not frozen: its flush would make nothing durable. So Flush
 // returns at once when the manifest already holds each finished batch.
 //
-// Close runs the flushes itself, in the goroutine of its caller, after the
-// step that runs, and then closes the manifest and the open files. Step and
-// Close take turns, so the owner may stop its goroutine before Close or not.
+// Close runs the steps itself, in the goroutine of its caller, after the
+// step that runs, until each batch is durable: the flushes, and the merges
+// that a flush waits for when level 0 is full. A frozen memtable for which
+// the order has no step is a defect, which breaks the engine. Then Close
+// closes the manifest and the open files. Step and Close take turns, so the
+// owner may stop its goroutine before Close or not.
 //
 // Write refuses a delete of a range. The engine writes no value file, and
 // reads no value reference: a data file that holds one breaks the engine.
@@ -90,8 +94,113 @@
 // that has one, or keeps the record of the state before. A memtable with no
 // item to write adds no run: the flush only writes the manifest.
 //
-// The engine has no merge: the flush does not wait for the number of the
-// runs of level 0.
+// # The order of the steps
+//
+// The next step depends only on the state, on whether a frozen memtable
+// waits for its flush, and on the fixed values. The order is a table of
+// rows, and the next step is the step of the first row whose condition
+// holds:
+//
+//	row  condition                                        step
+//	1    a frozen memtable waits, and level 0 has fewer   the flush
+//	     runs than Level0RunsMax
+//	4    a level from 1 to 5 is larger than its target    the push-down from
+//	                                                      the highest such
+//	                                                      level
+//	5    level 0 has Level0MergeRuns runs or more         the merge of level 0
+//
+// The rows keep the numbers that they have in the whole order of the steps.
+// The rows 2, 3, 6, 7, and 8 of that order rewrite a data file or a value
+// file, after a range deletion or for the values that no reference needs.
+// The engine has no rewrite, so its table has no row with these numbers.
+// Those rows are the only rows that read the time of the engine.
+//
+// Row 4 comes before row 5 for two reasons, and both must hold. The merge of
+// level 0 writes into the base level, so data in a level above the base
+// level would stay above newer data, and a read would find the older value
+// first. And the merge of level 0 reads the data files of the base level
+// that level 0 overlaps, which is bounded only while the base level is
+// within its target. Row 4 takes the highest level first, so that the level
+// below makes room before it takes the data of the level above.
+//
+// The targets come from the size S of level 6: the sum of the sizes of its
+// data files. The number of the levels in use, h, is the smallest number
+// from 1 to 6 for which S ≤ BaseSize × LevelMultiplier^(h−1), and the base
+// level is 7 − h. The product is exact, with no division that rounds. The
+// target of a level from the base level to level 5 is S ÷ LevelMultiplier^(6
+// − level), rounded down: a level is over its target when its size is larger
+// than the real quotient, which is the same test. A level above the base
+// level has the target 0, so any data there is over its target. Level 6 has
+// no target.
+//
+// # Merges
+//
+// The merge of level 0 takes each run of level 0, and the data files of the
+// base level that overlap one of their slices. The push-down from a level
+// takes one data file of the level, and the data files of the next level
+// that overlap one of its slices. A step that takes a data file takes all
+// its slices, so all the slices of a data file stay in one run.
+//
+// The push-down chooses the data file of the first slice that holds a key
+// after the merge position of its level: a data file that spans the position
+// counts. When no slice does, or the position is the start of the level, it
+// chooses the first data file. The new position is the largest key of the
+// data files that the push-down took, from their properties.
+//
+// A merge reads its inputs from the newest source: for the merge of level 0,
+// the runs of level 0 from the newest, then the base level; for a push-down,
+// the level, then the next level. Of the items of one key, it keeps the item
+// of the newest source. It drops a delete mark when no slice of a place
+// older than the output holds its key. The places older than the run i of
+// level 0 are the runs of level 0 before it and the levels 1 to 6. The
+// places older than a level from 1 to 6 are the levels after it. So a merge
+// keeps a mark when a later level holds its key, and drops it when only the
+// inputs did. The flush writes a new run of level 0, newer than each run of
+// the state, so it looks at each place of the state.
+//
+// A merge counts the items that it reads, writes, and drops: the older items
+// of a key, and the delete marks. A count that does not add up is a defect,
+// which breaks the engine before the switch.
+//
+// A merge writes its new files under temporary names, with the generation of
+// its manifest and the number of each file in the step, from 0, in the order
+// of the keys. A new file of level 6 has no filter. A new file ends:
+//
+//   - after the item at which it reached DataFileSizeTarget;
+//   - before a key that would make it overlap more than OverlapMax bytes of
+//     the level after the destination: the sum of the sizes of the data
+//     files of that level that the range of the file overlaps. A key that
+//     adds no data file to the sum does not end the file, so a data file
+//     larger than the limit makes no file of one key;
+//   - before a key when a slice of the destination that is not a new file
+//     lies between the key before it and that key: a slice of the
+//     destination that is not an input, or a slice of a file that the same
+//     merge moves into the destination. A range deletion can split a slice
+//     in two, and another data file can come into the hole.
+//
+// A data file of the inputs moves into the destination with no rewrite when
+// it overlaps no slice of another input, is not narrowed, and overlaps at
+// most OverlapMax bytes of the level after the destination. A data file is
+// narrowed when it has the time of a range deletion, or more than one slice.
+// A moved file keeps its bytes, its name, and its filter. When a push-down
+// moves the file that it chose, it also moves each data file that follows it
+// in the level while that file can move, because each step writes a whole
+// manifest.
+//
+// A merge reads no value reference: an input with one breaks the engine.
+//
+// # Checks of the test-only build
+//
+// In the test-only build, the switch of each merge checks that a walk and a
+// get of each key read the same in the state before and in the state after,
+// while the files of both are on the disk. It also checks that each data
+// file that the merge put into a level from 1 to 5 overlaps at most
+// OverlapMax bytes of the level after it, or only the data files that its
+// first key overlaps. After each step, the engine checks the rules of the
+// runs: the slices of a run are in order with no overlap, the slices of a
+// data file are in one run, and, after a merge, each slice is within the
+// keys of its data file. After a flush, that check reads no file, as the
+// flush reads none. A failed check breaks the engine.
 //
 // # Files
 //

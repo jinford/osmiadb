@@ -1881,7 +1881,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = 'fceccc103d3b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop']
 text = 'SE-1 | クラッシュの後の Table / State 層の状態は、ストレージエンジンのマニフェストの適用の記録が表すバッチまでを、順にすべて書いた状態と一致する | 起動とクラッシュ'
 
 [[item]]
@@ -1889,7 +1889,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '2b0c4f6e3e19'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheSwitchReadsTheWholeState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelWhileSnapshotsHoldMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheMoveReadsItsState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheSwitchReadsTheWholeState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelWhileSnapshotsHoldMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheMoveReadsItsState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheStepsMerge']
 text = 'SE-2 | ストレージのスナップショットが読むものは、それを作った時点までのバッチを、順にすべて書いた状態と一致する。後の書き込みとステップは、それを変えない | スナップショットが読むもの'
 
 [[item]]
@@ -1897,7 +1897,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '3f801d86f1e1'
-later = 4
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReadsFindsAMergeThatDropsAMarkThatHidesAValue', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAMergeThatDropsEachDeleteMark']
 text = 'SE-3 | フラッシュでないステップの前後で、どの読み取りの結果も変わらない | ステップの種類'
 
 [[item]]
@@ -1905,7 +1905,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '90e9cde0449c'
-later = 4
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheRunsFindsASliceWiderThanItsFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAnOutputEndsBeforeASliceOfTheDestinationThatIsNotAnInput']
 text = 'SE-4 | どのステップの後も、1 つのランの区間は、キーの順に並び、範囲が重ならない。区間の範囲は、そのデータファイルの最小のキーから、最大のキーの直後までの中にある。1 つのデータファイルを指す区間は、すべて、同じランにある | 区間の範囲'
 
 [[item]]
@@ -1913,7 +1913,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = 'ed013583a827'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMovedMemtablesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMovedMemtablesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop']
 text = 'SE-5 | 呼び出しが戻った時点で、ストレージエンジンのディレクトリのファイルは、マニフェスト、それが名前を挙げるファイル、スナップショットか写しが保持するファイル、排他のためのファイル、一時の領域のファイルの、どれかである。起動の後は、マニフェストと、それが名前を挙げるファイルと、排他のためのファイルと、空の一時の領域だけである | ファイルを消す時点'
 
 [[item]]
@@ -1945,7 +1945,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '0231d0dd1bde'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsOfOneListMakeTheSameDisk']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsOfOneListMakeTheSameDisk', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsWithMergesMakeTheSameDisk']
 text = 'SE-9 | 同じ状態から、同じ呼び出しを、同じ順で行い、時計が同じ時刻を返すと、ストレージエンジンのデータファイルと値ファイルの名前の一覧が同じになる。呼び出しは、書き込み、凍結、ステップ、スナップショットを作ることと放すことである | ステップの種類'
 
 [[item]]
@@ -1953,7 +1953,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '40b644b58926'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeBreaksTheEngine']
 text = 'SE-10 | ストレージエンジンの最初の失敗の後、ストレージエンジンは、ディスクに書かず、ファイルを消さない | 失敗の扱い'
 
 [[item]]
@@ -1961,7 +1961,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '94bf1d019a5c'
-later = 4
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheBoundsFindAMoveThatIgnoresTheOverlap']
 text = 'SE-11 | ステップが書くバイト数は、ステップの大きさの上限を超えない。状態のすべてを 1 つのバッチで置き換える書き込みのフラッシュは、除く | ステップの大きさ'
 
 [[item]]
@@ -15211,7 +15211,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '463607b7151c'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseFlushesBothMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAfterCloseEachCallReturnsErrClosed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseRemovesTheFilesOfTheMovedMemtables']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseFlushesBothMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAfterCloseEachCallReturnsErrClosed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseRemovesTheFilesOfTheMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseRunsTheMergeThatAFlushWaitsFor', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseBreaksTheEngineWhenNoStepFlushesAFrozenMemtable']
 text = '閉じる呼び出しは、`Flush` と同じことを行ってから、閉じる。開いているスナップショットも、閉じる。壊れた状態では、フラッシュを行わず、最初の失敗のエラーを返す。'
 
 [[item]]
@@ -15406,6 +15406,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベル']
 kind = 'list_item'
 hash = 'b77788e1b88d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheRunsFindsASliceWiderThanItsFile']
 text = '1 つのランの中で、区間の範囲は、重ならない。レベル 1 から 6 は、それぞれ 1 つのランなので、1 つのキーを持ちうる区間は、レベルごとに、多くても 1 つである。'
 
 [[item]]
@@ -15421,6 +15422,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベル']
 kind = 'list_item'
 hash = '824becd45c8e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestThePlacesOlderThanAnOutput', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAFlushThatTakesLevel0ForALevel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteMarkIsWrittenOnlyWhenAnOlderSliceHoldsItsKey']
 text = 'ある場所より古い場所とは、次の場所である。レベル 0 のランにとっては、それより前に作ったレベル 0 のランと、レベル 1 から 6 である。レベル `i`（1 以上）にとっては、レベル `i+1` から 6 である。'
 
 [[item]]
@@ -15474,6 +15476,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', '区間の範囲']
 kind = 'list_item'
 hash = '0e231c18b6d0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAPushDownMovesTheFilesThatFollowInOneStep']
 text = '1 つのデータファイルを指す区間は、すべて、同じランにある。'
 
 [[item]]
@@ -15481,6 +15484,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベルの大きさの目標']
 kind = 'list_item'
 hash = 'bacab700691d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheSizeOfALevelCountsEachDataFileOnce']
 text = 'レベルの大きさは、そのレベルの区間が指すデータファイルの大きさの合計である。同じデータファイルは、1 回だけ数える。'
 
 [[item]]
@@ -15488,6 +15492,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベルの大きさの目標']
 kind = 'list_item'
 hash = '38654478369d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6']
 text = '使うレベルの数 `h` は、レベル 6 の大きさ `S` から決める。`h` は、`S ÷ 倍率^(h−1)` が基底の大きさ（決まった値）以下になる、最も小さい 1 以上の整数である。`h` は、6 を超えない。'
 
 [[item]]
@@ -15495,6 +15500,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベルの大きさの目標']
 kind = 'list_item'
 hash = 'b4456754ea7b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0KeepsADeleteMarkOnlyForALevelAfterTheBase']
 text = '基底のレベルは、レベル `7 − h` である。レベル 0 の併合は、基底のレベルへ書く。'
 
 [[item]]
@@ -15502,6 +15508,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベルの大きさの目標']
 kind = 'list_item'
 hash = 'f09eb301f7d9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6']
 text = 'レベル `i` の目標は、次のとおりである。'
 
 [[item]]
@@ -15509,6 +15516,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベルの大きさの目標']
 kind = 'list_item'
 hash = '7875516cde65'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds']
 text = 'レベル 6 には、目標がない。'
 
 [[item]]
@@ -15516,6 +15524,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベルの大きさの目標']
 kind = 'list_item'
 hash = 'ea9797c455fd'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6']
 text = '基底のレベルから、レベル 5 までは、`S ÷ 倍率^(6−i)` である。'
 
 [[item]]
@@ -15523,6 +15532,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'レベルの大きさの目標']
 kind = 'list_item'
 hash = '173120f4972a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTargetsOfTheLevelsComeFromTheSizeOfLevel6', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds']
 text = '基底のレベルより番号の小さいレベル（レベル 0 を除く）は、0 である。'
 
 [[item]]
@@ -15626,6 +15636,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = 'bbf4ed4beadf'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeCutsItsFilesAtTheTarget']
 text = 'レベル 6 に書くデータファイルは、フィルタを持たない。'
 
 [[item]]
@@ -16444,6 +16455,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
 hash = '20998d67a58a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0KeepsADeleteMarkOnlyForALevelAfterTheBase', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput']
 text = 'レベル 0 の併合 | レベル 0 のすべてのランと、基底のレベルの、それらと重なるデータファイル | 基底のレベルのデータファイル'
 
 [[item]]
@@ -16451,6 +16463,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
 hash = '870e2b4a2815'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAPushDownKeepsADeleteMarkOnlyForALevelAfterTheDestination', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAPushDownTakesTheFileAfterTheMergePosition']
 text = '押し下げ | レベル `i` のデータファイルと、レベル `i+1` の、それと重なるデータファイル | レベル `i+1` のデータファイル'
 
 [[item]]
@@ -16472,6 +16485,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'list_item'
 hash = '7ad67df94c0a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReadsFindsAMergeThatDropsAMarkThatHidesAValue']
 text = 'フラッシュでないステップは、読み取りが読むものを変えない。同じ状態を、別のファイルに書き直すだけである。フラッシュは、memtable にあった状態を、ファイルに移すだけである。'
 
 [[item]]
@@ -16509,6 +16523,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'paragraph'
 hash = '790d32950e29'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds']
 text = '次に行うステップは、次の表の上から順に、最初に当てはまるものである。どれも当てはまらなければ、行うステップはない。'
 
 [[item]]
@@ -16516,6 +16531,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = '1311470364ff'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseRunsTheMergeThatAFlushWaitsFor']
 text = '1 | フラッシュを待つ memtable があり、レベル 0 のランの数が、上限（決まった値）に満たない | フラッシュ'
 
 [[item]]
@@ -16537,6 +16553,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = '668aa54b0e76'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0WaitsWhileALevelAboveTheBaseHoldsData']
 text = '4 | 目標を超えたレベルが、レベル 1 から 5 にある | そのうち、番号が最も大きいレベルからの、押し下げ'
 
 [[item]]
@@ -16544,6 +16561,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = 'd1bdeb626246'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds']
 text = '5 | レベル 0 のランの数が、併合を始める数（決まった値）以上である | レベル 0 の併合'
 
 [[item]]
@@ -16579,6 +16597,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
 hash = 'e93c036f44b9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds']
 text = '次のステップは、マニフェストと、フラッシュを待つ memtable の有無と、ストレージエンジンの時刻だけで決まる。'
 
 [[item]]
@@ -16690,6 +16709,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = 'dbb6ac9b9dfc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0KeepsADeleteMarkOnlyForALevelAfterTheBase', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAnOutputEndsBeforeASliceOfTheDestinationThatIsNotAnInput', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel']
 text = '併合は、入力の区間の範囲の項目を、キーの順に読む。同じキーが複数の入力にある場合は、新しい場所の項目だけを残す（レベル）。'
 
 [[item]]
@@ -16697,6 +16717,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '54a5b0d94592'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0KeepsADeleteMarkOnlyForALevelAfterTheBase', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAPushDownKeepsADeleteMarkOnlyForALevelAfterTheDestination', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestThePlacesOlderThanAnOutput']
 text = '削除の印は、出力の場所より古い場所の、どの区間の範囲も、そのキーを含まない場合に、書かない。'
 
 [[item]]
@@ -16704,6 +16725,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '520273c9b28b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds']
 text = '出力のデータファイルは、次のどれかで区切る。'
 
 [[item]]
@@ -16711,6 +16733,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '918cfdc2587b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeCutsItsFilesAtTheTarget']
 text = '大きさが、データファイルの大きさの目標（決まった値）に達した。'
 
 [[item]]
@@ -16718,6 +16741,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = 'b293d9f1fb67'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheOverlapsFindsAMoveOfAWideFile']
 text = 'そのファイルのキーの範囲と重なる、行き先の次のレベルのデータファイルの大きさの合計が、重なりの上限（決まった値）に達した。'
 
 [[item]]
@@ -16725,6 +16749,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '676c0a19d5df'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAnOutputEndsBeforeASliceOfTheDestinationThatIsNotAnInput', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAnOutputEndsBeforeAMovedFile']
 text = '次に書くキーとの間に、行き先のランの、入力でない区間がある。'
 
 [[item]]
@@ -16740,6 +16765,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '53aaa21bdfa7'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAPushDownMovesTheFilesThatFollowInOneStep']
 text = '入力のデータファイルが、次のすべてを満たす場合は、そのファイルを書き直さない。マニフェストで、行き先のレベルへ移すだけである。'
 
 [[item]]
@@ -16747,6 +16773,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '67ececd64aa0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput']
 text = '他のどの入力の区間とも、範囲が重ならない。'
 
 [[item]]
@@ -16754,6 +16781,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = 'b61853aa16e8'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAnOutputEndsBeforeASliceOfTheDestinationThatIsNotAnInput']
 text = '範囲を狭めていない。'
 
 [[item]]
@@ -16761,6 +16789,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = 'a4e0af4253f5'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheRegressionTestOfAWideFileFindsAMoveThatIgnoresTheOverlap']
 text = 'そのファイルの範囲と重なる、行き先の次のレベルのデータファイルの大きさの合計が、重なりの上限以下である。'
 
 [[item]]
@@ -16776,6 +16805,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = 'ea790d84b0fc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAPushDownTakesTheFileAfterTheMergePosition']
 text = '押し下げが選ぶデータファイルは、そのレベルの併合の位置より後の、最初のデータファイルである。併合の位置は、前の押し下げが選んだデータファイルの、最大のキーである。レベルの最後まで進んだら、最初に戻る。'
 
 [[item]]
@@ -16791,6 +16821,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '4de76060e597'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAPushDownMovesTheFilesThatFollowInOneStep']
 text = '押し下げが選んだデータファイルが、移すだけで済む場合は、その後に続く、移すだけで済むデータファイルも、同じステップで移す。'
 
 [[item]]
@@ -16806,6 +16837,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '併合']
 kind = 'list_item'
 hash = '1cacb7871672'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeThatLosesAnItemBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds']
 text = '併合は、読んだ項目の数と、書いた項目の数と、捨てた項目の数を数える。読んだ数が、書いた数と捨てた数の和と違う場合は、DB の不具合である（失敗の扱い）。'
 
 [[item]]
@@ -17011,6 +17043,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
 hash = 'eed27c0502c9'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds']
 text = 'ステップが書くバイト数には、上限がある。'
 
 [[item]]
@@ -17025,6 +17058,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
 hash = '221688e5681b'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0WaitsWhileALevelAboveTheBaseHoldsData']
 text = 'レベル 0 の併合の入力は、レベル 0 のランと、基底のレベルである。レベル 0 のランの数と、基底のレベルの目標に、上限がある。'
 
 [[item]]
@@ -17032,6 +17066,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
 hash = '11868756dec0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten']
 text = '押し下げの入力は、データファイル 1 つと、それと重なる、次のレベルのデータファイルである。重なりには、上限がある（併合）。'
 
 [[item]]
@@ -17314,7 +17349,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '2cf542b32ea6'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReadOfABrokenFSReturnsTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReadOfABrokenFSReturnsTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeBreaksTheEngine']
 text = '壊れた状態では、すべての呼び出しが、最初の失敗のエラーを返す。待っていた `Write` と `Flush` も、そのエラーで戻る。'
 
 [[item]]
@@ -17322,7 +17357,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = 'dbe63859c008'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSRefusesEveryWriteWithTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestABrokenFSRemovesNothing', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/disk.TestABrokenFSRefusesEveryWriteWithTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestABrokenFSRemovesNothing', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFailureAtEachOperationBreaksTheFS', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeBreaksTheEngine']
 text = '壊れた状態では、ストレージエンジンは、ディスクに書かない。ファイルも、消さない。失敗した操作を、やり直さない。'
 
 [[item]]
@@ -17353,7 +17388,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '9e34733e72ae'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRefusesADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFileAtTheFinalNameOfANewFileIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldOfAStateThatNothingKeepsIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAValueReferenceBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheSwitchRefusesADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAFileAtTheFinalNameOfANewFileIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAHoldOfAStateThatNothingKeepsIsADefect', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAValueReferenceBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeThatLosesAnItemBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfAValueReferenceBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseBreaksTheEngineWhenNoStepFlushesAFrozenMemtable']
 text = 'ストレージエンジンが、自分の不変条件の違反を見つけた場合は、DB の不具合である。壊れた状態になり、持ち主は、プロセスを `bug_detected` で止める。'
 
 [[item]]

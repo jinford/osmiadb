@@ -369,9 +369,10 @@ func (e *Engine) DurableApplied() ([]byte, error) {
 	return slices.Clone(rec), nil
 }
 
-// Step runs the next step, and reports whether there was one. The only step
-// is the flush of the frozen memtable. A failure breaks the engine, and Step
-// returns the first error.
+// Step runs the next step, and reports whether there was one: the flush of
+// the frozen memtable, the push-down from a level, or the merge of level 0,
+// in the order of the steps. A failure breaks the engine, and Step returns
+// the first error.
 func (e *Engine) Step() (bool, error) {
 	e.stepMu.Lock()
 	defer e.stepMu.Unlock()
@@ -391,15 +392,25 @@ func (e *Engine) step() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if f == nil {
+	st := nextStep(cur, f != nil, &e.fixed)
+	switch st.kind {
+	case stepNone:
 		return false, nil
+	case stepFlush:
+		err = e.flush(f, applied, cur)
+	case stepPushDown, stepMergeLevel0:
+		err = e.merge(cur, st)
 	}
-	return true, e.flush(f, applied, cur)
+	if err == nil {
+		err = e.checkRuns(st.kind != stepFlush)
+	}
+	return true, err
 }
 
 // Close makes durable each batch that a Write finished, as Flush does, and
-// closes the engine and each snapshot of it. It runs the flushes itself, and
-// removes the files of the moved memtables. After a break, it flushes
+// closes the engine and each snapshot of it. It runs the steps itself until
+// each batch is durable: the flushes, and the merges that a flush waits for.
+// It removes the files of the moved memtables. After a break, it flushes
 // nothing, removes nothing, and returns the first error. After Close, each
 // call of the engine and of its snapshots returns ErrClosed. A second Close
 // returns ErrClosed.
@@ -427,7 +438,8 @@ func (e *Engine) Close() error {
 	return err
 }
 
-// flushAll runs the flushes until each batch is durable. The caller holds
+// flushAll runs the steps until each batch is durable: the flushes, and the
+// merges that a flush waits for when level 0 is full. The caller holds
 // stepMu.
 func (e *Engine) flushAll() error {
 	for {
@@ -439,10 +451,17 @@ func (e *Engine) flushAll() error {
 		if e.frozen == nil && e.active.m.Last() > 0 && !e.writing {
 			e.freeze()
 		}
+		waits := e.frozen != nil
 		e.mu.Unlock()
+		if !waits {
+			return nil
+		}
 		ran, err := e.step()
-		if err != nil || !ran {
+		if err != nil {
 			return err
+		}
+		if !ran {
+			return e.fs.Fail(errors.New("a frozen memtable waits for its flush, and the order of the steps has no step"))
 		}
 	}
 }

@@ -19,12 +19,13 @@ import (
 // kvtest.Stepper. The engine refuses a delete of a range, so the lists have
 // none.
 
-// modelFixed returns the fixed values of the model test. The memtable is
-// large, so that only the steps of the list freeze and flush it, and the
-// runner knows each point at which batches become durable. The data files
-// and the blocks are small, so that a flush writes several data files of
-// several blocks, and a read goes through several slices. The caches are
-// small, so that they drop blocks and close files.
+// modelFixed returns the fixed values of the model test of the flushes. The
+// memtable is large, so that only the steps of the list freeze and flush it,
+// and the runner knows each point at which batches become durable. The data
+// files and the blocks are small, so that a flush writes several data files
+// of several blocks, and a read goes through several slices. The caches are
+// small, so that they drop blocks and close files. Level 0 takes runs with
+// no merge, so that the runs of many flushes stay.
 func modelFixed() base.Fixed {
 	f := base.LoadFixed(base.NoMemoryLimit)
 	f.MemtableSize = 1 << 30
@@ -32,6 +33,8 @@ func modelFixed() base.Fixed {
 	f.DataBlockSizeTarget = 96
 	f.BlockCacheSize = 4 << 10
 	f.OpenFilesMax = 2
+	f.Level0RunsMax = 1 << 30
+	f.Level0MergeRuns = 1 << 30
 	return f
 }
 
@@ -144,15 +147,23 @@ func (s *store) Close() error {
 	return s.check(err)
 }
 
-// Step runs the next step of the engine. When there is none, it freezes the
-// active memtable, so that the next step flushes it: the owner of the model
-// test calls Freeze at the places of the list where it finds no step.
+// Step runs the steps of the engine until there is none, and checks the
+// directory after each. When there was none, it freezes the active memtable,
+// so that the next step flushes it: the owner of the model test calls Freeze
+// at the places of the list where it finds no step.
 func (s *store) Step() error {
-	ran, err := s.e.Step()
-	if err == nil && !ran {
-		err = s.e.Freeze()
+	for n := 0; ; n++ {
+		ran, err := s.e.Step()
+		if err := s.check(err); err != nil {
+			return err
+		}
+		if !ran {
+			if n == 0 {
+				return s.check(s.e.Freeze())
+			}
+			return nil
+		}
 	}
-	return s.check(err)
 }
 
 func (s *store) DurableApplied() ([]byte, error) { return s.e.DurableApplied() }
