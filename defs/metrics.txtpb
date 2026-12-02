@@ -138,7 +138,7 @@ metrics {
 metrics {
   name: "osmia_deleted_ranges_waiting"
   type: METRIC_TYPE_GAUGE
-  description: "The number of the deleted key ranges of the Table / State layer that wait for their compaction, because a snapshot from before the delete is open"
+  description: "The number of the deleted key ranges of the KV Store that wait for their compaction, because a snapshot from before the delete is open"
   nodes: METRIC_NODES_ALL
 }
 metrics {
@@ -410,19 +410,19 @@ metrics {
 metrics {
   name: "osmia_storage_write_buffer_bytes"
   type: METRIC_TYPE_GAUGE
-  description: "The memory of the batches of the Table / State layer that are not in a file yet: the active memtable and the memtable that waits for its flush"
+  description: "The memory of the batches of the KV Store that are not in a file yet: the active memtable and the memtable that waits for its flush"
   nodes: METRIC_NODES_ALL
 }
 metrics {
   name: "osmia_storage_write_stall_seconds_total"
   type: METRIC_TYPE_COUNTER
-  description: "The time for which the writes of the Table / State layer waited for the flush of a memtable"
+  description: "The time for which the writes of the KV Store waited for the flush of a memtable"
   nodes: METRIC_NODES_ALL
 }
 metrics {
   name: "osmia_storage_write_buffer_range_deletions"
   type: METRIC_TYPE_GAUGE
-  description: "The number of the range deletions of the active memtable of the Table / State layer"
+  description: "The number of the range deletions of the active memtable of the KV Store"
   nodes: METRIC_NODES_ALL
 }
 metrics {

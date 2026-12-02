@@ -366,9 +366,9 @@ text = '各仕様書が「持たない」と定めた構文、型、関数を文
 file = 'docs/design/api.ja.md'
 section = ['API', 'エラー']
 kind = 'list_item'
-hash = 'cfaccc02ca14'
+hash = '0da3eb3e2851'
 not_a_rule = 'reason'
-text = '`CANCELLED` の結果が分からない場合があるのは、Log Layer がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
+text = '`CANCELLED` の結果が分からない場合があるのは、Journal がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（責務と、その境界）。'
 
 [[item]]
 file = 'docs/design/api.ja.md'
@@ -627,8 +627,8 @@ text = '参考： 規範と、各設計書が定める振る舞いを、今の�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ']
 kind = 'table_row'
-hash = '24e38c013594'
-text = 'レイヤ分離と「決定論的ステートマシン」境界 | 規範'
+hash = 'b31a05eb307f'
+text = '責務と、その境界 | 規範'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -641,8 +641,8 @@ text = 'ストレージ投影の2系統 | 参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ']
 kind = 'table_row'
-hash = 'fbc9d71c303e'
-text = 'Table / State 層の符号化 | 規範'
+hash = 'c1cf186f5e9f'
+text = 'KV Store の符号化 | 規範'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -695,7 +695,7 @@ text = '参考の節には、振る舞いの説明も出てくる（公平な配
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'paragraph'
 hash = '07495dce54bd'
 not_a_rule = 'label'
@@ -703,23 +703,199 @@ text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'paragraph'
-hash = '785f28e86cf2'
-test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
-text = '単一ノードのローカル WAL と高可用性構成の分散 Raft を、エンジン本体を変えずに差し替えられるようにするため、合意・永続化層（Log Layer）と状態適用層（State Machine）を厳密に分離する。'
+hash = '2c67c07e1113'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheSnapshotAndTheWAL']
+text = '正は、確定したエントリの列である。テーブル、Stream、カタログ、バックアップ、複製は、どれも、その列を適用した結果であり、列から作り直せる。エントリは、命令ではなく、結果である。時刻、乱数、決まっていない順序を、持たない。これらが決まる点は、コミットだけである。コミットより前の仕事は、捨ててやり直せる。コミットより後の仕事は、決定論的である。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
-kind = 'list_item'
-hash = '351fdfd1c640'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'paragraph'
+hash = '63d967c66494'
 not_a_rule = 'label'
-text = 'Client / Leader 前処理層'
+text = '仕事は、コミットより前か、コミットを決めることか、コミットより後かで、4 つの責務に分ける。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'table_row'
+hash = 'b1ecb1202901'
+later = 5
+text = 'Query Processor | スナップショットを読み、トランザクションを実行する | 残さなければならない状態を、持たない'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'table_row'
+hash = '297d24704c2c'
+later = 5
+text = 'Adjudicator | 競合を確かめ、コミットの順序、コミット時刻、ID を決める | リーダーの任期の間だけの状態を持つ'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'table_row'
+hash = '971592d892ca'
+test = ['github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce']
+text = 'Journal | エントリを、1 つの順序で永続させる。エントリの中身を見ない | 永続する。これが正である'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'table_row'
+hash = 'bdd3c0d7213e'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries']
+text = 'Storage | エントリを適用し、スナップショットを渡す | 永続する。エントリの列から作り直せる'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '34e176ca3918'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
+text = 'Storage は、State Machine と、KV Store と、Stream Store からなる。State Machine は、エントリを適用する。KV Store と Stream Store は、状態を保つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '1ea518d7e802'
+not_a_rule = 'label'
+text = '責務の境界を渡るものは、次の 3 つである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'eb5784054ea5'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries']
+text = 'スナップショット。1 つの `LSN` の時点の状態である。Storage が、Query Processor に渡す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'f51f7abbc500'
+later = 5
+text = 'commit request。トランザクションが読んだスナップショットの `LSN`、読んだ範囲、書き込みである。Query Processor が、Adjudicator に渡す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '8fa4d2126747'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites']
+text = 'エントリ。mutation の列である。mutation は、絶対値の書き込みである（適用の冪等性）。Adjudicator が Journal に渡し、Journal が、確定したものを Storage に渡す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '61c73b38d687'
+not_a_rule = 'pointer'
+text = '位置は、すべて `LSN` で表す。エントリは、コミット時刻を 1 つ持つ（トランザクションの時刻）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '52bc9e09496b'
+later = 27
+text = 'ノードは、4 つの責務を組み立て、始め、止める。リーダーかフォロワーかの役割と、リーダーの任期を持つ。Adjudicator を動かすのは、リーダーだけである（高可用性構成）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '7290a88c3743'
+not_a_rule = 'pointer'
+text = '決定論的でないものは、DB の外にある。時計、ディスク、ネットワーク、オブジェクトストレージ、乱数である。これらを、まとめて environment と呼ぶ。environment は、差し替えられる（テストでの差し替えと検査基盤）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'paragraph'
+hash = '9e420d136b9a'
+not_a_rule = 'label'
+text = 'この構成は、次のことを守る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'c7287007b2e3'
+invariant = 'OP-3'
+text = '`LSN` が N の状態は、エントリの 1 から N までを適用した結果である。どのノードでも、同じになる（不変条件の OP-3）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'b3ce20fbca15'
+later = 5
+text = 'エントリのために時計を読み、ID を与え、順序を決めるのは、Adjudicator だけである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'a53be6f7b571'
+invariant = 'TX-3'
+text = 'コミットの順、`LSN` の順、1 つずつ実行した場合の順は、同じである（TX-3）。コミット時刻は、`LSN` の順に戻らない（TX-7）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '907119eb06d5'
+not_a_rule = 'pointer'
+text = 'エントリは、Journal へ 1 回だけ渡す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'c292132f94bd'
+invariant = 'SE-2'
+text = 'スナップショットは、変わらない。1 つの `LSN` の時点の、データとカタログを持つ（SE-2、カタログ）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '001cb632a83b'
+invariant = 'SE-3'
+text = 'スナップショットが見せる状態は、時計によらない（SE-3）。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'paragraph'
+hash = '215d511a5fa7'
+not_a_rule = 'label'
+text = '責務ごとの規則は、次のとおりである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'paragraph'
+hash = '4fc76b7a871e'
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
+text = '単一ノードのローカル WAL と高可用性構成の分散 Raft を、エンジン本体を変えずに差し替えられるようにするため、合意・永続化層（Journal）と状態適用層（State Machine）を厳密に分離する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'e9c85d25b846'
+not_a_rule = 'label'
+text = 'Query Processor と Adjudicator'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'a129ebc02f39'
 later = 8
@@ -727,7 +903,7 @@ text = 'クライアント要求を受け、SQL 内の非決定要素（`NOW()`�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '2a2b390c529d'
 later = 10
@@ -735,7 +911,7 @@ text = '自動採番の値、`event_id`・`emitted_at`、リース期限切れ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'e6305c47b16f'
 later = 25
@@ -743,39 +919,39 @@ text = 'フォーマットの切り替えとデータの移行も、リーダー
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '80a1d3446d21'
+hash = '51a7efc44d5c'
 test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder']
-text = 'トランザクションは、リーダーがスナップショット（MVCC）に対して並行に実行する。コミットの検証（競合の条件）と `LSN` の採番だけを直列に行い、確定した書き込みの結果を Log Layer へ渡す。State Machine は SQL を再実行せず、書き込みの結果を適用するだけにする。これにより、フォロワーが SQL の再実行で遅れるのを防ぎ、バージョンの異なるノードが混在しても、古い WAL を新しいバージョンで復元しても、状態が一致する。'
+text = 'トランザクションは、リーダーがスナップショット（MVCC）に対して並行に実行する。コミットの検証（競合の条件）と `LSN` の採番だけを直列に行い、エントリを Journal へ渡す。State Machine は SQL を再実行せず、エントリの mutation を適用するだけにする。これにより、フォロワーが SQL の再実行で遅れるのを防ぎ、バージョンの異なるノードが混在しても、古い WAL を新しいバージョンで復元しても、状態が一致する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '038484a26206'
+hash = 'e542c5f60ff1'
 later = 27
-text = 'リーダーは、エントリを、Log Layer へ 1 回だけ渡す。確定を返さなかったエントリを、渡し直さない。エントリの書き込みは絶対値である（適用の冪等性）。渡し直したエントリが、同じキーに書いた別のエントリより後に確定すると、新しい値を古い値で上書きする。すべてのノードが同じ誤った状態になるので、ノードの状態を比べても見つからない。'
+text = 'リーダーは、エントリを、Journal へ 1 回だけ渡す。確定を返さなかったエントリを、渡し直さない。エントリの書き込みは絶対値である（適用の冪等性）。渡し直したエントリが、同じキーに書いた別のエントリより後に確定すると、新しい値を古い値で上書きする。すべてのノードが同じ誤った状態になるので、ノードの状態を比べても見つからない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = 'fdc78030b601'
+hash = '8150960ec2b0'
 later = 27
-text = 'Log Layer がエントリを受け取らなかった場合は、そのエントリは確定しない。リーダーは、エントリを作り直してよい。トランザクションでは、コミットを、検証からやり直してよい。Log Layer がエントリを受け取った後に確定を返さなかった場合は、確定したかどうかが分からない。そのトランザクションには、`COMMIT_RESULT_UNKNOWN` を返す。公式 SDK は、冪等キーで結果を確かめてからやり直す（冪等キー）。'
+text = 'Journal がエントリを受け取らなかった場合は、そのエントリは確定しない。リーダーは、エントリを作り直してよい。トランザクションでは、コミットを、検証からやり直してよい。Journal がエントリを受け取った後に確定を返さなかった場合は、確定したかどうかが分からない。そのトランザクションには、`COMMIT_RESULT_UNKNOWN` を返す。公式 SDK は、冪等キーで結果を確かめてからやり直す（冪等キー）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '0c0183084874'
+hash = '6dd086d984b8'
 later = 27
-text = '新しいリーダーは、リーダーになってから最初のエントリが確定し、それより前のエントリをすべて適用してから、コミットの検証を始める。リーダーになった後に適用したエントリは、前のリーダーが作ったものも、確定した書き込みの履歴に入れる。前のリーダーのエントリは、新しいリーダーのログにあっても、まだ確定していないことがあるためである。それらが確定するかどうかは、新しいリーダーの最初のエントリが確定するまでに決まる。'
+text = '新しいリーダーは、リーダーになってから最初のエントリが確定し、それより前のエントリをすべて適用してから、コミットの検証を始める。リーダーになった後に適用したエントリは、前のリーダーが作ったものも、conflict history に入れる。前のリーダーのエントリは、新しいリーダーのログにあっても、まだ確定していないことがあるためである。それらが確定するかどうかは、新しいリーダーの最初のエントリが確定するまでに決まる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '8d1ce3516813'
 later = 27
@@ -783,7 +959,7 @@ text = '新しいリーダーは、同じ位置から、`Query` とトランザ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'fd216f40db8d'
 later = 27
@@ -791,15 +967,15 @@ text = 'コミットの検証と読み取りを始める位置の規則は、リ
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '3ed7c5fd95f4'
+hash = 'c32cb8fffc1c'
 not_a_rule = 'label'
-text = 'Log Layer（単一 WAL ＋ グループコミット）'
+text = 'Journal（単一 WAL ＋ グループコミット）'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '5758207e5d8c'
 test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestOpenReportsCorruptedData']
@@ -807,7 +983,7 @@ text = '複数トランザクションの「Table 差分＋Stream イベント�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'd871c6f7603c'
 test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestSaveSnapshotRemovesSegments']
@@ -815,7 +991,7 @@ text = '単一ノード構成： ローカル WAL セグメントに書き込み
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '2956d0697dd6'
 later = 27
@@ -823,23 +999,23 @@ text = '高可用性構成： 単一の Raft グループ（3 台または 5 台
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '11a72e97a445'
+hash = 'e939b441a14c'
 test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
-text = '`--in-memory`： 永続化しない Log Layer を使う。プロセスが動いている間は、下の約束を守る（開発とテスト）。'
+text = '`--in-memory`： 永続化しない Journal を使う。プロセスが動いている間は、下の約束を守る（開発とテスト）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '9a1c8a8e1d21'
+hash = 'f02ac03d6e78'
 test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
-text = 'Log Layer は、どの構成でも、次のことを約束する。'
+text = 'Journal は、どの構成でも、次のことを約束する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'a93313aa8aa5'
 test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt']
@@ -847,7 +1023,7 @@ text = 'エントリに、受け取った順に `LSN` を採番する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'b7151c7a4d67'
 later = 27
@@ -855,7 +1031,7 @@ text = 'エントリを受け取らなかった場合は、そのことを、渡
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '6a43ef0de13c'
 test = ['github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries']
@@ -863,7 +1039,7 @@ text = '確定を返したエントリを、失わない。再起動の後も、
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '9870aedec85a'
 test = ['github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce']
@@ -871,7 +1047,7 @@ text = 'State Machine には、確定したエントリだけを、`LSN` の順�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '63ac1a36ee66'
 test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot']
@@ -879,19 +1055,19 @@ text = '再起動した State Machine と、新しいノードの State Machine 
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '7b57b39b75e5'
+hash = '070a108fd86b'
 not_a_rule = 'label'
-text = 'Deterministic State Machine（二股投影）'
+text = 'Storage（State Machine と、2 つの Store）'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'レイヤ分離と「決定論的ステートマシン」境界']
+section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '6bf97bc79e21'
+hash = 'd40d6b3e7392'
 test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyingEntriesASecondTimeLeavesTheSameDigest']
-text = 'Log Layer から確定済みエントリを `LSN` 順に受け取り、副作用なく完全に決定論的に、Table / State 層と Stream 層の 2 系統へ反映する。'
+text = 'Journal から確定済みエントリを `LSN` 順に受け取り、副作用なく完全に決定論的に、KV Store と Stream Store の 2 系統へ反映する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -904,19 +1080,19 @@ text = '位置づけ：参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'ストレージ投影の2系統']
 kind = 'table_row'
-hash = '5032856a5138'
-text = 'Table / State 層 | ソート済み KV へのエンコード。キーの種類と形は、キーの種類にある。 | トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
+hash = 'c00f0bb67ee3'
+text = 'KV Store | ソート済み KV へのエンコード。キーの種類と形は、キーの種類にある。 | トランザクションと `Query` のために任意の `LSN` 時点のスナップショット（MVCC）を提供する。添付ファイルなどの大きな値は KV 本体とは別の領域へ分離し、コンパクションでの書き直しを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'ストレージ投影の2系統']
 kind = 'table_row'
-hash = '64ec14604400'
-text = 'Stream 層 | Stream 別の追記専用セグメントファイル（`.seg`）＋ メタデータ | ペイロード本体はアプリヒープに展開せず、不透明なバイト列のまま OS ページキャッシュを活用して運ぶ（gRPC・TLS・フィルタリングと両立しない `sendfile` は使わない）。過去ログの大量読み取り時は `posix_fadvise(DONTNEED)` 等で OLTP キャッシュの汚染を防ぐ。セグメント単位の独立 RW ロックと同時 I/O 上限で、バックグラウンド I/O が OLTP を圧迫しないようにする。'
+hash = '0344598084a2'
+text = 'Stream Store | Stream 別の追記専用セグメントファイル（`.seg`）＋ メタデータ | ペイロード本体はアプリヒープに展開せず、不透明なバイト列のまま OS ページキャッシュを活用して運ぶ（gRPC・TLS・フィルタリングと両立しない `sendfile` は使わない）。過去ログの大量読み取り時は `posix_fadvise(DONTNEED)` 等で OLTP キャッシュの汚染を防ぐ。セグメント単位の独立 RW ロックと同時 I/O 上限で、バックグラウンド I/O が OLTP を圧迫しないようにする。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化']
+section = ['内部アーキテクチャ', 'KV Store の符号化']
 kind = 'paragraph'
 hash = '07495dce54bd'
 not_a_rule = 'label'
@@ -924,23 +1100,23 @@ text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化']
+section = ['内部アーキテクチャ', 'KV Store の符号化']
 kind = 'paragraph'
-hash = '19c00960ffa0'
+hash = '23998c083d7b'
 not_a_rule = 'label'
-text = 'Table / State 層の、キーと値の符号化を定める。符号化は、ディスク上のフォーマットの一部である。'
+text = 'KV Store の、キーと値の符号化を定める。符号化は、ディスク上のフォーマットの一部である。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
-hash = '0e4df3405ffc'
+hash = '8065590a7e7b'
 test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestEachKeyBeginsWithTheTagOfItsKind', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
-text = 'Table / State 層のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。'
+text = 'KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '74ffaeff3fcc'
 test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys', 'github.com/osmiadb/osmia/tools/defgen.TestAcceptsTagsThatBeginWithTheSameByte', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestKindOfFindsTheKindOfEachKey']
@@ -948,7 +1124,7 @@ text = 'どのタグも、他のタグの先頭の部分ではない。そのた
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '3e85bfef73ca'
 test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys', 'github.com/osmiadb/osmia/tools/defgen.TestGeneratesTheTagAndTheEndOfEachKind', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestKindOfFindsTheKindOfEachKey', 'github.com/osmiadb/osmia/internal/gen/defs/keys.TestTheEndOfAKindIsNoKeyOfTheKind']
@@ -956,7 +1132,7 @@ text = 'どのタグも、`ff` でないバイトを持つ。そのため、1 �
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '8d75074fa35d'
 test = ['github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
@@ -964,7 +1140,7 @@ text = '`tools/defgen` は、上の 2 つの規則を破る定義ファイルか
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '046b5f06bbcf'
 not_a_rule = 'reason'
@@ -972,7 +1148,7 @@ text = '理由：2 つの種類のキーが重なると、1 つの種類の走�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '665ec4d05f1f'
 test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheIDCounterKeyIsItsTagAlone']
@@ -980,7 +1156,7 @@ text = '部分が `None` の種類は、タグだけでできたキーを 1 つ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '654e20448512'
 test = ['github.com/osmiadb/osmia/tools/defgen.TestGeneratesTheTagAndTheEndOfEachKind', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
@@ -988,7 +1164,7 @@ text = '一覧は、どの種類についても、少なくともタグと先頭
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '1703a1705315'
 not_a_rule = 'reason'
@@ -996,7 +1172,7 @@ text = '理由：一覧が今守らなければならないことは、2 つだ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'b218da512faf'
 test = ['github.com/osmiadb/osmia/internal/types/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/types/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/sql/catalog.TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt']
@@ -1004,7 +1180,7 @@ text = '部分は、値の順を保つ符号化で書く。1 つの部分の、�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '101d6789e7d4'
 later = 5
@@ -1012,7 +1188,7 @@ text = 'テナント ID の符号化は、終わりの印で終わる。終わ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'fe33fb22709d'
 later = 5
@@ -1020,7 +1196,7 @@ text = '`TENANT BY` を宣言していないテーブルのキーは、テナン
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '9f9bf95fe40a'
 test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheSpansOfATableHoldOnlyTheKeysOfThatTable']
@@ -1028,7 +1204,7 @@ text = 'キーは、テーブル、索引またはユニーク制約、テナン
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'cce0e18a134c'
 test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheEntryOfADropDeletesTheRangesOfTheTable']
@@ -1036,7 +1212,7 @@ text = '`DROP TABLE`、`DROP INDEX`、ユニーク制約の削除、索引の作
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '07ac6f96a2dd'
 later = 5
@@ -1044,7 +1220,7 @@ text = '`PURGE TENANT` は、`TENANT BY` を宣言したテーブルごとに、
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '44278fb69063'
 not_a_rule = 'reason'
@@ -1052,7 +1228,7 @@ text = '理由：テーブルの数は、スキーマで決まり、運用者が
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '40a2d8d2c644'
 later = 18
@@ -1060,7 +1236,7 @@ text = 'Consumer の状態のキーは、Consumer の ID、テナント ID の�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '2c3aa16e988e'
 not_a_rule = 'reason'
@@ -1068,7 +1244,7 @@ text = '理由：状態のキーが Consumer の名前を持つと、同じ名�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '70969f3dabda'
 later = 20
@@ -1076,7 +1252,7 @@ text = 'Stream の最後に数えた予定の時刻（出す規則）は、`stre
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '19dd0412e7c9'
 not_a_rule = 'reason'
@@ -1084,7 +1260,7 @@ text = '理由：キーが Stream の名前を持つと、同じ名前で作り�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'd92cb5b45cba'
 later = 10
@@ -1092,7 +1268,7 @@ text = 'ユニーク制約のエントリのキーは、索引のエントリと
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'd404019f713f'
 later = 10
@@ -1100,7 +1276,7 @@ text = '一意性は、制約の列の値がどれも `NULL` でない行につ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'c0927d1b78ba'
 not_a_rule = 'reason'
@@ -1108,7 +1284,7 @@ text = '理由：`NULL` を持つ行は、特別な扱いのない 1 つのエ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの種類']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'de4a58423b73'
 not_a_rule = 'reason'
@@ -1116,7 +1292,7 @@ text = '`NULL` を持つ行をユニーク制約のエントリに入れない�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '5f9874e31315'
 test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts']
@@ -1124,7 +1300,7 @@ text = 'カタログは、名前空間、テーブル、Stream、Consumer の定
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'def549b2b9fc'
 not_a_rule = 'reason'
@@ -1132,7 +1308,7 @@ text = '理由：カタログは、どのテナントにも属さない（DDL �
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '2f28c7f192f1'
 test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestADescriptorDecodesToTheDefinitionThatWasEncoded']
@@ -1140,7 +1316,7 @@ text = '名前空間、テーブル、Stream、Consumer の定義は、`descript
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'd5a84f66d415'
 not_a_rule = 'reason'
@@ -1148,7 +1324,7 @@ text = '理由：DDL は、DML と混ぜたトランザクションで動く。D
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '3ddefdec14ad'
 test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheNamesOfOneNamespaceAreOneRange', 'github.com/osmiadb/osmia/internal/sql/catalog.TestANameTargetDecodesToWhatWasEncoded']
@@ -1156,7 +1332,7 @@ text = '名前は、`name` のキーに持つ。キーは、名前空間の ID �
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'ca04f33a3575'
 not_a_rule = 'reason'
@@ -1164,7 +1340,7 @@ text = '理由：名前を定義とは別のキーにすると、名前の変更
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'd61703e41d09'
 later = 20
@@ -1172,15 +1348,15 @@ text = 'Consumer の定義は、止めているかどうかを持つ（一時停
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
-hash = '6d5fb1d0bedb'
+hash = '0667415f6e5c'
 not_a_rule = 'reason'
-text = '理由：止めた状態は、再起動、リーダーの交代、復元の後も変わらない。カタログは、Table / State 層の状態なので、これを満たす。'
+text = '理由：止めた状態は、再起動、リーダーの交代、復元の後も変わらない。カタログは、KV Store の状態なので、これを満たす。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '9ad7720006e8'
 later = 13
@@ -1188,7 +1364,7 @@ text = 'ロール、権限、トークン、トークンの発行元は、カタ
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'b21f06bf1e46'
 not_a_rule = 'reason'
@@ -1196,7 +1372,7 @@ text = '理由：これらは、トランザクションの中の文で変わる
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'e2a74595ccaf'
 later = 13
@@ -1204,7 +1380,7 @@ text = 'DB が発行したトークンは、値のハッシュから、`token_ha
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'カタログ']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = 'f281c5f99fa2'
 not_a_rule = 'reason'
@@ -1212,7 +1388,7 @@ text = '理由：認証は、リクエストごとに行い、メモリにキャ
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '5dff75adef25'
 later = 25
@@ -1220,7 +1396,7 @@ text = 'キーの符号化には、版がある。テーブル、索引、ユニ
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = 'f221a355cb76'
 later = 25
@@ -1228,7 +1404,7 @@ text = 'DB は、テーブルの行、索引のエントリ、ユニーク制約
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '9d718607dc99'
 not_a_rule = 'reason'
@@ -1236,7 +1412,7 @@ text = '理由：キーの符号化の不具合を直すと、すでにあるキ
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '45aafbf94064'
 later = 25
@@ -1244,7 +1420,7 @@ text = '新しい版でキーを書くことは、フォーマットを変える
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '5c23fe947bed'
 later = 25
@@ -1252,7 +1428,7 @@ text = '既存の索引とユニーク制約は、DDL のジョブで新しい�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = 'deebf800a87d'
 not_a_rule = 'reason'
@@ -1260,7 +1436,7 @@ text = '理由：直す単位を、インスタンスの全体ではなく、1 �
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '2d43d54d0930'
 later = 25
@@ -1268,7 +1444,7 @@ text = '新しい版へ移るジョブは、`ALTER INDEX <索引> ON <テーブ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '7c21e87ba226'
 not_a_rule = 'reason'
@@ -1276,7 +1452,7 @@ text = '理由：作り直しは、索引の全体を書き直し、しばらく
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '2b4486db7bdb'
 later = 25
@@ -1284,7 +1460,7 @@ text = '作り直しの用途は、新しい版へ移ることだけである。
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '10d6eaeb9da0'
 later = 25
@@ -1292,7 +1468,7 @@ text = '索引またはユニーク制約が、すでに最新の版を持って
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '125552ba4b66'
 later = 25
@@ -1300,7 +1476,7 @@ text = 'テーブルの行のキーは、新しい版へ移らない。テーブ
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = '690dc76fef4a'
 not_a_rule = 'reason'
@@ -1308,7 +1484,7 @@ text = '理由：DB は、どの版のキーも正しく読み書きできるの
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'キーの符号化の版']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの符号化の版']
 kind = 'list_item'
 hash = 'b498425ff2b8'
 later = 25
@@ -1316,7 +1492,7 @@ text = '索引とユニーク制約の版は、`system.indexes` と `system.cons
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
+section = ['内部アーキテクチャ', 'KV Store の符号化', '値の符号化']
 kind = 'list_item'
 hash = 'd500275eebe6'
 later = 7
@@ -1324,7 +1500,7 @@ text = '`DECIMAL` の値の符号化は、キーでも行でも、小数点以�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', '値の符号化']
+section = ['内部アーキテクチャ', 'KV Store の符号化', '値の符号化']
 kind = 'list_item'
 hash = 'dadc957cb938'
 not_a_rule = 'reason'
@@ -1332,7 +1508,7 @@ text = '理由：`DECIMAL` の全体の桁数を広げる変更を、テーブ�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '34da6ee42c5f'
 test = ['github.com/osmiadb/osmia/internal/engine/txn.TestABatchThatDropsItsNewTableWritesNoRow', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice', 'github.com/osmiadb/osmia/test/conformance.TestBatchesCreateTablesAtTheSameTime']
@@ -1340,7 +1516,7 @@ text = '名前空間、テーブル、列、索引、制約、Stream、Consumer�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'c7e2447318ef'
 not_a_rule = 'reason'
@@ -1348,7 +1524,7 @@ text = '理由：行は、値を列の ID の下に持つ。削除した列の�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fdc2242aff77'
 test = ['github.com/osmiadb/osmia/internal/engine/txn.TestTheIDOfADroppedTableIsNotGivenAgain', 'github.com/osmiadb/osmia/internal/engine/txn.TestTwoTransactionsThatCreateTablesDoNotGiveOneIDTwice']
@@ -1356,7 +1532,7 @@ text = 'テーブルごとに、そのテーブルが列、索引、制約のそ
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'fd5e1e3c05a6'
 not_a_rule = 'reason'
@@ -1364,7 +1540,7 @@ text = '理由：次の ID を、使っている ID の最大に 1 を足して�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'Table / State 層の符号化', 'ID の規則']
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = '206b829cbb4e'
 test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot']
@@ -1382,17 +1558,17 @@ text = '位置づけ：規範'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'paragraph'
-hash = '670e4a22a4b6'
+hash = 'df72d0d27dfa'
 not_a_rule = 'label'
-text = 'トランザクションと `Query` が読むスナップショットと、Table / State 層のキーの範囲を消す操作の関係を定める。'
+text = 'トランザクションと `Query` が読むスナップショットと、KV Store のキーの範囲を消す操作の関係を定める。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = '1dfe82c4bbff'
+hash = '26fa252176b6'
 test = ['github.com/osmiadb/osmia/internal/statemachine.TestAViewReadsTheStateAtItsLSNWhileTheMachineAppliesLaterEntries', 'github.com/osmiadb/osmia/internal/statemachine.TestViewsGiveWholeEntriesWhileTheMachineApplies']
-text = 'トランザクションと `Query` のスナップショットは、Table / State 層のストレージのスナップショットである。リーダーは、スナップショットの `LSN` のエントリを適用した直後に、それを取る。'
+text = 'トランザクションと `Query` のスナップショットは、KV Store のストレージのスナップショットである。リーダーは、スナップショットの `LSN` のエントリを適用した直後に、それを取る。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1657,6 +1833,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'paragraph'
 hash = '07495dce54bd'
+not_a_rule = 'label'
 text = '位置づけ：規範'
 
 [[item]]
@@ -1880,9 +2057,9 @@ text = 'JB-4 | DML のジョブのそれぞれの塊は、TX-1 から TX-5 と�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
-hash = 'fceccc103d3b'
+hash = '3f7edfc14d56'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModelAfterAStop']
-text = 'SE-1 | クラッシュの後の Table / State 層の状態は、ストレージエンジンのマニフェストの適用の記録が表すバッチまでを、順にすべて書いた状態と一致する | 起動とクラッシュ'
+text = 'SE-1 | クラッシュの後の KV Store の状態は、ストレージエンジンのマニフェストの適用の記録が表すバッチまでを、順にすべて書いた状態と一致する | 起動とクラッシュ'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2108,8 +2285,8 @@ text = 'SQL のパーサ | 自作（字句解析器＋再帰下降＋Pratt パ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = '7c662f3d5700'
-text = 'ソート済みの KV（Table / State 層） | 内部の `KVStore` 抽象 ＋ `github.com/cockroachdb/pebble/v2`（将来自作 LSM-Tree へ差し替え可） | Pure Go で OLTP の実績があり、範囲削除（`PURGE TENANT` 用）、ハードリンクによる静止点（`Checkpoint`）、VFS の差し替え、大きな値の分離を備える。永続化は Log Layer の単一 WAL が担うため、Pebble 側は `DisableWAL: true` とする'
+hash = 'c3bd05318e6e'
+text = 'ソート済みの KV（KV Store） | 内部の `KVStore` 抽象 ＋ `github.com/cockroachdb/pebble/v2`（将来自作 LSM-Tree へ差し替え可） | Pure Go で OLTP の実績があり、範囲削除（`PURGE TENANT` 用）、ハードリンクによる静止点（`Checkpoint`）、VFS の差し替え、大きな値の分離を備える。永続化は Journal の単一 WAL が担うため、Pebble 側は `DisableWAL: true` とする'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2122,15 +2299,15 @@ text = '大容量値の分離 | Pebble の値の分離（`ValueSeparationPolicy`
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = 'f5999d73ab44'
-text = 'Log Layer と Raft | 単一 WAL（グループコミット・同期 `fsync`・CRC32C）は自作。高可用性構成は `go.etcd.io/raft/v3` | `etcd/raft` はネットワークとストレージを持たない純粋なステートマシン実装であり、レイヤ分離にそのまま収まる。`ReadIndex`、リーダー移譲、Learner 経由のメンバー変更に対応する。ノード間通信は mTLS 付き gRPC とする。Raft ログの保存とスナップショットの転送は、Raft の Log Layer にある'
+hash = '5823b4d60217'
+text = 'Journal と Raft | 単一 WAL（グループコミット・同期 `fsync`・CRC32C）は自作。高可用性構成は `go.etcd.io/raft/v3` | `etcd/raft` はネットワークとストレージを持たない純粋なステートマシン実装であり、責務と、その境界にそのまま収まる。`ReadIndex`、リーダー移譲、Learner 経由のメンバー変更に対応する。ノード間通信は mTLS 付き gRPC とする。Raft ログの保存とスナップショットの転送は、Raft の Journal にある'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = 'c75dead6262f'
-text = 'Stream 層 | 自作（`.seg` セグメント＋疎索引＋順不同 `ACK` 回収・コンパクション） | OS ページキャッシュの活用と、VFS 経由の `Fadvise(DONTNEED)`、セグメント単位の回収とブロックコンパクションを仕様どおりに制御する。`Fadvise` は Linux では `golang.org/x/sys/unix` を使い、それ以外の OS では何もしない。何もしなくても、変わるのはキャッシュの効率だけである'
+hash = 'fd610f36a23b'
+text = 'Stream Store | 自作（`.seg` セグメント＋疎索引＋順不同 `ACK` 回収・コンパクション） | OS ページキャッシュの活用と、VFS 経由の `Fadvise(DONTNEED)`、セグメント単位の回収とブロックコンパクションを仕様どおりに制御する。`Fadvise` は Linux では `golang.org/x/sys/unix` を使い、それ以外の OS では何もしない。何もしなくても、変わるのはキャッシュの効率だけである'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2141,52 +2318,52 @@ text = 'gRPC と Connect | `buf` ＋ `google.golang.org/protobuf` ＋ `connectrp
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
 hash = '2caf67314f58'
 text = 'Raft ログの保存： `etcd/raft` の `Storage` は、自作の Raft ログで実装する。Raft ログは、単一 WAL と同じセグメントの形式、CRC32C、グループコミット、同期 `fsync` の実装を共有する。違いは、まだ確定していない末尾を切り詰めて書き直せることと、`HardState` を保存することである。単一 WAL は確定したエントリだけを追記するので、この 2 つを持たない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
 hash = '86a19592aed0'
 text = 'スナップショットの転送： `raftpb.Snapshot.Data` はメモリ上のバイト列なので、統一スナップショットの本体を入れない。`Data` には、スナップショットの `LSN`、ファイルの一覧、各ファイルの大きさとチェックサムだけを入れる。ファイルの本体は、ノード間の gRPC ストリームで塊に分けて送る。受け取る側は、一時ディレクトリに受けてチェックサムを確かめてから、状態を置き換える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
 hash = 'b1b7d845a85b'
 text = '大きなエントリ： `MaxSizePerMsg`、`MaxCommittedSizePerReady`、`MaxUncommittedEntriesSize` は、トランザクションの書き込みの上限を持つエントリが 1 つで通る値に設定する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
 hash = '259c59ed8cae'
 text = 'WAL のアーカイブ： 高可用性構成では、リーダーが確定したエントリだけをアーカイブする（バックアップとアップグレード）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
-hash = '67e87082b989'
-text = '捨てられた提案： `etcd/raft` の `Propose` がエラーを返したエントリは、ログに入っていない。これが、Log Layer が受け取らなかったエントリである。ログに入った後にリーダーが替わったエントリが確定するかどうかは、新しいリーダーのログに残るかどうかで決まる。前のリーダーには、どちらになるかが分からない。'
+hash = '449e842e8b78'
+text = '捨てられた提案： `etcd/raft` の `Propose` がエラーを返したエントリは、ログに入っていない。これが、Journal が受け取らなかったエントリである。ログに入った後にリーダーが替わったエントリが確定するかどうかは、新しいリーダーのログに残るかどうかで決まる。前のリーダーには、どちらになるかが分からない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
 hash = '4de653830ebf'
 text = 'リーダーになってから最初のエントリ： `etcd/raft` が、リーダーになったときに足す空のエントリである。これが確定すると、それより前のエントリもすべて確定する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
+section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
-hash = '5caa7bf4167a'
-text = '状態の照合： 各ノードは、照合のエントリを適用した後、次のエントリを適用する前に、読み取りの視点を作る（状態の照合）。視点は、Table / State 層の、その `LSN` の時点の Pebble のスナップショットと、Stream 層の各セグメントの、その位置での有効長である。どちらも、データを書かずに作れる。要約は、この視点から、State Machine の外で計算するので、適用は止まらない。計算の間、Pebble は、スナップショットから見える古い版を、コンパクションで消さずに残す。計算を終えたら、視点を放す。要約は、ノード間の gRPC でリーダーに伝える。'
+hash = '695b5462ae97'
+text = '状態の照合： 各ノードは、照合のエントリを適用した後、次のエントリを適用する前に、読み取りの視点を作る（状態の照合）。視点は、KV Store の、その `LSN` の時点の Pebble のスナップショットと、Stream Store の各セグメントの、その位置での有効長である。どちらも、データを書かずに作れる。要約は、この視点から、State Machine の外で計算するので、適用は止まらない。計算の間、Pebble は、スナップショットから見える古い版を、コンパクションで消さずに残す。計算を終えたら、視点を放す。要約は、ノード間の gRPC でリーダーに伝える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2207,8 +2384,8 @@ text = '2 系統ストレージのチェックポイントと復旧： Pebble �
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = 'e3cbb81dd95b'
-text = '配信状態と時間駆動遷移の永続化： リーダーが替わっても `receipt` と `ack_wait` を引き継ぐため（リーダーが替わるとき）、配信、`EXTEND`、期限切れ、時刻指定イベントの可視化、cron の合図も、グループコミットに乗る確定エントリとして Log Layer を通す。'
+hash = 'fc517b64f739'
+text = '配信状態と時間駆動遷移の永続化： リーダーが替わっても `receipt` と `ack_wait` を引き継ぐため（リーダーが替わるとき）、配信、`EXTEND`、期限切れ、時刻指定イベントの可視化、cron の合図も、グループコミットに乗る確定エントリとして Journal を通す。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2221,15 +2398,15 @@ text = 'Stream の回収とスナップショット： `Query` とトランザ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '31dd35bcb212'
-text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。キーと値の符号化の規則は、Table / State 層の符号化にある。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
+hash = '7346141dea9b'
+text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。キーと値の符号化の規則は、KV Store の符号化にある。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = 'bb6417000662'
-text = '競合検証（OCC）： `github.com/tidwall/btree/v2` で、直近の確定書き込みの履歴（`CommitHistory`）を保持する。'
+hash = '8fd1f95c52c8'
+text = '競合検証（OCC）： `github.com/tidwall/btree/v2` で、conflict history（`CommitHistory`）を保持する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2678,8 +2855,8 @@ text = '表にないパッケージが `internal/` にあると、`tools/archche
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'cdae636e9044'
-text = '`statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、確定した書き込みの結果を適用するだけだからである。'
+hash = 'bfc1f602f656'
+text = '`statemachine` は、`sql`、`engine`、`loglayer` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2867,8 +3044,8 @@ text = '契約の性質は、それぞれ、本物の部品に対する契約テ
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '外部の部品の障害']
 kind = 'list_item'
-hash = '7a8a8360e2e3'
-text = 'Table / State 層の `KVStore` の契約は、`internal/storage/kv` のパッケージの文書にある。契約テストは、同じパッケージにあり、Pebble に対して動く。'
+hash = '7335f5c062fb'
+text = 'KV Store の `KVStore` の契約は、`internal/storage/kv` のパッケージの文書にある。契約テストは、同じパッケージにあり、Pebble に対して動く。'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
@@ -6367,8 +6544,8 @@ text = '`scheduled_events(<stream>)` | まだ見えていない時刻指定の�
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）']
 kind = 'paragraph'
-hash = '6edb38a1d379'
-text = '高可用性構成では、3 台または 5 台のノードで 1 つの Raft グループを組み、Table とすべての Stream の確定ログを複製する（レイヤ分離）。'
+hash = 'baebdbdf478d'
+text = '高可用性構成では、3 台または 5 台のノードで 1 つの Raft グループを組み、Table とすべての Stream の確定ログを複製する（責務と、その境界）。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6487,8 +6664,8 @@ text = '進行中の対話型トランザクションは、アボートする。
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'リーダーが替わるとき']
 kind = 'list_item'
-hash = '42267f119aed'
-text = '確定しなかったエントリの扱いと、新しいリーダーがコミットの検証と読み取りを始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
+hash = 'bef552755070'
+text = '確定しなかったエントリの扱いと、新しいリーダーがコミットの検証と読み取りを始める位置は、責務と、その境界にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6536,8 +6713,8 @@ text = 'リーダーでなくなったノードが、古い状態を返すこと
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', '読み取りの一貫性']
 kind = 'list_item'
-hash = '78f90d2074d7'
-text = '新しいリーダーが読み取りに答え始める位置は、レイヤ分離と「決定論的ステートマシン」境界にある。'
+hash = '307641f42230'
+text = '新しいリーダーが読み取りに答え始める位置は、責務と、その境界にある。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6697,8 +6874,8 @@ text = '動いているクラスタで、すべてのノードの状態が同じ
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', '状態の照合']
 kind = 'list_item'
-hash = 'fdc80c852c81'
-text = 'リーダーは、前の照合のエントリの時刻から 24 時間たったら、照合のエントリを Log Layer へ渡す。照合のエントリがまだなければ、すぐに渡す。状態の要約の計算は、状態のすべてを読むので、間隔を 1 日にして負荷を抑える。'
+hash = 'e0545a831b0f'
+text = 'リーダーは、前の照合のエントリの時刻から 24 時間たったら、照合のエントリを Journal へ渡す。照合のエントリがまだなければ、すぐに渡す。状態の要約の計算は、状態のすべてを読むので、間隔を 1 日にして負荷を抑える。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -7604,9 +7781,9 @@ text = 'トランザクションが読んだ範囲の記録 | 4 MiB | リーダ�
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
-hash = 'c91dd2d77c85'
+hash = 'ff79864f1765'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
-text = 'コミットした書き込みの履歴 | 128 MiB | リーダーのメモリ（すべてのテナントが共有する。競合を確かめるため、生きている最も古いスナップショットより後のエントリが書いたキーを持つ） | 書き込みが毎秒約1000件で、1件が行と索引のキーを合わせて約 300 バイト書くと、1000件 × 300秒 × 300 バイト ≒ 90 MB で、スナップショットを保持できる時間の間のエントリがすべて入る。エントリ 1 つのキーは、トランザクションの書き込みの上限より大きくならないので、最も新しいエントリを捨てることはない'
+text = 'conflict history | 128 MiB | リーダーのメモリ（すべてのテナントが共有する。競合を確かめるため、生きている最も古いスナップショットより後のエントリが書いたキーを持つ） | 書き込みが毎秒約1000件で、1件が行と索引のキーを合わせて約 300 バイト書くと、1000件 × 300秒 × 300 バイト ≒ 90 MB で、スナップショットを保持できる時間の間のエントリがすべて入る。エントリ 1 つのキーは、トランザクションの書き込みの上限より大きくならないので、最も新しいエントリを捨てることはない'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7732,9 +7909,9 @@ text = 'エラー 1 つ（`message` と `metadata` の合計） | 2 KiB | エラ
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
-hash = 'c58395b79c6e'
+hash = 'f066dddd9061'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
-text = 'チェックポイントの間に適用したエントリ | 64 MiB | WAL のディスク、`--in-memory` での Log Layer のメモリ、クラッシュの後の起動でエントリを適用し直す時間 | WAL のセグメント 1 つの大きさなので、WAL は、およそ 2 つのセグメントを持つ。トランザクションの書き込みの上限と同じなので、上限ちょうどのエントリ 1 つで、チェックポイントを取る。125 MiB/s のディスクでも、起動のときに約0.5秒で読み直せる'
+text = 'チェックポイントの間に適用したエントリ | 64 MiB | WAL のディスク、`--in-memory` での Journal のメモリ、クラッシュの後の起動でエントリを適用し直す時間 | WAL のセグメント 1 つの大きさなので、WAL は、およそ 2 つのセグメントを持つ。トランザクションの書き込みの上限と同じなので、上限ちょうどのエントリ 1 つで、チェックポイントを取る。125 MiB/s のディスクでも、起動のときに約0.5秒で読み直せる'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7812,9 +7989,9 @@ text = '主キーの大きさは、符号化した行のキー（キーの種類
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = '5c9cc3f45c11'
+hash = 'f024ce096bbe'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheWritesOfATransactionHaveALimit']
-text = 'トランザクションの書き込みの大きさは、キーごとに最後の書き込みだけを取り、そのキーのバイト数と値のバイト数の合計で数える。同じキーに何度書いても、エントリと書き込みの履歴が持つのは最後の書き込みだけだからである。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と書き込みの履歴に書くためである。'
+text = 'トランザクションの書き込みの大きさは、キーごとに最後の書き込みだけを取り、そのキーのバイト数と値のバイト数の合計で数える。同じキーに何度書いても、エントリと conflict history が持つのは最後の書き込みだけだからである。削除は、キーのバイト数を数える。削除に値はないが、キーを WAL と conflict history に書くためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7828,9 +8005,9 @@ text = 'トランザクションが読んだ範囲の記録の大きさは、1 �
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = '30e628013824'
+hash = '304a8be40403'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheHistoryKeepsItsSizeWithinItsLimit']
-text = 'コミットした書き込みの履歴の大きさは、エントリごとに、書いたキーのバイト数の合計で数える。読んだ範囲の記録と同じ数え方である。履歴が持つ他のもの（Stream の範囲、`NAMED` の名前、定義）も、そのバイト数で数える。'
+text = 'conflict history の大きさは、エントリごとに、書いたキーのバイト数の合計で数える。読んだ範囲の記録と同じ数え方である。履歴が持つ他のもの（Stream の範囲、`NAMED` の名前、定義）も、そのバイト数で数える。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -7844,9 +8021,9 @@ text = '履歴の数えた大きさは、キーを持つためのメモリの管
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = 'a1655ae28d24'
+hash = 'ae2c202c52d1'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
-text = 'コミットした書き込みの履歴の上限は、インスタンス全体の上限である。リーダーは、すべてのテナントの書き込みを、1 つの履歴に持つ。'
+text = 'conflict history の上限は、インスタンス全体の上限である。リーダーは、すべてのテナントの書き込みを、1 つの履歴に持つ。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -8012,17 +8189,17 @@ text = '対話型トランザクションは、クライアントとの接続が
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = 'ba80c99bc133'
+hash = '75458e9cc9fb'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint']
-text = 'チェックポイントの間に適用したエントリの量は、ノードが、前のチェックポイントの後、または起動の後に適用したエントリの大きさの合計で数える。エントリの大きさは、Log Layer で符号化したバイト数である。'
+text = 'チェックポイントの間に適用したエントリの量は、ノードが、前のチェックポイントの後、または起動の後に適用したエントリの大きさの合計で数える。エントリの大きさは、Journal で符号化したバイト数である。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
-hash = '7afa42ed4486'
+hash = '89b13bb0d546'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestABatchAtTheLimitOfTheWritesMakesACheckpoint']
-text = '量が上限に達したら、サーバーはチェックポイントを取る。Log Layer は、その後、エントリがすべてチェックポイントに入ったセグメントを捨てる。WAL の上限の時間（消したデータが残る時間）も、そのまま、チェックポイントを取るきっかけである。量だけでは書き込みの少ないときの時間を抑えられず、時間だけでは 1 時間の間の書き込みが多いときのディスクを抑えられないためである。'
+text = '量が上限に達したら、サーバーはチェックポイントを取る。Journal は、その後、エントリがすべてチェックポイントに入ったセグメントを捨てる。WAL の上限の時間（消したデータが残る時間）も、そのまま、チェックポイントを取るきっかけである。量だけでは書き込みの少ないときの時間を抑えられず、時間だけでは 1 時間の間の書き込みが多いときのディスクを抑えられないためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -8132,9 +8309,9 @@ text = '`LEADER_UNAVAILABLE` を使わないのは、それがリーダーのな
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '上限を超えたときのエラー']
 kind = 'list_item'
-hash = '43c538f36b70'
+hash = '551ecebdf4b9'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit']
-text = 'コミットした書き込みの履歴が上限を超えても、エラーは返さない。捨てたエントリのために起きる競合は、競合の条件にある。'
+text = 'conflict history が上限を超えても、エラーは返さない。捨てたエントリのために起きる競合は、競合の条件にある。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -10505,9 +10682,9 @@ text = 'トランザクションでない実行中のリクエストも、同じ
 file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
-hash = '82e58135d8cb'
+hash = '47617d65653c'
 test = ['github.com/osmiadb/osmia/test/conformance.TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit']
-text = '上限を過ぎた時点で Log Layer の確定を待っているコミットには、接続を閉じる前に、`COMMIT_RESULT_UNKNOWN` を返す。Log Layer がエントリを受け取った後なので、確定したかどうかが分からないためである（レイヤ分離と「決定論的ステートマシン」境界）。'
+text = '上限を過ぎた時点で Journal の確定を待っているコミットには、接続を閉じる前に、`COMMIT_RESULT_UNKNOWN` を返す。Journal がエントリを受け取った後なので、確定したかどうかが分からないためである（責務と、その境界）。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11045,9 +11222,9 @@ text = '削除されたテーブルに書き込んだトランザクションの
 file = 'docs/design/operations.ja.md'
 section = ['運用', '監視指標']
 kind = 'list_item'
-hash = 'dae927d27cb6'
+hash = 'cdea071404e6'
 not_a_rule = 'reason'
-text = '一括トランザクションは、競合をクライアントに見せない。そのため、コミットした書き込みの履歴の上限（大きさと時間の上限）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。'
+text = '一括トランザクションは、競合をクライアントに見せない。そのため、conflict history の上限（大きさと時間の上限）が競合を起こしていることは、`osmia_tx_history_limit_conflicts_total` だけが示す。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11146,9 +11323,9 @@ text = '60 秒は、固定の値で、設定はない。Linux のブロック層
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
-hash = '6fe5fbef5675'
+hash = '00a800961ff4'
 test = ['github.com/osmiadb/osmia/internal/vfs.TestWatchReportsACallThatDoesNotReturnWithinTheLimit', 'github.com/osmiadb/osmia/test/conformance.TestStopsWithWriteStalledWhenASyncDoesNotReturn']
-text = '時間は、VFS で測る（テストでの差し替えと検査基盤）。WAL、Stream 層、Table / State 層のすべてのファイルに、同じ規則が当たる。'
+text = '時間は、VFS で測る（テストでの差し替えと検査基盤）。WAL、Stream Store、KV Store のすべてのファイルに、同じ規則が当たる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11455,9 +11632,9 @@ text = 'WAL の上限は、チェックポイントで守る。DB は、前の�
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = '68bc4d8d57c7'
+hash = '4f782413a9e3'
 not_a_rule = 'reason'
-text = '理由：チェックポイントの費用は、Table / State 層の memtable のフラッシュで、小さい。上限を短くすると、小さなファイルが増える。高可用性構成では、止まっていたフォロワーに、ログの代わりにスナップショットを送ることが増える。'
+text = '理由：チェックポイントの費用は、KV Store の memtable のフラッシュで、小さい。上限を短くすると、小さなファイルが増える。高可用性構成では、止まっていたフォロワーに、ログの代わりにスナップショットを送ることが増える。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11687,9 +11864,9 @@ text = '戻せるのは、直前のフォーマットを扱えるリリースま
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = 'ba6f73979e6f'
+hash = '43cfad9d9e40'
 later = 25
-text = 'フォーマットの切り替えと、データの移行は、リーダーが作るエントリで行う。どちらも Log Layer を通して、すべてのノードに同じ位置で届く（レイヤ分離）。各ノードが自分でデータを書き換えると、書き換える位置と結果が、ノードによって違いうるためである（不変条件の OP-3）。単一ノード構成でも、同じ形で行う。'
+text = 'フォーマットの切り替えと、データの移行は、リーダーが作るエントリで行う。どちらも Journal を通して、すべてのノードに同じ位置で届く（責務と、その境界）。各ノードが自分でデータを書き換えると、書き換える位置と結果が、ノードによって違いうるためである（不変条件の OP-3）。単一ノード構成でも、同じ形で行う。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11703,9 +11880,9 @@ text = 'フォーマットの切り替えは、finalize のエントリで行う
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '00b4115ebf76'
+hash = 'dd03d578ab82'
 later = 25
-text = '前からあるデータを新しいフォーマットへ書き換える移行は、finalize のエントリの後に、リーダーが移行のエントリを作って行う。移行のエントリは、トランザクションの書き込みの上限に収まる塊に分ける。塊ごとに、トランザクションと同じくコミットの検証を通してから、Log Layer へ渡す。移行と並行に書いた値を、古い値で上書きしないためである。'
+text = '前からあるデータを新しいフォーマットへ書き換える移行は、finalize のエントリの後に、リーダーが移行のエントリを作って行う。移行のエントリは、トランザクションの書き込みの上限に収まる塊に分ける。塊ごとに、トランザクションと同じくコミットの検証を通してから、Journal へ渡す。移行と並行に書いた値を、古い値で上書きしないためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11719,17 +11896,17 @@ text = '移行の間も、読み書きは止めない。finalize は、移行の
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '9aae6e459065'
+hash = 'c291a380806a'
 later = 25
-text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。Table / State 層の `cluster_state` のキーに持つ（キーの種類）。そのため、スナップショットと状態の要約に入り（バックアップ・復旧・スナップショット統一）、WAL から再生される。'
+text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。KV Store の `cluster_state` のキーに持つ（キーの種類）。そのため、スナップショットと状態の要約に入り（バックアップ・復旧・スナップショット統一）、WAL から再生される。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '7d629fe0725c'
+hash = '3249f422984d'
 not_a_rule = 'reason'
-text = '理由：finalize の後に、書くフォーマットがノードによって違うと、同じ WAL から違う状態ができ、OP-3 を破る。Log Layer が 1 つの `LSN` に並べる状態に置くと、すべてのノードが、同じ位置で切り替わる。'
+text = '理由：finalize の後に、書くフォーマットがノードによって違うと、同じ WAL から違う状態ができ、OP-3 を破る。Journal が 1 つの `LSN` に並べる状態に置くと、すべてのノードが、同じ位置で切り替わる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -12121,9 +12298,9 @@ text = '仮想時計は、進めることだけができる。戻す操作と、
 file = 'docs/design/operations.ja.md'
 section = ['運用', '開発とテスト']
 kind = 'list_item'
-hash = '15a5f2089fd1'
+hash = '66c9d45242ab'
 later = 17
-text = '`AdvanceClock` は、進めた後の時刻までに起きるはずの、時間駆動の遷移（レイヤ分離）を確定してから、応答を返す。時刻指定のイベントが見えるようになること、`ack_wait` の期限切れ、cron による合図が、これに当たる。ワーカーへの配信は、その後に行われる。'
+text = '`AdvanceClock` は、進めた後の時刻までに起きるはずの、時間駆動の遷移（責務と、その境界）を確定してから、応答を返す。時刻指定のイベントが見えるようになること、`ack_wait` の期限切れ、cron による合図が、これに当たる。ワーカーへの配信は、その後に行われる。'
 
 [[item]]
 file = 'docs/design/schema-changes.ja.md'
@@ -14830,17 +15007,17 @@ text = '返す件数は、文の結果にある。'
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン']
 kind = 'paragraph'
-hash = '205fb0359ea6'
+hash = '71c84998f432'
 not_a_rule = 'label'
-text = 'この文書は、Table / State 層のストレージエンジンを定める。ストレージエンジンは、整列したキーと値を、データディレクトリのファイルに保つ部品である。State Machine は、`KVStore` の境界を通して、これを使う（レイヤ分離）。'
+text = 'この文書は、KV Store のストレージエンジンを定める。ストレージエンジンは、整列したキーと値を、データディレクトリのファイルに保つ部品である。State Machine は、`KVStore` の境界を通して、これを使う（責務と、その境界）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン']
 kind = 'paragraph'
-hash = '3a0ad313aaf0'
+hash = '8bf7e28c928a'
 not_a_rule = 'label'
-text = 'この文書が定めるのは、ディスク上の形、クラッシュの後の状態、`fsync` の順、バックグラウンドの仕事の決め方、範囲の削除、大きな値、失敗の扱い、上限、監視指標である。キーと値の符号化は、Table / State 層の符号化にある。ストレージエンジンは、キーと値をバイト列として扱い、その中身を読まない。'
+text = 'この文書が定めるのは、ディスク上の形、クラッシュの後の状態、`fsync` の順、バックグラウンドの仕事の決め方、範囲の削除、大きな値、失敗の扱い、上限、監視指標である。キーと値の符号化は、KV Store の符号化にある。ストレージエンジンは、キーと値をバイト列として扱い、その中身を読まない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -14854,9 +15031,9 @@ text = 'ストレージエンジンの設計は、次の前提を使う。どれ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '前提']
 kind = 'list_item'
-hash = 'c45e6bf433b4'
+hash = '738bbf142326'
 not_a_rule = 'pointer'
-text = '永続性は、Log Layer が担う。ストレージエンジンは、自分の write-ahead log を持たない。クラッシュの後は、State Machine が、Log Layer のエントリを適用し直す（レイヤ分離）。'
+text = '永続性は、Journal が担う。ストレージエンジンは、自分の write-ahead log を持たない。クラッシュの後は、State Machine が、Journal のエントリを適用し直す（責務と、その境界）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15235,9 +15412,9 @@ text = '持ち主は、ステップを呼ぶ goroutine を 1 つ持つ。どの�
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
-hash = 'd93a016b3146'
+hash = '1aba8dee4ce0'
 test = ['github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/types/keyenc.TestEachKindOfKeysHasAFirstPartForTheGroups', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenEngineNeedsAClockAndGroups']
-text = '持ち主は、開くときに、時計と、キーのまとまりを返す関数を渡す。関数は、キーを受け取り、そのキーのまとまりを表す先頭の部分の長さを返す。同じキーには、いつも同じ長さを返す。Table / State 層では、まとまりは、キーの種類のタグと、それに続く最初の部分である（キーの種類）。'
+text = '持ち主は、開くときに、時計と、キーのまとまりを返す関数を渡す。関数は、キーを受け取り、そのキーのまとまりを表す先頭の部分の長さを返す。同じキーには、いつも同じ長さを返す。KV Store では、まとまりは、キーの種類のタグと、それに続く最初の部分である（キーの種類）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -20267,8 +20444,8 @@ text = '保持する期間と容量には、上限がある（大きさと時間
 file = 'docs/design/system-views.ja.md'
 section = ['システムビュー', '文の統計', '保存']
 kind = 'list_item'
-hash = '5132635a6aac'
-text = '集計は、リーダーが 1 分ごとに確定エントリとして保存する（レイヤ分離）。再起動のあとも、リーダーが替わったあとも残る。'
+hash = '33f1af5ff9c5'
+text = '集計は、リーダーが 1 分ごとに確定エントリとして保存する（責務と、その境界）。再起動のあとも、リーダーが替わったあとも残る。'
 
 [[item]]
 file = 'docs/design/system-views.ja.md'
@@ -21883,9 +22060,9 @@ text = '読み取りだけのトランザクションと `Query` は、競合で
 file = 'docs/design/transactions.ja.md'
 section = ['トランザクション', '競合の条件']
 kind = 'list_item'
-hash = '0c5de6766a9d'
+hash = '68ea63ccbaf3'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheHistoryOfTheCommittedWritesHasALimit', 'github.com/osmiadb/osmia/internal/engine/txn.TestAWriterBeforeAnEntryThatTheLimitDroppedConflicts']
-text = '書き込んだトランザクションのスナップショットが、コミットした書き込みの履歴が上限のために捨てたエントリより前にある場合も、競合とする（大きさと時間の上限）。リーダーは、スナップショットの後に何が書かれたかを、もう確かめられないためである。'
+text = '書き込んだトランザクションのスナップショットが、conflict history が上限のために捨てたエントリより前にある場合も、競合とする（大きさと時間の上限）。リーダーは、スナップショットの後に何が書かれたかを、もう確かめられないためである。'
 
 [[item]]
 file = 'docs/design/transactions.ja.md'

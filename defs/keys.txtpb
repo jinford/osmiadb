@@ -102,7 +102,7 @@ kinds {
   tag: "0c"
   parts: "stream ID"
   value: "The last scheduled time of the cron that the DB counted"
-  description: "The state of one Stream that the Table / State layer keeps"
+  description: "The state of one Stream that the KV Store keeps"
 }
 kinds {
   name: "role"

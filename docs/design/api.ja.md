@@ -431,14 +431,14 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `SIZE_LIMIT_EXCEEDED` | `RESOURCE_EXHAUSTED` | A row, a request, a response, an event, or the working memory of a statement exceeded its size limit | Does not retry |
 | `SERVER_BUSY` | `RESOURCE_EXHAUSTED` | The server already has the largest number of transactions and `Query` calls in progress. The request did not run | Retries automatically |
 | — | `DEADLINE_EXCEEDED` | The deadline of the client passed. The result is not known | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
-| — | `CANCELLED` | The client canceled the request. If the server had already handed the commit to the Log Layer, the result is not known | Does not retry |
+| — | `CANCELLED` | The client canceled the request. If the server had already handed the commit to the Journal, the result is not known | Does not retry |
 | — | `PERMISSION_DENIED` | The caller does not have the privilege | Does not retry |
 | — | `UNAUTHENTICATED` | The authentication failed | Retries with a new token when the application gives a callback that gets a token |
 | — | `UNIMPLEMENTED` | The request uses a feature that this version does not build | Does not retry |
 | — | `INTERNAL` | A defect in the DB | Does not retry |
 <!-- defgen end: defs/reasons.txtpb#errors -->
 
-* `CANCELLED` の結果が分からない場合があるのは、Log Layer がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（[レイヤ分離と「決定論的ステートマシン」境界](architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）。
+* `CANCELLED` の結果が分からない場合があるのは、Journal がエントリを受け取った後は、リクエストを止めてもエントリの確定は止まらないためである（[責務と、その境界](architecture.ja.md#責務とその境界)）。
 
 表の行の詳しい規則は、次の節にある。
 

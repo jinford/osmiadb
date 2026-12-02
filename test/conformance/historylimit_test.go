@@ -16,7 +16,7 @@ const maxHistoryBytes = 128 << 20
 
 // historyLimit is the name of the limit of the history of the committed
 // writes, in the log lines that cover it.
-const historyLimit = "コミットした書き込みの履歴"
+const historyLimit = "conflict history"
 
 // historyRowsPerBatch is the number of the rows of y that one batch of the
 // test of the history writes. An INSERT reads the key of each row, so the

@@ -20,13 +20,13 @@ Milestone の順番は、次の考えで決める。
 この考えから、次の順になる。
 
 * 検証ハーネスは、永続化を最初に作る Milestone で作り始める。機能がそろうのを、待たない。
-* ストレージエンジンは、最小の SQL のすぐ後に作る。Table / State 層のストレージは、それより後のすべての機能が前提にするためである。替えるのが後になるほど、新しいストレージエンジンの上で確かめ直す機能が増える。
+* ストレージエンジンは、最小の SQL のすぐ後に作る。KV Store のストレージは、それより後のすべての機能が前提にするためである。替えるのが後になるほど、新しいストレージエンジンの上で確かめ直す機能が増える。
 * テナントは、その次に作る。テナントは、キーの並びと、すべての文の対象を決めるためである。
 * 対話型トランザクションは、その次に作る。それより後の機能を、最初から両方の送り方で確かめるためである。
 * 型は、その次に作る。システムビュー、Stream の列、設定項目が、型を使うためである。
 * バックアップと復元は、テーブルがそろった時点で作る。それより後の機能は、作った Milestone で、復元の照合に加わる。
 * 認証と権限は、権限の対象になる名前空間とテーブルができた後で、Stream と Consumer より先に作る。それより後の機能は、作った Milestone で、権限の規則まで確かめる。
-* 高可用性構成は、最後に作る。Log Layer の差し替えだけで済むようにするため、それまでは、再生の照合（[検証ハーネス](#検証ハーネス)）で、State Machine が決定論的であることを確かめ続ける。
+* 高可用性構成は、最後に作る。Journal の差し替えだけで済むようにするため、それまでは、再生の照合（[検証ハーネス](#検証ハーネス)）で、State Machine が決定論的であることを確かめ続ける。
 * 公式 SDK は、サーバーの RPC がそろってから作る。それまでの検証は、Protobuf の定義から生成したクライアントで行う。公式 SDK の自動のやり直しが、サーバーのエラーを隠すためである。
 * 設計文書の英語版は、最後の Milestone で作る（[文書の言語](README.ja.md#文書の言語)）。それまでは、日本語版だけを直す。
 
@@ -70,7 +70,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | 文書の検査 | [文書の検査](#文書の検査)が通る |
 | 正本の移行 | [定義ファイルを正本にする一覧](#定義ファイルを正本にする一覧)がこの Milestone を挙げる一覧を、定義ファイルに移す。定義ファイルから生成した表が、移す前の表と、同じ項目と中身を持つ。説明の文は、移す前の表の文を英語に訳したものである。表の中にあった仕様へのリンクは、生成した範囲の外の本文へ移す |
 
-* 検証ハーネスとスナップショットの条件は、[Milestone 2](#milestone-2log-layer-と-state-machine) から当てはめる。
+* 検証ハーネスとスナップショットの条件は、[Milestone 2](#milestone-2journal-と-state-machine) から当てはめる。
 
 ### 途中の版の規則
 
@@ -97,7 +97,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | サーバーのフラグと、その既定値 | [起動と設定](design/operations.ja.md#起動と設定) | 1 |
 | サーバーの終了コード | [終了コード](design/errors-and-logs.ja.md#終了コード) | 1 |
 | 認証の失敗の原因 | [認証の失敗](design/security.ja.md#認証の失敗) | 13 |
-| Table / State 層のキーの種類 | [キーの種類](design/architecture.ja.md#キーの種類) | 3 |
+| KV Store のキーの種類 | [キーの種類](design/architecture.ja.md#キーの種類) | 3 |
 | テスト専用のビルドの口が受け付ける名前 | [テスト専用のビルド](#テスト専用のビルド) | 2 |
 | CLI のコマンド、共通オプション、終了コード | [CLI](design/cli.ja.md) | 6 |
 | 予約語 | [予約語](design/sql.ja.md#予約語) | 3 |
@@ -121,7 +121,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | [網羅の検査](#網羅の検査) | 設計書の一覧の項目と、規則の 1 つずつが、実装とテストにあること | 0 |
 | [適合テスト](#適合テスト) | 設計書の規則の 1 つずつ | 0（実行器）、1（テスト） |
 | [規模の検査](#規模の検査) | 大きさや数によらないと定めた振る舞い | 1 |
-| [境界のテスト](#境界のテスト) | Log Layer を差し替えられること | 2 |
+| [境界のテスト](#境界のテスト) | Journal を差し替えられること | 2 |
 | [検証ハーネス](#検証ハーネス) | 障害と並行の実行の下で、不変条件が破れないこと | 2 |
 | [互換性の検査](#互換性の検査) | 互換性の約束 | 25 |
 | [SDK の契約テスト](#sdk-の契約テスト) | 公式 SDK の契約 | 26 |
@@ -154,7 +154,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `os_clock` | clock_fault | The first clock request of the test sets the clock of the operating system, as the server reads it, to a time, and stops it there. Then it moves only when a clock request sets it to a time or advances it |
 | `stall` | disk_fault | Each sync on the disk blocks while the fault is on, as on a disk that stalls |
 | `startup_stall` | disk_fault | The server waits before it opens the storage, as a long replay of the WAL would |
-| `reclaim_hold` | disk_fault | The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait |
+| `reclaim_hold` | disk_fault | The compaction of the deleted key ranges of the KV Store waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait |
 | `batch_hold` | disk_fault | One batch waits after its reads and before the check of its conflicts, as a batch whose reads are slow would. The other batches do not wait |
 | `batch_hold_all` | disk_fault | Each batch waits after its reads and before the check of its conflicts, as batches whose reads are slow would |
 | `serve_twice` | defect | The server begins to serve a second time after it began to serve |
@@ -171,8 +171,8 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `snapshot_misses_last_commit` | defect | A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit |
 | `null_in_not_null_column` | defect | A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION` |
 | `wal_segment_started` | scene | The WAL starts a new segment, because the last segment reached the segment size |
-| `stream_segment_started` | scene | The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment |
-| `memtable_flushed` | scene | The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs |
+| `stream_segment_started` | scene | The Stream Store starts a new segment of a stream, because the next event does not fit in the last segment |
+| `memtable_flushed` | scene | The KV Store flushes a memtable that became full, while no flush that the State Machine asked for runs |
 | `checkpoint_written` | scene | The State Machine makes a checkpoint file durable |
 | `batch_serialized` | scene | The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short |
 | `batch_retried` | scene | The leader runs a batch again at the same time as the other batches, because its run before conflicted |
@@ -253,7 +253,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * 定義ファイルの中身についての規則には、「テスト」の印に、適合テストの代わりに `tools/defgen` のテストを挙げてよい。例は、イベントのフィールドの名前の付け方である。
   * 理由：この規則が縛るのは、定義ファイルであり、サーバーの振る舞いではない。`tools/defgen` は、この規則を破る定義ファイルから、生成しない。
 * 公開している入り口から確かめられない規則には、「テスト」の印に、適合テストの代わりに、プロセスの中のテストを挙げてよい。例は、[境界のテスト](#境界のテスト)と、符号化のテストである。
-  * 理由：Log Layer の約束や、ディスク上の符号化は、公開している入り口からは観測できない。それでも規則であり、テストで確かめる必要がある。
+  * 理由：Journal の約束や、ディスク上の符号化は、公開している入り口からは観測できない。それでも規則であり、テストで確かめる必要がある。
 * 1 つの項目が、複数の Milestone の規則を持つ場合は、その規則を最初に作る Milestone で「テスト」の印を付ける。その項目の、後の Milestone の部分を作る Milestone では、印にテストを足す。
   * 理由：項目は、段落、箇条書きの項目、表の行を、機械的に取り出したものであり、規則ごとには分かれない。「後の Milestone」の印にすると、今の Milestone の規則のテストを、完了の判定が求めなくなる。
 * 印を付けるのは、判断である。印は台帳に残し、変更のたびにレビューする。
@@ -304,18 +304,18 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 
 ### 境界のテスト
 
-境界のテストは、Log Layer と State Machine の間の境界（[レイヤ分離と「決定論的ステートマシン」境界](design/architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）に対するテストである。
+境界のテストは、Journal と State Machine の間の境界（[責務と、その境界](design/architecture.ja.md#責務とその境界)）に対するテストである。
 
-* 確かめるのは、その節が Log Layer に求めることである。
+* 確かめるのは、その節が Journal に求めることである。
 * プロセスの中で、境界に対して実行する。公開している入り口は、使わない。
-* 同じテストを、すべての Log Layer に流す。Raft の Log Layer が、このテストをそのまま通ることを、差し替えられることの確認とする。
+* 同じテストを、すべての Journal に流す。Raft の Journal が、このテストをそのまま通ることを、差し替えられることの確認とする。
 
 ### 検証ハーネス
 
 検証ハーネスは、並行の負荷を流しながら障害を注入し、[不変条件](design/architecture.ja.md#不変条件)を照合する。照合する不変条件と、回す負荷の全体は、その節にある。ここでは、注入する障害、照合の方法、合格の基準を定める。
 
 * 負荷は、公開している入り口だけを使う。
-  * 例外：[Milestone 2](#milestone-2log-layer-と-state-machine) では、負荷を、プロセスの中で、境界に対して流す。理由：Milestone 2 には、書き込む公開の入り口がないためである。
+  * 例外：[Milestone 2](#milestone-2journal-と-state-machine) では、負荷を、プロセスの中で、境界に対して流す。理由：Milestone 2 には、書き込む公開の入り口がないためである。
   * Milestone 2 の停止の照合では、テストのバイナリが、自分を子のプロセスとして起動し、その中で負荷を流す。子のプロセスは、サーバーと同じ止め方をする（[プロセスを止める場合](design/errors-and-logs.ja.md#プロセスを止める場合)）。検証ハーネスは、その終了コードと、`stdout` のログを照合する。
 * 負荷と、障害を注入する予定は、種（seed）から決める。
 * 操作と応答の履歴を記録する。結果が分からないまま終わった操作も、記録する。
@@ -417,7 +417,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 | --- | --- | --- |
 | 準備 | [0：準備](#milestone-0準備) | [API](design/api.ja.md) |
 | 1：核 | [1：サーバーの骨組み](#milestone-1サーバーの骨組み) | [運用](design/operations.ja.md)、[エラーとログ](design/errors-and-logs.ja.md) |
-| | [2：Log Layer と State Machine](#milestone-2log-layer-と-state-machine) | [内部アーキテクチャ](design/architecture.ja.md) |
+| | [2：Journal と State Machine](#milestone-2journal-と-state-machine) | [内部アーキテクチャ](design/architecture.ja.md) |
 | | [3：一括トランザクション](#milestone-3一括トランザクション) | [トランザクション](design/transactions.ja.md) |
 | | [4：ストレージエンジン](#milestone-4ストレージエンジン) | [内部アーキテクチャ](design/architecture.ja.md)、[ストレージエンジン](design/storage-engine.ja.md) |
 | | [5：テナント](#milestone-5テナント) | [テナント](design/tenants.ja.md) |
@@ -501,15 +501,15 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 * 出力の照合を、この Milestone から、すべてのテストの出力にかける。
 * 規模の検査：リクエストの数を増やしても、`info` 以上のログの行の数が増えない（[量](design/errors-and-logs.ja.md#量)）。
 
-### Milestone 2：Log Layer と State Machine
+### Milestone 2：Journal と State Machine
 
 規範のアーキテクチャを、SQL なしで通す。この Milestone の検証は、プロセスの中で、境界に対して行う。公開している入り口は、足さない。
 
 **作るもの**
 
-* 3 つの層と、その境界（[レイヤ分離と「決定論的ステートマシン」境界](design/architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)）。
-* Log Layer。単一ノード構成のものと、`--in-memory` で使うものを作る。
-* State Machine。確定エントリを `LSN` の順に適用し、Table / State 層と Stream 層の 2 系統へ反映する。
+* 4 つの責務と、その境界（[責務と、その境界](design/architecture.ja.md#責務とその境界)）。
+* Journal。単一ノード構成のものと、`--in-memory` で使うものを作る。
+* State Machine。確定エントリを `LSN` の順に適用し、KV Store と Stream Store の 2 系統へ反映する。
 * 単一の `LSN` の時点のスナップショット（[バックアップ・復旧・スナップショット統一](design/architecture.ja.md#バックアップ復旧スナップショット統一)）。復旧は、スナップショットと WAL から行う。
 * 戻らないリーダーの時刻（[トランザクションの時刻](design/transactions.ja.md#トランザクションの時刻)）。
 * プロセスを止める場合（[プロセスを止める場合](design/errors-and-logs.ja.md#プロセスを止める場合)、[ディスクの空きと書き込みの失敗](design/operations.ja.md#ディスクの空きと書き込みの失敗)）。
@@ -524,7 +524,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 **完了の条件**
 
-* 境界のテストが、2 つの Log Layer の両方で通る。
+* 境界のテストが、2 つの Journal の両方で通る。
 * 止める点の総当たりで、TX-1 と TX-2 を、エントリの単位で照合する。1 つのエントリが持つテーブルの差分とイベントは、どの点で止めても、両方あるか、両方ないかである。
 * 書き込みの失敗と、破損の注入で、停止の照合が通る（EL-3）。破損として扱わない場合（[止まり続けるときの復旧](design/errors-and-logs.ja.md#止まり続けるときの復旧)）も、確かめる。
 * 再生の照合が通る。
@@ -543,7 +543,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
   * 文：列と主キーだけの `CREATE TABLE`、`DROP TABLE`、`INSERT ... VALUES`、`SELECT`（`WHERE`、`ORDER BY`、`LIMIT`）、`UPDATE`、`DELETE`（[字句規則](design/sql.ja.md#字句規則)、[`CREATE TABLE`](design/tables.ja.md#create-table)、[主キー](design/tables.ja.md#主キー)、[制約](design/tables.ja.md#制約)、[実行規則](design/sql.ja.md#実行規則)、[行の順序](design/sql.ja.md#行の順序)、[索引の選び方](design/sql.ja.md#索引の選び方)）。
   * 型：`INT64`、`STRING`、`BOOL` と、それぞれの `Nullable`（[`NULL`](design/types.ja.md#null)、[暗黙の型変換の禁止](design/types.ja.md#暗黙の型変換の禁止)、[定数リテラルの型](design/types.ja.md#定数リテラルの型)、[整数と浮動小数点](design/types.ja.md#整数と浮動小数点int64uint64float64)、[文字列とバイト列](design/types.ja.md#文字列とバイト列stringbytes)）。
   * 式：列、リテラル、パラメータ、比較、`AND`、`OR`、`NOT`、整数の `+` と `-`（[算術・比較・論理](design/expressions.ja.md#算術比較論理)、[優先順位](design/expressions.ja.md#優先順位)）。
-* Table / State 層のキーの種類の定義ファイルと、種類が重ならないことの検査（[Table / State 層の符号化](design/architecture.ja.md#table--state-層の符号化)）。
+* KV Store のキーの種類の定義ファイルと、種類が重ならないことの検査（[KV Store の符号化](design/architecture.ja.md#kv-store-の符号化)）。
 * スナップショットからの読み取り、書き込みの溜め込み、コミットの検証（[トランザクション](design/transactions.ja.md)、[競合の条件](design/transactions.ja.md#競合の条件)、[スナップショットと範囲の削除](design/architecture.ja.md#スナップショットと範囲の削除)）。
 * 一括トランザクションのやり直しと、直列の実行への切り替え（[一括トランザクションのやり直し](design/transactions.ja.md#一括トランザクションのやり直し)）。
 * 読み取りの一貫性と、一括トランザクションの結果（[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)、[一括トランザクションの結果](design/transactions.ja.md#一括トランザクションの結果)）。
@@ -556,7 +556,7 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 **後に回すもの**
 
-* `NOW()` と、トランザクションの時刻の規則の確認（[Milestone 8](#milestone-8式と関数)）。時刻の仕組みは、[Milestone 2](#milestone-2log-layer-と-state-machine) で作ってある。
+* `NOW()` と、トランザクションの時刻の規則の確認（[Milestone 8](#milestone-8式と関数)）。時刻の仕組みは、[Milestone 2](#milestone-2journal-と-state-machine) で作ってある。
 
 **完了の条件**
 
@@ -568,15 +568,15 @@ SDK の契約テストは、[公式 SDK の契約](design/sdk.ja.md)を確かめ
 
 ### Milestone 4：ストレージエンジン
 
-Table / State 層のストレージエンジンを、自作のものに替える。設計の節を先に書き、メンテナーの承認を得てから、コードを書く。これ以後の機能は、自作のストレージエンジンの上で作る。
+KV Store のストレージエンジンを、自作のものに替える。設計の節を先に書き、メンテナーの承認を得てから、コードを書く。これ以後の機能は、自作のストレージエンジンの上で作る。
 
 **作るもの**
 
-* Table / State 層のストレージエンジンの設計の節。規範の節として、設計書に足す。ディスク上のフォーマットとその版、クラッシュの後の一貫性と `fsync` の順、失敗の扱い、バックグラウンドの仕事の方針とその上限、上限、監視指標を定める。2 つか 3 つの設計を、文書の上で比べてから選ぶ。選んだ理由を、節に書く。節は、[ストレージエンジン](design/storage-engine.ja.md)である。
+* KV Store のストレージエンジンの設計の節。規範の節として、設計書に足す。ディスク上のフォーマットとその版、クラッシュの後の一貫性と `fsync` の順、失敗の扱い、バックグラウンドの仕事の方針とその上限、上限、監視指標を定める。2 つか 3 つの設計を、文書の上で比べてから選ぶ。選んだ理由を、節に書く。節は、[ストレージエンジン](design/storage-engine.ja.md)である。
 * 設計の節に従うストレージエンジン。`KVStore` の契約を満たす。範囲の削除と、ストレージのスナップショットの規則を守る（[スナップショットと範囲の削除](design/architecture.ja.md#スナップショットと範囲の削除)）。最初の失敗で止まる（[プロセスを止める場合](design/errors-and-logs.ja.md#プロセスを止める場合)、[ディスクの空きと書き込みの失敗](design/operations.ja.md#ディスクの空きと書き込みの失敗)）。
 * データディレクトリについての、消したデータが残る時間の上限（[消したデータが残る時間](design/operations.ja.md#消したデータが残る時間)）。消したデータを、残るデータと一緒に持つファイルの書き直しを含む。
 * ストレージエンジンの上限と、監視指標。設計の節が定める。
-* Table / State 層を使うすべての呼び出し元の、自作のストレージエンジンへの切り替えと、Pebble の削除。まとめて 1 度に行う。2 つのストレージエンジンを並べて保たず、選ぶ設定も作らない。
+* KV Store を使うすべての呼び出し元の、自作のストレージエンジンへの切り替えと、Pebble の削除。まとめて 1 度に行う。2 つのストレージエンジンを並べて保たず、選ぶ設定も作らない。
 * 切り替えが置き換える、他の設計書と契約の記述。切り替えのコードと同じ変更で、書き換える。
   * 上限と名前の規則の「大きさと時間の上限」の、コンパクションを待つ、消した範囲の行と注記。自作のストレージエンジンには、待つ範囲がない。
   * [ディスクの空きと書き込みの失敗](design/operations.ja.md#ディスクの空きと書き込みの失敗)の、ディレクトリの中の名前の変更の順を残すファイルシステムの条件。自作のストレージエンジンは、この条件を要らない。
@@ -601,7 +601,7 @@ Table / State 層のストレージエンジンを、自作のものに替える
 * 設計の節が、設計書にある。メンテナーが承認している。
 * リポジトリのどの Go のモジュールも、Pebble に依存しない。
 * `internal/storage/kv` の契約テストが、自作のストレージエンジンに対して通る。
-* 止める点の総当たりを、ストレージエンジンのすべての書き込みと `fsync` の境目で行う。どの点で止めても、Table / State 層は、最後のフラッシュまでのバッチをすべて持ち、バッチの一部だけを持つことはない。
+* 止める点の総当たりを、ストレージエンジンのすべての書き込みと `fsync` の境目で行う。どの点で止めても、KV Store は、最後のフラッシュまでのバッチをすべて持ち、バッチの一部だけを持つことはない。
 * 書き込みの失敗、読み取りの I/O エラー、破損の注入で、停止の照合が通る（EL-3）。失敗の後に、ストレージエンジンの goroutine が、CPU を使い続けない。
 * 設計の節が定めるストレージエンジンの不変条件を、検証ハーネスで照合する。不変条件ごとに、それを破る欠陥を 1 つ、テスト専用のビルドに仕込む。検証ハーネスが違反を報告することを確かめる。
 * ストレージエンジンが、ディスクのバイト列を読む復号は、すべてファズテストの対象である。
@@ -1056,13 +1056,13 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 ## 段階 8：高可用性
 
-Log Layer を、Raft に差し替える。エンジンの本体は、変えない。
+Journal を、Raft に差し替える。エンジンの本体は、変えない。
 
 ### Milestone 27：Raft による複製
 
 **作るもの**
 
-* 高可用性構成の Log Layer（[レイヤ分離と「決定論的ステートマシン」境界](design/architecture.ja.md#レイヤ分離と決定論的ステートマシン境界)、[バックアップ・復旧・スナップショット統一](design/architecture.ja.md#バックアップ復旧スナップショット統一)）。
+* 高可用性構成の Journal（[責務と、その境界](design/architecture.ja.md#責務とその境界)、[バックアップ・復旧・スナップショット統一](design/architecture.ja.md#バックアップ復旧スナップショット統一)）。
 * 耐えられる障害（[耐えられる障害](design/high-availability.ja.md#耐えられる障害)）。
 * 起動と、ノードの間の通信（[起動と通信](design/high-availability.ja.md#起動と通信)）。
 * クライアントからの接続と、リーダーの交代（[クライアントからの接続](design/high-availability.ja.md#クライアントからの接続)、[リーダーが替わるとき](design/high-availability.ja.md#リーダーが替わるとき)）。
@@ -1074,7 +1074,7 @@ Log Layer を、Raft に差し替える。エンジンの本体は、変えな�
 
 **完了の条件**
 
-* 境界のテストが、高可用性構成の Log Layer で、そのまま通る。
+* 境界のテストが、高可用性構成の Journal で、そのまま通る。
 * 適合テストが、高可用性構成で通る。時刻に依存する筋書きは、時計の注入で流す。
 * 検証ハーネスに、ノードの停止と、ネットワークの分断を加える。これまでのすべての不変条件を、高可用性構成で照合する。OP-3 の照合を始める。
 * 成功を返したコミットが、過半数のノードに残っている。成功を返した直後に、残りのノードを止めて確かめる。

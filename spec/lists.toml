@@ -2892,7 +2892,7 @@ milestone = 3
 
 [[item]]
 kind = 'limit'
-name = 'コミットした書き込みの履歴'
+name = 'conflict history'
 milestone = 3
 
 [[item]]

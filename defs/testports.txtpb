@@ -39,7 +39,7 @@ names {
 names {
   name: "reclaim_hold"
   port: PORT_DISK_FAULT
-  description: "The compaction of the deleted key ranges of the Table / State layer waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"
+  description: "The compaction of the deleted key ranges of the KV Store waits after it compacted every range that waited, as a compaction on a slow disk would. Reads and writes do not wait"
 }
 names {
   name: "batch_hold"
@@ -124,12 +124,12 @@ names {
 names {
   name: "stream_segment_started"
   port: PORT_SCENE
-  description: "The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment"
+  description: "The Stream Store starts a new segment of a stream, because the next event does not fit in the last segment"
 }
 names {
   name: "memtable_flushed"
   port: PORT_SCENE
-  description: "The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs"
+  description: "The KV Store flushes a memtable that became full, while no flush that the State Machine asked for runs"
 }
 names {
   name: "checkpoint_written"
