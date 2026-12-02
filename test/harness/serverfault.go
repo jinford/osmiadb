@@ -383,6 +383,18 @@ func (l *serverLives) life(ctx context.Context, i int, life serverLife) (_ Stop,
 		}
 	case life.want == "":
 		loadErr = sendAll(ctx, p.addr, EntryHTTPJSON, i, l.driver(), l.plan.finalReads(), l.rec)
+	default:
+		// The server served, and the fault of the life has not stopped it.
+		// A start reads no data file of the storage engine when the key that
+		// it reads is in a memtable, because the start applied its entry
+		// from the WAL again. The reads of every table read the data files.
+		// The life waits for the stop, so that SIGTERM does not begin a stop
+		// before the fault lands. A server that does not stop then gets
+		// SIGTERM, and the stop check reports it.
+		err := sendAll(ctx, p.addr, EntryHTTPJSON, i, l.driver(), l.plan.finalReads(), l.rec)
+		if !p.waitExit(stopWait) {
+			loadErr = err
+		}
 	}
 	stop, err := endServer(p, l.dir, i, syscall.SIGTERM)
 	if err = errors.Join(loadErr, err); err != nil {

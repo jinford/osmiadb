@@ -81,6 +81,30 @@ func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
 	}
 }
 
+// TestStopCheckOnAReadOfADataFileAfterTheStart fails the first read of a
+// data file of the storage engine after the reads of the start. The first
+// life writes data files with the small thresholds. The second life has the
+// thresholds of the build, with which no step of the storage engine reads a
+// data file. Its start reads the data files five times, for the key of the
+// ID counter, and serves. The reads of every table then read the data files,
+// and the server stops by itself before SIGTERM.
+func TestStopCheckOnAReadOfADataFileAfterTheStart(t *testing.T) {
+	const corrupted = "data_corrupted"
+	lives := []serverLife{
+		{load: true, small: true},
+		{disk: []DiskFault{{Op: DiskRead, File: ".data", After: 5, Errno: syscall.EIO}}, want: corrupted},
+		{},
+	}
+	res := runServerFaultLives(t, serverRun{seed: 5, lives: lives})
+	if res.Stop.Want != corrupted || !res.Stop.Stopped {
+		t.Fatalf("the run kept the stop %+v, want a stop with %s", res.Stop, corrupted)
+	}
+	if !slices.ContainsFunc(res.Stop.Lines, func(l LogLine) bool { return l.Event == "server_started" }) {
+		t.Fatalf("the server stopped before it served, with the lines %+v; the fault must land after the start", res.Stop.Lines)
+	}
+	wantServerRecovered(t, res)
+}
+
 // TestStopCheckReportsAServerThatDoesNotStopAfterAFailedSync runs a server
 // with a defect of the WAL that ignores a failed sync of a frame. The fault
 // lands, the server does not stop, and the harness ends it with SIGKILL. The
