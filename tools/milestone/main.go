@@ -203,6 +203,8 @@ var slowTests = []slowTest{
 	{harnessPackage, "TestCompletionRun", "it is the completion run of the verification harness"},
 	{harnessPackage, "TestRunFaultsReportsAnIgnoredFailedFsync", "it runs 40 write failures, each with child processes, because less than a quarter of them meet the defect"},
 	{harnessPackage, "TestRunFaultsReportsASnapshotThatMissesTheLastCommit", "it runs 140 clock jumps, each on a server process, because about one run in four meets the defect"},
+	{harnessPackage, "TestRunFaultsReportsAReadThatSkipsChecksums", "it runs 480 corruptions, because one in eight changes a data file of the storage engine, and about one of those in five lands in a block that a Query returns"},
+	{harnessPackage, "TestRunFaultsReportsADiskThatKeepsNoFailure", "it runs 48 write failures, each with child processes or a server process, because three in eight fail a write of the storage engine on a server"},
 	{conformancePackage, "TestOutputCheckOfEveryTest", "it waits for every other conformance test to end, and then checks their output"},
 	{conformancePackage, "TestRunnerMatrixNames", "its scenarios run in parallel subtests, which wait for a place among the other parallel conformance tests"},
 	{conformancePackage, "TestTheWritesOfATransactionHaveALimit", "it commits batches whose writes have 64 MiB, on each entry point and configuration"},
