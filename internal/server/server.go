@@ -34,6 +34,9 @@ type Deps struct {
 	// Disk is the disk that holds the data directory. nil is the disk of
 	// the operating system.
 	Disk vfs.FS
+	// MemoryBudget is the memory that the process gives the KV Store of the
+	// node, in bytes. 0 means no budget.
+	MemoryBudget int64
 }
 
 // StartupError reports that the server did not start.
@@ -121,7 +124,7 @@ func Run(ctx context.Context, d Deps) error {
 func openNode(ctx context.Context, d Deps, fsys vfs.FS, reg *metrics.Registry) (*node.Node, error) {
 	n, err := node.Open(node.Options{
 		FS: fsys, Dir: d.Config.DataDir, InMemory: d.Config.InMemory,
-		Clock: d.Clock, Metrics: reg, Stop: d.Halt.Stop,
+		Clock: d.Clock, Metrics: reg, Stop: d.Halt.Stop, MemoryBudget: d.MemoryBudget,
 	})
 	if err != nil {
 		if halt.Fatal(err) {

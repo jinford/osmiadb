@@ -19,7 +19,7 @@ var noTime time.Time
 // base size of 100 bytes and a multiplier of 10, so that the targets are
 // easy to read.
 func nextFixed() base.Fixed {
-	f := base.LoadFixed(base.NoMemoryLimit)
+	f := base.LoadFixed(0)
 	f.BaseSize = 100
 	f.LevelMultiplier = 10
 	f.Level0RunsMax = 4

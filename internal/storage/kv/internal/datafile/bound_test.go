@@ -68,7 +68,7 @@ func longPrefixCases() []longPrefixCase {
 // releaseOptions are the options of a writer with the fixed values of the
 // release build.
 func releaseOptions() Options {
-	return Options{Version: FormatVersion1, Fixed: base.LoadFixed(base.NoMemoryLimit), Group: firstByte, Generation: 1}
+	return Options{Version: FormatVersion1, Fixed: base.LoadFixed(0), Group: firstByte, Generation: 1}
 }
 
 // runKeys returns runs of keys whose neighbours share prefixes of p bytes,

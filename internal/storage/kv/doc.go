@@ -137,7 +137,9 @@
 // goroutine, which ends after OnBroken returns, so that OnBroken may call
 // Close.
 //
-// The cache of blocks takes its size from the memory limit of the Go
-// runtime, as the fixed values say. Stats returns the numbers of the
+// The cache of blocks takes its size from the memory budget in the options,
+// as the fixed values say. The owner of the process decides the budget: the
+// Store reads no memory limit of the Go runtime, so that several Stores in one
+// process each keep to the budget that they get. Stats returns the numbers of the
 // metrics of the store.
 package kv

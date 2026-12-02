@@ -105,6 +105,10 @@ type Options struct {
 	// SegmentSize is the segment size of the WAL. 0 means the size of the
 	// build.
 	SegmentSize int64
+	// MemoryBudget is the memory that the owner gives the KV Store of the
+	// node, in bytes. The node passes it to the KV Store, and reads no
+	// memory limit of the process. 0 means no budget.
+	MemoryBudget int64
 }
 
 // Node is a node. Open returns it.
@@ -154,7 +158,7 @@ func Open(o Options) (*Node, error) {
 	}
 	// Stop returns the error of the stop. The goroutine of the KV Store has
 	// no caller that could get it.
-	opts := statemachine.Options{Tables: kv.Options{OnBroken: func(err error) { _ = o.Stop(context.Background(), err) }, Clock: o.Clock}}
+	opts := statemachine.Options{Tables: kv.Options{OnBroken: func(err error) { _ = o.Stop(context.Background(), err) }, Clock: o.Clock, MemoryBudget: o.MemoryBudget}}
 	if o.InMemory {
 		m, err := statemachine.Open(vfs.NewMem(), StateDir, opts)
 		if err != nil {

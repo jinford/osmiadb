@@ -52,12 +52,23 @@ linters:
         # internal/logentry.
         - pattern: ^uuid\.New.*$
           msg: the state machine generates no UUID; the leader generates it
+        # The exclusions below keep this rule only in the packages of the
+        # responsibilities and in the node, which can run several times in
+        # one process. The owner of the process decides the memory limit, and
+        # passes the budget down in the options.
+        - pattern: ^debug\.SetMemoryLimit$
+          pkg: ^runtime/debug$
+          msg: the memory limit is a state of the whole process; take the memory budget from the options
   exclusions:
     rules:
       - path-except: internal/(statemachine|logentry)/
         linters:
           - forbidigo
         text: uuid\.New
+      - path-except: internal/(node|engine|sql|loglayer|statemachine|storage)/
+        linters:
+          - forbidigo
+        text: the memory limit is a state of the whole process
       # The clock of the operating system is the one place that reads it.
       - path: internal/clock/clock\.go
         linters:

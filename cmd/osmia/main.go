@@ -45,14 +45,17 @@ func run() serverexitcodes.Item {
 		return startupFailed(ctx, logging.New(logOutput, slog.LevelInfo), err)
 	}
 	logger := logging.New(logOutput, cfg.LogLevel)
-	if _, err := memlimit.Set(os.LookupEnv, os.DirFS("/")); err != nil {
+	// The process decides the memory limit once. The KV Store of the one
+	// node gets all of it as its budget.
+	limit, err := memlimit.Set(os.LookupEnv, os.DirFS("/"))
+	if err != nil {
 		return startupFailed(ctx, logger, fmt.Errorf("derive the memory limit: %w", err))
 	}
 	// A failed write of a log line does not change the exit code. The server
 	// keeps running when it cannot write a log line, and the logger records
 	// the failure.
 	halter := halt.New(logger, os.Exit)
-	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter})
+	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter, MemoryBudget: limit})
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
 	} else if err != nil {
