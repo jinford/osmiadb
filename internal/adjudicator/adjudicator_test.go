@@ -1,0 +1,220 @@
+package adjudicator
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"testing/synctest"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/logentry"
+)
+
+// errClosed is the error of the journal of the tests after it closed.
+var errClosed = errors.New("the journal is closed")
+
+// wantReason fails the test when err is not a *dberr.Error with the reason
+// want.
+func wantReason(t *testing.T, what string, err error, want reasons.Error) {
+	t.Helper()
+	e, ok := errors.AsType[*dberr.Error](err)
+	if !ok || e.Reason() != want {
+		t.Fatalf("%s: got %v, want the error %s", what, err, want.Reason())
+	}
+}
+
+// A request whose entry the Journal does not take gets an error and no
+// answer, and leaves no entry in the history.
+func TestARequestThatTheJournalDoesNotTakeMakesNoEntry(t *testing.T) {
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Closed: errClosed, Clock: fixedClock{}})
+	j.appendErr = errClosed
+	_, err := a.Commit(t.Context(), write(0, "a"))
+	wantReason(t, "a commit on a closed journal", err, reasons.LeaderUnavailable)
+
+	j.appendErr = errors.New("the disk failed")
+	_, err = a.Commit(t.Context(), write(0, "a"))
+	if err == nil || !errors.Is(err, j.appendErr) {
+		t.Fatalf("a commit that the journal failed got %v, want the error of the journal", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	j.appendErr = nil
+	if _, err := a.Commit(ctx, write(0, "a")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a commit whose context ended got %v, want the end of the context", err)
+	}
+
+	if _, err := a.Commit(t.Context(), Request{Snapshot: 0, Mutations: puts("a"), Marks: []Mark{{Key: []byte("k")}}}); err == nil {
+		t.Fatal("a request with a mark of no value got no error")
+	}
+	if n := j.count(); n != 0 {
+		t.Fatalf("the journal took %d entries, want none", n)
+	}
+	if ans := commit(t, a, Request{Snapshot: 0, Reads: points("a")}); ans.Kind != Committed {
+		t.Fatalf("a request that read a key that no entry wrote got %+v, want Committed", ans)
+	}
+}
+
+// A request whose entry the Journal took, and did not confirm, gets Unknown
+// with COMMIT_RESULT_UNKNOWN. The entry joins the history, because it can
+// still commit.
+func TestARequestThatTheJournalDoesNotConfirmIsUnknown(t *testing.T) {
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: fixedClock{}})
+	j.waitErr = errors.New("the replicas did not answer")
+	ans := commit(t, a, write(0, "a"))
+	if ans.Kind != Unknown {
+		t.Fatalf("got %+v, want Unknown", ans)
+	}
+	wantReason(t, "a commit that the journal did not confirm", ans.Err, reasons.CommitResultUnknown)
+	j.waitErr = nil
+	if ans := commit(t, a, Request{Snapshot: 0, Reads: points("a")}); ans.Kind != Aborted || ans.Reason != Conflict || ans.LSN != 1 {
+		t.Fatalf("a reader of the key of the unknown entry got %+v, want an abort that reads from LSN 1", ans)
+	}
+	if ctxs := a.StopWaiting(); len(ctxs) != 0 {
+		t.Fatalf("StopWaiting returned %d contexts after the commits ended, want none", len(ctxs))
+	}
+}
+
+// StopWaiting ends the wait of a commit for the Journal, and returns its
+// context. It also returns the context of a commit that the Adjudicator
+// answered Committed, until its caller calls Release.
+func TestStopWaitingEndsTheWaitsForTheJournal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		j := newJournal(0)
+		a := Start(Config{Journal: j, Clock: fixedClock{}})
+		committedCtx := context.WithValue(t.Context(), struct{}{}, "committed")
+		done, err := a.Commit(committedCtx, write(0, "a"))
+		if err != nil || done.Kind != Committed {
+			t.Fatalf("Commit: %+v, %v", done, err)
+		}
+
+		j.block = true
+		waitingCtx := context.WithValue(t.Context(), struct{}{}, "waiting")
+		answers := make(chan Answer, 1)
+		go func() {
+			ans, _ := a.Commit(waitingCtx, write(1, "b"))
+			answers <- ans
+		}()
+		synctest.Wait()
+		select {
+		case <-a.Stopped():
+			t.Fatal("Stopped closed before StopWaiting")
+		default:
+		}
+		ctxs := a.StopWaiting()
+		if len(ctxs) != 2 || !slices.Contains(ctxs, committedCtx) || !slices.Contains(ctxs, waitingCtx) {
+			t.Fatalf("StopWaiting returned %d contexts, want the contexts of the two commits", len(ctxs))
+		}
+		ans := <-answers
+		if ans.Kind != Unknown {
+			t.Fatalf("the waiting commit got %+v, want Unknown", ans)
+		}
+		wantReason(t, "a commit whose wait ended", ans.Err, reasons.CommitResultUnknown)
+		<-a.Stopped()
+
+		a.Release(done.LSN)
+		if ctxs := a.StopWaiting(); len(ctxs) != 0 {
+			t.Fatalf("StopWaiting returned %d contexts after the release, want none", len(ctxs))
+		}
+		// A commit after StopWaiting does not wait for the Journal.
+		if ans := commit(t, a, write(2, "c")); ans.Kind != Unknown {
+			t.Fatalf("a commit after StopWaiting got %+v, want Unknown", ans)
+		}
+	})
+}
+
+// While a run alone lasts, a commit waits. The request of the run alone reads
+// the last entry, so it does not conflict.
+func TestARunAloneDecidesNoOtherRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		j := newJournal(4)
+		a := Start(Config{Journal: j, Clock: fixedClock{}, Floor: 4})
+		commit(t, a, write(4, "a"))
+		alone, err := a.Alone(t.Context())
+		if err != nil {
+			t.Fatalf("Alone: %v", err)
+		}
+		if alone.LSN() != 5 {
+			t.Fatalf("the run alone reads LSN %d, want 5", alone.LSN())
+		}
+		answers := make(chan Answer, 1)
+		go func() {
+			ans, _ := a.Commit(t.Context(), write(5, "a"))
+			if ans.Kind == Committed {
+				a.Release(ans.LSN)
+			}
+			answers <- ans
+		}()
+		synctest.Wait()
+		if len(answers) != 0 {
+			t.Fatal("a commit ran during the run alone")
+		}
+		ans, err := alone.Commit(t.Context(), Request{Snapshot: alone.LSN(), Reads: points("a"), Writes: points("a"), Mutations: puts("a"), Catalog: alone.LSN()})
+		if err != nil || ans.Kind != Committed || ans.LSN != 6 {
+			t.Fatalf("the commit of the run alone got %+v, %v, want Committed at LSN 6", ans, err)
+		}
+		a.Release(ans.LSN)
+		alone.End()
+		if ans := <-answers; ans.Kind != Committed || ans.LSN != 7 {
+			t.Fatalf("the commit after the run alone got %+v, want Committed at LSN 7", ans)
+		}
+	})
+}
+
+// A request whose mutations were built with an older catalog than the last
+// entry that changed it gets BuildAgain. The same mutations built with the
+// catalog of the answer commit.
+func TestARequestBuiltWithAnOlderCatalogIsBuiltAgain(t *testing.T) {
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: fixedClock{}})
+	ddl := write(0, "catalog")
+	ddl.ChangesCatalog = true
+	if ans := commit(t, a, ddl); ans.Kind != Committed || ans.LSN != 1 {
+		t.Fatalf("the change of the catalog got %+v, want Committed at LSN 1", ans)
+	}
+	req := write(0, "row")
+	ans := commit(t, a, req)
+	if ans.Kind != BuildAgain || ans.Catalog != 1 {
+		t.Fatalf("a request built with the catalog at LSN 0 got %+v, want BuildAgain with the catalog at LSN 1", ans)
+	}
+	req.Catalog = ans.Catalog
+	if ans := commit(t, a, req); ans.Kind != Committed || ans.LSN != 2 {
+		t.Fatalf("the request built again got %+v, want Committed at LSN 2", ans)
+	}
+	// A request that conflicts aborts before the check of its catalog.
+	req = write(0, "row")
+	req.Reads = points("catalog")
+	if ans := commit(t, a, req); ans.Kind != Aborted || ans.Reason != Conflict {
+		t.Fatalf("a request that read the catalog got %+v, want a conflict", ans)
+	}
+}
+
+// The mark of the highest object ID holds the highest ID that the
+// Adjudicator gave when it appended the entry, also an ID that another
+// transaction took after this one.
+func TestAMarkHoldsTheHighestObjectIDAtTheAppend(t *testing.T) {
+	j := newJournal(0)
+	a := Start(Config{Journal: j, Clock: fixedClock{}, ObjectIDs: 1})
+	for want := uint64(2); want <= 3; want++ {
+		if id, err := a.NewObjectID(); err != nil || id != want {
+			t.Fatalf("NewObjectID: %d, %v, want %d", id, err, want)
+		}
+	}
+	req := Request{Mutations: puts("t"), Marks: []Mark{{Key: []byte("counter"), Prefix: []byte{8}, Value: HighestObjectID}}}
+	ans := commit(t, a, req)
+	want := []logentry.Mutation{logentry.TablePut{Key: []byte("t"), Value: []byte("t")}, logentry.TablePut{Key: []byte("counter"), Value: []byte{8, 3}}}
+	if got := j.entry(t, ans.LSN).Mutations; len(got) != 2 || !slices.EqualFunc(got, want, func(a, b logentry.Mutation) bool {
+		pa, pb := a.(logentry.TablePut), b.(logentry.TablePut)
+		return string(pa.Key) == string(pb.Key) && string(pa.Value) == string(pb.Value)
+	}) {
+		t.Fatalf("the entry has %v, want %v", got, want)
+	}
+	a.ids.highest = ^uint64(0)
+	if _, err := a.NewObjectID(); err == nil {
+		t.Fatal("NewObjectID gave an ID after the last one")
+	}
+}
