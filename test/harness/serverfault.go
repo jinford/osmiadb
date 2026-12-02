@@ -248,7 +248,7 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 	)
 	for i, life := range run.lives {
 		if life.flip != nil {
-			c, err := flipFrame(filepath.Join(l.dataDir, serverWALDir), frames, *life.flip)
+			c, err := flipServerFrame(filepath.Join(l.dataDir, serverWALDir), frames, *life.flip)
 			if err != nil {
 				return 0, fmt.Errorf("change a bit of a committed WAL frame before life %d: %w", i, err)
 			}
@@ -413,6 +413,31 @@ func (l *serverLives) life(ctx context.Context, i int, life serverLife) (_ Stop,
 	}
 	l.scenes.Add(counted)
 	return stop, trace, jumps, nil
+}
+
+// flipServerFrame changes one bit of a frame in frames, as flipFrame does.
+// frames are the frames that a life of a server wrote, and SIGKILL from the
+// harness ended that life. The process writes the line of a write to the
+// trace after the write returns, so the kill can leave one frame in the
+// segment that frames do not have. The WAL did not sync that frame, so a
+// crash can lose it, and no operation has an outcome that needs it.
+// flipServerFrame cuts it first, so that the last frame of frames is the last
+// frame of its segment.
+func flipServerFrame(dir string, frames []frameWrite, f Flip) (bitChange, error) {
+	if len(frames) > 0 {
+		last := frames[len(frames)-1]
+		path := filepath.Join(dir, last.File)
+		info, err := os.Stat(path)
+		if err != nil {
+			return bitChange{}, err
+		}
+		if end := last.Off + last.Len; info.Size() > end {
+			if err := os.Truncate(path, end); err != nil {
+				return bitChange{}, fmt.Errorf("cut the frame of %s that the trace does not have: %w", last.File, err)
+			}
+		}
+	}
+	return flipFrame(dir, frames, f)
 }
 
 // faultShortBatchLimit is the clock fault of the test-only build that makes
