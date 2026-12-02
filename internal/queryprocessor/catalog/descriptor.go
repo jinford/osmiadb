@@ -6,6 +6,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // Descriptor is the definition of one object: a *Namespace or a *Table.
@@ -49,9 +50,10 @@ type ConstraintID uint32
 type KeyVersion uint32
 
 // KeyVersion1 is the first version of the encoding of the keys of the rows.
-// After the tag and the table ID, the key has the value of each column of the
-// primary key, in the order of the key, each in the encoding that
-// internal/format/keyspace gives to its kind.
+// After the tag and the table ID, the key of a row of a table with a tenant
+// column has the tenant ID of the row. Then the key has the value of each
+// column of the primary key, in the order of the key, each in the encoding
+// that internal/format/keyspace gives to its kind.
 const KeyVersion1 KeyVersion = 1
 
 // NewTableKeyVersion is the version of the encoding of the keys of the rows
@@ -75,6 +77,10 @@ type Table struct {
 	MaxColumnID     ColumnID
 	MaxIndexID      IndexID
 	MaxConstraintID ConstraintID
+	// TenantColumn is the ID of the tenant column: the column of TENANT BY.
+	// It is 0 when the table has no TENANT BY. The tenant column decides the
+	// tenant of each row, and the table never changes it.
+	TenantColumn ColumnID
 }
 
 // Column is the definition of one column of a table.
@@ -130,6 +136,10 @@ func (t *Table) SetPrimaryKey(name string, columns []ColumnID) error {
 	return nil
 }
 
+// HasTenant reports whether t has a tenant column. The keys of the rows of
+// such a table have a tenant ID.
+func (t *Table) HasTenant() bool { return t.TenantColumn != 0 }
+
 // ColumnIndex returns the position of the column id in t.Columns. found is
 // false when t has no such column.
 func (t *Table) ColumnIndex(id ColumnID) (i int, found bool) {
@@ -154,8 +164,10 @@ func (t *Table) ColumnIndexByName(name string) (i int, found bool) {
 
 // validate checks that t is a definition that a build can read and write:
 // each ID is given and unique, each name is set and unique, each type and
-// the key version are known, and the primary key has at least one column,
-// each a column of t that does not allow NULL.
+// the key version are known, the primary key has at least one column, each a
+// column of t that does not allow NULL, and the tenant column, when t has
+// one, is a column of t of a kind that a tenant column can have, which does
+// not allow NULL.
 func (t *Table) validate() error {
 	if t.ID == 0 {
 		return fmt.Errorf("the table has the object ID 0")
@@ -204,6 +216,18 @@ func (t *Table) validate() error {
 			}
 		}
 	}
+	if !t.HasTenant() {
+		return nil
+	}
+	c, found := t.ColumnIndex(t.TenantColumn)
+	switch {
+	case !found:
+		return fmt.Errorf("the table %d has the tenant column ID %d, which is no column of the table", t.ID, t.TenantColumn)
+	case !tenant.ColumnKind(t.Columns[c].Type.Kind):
+		return fmt.Errorf("the tenant column %q of the table %d has the type %s, which a tenant column does not have", t.Columns[c].Name, t.ID, t.Columns[c].Type)
+	case t.Columns[c].Type.Nullable:
+		return fmt.Errorf("the tenant column %q of the table %d allows NULL", t.Columns[c].Name, t.ID)
+	}
 	return nil
 }
 
@@ -245,6 +269,7 @@ func tableMessage(t *Table) *internalv1.TableDescriptor {
 		MaxColumnId:     uint32(t.MaxColumnID),
 		MaxIndexId:      uint32(t.MaxIndexID),
 		MaxConstraintId: uint32(t.MaxConstraintID),
+		TenantColumnId:  uint32(t.TenantColumn),
 	}
 	for i, c := range t.Columns {
 		msg.Columns[i] = &internalv1.ColumnDescriptor{
@@ -319,6 +344,7 @@ func table(id ObjectID, msg *internalv1.TableDescriptor) *Table {
 		MaxColumnID:     ColumnID(msg.GetMaxColumnId()),
 		MaxIndexID:      IndexID(msg.GetMaxIndexId()),
 		MaxConstraintID: ConstraintID(msg.GetMaxConstraintId()),
+		TenantColumn:    ColumnID(msg.GetTenantColumnId()),
 	}
 	if cols := msg.GetColumns(); len(cols) > 0 {
 		t.Columns = make([]Column, len(cols))

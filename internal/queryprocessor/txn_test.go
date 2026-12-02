@@ -24,6 +24,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
@@ -184,7 +185,7 @@ func step(sql string, params ...types.Value) Step { return Step{SQL: sql, Params
 // batch runs the steps as one batch, and fails the test on an error.
 func batch(t testing.TB, l *Processor, steps ...Step) []exec.Result {
 	t.Helper()
-	res, err := l.ExecuteTx(t.Context(), steps, nil)
+	res, err := l.ExecuteTx(t.Context(), tenant.ID{}, steps, nil)
 	if err != nil {
 		t.Fatalf("ExecuteTx: %v", err)
 	}
@@ -196,7 +197,7 @@ func batch(t testing.TB, l *Processor, steps ...Step) []exec.Result {
 func query(t *testing.T, l *Processor, sql string) exec.Result {
 	t.Helper()
 	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
-	if err := l.Query(t.Context(), sql, nil, res); err != nil {
+	if err := l.Query(t.Context(), tenant.ID{}, sql, nil, res); err != nil {
 		t.Fatalf("Query %q: %v", sql, err)
 	}
 	res.Count = uint64(len(res.Rows))
@@ -310,7 +311,7 @@ func TestAScanReadsTheWritesOfTheTransactionInTheOrderOfTheKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s, newRequest(t.Context()))
+	tx := l.newTx(s, newRequest(t.Context(), tenant.ID{}))
 	defer func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)
@@ -499,7 +500,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := e.log.CommittedLSN()
-			_, err := l.ExecuteTx(t.Context(), c.steps, nil)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, c.steps, nil)
 			wantReason(t, "ExecuteTx", err, c.want)
 			if after := e.log.CommittedLSN(); after != before {
 				t.Errorf("the batch committed the entries from LSN %d up to LSN %d, want none", before+1, after)
@@ -515,7 +516,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"EXPLAIN", "EXPLAIN SELECT * FROM t", reasons.Unimplemented},
 	} {
 		t.Run("Query of "+c.name, func(t *testing.T) {
-			err := l.Query(t.Context(), c.sql, nil, &queryRows{})
+			err := l.Query(t.Context(), tenant.ID{}, c.sql, nil, &queryRows{})
 			wantReason(t, "Query", err, c.want)
 		})
 	}
@@ -579,8 +580,8 @@ func TestADrainedLeaderRefusesBatchesAndQueries(t *testing.T) {
 	if err := l.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, err := l.ExecuteTx(t.Context(), []Step{step("SELECT * FROM t")}, nil)
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("SELECT * FROM t")}, nil)
 	wantReason(t, "ExecuteTx after Drain", err, reasons.LeaderUnavailable)
-	err = l.Query(t.Context(), "SELECT * FROM t", nil, &queryRows{})
+	err = l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, &queryRows{})
 	wantReason(t, "Query after Drain", err, reasons.LeaderUnavailable)
 }

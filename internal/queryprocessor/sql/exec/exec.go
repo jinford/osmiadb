@@ -33,6 +33,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // Txn is the transaction in which a statement runs. The statement reads and
@@ -96,12 +97,27 @@ var sendable = map[Entry][]syntax.Class{
 	EntryTransaction: {syntax.ClassQuery, syntax.ClassTableDML, syntax.ClassStreamDML, syntax.ClassDDL, syntax.ClassAuth},
 }
 
+// noTenant holds the classes of the statements that a transaction with a
+// tenant ID cannot run, with the reason. The definitions and the privileges
+// belong to no tenant.
+var noTenant = map[syntax.Class]string{
+	syntax.ClassDDL:  " changes a definition, and a definition belongs to no tenant; send it in a transaction without a tenant ID",
+	syntax.ClassAuth: " changes roles, privileges, or tokens, which belong to no tenant; send it in a transaction without a tenant ID",
+}
+
 // Check checks that the RPC e can send the statement p, with params values
-// of parameters. It returns INVALID_REQUEST when it cannot.
-func Check(p *syntax.Parsed, params int, e Entry) error {
+// of parameters, in a transaction or a query with the tenant ID tn. It
+// returns INVALID_REQUEST when it cannot.
+func Check(p *syntax.Parsed, params int, e Entry, tn tenant.ID) error {
 	kind := p.Statement.Kind()
 	if !slices.Contains(sendable[e], kind.Class()) {
 		return notSendable(kind, e)
+	}
+	if why, refused := noTenant[kind.Class()]; refused {
+		if _, ok := tn.Get(); ok {
+			//msgcheck:allow the name of the kind of the statement is a constant of the parser, such as CREATE TABLE
+			return dberr.New(reasons.InvalidRequest, kind.String()+why)
+		}
 	}
 	if params != p.Params {
 		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the statement has %d parameters, and the request sends %d values", p.Params, params))

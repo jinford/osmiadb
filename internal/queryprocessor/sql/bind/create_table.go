@@ -11,6 +11,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // defaultPrimaryKeyName is the name of a primary key that the statement does
@@ -29,15 +30,12 @@ var columnKinds = map[syntax.TypeKind]types.Kind{
 }
 
 // bindCreateTable binds CREATE TABLE [IF NOT EXISTS] <table> (<column>
-// <type>, ..., [CONSTRAINT <name>] PRIMARY KEY (<column>, ...)). It reads the
-// names of the namespace and of the table through Reads, so the transaction
-// reads that the name is not used. With IF NOT EXISTS, a name that an object
-// already has binds to Nothing, and the statement does not check its
-// definition.
+// <type>, ..., [CONSTRAINT <name>] PRIMARY KEY (<column>, ...)) [TENANT BY
+// <column>]. It reads the names of the namespace and of the table through
+// Reads, so the transaction reads that the name is not used. With IF NOT
+// EXISTS, a name that an object already has binds to Nothing, and the
+// statement does not check its definition.
 func (b *binder) bindCreateTable(s *syntax.CreateTable) (Statement, error) {
-	if s.TenantBy != nil {
-		return nil, notBuilt("this server does not run TENANT BY")
-	}
 	ns, nsName, err := namespace(s.Name.Schema, b.catalog.Reads)
 	if err != nil {
 		return nil, err
@@ -167,7 +165,34 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 	if err := t.SetPrimaryKey(pkName, ids); err != nil {
 		return nil, err
 	}
+	if s.TenantBy != nil {
+		if err := setTenantColumn(t, s.TenantBy.Name, short, full); err != nil {
+			return nil, err
+		}
+	}
 	return t, nil
+}
+
+// setTenantColumn makes the column name the tenant column of t: the column
+// of TENANT BY. The column is STRING or INT64, and does not allow NULL. The
+// column can also be a column of the primary key. short and full are the
+// name of the table without and with its namespace.
+func setTenantColumn(t *catalog.Table, name, short, full string) error {
+	pos, ok := t.ColumnIndexByName(name)
+	if !ok {
+		return notFound("column", short+"."+name)
+	}
+	col := t.Columns[pos]
+	switch {
+	case !tenant.ColumnKind(col.Type.Kind):
+		//msgcheck:allow the message holds the names of a column, a table, and a type, which the rule allows
+		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %s of TENANT BY of the table %s has the type %s; the column of TENANT BY has the type STRING or INT64", col.Name, full, col.Type))
+	case col.Type.Nullable:
+		//msgcheck:allow the names of a column and a table are allowed in an error
+		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %s of TENANT BY of the table %s allows NULL; the column of TENANT BY does not allow NULL", col.Name, full))
+	}
+	t.TenantColumn = col.ID
+	return nil
 }
 
 // columnType returns the type of a column that the statement writes as typ.

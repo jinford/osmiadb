@@ -10,6 +10,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/journal/journaltest"
 	"github.com/osmiadb/osmia/internal/journal/wal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
@@ -172,7 +173,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 		fsys.shut()
 		done := make(chan error, n)
 		commit := func(id int) {
-			_, err := l.ExecuteTx(t.Context(), []Step{step("INSERT INTO t VALUES (?)", i64(int64(id)))}, nil)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (?)", i64(int64(id)))}, nil)
 			done <- err
 		}
 		go commit(0)

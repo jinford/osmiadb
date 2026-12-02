@@ -11,9 +11,10 @@ import (
 )
 
 // bindInsert binds INSERT INTO <table> [(<column>, ...)] VALUES (...), ....
-// A column that the statement does not name gets NULL. It checks every
-// expression, so the statement fails before it writes a row when one does
-// not bind.
+// A column that the statement does not name gets NULL, but the tenant
+// column, which gets the tenant ID of the transaction when it has one. It
+// checks every expression, so the statement fails before it writes a row
+// when one does not bind.
 func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 	switch {
 	case s.Query != nil:
@@ -45,7 +46,36 @@ func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 			}
 		}
 	}
+	if targets, err = b.fillTenant(t, targets, rows); err != nil {
+		return nil, err
+	}
 	return &Insert{Table: t, Targets: targets, Rows: rows}, nil
+}
+
+// fillTenant adds the tenant column of t to targets, the columns that an
+// INSERT names, with the tenant ID of the transaction at the end of each row
+// of rows. It adds it when t has a tenant column that targets does not have,
+// and the transaction has a tenant ID. It fails with TENANT_MISMATCH when no
+// value of the column has the tenant ID of the transaction, such as "007"
+// for an INT64 column.
+func (b *binder) fillTenant(t Table, targets []int, rows [][]*Expr) ([]int, error) {
+	if _, ok := b.tenant.Get(); !ok || !t.Def.HasTenant() {
+		return targets, nil
+	}
+	pos, _ := t.Def.ColumnIndex(t.Def.TenantColumn)
+	if slices.Contains(targets, pos) {
+		return targets, nil
+	}
+	col := t.Def.Columns[pos]
+	v, ok := b.tenant.Value(col.Type.Kind)
+	if !ok {
+		//msgcheck:allow the message holds the names of a column, a type, and a table, which the rule allows
+		return nil, dberr.New(reasons.TenantMismatch, fmt.Sprintf("no value of the tenant column %s of the type %s of the table %s has the tenant ID of the transaction, so the statement cannot fill the column", col.Name, col.Type, t.Name))
+	}
+	for i := range rows {
+		rows[i] = append(rows[i], constant(v))
+	}
+	return append(slices.Clip(targets), pos), nil
 }
 
 // insertColumns returns the position in cols of each column that an INSERT
@@ -76,7 +106,8 @@ func insertColumns(names []*syntax.Ident, cols []catalog.Column, table string) (
 
 // bindUpdate binds UPDATE <table> SET <column> = <expression>, ... [WHERE
 // <condition>]. The expressions of SET read the values of the row before the
-// statement.
+// statement. SET cannot name the tenant column, whatever its value: the
+// tenant of a row never changes.
 func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 	switch {
 	case s.Returning != nil:
@@ -98,6 +129,10 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 		if slices.Contains(out.Targets[:i], pos) {
 			//msgcheck:allow the name of a column is allowed in an error
 			return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the statement sets the column %s twice", a.Column.Name))
+		}
+		if t.Def.Columns[pos].ID == t.Def.TenantColumn {
+			//msgcheck:allow the names of a column and a table are allowed in an error
+			return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the statement sets the column %s, which is the column of TENANT BY of the table %s; the tenant of a row does not change", a.Column.Name, t.Name))
 		}
 		out.Targets[i] = pos
 		if out.Values[i], err = b.assigned(a.Value, t.Def.Columns[pos], sc); err != nil {

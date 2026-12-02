@@ -19,6 +19,12 @@ import (
 // from the first: each column with a condition of '=', and then the next
 // column with conditions of '<', '<=', '>', or '>='. The scan still checks
 // WHERE on each row in the range.
+//
+// A statement that reads the rows of every tenant of a table with a tenant
+// column reads the whole table, with no condition: the key of a row has the
+// tenant ID before the primary key, so a range of the primary key is a range
+// in each tenant, and no range of the keys. Its rows are in the order of the
+// tenant ID, and then of the primary key.
 
 // Scan is a read of the rows of a table in a range of its primary key.
 type Scan struct {
@@ -83,7 +89,7 @@ type condition struct {
 // has no WHERE.
 func chooseRange(where *bind.Expr, t *bind.Table) Range {
 	var r Range
-	if where == nil {
+	if where == nil || t.EveryTenant() {
 		return r
 	}
 	terms := []*bind.Expr{where}
@@ -134,12 +140,13 @@ func chooseRange(where *bind.Expr, t *bind.Table) Range {
 	return r
 }
 
-// inKeyOrder reports whether the rows of the table t in the order of the
-// primary key are in the order order: each item reads a column of the
-// primary key, in the order of the key from the first column, ascending.
+// inKeyOrder reports whether the rows of a scan of the table t are in the
+// order order: the scan gives the rows in the order of the primary key, and
+// each item reads a column of the primary key, in the order of the key from
+// the first column, ascending.
 func inKeyOrder(order []bind.SortKey, t *bind.Table) bool {
 	pk := t.Def.PrimaryKey.Columns
-	if len(order) > len(pk) {
+	if len(order) > len(pk) || (len(order) > 0 && t.EveryTenant()) {
 		return false
 	}
 	for i, k := range order {

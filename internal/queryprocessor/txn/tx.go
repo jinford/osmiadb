@@ -30,6 +30,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // Snapshot is the state at one LSN that a transaction reads.
@@ -93,6 +94,10 @@ func New(s Snapshot, ids ObjectIDs, req *account.Request) *Tx {
 	acct := req.Transaction(s.Check)
 	return &Tx{snapshot: s, acct: acct, writes: newBuffer(acct), reads: readSet{acct: acct}, ids: ids}
 }
+
+// Tenant returns the tenant ID of the request of t, or the zero ID when it
+// has none.
+func (t *Tx) Tenant() tenant.ID { return t.acct.Request().Tenant() }
 
 // Snapshot returns the snapshot that t reads.
 func (t *Tx) Snapshot() Snapshot { return t.snapshot }

@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // setClock is a clock that stands still at the time that the test sets.
@@ -85,12 +86,12 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitFails(t *testing.T) {
 			return nil
 		}
 	}
-	if _, err := l.ExecuteTx(t.Context(), []Step{step("INSERT INTO t VALUES (1, 'a', NULL)")}, hold(snapshotHoldMax)); err != nil {
+	if _, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)")}, hold(snapshotHoldMax)); err != nil {
 		t.Fatalf("a batch that held its snapshot for the limit = %v, want its commit", err)
 	}
 	committed := e.log.CommittedLSN()
 	for _, sql := range []string{"INSERT INTO t VALUES (2, 'b', NULL)", "SELECT * FROM t"} {
-		_, err := l.ExecuteTx(t.Context(), []Step{step(sql)}, hold(snapshotHoldMax+time.Nanosecond))
+		_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(sql)}, hold(snapshotHoldMax+time.Nanosecond))
 		wantReason(t, "a batch of "+sql+" that held its snapshot past the limit", err, reasons.SnapshotExpired)
 	}
 	if after := e.log.CommittedLSN(); after != committed {
@@ -135,11 +136,11 @@ func TestAQueryFailsAfterItsRowsWhenItHoldsItsSnapshotPastTheLimit(t *testing.T)
 	const n = 3 * queryChunkKeys
 	fill(t, l, n)
 	rows := &queryRows{wait: c.advance(snapshotHoldMax)}
-	if err := l.Query(t.Context(), "SELECT * FROM t", nil, rows); err != nil || !reflect.DeepEqual(rows.Rows, filled(n)) {
+	if err := l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, rows); err != nil || !reflect.DeepEqual(rows.Rows, filled(n)) {
 		t.Errorf("a query that held its snapshot for the limit = %v with %d rows, want every row of the %d", err, len(rows.Rows), n)
 	}
 	rows = &queryRows{wait: c.advance(snapshotHoldMax + time.Nanosecond)}
-	err := l.Query(t.Context(), "SELECT * FROM t", nil, rows)
+	err := l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, rows)
 	wantReason(t, "a query that held its snapshot past the limit", err, reasons.SnapshotExpired)
 	if !reflect.DeepEqual(rows.Rows, filled(queryChunkKeys)) {
 		t.Errorf("the query past the limit passed %d rows, want the first %d rows of the result", len(rows.Rows), queryChunkKeys)
@@ -168,7 +169,7 @@ func TestACommitEndsTheSnapshotOfAQueryThatWaitsPastTheLimit(t *testing.T) {
 			})
 		}}
 		done := make(chan error, 1)
-		go func() { done <- l.Query(t.Context(), "SELECT * FROM t", nil, rows) }()
+		go func() { done <- l.Query(t.Context(), tenant.ID{}, "SELECT * FROM t", nil, rows) }()
 		<-reached
 		batch(t, l, step("INSERT INTO t VALUES (-1, 'before')"))
 		if n := l.Snapshots().Len(); n != 1 {

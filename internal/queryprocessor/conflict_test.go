@@ -17,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // The tests in this file put the steps of two transactions in a chosen
@@ -32,7 +33,7 @@ func begin(t testing.TB, l *Processor) *txn.Tx {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s, newRequest(t.Context()))
+	tx := l.newTx(s, newRequest(t.Context(), tenant.ID{}))
 	t.Cleanup(func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)
@@ -46,7 +47,7 @@ func parseSteps(t testing.TB, steps []Step) []*syntax.Parsed {
 	t.Helper()
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
-		p, err := parse(s.SQL, len(s.Params), exec.EntryTransaction)
+		p, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatalf("parse %q: %v", s.SQL, err)
 		}
@@ -208,7 +209,7 @@ func TestAConflictingBatchRunsAgainAlone(t *testing.T) {
 	if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
-	res, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context()), parsed: parseSteps(t, steps), steps: steps})
+	res, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context(), tenant.ID{}), parsed: parseSteps(t, steps), steps: steps})
 	if err != nil {
 		t.Fatalf("the run of A alone: %v", err)
 	}
@@ -389,12 +390,12 @@ func TestAQueryRunsWithoutTheAdjudicator(t *testing.T) {
 	l := e.start(t, &fixedClock{t0})
 	batch(t, l, step(createT), step("INSERT INTO t VALUES (1, 'a', NULL)"))
 	r := newReader(e.log, stateViews{e.machine.Views()}, (&fixedClock{t0}).Now)
-	parsed, err := parse("SELECT * FROM t", 0, exec.EntryQuery)
+	parsed, err := parse("SELECT * FROM t", 0, exec.EntryQuery, tenant.ID{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	res := &queryRows{Result: exec.Result{HasCount: true, Rows: [][]types.Value{}}}
-	if err := r.query(t.Context(), newRequest(t.Context()), parsed, nil, res); err != nil {
+	if err := r.query(t.Context(), newRequest(t.Context(), tenant.ID{}), parsed, nil, res); err != nil {
 		t.Fatalf("the query of the reader: %v", err)
 	}
 	res.Count = uint64(len(res.Rows))

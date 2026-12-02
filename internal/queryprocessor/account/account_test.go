@@ -11,8 +11,8 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
 	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 )
 
@@ -21,7 +21,7 @@ func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }
 // newTransaction returns the account of a transaction of a request of a
 // client, whose snapshot never ends.
 func newTransaction(t *testing.T) *Transaction {
-	return NewRequest(t.Context(), keyspace.NoTenant(), User).Transaction(func() error { return nil })
+	return NewRequest(t.Context(), tenant.ID{}, User).Transaction(func() error { return nil })
 }
 
 // wantLimit fails the test when err is not the error want with the
@@ -159,7 +159,7 @@ func TestPassChecksAfterAFixedAmountOfWork(t *testing.T) {
 	expired := dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
 	var end error
 	checks := 0
-	tx := NewRequest(t.Context(), keyspace.NoTenant(), User).Transaction(func() error {
+	tx := NewRequest(t.Context(), tenant.ID{}, User).Transaction(func() error {
 		checks++
 		return end
 	})
@@ -197,7 +197,7 @@ func TestPassChecksAfterAFixedAmountOfWork(t *testing.T) {
 // snapshot, and keeps reporting it.
 func TestCheckReportsTheCancellationOfTheRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	tx := NewRequest(ctx, keyspace.NoTenant(), User).Transaction(func() error {
+	tx := NewRequest(ctx, tenant.ID{}, User).Transaction(func() error {
 		return dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
 	})
 	cancel()
@@ -211,9 +211,13 @@ func TestCheckReportsTheCancellationOfTheRequest(t *testing.T) {
 
 // A request carries its tenant and the class of its work to its accounts.
 func TestARequestCarriesItsTenantAndItsClass(t *testing.T) {
-	r := NewRequest(t.Context(), keyspace.ForTenant("acme"), Background)
+	acme, err := tenant.Parse("acme", "the tenant")
+	if err != nil {
+		t.Fatalf("parse the tenant ID acme: %v", err)
+	}
+	r := NewRequest(t.Context(), acme, Background)
 	tx := r.Transaction(func() error { return nil })
-	id, ok := tx.Statement().Transaction().Request().Tenant().ID()
+	id, ok := tx.Statement().Transaction().Request().Tenant().Get()
 	if !ok || id != "acme" || tx.Request().Class() != Background {
 		t.Errorf("the request has the tenant %q (%t) and the class %d, want acme and Background", id, ok, tx.Request().Class())
 	}

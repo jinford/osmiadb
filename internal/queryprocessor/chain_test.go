@@ -8,6 +8,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // chainStack is the stack that a statement of one long chain may use. Go
@@ -39,6 +40,6 @@ func TestAStatementOfOneLongChainRunsInASmallStack(t *testing.T) {
 	}
 
 	path, _ := chain("->'k'")
-	_, err := l.ExecuteTx(t.Context(), []Step{step(path)}, nil)
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(path)}, nil)
 	wantReason(t, "ExecuteTx of a chain of ->", err, reasons.Unimplemented)
 }

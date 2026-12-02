@@ -11,6 +11,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // TestAnAssertionChecksTheCountOfItsStatement checks each condition at the
@@ -57,7 +58,7 @@ func TestAFailedFitCommitsNothing(t *testing.T) {
 	before := e.log.CommittedLSN()
 	refused := dberr.New(reasons.SizeLimitExceeded, "the response is too large")
 	var got []exec.Result
-	_, err := l.ExecuteTx(t.Context(), []Step{step("INSERT INTO t VALUES (1, 'a', NULL)"), step("SELECT * FROM t")}, func(res []exec.Result) error {
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)"), step("SELECT * FROM t")}, func(res []exec.Result) error {
 		got = res
 		return refused
 	})
@@ -95,7 +96,7 @@ func TestTheErrorOfAStatementHasItsIndex(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := l.ExecuteTx(t.Context(), c.steps, c.fit)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, c.steps, c.fit)
 			e, ok := errors.AsType[*dberr.Error](err)
 			if !ok {
 				t.Fatalf("ExecuteTx = %v, want an error of the list", err)

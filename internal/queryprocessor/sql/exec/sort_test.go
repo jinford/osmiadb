@@ -7,15 +7,15 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // sortRun returns a statement whose transaction ends when end returns an
 // error.
 func sortRun(t *testing.T, end func() error) *run {
-	tx := account.NewRequest(t.Context(), keyspace.NoTenant(), account.User).Transaction(end)
+	tx := account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(end)
 	return &run{acct: tx.Statement()}
 }
 

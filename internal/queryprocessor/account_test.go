@@ -6,6 +6,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // A statement that holds a row for which WHERE holds counts the key and the
@@ -50,7 +51,7 @@ func TestTheAccountOfAStatementCountsTheRowsThatItHolds(t *testing.T) {
 		{"UPDATE t SET s = s WHERE id <= 25", 2 * held},
 		{"DELETE FROM t WHERE id <= 25", held},
 	} {
-		parsed, err := parse(c.sql, 0, exec.EntryTransaction)
+		parsed, err := parse(c.sql, 0, exec.EntryTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}

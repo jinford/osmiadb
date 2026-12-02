@@ -5,23 +5,24 @@
 // types checked.
 //
 // Bind is the one place that turns names into objects. So a missing object,
-// and the tenant of the keys of a table, are decided here. A table has no
-// tenant column, because CREATE TABLE ... TENANT BY is not built, so bind
-// gives each table keyspace.NoTenant.
+// and the rows of a table that a statement reads and writes, are decided
+// here: bind gives each table the tenant ID of the transaction, and package
+// access limits the rows of a table with a tenant column to that tenant.
 //
 // The result holds no value of a parameter. It depends on the text of the
-// statement, the catalog, and the kinds of the values of the parameters, so
-// the same statement with other values binds to the same result.
+// statement, the catalog, the tenant ID of the transaction, and the kinds of
+// the values of the parameters, so the same statement with other values
+// binds to the same result.
 package bind
 
 import (
 	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // Catalog is the catalog in which a statement binds.
@@ -41,6 +42,9 @@ type Request struct {
 	// Params holds the kind of the value of each parameter, in the order of
 	// the parameters. The zero Kind is the kind of NULL.
 	Params []types.Kind
+	// Tenant is the tenant ID of the transaction, or the zero ID when it
+	// has none.
+	Tenant tenant.ID
 }
 
 // Statement is a statement after bind: *Select, *Insert, *Update, *Delete,
@@ -152,6 +156,7 @@ func (*Nothing) bound()     {}
 type binder struct {
 	catalog Catalog
 	params  []types.Kind
+	tenant  tenant.ID
 }
 
 // binders holds the function that binds each kind of statement that this
@@ -179,20 +184,19 @@ func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
 	if !ok {
 		return nil, notBuilt("this server does not run " + p.Statement.Kind().String())
 	}
-	return f(&binder{catalog: c, params: req.Params}, p.Statement)
+	return f(&binder{catalog: c, params: req.Params, tenant: req.Tenant}, p.Statement)
 }
 
-// useTable returns the table name, which the statement only uses. It reads
-// the names and the definition from the catalog Uses. A table has no tenant
-// column, so the keys of its rows have no tenant. The definition is shared,
-// so no stage changes it.
+// useTable returns the table name, which the statement only uses, with the
+// tenant ID of the transaction. It reads the names and the definition from
+// the catalog Uses. The definition is shared, so no stage changes it.
 func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
 	t, schema, err := table(name, b.catalog.Uses)
 	if err != nil {
 		return Table{}, err
 	}
 	return Table{
-		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: keyspace.NoTenant()},
+		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: b.tenant},
 		Schema: schema,
 		Object: name.Name.Name,
 	}, nil

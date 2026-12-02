@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // idleLeader returns a leader that runs nothing, with no transaction in
@@ -79,9 +80,9 @@ func TestTheTransactionsAndQueriesInProgressHaveALimit(t *testing.T) {
 	if !maps.Equal(m.inProgress, want) {
 		t.Errorf("the metrics have %v in progress at the limit, want %v", m.inProgress, want)
 	}
-	_, err := l.ExecuteTx(t.Context(), []Step{step("INSERT INTO n VALUES (1)")}, nil)
+	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO n VALUES (1)")}, nil)
 	wantLimit(t, "ExecuteTx at the limit", err, reasons.ServerBusy, "transactions_in_progress")
-	err = l.Query(t.Context(), "SELECT * FROM n", nil, &queryRows{})
+	err = l.Query(t.Context(), tenant.ID{}, "SELECT * FROM n", nil, &queryRows{})
 	wantLimit(t, "Query at the limit", err, reasons.ServerBusy, "transactions_in_progress")
 	if !maps.Equal(m.inProgress, want) {
 		t.Errorf("the metrics have %v in progress after the refusals, want %v", m.inProgress, want)
@@ -124,7 +125,7 @@ func TestABatchAbortedAtTheBudgetOfTheHistoryRunsAgain(t *testing.T) {
 		t.Fatalf("the commit of A at the budget of the history = %v, want errHistoryLimit, which is a conflict", err)
 	}
 	writes := []Step{step("INSERT INTO x VALUES (1)")}
-	if _, err := l.runConcurrent(t.Context(), &batchRun{req: newRequest(t.Context()), parsed: parseSteps(t, writes), steps: writes, limited: true, runs: 1}); err != nil {
+	if _, err := l.runConcurrent(t.Context(), &batchRun{req: newRequest(t.Context(), tenant.ID{}), parsed: parseSteps(t, writes), steps: writes, limited: true, runs: 1}); err != nil {
 		t.Fatalf("the run of A again: %v", err)
 	}
 	if m.conflicts[kindBatch] != 1 || m.limited[kindBatch] != 1 {

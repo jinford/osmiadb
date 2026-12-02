@@ -10,7 +10,9 @@ import (
 
 // rows is a table as a transaction keeps it with each write of a row: the
 // definition that encoded the key and the value of the row, the name, and
-// the tenant. It builds the row again with another definition of the table.
+// the tenant of the transaction. It builds the row again with another
+// definition of the table. The table never changes its tenant column, so the
+// row keeps its tenant ID.
 type rows Table
 
 var _ txn.Rows = (*rows)(nil)
@@ -39,29 +41,32 @@ func (t *rows) BuildPut(c catalog.Reader, key, value []byte) ([]byte, []byte, er
 }
 
 // BuildDelete returns the key of the row with the key key in t, built again
-// as BuildPut builds it. It decodes the primary key alone, so it checks no
-// other value.
+// as BuildPut builds it. It decodes the key alone, so it checks no other
+// value.
 func (t *rows) BuildDelete(c catalog.Reader, key []byte) ([]byte, error) {
 	old := Table(*t)
 	next, err := old.in(c)
 	if err != nil {
 		return nil, err
 	}
-	_, hasTenant := old.Tenant.ID()
-	pk, err := decodeRowKey(old.Def, hasTenant, key)
+	values, err := decodeKey(old.Def, key)
 	if err != nil {
 		return nil, err
 	}
-	values := make([]types.Value, len(old.Def.Columns))
-	for i, id := range old.Def.PrimaryKey.Columns {
-		pos, _ := old.Def.ColumnIndex(id)
-		values[pos] = pk[i]
-	}
-	pk, err = primaryKeyOf(next.Def, valuesIn(old.Def, values, next.Def))
+	row := valuesIn(old.Def, values, next.Def)
+	id, err := rowTenant(next.Def, next.Name, row)
 	if err != nil {
 		return nil, err
 	}
-	return next.RowKey(pk)
+	kt, err := keyTenant(next.Def, id)
+	if err != nil {
+		return nil, err
+	}
+	pk, err := primaryKeyOf(next.Def, row)
+	if err != nil {
+		return nil, err
+	}
+	return rowKey(next.Def, kt, pk)
 }
 
 // in returns t with the definition of its table in the catalog c. It fails

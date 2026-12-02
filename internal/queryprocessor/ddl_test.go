@@ -19,6 +19,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 )
@@ -227,7 +228,7 @@ func TestReadsAfterADeleteOfARangeSeeOnlyTheLaterWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s, newRequest(t.Context()))
+	tx := l.newTx(s, newRequest(t.Context(), tenant.ID{}))
 	defer func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)
@@ -276,7 +277,7 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx := l.newTx(s, newRequest(t.Context()))
+	tx := l.newTx(s, newRequest(t.Context(), tenant.ID{}))
 	defer func() {
 		if err := tx.Close(); err != nil {
 			t.Error(err)
@@ -284,7 +285,7 @@ func TestAWriteOfRowsRequiresThatTheTableStillExists(t *testing.T) {
 	}()
 	runIn := func(sql string) {
 		t.Helper()
-		parsed, err := parse(sql, 0, exec.EntryTransaction)
+		parsed, err := parse(sql, 0, exec.EntryTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -355,7 +356,7 @@ func TestAWriterOfADroppedTableFailsAndDoesNotRunAgain(t *testing.T) {
 	if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 		t.Fatalf("the commit of A = %v, want a conflict", err)
 	}
-	_, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context()), parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
+	_, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context(), tenant.ID{}), parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
 	wantReason(t, "the run of A alone", err, reasons.ObjectNotFound)
 	if got := query(t, l, "SELECT * FROM t"); len(got.Rows) != 0 {
 		t.Errorf("the table t created again has the rows %v, want none", got.Rows)
@@ -413,7 +414,7 @@ func TestAReaderOfADroppedTableThatWroteConflicts(t *testing.T) {
 		if err := l.commit(t.Context(), a, l.adj.Commit); !errors.Is(err, errConflict) {
 			t.Fatalf("%s: the commit of A = %v, want a conflict", c.read, err)
 		}
-		_, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context()), parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
+		_, err := l.runAlone(t.Context(), batchRun{req: newRequest(t.Context(), tenant.ID{}), parsed: parseSteps(t, steps), steps: steps, conflicted: a.Preconditions()})
 		wantReason(t, c.read+": the run of A alone", err, reasons.ObjectNotFound)
 		if de, ok := errors.AsType[*dberr.Error](err); ok {
 			if got := stepIndex(t, de); got != "0" {

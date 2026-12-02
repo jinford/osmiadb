@@ -10,9 +10,15 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// someDescriptors are definitions that a build can read and write.
+// someDescriptors are definitions that a build can read and write: tables
+// without a tenant column, with a STRING one, and with an INT64 one in the
+// primary key.
 func someDescriptors(t testing.TB) []Descriptor {
-	return []Descriptor{&Namespace{ID: PublicID}, &Namespace{ID: math.MaxUint64}, accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64)}
+	byOwner := accounts(t, 6)
+	byOwner.TenantColumn = 2
+	byN := composite(t, 7)
+	byN.TenantColumn = 3
+	return []Descriptor{&Namespace{ID: PublicID}, &Namespace{ID: math.MaxUint64}, accounts(t, 5), composite(t, 0x1234), gaps(math.MaxUint64), byOwner, byN}
 }
 
 func TestADescriptorDecodesToTheDefinitionThatWasEncoded(t *testing.T) {
@@ -53,6 +59,9 @@ var invalidTables = []struct {
 	{"a primary key with a column that the table does not have", func(t *Table) { t.PrimaryKey.Columns = []ColumnID{6} }},
 	{"a primary key with a column that allows NULL", func(t *Table) { t.PrimaryKey.Columns = []ColumnID{5} }},
 	{"a primary key with a column twice", func(t *Table) { t.PrimaryKey.Columns = []ColumnID{1, 2, 1} }},
+	{"a tenant column that the table does not have", func(t *Table) { t.TenantColumn = 6 }},
+	{"a BOOL tenant column", func(t *Table) { t.TenantColumn = 4 }},
+	{"a tenant column that allows NULL", func(t *Table) { t.TenantColumn = 5 }},
 }
 
 func TestEncodeDescriptorRefusesADefinitionThatABuildCannotUse(t *testing.T) {

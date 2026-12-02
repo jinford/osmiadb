@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -25,10 +26,15 @@ type Bound struct {
 
 // span returns the keys from start up to end of the rows of t in r. empty is
 // true when no row can be in r: a value is NULL, or the lower end is not
-// before the upper end.
+// before the upper end. When the statement reads the rows of every tenant of
+// t, r is no range of their keys, so the keys are those of every row of t.
 func (r Range) span(t Table) (start, end []byte, empty bool, err error) {
 	if slices.ContainsFunc(r.Equal, types.Value.IsNull) {
 		return nil, nil, true, nil
+	}
+	if t.EveryTenant() {
+		all, err := keyspace.TableRowSpan(uint64(t.Def.ID), keyspace.AllTenants())
+		return all.Start, all.End, false, err
 	}
 	all, err := t.keySpan(r.Equal)
 	if err != nil {
@@ -72,11 +78,14 @@ func (r Range) span(t Table) (start, end []byte, empty bool, err error) {
 	return start, end, bytes.Compare(start, end) >= 0, nil
 }
 
-// Scan reads the rows of t in the range r through tx, in the order of the
-// primary key, and calls fn with each row and its size: the bytes of its key
-// and of its value as the table stores them. The row has no value to write.
-// Scan stops at the first error of fn, and returns it. It does not read a
-// range that holds no row.
+// Scan reads the rows of t in the range r through tx, and calls fn with each
+// row and its size: the bytes of its key and of its value as the table
+// stores them. The rows are in the order of the primary key, or, when the
+// statement reads the rows of every tenant of t, of the tenant ID and then
+// the primary key. When it reads the rows of every tenant, it reads every
+// row of t, also the rows out of r. The row has no value to write. Scan
+// stops at the first error of fn, and returns it. It does not read a range
+// that holds no row.
 func Scan(tx Txn, t Table, r Range, fn func(row Row, size int) error) error {
 	start, end, empty, err := r.span(t)
 	if err != nil || empty {

@@ -14,6 +14,7 @@ import (
 	"github.com/osmiadb/osmia/internal/process/halt"
 	"github.com/osmiadb/osmia/internal/queryprocessor"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/version"
 )
 
@@ -35,9 +36,14 @@ func (*databaseService) GetServerInfo(context.Context, *osmiav1.GetServerInfoReq
 	return &osmiav1.GetServerInfoResponse{Version: version.String(), FeatureLevel: version.FeatureLevel()}, nil
 }
 
-// ExecuteTx runs the statements of the request as one batch transaction.
+// ExecuteTx runs the statements of the request as one batch transaction,
+// with the tenant ID of the request.
 func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxRequest) (*osmiav1.ExecuteTxResponse, error) {
 	if err := refuseUnbuiltTxFields(req); err != nil {
+		return nil, err
+	}
+	tn, err := requestTenant(req.GetTenant(), "ExecuteTxRequest")
+	if err != nil {
 		return nil, err
 	}
 	if len(req.GetStatements()) == 0 {
@@ -67,7 +73,7 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 		}
 		return fitResponse(res)
 	}
-	if _, err := l.ExecuteTx(ctx, steps, fit); err != nil {
+	if _, err := l.ExecuteTx(ctx, tn, steps, fit); err != nil {
 		return nil, s.failed(ctx, err)
 	}
 	return res, nil
@@ -117,8 +123,6 @@ func refuseUnbuiltTxFields(req *osmiav1.ExecuteTxRequest) error {
 		field = "emits"
 	case len(req.GetSettlements()) > 0:
 		field = "settlements"
-	case req.GetTenant() != "":
-		field = "tenant"
 	case req.GetTag() != "":
 		field = "tag"
 	default:
@@ -126,6 +130,18 @@ func refuseUnbuiltTxFields(req *osmiav1.ExecuteTxRequest) error {
 	}
 	//msgcheck:allow the message holds the names of fields of the schema of osmia.v1
 	return dberr.New(reasons.Unimplemented, "this server does not build the field "+field+" of ExecuteTxRequest")
+}
+
+// requestTenant returns the tenant ID in the field tenant of a request of
+// the message message, such as ExecuteTxRequest: the zero ID when the
+// request omits it. It fails with INVALID_VALUE when the value breaks the
+// rule of tenant IDs. The server checks the tenant ID of a request here
+// alone, and passes it on as a tenant.ID.
+func requestTenant(s, message string) (tenant.ID, error) {
+	if s == "" {
+		return tenant.ID{}, nil
+	}
+	return tenant.Parse(s, "the field tenant of "+message)
 }
 
 // running returns the leader. It fails with LEADER_UNAVAILABLE before the
