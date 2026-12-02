@@ -16,6 +16,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -88,7 +89,7 @@ func tryRunTo(ctx context.Context, l loglayer.Log, m *statemachine.Machine, targ
 // openMachine opens the Machine in dir on disk.
 func openMachine(t testing.TB, disk vfs.FS, dir string) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(disk, dir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(disk, dir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open the state machine in %s: %v", dir, err)
 	}

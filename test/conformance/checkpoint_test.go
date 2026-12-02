@@ -17,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -83,7 +84,7 @@ func writeWAL(t *testing.T, dir string, entries [][]byte) {
 // entries.
 func wantDigest(t *testing.T, entries [][]byte) statemachine.Digest {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open a state machine in memory: %v", err)
 	}
@@ -102,17 +103,25 @@ func wantDigest(t *testing.T, entries [][]byte) statemachine.Digest {
 	return d
 }
 
-// checkpointState checks that the data directory dir has the checkpoint
-// file of the State Machine and the snapshot file of the WAL. It returns the
-// LSN at which the State Machine starts, and its state digest.
+// checkpointState checks that the data directory dir holds no checkpoint
+// file and no snapshot file: the State Machine has only its two stores, and
+// the WAL only its lock and its segments. It returns the LSN at which the
+// State Machine starts, and its state digest.
 func checkpointState(t *testing.T, dir string) (logentry.LSN, statemachine.Digest) {
 	t.Helper()
-	for _, name := range []string{filepath.Join(stateDir, "checkpoint.meta"), filepath.Join(walDir, "snapshot")} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Fatalf("the data directory has no %s after the stop: %v", name, err)
-		}
+	names, err := os.ReadDir(filepath.Join(dir, stateDir))
+	if err != nil {
+		t.Fatalf("list the state directory: %v", err)
 	}
-	m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{Clock: clock.Real{}})
+	var got []string
+	for _, e := range names {
+		got = append(got, e.Name())
+	}
+	if want := []string{"kv", "streams"}; !slices.Equal(got, want) {
+		t.Fatalf("the state directory holds %v after the stop, want %v", got, want)
+	}
+	walSegments(t, dir)
+	m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open the state machine of the data directory: %v", err)
 	}
@@ -129,8 +138,8 @@ func checkpointState(t *testing.T, dir string) (logentry.LSN, statemachine.Diges
 }
 
 // After SIGTERM, the server makes a checkpoint of the State Machine at the
-// last committed entry, and saves its snapshot in the WAL, so the WAL keeps
-// only the segments after the checkpoint. The next server starts at the
+// last committed entry, and passes its LSN to the WAL, so the WAL keeps only
+// the segments after the checkpoint. The next server starts at the
 // checkpoint, and has the same state.
 func TestShutdownMakesACheckpoint(t *testing.T) {
 	parallel(t)
@@ -154,8 +163,8 @@ func TestShutdownMakesACheckpoint(t *testing.T) {
 	t.Logf("covers server_flag --data-dir")
 }
 
-// sceneCheckpointWritten is the scene of a checkpoint file that the State
-// Machine made durable.
+// sceneCheckpointWritten is the scene of a checkpoint that the State Machine
+// made durable.
 const sceneCheckpointWritten = "checkpoint_written"
 
 // startSmallIn starts the test-only osmia binary for the configuration cf,
@@ -191,18 +200,18 @@ func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64)
 }
 
 // walSegments returns the first LSN of each segment of the WAL of the data
-// directory dir, and whether the WAL has a snapshot file.
-func walSegments(t *testing.T, dir string) ([]logentry.LSN, bool) {
+// directory dir. It fails the test when the WAL holds another file than its
+// lock and its segments: the WAL keeps no copy of the state.
+func walSegments(t *testing.T, dir string) []logentry.LSN {
 	t.Helper()
 	names, err := os.ReadDir(filepath.Join(dir, walDir))
 	if err != nil {
 		t.Fatalf("list the WAL of the data directory: %v", err)
 	}
 	var firsts []logentry.LSN
-	snapshot := false
 	for _, e := range names {
-		if e.Name() == "snapshot" {
-			snapshot = true
+		if e.Name() != "LOCK" && !strings.HasSuffix(e.Name(), ".wal") {
+			t.Errorf("the WAL holds the file %s, which is neither its lock nor a segment", e.Name())
 		}
 		if digits, ok := strings.CutSuffix(e.Name(), ".wal"); ok {
 			n, err := strconv.ParseUint(digits, 10, 64)
@@ -212,7 +221,7 @@ func walSegments(t *testing.T, dir string) ([]logentry.LSN, bool) {
 			firsts = append(firsts, logentry.LSN(n))
 		}
 	}
-	return firsts, snapshot
+	return firsts
 }
 
 // The number of the batches of the checkpoint tests that insert rows into
@@ -250,8 +259,7 @@ func checkNotes(t *testing.T, what string, cl *client) {
 
 // A server that serves batches makes a checkpoint of the State Machine after
 // a set amount of WAL, and not before. With a data directory, the WAL then
-// keeps a snapshot, and drops the segments whose entries are all in the
-// checkpoint. A server that starts after SIGKILL starts from the checkpoint,
+// drops the segments whose entries are all in the checkpoint. A server that starts after SIGKILL starts from the checkpoint,
 // because the WAL no longer has the first entries, and reads every committed
 // row. With --in-memory, the Log Layer in memory drops the entries up to the
 // checkpoint, and the server reads every committed row.
@@ -286,10 +294,7 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 				return
 			}
 
-			firsts, snapshot := walSegments(t, s.dataDir)
-			if !snapshot {
-				t.Errorf("the WAL has no snapshot file after the checkpoints")
-			}
+			firsts := walSegments(t, s.dataDir)
 			if len(firsts) == 0 || firsts[0] <= 1 {
 				t.Errorf("the WAL segments start at the LSNs %v, want the segments up to a checkpoint dropped", firsts)
 			}
@@ -300,7 +305,7 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 			if code := s.p.wait(t); code != -1 {
 				t.Fatalf("osmia exited with %d after SIGKILL, want -1", code)
 			}
-			if after, _ := walSegments(t, s.dataDir); !slices.Equal(after, firsts) {
+			if after := walSegments(t, s.dataDir); !slices.Equal(after, firsts) {
 				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want %v", after, firsts)
 			}
 			next := startDiskServer(t, []string{"--data-dir", s.dataDir}, nil)
@@ -406,8 +411,8 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 // In the release build, a batch whose writes are at their limit takes the
 // entries after the last checkpoint over the amount by itself. After its
 // commit and the commit of one more batch, the server made a checkpoint: the
-// metric is under the amount, and the WAL has its snapshot file and no
-// longer the segment of the first entries.
+// metric is under the amount, and the WAL no longer has the segment of the
+// first entries.
 func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -423,8 +428,8 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 			if pending := gauge(t, s, name); pending <= 0 || pending >= checkpointAmount {
 				t.Fatalf("after CREATE TABLE, %s = %v, want a value under %d", name, pending, checkpointAmount)
 			}
-			if firsts, snapshot := walSegments(t, s.dataDir); snapshot || len(firsts) == 0 || firsts[0] != 1 {
-				t.Fatalf("before the batch, the WAL segments start at the LSNs %v and the snapshot file is there: %v, want the first segment at LSN 1 and no snapshot", firsts, snapshot)
+			if firsts := walSegments(t, s.dataDir); len(firsts) == 0 || firsts[0] != 1 {
+				t.Fatalf("before the batch, the WAL segments start at the LSNs %v, want the first segment at LSN 1", firsts)
 			}
 			tab := stringKeyTable(t, wideNullColumns)
 			ids := idsOfSize(t, "a", maxTxWriteBytes, func(id string) int {
@@ -443,10 +448,7 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 			if pending := gauge(t, s, name); pending >= checkpointAmount {
 				t.Errorf("after the batch, %s = %v, want a value under %d", name, pending, checkpointAmount)
 			}
-			firsts, snapshot := walSegments(t, s.dataDir)
-			if !snapshot {
-				t.Errorf("the WAL has no snapshot file after the batch")
-			}
+			firsts := walSegments(t, s.dataDir)
 			if len(firsts) == 0 || firsts[0] <= 1 {
 				t.Errorf("the WAL segments start at the LSNs %v after the batch, want the segments up to the checkpoint dropped", firsts)
 			}

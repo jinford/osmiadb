@@ -46,7 +46,6 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/engine/txn"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
-	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
@@ -155,13 +154,13 @@ func Open(o Options) (*Node, error) {
 	}
 	// Stop returns the error of the stop. The goroutine of the KV Store has
 	// no caller that could get it.
-	opts := statemachine.Options{OnBroken: func(err error) { _ = o.Stop(context.Background(), err) }, Clock: o.Clock}
+	opts := statemachine.Options{Tables: kv.Options{OnBroken: func(err error) { _ = o.Stop(context.Background(), err) }, Clock: o.Clock}}
 	if o.InMemory {
 		m, err := statemachine.Open(vfs.NewMem(), StateDir, opts)
 		if err != nil {
 			return nil, fmt.Errorf("open the state machine in memory: %w", err)
 		}
-		return start(halt.NewLog(mem.New(), o.Stop), m, false, o), nil
+		return start(StopOnFailure(mem.New(), o.Stop), m, false, o), nil
 	}
 	if err := makeDataDir(o.FS, o.Dir); err != nil {
 		return nil, err
@@ -178,7 +177,7 @@ func Open(o Options) (*Node, error) {
 		}
 		return nil, err
 	}
-	return start(halt.NewLog(l, o.Stop), m, true, o), nil
+	return start(StopOnFailure(l, o.Stop), m, true, o), nil
 }
 
 // start starts to pass the committed entries of l to m, and to make a

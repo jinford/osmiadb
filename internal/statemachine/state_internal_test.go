@@ -169,7 +169,7 @@ func fullState(t *testing.T) (*Machine, vfs.FS) {
 // Machine at the end of the test.
 func openState(t *testing.T, fsys vfs.FS) *Machine {
 	t.Helper()
-	m, err := Open(fsys, "state", Options{Clock: clock.Real{}})
+	m, err := Open(fsys, "state", Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

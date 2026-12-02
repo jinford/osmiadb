@@ -20,6 +20,7 @@ import (
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -240,7 +241,7 @@ func TestCloseMakesACheckpoint(t *testing.T) {
 				t.Fatalf("close the node again: %v", err)
 			}
 			checkFiles(t, dir)
-			m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, StateDir), statemachine.Options{Clock: clock.Real{}})
+			m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, StateDir), statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 			if err != nil {
 				t.Fatalf("open the state machine: %v", err)
 			}
@@ -401,7 +402,7 @@ func TestTheNodeMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T) {
 // entries from the empty state.
 func digestOf(t *testing.T, entries [][]byte) statemachine.Digest {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), StateDir, statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), StateDir, statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open a state machine in memory: %v", err)
 	}

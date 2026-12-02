@@ -13,6 +13,7 @@ import (
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -46,7 +47,7 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 				}
 				return nil
 			})
-			m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}, StreamSegmentSize: smallSegments})
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}, StreamSegmentSize: smallSegments})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -95,7 +96,7 @@ func TestOpenStopsAfterAFailedWriteOfTheTables(t *testing.T) {
 		}
 		return nil
 	})
-	m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
 		t.Errorf("Open returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
 	}
@@ -131,7 +132,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 				}
 				return nil
 			})
-			m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -154,7 +155,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 			if err := m.Close(); !errors.Is(err, errDisk) {
 				t.Errorf("Close after the failed Checkpoint returned %v, want %v", err, errDisk)
 			}
-			again, err := statemachine.Open(disk, "state", statemachine.Options{Clock: clock.Real{}})
+			again, err := statemachine.Open(disk, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 			if err != nil {
 				t.Fatalf("Open after the failed Checkpoint: %v", err)
 			}
@@ -186,7 +187,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 // the state of the whole history.
 func TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash(t *testing.T) {
 	rec := vfs.NewRecording(vfs.NewMem())
-	m, err := statemachine.Open(rec, "state", statemachine.Options{Clock: clock.Real{}, StreamSegmentSize: smallSegments})
+	m, err := statemachine.Open(rec, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}, StreamSegmentSize: smallSegments})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -227,7 +228,7 @@ func TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash(t *testing.T) {
 // checkpointed, the Machine must start at LSN 2 or after.
 func checkStart(t *testing.T, disk vfs.FS, checkpointed bool, digests []statemachine.Digest, want statemachine.Digest) (err error) {
 	t.Helper()
-	m, err := statemachine.Open(disk, "state", statemachine.Options{Clock: clock.Real{}, StreamSegmentSize: smallSegments})
+	m, err := statemachine.Open(disk, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}, StreamSegmentSize: smallSegments})
 	if err != nil {
 		return err
 	}

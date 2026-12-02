@@ -35,7 +35,7 @@
 //     Machine: it compares the two layers with a model of the committed
 //     entries.
 //   - CheckReplay checks that a replay of the committed entries builds the
-//     state of the run, from the empty state and from a snapshot.
+//     state of the run, from the empty state and from a checkpoint.
 //   - CheckLeaderTime checks TX-7 on the committed entries.
 //   - CheckStop checks EL-3 on a recorded stop. A stop after the storage
 //     engine of the test-only build found a violation of one of its
@@ -175,7 +175,7 @@ func newMachine() (*machine, error) {
 // keeps its two layers. The Table / State layer calls onBroken when it
 // breaks. onBroken can be nil.
 func openMachine(disk vfs.FS, dir string, onBroken func(err error)) (*machine, error) {
-	m, err := statemachine.Open(disk, dir, statemachine.Options{OnBroken: onBroken, Clock: clock.Real{}})
+	m, err := statemachine.Open(disk, dir, statemachine.Options{Tables: kv.Options{OnBroken: onBroken, Clock: clock.Real{}}})
 	if err != nil {
 		return nil, err
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -136,7 +137,7 @@ func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 	if err != nil {
 		t.Fatalf("open the WAL: %v", err)
 	}
-	m, err := statemachine.Open(disk, fmt.Sprintf("state-%d", gen), statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(disk, fmt.Sprintf("state-%d", gen), statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("open the state machine: %v", errors.Join(err, l.Close()))
 	}

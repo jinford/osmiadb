@@ -26,8 +26,8 @@
 // a Write finished before it are durable. When Flush returns nil, every
 // batch whose Write returned before the call of Flush is durable. Freeze
 // freezes the active memtable and does not wait, and DurableApplied returns
-// the applied record of the durable state, so that a checkpoint waits for
-// the durability with no stop of the writes.
+// the applied record of the durable state, so that an owner can wait for the
+// durability with no stop of the writes.
 //
 // Each flush first calls BeforeFlush of the options, and then writes its
 // files and switches the manifest. The flushes that the owner goroutine runs
@@ -98,15 +98,15 @@
 // such time that is older than RewriteStartAge before the time of the open
 // as that time, so the time that the store was closed does not count.
 //
-// # Checkpoints
+// # Copies of the durable state
 //
-// A checkpoint is a copy of the files of the durable state at one point. The
-// Store has no method that makes one. A checkpoint holds only the batches
-// that a flush made durable before it, because the storage engine has no
-// write-ahead log. So a checkpoint holds every batch of the Store only after
-// a Flush. The applied record of a checkpoint is the record of the last
-// batch in the checkpoint, and it can be older than the applied record of
-// the Store.
+// A copy of the durable state is a copy of the files of the durable state at
+// one point. The Store has no method that makes one. A copy holds only the
+// batches that a flush made durable before it, because the storage engine
+// has no write-ahead log. So a copy holds every batch of the Store only
+// after a Flush. The applied record of a copy is the record of the last
+// batch in the copy, and it can be older than the applied record of the
+// Store.
 //
 // # The owner goroutine
 //

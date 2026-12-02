@@ -145,7 +145,7 @@ func TestWaitClosesWhenTheMachineAppliesTheEntry(t *testing.T) {
 // and a channel of Wait waits. The channel closes, the Views and the View
 // fail, and the Close of the Machine succeeds.
 func TestViewsFailAfterTheMachineCloses(t *testing.T) {
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

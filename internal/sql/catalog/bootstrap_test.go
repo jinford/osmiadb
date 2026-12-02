@@ -24,7 +24,7 @@ func openMachine(t *testing.T) *statemachine.Machine {
 // closes the Machine at the end of the test, unless the test closed it.
 func openMachineOn(t *testing.T, fsys vfs.FS) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

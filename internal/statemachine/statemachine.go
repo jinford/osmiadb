@@ -33,7 +33,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
@@ -69,23 +68,22 @@ const (
 
 // Options are the options of Open.
 type Options struct {
-	// OnBroken is the function that the Table / State layer calls when it
-	// breaks, with the error that broke it. The layer writes its data to the
-	// disk in its own goroutine, so it can break while no method of the
-	// Machine runs. That goroutine calls OnBroken, once, with no lock of the
-	// layer held. The Machine does not call it. Each later method of the
-	// Machine that uses the layer returns the error, also an Apply or a
-	// Checkpoint that waits for the layer when the layer breaks. A server
-	// passes a function that stops the process.
+	// Tables are the options of the Table / State layer. Open sets their
+	// Group and their BeforeFlush. Their Clock is the clock of the storage
+	// engine and of the timers on which its goroutine waits. The Machine
+	// does not read it. It must not be nil.
 	//
-	// OnBroken must not call the Machine. The layer does not call it for a
-	// failure while the layer opens: Open returns that error. OnBroken can
-	// be nil.
-	OnBroken func(err error)
-	// Clock is the clock of the Table / State layer: the time of its storage
-	// engine, and the timers on which its goroutine waits. The Machine does
-	// not read it. It must not be nil.
-	Clock clock.Clock
+	// Their OnBroken is the function that the layer calls when it breaks,
+	// with the error that broke it. The layer writes its data to the disk in
+	// its own goroutine, so it can break while no method of the Machine
+	// runs. That goroutine calls OnBroken, once, with no lock of the layer
+	// held. The Machine does not call it. Each later method of the Machine
+	// that uses the layer returns the error, also an Apply or a Checkpoint
+	// that waits for the layer when the layer breaks. A server passes a
+	// function that stops the process. OnBroken must not call the Machine.
+	// The layer does not call it for a failure while the layer opens: Open
+	// returns that error. OnBroken can be nil.
+	Tables kv.Options
 	// StreamSegmentSize is the size in bytes at which a segment of the
 	// Stream layer ends. 0 means the size of the build.
 	StreamSegmentSize int64
@@ -119,7 +117,8 @@ func open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
 		return nil, err
 	}
 	m := &Machine{}
-	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), kv.Options{OnBroken: o.OnBroken, Clock: o.Clock, Group: keyenc.Group, BeforeFlush: m.syncStreams})
+	o.Tables.Group, o.Tables.BeforeFlush = keyenc.Group, m.syncStreams
+	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), o.Tables)
 	if err != nil {
 		return nil, err
 	}

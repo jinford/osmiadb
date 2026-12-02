@@ -17,6 +17,7 @@ import (
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
+	"github.com/osmiadb/osmia/internal/node"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/testport"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -113,7 +114,7 @@ func runLife(path string) error {
 		}
 		return fmt.Errorf("open the WAL: %w", err)
 	}
-	l := halt.NewLog(w, h.Stop)
+	l := node.StopOnFailure(w, h.Stop)
 	machines := stateMachines{h: h, disk: disk, dir: spec.State}
 	var out *lifeRecord
 	if spec.Load {

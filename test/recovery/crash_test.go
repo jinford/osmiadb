@@ -15,6 +15,7 @@ import (
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
+	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/testworkers"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
@@ -314,7 +315,7 @@ func checkRecovery(ctx context.Context, disk *vfs.Mem, mustHave, checkpoint int,
 	if int(committed) < mustHave || int(committed) >= len(digests) {
 		return fmt.Errorf("the WAL has the entries up to LSN %d, want from LSN %d to LSN %d", committed, mustHave, len(digests)-1)
 	}
-	m, err := statemachine.Open(disk, "live", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(disk, "live", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		return fmt.Errorf("open the state machine: %w", err)
 	}

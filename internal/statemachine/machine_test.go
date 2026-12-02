@@ -26,7 +26,7 @@ type entry struct {
 // Machine at the end of the test.
 func newMachine(t *testing.T) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -95,7 +95,7 @@ const smallSegments = 40
 // the test, unless the test closed it.
 func openMachine(t *testing.T, fsys vfs.FS, size int64) *statemachine.Machine {
 	t.Helper()
-	m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}, StreamSegmentSize: size})
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}, StreamSegmentSize: size})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

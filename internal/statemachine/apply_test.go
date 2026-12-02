@@ -249,7 +249,7 @@ func TestOpenRefusesARootThatIsNotValid(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			fsys := vfs.NewMem()
 			writeRoot(t, fsys, c.batch(t))
-			m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{Tables: kv.Options{Clock: clock.Real{}}})
 			if err == nil {
 				if cerr := m.Close(); cerr != nil {
 					t.Errorf("Close: %v", cerr)

@@ -285,7 +285,7 @@ type readBackRecord struct {
 // walDir, from the first entry, and replays the entries into a new State
 // Machine. It copies the segments that the WAL removed, the files *.wal in
 // the directory removed, and then the segments of the WAL, into the new
-// directory into, without the snapshot of the WAL, and reads the copy. So
+// directory into, and reads the copy. So
 // the replay starts at the first entry, and the data directory does not
 // change.
 func readCommits(ctx context.Context, walDir, removed, into string) (_ *readBackRecord, err error) {

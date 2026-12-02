@@ -140,8 +140,8 @@ type Run struct {
 // call ends when ctx ends, at Stop, or when Run returns by itself. Stop or
 // Wait waits for its end.
 //
-// The Log Layer gets sm inside a State Machine that records each entry and
-// each snapshot that sm took. So WaitApplied does not read sm.
+// The Log Layer gets sm inside a State Machine that records each entry that
+// sm took. So WaitApplied does not read sm.
 func Start(ctx context.Context, l loglayer.Log, sm loglayer.StateMachine) *Run {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &Run{cancel: cancel, applied: sm.AppliedLSN()}
