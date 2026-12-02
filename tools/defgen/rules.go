@@ -27,6 +27,7 @@ var listRules = map[string]listRule{
 			{name: "parts", kind: stringsField},
 			{name: "value", kind: stringField},
 			{name: "description", kind: stringField},
+			{name: "encodings", kind: stringsField},
 		},
 		check: checkKeys,
 	},

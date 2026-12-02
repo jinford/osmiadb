@@ -1,4 +1,4 @@
-package keyenc_test
+package keyspace_test
 
 import (
 	"bytes"
@@ -6,33 +6,9 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
 )
-
-// TestEachKindOfKeysHasAFirstPartForTheGroups finds each kind of the list of
-// the kinds of keys from the keys that begin with one or two bytes, and
-// checks that Group has a choice for its first part. A kind that the list
-// gains fails the test until Group takes it.
-func TestEachKindOfKeysHasAFirstPartForTheGroups(t *testing.T) {
-	found := 0
-	seen := map[string]bool{}
-	for prefix := range 1 << 16 {
-		for _, key := range [][]byte{{byte(prefix >> 8)}, {byte(prefix >> 8), byte(prefix)}} {
-			k, ok := keys.KindOf(key)
-			if !ok || seen[k.Name()] {
-				continue
-			}
-			seen[k.Name()] = true
-			found++
-			if !keyenc.HasFirstPart(k) {
-				t.Errorf("Group has no choice for the first part of the kind %s", k.Name())
-			}
-		}
-	}
-	if found < 18 {
-		t.Errorf("the test found %d kinds of keys, want the 18 kinds of the list or more", found)
-	}
-}
 
 // TestTheGroupIsTheTagAndTheFirstPart checks the group of keys of each kind
 // of first part: the keys of one table share a group, and the keys of
@@ -59,6 +35,7 @@ func TestTheGroupIsTheTagAndTheFirstPart(t *testing.T) {
 		{"the prefix of the rows of a table", keyenc.AppendUint(keys.TableRow.Tag(), 1000), 4},
 		{"an index entry", keyenc.AppendString(keyenc.AppendUint(keyenc.AppendUint(keys.IndexEntry.Tag(), 9), 2), "v"), 2},
 		{"a descriptor", keyenc.AppendUint(keys.Descriptor.Tag(), 300), 4},
+		{"the end of a Stream", keyenc.AppendUint(keys.StreamEnd.Tag(), 300), 4},
 		{"an idempotency key with a tenant ID", append(tenant, "k1"...), 6},
 		{"an idempotency key with no tenant ID", append(noTenant, "k1"...), 2},
 		{"the id_counter key", keys.IdCounter.Tag(), 1},
@@ -71,15 +48,15 @@ func TestTheGroupIsTheTagAndTheFirstPart(t *testing.T) {
 		{"the empty key", nil, 0},
 	}
 	for _, c := range cases {
-		if got := keyenc.Group(c.key); got != c.want {
+		if got := keyspace.Group(c.key); got != c.want {
 			t.Errorf("the group of %s, % x, is %d bytes, want %d", c.name, c.key, got, c.want)
 		}
 	}
 	a, b, other := row(1000, "a"), row(1000, "zz"), row(1001, "a")
-	if ga, gb := keyenc.Group(a), keyenc.Group(b); !bytes.Equal(a[:ga], b[:gb]) {
+	if ga, gb := keyspace.Group(a), keyspace.Group(b); !bytes.Equal(a[:ga], b[:gb]) {
 		t.Errorf("two rows of one table have the groups % x and % x, want one group", a[:ga], b[:gb])
 	}
-	if ga, gOther := keyenc.Group(a), keyenc.Group(other); bytes.Equal(a[:ga], other[:gOther]) {
+	if ga, gOther := keyspace.Group(a), keyspace.Group(other); bytes.Equal(a[:ga], other[:gOther]) {
 		t.Errorf("the rows of two tables have the same group % x", a[:ga])
 	}
 }
@@ -96,8 +73,8 @@ func TestTheGroupIsAPrefixOfTheKey(t *testing.T) {
 				key[i] = byte(r.IntN(0x16))
 			}
 		}
-		n := keyenc.Group(key)
-		if n < 0 || n > len(key) || keyenc.Group(bytes.Clone(key)) != n {
+		n := keyspace.Group(key)
+		if n < 0 || n > len(key) || keyspace.Group(bytes.Clone(key)) != n {
 			t.Fatalf("the group of % x is %d bytes, want the same length from 0 to %d", key, n, len(key))
 		}
 	}

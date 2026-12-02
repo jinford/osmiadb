@@ -90,7 +90,17 @@ type KeyKind struct {
 	// The value at a key of the kind.
 	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	// What a key of the kind holds.
-	Description   string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	// The encoding of each part, in the order of parts:
+	//   "uint"          an unsigned integer, such as an object ID
+	//   "string"        a string
+	//   "tenant"        a tenant ID, which is empty for no tenant
+	//   "table_tenant"  a tenant ID that the key has only when its table has
+	//                   a tenant column
+	//   "opaque"        bytes that this list does not describe
+	// The parts with the encoding "opaque" come after all the others. The
+	// generated code builds and reads the parts before them.
+	Encodings     []string `protobuf:"bytes,6,rep,name=encodings,proto3" json:"encodings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -160,6 +170,13 @@ func (x *KeyKind) GetDescription() string {
 	return ""
 }
 
+func (x *KeyKind) GetEncodings() []string {
+	if x != nil {
+		return x.Encodings
+	}
+	return nil
+}
+
 var File_osmia_defs_v1_keys_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_keys_proto_rawDesc = "" +
@@ -167,13 +184,14 @@ const file_osmia_defs_v1_keys_proto_rawDesc = "" +
 	"\x18osmia/defs/v1/keys.proto\x12\rosmia.defs.v1\"U\n" +
 	"\vKeyKindList\x12,\n" +
 	"\x05kinds\x18\x01 \x03(\v2\x16.osmia.defs.v1.KeyKindR\x05kinds\x12\x18\n" +
-	"\aretired\x18\x02 \x03(\tR\aretired\"}\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\x9b\x01\n" +
 	"\aKeyKind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x14\n" +
 	"\x05parts\x18\x03 \x03(\tR\x05parts\x12\x14\n" +
 	"\x05value\x18\x04 \x01(\tR\x05value\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescriptionB\xb0\x01\n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x1c\n" +
+	"\tencodings\x18\x06 \x03(\tR\tencodingsB\xb0\x01\n" +
 	"\x11com.osmia.defs.v1B\tKeysProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (

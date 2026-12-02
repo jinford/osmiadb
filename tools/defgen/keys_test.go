@@ -136,11 +136,31 @@ func TestRejectsABrokenListOfKeys(t *testing.T) {
 			want: `defs/keys.txtpb: item 2: the name "kind_of" gives the Go identifier KindOf, which the function KindOf also gives`,
 		},
 		{
+			name: "a part with no encoding",
+			edit: edit("  encodings: \"opaque\"\n", ""),
+			want: `defs/keys.txtpb: item 1: the kind "table_row" has 3 parts and 2 encodings; give each part one encoding`,
+		},
+		{
+			name: "an encoding that the list of the encodings does not have",
+			edit: edit(`encodings: "uint"`, `encodings: "int"`),
+			want: `defs/keys.txtpb: item 1: the part "table ID" of the kind "table_row" has the encoding "int", which is none of uint, string, tenant, table_tenant, and opaque`,
+		},
+		{
+			name: "a described part after a part that the list does not describe",
+			edit: edit("  encodings: \"table_tenant\"\n  encodings: \"opaque\"\n", "  encodings: \"opaque\"\n  encodings: \"uint\"\n"),
+			want: `defs/keys.txtpb: item 1: the part "primary key" of the kind "table_row" comes after a part with the encoding opaque; put the parts with that encoding last`,
+		},
+		{
+			name: "a kind with two tenant IDs",
+			edit: edit(`encodings: "uint"`, `encodings: "tenant"`),
+			want: `defs/keys.txtpb: item 1: the part "tenant ID" of the kind "table_row" gives the Go name "tenant", which is empty or the name of another part of the kind`,
+		},
+		{
 			name: "an item with another field",
 			edit: func(t *testing.T, dir string) {
-				replace(t, dir, "proto/osmia/defs/v1/keys.proto", "  string description = 5;\n", "  string description = 5;\n  string note = 6;\n")
+				replace(t, dir, "proto/osmia/defs/v1/keys.proto", "  string description = 5;\n", "  string description = 5;\n  string note = 7;\n")
 			},
-			want: "defs/keys.txtpb: an item has the fields name string, tag string, parts repeated string, value string, description string, note string, but an item of this list must have the fields name string, tag string, parts repeated string, value string, description string",
+			want: "defs/keys.txtpb: an item has the fields name string, tag string, parts repeated string, value string, description string, note string, encodings repeated string, but an item of this list must have the fields name string, tag string, parts repeated string, value string, description string, encodings repeated string",
 		},
 	}
 	for _, tt := range tests {
@@ -150,5 +170,33 @@ func TestRejectsABrokenListOfKeys(t *testing.T) {
 			tt.edit(t, dir)
 			wantRefused(t, dir, tt.want)
 		})
+	}
+}
+
+func TestGeneratesTheCodecsOfEachKind(t *testing.T) {
+	t.Parallel()
+	want, err := listOutputsOf(t, sourceTree(t))
+	if err != nil {
+		t.Fatalf("defgen refused the sources: %v", err)
+	}
+	src := string(want["internal/keyspace/zz_generated.go"])
+	for _, line := range []string{
+		// A kind whose table can have a tenant column takes a Tenant.
+		"func TableRowPrefix(tableID uint64, tenant Tenant) ([]byte, error) {",
+		"func DecodeTableRowPrefix(key []byte, hasTenant bool) (tableID uint64, tenant Tenant, rest []byte, err error) {",
+		"func TableRowSpan(tableID uint64, scope Scope) (Span, error) {",
+		"func TableRowGroupSpan(tableID uint64) Span {",
+		// A kind that the list describes in full gives the whole key.
+		"func NameKey(namespaceID uint64, name string) []byte {",
+		"func DecodeNameKey(key []byte) (namespaceID uint64, name string, err error) {",
+		"func IdCounterKey() []byte {",
+		// A kind that always has a tenant ID has no flag for it.
+		"func DecodeIdempotencyKeyPrefix(key []byte) (tenant Tenant, rest []byte, err error) {",
+		"func Group(key []byte) int {",
+		"\tcase keys.IdempotencyKey:\n\t\t_, rest, err = keyenc.DecodeTenantID(key[tag:])",
+	} {
+		if !strings.Contains(src, line) {
+			t.Errorf("the generated Go code does not contain %q", line)
+		}
 	}
 }

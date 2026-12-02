@@ -9,6 +9,9 @@ kinds {
   parts: "primary key"
   value: "The row"
   description: "One row of a table"
+  encodings: "uint"
+  encodings: "table_tenant"
+  encodings: "opaque"
 }
 kinds {
   name: "index_entry"
@@ -20,6 +23,11 @@ kinds {
   parts: "primary key"
   value: "Empty"
   description: "One entry of an index: the values of the indexed columns of one row, and the primary key of the row"
+  encodings: "uint"
+  encodings: "uint"
+  encodings: "table_tenant"
+  encodings: "opaque"
+  encodings: "opaque"
 }
 kinds {
   name: "unique_entry"
@@ -31,6 +39,11 @@ kinds {
   parts: "primary key"
   value: "Empty"
   description: "One entry of a unique constraint: the values of the constrained columns of one row, and the primary key of the row"
+  encodings: "uint"
+  encodings: "uint"
+  encodings: "table_tenant"
+  encodings: "opaque"
+  encodings: "opaque"
 }
 kinds {
   name: "auto_increment"
@@ -40,6 +53,9 @@ kinds {
   parts: "tenant ID"
   value: "The counter of the column"
   description: "The counter of one `AUTO_INCREMENT` column. A table with `TENANT BY` has one counter for each tenant"
+  encodings: "uint"
+  encodings: "uint"
+  encodings: "table_tenant"
 }
 kinds {
   name: "idempotency_key"
@@ -48,6 +64,8 @@ kinds {
   parts: "idempotency key"
   value: "The hash of the request, the commit time, and the first response"
   description: "One idempotency key that a committed transaction recorded"
+  encodings: "tenant"
+  encodings: "opaque"
 }
 kinds {
   name: "job"
@@ -55,6 +73,7 @@ kinds {
   parts: "job ID"
   value: "The statement, the state, and the progress of the job"
   description: "One registered job"
+  encodings: "uint"
 }
 kinds {
   name: "statement_stats"
@@ -66,6 +85,11 @@ kinds {
   parts: "reason"
   value: "The counts and the times of the row"
   description: "One row of the statement statistics"
+  encodings: "opaque"
+  encodings: "opaque"
+  encodings: "opaque"
+  encodings: "opaque"
+  encodings: "opaque"
 }
 kinds {
   name: "descriptor"
@@ -73,6 +97,7 @@ kinds {
   parts: "object ID"
   value: "The definition of the object. The definition of a table holds its columns, indexes, constraints, highest IDs, and key encoding versions. The definition of a Consumer holds whether it is paused"
   description: "The definition of one namespace, table, Stream, or Consumer"
+  encodings: "uint"
 }
 kinds {
   name: "name"
@@ -81,6 +106,8 @@ kinds {
   parts: "name"
   value: "The kind and the ID of the object"
   description: "One name of a namespace, table, Stream, or Consumer"
+  encodings: "uint"
+  encodings: "string"
 }
 kinds {
   name: "id_counter"
@@ -96,6 +123,9 @@ kinds {
   parts: "unspecified parts"
   value: "One part of the state of the Consumer"
   description: "The state of one Consumer: the positions of the events, the receipts, and the DLQ"
+  encodings: "uint"
+  encodings: "tenant"
+  encodings: "opaque"
 }
 kinds {
   name: "stream_state"
@@ -103,6 +133,7 @@ kinds {
   parts: "stream ID"
   value: "The last scheduled time of the cron that the DB counted"
   description: "The state of one Stream that the KV Store keeps"
+  encodings: "uint"
 }
 kinds {
   name: "role"
@@ -110,6 +141,7 @@ kinds {
   parts: "unspecified parts"
   value: "The definition of the role"
   description: "One role"
+  encodings: "opaque"
 }
 kinds {
   name: "grant"
@@ -117,6 +149,7 @@ kinds {
   parts: "unspecified parts"
   value: "The privileges or the role that the grant gives"
   description: "One grant of privileges or of a role to a role"
+  encodings: "opaque"
 }
 kinds {
   name: "token"
@@ -124,6 +157,7 @@ kinds {
   parts: "token ID"
   value: "The definition of the token: its name, its role, its expiry, and the hash of its value"
   description: "One token that the DB issued"
+  encodings: "uint"
 }
 kinds {
   name: "issuer"
@@ -131,6 +165,7 @@ kinds {
   parts: "unspecified parts"
   value: "The settings of the token issuer"
   description: "One token issuer"
+  encodings: "opaque"
 }
 kinds {
   name: "token_hash"
@@ -138,6 +173,7 @@ kinds {
   parts: "hash of the value of a token"
   value: "The token ID"
   description: "The token that has the hash. Authentication uses it to find the token of the value that a request sends"
+  encodings: "opaque"
 }
 kinds {
   name: "cluster_state"
@@ -151,5 +187,6 @@ kinds {
   parts: "stream ID"
   value: "The number of events of the Stream: the position after its last event"
   description: "The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it"
+  encodings: "uint"
 }
 retired: "reclaim"

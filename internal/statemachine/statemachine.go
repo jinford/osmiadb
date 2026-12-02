@@ -33,11 +33,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -117,7 +117,7 @@ func open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
 		return nil, err
 	}
 	m := &Machine{}
-	o.Tables.Group, o.Tables.BeforeFlush = keyenc.Group, m.syncStreams
+	o.Tables.Group, o.Tables.BeforeFlush = keyspace.Group, m.syncStreams
 	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), o.Tables)
 	if err != nil {
 		return nil, err

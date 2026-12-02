@@ -11,8 +11,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/diskerr"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -72,7 +72,7 @@ func TestEachFlushCallsBeforeFlushBeforeItsManifest(t *testing.T) {
 		f.MemtableSize = 16 << 10
 		f.Level0MergeRuns, f.Level0RunsMax, f.BaseSize = 1<<20, 1<<20, 1<<40
 		s, err := kv.OpenWith(fsys, "kv", kv.Options{
-			Clock: clock.Real{}, Group: keyenc.Group,
+			Clock: clock.Real{}, Group: keyspace.Group,
 			BeforeFlush: func() error { fsys.add("before"); return nil },
 		}, &f, false)
 		if err != nil {
@@ -143,7 +143,7 @@ func TestAFailedBeforeFlushBreaksTheStoreAndSwitchesNoManifest(t *testing.T) {
 		failed := diskerr.WriteFailed(errors.New("the sync of the other store failed"))
 		broken := make(chan error, 1)
 		s, err := kv.Open(fsys, "kv", kv.Options{
-			Clock: clock.Real{}, Group: keyenc.Group,
+			Clock: clock.Real{}, Group: keyspace.Group,
 			OnBroken:    func(err error) { broken <- err },
 			BeforeFlush: func() error { return failed },
 		})
@@ -166,7 +166,7 @@ func TestAFailedBeforeFlushBreaksTheStoreAndSwitchesNoManifest(t *testing.T) {
 		if err := s.Close(); !errors.Is(err, failed) {
 			t.Fatalf("Close = %v, want the error of BeforeFlush", err)
 		}
-		again, err := kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
+		again, err := kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyspace.Group})
 		if err != nil {
 			t.Fatalf("Open again: %v", err)
 		}
