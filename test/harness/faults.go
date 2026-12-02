@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -271,6 +272,12 @@ type FaultConfig struct {
 	// Each child process turns them on too. Any other code of the DB that
 	// runs in this process meanwhile has them on as well.
 	Defects []string
+	// Variant, when it is not "", makes each fault run only its variants
+	// whose names hold Variant, in turn, as many times as the size says. A
+	// fault with no such variant runs none of its runs. The crash points
+	// run only the kinds of scenarios whose names hold Variant. A run of a
+	// defect switch takes the variants that reach the defect.
+	Variant string
 }
 
 // checkDefects returns an error when this build cannot turn on the defect
@@ -349,8 +356,17 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 	var runs []faultRun
 	add := func(f int, n int) {
 		vs := faultVariants(FaultNames[f])
+		var take []int
+		for v := range vs {
+			if strings.Contains(vs[v].name, cfg.Variant) {
+				take = append(take, v)
+			}
+		}
+		if len(take) == 0 {
+			return
+		}
 		for i := range n {
-			v := i % len(vs)
+			v := take[i%len(take)]
 			runs = append(runs, faultRun{fault: FaultNames[f], variant: v, seed: faultSeed(cfg.Seed, f, i), name: vs[v].name})
 		}
 	}
@@ -373,8 +389,14 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 	// The scenarios of the crash points run one after the other, of each
 	// kind in turn, until the crash points reach the size, and each kind
 	// ran. Each one runs its crash points in parallel.
-	for i := 0; cfg.Size.CrashPoints > 0 && (rep.Injected[FaultCrashPoint] < cfg.Size.CrashPoints || i < len(crashKinds)); i++ {
-		k := i % len(crashKinds)
+	var kinds []int
+	for k := range crashKinds {
+		if strings.Contains(crashKinds[k].name, cfg.Variant) {
+			kinds = append(kinds, k)
+		}
+	}
+	for i := 0; cfg.Size.CrashPoints > 0 && len(kinds) > 0 && (rep.Injected[FaultCrashPoint] < cfg.Size.CrashPoints || i < len(kinds)); i++ {
+		k := kinds[i%len(kinds)]
 		fr := faultRun{fault: FaultCrashPoint, variant: k, seed: faultSeed(cfg.Seed, 1, i), name: crashKinds[k].name}
 		res, points, err := crashKinds[k].run(ctx, cfg.Root, fr.seed, parallel, cfg.Defects)
 		if err != nil {

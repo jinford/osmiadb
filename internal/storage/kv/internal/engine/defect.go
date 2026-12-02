@@ -7,10 +7,10 @@ import "github.com/osmiadb/osmia/internal/testport"
 // invariant of the storage engine, so that a test shows that the check of
 // that invariant reports the break. The release build has none of them.
 const (
-	// defectFlushRecordsALaterBatch makes the flush write the applied record
-	// of the last batch of the engine, also when that batch is in the active
-	// memtable, which the flush does not write (SE-1).
-	defectFlushRecordsALaterBatch = "flush_records_a_later_batch"
+	// defectFlushDropsAnItem makes the flush leave out the first item that
+	// it would write, and still write the applied record of the memtable
+	// (SE-1).
+	defectFlushDropsAnItem = "flush_drops_an_item"
 	// defectSnapshotReadsLaterBatches makes a snapshot read the batches that
 	// a Write added to its memtables after the snapshot (SE-2).
 	defectSnapshotReadsLaterBatches = "snapshot_reads_later_batches"

@@ -502,9 +502,6 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 	var times []rangeTime
 	if f != nil {
 		applied, times = f.applied, f.times
-		if defectOn(defectFlushRecordsALaterBatch) {
-			applied = e.applied
-		}
 	}
 	e.mu.Unlock()
 	if err != nil {

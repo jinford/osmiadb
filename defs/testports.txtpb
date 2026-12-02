@@ -112,9 +112,9 @@ names {
   description: "A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION`"
 }
 names {
-  name: "flush_records_a_later_batch"
+  name: "flush_drops_an_item"
   port: PORT_DEFECT
-  description: "The flush of a memtable of the storage engine writes the applied record of the last batch of the storage engine, also when that batch is in a newer memtable"
+  description: "The flush of a memtable of the storage engine leaves out the first item that it would write, and still writes the applied record of the memtable"
 }
 names {
   name: "snapshot_reads_later_batches"

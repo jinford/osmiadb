@@ -17788,7 +17788,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
 hash = '36f161687a58'
-test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/test/harness.TestRunFaultsReportsAFlushThatRecordsALaterBatch']
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/test/harness.TestRunFaultsReportsAFlushThatDropsAnItem']
 text = '起動の後の状態は、マニフェストの適用の記録が表すバッチまでを、すべて持つ。それより後のバッチは、1 つも持たない。'
 
 [[item]]
