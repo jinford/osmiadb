@@ -324,7 +324,7 @@ func (e *Engine) merge(cur *manifest.State, st step) error {
 		}
 	case stepPushDown:
 		p = e.planPushDown(cur, st.level)
-	case stepNone, stepFlush:
+	case stepNone, stepFlush, stepRewrite:
 		return e.fs.Fail(fmt.Errorf("the merge got the step %v", st.kind))
 	}
 	what := p.describe(gen)
@@ -662,10 +662,10 @@ func (e *Engine) mergeState(cur *manifest.State, p *mergePlan, out *outputs) (*m
 			return nil, err
 		}
 		b.SetMergePosition(p.from, manifest.PositionAt(largest))
-	case stepNone, stepFlush:
+	case stepNone, stepFlush, stepRewrite:
 		return nil, errors.New("a merge has the kind of another step")
 	}
-	return b.Build()
+	return e.build(b)
 }
 
 // setRun sets the run of the level, from 1 to 6, to the slices ss, in any

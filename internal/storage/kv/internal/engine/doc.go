@@ -30,16 +30,25 @@
 //
 // The engine starts no goroutine. The owner has one goroutine that calls
 // Step while Step reports that it ran a step. A step is the flush of the
-// frozen memtable, the merge of level 0, or a push-down, in the order of the
-// steps below. Write, Freeze, and Flush call the function Wake of the owner,
-// so that it calls Step.
+// frozen memtable, the rewrite of a data file, the merge of level 0, or a
+// push-down, in the order of the steps below. Write, Freeze, and Flush call
+// the function Wake of the owner, so that it calls Step.
 //
 // Write freezes the active memtable before the batch when the memtable is
-// full. When a memtable already waits for its flush, Write waits for that
-// flush. A Write inserts its batch into the active memtable outside the
-// lock, and publishes its number under the lock after the insert. A freeze
-// does not run while a Write inserts: a freeze that is asked then runs at
-// the end of the Write.
+// full: when it uses MemtableSize or more, or holds MemtableRangeDeletionsMax
+// range deletions or more. One batch can hold more range deletions than
+// that, and goes into one memtable whole. When a memtable already waits for
+// its flush, Write waits for that flush. A Write inserts its batch into the
+// active memtable outside the lock, and publishes its number under the lock
+// after the insert. A freeze does not run while a Write inserts: a freeze
+// that is asked then runs at the end of the Write.
+//
+// A batch with a delete of a range that is not empty asks for a freeze of
+// its memtable: the memtable freezes at the end of the Write when no
+// memtable waits for its flush, and else in the change that ends that flush.
+// So the deleted data leaves the files with no other call. A delete of an
+// empty range deletes nothing: the memtable does not keep it, and it asks
+// for no freeze.
 //
 // Freeze asks for a freeze of the active memtable, and does not wait. When
 // a memtable waits for its flush, the freeze runs in the change that ends
@@ -49,14 +58,37 @@
 // returns at once when the manifest already holds each finished batch.
 //
 // Close runs the steps itself, in the goroutine of its caller, after the
-// step that runs, until each batch is durable: the flushes, and the merges
-// that a flush waits for when level 0 is full. A frozen memtable for which
+// step that runs, until each batch is durable: the flushes, and the steps
+// that the order puts before a flush when level 0 is full. A frozen memtable for which
 // the order has no step is a defect, which breaks the engine. Then Close
 // closes the manifest and the open files. Step and Close take turns, so the
 // owner may stop its goroutine before Close or not.
 //
-// Write refuses a delete of a range. The engine writes no value file, and
-// reads no value reference: a data file that holds one breaks the engine.
+// The engine writes no value file, and reads no value reference: a data
+// file that holds one breaks the engine.
+//
+// # Time
+//
+// The owner gives the engine a clock. The time of the engine is the later
+// of the time of the clock and the newest time that the engine saw: at the
+// open, the newest time of the manifest. So the time of the engine never
+// goes back, also when the clock goes back across a restart. The engine
+// reads the clock only at the open, when Write takes a batch with a delete
+// of a range that is not empty, and when Step chooses the next step. Each
+// step writes the time of the engine into its manifest as the newest time.
+// A time is the clock time with no monotonic reading.
+//
+// A batch with a delete of a range takes the time of the engine when Write
+// starts. The memtable keeps the time of each such batch, with its number.
+// The time of a batch is not before the time of an earlier batch.
+//
+// At the open, the engine takes its time minus RewriteStartAge as the floor:
+// the order of the steps takes a time of a range deletion before the floor
+// as the floor, so the time that the engine was stopped does not count. The
+// engine keeps the recorded times in the manifest as they are. Writing the
+// floor into the manifest would change no step: the floor of a later open
+// is not before this floor, because the time of the engine never goes back,
+// so a later open takes each such time as its own floor in the same way.
 //
 // # Reads
 //
@@ -71,7 +103,11 @@
 // source to its first item in the range. When one source has an item, the
 // walk walks that source alone. Otherwise it merges the sources by key: for a
 // key that several sources hold, the item of the newest source wins. An item
-// with a delete mark hides the key.
+// with a delete mark hides the key. The walk of a memtable gives no key that
+// a range deletion of the memtable hides, and gives the range deletions in
+// the range: a range deletion of a memtable hides the key in each older
+// source, because the memtables hold disjoint numbers and a newer memtable
+// holds the larger ones. The files hold no range deletion.
 //
 // A data file is read through a datafile.Reader, which the engine opens on
 // the first read of the file and keeps until the file leaves the disk. The
@@ -80,40 +116,101 @@
 //
 // # The flush
 //
-// The flush walks the newest item of each key of the frozen memtable. It
-// drops a delete mark when no slice of the state holds its key, because no
-// older item needs the mark to hide it. It writes the items into new data
-// files under temporary names, and starts a new file when the file before it
-// reached DataFileSizeTarget: a file ends after the item at which it reached
-// the target. The number of a file in its step starts at 0, and the
-// generation of a file is the generation of the manifest that the step
-// writes. The files are one new run of level 0, the newest. The flush reads
-// no existing file.
+// The flush first applies the range deletions of the frozen memtable to the
+// slices of the state, as the next section says. Then it walks the newest
+// item of each key of the memtable: the memtable gives no write that a later
+// range deletion of it holds, so the new files hold only the writes after
+// the range deletions. It drops a delete mark when no slice of the state
+// after the range deletions holds its key, because no older item needs the
+// mark to hide it. It writes the items into new data files under temporary
+// names, and starts a new file when the file before it reached
+// DataFileSizeTarget: a file ends after the item at which it reached the
+// target. The number of a file in its step starts at 0, and the generation
+// of a file is the generation of the manifest that the step writes. The
+// files are one new run of level 0, the newest. The flush reads no existing
+// file.
 //
 // The new state has the applied record of the last batch of the memtable
 // that has one, or keeps the record of the state before. A memtable with no
 // item to write adds no run: the flush only writes the manifest.
 //
+// # Range deletions
+//
+// Each data file of the state holds only batches older than each range
+// deletion of the frozen memtable. The deleted range is the union of the
+// range deletions of the memtable. The flush applies it to each slice of
+// each run, and reads no file:
+//
+//   - a slice whose range the deleted range holds whole leaves its run;
+//   - a slice that the deleted range holds in part becomes the parts that
+//     it does not hold, in the order of their keys: one part when the
+//     deleted range holds a start or an end of the slice, and more when it
+//     holds a range in the middle;
+//   - a data file with no slice left leaves the state, and a run with no
+//     slice left leaves its level. The switch removes the file from the
+//     disk when no snapshot holds it;
+//   - a data file that lost a slice, or a part of one, and keeps a slice,
+//     is narrowed: it gets the time of the oldest range deletion of the
+//     memtable that overlaps one of its slices, unless it has an older time;
+//   - the merge position of a level that the deleted range holds goes back
+//     to the start of the level, so that no deleted key stays in the
+//     manifest.
+//
+// A run that the deleted range does not overlap stays the same run, so the
+// new state shares it. The bounds of a new part are copies, so the state
+// does not keep the memory of the memtable. The flush cuts the range
+// deletions into pieces that do not overlap, each with the smallest number of
+// the range deletions that hold its keys, and finds the time of a piece from
+// its number. The engine writes no value file, so the flush has no value
+// file to change.
+//
 // # The order of the steps
 //
 // The next step depends only on the state, on whether a frozen memtable
-// waits for its flush, and on the fixed values. The order is a table of
-// rows, and the next step is the step of the first row whose condition
-// holds:
+// waits for its flush, on the time of the engine and the floor of the open,
+// and on the fixed values. The order is a table of rows, and the next step
+// is the step of the first row whose condition holds:
 //
 //	row  condition                                        step
 //	1    a frozen memtable waits, and level 0 has fewer   the flush
 //	     runs than Level0RunsMax
+//	2    a data file has a time of a range deletion       the rewrite of the
+//	     RewriteUrgentAge old or older                    one with the oldest
+//	                                                      time
+//	3    the state has more than SlicesMax slices, and a  the rewrite of the
+//	     data file has more than one                      one with the most
+//	                                                      slices
 //	4    a level from 1 to 5 is larger than its target    the push-down from
 //	                                                      the highest such
 //	                                                      level
 //	5    level 0 has Level0MergeRuns runs or more         the merge of level 0
+//	6    a data file has more than DataFileSlicesMax      the rewrite of the
+//	     slices                                           one with the most
+//	                                                      slices
+//	7    a data file has a time of a range deletion       the rewrite of the
+//	     RewriteStartAge old or older                     one with the oldest
+//	                                                      time
 //
 // The rows keep the numbers that they have in the whole order of the steps.
-// The rows 2, 3, 6, 7, and 8 of that order rewrite a data file or a value
-// file, after a range deletion or for the values that no reference needs.
-// The engine has no rewrite, so its table has no row with these numbers.
-// Those rows are the only rows that read the time of the engine.
+// The row 8 of that order rewrites a value file, and the engine writes no
+// value file, so its table has no row with this number. The age of a time is
+// the time of the engine minus the time, or minus the floor when the time is
+// before the floor. Of two data files that a row would take, it takes the
+// one with the smaller name.
+//
+// Row 3 holds only when a data file has more than one slice. A rewrite of a
+// data file with one slice makes no fewer slices, so a state of more than
+// SlicesMax data files of one slice would rewrite them one after the other,
+// before each merge, with no end. A rewrite of a data file with more slices
+// leaves new files of one slice each, so the rewrites of row 3 end.
+//
+// Row 2 comes before the merges, so that the deleted data leaves the disk in
+// its time also when the writes keep level 0 full: then the flush and Write
+// wait for the urgent rewrites. Row 3 comes before them too, so that the
+// number of the slices, and the size of the manifest, stay bounded. The rows
+// 6 and 7 come after the merges, so that the rewrites that are not urgent do
+// not hold back the merges, and a merge that takes a narrowed data file as
+// its input makes its rewrite needless.
 //
 // Row 4 comes before row 5 for two reasons, and both must hold. The merge of
 // level 0 writes into the base level, so data in a level above the base
@@ -189,18 +286,44 @@
 //
 // A merge reads no value reference: an input with one breaks the engine.
 //
+// # Rewrites
+//
+// The rewrite of a data file reads the items of each of its slices, in the
+// order of their keys, and writes them into new data files. The items of
+// the file outside its slices are the deleted data: the rewrite does not
+// read them. The new files take the place of the file in its run: the same
+// level, and for level 0 the same run, which keeps its age among the runs.
+// A new file has one slice, the range of its keys, and no time. When no item
+// is left, the file leaves its run, and a run with no slice left leaves its
+// level.
+//
+// The rewrite drops a delete mark when no slice of a place older than the
+// run of the file holds its key: for a run of level 0, the runs of level 0
+// before it and the levels 1 to 6; for a level from 1 to 6, the levels after
+// it. A run of level 0 is not a level: a newer run can hide a value of an
+// older run of level 0 with a mark, and that mark must stay.
+//
+// The rewrite ends its new files as a merge into the same run does: after
+// the item at which a file reached DataFileSizeTarget; before a key when a
+// slice of the run that is not of the file lies between the key before it
+// and that key; and, for a level from 1 to 5, before a key that would make
+// the file overlap more than OverlapMax bytes of the next level. A run of
+// level 0 has no next level for that cut, as the flush has none. The rewrite
+// counts the items that it reads, writes, and drops, and a count that does
+// not add up breaks the engine before the switch.
+//
 // # Checks of the test-only build
 //
-// In the test-only build, the switch of each merge checks that a walk and a
-// get of each key read the same in the state before and in the state after,
-// while the files of both are on the disk. It also checks that each data
-// file that the merge put into a level from 1 to 5 overlaps at most
-// OverlapMax bytes of the level after it, or only the data files that its
-// first key overlaps. After each step, the engine checks the rules of the
-// runs: the slices of a run are in order with no overlap, the slices of a
-// data file are in one run, and, after a merge, each slice is within the
-// keys of its data file. After a flush, that check reads no file, as the
-// flush reads none. A failed check breaks the engine.
+// In the test-only build, the switch of each merge and each rewrite checks
+// that a walk and a get of each key read the same in the state before and in
+// the state after, while the files of both are on the disk. It also checks
+// that each data file that the step put into a level from 1 to 5 overlaps at
+// most OverlapMax bytes of the level after it, or only the data files that
+// its first key overlaps. After each step, the engine checks the rules of
+// the runs: the slices of a run are in order with no overlap, the slices of
+// a data file are in one run, and, after a merge or a rewrite, each slice is
+// within the keys of its data file. After a flush, that check reads no file,
+// as the flush reads none. A failed check breaks the engine.
 //
 // # Files
 //

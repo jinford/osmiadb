@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -159,6 +160,62 @@ func TestAWriteWaitsWhileAMemtableWaitsForItsFlush(t *testing.T) {
 		if rec, _ := e.Applied(); string(rec) != "last" {
 			t.Fatalf("the applied record is %q, want last", rec)
 		}
+		o.end()
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestAMemtableWithTheMostRangeDeletionsFreezesBeforeTheNextWrite holds a
+// frozen memtable that waits for its flush, and writes one batch with more
+// range deletions than MemtableRangeDeletionsMax into the active memtable:
+// the batch goes in whole. The next Write waits for the flush, and goes into
+// a new memtable after the freeze at its end.
+func TestAMemtableWithTheMostRangeDeletionsFreezesBeforeTheNextWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := newOwner()
+		f := testFixed()
+		f.MemtableRangeDeletionsMax = 3
+		opts := options(vfs.NewMem(), f, nil)
+		opts.Wake = o.wakeUp
+		e, err := Open(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go o.run(e)
+		mustWrite(t, e, "r1", set("a", "1"), delRange("x", "y"))
+		first := e.frozen
+		if first == nil {
+			t.Fatal("the memtable with a delete of a range did not freeze")
+		}
+		mustWrite(t, e, "r2", delRange("b", "c"), delRange("d", "e"), delRange("f", "g"), delRange("h", "i"), delRange("j", "k"))
+		second := e.active
+		if second.m.RangeDeletions() != 5 || e.frozen != first {
+			t.Fatalf("the batch of 5 range deletions left %d in the active memtable, and the frozen memtable changed: %t", second.m.RangeDeletions(), e.frozen != first)
+		}
+		var writeErr error
+		written := make(chan struct{})
+		go func() {
+			writeErr = e.Write([]memtable.Op{set("z", "3")}, []byte("r3"))
+			close(written)
+		}()
+		synctest.Wait()
+		if returned(written) {
+			t.Fatal("a Write on a memtable with the most range deletions returned while a memtable waited for its flush")
+		}
+		o.open()
+		synctest.Wait()
+		if !returned(written) || writeErr != nil {
+			t.Fatalf("after the flush, the Write returned: %t, with %v", returned(written), writeErr)
+		}
+		if e.active == second || e.active.m.Last() != 3 {
+			t.Fatal("the Write did not go into a new memtable")
+		}
+		if rec, _ := e.DurableApplied(); string(rec) != "r2" {
+			t.Fatalf("the durable applied record is %q, want r2: the memtable with the most range deletions was not flushed", rec)
+		}
+		mustContain(t, e, map[string]string{"a": "1", "z": "3"})
 		o.end()
 		if err := e.Close(); err != nil {
 			t.Fatal(err)

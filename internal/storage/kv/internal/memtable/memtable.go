@@ -332,6 +332,29 @@ func (m *Memtable) DeletionsAt(n uint64) *Deletions {
 	return m.deletionsIn(min(n, m.last.Load()), base.Range{Upper: base.NoUpper()})
 }
 
+// OldestDeletions returns every range deletion of the memtable, cut into
+// pieces that do not overlap, in the order of their keys. Each piece has the
+// smallest number of the range deletions that hold its keys. Together, the
+// pieces hold the keys that the range deletions hold, as the pieces of
+// DeletionsAt do.
+func (m *Memtable) OldestDeletions() *Deletions {
+	n := m.last.Load()
+	r := m.reader()
+	var spans []span
+	for d := m.dels.Load(); d != 0; d = r.word(d, delPrev) {
+		if s, rg := r.deletion(d); s <= n {
+			// fragment gives each piece the largest priority, so the
+			// complement of the number makes it the smallest number.
+			spans = append(spans, span{r: rg, prio: math.MaxUint64 - s})
+		}
+	}
+	f := fragment(spans)
+	for i := range f {
+		f[i].prio = math.MaxUint64 - f[i].prio
+	}
+	return &Deletions{f: f}
+}
+
 // deletionsIn returns the range deletions with numbers not larger than n
 // that overlap bounds. n is not larger than Last.
 func (m *Memtable) deletionsIn(n uint64, bounds base.Range) *Deletions {

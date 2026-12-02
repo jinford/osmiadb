@@ -15,7 +15,7 @@ import (
 
 // mergeStopSeeds are the seeds of the lists of the model test of the merges
 // that stop at each boundary, each of stopOps operations.
-var mergeStopSeeds = []uint64{11, 13}
+var mergeStopSeeds = []uint64{13, 15}
 
 // TestTheEngineWithMergesMatchesTheModelAfterAStop records lists whose steps
 // merge, and stops the disk at each boundary of each recording. After each

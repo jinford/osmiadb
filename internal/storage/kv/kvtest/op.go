@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/storagefixed"
 )
 
 // WriteKind is the kind of a Write.
@@ -71,6 +74,9 @@ const (
 	// OpStep runs one step of the work of a Store that is a Stepper. Other
 	// Stores ignore it.
 	OpStep
+	// OpAdvance moves the clock of a Store that is an Advancer forward by
+	// Advance. Other Stores ignore it.
+	OpAdvance
 )
 
 // Op is one operation on a Store. A list of operations is data: Generate
@@ -89,6 +95,8 @@ type Op struct {
 	// Lower and Upper are the bounds of an OpScan. A nil Upper is after
 	// every key.
 	Lower, Upper []byte
+	// Advance is the time by which an OpAdvance moves the clock.
+	Advance time.Duration
 }
 
 // String describes the operation.
@@ -114,6 +122,8 @@ func (o Op) String() string {
 		return "close the store and open it again"
 	case OpStep:
 		return "run one step"
+	case OpAdvance:
+		return "advance the clock by " + o.Advance.String()
 	}
 	return "OpKind(" + strconv.Itoa(int(o.Kind)) + ")"
 }
@@ -179,15 +189,20 @@ var keys = func() [][]byte {
 // open at one time.
 const maxViews = 4
 
+// advances are the times by which an OpAdvance moves the clock: a second,
+// an hour, and the two ages after a range deletion at which the storage
+// engine rewrites a data file, first when it has the time and then before
+// the merges.
+var advances = []time.Duration{time.Second, time.Hour, storagefixed.RewriteStartAge, storagefixed.RewriteUrgentAge}
+
 // Generate returns a list of n operations from the seed. The list opens a
 // View only while fewer than maxViews are open, and reads and closes only a
 // View that is open.
 func Generate(seed uint64, n int) []Op { return generate(Options{Seed: seed, Ops: n}) }
 
-// generate returns the list of the operations of o: Generate(o.Seed, o.Ops),
-// with no delete of a range when o.NoRangeDeletions is set.
+// generate returns the list of the operations of o: Generate(o.Seed, o.Ops).
 func generate(o Options) []Op {
-	g := &generator{r: rand.New(rand.NewPCG(o.Seed, 0)), noRanges: o.NoRangeDeletions}
+	g := &generator{r: rand.New(rand.NewPCG(o.Seed, 0))}
 	ops := make([]Op, o.Ops)
 	for i := range ops {
 		ops[i] = g.next()
@@ -198,8 +213,6 @@ func generate(o Options) []Op {
 // generator makes the operations of one list.
 type generator struct {
 	r *rand.Rand
-	// noRanges makes the writes with no delete of a range.
-	noRanges bool
 	// batches is the number of the OpWrite operations so far, and views is
 	// the number of the OpView operations.
 	batches, views int
@@ -210,11 +223,13 @@ type generator struct {
 // next returns the next operation of the list.
 func (g *generator) next() Op {
 	for {
-		switch n := g.r.IntN(110); {
+		switch n := g.r.IntN(116); {
 		case n < 40:
 			return g.write()
 		case n < 48:
 			return Op{Kind: OpFlush}
+		case n >= 110:
+			return Op{Kind: OpAdvance, Advance: advances[g.r.IntN(len(advances))]}
 		case n >= 100:
 			return Op{Kind: OpStep}
 		case n < 56:
@@ -253,7 +268,7 @@ func (g *generator) write() Op {
 		switch x := g.r.IntN(10); {
 		case x < 6:
 			writes = append(writes, g.set(g.key(), len(writes)))
-		case x < 8 || g.noRanges:
+		case x < 8:
 			writes = append(writes, Write{Kind: Delete, Key: g.key()})
 		default:
 			lower, upper := g.bounds()

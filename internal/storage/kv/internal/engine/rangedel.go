@@ -1,0 +1,182 @@
+package engine
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/memtable"
+)
+
+// rangeTime is a batch with a delete of a range, and the time of the engine
+// at which Write took it.
+type rangeTime struct {
+	seq uint64
+	at  time.Time
+}
+
+// timeOf returns the time of the batch seq among times, which are in the
+// order of their numbers. ok is false when no batch of times has the number.
+func timeOf(times []rangeTime, seq uint64) (at time.Time, ok bool) {
+	i, ok := slices.BinarySearchFunc(times, seq, func(t rangeTime, seq uint64) int {
+		switch {
+		case t.seq < seq:
+			return -1
+		case t.seq > seq:
+			return 1
+		}
+		return 0
+	})
+	if !ok {
+		return time.Time{}, false
+	}
+	return times[i].at, true
+}
+
+// applyDeletions applies the deleted range dels to each slice of the state
+// cur, in the builder b of the state that follows it. dels are the range
+// deletions of a memtable, as OldestDeletions gives them: their union is the
+// deleted range, and each piece has the smallest number of the range
+// deletions that hold its keys. times are the times of the batches of the
+// memtable that have a delete of a range. The rules are:
+//
+//   - a slice whose range the deleted range holds whole leaves its run;
+//   - a slice whose range the deleted range holds in part keeps the parts
+//     that the deleted range does not hold, one slice for each part;
+//   - a data file that lost a slice or a part of one, and keeps a slice,
+//     gets the time of the oldest range deletion that overlaps one of its
+//     slices, unless it has an older time;
+//   - a data file with no slice left leaves the state, and a run with no
+//     slice left leaves its level;
+//   - the merge position of a level that the deleted range holds goes back
+//     to the start of the level.
+//
+// It reads no file. A run that no piece overlaps stays the same run, so the
+// new state shares it.
+func applyDeletions(b *manifest.Builder, cur *manifest.State, dels *memtable.Deletions, times []rangeTime) error {
+	if dels.Len() == 0 {
+		return nil
+	}
+	for level := range manifest.NumLevels {
+		var runs []*manifest.Run
+		changed := false
+		for _, r := range cur.Runs(level) {
+			nr, hit, err := narrowRun(r, dels, times)
+			if err != nil {
+				return fmt.Errorf("the level %d: %w", level, err)
+			}
+			if hit {
+				changed = true
+			}
+			if nr != nil {
+				runs = append(runs, nr)
+			}
+		}
+		if changed {
+			b.SetRuns(level, runs)
+		}
+		if key, ok := cur.MergePosition(level).Key(); ok && !keepPositions {
+			if _, in := dels.Covering(key); in {
+				b.SetMergePosition(level, manifest.Position{})
+			}
+		}
+	}
+	return nil
+}
+
+// narrowRun returns the run r after the deleted range dels, and reports
+// whether a piece of dels overlaps a slice of r. The run is r itself when no
+// piece does, and nil when no slice is left.
+func narrowRun(r *manifest.Run, dels *memtable.Deletions, times []rangeTime) (*manifest.Run, bool, error) {
+	var ss []base.Slice
+	// oldest is the smallest number of the pieces that overlap a slice of
+	// each data file that a piece overlaps.
+	var oldest map[base.FileName]uint64
+	for _, s := range r.Slices() {
+		parts, seq, hit := subtract(s.Range, dels)
+		if !hit {
+			ss = append(ss, s)
+			continue
+		}
+		if oldest == nil {
+			oldest = map[base.FileName]uint64{}
+		}
+		if old, ok := oldest[s.File]; !ok || seq < old {
+			oldest[s.File] = seq
+		}
+		for _, p := range parts {
+			ss = append(ss, base.Slice{File: s.File, Range: p})
+		}
+	}
+	if oldest == nil {
+		return r, false, nil
+	}
+	if len(ss) == 0 {
+		return nil, true, nil
+	}
+	left := map[base.FileName]bool{}
+	for _, s := range ss {
+		left[s.File] = true
+	}
+	var facts []manifest.DataFile
+	for _, f := range r.Files() {
+		if !left[f.Name] {
+			continue
+		}
+		if seq, ok := oldest[f.Name]; ok {
+			at, ok := timeOf(times, seq)
+			if !ok {
+				return nil, true, fmt.Errorf("a range deletion of the batch %d has no time", seq)
+			}
+			if f.RangeDeleted.IsZero() || at.Before(f.RangeDeleted) {
+				f.RangeDeleted = at
+			}
+		}
+		facts = append(facts, f)
+	}
+	nr, err := manifest.NewRun(ss, facts)
+	if err != nil {
+		return nil, true, err
+	}
+	return nr, true, nil
+}
+
+// subtract returns the parts of rg that no piece of dels holds, in the order
+// of their keys, with no empty part. hit reports whether a piece overlaps
+// rg, and seq is the smallest number of those pieces. The parts own their
+// bounds: a bound that comes from a piece is a copy, so that the state does
+// not keep the memory of the memtable.
+func subtract(rg base.Range, dels *memtable.Deletions) (parts []base.Range, seq uint64, hit bool) {
+	n := dels.Len()
+	i := sort.Search(n, func(i int) bool {
+		p, _ := dels.At(i)
+		return p.Upper.After(rg.Lower)
+	})
+	lower := rg.Lower
+	for ; i < n; i++ {
+		p, s := dels.At(i)
+		if !rg.Upper.After(p.Lower) {
+			break
+		}
+		if !hit || s < seq {
+			seq = s
+		}
+		hit = true
+		if bytes.Compare(p.Lower, lower) > 0 {
+			parts = append(parts, base.Range{Lower: lower, Upper: base.UpperAt(bytes.Clone(p.Lower))})
+		}
+		k, ok := p.Upper.Key()
+		if !ok {
+			return parts, seq, true
+		}
+		lower = bytes.Clone(k)
+	}
+	if rg.Upper.After(lower) {
+		parts = append(parts, base.Range{Lower: lower, Upper: rg.Upper})
+	}
+	return parts, seq, hit
+}

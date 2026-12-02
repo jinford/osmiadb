@@ -42,18 +42,6 @@ func TestAnEmptyValueIsAValue(t *testing.T) {
 	}
 }
 
-func TestWriteRefusesADeleteOfARange(t *testing.T) {
-	e := mustOpen(t, options(vfs.NewMem(), testFixed(), nil))
-	err := e.Write([]memtable.Op{set("a", "1"), memtable.DeleteRange(base.Range{Upper: base.NoUpper()})}, []byte("r"))
-	if !errors.Is(err, errRangeDeletion) {
-		t.Fatalf("a Write with a delete of a range = %v, want %v", err, errRangeDeletion)
-	}
-	if rec, _ := e.Applied(); rec != nil {
-		t.Fatalf("the refused batch left the applied record %q", rec)
-	}
-	mustContain(t, e, map[string]string{}, "a")
-}
-
 func TestAFullMemtableIsFrozenBeforeTheNextBatch(t *testing.T) {
 	f := testFixed()
 	f.MemtableSize = 8 << 10

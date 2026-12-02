@@ -72,8 +72,9 @@ func newFaultDisk(start *vfs.Mem, class vfs.Class, n int) *faultDisk {
 
 // flushState writes the state before the flush of the fault tests: a run of
 // level 0, and a frozen memtable whose flush writes several data files, with
-// sets and with delete marks that the run needs. It returns the keys and
-// the values before and after the flush.
+// sets, with delete marks that the run needs, and with a delete of a range
+// that narrows the run. It returns the keys and the values before and after
+// the flush.
 func flushState(t *testing.T, e *Engine) (before, after map[string]string) {
 	t.Helper()
 	before = map[string]string{}
@@ -97,6 +98,10 @@ func flushState(t *testing.T, e *Engine) (before, after map[string]string) {
 		v := fmt.Sprintf("new value %d", i)
 		ops = append(ops, set(k, v))
 		after[k] = v
+	}
+	ops = append(ops, memtable.DeleteRange(keyRange("k050", "k056")))
+	for _, k := range []string{"k050", "k052", "k054"} {
+		delete(after, k)
 	}
 	mustWrite(t, e, "after", ops...)
 	if err := e.Freeze(); err != nil {
