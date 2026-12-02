@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
+	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/testworkers"
 )
 
@@ -193,24 +193,26 @@ func TestPassesOnlyCommittedEntriesInLSNOrderOnce(t *testing.T) {
 	})
 }
 
-// TestStartsAStateMachineFromTheSnapshot checks that the Log Layer passes to
-// a State Machine that starts the snapshot that it keeps and the entries
-// after it, in the order in which a State Machine that ran from the start
-// got them. A State Machine restarts with its own state, and a new one starts
-// with the empty state.
-func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
-	snap := logentry.Snapshot{LSN: 4, Data: []byte("state at LSN 4")}
-	// setup appends 8 entries while a first state machine runs, and saves the
-	// snapshot after the fourth. The first state machine gets every entry,
-	// and no snapshot, because it is ahead of the snapshot.
+// TestStartsAStateMachineAfterTheCheckpoint checks that the Log Layer keeps
+// every committed entry after the last checkpoint that it got, and passes to
+// a State Machine that starts the entries after its state, in the order in
+// which a State Machine that ran from the start got them. A State Machine
+// whose state is before the checkpoint gets the entries after its state when
+// the Log Layer still keeps them, or Run fails with corrupted data: the state
+// lost what the checkpoint made durable.
+func TestStartsAStateMachineAfterTheCheckpoint(t *testing.T) {
+	const checkpoint = 4
+	// setup appends 8 entries while a first state machine runs, and passes
+	// the checkpoint after the sixth. The first state machine gets every
+	// entry.
 	setup := func(t *testing.T, ll logLayer) loglayer.Log {
 		l := ll.openLog(t)
 		first := newRecorder(t, l, 0)
 		ru := start(t, l, first)
 		appendCommitted(t, l, payloads(1, 6)...)
 		ru.wait(t, 6)
-		if err := l.SaveSnapshot(snap); err != nil {
-			t.Fatalf("SaveSnapshot: %v", err)
+		if err := l.Checkpointed(checkpoint); err != nil {
+			t.Fatalf("Checkpointed: %v", err)
 		}
 		appendCommitted(t, l, payloads(7, 8)...)
 		ru.wait(t, 8)
@@ -218,20 +220,15 @@ func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
 		first.checkEvents(t, appliedFrom(1, payloads(1, 8)))
 		return l
 	}
-	fromSnapshot := slices.Concat([]event{restored(snap.LSN, snap.Data)}, appliedFrom(5, payloads(5, 8)))
 	cases := []struct {
 		name string
 		// applied is the LSN up to which the state of the state machine
 		// has the entries when it starts.
 		applied logentry.LSN
-		want    []event
 	}{
-		{"a new state machine", 0, fromSnapshot},
-		{"a state machine that restarts before the snapshot", 2, fromSnapshot},
-		{"a state machine that restarts at the entry before the snapshot", 3, fromSnapshot},
-		{"a state machine that restarts at the snapshot", 4, appliedFrom(5, payloads(5, 8))},
-		{"a state machine that restarts after the snapshot", 6, appliedFrom(7, payloads(7, 8))},
-		{"a state machine that restarts at the last entry", 8, nil},
+		{"a state machine that restarts at the checkpoint", checkpoint},
+		{"a state machine that restarts after the checkpoint", 6},
+		{"a state machine that restarts at the last entry", 8},
 	}
 	forEachLogLayer(t, func(t *testing.T, ll logLayer) {
 		for _, c := range cases {
@@ -245,20 +242,36 @@ func TestStartsAStateMachineFromTheSnapshot(t *testing.T) {
 				appendCommitted(t, l, payload(9))
 				ru.wait(t, 9)
 				ru.stopCanceled(t)
-				r.checkEvents(t, slices.Concat(c.want, []event{applied(9, payload(9))}))
+				r.checkEvents(t, appliedFrom(c.applied+1, payloads(int(c.applied)+1, 9)))
 			})
 		}
 
-		t.Run("a new state machine across a restart", func(t *testing.T) {
+		t.Run("a state machine before the checkpoint", func(t *testing.T) {
+			for applied := range logentry.LSN(checkpoint) {
+				l := setup(t, ll)
+				r := newRecorder(t, l, applied)
+				err := logtest.RunTo(t.Context(), l, r, 8)
+				switch {
+				case err == nil:
+					r.checkEvents(t, appliedFrom(applied+1, payloads(int(applied)+1, 8)))
+				case !errors.Is(err, loglayer.ErrDataCorrupted):
+					t.Errorf("Run for a state at LSN %d = %v, want the entries or an error of corrupted data", applied, err)
+				default:
+					r.checkEvents(t, nil)
+				}
+			}
+		})
+
+		t.Run("a state machine at the checkpoint across a restart", func(t *testing.T) {
 			if ll.restart == nil {
 				t.Skipf("the log layer %s keeps nothing across a restart", ll.name)
 			}
 			l := ll.restart(t, setup(t, ll))
-			r := newRecorder(t, l, 0)
+			r := newRecorder(t, l, checkpoint)
 			ru := start(t, l, r)
 			ru.wait(t, 8)
 			ru.stopCanceled(t)
-			r.checkEvents(t, fromSnapshot)
+			r.checkEvents(t, appliedFrom(checkpoint+1, payloads(checkpoint+1, 8)))
 		})
 	})
 }
@@ -276,30 +289,27 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			}
 		})
 
-		t.Run("SaveSnapshot at an LSN that it cannot keep", func(t *testing.T) {
+		t.Run("Checkpointed at an LSN after the last committed entry", func(t *testing.T) {
 			l := ll.openLog(t)
 			appendCommitted(t, l, payloads(1, 3)...)
-			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 4}); err == nil {
-				t.Error("SaveSnapshot after the last committed LSN succeeded, want an error")
+			if err := l.Checkpointed(4); err == nil {
+				t.Error("Checkpointed after the last committed LSN succeeded, want an error")
 			}
-			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 0}); err == nil {
-				t.Error("SaveSnapshot at LSN 0 succeeded, want an error")
+			if err := l.Checkpointed(2); err != nil {
+				t.Fatalf("Checkpointed at LSN 2: %v", err)
 			}
-			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 2}); err != nil {
-				t.Fatalf("SaveSnapshot at LSN 2: %v", err)
-			}
-			for _, lsn := range []logentry.LSN{1, 2} {
-				if err := l.SaveSnapshot(logentry.Snapshot{LSN: lsn}); err == nil {
-					t.Errorf("SaveSnapshot at LSN %d after the snapshot at LSN 2 succeeded, want an error", lsn)
+			for _, lsn := range []logentry.LSN{0, 1, 2} {
+				if err := l.Checkpointed(lsn); err != nil {
+					t.Errorf("Checkpointed at LSN %d after the checkpoint at LSN 2 = %v, want nil", lsn, err)
 				}
 			}
-			// The failed calls changed nothing: a new state machine gets
-			// the snapshot at LSN 2, and the entry after it.
-			r := newRecorder(t, l, 0)
+			// The calls changed nothing: a state machine at the checkpoint
+			// gets the entry after it.
+			r := newRecorder(t, l, 2)
 			ru := start(t, l, r)
 			ru.wait(t, 3)
 			ru.stopCanceled(t)
-			r.checkEvents(t, []event{restored(2, nil), applied(3, payload(3))})
+			r.checkEvents(t, []event{applied(3, payload(3))})
 		})
 
 		t.Run("a second Run while one runs", func(t *testing.T) {
@@ -362,8 +372,8 @@ func TestFailsAsTheInterfaceSays(t *testing.T) {
 			if err := l.Run(t.Context(), newRecorder(t, l, 0)); !errors.Is(err, loglayer.ErrClosed) {
 				t.Errorf("Run = %v, want ErrClosed", err)
 			}
-			if err := l.SaveSnapshot(logentry.Snapshot{LSN: 1}); !errors.Is(err, loglayer.ErrClosed) {
-				t.Errorf("SaveSnapshot = %v, want ErrClosed", err)
+			if err := l.Checkpointed(1); !errors.Is(err, loglayer.ErrClosed) {
+				t.Errorf("Checkpointed = %v, want ErrClosed", err)
 			}
 			if err := l.Close(); !errors.Is(err, loglayer.ErrClosed) {
 				t.Errorf("the second Close = %v, want ErrClosed", err)

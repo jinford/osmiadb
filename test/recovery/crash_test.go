@@ -20,29 +20,32 @@ import (
 )
 
 // The scenario of the crash test. The WAL gets crashEntries entries. Before
-// the recording, the live Machine and the Machine behind have the entries up
-// to crashBehindAt. In the recording, the live Machine makes a checkpoint at
-// crashCheckpointAt and a snapshot at crashSnapAt.
-const crashBehindAt, crashCheckpointAt, crashSnapAt, crashEntries = 3, 6, 12, 18
+// the recording, the Machine has the entries up to crashStartAt. In the
+// recording, the Machine makes checkpoints at crashCheckpoints, and passes
+// each to the WAL, as a node does, and then closes, which flushes the KV
+// Store once more. Some entries delete a range of keys, so the KV Store also
+// flushes by itself between the checkpoints.
+const crashStartAt, crashEntries = 3, 18
 
-// TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint records three
-// Machines on the WAL. The live Machine applies entries, makes a checkpoint,
-// writes a snapshot that the WAL then keeps, and closes, which makes one more
-// checkpoint. A new Machine, and a Machine with a checkpoint before the
-// snapshot, then restore the snapshot. The test crashes the disk at each
-// boundary of the recording, with several fates of what the disk did not
-// make durable, and checks each disk that these crashes leave.
+var crashCheckpoints = []int{6, 12}
+
+// TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint records a Machine on
+// the WAL, as a node runs them. The Machine applies entries, makes
+// checkpoints that let the WAL drop segments, and closes. The test crashes
+// the disk at each write and each sync of the recording, with several fates
+// of what the disk did not make durable, and checks each disk that these
+// crashes leave.
 //
-// After each crash, the WAL and the Machines open, and the WAL passes them
-// the entries after their checkpoints, or the snapshot and the entries after
-// it. Each Machine then has the state digest of a replay of every committed
-// entry from the empty state, and the WAL has every entry that it reported as
-// committed before the crash. The live Machine never needs the snapshot,
-// because the WAL drops only the entries up to its checkpoint. Nor does a
-// Machine after its Restore returned. No crash leaves data that Open reports
-// as corrupted.
+// After each crash, the WAL and the Machine open. The Machine starts at the
+// LSN of the applied record of its KV Store, and every store is at that LSN:
+// the state digest right after Open is the digest of a replay of the entries
+// up to that LSN from the empty state. That LSN is at the last checkpoint
+// that returned before the crash, or after it. The WAL has every entry that
+// it reported as committed before the crash, and every entry after that
+// LSN, so the Machine then builds the digest of a replay of every committed
+// entry. No crash leaves data that Open reports as corrupted.
 //
-// The stores of the Machines write in goroutines of their own, so the
+// The stores of the Machine write in a goroutine of their own, so the
 // recording is not the same in each run. When a check fails, the test keeps
 // the recording and the crash in a file. TestRecoversFromAKeptCrash checks
 // the crash of such a file again.
@@ -64,7 +67,7 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 	t.Logf("the test checked %d disks for %d crashes", disks, (len(sc.ops)+1)*len(crashes))
 	// Each entry has a table difference, and some have events too. Every
 	// crash kept each committed entry, and kept every entry whole or not at
-	// all.
+	// all, in every store.
 	t.Log("covers invariant TX-1")
 	t.Log("covers invariant TX-2")
 }
@@ -74,12 +77,12 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 type scenario struct {
 	rec *vfs.Recording
 	ops []vfs.Op
-	// acked[i] is the boundary at which the entry at LSN crashBehindAt+i+1
+	// acked[i] is the boundary at which the entry at LSN crashStartAt+i+1
 	// was committed.
 	acked []int
-	// restoredAt holds, for each Machine that restores, the boundary after
-	// which its Restore returned. After it, the restore is durable.
-	restoredAt map[string]int
+	// checkpointed holds the boundary after which each checkpoint of
+	// crashCheckpoints returned.
+	checkpointed []int
 	// digests[n] is the state digest after the first n entries.
 	digests []statemachine.Digest
 }
@@ -88,60 +91,39 @@ type scenario struct {
 // returns its recording.
 func recordScenario(t *testing.T) *scenario {
 	t.Helper()
-	const behindAt, checkpointAt, snapAt, last = crashBehindAt, crashCheckpointAt, crashSnapAt, crashEntries
-	all := entries(t, last)
-	sc := &scenario{digests: replayDigests(t, all), restoredAt: map[string]int{}}
+	all := entries(t, crashEntries)
+	sc := &scenario{digests: replayDigests(t, all)}
 
 	// The recording starts after the first Open of each, so that its
-	// boundaries are the boundaries of the checkpoints and of the restores.
+	// boundaries are the boundaries of the writes of the run.
 	start := vfs.NewMem()
 	l := openWAL(t, start)
-	appendCommitted(t, l, all[:behindAt]...)
-	for _, dir := range machineDirs {
-		m := openMachine(t, start, dir)
-		if dir != "new" {
-			runTo(t, l, m, behindAt)
-		}
-		closeMachine(t, m)
-	}
+	appendCommitted(t, l, all[:crashStartAt]...)
+	m := openMachine(t, start, "live")
+	runTo(t, l, m, crashStartAt)
+	closeMachine(t, m)
 	closeWAL(t, l)
 	rec := vfs.NewRecording(start)
 	sc.rec = rec
 
 	l = openWAL(t, rec)
 	live := openMachine(t, rec, "live")
-	appendAll := func(entries [][]byte) {
-		for _, data := range entries {
+	next := crashStartAt
+	applyTo := func(to int) {
+		for _, data := range all[next:to] {
 			appendCommitted(t, l, data)
 			sc.acked = append(sc.acked, len(rec.Ops()))
 		}
+		runTo(t, l, live, logentry.LSN(to))
+		next = to
 	}
-	appendAll(all[behindAt:checkpointAt])
-	runTo(t, l, live, checkpointAt)
-	if err := live.Checkpoint(); err != nil {
-		t.Fatalf("Checkpoint: %v", err)
+	for _, at := range crashCheckpoints {
+		applyTo(at)
+		checkpoint(t, l, live)
+		sc.checkpointed = append(sc.checkpointed, len(rec.Ops()))
 	}
-	appendAll(all[checkpointAt:snapAt])
-	runTo(t, l, live, snapAt)
-	snap, err := live.Snapshot()
-	if err != nil {
-		t.Fatalf("Snapshot: %v", err)
-	}
-	if err := l.SaveSnapshot(snap); err != nil {
-		t.Fatalf("SaveSnapshot: %v", err)
-	}
-	appendAll(all[snapAt:])
-	runTo(t, l, live, last)
+	applyTo(crashEntries)
 	closeMachine(t, live)
-	for _, dir := range []string{"new", "behind"} {
-		m := openMachine(t, rec, dir)
-		if restored := runTo(t, l, m, snapAt); len(restored) != 1 {
-			t.Fatalf("the Machine in %s restored %d snapshots, want 1", dir, len(restored))
-		}
-		sc.restoredAt[dir] = len(rec.Ops())
-		runTo(t, l, m, last)
-		closeMachine(t, m)
-	}
 	closeWAL(t, l)
 	sc.ops = rec.Ops()
 	return sc
@@ -184,10 +166,10 @@ type crashFailure struct {
 	// decided.
 	crash string
 	fates []decidedFate
-	// mustHave and noRestore are what the check wanted of the disk.
-	mustHave  int
-	noRestore map[string]bool
-	err       error
+	// mustHave and checkpoint are what the check wanted of the disk.
+	mustHave   int
+	checkpoint int
+	err        error
 }
 
 func (f *crashFailure) Error() string { return f.err.Error() }
@@ -197,24 +179,25 @@ func (f *crashFailure) Unwrap() error { return f.err }
 // mustHave returns the LSN of the last entry that the WAL reported as
 // committed before the boundary b.
 func (sc *scenario) mustHave(b int) int {
-	lsn := crashBehindAt
+	lsn := crashStartAt
 	for i, a := range sc.acked {
 		if a <= b {
-			lsn = crashBehindAt + i + 1
+			lsn = crashStartAt + i + 1
 		}
 	}
 	return lsn
 }
 
-// noRestore returns the Machines that must start after the snapshot at the
-// boundary b: the live Machine, which wrote the snapshot after its
-// checkpoint, and each Machine whose Restore returned.
-func (sc *scenario) noRestore(b int) map[string]bool {
-	no := map[string]bool{"live": true}
-	for dir, at := range sc.restoredAt {
-		no[dir] = at <= b
+// checkpoint returns the LSN of the last checkpoint that returned before the
+// boundary b, or crashStartAt.
+func (sc *scenario) checkpoint(b int) int {
+	lsn := crashStartAt
+	for i, at := range sc.checkpointed {
+		if at <= b {
+			lsn = crashCheckpoints[i]
+		}
 	}
-	return no
+	return lsn
 }
 
 // checkEveryCrash crashes the recording at each boundary with each of
@@ -223,8 +206,8 @@ func (sc *scenario) noRestore(b int) map[string]bool {
 // *crashFailure of the first crash that fails the check, in the order of the
 // boundaries and then of crashes.
 func (sc *scenario) checkEveryCrash(ctx context.Context) (int64, error) {
-	// The check of one disk opens three Machines. Their Table / State
-	// layers allocate about 6 MB, and the check keeps nothing of it. With the
+	// The check of one disk opens a Machine. Its Table / State layer
+	// allocates about 2 MB, and the check keeps nothing of it. With the
 	// default setting, the garbage collector then runs one time or more for
 	// each disk, and takes up to half of the time of the test. So the heap
 	// can grow further between two collections while the checks run.
@@ -232,11 +215,11 @@ func (sc *scenario) checkEveryCrash(ctx context.Context) (int64, error) {
 	defer debug.SetGCPercent(gcPercent)
 
 	// Each crash gets a disk of its own from the recording, and the check
-	// opens a WAL and Machines of its own on it. So the boundaries do not
+	// opens a WAL and a Machine of its own on it. So the boundaries do not
 	// depend on each other, and they run on several goroutines.
 	var disks atomic.Int64
 	err := testworkers.Each(len(sc.ops)+1, func(b int) error {
-		mustHave, noRestore := sc.mustHave(b), sc.noRestore(b)
+		mustHave, checkpoint := sc.mustHave(b), sc.checkpoint(b)
 		// Two crashes at one boundary that decide the same fate for each
 		// operation leave the same disk, and the check depends only on the
 		// disk. So the check runs one time for them. At a boundary where
@@ -261,9 +244,9 @@ func (sc *scenario) checkEveryCrash(ctx context.Context) (int64, error) {
 			}
 			checked[key] = true
 			disks.Add(1)
-			if err := checkRecovery(ctx, disk, mustHave, sc.digests, noRestore); err != nil {
+			if err := checkRecovery(ctx, disk, mustHave, checkpoint, sc.digests); err != nil {
 				return &crashFailure{
-					boundary: b, crash: c.name, fates: fates, mustHave: mustHave, noRestore: noRestore,
+					boundary: b, crash: c.name, fates: fates, mustHave: mustHave, checkpoint: checkpoint,
 					err: fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", b, len(sc.ops), opBefore(sc.ops, b), c.name, err),
 				}
 			}
@@ -287,9 +270,6 @@ func randomFate(r *rand.Rand) vfs.Crash {
 	}
 }
 
-// machineDirs are the directories of the Machines of the recording.
-var machineDirs = []string{"live", "new", "behind"}
-
 // checkGCPercent is the setting of the garbage collector while the test
 // checks the disks: the heap can grow to 5 times the memory in use before a
 // collection starts. The default is 2 times.
@@ -312,15 +292,15 @@ func opBefore(ops []vfs.Op, b int) string {
 	return ops[b-1].String()
 }
 
-// checkRecovery opens the WAL and the Machines on the disk that a crash
-// left, and runs each Machine up to the last committed entry. The WAL must
-// have the entries up to LSN mustHave, and each Machine the digest of the
-// replay of the committed entries from the empty state. The Machines of
-// noRestore must not need the snapshot.
+// checkRecovery opens the WAL and the Machine on the disk that a crash left.
+// The Machine must start at the LSN checkpoint or after it, with every store
+// at that LSN: the digest of the replay of the entries up to it. The WAL must
+// have the entries up to LSN mustHave, and the Machine must then build the
+// digest of the replay of every committed entry from the empty state.
 //
 // checkRecovery runs on a goroutine that is not the one of the test. So it
 // returns each failure, and fails no test.
-func checkRecovery(ctx context.Context, disk *vfs.Mem, mustHave int, digests []statemachine.Digest, noRestore map[string]bool) (err error) {
+func checkRecovery(ctx context.Context, disk *vfs.Mem, mustHave, checkpoint int, digests []statemachine.Digest) (err error) {
 	l, err := openWALOn(disk)
 	if err != nil {
 		return err
@@ -334,28 +314,34 @@ func checkRecovery(ctx context.Context, disk *vfs.Mem, mustHave int, digests []s
 	if int(committed) < mustHave || int(committed) >= len(digests) {
 		return fmt.Errorf("the WAL has the entries up to LSN %d, want from LSN %d to LSN %d", committed, mustHave, len(digests)-1)
 	}
-	for _, dir := range machineDirs {
-		m, err := statemachine.Open(disk, dir, statemachine.Options{Clock: clock.Real{}})
-		if err != nil {
-			return fmt.Errorf("open the state machine in %s: %w", dir, err)
+	m, err := statemachine.Open(disk, "live", statemachine.Options{Clock: clock.Real{}})
+	if err != nil {
+		return fmt.Errorf("open the state machine: %w", err)
+	}
+	defer func() {
+		if cerr := m.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close the state machine: %w", cerr))
 		}
-		restored, err := tryRunTo(ctx, l, m, committed)
-		if err != nil {
-			return errors.Join(fmt.Errorf("run the state machine in %s: %w", dir, err), m.Close())
-		}
-		if noRestore[dir] && len(restored) > 0 {
-			return errors.Join(fmt.Errorf("the state machine in %s restored the snapshots at the LSNs %v, and its checkpoint is at the snapshot or after it", dir, restored), m.Close())
-		}
-		got, err := m.Digest()
-		if cerr := m.Close(); cerr != nil && err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return fmt.Errorf("the state machine in %s: %w", dir, err)
-		}
-		if got != digests[committed] {
-			return fmt.Errorf("the state machine in %s has the digest %s at LSN %d, and the replay from the empty state has %s", dir, got, committed, digests[committed])
-		}
+	}()
+	at := m.AppliedLSN()
+	if int(at) < checkpoint || at > committed {
+		return fmt.Errorf("the state machine starts at LSN %d, want from the checkpoint at LSN %d to the last committed LSN %d", at, checkpoint, committed)
+	}
+	got, err := m.Digest()
+	if err != nil {
+		return fmt.Errorf("the state machine at its start: %w", err)
+	}
+	if got != digests[at] {
+		return fmt.Errorf("the state machine starts at LSN %d with the digest %s, and the replay up to LSN %d has %s: its stores are not at one LSN", at, got, at, digests[at])
+	}
+	if err := tryRunTo(ctx, l, m, committed); err != nil {
+		return fmt.Errorf("run the state machine from LSN %d: %w", at, err)
+	}
+	if got, err = m.Digest(); err != nil {
+		return fmt.Errorf("the state machine: %w", err)
+	}
+	if got != digests[committed] {
+		return fmt.Errorf("the state machine has the digest %s at LSN %d, and the replay from the empty state has %s", got, committed, digests[committed])
 	}
 	return nil
 }

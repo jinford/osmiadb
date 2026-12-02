@@ -11,6 +11,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/storage/stream"
 )
 
 // The checks of the invariants of the storage engine of the Table / State
@@ -22,7 +23,11 @@ import (
 //     stops with bug_detected. CheckStop reports such a stop as a violation
 //     of that invariant.
 //   - CheckOpened checks SE-1 on the Table / State layer that a start opens
-//     after a crash, before the State Machine applies an entry.
+//     after a crash, before the State Machine applies an entry. It also
+//     checks that the Stream layer holds the events of the entries up to the
+//     same LSN, and no more: the Table / State layer is the root of the
+//     durable state, and every layer starts at its LSN. A stream that holds
+//     another number of events breaks TX-2 at the unit of an entry.
 //   - CheckViews checks SE-2 on the views of the state that a life held
 //     while the State Machine applied later entries.
 //   - A run of a fault on a server checks SE-6 after a changed byte of a
@@ -51,11 +56,14 @@ type TableState struct {
 	LSN logentry.LSN `json:"lsn"`
 	// Tables maps each key of the layer to its value.
 	Tables map[string]string `json:"tables"`
+	// Streams holds the events of each stream of the Stream layer that a
+	// start opened, or nil for a view.
+	Streams map[logentry.StreamID][]string `json:"streams,omitempty"`
 }
 
-// readOpened returns the LSN of the applied record of tables and its keys
-// and values: the Table / State layer as a start opened it.
-func readOpened(tables kv.Store) (TableState, error) {
+// readOpened returns the LSN of the applied record of tables, its keys and
+// values, and the events of streams: the two layers as a start opened them.
+func readOpened(tables kv.Store, streams *stream.Store) (TableState, error) {
 	record, err := tables.Applied()
 	if err != nil {
 		return TableState{}, fmt.Errorf("read the applied record of the table / state layer: %w", err)
@@ -75,15 +83,39 @@ func readOpened(tables kv.Store) (TableState, error) {
 	}); err != nil {
 		return TableState{}, fmt.Errorf("read the table / state layer: %w", err)
 	}
+	m, err := ReadLayers(tables, streams)
+	if err != nil {
+		return TableState{}, err
+	}
+	ts.Streams = m.Streams
 	return ts, nil
 }
 
 // CheckOpened checks SE-1 on opened, the Table / State layer that a start
 // opened after a crash: it holds exactly the writes of the committed entries
-// up to the LSN of its applied record. commits are the committed entries in
-// LSN order.
+// up to the LSN of its applied record. It checks TX-2 on the Stream layer
+// that the start opened: it holds exactly the events of the same entries.
+// commits are the committed entries in LSN order.
 func CheckOpened(commits []Commit, opened TableState) []Violation {
-	return checkTables("SE-1", "the table / state layer that the start opened", commits, opened)
+	vs := checkTables("SE-1", "the table / state layer that the start opened", commits, opened)
+	if opened.Streams == nil || len(vs) > 0 {
+		return vs
+	}
+	m, err := ModelOf(commits, opened.LSN)
+	if err != nil {
+		return vs
+	}
+	for _, id := range slices.Sorted(maps.Keys(m.Streams)) {
+		if got, want := len(opened.Streams[id]), len(m.Streams[id]); got != want || !slices.Equal(opened.Streams[id], m.Streams[id]) {
+			vs = append(vs, Violation{Check: CheckNameEngine, Invariant: "TX-2", Message: fmt.Sprintf("stream %d that the start opened has %d events, and the committed entries up to LSN %d, the LSN of the table / state layer, append %d", id, got, opened.LSN, want)})
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(opened.Streams)) {
+		if _, ok := m.Streams[id]; !ok {
+			vs = append(vs, Violation{Check: CheckNameEngine, Invariant: "TX-2", Message: fmt.Sprintf("stream %d that the start opened has %d events, and the committed entries up to LSN %d, the LSN of the table / state layer, append none", id, len(opened.Streams[id]), opened.LSN)})
+		}
+	}
+	return vs
 }
 
 // CheckViews checks SE-2 on views, the reads of views that a life held while

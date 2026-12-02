@@ -938,7 +938,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'paragraph'
 hash = '4fc76b7a871e'
-test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = '単一ノードのローカル WAL と高可用性構成の分散 Raft を、エンジン本体を変えずに差し替えられるようにするため、合意・永続化層（Journal）と状態適用層（State Machine）を厳密に分離する。'
 
 [[item]]
@@ -1058,7 +1058,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'e939b441a14c'
-test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = '`--in-memory`： 永続化しない Journal を使う。プロセスが動いている間は、下の約束を守る（開発とテスト）。'
 
 [[item]]
@@ -1066,7 +1066,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'f02ac03d6e78'
-test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = 'Journal は、どの構成でも、次のことを約束する。'
 
 [[item]]
@@ -1106,7 +1106,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = '63ac1a36ee66'
-test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot']
+test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint']
 text = '再起動した State Machine と、新しいノードの State Machine には、スナップショットと、それより後のエントリを、同じ順で渡す。'
 
 [[item]]

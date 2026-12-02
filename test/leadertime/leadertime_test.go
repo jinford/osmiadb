@@ -232,12 +232,6 @@ func (s *machine) AppliedLSN() logentry.LSN {
 	return s.m.AppliedLSN()
 }
 
-func (s *machine) Restore(snap logentry.Snapshot) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.m.Restore(snap)
-}
-
 func (s *machine) Apply(lsn logentry.LSN, data []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

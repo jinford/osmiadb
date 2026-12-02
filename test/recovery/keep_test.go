@@ -51,10 +51,11 @@ type keptCrash struct {
 	// boundary, in the order of the recording.
 	Fates []decidedFate `json:"fates"`
 	// MustHave is the LSN of the last entry that the WAL reported as
-	// committed before the boundary. NoRestore holds the Machines that must
-	// start after the snapshot.
-	MustHave  int             `json:"must_have"`
-	NoRestore map[string]bool `json:"no_restore"`
+	// committed before the boundary. Checkpoint is the LSN of the last
+	// checkpoint that returned before the boundary: the Machine must start
+	// at it or after it.
+	MustHave   int `json:"must_have"`
+	Checkpoint int `json:"checkpoint"`
 	// Recording is the recording of the scenario.
 	Recording *vfs.Recording `json:"recording"`
 }
@@ -63,7 +64,7 @@ type keptCrash struct {
 func (sc *scenario) kept(f *crashFailure) keptCrash {
 	return keptCrash{
 		Boundary: f.boundary, Crash: f.crash, Failure: f.Error(), Fates: f.fates,
-		MustHave: f.mustHave, NoRestore: f.noRestore, Recording: sc.rec,
+		MustHave: f.mustHave, Checkpoint: f.checkpoint, Recording: sc.rec,
 	}
 }
 
@@ -137,7 +138,7 @@ func checkKeptCrash(ctx context.Context, path string, digests []statemachine.Dig
 		return err
 	}
 	ops := c.Recording.Ops()
-	if err := checkRecovery(ctx, disk, c.MustHave, digests, c.NoRestore); err != nil {
+	if err := checkRecovery(ctx, disk, c.MustHave, c.Checkpoint, digests); err != nil {
 		return fmt.Errorf("crash at boundary %d of %d, after %v, with the fate %q: %w", c.Boundary, len(ops), opBefore(ops, c.Boundary), c.Crash, err)
 	}
 	return nil
