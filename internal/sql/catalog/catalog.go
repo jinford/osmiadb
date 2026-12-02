@@ -23,6 +23,7 @@ package catalog
 import (
 	"fmt"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
@@ -195,6 +196,16 @@ func EncodeIDCounter(highest ObjectID) ([]byte, error) {
 		return nil, fmt.Errorf("encode the value of the id_counter key: %w", err)
 	}
 	return value, nil
+}
+
+// IDCounterPrefix returns the bytes of the value of the id_counter key before
+// the highest object ID, which follows them as an unsigned varint. So a
+// writer that knows the ID only at the commit can write the value without
+// this package: the value of the highest ID h of 1 or more is the bytes of
+// IDCounterPrefix and then the varint of h.
+func IDCounterPrefix() []byte {
+	field := (&internalv1.IdCounter{}).ProtoReflect().Descriptor().Fields().ByName("highest_id")
+	return protowire.AppendTag(nil, field.Number(), protowire.VarintType)
 }
 
 // DecodeIDCounter decodes the value of the id_counter key: the highest object

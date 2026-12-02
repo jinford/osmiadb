@@ -43,14 +43,15 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
+	"github.com/osmiadb/osmia/internal/adjudicator"
 	"github.com/osmiadb/osmia/internal/clock"
-	"github.com/osmiadb/osmia/internal/engine/txn"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/loglayer"
 	"github.com/osmiadb/osmia/internal/loglayer/mem"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/metrics"
+	"github.com/osmiadb/osmia/internal/queryprocessor"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/testport"
@@ -126,8 +127,9 @@ type Node struct {
 	ran chan error
 	// failed receives the error of the stop when Run ends before Close.
 	failed chan error
-	// leader is the leader that Lead started, or nil.
-	leader *txn.Leader
+	// leader is the Query Processor of the leader that Lead started, or
+	// nil.
+	leader *queryprocessor.Processor
 	o      Options
 
 	// Only Run changes the fields below, and Close reads them after Run
@@ -210,13 +212,14 @@ func start(l loglayer.Log, m *statemachine.Machine, durable bool, o Options) *No
 func (n *Node) Failed() <-chan error { return n.failed }
 
 // Lead waits until the State Machine applied every entry that the Journal
-// committed, and starts the leader on it. The leader records the metrics of
-// the transactions in the registry of the node. A long wait is the replay of
-// the WAL after a start.
+// committed, and starts the leader of the term on it: a new Adjudicator,
+// whose history starts at the last committed entry, and the Query Processor
+// on it. Both record their metrics in the registry of the node. A long wait
+// is the replay of the WAL after a start.
 //
 // Lead fails with the error of ctx when ctx ends first, and with the error
 // of the stop when the node stops its owner first. Lead starts one leader.
-func (n *Node) Lead(ctx context.Context) (*txn.Leader, error) {
+func (n *Node) Lead(ctx context.Context) (*queryprocessor.Processor, error) {
 	if n.leader != nil {
 		return nil, errors.New("the node leads already")
 	}
@@ -228,7 +231,34 @@ func (n *Node) Lead(ctx context.Context) (*txn.Leader, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	lead, err := txn.Start(ctx, txn.Config{Log: n.journal, Views: views, Clock: n.o.Clock, Metrics: n.o.Metrics})
+	state := stateViews{views}
+	highest, err := queryprocessor.HighestObjectID(state)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		adjMetrics adjudicator.Metrics
+		qpMetrics  queryprocessor.Metrics
+	)
+	if n.o.Metrics != nil {
+		adjMetrics, qpMetrics = n.o.Metrics, n.o.Metrics
+	}
+	adj := adjudicator.Start(adjudicator.Config{
+		Journal:    n.journal,
+		Closed:     loglayer.ErrClosed,
+		Clock:      n.o.Clock,
+		LeaderTime: views.LeaderTime(),
+		Floor:      n.journal.CommittedLSN(),
+		ObjectIDs:  highest,
+		Metrics:    adjMetrics,
+	})
+	lead, err := queryprocessor.Start(ctx, queryprocessor.Config{
+		Storage:     state,
+		Journal:     n.journal,
+		Adjudicator: adjudicatorOf{adj},
+		Clock:       n.o.Clock,
+		Metrics:     qpMetrics,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -237,6 +267,31 @@ func (n *Node) Lead(ctx context.Context) (*txn.Leader, error) {
 	}
 	n.leader = lead
 	return lead, nil
+}
+
+// stateViews is the State Machine as the Query Processor asks it for
+// snapshots.
+type stateViews struct{ *statemachine.Views }
+
+// View returns a view of the last state.
+func (s stateViews) View() (queryprocessor.View, error) {
+	v, err := s.Views.View()
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// adjudicatorOf is the Adjudicator as the Query Processor asks it.
+type adjudicatorOf struct{ *adjudicator.Adjudicator }
+
+// Alone begins a run alone.
+func (a adjudicatorOf) Alone(ctx context.Context) (queryprocessor.Alone, error) {
+	r, err := a.Adjudicator.Alone(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // Close stops the node. It waits until the transactions and the queries of

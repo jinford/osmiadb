@@ -175,7 +175,7 @@ const (
 	leaderTimePackage   = module + "/test/leadertime"
 	walPackage          = module + "/internal/loglayer/wal"
 	stateMachinePackage = module + "/internal/statemachine"
-	txnPackage          = module + "/internal/engine/txn"
+	txnPackage          = module + "/internal/queryprocessor"
 	defgenPackage       = module + "/tools/defgen"
 	milestonePackage    = module + "/tools/milestone"
 	leakcheckPackage    = module + "/internal/leakcheck"
