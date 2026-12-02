@@ -6,7 +6,9 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
@@ -18,10 +20,6 @@ import (
 // ErrClosed is the error of the engine and of its snapshots after Close.
 var ErrClosed = errors.New("the storage engine is closed")
 
-// errRangeDeletion is the error of a Write with a delete of a range, which
-// the engine does not take.
-var errRangeDeletion = errors.New("the storage engine does not take a delete of a range")
-
 // Options are what the owner gives the engine when it opens it.
 type Options struct {
 	// FS is the file system, and Dir is the directory of the engine on it.
@@ -31,6 +29,10 @@ type Options struct {
 	Fixed base.Fixed
 	// Group gives the group of a key.
 	Group base.GroupFunc
+	// Clock gives the time. The engine reads it at the open, at each Write
+	// of a batch with a delete of a range, and at each choice of the next
+	// step.
+	Clock clock.Clock
 	// OnBroken is called once, with the first error, by the goroutine that
 	// breaks the engine, after Open returned. A failure while Open runs is
 	// the error of Open, and OnBroken does not hear of it. The goroutine can
@@ -63,6 +65,7 @@ type Engine struct {
 	tables   tables
 	fixed    base.Fixed
 	group    base.GroupFunc
+	clock    clock.Clock
 	wake     func()
 	onBroken func(err error)
 	// opened is true after Open returned the engine. Before it, a break is
@@ -105,6 +108,14 @@ type Engine struct {
 	changed chan struct{}
 	// pins are the flushed memtables that snapshots hold.
 	pins pins
+	// now is the time of the engine: the latest of the times that the
+	// clock gave and of the newest time of the manifest at the open. It
+	// never goes back.
+	now time.Time
+	// floor is the time of the engine at the open minus RewriteStartAge.
+	// The order of the steps takes a time of a range deletion before it as
+	// floor. It does not change after the open.
+	floor time.Time
 
 	// closed is true after Close.
 	closed atomic.Bool
@@ -118,6 +129,10 @@ type mem struct {
 	applied []byte
 	// h is the memtable as the snapshots hold it.
 	h *heldMem
+	// times are the batches of the memtable with a delete of a range, in
+	// the order of their numbers, each with the time of the engine at which
+	// Write took it. The engine adds to it under its lock.
+	times []rangeTime
 }
 
 // Open opens the engine in the directory o.Dir of o.FS. It opens the
@@ -128,10 +143,14 @@ func Open(o Options) (*Engine, error) {
 	if o.Group == nil {
 		return nil, errors.New("the storage engine got no function for the groups of the keys")
 	}
+	if o.Clock == nil {
+		return nil, errors.New("the storage engine got no clock")
+	}
 	e := &Engine{
 		path:     o.Dir,
 		fixed:    o.Fixed,
 		group:    o.Group,
+		clock:    o.Clock,
 		wake:     o.Wake,
 		onBroken: o.OnBroken,
 		broken:   make(chan struct{}),
@@ -151,6 +170,8 @@ func Open(o Options) (*Engine, error) {
 	if rec, ok := e.state.Applied(); ok {
 		e.applied = rec
 	}
+	e.now = e.state.NewestTime()
+	e.floor = e.tick().Add(-o.Fixed.RewriteStartAge)
 	e.active = e.newMem()
 	e.opened.Store(true)
 	return e, nil
@@ -243,15 +264,22 @@ func (e *Engine) freezeIfWanted() {
 // Before the batch, Write freezes the active memtable when it is full. When
 // a memtable already waits for its flush, Write waits for that flush. The
 // engine keeps the bytes of a large value, and the record, so the caller
-// must not change them after Write. Write refuses a delete of a range.
+// must not change them after Write.
+//
+// A batch with a delete of a range that is not empty takes the time of the
+// engine when Write starts, and makes the active memtable freeze as soon as
+// no memtable waits for its flush: at the end of the Write, or at the end of
+// the flush that waits.
 func (e *Engine) Write(ops []memtable.Op, applied []byte) error {
-	for _, op := range ops {
-		if op.Kind == memtable.OpDeleteRange {
-			return errRangeDeletion
-		}
-	}
+	ranges := slices.ContainsFunc(ops, func(op memtable.Op) bool {
+		return op.Kind == memtable.OpDeleteRange && !op.Range.IsEmpty()
+	})
 	e.writeMu.Lock()
 	defer e.writeMu.Unlock()
+	var at time.Time
+	if ranges {
+		at = e.tick()
+	}
 	e.mu.Lock()
 	for {
 		if err := e.usable(); err != nil {
@@ -279,6 +307,10 @@ func (e *Engine) Write(ops []memtable.Op, applied []byte) error {
 		e.seq = seq
 		if applied != nil {
 			m.applied, e.applied = applied, applied
+		}
+		if ranges {
+			m.times = append(m.times, rangeTime{seq: seq, at: at})
+			e.freezeWanted = true
 		}
 	}
 	e.freezeIfWanted()
@@ -370,8 +402,9 @@ func (e *Engine) DurableApplied() ([]byte, error) {
 }
 
 // Step runs the next step, and reports whether there was one: the flush of
-// the frozen memtable, the push-down from a level, or the merge of level 0,
-// in the order of the steps. A failure breaks the engine, and Step returns
+// the frozen memtable, the rewrite of a data file, the push-down from a
+// level, or the merge of level 0, in the order of the steps. It reads the
+// clock to choose the step. A failure breaks the engine, and Step returns
 // the first error.
 func (e *Engine) Step() (bool, error) {
 	e.stepMu.Lock()
@@ -385,21 +418,24 @@ func (e *Engine) step() (bool, error) {
 	err := e.usable()
 	f, cur := e.frozen, e.state
 	var applied []byte
+	var times []rangeTime
 	if f != nil {
-		applied = f.applied
+		applied, times = f.applied, f.times
 	}
 	e.mu.Unlock()
 	if err != nil {
 		return false, err
 	}
-	st := nextStep(cur, f != nil, &e.fixed)
+	st := nextStep(cur, f != nil, e.tick(), e.floor, &e.fixed)
 	switch st.kind {
 	case stepNone:
 		return false, nil
 	case stepFlush:
-		err = e.flush(f, applied, cur)
+		err = e.flush(f, applied, times, cur)
 	case stepPushDown, stepMergeLevel0:
 		err = e.merge(cur, st)
+	case stepRewrite:
+		err = e.rewrite(cur, st)
 	}
 	if err == nil {
 		err = e.checkRuns(st.kind != stepFlush)
@@ -409,7 +445,7 @@ func (e *Engine) step() (bool, error) {
 
 // Close makes durable each batch that a Write finished, as Flush does, and
 // closes the engine and each snapshot of it. It runs the steps itself until
-// each batch is durable: the flushes, and the merges that a flush waits for.
+// each batch is durable: the flushes, and the steps that a flush waits for.
 // It removes the files of the moved memtables. After a break, it flushes
 // nothing, removes nothing, and returns the first error. After Close, each
 // call of the engine and of its snapshots returns ErrClosed. A second Close
@@ -439,8 +475,8 @@ func (e *Engine) Close() error {
 }
 
 // flushAll runs the steps until each batch is durable: the flushes, and the
-// merges that a flush waits for when level 0 is full. The caller holds
-// stepMu.
+// steps that the order puts before a flush when level 0 is full. The caller
+// holds stepMu.
 func (e *Engine) flushAll() error {
 	for {
 		e.mu.Lock()
@@ -464,4 +500,26 @@ func (e *Engine) flushAll() error {
 			return e.fs.Fail(errors.New("a frozen memtable waits for its flush, and the order of the steps has no step"))
 		}
 	}
+}
+
+// tick reads the clock, and returns the time of the engine: the later of
+// the time of the clock and the newest time that the engine saw. The time of
+// the engine never goes back.
+func (e *Engine) tick() time.Time {
+	t := e.clock.Now().Round(0)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t.After(e.now) {
+		e.now = t
+	}
+	return e.now
+}
+
+// build returns the state of the builder b of a step, with the time of the
+// engine as its newest time.
+func (e *Engine) build(b *manifest.Builder) (*manifest.State, error) {
+	e.mu.Lock()
+	b.SetNewestTime(e.now)
+	e.mu.Unlock()
+	return b.Build()
 }

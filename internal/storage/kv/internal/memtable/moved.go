@@ -395,6 +395,11 @@ type MovedIter struct {
 
 var _ base.Iterator = (*MovedIter)(nil)
 
+// Deletions returns the range deletions that overlap the range of the walk,
+// at its number, as Iter.Deletions does. After a failed read of the range
+// deletions, it has none, and Err returns the failure.
+func (it *MovedIter) Deletions() *Deletions { return it.dels }
+
 // First moves to the first item.
 func (it *MovedIter) First() bool { return it.SeekGE(it.bounds.Lower) }
 

@@ -3,9 +3,45 @@ package engine
 import (
 	"fmt"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 )
+
+// Start is the time at which each TestClock starts.
+var Start = time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
+
+// TestClock is a clock that a test moves. It starts at Start, and moves only
+// when the test moves it. It is safe for concurrent use.
+type TestClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+// NewTestClock returns a TestClock at Start.
+func NewTestClock() *TestClock { return &TestClock{t: Start} }
+
+// Now returns the time of the clock.
+func (c *TestClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+// Advance moves the clock forward by d.
+func (c *TestClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// Set moves the clock to t, also back.
+func (c *TestClock) Set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = t
+}
 
 // CheckFiles returns an error unless the directory of e holds exactly the
 // manifest of the current state, the files that it names and the files that

@@ -287,7 +287,7 @@ func checkAboveTheBase(t *testing.T) error {
 		6: {{file(val("b", "6"))}},
 	})
 	var first error
-	if st := nextStep(e.current(), false, &e.fixed); st.kind != stepPushDown || st.level != 3 {
+	if st := nextStep(e.current(), false, noTime, noTime, &e.fixed); st.kind != stepPushDown || st.level != 3 {
 		first = fmt.Errorf("the first step is the %v of row %d, want the push-down from level 3", st.kind, st.row)
 	}
 	for {
@@ -464,7 +464,7 @@ func TestCloseRunsTheMergeThatAFlushWaitsFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustWrite(t, e, "d", set("d", "1"))
-	if st := nextStep(e.current(), true, &f); st.kind != stepMergeLevel0 {
+	if st := nextStep(e.current(), true, noTime, noTime, &f); st.kind != stepMergeLevel0 {
 		t.Fatalf("with a full level 0, the next step is the %v, want the merge of level 0", st.kind)
 	}
 	if err := e.Close(); err != nil {
@@ -510,7 +510,7 @@ func TestReadersOnSnapshotsSeeWholeBatchesWhileTheStepsMerge(t *testing.T) {
 	readWhileWriting(t, e, func() (bool, error) {
 		for {
 			e.mu.Lock()
-			st := nextStep(e.state, e.frozen != nil, &e.fixed)
+			st := nextStep(e.state, e.frozen != nil, noTime, noTime, &e.fixed)
 			e.mu.Unlock()
 			kinds[st.kind]++
 			ran, err := e.Step()

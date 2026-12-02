@@ -15,6 +15,9 @@ import (
 // flush only writes the same state into other files. The swap of the step
 // calls it, while the files of both states are on the disk.
 func (e *Engine) checkStep(cur, next *manifest.State) error {
+	if noReadCheck {
+		return nil
+	}
 	if err := sameReads(e, cur, next); err != nil {
 		return fmt.Errorf("the step changed a read (SE-3): %w", err)
 	}

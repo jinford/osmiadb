@@ -88,6 +88,7 @@ func (e *Engine) checkKind(it base.Item, file base.FileName) error {
 // in the order of the keys. Each memtable and each run is a source. A walk
 // with one source that has a key in r walks that source. A walk with more
 // merges them: for a key that several sources hold, the newest source wins.
+// A range deletion of a memtable hides the key in each older source.
 func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) error) (err error) {
 	var srcs []base.Iterator
 	defer func() {
@@ -97,8 +98,11 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 			}
 		}
 	}()
+	w := &walker{e: e, fn: fn}
 	for _, m := range s.mems {
-		srcs = append(srcs, m.walk(s.seq, r))
+		src, dels := m.walk(s.seq, r)
+		srcs = append(srcs, src)
+		w.dels = append(w.dels, dels)
 	}
 	runs := s.state.Runs(0)
 	for i := len(runs) - 1; i >= 0; i-- {
@@ -120,17 +124,42 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 		}
 	}
 	if len(m.h) == 1 {
-		return e.walkOne(srcs[m.h[0]], fn)
+		return w.walkOne(m.h[0], srcs[m.h[0]])
 	}
-	return e.walkMerged(m, fn)
+	return w.walkMerged(m)
 }
 
-// walkOne calls fn with each item of src that has a value, from the item at
-// which src is.
-func (e *Engine) walkOne(src base.Iterator, fn func(key, value []byte) error) error {
+// walker gives the items of the sources of a walk to fn.
+type walker struct {
+	e  *Engine
+	fn func(key, value []byte) error
+	// dels are the range deletions of the memtables in the range of the
+	// walk: dels[i] belongs to the source i, which is a memtable, from the
+	// newest.
+	dels []*memtable.Deletions
+}
+
+// hidden reports whether a range deletion of a memtable newer than the
+// source i holds key. The memtables hold disjoint numbers, and a newer
+// memtable holds the larger ones, so such a range deletion hides each item of
+// key in the source i.
+func (w *walker) hidden(i int, key []byte) bool {
+	if walkIgnoresRanges {
+		return false
+	}
+	for _, d := range w.dels[:min(i, len(w.dels))] {
+		if _, ok := d.Covering(key); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// walkOne calls fn with each item of src, the source i, that has a value
+// and that no newer range deletion hides, from the item at which src is.
+func (w *walker) walkOne(i int, src base.Iterator) error {
 	for ok := true; ok; ok = src.Next() {
-		it := src.Item()
-		if err := e.emit(it, fn); err != nil {
+		if err := w.emit(i, src.Item()); err != nil {
 			return err
 		}
 	}
@@ -138,8 +167,9 @@ func (e *Engine) walkOne(src base.Iterator, fn func(key, value []byte) error) er
 }
 
 // walkMerged calls fn with the newest item of each key of the sources of m,
-// in the order of the keys, when it has a value.
-func (e *Engine) walkMerged(m *merge, fn func(key, value []byte) error) error {
+// in the order of the keys, when it has a value and no newer range deletion
+// hides it.
+func (w *walker) walkMerged(m *merge) error {
 	m.items = make([]base.Item, len(m.srcs))
 	for _, i := range m.h {
 		m.items[i] = m.srcs[i].Item()
@@ -148,7 +178,7 @@ func (e *Engine) walkMerged(m *merge, fn func(key, value []byte) error) error {
 	var key []byte
 	for m.Len() > 0 {
 		top := m.h[0]
-		if err := e.emit(m.items[top], fn); err != nil {
+		if err := w.emit(top, m.items[top]); err != nil {
 			return err
 		}
 		// The item of each source is valid until the source moves, so the
@@ -170,16 +200,20 @@ func (e *Engine) walkMerged(m *merge, fn func(key, value []byte) error) error {
 	return nil
 }
 
-// emit calls fn with the key and the value of it, when it has a value.
-func (e *Engine) emit(it base.Item, fn func(key, value []byte) error) error {
+// emit calls fn with the key and the value of it, the item of the source i,
+// when it has a value and no newer range deletion hides it.
+func (w *walker) emit(i int, it base.Item) error {
 	switch it.Kind {
 	case base.KindValue:
-		return fn(it.Key, it.Value)
+		if w.hidden(i, it.Key) {
+			return nil
+		}
+		return w.fn(it.Key, it.Value)
 	case base.KindDelete:
 		return nil
 	case base.KindValueRef:
 	}
-	return e.fs.Fail(errors.New("a walk met a value reference, and the storage engine reads no value file"))
+	return w.e.fs.Fail(errors.New("a walk met a value reference, and the storage engine reads no value file"))
 }
 
 // merge is a heap of the sources of a walk that are at an item, by the key

@@ -1,12 +1,19 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 )
+
+// noTime is the time of the engine in the tests of states with no time of a
+// range deletion: no rewrite is due at it.
+var noTime time.Time
 
 // nextFixed are the fixed values of the tests of the order of the steps: a
 // base size of 100 bytes and a multiplier of 10, so that the targets are
@@ -108,7 +115,7 @@ func TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := c.sh.state(t)
-			if got := nextStep(s, c.frozen, &f); got != c.want {
+			if got := nextStep(s, c.frozen, noTime, noTime, &f); got != c.want {
 				t.Fatalf("the next step of %+v with a frozen memtable %t is %v of row %d from level %d, want %v of row %d from level %d",
 					c.sh, c.frozen, got.kind, got.row, got.level, c.want.kind, c.want.row, c.want.level)
 			}
@@ -170,5 +177,118 @@ func TestTheSizeOfALevelCountsEachDataFileOnce(t *testing.T) {
 	}
 	if got := levelSize(s, 3); got != 107 {
 		t.Fatalf("the size of a level with a data file of two slices is %d, want 107", got)
+	}
+}
+
+// rf is a hand-made data file of the tests of the rows of the rewrites: its
+// name, which is also the start of its keys, the number of its slices, and
+// its time of a range deletion, or the zero time. It is in level 6, which
+// has no target, so that no push-down comes before a rewrite.
+type rf struct {
+	name   string
+	slices int
+	at     time.Time
+}
+
+// rewriteShape returns a state with runs runs of level 0, each of one data
+// file of one slice, and the data files of files in level 6.
+func rewriteShape(t *testing.T, runs int, files ...rf) *manifest.State {
+	t.Helper()
+	b := manifest.Empty().Edit()
+	var l0 []*manifest.Run
+	for i := range runs {
+		name := base.FileNameOf(base.DataFile, fmt.Appendf(nil, "run %d", i))
+		r, err := manifest.NewRun(
+			[]base.Slice{{File: name, Range: base.RangeOf([]byte("a"), []byte("z"))}},
+			[]manifest.DataFile{{Name: name, Size: 10, Items: 1}},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l0 = append(l0, r)
+	}
+	b.SetRuns(0, l0)
+	var ss []base.Slice
+	var facts []manifest.DataFile
+	for _, f := range files {
+		name := base.FileNameOf(base.DataFile, []byte(f.name))
+		for i := range f.slices {
+			lower := fmt.Sprintf("%s%d", f.name, i)
+			ss = append(ss, base.Slice{File: name, Range: keyRange(lower, lower+"x")})
+		}
+		facts = append(facts, manifest.DataFile{Name: name, Size: 10, Items: 1, RangeDeleted: f.at})
+	}
+	if len(ss) > 0 {
+		slices.SortFunc(ss, func(a, b base.Slice) int { return bytes.Compare(a.Range.Lower, b.Range.Lower) })
+		r, err := manifest.NewRun(ss, facts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.SetRuns(manifest.NumLevels-1, []*manifest.Run{r})
+	}
+	s, err := b.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
+	f := nextFixed()
+	f.DataFileSlicesMax = 2
+	f.SlicesMax = 6
+	now := Start.Add(100 * time.Hour)
+	start, urgent := f.RewriteStartAge, f.RewriteUrgentAge
+	rewrite := func(row int, name string) step {
+		return step{kind: stepRewrite, row: row, file: base.FileNameOf(base.DataFile, []byte(name))}
+	}
+	// smaller returns the one of the names whose data file has the smaller
+	// name.
+	smaller := func(a, b string) string {
+		if nameBefore(base.FileNameOf(base.DataFile, []byte(b)), base.FileNameOf(base.DataFile, []byte(a))) {
+			return b
+		}
+		return a
+	}
+	flush := step{kind: stepFlush, row: 1}
+	merge0 := step{kind: stepMergeLevel0, row: 5}
+	none := step{kind: stepNone}
+	for _, c := range []struct {
+		name   string
+		runs   int
+		files  []rf
+		frozen bool
+		floor  time.Time
+		want   step
+	}{
+		{"no rewrite just before RewriteStartAge", 0, []rf{{"a", 1, now.Add(-start + time.Nanosecond)}}, false, time.Time{}, none},
+		{"row 7: a time RewriteStartAge old", 0, []rf{{"a", 1, now.Add(-start)}}, false, time.Time{}, rewrite(7, "a")},
+		{"row 7 just before RewriteUrgentAge", 0, []rf{{"a", 1, now.Add(-urgent + time.Nanosecond)}}, false, time.Time{}, rewrite(7, "a")},
+		{"row 2: a time RewriteUrgentAge old", 0, []rf{{"a", 1, now.Add(-urgent)}}, false, time.Time{}, rewrite(2, "a")},
+		{"row 7 takes the oldest time", 0, []rf{{"a", 1, now.Add(-13 * time.Hour)}, {"b", 1, now.Add(-14 * time.Hour)}}, false, time.Time{}, rewrite(7, "b")},
+		{"row 2 takes the oldest time", 0, []rf{{"a", 1, now.Add(-30 * time.Hour)}, {"b", 1, now.Add(-21 * time.Hour)}}, false, time.Time{}, rewrite(2, "a")},
+		{"of two times alike, the smaller name", 0, []rf{{"a", 1, now.Add(-13 * time.Hour)}, {"b", 1, now.Add(-13 * time.Hour)}}, false, time.Time{}, rewrite(7, smaller("a", "b"))},
+		{"a time before the floor counts as the floor", 0, []rf{{"a", 1, now.Add(-90 * time.Hour)}}, false, now.Add(-start), rewrite(7, "a")},
+		{"of two times before the floor, the smaller name", 0, []rf{{"a", 1, now.Add(-90 * time.Hour)}, {"b", 1, now.Add(-80 * time.Hour)}}, false, now.Add(-start), rewrite(7, smaller("a", "b"))},
+		{"row 1 before row 2", 0, []rf{{"a", 1, now.Add(-urgent)}}, true, time.Time{}, flush},
+		{"a full level 0 makes the flush wait for row 2", 4, []rf{{"a", 1, now.Add(-urgent)}}, true, time.Time{}, rewrite(2, "a")},
+		{"row 2 before row 5", 2, []rf{{"a", 1, now.Add(-urgent)}}, false, time.Time{}, rewrite(2, "a")},
+		{"row 5 before row 7", 2, []rf{{"a", 1, now.Add(-start)}}, false, time.Time{}, merge0},
+		{"row 3: more slices than SlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 4, time.Time{}}}, false, time.Time{}, rewrite(3, "b")},
+		{"row 3 before row 5", 2, []rf{{"a", 3, time.Time{}}, {"b", 2, time.Time{}}}, false, time.Time{}, rewrite(3, "a")},
+		{"row 3 takes the smaller name of the most slices", 0, []rf{{"a", 3, time.Time{}}, {"b", 3, time.Time{}}, {"c", 1, time.Time{}}}, false, time.Time{}, rewrite(3, smaller("a", "b"))},
+		{"row 2 before row 3", 0, []rf{{"a", 1, now.Add(-urgent)}, {"b", 7, time.Time{}}}, false, time.Time{}, rewrite(2, "a")},
+		{"row 3 needs a data file of more than one slice", 0, []rf{{"a", 1, time.Time{}}, {"b", 1, time.Time{}}, {"c", 1, time.Time{}}, {"d", 1, time.Time{}}, {"e", 1, time.Time{}}, {"f", 1, time.Time{}}, {"g", 1, time.Time{}}}, false, time.Time{}, none},
+		{"row 6: more slices than DataFileSlicesMax", 0, []rf{{"a", 3, time.Time{}}, {"b", 2, time.Time{}}}, false, time.Time{}, rewrite(6, "a")},
+		{"DataFileSlicesMax slices are not more", 0, []rf{{"a", 2, time.Time{}}}, false, time.Time{}, none},
+		{"row 5 before row 6", 2, []rf{{"a", 3, time.Time{}}}, false, time.Time{}, merge0},
+		{"row 6 before row 7", 0, []rf{{"a", 3, time.Time{}}, {"b", 1, now.Add(-start)}}, false, time.Time{}, rewrite(6, "a")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := rewriteShape(t, c.runs, c.files...)
+			if got := nextStep(s, c.frozen, now, c.floor, &f); got != c.want {
+				t.Fatalf("the next step is %v of row %d of %s, want %v of row %d of %s", got.kind, got.row, got.file, c.want.kind, c.want.row, c.want.file)
+			}
+		})
 	}
 }

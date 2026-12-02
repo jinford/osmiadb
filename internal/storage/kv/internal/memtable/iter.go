@@ -22,6 +22,11 @@ type Iter struct {
 
 var _ base.Iterator = (*Iter)(nil)
 
+// Deletions returns the range deletions that overlap the range of the walk,
+// at its number. The walk gives no key that they hide in the memtable. A
+// reader of the older places hides the keys that they hold.
+func (it *Iter) Deletions() *Deletions { return it.dels }
+
 // First moves to the first item.
 func (it *Iter) First() bool { return it.SeekGE(it.bounds.Lower) }
 

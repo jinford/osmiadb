@@ -1881,7 +1881,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = 'fceccc103d3b'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModelAfterAStop']
 text = 'SE-1 | クラッシュの後の Table / State 層の状態は、ストレージエンジンのマニフェストの適用の記録が表すバッチまでを、順にすべて書いた状態と一致する | 起動とクラッシュ'
 
 [[item]]
@@ -1889,7 +1889,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '2b0c4f6e3e19'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheSwitchReadsTheWholeState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelWhileSnapshotsHoldMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheMoveReadsItsState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheStepsMerge']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheWriterWritesAndFlushes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheSwitchReadsTheWholeState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelWhileSnapshotsHoldMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotAtEachPointOfTheMoveReadsItsState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestSnapshotsHeldOverManyFlushesKeepThePinnedMemoryUnderTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestReadersOnSnapshotsSeeWholeBatchesWhileTheStepsMerge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotFromBeforeTheFlushOfADeleteOfARangeReadsTheRange', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModel']
 text = 'SE-2 | ストレージのスナップショットが読むものは、それを作った時点までのバッチを、順にすべて書いた状態と一致する。後の書き込みとステップは、それを変えない | スナップショットが読むもの'
 
 [[item]]
@@ -1897,7 +1897,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '3f801d86f1e1'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReadsFindsAMergeThatDropsAMarkThatHidesAValue', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAMergeThatDropsEachDeleteMark']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheReadsFindsAMergeThatDropsAMarkThatHidesAValue', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAMergeThatDropsEachDeleteMark', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheNamedCheckFindsARewriteOfLevelZeroThatTakesTheOlderPlacesOfALevel']
 text = 'SE-3 | フラッシュでないステップの前後で、どの読み取りの結果も変わらない | ステップの種類'
 
 [[item]]
@@ -1905,7 +1905,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '90e9cde0449c'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheRunsFindsASliceWiderThanItsFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAnOutputEndsBeforeASliceOfTheDestinationThatIsNotAnInput']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheRunsFindsASliceWiderThanItsFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAnOutputEndsBeforeASliceOfTheDestinationThatIsNotAnInput', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModelAfterAStop']
 text = 'SE-4 | どのステップの後も、1 つのランの区間は、キーの順に並び、範囲が重ならない。区間の範囲は、そのデータファイルの最小のキーから、最大のキーの直後までの中にある。1 つのデータファイルを指す区間は、すべて、同じランにある | 区間の範囲'
 
 [[item]]
@@ -1913,7 +1913,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = 'ed013583a827'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMovedMemtablesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileLeavesTheDiskAtTheCloseOfTheLastSnapshotThatHoldsIt', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMovedMemtablesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTemporaryAreaIsEmptyAfterARestart', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMovedMemtableLeavesTheDiskAtTheCloseOfItsLastSnapshot', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithMergesMatchesTheModelAfterAStop', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModelAfterAStop']
 text = 'SE-5 | 呼び出しが戻った時点で、ストレージエンジンのディレクトリのファイルは、マニフェスト、それが名前を挙げるファイル、スナップショットか写しが保持するファイル、排他のためのファイル、一時の領域のファイルの、どれかである。起動の後は、マニフェストと、それが名前を挙げるファイルと、排他のためのファイルと、空の一時の領域だけである | ファイルを消す時点'
 
 [[item]]
@@ -1937,7 +1937,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '405553837148'
-later = 4
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheDeletedBytesFindsAMergePositionThatStays']
 text = 'SE-8 | 範囲の削除を適用してから、データディレクトリの上限の時間がたった後、ストレージエンジンのどのファイルも、その範囲の、それより前に書いたキーと値のバイト列を持たない。時間の数え方は、消したデータが残る時間にある | 範囲の削除'
 
 [[item]]
@@ -1945,7 +1945,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '0231d0dd1bde'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsOfOneListMakeTheSameDisk', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsWithMergesMakeTheSameDisk']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsOfOneListMakeTheSameDisk', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsWithMergesMakeTheSameDisk', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTwoRunsWithRewritesMakeTheSameDisk']
 text = 'SE-9 | 同じ状態から、同じ呼び出しを、同じ順で行い、時計が同じ時刻を返すと、ストレージエンジンのデータファイルと値ファイルの名前の一覧が同じになる。呼び出しは、書き込み、凍結、ステップ、スナップショットを作ることと放すことである | ステップの種類'
 
 [[item]]
@@ -1953,7 +1953,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '40b644b58926'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeBreaksTheEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailedReadBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMoveBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAMergeBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfARewriteBreaksTheEngine']
 text = 'SE-10 | ストレージエンジンの最初の失敗の後、ストレージエンジンは、ディスクに書かず、ファイルを消さない | 失敗の扱い'
 
 [[item]]
@@ -11412,6 +11412,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'table_row'
 hash = '9287b7f75bbb'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime']
 text = 'データディレクトリのすべてのファイル | 24 時間'
 
 [[item]]
@@ -15336,6 +15337,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = '8ddc9bd7ad58'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithTheMostRangeDeletionsFreezesBeforeTheNextWrite']
 text = '`Write` を始めるとき、現役の memtable が持つ範囲の削除の数が、上限（決まった値）以上である。'
 
 [[item]]
@@ -15351,6 +15353,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = 'e6809e4e21bc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfARangeIsReadAtOnceAndFreezesItsMemtable', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithADeleteOfARangeFreezesAtTheEndOfTheFlushThatWaits']
 text = '現役の memtable が範囲の削除を持ち、フラッシュを待つ memtable がない。'
 
 [[item]]
@@ -15358,7 +15361,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'memtable']
 kind = 'list_item'
 hash = '7a056671a611'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWaitsWhileAMemtableWaitsForItsFlush', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWriteWaitsWhileAMemtableWaitsForItsFlush', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithADeleteOfARangeFreezesAtTheEndOfTheFlushThatWaits', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithTheMostRangeDeletionsFreezesBeforeTheNextWrite']
 text = '凍結しようとしたときに、フラッシュを待つ memtable がある場合は、次のとおりである。`Write` と `Flush` は、そのフラッシュが終わるまで待つ。範囲の削除による凍結は、フラッシュが終わったときに行う。'
 
 [[item]]
@@ -16205,6 +16208,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '読み取りとスナップショット', 'ファイルを消す時点']
 kind = 'list_item'
 hash = '0bbffa0610c3'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotFromBeforeTheFlushOfADeleteOfARangeReadsTheRange']
 text = '範囲の削除のフラッシュを入れ替えた時点で開いているスナップショットは、消したファイルを保持する。そのファイルは、それらのスナップショットがすべて終わったときに、ディスクから消える。'
 
 [[item]]
@@ -16265,7 +16269,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '19ab04eaf1c9'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestReadsAtEveryNumberAgreeWithAModelThatKeepsEveryState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAWalkThatIgnoresTheRangeDeletionsOfAMemtable']
 text = '範囲の削除は、まず、memtable に入る。読み取りは、スナップショットが読むものの順で、それを見る。'
 
 [[item]]
@@ -16273,6 +16277,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '4db3dcb46756'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAFlushThatKeepsTheDeletedSlices']
 text = 'フラッシュは、memtable の範囲の削除を、マニフェストに反映する。フラッシュの時点で、すでにあるデータファイルと値ファイルは、すべて、memtable のどの範囲の削除より古いバッチだけを持つ。そのため、フラッシュは、すでにあるすべての区間に、次のことを行う。ここで、消した範囲とは、memtable のすべての範囲の削除を合わせた、キーの集まりである。'
 
 [[item]]
@@ -16280,6 +16285,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '932e6979d569'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteMarkOfTheFlushNeedsASliceAfterTheRangeDeletions']
 text = '範囲が、消した範囲に、まるごと入る区間は、マニフェストから外す。'
 
 [[item]]
@@ -16287,6 +16293,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'e992146f7502'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice']
 text = '範囲の一部が、消した範囲に入る区間は、範囲を狭める。消した範囲が、区間の途中にある場合は、区間を 2 つに分ける。'
 
 [[item]]
@@ -16294,6 +16301,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'b1c2332cc2b3'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfARangeIsReadAtOnceAndFreezesItsMemtable']
 text = 'フラッシュが書くデータファイルは、範囲の削除より後の書き込みを持つ。範囲の削除より前の、同じ memtable の書き込みは、持たない。'
 
 [[item]]
@@ -16301,6 +16309,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'a6e9016ab486'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime']
 text = 'マニフェストから外した区間のデータファイルは、他の区間が指していなければ、状態から外れる。そのファイルは、ファイルを消す時点の規則で、ディスクから消える。書き直しは、要らない。'
 
 [[item]]
@@ -16316,6 +16325,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'a6e9b533c845'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice']
 text = '範囲を狭めたデータファイルは、消したデータを、残るデータと一緒に持つ。フラッシュは、そのデータファイルに、範囲の削除を適用した時刻を記録する。すでに記録があれば、古いほうを残す。'
 
 [[item]]
@@ -16352,6 +16362,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '7b91bc7b52a0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime']
 text = '時刻を記録したデータファイルと値ファイルは、書き直しのステップで、消したデータを除いて書き直す。'
 
 [[item]]
@@ -16359,6 +16370,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '240c64b47b8c'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheDeletedBytesFindsAMergePositionThatStays']
 text = 'フラッシュは、消した範囲に入るレベルの併合の位置を、レベルの最初に戻す。'
 
 [[item]]
@@ -16374,6 +16386,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'f9da1782a205'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheTimeOfARangeDeletionNeverGoesBack']
 text = '範囲の削除を適用した時刻は、`Write` がそのバッチを受け取ったときの、ストレージエンジンの時刻である。ストレージエンジンの時刻は、持ち主が渡す時計の時刻と、マニフェストが持つ最も新しい時刻の、大きいほうである。'
 
 [[item]]
@@ -16389,6 +16402,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'ad352540d686'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAfterTheOpenAnOldTimeCountsFromTheOpen']
 text = '起動のとき、記録した時刻が、起動の時刻から書き直しを始める時間（決まった値）を引いた時刻より古い場合は、その時刻に直す。'
 
 [[item]]
@@ -16404,6 +16418,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '712d9e73c6ad'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites']
 text = '区間の数には、2 つの上限がある（決まった値）。'
 
 [[item]]
@@ -16411,6 +16426,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '86e67236b30a'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteOfARunOfLevelZeroKeepsTheDeleteMarkThatAnOlderRunNeeds']
 text = '1 つのデータファイルを指す区間の数が上限を超えたら、そのデータファイルは、時刻を待たずに、書き直しの対象になる。'
 
 [[item]]
@@ -16418,6 +16434,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'c1c0d1cd481e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites']
 text = '区間の総数が上限を超えたら、区間の最も多いデータファイルを、他の併合より先に書き直す。'
 
 [[item]]
@@ -16425,7 +16442,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = '7f6cfcfb5616'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestFullAtTheMostRangeDeletionsAndABatchGoesInWhole']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestFullAtTheMostRangeDeletionsAndABatchGoesInWhole', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithTheMostRangeDeletionsFreezesBeforeTheNextWrite']
 text = '1 つの memtable が持てる範囲の削除の数には、上限がある（決まった値）。上限に達したら、次の `Write` の前に、memtable を凍結する（memtable）。1 つのバッチは、上限を超える数の範囲の削除を持てる。'
 
 [[item]]
@@ -16441,6 +16458,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '範囲の削除']
 kind = 'list_item'
 hash = 'd56d87d7d543'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMemtableWithADeleteOfARangeFreezesAtTheEndOfTheFlushThatWaits', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime']
 text = '範囲の削除を持つ memtable は、前のフラッシュが終わりしだい凍結する（memtable）。そのため、範囲の削除で消したデータの空きは、他の書き込みと、他の呼び出しがなくても戻る。'
 
 [[item]]
@@ -16448,6 +16466,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
 hash = 'ba52ba9dc865'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFlushAppliesTheDeletedRangeToEachSlice']
 text = 'フラッシュ | フラッシュを待つ memtable | レベル 0 の新しいラン。範囲の削除の反映。適用の記録'
 
 [[item]]
@@ -16471,6 +16490,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'table_row'
 hash = '13fd4368c293'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace']
 text = 'データファイルの書き直し | 範囲を狭めたデータファイル 1 つ | 同じランの、同じ場所のデータファイル'
 
 [[item]]
@@ -16516,6 +16536,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの種類']
 kind = 'list_item'
 hash = '2af101ac68b7'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineReadsTheClockOnlyAtTheOpenADeleteOfARangeAndAStep']
 text = 'ストレージエンジンが時計を読むのは、起動のときと、範囲の削除を持つバッチを受け取るときと、次のステップを決めるときだけである。'
 
 [[item]]
@@ -16539,6 +16560,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = 'ae053a97f496'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
 text = '2 | 範囲の削除を受けた時刻から、急ぐ時間（決まった値）がたったデータファイルか値ファイルがある | 最も古い時刻のものの、書き直し'
 
 [[item]]
@@ -16546,6 +16568,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = '5f225ad4445e'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
 text = '3 | 区間の総数が、上限を超えている | 区間の最も多いデータファイルの、書き直し'
 
 [[item]]
@@ -16569,6 +16592,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = '56640d0d4a17'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
 text = '6 | 区間の数が上限を超えたデータファイルがある | 区間の最も多いデータファイルの、書き直し'
 
 [[item]]
@@ -16576,6 +16600,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'table_row'
 hash = 'd1d71041f96d'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheListsOfTheRewritesReachEachRow']
 text = '7 | 範囲の削除を受けた時刻から、書き直しを始める時間（決まった値）がたったデータファイルか値ファイルがある | 最も古い時刻のものの、書き直し'
 
 [[item]]
@@ -16590,6 +16615,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '次のステップの決め方']
 kind = 'list_item'
 hash = 'f09013848f16'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites']
 text = '同じ順の中で、候補が複数ある場合は、データファイルを値ファイルより先に選び、その中では、名前か ID の小さいものを選ぶ。'
 
 [[item]]
@@ -16653,7 +16679,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
 hash = 'db56a9004e2c'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/memtable.TestARangeDeletionHidesOnlyTheWritesWithSmallerNumbers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteOfARangeIsReadAtOnceAndFreezesItsMemtable']
 text = 'フラッシュは、memtable のキーごとに、連番が最も大きい書き込みを取る。それより連番の大きい範囲の削除が、そのキーを含む場合は、何も書かない。'
 
 [[item]]
@@ -16661,7 +16687,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'フラッシュ']
 kind = 'list_item'
 hash = 'd0cd849b069a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteMarkIsWrittenOnlyWhenAnOlderSliceHoldsItsKey', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAFlushThatDropsDeleteMarks']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteMarkIsWrittenOnlyWhenAnOlderSliceHoldsItsKey', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheModelTestFindsAFlushThatDropsDeleteMarks', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestADeleteMarkOfTheFlushNeedsASliceAfterTheRangeDeletions', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheMarksFindsAFlushThatJudgesThemBeforeItsRangeDeletions']
 text = 'フラッシュは、まず、範囲の削除を、すでにある区間に反映する（範囲の削除）。削除の印は、反映した後の、すでにあるどの区間の範囲も、そのキーを含まない場合に、書かない。'
 
 [[item]]
@@ -16845,6 +16871,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '6db328b2ab68'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteWritesTheSlicesOfItsFileIntoItsPlace', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheEngineWithRewritesMatchesTheModel', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteThatLosesAnItemBreaksTheEngine']
 text = 'データファイルの書き直しは、そのデータファイルのすべての区間の範囲の項目を、新しいデータファイルに書く。新しいデータファイルの区間は、元の区間と同じランの、同じ場所に入る。併合と同じ規則で、削除の印を捨て、ファイルを区切る。'
 
 [[item]]
@@ -16852,6 +16879,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = 'dc883e4b1dba'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestARewriteOfARunOfLevelZeroKeepsTheDeleteMarkThatAnOlderRunNeeds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheNamedCheckFindsARewriteOfLevelZeroThatTakesTheOlderPlacesOfALevel']
 text = 'レベル 0 のランの書き直しでは、出力の場所より古い場所は、それより前に作ったレベル 0 のランと、レベル 1 から 6 である。'
 
 [[item]]
@@ -16909,6 +16937,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', '書き直し']
 kind = 'list_item'
 hash = '6f4f36719bca'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheOrderOfTheStepsChoosesTheRewrites', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestNoFileHoldsTheBytesOfADeletedRangeAfterTheTime']
 text = '書き直しは、消したデータが残る時間の上限（消したデータが残る時間）を守るためにある。範囲の削除を適用してから、書き直しを始める時間がたつと、書き直しの対象になる。急ぐ時間がたつと、併合より先に行う。'
 
 [[item]]
