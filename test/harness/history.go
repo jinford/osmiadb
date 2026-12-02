@@ -86,24 +86,24 @@ type EffectRecord struct {
 	Append      *AppendRecord      `json:"append,omitempty"`
 }
 
-// PutRecord is a statemachine.TablePut.
+// PutRecord is a logentry.TablePut.
 type PutRecord struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 }
 
-// DeleteRecord is a statemachine.TableDelete.
+// DeleteRecord is a logentry.TableDelete.
 type DeleteRecord struct {
 	Key string `json:"key"`
 }
 
-// DeleteRangeRecord is a statemachine.TableDeleteRange.
+// DeleteRangeRecord is a logentry.TableDeleteRange.
 type DeleteRangeRecord struct {
 	Lower string `json:"lower"`
 	Upper string `json:"upper"`
 }
 
-// AppendRecord is a statemachine.StreamAppend.
+// AppendRecord is a logentry.StreamAppend.
 type AppendRecord struct {
 	Stream   logentry.StreamID `json:"stream"`
 	Position uint64            `json:"position"`

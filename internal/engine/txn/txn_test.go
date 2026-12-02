@@ -304,7 +304,7 @@ func TestStartCommitsTheCatalogOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got.Mutations, sortedEffects(want)) {
+	if !reflect.DeepEqual(got.Mutations, sortedMutations(want)) {
 		t.Errorf("the first entry has the mutations %v, want the mutations of catalog.Bootstrap %v", got.Mutations, want)
 	}
 	e.start(t, &fixedClock{t0})
@@ -313,8 +313,8 @@ func TestStartCommitsTheCatalogOnce(t *testing.T) {
 	}
 }
 
-// sortedEffects returns the puts of mutations in the order of their keys.
-func sortedEffects(mutations []logentry.Mutation) []logentry.Mutation {
+// sortedMutations returns the puts of mutations in the order of their keys.
+func sortedMutations(mutations []logentry.Mutation) []logentry.Mutation {
 	b := newBuffer()
 	for _, eff := range mutations {
 		p := eff.(logentry.TablePut)

@@ -72,9 +72,9 @@ func newHalter(b *bytes.Buffer) (*halt.Halter, *exits) {
 	return halt.New(logging.New(b, slog.LevelDebug), e.exit), e
 }
 
-// unknownEffect returns the error of an entry with a mutation of a kind that
+// unknownMutation returns the error of an entry with a mutation of a kind that
 // this build does not know.
-func unknownEffect(t *testing.T) error {
+func unknownMutation(t *testing.T) error {
 	t.Helper()
 	data, err := proto.Marshal(&internalv1.Entry{LeaderTime: timestamppb.Now(), Effects: []*internalv1.Effect{{}}})
 	if err != nil {
@@ -114,7 +114,7 @@ func TestStopWritesTheLineOfTheCaseAndExitsWith1(t *testing.T) {
 		event: "data_corrupted",
 	}, {
 		name:  "a mutation of a kind that this build does not know",
-		err:   unknownEffect(t),
+		err:   unknownMutation(t),
 		event: "data_corrupted",
 	}, {
 		name:  "a defect",
@@ -243,7 +243,7 @@ func TestFatal(t *testing.T) {
 	}{
 		{fmt.Errorf("sync: %w", loglayer.ErrWriteFailed), true},
 		{fmt.Errorf("read: %w", loglayer.ErrDataCorrupted), true},
-		{unknownEffect(t), true},
+		{unknownMutation(t), true},
 		{loglayer.ErrClosed, false},
 		{context.Canceled, false},
 		{errors.New("append an entry of 2000 bytes: the WAL takes entries of at most 1000 bytes"), false},
