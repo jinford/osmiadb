@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -235,6 +236,48 @@ func TestFlipFrameChangesTheLastFrameThatEndsInAZero(t *testing.T) {
 		if err := c.undo(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// TestFlipServerFrameCutsTheFrameThatTheTraceDoesNotHave changes a bit of
+// the last frame of a server whose segment holds one more frame than the
+// trace: SIGKILL ended the process after the write of that frame, and before
+// the line of the write in the trace. The harness cuts that frame, and
+// changes a bit of the last frame of the trace, which then ends the segment.
+func TestFlipServerFrameCutsTheFrameThatTheTraceDoesNotHave(t *testing.T) {
+	dir := t.TempDir()
+	const header, size, untraced = 64, 4096, 62
+	data := make([]byte, header+2*size+untraced)
+	for i := range data {
+		data[i] = 0xa5
+	}
+	path := filepath.Join(dir, "1.wal")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	frames := []frameWrite{{File: "1.wal", Off: header, Len: size}, {File: "1.wal", Off: header + size, Len: size}}
+	c, err := flipServerFrame(dir, frames, Flip{Last: true, Seed: 1})
+	if err != nil {
+		t.Fatalf("flipServerFrame with a frame after the last frame of the trace: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := header + 2*size; len(got) != want {
+		t.Fatalf("the segment has %d bytes after the change, want the %d bytes up to the end of the last frame of the trace", len(got), want)
+	}
+	if c.off < header+size {
+		t.Errorf("the change is at byte %d, want a byte of the last frame of the trace, which starts at byte %d", c.off, header+size)
+	}
+	if bytes.Equal(got, data[:len(got)]) {
+		t.Error("the change left every byte of the segment as it was")
+	}
+	if err := c.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = os.ReadFile(path); err != nil || !bytes.Equal(got, data[:len(got)]) {
+		t.Errorf("after the change back, the segment is not the frames of the trace: %v", err)
 	}
 }
 

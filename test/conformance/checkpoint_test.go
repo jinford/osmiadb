@@ -200,7 +200,9 @@ func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64)
 
 // walSegments returns the first LSN of each segment of the WAL of the data
 // directory dir. It fails the test when the WAL holds another file than its
-// lock and its segments: the WAL keeps no copy of the state.
+// lock and its segments: the WAL keeps no copy of the state. A segment whose
+// name ends in .tmp is one that the WAL was making when the process ended. It
+// has no entry, and walSegments does not return it.
 func walSegments(t *testing.T, dir string) []logentry.LSN {
 	t.Helper()
 	names, err := os.ReadDir(filepath.Join(dir, walDir))
@@ -209,7 +211,7 @@ func walSegments(t *testing.T, dir string) []logentry.LSN {
 	}
 	var firsts []logentry.LSN
 	for _, e := range names {
-		if e.Name() != "LOCK" && !strings.HasSuffix(e.Name(), ".wal") {
+		if e.Name() != "LOCK" && !strings.HasSuffix(e.Name(), ".wal") && !strings.HasSuffix(e.Name(), ".wal.tmp") {
 			t.Errorf("the WAL holds the file %s, which is neither its lock nor a segment", e.Name())
 		}
 		if digits, ok := strings.CutSuffix(e.Name(), ".wal"); ok {
@@ -293,19 +295,19 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 				return
 			}
 
-			firsts := walSegments(t, s.dataDir)
-			if len(firsts) == 0 || firsts[0] <= 1 {
-				t.Errorf("the WAL segments start at the LSNs %v, want the segments up to a checkpoint dropped", firsts)
-			}
-			// SIGKILL leaves no checkpoint at the stop.
+			// SIGKILL leaves no checkpoint at the stop. The server changes
+			// the segments while it makes a checkpoint, and the checkpoint
+			// after the last entry can still run. So the test reads the WAL
+			// after the process ended.
 			if err := s.p.proc.Kill(); err != nil {
 				t.Fatalf("kill osmia: %v", err)
 			}
 			if code := s.p.wait(t); code != -1 {
 				t.Fatalf("osmia exited with %d after SIGKILL, want -1", code)
 			}
-			if after := walSegments(t, s.dataDir); !slices.Equal(after, firsts) {
-				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want %v", after, firsts)
+			firsts := walSegments(t, s.dataDir)
+			if len(firsts) == 0 || firsts[0] <= 1 {
+				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want the segments up to a checkpoint dropped", firsts)
 			}
 			next := startDiskServer(t, []string{"--data-dir", s.dataDir}, nil)
 			checkNotes(t, "a Query after the restart", newClient(t, next, c.entryPoint))
