@@ -144,7 +144,7 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 		log := newHeldLog()
 		h, _, _ := testHalter()
 		d := Deps{Config: config.Config{Listen: "pipe"}, Logger: logging.New(log, slog.LevelInfo), Clock: clock.Real{}, Halt: h}
-		reg, err := metrics.NewRegistry(d.Logger.WriteFailures)
+		reg, err := metrics.NewRegistry(d.Logger.WriteFailures, d.MemoryLimit)
 		if err != nil {
 			t.Fatalf("make the registry of the metrics: %v", err)
 		}

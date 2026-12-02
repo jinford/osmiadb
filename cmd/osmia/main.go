@@ -45,8 +45,7 @@ func run() serverexitcodes.Item {
 		return startupFailed(ctx, logging.New(logOutput, slog.LevelInfo), err)
 	}
 	logger := logging.New(logOutput, cfg.LogLevel)
-	// The process decides the memory limit once. The KV Store of the one
-	// node gets all of it as its budget.
+	// The process decides the memory limit once, and passes it down.
 	limit, err := memlimit.Set(os.LookupEnv, os.DirFS("/"))
 	if err != nil {
 		return startupFailed(ctx, logger, fmt.Errorf("derive the memory limit: %w", err))
@@ -55,7 +54,7 @@ func run() serverexitcodes.Item {
 	// keeps running when it cannot write a log line, and the logger records
 	// the failure.
 	halter := halt.New(logger, os.Exit)
-	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter, MemoryBudget: limit})
+	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter, MemoryLimit: limit})
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
 	} else if err != nil {

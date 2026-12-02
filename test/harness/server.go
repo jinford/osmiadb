@@ -130,10 +130,10 @@ func runServer(path string) serverexitcodes.Item {
 		writeScenes(spec.Scenes)
 		os.Exit(code)
 	})
-	// The process of the server gives its whole memory limit to the node, as
-	// the command osmia does.
-	budget := debug.SetMemoryLimit(-1)
-	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter, Disk: disk, MemoryBudget: budget})
+	// The process of the server passes its memory limit down, as the command
+	// osmia does.
+	limit := debug.SetMemoryLimit(-1)
+	err = server.Run(ctx, server.Deps{Config: cfg, Logger: logger, Clock: clock.Real{}, Halt: halter, Disk: disk, MemoryLimit: limit})
 	if _, ok := errors.AsType[*server.StartupError](err); ok {
 		return startupFailed(ctx, logger, err)
 	} else if err != nil {
