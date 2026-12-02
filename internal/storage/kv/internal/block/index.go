@@ -104,9 +104,19 @@ func (b *IndexBuilder) Add(separator []byte, h Handle) error {
 func (b *IndexBuilder) Len() int { return len(b.handles) }
 
 // Size returns the size of the physical block of the handles that the
-// builder holds, or more.
+// builder holds, or more: it counts the separators with no shared prefix.
 func (b *IndexBuilder) Size() int {
 	return 1 + indexHeaderSize + (headSize+20)*b.Len() + len(b.keys.keys)
+}
+
+// SizeAfterPrefixWith returns the size of the physical block of the handles
+// that the builder holds and one more handle with the separator sep, without
+// the prefix that the separators share, which the block holds once. The
+// builder must hold a handle, and sep must be after its last separator.
+func (b *IndexBuilder) SizeAfterPrefixWith(sep []byte) int {
+	n := b.Len() + 1
+	p := commonPrefix(b.keys.at(0), sep)
+	return 1 + indexHeaderSize + (headSize+20)*n + len(b.keys.keys) + len(sep) - n*p
 }
 
 // Finish returns the body of the index block, and empties the builder. The

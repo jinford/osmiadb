@@ -235,7 +235,11 @@ func dataBlocks(t *testing.T, r *Reader) []block.Handle {
 	return out
 }
 
-func TestOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.T) {
+// TestWithShortSeparatorsOnlyABlockOfOneItemIsLargerThanTheTarget writes
+// short keys, so that each separator is short and a block may end after any
+// item. A block larger than the target then holds one item: an item larger
+// than the target.
+func TestWithShortSeparatorsOnlyABlockOfOneItemIsLargerThanTheTarget(t *testing.T) {
 	target := testFixed().DataBlockSizeTarget
 	items := []base.Item{
 		{Key: []byte("a"), Kind: base.KindValue, Value: []byte("small")},

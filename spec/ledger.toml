@@ -1953,7 +1953,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '不変条件']
 kind = 'table_row'
 hash = '94bf1d019a5c'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheBoundsFindAMoveThatIgnoresTheOverlap']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheMergesOfTheModelTestReadAndWriteWithinTheirBounds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFileThatWouldOverlapTooMuchOfTheLevelAfterTheDestinationIsRewritten', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheBoundsFindAMoveThatIgnoresTheOverlap', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFlushOfLongKeysThatShareAllButTheirLastByteHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfPairsOfLongKeysHoldsTheBound']
 text = 'SE-11 | ステップが書くバイト数は、ステップの大きさの上限を超えない。状態のすべてを 1 つのバッチで置き換える書き込みのフラッシュは、除く | ステップの大きさ'
 
 [[item]]
@@ -15530,7 +15530,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = 'eec3196b37bf'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestASeekAndAWalkOfADataBlockAgreeWithASortedList', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestAnEmptyValueHasNoBytes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeAStoredDataBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestASeekAndAWalkOfADataBlockAgreeWithASortedList', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestAnEmptyValueHasNoBytes', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestDecodeDataRefusesABadBlock', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestFinishFirstWritesTheBlockOfTheFirstItemsAndKeepsTheOthers', 'github.com/osmiadb/osmia/internal/storage/kv/internal/block.TestKeyAndPrefixLenDescribeTheItemsOfTheBuilder']
 text = 'データのブロック。 項目を、キーの順に持つ。ブロックは、その中のキーに共通の先頭の部分を 1 回だけ持つ。項目ごとの決まった幅の欄を、欄の種類ごとの配列として持ち、ブロックの中の任意の項目に、前の項目を読まずに届く。配列の 1 つは、共通の部分に続くキーの先頭の 4 バイトである。キーを探すときは、まず、この配列だけを比べる。空の値は、値のバイト列を持たない。'
 
 [[item]]
@@ -15538,7 +15538,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'データファイル']
 kind = 'list_item'
 hash = 'fc2b5f8c18b8'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheIndexOfAManyBlockFileHasSeveralLevels', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestReadAStoredFile', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheIndexOfAManyBlockFileHasSeveralLevels', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAReaderRefusesAFileOfTheWrongShape', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheWriterCutsAsItsRules', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestTheCheckOfTheCutsFindsALongSeparatorAndAFullIndexBlock']
 text = '索引。 ブロックの木である。葉は、データのブロックごとに、その位置と、大きさと、チェックサムと、区切りのキーを持つ。'
 
 [[item]]
@@ -17118,7 +17118,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
 hash = '74877db3056a'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFixedAmountOfAnOutputFileHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheFixedAmountOfAnOutputFileHolds', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheCheckOfTheBytesFindsABoundWithoutTheOverheadOfTheFiles', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestTheThresholdHoldsAMergeOfLevel0WhenLevel6IsLarge', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFlushOfLongKeysThatShareAllButTheirLastByteHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfPairsOfLongKeysHoldsTheBound', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAFileOfLongSharedPrefixesHoldsTheBoundOfAFlush', 'github.com/osmiadb/osmia/internal/storage/kv/internal/datafile.TestAMergeOfLongSharedPrefixesHoldsTheBound']
 text = 'ステップが書くバイト数は、入力のバイト数を、出力のファイルごとの決まった量より多くは、超えない。'
 
 [[item]]
@@ -17386,25 +17386,33 @@ text = '扱えるより新しいフォーマットの版を持つマニフェス
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '776e40bb7d45'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfADirectoryWithOnlyTemporaryFilesWritesTheEmptyState']
-text = 'マニフェストがなく、データファイルも値ファイルもないディレクトリは、空の状態である。起動は、世代 1 の、空のマニフェストを書く。'
+hash = '459a53ae6ab0'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfANewDirectoryRunsItsStepsInOrder', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestTheOpenOfADirectoryThatAFirstOpenLeftWritesTheEmptyState', 'github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestAStopAtEachBoundaryLeavesTheOldOrTheNewState']
+text = 'マニフェストがなく、排他のためのファイルと、空の一時の領域と、一時の名前の世代 1 のマニフェストのほかに名前を持たないディレクトリは、空の状態である。起動は、世代 1 の、空のマニフェストを書く。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '起動とクラッシュ']
 kind = 'list_item'
-hash = '1d0d431d5731'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestADirectoryWithNoManifestAndADataFileIsCorruptedData']
-text = 'マニフェストがなく、データファイルか値ファイルがあるディレクトリは、データの破損である。'
-
-[[item]]
-file = 'docs/design/storage-engine.ja.md'
-section = ['ストレージエンジン', '起動とクラッシュ']
-kind = 'list_item'
-hash = 'a5d96198d011'
+hash = 'c9d6965f5b5d'
 not_a_rule = 'reason'
-text = '理由：マニフェストを失ったディレクトリを、空の状態として開くと、起動が、残ったデータを、すべて消す。'
+text = '理由：最初の起動が、世代 1 のマニフェストを書いている途中で止まると、その一時の名前が残る。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = '13a259a64280'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/manifest.TestADirectoryWithNoManifestAndAnotherNameIsCorruptedData']
+text = 'マニフェストがなく、ほかの名前を持つディレクトリは、データの破損である。起動は、何も消さない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '起動とクラッシュ']
+kind = 'list_item'
+hash = 'c700eeb3ad37'
+not_a_rule = 'reason'
+text = '理由：マニフェストを失ったディレクトリや、別のビルドのディレクトリや、誤ったパスを、空の状態として開くと、起動が、そこにあるファイルを、エラーなしに消す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'

@@ -197,15 +197,37 @@ func (b *DataBuilder) Size() int {
 	return 1 + dataHeaderSize + (1+headSize+8)*b.Len() + len(b.keys.keys) + len(b.values)
 }
 
+// Key returns the key of the item i. It points into the builder, and stays
+// valid until the next change of the builder.
+func (b *DataBuilder) Key(i int) []byte { return b.keys.at(i) }
+
+// PrefixLen returns the length of the prefix that the first n items share,
+// which a data block of these items holds once: the whole key when n is 1,
+// and the longest prefix of the key 0 and the key n-1 when n is more. n must
+// be from 1 to Len.
+func (b *DataBuilder) PrefixLen(n int) int { return b.keys.prefixLen(n) }
+
 // Finish returns the body of the data block, and empties the builder. The
 // builder must hold an item.
-func (b *DataBuilder) Finish() []byte {
-	if b.Len() == 0 {
-		panic("block: Finish of a data block with no item")
+func (b *DataBuilder) Finish() []byte { return b.FinishFirst(b.Len()) }
+
+// FinishFirst returns the body of the data block of the first n items, and
+// keeps the other items in the builder, in their order. n must be from 1 to
+// Len.
+func (b *DataBuilder) FinishFirst(n int) []byte {
+	if n < 1 || n > b.Len() {
+		panic(fmt.Sprintf("block: FinishFirst of %d items of a data block of %d items", n, b.Len()))
 	}
-	body := appendData(nil, nil, &b.keys, b.kinds, b.valueEnds, b.values)
-	b.keys.reset()
-	b.kinds, b.values, b.valueEnds = b.kinds[:0], b.values[:0], b.valueEnds[:0]
+	keys := b.keys.first(n)
+	body := appendData(nil, nil, &keys, b.kinds[:n], b.valueEnds[:n], b.values[:b.valueEnds[n-1]])
+	cut := b.valueEnds[n-1]
+	b.keys.drop(n)
+	b.kinds = b.kinds[:copy(b.kinds, b.kinds[n:])]
+	b.values = b.values[:copy(b.values, b.values[cut:])]
+	b.valueEnds = b.valueEnds[:copy(b.valueEnds, b.valueEnds[n:])]
+	for i := range b.valueEnds {
+		b.valueEnds[i] -= cut
+	}
 	return body
 }
 

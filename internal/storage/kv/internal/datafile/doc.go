@@ -24,12 +24,11 @@
 // prefix is so, it takes the largest key of the block. The separator of the
 // last data block is its largest key. The separator of the handle of an
 // index block is the last separator of that block. So the separators of
-// long keys that differ early are short, and the index stays small beside
-// the data blocks. The writer writes a leaf index block as soon as it is
-// full, right after the data block that filled it, and an upper index block
-// in the same way, so that the writer streams the file and holds only one
-// block of each level in memory. So every child is before its parent in the
-// file.
+// long keys that differ early are short. The writer writes an index block
+// when the next handle does not fit in it (see below), before it adds that
+// handle, and it writes an upper index block in the same way, so that the
+// writer streams the file and holds only one block of each level in memory.
+// So every child is before its parent in the file.
 //
 // The checksums form a chain. The caller holds the checksum of the tail: the
 // manifest has it. The tail holds the place, the size, and the checksum of
@@ -119,15 +118,32 @@
 // k = FilterBitsPerKey*69/100 probes, from 1 to 30. A file written into
 // level 6 has no filter.
 //
-// # Blocks and large items
+// # Where blocks end
 //
-// The writer ends a data block before an item that would make the block
-// larger than DataBlockSizeTarget. So a data block holds one item or more,
-// and only a block of one item is larger than the target: an item larger
-// than the target is alone in its block. An index block ends when it reaches
-// the target and holds two handles or more, so that each level of the index
-// has at most half the blocks of the level below it, and the height of the
-// index grows with the logarithm of the number of data blocks.
+// The writer ends a data block when the next item would make it larger than
+// DataBlockSizeTarget, with each key counted whole. The block ends after the
+// last of its items whose separator has at most 64 bytes more than the bytes
+// that the shared prefix of the items up to it saves: the block holds that
+// prefix once, not once for each item. The items after that point go into
+// the next block. When no item has such a separator, the block takes the
+// next item, and it grows past the target.
+//
+// A separator costs its bytes in the index, once for each data block, and
+// keys that share a long prefix with their neighbours give long separators.
+// The rule makes a block pay for a long separator with the prefix that it
+// holds once. Without the rule, each key of 4 KiB would be alone in its
+// block, and the index would grow by about one key for each key.
+//
+// So a data block holds one item or more. A data block that is larger than
+// the target holds one item, or it holds an item whose separator to the
+// next item it could not pay for.
+//
+// The writer ends an index block before a handle when the block holds two
+// handles or more, and the block would then be larger than
+// DataBlockSizeTarget without the prefix that its separators share. So
+// separators that share a long prefix fill an index block, and each level of
+// the index has at most half the blocks of the level below it. The height of
+// the index grows with the logarithm of the number of data blocks.
 //
 // # Writing
 //
