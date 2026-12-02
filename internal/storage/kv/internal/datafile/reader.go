@@ -9,6 +9,7 @@ import (
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/block"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/cache"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
+	"github.com/osmiadb/osmia/internal/testport"
 )
 
 // File is the open file that a Reader reads. *disk.Reader is a File. A
@@ -127,9 +128,17 @@ func (r *Reader) read(h block.Handle, bound uint64) (cache.Handle, error) {
 		if err := r.f.ReadAt(phys, int64(h.Offset)); err != nil {
 			return nil, err
 		}
+		if testport.Defect(defectSkipChecksums) && len(phys) > 0 {
+			return phys[1:], nil
+		}
 		return block.Unseal(phys, h.Checksum)
 	})
 }
+
+// defectSkipChecksums is the defect switch of the test-only build that makes
+// a read of a block below the root take the block with no check of its
+// checksum (SE-6).
+const defectSkipChecksums = "read_skips_checksums"
 
 // Name returns the name of the file.
 func (r *Reader) Name() base.FileName { return r.name }

@@ -95,7 +95,8 @@ func runLife(path string) error {
 		}
 		os.Exit(code)
 	})
-	disk, err := faultDisk(vfs.OS{}, spec.Disk, nil)
+	watchSteps()
+	disk, err := faultDisk(vfs.OS{}, spec.Disk, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -140,6 +141,7 @@ func runLife(path string) error {
 		// time, or now when the life did not reach its point.
 		kill.wait()
 	}
+	out.Scenes = engineScenes()
 	b, err = json.Marshal(out, jsontext.WithIndent("  "))
 	if err != nil {
 		return fmt.Errorf("encode the record of the life: %w", err)
@@ -298,7 +300,7 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stat
 			err = errors.Join(err, fmt.Errorf("close the state machine of the life: %w", cerr))
 		}
 	}()
-	live := &liveMachine{m: lm.Machine, every: spec.Checkpoint}
+	live := &liveMachine{m: lm.Machine, every: spec.Checkpoint, hold: true}
 	liveRun := logtest.Start(ctx, l, live)
 	ld := newLeader(l, newSeedClock(spec.Seed), rec)
 	plan := newLoad(spec.Seed)
@@ -323,12 +325,16 @@ func loadLife(ctx context.Context, spec childSpec, l loglayer.Log, machines stat
 	if err := stopRun(liveRun); err != nil {
 		return nil, fmt.Errorf("the state machine of the life stopped: %w", err)
 	}
+	views, err := live.readViews()
+	if err != nil {
+		return nil, machines.stop(ctx, "read the views of the state", err)
+	}
 	finished = true
 	state, layers, err := machines.finish(ctx, lm)
 	if err != nil {
 		return nil, err
 	}
-	out := &lifeRecord{Live: &state, Layers: &layers}
+	out := &lifeRecord{Live: &state, Layers: &layers, Views: views}
 
 	for i, data := range spec.Foreign {
 		lsn, err := l.Append(ctx, data)
@@ -427,6 +433,7 @@ func readLife(ctx context.Context, l loglayer.Log, machines stateMachines) (*lif
 	}
 	out.Checkpoint = &Replay{Path: PathCheckpoint, From: r.from, State: state}
 	out.CheckpointLayers = &layers
+	out.Opened = r.opened
 	return out, nil
 }
 
@@ -447,6 +454,13 @@ func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ 
 		}
 	}()
 	r := &restart{m: m.Machine, from: m.AppliedLSN()}
+	if machines.dir != "" {
+		opened, err := readOpened(m.tables)
+		if err != nil {
+			return nil, State{}, Model{}, machines.stop(ctx, "read the table / state layer that the start opened", err)
+		}
+		r.opened = &opened
+	}
 	target := l.CommittedLSN()
 	if m.AppliedLSN() < target {
 		run := logtest.Start(ctx, l, r)
@@ -471,8 +485,11 @@ func replayLife(ctx context.Context, l loglayer.Log, machines stateMachines) (_ 
 // an entry that the Machine refuses.
 type restart struct {
 	m *statemachine.Machine
-	// from is the LSN of the state of the Machine when it opened.
-	from statemachine.LSN
+	// from is the LSN of the state of the Machine when it opened, and
+	// opened is the Table / State layer that it opened from the disk, or
+	// nil for layers in memory.
+	from   statemachine.LSN
+	opened *TableState
 	// The goroutine of Run writes commits. The life reads it after Run
 	// returns.
 	commits []Commit

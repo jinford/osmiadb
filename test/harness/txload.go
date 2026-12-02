@@ -272,7 +272,22 @@ func (p *planner) all() []string { return slices.Concat(p.tables, p.dropped) }
 func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.IntN(p.hot))) }
 
 // writer returns the value of the column w that the next batch writes.
-func (p *planner) writer() Value { return StringValue(fmt.Sprintf("m%d", p.markers+1)) }
+func (p *planner) writer() Value {
+	m := p.markers + 1
+	if m%longWriterEvery != 0 {
+		return StringValue(fmt.Sprintf("m%d", m))
+	}
+	return StringValue(fmt.Sprintf("m%d.%s", m, strings.Repeat("w", longWriterBytes)))
+}
+
+// The batches of each longWriterEvery markers write a column w of
+// longWriterBytes more bytes, so that the rows are large values of the
+// storage engine with the small thresholds, and the engine moves them into
+// value files.
+const (
+	longWriterEvery = 3
+	longWriterBytes = 300
+)
 
 // reads returns one or two statements that read tables of names.
 func (p *planner) reads(rng *rand.Rand, names []string) []Step {

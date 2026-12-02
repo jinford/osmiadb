@@ -92,6 +92,11 @@ type serverLife struct {
 	// want is the event of the case where the server stops in this life,
 	// or "" when the life must end without a stop.
 	want string
+	// engineFlip changes one bit of a committed file of the storage engine
+	// of the Table / State layer before the life starts. Then the life
+	// stops with data_corrupted, when it read the bit, or ends without a
+	// stop, and reads what the life before it read. It needs restore.
+	engineFlip *Flip
 }
 
 // serverKill is the point at which SIGKILL ends a server process. Exactly
@@ -172,7 +177,7 @@ func runServerFault(ctx context.Context, root string, run serverRun) (*Result, i
 		return nil, 0, fmt.Errorf("run the seed %s on a server, kept in %s: %w", run.seed, dir, err)
 	}
 	injected := res.Killed + jumps
-	for _, name := range []string{SceneStopOnFailedSync, SceneStopOnWriteError, SceneStopOnChecksum, SceneStopOnReadError} {
+	for _, name := range []string{SceneStopOnFailedSync, SceneStopOnWriteError, SceneStopOnChecksum, SceneStopOnReadError, SceneEngineByteChanged} {
 		injected += int(res.Scenes[name])
 	}
 	if len(res.Violations) == 0 {
@@ -246,6 +251,15 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 			}
 			flipped = &c
 		}
+		var changed *engineChange
+		if life.engineFlip != nil {
+			c, err := flipEngine(filepath.Join(l.dataDir, serverStateDir, engineDir), *life.engineFlip)
+			if err != nil {
+				return 0, fmt.Errorf("change a bit of a committed file of the storage engine before life %d: %w", i, err)
+			}
+			changed, flipped = &c, &c.change
+			res.Scenes[SceneEngineByteChanged]++
+		}
 		stop, trace, made, err := l.life(ctx, i, life)
 		res.History = l.rec.history()
 		if err != nil {
@@ -253,13 +267,31 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 		}
 		jumps += made
 		res.Scenes.Add(clockScenes(life.clock[:min(made, len(life.clock))], res.History))
-		stop.Want = life.want
+		want := life.want
+		if changed != nil && stop.Stopped {
+			want = events.DataCorrupted("").Event()
+		}
+		stop.Want = want
 		sv := lifeViolations(i, CheckStop(stop))
 		res.Violations = append(res.Violations, sv...)
 		if len(sv) == 0 && stop.Stopped {
-			for _, name := range stopScenes(Life{Want: life.want, Disk: life.disk, Flip: life.flip}) {
+			for _, name := range stopScenes(Life{Want: want, Disk: life.disk, Flip: life.flip}) {
 				res.Scenes[name]++
 			}
+		}
+		if changed != nil {
+			vs, err := checkChangedEngine(*changed, stop, res.History, i)
+			if err != nil {
+				return 0, fmt.Errorf("life %d: %w", i, err)
+			}
+			res.Violations = append(res.Violations, lifeViolations(i, vs)...)
+		}
+		what, err := changedAfterFailure(filepath.Join(l.dir, fmt.Sprintf("life-%d.injected", i)))
+		if err != nil {
+			return 0, fmt.Errorf("life %d: %w", i, err)
+		}
+		if what != "" {
+			res.Violations = append(res.Violations, lifeViolations(i, []Violation{{Check: CheckNameEngine, Invariant: "SE-10", Message: what + " reached the disk after an operation that changes a file of the storage engine failed"}})...)
 		}
 		if cutTornTail(trace) {
 			res.Scenes[SceneTornTailCut]++
@@ -276,6 +308,14 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 			if killedInCheckpoint(trace) {
 				res.Scenes[SceneKillInCheckpoint]++
 			}
+			for _, f := range life.disk {
+				switch {
+				case f.Kill && f.Step == StepFlush:
+					res.Scenes[SceneKillInFlush]++
+				case f.Kill && f.Step == StepMerge:
+					res.Scenes[SceneKillInMerge]++
+				}
+			}
 		}
 		if i == 0 {
 			frames = frameWrites(trace)
@@ -289,8 +329,8 @@ func runServerRun(ctx context.Context, run serverRun, dir string, res *Result) (
 			}
 			flipped = nil
 		}
-		clean = !stop.Stopped && !stop.Killed && life.want == ""
-		if stop.Stopped && life.want == "" {
+		clean = !stop.Stopped && !stop.Killed && want == ""
+		if stop.Stopped && want == "" {
 			// The stop check reports a server that stopped by itself. The
 			// lives after it do not run.
 			clean = false

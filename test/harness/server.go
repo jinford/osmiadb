@@ -207,7 +207,20 @@ func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish fu
 			}
 		}
 	}
-	disk, err := faultDisk(base, spec.Disk, injected)
+	var after func(string)
+	if spec.Injected != "" {
+		path := spec.Injected + afterSuffix
+		after = func(what string) {
+			if _, err := os.Stat(path); err == nil {
+				return
+			}
+			if err := os.WriteFile(path, []byte(what), 0o644); err != nil {
+				failChild(fmt.Errorf("tell the parent of a change of the storage engine after its failure: %w", err))
+			}
+		}
+	}
+	watchSteps()
+	disk, err := faultDisk(base, spec.Disk, injected, after)
 	if err != nil {
 		return nil, nil, nil, err
 	}

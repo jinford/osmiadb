@@ -434,7 +434,7 @@ func (e *Engine) writeMerge(cur *manifest.State, p *mergePlan, gen uint64, stats
 	c := &cutter{fixed: &e.fixed, next: runOf(cur, p.to+1), obstacles: obstacles}
 	at := place{level: p.to}
 	lost := false
-	if mergeKeepsOlder {
+	if mergeKeepsOlder || defectOn(defectMergeKeepsOlderItem) {
 		slices.Reverse(srcs)
 	}
 	err = mergeItems(srcs, stats, drops, func(it base.Item) error {

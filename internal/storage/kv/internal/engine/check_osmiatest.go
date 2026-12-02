@@ -270,3 +270,15 @@ func (b stepBounds) of(k StepKind) int64 {
 	}
 	return 0
 }
+
+// checkNames breaks the engine unless each name in its directory is one that
+// SE-5 allows: the manifest, a file that a held state names, the lock file,
+// or the temporary area. With opened, the temporary area must be empty, as
+// the open leaves it. Open calls it at its end, and each step before it
+// returns.
+func (e *Engine) checkNames(opened bool) error {
+	if err := e.dir.CheckNames(opened); err != nil {
+		return e.fs.Fail(err)
+	}
+	return nil
+}

@@ -112,6 +112,56 @@ names {
   description: "A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION`"
 }
 names {
+  name: "flush_records_a_later_batch"
+  port: PORT_DEFECT
+  description: "The flush of a memtable of the storage engine writes the applied record of the last batch of the storage engine, also when that batch is in a newer memtable"
+}
+names {
+  name: "snapshot_reads_later_batches"
+  port: PORT_DEFECT
+  description: "A snapshot of the storage engine reads the batches that a Write added to its memtables after the snapshot"
+}
+names {
+  name: "merge_keeps_older_item"
+  port: PORT_DEFECT
+  description: "A merge of the storage engine keeps the item of the oldest source of a key, in place of the item of the newest source"
+}
+names {
+  name: "slice_past_its_file"
+  port: PORT_DEFECT
+  description: "Each data file that a step of the storage engine writes gets a slice that reaches one key past the largest key of the file"
+}
+names {
+  name: "files_stay_after_their_state"
+  port: PORT_DEFECT
+  description: "The storage engine does not remove a data file or a value file when no state keeps it"
+}
+names {
+  name: "read_skips_checksums"
+  port: PORT_DEFECT
+  description: "A read of a block of a data file of the storage engine does not check the checksum of the block"
+}
+names {
+  name: "ref_to_missing_value_file"
+  port: PORT_DEFECT
+  description: "Each value reference that a step of the storage engine writes names a value file that the state does not hold"
+}
+names {
+  name: "flush_records_no_deletion_time"
+  port: PORT_DEFECT
+  description: "The flush of a memtable of the storage engine records no time of a range deletion on a data file that the range deletion holds in part"
+}
+names {
+  name: "disk_keeps_no_failure"
+  port: PORT_DEFECT
+  description: "The storage engine goes on after a failed write, sync, rename, or remove of its disk, as if the operation did not fail"
+}
+names {
+  name: "bound_of_raw_bytes"
+  port: PORT_DEFECT
+  description: "The bound of the bytes that a step of the storage engine writes counts only the raw bytes of its input, with no overhead of an item or of a file"
+}
+names {
   name: "wal_segment_started"
   port: PORT_SCENE
   description: "The WAL starts a new segment, because the last segment reached the segment size"
@@ -140,5 +190,15 @@ names {
   name: "batch_retried"
   port: PORT_SCENE
   description: "The leader runs a batch again at the same time as the other batches, because its run before conflicted"
+}
+names {
+  name: "deleted_range_merge_with_older_snapshot"
+  port: PORT_SCENE
+  description: "The storage engine merges or rewrites a data file that a range deletion holds in part, while a snapshot of a state before that range deletion is open"
+}
+names {
+  name: "read_returned_after_failure"
+  port: PORT_SCENE
+  description: "A read of the storage engine that started before the storage engine broke returns after the break"
 }
 retired: "reclaim_hold"

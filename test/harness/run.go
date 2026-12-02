@@ -313,7 +313,20 @@ type liveMachine struct {
 	// every, when it is not 0, makes the Machine make a checkpoint after
 	// each entry whose LSN is a multiple of every.
 	every int
+	// hold, when it is true, makes the Machine keep a view of the state
+	// after each entry whose LSN is a multiple of viewEvery, up to
+	// viewsMax views, in views. The life reads them after the load.
+	hold  bool
+	views []*statemachine.View
 }
+
+// The views that a life with the load holds: one after each viewEvery
+// entries, and viewsMax at most. Each stays open while the Machine applies
+// the later entries, flushes, and merges.
+const (
+	viewEvery = 5
+	viewsMax  = 4
+)
 
 func (s *liveMachine) AppliedLSN() statemachine.LSN { return s.m.AppliedLSN() }
 
@@ -324,6 +337,13 @@ func (s *liveMachine) Restore(snap statemachine.Snapshot) error {
 func (s *liveMachine) Apply(lsn statemachine.LSN, data []byte) error {
 	if err := s.m.Apply(lsn, data); err != nil {
 		return err
+	}
+	if s.hold && uint64(lsn)%viewEvery == 0 && len(s.views) < viewsMax {
+		v, err := s.m.Views().View()
+		if err != nil {
+			return err
+		}
+		s.views = append(s.views, v)
 	}
 	if s.every > 0 && uint64(lsn)%uint64(s.every) == 0 {
 		if err := s.m.Checkpoint(); err != nil {
@@ -462,4 +482,27 @@ func stopRun(r *logtest.Run) error {
 		return err
 	}
 	return nil
+}
+
+// readViews reads each view that the Machine of the run holds, and closes
+// it. It runs after the Run of the Log Layer returned.
+func (s *liveMachine) readViews() ([]TableState, error) {
+	var out []TableState
+	var errs []error
+	for _, v := range s.views {
+		ts := TableState{LSN: v.LSN(), Tables: map[string]string{}}
+		err := v.Scan(nil, nil, func(key, value []byte) error {
+			ts.Tables[string(key)] = string(value)
+			return nil
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read the view at LSN %d: %w", v.LSN(), err))
+		}
+		if cerr := v.Close(); cerr != nil {
+			errs = append(errs, fmt.Errorf("close the view at LSN %d: %w", v.LSN(), cerr))
+		}
+		out = append(out, ts)
+	}
+	s.views = nil
+	return out, errors.Join(errs...)
 }

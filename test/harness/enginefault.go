@@ -1,0 +1,210 @@
+package harness
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
+)
+
+// The faults of the storage engine of the Table / State layer on a server:
+// a kill and a failed write or sync while a flush or a merge runs, a changed
+// bit of a committed file of the engine, and a read of a data file with an
+// I/O error. They need the test-only build.
+
+// afterSuffix ends the name of the file that a server process writes when
+// an operation that changes a file of the storage engine reaches the disk
+// after such an operation failed. The rest of the name is the name of the
+// file of the injected fault.
+const afterSuffix = ".after"
+
+// changedAfterFailure returns what the server process with the file of the
+// injected fault at injected wrote to the file of a change of the storage
+// engine after its failure, or "" when it wrote no such file.
+func changedAfterFailure(injected string) (string, error) {
+	b, err := os.ReadFile(injected + afterSuffix)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the change of the storage engine after its failure: %w", err)
+	}
+	return string(b), nil
+}
+
+// engineChange is a changed bit of a committed file of the storage engine,
+// and the name of the file.
+type engineChange struct {
+	change bitChange
+	name   string
+}
+
+// flipEngine changes one bit of a data file in the directory dir of the
+// storage engine, as f picks it, and returns the change. Each error of a
+// read of a data file names the file.
+func flipEngine(dir string, f Flip) (engineChange, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return engineChange{}, fmt.Errorf("list the files of the storage engine: %w", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if n := e.Name(); e.Type().IsRegular() && strings.HasSuffix(n, ".data") {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return engineChange{}, fmt.Errorf("the directory %s of the storage engine has no data file", dir)
+	}
+	slices.Sort(names)
+	r := rand.New(rand.NewPCG(f.Seed, 1))
+	name := names[r.IntN(len(names))]
+	path := filepath.Join(dir, name)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return engineChange{}, err
+	}
+	if len(data) == 0 {
+		return engineChange{}, fmt.Errorf("the file %s of the storage engine is empty", path)
+	}
+	c := bitChange{path: path, off: r.Int64N(int64(len(data))), bit: 1 << r.IntN(8)}
+	data[c.off] ^= c.bit
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return engineChange{}, err
+	}
+	return engineChange{change: c, name: name}, nil
+}
+
+// checkChangedEngine checks SE-6 on life, which ran after the change c of a
+// committed file of the storage engine, and ended with stop. A stop is a
+// stop with data_corrupted, which CheckStop checks, and its line names the
+// file that c changed: no other file has a changed byte. A life that did not
+// stop read what the life before it read: each Query of the life before it
+// that succeeded gets the same rows again, or ends with an outcome that is
+// not known.
+func checkChangedEngine(c engineChange, stop Stop, h []Event, life int) ([]Violation, error) {
+	se6 := func(format string, args ...any) []Violation {
+		return []Violation{{Check: CheckNameEngine, Invariant: "SE-6", Message: fmt.Sprintf(format, args...)}}
+	}
+	if stop.Stopped {
+		for _, l := range stop.Lines {
+			if l.Event == events.DataCorrupted("").Event() && !strings.Contains(l.Text, c.name) {
+				return se6("after a change of a bit of the file %s of the storage engine, the server stopped with data_corrupted at another place: %s", c.name, l.Text), nil
+			}
+		}
+		return nil, nil
+	}
+	ops, err := Ops(h)
+	if err != nil {
+		return nil, fmt.Errorf("read the history: %w", err)
+	}
+	before, err := queryResults(ops, life-1)
+	if err != nil {
+		return nil, err
+	}
+	var vs []Violation
+	for _, op := range ops {
+		if op.Request == nil || op.Request.Life != life || op.Request.Method != MethodQuery || op.Outcome == Unknown {
+			continue
+		}
+		sql := op.Request.Steps[0].SQL
+		want, ok := before[sql]
+		if !ok {
+			continue
+		}
+		if op.Outcome != OK {
+			vs = append(vs, se6("after a change of a bit of the file %s of the storage engine, the Query %q failed with %s %s, did not stop the server, and succeeded in the life before", c.name, sql, op.Code, op.Reason)...)
+			continue
+		}
+		got, err := json.Marshal(op.Response)
+		if err != nil {
+			return nil, fmt.Errorf("encode the response of a Query: %w", err)
+		}
+		if string(got) != want {
+			vs = append(vs, se6("after a change of a bit of the file %s of the storage engine, the Query %q read other rows than in the life before", c.name, sql)...)
+		}
+	}
+	return vs, nil
+}
+
+// queryResults returns the response of each Query of life that succeeded,
+// encoded, by its SQL.
+func queryResults(ops []Op, life int) (map[string]string, error) {
+	out := map[string]string{}
+	for _, op := range ops {
+		if op.Request == nil || op.Request.Life != life || op.Request.Method != MethodQuery || op.Outcome != OK {
+			continue
+		}
+		b, err := json.Marshal(op.Response)
+		if err != nil {
+			return nil, fmt.Errorf("encode the response of a Query: %w", err)
+		}
+		out[op.Request.Steps[0].SQL] = string(b)
+	}
+	return out, nil
+}
+
+// planServerStepKill returns the lives of a run of a kill of a server while
+// a step of the storage engine of the kind step runs: a life with the load,
+// whose process kills itself at the start of a write to a file of the
+// storage engine during such a step, and a life that reads every table.
+func planServerStepKill(s Seed, step string) []serverLife {
+	r := s.Rand(StreamFaults)
+	return []serverLife{
+		{load: true, small: true, disk: []DiskFault{{Op: DiskWrite, Step: step, After: r.IntN(4), Kill: true}}},
+		{small: true},
+	}
+}
+
+// planServerStepWrite returns the lives of a run of a failed write or sync
+// of a file of the storage engine of a server, while a step of the kind step
+// runs: a life with the load, which stops, and a life that reads every
+// table.
+func planServerStepWrite(s Seed, step string) []serverLife {
+	r := s.Rand(StreamFaults)
+	f := DiskFault{Op: DiskWrite, Step: step, After: r.IntN(4), Errno: syscall.EIO}
+	if r.IntN(2) == 0 {
+		f.Op, f.After = DiskSync, r.IntN(2)
+	}
+	return []serverLife{
+		{load: true, small: true, disk: []DiskFault{f}, want: events.WriteFailed("").Event()},
+		{small: true},
+	}
+}
+
+// planServerEngineFlip returns the lives of a run with a changed bit of a
+// committed file of the storage engine of a server: a life with the load, a
+// life that reads every table, a life that reads every table after the
+// change, after which the harness changes the bit back, and a life that
+// reads every table.
+func planServerEngineFlip(s Seed) []serverLife {
+	r := s.Rand(StreamFaults)
+	return []serverLife{
+		{load: true, small: true},
+		{small: true},
+		{small: true, engineFlip: &Flip{Seed: r.Uint64()}, restore: true},
+		{small: true},
+	}
+}
+
+// planServerEngineRead returns the lives of a run with a read with an I/O
+// error of a data file of the storage engine of a server: a life with the
+// load, after whose stop each batch is in a data file, a life whose start
+// or whose reads of every table read the data files, which stops, and a
+// life that reads every table.
+func planServerEngineRead(s Seed) []serverLife {
+	r := s.Rand(StreamFaults)
+	return []serverLife{
+		{load: true, small: true},
+		{small: true, disk: []DiskFault{{Op: DiskRead, File: ".data", After: r.IntN(3), Errno: syscall.EIO}}, want: events.DataCorrupted("").Event()},
+		{small: true},
+	}
+}
