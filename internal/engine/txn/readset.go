@@ -6,7 +6,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 )
 
 // maxReadBytes is the limit of the size of the record of the reads of a
@@ -72,13 +72,10 @@ func spanRead(step int, lower, upper []byte) Read {
 // The ID is 0 when the keys of the kind do not begin with the ID of an
 // object, and when key ends before the ID.
 func readObject(key []byte) (keys.Kind, uint64) {
-	kind, ok := keys.KindOf(key)
-	if !ok {
-		return keys.Kind{}, 0
-	}
+	kind, id, ok := keyspace.GroupID(key)
 	switch kind {
 	case keys.TableRow, keys.Descriptor, keys.Name:
-		if id, _, err := keyenc.DecodeUint(key[len(kind.Tag()):]); err == nil {
+		if ok {
 			return kind, id
 		}
 	}

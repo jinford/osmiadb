@@ -12,7 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -100,7 +100,7 @@ var smallSegments = stream.Options{SegmentSize: 40}
 // openLayers opens the two layers on fsys.
 func openLayers(t *testing.T, fsys vfs.FS, opts stream.Options) layers {
 	t.Helper()
-	tables, err := kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
+	tables, err := kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyspace.Group})
 	if err != nil {
 		t.Fatalf("kv.Open: %v", err)
 	}

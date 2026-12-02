@@ -18,7 +18,7 @@ import (
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -58,7 +58,7 @@ func ownerFixed() base.Fixed {
 // of the test unless the test closed it.
 func openOwned(t *testing.T, fsys vfs.FS, f base.Fixed, onBroken func(error)) *kv.EngineStore {
 	t.Helper()
-	s, err := kv.OpenWith(fsys, "kv", kv.Options{OnBroken: onBroken, Clock: clock.Real{}, Group: keyenc.Group}, &f, false)
+	s, err := kv.OpenWith(fsys, "kv", kv.Options{OnBroken: onBroken, Clock: clock.Real{}, Group: keyspace.Group}, &f, false)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -261,7 +261,7 @@ func TestAWriteThatWaitsCountsItsStall(t *testing.T) {
 func TestTheCacheIsAQuarterOfTheMemoryLimit(t *testing.T) {
 	old := debug.SetMemoryLimit(4 << 30)
 	t.Cleanup(func() { debug.SetMemoryLimit(old) })
-	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
+	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{Clock: clock.Real{}, Group: keyspace.Group})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestTheCacheIsAQuarterOfTheMemoryLimit(t *testing.T) {
 // TestOpenNeedsAClockAndGroups opens the store with no clock, and with no
 // function for the groups. Each open fails.
 func TestOpenNeedsAClockAndGroups(t *testing.T) {
-	for _, o := range []kv.Options{{Group: keyenc.Group}, {Clock: clock.Real{}}} {
+	for _, o := range []kv.Options{{Group: keyspace.Group}, {Clock: clock.Real{}}} {
 		if s, err := kv.Open(vfs.NewMem(), "kv", o); err == nil {
 			t.Errorf("Open with the options %+v succeeded, want an error", o)
 			if cerr := s.Close(); cerr != nil {

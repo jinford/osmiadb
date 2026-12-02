@@ -6,7 +6,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -14,7 +14,7 @@ import (
 // the operating system and with the groups of the keys of the Table / State
 // layer.
 func openBench(fsys vfs.FS) (*kv.EngineStore, error) {
-	return kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
+	return kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyspace.Group})
 }
 
 // BenchmarkWrite measures one Write of the batch of a small entry: one put of

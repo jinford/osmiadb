@@ -22,7 +22,7 @@ import (
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -189,7 +189,7 @@ func checkFault(class vfs.Class, n int, run *faultRun) error {
 	calls.then = func() error { return s.Close() }
 	inj.set(true)
 	var err error
-	s, err = kv.OpenWith(fsys, "kv", kv.Options{OnBroken: calls.on, Clock: clock.Real{}, Group: keyenc.Group}, &f, false)
+	s, err = kv.OpenWith(fsys, "kv", kv.Options{OnBroken: calls.on, Clock: clock.Real{}, Group: keyspace.Group}, &f, false)
 	if err != nil {
 		run.seen, run.failed, _ = inj.state()
 		if !run.failed {
@@ -308,7 +308,7 @@ func TestAFailedReadOnAnIdleStoreReachesTheOwner(t *testing.T) {
 // close it: a test that breaks the store expects any error of that Close.
 func openOwnedBroken(t *testing.T, fsys vfs.FS, f base.Fixed, onBroken func(error)) *kv.EngineStore {
 	t.Helper()
-	s, err := kv.OpenWith(fsys, "kv", kv.Options{OnBroken: onBroken, Clock: clock.Real{}, Group: keyenc.Group}, &f, false)
+	s, err := kv.OpenWith(fsys, "kv", kv.Options{OnBroken: onBroken, Clock: clock.Real{}, Group: keyspace.Group}, &f, false)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

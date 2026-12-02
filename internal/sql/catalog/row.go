@@ -8,9 +8,9 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/types"
 	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 )
 
 // The methods of this file encode and decode the rows of a table. They take
@@ -55,7 +55,10 @@ func (t *Table) RowPrefix(pk []types.Value) ([]byte, error) {
 	if len(pk) > len(t.PrimaryKey.Columns) {
 		return nil, fmt.Errorf("encode the key of a row of the table %d: the key has %d values, and the primary key has %d columns", t.ID, len(pk), len(t.PrimaryKey.Columns))
 	}
-	key := rowPrefix(t.ID)
+	key, err := keyspace.TableRowPrefix(uint64(t.ID), keyspace.NoTenant())
+	if err != nil {
+		return nil, err
+	}
 	for i, v := range pk {
 		c, err := t.keyColumn(i)
 		if err != nil {
@@ -89,11 +92,7 @@ func (t *Table) keyColumn(i int) (Column, error) {
 // DecodeRowKey returns the values of the primary key in the key of a row of
 // t, in the order of the key.
 func (t *Table) DecodeRowKey(key []byte) ([]types.Value, error) {
-	rest, err := cutTag(key, keys.TableRow)
-	if err != nil {
-		return nil, err
-	}
-	id, rest, err := keyenc.DecodeUint(rest)
+	id, _, rest, err := keyspace.DecodeTableRowPrefix(key, false)
 	if err != nil {
 		return nil, fmt.Errorf("decode the key of a row of the table %d: %w", t.ID, err)
 	}

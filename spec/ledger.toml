@@ -15637,7 +15637,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = '1aba8dee4ce0'
-test = ['github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/types/keyenc.TestEachKindOfKeysHasAFirstPartForTheGroups', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenNeedsAClockAndGroups']
+test = ['github.com/osmiadb/osmia/internal/types/keyspace.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/types/keyspace.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenNeedsAClockAndGroups']
 text = '持ち主は、開くときに、時計と、キーのまとまりを返す関数を渡す。関数は、キーを受け取り、そのキーのまとまりを表す先頭の部分の長さを返す。同じキーには、いつも同じ長さを返す。KV Store では、まとまりは、キーの種類のタグと、それに続く最初の部分である（キーの種類）。'
 
 [[item]]

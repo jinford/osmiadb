@@ -36,7 +36,7 @@ import (
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/testport"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -156,7 +156,7 @@ func open(fsys vfs.FS, dir string, o Options) (*Machine, error) {
 	if err := stream.Cut(fsys, filepath.Join(dir, streamsDir), cp.segments); err != nil {
 		return nil, err
 	}
-	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), kv.Options{OnBroken: o.OnBroken, Clock: o.Clock, Group: keyenc.Group})
+	tables, err := kv.Open(fsys, filepath.Join(dir, tablesDir), kv.Options{OnBroken: o.OnBroken, Clock: o.Clock, Group: keyspace.Group})
 	if err != nil {
 		return nil, err
 	}

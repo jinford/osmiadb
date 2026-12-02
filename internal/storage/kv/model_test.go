@@ -8,7 +8,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/kv/kvtest"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
+	"github.com/osmiadb/osmia/internal/types/keyspace"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -94,7 +94,7 @@ func TestTheGroupsOfTheKeysChangeNoRead(t *testing.T) {
 		name  string
 		group func(key []byte) int
 	}{
-		{"the groups of the table / state layer", keyenc.Group},
+		{"the groups of the table / state layer", keyspace.Group},
 		{"one group", func([]byte) int { return 0 }},
 		{"a group for each key", func(key []byte) int { return len(key) }},
 	}
