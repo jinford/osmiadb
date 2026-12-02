@@ -127,3 +127,9 @@ func stepIs(want, kind string) bool {
 	}
 	return false
 }
+
+// engineFile reports whether path is in the directory of the storage engine.
+func engineFile(path string) bool {
+	sep := string(filepath.Separator)
+	return strings.Contains(path, sep+engineDir+sep)
+}

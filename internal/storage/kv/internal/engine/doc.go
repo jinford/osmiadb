@@ -520,8 +520,17 @@
 // checks that the step wrote at most its bound with the files that it
 // wrote, and at most the bytes that it may write (SE-11), and that a step
 // that is not a flush may write at most the bound of its kind that
-// StepBytesMax takes on the state before it. A failed check breaks the
-// engine.
+// StepBytesMax takes on the state before it. Last, it checks SE-5: each name
+// in the directory is the manifest, a data file or a value file that a held
+// state names, the lock file, or the temporary area. The open runs the same
+// check at its end, and there the temporary area is also empty. A failed
+// check breaks the engine, with an error that names the invariant.
+//
+// The test-only build also tells a hook of a test the kind of each step
+// before it runs, and counts two scenes for the tests outside the process:
+// a merge or a rewrite of a data file that a range deletion narrowed while a
+// snapshot of a state before that deletion is open, and a read of a snapshot
+// that started before the engine broke and returns after the break.
 //
 // # Files
 //

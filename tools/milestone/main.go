@@ -178,6 +178,15 @@ const (
 	txnPackage          = module + "/internal/engine/txn"
 	defgenPackage       = module + "/tools/defgen"
 	milestonePackage    = module + "/tools/milestone"
+	leakcheckPackage    = module + "/internal/leakcheck"
+	kvPackage           = module + "/internal/storage/kv"
+	enginePackage       = kvPackage + "/internal/engine"
+	manifestPackage     = kvPackage + "/internal/manifest"
+	datafilePackage     = kvPackage + "/internal/datafile"
+	valuefilePackage    = kvPackage + "/internal/valuefile"
+	memtablePackage     = kvPackage + "/internal/memtable"
+	blockPackage        = kvPackage + "/internal/block"
+	basePackage         = kvPackage + "/internal/base"
 )
 
 // slowLimit is the limit of the time of a test that is not in slowTests, in
@@ -335,6 +344,94 @@ var steps = [][]step{
 		// times when the writes are ten times faster.
 		{name: "check the scale of the old versions under a held snapshot", group: groupCheck, check: passed(txnPackage, "TestScaleOldVersionsUnderAHeldSnapshot")},
 		{name: "check that the space of a dropped table comes back", group: groupCheck, check: passed(conformancePackage, "TestScaleTheSpaceOfADroppedTableComesBack")},
+	},
+	// The design section of the storage engine is in the documents, and the
+	// check of the links finds it from the roadmap. A maintainer approved it
+	// when the change that added it merged.
+	4: {
+		{name: "check the rule ledger with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "check", "-milestone", "4", "-test-results", resultsArg}},
+		{name: "check the list items with the results of the tests", group: groupCheck, argv: []string{"go", "run", "./tools/specaudit", "coverage", "-milestone", "4", "-test-results", resultsArg}},
+		{name: "check that no Go module of the repository requires Pebble", group: groupCheck, check: passed(milestonePackage, "TestNoGoModuleRequiresPebble", "TestFilesNamingFindsAModuleInAGoSum")},
+		// The package internal/storage/kv holds the contract of the Store, and
+		// its tests run on the storage engine of the module.
+		{name: "check that the contract tests of internal/storage/kv pass on the storage engine", group: groupCheck, check: passedOnEach(kvPackage)},
+		// The model tests record a list of operations, stop the disk at each
+		// boundary of a write, a sync, a rename, and a remove of the storage
+		// engine, and open the store again: it holds every batch up to the
+		// last flush, and no part of a later batch.
+		{name: "check that a stop at every write and sync of the storage engine keeps the batches up to the last flush, and no part of a batch", group: groupCheck, check: passed(kvPackage, "TestTheStoreMatchesTheModelAfterAStop", "TestTheModelTestFindsAFlushThatIsNotDurable")},
+		// The random fates of the same stops keep or lose each change of a
+		// name on its own. The test of the manifest leaves out each sync of a
+		// directory, and the stops find the loss.
+		{name: "check the stops with random fates, with no rule that keeps the changes of the names in their order", group: groupCheck, check: passed(manifestPackage, "TestAStopAtEachBoundaryLeavesTheOldOrTheNewState", "TestTheStopTestFindsEachMissingSync", "TestAnOpenAfterAStopOfTheProcessMakesItsStateDurable", "TestTheProcessStopTestFindsAnOpenThatDoesNotSync")},
+		// The faults of the harness fail writes and syncs of the files of the
+		// storage engine, in a flush and in a merge, fail reads of its data
+		// files, and change bits of them: the DB stops as the design says
+		// (EL-3). The owner goroutine of the store ends after the break.
+		{name: "run the stop check after write failures, read errors, and corruption of the storage engine, with no goroutine of the engine left", group: groupCheck, check: func(r *testResults) error {
+			return errors.Join(
+				passed(harnessPackage, "TestShortRun", "TestStopCheckOnFaultsOfTheStorageLayers")(r),
+				passed(kvPackage, "TestAFailureAtEachPlaceBreaksTheStore", "TestAFailedReadOnAnIdleStoreReachesTheOwner", "TestTheFailureTestFindsAnOwnerThatDoesNotReport")(r),
+			)
+		}},
+		// With a defect of the test-only build that breaks one invariant of
+		// the storage engine, the harness reports a violation of that
+		// invariant under the faults of the completion run. SE-8 and SE-9 are
+		// checked by the scale check and by the two runs below.
+		{name: "check that the verification harness reports a defect of each invariant of the storage engine", group: groupCheck, check: passed(harnessPackage,
+			"TestRunFaultsReportsAFlushThatRecordsALaterBatch",   // SE-1
+			"TestRunFaultsReportsASnapshotThatReadsLaterBatches", // SE-2
+			"TestRunFaultsReportsAMergeThatKeepsAnOlderItem",     // SE-3
+			"TestRunFaultsReportsASlicePastItsFile",              // SE-4
+			"TestRunFaultsReportsFilesThatStayAfterTheirState",   // SE-5
+			"TestRunFaultsReportsAReadThatSkipsChecksums",        // SE-6
+			"TestRunFaultsReportsAReferenceToAMissingValueFile",  // SE-7
+			"TestRunFaultsReportsADiskThatKeepsNoFailure",        // SE-10
+			"TestRunFaultsReportsABoundOfTheRawBytes",            // SE-11
+		)},
+		// Each decoder of the bytes of the disk has a fuzz target that
+		// reaches it, and go test runs the seeds of each target.
+		{name: "check that each decoder of the bytes of the disk has a fuzz target", group: groupCheck, check: func(r *testResults) error {
+			return errors.Join(
+				passed(kvPackage, "TestEachDecoderOfTheDiskHasAFuzzTarget", "TestTheCheckOfTheDecodersFindsADecoderWithNoFuzzTarget")(r),
+				passed(basePackage, "FuzzParseFileName", "FuzzDecodeValueRef")(r),
+				passed(blockPackage, "FuzzUnseal", "FuzzDecodeData", "FuzzDecodeIndex")(r),
+				passed(datafilePackage, "FuzzDecodeTail", "FuzzDecodeProperties", "FuzzDecodeBloom")(r),
+				passed(valuefilePackage, "FuzzDecodeTail", "FuzzDecodeProperties", "FuzzDecodeTable")(r),
+				passed(manifestPackage, "FuzzParseName", "FuzzDecode")(r),
+				passed(memtablePackage, "FuzzDecodeMovedItem", "FuzzMovedReadsAsTheMemtable")(r),
+			)
+		}},
+		{name: "check that no entry of internal/leakcheck allows a goroutine of the storage engine", group: groupCheck, check: passed(leakcheckPackage, "TestNoEntryAllowsAGoroutineOfTheStore")},
+		// The scale check: on a server with no other write, after DROP TABLE,
+		// the space comes back within the limit of the data directory, and no
+		// file holds the bytes of a deleted row (SE-8). The defect of the
+		// flush that records no time makes the check fail.
+		{name: "check the scale of a dropped table: the space comes back, and no file keeps a deleted row (SE-8)", group: groupCheck, check: passed(conformancePackage, "TestScaleTheDataOfADroppedTableLeavesEveryFileWithinTheLimit", "TestTheCheckOfTheDroppedTableFindsAFlushThatRecordsNoDeletionTime")},
+		{name: "check the storage engine against the model with every operation", group: groupCheck, check: passed(kvPackage, "TestTheStoreMatchesTheModel", "TestTheListsOfTheModelTestHaveEachOperation", "TestTheModelTestFindsAWrongRead")},
+		{name: "check that two runs of the same operations make the same names (SE-9)", group: groupCheck, check: passed(enginePackage,
+			"TestTwoRunsOfOneListMakeTheSameDisk",
+			"TestTwoRunsWithMergesMakeTheSameDisk",
+			"TestTwoRunsWithRewritesMakeTheSameDisk",
+			"TestTwoRunsWithValueFilesMakeTheSameDisk",
+			"TestTwoRunsWithMovedMemtablesMakeTheSameDisk",
+			"TestTheComparisonOfTwoRunsFindsAnotherFile",
+		)},
+		// The harness changes a bit of a data file and records the file. A
+		// stop with data_corrupted names that file, and a read with no stop
+		// reads what it read before (SE-6).
+		{name: "check that a changed byte stops the DB only where it changed, and never gives wrong data (SE-6)", group: groupCheck, check: func(r *testResults) error {
+			return errors.Join(
+				passed(harnessPackage, "TestShortRun", "TestRunFaultsReportsAReadThatSkipsChecksums")(r),
+				passed(datafilePackage, "TestAChangeOfAnyByteNeverGivesAWrongItem", "TestTheCheckOfAChangedFileFindsAWrongRead")(r),
+			)
+		}},
+		// The completion run of milestone 2 also runs the faults of the
+		// storage engine, and fails when a scene of the engine did not happen:
+		// a kill in a flush and in a merge, a merge of a narrowed file while
+		// an older snapshot is open, a failure of a flush and of a merge, and
+		// a read that returns after the failure.
+		{name: "check that each scene of the storage engine happened in the completion run", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
 

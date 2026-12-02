@@ -3,10 +3,8 @@ package harness
 import (
 	"fmt"
 	"maps"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -41,12 +39,6 @@ const CheckNameEngine = "engine"
 // The names of the storage engine in the data directory of the State
 // Machine: the directory of the Table / State layer.
 const engineDir = "kv"
-
-// engineFile reports whether path is in the directory of the storage engine.
-func engineFile(path string) bool {
-	sep := string(filepath.Separator)
-	return strings.Contains(path, sep+engineDir+sep)
-}
 
 // engineInvariant finds the name of an invariant of the storage engine, in
 // parentheses, in the text of a failure that the engine found.

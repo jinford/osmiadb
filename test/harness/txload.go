@@ -140,7 +140,7 @@ type planner struct {
 	hot int
 	// contended says that the batches write the hot keys of one table.
 	contended bool
-	markers int64
+	markers   int64
 }
 
 // newTxLoad returns the load that seed decides.

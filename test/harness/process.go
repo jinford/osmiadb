@@ -377,8 +377,8 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		stateDir string
 		// opened holds the Table / State layer that each life opened from
 		// the disk, and views the views of the life with Load.
-		opened []lifeTables
-		views  []TableState
+		opened    []lifeTables
+		views     []TableState
 		viewsLife int
 	)
 	for i, life := range cfg.Lives {

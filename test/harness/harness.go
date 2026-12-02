@@ -37,7 +37,15 @@
 //   - CheckReplay checks that a replay of the committed entries builds the
 //     state of the run, from the empty state and from a snapshot.
 //   - CheckLeaderTime checks TX-7 on the committed entries.
-//   - CheckStop checks EL-3 on a recorded stop.
+//   - CheckStop checks EL-3 on a recorded stop. A stop after the storage
+//     engine of the test-only build found a violation of one of its
+//     invariants (SE-3, SE-4, SE-5, SE-7, SE-11) is a violation of it.
+//   - CheckOpened checks SE-1 on the Table / State layer that a start opens
+//     after a crash, and CheckViews checks SE-2 on the views that a life
+//     held while it applied later entries.
+//   - A run of a fault on a server checks SE-6 after a changed bit of a data
+//     file of the storage engine, and SE-10 after a failed write to a file
+//     of the engine.
 //
 // A run that finds a violation keeps its seed, its history, and its data
 // directory.
