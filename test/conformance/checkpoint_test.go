@@ -331,13 +331,15 @@ func gauge(t *testing.T, s *osmiaServer, name string) float64 {
 	return ms[0].GetGauge().GetValue()
 }
 
-// The size of the body of each row that the test of the metric of the
-// checkpoint inserts, and the most rows that it inserts. Each entry is a
-// small part of the amount of the test-only build, so several commits stay
-// under the amount before one reaches it.
+// The rows that the test of the metric of the checkpoint inserts. Each row
+// has a body of pendingBodyBytes, so each entry is a small part of the amount
+// of the test-only build. The entries of the first pendingUnderRows rows stay
+// under the amount. The entries of pendingRows rows reach the amount once,
+// some rows before the last one, and do not reach it a second time.
 const (
 	pendingBodyBytes = 256
-	pendingMaxRows   = 64
+	pendingUnderRows = 4
+	pendingRows      = 20
 )
 
 // osmia_checkpoint_pending_wal_bytes gives the entries that the server
@@ -349,8 +351,10 @@ const (
 // server counts the entry, and makes a checkpoint, after that apply and
 // before it passes the next entry. So after a commit, the metric and the
 // checkpoints count each entry before the one of the commit, and may not
-// count that one yet. The test commits one more batch after the batch that
-// reaches the amount, and then reads both.
+// count that one yet. The test therefore does not look for the commit that
+// reaches the amount. It commits a fixed number of batches, so that each
+// entry point makes the same calls, and reads the metric and the checkpoints
+// where a count that is one entry late gives the same answer.
 func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -364,41 +368,36 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 			}
 			const name = "osmia_checkpoint_pending_wal_bytes"
 			body := strings.Repeat("n", pendingBodyBytes)
-			insert := func(id int) {
-				t.Helper()
-				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO notes VALUES (?, ?)", int64Value(int64(id)), stringValue(body))}}
+			first, prev := 0.0, 0.0
+			for i := range pendingRows {
+				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("INSERT INTO notes VALUES (?, ?)", int64Value(int64(i)), stringValue(body))}}
 				if got := cl.executeTx(t, req); got.code != 0 {
-					t.Fatalf("ExecuteTx of INSERT %d = %v, want a response", id, got)
+					t.Fatalf("ExecuteTx of INSERT %d = %v, want a response", i, got)
 				}
-			}
-			prev := 0.0
-			for i := range pendingMaxRows {
-				insert(i)
-				// The metric is read before the count, so a metric under the
-				// amount with no checkpoint means that no entry reached the
-				// amount yet.
-				pending := gauge(t, s, name)
-				if n := checkpoints(); n == 0 && pending < smallCheckpointAmount {
-					if pending < prev {
-						t.Fatalf("after INSERT %d, %s = %v with no checkpoint, want %v or more", i, name, pending, prev)
-					}
-					prev = pending
+				if i >= pendingUnderRows {
 					continue
 				}
-				if prev == 0 {
-					t.Fatalf("the server made a checkpoint, or counted %v, before a commit under the amount", pending)
+				// The metric is read before the count, so a checkpoint that
+				// the count does not show did not lower the metric.
+				pending := gauge(t, s, name)
+				if n := checkpoints(); n != 0 || pending <= 0 || pending < prev || pending >= smallCheckpointAmount {
+					t.Fatalf("after INSERT %d, %s = %v with %v checkpoints, want no checkpoint and a value from %v up to %d", i, name, pending, n, prev, smallCheckpointAmount)
 				}
-				insert(pendingMaxRows + i)
-				pending = gauge(t, s, name)
-				if n := checkpoints(); n != 1 || pending >= smallCheckpointAmount {
-					t.Fatalf("after the batch that reached the amount and one more, %s = %v with %v checkpoints, want one checkpoint and a value under %d", name, pending, n, smallCheckpointAmount)
+				if i == 0 {
+					first = pending
 				}
-				t.Logf("covers metric " + name)
-				t.Logf("covers limit/at " + checkpointLimit)
-				t.Logf("covers limit/over " + checkpointLimit)
-				return
+				prev = pending
 			}
-			t.Fatalf("%d commits of %d bytes made no checkpoint, want one at %d bytes", pendingMaxRows, pendingBodyBytes, smallCheckpointAmount)
+			if prev <= first {
+				t.Fatalf("after %d commits, %s = %v, want more than %v, its value after the first commit", pendingUnderRows, name, prev, first)
+			}
+			pending := gauge(t, s, name)
+			if n := checkpoints(); n != 1 || pending >= smallCheckpointAmount {
+				t.Fatalf("after %d commits of %d bytes, %s = %v with %v checkpoints, want one checkpoint at %d bytes and a value under it", pendingRows, pendingBodyBytes, name, pending, n, smallCheckpointAmount)
+			}
+			t.Logf("covers metric " + name)
+			t.Logf("covers limit/at " + checkpointLimit)
+			t.Logf("covers limit/over " + checkpointLimit)
 		},
 	})
 }
