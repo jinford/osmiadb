@@ -1,6 +1,8 @@
 package conformance
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"connectrpc.com/connect/v2"
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 
@@ -19,6 +23,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
+	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
 
 // The server keeps the WAL in the directory wal of the data directory, and
@@ -173,6 +178,22 @@ const sceneCheckpointWritten = "checkpoint_written"
 // many checkpoints the server made.
 func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64) {
 	t.Helper()
+	s, ask := startSmallAskedIn(t, cf)
+	return s, func() float64 {
+		t.Helper()
+		n, ok := ask(`{"op":"scene","name":"` + sceneCheckpointWritten + `"}`)["count"].(float64)
+		if !ok {
+			t.Fatalf("the count of the scene %s is not a number", sceneCheckpointWritten)
+		}
+		return n
+	}
+}
+
+// startSmallAskedIn starts the test-only osmia binary for the configuration
+// cf, with the small thresholds of the test-only build. It returns the
+// server, and the function that sends a request on the control connection.
+func startSmallAskedIn(t *testing.T, cf configuration) (*osmiaServer, func(req string) map[string]any) {
+	t.Helper()
 	args := []string{"--listen", listenAnyPort}
 	dir := ""
 	switch cf {
@@ -189,39 +210,75 @@ func startSmallIn(t *testing.T, cf configuration) (*osmiaServer, func() float64)
 	ask(`{"op":"resume"}`)
 	s := awaitServer(t, p)
 	s.dataDir = dir
-	return s, func() float64 {
-		t.Helper()
-		n, ok := ask(`{"op":"scene","name":"` + sceneCheckpointWritten + `"}`)["count"].(float64)
-		if !ok {
-			t.Fatalf("the count of the scene %s is not a number", sceneCheckpointWritten)
-		}
-		return n
-	}
+	return s, ask
 }
 
-// walSegments returns the first LSN of each segment of the WAL of the data
-// directory dir. It fails the test when the WAL holds another file than its
-// lock and its segments: the WAL keeps no copy of the state.
-func walSegments(t *testing.T, dir string) []logentry.LSN {
+// walFiles returns the first LSN of each segment of the WAL of the data
+// directory dir, and the first LSN of each new segment that is still under
+// its temporary name. The WAL makes a new segment under the name of the
+// segment with .tmp after it, and renames it when the segment is durable.
+// walFiles fails the test when the WAL holds another file than its lock and
+// these: the WAL keeps no copy of the state.
+func walFiles(t *testing.T, dir string) (segments, unnamed []logentry.LSN) {
 	t.Helper()
 	names, err := os.ReadDir(filepath.Join(dir, walDir))
 	if err != nil {
 		t.Fatalf("list the WAL of the data directory: %v", err)
 	}
-	var firsts []logentry.LSN
 	for _, e := range names {
-		if e.Name() != "LOCK" && !strings.HasSuffix(e.Name(), ".wal") {
-			t.Errorf("the WAL holds the file %s, which is neither its lock nor a segment", e.Name())
+		if e.Name() == "LOCK" {
+			continue
 		}
-		if digits, ok := strings.CutSuffix(e.Name(), ".wal"); ok {
-			n, err := strconv.ParseUint(digits, 10, 64)
-			if err != nil {
-				t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
-			}
-			firsts = append(firsts, logentry.LSN(n))
+		name, temporary := strings.CutSuffix(e.Name(), ".tmp")
+		digits, ok := strings.CutSuffix(name, ".wal")
+		if !ok {
+			t.Errorf("the WAL holds the file %s, which is neither its lock nor a segment", e.Name())
+			continue
+		}
+		n, err := strconv.ParseUint(digits, 10, 64)
+		if err != nil {
+			t.Fatalf("the WAL segment %s has no LSN in its name: %v", e.Name(), err)
+		}
+		if temporary {
+			unnamed = append(unnamed, logentry.LSN(n))
+		} else {
+			segments = append(segments, logentry.LSN(n))
 		}
 	}
-	return firsts
+	return segments, unnamed
+}
+
+// walSegments returns the first LSN of each segment of the WAL of the data
+// directory dir. It fails the test when the WAL holds another file than its
+// lock and its segments. A WAL that makes no segment holds no new segment
+// under its temporary name.
+func walSegments(t *testing.T, dir string) []logentry.LSN {
+	t.Helper()
+	segments, unnamed := walFiles(t, dir)
+	for _, first := range unnamed {
+		t.Errorf("the WAL holds the file %020d.wal.tmp, which is neither its lock nor a segment", first)
+	}
+	return segments
+}
+
+// killedWAL returns the first LSN of each segment of the WAL of the data
+// directory dir after SIGKILL, and the first LSN of the new segment that is
+// still under its temporary name, or 0. A kill while the WAL makes a segment
+// leaves that file, and the next start removes it. The WAL makes one segment
+// at a time, after its last segment, so it fails the test when the WAL holds
+// two such files, or one before a segment.
+func killedWAL(t *testing.T, dir string) ([]logentry.LSN, logentry.LSN) {
+	t.Helper()
+	segments, unnamed := walFiles(t, dir)
+	switch {
+	case len(unnamed) == 0:
+		return segments, 0
+	case len(unnamed) > 1:
+		t.Errorf("the WAL holds the new segments at the LSNs %v under their temporary names after SIGKILL, want one at most", unnamed)
+	case len(segments) > 0 && unnamed[0] <= segments[len(segments)-1]:
+		t.Errorf("the WAL holds the new segment at LSN %d under its temporary name after SIGKILL, and the segments at the LSNs %v, want the new segment after the last one", unnamed[0], segments)
+	}
+	return segments, unnamed[0]
 }
 
 // The number of the batches of the checkpoint tests that insert rows into
@@ -238,10 +295,21 @@ const (
 func noteRows() []*osmiav1.Row {
 	rows := make([]*osmiav1.Row, noteBatches)
 	for i := range rows {
-		body := markerParameter + strings.Repeat("n", noteBodyBytes-len(markerParameter))
-		rows[i] = &osmiav1.Row{Values: []*osmiav1.Value{int64Value(int64(i)), stringValue(body)}}
+		rows[i] = noteRow(i)
 	}
 	return rows
+}
+
+// noteRow returns the row of the table notes with the id i, whose body has
+// noteBodyBytes bytes.
+func noteRow(i int) *osmiav1.Row {
+	body := markerParameter + strings.Repeat("n", noteBodyBytes-len(markerParameter))
+	return &osmiav1.Row{Values: []*osmiav1.Value{int64Value(int64(i)), stringValue(body)}}
+}
+
+// insertNote returns the batch that inserts row into the table notes.
+func insertNote(row *osmiav1.Row) *osmiav1.ExecuteTxRequest {
+	return &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO notes VALUES (?, ?)", Params: row.GetValues()}}}
 }
 
 // checkNotes fails the test when a Query of the table notes does not return
@@ -259,10 +327,11 @@ func checkNotes(t *testing.T, what string, cl *client) {
 
 // A server that serves batches makes a checkpoint of the State Machine after
 // a set amount of WAL, and not before. With a data directory, the WAL then
-// drops the segments whose entries are all in the checkpoint. A server that starts after SIGKILL starts from the checkpoint,
-// because the WAL no longer has the first entries, and reads every committed
-// row. With --in-memory, the Journal in memory drops the entries up to the
-// checkpoint, and the server reads every committed row.
+// drops the segments whose entries are all in the checkpoint. A server that
+// starts after SIGKILL starts from the checkpoint, because the WAL no longer
+// has the first entries, and reads every committed row. With --in-memory, the
+// Journal in memory drops the entries up to the checkpoint, and the server
+// reads every committed row.
 func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -278,8 +347,7 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 				t.Errorf("the server made %v checkpoints before the set amount of WAL, want none", n)
 			}
 			for _, row := range noteRows() {
-				req := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO notes VALUES (?, ?)", Params: row.GetValues()}}}
-				if got := cl.executeTx(t, req); got.code != 0 {
+				if got := cl.executeTx(t, insertNote(row)); got.code != 0 {
 					t.Fatalf("ExecuteTx of INSERT = %v, want a response", got)
 				}
 			}
@@ -294,22 +362,123 @@ func TestTheServerMakesACheckpointAfterASetAmountOfWAL(t *testing.T) {
 				return
 			}
 
-			firsts := walSegments(t, s.dataDir)
-			if len(firsts) == 0 || firsts[0] <= 1 {
-				t.Errorf("the WAL segments start at the LSNs %v, want the segments up to a checkpoint dropped", firsts)
-			}
-			// SIGKILL leaves no checkpoint at the stop.
-			if err := s.p.proc.Kill(); err != nil {
-				t.Fatalf("kill osmia: %v", err)
-			}
-			if code := s.p.wait(t); code != -1 {
-				t.Fatalf("osmia exited with %d after SIGKILL, want -1", code)
-			}
-			if after := walSegments(t, s.dataDir); !slices.Equal(after, firsts) {
-				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want %v", after, firsts)
+			// The checkpoint after the apply of the last entry can still run
+			// after the commit of the last batch, so the test reads the WAL
+			// only after SIGKILL. SIGKILL makes no checkpoint at the stop, so
+			// the WAL dropped its first segments at the checkpoints while the
+			// server ran.
+			killOsmia(t, s)
+			if firsts, _ := killedWAL(t, s.dataDir); len(firsts) == 0 || firsts[0] <= 1 {
+				t.Errorf("the WAL segments start at the LSNs %v after SIGKILL, want the segments up to a checkpoint dropped", firsts)
 			}
 			next := startDiskServer(t, []string{"--data-dir", s.dataDir}, nil)
 			checkNotes(t, "a Query after the restart", newClient(t, next, c.entryPoint))
+		},
+	})
+}
+
+// killOsmia ends the server s with SIGKILL, and waits until it exited.
+func killOsmia(t *testing.T, s *osmiaServer) {
+	t.Helper()
+	if err := s.p.proc.Kill(); err != nil {
+		t.Fatalf("kill osmia: %v", err)
+	}
+	if code := s.p.wait(t); code != -1 {
+		t.Fatalf("osmia exited with %d after SIGKILL, want -1", code)
+	}
+}
+
+// maxStalledSyncs is the most syncs that the test of a kill while the WAL
+// makes a segment lets go before it finds the segment under its temporary
+// name. With the small thresholds, the WAL makes a segment after a few
+// batches of noteRow.
+const maxStalledSyncs = 1000
+
+// A kill while the WAL makes a new segment leaves the segment under its
+// temporary name. The disk fault holds each sync. A worker commits batches,
+// and the test lets the syncs go until the WAL holds that file: a checkpoint
+// closed the last segment, or the last segment is full. The WAL syncs the new
+// segment before it renames it, so the file stays while that sync waits. A
+// pass of the fault lets every sync that waits go, so a segment that the WAL
+// makes while the test reads the directory can go by, and the worker commits
+// batches until the kill, so that the WAL makes more. Then SIGKILL ends the
+// server. The next start removes the file, and reads every row whose batch
+// committed.
+//
+// The batch that the kill ends changes from run to run, and the files do not
+// depend on the entry point, so the scenario runs on one entry point.
+func TestAKillWhileTheWALMakesASegmentLosesNoCommittedRow(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    []entryPoint{entryGRPC},
+		configurations: []configuration{configSingleNode},
+		run: func(t *testing.T, c combination) {
+			s, ask := startSmallAskedIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			if got := cl.executeTx(t, sqlBatch(createNotes)); got.code != 0 {
+				t.Fatalf("ExecuteTx of CREATE TABLE = %v, want a response", got)
+			}
+			stall := func(op string) {
+				ask(`{"op":"` + op + `","kind":"disk","name":"` + faultStall + `"}`)
+			}
+			ask(`{"op":"fault","kind":"disk","name":"` + faultStall + `","on":true}`)
+			// committed is the number of the batches that committed before
+			// the kill. The kill ends the batch after them, whose outcome is
+			// unknown. failed is the first error that the server answered.
+			var (
+				committed int
+				failed    error
+			)
+			calls := testworkers.Start(1, func(int) error {
+				for i := 0; ; i++ {
+					_, err := cl.db.ExecuteTx(t.Context(), insertNote(noteRow(i)))
+					if ce, ok := errors.AsType[*connect.Error](err); ok && ce.IsRemote() {
+						failed = cmp.Or(failed, fmt.Errorf("the batch of the row %d: %w", i, err))
+						continue
+					}
+					if err != nil {
+						return nil
+					}
+					committed = i + 1
+				}
+			})
+			made := false
+			for range maxStalledSyncs {
+				stall("stalled")
+				if _, unnamed := walFiles(t, s.dataDir); len(unnamed) > 0 {
+					made = true
+					break
+				}
+				stall("pass")
+			}
+			killOsmia(t, s)
+			if err := calls.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if failed != nil {
+				t.Errorf("the server answered an error before the kill: %v", failed)
+			}
+			if !made {
+				t.Fatalf("the WAL made no segment while %d syncs went, want a segment of a checkpoint or of a full segment", maxStalledSyncs)
+			}
+			if _, unnamed := killedWAL(t, s.dataDir); unnamed == 0 {
+				t.Errorf("the WAL holds no new segment under its temporary name after SIGKILL, want the segment that the kill stopped")
+			}
+
+			next := startDiskServer(t, []string{"--data-dir", s.dataDir}, nil)
+			got, res := newClient(t, next, c.entryPoint).query(t, &osmiav1.QueryRequest{Sql: "SELECT id, body FROM notes"})
+			if got.code != 0 {
+				t.Fatalf("a Query after the restart = %v, want the rows", got)
+			}
+			rows := make([]*osmiav1.Row, committed+1)
+			for i := range rows {
+				rows[i] = noteRow(i)
+			}
+			if g := rowSet(t, res.GetRows()); !slices.Equal(g, rowSet(t, rows[:committed])) && !slices.Equal(g, rowSet(t, rows)) {
+				t.Errorf("a Query after the restart returned %d rows, want the %d rows whose batches committed, and the row of the batch that the kill ended at most", len(g), committed)
+			}
+			// The start removed the new segment that the kill left.
+			walSegments(t, s.dataDir)
 		},
 	})
 }

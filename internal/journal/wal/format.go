@@ -205,6 +205,18 @@ func FrameEntries(b []byte) (first logentry.LSN, count int, err error) {
 	return h.first, int(h.count), nil
 }
 
+// FrameSize returns the size of the whole frame at the start of b: its
+// header, its extension, and its payload. It reads only the fixed part of the
+// header, and fails when that part is not whole or its checksum does not
+// match. A tool that reads a segment learns from it where the frame ends.
+func FrameSize(b []byte) (int64, error) {
+	h, err := decodeFrameHeader(b)
+	if err != nil {
+		return 0, err
+	}
+	return h.size(), nil
+}
+
 // decodeFrame decodes the frame at the start of b, checks both checksums, and
 // returns the header and the entries. The entries share the memory of b.
 func decodeFrame(b []byte) (frameHeader, [][]byte, error) {

@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -9,6 +10,9 @@ import (
 	"testing"
 
 	"connectrpc.com/connect/v2"
+
+	"github.com/osmiadb/osmia/internal/environment/vfs"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 )
 
 // TestOutcomeOfAnErrorThatTheClientMadeIsUnknown checks that an error with
@@ -234,6 +238,58 @@ func TestFlipFrameChangesTheLastFrameThatEndsInAZero(t *testing.T) {
 		}
 		if crashExplains(got[header+size:], header+size) {
 			t.Errorf("seed %d: the change at byte %d leaves a last frame that a crash explains", seed, c.off)
+		}
+		if err := c.undo(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestFlipFrameChangesTheLastFrameThatTheTraceDoesNotHave changes a bit of
+// the last frame of a segment whose write has no line in the trace. The
+// trace has the line of a write after the write returns, so a kill can land
+// between the two. The frame is then in the segment, and not in the trace.
+func TestFlipFrameChangesTheLastFrameThatTheTraceDoesNotHave(t *testing.T) {
+	var out bytes.Buffer
+	walDir := filepath.Join(t.TempDir(), "wal")
+	l, err := wal.Open(traceDisk{FS: vfs.OS{}, t: &tracer{out: &out}}, walDir, wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each entry waits for the commit of the one before it, so each one is
+	// a frame of its own.
+	for _, e := range []string{"first entry", "second entry", "third entry"} {
+		lsn, err := l.Append(t.Context(), []byte(e))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.WaitCommitted(t.Context(), lsn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	trace, err := readTrace(writeLines(t, out.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := frameWrites(trace)
+	if len(all) != 3 {
+		t.Fatalf("the trace has the frames %+v, want 3", all)
+	}
+	// The kill lands after the write of the last frame, and before its
+	// line: the trace ends before that line.
+	cut := slices.IndexFunc(trace, func(l traceLine) bool { return l.frame() && l.Off == all[2].Off })
+	frames := frameWrites(trace[:cut])
+	last := all[2]
+	for seed := range uint64(4) {
+		c, err := flipFrame(walDir, frames, Flip{Last: true, Seed: seed})
+		if err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		if c.off < last.Off || c.off >= last.Off+last.Len {
+			t.Errorf("seed %d: the change is at byte %d, want a byte of the last frame, from %d to %d", seed, c.off, last.Off, last.Off+last.Len-1)
 		}
 		if err := c.undo(); err != nil {
 			t.Fatal(err)

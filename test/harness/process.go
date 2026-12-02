@@ -13,11 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/journal/wal"
 )
 
 // A run in child processes runs the DB on the WAL in child processes of the
@@ -576,10 +578,14 @@ func (c bitChange) undo() error {
 	return os.WriteFile(c.path, data, 0o600)
 }
 
-// flipFrame changes one bit of a frame in frames, in the directory dir of
-// the WAL, as f picks it, and returns the change. frames are the frames that
-// the first life wrote, in order.
+// flipFrame changes one bit of a frame of the first life, in the directory
+// dir of the WAL, as f picks it, and returns the change. frames are the
+// frames of the trace of the first life, in order.
 func flipFrame(dir string, frames []frameWrite, f Flip) (bitChange, error) {
+	frames, err := withUntracedFrame(dir, frames)
+	if err != nil {
+		return bitChange{}, err
+	}
 	if len(frames) < 2 {
 		return bitChange{}, fmt.Errorf("the first life wrote %d WAL frames, and the change of a bit needs at least 2", len(frames))
 	}
@@ -618,6 +624,35 @@ func flipFrame(dir string, frames []frameWrite, f Flip) (bitChange, error) {
 		data[i] ^= bit
 	}
 	return bitChange{}, fmt.Errorf("found no change of a bit of the last frame of %s that a crash cannot explain", fr.File)
+}
+
+// withUntracedFrame returns frames with the frame that follows the last of
+// them in its segment, when the trace does not have it. A traced disk writes
+// the line of a write after the write returns, so a kill can land after the
+// write of a frame and before its line. The Log writes the next frame only
+// after the sync of a frame, so at most one frame is not in the trace, and
+// it ends the segment.
+func withUntracedFrame(dir string, frames []frameWrite) ([]frameWrite, error) {
+	if len(frames) == 0 {
+		return frames, nil
+	}
+	last := frames[len(frames)-1]
+	data, err := os.ReadFile(filepath.Join(dir, last.File))
+	if err != nil {
+		return nil, err
+	}
+	end := last.Off + last.Len
+	if end >= int64(len(data)) {
+		return frames, nil
+	}
+	size, err := wal.FrameSize(data[end:])
+	if err != nil {
+		return nil, fmt.Errorf("the last frame of the trace in %s ends at offset %d, and the %d bytes after it are not a frame: %w", last.File, end, int64(len(data))-end, err)
+	}
+	if end+size != int64(len(data)) {
+		return nil, fmt.Errorf("the last frame of the trace in %s ends at offset %d, and the frame after it has %d bytes, which do not end the segment of %d bytes", last.File, end, size, len(data))
+	}
+	return append(slices.Clip(frames), frameWrite{File: last.File, Off: end, Len: size}), nil
 }
 
 // crashExplains reports whether a crash can explain the last frame of a
