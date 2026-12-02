@@ -92,6 +92,16 @@ func TestShortRun(t *testing.T) {
 			for name, n := range rep.Injected {
 				injected[name] += n
 			}
+			// The faults run the checks of the storage engine of the Table /
+			// State layer: the layer that a start opens after a crash, the
+			// views of the lives in child processes, the checks of the
+			// test-only build at each step, the changed bit of a data file,
+			// and the writes after a failed write.
+			if !t.Failed() {
+				for _, inv := range []string{"SE-1", "SE-2", "SE-3", "SE-4", "SE-5", "SE-6", "SE-7", "SE-10", "SE-11"} {
+					t.Log("covers invariant " + inv)
+				}
+			}
 		})
 	}
 	t.Logf("scenes of the short run: %v", total)

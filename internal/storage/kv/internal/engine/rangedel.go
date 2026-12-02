@@ -174,7 +174,7 @@ func narrowRun(r *manifest.Run, dels *memtable.Deletions, times []rangeTime) (*m
 			if !ok {
 				return nil, true, fmt.Errorf("a range deletion of the batch %d has no time", seq)
 			}
-			if f.RangeDeleted.IsZero() || at.Before(f.RangeDeleted) {
+			if (f.RangeDeleted.IsZero() || at.Before(f.RangeDeleted)) && !defectOn(defectFlushRecordsNoDeletionTime) {
 				f.RangeDeleted = at
 			}
 		}

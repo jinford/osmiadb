@@ -176,6 +176,9 @@ func Open(o Options) (*Engine, error) {
 		return nil, err
 	}
 	e.dir = dir
+	if err := e.checkNames(true); err != nil {
+		return nil, errors.Join(err, dir.Close())
+	}
 	e.files = cache.NewFiles(e.fs, o.Dir, int(o.Fixed.OpenFilesMax))
 	e.blocks = cache.New(o.Fixed.BlockCacheSize)
 	e.tables = tables{m: map[base.FileName]*table{}, v: map[base.FileName]*valueTable{}}
@@ -521,6 +524,8 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 		}
 	}
 	e.done = stepBytes{}
+	e.countStepScenes(cur, st)
+	stepRuns(st.kind)
 	switch st.kind {
 	case StepNone:
 	case StepFlush:
@@ -533,6 +538,7 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 	case StepRewriteValue:
 		err = e.rewriteValue(cur, st)
 	}
+	stepRuns(StepNone)
 	r.Read, r.Written, r.Files = e.done.read, e.done.written, e.done.files
 	if err == nil {
 		err = e.checkBytes(cur, r)
@@ -542,6 +548,9 @@ func (e *Engine) step(checkRoom bool) (Result, error) {
 	}
 	if err == nil {
 		err = e.checkRefs()
+	}
+	if err == nil {
+		err = e.checkNames(false)
 	}
 	return r, err
 }

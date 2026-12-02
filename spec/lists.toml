@@ -803,62 +803,77 @@ milestone = 1
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_write_buffer_bytes'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_write_stall_seconds_total'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_write_buffer_range_deletions'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_level0_runs'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_merge_pending_bytes'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_extra_slices'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_manifest_bytes'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_step_bytes_total'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_pinned_bytes'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_cache_bytes'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_open_files'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_deleted_data_oldest_age_seconds'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_deleted_data_files'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_value_garbage_bytes'
+milestone = 4
 
 [[item]]
 kind = 'metric'
 name = 'osmia_storage_files'
+milestone = 4
 
 [[item]]
 kind = 'endpoint'

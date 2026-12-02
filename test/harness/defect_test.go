@@ -67,6 +67,13 @@ func TestModelCheckReportsADefectThatEveryStateMachineRepeats(t *testing.T) {
 // is kept.
 func runDefect(t *testing.T, defect, invariant string, size harness.Size) {
 	t.Helper()
+	runDefectOf(t, defect, invariant, size, "")
+}
+
+// runDefectOf runs the faults as runDefect does, with only the variants
+// whose names hold variant.
+func runDefectOf(t *testing.T, defect, invariant string, size harness.Size, variant string) {
+	t.Helper()
 	seed := harness.NewSeed()
 	if *seedFlag != "" {
 		s, err := harness.ParseSeed(*seedFlag)
@@ -76,7 +83,7 @@ func runDefect(t *testing.T, defect, invariant string, size harness.Size) {
 		seed = s
 	}
 	t.Logf("the seed is %s; run it again with: go test -tags osmiatest ./test/harness -run '^%s$' -seed=%s", seed, t.Name(), seed)
-	rep, err := harness.RunFaults(t.Context(), harness.FaultConfig{Seed: seed, Root: t.TempDir(), Size: size, Defects: []string{defect}})
+	rep, err := harness.RunFaults(t.Context(), harness.FaultConfig{Seed: seed, Root: t.TempDir(), Size: size, Defects: []string{defect}, Variant: variant})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,9 +96,12 @@ func runDefect(t *testing.T, defect, invariant string, size harness.Size) {
 			found++
 		}
 	}
-	t.Logf("with the defect %s, %d of the %d runs of the faults %+v found violations, and %d of them a violation of %s", defect, len(rep.Failed), rep.Runs, size, found, invariant)
+	t.Logf("with the defect %s, %d of the %d runs of the faults %+v of the variants %q found violations, and %d of them a violation of %s", defect, len(rep.Failed), rep.Runs, size, variant, found, invariant)
+	if rep.Runs == 0 {
+		t.Errorf("the faults %+v have no variant whose name holds %q", size, variant)
+	}
 	if found == 0 {
-		t.Errorf("with the defect %s, no run of the faults %+v reported a violation of %s", defect, size, invariant)
+		t.Errorf("with the defect %s, no run of the faults %+v of the variants %q reported a violation of %s", defect, size, variant, invariant)
 	}
 }
 

@@ -102,10 +102,15 @@ func (e *Engine) writeRun(f *mem, cur *manifest.State, gen uint64) (*manifest.Ru
 	out := &outputs{e: e, gen: gen, split: e.splitOf(inline), nextID: cur.NextValueFileID()}
 	at := place{level: 0, run: len(cur.Runs(0))}
 	it := f.m.Newest()
+	dropOne := defectOn(defectFlushDropsAnItem)
 	err = func() error {
 		for ok := it.First(); ok; ok = it.Next() {
 			item := it.Item()
 			if item.Kind == base.KindDelete && (dropDeleteMarks || !olderHolds(cur, at, item.Key)) {
+				continue
+			}
+			if dropOne {
+				dropOne = false
 				continue
 			}
 			if out.open() && out.size() >= e.fixed.DataFileSizeTarget {

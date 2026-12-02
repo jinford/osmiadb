@@ -74,6 +74,9 @@ func (o *outputs) add(it base.Item) error {
 			if err != nil {
 				return err
 			}
+			if defectOn(defectRefToMissingValueFile) {
+				ref.File += 1 << 32
+			}
 			it = base.Item{Key: it.Key, Kind: base.KindValueRef, Ref: ref}
 		}
 	}
@@ -150,7 +153,11 @@ func (o *outputs) finish() error {
 		ValueRefs:    res.Properties.ValueRefs,
 		RawBytes:     res.Properties.RawBytes,
 	})
-	o.slices = append(o.slices, base.Slice{File: res.Name, Range: base.RangeOf(res.Properties.Smallest, res.Properties.Largest)})
+	rg := base.RangeOf(res.Properties.Smallest, res.Properties.Largest)
+	if defectOn(defectSlicePastItsFile) {
+		rg.Upper = base.UpperAt(base.KeyAfter(base.KeyAfter(res.Properties.Largest)))
+	}
+	o.slices = append(o.slices, base.Slice{File: res.Name, Range: rg})
 	o.bytes += uint64(res.Size)
 	o.items += res.Properties.Items
 	return nil

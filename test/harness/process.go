@@ -138,12 +138,27 @@ const (
 // operations of the class on the files whose names contain File. The name of
 // an open file is the name with which it was opened, also after a rename.
 // Only that operation fails, so that a second try of it succeeds.
+//
+// With Step, the fault counts only the operations on the files of the
+// storage engine of the Table / State layer while a step of that kind runs:
+// StepFlush, or StepMerge for a merge of level 0 and a push-down. With
+// Kill, the process kills itself with SIGKILL at the start of the operation,
+// in place of its failure. Both need the test-only build.
 type DiskFault struct {
 	Op    string        `json:"op"`
 	File  string        `json:"file"`
 	After int           `json:"after"`
 	Errno syscall.Errno `json:"errno"`
+	Step  string        `json:"step,omitempty"`
+	Kill  bool          `json:"kill,omitempty"`
 }
+
+// The kinds of the steps of the storage engine that a DiskFault can wait
+// for.
+const (
+	StepFlush = "flush"
+	StepMerge = "merge"
+)
 
 // ProcessConfig is the configuration of a run in child processes.
 type ProcessConfig struct {
@@ -218,6 +233,21 @@ type lifeRecord struct {
 	// Cut is where the harness cuts the write of the last entry of a life
 	// with TornTail.
 	Cut *tailCut `json:"cut,omitempty"`
+	// Opened is the Table / State layer that a life without Load and with
+	// StateOnDisk opened from the disk, before it applied an entry.
+	Opened *TableState `json:"opened,omitempty"`
+	// Views are the reads of the views of the state that a life with Load
+	// held while it applied later entries.
+	Views []TableState `json:"views,omitempty"`
+	// Scenes are the scenes of the storage engine that the test-only build
+	// counted in the process of the life.
+	Scenes Scenes `json:"scenes,omitempty"`
+}
+
+// lifeTables is the Table / State layer that the life opened.
+type lifeTables struct {
+	life   int
+	tables TableState
 }
 
 // tailCut is the place of a write that the harness cuts: the size to which
@@ -345,6 +375,11 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		frames []frameWrite
 		// stateDir is the directory of the layers of the life before.
 		stateDir string
+		// opened holds the Table / State layer that each life opened from
+		// the disk, and views the views of the life with Load.
+		opened    []lifeTables
+		views     []TableState
+		viewsLife int
 	)
 	for i, life := range cfg.Lives {
 		if life.Before != nil {
@@ -406,11 +441,16 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 		if rec == nil {
 			continue
 		}
+		res.Scenes.Add(rec.Scenes)
+		if rec.Opened != nil {
+			opened = append(opened, lifeTables{life: i, tables: *rec.Opened})
+		}
 		if !life.Load {
 			read, readLife = rec, i
 			continue
 		}
 		live, liveLayers, liveLife = rec.Live, rec.Layers, i
+		views, viewsLife = rec.Views, i
 		if rec.Cut != nil {
 			if err := os.Truncate(filepath.Join(dataDir, rec.Cut.Name), rec.Cut.Size); err != nil {
 				return fmt.Errorf("cut the write of the last entry of life %d: %w", i, err)
@@ -458,6 +498,10 @@ func runLives(ctx context.Context, cfg ProcessConfig, dir string, res *Result) e
 			res.Violations = append(res.Violations, lifeViolations(readLife, CheckModel(res.Commits, read.Checkpoint.State, *read.CheckpointLayers))...)
 		}
 		res.Violations = append(res.Violations, CheckLeaderTime(res.Commits)...)
+		for _, o := range opened {
+			res.Violations = append(res.Violations, lifeViolations(o.life, CheckOpened(res.Commits, o.tables))...)
+		}
+		res.Violations = append(res.Violations, lifeViolations(viewsLife, CheckViews(res.Commits, views))...)
 	} else if live != nil {
 		res.Live, res.Layers = *live, *liveLayers
 	}
@@ -484,6 +528,12 @@ func stopScenes(life Life) []string {
 				add(SceneStopOnFailedSync)
 			case f.Op == DiskWrite && f.Errno == syscall.EIO:
 				add(SceneStopOnWriteError)
+			}
+			switch f.Step {
+			case StepFlush:
+				add(SceneStopOnFlushFailure)
+			case StepMerge:
+				add(SceneStopOnMergeFailure)
 			}
 		}
 	case events.DataCorrupted("").Event():

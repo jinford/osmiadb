@@ -256,6 +256,10 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 	if err != nil {
 		return stopped("the state machine did not open after the crash: %v", err)
 	}
+	opened, err := readOpened(m.tables)
+	if err != nil {
+		return stopped("the table / state layer could not be read after the crash: %v", errors.Join(err, m.Close()))
+	}
 	r := &restart{m: m.Machine}
 	rerr := error(nil)
 	if m.AppliedLSN() < l.CommittedLSN() {
@@ -279,6 +283,7 @@ func checkCrash(ctx context.Context, sc *scenario, b int, f crashFate) (_ []Viol
 		return nil, nil, fmt.Errorf("check the history: %w", err)
 	}
 	vs = append(vs, CheckModel(c.commits, state, layers)...)
+	vs = append(vs, CheckOpened(c.commits, opened)...)
 	vs = append(vs, CheckLeaderTime(c.commits)...)
 	scenes.Add(CountScenes(h, c.commits))
 	return vs, scenes, nil

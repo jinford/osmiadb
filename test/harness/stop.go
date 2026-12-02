@@ -81,7 +81,14 @@ var (
 // the case. When the run injected no such fault, the DB did not stop by
 // itself. A stop that the design does not define is a violation of no single
 // invariant.
+//
+// A stop after the storage engine of the test-only build found a violation
+// of one of its invariants is a violation of that invariant: the line of
+// bug_detected, or the cause of a stop in the process, names it.
 func CheckStop(s Stop) []Violation {
+	if inv, text := engineStop(s); inv != "" {
+		return []Violation{{Check: CheckNameEngine, Invariant: inv, Message: fmt.Sprintf("the storage engine found a violation of %s, and the DB stopped: %s", inv, text)}}
+	}
 	el3 := func(format string, args ...any) []Violation {
 		return []Violation{{Check: CheckNameStop, Invariant: "EL-3", Message: fmt.Sprintf(format, args...)}}
 	}
@@ -118,4 +125,25 @@ func CheckStop(s Stop) []Violation {
 		return el3("the last log line of the DB is %s, want the line of %s", last.Text, s.Want)
 	}
 	return nil
+}
+
+// engineStop returns the invariant of the storage engine whose violation
+// stopped the DB of s, and the text that names it. It returns "" when the
+// DB did not stop for such a violation.
+func engineStop(s Stop) (invariant, text string) {
+	if !s.Stopped {
+		return "", ""
+	}
+	if m := engineInvariant.FindStringSubmatch(s.Cause); m != nil {
+		return m[1], s.Cause
+	}
+	for _, l := range s.Lines {
+		if l.Event != events.BugDetected("").Event() {
+			continue
+		}
+		if m := engineInvariant.FindStringSubmatch(l.Text); m != nil {
+			return m[1], l.Text
+		}
+	}
+	return "", ""
 }

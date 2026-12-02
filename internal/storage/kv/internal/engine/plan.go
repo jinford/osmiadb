@@ -153,6 +153,9 @@ func rewriteCuts(cur *manifest.State, at place, r *manifest.Run, in *input) int 
 // entry of the value in the table of the value file. The raw bytes of the
 // large value count its record and its key in the value file.
 func (e *Engine) itemOverhead() uint64 {
+	if defectOn(defectBoundOfRawBytes) {
+		return 0
+	}
 	return uint64(max(datafile.ItemOverhead(e.fixed), 0)) + base.ValueRefSize + valuefile.ValueOverhead
 }
 
@@ -160,7 +163,7 @@ func (e *Engine) itemOverhead() uint64 {
 // beyond its items: datafile.FileOverhead, which is more than
 // valuefile.FileOverhead.
 func (e *Engine) fileOverhead() uint64 {
-	if noFileOverhead {
+	if noFileOverhead || defectOn(defectBoundOfRawBytes) {
 		return 0
 	}
 	return max(uint64(max(datafile.FileOverhead(e.fixed), 0)), valuefile.FileOverhead)

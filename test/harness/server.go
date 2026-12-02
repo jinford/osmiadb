@@ -161,7 +161,13 @@ func writeScenes(path string) {
 	}
 	b, err := json.Marshal(s)
 	if err == nil {
-		err = os.WriteFile(path, b, 0o644)
+		// The harness can kill the process while it writes the file, so the
+		// counts go to a file of their own first. The file at path is then
+		// whole, or absent.
+		err = os.WriteFile(path+".tmp", b, 0o644)
+	}
+	if err == nil {
+		err = os.Rename(path+".tmp", path)
 	}
 	if err != nil {
 		failChild(fmt.Errorf("write the counts of the scenes of the server: %w", err))
@@ -207,7 +213,20 @@ func serverDisk(spec serverSpec, dataDir string) (_ vfs.FS, _ *tracer, finish fu
 			}
 		}
 	}
-	disk, err := faultDisk(base, spec.Disk, injected)
+	var after func(string)
+	if spec.Injected != "" {
+		path := spec.Injected + afterSuffix
+		after = func(what string) {
+			if _, err := os.Stat(path); err == nil {
+				return
+			}
+			if err := os.WriteFile(path, []byte(what), 0o644); err != nil {
+				failChild(fmt.Errorf("tell the parent of a change of the storage engine after its failure: %w", err))
+			}
+		}
+	}
+	watchSteps()
+	disk, err := faultDisk(base, spec.Disk, injected, after)
 	if err != nil {
 		return nil, nil, nil, err
 	}

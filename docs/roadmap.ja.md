@@ -169,12 +169,24 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `commit_without_conflict_check` | defect | The leader checks no conflict on the rows that a transaction read, and commits it also when a transaction that committed after its snapshot wrote a row that it read |
 | `snapshot_misses_last_commit` | defect | A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit |
 | `null_in_not_null_column` | defect | A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION` |
+| `flush_drops_an_item` | defect | The flush of a memtable of the storage engine leaves out the first item that it would write, and still writes the applied record of the memtable |
+| `snapshot_reads_later_batches` | defect | A snapshot of the storage engine reads the batches that a Write added to its memtables after the snapshot |
+| `merge_keeps_older_item` | defect | A merge of the storage engine keeps the item of the oldest source of a key, in place of the item of the newest source |
+| `slice_past_its_file` | defect | Each data file that a step of the storage engine writes gets a slice that reaches one key past the largest key of the file |
+| `files_stay_after_their_state` | defect | The storage engine does not remove a data file or a value file when no state keeps it |
+| `read_skips_checksums` | defect | A read of a block of a data file of the storage engine does not check the checksum of the block |
+| `ref_to_missing_value_file` | defect | Each value reference that a step of the storage engine writes names a value file that the state does not hold |
+| `flush_records_no_deletion_time` | defect | The flush of a memtable of the storage engine records no time of a range deletion on a data file that the range deletion holds in part |
+| `disk_keeps_no_failure` | defect | The storage engine goes on after a failed write, sync, rename, or remove of its disk, as if the operation did not fail |
+| `bound_of_raw_bytes` | defect | The bound of the bytes that a step of the storage engine writes counts only the raw bytes of its input, with no overhead of an item or of a file |
 | `wal_segment_started` | scene | The WAL starts a new segment, because the last segment reached the segment size |
 | `stream_segment_started` | scene | The Stream layer starts a new segment of a stream, because the next event does not fit in the last segment |
 | `memtable_flushed` | scene | The Table / State layer flushes a memtable that became full, while no flush that the State Machine asked for runs |
 | `checkpoint_written` | scene | The State Machine makes a checkpoint file durable |
 | `batch_serialized` | scene | The leader runs a batch alone, because the batch conflicted in each of its runs at the same time as the other batches, and its last run was short |
 | `batch_retried` | scene | The leader runs a batch again at the same time as the other batches, because its run before conflicted |
+| `deleted_range_merge_with_older_snapshot` | scene | The storage engine merges or rewrites a data file that a range deletion holds in part, while a snapshot of a state before that range deletion is open |
+| `read_returned_after_failure` | scene | A read of the storage engine that started before the storage engine broke returns after the break |
 <!-- defgen end: defs/testports.txtpb -->
 
 閾値を小さくする口は、名前を受け付けない。口を開くと、すべての閾値が小さくなる。
@@ -350,6 +362,13 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | ジョブの照合 | 文が行に当たった回数が、行に残る負荷を使う。回数が、定めた範囲にあることを確かめる。プロセスの強制終了の下でも、確かめる。ジョブの一時停止と、ジョブの強制終了が成功を返した後に、行が変わらないことを確かめる | JB-1、JB-2、JB-3 |
 | 停止の照合 | 止めると定めた障害を注入した後に、プロセスが止まること、終了コード、ログの `event` を確かめる。再起動の後に、他の照合が通ることを確かめる | EL-3 |
 | 出力の照合 | すべてのエラーとログを調べる。秘密とデータの値には、目印になる値を使い、それが出力に現れないことを確かめる | EL-1、EL-2、EL-4 |
+| クラッシュの後の照合 | 止めた後に開いた Table / State 層を、その適用の記録までのコミット済みのエントリと比べる | SE-1 |
+| スナップショットの照合 | 保持したスナップショットを、その位置までのコミット済みのエントリと比べる | SE-2 |
+| ストレージエンジンの自己照合 | テスト専用のビルドのストレージエンジンが、ステップと起動のたびに、自分の状態を調べる。違反は `bug_detected` の停止になり、検証ハーネスは、それを違反として数える | SE-3、SE-4、SE-5、SE-7、SE-11 |
+| 破損の照合 | 確定したバイト列を書き換え、書き換えた場所を記録する。データの破損の停止は、記録した場所を指す。止まらなかった読み取りは、書き換える前と同じ結果を返す | SE-6 |
+| 消したデータの照合 | 規模の検査で、時計を進めた後に、どのファイルも消した行のバイト列を持たないことを確かめる | SE-8 |
+| 同じ結果の照合 | 同じ操作の列を 2 回流して、ストレージエンジンのディレクトリの名前の一覧を比べる | SE-9 |
+| 失敗の後の照合 | ストレージエンジンのファイルへの書き込みの失敗を注入した後に、そのファイルへの書き込みと削除が、ディスクに届かないことを確かめる | SE-10 |
 
 * 状態の要約は、[バックアップ・復旧・スナップショット統一](design/architecture.ja.md#バックアップ復旧スナップショット統一)にある。
 
@@ -394,6 +413,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | JB-3 | 22（DDL のジョブ）、23（DML のジョブ） |
 | JB-1、JB-2、JB-4 | 23 |
 | OP-3 | 27 |
+| SE-1 から SE-11 | 4 |
 
 ### 互換性の検査
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"slices"
 	"sync/atomic"
 
@@ -52,6 +53,16 @@ func (e *Engine) View() (*Snapshot, error) {
 	return s, nil
 }
 
+// readSeq returns the number of the last batch that the snapshot reads from
+// its memtables: its own number, or the largest number with the defect of
+// the snapshots that read later batches.
+func (s *Snapshot) readSeq() uint64 {
+	if defectOn(defectSnapshotReadsLaterBatches) {
+		return math.MaxUint64
+	}
+	return s.seq
+}
+
 // usable returns ErrClosed after Close of the snapshot or of the engine, the
 // first error after a break, and nil otherwise.
 func (s *Snapshot) usable() error {
@@ -77,6 +88,7 @@ func (s *Snapshot) Get(key []byte) (value []byte, found bool, err error) {
 	if err := s.usable(); err != nil {
 		return nil, false, err
 	}
+	defer s.e.readEnds(s.e.readStarts())
 	it, ok, err := s.e.get(s, key)
 	if err != nil || !ok || it.Kind == base.KindDelete {
 		return nil, false, err
@@ -95,6 +107,7 @@ func (s *Snapshot) Scan(r base.Range, fn func(key, value []byte) error) error {
 	if err := s.usable(); err != nil {
 		return err
 	}
+	defer s.e.readEnds(s.e.readStarts())
 	return s.e.scan(s, r, fn)
 }
 
