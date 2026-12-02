@@ -250,8 +250,11 @@ func TestTheTenantOfARequestFollowsTheRuleOfTenantIDs(t *testing.T) {
 // scans the whole table, or removes it with TRUNCATE TABLE. A transaction with no tenant ID that scans the
 // table reads the keys of every tenant, so it conflicts with a write of any
 // tenant. Transactions of one tenant conflict as other transactions do, and
-// so do transactions of different tenants on a table without TENANT BY. The
-// metrics count each conflict.
+// so do transactions of different tenants on a table without TENANT BY.
+// TRUNCATE TABLE ... FOR TENANT and PURGE TENANT write the keys of their
+// tenant alone: a scan of that tenant conflicts with them, also when it read
+// no row, and a scan of another tenant does not. The metrics count each
+// conflict.
 func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -313,6 +316,26 @@ func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *test
 					b:     inTenant("a", sqlStep("TRUNCATE TABLE t")),
 					check: wantSelect(1, 2, 5, 7),
 				},
+				{
+					name:  "a scan of the tenant b, and a purge of the tenant a",
+					a:     inTenant("b", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u VALUES (5)")),
+					b:     inTenant("", sqlStep("PURGE TENANT 'a'")),
+					check: wantSelect(1, 2, 5, 7),
+				},
+				{
+					name:     "a scan of the tenant b by the primary key, and a truncate for the tenant b",
+					a:        inTenant("b", sqlStep("SELECT id FROM t WHERE id = 1"), sqlStep("INSERT INTO u VALUES (6)")),
+					b:        inTenant("", sqlStep("TRUNCATE TABLE t FOR TENANT 'b'")),
+					conflict: true,
+					check:    wantSelect(),
+				},
+				{
+					name:     "a scan of the tenant c with no row, and a purge of the tenant c",
+					a:        inTenant("c", sqlStep("SELECT id FROM t"), sqlStep("INSERT INTO u VALUES (7)")),
+					b:        inTenant("c", sqlStep("PURGE TENANT 'c'")),
+					conflict: true,
+					check:    wantSelect(),
+				},
 			} {
 				got, res := heldBatch(t, cl, control, cc.a, func() {
 					if got := cl.executeTx(t, cc.b); got.code != 0 {
@@ -329,13 +352,8 @@ func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *test
 					t.Fatalf("%s: the metrics of BATCH_TX are %+v, want %+v", cc.name, got, want)
 				}
 			}
-			cl.checkIn(t, "", "SELECT * FROM t", []*osmiav1.Column{{Name: "tenant_id", Type: "STRING"}, {Name: "id", Type: "INT64"}, {Name: "n", Type: "INT64"}},
-				[]*osmiav1.Row{
-					values(stringValue("b"), int64Value(1), int64Value(1)),
-					values(stringValue("b"), int64Value(2), int64Value(0)),
-					values(stringValue("b"), int64Value(5), int64Value(0)),
-					values(stringValue("b"), int64Value(7), int64Value(0)),
-				}, false)
+			// The truncate for the tenant b removed the last rows of t.
+			cl.checkIn(t, "", "SELECT * FROM t", []*osmiav1.Column{{Name: "tenant_id", Type: "STRING"}, {Name: "id", Type: "INT64"}, {Name: "n", Type: "INT64"}}, nil, false)
 		},
 	})
 }

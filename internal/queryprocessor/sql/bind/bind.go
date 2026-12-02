@@ -49,7 +49,7 @@ type Request struct {
 }
 
 // Statement is a statement after bind: *Select, *Insert, *Update, *Delete,
-// *TruncateTable, *CreateTable, *DropTable, or *Nothing.
+// *TruncateTable, *PurgeTenant, *CreateTable, *DropTable, or *Nothing.
 type Statement interface {
 	bound()
 }
@@ -120,9 +120,18 @@ type Delete struct {
 	Where *Expr
 }
 
-// TruncateTable is a TRUNCATE TABLE without FOR TENANT.
+// TruncateTable is a TRUNCATE TABLE.
 type TruncateTable struct {
 	Table Table
+	// Tenant is the tenant ID of FOR TENANT, or nil when the statement has
+	// no FOR TENANT. The table then has a tenant column.
+	Tenant *Expr
+}
+
+// PurgeTenant is a PURGE TENANT.
+type PurgeTenant struct {
+	// Tenant is the tenant ID that the statement names.
+	Tenant *Expr
 }
 
 // CreateTable is a CREATE TABLE of a table whose name no object has.
@@ -155,6 +164,7 @@ func (*Insert) bound()        {}
 func (*Update) bound()        {}
 func (*Delete) bound()        {}
 func (*TruncateTable) bound() {}
+func (*PurgeTenant) bound()   {}
 func (*CreateTable) bound()   {}
 func (*DropTable) bound()     {}
 func (*Nothing) bound()       {}
@@ -174,6 +184,7 @@ var binders = map[syntax.StatementKind]func(b *binder, s syntax.Statement) (Stat
 	syntax.KindUpdate:        typed((*binder).bindUpdate),
 	syntax.KindDelete:        typed((*binder).bindDelete),
 	syntax.KindTruncateTable: typed((*binder).bindTruncateTable),
+	syntax.KindPurgeTenant:   typed((*binder).bindPurgeTenant),
 	syntax.KindCreateTable:   typed((*binder).bindCreateTable),
 	syntax.KindDropTable:     typed((*binder).bindDropTable),
 }

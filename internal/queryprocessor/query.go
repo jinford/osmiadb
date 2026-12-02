@@ -199,6 +199,12 @@ func (q *queryRead) DeleteRow([]byte, txn.Rows) { q.wroteOnce() }
 // DeleteRange does not write, as Put does not.
 func (q *queryRead) DeleteRange([]byte, []byte) { q.wroteOnce() }
 
+// DeleteRanges does not write, as Put does not.
+func (q *queryRead) DeleteRanges(txn.Ranges) error {
+	q.wroteOnce()
+	return q.wrote()
+}
+
 // Wrote reports false, because a query writes no key.
 func (q *queryRead) Wrote([]byte) bool { return false }
 

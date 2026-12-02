@@ -69,20 +69,32 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 // of v, or the catalog of the writes of t over s when t wrote a key of the
 // catalog. A table that t created then has its definition. Each row that t
 // wrote gets its key, and for a put its value, through its table, with that
-// catalog. The other
-// writes stay. The catalog version of the new request is the version of v.
-// The reads, the marks, and whether the request changes the catalog stay:
-// the key of a row is no key of the catalog.
+// catalog. Each delete of ranges that depend on the catalog gets its ranges
+// with the tables of that catalog. The other writes stay. The catalog
+// version of the new request is the version of v. The reads, the marks, and
+// whether the request changes the catalog stay: the key of a row is no key
+// of the catalog, and the ranges hold no key of the catalog.
 //
-// When a row does not build, or the writes grow over their limit, BuildAgain
-// fails, and t must not commit.
+// When a row or a delete does not build, or the writes grow over their
+// limit, BuildAgain fails, and t must not commit.
 func (t *Tx) BuildAgain(req commitrequest.Request, s State, v *catalog.Version) (commitrequest.Request, error) {
+	view := s
 	c := v.Reader(s.Get)
 	if t.wroteCatalog {
-		c = catalog.Get(writesOver{t: t, state: s}.Get)
+		view = writesOver{t: t, state: s}
+		c = catalog.Get(view.Get)
 	}
 	if err := t.writes.buildAgain(c); err != nil {
 		return commitrequest.Request{}, err
+	}
+	if t.writes.dependsOnCatalog() {
+		tabs, err := tables(view, c)
+		if err != nil {
+			return commitrequest.Request{}, err
+		}
+		if err := t.writes.buildRanges(tabs); err != nil {
+			return commitrequest.Request{}, err
+		}
 	}
 	req.Mutations, req.Writes = t.writes.mutations(t.writes.keys(nil, nil))
 	req.Catalog = v.Version()

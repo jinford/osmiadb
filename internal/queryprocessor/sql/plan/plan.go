@@ -17,7 +17,7 @@ import (
 )
 
 // Plan is the plan of a statement: *Select, *Insert, *Update, *Delete,
-// *TruncateTable, *CreateTable, *DropTable, or *Nothing.
+// *TruncateTable, *PurgeTenant, *CreateTable, *DropTable, or *Nothing.
 type Plan interface {
 	planned()
 }
@@ -70,6 +70,9 @@ type Delete struct {
 // range.
 type TruncateTable struct{ bind.TruncateTable }
 
+// PurgeTenant is the plan of a PURGE TENANT. It reads no key and no range.
+type PurgeTenant struct{ bind.PurgeTenant }
+
 // CreateTable is the plan of a CREATE TABLE.
 type CreateTable struct{ bind.CreateTable }
 
@@ -85,6 +88,7 @@ func (*Insert) planned()        {}
 func (*Update) planned()        {}
 func (*Delete) planned()        {}
 func (*TruncateTable) planned() {}
+func (*PurgeTenant) planned()   {}
 func (*CreateTable) planned()   {}
 func (*DropTable) planned()     {}
 func (*Nothing) planned()       {}
@@ -107,6 +111,8 @@ func Build(s bind.Statement) Plan {
 		return &Delete{Scan: Scan{Table: s.Table, Range: chooseRange(s.Where, &s.Table)}, Where: s.Where}
 	case *bind.TruncateTable:
 		return &TruncateTable{*s}
+	case *bind.PurgeTenant:
+		return &PurgeTenant{*s}
 	case *bind.CreateTable:
 		return &CreateTable{*s}
 	case *bind.DropTable:
