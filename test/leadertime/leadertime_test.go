@@ -115,7 +115,6 @@ func TestLeaderTimeDoesNotGoBackAcrossClockJumpsAndRestarts(t *testing.T) {
 		}
 	}
 	n.close(t)
-	t.Log("covers invariant TX-7")
 }
 
 // node is the WAL Journal, a State Machine that Run feeds, and the clock

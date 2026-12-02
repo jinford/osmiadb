@@ -133,18 +133,6 @@ func TestRenumberMarkdown(t *testing.T) {
 	}
 }
 
-func TestRenumberTOML(t *testing.T) {
-	in := "# Edit only the marks.\n#   later = 3\n\n[[item]]\nlater = 3\n\n[[item]]\nlater = 4\n\n[[item]]\nlater = 27\ntest = ['a']\n"
-	want := "# Edit only the marks.\n#   later = 3\n\n[[item]]\nlater = 3\n\n[[item]]\nlater = 5\n\n[[item]]\nlater = 28\ntest = ['a']\n"
-	got, c := renumberTOML(in, "later", kindLater, 4)
-	if got != want {
-		t.Errorf("renumberTOML =\n%s\nwant\n%s", got, want)
-	}
-	if c != (counts{kindLater: 2}) {
-		t.Errorf("renumberTOML counts %s, want 2 later marks", c)
-	}
-}
-
 // writeFiles writes the files under a new directory and returns it.
 func writeFiles(t *testing.T, files map[string]string) string {
 	t.Helper()
@@ -163,24 +151,20 @@ func writeFiles(t *testing.T, files map[string]string) string {
 
 func TestRunRewritesTheFiles(t *testing.T) {
 	root := writeFiles(t, map[string]string{
-		"CONTRIBUTING.md":                     "See [Milestone 28](docs/roadmap.ja.md#milestone-28全体の検証).\n",
-		"docs/roadmap.ja.md":                  "### Milestone 3：一括\n\n### Milestone 4：テナント\n",
-		"docs/design/a.ja.md":                 "No number.\n",
-		"spec/ledger.toml":                    "[[item]]\nlater = 4\n",
-		"spec/lists.toml":                     "[[item]]\nmilestone = 3\n\n[[item]]\nmilestone = 26\n",
-		"tools/specaudit/testdata/roadmap.md": "### Milestone 10：Tenth\n",
+		"CONTRIBUTING.md":                    "See [Milestone 28](docs/roadmap.ja.md#milestone-28全体の検証).\n",
+		"docs/roadmap.ja.md":                 "### Milestone 3：一括\n\n### Milestone 4：テナント\n",
+		"docs/design/a.ja.md":                "No number.\n",
+		"tools/doccheck/testdata/roadmap.md": "### Milestone 10：Tenth\n",
 	})
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"-from", "4", root}, &stdout, &stderr); code != 0 {
 		t.Fatalf("run = %d, stderr %q", code, stderr.String())
 	}
 	want := map[string]string{
-		"CONTRIBUTING.md":                     "See [Milestone 29](docs/roadmap.ja.md#milestone-29全体の検証).\n",
-		"docs/roadmap.ja.md":                  "### Milestone 3：一括\n\n### Milestone 5：テナント\n",
-		"docs/design/a.ja.md":                 "No number.\n",
-		"spec/ledger.toml":                    "[[item]]\nlater = 5\n",
-		"spec/lists.toml":                     "[[item]]\nmilestone = 3\n\n[[item]]\nmilestone = 27\n",
-		"tools/specaudit/testdata/roadmap.md": "### Milestone 10：Tenth\n",
+		"CONTRIBUTING.md":                    "See [Milestone 29](docs/roadmap.ja.md#milestone-29全体の検証).\n",
+		"docs/roadmap.ja.md":                 "### Milestone 3：一括\n\n### Milestone 5：テナント\n",
+		"docs/design/a.ja.md":                "No number.\n",
+		"tools/doccheck/testdata/roadmap.md": "### Milestone 10：Tenth\n",
 	}
 	for name, content := range want {
 		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
@@ -193,9 +177,7 @@ func TestRunRewritesTheFiles(t *testing.T) {
 	}
 	wantOut := "CONTRIBUTING.md: texts 1, anchors 1\n" +
 		"docs/roadmap.ja.md: headings 1\n" +
-		"spec/ledger.toml: later marks 1\n" +
-		"spec/lists.toml: list milestones 1\n" +
-		"total: headings 1, texts 1, anchors 1, later marks 1, list milestones 1\n"
+		"total: headings 1, texts 1, anchors 1\n"
 	if stdout.String() != wantOut {
 		t.Errorf("stdout =\n%s\nwant\n%s", stdout.String(), wantOut)
 	}
@@ -211,7 +193,7 @@ func TestRunRefusesWrongArguments(t *testing.T) {
 		{"no -from", []string{root}, "usage: renumber -from N [root]"},
 		{"-from 0", []string{"-from", "0", root}, "usage: renumber -from N [root]"},
 		{"two roots", []string{"-from", "4", root, root}, "usage: renumber -from N [root]"},
-		{"no ledger", []string{"-from", "4", root}, "ledger.toml"},
+		{"a root that is a file", []string{"-from", "4", filepath.Join(root, "docs", "roadmap.ja.md")}, "list the documents under docs"},
 	}
 	defer func() {
 		b, err := os.ReadFile(filepath.Join(root, "docs", "roadmap.ja.md"))

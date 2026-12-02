@@ -205,9 +205,6 @@ func TestLogLinesHaveTheShapeOfTheEventsDefinition(t *testing.T) {
 			}
 			for _, l := range lines {
 				checkLogLine(t, defined, l)
-				if name, ok := l.fields["event"].(string); ok {
-					t.Logf("covers event %s", name)
-				}
 			}
 			if got := s.p.stderrLines(); len(got) != 0 {
 				t.Errorf("osmia wrote %q to stderr, want the log only on stdout", got)
@@ -270,8 +267,6 @@ func TestLogLevelsOfStartAndStop(t *testing.T) {
 	for name, level := range want {
 		if got[name] != level {
 			t.Errorf("the event %s has the level %q, want %q", name, got[name], level)
-		} else {
-			t.Logf("covers event %s", name)
 		}
 	}
 }
@@ -313,7 +308,6 @@ func TestStartupLineHasTheEffectiveSettings(t *testing.T) {
 	if !ok {
 		t.Fatalf("the line of server_started has no object settings: %q", lines[0].text)
 	}
-	t.Logf("covers event server_started")
 	want := map[string]any{"config": file, "listen": listenAnyPort, "in_memory": true, "log_level": "debug"}
 	for k, v := range want {
 		if settings[k] != v {
@@ -350,7 +344,6 @@ func TestStartupFailedHasTheErrorAtTheLevelError(t *testing.T) {
 	if msg == "" || msg[:1] != strings.ToLower(msg[:1]) || strings.HasSuffix(msg, ".") {
 		t.Errorf("startup_failed has the error %q, want a message that starts with a lowercase letter and has no period at the end", msg)
 	}
-	t.Logf("covers event startup_failed")
 }
 
 func TestEventFieldNamesFollowTheRules(t *testing.T) {

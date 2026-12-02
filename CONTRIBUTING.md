@@ -80,6 +80,7 @@ Spec, bug, and proposal issues need a maintainer's decision before anyone change
 Create one problem issue for each problem that you find during work. The [table of the kinds](#issues) gives its label and its GitHub milestone.
 
 * For a contradiction, a gap, or a disagreement, only report it in the issue. Follow the rules in [Decision labels](#decision-labels) before you change the code or the specification.
+* The rules for the specification in [AGENTS.md](AGENTS.md) say which contradictions, gaps, and disagreements to report. Do not create an issue for the other ones.
 * Fix a regression before other work in the current milestone. The completion conditions of earlier milestones must keep passing.
 * When a job of CI fails and you want to run it again without a change, first create a bug issue with a link to the failed run. A job that fails and then passes without a change shows a defect, in the code or in a test.
 * Do not make CI run a failed test or a failed job again by itself.
@@ -115,5 +116,5 @@ Use a proposal issue for a concrete change that is neither a problem in the curr
 ### What is not an issue
 
 * A milestone itself. The GitHub milestone is enough.
-* Each item of the rule ledger or of a list. The [coverage check](docs/roadmap.ja.md#網羅の検査) tracks them.
+* A behavior that the specification does not define, and a sentence of a document that states no promise. The rules for the specification in [AGENTS.md](AGENTS.md) say what to do with them.
 * Work that starts and ends in one pull request. The description of the pull request is enough.

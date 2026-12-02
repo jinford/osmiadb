@@ -92,8 +92,6 @@ func TestABatchCreatesAndDropsTablesAmongItsDML(t *testing.T) {
 				s = s.restart(t)
 				check(newClient(t, s, c.entryPoint), "after a restart")
 			}
-			t.Logf("covers statement CREATE TABLE")
-			t.Logf("covers statement DROP TABLE")
 		},
 	})
 }
@@ -145,13 +143,6 @@ func TestExistingAndMissingTablesAreReported(t *testing.T) {
 			cl.batch(t, sqlStep("CREATE TABLE IF NOT EXISTS tags (name STRING, PRIMARY KEY (name))"), sqlStep("INSERT INTO tags VALUES ('x')"))
 			cl.batch(t, sqlStep("DROP TABLE IF EXISTS tags"))
 			cl.fails(t, missingTable("tags"), sqlStep("SELECT * FROM tags"))
-			for _, item := range []string{
-				"reason OBJECT_ALREADY_EXISTS", "reason OBJECT_NOT_FOUND",
-				"metadata objectType", "metadata objectName",
-				"metadata_value objectType=table", "metadata_value objectType=column",
-			} {
-				t.Logf("covers %s", item)
-			}
 		},
 	})
 }
@@ -269,7 +260,6 @@ func TestTheNamesOfObjectsFollowTheRule(t *testing.T) {
 			)
 			cl.checkBoth(t, "SELECT "+long+" FROM "+long, nil, []*osmiav1.Column{{Name: long, Type: "INT64"}}, []*osmiav1.Row{values(int64Value(1))}, false)
 			cl.checkBoth(t, `SELECT "order" FROM _t9`, nil, []*osmiav1.Column{{Name: "order", Type: "STRING"}}, []*osmiav1.Row{values(stringValue("a"))}, false)
-			t.Logf("covers name_rule/at オブジェクトの名前（名前空間、テーブル、Stream、Consumer、列、索引、制約、ロール、トークン）")
 
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			over := long + "n"
@@ -299,8 +289,6 @@ func TestTheNamesOfObjectsFollowTheRule(t *testing.T) {
 			if at := len("CREATE TABLE "); !isSyntaxError(got, at) {
 				t.Errorf("CREATE TABLE with a reserved word as its name = %v, want INVALID_ARGUMENT with SQL_SYNTAX and sqlOffset=%d", got, at)
 			}
-			t.Logf("covers name_rule/over オブジェクトの名前（名前空間、テーブル、Stream、Consumer、列、索引、制約、ロール、トークン）")
-			t.Logf("covers reason INVALID_VALUE")
 		},
 	})
 }
@@ -377,7 +365,6 @@ func TestAPrimaryKeyOverItsLimitFails(t *testing.T) {
 			cl.batch(t, sqlStep("INSERT INTO keys VALUES (?)", stringValue(at)))
 			cl.batch(t, sqlStep("INSERT INTO keys VALUES ('a')"), sqlStep("UPDATE keys SET k = ? WHERE k = 'a'", stringValue(at[1:]+"b")))
 			cl.batch(t, sqlStep("INSERT INTO pairs VALUES (?, 7)", stringValue(pairAt)))
-			t.Logf("covers limit/at 主キーと索引のキー")
 
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			cl.fails(t, invalid, sqlStep("INSERT INTO keys VALUES (?)", stringValue(over)))
@@ -389,7 +376,6 @@ func TestAPrimaryKeyOverItsLimitFails(t *testing.T) {
 					t.Errorf("SELECT of %s after the failed batches has the count %d, want %d", table, r.GetCount(), want)
 				}
 			}
-			t.Logf("covers limit/over 主キーと索引のキー")
 		},
 	})
 }

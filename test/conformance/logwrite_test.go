@@ -107,7 +107,6 @@ func TestLogWriteFailureIsCountedAndTheServerKeepsRunning(t *testing.T) {
 	if after < before+2 {
 		t.Errorf("osmia_log_write_failures_total went from %v to %v after 2 requests whose debug lines failed, want an increase of at least 2", before, after)
 	}
-	t.Logf("covers metric osmia_log_write_failures_total")
 	if code := logsGetStatus(t, addr, "/healthz"); code != http.StatusOK {
 		t.Errorf("/healthz = %d after failed log writes, want 200", code)
 	}

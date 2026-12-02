@@ -74,5 +74,4 @@ func TestUnaryRequestWithNoMessageIsInvalidRequest(t *testing.T) {
 	if len(infos) != 1 || infos[0].GetReason() != "INVALID_REQUEST" || infos[0].GetDomain() != "osmiadb" {
 		t.Errorf("the details are %v, want one ErrorInfo with the reason INVALID_REQUEST", infos)
 	}
-	t.Logf("covers reason INVALID_REQUEST")
 }

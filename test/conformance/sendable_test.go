@@ -62,7 +62,6 @@ func TestEachRPCSendsOnlyItsClassesOfStatements(t *testing.T) {
 			if got.reason != "OBJECT_NOT_FOUND" {
 				t.Errorf("Query of the table that a refused Query created = %v, want OBJECT_NOT_FOUND", got)
 			}
-			t.Logf("covers reason INVALID_REQUEST")
 		},
 	})
 }

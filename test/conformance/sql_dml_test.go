@@ -209,9 +209,6 @@ func TestInsertUpdateAndDeleteChangeTheRows(t *testing.T) {
 				t.Errorf("DELETE of every row has the count %d, want 1", res[0].GetCount())
 			}
 			cl.checkBoth(t, "SELECT * FROM items", nil, itemsColumns, nil, false)
-			for _, item := range []string{"statement INSERT", "statement UPDATE", "statement DELETE", "statement SELECT", "type INT64", "type STRING"} {
-				t.Logf("covers %s", item)
-			}
 		},
 	})
 }
@@ -288,7 +285,6 @@ func TestSelectFiltersSortsAndLimitsTheRows(t *testing.T) {
 			invalidValue := failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}
 			cl.fails(t, invalidValue, sqlStep("SELECT id FROM items LIMIT ?", int64Value(-1)))
 			cl.fails(t, invalidValue, sqlStep("SELECT id FROM items ORDER BY id OFFSET ?", nullValue()))
-			t.Logf("covers statement SELECT")
 		},
 	})
 }
@@ -320,7 +316,6 @@ func TestAMissingColumnIsNotFound(t *testing.T) {
 			}
 			want.metadata["objectName"] = "other.nope"
 			cl.fails(t, want, sqlStep("CREATE TABLE other (id INT64, PRIMARY KEY (nope))"))
-			t.Logf("covers metadata_value objectType=column")
 		},
 	})
 }

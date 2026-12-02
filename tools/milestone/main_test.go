@@ -16,27 +16,8 @@ import (
 	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
 )
 
-// helperArg is the first argument that makes the test binary run as a command
-// of a step. See TestMain.
-const helperArg = "milestone-test-helper"
-
-// TestMain runs the tests. When the first argument is helperArg, the test
-// binary is the command of a step that reads the results of the tests: it
-// exits with 0 when the file at its last argument has a result of TestSample
-// that passed.
 func TestMain(m *testing.M) {
-	if len(os.Args) < 2 || os.Args[1] != helperArg {
-		os.Exit(leakcheck.Run(m))
-	}
-	r, err := readTestResults(os.Args[len(os.Args)-1])
-	if err == nil {
-		err = passed(samplePackage, "TestSample")(r)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	os.Exit(0)
+	os.Exit(leakcheck.Run(m))
 }
 
 const results = `{"Action":"start","Package":"github.com/osmiadb/osmia/test/conformance"}
@@ -472,9 +453,8 @@ func TestTheTestOnlyBuildChangesNoPackageThatItsRunLeavesOut(t *testing.T) {
 const samplePackage = module + "/tools/milestone/testdata/sample"
 
 // sampleSteps returns a table with steps of every group: steps that need no
-// result, the runs of the tests of the two builds, steps that read their
-// results through a check and through resultsArg, and a later run of the
-// tests with the step that reads its result.
+// result, the runs of the tests of the two builds, a step that reads their
+// results, and a later run of the tests with the step that reads its result.
 func sampleSteps() [][]step {
 	command := []string{"go", "version"}
 	sample := []string{"./testdata/sample"}
@@ -486,7 +466,6 @@ func sampleSteps() [][]step {
 		1: {
 			{name: "tests of the test-only build", group: groupTestOnly, tests: &tests{tags: testOnlyTag, packages: sample}},
 			{name: "check of the results", group: groupCheck, check: passed(samplePackage, "TestSample")},
-			{name: "command with the results", group: groupCheck, argv: []string{os.Args[0], helperArg, resultsArg}},
 			{name: "command of 1", group: groupStatic, argv: command},
 		},
 		2: {
@@ -635,10 +614,9 @@ func TestAStepThatReadsResultsFailsWithoutARunOfTheTests(t *testing.T) {
 func TestAFailedStepEndsTheRun(t *testing.T) {
 	t.Parallel()
 	failed := map[string]step{
-		"a command":            {name: "the step that fails", group: groupStatic, argv: []string{"go", "tool", "a-tool-that-does-not-exist"}},
-		"a run of the tests":   {name: "the step that fails", group: groupStatic, tests: &tests{packages: []string{"./testdata/sample"}, args: []string{"-fail"}}},
-		"a check":              {name: "the step that fails", group: groupStatic, check: passed(samplePackage, "TestOnlyWithTheFlag")},
-		"a command of results": {name: "the step that fails", group: groupStatic, argv: []string{"go", "tool", "a-tool-that-does-not-exist", resultsArg}},
+		"a command":          {name: "the step that fails", group: groupStatic, argv: []string{"go", "tool", "a-tool-that-does-not-exist"}},
+		"a run of the tests": {name: "the step that fails", group: groupStatic, tests: &tests{packages: []string{"./testdata/sample"}, args: []string{"-fail"}}},
+		"a check":            {name: "the step that fails", group: groupStatic, check: passed(samplePackage, "TestOnlyWithTheFlag")},
 	}
 	for name, s := range failed {
 		t.Run(name, func(t *testing.T) {
@@ -876,7 +854,7 @@ func TestEachStepIsInTheGroupThatFitsIt(t *testing.T) {
 			var wrong string
 			switch s.group {
 			case groupStatic:
-				if s.tests != nil || s.readsResults() {
+				if s.tests != nil || s.check != nil {
 					wrong = "it runs tests or reads their results"
 				}
 			case groupTestRelease, groupTestOnly:
@@ -884,7 +862,7 @@ func TestEachStepIsInTheGroupThatFitsIt(t *testing.T) {
 					wrong = "it is not a run of the tests"
 				}
 			case groupCheck:
-				if !s.readsResults() {
+				if s.check == nil {
 					wrong = "it does not read the results of the tests"
 				}
 			case groupCompletion:

@@ -157,7 +157,6 @@ func TestErrorsUndecodableRequestIsInvalidRequest(t *testing.T) {
 			s := startServer(t)
 			_, err := malformedClient(t, s, c.entryPoint, nil).GetServerInfo(t.Context(), &osmiav1.GetServerInfoRequest{})
 			checkListed(t, decodeError(t, err), reasons.InvalidRequest)
-			t.Logf("covers %s %s", "reason", "INVALID_REQUEST")
 		},
 	})
 }
@@ -172,7 +171,6 @@ func TestErrorsDefectFailsTheRequestWithInternal(t *testing.T) {
 			_, err := cl.db.GetServerInfo(t.Context(), &osmiav1.GetServerInfoRequest{})
 			got := decodeError(t, err)
 			checkListed(t, got, reasons.Internal)
-			t.Logf("covers %s %s", "grpc_code", "INTERNAL")
 
 			// The server keeps running, and the next request does not fail
 			// with INTERNAL when the defect is off.
@@ -200,7 +198,6 @@ func TestErrorsDefectFailsTheRequestWithInternal(t *testing.T) {
 			if e, _ := f["error"].(string); e == "" {
 				t.Errorf("the line of internal_error has no error: %q", lines[0].text)
 			}
-			t.Logf("covers %s %s", "event", "internal_error")
 		},
 	})
 }

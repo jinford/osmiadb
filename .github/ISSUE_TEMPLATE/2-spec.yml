@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         Only report it. Do not change the code or the specification until a maintainer adds the accepted label. Give this issue the GitHub milestone of the current milestone.
+        Report a gap only when a user or an operator cannot use a feature without the missing statement. A behavior that the specification does not define is not a gap.
         A reader has only this issue. Write what the reader needs to judge the problem.
   - type: textarea
     id: where

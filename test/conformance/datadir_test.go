@@ -30,8 +30,6 @@ func stopDiskServer(t *testing.T, s *osmiaServer) {
 	if !slices.ContainsFunc(s.p.logLines(), func(l outputLine) bool { return l.fields["event"] == "server_stopped" }) {
 		t.Fatalf("osmia wrote no line of server_stopped: %q", s.p.logLines())
 	}
-	t.Logf("covers event server_stopped")
-	t.Logf("covers server_exit_code 0")
 }
 
 // checkDataDir fails the test when dir is not a directory that holds files.
@@ -64,7 +62,6 @@ func TestDataDirDefaultIsInTheWorkingDirectory(t *testing.T) {
 			t.Errorf("the server without --in-memory wrote the line of in_memory_mode: %q", l.text)
 		}
 	}
-	t.Logf("covers server_flag --data-dir")
 }
 
 // --data-dir and OSMIA_DATA_DIR name the data directory. The server makes it
@@ -89,7 +86,6 @@ func TestDataDirNamesTheDirectory(t *testing.T) {
 
 			second := startDiskServer(t, args, env)
 			stopDiskServer(t, second)
-			t.Logf("covers server_flag --data-dir")
 		})
 	}
 }
@@ -103,7 +99,6 @@ func TestDataDirRefusesAFile(t *testing.T) {
 		t.Fatalf("write the file: %v", err)
 	}
 	configRefused(t, []string{"--listen", listenAnyPort, "--data-dir", path}, nil)
-	t.Logf("covers server_flag --data-dir")
 }
 
 // The test service works only on a server that started with --in-memory. A
@@ -121,8 +116,6 @@ func TestTestServiceRefusesAServerWithoutInMemory(t *testing.T) {
 			if got.code != connect.CodeFailedPrecondition || got.reason != "INVALID_STATE" || len(got.metadata) != 0 {
 				t.Errorf("AdvanceClock on a server without --in-memory = %+v, want FAILED_PRECONDITION with INVALID_STATE and no metadata", got)
 			}
-			t.Logf("covers reason INVALID_STATE")
-			t.Logf("covers server_flag --data-dir")
 		},
 	})
 }

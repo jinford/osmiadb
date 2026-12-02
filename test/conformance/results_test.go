@@ -88,9 +88,6 @@ func TestEachStatementOfABatchReturnsItsCountAndRows(t *testing.T) {
 				}
 				checkRows(t, fmt.Sprintf("the SELECT at %d", i), r[i].GetRows().GetColumns(), r[i].GetRows().GetRows(), want)
 			}
-			for _, item := range []string{"statement INSERT", "statement SELECT", "statement CREATE TABLE"} {
-				t.Logf("covers %s", item)
-			}
 		},
 	})
 }
@@ -137,9 +134,6 @@ func TestUpdateAndDeleteCountTheirRows(t *testing.T) {
 			got, rows := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM accounts"})
 			if got.code != 0 || len(rows.GetRows()) != 0 {
 				t.Errorf("Query after the batch = %v with %d rows, want no row", got, len(rows.GetRows()))
-			}
-			for _, item := range []string{"statement UPDATE", "statement DELETE"} {
-				t.Logf("covers %s", item)
 			}
 		},
 	})
@@ -233,7 +227,6 @@ func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
 			checkQuery(t, "Query after the failed batches", cl)
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM others"})
 			wantError(t, "Query of the table that a failed batch created", got, connect.CodeNotFound, "OBJECT_NOT_FOUND", map[string]string{"objectType": "table", "objectName": "public.others"})
-			t.Logf("covers metadata stepIndex")
 		},
 	})
 }
@@ -322,8 +315,6 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 			if got.code != 0 || len(rows.GetRows()) != 0 {
 				t.Errorf("Query of small after the refused batch = %v with %d rows, want no row", got, len(rows.GetRows()))
 			}
-			t.Logf("covers metadata_value limit=response")
-			t.Logf("covers limit/over リクエスト（Query を含む）と応答（Query を除く）")
 
 			// The response of 64 MiB is not recorded: the comparison of the
 			// entry points would hold its JSON for each combination.
@@ -335,7 +326,6 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 			if n := proto.Size(res); n != responseMaxBytes || !proto.Equal(res, want) {
 				t.Errorf("ExecuteTx with a response of %d bytes returned a response of %d bytes that differs from the one wanted: %t", responseMaxBytes, n, !proto.Equal(res, want))
 			}
-			t.Logf("covers limit/at リクエスト（Query を含む）と応答（Query を除く）")
 		},
 	})
 }

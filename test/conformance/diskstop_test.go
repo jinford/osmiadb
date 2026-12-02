@@ -82,8 +82,6 @@ func TestStopsWithDataCorruptedWhenACommittedFrameDoesNotMatchItsChecksum(t *tes
 			t.Fatalf("start %d", i+1)
 		}
 	}
-	t.Logf("covers event data_corrupted")
-	t.Logf("covers server_exit_code 1")
 }
 
 // A checkpoint at the stop that the server cannot write stops the server
@@ -116,8 +114,6 @@ func TestStopsWithWriteFailedWhenTheCheckpointAtTheStopCannotBeWritten(t *testin
 	if t.Failed() {
 		return
 	}
-	t.Logf("covers event write_failed")
-	t.Logf("covers server_exit_code 1")
 
 	if err := os.Chmod(state, 0o700); err != nil {
 		t.Fatal(err)
@@ -163,8 +159,6 @@ func TestStopsWithWriteStalledWhenASyncDoesNotReturn(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	t.Logf("covers event write_stalled")
-	t.Logf("covers server_exit_code 1")
 }
 
 // A server that stops itself ends each request in progress with its
@@ -225,8 +219,6 @@ func TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself(t *test
 				}
 			}
 			wantStopLine(t, s.p, "write_failed")
-			t.Logf("covers event write_failed")
-			t.Logf("covers server_exit_code 1")
 
 			if werr := calls.Wait(); werr != nil {
 				t.Fatalf("the call of the batch in progress: %v", werr)

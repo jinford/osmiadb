@@ -74,7 +74,6 @@ func TestStopExitsWith4WhenTheLineOfTheStopBlocks(t *testing.T) {
 	if code := p.wait(t); code != 4 {
 		t.Fatalf("osmia exited with %d, want 4: stderr %q", code, p.stderrLines())
 	}
-	t.Logf("covers server_exit_code 4")
 	// The process has exited. After the test closes its own end, the pipe
 	// holds only what the test wrote.
 	if err := w.Close(); err != nil {

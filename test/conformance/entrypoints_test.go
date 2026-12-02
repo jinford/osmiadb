@@ -37,9 +37,6 @@ func TestSameFailureOnEveryEntryPoint(t *testing.T) {
 					t.Errorf("%v, want a failure", o)
 					continue
 				}
-				if o.reason != "" {
-					t.Logf("covers reason %s", o.reason)
-				}
 			}
 		},
 	})

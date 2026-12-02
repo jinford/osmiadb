@@ -85,17 +85,14 @@ func TestEndpointsServeEverythingOnTheListenPort(t *testing.T) {
 		entryPoints: entryPoints,
 		run: func(t *testing.T, c combination) {
 			s := startServer(t)
-			t.Logf("covers server_flag --listen")
 			got := newClient(t, s, c.entryPoint).getServerInfo(t)
 			if got.code != 0 && got.code != connect.CodeUnimplemented {
 				t.Errorf("GetServerInfo on %s = %+v, want an answer of the RPC", s.addr, got)
 			}
-			t.Logf("covers endpoint gRPC / HTTP/JSON RPC")
 			for _, p := range []string{"/metrics", "/healthz", "/readyz"} {
 				if res := endpointsGet(t, s, p); res.status != http.StatusOK {
 					t.Errorf("GET %s on %s = %d, want 200", p, s.addr, res.status)
 				}
-				t.Logf("covers endpoint %s", p)
 			}
 		},
 	})
@@ -109,7 +106,6 @@ func TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus(t *testing.T) {
 		if res.status != http.StatusOK || len(res.body) != 0 {
 			t.Errorf("GET %s without a token = %d with the body %q, want 200 with no body", p, res.status, res.body)
 		}
-		t.Logf("covers endpoint %s", p)
 	}
 }
 
@@ -121,7 +117,6 @@ func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
 			s := startServer(t)
 			rpc := newClient(t, s, c.entryPoint).getServerInfo(t)
 			families := endpointsScrape(t, s)
-			t.Logf("covers endpoint /metrics")
 
 			items := map[string]metrics.Item{}
 			for _, it := range metrics.Items() {
@@ -173,13 +168,11 @@ func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
 			if len(build) != 1 || build[0].GetGauge().GetValue() != 1 || !maps.Equal(endpointsLabels(build[0]), wantBuild) {
 				t.Errorf("osmia_build_info = %v, want one series with the value 1 and the labels %v: the version of server_started, and the commit and the version of Go of the binary", build, wantBuild)
 			}
-			t.Logf("covers metric osmia_build_info")
 
 			failures := families["osmia_log_write_failures_total"].GetMetric()
 			if len(failures) != 1 || failures[0].GetCounter().GetValue() != 0 {
 				t.Errorf("osmia_log_write_failures_total = %v, want one series with the value 0", failures)
 			}
-			t.Logf("covers metric osmia_log_write_failures_total")
 
 			code := "OK"
 			if rpc.code != 0 {
@@ -190,13 +183,11 @@ func TestEndpointsMetricsIsPrometheusText(t *testing.T) {
 			if len(requests) != 1 || requests[0].GetCounter().GetValue() != 1 || !maps.Equal(endpointsLabels(requests[0]), wantLabels) {
 				t.Errorf("osmia_rpc_requests_total = %v, want one series %v with the value 1", requests, wantLabels)
 			}
-			t.Logf("covers metric osmia_rpc_requests_total")
 
 			durations := families["osmia_rpc_request_duration_seconds"].GetMetric()
 			if len(durations) != 1 || durations[0].GetHistogram().GetSampleCount() != 1 || endpointsLabels(durations[0])["method"] != "GetServerInfo" {
 				t.Errorf("osmia_rpc_request_duration_seconds = %v, want one series of GetServerInfo with one sample", durations)
 			}
-			t.Logf("covers metric osmia_rpc_request_duration_seconds")
 		},
 	})
 }
@@ -220,7 +211,6 @@ func TestEndpointsMetricsHaveNoTenantLabel(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("covers endpoint /metrics")
 }
 
 // The server counts the log lines that it cannot write. It answers 200 on
@@ -273,7 +263,6 @@ func TestEndpointsCountLogLinesThatCannotBeWritten(t *testing.T) {
 	if len(failures) != 1 || failures[0].GetCounter().GetValue() < 1 {
 		t.Errorf("osmia_log_write_failures_total = %v, want one series with a value of 1 or more", failures)
 	}
-	t.Logf("covers metric osmia_log_write_failures_total")
 }
 
 func TestEndpointsListenOnlyOnLoopback(t *testing.T) {
@@ -285,12 +274,10 @@ func TestEndpointsListenOnlyOnLoopback(t *testing.T) {
 			if code := p.wait(t); code != 3 {
 				t.Errorf("osmia --listen %s exited with %d, want 3", addr, code)
 			}
-			t.Logf("covers server_exit_code 3")
 			lines := p.logLines()
 			if !slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "startup_failed" }) {
 				t.Errorf("osmia --listen %s wrote no line of startup_failed: %q", addr, lines)
 			}
-			t.Logf("covers event startup_failed")
 			if slices.ContainsFunc(lines, func(l outputLine) bool { return l.fields["event"] == "server_started" }) {
 				t.Errorf("osmia --listen %s wrote a line of server_started: %q", addr, lines)
 			}
@@ -326,7 +313,6 @@ func TestEndpointsMetricsHaveTheProcessMetrics(t *testing.T) {
 		if len(ms) != 1 {
 			t.Fatalf("%s = %v, want one series", name, ms)
 		}
-		t.Logf("covers metric %s", name)
 		if c := ms[0].GetCounter(); c != nil {
 			return c.GetValue()
 		}
@@ -373,7 +359,6 @@ func TestEndpointsMemoryLimitKeepsGOMEMLIMIT(t *testing.T) {
 	if got := endpointsGauge(t, endpointsScrape(t, s), "osmia_memory_limit_bytes"); got != 100<<20 {
 		t.Errorf("osmia_memory_limit_bytes with GOMEMLIMIT=100MiB = %v, want %v", got, 100<<20)
 	}
-	t.Logf("covers metric osmia_memory_limit_bytes")
 }
 
 // Without GOMEMLIMIT, the server sets its memory limit to 75 percent of the
@@ -385,7 +370,6 @@ func TestEndpointsMemoryLimitIsAShareOfTheUsableMemory(t *testing.T) {
 		t.Skip("the server derives its memory limit only on Linux")
 	}
 	got := endpointsGauge(t, endpointsScrape(t, startServer(t)), "osmia_memory_limit_bytes")
-	t.Logf("covers metric osmia_memory_limit_bytes")
 
 	meminfo, err := os.ReadFile("/proc/meminfo")
 	if err != nil {

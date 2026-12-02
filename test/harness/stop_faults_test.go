@@ -62,9 +62,6 @@ func TestStopCheckOnFaultsOfTheDisk(t *testing.T) {
 			}
 		})
 	}
-	if !t.Failed() {
-		t.Log("covers invariant EL-3")
-	}
 }
 
 // TestStopCheckOnFaultsOfTheStorageLayers checks EL-3 for the faults of the
@@ -113,8 +110,5 @@ func TestStopCheckOnFaultsOfTheStorageLayers(t *testing.T) {
 				}
 			})
 		}
-	}
-	if !t.Failed() {
-		t.Log("covers invariant EL-3")
 	}
 }

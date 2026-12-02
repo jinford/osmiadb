@@ -36,10 +36,6 @@ const clockStart = "2100-01-01T00:00:00Z"
 // holds its snapshot.
 const snapshotHoldMax = 5 * time.Minute
 
-// The name of the limit of the time of a snapshot, in the log lines that
-// cover it.
-const snapshotLimit = "スナップショットを保持できる時間（一括トランザクション、対話型トランザクション、Query）"
-
 // stopClock stops the clock of the server at clockStart through the
 // control connection, and returns the function that moves the clock of the
 // server forward by d: the virtual clock on --in-memory, through cl, and the
@@ -79,7 +75,6 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired(t *testing.T)
 			if got.code != 0 {
 				t.Fatalf("a batch that held its snapshot for the limit = %v, want its results", got)
 			}
-			t.Logf("covers limit/at " + snapshotLimit)
 			got, _ = heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (2)"), func() { advance(snapshotHoldMax + time.Nanosecond) })
 			if got.code != connect.CodeResourceExhausted || got.reason != "SNAPSHOT_EXPIRED" || len(got.metadata) != 0 {
 				t.Fatalf("a batch that held its snapshot past the limit = %v, want RESOURCE_EXHAUSTED with SNAPSHOT_EXPIRED and no metadata", got)
@@ -91,8 +86,6 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired(t *testing.T)
 			if n := batchTxCounts(t, s); n.conflicts != 0 || n.commits != 2 {
 				t.Errorf("the metrics count %v commits and %v conflicts, want 2 commits and no conflict", n.commits, n.conflicts)
 			}
-			t.Logf("covers reason SNAPSHOT_EXPIRED")
-			t.Logf("covers limit/over " + snapshotLimit)
 		},
 	})
 }
@@ -131,7 +124,6 @@ func TestTheMetricOfTheOldestSnapshotShowsItsAge(t *testing.T) {
 			if age := gauge(t, s, name); age != 0 {
 				t.Errorf("after the commit of the batch, %s = %v, want 0", name, age)
 			}
-			t.Logf("covers metric " + name)
 		},
 	})
 }
@@ -170,7 +162,6 @@ func TestTheMetricOfTheCatalogVersionsCountsTheKeptVersions(t *testing.T) {
 			if n := gauge(t, s, name); n != 1 {
 				t.Errorf("after the end of the held batch, %s = %v, want 1: the newest version", name, n)
 			}
-			t.Logf("covers metric " + name)
 		},
 	})
 }
@@ -351,11 +342,8 @@ func TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows(t
 			if q.parts < 2 || q.bytes <= responseMaxBytes {
 				t.Errorf("the Query sent %d bytes in %d parts, want more than %d bytes in more than one part", q.bytes, q.parts, responseMaxBytes)
 			}
-			t.Logf("covers limit/at " + snapshotLimit)
 			// The result of Query has no limit, so a result of any size
 			// arrives, also one over the limit of the other responses.
-			t.Logf("covers limit/at Query の結果")
-			t.Logf("covers limit/over Query の結果")
 
 			q = startBigQuery(t, slow, "SELECT * FROM t")
 			first := q.rows
@@ -367,8 +355,6 @@ func TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows(t
 			if q.rows < first || q.rows >= bigRows {
 				t.Errorf("the Query past the limit sent %d rows before its error, want the first part of %d rows and fewer than all %d", q.rows, first, bigRows)
 			}
-			t.Logf("covers reason SNAPSHOT_EXPIRED")
-			t.Logf("covers limit/over " + snapshotLimit)
 
 			cl.batch(t, sqlStep("INSERT INTO t VALUES (?, 'after')", int64Value(bigRows+2)))
 			stream, err := cl.db.Query(t.Context(), &osmiav1.QueryRequest{Sql: "SELECT id FROM t WHERE id > ?", Params: []*osmiav1.Value{int64Value(int64(q.rows))}})

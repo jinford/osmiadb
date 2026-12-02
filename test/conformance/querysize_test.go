@@ -45,12 +45,10 @@ func TestAQueryRequestOverTheSizeLimitFails(t *testing.T) {
 			if got, res := cl.query(t, sizedQuery(t, requestMaxBytes)); got.code != 0 || len(res.GetRows()) != 0 {
 				t.Errorf("Query of %d bytes = %v, want a result with no row", requestMaxBytes, got)
 			}
-			t.Logf("covers limit/at リクエスト（Query を含む）と応答（Query を除く）")
 			got, _ := cl.query(t, sizedQuery(t, requestMaxBytes+1))
 			if got.code != connect.CodeResourceExhausted || got.reason != "SIZE_LIMIT_EXCEEDED" || !maps.Equal(got.metadata, map[string]string{"limit": "request"}) {
 				t.Errorf("Query of %d bytes = %v, want RESOURCE_EXHAUSTED with SIZE_LIMIT_EXCEEDED and limit=request", requestMaxBytes+1, got)
 			}
-			t.Logf("covers limit/over リクエスト（Query を含む）と応答（Query を除く）")
 		},
 	})
 }

@@ -8,12 +8,13 @@
 //
 // With -sql, doccheck parses the SQL examples instead of the links. It reads
 // each fenced code block with the language sql, splits it at each ';' outside
-// quotes and comments, and parses each statement whose kind has a milestone
-// from 1 to the milestone of -milestone in spec/lists.toml. A statement that
-// is not parsed in full fails the check. The check leaves out a statement that
-// holds "...", which leaves out a part. It also leaves out the syntax of a
-// statement, which holds a placeholder such as <table> or a choice such as
-// { A | B }, the notation that only the syntax uses.
+// quotes and comments, and parses each statement whose kind the parser parses
+// in full. A statement that does not parse fails the check. The check leaves
+// out a statement of a kind that the parser knows only by its first keywords.
+// It leaves out a statement that holds "...", which leaves out a part. It
+// also leaves out the syntax of a statement, which holds a placeholder such
+// as <table> or a choice such as { A | B }, the notation that only the syntax
+// uses.
 //
 // Each problem is printed to standard output as "file:line: message". The
 // exit code is 0 when there is no problem, 1 when there is one, and 2 when
@@ -22,7 +23,7 @@
 // Usage:
 //
 //	go run ./tools/doccheck [root]
-//	go run ./tools/doccheck -sql -milestone N [root]
+//	go run ./tools/doccheck -sql [root]
 //
 // The root is the repository directory. It defaults to the current directory.
 package main
@@ -55,14 +56,13 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-var errUsage = errors.New("usage: doccheck [-sql -milestone N] [root]")
+var errUsage = errors.New("usage: doccheck [-sql] [root]")
 
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("doccheck", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sql := fs.Bool("sql", false, "check the SQL examples instead of the links")
-	milestone := fs.Int("milestone", -1, "with -sql, check the statements of this milestone and the ones before it")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *sql != (*milestone >= 0) {
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		return fail(stderr, errUsage)
 	}
 	root := "."
@@ -74,7 +74,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var err error
 	if *sql {
 		what = "SQL examples that fail"
-		problems, err = checkSQL(root, *milestone)
+		problems, err = checkSQL(root)
 	} else {
 		problems, err = check(root)
 	}

@@ -166,7 +166,6 @@ func TestRequestThatTheClientCancelsEndsWithCancelled(t *testing.T) {
 			end := holdRequest(t, s, e, 0)
 			end()
 			awaitRPCCount(t, s, "CANCELLED")
-			t.Logf("covers grpc_code CANCELLED")
 		})
 	}
 }
@@ -182,7 +181,6 @@ func TestRequestPastItsDeadlineEndsWithDeadlineExceeded(t *testing.T) {
 			pause(t, cancelPastDeadline)
 			end()
 			awaitRPCCount(t, s, "DEADLINE_EXCEEDED")
-			t.Logf("covers grpc_code DEADLINE_EXCEEDED")
 		})
 	}
 }

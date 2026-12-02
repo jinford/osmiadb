@@ -72,9 +72,6 @@ func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
 			wantServerRecovered(t, res)
 		})
 	}
-	if !t.Failed() {
-		t.Log("covers invariant EL-3")
-	}
 }
 
 // TestStopCheckOnAReadOfADataFileAfterTheStart fails the first read of a
@@ -130,9 +127,6 @@ func TestClockJumpsOfAServer(t *testing.T) {
 		t.Errorf("the run counted no scene %s", SceneClockBack)
 	}
 	wantServerRecovered(t, res)
-	if !t.Failed() {
-		t.Log("covers invariant TX-7")
-	}
 }
 
 // TestClockJumpBackInTheSetupOfAServerWithADefect makes the clock of a

@@ -160,7 +160,6 @@ func TestShutdownMakesACheckpoint(t *testing.T) {
 			t.Errorf("stop %d: the state digest is %s, want %s", i+1, got, want)
 		}
 	}
-	t.Logf("covers server_flag --data-dir")
 }
 
 // sceneCheckpointWritten is the scene of a checkpoint that the State Machine
@@ -324,10 +323,6 @@ const (
 	smallCheckpointAmount = 4 << 10
 )
 
-// The name of the limit of the entries between two checkpoints, in the log
-// lines that cover it.
-const checkpointLimit = "チェックポイントの間に適用したエントリ"
-
 // gauge returns the value of the gauge name of s, which has one series with
 // no label. It fails the test when /metrics has no such series.
 func gauge(t *testing.T, s *osmiaServer, name string) float64 {
@@ -403,9 +398,6 @@ func TestTheMetricOfTheCheckpointShowsTheEntriesSinceTheLastCheckpoint(t *testin
 			if n := checkpoints(); n != 1 || pending >= smallCheckpointAmount {
 				t.Fatalf("after %d commits of %d bytes, %s = %v with %v checkpoints, want one checkpoint at %d bytes and a value under it", pendingRows, pendingBodyBytes, name, pending, n, smallCheckpointAmount)
 			}
-			t.Logf("covers metric " + name)
-			t.Logf("covers limit/at " + checkpointLimit)
-			t.Logf("covers limit/over " + checkpointLimit)
 		},
 	})
 }
@@ -454,7 +446,6 @@ func TestABatchAtTheLimitOfTheWritesMakesACheckpoint(t *testing.T) {
 			if len(firsts) == 0 || firsts[0] <= 1 {
 				t.Errorf("the WAL segments start at the LSNs %v after the batch, want the segments up to the checkpoint dropped", firsts)
 			}
-			t.Logf("covers metric " + name)
 		},
 	})
 }

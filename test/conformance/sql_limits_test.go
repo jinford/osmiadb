@@ -92,7 +92,6 @@ func TestARowOverTheSizeLimitFails(t *testing.T) {
 			cl.batch(t, sqlStep(createBlobs))
 			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(at)))
 			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, '')"), sqlStep("UPDATE blobs SET body = ? WHERE id = 2", stringValue(at)))
-			t.Logf("covers limit/at 行（全部の列の合計）")
 
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "row"}}
 			cl.fails(t, want, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(over)))
@@ -101,8 +100,6 @@ func TestARowOverTheSizeLimitFails(t *testing.T) {
 			if r.GetCount() != 2 {
 				t.Errorf("SELECT after the failed batches has the count %d, want 2", r.GetCount())
 			}
-			t.Logf("covers limit/over 行（全部の列の合計）")
-			t.Logf("covers metadata_value limit=row")
 		},
 	})
 }
@@ -135,7 +132,6 @@ func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 			const sorted = "SELECT id FROM blobs ORDER BY body"
 			idColumn := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
 			cl.checkBoth(t, sorted, nil, idColumn, []*osmiav1.Row{values(int64Value(1)), values(int64Value(2))}, true)
-			t.Logf("covers limit/at 1 つの文の作業メモリ")
 
 			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, 'c')"))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
@@ -145,8 +141,6 @@ func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 			three := []*osmiav1.Row{values(int64Value(1)), values(int64Value(2)), values(int64Value(3))}
 			cl.checkBoth(t, "SELECT id FROM blobs ORDER BY id", nil, idColumn, three, true)
 			cl.checkBoth(t, "SELECT id FROM blobs WHERE id >= 2 ORDER BY body DESC", nil, idColumn, []*osmiav1.Row{values(int64Value(3)), values(int64Value(2))}, true)
-			t.Logf("covers limit/over 1 つの文の作業メモリ")
-			t.Logf("covers metadata_value limit=statement_memory")
 		},
 	})
 }
@@ -218,8 +212,6 @@ func TestTheRowsThatAStatementCollectsCountInTheWorkingMemory(t *testing.T) {
 				t.Errorf("UPDATE of the row 1 has the count %d, want 1", r.GetCount())
 			}
 			cl.checkBoth(t, "SELECT id FROM blobs WHERE body = ?", []*osmiav1.Value{stringValue(at)}, idColumn, []*osmiav1.Row{values(int64Value(1))}, true)
-			t.Logf("covers limit/at 1 つの文の作業メモリ")
-			t.Logf("covers limit/over 1 つの文の作業メモリ")
 		},
 	})
 }

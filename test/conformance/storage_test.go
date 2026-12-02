@@ -211,10 +211,6 @@ func TestScaleTheDataOfADroppedTableLeavesEveryFileWithinTheLimit(t *testing.T) 
 		t.Error(p)
 	}
 	t.Logf("the files use %d bytes with the rows of both tables, %d bytes after the drop and the rewrites, and %v files waited for the rewrite", c.full, c.after, c.waiting)
-	if !t.Failed() {
-		t.Log("covers invariant SE-8")
-		t.Log("covers metric osmia_storage_deleted_data_files")
-	}
 }
 
 // TestTheCheckOfTheDroppedTableFindsAFlushThatRecordsNoDeletionTime runs the
@@ -318,10 +314,5 @@ func TestTheMetricsOfTheStorageEngineShowItsState(t *testing.T) {
 	}
 	if got := gauge(t, again.s, "osmia_storage_deleted_data_oldest_age_seconds"); got != age.Seconds() {
 		t.Errorf("after the drop and %s on the clock of the server, osmia_storage_deleted_data_oldest_age_seconds is %v, want %v", age, got, age.Seconds())
-	}
-	if !t.Failed() {
-		for name := range storageMetrics {
-			t.Logf("covers metric %s", name)
-		}
 	}
 }

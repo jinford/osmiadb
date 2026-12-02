@@ -325,11 +325,6 @@ func TestOutputCheckOfEveryTest(t *testing.T) {
 		return
 	}
 	t.Logf("the output check found no violation in the output of %d osmia processes and in %d errors", processes, errs)
-	t.Logf("covers invariant EL-1")
-	t.Logf("covers invariant EL-4")
-	if errs > 0 {
-		t.Logf("covers invariant EL-2")
-	}
 }
 
 // TestRunnerOutputCheckReportsViolations gives the output check output that

@@ -111,12 +111,6 @@ func TestOperatorsGiveTheirValues(t *testing.T) {
 			cl.checkBoth(t, "SELECT id FROM logic WHERE a = ? AND b != ?", []*osmiav1.Value{boolValue(false), boolValue(false)}, idColumn, []*osmiav1.Row{values(int64Value(4))}, false)
 			cl.checkBoth(t, "SELECT id + ? AS n FROM logic WHERE id - 1 > 7", []*osmiav1.Value{int64Value(-9)},
 				[]*osmiav1.Column{{Name: "n", Type: int64Type}}, []*osmiav1.Row{values(int64Value(0))}, false)
-			for _, op := range []string{"+", "-", "=", "!=", "<", "<=", ">", ">=", "NOT", "AND", "OR"} {
-				t.Logf("covers operator %s", op)
-			}
-			t.Logf("covers type BOOL")
-			t.Logf("covers type INT64")
-			t.Logf("covers type STRING")
 		},
 	})
 }
@@ -187,7 +181,6 @@ func TestAnIntegerOutOfRangeFails(t *testing.T) {
 				[]*osmiav1.Column{{Name: "n", Type: "Nullable(INT64)"}}, []*osmiav1.Row{values(int64Value(1))}, false)
 			cl.checkBoth(t, "SELECT * FROM items", nil, itemsColumns,
 				[]*osmiav1.Row{item(1, "a", ptr(9223372036854775807)), item(2, "b", ptr(0))}, false)
-			t.Logf("covers reason VALUE_OUT_OF_RANGE")
 		},
 	})
 }
@@ -228,8 +221,6 @@ func TestAValueOfAnotherTypeIsATypeMismatch(t *testing.T) {
 				want := failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": strconv.Itoa(strings.Index(cs.sql, cs.at))}}
 				cl.fails(t, want, sqlStep(cs.sql, cs.params...))
 			}
-			t.Logf("covers reason TYPE_MISMATCH")
-			t.Logf("covers metadata sqlOffset")
 		},
 	})
 }
@@ -274,9 +265,6 @@ func TestConstraintsRefuseTheirViolations(t *testing.T) {
 			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "UNIQUE_VIOLATION", metadata: map[string]string{"table": "public.named", "constraint": "named_key"}},
 				sqlStep("INSERT INTO named VALUES ('x')"))
 			cl.checkBoth(t, "SELECT * FROM items", nil, itemsColumns, []*osmiav1.Row{item(1, "a", nil), item(2, "b", ptr(1))}, false)
-			for _, item := range []string{"reason NOT_NULL_VIOLATION", "reason UNIQUE_VIOLATION", "metadata table", "metadata column", "metadata constraint"} {
-				t.Logf("covers %s", item)
-			}
 		},
 	})
 }

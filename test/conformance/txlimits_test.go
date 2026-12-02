@@ -163,15 +163,11 @@ func TestTheWritesOfATransactionHaveALimit(t *testing.T) {
 					if got.code != 0 || res.GetResults()[0].GetCount() != deletes || res.GetResults()[1].GetCount() != uint64(len(ids)) {
 						t.Fatalf("a batch whose writes have %d bytes = %v, want the counts %d and %d", maxTxWriteBytes, got, deletes, len(ids))
 					}
-					t.Logf("covers limit/at トランザクションの書き込み（索引への書き込みを含む）")
 					continue
 				}
 				if got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": "1", "limit": "writes"}) {
 					t.Fatalf("a batch whose writes have %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and limit=writes at the step 1", maxTxWriteBytes+1, got)
 				}
-				t.Logf("covers metadata_value limit=writes")
-				t.Logf("covers limit/over トランザクションの書き込み（索引への書き込みを含む）")
-				t.Logf("covers reason TX_TOO_LARGE")
 			}
 		},
 	})
@@ -233,15 +229,11 @@ func TestTheRecordOfTheReadsOfATransactionHasALimit(t *testing.T) {
 					if got.code != 0 || len(res.GetResults()) != len(req.GetStatements()) {
 						t.Fatalf("a batch whose record of the reads has %d bytes = %v, want a result for each statement", maxTxReadBytes, got)
 					}
-					t.Logf("covers limit/at トランザクションが読んだ範囲の記録")
 					continue
 				}
 				if last := fmt.Sprint(len(req.GetStatements()) - 1); got.code != connect.CodeResourceExhausted || got.reason != "TX_TOO_LARGE" || !maps.Equal(got.metadata, map[string]string{"stepIndex": last, "limit": "read_record"}) {
 					t.Fatalf("a batch whose record of the reads has %d bytes = %v, want RESOURCE_EXHAUSTED with TX_TOO_LARGE and limit=read_record at the step %s, the last", maxTxReadBytes+1, got, last)
 				}
-				t.Logf("covers metadata_value limit=read_record")
-				t.Logf("covers limit/over トランザクションが読んだ範囲の記録")
-				t.Logf("covers reason TX_TOO_LARGE")
 			}
 		},
 	})

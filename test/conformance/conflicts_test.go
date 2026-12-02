@@ -314,9 +314,6 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 					t.Fatalf("%s: the metrics of BATCH_TX are %+v, want %+v", cc.name, got, want)
 				}
 			}
-			t.Logf("covers metric osmia_tx_commits_total")
-			t.Logf("covers metric osmia_tx_conflicts_total")
-			t.Logf("covers metric osmia_tx_commit_duration_seconds")
 		},
 	})
 }

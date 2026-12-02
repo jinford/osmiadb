@@ -196,7 +196,6 @@ func TestALongBatchThatKeepsConflictingGetsTxConflict(t *testing.T) {
 			if got.code != connect.CodeAborted || got.reason != "TX_CONFLICT" {
 				t.Fatalf("the long batch A that keeps conflicting = %v, want %s with the reason TX_CONFLICT", got, connect.CodeAborted)
 			}
-			t.Logf("covers reason TX_CONFLICT")
 			r.wantN(t, 11+10*concurrentRuns)
 			// The batch that conflicts once runs again once, and the batch
 			// that keeps conflicting runs again after each run but its last.

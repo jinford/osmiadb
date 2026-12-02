@@ -35,19 +35,16 @@ func TestHealthWhileTheServerStarts(t *testing.T) {
 		if got := endpointsGet(t, starting, path).status; got != want {
 			t.Errorf("GET %s while the server starts = %d, want %d", path, got, want)
 		}
-		t.Logf("covers endpoint %s", path)
 	}
 	if got := endpointsGet(t, starting, "/metrics").status; got != http.StatusOK {
 		t.Errorf("GET /metrics while the server starts = %d, want 200", got)
 	}
-	t.Logf("covers endpoint /metrics")
 	for _, e := range entryPoints {
 		got := newClient(t, starting, e).getServerInfo(t)
 		if got.code != connect.CodeUnavailable || got.reason != "LEADER_UNAVAILABLE" {
 			t.Errorf("GetServerInfo on %s while the server starts = %+v, want UNAVAILABLE with the reason LEADER_UNAVAILABLE", e, got)
 		}
 	}
-	t.Logf("covers reason LEADER_UNAVAILABLE")
 
 	control(`{"op":"fault","kind":"disk","name":"startup_stall","on":false}`)
 	s := awaitServer(t, p)

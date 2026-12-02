@@ -66,11 +66,6 @@ func TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("the test checked %d disks for %d crashes", disks, (len(sc.ops)+1)*len(crashes))
-	// Each entry has a table difference, and some have events too. Every
-	// crash kept each committed entry, and kept every entry whole or not at
-	// all, in every store.
-	t.Log("covers invariant TX-1")
-	t.Log("covers invariant TX-2")
 }
 
 // scenario is one recording of the scenario of the crash test, with what the

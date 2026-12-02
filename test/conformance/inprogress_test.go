@@ -17,10 +17,6 @@ import (
 // progress, for the whole instance.
 const maxInProgress = 1000
 
-// inProgressLimit is the name of the limit of the transactions and the
-// queries in progress, in the log lines that cover it.
-const inProgressLimit = "実行中のトランザクションと Query"
-
 // faultBatchHoldAll is the disk fault that holds every batch between its
 // reads and the check of its conflicts.
 const faultBatchHoldAll = "batch_hold_all"
@@ -65,7 +61,6 @@ func TestTheTransactionsInProgressHaveALimit(t *testing.T) {
 			if n, ok := inProgress(endpointsScrape(t, s), "BATCH_TX"); n != maxInProgress {
 				t.Errorf("osmia_queries_active{kind=\"BATCH_TX\"} = %v (present %t) with %d batches held, want %d", n, ok, maxInProgress, maxInProgress)
 			}
-			t.Logf("covers metric osmia_queries_active")
 
 			// A batch or a query that the server does not refuse must not
 			// wait at the hold point, or the test would wait for ever. A
@@ -89,7 +84,6 @@ func TestTheTransactionsInProgressHaveALimit(t *testing.T) {
 					t.Fatalf("held batch %d = %v, want its results", i, got)
 				}
 			}
-			t.Logf("covers limit/at " + inProgressLimit)
 			if got, rows := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM t WHERE id < 0"}); got.code != 0 || len(rows.GetRows()) != 0 {
 				t.Errorf("the query of the row of the refused batch = %v with %d rows, want no row", got, len(rows.GetRows()))
 			}
@@ -99,9 +93,6 @@ func TestTheTransactionsInProgressHaveALimit(t *testing.T) {
 			if n, _ := inProgress(endpointsScrape(t, s), "BATCH_TX"); n != 0 {
 				t.Errorf("osmia_queries_active{kind=\"BATCH_TX\"} = %v after every batch ended, want 0", n)
 			}
-			t.Logf("covers reason SERVER_BUSY")
-			t.Logf("covers metadata_value limit=transactions_in_progress")
-			t.Logf("covers limit/over " + inProgressLimit)
 		},
 	})
 }
