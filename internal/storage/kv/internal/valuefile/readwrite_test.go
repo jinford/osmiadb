@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strconv"
 	"strings"
@@ -483,4 +484,77 @@ func TestReaderCloseFailureIsCorruptedData(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCorrupted(t, d, r.Close(), "Close that fails")
+}
+
+// memFile is a File of the bytes of a value file in memory.
+type memFile struct{ b []byte }
+
+func (f memFile) ReadAt(p []byte, off int64) error {
+	if off < 0 || off > int64(len(f.b)) || int64(len(p)) > int64(len(f.b))-off {
+		return fmt.Errorf("read %d bytes at %d of %d", len(p), off, len(f.b))
+	}
+	copy(p, f.b[off:])
+	return nil
+}
+
+func (f memFile) Size() int64 { return int64(len(f.b)) }
+
+// TestOpenFileReadsAFileThatTheCallerKeeps reads a value file through a File
+// that is not a file of the disk. The Reader reads, walks, and copies its
+// values as a Reader of Open does, and its Close leaves the File to the
+// caller.
+func TestOpenFileReadsAFileThatTheCallerKeeps(t *testing.T) {
+	vals := randomValues(rand.New(rand.NewPCG(21, 22)), 5, 3, 17, 0)
+	w := writeValues(t, vfs.NewMem(), "v.tmp", options(4), vals)
+	d := disk.New(vfs.NewMem(), nil)
+	f := memFile{b: fileBytes(t, w.fsys, w.path)}
+	r, err := OpenFile(d, f, "v", w.res.TailChecksum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close of a Reader of OpenFile = %v, want nil", err)
+	}
+	for i, ref := range w.refs {
+		got, err := r.ReadValue(nil, ref)
+		if err != nil || !bytes.Equal(got, vals[i].value) {
+			t.Fatalf("the value %d after Close = %q, %v, want %q", i, got, err, vals[i].value)
+		}
+	}
+	res, err := Copy(d, r, []uint32{1, 3}, "c.tmp", 4, 1<<20)
+	if err != nil || res.Values != 2 {
+		t.Fatalf("the copy of a Reader of OpenFile = %+v, %v", res, err)
+	}
+	// A bad tail checksum is corrupted data, and breaks d.
+	if _, err := OpenFile(d, f, "v", w.res.TailChecksum+1); err == nil {
+		t.Fatal("OpenFile with a wrong checksum of the tail opened the file")
+	}
+	wantCorrupted(t, d, d.Err(), "OpenFile with a wrong checksum of the tail")
+}
+
+// TestSizeCountsTheRecordsWritten checks Size of a Writer after each value:
+// the bytes of the records so far, which a step compares with its target.
+func TestSizeCountsTheRecordsWritten(t *testing.T) {
+	w, err := Create(disk.New(vfs.NewMem(), nil), "v.tmp", options(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := int64(0)
+	for i, n := range []int{0, 1, 4, 9} {
+		if got := w.Size(); got != want {
+			t.Fatalf("Size before the value %d = %d, want %d", i, got, want)
+		}
+		if _, err := w.Add([]byte{'k', byte(i)}, make([]byte, n)); err != nil {
+			t.Fatal(err)
+		}
+		chunks := (n + 3) / 4
+		want += int64(4*chunks + n)
+	}
+	res, err := w.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Size <= want {
+		t.Fatalf("the file has %d bytes, and its records %d: the table and the tail are missing", res.Size, want)
+	}
 }

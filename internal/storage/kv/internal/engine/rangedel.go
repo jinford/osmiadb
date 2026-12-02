@@ -53,13 +53,23 @@ func timeOf(times []rangeTime, seq uint64) (at time.Time, ok bool) {
 //   - a data file with no slice left leaves the state, and a run with no
 //     slice left leaves its level;
 //   - the merge position of a level that the deleted range holds goes back
-//     to the start of the level.
+//     to the start of the level;
+//   - a value file whose keys, from the smallest to the largest, the
+//     deleted range holds whole leaves the state: each of its values is of
+//     a deleted key;
+//   - a value file whose keys the deleted range holds in part gets the time
+//     of the oldest range deletion that overlaps them, unless it has an
+//     older time.
 //
 // It reads no file. A run that no piece overlaps stays the same run, so the
-// new state shares it.
+// new state shares it, and so do the value files when no piece overlaps
+// one.
 func applyDeletions(b *manifest.Builder, cur *manifest.State, dels *memtable.Deletions, times []rangeTime) error {
 	if dels.Len() == 0 {
 		return nil
+	}
+	if err := narrowValueFiles(b, cur, dels, times); err != nil {
+		return err
 	}
 	for level := range manifest.NumLevels {
 		var runs []*manifest.Run
@@ -84,6 +94,38 @@ func applyDeletions(b *manifest.Builder, cur *manifest.State, dels *memtable.Del
 				b.SetMergePosition(level, manifest.Position{})
 			}
 		}
+	}
+	return nil
+}
+
+// narrowValueFiles applies the deleted range dels to the value files of
+// cur, in the builder b: a value file whose keys dels holds whole leaves,
+// and one whose keys dels holds in part gets the time of the oldest piece
+// that overlaps them, unless it has an older time. It reads no file.
+func narrowValueFiles(b *manifest.Builder, cur *manifest.State, dels *memtable.Deletions, times []rangeTime) error {
+	var out []manifest.ValueFile
+	changed := false
+	for _, f := range cur.ValueFiles() {
+		parts, seq, hit := subtract(base.RangeOf(f.Smallest, f.Largest), dels)
+		if !hit {
+			out = append(out, f)
+			continue
+		}
+		changed = true
+		if len(parts) == 0 {
+			continue
+		}
+		at, ok := timeOf(times, seq)
+		if !ok {
+			return fmt.Errorf("a range deletion of the batch %d has no time", seq)
+		}
+		if !noValueTimes && (f.RangeDeleted.IsZero() || at.Before(f.RangeDeleted)) {
+			f.RangeDeleted = at
+		}
+		out = append(out, f)
+	}
+	if changed {
+		b.SetValueFiles(out)
 	}
 	return nil
 }

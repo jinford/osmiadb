@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -20,6 +19,8 @@ type rewriteStats struct {
 	// of the new files.
 	read, written uint64
 	newFiles      int
+	// newValueFiles is the number of the new value files.
+	newValueFiles int
 	// The items: read from the slices of the data file, written into the
 	// new files, and dropped: the delete marks that no older place needs.
 	itemsRead, itemsWritten, marksDropped uint64
@@ -91,9 +92,17 @@ func (e *Engine) rewrite(cur *manifest.State, st step) error {
 // not of the data file lies between the key before it and that key, and,
 // for a level from 1 to 5, before a key that would make the file overlap
 // more than OverlapMax bytes of the next level. A run of level 0 has no next
-// level for that cut, as the flush has none.
+// level for that cut, as the flush has none. It copies a value reference as
+// it is. Before the first item, it takes the bytes of the large values of
+// each group that the data file holds as values, from its properties, and
+// writes the large values of each group whose bytes reach ValueSplitMin into
+// new value files.
 func (e *Engine) writeRewrite(cur *manifest.State, at place, r *manifest.Run, in *input, gen uint64, stats *rewriteStats) (*outputs, error) {
 	only, err := manifest.NewRun(slices.Clone(in.slices), []manifest.DataFile{in.file})
+	if err != nil {
+		return nil, err
+	}
+	inline, err := e.filesInline([]manifest.DataFile{in.file})
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +121,7 @@ func (e *Engine) writeRewrite(cur *manifest.State, at place, r *manifest.Run, in
 		older.run = 0
 	}
 	c := &cutter{fixed: &e.fixed, next: next, obstacles: obstacles}
-	out := &outputs{e: e, gen: gen, noFilter: at.level == manifest.NumLevels-1}
+	out := &outputs{e: e, gen: gen, noFilter: at.level == manifest.NumLevels-1, split: e.splitOf(inline), nextID: cur.NextValueFileID()}
 	src := &runIter{e: e, run: only, bounds: allKeys}
 	lost := false
 	err = func() error {
@@ -122,9 +131,6 @@ func (e *Engine) writeRewrite(cur *manifest.State, at place, r *manifest.Run, in
 			if loseItem && !lost {
 				lost = true
 				continue
-			}
-			if it.Kind == base.KindValueRef {
-				return errors.New("a rewrite met a value reference, and the storage engine reads no value file")
 			}
 			if it.Kind == base.KindDelete && !olderHolds(cur, older, it.Key) {
 				stats.marksDropped++
@@ -152,23 +158,25 @@ func (e *Engine) writeRewrite(cur *manifest.State, at place, r *manifest.Run, in
 		err = cerr
 	}
 	if err == nil {
-		err = out.finish()
+		err = out.finishAll()
 	}
 	if err != nil {
 		return nil, out.abort(err)
 	}
 	stats.itemsWritten = out.items
 	stats.written = out.bytes
-	stats.newFiles = len(out.news)
+	stats.newFiles = len(out.facts)
+	stats.newValueFiles = len(out.values)
 	return out, nil
 }
 
 // rewriteState returns the state after the rewrite of the data file in, at
 // the place at in the run r of cur, whose new files out wrote: the slices of
-// the new files take the place of the slices of in, in the same run. A run
-// with no slice left leaves its level.
+// the new files take the place of the slices of in, in the same run, and the
+// new value files join. A run with no slice left leaves its level.
 func (e *Engine) rewriteState(cur *manifest.State, at place, r *manifest.Run, in *input, out *outputs) (*manifest.State, error) {
 	b := cur.Edit()
+	setValueFiles(b, cur, nil, out)
 	var ss []base.Slice
 	var facts []manifest.DataFile
 	for _, f := range filesOf(r, func(n base.FileName) bool { return n != in.file.Name }) {

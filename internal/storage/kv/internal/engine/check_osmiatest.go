@@ -78,11 +78,11 @@ func sameReads(e *Engine, a, b *manifest.State) error {
 	}
 	for i, k := range ka {
 		for _, s := range []*manifest.State{a, b} {
-			it, ok, err := e.get(&Snapshot{e: e, state: s}, k)
+			value, found, err := (&Snapshot{e: e, state: s}).Get(k)
 			if err != nil {
 				return err
 			}
-			if !ok || it.Kind != base.KindValue || !bytes.Equal(it.Value, va[i]) {
+			if !found || !bytes.Equal(value, va[i]) {
 				return fmt.Errorf("a get of the key %d of the walk differs from the walk", i)
 			}
 		}
@@ -165,4 +165,69 @@ func runRules(e *Engine, s *manifest.State, keys bool) error {
 		}
 	}
 	return nil
+}
+
+// checkRefs breaks the engine unless each key whose first item in the
+// current state is a value reference names a value that the state holds
+// (SE-7): the state names the value file of the ID, the file holds the
+// ordinal, with the size and the checksum of the reference, and the value
+// reads whole and matches its checksums. Each step calls it before it
+// returns.
+func (e *Engine) checkRefs() error {
+	if noRefCheck {
+		return nil
+	}
+	e.mu.Lock()
+	s := e.state
+	e.mu.Unlock()
+	if err := refRules(e, s); err != nil {
+		return e.fs.Fail(fmt.Errorf("the state of the generation %d breaks a rule of the value references (SE-7): %w", s.Generation(), err))
+	}
+	return nil
+}
+
+// refRules returns an error unless each key whose first item in the state s
+// is a value reference names a value that s holds, with the size and the
+// checksum of the reference, and the value reads whole.
+func refRules(e *Engine, s *manifest.State) error {
+	var srcs []base.Iterator
+	runs := s.Runs(0)
+	for i := len(runs) - 1; i >= 0; i-- {
+		srcs = append(srcs, &runIter{e: e, run: runs[i], bounds: allKeys})
+	}
+	for level := 1; level < manifest.NumLevels; level++ {
+		for _, r := range s.Runs(level) {
+			srcs = append(srcs, &runIter{e: e, run: r, bounds: allKeys})
+		}
+	}
+	var value []byte
+	err := mergeItems(srcs, &mergeStats{}, refDrops{}, func(it base.Item) error {
+		if it.Kind != base.KindValueRef {
+			return nil
+		}
+		ref := it.Ref
+		f, ok := s.ValueFile(ref.File)
+		if !ok {
+			return fmt.Errorf("the first item of a key is a reference to the value file %d, which the state does not name", ref.File)
+		}
+		vr, err := e.valueReader(f)
+		if err != nil {
+			return err
+		}
+		en, ok := vr.Lookup(ref.Ordinal)
+		if !ok {
+			return fmt.Errorf("the first item of a key is a reference to the ordinal %d of the value file %d, which the file does not hold", ref.Ordinal, ref.File)
+		}
+		if en.Ref != ref {
+			return fmt.Errorf("the first item of a key is a reference to the ordinal %d of the value file %d with the size %d and the checksum %#08x, and the file has %d and %#08x", ref.Ordinal, ref.File, ref.Size, ref.Checksum, en.Ref.Size, en.Ref.Checksum)
+		}
+		value, err = vr.ReadValue(value[:0], ref)
+		return err
+	})
+	for _, src := range srcs {
+		if cerr := src.Close(); err == nil {
+			err = cerr
+		}
+	}
+	return err
 }

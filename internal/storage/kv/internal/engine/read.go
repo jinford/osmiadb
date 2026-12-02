@@ -71,24 +71,15 @@ func (e *Engine) getRun(r *manifest.Run, key []byte) (base.Item, bool, error) {
 	if err != nil || !ok {
 		return base.Item{}, false, err
 	}
-	return it, true, e.checkKind(it, s.File)
-}
-
-// checkKind returns an error, and breaks the engine, when the item it of the
-// data file is a value reference. The engine writes no value file, so it
-// reads no value reference.
-func (e *Engine) checkKind(it base.Item, file base.FileName) error {
-	if it.Kind != base.KindValueRef {
-		return nil
-	}
-	return e.fs.Fail(fmt.Errorf("the data file %s holds a value reference, and the storage engine reads no value file", file))
+	return it, true, nil
 }
 
 // scan calls fn with each key of r that the snapshot s reads, and its value,
 // in the order of the keys. Each memtable and each run is a source. A walk
 // with one source that has a key in r walks that source. A walk with more
 // merges them: for a key that several sources hold, the newest source wins.
-// A range deletion of a memtable hides the key in each older source.
+// A range deletion of a memtable hides the key in each older source. The
+// value of a value reference is read from its value file.
 func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) error) (err error) {
 	var srcs []base.Iterator
 	defer func() {
@@ -98,7 +89,7 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 			}
 		}
 	}()
-	w := &walker{e: e, fn: fn}
+	w := &walker{e: e, state: s.state, fn: fn}
 	for _, m := range s.mems {
 		src, dels := m.walk(s.seq, r)
 		srcs = append(srcs, src)
@@ -131,12 +122,17 @@ func (e *Engine) scan(s *Snapshot, r base.Range, fn func(key, value []byte) erro
 
 // walker gives the items of the sources of a walk to fn.
 type walker struct {
-	e  *Engine
-	fn func(key, value []byte) error
+	e *Engine
+	// state is the state of the snapshot, whose value files hold the values
+	// of the references of its runs.
+	state *manifest.State
+	fn    func(key, value []byte) error
 	// dels are the range deletions of the memtables in the range of the
 	// walk: dels[i] belongs to the source i, which is a memtable, from the
 	// newest.
 	dels []*memtable.Deletions
+	// buf holds the value of the last reference that the walk read.
+	buf []byte
 }
 
 // hidden reports whether a range deletion of a memtable newer than the
@@ -201,7 +197,8 @@ func (w *walker) walkMerged(m *merge) error {
 }
 
 // emit calls fn with the key and the value of it, the item of the source i,
-// when it has a value and no newer range deletion hides it.
+// when it has a value and no newer range deletion hides it. The value of a
+// reference is read from its value file.
 func (w *walker) emit(i int, it base.Item) error {
 	switch it.Kind {
 	case base.KindValue:
@@ -209,11 +206,19 @@ func (w *walker) emit(i int, it base.Item) error {
 			return nil
 		}
 		return w.fn(it.Key, it.Value)
+	case base.KindValueRef:
+		if w.hidden(i, it.Key) {
+			return nil
+		}
+		var err error
+		if w.buf, err = w.e.readValue(w.state, it.Ref, w.buf[:0]); err != nil {
+			return err
+		}
+		return w.fn(it.Key, w.buf)
 	case base.KindDelete:
 		return nil
-	case base.KindValueRef:
 	}
-	return w.e.fs.Fail(errors.New("a walk met a value reference, and the storage engine reads no value file"))
+	return w.e.fs.Fail(fmt.Errorf("a walk met an item of the %v", it.Kind))
 }
 
 // merge is a heap of the sources of a walk that are at an item, by the key

@@ -35,6 +35,17 @@ func rewriteDone(s rewriteStats) {
 	}
 }
 
+// onValue, when it is not nil, gets the counts of each rewrite of a value
+// file that ends with no failure.
+var onValue func(valueStats)
+
+// valueDone gives the counts of a rewrite of a value file to onValue.
+func valueDone(s valueStats) {
+	if onValue != nil {
+		onValue(s)
+	}
+}
+
 // The deliberate defects of the tests. Each one breaks one rule, so that a
 // test shows that its check finds the break. Only the test-only build has
 // them.
@@ -82,4 +93,18 @@ var (
 	// walkIgnoresRanges makes a walk give the keys of an older source that
 	// a range deletion of a newer memtable holds.
 	walkIgnoresRanges bool
+	// mergeKeepsOlder makes a merge keep the item of the oldest source of a
+	// key, so that an older item comes above a newer one.
+	mergeKeepsOlder bool
+	// liveFromOldest makes the rewrite of a value file take the item of a
+	// key in the oldest place that holds it, in place of the first item.
+	liveFromOldest bool
+	// noRefCheck turns off the check of the value references after each
+	// step, so that a test sees what a read after the step finds.
+	noRefCheck bool
+	// noValueTimes makes the flush record no time on a value file whose
+	// keys its range deletions hold in part.
+	noValueTimes bool
+	// noValueRow takes the row 8 out of the order of the steps.
+	noValueRow bool
 )

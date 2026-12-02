@@ -10,24 +10,54 @@ import (
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/disk"
 )
 
-// Reader reads a value file.
+// File is the open file that a Reader reads. *disk.Reader is a File. A
+// failed ReadAt breaks the disk.FS of the Reader, and returns an error with
+// the mark of corrupted data.
+type File interface {
+	// ReadAt reads len(p) bytes from the offset off. Fewer bytes is a
+	// failure.
+	ReadAt(p []byte, off int64) error
+	// Size returns the size of the file.
+	Size() int64
+}
+
+var _ File = (*disk.Reader)(nil)
+
+// Reader reads a value file. Its methods are safe for concurrent use when
+// the ReadAt of its File is: a Reader does not change after the open.
 type Reader struct {
 	d     *disk.FS
-	f     *disk.Reader
+	f     File
+	name  string
 	props properties
 	table table
+	// closer is the file that Open opened, which Close closes, or nil.
+	closer *disk.Reader
 }
 
 // Open opens the value file at path, and checks its tail against
-// tailChecksum, its table, and its properties.
+// tailChecksum, its table, and its properties. Close closes the file.
 func Open(d *disk.FS, path string, tailChecksum uint32) (*Reader, error) {
 	f, err := d.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	r := &Reader{d: d, f: f}
-	if err := r.load(tailChecksum); err != nil {
+	r, err := OpenFile(d, f, path, tailChecksum)
+	if err != nil {
 		return nil, errors.Join(err, f.Close())
+	}
+	r.closer = f
+	return r, nil
+}
+
+// OpenFile reads the value file f, whose name for the errors is name, and
+// checks its tail against tailChecksum, its table, and its properties. The
+// caller keeps f open while it uses the Reader, and closes it: Close of the
+// Reader does nothing.
+func OpenFile(d *disk.FS, f File, name string, tailChecksum uint32) (*Reader, error) {
+	r := &Reader{d: d, f: f, name: name}
+	if err := r.load(tailChecksum); err != nil {
+		return nil, err
 	}
 	return r, nil
 }
@@ -35,7 +65,7 @@ func Open(d *disk.FS, path string, tailChecksum uint32) (*Reader, error) {
 func (r *Reader) load(tailChecksum uint32) error {
 	size := r.f.Size()
 	if size < TailSize {
-		return r.fail(corrupted("the value file %s has %d bytes, fewer than its tail of %d bytes", r.f.Name(), size, TailSize))
+		return r.fail(corrupted("the value file %s has %d bytes, fewer than its tail of %d bytes", r.name, size, TailSize))
 	}
 	var tb [TailSize]byte
 	if err := r.f.ReadAt(tb[:], size-TailSize); err != nil {
@@ -69,7 +99,7 @@ func (r *Reader) load(tailChecksum uint32) error {
 		return r.fail(err)
 	}
 	if r.table.end != t.tableOffset {
-		return r.fail(corrupted("the records of the value file %s end at %d, and its table starts at %d", r.f.Name(), r.table.end, t.tableOffset))
+		return r.fail(corrupted("the records of the value file %s end at %d, and its table starts at %d", r.name, r.table.end, t.tableOffset))
 	}
 	return nil
 }
@@ -134,7 +164,7 @@ func (r *Reader) All() iter.Seq[Entry] {
 // data, because a reference that a read follows names a present value.
 func (r *Reader) entryOf(ref base.ValueRef) (entry, error) {
 	if ref.File != r.props.id {
-		return entry{}, r.fail(corrupted("a reference to the value file %d is read from the value file %d at %s", ref.File, r.props.id, r.f.Name()))
+		return entry{}, r.fail(corrupted("a reference to the value file %d is read from the value file %d at %s", ref.File, r.props.id, r.name))
 	}
 	if uint64(ref.Ordinal) >= uint64(r.table.len()) {
 		return entry{}, r.fail(corrupted("a reference to the ordinal %d is read from the value file %d, which has %d ordinals", ref.Ordinal, r.props.id, r.table.len()))
@@ -219,5 +249,10 @@ func (r *Reader) readChunks(e entry, p []byte, from uint64) error {
 	return nil
 }
 
-// Close closes the file.
-func (r *Reader) Close() error { return r.f.Close() }
+// Close closes the file that Open opened. After OpenFile, it does nothing.
+func (r *Reader) Close() error {
+	if r.closer == nil {
+		return nil
+	}
+	return r.closer.Close()
+}

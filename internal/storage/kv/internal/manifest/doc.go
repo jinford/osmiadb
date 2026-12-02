@@ -84,8 +84,8 @@
 // area TempDir. The name of a manifest is its generation as 20 decimal
 // digits and ".manifest". A file that is not written to its end has a name
 // that ends with TempSuffix: the manifest of the generation g is written as
-// Name(g)+TempSuffix, and CreateTemp names a new data file or value file with
-// a number and TempSuffix.
+// Name(g)+TempSuffix, and CreateTemp and TempPath name a new data file or
+// value file with a number and TempSuffix.
 //
 // Open and Switch run the steps that keep one complete manifest on the disk
 // at each point of a crash, and their documentation lists the steps in their

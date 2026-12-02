@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
 	"github.com/osmiadb/osmia/internal/storage/kv/internal/manifest"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -426,20 +425,6 @@ func TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput(t *testing.T) {
 		t.Fatalf("the merge left %d data files of %d, want one file less: one new file for two inputs", len(after), len(before))
 	}
 	mustContain(t, e, map[string]string{"a": "0", "b": "0", "c": "2", "d": "2", "x": "1", "y": "1"})
-}
-
-func TestAMergeOfAValueReferenceBreaksTheEngine(t *testing.T) {
-	b := &breaks{}
-	e := mustOpen(t, options(vfs.NewMem(), mergeFixed(), b))
-	ref := base.Item{Key: []byte("k"), Kind: base.KindValueRef, Ref: base.ValueRef{File: 1, Size: 10}}
-	layout(t, e, levelSpecs{0: {{file(val("k", "0"))}, {file(ref)}}})
-	err := runStep(e, mergeLevel0)
-	if err == nil || !strings.Contains(err.Error(), "value reference") || errors.Is(err, diskerr.ErrDataCorrupted) || errors.Is(err, diskerr.ErrWriteFailed) {
-		t.Fatalf("the merge of a value reference = %v, want an error of a defect that names the value reference", err)
-	}
-	if b.count() != 1 || !errors.Is(e.fs.Err(), err) {
-		t.Fatalf("the owner heard of %d breaks, and the engine keeps %v", b.count(), e.fs.Err())
-	}
 }
 
 // TestCloseRunsTheMergeThatAFlushWaitsFor fills level 0, freezes a memtable

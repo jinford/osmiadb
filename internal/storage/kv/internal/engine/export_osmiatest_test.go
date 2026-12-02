@@ -93,3 +93,50 @@ func SetKeepDeletedSlices(on bool) { keepDeletedSlices = on }
 // SetWalkIgnoresRanges turns on or off the deliberate defect that makes a
 // walk give the keys that a range deletion of a newer memtable holds.
 func SetWalkIgnoresRanges(on bool) { walkIgnoresRanges = on }
+
+// ValueCounts are the counts of one rewrite of a value file.
+type ValueCounts struct {
+	// Row is the row of the order of the steps that chose the rewrite, and
+	// Outcome what it did: "removed", "kept", "dissolved", or "copied".
+	Row     int
+	Outcome string
+	// Checked and Live are the numbers of the values that it checked and
+	// that were live, and LiveBytes the bytes of the live ones.
+	Checked, Live int
+	LiveBytes     uint64
+	Read, Written uint64
+}
+
+// SetOnValue sets the function that gets the counts of each rewrite of a
+// value file, or none when fn is nil.
+func SetOnValue(fn func(ValueCounts)) {
+	if fn == nil {
+		onValue = nil
+		return
+	}
+	onValue = func(s valueStats) {
+		fn(ValueCounts{
+			Row: s.row, Outcome: s.outcome.String(),
+			Checked: s.checked, Live: s.live, LiveBytes: s.liveBytes,
+			Read: s.read, Written: s.written,
+		})
+	}
+}
+
+// SetOnSplit sets the function that gets the number of the new value files
+// of each merge and push-down, or none when fn is nil.
+func SetOnSplit(fn func(newValueFiles int)) {
+	if fn == nil {
+		onStep = nil
+		return
+	}
+	onStep = func(s mergeStats) { fn(s.newValueFiles) }
+}
+
+// SetMergeKeepsOlder turns on or off the deliberate defect that makes a
+// merge keep the item of the oldest source of a key.
+func SetMergeKeepsOlder(on bool) { mergeKeepsOlder = on }
+
+// SetNoReadCheck turns on or off the check of the reads after each step that
+// is not a flush.
+func SetNoReadCheck(on bool) { noReadCheck = on }

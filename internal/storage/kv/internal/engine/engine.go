@@ -164,7 +164,7 @@ func Open(o Options) (*Engine, error) {
 	e.dir = dir
 	e.files = cache.NewFiles(e.fs, o.Dir, int(o.Fixed.OpenFilesMax))
 	e.blocks = cache.New(o.Fixed.BlockCacheSize)
-	e.tables = tables{m: map[base.FileName]*table{}}
+	e.tables = tables{m: map[base.FileName]*table{}, v: map[base.FileName]*valueTable{}}
 	dir.SetOnRemove(e.leaving)
 	e.state = dir.Current()
 	if rec, ok := e.state.Applied(); ok {
@@ -186,8 +186,8 @@ func (e *Engine) brokenBy(err error) {
 	}
 }
 
-// leaving forgets the data file of the name, which leaves the disk, and
-// closes it. The manifest calls it with its lock held.
+// leaving forgets the data file or the value file of the name, which leaves
+// the disk, and closes it. The manifest calls it with its lock held.
 func (e *Engine) leaving(name base.FileName) error {
 	e.tables.forget(name)
 	return e.files.Evict(name)
@@ -403,7 +403,8 @@ func (e *Engine) DurableApplied() ([]byte, error) {
 
 // Step runs the next step, and reports whether there was one: the flush of
 // the frozen memtable, the rewrite of a data file, the push-down from a
-// level, or the merge of level 0, in the order of the steps. It reads the
+// level, the merge of level 0, or the rewrite of a value file, in the order
+// of the steps. It reads the
 // clock to choose the step. A failure breaks the engine, and Step returns
 // the first error.
 func (e *Engine) Step() (bool, error) {
@@ -436,9 +437,14 @@ func (e *Engine) step() (bool, error) {
 		err = e.merge(cur, st)
 	case stepRewrite:
 		err = e.rewrite(cur, st)
+	case stepRewriteValue:
+		err = e.rewriteValue(cur, st)
 	}
 	if err == nil {
 		err = e.checkRuns(st.kind != stepFlush)
+	}
+	if err == nil {
+		err = e.checkRefs()
 	}
 	return true, err
 }
