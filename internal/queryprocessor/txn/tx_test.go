@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -12,8 +13,10 @@ import (
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/leakcheck"
 	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
@@ -84,59 +87,82 @@ func wantReason(t *testing.T, what string, err error, want reasons.Error) {
 	}
 }
 
+// request returns the account of a request of a client with no tenant,
+// which the end of the test cancels.
+func request(t *testing.T) *account.Request {
+	return account.NewRequest(t.Context(), keyspace.NoTenant(), account.User)
+}
+
+// recount fails the test when the account of tx counts other sizes than the
+// content of its writes and of its record of the reads.
+func recount(t *testing.T, what string, tx *Tx) {
+	t.Helper()
+	if err := tx.Recount(); err != nil {
+		t.Errorf("after %s: %v", what, err)
+	}
+}
+
 // TestTheSizesOfTheWritesAndTheReadsHaveLimits fills the writes and the
 // record of the reads of transactions up to their limits. A transaction at
 // a limit goes on. One byte more fails with TX_TOO_LARGE, also at each later
-// read. A write counts its key and its value, a write again at a key counts
-// only its last value, and a delete counts its key.
+// read, and the transaction does not keep the write or the read that failed.
+// A write counts its key and its value, a write again at a key counts only
+// its last value, and a delete counts its key.
 func TestTheSizesOfTheWritesAndTheReadsHaveLimits(t *testing.T) {
 	probe := catalog.NameKey(catalog.PublicID, "probe")
 
-	b := newBuffer()
-	b.put([]byte("key"), []byte("value"))
-	b.put([]byte("key"), []byte("v"))
-	b.del([]byte("gone"))
-	if b.size != len("key")+len("v")+len("gone") {
-		t.Errorf("the size of the writes is %d, want %d", b.size, len("key")+len("v")+len("gone"))
+	tx := New(newSnapshot(1), &counter{}, request(t))
+	tx.Put([]byte("key"), []byte("value"))
+	tx.Put([]byte("key"), []byte("v"))
+	tx.Delete([]byte("gone"))
+	if got, want := tx.acct.Writes(), int64(len("key")+len("v")+len("gone")); got != want {
+		t.Errorf("the size of the writes is %d, want %d", got, want)
 	}
+	recount(t, "writes again at a key", tx)
 
 	key := catalog.NameKey(catalog.PublicID, "big")
 	for _, over := range []int{0, 1} {
-		tx := New(newSnapshot(1), &counter{})
-		tx.Put(key, make([]byte, maxWriteBytes-len(key)+over))
+		tx := New(newSnapshot(1), &counter{}, request(t))
+		tx.Put(key, make([]byte, account.WritesMax-len(key)+over))
+		recount(t, fmt.Sprintf("writes of %d bytes", account.WritesMax+over), tx)
 		_, _, err := tx.Get(probe)
 		if over == 0 && (err != nil || tx.Failed() != nil) {
-			t.Errorf("a read after writes of %d bytes = %v, want nil", maxWriteBytes, err)
+			t.Errorf("a read after writes of %d bytes = %v, want nil", account.WritesMax, err)
 		}
 		if over == 1 {
 			wantReason(t, "a read after writes of one byte over the limit", err, reasons.TxTooLarge)
 			_, _, err = tx.Lookup(probe)
 			wantReason(t, "a second read after writes of one byte over the limit", err, reasons.TxTooLarge)
 		}
+		if over == 1 && (tx.Wrote(key) || tx.acct.Writes() != 0) {
+			t.Errorf("the transaction keeps the write over the limit, and counts %d bytes of writes, want neither", tx.acct.Writes())
+		}
 		tx.Delete(key)
+		recount(t, "a delete of the key", tx)
 		if over == 1 {
-			wantReason(t, "the failure after a delete brings the writes under the limit", tx.Failed(), reasons.TxTooLarge)
+			wantReason(t, "the failure after a delete", tx.Failed(), reasons.TxTooLarge)
 		}
 	}
 
 	for _, over := range []int{0, 1} {
-		tx := New(newSnapshot(1), &counter{})
+		tx := New(newSnapshot(1), &counter{}, request(t))
 		// One range, and then reads of one key up to the limit. A second
 		// read of a key counts again.
 		lower, upper := catalog.NamePrefix(catalog.PublicID), catalog.NamePrefix(catalog.PublicID+1)
 		err := tx.Scan(lower, upper, func(_, _ []byte) error { return nil })
 		size := len(lower) + len(upper)
 		empty := len(catalog.NameKey(catalog.PublicID, ""))
-		for err == nil && size < maxReadBytes+over {
-			k := catalog.NameKey(catalog.PublicID, strings.Repeat("a", min(1000, maxReadBytes+over-size-empty)))
+		for err == nil && size < account.ReadRecordMax+over {
+			k := catalog.NameKey(catalog.PublicID, strings.Repeat("a", min(1000, account.ReadRecordMax+over-size-empty)))
 			_, _, err = tx.Get(k)
 			size += len(k)
 		}
-		if size != maxReadBytes+over {
-			t.Fatalf("the reads add up to %d bytes, want %d", size, maxReadBytes+over)
+		if size != account.ReadRecordMax+over {
+			t.Fatalf("the reads add up to %d bytes, want %d", size, account.ReadRecordMax+over)
 		}
-		if over == 0 && (err != nil || tx.reads.size != maxReadBytes) {
-			t.Errorf("reads of %d bytes = %v, with the record of %d bytes, want nil", maxReadBytes, err, tx.reads.size)
+		recount(t, fmt.Sprintf("reads of %d bytes", size), tx)
+		if over == 0 && (err != nil || tx.acct.ReadRecord() != account.ReadRecordMax) {
+			t.Errorf("reads of %d bytes = %v, with the record of %d bytes, want nil", account.ReadRecordMax, err, tx.acct.ReadRecord())
 		}
 		if over == 1 {
 			wantReason(t, "reads of one byte over the limit", err, reasons.TxTooLarge)
@@ -146,45 +172,80 @@ func TestTheSizesOfTheWritesAndTheReadsHaveLimits(t *testing.T) {
 	}
 }
 
-// A scan of a transaction checks the limit of its snapshot again after
-// each scanCheckKeys keys. The snapshot passes the limit during the scan, so
-// the scan stops at the next check, and the later reads fail too. A scan
-// whose snapshot stays within the limit reads every key.
-func TestAScanStopsWhenItsTransactionPassesTheLimit(t *testing.T) {
-	const keys = 3 * scanCheckKeys
+// The account of a transaction ends it when its snapshot passed the limit:
+// at the next check of a statement, and at once for a scan, a read, and the
+// check after a statement. Before the limit, they go on.
+func TestATransactionStopsWhenItsSnapshotPassesTheLimit(t *testing.T) {
 	expired := dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
-	for _, c := range []struct {
-		name   string
-		passes bool
-		// want is the number of the keys that the scan passes.
-		want int
-	}{
-		{"within the limit", false, keys},
-		{"past the limit", true, scanCheckKeys},
-	} {
-		s := newSnapshot(1)
-		for i := range keys {
-			s.values[fmt.Sprintf("k%05d", i)] = []byte("v")
-		}
-		tx := New(s, &counter{})
-		passed := 0
-		err := tx.Scan([]byte("k"), []byte("l"), func(_, _ []byte) error {
-			if passed++; passed == 10 && c.passes {
-				s.expired = expired
-			}
-			return nil
-		})
-		if passed != c.want {
-			t.Errorf("a scan %s passed %d keys, want %d", c.name, passed, c.want)
-		}
-		if c.passes {
-			wantReason(t, "the scan past the limit", err, reasons.SnapshotExpired)
-			_, _, err := tx.Get([]byte("k00000"))
-			wantReason(t, "a Get after the scan past the limit", err, reasons.SnapshotExpired)
-		} else if err != nil {
-			t.Errorf("the scan %s = %v, want nil", c.name, err)
+	s := newSnapshot(1, "k1", "v")
+	tx := New(s, &counter{}, request(t))
+	if err := tx.Scan([]byte("k"), []byte("l"), func(_, _ []byte) error { return nil }); err != nil || tx.Failed() != nil {
+		t.Fatalf("a scan within the limit = %v, and the check after it = %v, want nil", err, tx.Failed())
+	}
+	s.expired = expired
+	if _, _, err := tx.Get([]byte("k1")); err != nil {
+		t.Errorf("a Get before the next check = %v, want the value", err)
+	}
+	wantReason(t, "the check after the statement", tx.Failed(), reasons.SnapshotExpired)
+	_, _, err := tx.Get([]byte("k1"))
+	wantReason(t, "a Get after the check", err, reasons.SnapshotExpired)
+	err = tx.Scan([]byte("k"), []byte("l"), func(_, _ []byte) error { return nil })
+	wantReason(t, "a scan after the check", err, reasons.SnapshotExpired)
+}
+
+// The account of a transaction counts the content of its writes and of its
+// record of the reads after each operation, in a long run of operations of
+// each kind in a seeded order. A put over the limit of the writes fails the
+// transaction, which keeps neither that put nor any later growth, and still
+// counts the deletes that shrink its writes.
+func TestTheAccountCountsTheContentOfTheWritesAndTheReads(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	key := func() []byte { return fmt.Appendf(nil, "k%02d", rng.IntN(40)) }
+	s := newSnapshot(1)
+	for i := range 40 {
+		if i%3 == 0 {
+			s.values[fmt.Sprintf("k%02d", i)] = []byte("snapshot")
 		}
 	}
+	tx := New(s, &counter{}, request(t))
+	// A large value takes the writes close to their limit, so that later
+	// puts reach it.
+	big := []byte("big")
+	tx.Put(big, make([]byte, account.WritesMax-len(big)-200))
+	recount(t, "the large put", tx)
+	for i := range 2000 {
+		var what string
+		switch op := rng.IntN(5); op {
+		case 0:
+			k, v := key(), make([]byte, rng.IntN(30))
+			tx.Put(k, v)
+			what = fmt.Sprintf("Put(%q) of %d bytes", k, len(v))
+		case 1:
+			k := key()
+			tx.Delete(k)
+			what = fmt.Sprintf("Delete(%q)", k)
+		case 2:
+			lower, upper := key(), key()
+			if string(lower) >= string(upper) {
+				continue
+			}
+			tx.DeleteRange(lower, upper)
+			what = fmt.Sprintf("DeleteRange(%q, %q)", lower, upper)
+		case 3:
+			k := key()
+			_, _, _ = tx.Get(k)
+			what = fmt.Sprintf("Get(%q)", k)
+		case 4:
+			lower := key()
+			_ = tx.Scan(lower, nil, func(_, _ []byte) error { return nil })
+			what = fmt.Sprintf("Scan(%q)", lower)
+		}
+		recount(t, fmt.Sprintf("operation %d, %s", i, what), tx)
+		if tx.acct.Writes() > account.WritesMax || tx.acct.ReadRecord() > account.ReadRecordMax {
+			t.Fatalf("after operation %d, %s, the account counts %d bytes of writes and %d bytes of reads, over a limit", i, what, tx.acct.Writes(), tx.acct.ReadRecord())
+		}
+	}
+	wantReason(t, "the transaction after the puts over the limit", tx.Failed(), reasons.TxTooLarge)
 }
 
 // keyIs is a precondition that holds when the state has the value want at
@@ -241,7 +302,7 @@ func TestTheRequestHoldsTheReadsTheWritesAndTheMarks(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSnapshot(7, string(checked), "yes")
 			s.catalog = catalog.NewVersions().Take(5)
-			tx := New(s, &counter{highest: 40})
+			tx := New(s, &counter{highest: 40}, request(t))
 			if _, _, err := tx.Get(read); err != nil {
 				t.Fatal(err)
 			}

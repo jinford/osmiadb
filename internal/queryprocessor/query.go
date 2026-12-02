@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
@@ -32,22 +33,23 @@ func (p *Processor) Query(ctx context.Context, sql string, params []types.Value,
 		return err
 	}
 	defer p.end(kindQuery)
-	return p.query(ctx, parsed, params, out)
+	return p.query(ctx, newRequest(ctx), parsed, params, out)
 }
 
-// query runs the parsed query with the values params of its parameters on
-// the state at the LSN that the Journal committed, and passes its result to
-// out.
-func (r *reader) query(ctx context.Context, parsed *syntax.Parsed, params []types.Value, out exec.Rows) error {
+// query runs the parsed query of the request req with the values params of
+// its parameters on the state at the LSN that the Journal committed, and
+// passes its result to out.
+func (r *reader) query(ctx context.Context, req *account.Request, parsed *syntax.Parsed, params []types.Value, out exec.Rows) error {
 	s, err := r.snapshot(ctx, r.journal.CommittedLSN(), false)
 	if err != nil {
 		return err
 	}
 	q := &queryRead{snapshot: s, view: s.View}
+	q.acct = req.Transaction(func() error { return r.snapshots.check(s.entry, holderQuery) })
 	r.snapshots.watch(s.entry, q.expire)
 	p, err := prepare(q, parsed, params)
 	if err == nil {
-		err = exec.Stream(ctx, q, p, params, out)
+		err = exec.Stream(q, q.acct.Statement(), p, params, out)
 	}
 	if werr := q.wrote(); err == nil {
 		err = werr
@@ -80,6 +82,9 @@ type queryRead struct {
 	// snapshot is the snapshot of the query. Its view is in view while it
 	// is open.
 	snapshot *snapshot
+	// acct is the account of the read of the query. Only the goroutine of
+	// the query uses it.
+	acct *account.Transaction
 
 	// mu guards the fields below. A read holds it while it reads the view.
 	mu sync.Mutex
@@ -97,16 +102,17 @@ type queryRead struct {
 
 var _ exec.Txn = (*queryRead)(nil)
 
-// read calls fn with the view, while the query has not held its snapshot
-// past the limit. When it has, read closes the view, and fails with
-// SNAPSHOT_EXPIRED.
+// read calls fn with the view, after its account checked that the query
+// was not canceled, and has not held its snapshot past the limit. When the
+// check fails, read closes the view, and fails with the error of the check,
+// such as SNAPSHOT_EXPIRED.
 func (q *queryRead) read(fn func(v View) error) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.view == nil {
 		return q.err
 	}
-	if err := q.snapshot.snapshots.check(q.snapshot.entry, holderQuery); err != nil {
+	if err := q.acct.Check(); err != nil {
 		q.closeView(err)
 		return err
 	}

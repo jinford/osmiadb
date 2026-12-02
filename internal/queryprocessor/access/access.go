@@ -21,6 +21,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -177,13 +178,17 @@ func writes(c Change) (removed [][]byte, put *Row, free bool) {
 // such as "VALUES".
 //
 // A statement that checks each row before the next passes one change at a
-// time. When Apply fails, tx can hold a part of the writes, and the
-// transaction must not commit.
-func Apply(tx Txn, t Table, of string, changes ...Change) error {
+// time. Apply passes each write through acct, the account of the statement,
+// and stops at the first failure of the account. When Apply fails, tx can
+// hold a part of the writes, and the transaction must not commit.
+func Apply(tx Txn, acct *account.Statement, t Table, of string, changes ...Change) error {
 	for _, c := range changes {
 		removed, _, _ := writes(c)
 		for _, key := range removed {
 			tx.Delete(key)
+			if err := acct.Pass(len(key)); err != nil {
+				return err
+			}
 		}
 	}
 	for _, c := range changes {
@@ -201,6 +206,9 @@ func Apply(tx Txn, t Table, of string, changes ...Change) error {
 			}
 		}
 		tx.Put(put.key, put.value)
+		if err := acct.Pass(len(put.key) + len(put.value)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

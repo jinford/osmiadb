@@ -42,7 +42,7 @@ func (c *setClock) advance(d time.Duration) func() {
 
 // fill creates the table t with the columns id and s, and inserts the rows
 // with the ids from 1 up to n, each with the string of its id.
-func fill(t *testing.T, l *Processor, n int) {
+func fill(t testing.TB, l *Processor, n int) {
 	t.Helper()
 	batch(t, l, step("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
 	var sql strings.Builder

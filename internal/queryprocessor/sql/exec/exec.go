@@ -9,16 +9,22 @@
 // decides the conflicts of the transaction: the keys and the ranges that it
 // reads. The executor reads no name and builds no key: the plan holds the
 // tables, and access builds the keys.
+//
+// A statement counts the rows that it holds in the account of the
+// statement, and passes each turn of a loop that runs once for each row or
+// key through it. The account refuses the rows over the limit of the
+// working memory, and stops the loops when the request was canceled, or the
+// transaction held its snapshot past its limit.
 package exec
 
 import (
-	"context"
 	"fmt"
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
@@ -120,17 +126,18 @@ func notSendable(kind syntax.StatementKind, e Entry) error {
 
 // run is one statement as it runs.
 type run struct {
-	ctx    context.Context
 	tx     Txn
+	acct   *account.Statement
 	params []types.Value
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,
-// and returns its result. params has a value of the kind that bind took for
+// with the account acct of the statement, and returns its result. params
+// has a value of the kind that bind took for
 // each parameter. When Execute fails, tx can hold a part of the writes of
 // the statement, and the transaction must not commit.
-func Execute(ctx context.Context, tx Txn, p plan.Plan, params []types.Value) (Result, error) {
-	r := &run{ctx: ctx, tx: tx, params: params}
+func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value) (Result, error) {
+	r := &run{tx: tx, acct: acct, params: params}
 	switch p := p.(type) {
 	case *plan.Select:
 		res := collected{rows: [][]types.Value{}}
@@ -162,12 +169,12 @@ func Execute(ctx context.Context, tx Txn, p plan.Plan, params []types.Value) (Re
 // row as soon as it has it, so out can make the statement wait, and the
 // statement reads no more meanwhile. When Stream fails after it passed rows,
 // those rows are the first rows of the result.
-func Stream(ctx context.Context, tx Txn, p plan.Plan, params []types.Value, out Rows) error {
+func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, out Rows) error {
 	if s, ok := p.(*plan.Select); ok {
-		_, err := (&run{ctx: ctx, tx: tx, params: params}).selectRows(s, out)
+		_, err := (&run{tx: tx, acct: acct, params: params}).selectRows(s, out)
 		return err
 	}
-	res, err := Execute(ctx, tx, p, params)
+	res, err := Execute(tx, acct, p, params)
 	if err != nil {
 		return err
 	}

@@ -63,18 +63,18 @@ func TestTheCatalogIsDecodedOnceForEachVersion(t *testing.T) {
 	}
 
 	first := snapshotAt()
-	tx := New(first, &counter{highest: 30})
+	tx := New(first, &counter{highest: 30}, request(t))
 	tx.Put([]byte("\x7frow"), []byte("v"))
 	if id := tableIn(t, tx.Catalog(), "t"); id != 20 || first.gets != 2 {
 		t.Fatalf("the first use of t gives the table %d after %d reads, want 20 after 2", id, first.gets)
 	}
 
 	second := snapshotAt()
-	if id := tableIn(t, New(second, &counter{}).Catalog(), "t"); id != 20 || second.gets != 0 {
+	if id := tableIn(t, New(second, &counter{}, request(t)).Catalog(), "t"); id != 20 || second.gets != 0 {
 		t.Errorf("a use of t on a second snapshot of the version gives the table %d after %d reads, want 20 after none", id, second.gets)
 	}
 
-	own := New(snapshotAt(), &counter{})
+	own := New(snapshotAt(), &counter{}, request(t))
 	kv := catalogOf(t, "u", 31)
 	for i := 0; i < len(kv); i += 2 {
 		own.Put([]byte(kv[i]), []byte(kv[i+1]))
@@ -85,7 +85,7 @@ func TestTheCatalogIsDecodedOnceForEachVersion(t *testing.T) {
 	if id := tableIn(t, own.Catalog(), "t"); id != 20 {
 		t.Errorf("the transaction that created u finds t as the table %d, want 20", id)
 	}
-	if id := tableIn(t, New(snapshotAt(), &counter{}).Catalog(), "u"); id != 0 {
+	if id := tableIn(t, New(snapshotAt(), &counter{}, request(t)).Catalog(), "u"); id != 0 {
 		t.Errorf("a transaction on the version finds the table %d that another transaction created, want none", id)
 	}
 }
@@ -119,7 +119,7 @@ func TestARequestChangesTheCatalogWhenItWritesAKeyOfTheCatalog(t *testing.T) {
 		}, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			tx := New(newSnapshot(3), &counter{})
+			tx := New(newSnapshot(3), &counter{}, request(t))
 			c.write(tx)
 			req, failure, err := tx.Request()
 			if err != nil || failure != nil {

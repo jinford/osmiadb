@@ -46,28 +46,28 @@ var errStop = errors.New("stop the scan")
 
 // scan reads the rows of the range of s through Scan, and calls fn with each
 // row for which where holds, and its size. fn returns false to stop the
-// scan. The scan does not read a range that holds no row.
+// scan. The scan passes each row through the account of the statement, also
+// when where does not hold. It does not read a range that holds no row.
 func (r *run) scan(s *plan.Scan, where *bind.Expr, fn func(row access.Row, size int) (bool, error)) error {
 	rng, ok, err := values(s.Range, r.params)
 	if err != nil || !ok {
 		return err
 	}
 	err = access.Scan(r.tx, s.Table.Table, rng, func(row access.Row, size int) error {
-		if err := r.ctx.Err(); err != nil {
-			return err
-		}
 		ok, err := r.holds(where, row.Values)
-		if err != nil || !ok {
-			return err
-		}
-		more, err := fn(row, size)
 		if err != nil {
 			return err
 		}
-		if !more {
-			return errStop
+		if ok {
+			more, err := fn(row, size)
+			if err != nil {
+				return err
+			}
+			if !more {
+				return errStop
+			}
 		}
-		return nil
+		return r.acct.Pass(size)
 	})
 	if errors.Is(err, errStop) {
 		return nil

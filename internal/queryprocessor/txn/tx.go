@@ -11,10 +11,18 @@
 // requires. At its commit, it turns all of these into a commit request: the
 // ranges that it read, the ranges that it wrote, its mutations, and the marks
 // of the values that the commit order fixes.
+//
+// The account of a transaction counts its writes and the record of its
+// reads. The buffer of the writes and the record of the reads hold no count
+// of their own. When the account refuses a write or a read, the transaction
+// fails, and each later read returns the failure.
 package txn
 
 import (
+	"fmt"
+
 	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
@@ -47,7 +55,12 @@ type ObjectIDs interface {
 // it. Each statement of the transaction reads and writes through it. A Tx is
 // not safe for concurrent use.
 type Tx struct {
-	snapshot      Snapshot
+	snapshot Snapshot
+	// acct is the account of the transaction. It keeps the first failure
+	// of the transaction: a write or a read over its limit, the end of the
+	// snapshot, or the cancellation of the request. After it, each read
+	// returns it, so the statement that runs stops.
+	acct          *account.Transaction
 	writes        buffer
 	reads         readSet
 	preconditions []Required
@@ -63,26 +76,28 @@ type Tx struct {
 	wroteCatalog bool
 	// step is the index of the statement that runs, in its batch.
 	step int
-	// err is the first failure of the record of the reads or of the
-	// writes, such as TX_TOO_LARGE, or SNAPSHOT_EXPIRED. After it, each read
-	// returns it, so the statement that runs stops.
-	err error
 	// closed is true after Close.
 	closed bool
 }
 
-// New returns the transaction that reads s, and takes the IDs of its new
-// objects from ids. The caller closes it.
-func New(s Snapshot, ids ObjectIDs) *Tx {
-	return &Tx{snapshot: s, writes: newBuffer(), ids: ids}
+// New returns the transaction of the request req that reads s, and takes
+// the IDs of its new objects from ids. Its account ends it when it holds s
+// past the limit that s.Check checks. The caller closes it.
+func New(s Snapshot, ids ObjectIDs, req *account.Request) *Tx {
+	acct := req.Transaction(s.Check)
+	return &Tx{snapshot: s, acct: acct, writes: newBuffer(acct), reads: readSet{acct: acct}, ids: ids}
 }
 
 // Snapshot returns the snapshot that t reads.
 func (t *Tx) Snapshot() Snapshot { return t.snapshot }
 
-// Statement makes step the index of the statement that runs, in its batch.
-// The reads and the preconditions of the statement keep it.
-func (t *Tx) Statement(step int) { t.step = step }
+// Statement makes step the index of the statement that runs, in its batch,
+// and returns the account of the statement. The reads and the preconditions
+// of the statement keep step.
+func (t *Tx) Statement(step int) *account.Statement {
+	t.step = step
+	return t.acct.Statement()
+}
 
 // Reads returns the reads of t that decide its conflicts, in the order of
 // the reads. The caller does not change them.
@@ -102,41 +117,15 @@ func (t *Tx) WroteNothing() bool { return t.writes.empty() }
 // order of the statements that added them.
 func (t *Tx) Preconditions() []Required { return t.preconditions }
 
-// Failed returns the first failure of the record of the reads or of the
-// writes of t, or nil. When t did not fail before, Failed checks that t has
-// not held its snapshot past the limit, and fails t with SNAPSHOT_EXPIRED
-// when it has.
-func (t *Tx) Failed() error {
-	if t.err == nil {
-		t.err = t.snapshot.Check()
-	}
-	return t.err
-}
-
-// fail keeps err as the failure of t, unless t failed before, and returns
-// the failure of t.
-func (t *Tx) fail(err error) error {
-	if t.err == nil {
-		t.err = err
-	}
-	return t.err
-}
-
-// checkWrites makes t fail with TX_TOO_LARGE when its writes are over
-// their limit. A later read returns the failure.
-func (t *Tx) checkWrites() {
-	if t.err == nil {
-		t.err = t.writes.tooLarge()
-	}
-}
+// Failed returns the first failure of t, or nil. When t did not fail
+// before, Failed checks through the account that the request was not
+// canceled, and that t has not held its snapshot past the limit.
+func (t *Tx) Failed() error { return t.acct.Check() }
 
 // Get returns the value at key, and records the read of key.
 func (t *Tx) Get(key []byte) ([]byte, bool, error) {
-	if t.err != nil {
-		return nil, false, t.err
-	}
 	if err := t.reads.key(t.step, key); err != nil {
-		return nil, false, t.fail(err)
+		return nil, false, err
 	}
 	return t.Lookup(key)
 }
@@ -144,8 +133,8 @@ func (t *Tx) Get(key []byte) ([]byte, bool, error) {
 // Lookup returns the value at key: the last write of t at key, or the value
 // at the snapshot when t did not delete a range that holds key.
 func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
-	if t.err != nil {
-		return nil, false, t.err
+	if err := t.acct.Err(); err != nil {
+		return nil, false, err
 	}
 	if w, ok := t.writes.get(key); ok {
 		return w.value, !w.deleted, nil
@@ -156,31 +145,16 @@ func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
 	return t.snapshot.Get(key)
 }
 
-// scanCheckKeys is the number of the keys after which a scan checks again
-// that its transaction has not held its snapshot past the limit.
-const scanCheckKeys = 1024
-
 // Scan calls fn with each key from lower up to upper and its value, as t
-// reads them, and records the read of the range. It stops when t fails, such
-// as when fn writes over the limit of the writes, or when t held its
-// snapshot past the limit.
+// reads them, and records the read of the range. It fails at once when t
+// failed before, or held its snapshot past the limit. The statement passes
+// each key through its account, which stops the scan when t fails.
 func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	if err := t.Failed(); err != nil {
 		return err
 	}
 	if err := t.reads.span(t.step, lower, upper); err != nil {
-		return t.fail(err)
-	}
-	call := fn
-	keys := 0
-	fn = func(key, value []byte) error {
-		if err := call(key, value); err != nil {
-			return err
-		}
-		if keys++; keys%scanCheckKeys == 0 {
-			return t.Failed()
-		}
-		return t.err
+		return err
 	}
 	// pending holds the keys of the range that t wrote, which the scan has
 	// not passed yet.
@@ -221,20 +195,21 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	return written(nil)
 }
 
-// Put writes value at key. When the writes of t grow over their limit, t
-// fails with TX_TOO_LARGE.
+// Put writes value at key. When the writes of t would grow over their
+// limit, t fails with TX_TOO_LARGE, and does not write. The account keeps
+// the failure, and the next read returns it.
 func (t *Tx) Put(key, value []byte) {
-	t.writes.put(key, value)
-	t.wrote(logentry.TablePut{Key: key})
-	t.checkWrites()
+	if t.writes.put(key, value) == nil {
+		t.wrote(logentry.TablePut{Key: key})
+	}
 }
 
-// Delete removes key. When the writes of t grow over their limit, t fails
-// with TX_TOO_LARGE.
+// Delete removes key. When the writes of t would grow over their limit, t
+// fails as for Put.
 func (t *Tx) Delete(key []byte) {
-	t.writes.del(key)
-	t.wrote(logentry.TableDelete{Key: key})
-	t.checkWrites()
+	if t.writes.del(key) == nil {
+		t.wrote(logentry.TableDelete{Key: key})
+	}
 }
 
 // wrote records that t wrote m, so that the statements of t read the
@@ -267,15 +242,15 @@ type txCatalog struct {
 }
 
 func (c txCatalog) Name(ns catalog.ObjectID, name string) (catalog.NameTarget, bool, error) {
-	if c.t.err != nil {
-		return catalog.NameTarget{}, false, c.t.err
+	if err := c.t.acct.Err(); err != nil {
+		return catalog.NameTarget{}, false, err
 	}
 	return c.c.Name(ns, name)
 }
 
 func (c txCatalog) Descriptor(id catalog.ObjectID) (catalog.Descriptor, bool, error) {
-	if c.t.err != nil {
-		return nil, false, c.t.err
+	if err := c.t.acct.Err(); err != nil {
+		return nil, false, err
 	}
 	return c.c.Descriptor(id)
 }
@@ -340,4 +315,22 @@ func (t *Tx) Close() error {
 	}
 	t.closed = true
 	return t.snapshot.Close()
+}
+
+// Recount counts the writes and the record of the reads of t again from
+// their content, with the rules of the account, and fails when the account
+// of t counts other sizes. Only tests call it: after the operations of a
+// transaction, it finds a change of the content that the account missed.
+func (t *Tx) Recount() error {
+	var writes, reads int64
+	for k, w := range t.writes.writes {
+		writes += account.WriteSize([]byte(k), w.value)
+	}
+	for _, r := range t.reads.reads {
+		reads += r.size()
+	}
+	if writes != t.acct.Writes() || reads != t.acct.ReadRecord() {
+		return fmt.Errorf("the account counts %d bytes of writes and %d bytes of the record of the reads, and the content has %d and %d bytes", t.acct.Writes(), t.acct.ReadRecord(), writes, reads)
+	}
+	return nil
 }
