@@ -140,13 +140,13 @@ func urgentRow(in *stepInput) (step, bool) {
 	return rewriteDue(in, in.fixed.RewriteUrgentAge)
 }
 
-// slicesRow is the row 3: the state has more than SlicesMax slices. The
+// slicesRow is the row 3: the state has more than ExtraSlicesMax slices. The
 // rewrite is of the data file with the most slices. A rewrite of a data file
 // with one slice makes no fewer slices, so the row holds only when a data
 // file has more than one.
 func slicesRow(in *stepInput) (step, bool) {
 	c := in.counts()
-	if c.total <= in.fixed.SlicesMax || c.most <= 1 {
+	if c.total <= in.fixed.ExtraSlicesMax || c.most <= 1 {
 		return step{}, false
 	}
 	return step{kind: stepRewrite, file: c.file}, true

@@ -23,7 +23,7 @@ type Fixed struct {
 	Level0MergeRuns           int64
 	OverlapMax                int64
 	DataFileSlicesMax         int64
-	SlicesMax                 int64
+	ExtraSlicesMax            int64
 	LargeValueThreshold       int64
 	ValueSplitMin             int64
 	ValueFileSizeTarget       int64
@@ -72,7 +72,7 @@ func LoadFixed(memoryLimit int64) Fixed {
 		Level0MergeRuns:           storagefixed.Level0MergeRuns,
 		OverlapMax:                small(storagefixed.OverlapMax, 160<<10),
 		DataFileSlicesMax:         storagefixed.DataFileSlicesMax,
-		SlicesMax:                 small(storagefixed.SlicesMax, 64),
+		ExtraSlicesMax:            small(storagefixed.ExtraSlicesMax, 64),
 		LargeValueThreshold:       small(storagefixed.LargeValueThreshold, 256),
 		ValueSplitMin:             small(storagefixed.ValueSplitMin, 8<<10),
 		ValueFileSizeTarget:       small(storagefixed.ValueFileSizeTarget, 64<<10),

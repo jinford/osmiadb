@@ -68,8 +68,8 @@ values {
   unit: UNIT_COUNT
 }
 values {
-  name: "slices_max"
-  description: "The most slices in total"
+  name: "extra_slices_max"
+  description: "The most slices beyond one slice per data file"
   amount: 100000
   unit: UNIT_COUNT
 }
