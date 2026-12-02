@@ -449,11 +449,14 @@ func planWrite(s Seed, variant int) []Life {
 	}
 	switch target := r.IntN(4); {
 	case target == 2:
-		// The first flush of the Table / State layer creates a file and
-		// writes to it, and syncs it.
-		f.File = ".sst"
+		// The open of the empty Table / State layer writes its first
+		// manifest: a create, a write, and a rename, and one sync. The
+		// first flush of the layer writes the next manifest in the same
+		// way. The failed operation is on the manifest of the first flush:
+		// its create or its write, or its sync.
+		f.File, f.After = ".manifest", 1
 		if f.Op == DiskWrite {
-			f.After = r.IntN(2)
+			f.After = 3 + r.IntN(2)
 		}
 	case target == 3 && appends > 0:
 		// The Stream layer creates a segment, and writes each append to
@@ -507,8 +510,9 @@ func planCorruption(s Seed, variant int) []Life {
 		load.Want = corrupted
 	case target == 2:
 		// The life opens the State Machine again at its end, and reads the
-		// files of its layers.
-		file := ".sst"
+		// files of its layers: the manifest of the Table / State layer, and
+		// the segments of the Stream layer.
+		file := ".manifest"
 		if r.IntN(2) == 1 {
 			file = ".seg"
 		}

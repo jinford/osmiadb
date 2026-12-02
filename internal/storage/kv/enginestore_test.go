@@ -58,9 +58,9 @@ func ownerFixed() base.Fixed {
 // of the test unless the test closed it.
 func openOwned(t *testing.T, fsys vfs.FS, f base.Fixed, onBroken func(error)) *kv.EngineStore {
 	t.Helper()
-	s, err := kv.OpenEngineWith(fsys, "kv", kv.EngineOptions{OnBroken: onBroken, Clock: clock.Real{}, Group: keyenc.Group}, &f, false)
+	s, err := kv.OpenWith(fsys, "kv", kv.Options{OnBroken: onBroken, Clock: clock.Real{}, Group: keyenc.Group}, &f, false)
 	if err != nil {
-		t.Fatalf("OpenEngine: %v", err)
+		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := s.Close(); err != nil && !errors.Is(err, kv.ErrClosed) {
@@ -261,7 +261,7 @@ func TestAWriteThatWaitsCountsItsStall(t *testing.T) {
 func TestTheCacheIsAQuarterOfTheMemoryLimit(t *testing.T) {
 	old := debug.SetMemoryLimit(4 << 30)
 	t.Cleanup(func() { debug.SetMemoryLimit(old) })
-	s, err := kv.OpenEngine(vfs.NewMem(), "kv", kv.EngineOptions{Clock: clock.Real{}, Group: keyenc.Group})
+	s, err := kv.Open(vfs.NewMem(), "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,12 +275,12 @@ func TestTheCacheIsAQuarterOfTheMemoryLimit(t *testing.T) {
 	}
 }
 
-// TestOpenEngineNeedsAClockAndGroups opens the store with no clock, and with
-// no function for the groups. Each open fails.
-func TestOpenEngineNeedsAClockAndGroups(t *testing.T) {
-	for _, o := range []kv.EngineOptions{{Group: keyenc.Group}, {Clock: clock.Real{}}} {
-		if s, err := kv.OpenEngine(vfs.NewMem(), "kv", o); err == nil {
-			t.Errorf("OpenEngine with the options %+v succeeded, want an error", o)
+// TestOpenNeedsAClockAndGroups opens the store with no clock, and with no
+// function for the groups. Each open fails.
+func TestOpenNeedsAClockAndGroups(t *testing.T) {
+	for _, o := range []kv.Options{{Group: keyenc.Group}, {Clock: clock.Real{}}} {
+		if s, err := kv.Open(vfs.NewMem(), "kv", o); err == nil {
+			t.Errorf("Open with the options %+v succeeded, want an error", o)
 			if cerr := s.Close(); cerr != nil {
 				t.Error(cerr)
 			}
@@ -323,9 +323,6 @@ func TestTheStatsOfTheStoreCountItsFiles(t *testing.T) {
 		if st.DataFiles != data || st.ValueFiles != 0 || manifests != 1 || int64(st.ManifestBytes) != manifestSize ||
 			st.StepBytes[0] == 0 || st.StepBytes[1] == 0 || st.Level0Runs != 0 || st.MergePendingBytes != 0 {
 			t.Fatalf("Stats = %+v, and the directory has %d data files and %d manifests of %d bytes", st, data, manifests, manifestSize)
-		}
-		if got, want := s.WaitingRanges(), st.DeletedDataFiles; got != want {
-			t.Fatalf("WaitingRanges = %d, want the %d files that wait for their rewrite", got, want)
 		}
 		if got := s.StepBytesMax(); got < base.LoadFixed(base.NoMemoryLimit).StepBytesWorst {
 			t.Fatalf("StepBytesMax = %d, want at least StepBytesWorst", got)

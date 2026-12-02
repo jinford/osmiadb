@@ -22,7 +22,7 @@ type metricList struct {
 
 // metricBodyNames are the names that the body of a generated method uses,
 // other than its parameters.
-var metricBodyNames = map[string]bool{"m": true, "n": true, "v": true, "r": true, "f": true, "prometheus": true}
+var metricBodyNames = map[string]bool{"m": true, "n": true, "v": true, "r": true, "f": true, "add": true, "prometheus": true}
 
 // readMetrics reads the list of metrics.
 func readMetrics(root fs.FS, p string, files *protoregistry.Files) (source, error) {
@@ -169,6 +169,37 @@ func (c funcCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	ch <- m
 }
+
+// labeledFuncCollector collects one metric with labels. Each time a Registry
+// collects it, it calls f, which calls add once for each series, with the
+// value and the values of the labels.
+type labeledFuncCollector struct {
+	desc *prometheus.Desc
+	typ  prometheus.ValueType
+	f    func(add func(n float64, labels ...string)) error
+}
+
+func (c labeledFuncCollector) Describe(ch chan<- *prometheus.Desc) { ch <- c.desc }
+
+// Collect sends the series that f adds. When f fails, it sends a metric that
+// makes the collection fail, and no series.
+func (c labeledFuncCollector) Collect(ch chan<- prometheus.Metric) {
+	var series []prometheus.Metric
+	err := c.f(func(n float64, labels ...string) {
+		m, err := prometheus.NewConstMetric(c.desc, c.typ, n, labels...)
+		if err != nil {
+			m = prometheus.NewInvalidMetric(c.desc, err)
+		}
+		series = append(series, m)
+	})
+	if err != nil {
+		ch <- prometheus.NewInvalidMetric(c.desc, err)
+		return
+	}
+	for _, m := range series {
+		ch <- m
+	}
+}
 `)
 	b.WriteString("\n// Items returns the items of the list, in the order of the list.\nfunc Items() []Item {\n\treturn []Item{")
 	for i, mt := range m.metrics() {
@@ -232,14 +263,21 @@ func (m *metricList) writeMetric(b *bytes.Buffer, mt metric) {
 	case "histogram":
 		fmt.Fprintf(b, "\n// Observe adds the value n to the series with the labels.\nfunc (m *%s) Observe(%sn float64) { m.v.WithLabelValues(%s).Observe(n) }\n", h, withLabels(", "), args)
 	}
-	if len(mt.labels) > 0 || mt.typ == metricHistogram {
+	if mt.typ == metricHistogram {
 		return
 	}
-	what, valueType := "f returns the value", "prometheus.GaugeValue"
+	valueType, never := "prometheus.GaugeValue", ""
 	if mt.typ == "counter" {
-		what, valueType = "f returns the value, which must never decrease", "prometheus.CounterValue"
+		valueType, never = "prometheus.CounterValue", ", which must never decrease"
 	}
-	fmt.Fprintf(b, "\n// Register%sFunc registers the %s %s in r.\n// Each time r collects the metric, %s.\n// When f fails, r cannot collect the metric.\n// It fails when r has the metric already.\n", id, mt.typ, mt.name, what)
+	if len(mt.labels) > 0 {
+		fmt.Fprintf(b, "\n// Register%sFunc registers the %s %s in r.\n// Each time r collects the metric, f calls add once for each series, with the\n// labels and the value%s.\n// When f fails, r cannot collect the metric.\n// It fails when r has the metric already.\n", id, mt.typ, mt.name, never)
+		fmt.Fprintf(b, "func (r *Registry) Register%sFunc(f func(add func(%s, n float64)) error) error {\n", id, params)
+		fmt.Fprintf(b, "\treturn r.reg.Register(labeledFuncCollector{desc: prometheus.NewDesc(%s, %s, %s, nil), typ: %s, f: func(add func(float64, ...string)) error {\n", strconv.Quote(mt.name), strconv.Quote(mt.description), labels, valueType)
+		fmt.Fprintf(b, "\t\treturn f(func(%s, n float64) { add(n, %s) })\n\t}})\n}\n", params, args)
+		return
+	}
+	fmt.Fprintf(b, "\n// Register%sFunc registers the %s %s in r.\n// Each time r collects the metric, f returns the value%s.\n// When f fails, r cannot collect the metric.\n// It fails when r has the metric already.\n", id, mt.typ, mt.name, never)
 	fmt.Fprintf(b, "func (r *Registry) Register%sFunc(f func() (float64, error)) error {\n", id)
 	fmt.Fprintf(b, "\treturn r.reg.Register(funcCollector{desc: prometheus.NewDesc(%s, %s, nil, nil), typ: %s, f: f})\n}\n", strconv.Quote(mt.name), strconv.Quote(mt.description), valueType)
 }

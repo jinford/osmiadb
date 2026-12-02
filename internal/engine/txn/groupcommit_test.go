@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/loglayer/logtest"
 	"github.com/osmiadb/osmia/internal/loglayer/wal"
 	"github.com/osmiadb/osmia/internal/statemachine"
@@ -142,7 +143,7 @@ func TestCommitsThatArriveTogetherShareOneSync(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
+		m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
 		if err != nil {
 			t.Fatal(err)
 		}

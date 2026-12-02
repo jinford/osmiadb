@@ -23,30 +23,6 @@ import (
 	"time"
 )
 
-// allowed is the list of the goroutines that may remain after the tests.
-var allowed = []entry{
-	{
-		binaries: brokenStores,
-		creator:  "github.com/cockroachdb/pebble/v2",
-		reason:   "a test breaks a key-value store on purpose, and a broken store leaves Pebble open, because the Close of Pebble can wait for a failed write; the server stops after such a failure, which ends Pebble",
-	},
-	{
-		binaries: brokenStores,
-		creator:  "github.com/osmiadb/osmia/internal/storage/kv.Open",
-		reason:   "the call of Pebble that a broken key-value store on Pebble started, an open, waits in the failed write of the disk until the process ends",
-	},
-	{
-		binaries: brokenStores,
-		creator:  "github.com/osmiadb/osmia/internal/storage/kv.(*pebbleStore)",
-		reason:   "the call of Pebble that a broken key-value store on Pebble started, a flush, waits in the failed write of the disk until the process ends",
-	},
-	{
-		binaries: []string{"github.com/osmiadb/osmia/internal/storage/kv"},
-		creator:  "github.com/osmiadb/osmia/internal/storage/kv_test.TestAFailedFlushTellsTheOwnerWhileAWriteWaits",
-		reason:   "the test checks that the owner of the store hears of a failed flush while a Write waits for that flush; the Write never returns",
-	},
-}
-
 // fuzzing allows the goroutine that the fuzzing engine of the testing
 // package leaves. With -test.fuzz, the engine calls signal.NotifyContext for
 // an interrupt, and the goroutine of os/signal then remains. It applies to
@@ -56,18 +32,8 @@ var fuzzing = entry{
 	reason:  "with -test.fuzz, the fuzzing engine of the testing package waits for an interrupt through os/signal, and that goroutine remains",
 }
 
-// brokenStores are the packages whose tests break a key-value store on
-// purpose.
-var brokenStores = []string{
-	"github.com/osmiadb/osmia/internal/storage/kv",
-	"github.com/osmiadb/osmia/internal/statemachine",
-	"github.com/osmiadb/osmia/internal/server",
-}
-
-// entry is one entry of the list of the goroutines that may remain.
+// entry is a goroutine that may remain after the tests.
 type entry struct {
-	// binaries are the packages whose test binaries may leave the goroutine.
-	binaries []string
 	// creator is the import path of a package, or the name of a function as
 	// a stack shows it. The entry allows a goroutine that a function of the
 	// package or of a package under it created, or that the function or a
@@ -87,43 +53,24 @@ const (
 )
 
 // Run runs the tests of m, and returns the exit code of the test binary.
-// When the tests pass and a goroutine that the list does not allow remains,
-// Run writes the stack of each such goroutine to stderr, and returns 1.
+// When the tests pass and a goroutine that no entry allows remains, Run
+// writes the stack of each such goroutine to stderr, and returns 1.
 func Run(m *testing.M) int {
-	pc, _, _, _ := runtime.Caller(1)
 	code := m.Run()
 	if code != 0 {
 		return code
 	}
-	entries := allowedIn(packageOf(runtime.FuncForPC(pc).Name()))
-	if f := flag.Lookup("test.fuzz"); f != nil && f.Value.String() != "" {
-		entries = append(entries, fuzzing)
-	}
-	return check(os.Stderr, stacks, entries, wait)
+	f := flag.Lookup("test.fuzz")
+	return check(os.Stderr, stacks, entries(f != nil && f.Value.String() != ""), wait)
 }
 
-// packageOf returns the import path of the package of the function fn, as
-// the runtime names fn. The external test package of a package counts as the
-// package.
-func packageOf(fn string) string {
-	slash := strings.LastIndex(fn, "/") + 1
-	dot := strings.Index(fn[slash:], ".")
-	if dot < 0 {
-		return strings.TrimSuffix(fn, "_test")
+// entries returns the entries that allow a goroutine to remain: the entry
+// of fuzzing with -test.fuzz, and none without it.
+func entries(fuzz bool) []entry {
+	if fuzz {
+		return []entry{fuzzing}
 	}
-	return strings.TrimSuffix(fn[:slash+dot], "_test")
-}
-
-// allowedIn returns the entries of the list that the test binary of the
-// package pkg may leave.
-func allowedIn(pkg string) []entry {
-	var out []entry
-	for _, a := range allowed {
-		if slices.Contains(a.binaries, pkg) {
-			out = append(out, a)
-		}
-	}
-	return out
+	return nil
 }
 
 // check waits until no goroutine that the entries do not allow remains, for

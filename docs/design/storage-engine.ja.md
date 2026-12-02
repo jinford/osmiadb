@@ -412,7 +412,7 @@ A を選ぶ。理由は、次のとおりである。
 * 状態のすべてを 1 つのバッチで置き換える書き込みは、上限のない大きさの memtable を作る。スナップショットから状態を作るときの書き込みが、これに当たる（[バックアップ・復旧・スナップショット統一](architecture.ja.md#バックアップ復旧スナップショット統一)）。そのフラッシュが書くバイト数は、状態の大きさである。フラッシュが書いたデータファイルは、他のファイルと重ならないので、併合は、それらを書き直さずに移す。
 * 持ち主は、ステップを始める前に、ディスクの空きが、そのステップが書くバイト数の上限以上であることを確かめる。足りない場合は、そのステップを始めない。壊れた状態には、しない。
   * 理由：スナップショットと写しが保持するファイルは、空きを減らす。その量には、決まった上限がない。空きを確かめてから始めれば、ステップが、空きを使い切ることはない。フラッシュの分は、書き込みを断る閾値が見込む。
-* 空きが足りずにステップを始めなかったとき、持ち主は、次のうち最も早いものの後に、空きをもう一度読む。持ち主を起こす呼び出し（[ステップを進める速さ](#ステップを進める速さ)）、スナップショットを放す呼び出し、時計の抽象で 1 秒。
+* 空きが足りずにステップを始めなかったとき、持ち主は、次のうち最も早いものの後に、空きをもう一度読む。持ち主を起こす呼び出し（[ステップを進める速さ](#ステップを進める速さ)）、スナップショットを放す呼び出し、時計の抽象で、空きを読み直す間隔（[決まった値](#決まった値)）。
   * 理由：ストレージエンジンへの呼び出しがなくても、空きは戻ることがある。たとえば、別の仕事が、WAL のセグメントを消す。
 
 ### ステップを進める速さ
@@ -522,6 +522,7 @@ A を選ぶ。理由は、次のとおりである。
 | `open_files_max` | The most open files | 1,024 |
 | `step_bytes_worst` | The worst case of the bytes that a step reads, while level 6 is at most 2 TiB | 384 MiB |
 | `output_file_overhead` | The fixed amount of each output file of a step: the most bytes that one new data file or value file adds to the bytes of the input of the step | 64 KiB |
+| `room_retry_interval` | The time after which the owner of the storage engine reads the free space of the disk again, when the disk had no room for the next step | 1 second |
 <!-- defgen end: defs/storagefixed.txtpb -->
 
 * これらは、決まった値である。設定項目にしない（[上限の決め方](limits.ja.md#上限の決め方)）。

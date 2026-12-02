@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/storage/kv"
@@ -194,7 +195,7 @@ func streamLengths(e entry, before map[uint64]uint64) map[uint64]uint64 {
 // next entry.
 func TestOpenStartsAgainAtTheCheckpointOfAClosedMachine(t *testing.T) {
 	fsys := vfs.NewMem()
-	first, err := statemachine.Open(fsys, "state", statemachine.Options{})
+	first, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -204,7 +205,7 @@ func TestOpenStartsAgainAtTheCheckpointOfAClosedMachine(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	second, err := statemachine.Open(fsys, "state", statemachine.Options{})
+	second, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("Open again: %v", err)
 	}

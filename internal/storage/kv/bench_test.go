@@ -10,36 +10,11 @@ import (
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
-// benchStores are the stores that the benchmarks measure, each with the
-// function that opens it in the directory "kv" on fsys.
-var benchStores = []struct {
-	name string
-	open func(fsys vfs.FS) (kv.Store, error)
-}{
-	{"pebble", func(fsys vfs.FS) (kv.Store, error) { return kv.Open(fsys, "kv", kv.Options{}) }},
-	{"engine", func(fsys vfs.FS) (kv.Store, error) {
-		s, err := kv.OpenEngine(fsys, "kv", kv.EngineOptions{Clock: clock.Real{}, Group: keyenc.Group})
-		if err != nil {
-			return nil, err
-		}
-		return s, nil
-	}},
-}
-
-// openBench opens the store on fsys, and closes it at the end of the
-// benchmark.
-func openBench(b *testing.B, open func(vfs.FS) (kv.Store, error), fsys vfs.FS) kv.Store {
-	b.Helper()
-	s, err := open(fsys)
-	if err != nil {
-		b.Fatalf("Open: %v", err)
-	}
-	b.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			b.Errorf("Close: %v", err)
-		}
-	})
-	return s
+// openBench opens the store in the directory "kv" on fsys, on the clock of
+// the operating system and with the groups of the keys of the Table / State
+// layer.
+func openBench(fsys vfs.FS) (*kv.EngineStore, error) {
+	return kv.Open(fsys, "kv", kv.Options{Clock: clock.Real{}, Group: keyenc.Group})
 }
 
 // BenchmarkWrite measures one Write of the batch of a small entry: one put of
@@ -48,25 +23,29 @@ func openBench(b *testing.B, open func(vfs.FS) (kv.Store, error), fsys vfs.FS) k
 // batches are built before the timer starts, and the loop has only the call
 // of Write. Each Write replaces the value of one of 4,096 keys.
 func BenchmarkWrite(b *testing.B) {
-	for _, st := range benchStores {
-		b.Run("store="+st.name, func(b *testing.B) {
-			const keys = 4096
-			s := openBench(b, st.open, vfs.NewMem())
-			value := make([]byte, 100)
-			batches := make([]*kv.Batch, keys)
-			for i := range batches {
-				batches[i] = new(kv.Batch)
-				batches[i].Set(fmt.Appendf(nil, "key %06d", i), value)
-				batches[i].SetApplied([]byte{0x08, 0x80, 0x80, 0x04})
-			}
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				if err := s.Write(batches[i%keys]); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
+	const keys = 4096
+	s, err := openBench(vfs.NewMem())
+	if err != nil {
+		b.Fatalf("Open: %v", err)
+	}
+	b.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			b.Errorf("Close: %v", err)
+		}
+	})
+	value := make([]byte, 100)
+	batches := make([]*kv.Batch, keys)
+	for i := range batches {
+		batches[i] = new(kv.Batch)
+		batches[i].Set(fmt.Appendf(nil, "key %06d", i), value)
+		batches[i].SetApplied([]byte{0x08, 0x80, 0x80, 0x04})
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := s.Write(batches[i%keys]); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -92,10 +71,10 @@ var readPlaces = []struct {
 
 // readSetup writes the keys of the place to a new store, and returns the
 // reader of the benchmark: the store, or a View after the range deletions.
-func readSetup(b *testing.B, open func(vfs.FS) (kv.Store, error), keys int, files bool, deletions int) kv.Reader {
+func readSetup(b *testing.B, keys int, files bool, deletions int) kv.Reader {
 	b.Helper()
 	fsys := vfs.NewMem()
-	s, err := open(fsys)
+	s, err := openBench(fsys)
 	if err != nil {
 		b.Fatalf("Open: %v", err)
 	}
@@ -113,7 +92,7 @@ func readSetup(b *testing.B, open func(vfs.FS) (kv.Store, error), keys int, file
 		if err := s.Close(); err != nil {
 			b.Fatal(err)
 		}
-		s, err = open(fsys)
+		s, err = openBench(fsys)
 		if err != nil {
 			b.Fatalf("Open again: %v", err)
 		}
@@ -149,42 +128,38 @@ func readSetup(b *testing.B, open func(vfs.FS) (kv.Store, error), keys int, file
 // BenchmarkGet measures one Get of a key of the store, in turn over the
 // keys, in each place of readPlaces.
 func BenchmarkGet(b *testing.B) {
-	for _, st := range benchStores {
-		for _, p := range readPlaces {
-			b.Run("store="+st.name+"/place="+p.name, func(b *testing.B) {
-				r := readSetup(b, st.open, p.keys, p.files, p.deletions)
-				b.ReportAllocs()
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					if _, found, err := r.Get(benchKey(i * 7919 % p.keys)); err != nil || !found {
-						b.Fatalf("Get: %t, %v", found, err)
-					}
+	for _, p := range readPlaces {
+		b.Run("place="+p.name, func(b *testing.B) {
+			r := readSetup(b, p.keys, p.files, p.deletions)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, found, err := r.Get(benchKey(i * 7919 % p.keys)); err != nil || !found {
+					b.Fatalf("Get: %t, %v", found, err)
 				}
-			})
-		}
+			}
+		})
 	}
 }
 
 // BenchmarkScan measures one short walk of 10 keys of the store, from a key
 // in turn over the keys, in each place of readPlaces.
 func BenchmarkScan(b *testing.B) {
-	for _, st := range benchStores {
-		for _, p := range readPlaces {
-			b.Run("store="+st.name+"/place="+p.name, func(b *testing.B) {
-				r := readSetup(b, st.open, p.keys, p.files, p.deletions)
-				b.ReportAllocs()
-				b.ResetTimer()
-				for i := 0; i < b.N; i++ {
-					first := i * 7919 % (p.keys - 10)
-					n := 0
-					if err := r.Scan(benchKey(first), benchKey(first+10), func(_, _ []byte) error {
-						n++
-						return nil
-					}); err != nil || n != 10 {
-						b.Fatalf("Scan gave %d keys, %v", n, err)
-					}
+	for _, p := range readPlaces {
+		b.Run("place="+p.name, func(b *testing.B) {
+			r := readSetup(b, p.keys, p.files, p.deletions)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				first := i * 7919 % (p.keys - 10)
+				n := 0
+				if err := r.Scan(benchKey(first), benchKey(first+10), func(_, _ []byte) error {
+					n++
+					return nil
+				}); err != nil || n != 10 {
+					b.Fatalf("Scan gave %d keys, %v", n, err)
 				}
-			})
-		}
+			}
+		})
 	}
 }

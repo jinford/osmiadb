@@ -16,18 +16,15 @@ var modelSeeds = []uint64{1, 2, 3, 4}
 
 const modelOps = 300
 
-// TestTheStoreMatchesTheModel gives lists of operations to each
-// implementation and to the model, on a disk in memory, and compares each
-// read.
+// TestTheStoreMatchesTheModel gives lists of operations to the Store and to
+// the model, on a disk in memory, and compares each read. The Store gives
+// the runner its steps, so that the runner knows each point at which
+// batches become durable.
 func TestTheStoreMatchesTheModel(t *testing.T) {
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			for _, seed := range modelSeeds {
-				if err := kvtest.Run(im.model, vfs.NewMem(), kvtest.Options{Seed: seed, Ops: modelOps, Exact: im.exact}); err != nil {
-					t.Fatal(err)
-				}
-			}
-		})
+	for _, seed := range modelSeeds {
+		if err := kvtest.Run(openStepped(modelFixed()), vfs.NewMem(), kvtest.Options{Seed: seed, Ops: modelOps, Exact: true}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -42,15 +39,11 @@ func TestTheModelTestFindsAWrongRead(t *testing.T) {
 		{"a view that reads a later write", func(s kv.Store) kv.Store { return liveViews{s} }},
 		{"a delete of a range that removes a later set of the same batch", func(s kv.Store) kv.Store { return rangeDeletionsLast{s} }},
 	}
-	for _, im := range impls {
-		t.Run(im.name, func(t *testing.T) {
-			for _, d := range defects {
-				t.Run(d.name, func(t *testing.T) {
-					err := kvtest.Run(withDefect(im.model, d.defect), vfs.NewMem(), kvtest.Options{Seed: modelSeeds[0], Ops: modelOps, Exact: im.exact})
-					if !errors.Is(err, kvtest.ErrMismatch) {
-						t.Fatalf("the model test of the store with the defect returned %v, want an error with %v", err, kvtest.ErrMismatch)
-					}
-				})
+	for _, d := range defects {
+		t.Run(d.name, func(t *testing.T) {
+			err := kvtest.Run(withDefect(openStepped(modelFixed()), d.defect), vfs.NewMem(), kvtest.Options{Seed: modelSeeds[0], Ops: modelOps, Exact: true})
+			if !errors.Is(err, kvtest.ErrMismatch) {
+				t.Fatalf("the model test of the store with the defect returned %v, want an error with %v", err, kvtest.ErrMismatch)
 			}
 		})
 	}

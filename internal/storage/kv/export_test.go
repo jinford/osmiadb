@@ -26,13 +26,12 @@ func RangeDeletionsLast(b *Batch) *Batch {
 	return out
 }
 
-// OpenEngineWith opens a Store on the storage engine as OpenEngine does,
-// with the fixed values f in place of the fixed values of the memory limit
-// when f is not nil. With stepped, the owner goroutine runs steps only when
-// Step of a SteppedStore asks for them.
-func OpenEngineWith(fsys vfs.FS, dir string, o EngineOptions, f *base.Fixed, stepped bool) (*EngineStore, error) {
+// OpenWith opens a Store as Open does, with the fixed values f in place of
+// the fixed values of the memory limit when f is not nil. With stepped, the
+// owner goroutine runs steps only when Step of a SteppedStore asks for them.
+func OpenWith(fsys vfs.FS, dir string, o Options, f *base.Fixed, stepped bool) (*EngineStore, error) {
 	o.fixed, o.stepped = f, stepped
-	return OpenEngine(fsys, dir, o)
+	return Open(fsys, dir, o)
 }
 
 // Fixed returns the fixed values of the Store.

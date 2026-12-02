@@ -1462,57 +1462,49 @@ text = '理由：`TRUNCATE` の後には、同じ範囲に、すぐに新しい�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = 'f80a275775cc'
-test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreUsesNoExcise']
-text = 'ストレージは、ストレージのスナップショットが読むものを変える操作を使わない。例は、Pebble の excise と、excise を伴う ingest である。'
+hash = '8db8d3f584c2'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion', 'github.com/osmiadb/osmia/internal/storage/kv.TestViewReadsTheStoreAsItWasWhenTheViewWasTaken', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestASnapshotFromBeforeTheFlushOfADeleteOfARangeReadsTheRange']
+text = 'ストレージは、ストレージのスナップショットが読むものを変える操作を使わない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = 'a0c8f30c2102'
+hash = 'b998e7065416'
 not_a_rule = 'reason'
-text = '理由：これらの操作は、範囲のデータを、それより前のスナップショットからも取り除く。範囲の削除が前のスナップショットを変えないという規則を破り、実行中の読み取りから行が消える。'
+text = '理由：そのような操作は、範囲のデータを、それより前のスナップショットからも取り除く。範囲の削除が前のスナップショットを変えないという規則を破り、実行中の読み取りから行が消える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = '1d49bebdf2ea'
-test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceComesBackAfterTheDeletionReachedTheLastLevel', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots']
-text = '範囲の削除で消したデータは、それより前に取ったストレージのスナップショットがすべて終わった後に、コンパクションがディスクから消す。トランザクションと `Query` のスナップショットを待つ時間は、長くてもスナップショットを保持できる時間である。'
+hash = 'd733c61976ba'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewDelaysTheSpaceOfARangeDeletion', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractAViewFromBeforeTheFlushOfADeletionDelaysTheSpace', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterTheOlderSnapshots']
+text = '範囲の削除で消したデータは、ストレージエンジンが、範囲の削除のフラッシュと、ファイルの書き直しで、ディスクから消す（範囲の削除）。ストレージのスナップショットが、消したデータを持つファイルをいつまで残すかは、ファイルを消す時点にある。トランザクションと `Query` のスナップショットを待つ時間は、長くてもスナップショットを保持できる時間である。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = 'ab85df12636d'
+hash = '1cfab35c3707'
 not_a_rule = 'reason'
-text = '理由：スナップショットを保持できる時間に上限があるので、コンパクションを待つ時間にも上限がある。待っている間も、ディスクの使用量は、消す前より増えない。空きが戻るのが、遅れるだけである。'
+text = '理由：スナップショットを保持できる時間に上限があるので、ファイルが消えるのを待つ時間にも上限がある。空きが戻るのが、その分だけ遅れる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = '31ab0dc2c2e8'
-test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceComesBackAfterTheDeletionReachedTheLastLevel', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractOpenCompactsTheRangeDeletionsThatTheFilesHold', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterARestart', 'github.com/osmiadb/osmia/test/conformance.TestScaleTheSpaceOfADroppedTableComesBack']
-text = 'DB は、それより前に取ったストレージのスナップショットがすべて終わったら、消した範囲のコンパクションを始める。ストレージが自分で選ぶコンパクションを待たない。ディスクから消えるまでの上限は、消したデータが残る時間にある。'
+hash = '2a7d30d425dc'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackWithNoOtherCall', 'github.com/osmiadb/osmia/internal/storage/kv.TestContractTheSpaceOfARangeDeletionComesBackAfterAnOpen', 'github.com/osmiadb/osmia/internal/engine/txn.TestTheFilesDropTheRowsOfADroppedTableAfterARestart', 'github.com/osmiadb/osmia/test/conformance.TestScaleTheSpaceOfADroppedTableComesBack']
+text = 'ストレージエンジンは、範囲の削除のフラッシュとファイルの書き直しを、他の書き込みと呼び出しを待たずに行う（範囲の削除）。ディスクから消えるまでの上限は、消したデータが残る時間にある。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
 kind = 'list_item'
-hash = '2a30a7fe769f'
-not_a_rule = 'pointer'
-text = 'コンパクションを待つ範囲の数の上限と、上限に達したときの扱いは、大きさと時間の上限にある。'
-
-[[item]]
-file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'スナップショットと範囲の削除']
-kind = 'list_item'
-hash = '9f3d65c08863'
+hash = 'ffc20ecd1037'
 not_a_rule = 'reason'
-text = '理由：ストレージが自分で選ぶコンパクションは、書き込みの量で起きる。書き込みの少ないサーバーでは、消した範囲のコンパクションが、いつまでも起きないことがある。書き込みを断っている間に、空きを作るために消した場合が、これに当たる（ディスクの空きと書き込みの失敗）。'
+text = '理由：書き込みの少ないサーバーでも、消したデータの空きを戻すためである。書き込みを断っている間に、空きを作るために消した場合が、これに当たる（ディスクの空きと書き込みの失敗）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2037,13 +2029,6 @@ text = 'Unicode のデータの版は、Go の版で決まる（`unicode.Version
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
-kind = 'list_item'
-hash = '3e51b4518cd8'
-text = '`CGO_ENABLED=0` では、Pebble の zstd 圧縮は Pure Go の実装になる。cgo の実装より遅いので、圧縮の方式は性能を測ってから決める。'
-
-[[item]]
-file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', '実装言語と最初の公式 SDK']
 kind = 'paragraph'
 hash = '2974f8e37390'
 text = 'Go の型検査では防げない誤りを抑えるため、CI の静的解析で次を強制する。'
@@ -2108,15 +2093,15 @@ text = 'SQL のパーサ | 自作（字句解析器＋再帰下降＋Pratt パ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = '7c662f3d5700'
-text = 'ソート済みの KV（Table / State 層） | 内部の `KVStore` 抽象 ＋ `github.com/cockroachdb/pebble/v2`（将来自作 LSM-Tree へ差し替え可） | Pure Go で OLTP の実績があり、範囲削除（`PURGE TENANT` 用）、ハードリンクによる静止点（`Checkpoint`）、VFS の差し替え、大きな値の分離を備える。永続化は Log Layer の単一 WAL が担うため、Pebble 側は `DisableWAL: true` とする'
+hash = '33a268fa166c'
+text = 'ソート済みの KV（Table / State 層） | 内部の `KVStore` 抽象 ＋ 自作のストレージエンジン（`internal/storage/kv`） | 消したデータが残る時間、クラッシュの後の状態、バックグラウンドの仕事の速さを、仕様どおりに制御する。比べた設計と選んだ理由は、ストレージエンジンにある'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = '0ab1a3ef1b5e'
-text = '大容量値の分離 | Pebble の値の分離（`ValueSeparationPolicy`） | 閾値（目安 16 KiB）を超える値を、Pebble が blob ファイルへ分離する。大きな値はコンパクションで書き直されず、行の上限いっぱいの行でもコンパクションと GC を圧迫しない。blob ファイルは Pebble の一部なので、チェックポイントと復旧で別の系統として扱わなくてよい。この機能は Pebble では Experimental であり、カラム形式のブロックを使うフォーマットの版を要する。使うフォーマットの版は固定する。足りないと分かった場合に限り、`KVStore` の外側に自作の `BlobStore` を足す'
+hash = 'bca593eba006'
+text = '大容量値の分離 | 自作のストレージエンジンの値ファイル | 大きな値を、まとまりごとの値ファイルへ分けて書き、併合で書き直さない。行の上限いっぱいの行でも、併合と GC を圧迫しない。値ファイルはストレージエンジンの状態の一部なので、チェックポイントと復旧で別の系統として扱わなくてよい。規則は、大きな値にある'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2129,8 +2114,8 @@ text = 'Log Layer と Raft | 単一 WAL（グループコミット・同期 `fsy
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = 'c75dead6262f'
-text = 'Stream 層 | 自作（`.seg` セグメント＋疎索引＋順不同 `ACK` 回収・コンパクション） | OS ページキャッシュの活用と、VFS 経由の `Fadvise(DONTNEED)`、セグメント単位の回収とブロックコンパクションを仕様どおりに制御する。`Fadvise` は Linux では `golang.org/x/sys/unix` を使い、それ以外の OS では何もしない。何もしなくても、変わるのはキャッシュの効率だけである'
+hash = '006a9c1f0186'
+text = 'Stream 層 | 自作（`.seg` セグメント＋疎索引＋順不同 `ACK` 回収・コンパクション） | OS ページキャッシュの活用と、セグメント単位の回収とブロックコンパクションを仕様どおりに制御する'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2185,23 +2170,23 @@ text = 'リーダーになってから最初のエントリ： `etcd/raft` が�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'Raft の Log Layer']
 kind = 'list_item'
-hash = '5caa7bf4167a'
-text = '状態の照合： 各ノードは、照合のエントリを適用した後、次のエントリを適用する前に、読み取りの視点を作る（状態の照合）。視点は、Table / State 層の、その `LSN` の時点の Pebble のスナップショットと、Stream 層の各セグメントの、その位置での有効長である。どちらも、データを書かずに作れる。要約は、この視点から、State Machine の外で計算するので、適用は止まらない。計算の間、Pebble は、スナップショットから見える古い版を、コンパクションで消さずに残す。計算を終えたら、視点を放す。要約は、ノード間の gRPC でリーダーに伝える。'
+hash = '201fb0fac361'
+text = '状態の照合： 各ノードは、照合のエントリを適用した後、次のエントリを適用する前に、読み取りの視点を作る（状態の照合）。視点は、Table / State 層の、その `LSN` の時点のストレージのスナップショットと、Stream 層の各セグメントの、その位置での有効長である。どちらも、データを書かずに作れる。要約は、この視点から、State Machine の外で計算するので、適用は止まらない。計算の間、スナップショットが保持するファイルと memtable は、消えずに残る（ファイルを消す時点）。計算を終えたら、視点を放す。要約は、ノード間の gRPC でリーダーに伝える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = 'b586f9cc1ced'
-text = '適用の冪等性： State Machine への適用は、絶対値の書き込み（キーへの値の Put と Delete、キーの範囲の削除、セグメントの決まった位置への追記）だけで行う。今の値に足す形の適用（カウンタの加算など）は使わない。カウンタ、未完了の数、処理中の数、採番の値は、リーダーが計算した結果の値をエントリに入れる。復旧のとき、Pebble の状態がチェックポイントより先に進んでいても、再適用で正しい状態に戻すためである。Recording VFS による復旧の総当たりで、この性質を検証する。'
+hash = '33ea1a5738de'
+text = '適用の冪等性： State Machine への適用は、絶対値の書き込み（キーへの値の Put と Delete、キーの範囲の削除、セグメントの決まった位置への追記）だけで行う。今の値に足す形の適用（カウンタの加算など）は使わない。カウンタ、未完了の数、処理中の数、採番の値は、リーダーが計算した結果の値をエントリに入れる。復旧のとき、Table / State 層の状態がチェックポイントより先に進んでいても、再適用で正しい状態に戻すためである。Recording VFS による復旧の総当たりで、この性質を検証する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '094a7d794e9c'
+hash = 'b16662132da3'
 test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestTheServerMakesACheckpointAfterASetAmountOfWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
-text = '2 系統ストレージのチェックポイントと復旧： Pebble の自動フラッシュは、いつでも起こる。そのため、Pebble の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → Pebble のフラッシュ → `checkpoint.meta`（`checkpoint_lsn`、`checkpoint_lsn` のエントリのリーダーの時刻、各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。Pebble の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。リーダーの時刻が戻らないことの検査は、`checkpoint.meta` のリーダーの時刻から始める。WAL の該当するセグメントは消えていることがあり、Pebble の状態はチェックポイントより先に進んでいることがあるためである。Pebble の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。'
+text = '2 系統ストレージのチェックポイントと復旧： Table / State 層は、チェックポイントを待たずに、memtable が一杯になったときと、範囲の削除を書いたときにもフラッシュする（memtable）。そのため、Table / State 層の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → Table / State 層のフラッシュ → `checkpoint.meta`（`checkpoint_lsn`、`checkpoint_lsn` のエントリのリーダーの時刻、各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。Table / State 層の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。リーダーの時刻が戻らないことの検査は、`checkpoint.meta` のリーダーの時刻から始める。WAL の該当するセグメントは消えていることがあり、Table / State 層の状態はチェックポイントより先に進んでいることがあるためである。Table / State 層の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2256,43 +2241,36 @@ text = '履歴の大きさの上限と、上限を超えたときの扱いは、
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '3e216cce210a'
-text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を Pebble の `LazyValue` のまま運び、出力直前に実体化する。`sync.Pool` は 256 KiB 以下に限定し、Go のランタイムのメモリの上限は、OS ページキャッシュ用に余白を残して決める（メモリの上限）。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
+hash = '6af6d4a40e2e'
+text = '大容量行とメモリの予算管理： 一括トランザクションは入口の重み付きセマフォ（`golang.org/x/sync/semaphore`）で同時作業メモリを制限し、空きを待つ（仕様外のエラーは増やさない）。対話型トランザクションの大容量書き込みは VFS 上の一時ファイルへステージングし、セマフォのデッドロックとヒープ占有を防ぐ。読み取り・ソート・結合では、大きな値を、ストレージエンジンの値の参照のまま運び、出力直前に実体化する（大きな値）。`sync.Pool` は 256 KiB 以下に限定し、Go のランタイムのメモリの上限は、OS ページキャッシュ用に余白を残して決める（メモリの上限）。冪等キーの同一性比較は、`tag` を除いたリクエストの SHA-256 ハッシュだけを保存して行う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '2c14c15a3ac4'
-text = '書き込みの帯域： 大きな値は、WAL に 1 回、Pebble のフラッシュで blob ファイルに 1 回、合わせて 2 回書く。トランザクションの書き込みの上限が見積もる待ち時間は WAL の直列の書き込みだけだが、フラッシュも同じディスクの帯域を使う。固定した版の Pebble には、フラッシュとコンパクションの書き込みの速さを制限する設定がない。そのため、次の設定で、フラッシュとコンパクションが WAL の書き込みを圧迫するのを和らげる。'
+hash = 'd1fd08d9f859'
+text = '書き込みの帯域： 大きな値は、WAL に 1 回、フラッシュで値ファイルかデータファイルに 1 回書く。値ファイルに分けた値は、併合で書き直さない。トランザクションの書き込みの上限が見積もる待ち時間は WAL の直列の書き込みだけだが、ストレージエンジンのステップも同じディスクの帯域を使う。ストレージエンジンは、次の 2 つで、ステップが WAL の書き込みを圧迫するのを和らげる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '436bbedb1813'
-text = '`BytesPerSync`：Pebble は、データのファイル（SST と blob）を書く途中で、このバイト数ごとに同期する。OS がたまった書き込みをまとめて書き戻し、ディスクを長く占めるのを防ぐ。'
+hash = '4b0341e8d03e'
+text = 'ファイルを書く途中で、同期の間隔ごとに `fsync` する（入れ替えの手順）。OS がたまった書き込みをまとめて書き戻し、ディスクを長く占めるのを防ぐ。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '302ab6288af7'
-text = '`CompactionConcurrencyRange`：同時に走るコンパクションの数を抑える。'
+hash = '80abd2f938bb'
+text = '急がないステップの間を、バックグラウンドの速さで空ける（ステップを進める速さ）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '2402249285df'
-text = '`TargetByteDeletionRate`：Pebble が古い SST ファイルを消す速さを抑える。まとめて消すと、SSD の遅延が増えることがあるためである。'
-
-[[item]]
-file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
-kind = 'list_item'
-hash = '3a0052dadf39'
-text = 'これらは、帯域の上限ではない。大きな値のフラッシュの間は、コミットの待ち時間が、上限が見積もる待ち時間より長くなりうる。'
+hash = 'c3256aab0d9a'
+text = 'これらは、帯域の上限ではない。フラッシュは、バックグラウンドの速さを待たない。大きな値のフラッシュの間は、コミットの待ち時間が、上限が見積もる待ち時間より長くなりうる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2396,8 +2374,8 @@ text = 'テスト専用のビルドは、Go のビルドタグ（`//go:build osm
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'テストでの差し替えと検査基盤']
 kind = 'list_item'
-hash = '610c36272dbd'
-text = 'ディスクの差し替え： WAL、Raft ログ、Pebble（`pebble/vfs.FS` アダプタ経由）、Stream、一時ファイル、`Statfs` のすべてを共通の `VFS` インターフェースに通す。通常 OS、`--in-memory` 用のメモリ実装、障害注入と空き容量操作、すべての `Write` / `Sync` 境目を記録して復旧を総当たりする Recording VFS を切り替えられる。Recording VFS は、`fsync` していない書き込みの消失、書きかけの書き込み、ディレクトリの `fsync` 前のファイルの作成と名前の変更の消失を再現する。'
+hash = '245a209f2c38'
+text = 'ディスクの差し替え： WAL、Raft ログ、ストレージエンジン、Stream、一時ファイル、`Statfs` のすべてを共通の `VFS` インターフェースに通す。通常 OS、`--in-memory` 用のメモリ実装、障害注入と空き容量操作、すべての `Write` / `Sync` 境目を記録して復旧を総当たりする Recording VFS を切り替えられる。Recording VFS は、`fsync` していない書き込みの消失、書きかけの書き込み、ディレクトリの `fsync` 前のファイルの作成と名前の変更の消失を再現する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2790,15 +2768,15 @@ text = '位置づけ：参考'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '外部の部品の障害']
 kind = 'paragraph'
-hash = '817ac2831578'
-text = 'この節は、DB が組み込む外部の部品が失敗に出会ったときに、DB の振る舞いをどう守るかを示す。外部の部品とは、Pebble のように、DB のプロセスの中で動き、ディスクに書くライブラリである。失敗したときの DB の振る舞いは、プロセスを止める場合とディスクの空きと書き込みの失敗が定める。'
+hash = 'b546aad52ed1'
+text = 'この節は、DB が組み込む外部の部品が失敗に出会ったときに、DB の振る舞いをどう守るかを示す。外部の部品とは、DB のプロセスの中で動き、ディスクに書くライブラリである。失敗したときの DB の振る舞いは、プロセスを止める場合とディスクの空きと書き込みの失敗が定める。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '外部の部品の障害']
 kind = 'list_item'
-hash = '3cd16d9cc749'
-text = '部品が、失敗した書き込みをエラーとして返すことに頼らない。部品には、失敗した書き込みをやり直すものと、panic するものがある。たとえば Pebble は、失敗したフラッシュとコンパクションを、すぐに、終わりなくやり直す。MANIFEST の書き込みに失敗すると、ロガーの `Fatalf` を呼ぶ。'
+hash = '234c212dd6db'
+text = '部品が、失敗した書き込みをエラーとして返すことに頼らない。部品には、失敗した書き込みをやり直すものと、panic するものがある。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2867,8 +2845,8 @@ text = '契約の性質は、それぞれ、本物の部品に対する契約テ
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '外部の部品の障害']
 kind = 'list_item'
-hash = '7a8a8360e2e3'
-text = 'Table / State 層の `KVStore` の契約は、`internal/storage/kv` のパッケージの文書にある。契約テストは、同じパッケージにあり、Pebble に対して動く。'
+hash = '9683ba49d5bd'
+text = 'Table / State 層のストレージエンジンは、外部の部品ではない。失敗したときの振る舞いは、失敗の扱いにある。`KVStore` の契約は、`internal/storage/kv` のパッケージの文書にある。契約テストは、同じパッケージにある。'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
@@ -7668,14 +7646,6 @@ text = '`Query` の結果 | 上限なし | — | 結果はストリームで分�
 file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'table_row'
-hash = '921d1b9ebb8e'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
-text = 'コンパクションを待つ、消した範囲 | 1,024 個 | ノードのメモリ（範囲ごとに、両端のキーを持つ） | 1,024 個は、スナップショットを保持できる時間の間に、テーブルの削除が数百回続く量である（1 回の削除が消す範囲は、キーの種類にある）。範囲を消すのは DDL と管理の操作なので、これを超えるのは、テーブルを作っては消すことを繰り返す使い方のときである。上限に達しても範囲を失わず、コンパクションが大きくなるだけなので、低く始める'
-
-[[item]]
-file = 'docs/design/limits.ja.md'
-section = ['上限と名前の規則', '大きさと時間の上限']
-kind = 'table_row'
 hash = '724ef2f2d9ac'
 later = 16
 text = 'イベント1件（ペイロードとヘッダの合計） | 1 MiB | Consumer がクレジットの分だけ先に受け取るときの、ワーカーのメモリ | イベントは通知であり、ファイルはテーブルに入れて、その参照をイベントに入れる'
@@ -7959,38 +7929,6 @@ kind = 'list_item'
 hash = '65fb9b741cc3'
 test = ['github.com/osmiadb/osmia/test/conformance.TestABatchOfManyStatementsReturnsEachResult']
 text = '一括トランザクションの文の数や `EMIT` の件数には上限を設けない。処理の重さは、大きさの上限で抑える。'
-
-[[item]]
-file = 'docs/design/limits.ja.md'
-section = ['上限と名前の規則', '大きさと時間の上限']
-kind = 'list_item'
-hash = '3a7b5a486eb3'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
-text = 'コンパクションを待つ、消した範囲は、それより前に取ったストレージのスナップショットが終わるのを待つ範囲である（スナップショットと範囲の削除）。その上限は、インスタンス全体の上限である。すべてのテナントの範囲を、1 つの数で数える。'
-
-[[item]]
-file = 'docs/design/limits.ja.md'
-section = ['上限と名前の規則', '大きさと時間の上限']
-kind = 'list_item'
-hash = 'c6b76acb530c'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheDeletedRangesThatWaitHaveALimit']
-text = '上限に達した後に消した範囲は、待っている最後の範囲につなげる。つなげた範囲は、2 つの範囲と、その間のキーにわたる。範囲を消す操作は、エラーを返さない。'
-
-[[item]]
-file = 'docs/design/limits.ja.md'
-section = ['上限と名前の規則', '大きさと時間の上限']
-kind = 'list_item'
-hash = '68ceae48b994'
-not_a_rule = 'reason'
-text = '理由：範囲の削除は、エントリを適用したときに、すでに終わっている。待つ範囲は、ディスクの空きを戻すためだけの記録なので、操作を断る理由にならない。つなげた範囲のコンパクションは、間のキーも書き直すので時間がかかるが、空く容量は同じである。'
-
-[[item]]
-file = 'docs/design/limits.ja.md'
-section = ['上限と名前の規則', '大きさと時間の上限']
-kind = 'list_item'
-hash = 'dd3206daae2c'
-test = ['github.com/osmiadb/osmia/test/conformance.TestTheGaugeCountsTheDeletedRangesThatWaitUpToTheLimit', 'github.com/osmiadb/osmia/internal/metrics.TestTheGaugeOfDeletedRangesReadsTheStorage']
-text = '待っている範囲の数は、`osmia_deleted_ranges_waiting`（監視指標）で読める。消したデータの空きが戻らないときに、その理由が古いスナップショットであることを、運用者が知れるようにするためである。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'
@@ -11162,17 +11100,9 @@ text = '書き込みの I/O エラーでも、プロセスを止める。空き�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
-hash = '55ee2e7c9f15'
-test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint']
-text = 'データディレクトリを置くファイルシステムは、同じディレクトリの中の名前の変更（作成、削除、名前の変更）を、行った順に残すものとする。クラッシュの後に、前の変更が消えて後の変更だけが残ることはない。ext4 や XFS のように、名前の変更をジャーナルに書くファイルシステムは、この条件を満たす。理由：組み込みのストレージエンジン（Pebble）が、この順を前提にするためである。'
-
-[[item]]
-file = 'docs/design/operations.ja.md'
-section = ['運用', 'ディスクの空きと書き込みの失敗']
-kind = 'list_item'
-hash = '25553631532c'
-test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary']
-text = 'DB が自分で書くファイル（WAL、Stream のセグメント、`checkpoint.meta`）は、この順に頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
+hash = '0f9acee5c816'
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreMatchesTheModelAfterAStop']
+text = 'DB が書くファイル（WAL、Stream のセグメント、`checkpoint.meta`、ストレージエンジンのファイル）は、ファイルシステムが同じディレクトリの中の名前の変更を行った順に残すことに頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11463,8 +11393,8 @@ text = '理由：チェックポイントの費用は、Table / State 層の mem
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = 'da4586010472'
-text = 'データディレクトリの上限は、消した範囲のコンパクション（スナップショットと範囲の削除）と、ファイルの書き直しで守る。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメントと、大きな値を分けて置くファイルが、これに当たる。'
+hash = 'dfa105680eb3'
+text = 'データディレクトリの上限は、範囲の削除のフラッシュと、ファイルの書き直しで守る（範囲の削除）。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメントと、ストレージエンジンのデータファイルと値ファイルが、これに当たる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11743,9 +11673,9 @@ text = 'これとは別に、ディスクにあるファイルのバイト列が
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '9d407d297a8c'
+hash = 'e2396bc988e4'
 not_a_rule = 'reason'
-text = '理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、Pebble を開く前に行う。そのため、この版は、Pebble の外に持つ。'
+text = '理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、ストレージエンジンを開く前に行う。そのため、この版は、ストレージエンジンのファイルではなく、上の 3 つのファイルのヘッダに持つ。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -15236,7 +15166,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '呼び出し']
 kind = 'list_item'
 hash = 'd93a016b3146'
-test = ['github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/types/keyenc.TestEachKindOfKeysHasAFirstPartForTheGroups', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenEngineNeedsAClockAndGroups']
+test = ['github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsTheTagAndTheFirstPart', 'github.com/osmiadb/osmia/internal/types/keyenc.TestTheGroupIsAPrefixOfTheKey', 'github.com/osmiadb/osmia/internal/types/keyenc.TestEachKindOfKeysHasAFirstPartForTheGroups', 'github.com/osmiadb/osmia/internal/storage/kv.TestOpenNeedsAClockAndGroups']
 text = '持ち主は、開くときに、時計と、キーのまとまりを返す関数を渡す。関数は、キーを受け取り、そのキーのまとまりを表す先頭の部分の長さを返す。同じキーには、いつも同じ長さを返す。Table / State 層では、まとまりは、キーの種類のタグと、それに続く最初の部分である（キーの種類）。'
 
 [[item]]
@@ -17234,9 +17164,9 @@ text = '理由：スナップショットと写しが保持するファイルは
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '4bee9ba87c8a'
+hash = '7f1cee8c6b43'
 test = ['github.com/osmiadb/osmia/internal/storage/kv.TestTheOwnerStartsAStepWhenTheSpaceComesBack']
-text = '空きが足りずにステップを始めなかったとき、持ち主は、次のうち最も早いものの後に、空きをもう一度読む。持ち主を起こす呼び出し（ステップを進める速さ）、スナップショットを放す呼び出し、時計の抽象で 1 秒。'
+text = '空きが足りずにステップを始めなかったとき、持ち主は、次のうち最も早いものの後に、空きをもう一度読む。持ち主を起こす呼び出し（ステップを進める速さ）、スナップショットを放す呼び出し、時計の抽象で、空きを読み直す間隔（決まった値）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17559,7 +17489,7 @@ file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '失敗の扱い']
 kind = 'list_item'
 hash = '01282996e446'
-test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv.TestAFailureAtEachPlaceBreaksTheStore', 'github.com/osmiadb/osmia/internal/leakcheck.TestNoEntryAllowsAGoroutineOfTheStoreOnTheStorageEngine']
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAWaitingWriteAndFlushReturnTheFirstError', 'github.com/osmiadb/osmia/internal/storage/kv.TestAFailureAtEachPlaceBreaksTheStore', 'github.com/osmiadb/osmia/internal/leakcheck.TestNoEntryAllowsAGoroutineOfTheStore']
 text = '失敗の後に、ストレージエンジンのために動き続ける goroutine はない。'
 
 [[item]]

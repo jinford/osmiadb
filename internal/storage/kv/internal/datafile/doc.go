@@ -17,11 +17,19 @@
 //
 // The index is a tree of index blocks. A handle in a leaf index block names
 // a data block, and a handle in an upper index block names an index block of
-// the level below. The separator of a handle is the largest key of its
-// child. The writer writes a leaf index block as soon as it is full, right
-// after the data block that filled it, and an upper index block in the same
-// way, so that the writer streams the file and holds only one block of each
-// level in memory. So every child is before its parent in the file.
+// the level below. The separator of the handle of a data block is not before
+// the largest key of the block, and is before the smallest key of the next
+// data block. The writer takes the shortest prefix of that smallest key that
+// is so: the common prefix of the two keys and one more byte. When no
+// prefix is so, it takes the largest key of the block. The separator of the
+// last data block is its largest key. The separator of the handle of an
+// index block is the last separator of that block. So the separators of
+// long keys that differ early are short, and the index stays small beside
+// the data blocks. The writer writes a leaf index block as soon as it is
+// full, right after the data block that filled it, and an upper index block
+// in the same way, so that the writer streams the file and holds only one
+// block of each level in memory. So every child is before its parent in the
+// file.
 //
 // The checksums form a chain. The caller holds the checksum of the tail: the
 // manifest has it. The tail holds the place, the size, and the checksum of
@@ -152,9 +160,10 @@
 // caller closes each Iter.
 //
 // A Reader also checks that each child agrees with its handle: the largest
-// key of the child is the separator of the handle, and the smallest key of
-// the child is after the separator of the handle before it. So the keys of
-// the file are in order across the blocks.
+// key of a data block is not after the separator of its handle, the last
+// separator of an index block is the separator of its handle, and the
+// smallest key of the child is after the separator of the handle before it.
+// So the keys of the file are in order across the blocks.
 //
 // Each failure of a read breaks the disk.FS: a failed read, a checksum that
 // does not match, and bytes that are not of this format. Such a failure has

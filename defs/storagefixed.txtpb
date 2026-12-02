@@ -152,3 +152,9 @@ values {
   amount: 64
   unit: UNIT_KIB
 }
+values {
+  name: "room_retry_interval"
+  description: "The time after which the owner of the storage engine reads the free space of the disk again, when the disk had no room for the next step"
+  amount: 1
+  unit: UNIT_SECONDS
+}

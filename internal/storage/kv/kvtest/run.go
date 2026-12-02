@@ -34,14 +34,6 @@ type Options struct {
 	// durable. Without Exact, the Store may also hold any number of the
 	// batches after the last Flush.
 	Exact bool
-	// NamesInOrder makes the random fate of a stop keep the changes of the
-	// names in each directory as a prefix, in the order of the recording:
-	// after the fate loses one change of a name in a directory, it loses
-	// each later change in that directory too. A file system that journals
-	// its names keeps them so. The store on Pebble relies on it: Pebble
-	// creates a file and then a marker file that names it, and syncs the
-	// directory once after both.
-	NamesInOrder bool
 }
 
 // Stepper is a Store whose owner runs its work in steps. The runner gives

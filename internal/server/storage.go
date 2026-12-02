@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverflags"
 	"github.com/osmiadb/osmia/internal/halt"
@@ -90,7 +91,7 @@ type sizes struct {
 // openStorage opens the storage of the settings c. With --in-memory, the Log
 // Layer and the State Machine keep their data in memory. Otherwise, they keep
 // it in the data directory on fsys. openStorage makes the data directory when
-// it does not exist.
+// it does not exist. The Table / State layer reads the time of clk.
 //
 // The Log Layer stops the process through h when it could not make a write
 // durable, when it could not read committed data correctly, and when the
@@ -98,28 +99,27 @@ type sizes struct {
 // openStorage also stops the process through h. Any other failure to open
 // returns a *StartupError.
 //
-// The Table / State layer writes its data to the disk in its own goroutines.
-// When one of them meets a failure, that goroutine stops the process through
-// h. So the stop does not wait for the next entry that the Log Layer passes
-// to the State Machine, or for an Apply that waits in the layer and does not
-// return.
+// The Table / State layer writes its data to the disk in its own goroutine.
+// When that goroutine meets a failure, it stops the process through h. So
+// the stop does not wait for the next entry that the Log Layer passes to the
+// State Machine.
 //
 // The State Machine starts at its last checkpoint, and the Log Layer passes
 // it the entries after the checkpoint. While the storage runs, it makes a
 // checkpoint after each amount of entries, as applier says.
-func openStorage(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halter) (*storage, error) {
-	return openSized(ctx, fsys, c, h, sizes{})
+func openStorage(ctx context.Context, fsys vfs.FS, c config.Config, clk clock.Clock, h *halt.Halter) (*storage, error) {
+	return openSized(ctx, fsys, c, clk, h, sizes{})
 }
 
 // openSized opens the storage of the settings c, as openStorage does, with
 // the sizes z.
-func openSized(ctx context.Context, fsys vfs.FS, c config.Config, h *halt.Halter, z sizes) (*storage, error) {
+func openSized(ctx context.Context, fsys vfs.FS, c config.Config, clk clock.Clock, h *halt.Halter, z sizes) (*storage, error) {
 	if z.checkpoint <= 0 {
 		z.checkpoint = testport.Threshold(checkpointAmount, smallCheckpointAmount)
 	}
 	// Stop returns the error of the stop. The goroutine of the layer has no
 	// caller that could get it.
-	opts := statemachine.Options{OnBroken: func(err error) { _ = h.Stop(context.Background(), err) }}
+	opts := statemachine.Options{OnBroken: func(err error) { _ = h.Stop(context.Background(), err) }, Clock: clk}
 	if c.InMemory {
 		m, err := statemachine.Open(vfs.NewMem(), stateDir, opts)
 		if err != nil {

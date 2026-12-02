@@ -1,8 +1,8 @@
 // Package kv is the Table / State layer: a sorted key-value store. Store is
-// the abstraction. Open gives a Store on Pebble, and OpenEngine gives a Store
-// on the storage engine of this module, EngineStore. Both reach the disk
-// through an internal/vfs FS. A Store on vfs.Mem keeps nothing on a disk,
-// for a server that does not persist its data.
+// the abstraction, and Open gives the Store on the storage engine of this
+// module, EngineStore. The Store reaches the disk through an internal/vfs FS.
+// A Store on vfs.Mem keeps nothing on a disk, for a server that does not
+// persist its data.
 //
 // The State Machine writes each entry as one Batch. Each batch carries an
 // applied record: opaque bytes that name the entry. The Store keeps the
@@ -11,107 +11,88 @@
 //
 // # Contract
 //
-// The sections below, up to the store on the storage engine, are the
-// contract of the Store on Pebble. They are the
-// properties of Pebble that the callers of the Store rely on. The contract
-// tests of this package check each property against Pebble. So a new
-// version of Pebble that changes a property fails a test before the change
-// reaches the data.
+// The sections below are the contract of the Store: the properties that the
+// callers of the Store rely on. The contract tests and the model test of this
+// package check them.
 //
 // # Durability
 //
-// Write does not make a batch durable. Pebble runs without its own
-// write-ahead log, because the Log Layer keeps the entries. Pebble writes the
-// batches to the disk when it flushes. It flushes when its memory for writes
-// fills up, when Flush or Close asks for it, and before the Store compacts a
-// deleted range, as the section on the space of a range deletion says. When
-// Flush returns nil, every batch whose Write returned before the call of
-// Flush is durable.
+// Write does not make a batch durable. The storage engine has no write-ahead
+// log of its own, because the Log Layer keeps the entries. A batch is
+// durable when a flush of the storage engine wrote its memtable. The owner
+// goroutine flushes a memtable that a Write froze, because it was full or
+// because it holds a delete of a range, and a memtable that Flush or Freeze
+// froze. Flush freezes the active memtable and waits until the batches that
+// a Write finished before it are durable. When Flush returns nil, every
+// batch whose Write returned before the call of Flush is durable. Freeze
+// freezes the active memtable and does not wait, and DurableApplied returns
+// the applied record of the durable state, so that a checkpoint waits for
+// the durability with no stop of the writes.
 //
-// A flush writes whole batches, in the order of the writes. So after a
-// crash, the Store holds every batch up to the last Flush, and any prefix of
-// the batches that it got after that Flush. It never holds a part of a
-// batch. Its applied record is the record of the last batch in it that had
-// one.
+// A flush writes whole memtables, in the order of the batches. So after a
+// crash, the Store holds exactly the batches of the last flush that ended:
+// every batch up to the last Flush, and the batches after it up to the end
+// of a memtable that a later flush wrote. It never holds a part of a batch.
+// Its applied record is the record of the last batch in it that had one. The
+// model test checks it with the option Exact.
 //
-// # Failed writes
+// # Failures
 //
-// A failed write or sync of the disk breaks the Store, as Store says. The
-// error has the mark diskerr.ErrWriteFailed. Pebble does not stop after such
-// a failure: it tries a failed flush or compaction again with no end, and it
-// panics after some failures. So while the Store is open, the failure does
-// not go back to Pebble. The goroutine of Pebble that met the failure waits
-// until the process ends. The failed operation does not run again, and no
-// later write of the Store reaches the disk.
+// A failure breaks the store: a failed write, sync, rename, remove, or read
+// of the disk, bytes that do not match their checksum, and a defect that
+// the storage engine finds. The error of a failed write, sync, rename, or
+// remove has the mark diskerr.ErrWriteFailed, and the error of a failed read
+// or of bytes that do not match has the mark diskerr.ErrDataCorrupted.
 //
-// The disk keeps every batch that a Flush made durable before the failure.
-// It can lose the batches after that Flush, so the owner of the Store stops
+// The storage engine calls a function of the store from the goroutine that
+// found the failure, which can hold a lock of the storage engine. That
+// function keeps the error and wakes the owner goroutine, with no wait, so a
+// failed read of an idle store also reaches it. The owner goroutine calls
+// OnBroken once, with no lock held, and ends. OnBroken may call the store,
+// also Close. Each call after the break returns the first error, and a Write
+// or a Flush that waits returns it. No write reaches the disk after the
+// failure, and no goroutine of the store remains.
+//
+// The disk keeps every batch that a flush made durable before the failure.
+// It can lose the batches after that flush, so the owner of the Store stops
 // the process. The next start gets those batches from the Log Layer again.
 //
 // # Space of a range deletion
 //
 // The space of the keys that DeleteRange removes comes back with no other
-// write and no other call. Pebble frees that space only in a compaction of
-// the range after a flush of the deletion. Pebble does not flush for a
-// deletion, and it chooses its own compactions by the amount of the writes,
-// so the Store compacts each deleted range itself, in its own goroutine.
-// That compaction flushes the deletion, and rewrites each file that holds a
-// part of the range, also in the last level of Pebble. After it, no file of
-// the Store holds the keys of the range or their values.
+// write and no other call. The batch of the delete freezes its memtable, and
+// the owner goroutine flushes it at once, or when the flush of the memtable
+// before it ended. The flush takes each data file and value file that the
+// deleted range holds whole out of the state. Such a file leaves the disk
+// when the flush ends, unless a View holds it. A file that the range holds
+// in part keeps the deleted data until its rewrite: when the time of the
+// deletion is RewriteStartAge old on the clock of the store, or earlier
+// through a merge that takes the file. So a test that looks at the files
+// right after a deletion moves the clock past that time first. Stats gives
+// the number of such files and the age of the oldest deletion.
 //
-// A View that was open when the Write of the deletion returned reads the
-// keys of the range, so the compaction waits until each such View closed.
-// Until then, the files keep the keys. A View that the Store made after the
-// Write does not delay the compaction.
+// A View that is open when the flush of the deletion switches the state
+// reads the keys of the range, and holds the files that the flush took out
+// of the state. Such a file leaves the disk when each such View closed. So a
+// View that the Store made after the Write of the deletion and before that
+// switch delays the space too. A View that the Store made after the switch
+// does not delay it.
 //
-// Close ends the compactions that did not end, and flushes the deletions.
-// Open compacts the range of each file that holds a deletion. So a deletion
-// that a Flush made durable gets its compaction after the next Open, also
-// after a crash.
+// The time of the deletion is in the durable state with the file that holds
+// the deleted data in part. So the rewrite of such a file comes also after a
+// Close and an Open, and after a crash. After an open, the store takes each
+// such time that is older than RewriteStartAge before the time of the open
+// as that time, so the time that the store was closed does not count.
 //
 // # Checkpoints
 //
-// A checkpoint is a copy of the files of Pebble at one point. The Store has
-// no method that makes one. A checkpoint holds only the batches that a flush
-// wrote before it, because Pebble has no write-ahead log. So a checkpoint
-// holds every batch of the Store only after a Flush. The applied record of a
-// checkpoint is the record of the last batch in the checkpoint, and it can
-// be older than the applied record of the Store.
-//
-// # The store on the storage engine
-//
-// EngineStore keeps the contract of Store, and the contract tests check it
-// as they check the Store on Pebble. It differs from the Store on Pebble in
-// the points below.
-//
-// A batch is durable when a flush of the storage engine wrote its memtable.
-// Flush freezes the active memtable and waits until the batches that a
-// Write finished before it are durable. Freeze freezes the active memtable
-// and does not wait, and DurableApplied returns the applied record of the
-// durable state, so that a checkpoint waits for the durability with no stop
-// of the writes. A flush writes whole memtables, in the order of the
-// batches, so after a crash the store holds exactly the batches of the last
-// flush that ended, and the model test checks it with the option Exact.
-//
-// A failure breaks the store: a failed write, sync, rename, remove, or read
-// of the disk, bytes that do not match their checksum, and a defect that
-// the storage engine finds. The storage engine calls a function of the store
-// from the goroutine that found the failure, which can hold a lock of the
-// storage engine. That function keeps the error and wakes the owner
-// goroutine, with no wait, so a failed read of an idle store also reaches
-// it. The owner goroutine calls OnBroken once, with no lock held, and ends.
-// OnBroken may call the store, also Close. Each call after the break returns
-// the first error, and a Write or a Flush that waits returns it. No write
-// reaches the disk after the failure, and no goroutine of the store remains.
-//
-// The space of a deleted range comes back with no other call. The batch of
-// the delete freezes its memtable, and the owner goroutine flushes it at
-// once. The flush takes each data file and value file that the deleted
-// range holds whole out of the state, and the files leave the disk when no
-// View holds them. A file that the range holds in part stays until its
-// rewrite, when the time of the deletion is RewriteStartAge old on the clock
-// of the store, or earlier through a merge. WaitingRanges returns the number
-// of such files. It has no limit of its own.
+// A checkpoint is a copy of the files of the durable state at one point. The
+// Store has no method that makes one. A checkpoint holds only the batches
+// that a flush made durable before it, because the storage engine has no
+// write-ahead log. So a checkpoint holds every batch of the Store only after
+// a Flush. The applied record of a checkpoint is the record of the last
+// batch in the checkpoint, and it can be older than the applied record of
+// the Store.
 //
 // # The owner goroutine
 //
@@ -120,9 +101,9 @@
 // disk, and does not start a step that may write more bytes than that: the
 // storage engine reports no room, and does not break. Then the owner waits
 // for a Write that freezes a memtable or asks for a freeze, a Freeze, a
-// Flush, the Close of a View, or retryRoom on the clock of the store, and
-// reads the free space again: another process can free space with no wake
-// of the owner.
+// Flush, the Close of a View, or RoomRetryInterval of the fixed values on
+// the clock of the store, and reads the free space again: another process
+// can free space with no wake of the owner.
 //
 // After a step, the owner waits for the bytes that the step read and wrote
 // divided by BackgroundSpeed, on the clock of the store, before the next

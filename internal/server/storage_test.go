@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/config"
 	"github.com/osmiadb/osmia/internal/halt"
 	"github.com/osmiadb/osmia/internal/logging"
@@ -26,7 +27,7 @@ import (
 func TestStorageCloseWritesOutTheEntriesThatWait(t *testing.T) {
 	h, _, _ := testHalter()
 	dir := filepath.Join(t.TempDir(), "data")
-	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -60,7 +61,7 @@ func TestStorageCloseWritesOutTheEntriesThatWait(t *testing.T) {
 
 	// The next storage on the same data directory passes the entries to its
 	// State Machine again, and closes without a failure.
-	s, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+	s, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage again: %v", err)
 	}
@@ -73,7 +74,7 @@ func TestStorageCloseWritesOutTheEntriesThatWait(t *testing.T) {
 func TestStorageInMemoryWritesNoDataDirectory(t *testing.T) {
 	h, _, _ := testHalter()
 	dir := filepath.Join(t.TempDir(), "data")
-	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir, InMemory: true}, h)
+	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir, InMemory: true}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -90,7 +91,7 @@ func TestStorageInMemoryWritesNoDataDirectory(t *testing.T) {
 // returns it.
 func TestStorageStopsTheProcessWhenTheStateMachineFails(t *testing.T) {
 	h, buf, codes := testHalter()
-	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: filepath.Join(t.TempDir(), "data")}, h)
+	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: filepath.Join(t.TempDir(), "data")}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -117,7 +118,7 @@ func TestStorageStopsTheProcessWhenTheStateMachineFails(t *testing.T) {
 func TestStorageOpenFailureIsAStartupError(t *testing.T) {
 	h, _, codes := testHalter()
 	dir := filepath.Join(t.TempDir(), "data")
-	first, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+	first, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -127,7 +128,7 @@ func TestStorageOpenFailureIsAStartupError(t *testing.T) {
 		}
 	})
 	// The WAL of the first storage holds the lock of the directory.
-	_, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+	_, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 	if _, ok := errors.AsType[*StartupError](err); !ok {
 		t.Errorf("open a locked data directory = %v, want a *StartupError", err)
 	}
@@ -141,7 +142,7 @@ func TestStorageOpenFailureIsAStartupError(t *testing.T) {
 func TestStorageOpenStopsTheProcessOnACorruptedWAL(t *testing.T) {
 	h, buf, codes := testHalter()
 	dir := filepath.Join(t.TempDir(), "data")
-	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+	s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -155,7 +156,7 @@ func TestStorageOpenStopsTheProcessOnACorruptedWAL(t *testing.T) {
 	if err := os.WriteFile(segments[0], bytes.Repeat([]byte{0xab}, 64), 0o600); err != nil {
 		t.Fatalf("corrupt the WAL segment: %v", err)
 	}
-	_, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+	_, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 	if e, ok := errors.AsType[*halt.Error](err); !ok || e.Event != "data_corrupted" {
 		t.Errorf("open a corrupted WAL = %v, want the *halt.Error of data_corrupted", err)
 	}
@@ -206,7 +207,7 @@ func TestStorageCloseMakesACheckpoint(t *testing.T) {
 		t.Run(fmt.Sprintf("checkpoint %t", checkpoint), func(t *testing.T) {
 			h, _, _ := testHalter()
 			dir := filepath.Join(t.TempDir(), "data")
-			s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+			s, err := openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 			if err != nil {
 				t.Fatalf("open the storage: %v", err)
 			}
@@ -222,7 +223,7 @@ func TestStorageCloseMakesACheckpoint(t *testing.T) {
 				t.Errorf("the state directory has no checkpoint file: %v", err)
 			}
 
-			s, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h)
+			s, err = openStorage(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h)
 			if err != nil {
 				t.Fatalf("open the storage again: %v", err)
 			}
@@ -233,7 +234,7 @@ func TestStorageCloseMakesACheckpoint(t *testing.T) {
 			if err := s.close(checkpoint); err != nil {
 				t.Fatalf("close the storage again: %v", err)
 			}
-			m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{})
+			m, err := statemachine.Open(vfs.OS{}, filepath.Join(dir, stateDir), statemachine.Options{Clock: clock.Real{}})
 			if err != nil {
 				t.Fatalf("open the state machine: %v", err)
 			}
@@ -323,7 +324,7 @@ func TestStorageMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T) {
 	entries, size := sizedEntries(t, 10)
 	// Each entry is a frame, and each frame starts a new segment. The
 	// fourth entry reaches the amount, and so does the eighth.
-	s, err := openSized(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h, sizes{checkpoint: 4 * size, segment: 1})
+	s, err := openSized(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h, sizes{checkpoint: 4 * size, segment: 1})
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}
@@ -351,7 +352,7 @@ func TestStorageMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T) {
 		t.Errorf("the WAL segments start at the LSNs %v after the checkpoint at LSN 8, want no segment before LSN 8", firsts)
 	}
 
-	s, err = openSized(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, h, sizes{checkpoint: 4 * size, segment: 1})
+	s, err = openSized(t.Context(), vfs.OS{}, config.Config{DataDir: dir}, clock.Real{}, h, sizes{checkpoint: 4 * size, segment: 1})
 	if err != nil {
 		t.Fatalf("open the storage again: %v", err)
 	}
@@ -375,7 +376,7 @@ func TestStorageMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T) {
 // entries from the empty state.
 func digestOf(t *testing.T, entries [][]byte) statemachine.Digest {
 	t.Helper()
-	m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Options{})
+	m, err := statemachine.Open(vfs.NewMem(), stateDir, statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("open a state machine in memory: %v", err)
 	}
@@ -399,7 +400,7 @@ func digestOf(t *testing.T, entries [][]byte) statemachine.Digest {
 func TestStorageInMemoryMakesACheckpointAfterTheSetAmountOfEntries(t *testing.T) {
 	h, _, codes := testHalter()
 	entries, size := sizedEntries(t, 6)
-	s, err := openSized(t.Context(), vfs.OS{}, config.Config{InMemory: true}, h, sizes{checkpoint: 4 * size})
+	s, err := openSized(t.Context(), vfs.OS{}, config.Config{InMemory: true}, clock.Real{}, h, sizes{checkpoint: 4 * size})
 	if err != nil {
 		t.Fatalf("open the storage: %v", err)
 	}

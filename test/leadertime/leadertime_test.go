@@ -135,7 +135,7 @@ func startNode(t *testing.T, disk vfs.FS, base clock.Clock, gen int) *node {
 	if err != nil {
 		t.Fatalf("open the WAL: %v", err)
 	}
-	m, err := statemachine.Open(disk, fmt.Sprintf("state-%d", gen), statemachine.Options{})
+	m, err := statemachine.Open(disk, fmt.Sprintf("state-%d", gen), statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		t.Fatalf("open the state machine: %v", errors.Join(err, l.Close()))
 	}

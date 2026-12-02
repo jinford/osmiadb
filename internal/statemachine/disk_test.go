@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/diskerr"
 	"github.com/osmiadb/osmia/internal/statemachine"
 	"github.com/osmiadb/osmia/internal/vfs"
@@ -80,17 +81,17 @@ func TestApplyStopsAfterAFailedWrite(t *testing.T) {
 	}
 }
 
-// TestOpenStopsAfterAFailedWriteOfTheTables makes the first MANIFEST of the
+// TestOpenStopsAfterAFailedWriteOfTheTables makes the first manifest of the
 // Table / State layer fail to sync while Open makes the layers. Open fails
 // with a failed write, which stops the process.
 func TestOpenStopsAfterAFailedWriteOfTheTables(t *testing.T) {
 	fsys := vfs.NewFault(vfs.NewMem(), func(class vfs.Class, path string) error {
-		if class == vfs.ClassSync && strings.HasPrefix(path, "state/kv/MANIFEST") {
+		if class == vfs.ClassSync && strings.HasPrefix(path, "state/kv/") && strings.Contains(path, ".manifest") {
 			return errDisk
 		}
 		return nil
 	})
-	m, err := statemachine.Open(fsys, "state", statemachine.Options{})
+	m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
 	if !errors.Is(err, errDisk) || !errors.Is(err, diskerr.ErrWriteFailed) {
 		t.Errorf("Open returned %v, want an error with %v and %v", err, errDisk, diskerr.ErrWriteFailed)
 	}
@@ -131,7 +132,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 				}
 				return nil
 			})
-			m, err := statemachine.Open(fsys, "state", statemachine.Options{})
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -157,7 +158,7 @@ func TestCheckpointStopsAfterAFailedWrite(t *testing.T) {
 			if err := m.Close(); !errors.Is(err, errDisk) {
 				t.Errorf("Close after the failed Checkpoint returned %v, want %v", err, errDisk)
 			}
-			again, err := statemachine.Open(disk, "state", statemachine.Options{})
+			again, err := statemachine.Open(disk, "state", statemachine.Options{Clock: clock.Real{}})
 			if err != nil {
 				t.Fatalf("Open after the failed Checkpoint: %v", err)
 			}
@@ -192,7 +193,7 @@ func TestRestoreStopsAfterAFailedWrite(t *testing.T) {
 				}
 				return nil
 			})
-			m, err := statemachine.Open(fsys, "state", statemachine.Options{})
+			m, err := statemachine.Open(fsys, "state", statemachine.Options{Clock: clock.Real{}})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -211,7 +212,7 @@ func TestRestoreStopsAfterAFailedWrite(t *testing.T) {
 			if err := m.Close(); !errors.Is(err, errDisk) {
 				t.Errorf("Close after the failed Restore returned %v, want %v", err, errDisk)
 			}
-			again, err := statemachine.Open(disk, "state", statemachine.Options{})
+			again, err := statemachine.Open(disk, "state", statemachine.Options{Clock: clock.Real{}})
 			if err != nil {
 				t.Fatalf("Open after the failed Restore: %v", err)
 			}

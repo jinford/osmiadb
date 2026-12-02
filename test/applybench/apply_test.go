@@ -16,7 +16,6 @@
 package applybench_test
 
 import (
-	"errors"
 	"fmt"
 	"runtime"
 	"sync/atomic"
@@ -25,10 +24,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/clock"
 	"github.com/osmiadb/osmia/internal/statemachine"
-	"github.com/osmiadb/osmia/internal/storage/kv"
-	"github.com/osmiadb/osmia/internal/storage/stream"
 	"github.com/osmiadb/osmia/internal/testworkers"
-	"github.com/osmiadb/osmia/internal/types/keyenc"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 
@@ -59,23 +55,11 @@ func entries(b *testing.B, puts int) [][]byte {
 	return encoded
 }
 
-// stores are the stores of the Table / State layer that the benchmarks
-// measure: the store on Pebble, which Open of the State Machine opens, and
-// the store on the storage engine of this module.
-var stores = []string{"pebble", "engine"}
-
-// machine returns a Machine with the empty state on a disk in memory, on the
-// store of the Table / State layer of the name. It closes the Machine at the
-// end of the benchmark.
-func machine(b *testing.B, store string) *statemachine.Machine {
+// machine returns a Machine with the empty state on a disk in memory. It
+// closes the Machine at the end of the benchmark.
+func machine(b *testing.B) *statemachine.Machine {
 	b.Helper()
-	var m *statemachine.Machine
-	var err error
-	if store == "pebble" {
-		m, err = statemachine.Open(vfs.NewMem(), "state", statemachine.Options{})
-	} else {
-		m, err = engineMachine(vfs.NewMem())
-	}
+	m, err := statemachine.Open(vfs.NewMem(), "state", statemachine.Options{Clock: clock.Real{}})
 	if err != nil {
 		b.Fatalf("Open: %v", err)
 	}
@@ -85,24 +69,6 @@ func machine(b *testing.B, store string) *statemachine.Machine {
 		}
 	})
 	return m
-}
-
-// engineMachine returns a Machine with the empty state on fsys, whose Table /
-// State layer is the store on the storage engine.
-func engineMachine(fsys vfs.FS) (*statemachine.Machine, error) {
-	tables, err := kv.OpenEngine(fsys, "tables", kv.EngineOptions{Clock: clock.Real{}, Group: keyenc.Group})
-	if err != nil {
-		return nil, err
-	}
-	streams, err := stream.Open(fsys, "streams", stream.Options{})
-	if err != nil {
-		return nil, errors.Join(err, tables.Close())
-	}
-	m, err := statemachine.New(tables, streams, statemachine.Start{})
-	if err != nil {
-		return nil, errors.Join(err, streams.Close(), tables.Close())
-	}
-	return m, nil
 }
 
 // apply applies b.N entries to m, and times only that.
@@ -121,33 +87,27 @@ func apply(b *testing.B, m *statemachine.Machine, encoded [][]byte) {
 // BenchmarkApply measures one Apply while no other goroutine of the process
 // has work.
 func BenchmarkApply(b *testing.B) {
-	for _, store := range stores {
-		for _, puts := range []int{1, 10} {
-			b.Run(fmt.Sprintf("store=%s/puts=%d", store, puts), func(b *testing.B) {
-				apply(b, machine(b, store), entries(b, puts))
-			})
-		}
+	for _, puts := range []int{1, 10} {
+		b.Run(fmt.Sprintf("puts=%d", puts), func(b *testing.B) {
+			apply(b, machine(b), entries(b, puts))
+		})
 	}
 }
 
 // BenchmarkApplyBusy measures one Apply while each other CPU runs a goroutine
 // that never waits, as on a server whose CPUs all have work.
 func BenchmarkApplyBusy(b *testing.B) {
-	for _, store := range stores {
-		b.Run("store="+store, func(b *testing.B) {
-			m := machine(b, store)
-			encoded := entries(b, 1)
-			var stop atomic.Bool
-			busy := testworkers.Start(runtime.GOMAXPROCS(0)-1, func(int) error {
-				for !stop.Load() {
-				}
-				return nil
-			})
-			apply(b, m, encoded)
-			stop.Store(true)
-			if err := busy.Wait(); err != nil {
-				b.Fatal(err)
-			}
-		})
+	m := machine(b)
+	encoded := entries(b, 1)
+	var stop atomic.Bool
+	busy := testworkers.Start(runtime.GOMAXPROCS(0)-1, func(int) error {
+		for !stop.Load() {
+		}
+		return nil
+	})
+	apply(b, m, encoded)
+	stop.Store(true)
+	if err := busy.Wait(); err != nil {
+		b.Fatal(err)
 	}
 }

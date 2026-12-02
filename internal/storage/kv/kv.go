@@ -11,11 +11,10 @@ import (
 // order of bytes.Compare.
 //
 // When the Store finds that it cannot keep its data, for example when a
-// flush fails, it breaks. Then every method returns the error that broke it.
-// On the Store on Pebble, one call does not: a Write that waits for a flush
-// when the Store breaks does not return. The Store tells its owner of the
-// break through the function OnBroken of its options, and the owner stops
-// the process.
+// flush fails, it breaks. Then every method returns the error that broke it,
+// also a Write or a Flush that waits when the Store breaks. The Store tells
+// its owner of the break through the function OnBroken of its options, and
+// the owner stops the process.
 type Store interface {
 	Reader
 	// View returns a View of the Store as it is now. The View reads every
@@ -32,16 +31,10 @@ type Store interface {
 	Applied() ([]byte, error)
 	// Flush makes every batch that Write made durable.
 	Flush() error
-	// WaitingRanges returns the number of the ranges that a delete of a
-	// range removed and whose compaction waits, most often for a View from
-	// before the delete. The number is at most a limit: a delete past it
-	// joins the last range that waits.
-	WaitingRanges() int
 	// Close flushes, and then closes the Store and each View of it that is
 	// open. After Close, every method of the Store and of its Views returns
 	// ErrClosed. Close must not run at the same time as another method of the
-	// Store or of a View, except a Write that does not return after the Store
-	// broke, View, and Close of a View.
+	// Store or of a View, except View, and Close of a View.
 	Close() error
 }
 
@@ -59,9 +52,7 @@ type Reader interface {
 // View reads a Store as it was when Store.View returned it: the keys, their
 // values, and the applied record. A later Write does not change what the View
 // reads. This holds for a delete of a range too: the View reads the keys of
-// the range as they were before the delete. A View is a snapshot of Pebble,
-// and the Store uses no operation of Pebble that changes what a snapshot
-// reads, such as an excise.
+// the range as they were before the delete.
 //
 // Get, Scan, and Applied are safe for concurrent use, also while the Store
 // writes. Close must not run at the same time as another method of the View.

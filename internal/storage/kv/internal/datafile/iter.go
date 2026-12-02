@@ -74,10 +74,14 @@ func (it *Iter) SeekGE(key []byte) bool {
 		return false
 	}
 	// Every key of the file is before key when the root has no separator
-	// that is not before key. Below the root, the search of a child always
-	// finds a key: load checked that the largest key of the child is the
-	// separator of its handle, and the search of the parent found that
-	// separator not before key.
+	// that is not before key. Below the root, the search of an index block
+	// always finds a separator: load checked that the last separator of the
+	// index block is the separator of its handle, and the search of the
+	// parent found that separator not before key. The search of a data block
+	// finds no key when key is after the largest key of the block and not
+	// after the separator of its handle. Then the first key of the next data
+	// block is the first key not before key, because it is after that
+	// separator.
 	it.frames[0].pos = it.r.root.Search(key)
 	if it.frames[0].pos == it.r.root.Len() {
 		return false
@@ -91,6 +95,9 @@ func (it *Iter) SeekGE(key []byte) bool {
 		} else {
 			it.dpos = it.data.Search(key)
 		}
+	}
+	if it.dpos == it.data.Len() {
+		return it.nextBlock()
 	}
 	return it.inRange()
 }
@@ -141,9 +148,10 @@ func (it *Iter) inRange() bool {
 }
 
 // load reads the child at the position of the frame of the level, into the
-// frame below it or into the data block. It checks that the largest key of
-// the child is the separator of its handle, and that the smallest key of the
-// child is after the separator before it.
+// frame below it or into the data block. It checks that the last separator
+// of an index block is the separator of its handle, that the largest key of
+// a data block is not after the separator of its handle, and that the
+// smallest key of the child is after the separator before it.
 func (it *Iter) load(level int) bool {
 	f := &it.frames[level]
 	h := f.idx.Handle(f.pos)
@@ -186,8 +194,8 @@ func (it *Iter) load(level int) bool {
 		return it.fail(h, err)
 	}
 	last := it.data.AppendKey(it.kbuf[:0], it.data.Len()-1)
-	if !bytes.Equal(last, it.sep) {
-		return it.fail(h, corrupted("the last key of a data block is not the separator of its handle"))
+	if bytes.Compare(last, it.sep) > 0 {
+		return it.fail(h, corrupted("the last key of a data block is after the separator of its handle"))
 	}
 	first := it.data.AppendKey(it.kbuf[:0], 0)
 	if hasAfter && bytes.Compare(first, after) <= 0 {

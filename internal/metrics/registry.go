@@ -28,10 +28,10 @@ type Registry struct {
 	txHistory   *metrics.OsmiaTxHistoryBytesMetric
 	txLimited   *metrics.OsmiaTxHistoryLimitConflictsTotalMetric
 	inProgress  *metrics.OsmiaQueriesActiveMetric
-	// deletedRanges returns the number of the deleted ranges of the Table /
-	// State layer that wait for their compaction. It is nil until the server
-	// opened the storage.
-	deletedRanges atomic.Pointer[func() int]
+	// storage returns the numbers of the metrics of the storage engine of
+	// the Table / State layer. It is nil until the server opened the
+	// storage.
+	storage atomic.Pointer[func() (Storage, error)]
 	// pending gives the value of osmia_checkpoint_pending_wal_bytes, and
 	// snapshotAge the value of osmia_snapshot_oldest_age_seconds. Each is nil
 	// until the server sets it, and its gauge is 0 then.
@@ -101,28 +101,13 @@ func NewRegistry(logWriteFailures func() uint64) (*Registry, error) {
 	if r.inProgress, err = r.reg.RegisterOsmiaQueriesActive(); err != nil {
 		return nil, fmt.Errorf("register osmia_queries_active: %w", err)
 	}
-	if err := r.reg.RegisterOsmiaDeletedRangesWaitingFunc(r.waitingRanges); err != nil {
-		return nil, fmt.Errorf("register osmia_deleted_ranges_waiting: %w", err)
+	if err := r.registerStorage(); err != nil {
+		return nil, err
 	}
 	if err := registerProcess(r.reg); err != nil {
 		return nil, err
 	}
 	return r, nil
-}
-
-// WatchDeletedRanges makes osmia_deleted_ranges_waiting report waiting(): the
-// number of the deleted ranges of the Table / State layer that wait for
-// their compaction. The server calls it after it opened the storage. Before
-// that, the storage holds no range, and the gauge is 0.
-func (r *Registry) WatchDeletedRanges(waiting func() int) { r.deletedRanges.Store(&waiting) }
-
-// waitingRanges returns the value of osmia_deleted_ranges_waiting.
-func (r *Registry) waitingRanges() (float64, error) {
-	waiting := r.deletedRanges.Load()
-	if waiting == nil {
-		return 0, nil
-	}
-	return float64((*waiting)()), nil
 }
 
 // Handler returns the handler that serves the metrics in the text format of

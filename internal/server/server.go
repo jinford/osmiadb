@@ -77,7 +77,7 @@ func Run(ctx context.Context, d Deps) error {
 	fsys := disk(d.Disk, d.Halt)
 	// The storage writes nothing after Run returns.
 	defer fsys.Close()
-	store, err := openStorage(ctx, fsys, d.Config, d.Halt)
+	store, err := openStorage(ctx, fsys, d.Config, d.Clock, d.Halt)
 	if err != nil {
 		if cerr := closeHTTP(hs, served, d.Config.Listen); cerr != nil {
 			err = errors.Join(err, cerr)
@@ -85,7 +85,7 @@ func Run(ctx context.Context, d Deps) error {
 		return err
 	}
 	tables, _ := store.machine.Layers()
-	reg.WatchDeletedRanges(tables.WaitingRanges)
+	reg.ObserveStorage(storageStats(tables))
 	reg.ObserveCheckpoint(store.pending)
 	lead, err := startLeader(ctx, d, store, reg)
 	if err == nil {

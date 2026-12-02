@@ -152,8 +152,6 @@ func (s *store) Applied() ([]byte, error) { return s.e.Applied() }
 
 func (s *store) Flush() error { return s.check(s.e.Flush()) }
 
-func (s *store) WaitingRanges() int { return 0 }
-
 func (s *store) Close() error {
 	err := s.e.Close()
 	s.views = nil
