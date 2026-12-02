@@ -11847,7 +11847,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'table_row'
 hash = 'd8dcc1a2af68'
-later = 11
+test = ['github.com/osmiadb/osmia/internal/node.TestNoFileOfTheWALHoldsTheRowsOfADroppedTableAfterTheBound', 'github.com/osmiadb/osmia/internal/node.TestTheWALKeepsItsBoundWhenEachCheckpointFindsAnEntryThatWaitsForItsApply']
 text = 'WAL のセグメント。高可用性構成では、Raft ログのセグメント | 1 時間'
 
 [[item]]
@@ -11895,7 +11895,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
 hash = '84468301a7cf'
-later = 11
+test = ['github.com/osmiadb/osmia/internal/node.TestNoFileOfTheWALHoldsTheRowsOfADroppedTableAfterTheBound', 'github.com/osmiadb/osmia/internal/node.TestTheWALKeepsItsBoundWhenEachCheckpointFindsAnEntryThatWaitsForItsApply']
 text = 'WAL の上限は、チェックポイントで守る。DB は、前のチェックポイントの後にエントリを適用したら、WAL の上限の時間の中で、次のチェックポイントを取る。'
 
 [[item]]

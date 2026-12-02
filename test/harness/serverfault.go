@@ -722,15 +722,17 @@ func planServerWrite(s Seed, sync bool) []serverLife {
 
 // planServerFlip returns the lives of a run that changes a bit of a
 // committed WAL frame of a server: of a frame before the last frame, or of
-// the last frame. The first life runs the load, and SIGTERM stops it. The
-// server makes no checkpoint while the load runs, so the WAL keeps every
-// frame in one segment. The server then stops at each start. After the
-// harness changes the bit back, the last life reads every table.
+// the last frame. The first life runs the load, and SIGKILL ends it at the
+// last event of the load. The server makes no checkpoint while the load
+// runs, so the WAL keeps every frame in one segment. A stop by SIGTERM would
+// make a checkpoint of every entry, which removes the segment. The server
+// then stops at each start. After the harness changes the bit back, the last
+// life reads every table.
 func planServerFlip(s Seed, last bool) []serverLife {
 	r := s.Rand(StreamFaults)
 	corrupted := events.DataCorrupted("").Event()
 	return []serverLife{
-		{load: true},
+		{load: true, kill: &serverKill{Events: newTxLoad(s).events()}},
 		{flip: &Flip{Last: last, Seed: r.Uint64()}, want: corrupted},
 		{want: corrupted, restore: true},
 		{},

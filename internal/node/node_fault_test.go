@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/osmiadb/osmia/internal/clock"
@@ -230,4 +232,62 @@ func appendCommitted(t *testing.T, s *Node, from, to int) {
 	if err := s.journal.WaitCommitted(t.Context(), last); err != nil {
 		t.Fatalf("wait for the commit of LSN %d: %v", last, err)
 	}
+}
+
+// A checkpoint at its time that cannot be made durable stops the process
+// with write_failed. The WAL keeps the entries, and the next node applies
+// them again.
+func TestTheNodeStopsWhenACheckpointAtItsTimeFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		errDisk := errors.New("the disk failed")
+		h, buf, codes := testHalter()
+		mem := vfs.NewMem()
+		var failing atomic.Bool
+		kvDir := path.Join(boundDir, StateDir, "kv")
+		fsys := vfs.NewFault(mem, func(class vfs.Class, name string) error {
+			if failing.Load() && class == vfs.ClassSync && strings.HasPrefix(name, kvDir) {
+				return errDisk
+			}
+			return nil
+		})
+		opts := Options{FS: fsys, Dir: boundDir, Clock: clock.Real{}, Stop: h.Stop}
+		s, err := Open(opts)
+		if err != nil {
+			t.Fatalf("open the node: %v", err)
+		}
+		entries, _ := sizedEntries(t, 3)
+		applyEach(t, s, entries)
+		failing.Store(true)
+		sleep(t, checkpointTime)
+		synctest.Wait()
+		if got := *codes; len(got) != 1 || got[0] != 1 {
+			t.Errorf("the exit codes are %v after the checkpoint at its time failed, want [1]", got)
+		}
+		if !strings.Contains(buf.String(), `"event":"write_failed"`) {
+			t.Errorf("the stop wrote %q, want a line of write_failed", buf.String())
+		}
+		if s.saved != 0 {
+			t.Errorf("the last checkpoint is at LSN %d after the failed checkpoint, want none", s.saved)
+		}
+		if err := s.Close(t.Context(), false); !errors.Is(err, errDisk) {
+			t.Errorf("Close after the stop = %v, want an error with %v", err, errDisk)
+		}
+
+		failing.Store(false)
+		s, err = Open(opts)
+		if err != nil {
+			t.Fatalf("open the node again: %v", err)
+		}
+		<-s.machine.Views().Wait(s.journal.CommittedLSN())
+		got, err := s.machine.Digest()
+		if err != nil {
+			t.Fatalf("digest of the state: %v", err)
+		}
+		if want := digestOf(t, entries); got != want {
+			t.Errorf("the state after the restart has the digest %s, want %s", got, want)
+		}
+		if err := s.Close(t.Context(), true); err != nil {
+			t.Fatalf("close the node again: %v", err)
+		}
+	})
 }
