@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
-	"github.com/osmiadb/osmia/internal/sql/exec"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // countingStorage is the State Machine as the Query Processor asks it, which

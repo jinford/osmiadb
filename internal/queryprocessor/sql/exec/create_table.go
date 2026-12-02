@@ -7,9 +7,9 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // defaultPrimaryKeyName is the name of a primary key that the statement does

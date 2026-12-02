@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/logentry"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/vfs"
 )
 

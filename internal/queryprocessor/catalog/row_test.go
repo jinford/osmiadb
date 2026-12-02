@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/keyspace/keyenc"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 func TestARowDecodesToTheValuesThatWereEncoded(t *testing.T) {

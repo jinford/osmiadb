@@ -1,5 +1,17 @@
 package catalog
 
+// Reader gives the names and the definitions of the objects of the catalog.
+// A definition that it returns can be shared, so the caller does not change
+// it.
+type Reader interface {
+	// Name returns the kind and the ID of the object that has the name name
+	// in the namespace ns. found is false when no object has the name.
+	Name(ns ObjectID, name string) (target NameTarget, found bool, err error)
+	// Descriptor returns the definition of the object id. found is false
+	// when the object has no definition.
+	Descriptor(id ObjectID) (d Descriptor, found bool, err error)
+}
+
 // Get reads the value at a key of the state. found is false when the state
 // has no value at the key.
 //

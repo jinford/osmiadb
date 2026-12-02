@@ -23,9 +23,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
-	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
 // Snapshot is the state at one LSN that a transaction reads.
@@ -39,7 +37,7 @@ type Snapshot interface {
 	LSN() logentry.LSN
 	// Catalog returns the decoded catalog of the catalog version of the
 	// state, which the snapshot holds until it closes.
-	Catalog() *qpcatalog.Version
+	Catalog() *catalog.Version
 	// Check returns SNAPSHOT_EXPIRED when the transaction held the snapshot
 	// past its limit.
 	Check() error
@@ -54,8 +52,8 @@ type ObjectIDs interface {
 }
 
 // Tx is one transaction: a snapshot, and the writes of its statements over
-// it. It is the exec.Txn of each statement of the transaction. A Tx is not
-// safe for concurrent use.
+// it. Each statement of the transaction reads and writes through it. A Tx is
+// not safe for concurrent use.
 type Tx struct {
 	snapshot Snapshot
 	// acct is the account of the transaction. It keeps the first failure
@@ -65,7 +63,7 @@ type Tx struct {
 	acct          *account.Transaction
 	writes        buffer
 	reads         readSet
-	preconditions []Precondition
+	preconditions []Required
 	// used holds the IDs of the tables whose definitions the statements of
 	// tx used.
 	used map[catalog.ObjectID]struct{}
@@ -81,8 +79,6 @@ type Tx struct {
 	// closed is true after Close.
 	closed bool
 }
-
-var _ exec.Txn = (*Tx)(nil)
 
 // New returns the transaction of the request req that reads s, and takes
 // the IDs of its new objects from ids. Its account ends it when it holds s
@@ -119,7 +115,7 @@ func (t *Tx) WroteNothing() bool { return t.writes.empty() }
 
 // Preconditions returns the conditions that the commit of t requires, in the
 // order of the statements that added them.
-func (t *Tx) Preconditions() []Precondition { return t.preconditions }
+func (t *Tx) Preconditions() []Required { return t.preconditions }
 
 // Failed returns the first failure of t, or nil. When t did not fail
 // before, Failed checks through the account that the request was not
@@ -231,7 +227,7 @@ func (t *Tx) wrote(m logentry.Mutation) {
 // the catalog of the writes of t over its snapshot, which is decoded at each
 // use. Its reads are not reads of t. They fail with the failure of t, as
 // Lookup does.
-func (t *Tx) Catalog() exec.Catalog {
+func (t *Tx) Catalog() catalog.Reader {
 	if t.wroteCatalog {
 		return txCatalog{t: t, c: catalog.Get(t.Lookup)}
 	}
@@ -242,7 +238,7 @@ func (t *Tx) Catalog() exec.Catalog {
 // transaction has not failed.
 type txCatalog struct {
 	t *Tx
-	c exec.Catalog
+	c catalog.Reader
 }
 
 func (c txCatalog) Name(ns catalog.ObjectID, name string) (catalog.NameTarget, bool, error) {
@@ -259,17 +255,35 @@ func (c txCatalog) Descriptor(id catalog.ObjectID) (catalog.Descriptor, bool, er
 	return c.c.Descriptor(id)
 }
 
-// Precondition is a condition that the commit of a transaction requires,
-// and the statement that added it.
-type Precondition struct {
-	exec.Precondition
+// State is the state that a precondition reads.
+type State interface {
+	// Get returns the value at key. found is false when key has no value.
+	Get(key []byte) (value []byte, found bool, err error)
+	// Scan calls fn with each key from lower up to upper and its value, in
+	// the order of the keys. lower is in the range, and upper is not. A nil
+	// upper is after every key. fn must not keep key or value after it
+	// returns. Scan stops at the first error of fn, and returns it.
+	Scan(lower, upper []byte, fn func(key, value []byte) error) error
+}
+
+// Precondition is a condition on the state at the commit of a transaction.
+// The commit checks each condition of the transaction on the last committed
+// state, and fails with the error of the first condition that does not hold.
+type Precondition interface {
+	Check(state State) error
+}
+
+// Required is a precondition that the commit of a transaction requires, and
+// the statement that added it.
+type Required struct {
+	Precondition
 	// Step is the index of the statement that added the condition.
 	Step int
 }
 
 // Require adds the precondition p of the commit.
-func (t *Tx) Require(p exec.Precondition) {
-	t.preconditions = append(t.preconditions, Precondition{Precondition: p, Step: t.step})
+func (t *Tx) Require(p Precondition) {
+	t.preconditions = append(t.preconditions, Required{Precondition: p, Step: t.step})
 }
 
 // UseTable records that a statement of t used the definition of the table

@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 )
 
 // A SELECT that sorts holds each row for which WHERE holds, and the account

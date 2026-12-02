@@ -7,10 +7,10 @@ import (
 
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
-	"github.com/osmiadb/osmia/internal/sql/exec"
-	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // Step is one statement of a batch: its SQL, the values of its parameters,
@@ -72,7 +72,7 @@ type batchRun struct {
 	fit    func([]exec.Result) error
 	// conflicted holds the preconditions of the run that conflicted, which
 	// the next run checks before it runs the batch again.
-	conflicted []txn.Precondition
+	conflicted []txn.Required
 	// limited is true when the run that conflicted did so because the
 	// history of the Adjudicator dropped an entry after its snapshot at its
 	// budget.

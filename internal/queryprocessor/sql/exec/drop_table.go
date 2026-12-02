@@ -5,9 +5,9 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/storage/kv"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 )
 
 // runDropTable runs DROP TABLE [IF EXISTS] <table> [CASCADE]. It reads the
@@ -48,7 +48,7 @@ type tableExists struct {
 }
 
 // Check returns OBJECT_NOT_FOUND when state has no definition of the table.
-func (c tableExists) Check(state kv.Reader) error {
+func (c tableExists) Check(state txn.State) error {
 	_, found, err := state.Get(catalog.DescriptorKey(c.id))
 	if err != nil {
 		return err

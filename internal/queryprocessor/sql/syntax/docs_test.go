@@ -9,7 +9,7 @@ import (
 )
 
 // docsDir is the directory of the design documents.
-const docsDir = "../../../docs"
+const docsDir = "../../../../docs"
 
 var (
 	sqlBlock = regexp.MustCompile("(?s)```sql\n(.*?)```")

@@ -1207,7 +1207,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '8065590a7e7b'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestEachKeyBeginsWithTheTagOfItsKind', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestEachKeyBeginsWithTheTagOfItsKind', 'github.com/osmiadb/osmia/tools/defgen.TestRejectsABrokenListOfKeys']
 text = 'KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。'
 
 [[item]]
@@ -1247,7 +1247,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '665ec4d05f1f'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheIDCounterKeyIsItsTagAlone']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestTheIDCounterKeyIsItsTagAlone']
 text = '部分が `None` の種類は、タグだけでできたキーを 1 つだけ持つ。'
 
 [[item]]
@@ -1271,7 +1271,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = 'b218da512faf'
-test = ['github.com/osmiadb/osmia/internal/keyspace/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/sql/catalog.TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt']
+test = ['github.com/osmiadb/osmia/internal/keyspace/keyenc.TestUnsignedIntegersKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/keyspace/keyenc.TestStringsKeepTheirOrderAndNoEncodingBeginsAnother', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestARowPrefixIsTheRangeOfTheRowsThatBeginWithIt']
 text = '部分は、値の順を保つ符号化で書く。1 つの部分の、ある値の符号化は、同じ部分の別の値の符号化の先頭の部分にならない。そのため、タグと、先頭からいくつかの部分の値で決まる範囲は、その値を持つキーだけを含む。'
 
 [[item]]
@@ -1295,7 +1295,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'キーの種類']
 kind = 'list_item'
 hash = '9f9bf95fe40a'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheSpansOfATableHoldOnlyTheKeysOfThatTable']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestTheSpansOfATableHoldOnlyTheKeysOfThatTable']
 text = 'キーは、テーブル、索引またはユニーク制約、テナント ID の順に絞れる。そのため、1 つのテーブルの、行、索引のエントリ、ユニーク制約のエントリ、採番のカウンタは、それぞれ 1 つの範囲である。1 つの索引のエントリと、1 つのユニーク制約のエントリも、それぞれ 1 つの範囲である。1 つのテーブルの行、1 つの索引のエントリ、1 つのユニーク制約のエントリのうち、1 つのテナントの分も、それぞれ 1 つの範囲である。テーブルへの操作が使う範囲の数は、カタログにあるテーブル、索引、ユニーク制約、`AUTO_INCREMENT` の列の数で決まり、テナントの数によらない。'
 
 [[item]]
@@ -1391,7 +1391,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '13b61ea829b9'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys']
 text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、キーの種類の表で、分類が `catalog` のものである。どれも、テナント ID の部分を持たない。'
 
 [[item]]
@@ -1407,7 +1407,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '2f28c7f192f1'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestADescriptorDecodesToTheDefinitionThatWasEncoded']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestADescriptorDecodesToTheDefinitionThatWasEncoded']
 text = '名前空間、テーブル、Stream、Consumer の定義は、`descriptor` のキーに、その ID で持つ。テーブルの定義は、列、索引、制約、最大の ID、キーの符号化の版を持つ。'
 
 [[item]]
@@ -1423,7 +1423,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
 hash = '3ddefdec14ad'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/sql/catalog.TestTheNamesOfOneNamespaceAreOneRange', 'github.com/osmiadb/osmia/internal/sql/catalog.TestANameTargetDecodesToWhatWasEncoded']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestTheNamesOfOneNamespaceAreOneRange', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestANameTargetDecodesToWhatWasEncoded']
 text = '名前は、`name` のキーに持つ。キーは、名前空間の ID と名前である。値は、オブジェクトの種類と ID である。名前空間の名前は、名前空間の ID の部分が空のキーに持つ。'
 
 [[item]]
@@ -1671,7 +1671,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
 hash = 'ca9da3913446'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheCheckpoint']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheCheckpoint']
 text = 'これらの値は、カタログの一部であり、チェックポイントに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
 
 [[item]]
@@ -2987,6 +2987,13 @@ text = '表のパッケージの下にあるパッケージ（例：`loglayer/wa
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
+hash = 'e82cbd251c8a'
+text = '表は、表のパッケージの下のパッケージにも、行を持てる（例：`queryprocessor/txn`）。パッケージは、表のパッケージのうち、自分か自分の親で、パスが最も長いものの層に属する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
 hash = '0b69706e9c21'
 text = '層が「テスト」のパッケージは、テストのファイルからだけ使う。'
 
@@ -3022,15 +3029,22 @@ text = '`commitrequest` は、commit request とその答えを定める。ど�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '3917010da814'
-text = '`adjudicator` は、`sql` より下の層に置く。commit request の範囲を不透明なバイト列として比べ、mark を埋めるだけで、SQL もカタログも知らないからである。'
+hash = '8499e17dd48c'
+text = 'Query Processor の中は、入り口（`queryprocessor`）、文の段階（`sql`）、テーブルの読み書き（`access`）、トランザクション（`txn`）、カタログ（`catalog`）、勘定（`account`）、型（`types`）の順に並ぶ。文の段階は、行をテーブルの読み書きに渡し、テーブルの読み書きは、行をキーにしてトランザクションに渡すからである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = 'f3f4f43511a1'
-text = '`statemachine` は、`sql`、`queryprocessor` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。'
+hash = '0867194d5b7a'
+text = '`adjudicator` は、Query Processor のパッケージを使わない。commit request の範囲を不透明なバイト列として比べ、mark を埋めるだけで、SQL もカタログも知らないからである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
+hash = 'ba89b1d6f937'
+text = '`statemachine` は、`queryprocessor` より下の層に置く。SQL を再実行せず、エントリの mutation を適用するだけだからである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3050,8 +3064,8 @@ text = '`node` は、責務を 1 つのノードにまとめるので、どの�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '2b14422b3655'
-text = '番号が 9 以上の層のパッケージは、どの層からも使える。'
+hash = 'ec3e50bdc93a'
+text = '番号が 13 以上の層のパッケージは、どの層からも使える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3085,78 +3099,120 @@ text = '3 | `backup`、`config`、`halt` | '
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'dc705fff1264'
-text = '4 | `sql`、`cron` | '
+hash = 'e5db78132988'
+text = '4 | `queryprocessor/sql` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'b4126c9fa422'
-text = '5 | `adjudicator` | Adjudicator'
+hash = 'a0d02834b536'
+text = '4 | `cron` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'eda8319a4849'
-text = '5 | `loglayer` | Journal'
+hash = '41978375c349'
+text = '5 | `queryprocessor/access` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '44da82a15009'
-text = '6 | `statemachine` | Storage'
+hash = '4a9c9b6060a2'
+text = '6 | `queryprocessor/txn` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '1b77fcbb3665'
-text = '7 | `storage` | Storage'
+hash = 'af62e0e0f31d'
+text = '7 | `queryprocessor/catalog` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '12edaa36f031'
-text = '7 | `commitrequest` | '
+hash = '8276ca5a60a6'
+text = '8 | `queryprocessor/account` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '2928333ea2ff'
-text = '8 | `types`、`logentry`、`keyspace` | '
+hash = '5b484a49fa95'
+text = '9 | `queryprocessor/types` | Query Processor'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '404c220a366f'
-text = '9 | `dberr`、`logging`、`metrics` | '
+hash = 'ee57d5e896cd'
+text = '9 | `adjudicator` | Adjudicator'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'b893114636b3'
-text = '10 | `clock` | '
+hash = 'faa84edd0388'
+text = '9 | `loglayer` | Journal'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '8568445c91f7'
-text = '11 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | '
+hash = 'c7fa6c2db935'
+text = '10 | `statemachine` | Storage'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '2cc12b1b5e1f'
-text = '12 | `gen` | '
+hash = '1630b67252e2'
+text = '11 | `storage` | Storage'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '3141c034655a'
+text = '11 | `commitrequest` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'e6022f52b4ce'
+text = '12 | `logentry`、`keyspace` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'e1f52aadbd6d'
+text = '13 | `dberr`、`logging`、`metrics` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'dfc08f26a79f'
+text = '14 | `clock` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = 'c2264cc32e8f'
+text = '15 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '5fb41e9569a2'
+text = '16 | `gen` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -5796,7 +5852,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'paragraph'
 hash = 'e36051776837'
-test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressions']
 text = '演算子は、次の表の上にあるものほど強く結び付く。同じ行の演算子は、結合の向きの順に適用する。'
 
 [[item]]
@@ -5828,7 +5884,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '277e5efa4af5'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressions']
 text = '`+`、`-` | 左'
 
 [[item]]
@@ -5852,7 +5908,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = 'ef9652c7612b'
-test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressionErrors']
+test = ['github.com/osmiadb/osmia/test/conformance.TestASyntaxErrorHasTheOffsetInTheStatement', 'github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressionErrors']
 text = '`=`、`!=`（`<>`）、`<`、`<=`、`>`、`>=` | 結合しない'
 
 [[item]]
@@ -5868,7 +5924,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = 'ce3080eb35ee'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressions']
 text = '`NOT` | 右'
 
 [[item]]
@@ -5876,7 +5932,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '8b80c488437e'
-test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressions']
 text = '`AND` | 左'
 
 [[item]]
@@ -5884,7 +5940,7 @@ file = 'docs/design/expressions.ja.md'
 section = ['式と関数', '演算子', '優先順位']
 kind = 'table_row'
 hash = '783d223ed3a2'
-test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
+test = ['github.com/osmiadb/osmia/test/conformance.TestOperatorsGiveTheirValues', 'github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressions']
 text = '`OR` | 左'
 
 [[item]]
@@ -8135,7 +8191,7 @@ file = 'docs/design/limits.ja.md'
 section = ['上限と名前の規則', '大きさと時間の上限']
 kind = 'list_item'
 hash = 'f5ebead46ec7'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStackOfAChainAtTheStatementLimit', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAStatementOfOneLongChainRunsInASmallStack']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestStackOfAChainAtTheStatementLimit', 'github.com/osmiadb/osmia/internal/queryprocessor.TestAStatementOfOneLongChainRunsInASmallStack']
 text = '実装は、このまとまりを木の 1 つの節として持つ。1 MiB の文で `a + a + ...` のような連なりを書いても深い木ができず、木をたどる処理のスタックが入れ子の上限で決まるようにするためである。'
 
 [[item]]
@@ -14416,7 +14472,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則']
 kind = 'list_item'
 hash = 'b70efd4a5d9e'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressions']
 text = '組み込み関数の名前と型の名前は、キーワードと同じく、大文字と小文字を区別しない。'
 
 [[item]]
@@ -14424,7 +14480,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則']
 kind = 'list_item'
 hash = '12890dc81657'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStatements']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestStatements']
 text = '文の終わりの `;` は、あってもなくてもよい。'
 
 [[item]]
@@ -14440,7 +14496,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '字句規則', '予約語']
 kind = 'list_item'
 hash = '264fe6ae84f2'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestStatements', 'github.com/osmiadb/osmia/internal/sql/syntax.TestExpressions']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestStatements', 'github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestExpressions']
 text = '上にない語は、キーワードであっても名前に使える。`EMIT` や `TYPE` のような OsmiaDB 独自の文のキーワードは、書かれた位置で見分ける。'
 
 [[item]]
@@ -14736,7 +14792,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則']
 kind = 'list_item'
 hash = 'ceb4ccc20dda'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestMoreThanOneStatement']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestMoreThanOneStatement']
 text = '1 つの `SqlStep` には 1 つの文だけを書ける。1 つの文字列に複数の文は書けない。'
 
 [[item]]
@@ -14800,7 +14856,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'paragraph'
 hash = 'e3e9aa9bcb83'
-test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引である。'
 
 [[item]]
@@ -14808,7 +14864,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'd550aa495f22'
-test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '範囲を狭める条件は、`WHERE` と、そのテーブルを結合する `JOIN ... ON` の条件のうち、一番外側で `AND` でつながった、次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。前に結合したテーブルの列、外側のクエリの列、パラメータ、リテラルを含められる。'
 
 [[item]]
@@ -14816,7 +14872,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'dbc88b96ca90'
-test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`'
 
 [[item]]
@@ -14824,7 +14880,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'd3f1d0dc6b5f'
-test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`'
 
 [[item]]
@@ -14832,7 +14888,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = '1775693989c7'
-test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '`<式> = <列>` も、`<列> = <式>` と同じに範囲を狭める。`=` の結果は両辺の順によらないので、書き方によって読む範囲が変わらないようにするためである。'
 
 [[item]]
@@ -14848,7 +14904,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'ea09209c327c'
-test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = 'キーごとに、先頭の列から順に、等しい条件のある列を数える。その次の列に範囲の条件があれば、その列も数える。数えた列が、`EXPLAIN` の `range_columns` になる。'
 
 [[item]]
@@ -14864,7 +14920,7 @@ file = 'docs/design/sql.ja.md'
 section = ['SQL', '実行規則', '索引の選び方']
 kind = 'list_item'
 hash = 'e238f80485a8'
-test = ['github.com/osmiadb/osmia/internal/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/exec.TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey']
 text = '`range_columns` が空になるキーしかない場合は、主キーで全件を走査する。'
 
 [[item]]
@@ -23780,7 +23836,7 @@ file = 'docs/design/types.ja.md'
 section = ['型', '各型の詳細仕様', '文字列とバイト列（`STRING`、`BYTES`）']
 kind = 'list_item'
 hash = '62abbf9cf44e'
-test = ['github.com/osmiadb/osmia/internal/sql/syntax.TestLexerErrors', 'github.com/osmiadb/osmia/internal/sql/catalog.TestEncodeRowRefusesAValueThatDoesNotFitItsColumn']
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax.TestLexerErrors', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestEncodeRowRefusesAValueThatDoesNotFitItsColumn']
 text = '`STRING` は、入力時に UTF-8 として正しいことを検証する。'
 
 [[item]]

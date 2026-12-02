@@ -24,6 +24,12 @@
 // account.User and with no tenant. Each run of a batch, and the read of a
 // query, has the account of a transaction in it, which ends the run when it
 // holds its snapshot past snapshotHoldMax.
+//
+// The packages under this one hold the parts of the Query Processor, each
+// above the next: sql runs the statements, txn holds a transaction over its
+// snapshot, catalog encodes and decodes the catalog, account counts what a
+// request holds and checks its time, and types holds the types of SQL and
+// their values.
 package queryprocessor
 
 import (
@@ -40,9 +46,8 @@ import (
 	"github.com/osmiadb/osmia/internal/keyspace"
 	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
-	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
 )
 
 // Storage is the State Machine as the Query Processor asks it for
@@ -295,7 +300,7 @@ type reader struct {
 	snapshots *Snapshots
 	// catalogs keeps the decoded catalog of the catalog versions of the
 	// snapshots.
-	catalogs *qpcatalog.Versions
+	catalogs *catalog.Versions
 	// stale is the view that a defect of the test-only build gives to the
 	// next snapshot, or nil. staleMu guards it.
 	staleMu sync.Mutex
@@ -306,7 +311,7 @@ type reader struct {
 // journal committed, which measures the limit of a snapshot in the leader
 // time that now gives.
 func newReader(journal Journal, storage Storage, now func() time.Time) *reader {
-	return &reader{journal: journal, storage: storage, now: now, snapshots: newSnapshots(now), catalogs: qpcatalog.NewVersions()}
+	return &reader{journal: journal, storage: storage, now: now, snapshots: newSnapshots(now), catalogs: catalog.NewVersions()}
 }
 
 // snapshot is a view of the state at one LSN, its entry in the registry of
@@ -316,12 +321,12 @@ type snapshot struct {
 	View
 	entry     *Snapshot
 	snapshots *Snapshots
-	catalog   *qpcatalog.Version
-	catalogs  *qpcatalog.Versions
+	catalog   *catalog.Version
+	catalogs  *catalog.Versions
 }
 
 // Catalog returns the decoded catalog of the catalog version of the state.
-func (s *snapshot) Catalog() *qpcatalog.Version { return s.catalog }
+func (s *snapshot) Catalog() *catalog.Version { return s.catalog }
 
 // Check returns SNAPSHOT_EXPIRED when the transaction held the snapshot past
 // its limit.

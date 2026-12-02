@@ -3,7 +3,7 @@ package exec
 
 import (
 	"example.com/fx/internal/gen/defs/reasons"
-	"example.com/fx/internal/sql/syntax"
+	"example.com/fx/internal/queryprocessor/sql/syntax"
 )
 
 const rowLimit = "row"

@@ -5,10 +5,8 @@ import (
 
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/keyspace"
-	qpcatalog "github.com/osmiadb/osmia/internal/queryprocessor/catalog"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/exec"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // catalogOf returns the keys and the values of a catalog with the table name
@@ -35,7 +33,7 @@ func catalogOf(t *testing.T, name string, id catalog.ObjectID) []string {
 
 // tableIn returns the ID of the table name of the namespace public in c, or
 // 0 when c has no such table.
-func tableIn(t *testing.T, c exec.Catalog, name string) catalog.ObjectID {
+func tableIn(t *testing.T, c catalog.Reader, name string) catalog.ObjectID {
 	t.Helper()
 	target, found, err := c.Name(catalog.PublicID, name)
 	if err != nil {
@@ -57,7 +55,7 @@ func tableIn(t *testing.T, c exec.Catalog, name string) catalog.ObjectID {
 // writes, and the decoded catalog of the version does not get its writes. A
 // write of data alone does not change where a transaction reads its catalog.
 func TestTheCatalogIsDecodedOnceForEachVersion(t *testing.T) {
-	versions := qpcatalog.NewVersions()
+	versions := catalog.NewVersions()
 	snapshotAt := func() *memSnapshot {
 		s := newSnapshot(9, catalogOf(t, "t", 20)...)
 		s.catalog = versions.Take(4)

@@ -5,20 +5,20 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
 // reads returns the catalog that tx reads with Get: each name and each
 // definition that a statement reads with it decides the conflicts of the
 // transaction, and is decoded at each read. DDL reads so the objects that it
 // changes, and the names that it checks.
-func reads(tx Txn) Catalog { return catalog.Get(tx.Get) }
+func reads(tx Txn) catalog.Reader { return catalog.Get(tx.Get) }
 
 // namespace returns the ID and the name of the namespace schema, or of the
 // namespace public when schema is nil. It reads the name of the namespace
 // from c. It returns OBJECT_NOT_FOUND when the namespace does not exist.
-func namespace(schema *syntax.Ident, c Catalog) (catalog.ObjectID, string, error) {
+func namespace(schema *syntax.Ident, c catalog.Reader) (catalog.ObjectID, string, error) {
 	if schema == nil {
 		return catalog.PublicID, catalog.PublicName, nil
 	}
@@ -39,7 +39,7 @@ func namespace(schema *syntax.Ident, c Catalog) (catalog.ObjectID, string, error
 // table returns the definition of the table name, and the name of the table
 // with its namespace. It reads the names and the definition from c. It
 // returns OBJECT_NOT_FOUND when the namespace or the table does not exist.
-func table(name *syntax.ObjectName, c Catalog) (*catalog.Table, string, error) {
+func table(name *syntax.ObjectName, c catalog.Reader) (*catalog.Table, string, error) {
 	ns, nsName, err := namespace(name.Schema, c)
 	if err != nil {
 		return nil, "", err

@@ -6,10 +6,11 @@ import (
 	"sync"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
-	"github.com/osmiadb/osmia/internal/sql/catalog"
-	"github.com/osmiadb/osmia/internal/sql/exec"
-	"github.com/osmiadb/osmia/internal/sql/syntax"
-	"github.com/osmiadb/osmia/internal/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // Query runs the query sql with the values params of its parameters on the
@@ -127,7 +128,7 @@ func (q *queryRead) Get(key []byte) (value []byte, found bool, err error) {
 // Catalog returns the decoded catalog of the catalog version of the snapshot
 // of the query. It reads an object that no statement of that version used
 // yet with Get.
-func (q *queryRead) Catalog() exec.Catalog { return q.snapshot.catalog.Reader(q.Get) }
+func (q *queryRead) Catalog() catalog.Reader { return q.snapshot.catalog.Reader(q.Get) }
 
 // Scan calls fn with each key from lower up to upper and its value. It reads
 // the keys in chunks, and calls fn for the keys of a chunk after it has
@@ -197,7 +198,7 @@ func (q *queryRead) NewObjectID() (catalog.ObjectID, error) {
 }
 
 // Require adds no condition, because a query does not commit.
-func (q *queryRead) Require(exec.Precondition) { q.wroteOnce() }
+func (q *queryRead) Require(txn.Precondition) { q.wroteOnce() }
 
 // UseTable records nothing, because a query does not commit.
 func (q *queryRead) UseTable(catalog.ObjectID) {}
