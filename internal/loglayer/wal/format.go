@@ -17,19 +17,17 @@ import (
 //
 //   - LOCK, which an open Log locks,
 //   - the segments, each named by the LSN of its first entry in 20 digits,
-//     such as 00000000000000000001.wal,
-//   - snapshot, which holds the snapshot that the Log keeps.
+//     such as 00000000000000000001.wal.
 //
-// The Log writes a segment or the snapshot to a name that ends in .tmp, syncs
-// it, and then renames it. So a segment or a snapshot under its own name is
-// always whole. Open removes the files whose names end in .tmp.
+// The Log writes a new segment to a name that ends in .tmp, syncs it, and
+// then renames it. So a segment under its own name always has its whole
+// header. Open removes the segments whose names end in .tmp.
 //
 // All numbers are little endian. Each header has the size of an extension:
 // bytes that another build can add, and that this build skips. A checksum
 // covers the extension.
 const (
 	lockName      = "LOCK"
-	snapshotName  = "snapshot"
 	segmentSuffix = ".wal"
 	tmpSuffix     = ".tmp"
 	// lsnDigits is the number of digits of the LSN in the name of a segment.
@@ -368,62 +366,4 @@ func hasLostSector(frame []byte, off int64) bool {
 		}
 	}
 	return false
-}
-
-// A snapshot file has this header:
-//
-//	0   8 bytes  snapshotMagic
-//	8   uint64   format version
-//	16  uint64   LSN of the snapshot
-//	24  uint64   size of the data
-//	32  uint32   size of the extension
-//	36  uint32   CRC32C of the extension and of the data
-//	40  uint32   CRC32C of the bytes 0 to 40
-//	44           the extension, and then the data
-const snapshotHeaderSize = 44
-
-var snapshotMagic = [8]byte{'O', 'S', 'M', 'I', 'A', 'S', 'N', 'P'}
-
-// encodeSnapshotHeader returns the header of the snapshot file of s.
-func encodeSnapshotHeader(s logentry.Snapshot) []byte {
-	b := make([]byte, snapshotHeaderSize)
-	copy(b, snapshotMagic[:])
-	binary.LittleEndian.PutUint64(b[8:], formatVersion)
-	binary.LittleEndian.PutUint64(b[16:], uint64(s.LSN))
-	binary.LittleEndian.PutUint64(b[24:], uint64(len(s.Data)))
-	binary.LittleEndian.PutUint32(b[32:], 0)
-	binary.LittleEndian.PutUint32(b[36:], checksum(s.Data))
-	binary.LittleEndian.PutUint32(b[40:], checksum(b[:40]))
-	return b
-}
-
-// decodeSnapshot checks the data of a snapshot file, and returns the
-// snapshot. The data of the snapshot shares the memory of data.
-func decodeSnapshot(data []byte) (logentry.Snapshot, error) {
-	if len(data) < snapshotHeaderSize {
-		return logentry.Snapshot{}, corrupted(fmt.Errorf("the snapshot file has %d bytes, fewer than the %d bytes of its header", len(data), snapshotHeaderSize))
-	}
-	if !bytes.Equal(data[:8], snapshotMagic[:]) {
-		return logentry.Snapshot{}, corrupted(errors.New("the snapshot file does not start with the magic bytes of a snapshot"))
-	}
-	if checksum(data[:40]) != binary.LittleEndian.Uint32(data[40:]) {
-		return logentry.Snapshot{}, corrupted(errors.New("the checksum of the snapshot header does not match"))
-	}
-	if v := binary.LittleEndian.Uint64(data[8:]); v != formatVersion {
-		return logentry.Snapshot{}, &errFormatVersion{file: "the snapshot file", version: v}
-	}
-	lsn := logentry.LSN(binary.LittleEndian.Uint64(data[16:]))
-	size := binary.LittleEndian.Uint64(data[24:])
-	ext := uint64(binary.LittleEndian.Uint32(data[32:]))
-	if uint64(len(data)-snapshotHeaderSize) != ext+size {
-		return logentry.Snapshot{}, corrupted(fmt.Errorf("the snapshot file has %d bytes after its header, and its header says %d", len(data)-snapshotHeaderSize, ext+size))
-	}
-	body := data[snapshotHeaderSize:]
-	if checksum(body) != binary.LittleEndian.Uint32(data[36:]) {
-		return logentry.Snapshot{}, corrupted(errors.New("the checksum of the snapshot data does not match"))
-	}
-	if lsn == 0 {
-		return logentry.Snapshot{}, corrupted(errors.New("the snapshot is at LSN 0"))
-	}
-	return logentry.Snapshot{LSN: lsn, Data: body[ext:]}, nil
 }

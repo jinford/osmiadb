@@ -2,13 +2,24 @@ syntax = "proto3";
 
 package internal.v1;
 
+import "google/protobuf/timestamp.proto";
+
 // AppliedRecord is the record that each batch of the Table / State layer
-// carries. It names the entry that made the batch, so that a State Machine
-// that starts again can tell whether the layer lost writes.
+// carries. It names the entry that made the batch. The record of the durable
+// state of the layer names the point at which a State Machine starts: the
+// layer is the root of the durable state.
 //
 // The encoding is forward compatible. A build that does not know a field
 // skips it.
 message AppliedRecord {
   // The LSN of the entry that made the batch.
   uint64 lsn = 1;
+  // The leader time of the entry that made the batch. The leader time of
+  // the next entry must not go back from it.
+  //
+  // Skip: an old binary that skips this field reads the leader time of its
+  // start from a checkpoint file, which a new binary does not write. It
+  // finds the layers with no checkpoint file, and refuses to start, so it
+  // never builds another state.
+  google.protobuf.Timestamp leader_time = 2;
 }

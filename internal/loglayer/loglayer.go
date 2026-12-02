@@ -10,8 +10,10 @@
 //     restart and a change of the leader.
 //   - It passes to the State Machine only the committed entries, in LSN
 //     order, each one once.
-//   - It passes to a State Machine that starts the snapshot that it keeps,
-//     and the entries after the snapshot, in the same order.
+//   - It keeps every committed entry after the last checkpoint that it
+//     received: the LSN up to which the state is durable. It keeps no copy
+//     of the state, so a State Machine that starts gets the entries after
+//     the LSN of its state.
 //
 // The boundary tests in test/boundary check these promises on every Log
 // Layer.
@@ -49,10 +51,11 @@ type Log interface {
 	CommittedLSN() logentry.LSN
 
 	// Run passes the committed entries to sm, in LSN order, each one once.
-	// It starts after sm.AppliedLSN(). When the Log Layer no longer has the
-	// entries after sm.AppliedLSN(), because a snapshot replaced them, Run
-	// first passes the snapshot to sm.Restore, and then the entries after
-	// the snapshot. Then Run passes each entry when it is committed.
+	// It starts after sm.AppliedLSN(), and passes each entry when it is
+	// committed. When the Log Layer no longer has the entry after
+	// sm.AppliedLSN(), because a checkpoint after the state of sm let it
+	// drop the entry, Run fails with ErrDataCorrupted in the chain: the state
+	// lost what a checkpoint made durable.
 	//
 	// Run returns when ctx ends, with the error of ctx, when sm fails, with
 	// the error of sm, or when the Log Layer closes, with ErrClosed. Run does
@@ -60,11 +63,12 @@ type Log interface {
 	// methods of the Log Layer. Only one Run runs at a time.
 	Run(ctx context.Context, sm StateMachine) error
 
-	// SaveSnapshot tells the Log Layer that s holds the state of every entry
-	// up to s.LSN. The Log Layer keeps s, and can drop the entries up to
-	// s.LSN. It fails when s.LSN is not after the LSN of the snapshot that
-	// the Log Layer keeps, or is after CommittedLSN.
-	SaveSnapshot(s logentry.Snapshot) error
+	// Checkpointed tells the Log Layer that the state is durable up to lsn:
+	// a checkpoint holds every entry up to lsn. The Log Layer can drop those
+	// entries, and keeps the others. It fails when lsn is after
+	// CommittedLSN. A checkpoint that is not after the last one changes
+	// nothing.
+	Checkpointed(lsn logentry.LSN) error
 
 	// Close stops the Log Layer. After Close, Run returns ErrClosed, and the
 	// other methods that return an error return ErrClosed. Close of a closed
@@ -77,9 +81,6 @@ type StateMachine interface {
 	// AppliedLSN returns the LSN of the last entry in the state, or 0 for
 	// the empty state.
 	AppliedLSN() logentry.LSN
-	// Restore replaces the state with the state of the snapshot s. Restore
-	// must not change s.Data.
-	Restore(s logentry.Snapshot) error
 	// Apply applies the committed entry at lsn with the bytes data. lsn
 	// follows AppliedLSN. Apply must not change data.
 	Apply(lsn logentry.LSN, data []byte) error

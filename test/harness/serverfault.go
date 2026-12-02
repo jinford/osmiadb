@@ -665,9 +665,9 @@ func planServerKill(s Seed, kind int) []serverLife {
 		k.FrameSync = 1 + r.IntN(40)
 	case serverKillInCheckpoint:
 		// The first start of a server on an empty data directory writes
-		// the checkpoint file of the empty state, with 4 operations. Each
-		// checkpoint after it has about 10: 4 on the checkpoint file, 5 on
-		// the snapshot file, and the removes of the segments.
+		// the manifest of the empty KV Store, with 4 operations. Each flush
+		// after it writes the next manifest with 4 more, and a checkpoint
+		// also removes the WAL segments that it holds.
 		k.Checkpoint = 5 + r.IntN(20)
 	default:
 		k.Events = 1 + r.IntN(newTxLoad(s).events())
@@ -678,8 +678,7 @@ func planServerKill(s Seed, kind int) []serverLife {
 // planServerWrite returns the lives of a run of a write failure on a
 // server: a life with the load, in which one write or one sync fails, and
 // which stops, and a life that reads every table. The failed operation is on
-// a WAL segment, on a file of the Table / State layer, on the checkpoint
-// file of the State Machine, or on the snapshot file of the WAL. The server
+// a WAL segment, or on a manifest of the Table / State layer. The server
 // makes checkpoints while the load runs.
 func planServerWrite(s Seed, sync bool) []serverLife {
 	r := s.Rand(StreamFaults)
@@ -693,7 +692,7 @@ func planServerWrite(s Seed, sync bool) []serverLife {
 		}
 		return r.IntN(writes)
 	}
-	switch r.IntN(6) {
+	switch r.IntN(4) {
 	case 0:
 		// The first start writes the manifest of the empty Table / State
 		// layer: a create, a write, and a rename, and one sync. A flush of
@@ -707,17 +706,6 @@ func planServerWrite(s Seed, sync bool) []serverLife {
 		} else {
 			f.After += 3
 		}
-	case 1:
-		// The first start writes the checkpoint file of the empty state,
-		// and each checkpoint writes it again: a remove of the file that a
-		// failed checkpoint left, a create, a write, and a rename, and one
-		// sync.
-		f.File, f.After = "checkpoint.meta", pick(12, 3)
-	case 2:
-		// Each checkpoint saves its snapshot in the WAL: a remove of the
-		// file that a failed save left, a create, two writes, and a rename,
-		// and one sync.
-		f.File, f.After = "snapshot", pick(10, 2)
 	default:
 		// The WAL creates a segment, writes its header, syncs it, and
 		// renames it. Then it writes each frame and syncs it.
@@ -748,7 +736,7 @@ func planServerFlip(s Seed, last bool) []serverLife {
 
 // planServerRead returns the lives of a run with a read with an I/O error on
 // a server: of a WAL segment while the load runs, of a WAL segment when the
-// server starts, or of the snapshot file of the WAL when the server starts.
+// server starts, or of the manifest of the KV Store when the server starts.
 // The read error does not stay, so the start after the stop reads the data.
 func planServerRead(s Seed) []serverLife {
 	r := s.Rand(StreamFaults)
@@ -769,11 +757,11 @@ func planServerRead(s Seed) []serverLife {
 			{},
 		}
 	}
-	// The stop of the first life saved a snapshot in the WAL, which the
-	// start reads.
+	// The start opens the KV Store at its manifest, the root of the durable
+	// state.
 	return []serverLife{
 		{load: true},
-		{disk: []DiskFault{{Op: DiskRead, File: "snapshot", Errno: syscall.EIO}}, want: corrupted},
+		{disk: []DiskFault{{Op: DiskRead, File: manifestSuffix, Errno: syscall.EIO}}, want: corrupted},
 		{},
 	}
 }

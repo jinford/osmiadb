@@ -662,8 +662,8 @@ text = 'ルーティング・公平スケジューラ・領域回収（GC） | �
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ']
 kind = 'table_row'
-hash = '1e7e64cd0028'
-text = 'バックアップ・復旧・スナップショット統一 | 規範'
+hash = '0508e91a065a'
+text = 'バックアップ・復旧・チェックポイント統一 | 規範'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -841,9 +841,9 @@ text = 'エントリは、SQL の文ではなく、文を実行した結果の�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'paragraph'
-hash = '3037cf6e6f52'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheSnapshotAndTheWAL']
-text = 'テーブルの行、Stream のイベント、カタログは、確定したエントリを `LSN` の順に適用した結果である。再起動、バックアップからの復元、新しいノードの追加は、どれも、ある `LSN` の時点の状態に、その後のエントリを適用して、状態を作る。'
+hash = '25cb6877cd62'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyBuildsTheSameStateFromAbsoluteWrites', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL']
+text = 'テーブルの行、Stream のイベント、カタログは、確定したエントリを `LSN` の順に適用した結果である。再起動、バックアップからの復元、新しいノードの追加は、どれも、ある `LSN` の時点の永続した状態に、その後のエントリを適用して、状態を作る。この永続した状態を、チェックポイントと呼ぶ。チェックポイントを置く元だけが違う。再起動ではローカルのディスク、復元ではバックアップ、新しいノードではリーダーである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -865,17 +865,25 @@ text = 'Storage は、State Machine、KV Store、Stream Store からなる。Sta
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = 'ad86726403e6'
+hash = '6cf09c2907ae'
 not_a_rule = 'pointer'
-text = '位置は、どれも `LSN` で表す。スナップショットの時点、エントリの位置、適用が済んだ位置が、これに当たる。エントリは、コミット時刻を 1 つ持つ（トランザクションの時刻）。'
+text = '位置は、どれも `LSN` で表す。スナップショットの時点、チェックポイントの時点、エントリの位置、適用が済んだ位置が、これに当たる。エントリは、コミット時刻を 1 つ持つ（トランザクションの時刻）。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = 'efb5b4dd66db'
+hash = 'b302406c5de7'
 later = 27
-text = 'ノードは、4 つの責務を 1 つのプロセスにまとめ、始め、止める。ノードは、リーダーかフォロワーかの役割を持つ。Adjudicator を動かすのは、リーダーだけである（高可用性構成）。'
+text = 'ノードは、4 つの責務を 1 つのプロセスにまとめ、始め、止める。ノードは、リーダーかフォロワーかの役割を持つ。Adjudicator を動かすのは、リーダーだけである（高可用性構成）。ノードは、プロセスの全体の状態を持たない。そのため、1 つのプロセスが、テストで、複数のノードを持てる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '2abc1a550517'
+test = ['github.com/osmiadb/osmia/internal/node.TestCloseMakesACheckpoint', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL']
+text = 'ノードは、チェックポイントを置いてから、その後のエントリを適用する。チェックポイントは、Storage のファイルそのものである。Journal は、チェックポイントの `LSN` だけを受け取る。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -938,7 +946,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'paragraph'
 hash = '4fc76b7a871e'
-test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = '単一ノードのローカル WAL と高可用性構成の分散 Raft を、エンジン本体を変えずに差し替えられるようにするため、合意・永続化層（Journal）と状態適用層（State Machine）を厳密に分離する。'
 
 [[item]]
@@ -1042,7 +1050,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'd871c6f7603c'
-test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestSaveSnapshotRemovesSegments']
+test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestGroupCommitWritesAndSyncsOncePerGroup', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments']
 text = '単一ノード構成： ローカル WAL セグメントに書き込み、オブジェクトストレージへ非同期で WAL をアーカイブする（バックアップと復元）。'
 
 [[item]]
@@ -1058,7 +1066,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'e939b441a14c'
-test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = '`--in-memory`： 永続化しない Journal を使う。プロセスが動いている間は、下の約束を守る（開発とテスト）。'
 
 [[item]]
@@ -1066,7 +1074,7 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'f02ac03d6e78'
-test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
+test = ['github.com/osmiadb/osmia/test/boundary.TestAssignsLSNsInTheOrderOfReceipt', 'github.com/osmiadb/osmia/test/boundary.TestKeepsCommittedEntries', 'github.com/osmiadb/osmia/test/boundary.TestPassesOnlyCommittedEntriesInLSNOrderOnce', 'github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/boundary.TestFailsAsTheInterfaceSays']
 text = 'Journal は、どの構成でも、次のことを約束する。'
 
 [[item]]
@@ -1105,9 +1113,17 @@ text = 'State Machine には、確定したエントリだけを、`LSN` の順�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '63ac1a36ee66'
-test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineFromTheSnapshot']
-text = '再起動した State Machine と、新しいノードの State Machine には、スナップショットと、それより後のエントリを、同じ順で渡す。'
+hash = 'a531ac16f36b'
+test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments']
+text = '状態が永続した `LSN` を、チェックポイントの `LSN` として受け取る。それより後の、確定したエントリを、すべて保つ。それまでのエントリは、捨ててよい。状態の写しは、持たない。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '9a201581ab98'
+test = ['github.com/osmiadb/osmia/test/boundary.TestStartsAStateMachineAfterTheCheckpoint', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments']
+text = '起動した State Machine には、その状態の `LSN` より後のエントリを、同じ順で渡す。その `LSN` より後のエントリを捨てていた場合は、データの破損として止まる。その状態は、チェックポイントが永続させたものを失っているためである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1122,8 +1138,32 @@ file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
 hash = 'd40d6b3e7392'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyingEntriesASecondTimeLeavesTheSameDigest']
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash']
 text = 'Journal から確定済みエントリを `LSN` 順に受け取り、副作用なく完全に決定論的に、KV Store と Stream Store の 2 系統へ反映する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '6ef5c6609885'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/node.TestCloseMakesACheckpoint']
+text = 'Storage の永続した状態の根は、KV Store のマニフェスト 1 つである（マニフェスト）。適用の記録は、エントリの `LSN` とコミット時刻を持つ。各 Stream の終わりの位置は、KV Store の状態である（`stream_end`）。KV Store のフラッシュが、チェックポイントである。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = 'd87cc2dc55a4'
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash', 'github.com/osmiadb/osmia/internal/node.TestTheRootRulesKeepEveryStoreAtOneLSNAfterEveryCrash']
+text = '起動した Storage では、すべての Store が、KV Store のマニフェストの適用の記録が表す `LSN` の状態にある。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '責務と、その境界']
+kind = 'list_item'
+hash = '4e67aaf04828'
+not_a_rule = 'reason'
+text = '理由：根が 1 つなら、起動は、根を比べなくてよい。クラッシュの後に確かめる場所は、マニフェストの入れ替えの 1 つだけになる（検証できない保証は作らない）。Store を足しても、根の規則は変わらない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1598,9 +1638,9 @@ text = '理由：次の ID を、使っている ID の最大に 1 を足して�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'ID の規則']
 kind = 'list_item'
-hash = '206b829cbb4e'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheSnapshot']
-text = 'これらの値は、カタログの一部であり、スナップショットに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
+hash = 'ca9da3913446'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestTheCatalogStartsWithTheNamespacePublicAndIsInTheCheckpoint']
+text = 'これらの値は、カタログの一部であり、チェックポイントに入る。そのため、復元の後も、リーダーが替わった後も、戻らない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1838,7 +1878,7 @@ text = "`'WORKQUEUE'` で歯抜け残存が長期化した場合は、生きて�
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
+section = ['内部アーキテクチャ', 'バックアップ・復旧・チェックポイント統一']
 kind = 'paragraph'
 hash = '07495dce54bd'
 not_a_rule = 'label'
@@ -1846,35 +1886,35 @@ text = '位置づけ：規範'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
+section = ['内部アーキテクチャ', 'バックアップ・復旧・チェックポイント統一']
 kind = 'paragraph'
-hash = '3e303032831c'
-test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheSnapshotAndTheWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot']
-text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計・最後の照合の時刻・フォーマットの版と移行の進み具合のすべてを、「単一の `LSN = N` 時点の一貫したスナップショット」として書き出せる設計にする。'
+hash = '6fcb78ce0326'
+test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromTheCheckpointAndTheWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine']
+text = 'Table・セカンダリ索引・Stream セグメント・Consumer の状態・Stream ごとの最後に数えた予定の時刻・採番カウンタ・冪等キー・ジョブの状態・文の統計・最後の照合の時刻・フォーマットの版と移行の進み具合のすべてを、「単一の `LSN = N` 時点の一貫したチェックポイント」として書き出せる設計にする。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
+section = ['内部アーキテクチャ', 'バックアップ・復旧・チェックポイント統一']
 kind = 'list_item'
-hash = 'bf13063f48c6'
+hash = 'f424dbfde296'
 later = 12
-text = '単一ノード構成（PITR）： 定期ベーススナップショットと確定済み WAL セグメントのオブジェクトストレージ退避により、任意時点への復元を実現する。'
+text = '単一ノード構成（PITR）： 定期のベースのチェックポイントと確定済み WAL セグメントのオブジェクトストレージ退避により、任意時点への復元を実現する。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
+section = ['内部アーキテクチャ', 'バックアップ・復旧・チェックポイント統一']
 kind = 'list_item'
-hash = '1ef968b8c3f6'
+hash = '0fee074a5903'
 later = 27
-text = '高可用性構成（Raft）： 同一のスナップショット機構を Raft の `InstallSnapshot` にそのまま用いる。'
+text = '高可用性構成（Raft）： 同一のチェックポイントの機構を Raft の `InstallSnapshot` にそのまま用いる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
-section = ['内部アーキテクチャ', 'バックアップ・復旧・スナップショット統一']
+section = ['内部アーキテクチャ', 'バックアップ・復旧・チェックポイント統一']
 kind = 'list_item'
-hash = 'b1d6d933273f'
+hash = '5924f0c9e61f'
 test = ['github.com/osmiadb/osmia/internal/statemachine.TestDigestCoversAllState', 'github.com/osmiadb/osmia/internal/statemachine.TestDigestDoesNotDependOnTheSegments']
-text = '状態の要約： スナップショットが含むすべての状態から計算する値である。2 つの状態が同じであれば、同じ値になる。状態が違えば、違う値になる。検証ハーネスの照合と、高可用性構成のノードの照合（状態の照合）に使う。'
+text = '状態の要約： チェックポイントが含むすべての状態から計算する値である。2 つの状態が同じであれば、同じ値になる。状態が違えば、違う値になる。検証ハーネスの照合と、高可用性構成のノードの照合（状態の照合）に使う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2340,8 +2380,8 @@ text = '大容量値の分離 | 自作のストレージエンジンの値ファ
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '主要な部品']
 kind = 'table_row'
-hash = '5823b4d60217'
-text = 'Journal と Raft | 単一 WAL（グループコミット・同期 `fsync`・CRC32C）は自作。高可用性構成は `go.etcd.io/raft/v3` | `etcd/raft` はネットワークとストレージを持たない純粋なステートマシン実装であり、責務と、その境界にそのまま収まる。`ReadIndex`、リーダー移譲、Learner 経由のメンバー変更に対応する。ノード間通信は mTLS 付き gRPC とする。Raft ログの保存とスナップショットの転送は、Raft の Journal にある'
+hash = 'aa3347caf0e5'
+text = 'Journal と Raft | 単一 WAL（グループコミット・同期 `fsync`・CRC32C）は自作。高可用性構成は `go.etcd.io/raft/v3` | `etcd/raft` はネットワークとストレージを持たない純粋なステートマシン実装であり、責務と、その境界にそのまま収まる。`ReadIndex`、リーダー移譲、Learner 経由のメンバー変更に対応する。ノード間通信は mTLS 付き gRPC とする。Raft ログの保存とチェックポイントの転送は、Raft の Journal にある'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2368,8 +2408,8 @@ text = 'Raft ログの保存： `etcd/raft` の `Storage` は、自作の Raft �
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'Raft の Journal']
 kind = 'list_item'
-hash = '86a19592aed0'
-text = 'スナップショットの転送： `raftpb.Snapshot.Data` はメモリ上のバイト列なので、統一スナップショットの本体を入れない。`Data` には、スナップショットの `LSN`、ファイルの一覧、各ファイルの大きさとチェックサムだけを入れる。ファイルの本体は、ノード間の gRPC ストリームで塊に分けて送る。受け取る側は、一時ディレクトリに受けてチェックサムを確かめてから、状態を置き換える。'
+hash = '8e06b1ff149e'
+text = 'チェックポイントの転送： `raftpb.Snapshot.Data` はメモリ上のバイト列なので、チェックポイントの本体を入れない。`Data` には、チェックポイントの `LSN`、ファイルの一覧、各ファイルの大きさとチェックサムだけを入れる。ファイルの本体は、ノード間の gRPC ストリームで塊に分けて送る。受け取る側は、一時ディレクトリに受けてチェックサムを確かめてから、状態を置き換える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2410,16 +2450,56 @@ text = '状態の照合： 各ノードは、照合のエントリを適用し�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = 'f4edeba644e5'
-text = '適用の冪等性： State Machine への適用は、絶対値の書き込み（キーへの値の Put と Delete、キーの範囲の削除、セグメントの決まった位置への追記）だけで行う。今の値に足す形の適用（カウンタの加算など）は使わない。カウンタ、未完了の数、処理中の数、採番の値は、リーダーが計算した結果の値をエントリに入れる。復旧のとき、KV Store の状態がチェックポイントより先に進んでいても、再適用で正しい状態に戻すためである。Recording VFS による復旧の総当たりで、この性質を検証する。'
+hash = '7a0bbb48299a'
+text = '適用の冪等性： State Machine への適用は、絶対値の書き込み（キーへの値の Put と Delete、キーの範囲の削除、セグメントの決まった位置への追記）だけで行う。今の値に足す形の適用（カウンタの加算など）は使わない。カウンタ、未完了の数、処理中の数、採番の値は、リーダーが計算した結果の値をエントリに入れる。エントリは命令ではなく結果なので、適用の結果は、エントリだけで決まる。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = 'c435a4c02fb3'
-test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint', 'github.com/osmiadb/osmia/test/conformance.TestTheServerMakesACheckpointAfterASetAmountOfWAL', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAtTheLastCheckpointAndCutsTheStreams', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesADirectoryThatLostDurableData']
-text = '2 系統ストレージのチェックポイントと復旧： KV Store は、チェックポイントを待たずに、memtable が一杯になったときと、範囲の削除を書いたときにもフラッシュする（memtable）。そのため、KV Store の永続化された状態は、`.seg` の `fsync` より先に進むことがある。これに備えて、独立した `checkpoint.meta` を持つ。チェックポイント時は「`.seg` の `fsync` → KV Store のフラッシュ → `checkpoint.meta`（`checkpoint_lsn`、`checkpoint_lsn` のエントリのリーダーの時刻、各セグメントの有効バイト長）の原子的更新と `fsync`」の順に確定する。KV Store の各バッチには、そのバッチの `LSN`（`applied_lsn`）を入れる。復旧時は、各セグメントを有効長へ切り戻し、`checkpoint_lsn + 1` から WAL を再適用する。リーダーの時刻が戻らないことの検査は、`checkpoint.meta` のリーダーの時刻から始める。WAL の該当するセグメントは消えていることがあり、KV Store の状態はチェックポイントより先に進んでいることがあるためである。KV Store の `applied_lsn` が `checkpoint_lsn` より小さい場合は、ディスクの状態が壊れているので、プロセスを止める。WAL は `checkpoint_lsn` 以下のセグメントだけを消してよい。'
+hash = 'fecbb5b6f515'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsBothLayersAtTheLSNOfTheRootAfterEachCrash', 'github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint']
+text = '1 つの根からのチェックポイントと復旧： KV Store のマニフェストが、永続した状態の唯一の根である。他の Store は、KV Store が名前を挙げるところまでのデータを持つ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '7363b83acbb7'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestEachFlushCallsBeforeFlushBeforeItsManifest', 'github.com/osmiadb/osmia/internal/node.TestTheRootModelFindsEachBrokenRule', 'github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint']
+text = '書く順は、「他の Store のデータの `fsync` → KV Store のフラッシュ」である。KV Store は、memtable が一杯になったときと、範囲の削除を書いたときにも、持ち主の goroutine が、自分でフラッシュする（memtable）。そのため、`fsync` は、チェックポイントではなく、KV Store のフラッシュのステップの前に行う。ストレージエンジンは、フラッシュのステップの前に、持ち主が渡す関数を呼ぶ（呼び出し）。State Machine は、この関数で、Stream Store を `fsync` する。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = 'af1d06faf3c6'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/statemachine.TestApplyRefusesAnEntryThatCannotFollowTheState']
+text = 'State Machine は、エントリのバッチに、そのエントリが追記した Stream の終わりの位置（`stream_end`）と、適用の記録（`LSN` とコミット時刻）を入れる。リーダーの時刻が戻らないことの検査は、適用の記録のコミット時刻から始める。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '45aa90d86feb'
+test = ['github.com/osmiadb/osmia/internal/storage/stream.TestCutGoesBackToTheEnds', 'github.com/osmiadb/osmia/internal/storage/stream.TestCutRefusesStreamsThatLostData', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenRefusesARootThatIsNotValid']
+text = '起動は、KV Store をマニフェストの状態で開き、各 Stream を、KV Store が示す終わりの位置まで切り戻す。KV Store が示さない Stream は、消す。Stream が、終わりの位置より少ないイベントしか持たない場合は、データの破損として止まる。その後、Journal から、適用の記録の `LSN` より後のエントリを受け取る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = 'bff17606eb98'
+test = ['github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedRemovesSegments', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestCheckpointedWriteFailures', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary', 'github.com/osmiadb/osmia/test/conformance.TestTheServerMakesACheckpointAfterASetAmountOfWAL']
+text = 'ノードは、KV Store のフラッシュが終わった後に、その `LSN` を Journal に渡す。WAL は、その `LSN` 以下のエントリだけを持つセグメントを、古いものから 1 つずつ消し、そのたびにディレクトリを `fsync` する。そのため、クラッシュの後のセグメントは、ある `LSN` から抜けずに並ぶ。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
+kind = 'list_item'
+hash = '9d2eed3189ad'
+later = 18
+text = '他の Store がデータを消すときは、そのデータを名前に挙げなくなった KV Store の状態が永続した後に消す。ストレージエンジンが、自分の中で、マニフェストとファイルに従う規則と同じである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2439,8 +2519,8 @@ text = 'Stream の回収とスナップショット： `Query` とトランザ�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', '整合性・性能・運用を支える内部設計と周辺部品']
 kind = 'list_item'
-hash = '7346141dea9b'
-text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・スナップショットメタは内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。キーと値の符号化の規則は、KV Store の符号化にある。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
+hash = 'f1ff3f9b7fad'
+text = '内部シリアライズ（前方互換と順序保存）： KV キーは自前の順序保存エンコーディング、WAL メタ・カタログ・適用の記録は内部 Protobuf、Table 行本体はカラム ID タグ付き TLV とする。キーと値の符号化の規則は、KV Store の符号化にある。WAL 内の大容量ペイロードはメタ Protobuf の後ろへ生バイト列として分散書き出しし、コピーを抑える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2917,8 +2997,15 @@ text = '`gen` は、`testport` より下の層に置く。`testport` は、口�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'list_item'
-hash = '7a6140fcab68'
-text = '番号が 8 以上の層のパッケージは、どの層からも使える。'
+hash = '49891ba3bc8c'
+text = '`node` は、責務を 1 つのノードにまとめるので、どの責務にも属さない。すべての責務のパッケージを使う。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'list_item'
+hash = '2b14422b3655'
+text = '番号が 9 以上の層のパッケージは、どの層からも使える。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -2931,71 +3018,78 @@ text = '1 | `server`、`cli` | '
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '2d63f30a9b3e'
-text = '2 | `engine`、`backup`、`config`、`halt` | '
+hash = 'fc8ead03ea3f'
+text = '2 | `node` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '19b433377814'
-text = '3 | `sql`、`cron` | '
+hash = '56e503ec6ccf'
+text = '3 | `engine`、`backup`、`config`、`halt` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'c1d8aced7cf6'
-text = '4 | `loglayer` | Journal'
+hash = 'dc705fff1264'
+text = '4 | `sql`、`cron` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '6d69656c9b84'
-text = '5 | `statemachine` | Storage'
+hash = 'eda8319a4849'
+text = '5 | `loglayer` | Journal'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'd47de79e9cd0'
-text = '6 | `storage` | Storage'
+hash = '44da82a15009'
+text = '6 | `statemachine` | Storage'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '28af985e4208'
-text = '7 | `types`、`logentry` | '
+hash = '1b77fcbb3665'
+text = '7 | `storage` | Storage'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = 'f0345da8422a'
-text = '8 | `dberr`、`logging`、`metrics` | '
+hash = '9cacc34cf1c3'
+text = '8 | `types`、`logentry` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '907a68dfe677'
-text = '9 | `clock` | '
+hash = '404c220a366f'
+text = '9 | `dberr`、`logging`、`metrics` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '239c59fbc9a9'
-text = '10 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | '
+hash = 'b893114636b3'
+text = '10 | `clock` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
 kind = 'table_row'
-hash = '0436fc747f27'
-text = '11 | `gen` | '
+hash = '8568445c91f7'
+text = '11 | `vfs`、`diskerr`、`tzdata`、`version`、`testport`、`memlimit` | '
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', '技術選定', 'ディレクトリ構成']
+kind = 'table_row'
+hash = '2cc12b1b5e1f'
+text = '12 | `gen` | '
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3078,8 +3172,8 @@ text = '消したデータの領域が戻る時点'
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '外部の部品の障害']
 kind = 'list_item'
-hash = '1dd15a4ca4f7'
-text = 'チェックポイント（ある時点のファイルの写し）が持つもの'
+hash = '447abbc46459'
+text = '永続した状態の写し（ある時点のファイルの写し）が持つもの'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -3239,8 +3333,8 @@ text = '`osmia cluster force-single` | 停止必須 | 過半数喪失時に生�
 file = 'docs/design/cli.ja.md'
 section = ['CLI', 'コマンドの一覧', 'ローカル操作コマンド']
 kind = 'list_item'
-hash = '750551e345ba'
-text = '論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理スナップショットと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。`osmia schema inspect` が出力するのは、定義だけである。行とイベントは、出力しない。'
+hash = '043ea7672498'
+text = '論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理的なチェックポイントと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。`osmia schema inspect` が出力するのは、定義だけである。行とイベントは、出力しない。'
 
 [[item]]
 file = 'docs/design/cli.ja.md'
@@ -6803,8 +6897,8 @@ text = '各ノードは、ほかのノードにつなぐとき、自分のバイ
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
 kind = 'list_item'
-hash = '06cbcce6357d'
-text = 'ログの末尾のフォーマット（最後の finalize のエントリが切り替えたフォーマット）を扱えないノードは、クラスタに入れない。finalize の後に、古いバイナリのノードが、扱えないエントリやスナップショットを受け取るのを防ぐためである。'
+hash = '6c226145e483'
+text = 'ログの末尾のフォーマット（最後の finalize のエントリが切り替えたフォーマット）を扱えないノードは、クラスタに入れない。finalize の後に、古いバイナリのノードが、扱えないエントリやチェックポイントを受け取るのを防ぐためである。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6817,8 +6911,8 @@ text = 'そのノードを足す `ALTER CLUSTER ADD NODE` は、エラー（`INV
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'メンバー変更とリーダー移譲']
 kind = 'list_item'
-hash = '00a515072693'
-text = '構成に入っているノードが、そのバイナリでつないできた場合は、リーダーは、エントリもスナップショットも送らずに断る。断られたノードは、起動しない。'
+hash = 'ea632df694f2'
+text = '構成に入っているノードが、そのバイナリでつないできた場合は、リーダーは、エントリもチェックポイントも送らずに断る。断られたノードは、起動しない。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6936,8 +7030,8 @@ text = '照合のエントリは、その時刻を状態に記録する。それ
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', '状態の照合']
 kind = 'list_item'
-hash = '0939ea947373'
-text = '各ノードは、照合のエントリを適用したら、その位置の状態の要約（バックアップ・復旧・スナップショット統一）を計算して、リーダーに伝える。計算の間も、後のエントリの適用は止めない。'
+hash = '645d1fb637f6'
+text = '各ノードは、照合のエントリを適用したら、その位置の状態の要約（バックアップ・復旧・チェックポイント統一）を計算して、リーダーに伝える。計算の間も、後のエントリの適用は止めない。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6950,8 +7044,8 @@ text = '要約は、照合のエントリの位置の状態を読む視点から
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', '状態の照合']
 kind = 'list_item'
-hash = '0f0517b7afeb'
-text = 'スナップショットを受け取って、照合のエントリの位置を飛ばしたノードは、その照合に加わらない。'
+hash = '1e7d8b473040'
+text = 'チェックポイントを受け取って、照合のエントリの位置を飛ばしたノードは、その照合に加わらない。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6971,8 +7065,8 @@ text = '過半数の計算に入るすべてのノードが伝えても、過半
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', '状態の照合']
 kind = 'list_item'
-hash = 'cd2a6fd199aa'
-text = '止まるノードは、止まる前に、そのことをデータディレクトリに記録する。記録のあるデータディレクトリでは、起動しない。起動すると、リーダーから受け取るスナップショットで状態が置き換わり、原因を調べるためのデータが残らないためである。'
+hash = '8ca1c13f9e2c'
+text = '止まるノードは、止まる前に、そのことをデータディレクトリに記録する。記録のあるデータディレクトリでは、起動しない。起動すると、リーダーから受け取るチェックポイントで状態が置き換わり、原因を調べるためのデータが残らないためである。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -6992,8 +7086,8 @@ text = '単一ノード構成では、照合しない。比べる相手がない
 file = 'docs/design/high-availability.ja.md'
 section = ['高可用性構成（Raft）', 'バックアップとアップグレード']
 kind = 'list_item'
-hash = 'b02637e3ab60'
-text = 'バックアップは、リーダーだけが WAL とベースのスナップショットを送信する（バックアップと復元）。'
+hash = 'acddf0949377'
+text = 'バックアップは、リーダーだけが WAL とベースのチェックポイントを送信する（バックアップと復元）。'
 
 [[item]]
 file = 'docs/design/high-availability.ja.md'
@@ -10707,7 +10801,7 @@ file = 'docs/design/operations.ja.md'
 section = ['運用', '起動と設定']
 kind = 'list_item'
 hash = 'f8440a9d980c'
-test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOutTheWALBeforeExit', 'github.com/osmiadb/osmia/internal/server.TestStorageCloseWritesOutTheEntriesThatWait', 'github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint']
+test = ['github.com/osmiadb/osmia/test/conformance.TestShutdownWritesOutTheWALBeforeExit', 'github.com/osmiadb/osmia/internal/node.TestCloseWritesOutTheEntriesThatWait', 'github.com/osmiadb/osmia/test/conformance.TestShutdownMakesACheckpoint']
 text = '`Consume` ストリームを閉じた後、WAL を書き切ってから終了する。'
 
 [[item]]
@@ -11347,9 +11441,9 @@ text = '書き込みの I/O エラーでも、プロセスを止める。空き�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'ディスクの空きと書き込みの失敗']
 kind = 'list_item'
-hash = '0f9acee5c816'
+hash = 'c7aaf0578c1d'
 test = ['github.com/osmiadb/osmia/test/recovery.TestRecoversFromACrashAtEveryBoundaryOfTheCheckpoint', 'github.com/osmiadb/osmia/internal/loglayer/wal.TestRecoversFromACrashAtEveryBoundary', 'github.com/osmiadb/osmia/internal/storage/kv.TestTheStoreMatchesTheModelAfterAStop']
-text = 'DB が書くファイル（WAL、Stream のセグメント、`checkpoint.meta`、ストレージエンジンのファイル）は、ファイルシステムが同じディレクトリの中の名前の変更を行った順に残すことに頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
+text = 'DB が書くファイル（WAL、Stream のセグメント、ストレージエンジンのファイル）は、ファイルシステムが同じディレクトリの中の名前の変更を行った順に残すことに頼らない。名前を変えた後は、ディレクトリを `fsync` する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11376,23 +11470,23 @@ text = 'WAL を 1 秒ごとに送る。単一ノードでディスクが物理�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = '25273be3a61e'
-text = 'ベースのスナップショットは、前回のスナップショット以降の WAL が DB の大きさを超えたら送る。復元にかかる時間（スナップショットの読み込みと WAL の再生の合計）を DB の大きさに比例する範囲に収めるためである。'
+hash = '1207be8f92c0'
+text = 'ベースのチェックポイントは、前回のチェックポイント以降の WAL が DB の大きさを超えたら送る。復元にかかる時間（チェックポイントの読み込みと WAL の再生の合計）を DB の大きさに比例する範囲に収めるためである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = '710c83a65a02'
-text = '前回のベースのスナップショットから 7 日たった場合も、ベースのスナップショットを送る。その間のエントリの有無によらない。'
+hash = 'a5ad1ac0c26a'
+text = '前回のベースのチェックポイントから 7 日たった場合も、ベースのチェックポイントを送る。その間のエントリの有無によらない。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = '47d67a0ac3d2'
+hash = '0362b0b21a7f'
 not_a_rule = 'reason'
-text = '理由：消したデータが送り先に残る時間に、上限を設けるためである（消したデータが残る時間）。WAL の量だけで決めると、書き込みの少ない DB では、次のベースのスナップショットを送らない。そのため、消したデータを持つ古いスナップショットが、復元の起点として残り続ける。7 日は、書き込みの少ない大きな DB でも、DB の全体を送る回数を、週に 1 回に抑える長さである。'
+text = '理由：消したデータが送り先に残る時間に、上限を設けるためである（消したデータが残る時間）。WAL の量だけで決めると、書き込みの少ない DB では、次のベースのチェックポイントを送らない。そのため、消したデータを持つ古いチェックポイントが、復元の起点として残り続ける。7 日は、書き込みの少ない大きな DB でも、DB の全体を送る回数を、週に 1 回に抑える長さである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11426,29 +11520,29 @@ text = '復元は `osmia restore --from <URL> [--to-time <時刻>] --data-dir <�
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = '2caf7a24f0bf'
-text = '時刻 `T` への復元は、時刻が `T` 以前のエントリを、すべて適用した状態を作る。エントリの時刻は、そのエントリのリーダーの時刻である（トランザクションの時刻）。ベースのスナップショットの時刻は、その位置のエントリの時刻である。'
+hash = '136a8d4aec55'
+text = '時刻 `T` への復元は、時刻が `T` 以前のエントリを、すべて適用した状態を作る。エントリの時刻は、そのエントリのリーダーの時刻である（トランザクションの時刻）。ベースのチェックポイントの時刻は、その位置のエントリの時刻である。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = 'a222194e9c55'
-text = '復元は、時刻が `T` 以前のベースのスナップショットのうち、最も新しいものから始める。その後のエントリを、`T` まで再生する。'
+hash = '664f36cfce72'
+text = '復元は、時刻が `T` 以前のベースのチェックポイントのうち、最も新しいものから始める。その後のエントリを、`T` まで再生する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = '600466f0a415'
-text = '戻せる時刻の範囲は、送り先にある最も古いベースのスナップショットの時刻から、最後のエントリの時刻の前までである。最後のエントリの時刻は、範囲に含めない。同じ時刻を持つ次のエントリが、まだ送れていないことがあるためである。最後のエントリまで戻すには、時刻を省略する。'
+hash = '9c63ac9ab308'
+text = '戻せる時刻の範囲は、送り先にある最も古いベースのチェックポイントの時刻から、最後のエントリの時刻の前までである。最後のエントリの時刻は、範囲に含めない。同じ時刻を持つ次のエントリが、まだ送れていないことがあるためである。最後のエントリまで戻すには、時刻を省略する。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'list_item'
-hash = 'bfcf4d62b354'
-text = '送るベースのスナップショットと WAL のセグメントは、どれも、DB の ID を持つ。DB の ID は、空のデータディレクトリで DB を作ったときに決まる。高可用性構成では、すべてのノードが同じ ID を持つ。'
+hash = '1174d6380a2e'
+text = '送るベースのチェックポイントと WAL のセグメントは、どれも、DB の ID を持つ。DB の ID は、空のデータディレクトリで DB を作ったときに決まる。高可用性構成では、すべてのノードが同じ ID を持つ。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11531,8 +11625,8 @@ text = '戻す時刻が、戻せる範囲の中にある | `--to-time` が、戻
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バックアップと復元']
 kind = 'table_row'
-hash = 'b8f7e1e5f37b'
-text = '再生するエントリが、抜けずにそろっている | 始めるベースのスナップショットの次から、戻す時刻までのエントリで、`LSN` に抜けがある | 抜けている `LSN` の範囲と、その前後のエントリの時刻'
+hash = '0d66e8a5542e'
+text = '再生するエントリが、抜けずにそろっている | 始めるベースのチェックポイントの次から、戻す時刻までのエントリで、`LSN` に抜けがある | 抜けている `LSN` の範囲と、その前後のエントリの時刻'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11637,9 +11731,9 @@ text = 'WAL の上限は、チェックポイントで守る。DB は、前の�
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = '4f782413a9e3'
+hash = '6ab007ceee53'
 not_a_rule = 'reason'
-text = '理由：チェックポイントの費用は、KV Store の memtable のフラッシュで、小さい。上限を短くすると、小さなファイルが増える。高可用性構成では、止まっていたフォロワーに、ログの代わりにスナップショットを送ることが増える。'
+text = '理由：チェックポイントの費用は、KV Store の memtable のフラッシュで、小さい。上限を短くすると、小さなファイルが増える。高可用性構成では、止まっていたフォロワーに、ログの代わりにチェックポイントを送ることが増える。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11661,17 +11755,17 @@ text = '理由：24 時間は、それより前のスナップショットを待
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = '17d92b1ba4e9'
+hash = '4e9c15a508ab'
 later = 12
-text = '送り先の上限は、データディレクトリの上限の後に作るベースのスナップショットで守る。そのスナップショットは、消したデータを持たない。それより前のファイルは、そのスナップショットの時刻から保持の期間がたつと、どの復元にも使わなくなり、消える（バックアップと復元）。'
+text = '送り先の上限は、データディレクトリの上限の後に作るベースのチェックポイントで守る。そのチェックポイントは、消したデータを持たない。それより前のファイルは、そのチェックポイントの時刻から保持の期間がたつと、どの復元にも使わなくなり、消える（バックアップと復元）。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = 'd8f3caee35c2'
+hash = 'de47437841cb'
 not_a_rule = 'reason'
-text = '理由：保持の期間の中の時点へ戻せるように、消す前の時点への復元に使うファイルは、消せない。8 日は、データディレクトリの上限と、ベースのスナップショットを送る間隔の上限（バックアップと復元）の和である。消したデータを持たない最初のベースのスナップショットは、適用から、この和の時間がたつまでに作る。'
+text = '理由：保持の期間の中の時点へ戻せるように、消す前の時点への復元に使うファイルは、消せない。8 日は、データディレクトリの上限と、ベースのチェックポイントを送る間隔の上限（バックアップと復元）の和である。消したデータを持たない最初のベースのチェックポイントは、適用から、この和の時間がたつまでに作る。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11685,17 +11779,17 @@ text = '送り先から早く消すには、保持の期間を短くする。戻
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = 'a06f263398ee'
+hash = '056730a3360b'
 later = 12
-text = 'エントリを適用せずに、その位置より後のスナップショットから状態を作ったノードでは、状態を作った時点から数える。`osmia restore` で作った DB と、高可用性構成でリーダーからスナップショットを受け取ったノードが、これに当たる。'
+text = 'エントリを適用せずに、その位置より後のチェックポイントから状態を作ったノードでは、状態を作った時点から数える。`osmia restore` で作った DB と、高可用性構成でリーダーからチェックポイントを受け取ったノードが、これに当たる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', '消したデータが残る時間']
 kind = 'list_item'
-hash = 'c928a1f67dee'
+hash = '06a9ee049072'
 not_a_rule = 'reason'
-text = '理由：スナップショットは、それを作ったノードのファイルの写しなので、まだ消していないデータを持つことがある。'
+text = '理由：チェックポイントは、それを作ったノードのファイルの写しなので、まだ消していないデータを持つことがある。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11905,9 +11999,9 @@ text = '移行の間も、読み書きは止めない。finalize は、移行の
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = 'c291a380806a'
+hash = 'bd396c5d904f'
 later = 25
-text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。KV Store の `cluster_state` のキーに持つ（キーの種類）。そのため、スナップショットと状態の要約に入り（バックアップ・復旧・スナップショット統一）、WAL から再生される。'
+text = 'どのフォーマットに切り替えたかと、移行がどこまで進んだかは、状態の一部である。KV Store の `cluster_state` のキーに持つ（キーの種類）。そのため、チェックポイントと状態の要約に入り（バックアップ・復旧・チェックポイント統一）、WAL から再生される。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11921,17 +12015,17 @@ text = '理由：finalize の後に、書くフォーマットがノードによ
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = 'f47157e5aa99'
+hash = '0ee381f87532'
 later = 25
-text = 'これとは別に、ディスクにあるファイルのバイト列がどのフォーマットかは、ノードごとの事実である。WAL のセグメント、スナップショットのファイル、`checkpoint.meta` は、それぞれ、自分のフォーマットの版をヘッダに持つ。ノードは、各ファイルを、そのヘッダの版で読む。'
+text = 'これとは別に、ディスクにあるファイルのバイト列がどのフォーマットかは、ノードごとの事実である。WAL のセグメントと、KV Store のマニフェストは、それぞれ、自分のフォーマットの版を、先頭の決まった位置に持つ。ノードは、各ファイルを、その版で読む。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = 'e2396bc988e4'
+hash = 'e25783ca2d4e'
 not_a_rule = 'reason'
-text = '理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、ストレージエンジンを開く前に行う。そのため、この版は、ストレージエンジンのファイルではなく、上の 3 つのファイルのヘッダに持つ。'
+text = '理由：扱えるより新しいフォーマットのデータディレクトリでは、起動しない（下の古いバイナリの規則）。この検査は、ストレージエンジンがマニフェストの他の部分を読む前に行う（起動とクラッシュ）。KV Store のマニフェストは、永続した状態の根なので、その版が、状態のフォーマットを表す（責務と、その境界）。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -11993,33 +12087,33 @@ text = '理由：ログは、末尾だけを捨てる。そのため、finalize 
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '580b8817a48c'
+hash = 'e1042c595df1'
 later = 25
-text = 'ノードは、新しく作るスナップショットのファイルと `checkpoint.meta` を、`cluster_state` のフォーマットで書く。ファイルのヘッダの版と `cluster_state` が違う場合は、次のとおりである。'
+text = 'ノードは、新しく作るマニフェストを、`cluster_state` のフォーマットで書く。ファイルのヘッダの版と `cluster_state` が違う場合は、次のとおりである。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '6a36a63a7c03'
+hash = '3a69611bf31e'
 later = 25
-text = 'ヘッダの版が古い場合は、finalize の前に書いたファイルである。ノードは、そのファイルを、ヘッダの版で読み続ける。古いフォーマットの WAL のセグメントは、チェックポイントの後に消すことで、なくなる。古いフォーマットの `checkpoint.meta` は、次のチェックポイントで書き直すことで、なくなる。'
+text = 'ヘッダの版が古い場合は、finalize の前に書いたファイルである。ノードは、そのファイルを、ヘッダの版で読み続ける。古いフォーマットの WAL のセグメントは、チェックポイントの後に消すことで、なくなる。古いフォーマットのマニフェストは、次のステップで書き直すことで、なくなる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = 'c5ba4a17ac6f'
+hash = '1aece62d711c'
 later = 25
-text = 'スナップショットから始めるノードと、復元するノードは、スナップショットの `cluster_state` のフォーマットで、ファイルを書く。finalize の前のスナップショットでは、古いフォーマットである。それより新しいフォーマットのファイルは、受け取った状態の一部ではないので、残さない。そのため、finalize のエントリより前の時点へ復元したデータディレクトリでは、古いバイナリも起動できる。'
+text = 'チェックポイントから始めるノードと、復元するノードは、チェックポイントの `cluster_state` のフォーマットで、ファイルを書く。finalize の前のチェックポイントでは、古いフォーマットである。それより新しいフォーマットのファイルは、受け取った状態の一部ではないので、残さない。そのため、finalize のエントリより前の時点へ復元したデータディレクトリでは、古いバイナリも起動できる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = '411423f702f4'
+hash = '203e66125388'
 later = 25
-text = 'スナップショットから始めるノードは、スナップショットにあるフォーマットと移行の進み具合から、続きのエントリを適用する。互換モードの間のスナップショットは古いフォーマットで書くので、古いバイナリのノードも受け取れる。'
+text = 'チェックポイントから始めるノードは、チェックポイントにあるフォーマットと移行の進み具合から、続きのエントリを適用する。互換モードの間のチェックポイントは古いフォーマットで書くので、古いバイナリのノードも受け取れる。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -12049,9 +12143,9 @@ text = '理由：finalize のエントリと、その後の新しいフォーマ
 file = 'docs/design/operations.ja.md'
 section = ['運用', 'バージョンとアップグレード', 'アップグレード']
 kind = 'list_item'
-hash = 'cc52adbbf0be'
+hash = '152bcf9f49a0'
 test = ['github.com/osmiadb/osmia/internal/statemachine.TestDecodeEntrySkipsATestOnlyFieldAndBuildsTheSameState']
-text = 'フォーマットを変えるリリース自体を減らすため、WAL・スナップショット・KV の符号化は、後から項目を足しても古いバイナリが読み飛ばせる前方互換な形式とする。項目追加程度の変更ではフォーマットの切り替えも finalize も要らない。'
+text = 'フォーマットを変えるリリース自体を減らすため、WAL・チェックポイント・KV の符号化は、後から項目を足しても古いバイナリが読み飛ばせる前方互換な形式とする。項目追加程度の変更ではフォーマットの切り替えも finalize も要らない。'
 
 [[item]]
 file = 'docs/design/operations.ja.md'
@@ -15351,9 +15445,9 @@ text = 'スナップショット。 A では、スナップショットは、そ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '設計の選び方']
 kind = 'list_item'
-hash = 'a63f56201fe4'
+hash = '98a10f474de8'
 not_a_rule = 'reason'
-text = 'バックアップと、スナップショットの転送。 A では、マニフェストが、そのまま、ファイルの一覧である。ファイルは変わらないので、ファイルごとのチェックサムが意味を持つ。B では、1 つのファイルが変わり続ける。'
+text = 'バックアップと、チェックポイントの転送。 A では、マニフェストが、そのまま、ファイルの一覧である。ファイルは変わらないので、ファイルごとのチェックサムが意味を持つ。B では、1 つのファイルが変わり続ける。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -15629,6 +15723,22 @@ kind = 'list_item'
 hash = '463607b7151c'
 test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseFlushesBothMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAfterCloseEachCallReturnsErrClosed', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAFailureAtEachPlaceOfAFlushBreaksTheEngine', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseRemovesTheFilesOfTheMovedMemtables', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseRunsTheMergeThatAFlushWaitsFor', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestCloseBreaksTheEngineWhenNoStepFlushesAFrozenMemtable']
 text = '閉じる呼び出しは、`Flush` と同じことを行ってから、閉じる。開いているスナップショットも、閉じる。壊れた状態では、フラッシュを行わず、最初の失敗のエラーを返す。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = 'cd22252be7bf'
+test = ['github.com/osmiadb/osmia/internal/storage/kv.TestEachFlushCallsBeforeFlushBeforeItsManifest', 'github.com/osmiadb/osmia/internal/storage/kv.TestAFailedBeforeFlushBreaksTheStoreAndSwitchesNoManifest']
+text = '持ち主は、開くときに、フラッシュの前に呼ぶ関数を渡せる。フラッシュのステップは、ファイルを書く前に、それを呼ぶ。`Write` が凍結した memtable のフラッシュも、`Flush` と閉じる呼び出しのフラッシュも、同じである。関数が失敗すると、ストレージエンジンは、その失敗で壊れた状態になり、マニフェストを入れ替えない。'
+
+[[item]]
+file = 'docs/design/storage-engine.ja.md'
+section = ['ストレージエンジン', '呼び出し']
+kind = 'list_item'
+hash = '74b48d728047'
+not_a_rule = 'reason'
+text = '理由：持ち主は、この関数で、バッチが名前を挙げる、ストレージエンジンの外のデータを、そのバッチより先に永続させる（整合性・性能・運用を支える内部設計と周辺部品）。フラッシュは、持ち主が呼ばないときにも始まるので、持ち主の呼び出しの前に永続させるだけでは足りない。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -16443,9 +16553,9 @@ text = 'データファイルと値ファイルの名前は、そのファイル
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'データの形', 'ファイルの名前']
 kind = 'list_item'
-hash = '73b7e647e0d6'
+hash = '9501ef142a43'
 not_a_rule = 'reason'
-text = '理由：名前と内容の食い違いは、内容を読めば分かる。バックアップと、スナップショットの転送は、名前で、送ったファイルを見分けられる。同じ呼び出しの列が同じ結果になることは、ディレクトリの名前の一覧を比べれば確かめられる。'
+text = '理由：名前と内容の食い違いは、内容を読めば分かる。バックアップと、チェックポイントの転送は、名前で、送ったファイルを見分けられる。同じ呼び出しの列が同じ結果になることは、ディレクトリの名前の一覧を比べれば確かめられる。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -17741,9 +17851,9 @@ text = 'ストレージエンジンが、ステップのために一時的に使
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', 'ステップ', 'ステップの大きさ']
 kind = 'list_item'
-hash = '245d7b301c3b'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestRestoreBuildsTheStateOfTheSnapshot', 'github.com/osmiadb/osmia/internal/statemachine.TestRestoredStateIsDurable', 'github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput']
-text = '状態のすべてを 1 つのバッチで置き換える書き込みは、上限のない大きさの memtable を作る。スナップショットから状態を作るときの書き込みが、これに当たる（バックアップ・復旧・スナップショット統一）。そのフラッシュが書くバイト数は、状態の大きさである。フラッシュが書いたデータファイルは、他のファイルと重ならないので、併合は、それらを書き直さずに移す。'
+hash = '73dd928a4104'
+test = ['github.com/osmiadb/osmia/internal/storage/kv/internal/engine.TestAMergeOfLevel0MovesTheFilesThatOverlapNoOtherInput']
+text = '状態のすべてを 1 つのバッチで置き換える書き込みは、上限のない大きさの memtable を作る。そのフラッシュが書くバイト数は、状態の大きさである。フラッシュが書いたデータファイルは、他のファイルと重ならないので、併合は、それらを書き直さずに移す。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'
@@ -18410,9 +18520,9 @@ text = '名前は、内容の SHA-256 である。受け取った側は、ファ
 file = 'docs/design/storage-engine.ja.md'
 section = ['ストレージエンジン', '永続した状態の写し']
 kind = 'list_item'
-hash = 'bad83a463155'
+hash = '9309c259e4e8'
 later = 12
-text = 'バックアップのベースのスナップショットと、Raft のスナップショットの転送は、この写しを使う（バックアップ・復旧・スナップショット統一）。'
+text = 'バックアップのベースのチェックポイントと、Raft のチェックポイントの転送は、この写しを使う（バックアップ・復旧・チェックポイント統一）。'
 
 [[item]]
 file = 'docs/design/storage-engine.ja.md'

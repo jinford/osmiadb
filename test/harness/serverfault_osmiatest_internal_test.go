@@ -14,16 +14,16 @@ import (
 
 // TestKillOfAServerInTheMiddleOfACheckpoint kills a server process at an
 // operation of a checkpoint that it makes while the load runs, with the
-// small thresholds: at the write of the checkpoint file, and at the write of
-// the snapshot file of the WAL. It starts the server again, which
+// small thresholds: at an operation on a manifest of the KV Store, or at
+// the removal of a WAL segment. It starts the server again, which
 // recovers, and the checks pass. The kill needs no batch after the workers
 // of the load, also when the harness sees the exit of the process only
 // after the workers end.
 func TestKillOfAServerInTheMiddleOfACheckpoint(t *testing.T) {
 	testKills(t, 20261201, []killCase{
-		{name: "at the checkpoint file", kill: serverKill{Checkpoint: 6}, scene: SceneKillInCheckpoint},
-		{name: "at the snapshot file of the WAL", kill: serverKill{Checkpoint: 11}, scene: SceneKillInCheckpoint},
-		{name: "at the snapshot file of the WAL, with the exit seen late", kill: serverKill{Checkpoint: 11}, scene: SceneKillInCheckpoint, lateExit: true},
+		{name: "at the sixth operation", kill: serverKill{Checkpoint: 6}, scene: SceneKillInCheckpoint},
+		{name: "at the eleventh operation", kill: serverKill{Checkpoint: 11}, scene: SceneKillInCheckpoint},
+		{name: "at the eleventh operation, with the exit seen late", kill: serverKill{Checkpoint: 11}, scene: SceneKillInCheckpoint, lateExit: true},
 	})
 }
 
@@ -55,13 +55,9 @@ func TestStopCheckOnFaultsOfTheDiskOfAServer(t *testing.T) {
 		{"a write of a WAL frame with an I/O error", serving(fault(DiskWrite, ".wal", 8), writeFailed), ".wal"},
 		{"a failed sync of a manifest of the Table / State layer", serving(fault(DiskSync, ".manifest", 1), writeFailed), ".manifest"},
 		{"a write of a manifest of the Table / State layer with an I/O error", serving(fault(DiskWrite, ".manifest", 4), writeFailed), ".manifest"},
-		{"a failed sync of the checkpoint file", serving(fault(DiskSync, "checkpoint.meta", 1), writeFailed), "checkpoint.meta"},
-		{"a write of the checkpoint file with an I/O error", serving(fault(DiskWrite, "checkpoint.meta", 6), writeFailed), "checkpoint.meta"},
-		{"a failed sync of the snapshot file of the WAL", serving(fault(DiskSync, "snapshot", 0), writeFailed), "snapshot"},
-		{"a write of the snapshot file of the WAL with an I/O error", serving(fault(DiskWrite, "snapshot", 2), writeFailed), "snapshot"},
 		{"a read of a WAL frame with an I/O error while the server serves", serving(fault(DiskRead, ".wal", 5), corrupted), ".wal"},
 		{"a read of a WAL segment with an I/O error when the server starts", starting(fault(DiskRead, ".wal", 0)), ".wal"},
-		{"a read of the snapshot file of the WAL with an I/O error when the server starts", starting(fault(DiskRead, "snapshot", 0)), "snapshot"},
+		{"a read of the manifest of the Table / State layer with an I/O error when the server starts", starting(fault(DiskRead, ".manifest", 0)), ".manifest"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
