@@ -1,6 +1,10 @@
 package kv
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/osmiadb/osmia/internal/storage/kv/internal/base"
+)
 
 // Store is a sorted key-value store. The keys and the values are byte
 // strings, and an empty key and an empty value are valid. The keys are in the
@@ -8,10 +12,10 @@ import "errors"
 //
 // When the Store finds that it cannot keep its data, for example when a
 // flush fails, it breaks. Then every method returns the error that broke it.
-// One call does not: a Write that waits for a flush when the Store breaks
-// does not return. The Store that Open returns tells its owner of the break
-// through the function OnBroken of its Options, and the owner stops the
-// process.
+// On the Store on Pebble, one call does not: a Write that waits for a flush
+// when the Store breaks does not return. The Store tells its owner of the
+// break through the function OnBroken of its options, and the owner stops
+// the process.
 type Store interface {
 	Reader
 	// View returns a View of the Store as it is now. The View reads every
@@ -77,38 +81,98 @@ type View interface {
 var ErrClosed = errors.New("the key-value store is closed")
 
 // Batch is a list of writes that a Store makes at once. The zero Batch has no
-// writes. A Batch keeps its own copy of each key and value.
+// writes. A Batch keeps its own copy of each key and value: the keys, the
+// values, and the bounds of its writes are in one buffer, and each write holds
+// their offsets, so a write makes no allocation of its own. A large value has
+// a copy of its own, apart from the buffer, so that a Store that keeps the
+// value after Write keeps no other bytes of the batch. A large value has at
+// least the bytes of the threshold of a large value of the storage engine.
 type Batch struct {
+	buf     []byte
 	ops     []op
+	large   [][]byte
 	applied []byte
 }
 
-// op is one write of a Batch. A delete has a nil value. A delete of a range
-// removes the keys from key up to end, and a nil end is after every key.
+// opKind is the kind of a write of a Batch.
+type opKind uint8
+
+const (
+	opSet opKind = iota + 1
+	opDelete
+	opDeleteRange
+)
+
+// op is one write of a Batch. key, value, and end are the offsets of their
+// bytes in the buffer of the batch: the bytes from the first offset up to the
+// second. The value of a large set is the element value[0] of the large
+// values of the batch. A delete of a range removes the keys from key up to
+// end, and an end whose first offset is noEnd is after every key.
 type op struct {
-	key    []byte
-	value  []byte
-	delete bool
-	ranged bool
-	end    []byte
+	kind  opKind
+	large bool
+	key   [2]int
+	value [2]int
+	end   [2]int
+}
+
+// noEnd is the first offset of the end of a delete of a range with no upper
+// bound.
+const noEnd = -1
+
+// put copies p into the buffer of the batch, and returns its offsets.
+func (b *Batch) put(p []byte) [2]int {
+	start := len(b.buf)
+	b.buf = append(b.buf, p...)
+	return [2]int{start, len(b.buf)}
+}
+
+// bytes returns the bytes of the batch at the offsets at. The slice has no
+// room after its end, so an append to it does not change the batch.
+func (b *Batch) bytes(at [2]int) []byte { return b.buf[at[0]:at[1]:at[1]] }
+
+// keyOf, valueOf, and endOf return the key, the value, and the end of the
+// write o of the batch. endOf returns nil for a delete of a range with no
+// upper bound.
+func (b *Batch) keyOf(o *op) []byte { return b.bytes(o.key) }
+
+func (b *Batch) valueOf(o *op) []byte {
+	if o.large {
+		return b.large[o.value[0]]
+	}
+	return b.bytes(o.value)
+}
+
+func (b *Batch) endOf(o *op) []byte {
+	if o.end[0] == noEnd {
+		return nil
+	}
+	return b.bytes(o.end)
 }
 
 // Set writes value at key. It replaces the value that key has.
 func (b *Batch) Set(key, value []byte) {
-	b.ops = append(b.ops, op{key: clone(key), value: clone(value)})
+	o := op{kind: opSet, key: b.put(key)}
+	if int64(len(value)) >= base.LargeValueThreshold() {
+		o.large, o.value = true, [2]int{len(b.large), 0}
+		b.large = append(b.large, clone(value))
+	} else {
+		o.value = b.put(value)
+	}
+	b.ops = append(b.ops, o)
 }
 
 // Delete removes key. A key that has no value stays without one.
 func (b *Batch) Delete(key []byte) {
-	b.ops = append(b.ops, op{key: clone(key), delete: true})
+	b.ops = append(b.ops, op{kind: opDelete, key: b.put(key)})
 }
 
 // DeleteRange removes every key from lower up to upper. lower is in the
 // range, and upper is not. A nil upper is after every key.
 func (b *Batch) DeleteRange(lower, upper []byte) {
-	o := op{key: clone(lower), delete: true, ranged: true}
+	o := op{kind: opDeleteRange, key: b.put(lower), end: [2]int{noEnd, noEnd}}
 	if upper != nil {
-		o.end = clone(upper)
+		o.end = b.put(upper)
 	}
 	b.ops = append(b.ops, o)
 }

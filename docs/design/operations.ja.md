@@ -206,6 +206,21 @@
 | `process_resident_memory_bytes` | gauge | — | The resident memory of the process | all |
 | `process_open_fds` | gauge | — | The number of file descriptors that the process has open | all |
 | `process_max_fds` | gauge | — | The largest number of file descriptors that the process can open | all |
+| `osmia_storage_write_buffer_bytes` | gauge | — | The memory of the batches of the Table / State layer that are not in a file yet: the active memtable and the memtable that waits for its flush | all |
+| `osmia_storage_write_stall_seconds_total` | counter | — | The time for which the writes of the Table / State layer waited for the flush of a memtable | all |
+| `osmia_storage_write_buffer_range_deletions` | gauge | — | The number of the range deletions of the active memtable of the Table / State layer | all |
+| `osmia_storage_level0_runs` | gauge | — | The number of the runs of level 0 of the storage engine | all |
+| `osmia_storage_merge_pending_bytes` | gauge | — | The sum of the bytes by which each level from 1 to 5 of the storage engine is larger than its target | all |
+| `osmia_storage_extra_slices` | gauge | — | The number of the slices of the storage engine beyond one slice for each data file | all |
+| `osmia_storage_manifest_bytes` | gauge | — | The size of the manifest of the storage engine | all |
+| `osmia_storage_step_bytes_total` | counter | `kind` | The bytes that the steps of the storage engine wrote. `kind` is the kind of the step: `flush`, `level0_merge`, `push_down`, `data_file_rewrite`, or `value_file_rewrite` | all |
+| `osmia_storage_pinned_bytes` | gauge | `kind` | The bytes that snapshots and copies of the durable state keep out of the current state of the storage engine. `kind` is `memory` for the memtables in memory, and `disk` for the files | all |
+| `osmia_storage_cache_bytes` | gauge | — | The memory of the block cache of the storage engine | all |
+| `osmia_storage_open_files` | gauge | — | The number of the files that the storage engine has open | all |
+| `osmia_storage_deleted_data_oldest_age_seconds` | gauge | — | The age of the oldest range deletion whose data a file of the storage engine still holds, or 0 when no file holds such data | all |
+| `osmia_storage_deleted_data_files` | gauge | — | The number of the data files and the value files of the storage engine that hold the data of a range deletion and wait for their rewrite | all |
+| `osmia_storage_value_garbage_bytes` | gauge | — | The bytes of the values of the value files of the storage engine that no reference refers to, by the estimate of the manifest | all |
+| `osmia_storage_files` | gauge | `kind` | The number of the files of the state of the storage engine. `kind` is `data` or `value` | all |
 <!-- defgen end: defs/metrics.txtpb -->
 
 * `osmia_build_info` のラベルは、[`osmia version`](cli.ja.md#osmia-version) の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。

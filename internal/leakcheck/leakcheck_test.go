@@ -150,3 +150,26 @@ created by os/signal.Notify.func2.1 in goroutine 33
 		t.Error("the entries of a binary allow the goroutine of os/signal without -test.fuzz")
 	}
 }
+
+// TestNoEntryAllowsAGoroutineOfTheStoreOnTheStorageEngine checks the entries
+// of the test binary of internal/storage/kv: they allow the goroutines of the
+// store on Pebble that a broken store leaves, and not the owner goroutine of
+// the store on the storage engine, which ends after a break.
+func TestNoEntryAllowsAGoroutineOfTheStoreOnTheStorageEngine(t *testing.T) {
+	entries := allowedIn("github.com/osmiadb/osmia/internal/storage/kv")
+	created := func(fn string) string {
+		return "goroutine 9 [select]:\nexample.loop()\n\t/x.go:1 +0x1\ncreated by " + fn + " in goroutine 1\n\t/x.go:2 +0x2"
+	}
+	cases := map[string]bool{
+		"github.com/osmiadb/osmia/internal/storage/kv.Open.func1":                  true,
+		"github.com/osmiadb/osmia/internal/storage/kv.(*pebbleStore).wait.func1":   true,
+		"github.com/osmiadb/osmia/internal/storage/kv.OpenEngine":                  false,
+		"github.com/osmiadb/osmia/internal/storage/kv.(*EngineStore).run":          false,
+		"github.com/osmiadb/osmia/internal/storage/kv/internal/engine.(*Engine).x": false,
+	}
+	for fn, want := range cases {
+		if got := isAllowed(created(fn), entries); got != want {
+			t.Errorf("a goroutine created by %s is allowed: %v, want %v", fn, got, want)
+		}
+	}
+}

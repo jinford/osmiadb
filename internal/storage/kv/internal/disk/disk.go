@@ -4,10 +4,10 @@
 // FS marks each error of the disk. An operation that changes the disk (a
 // create, a write, a sync, a rename, a remove, and the make of a directory)
 // fails with the mark diskerr.ErrWriteFailed. An operation that reads the
-// disk (an open, a read, a list, a stat) fails with the mark
-// diskerr.ErrDataCorrupted. A read that gets fewer bytes than it asked for is
-// also corrupted data, because the storage engine reads only the bytes that
-// it knows a file has.
+// disk (an open, a read, a list, a stat, the read of the free space) fails
+// with the mark diskerr.ErrDataCorrupted. A read that gets fewer bytes than
+// it asked for is also corrupted data, because the storage engine reads only
+// the bytes that it knows a file has.
 //
 // The first failure breaks the FS. Fail also breaks it, for a failure that
 // the storage engine finds itself, such as a bad checksum. The FS keeps the
@@ -188,6 +188,21 @@ func (d *FS) Stat(name string) (fs.FileInfo, error) {
 		return nil, d.readFailed("stat "+name, err)
 	}
 	return info, nil
+}
+
+// Avail returns the free space that the process can use on the disk that
+// holds name. ok is false when the vfs.FS cannot read the space of its disk:
+// that is not a failure. Any other error of the read breaks the FS, as the
+// failure of a read of the disk.
+func (d *FS) Avail(name string) (avail uint64, ok bool, err error) {
+	space, err := d.fs.Statfs(name)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, d.readFailed("read the free space of the disk of "+name, err)
+	}
+	return space.Avail, true, nil
 }
 
 // Writer writes a new file from its start to its end.

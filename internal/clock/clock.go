@@ -1,5 +1,7 @@
 // Package clock is the only way that the server reads the time. Code reads
-// the time through a Clock, so that a test can give it another time.
+// the time through a Clock, so that a test can give it another time. A
+// goroutine that waits for a time waits on a Timer of the Clock, from
+// NewTimer.
 package clock
 
 import (

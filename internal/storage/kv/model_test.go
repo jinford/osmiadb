@@ -20,13 +20,15 @@ const modelOps = 300
 // implementation and to the model, on a disk in memory, and compares each
 // read.
 func TestTheStoreMatchesTheModel(t *testing.T) {
-	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
-		for _, seed := range modelSeeds {
-			if err := kvtest.Run(f, vfs.NewMem(), kvtest.Options{Seed: seed, Ops: modelOps}); err != nil {
-				t.Fatal(err)
+	for _, im := range impls {
+		t.Run(im.name, func(t *testing.T) {
+			for _, seed := range modelSeeds {
+				if err := kvtest.Run(im.model, vfs.NewMem(), kvtest.Options{Seed: seed, Ops: modelOps, Exact: im.exact}); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-	})
+		})
+	}
 }
 
 // TestTheModelTestFindsAWrongRead gives a list of operations to a store with
@@ -40,14 +42,16 @@ func TestTheModelTestFindsAWrongRead(t *testing.T) {
 		{"a view that reads a later write", func(s kv.Store) kv.Store { return liveViews{s} }},
 		{"a delete of a range that removes a later set of the same batch", func(s kv.Store) kv.Store { return rangeDeletionsLast{s} }},
 	}
-	eachImpl(t, func(t *testing.T, f kvtest.Factory) {
-		for _, d := range defects {
-			t.Run(d.name, func(t *testing.T) {
-				err := kvtest.Run(withDefect(f, d.defect), vfs.NewMem(), kvtest.Options{Seed: modelSeeds[0], Ops: modelOps})
-				if !errors.Is(err, kvtest.ErrMismatch) {
-					t.Fatalf("the model test of the store with the defect returned %v, want an error with %v", err, kvtest.ErrMismatch)
-				}
-			})
-		}
-	})
+	for _, im := range impls {
+		t.Run(im.name, func(t *testing.T) {
+			for _, d := range defects {
+				t.Run(d.name, func(t *testing.T) {
+					err := kvtest.Run(withDefect(im.model, d.defect), vfs.NewMem(), kvtest.Options{Seed: modelSeeds[0], Ops: modelOps, Exact: im.exact})
+					if !errors.Is(err, kvtest.ErrMismatch) {
+						t.Fatalf("the model test of the store with the defect returned %v, want an error with %v", err, kvtest.ErrMismatch)
+					}
+				})
+			}
+		})
+	}
 }

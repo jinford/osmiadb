@@ -36,6 +36,7 @@ type Fixed struct {
 	BlockCacheSize            int64
 	OpenFilesMax              int64
 	StepBytesWorst            int64
+	OutputFileOverhead        int64
 }
 
 // NoMemoryLimit is the memory limit of the Go runtime when there is no
@@ -52,8 +53,8 @@ const NoMemoryLimit = math.MaxInt64
 // the limit of the overlap is ten data files. The other values stay: the
 // counts that are already small, the filter, the multiplier, the times,
 // which a test moves with its clock, the background speed, and the worst
-// case of the bytes of a step, which stays a bound when the other values are
-// smaller.
+// case of the bytes of a step and the fixed amount of each output file,
+// which stay bounds when the other values are smaller.
 func LoadFixed(memoryLimit int64) Fixed {
 	small := testport.Threshold
 	cache := storagefixed.BlockCacheSizeWithoutMemoryLimit
@@ -73,7 +74,7 @@ func LoadFixed(memoryLimit int64) Fixed {
 		OverlapMax:                small(storagefixed.OverlapMax, 160<<10),
 		DataFileSlicesMax:         storagefixed.DataFileSlicesMax,
 		ExtraSlicesMax:            small(storagefixed.ExtraSlicesMax, 64),
-		LargeValueThreshold:       small(storagefixed.LargeValueThreshold, 256),
+		LargeValueThreshold:       LargeValueThreshold(),
 		ValueSplitMin:             small(storagefixed.ValueSplitMin, 8<<10),
 		ValueFileSizeTarget:       small(storagefixed.ValueFileSizeTarget, 64<<10),
 		ValueChunkSize:            small(storagefixed.ValueChunkSize, 1<<10),
@@ -85,5 +86,13 @@ func LoadFixed(memoryLimit int64) Fixed {
 		BlockCacheSize:            small(cache, 64<<10),
 		OpenFilesMax:              small(storagefixed.OpenFilesMax, 8),
 		StepBytesWorst:            storagefixed.StepBytesWorst,
+		OutputFileOverhead:        storagefixed.OutputFileOverhead,
 	}
+}
+
+// LargeValueThreshold returns the threshold of a large value, as LoadFixed
+// gives it: a value with at least these bytes is a large value. A batch of
+// the owner reads it to keep each large value apart from its other bytes.
+func LargeValueThreshold() int64 {
+	return testport.Threshold(storagefixed.LargeValueThreshold, 256)
 }

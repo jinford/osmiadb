@@ -806,6 +806,66 @@ name = 'process_max_fds'
 milestone = 1
 
 [[item]]
+kind = 'metric'
+name = 'osmia_storage_write_buffer_bytes'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_write_stall_seconds_total'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_write_buffer_range_deletions'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_level0_runs'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_merge_pending_bytes'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_extra_slices'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_manifest_bytes'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_step_bytes_total'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_pinned_bytes'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_cache_bytes'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_open_files'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_deleted_data_oldest_age_seconds'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_deleted_data_files'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_value_garbage_bytes'
+
+[[item]]
+kind = 'metric'
+name = 'osmia_storage_files'
+
+[[item]]
 kind = 'endpoint'
 name = 'gRPC / HTTP/JSON RPC'
 milestone = 1

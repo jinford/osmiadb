@@ -38,7 +38,7 @@ func TestTheStoreMatchesTheModelAfterAStop(t *testing.T) {
 	for _, im := range impls {
 		t.Run(im.name, func(t *testing.T) {
 			for _, seed := range stopSeeds {
-				n, err := checkEveryStop(im.open, kvtest.Options{Seed: seed, Ops: stopOps, NamesInOrder: im.namesInOrder})
+				n, err := checkEveryStop(im.model, kvtest.Options{Seed: seed, Ops: stopOps, NamesInOrder: im.namesInOrder, Exact: im.exact})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -55,8 +55,8 @@ func TestTheStoreMatchesTheModelAfterAStop(t *testing.T) {
 func TestTheModelTestFindsAFlushThatIsNotDurable(t *testing.T) {
 	for _, im := range impls {
 		t.Run(im.name, func(t *testing.T) {
-			f := withDefect(im.open, func(s kv.Store) kv.Store { return noFlush{s} })
-			o := kvtest.Options{Seed: stopSeeds[0], Ops: stopOps, NamesInOrder: im.namesInOrder}
+			f := withDefect(im.model, func(s kv.Store) kv.Store { return noFlush{s} })
+			o := kvtest.Options{Seed: stopSeeds[0], Ops: stopOps, NamesInOrder: im.namesInOrder, Exact: im.exact}
 			if err := kvtest.Run(f, vfs.NewMem(), o); err != nil {
 				t.Fatalf("without a stop, the model test of the store with the defect failed: %v", err)
 			}
@@ -74,7 +74,7 @@ func TestTheModelTestFindsAFlushThatIsNotDurable(t *testing.T) {
 func TestExactFindsABatchThatIsDurableBeforeAFlush(t *testing.T) {
 	for _, im := range impls {
 		t.Run(im.name, func(t *testing.T) {
-			f := withDefect(im.open, func(s kv.Store) kv.Store { return flushEachWrite{s} })
+			f := withDefect(im.model, func(s kv.Store) kv.Store { return flushEachWrite{s} })
 			o := kvtest.Options{Seed: stopSeeds[0], Ops: stopOps / 3, NamesInOrder: im.namesInOrder}
 			if _, err := checkEveryStop(f, o); err != nil {
 				t.Fatalf("without Exact: %v", err)

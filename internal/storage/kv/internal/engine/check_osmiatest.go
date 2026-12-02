@@ -24,6 +24,25 @@ func (e *Engine) checkStep(cur, next *manifest.State) error {
 	return checkOverlaps(cur, next, uint64(e.fixed.OverlapMax))
 }
 
+// checkBytes returns an error when the step r on the state cur wrote more
+// bytes than it may write (SE-11), or when a step that is not a flush may
+// write more than the bound of its kind that StepBytesMax takes on cur. A
+// failed check breaks the engine. The threshold of the owner holds the flush
+// apart, so the check of a flush is only its own bound.
+func (e *Engine) checkBytes(cur *manifest.State, r Result) error {
+	var err error
+	switch {
+	case r.Written > uint64(max(r.MayWrite, 0)):
+		err = fmt.Errorf("the %s wrote %d bytes in %d files, more than the %d bytes that it may write (SE-11)", r.Kind, r.Written, r.Files, r.MayWrite)
+	case r.Kind != StepFlush && r.MayWrite > e.boundsOf(cur).of(r.Kind):
+		err = fmt.Errorf("the %s may write %d bytes, more than the %d bytes of its bound in the threshold of the steps", r.Kind, r.MayWrite, e.boundsOf(cur).of(r.Kind))
+	}
+	if err != nil {
+		return e.fs.Fail(err)
+	}
+	return nil
+}
+
 // checkOverlaps returns an error unless each data file that the step from
 // cur to next put into a level from 1 to 5 overlaps at most limit bytes of
 // the level after it, or overlaps only the data files that its first key
@@ -230,4 +249,18 @@ func refRules(e *Engine, s *manifest.State) error {
 		}
 	}
 	return err
+}
+
+// of returns the bound of the kind k, or 0 for a flush and no step.
+func (b stepBounds) of(k StepKind) int64 {
+	switch k {
+	case StepMergeLevel0:
+		return b.level0
+	case StepPushDown:
+		return b.pushDown
+	case StepRewrite, StepRewriteValue:
+		return b.rewrite
+	case StepNone, StepFlush:
+	}
+	return 0
 }

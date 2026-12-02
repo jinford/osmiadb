@@ -512,6 +512,7 @@ A を選ぶ。理由は、次のとおりである。
 | `block_cache_size` | The size of the block cache | 1/4 of the memory limit, or 256 MiB when there is no memory limit |
 | `open_files_max` | The most open files | 1,024 |
 | `step_bytes_worst` | The worst case of the bytes that a step reads, while level 6 is at most 2 TiB | 384 MiB |
+| `output_file_overhead` | The fixed amount of each output file of a step: the most bytes that one new data file or value file adds to the bytes of the input of the step | 64 KiB |
 <!-- defgen end: defs/storagefixed.txtpb -->
 
 * これらは、決まった値である。設定項目にしない（[上限の決め方](limits.ja.md#上限の決め方)）。

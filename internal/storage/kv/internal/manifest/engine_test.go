@@ -172,11 +172,15 @@ func (e *engine) step(c change) error {
 	return e.d.Switch(next, news, func() { e.state = next })
 }
 
-// mustStep makes the change, and switches to the next state.
+// mustStep makes the change, and switches to the next state. Then the Dir
+// gives the size of the manifest of that state.
 func (e *engine) mustStep(t testing.TB, c change) {
 	t.Helper()
 	if err := e.step(c); err != nil {
 		t.Fatal(err)
+	}
+	if got, want := e.d.ManifestBytes(), len(e.state.Encode()); got != want {
+		t.Fatalf("ManifestBytes = %d after a switch, want the %d bytes of the manifest", got, want)
 	}
 }
 

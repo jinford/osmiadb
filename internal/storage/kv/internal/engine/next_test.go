@@ -79,10 +79,10 @@ func levels(sizes ...uint64) [manifest.NumLevels]uint64 {
 
 func TestTheOrderOfTheStepsChoosesTheFirstRowThatHolds(t *testing.T) {
 	f := nextFixed()
-	flush := step{kind: stepFlush, row: 1}
-	merge0 := step{kind: stepMergeLevel0, row: 5}
-	pushFrom := func(level int) step { return step{kind: stepPushDown, row: 4, level: level} }
-	none := step{kind: stepNone}
+	flush := step{kind: StepFlush, row: 1}
+	merge0 := step{kind: StepMergeLevel0, row: 5}
+	pushFrom := func(level int) step { return step{kind: StepPushDown, row: 4, level: level} }
+	none := step{kind: StepNone}
 	for _, c := range []struct {
 		name   string
 		sh     shape
@@ -240,7 +240,7 @@ func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
 	now := Start.Add(100 * time.Hour)
 	start, urgent := f.RewriteStartAge, f.RewriteUrgentAge
 	rewrite := func(row int, name string) step {
-		return step{kind: stepRewrite, row: row, file: base.FileNameOf(base.DataFile, []byte(name))}
+		return step{kind: StepRewrite, row: row, file: base.FileNameOf(base.DataFile, []byte(name))}
 	}
 	// smaller returns the one of the names whose data file has the smaller
 	// name.
@@ -250,9 +250,9 @@ func TestTheOrderOfTheStepsChoosesTheRewrites(t *testing.T) {
 		}
 		return a
 	}
-	flush := step{kind: stepFlush, row: 1}
-	merge0 := step{kind: stepMergeLevel0, row: 5}
-	none := step{kind: stepNone}
+	flush := step{kind: StepFlush, row: 1}
+	merge0 := step{kind: StepMergeLevel0, row: 5}
+	none := step{kind: StepNone}
 	for _, c := range []struct {
 		name   string
 		runs   int
@@ -333,12 +333,12 @@ func TestTheOrderOfTheStepsChoosesTheRewritesOfValueFiles(t *testing.T) {
 	f.ValueSplitMin = 100
 	now := Start.Add(100 * time.Hour)
 	start, urgent := f.RewriteStartAge, f.RewriteUrgentAge
-	value := func(row int, id base.ValueFileID) step { return step{kind: stepRewriteValue, row: row, value: id} }
+	value := func(row int, id base.ValueFileID) step { return step{kind: StepRewriteValue, row: row, value: id} }
 	data := func(row int, name string) step {
-		return step{kind: stepRewrite, row: row, file: base.FileNameOf(base.DataFile, []byte(name))}
+		return step{kind: StepRewrite, row: row, file: base.FileNameOf(base.DataFile, []byte(name))}
 	}
 	full := uint64(400)
-	none := step{kind: stepNone}
+	none := step{kind: StepNone}
 	for _, c := range []struct {
 		name    string
 		runs    int
@@ -365,8 +365,8 @@ func TestTheOrderOfTheStepsChoosesTheRewritesOfValueFiles(t *testing.T) {
 		{"row 8 with room in level 0", 3, nil, []rv{{1, full, 0, time.Time{}}}, false, time.Time{}, true, value(8, 1)},
 		{"row 8 waits for room in level 0", 4, nil, []rv{{1, full, 0, time.Time{}}}, false, time.Time{}, true, none},
 		{"row 7 before row 8", 0, nil, []rv{{1, full, 0, time.Time{}}, {2, full, full, now.Add(-start)}}, false, time.Time{}, false, value(7, 2)},
-		{"row 5 before row 8", 2, nil, []rv{{1, full, 0, time.Time{}}}, false, time.Time{}, false, step{kind: stepMergeLevel0, row: 5}},
-		{"row 1 before row 8", 0, nil, []rv{{1, full, 0, time.Time{}}}, true, time.Time{}, false, step{kind: stepFlush, row: 1}},
+		{"row 5 before row 8", 2, nil, []rv{{1, full, 0, time.Time{}}}, false, time.Time{}, false, step{kind: StepMergeLevel0, row: 5}},
+		{"row 1 before row 8", 0, nil, []rv{{1, full, 0, time.Time{}}}, true, time.Time{}, false, step{kind: StepFlush, row: 1}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := f

@@ -283,19 +283,22 @@ func (s *pebbleStore) Write(b *Batch) error {
 
 // fill puts the writes of b in pb.
 func (s *pebbleStore) fill(pb *pebble.Batch, b *Batch) error {
-	for _, o := range b.ops {
+	for i := range b.ops {
+		o := &b.ops[i]
 		var err error
-		switch {
-		case o.ranged:
+		switch o.kind {
+		case opDeleteRange:
 			end := []byte{dataPrefix + 1}
-			if o.end != nil {
-				end = dataKey(o.end)
+			if upper := b.endOf(o); upper != nil {
+				end = dataKey(upper)
 			}
-			err = pb.DeleteRange(dataKey(o.key), end, nil)
-		case o.delete:
-			err = pb.Delete(dataKey(o.key), nil)
+			err = pb.DeleteRange(dataKey(b.keyOf(o)), end, nil)
+		case opDelete:
+			err = pb.Delete(dataKey(b.keyOf(o)), nil)
+		case opSet:
+			err = pb.Set(dataKey(b.keyOf(o)), b.valueOf(o), nil)
 		default:
-			err = pb.Set(dataKey(o.key), o.value, nil)
+			err = fmt.Errorf("the write %d of the batch has the kind %d, which is not a kind", i, o.kind)
 		}
 		if err != nil {
 			return fmt.Errorf("write a batch to the key-value store in %s: %w", s.dir, err)

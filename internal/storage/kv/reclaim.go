@@ -72,13 +72,14 @@ const faultReclaimHold = "reclaim_hold"
 // Write of b returned.
 func (s *pebbleStore) deleted(b *Batch) {
 	var ranges []deletedRange
-	for _, o := range b.ops {
-		if !o.ranged {
+	for i := range b.ops {
+		o := &b.ops[i]
+		if o.kind != opDeleteRange {
 			continue
 		}
-		lower, upper := dataKey(o.key), []byte{dataPrefix + 1}
-		if o.end != nil {
-			upper = dataKey(o.end)
+		lower, upper := dataKey(b.keyOf(o)), []byte{dataPrefix + 1}
+		if end := b.endOf(o); end != nil {
+			upper = dataKey(end)
 		}
 		// An empty range deletes no key, and frees no space.
 		if bytes.Compare(lower, upper) < 0 {

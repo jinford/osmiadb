@@ -128,7 +128,7 @@ func bigValues(want map[string]string, ops ...memtable.Op) map[string]string {
 func runValueRewrite(e *Engine, id base.ValueFileID, row int) error {
 	e.stepMu.Lock()
 	defer e.stepMu.Unlock()
-	if err := e.rewriteValue(e.current(), step{kind: stepRewriteValue, row: row, value: id}); err != nil {
+	if err := e.rewriteValue(e.current(), step{kind: StepRewriteValue, row: row, value: id}); err != nil {
 		return err
 	}
 	if err := e.checkRuns(true); err != nil {
@@ -632,7 +632,7 @@ func TestTheRewriteClearsTheTimeOfAValueFileWithEachValueLive(t *testing.T) {
 		t.Fatal("the range deletion gave the value file no time")
 	}
 	c.Advance(valueFixed().RewriteStartAge)
-	if st := nextStep(e.current(), false, e.tick(), e.floor, &e.fixed); st.kind != stepRewrite || st.row != 7 {
+	if st := nextStep(e.current(), false, e.tick(), e.floor, &e.fixed); st.kind != StepRewrite || st.row != 7 {
 		t.Fatalf("the next step is %v of row %d, want the rewrite of the narrowed data file first", st.kind, st.row)
 	}
 	mustSteps(t, e)
@@ -679,7 +679,7 @@ func TestAValueFileUnderHalfLiveIsRewrittenAndNoDataFileChanges(t *testing.T) {
 	}
 	data := dataFiles(t, mem)
 	st := nextStep(e.current(), false, e.tick(), e.floor, &e.fixed)
-	if st.kind != stepRewriteValue || st.row != 8 || st.value != vf.ID {
+	if st.kind != StepRewriteValue || st.row != 8 || st.value != vf.ID {
 		t.Fatalf("the next step is %v of row %d, want the rewrite of the value file %d by row 8", st.kind, st.row, vf.ID)
 	}
 	if n := mustSteps(t, e); n != 1 {
