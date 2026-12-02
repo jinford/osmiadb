@@ -32,6 +32,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
@@ -50,6 +51,13 @@ type Txn interface {
 	// transaction that wrote conflicts at its commit when a transaction that
 	// committed after its snapshot dropped the table.
 	UseTable(id catalog.ObjectID)
+	// DeleteRanges removes the ranges that r builds in the catalog of the
+	// transaction. The commit builds them again in the catalog of the
+	// commit when the catalog changed after the snapshot.
+	DeleteRanges(r txn.Ranges) error
+	// Tenant returns the tenant ID of the transaction, or the zero ID when
+	// it has none.
+	Tenant() tenant.ID
 }
 
 // Result is the result of one statement: its count, and the rows that it
@@ -173,6 +181,8 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value)
 		return r.delete(p)
 	case *plan.TruncateTable:
 		return r.truncateTable(p)
+	case *plan.PurgeTenant:
+		return r.purgeTenant(p)
 	case *plan.CreateTable:
 		return r.createTable(p)
 	case *plan.DropTable:

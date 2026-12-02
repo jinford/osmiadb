@@ -3,6 +3,7 @@ package access
 import (
 	"bytes"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
@@ -86,5 +87,56 @@ func TestTheSpansOfATableHoldOnlyTheKeysOfThatTable(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// PURGE TENANT builds, in a catalog, the span of the idempotency keys of its
+// tenant, and the span of the rows of its tenant in each table with a tenant
+// column, also with an INT64 tenant column. Each span holds the keys of its
+// tenant, and no key of another tenant, also one whose tenant ID begins with
+// it, and no key of a table without a tenant column.
+func TestPurgeTenantBuildsTheSpansOfItsTenantInEachTableWithATenantColumn(t *testing.T) {
+	str := tenanted(t, 9, types.String, false)
+	num := tenanted(t, 10, types.Int64, true)
+	plain := accounts(t, 11)
+	spans, err := PurgeTenant(tenantID(t, "7")).Build([]*catalog.Table{str.Def, num.Def, plain.Def})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spans) != 3 {
+		t.Fatalf("PURGE TENANT built %d spans, want 3: the idempotency keys, and the rows of the two tables with a tenant column", len(spans))
+	}
+	idempotency, err := keyspace.IdempotencyKeySpan(keyspace.ForTenant("7").Scope())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(spans[0].Start, idempotency.Start) || !bytes.Equal(spans[0].End, idempotency.End) {
+		t.Errorf("the first span is [%x, %x), want the idempotency keys of the tenant [%x, %x)", spans[0].Start, spans[0].End, idempotency.Start, idempotency.End)
+	}
+	holds := func(key []byte) bool {
+		return slices.ContainsFunc(spans, func(s keyspace.Span) bool { return s.Contains(key) })
+	}
+	for _, c := range []struct {
+		name string
+		tbl  Table
+		row  []types.Value
+		want bool
+	}{
+		{"a STRING row of the tenant", str, []types.Value{types.StringValue("7"), types.Int64Value(1), types.Null()}, true},
+		{"a STRING row of a tenant that begins with it", str, []types.Value{types.StringValue("70"), types.Int64Value(1), types.Null()}, false},
+		{"an INT64 row of the tenant", num, []types.Value{types.Int64Value(7), types.Int64Value(1), types.Null()}, true},
+		{"an INT64 row of another tenant", num, []types.Value{types.Int64Value(70), types.Int64Value(1), types.Null()}, false},
+		{"a row of a table without a tenant column", plain, []types.Value{types.Int64Value(7), types.StringValue("7"), types.Int64Value(0), types.BoolValue(true), types.Null()}, false},
+	} {
+		key, _, err := c.tbl.EncodeRow(c.row)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := holds(key); got != c.want {
+			t.Errorf("the spans of PURGE TENANT hold %s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	if _, err := PurgeTenant(tenantID(t, "7")).Build(nil); err != nil {
+		t.Errorf("PURGE TENANT in a catalog with no table: %v", err)
 	}
 }

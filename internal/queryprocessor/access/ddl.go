@@ -1,8 +1,12 @@
 package access
 
 import (
+	"errors"
+
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // CreateTable writes the definition of the new table t, and its name name in
@@ -27,31 +31,74 @@ func CreateTable(tx Txn, ns catalog.ObjectID, name string, t *catalog.Table) err
 func DropTable(tx Txn, ns catalog.ObjectID, name string, id catalog.ObjectID) {
 	tx.Delete(catalog.NameKey(ns, name))
 	tx.Delete(catalog.DescriptorKey(id))
-	for _, span := range TableSpans(id) {
-		tx.DeleteRange(span.Start, span.End)
-	}
+	deleteSpans(tx, TableSpans(id))
 }
 
 // TruncateTable removes the rows of t that the statement writes, with the
 // index entries and the unique entries of the rows: in a table with a tenant
 // column and a transaction with a tenant ID, the rows of that tenant, and
-// otherwise every row of t, of every tenant. A table has no index and no
-// unique constraint but its primary key, so the rows of one tenant are one
-// range. The counters of the AUTO_INCREMENT columns stay.
+// otherwise every row of t, of every tenant. The counters of the
+// AUTO_INCREMENT columns stay.
 func TruncateTable(tx Txn, t Table) error {
-	s, ok := t.Tenant.Get()
-	if !ok || !t.Def.HasTenant() {
-		for _, span := range rowSpans(t.Def.ID) {
-			tx.DeleteRange(span.Start, span.End)
-		}
-		return nil
+	if _, ok := t.Tenant.Get(); ok && t.Def.HasTenant() {
+		return TruncateTenant(tx, t.Def, t.Tenant)
 	}
-	span, err := keyspace.TableRowSpan(uint64(t.Def.ID), keyspace.ForTenant(s).Scope())
+	deleteSpans(tx, rowSpans(t.Def.ID))
+	return nil
+}
+
+// TruncateTenant removes the rows of the tenant id of the table t, which has
+// a tenant column, with the index entries and the unique entries of the
+// rows. The counters of the AUTO_INCREMENT columns stay.
+func TruncateTenant(tx Txn, t *catalog.Table, id tenant.ID) error {
+	spans, err := tenantSpans(t, id)
 	if err != nil {
 		return err
 	}
-	tx.DeleteRange(span.Start, span.End)
+	deleteSpans(tx, spans)
 	return nil
+}
+
+// PurgeTenant returns the delete of PURGE TENANT of the tenant id, for
+// txn.Tx.DeleteRanges: the rows of the tenant in each table with a tenant
+// column, with their index entries and unique entries, and the idempotency
+// keys of the tenant. The span of the idempotency keys depends on no table,
+// so the delete has a range in every catalog.
+func PurgeTenant(id tenant.ID) txn.Ranges { return purge{id: id} }
+
+// purge is the delete of PURGE TENANT of one tenant.
+type purge struct{ id tenant.ID }
+
+// Build returns the spans of the tenant in the catalog whose tables are
+// tables.
+func (p purge) Build(tables []*catalog.Table) ([]keyspace.Span, error) {
+	s, ok := p.id.Get()
+	if !ok {
+		return nil, errors.New("PURGE TENANT has no tenant ID")
+	}
+	idempotency, err := keyspace.IdempotencyKeySpan(keyspace.ForTenant(s).Scope())
+	if err != nil {
+		return nil, err
+	}
+	spans := []keyspace.Span{idempotency}
+	for _, t := range tables {
+		if !t.HasTenant() {
+			continue
+		}
+		ts, err := tenantSpans(t, p.id)
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, ts...)
+	}
+	return spans, nil
+}
+
+// deleteSpans removes the keys of each span of spans.
+func deleteSpans(tx Txn, spans []keyspace.Span) {
+	for _, span := range spans {
+		tx.DeleteRange(span.Start, span.End)
+	}
 }
 
 // RowSpan returns the span of the keys of the rows of the table id, of every

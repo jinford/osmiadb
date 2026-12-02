@@ -163,19 +163,49 @@ func TestDDLOfANameThatIsUsedOrMissingBindsToNothingWithIf(t *testing.T) {
 	}
 }
 
-// TRUNCATE TABLE of a missing table fails with OBJECT_NOT_FOUND. FOR TENANT
-// and PURGE TENANT fail with UNIMPLEMENTED, also on a missing table.
-func TestTruncateBindsOnlyWithoutATenant(t *testing.T) {
+// FOR TENANT of TRUNCATE TABLE and the tenant ID of PURGE TENANT take a
+// STRING or an INT64 that reads no column, or a NULL, which fails when the
+// statement runs. FOR TENANT on a table without TENANT BY fails with
+// INVALID_REQUEST, and on a missing table with OBJECT_NOT_FOUND.
+func TestTheTenantIDOfTruncateAndPurgeIsAStringOrAnInt64(t *testing.T) {
+	tenanted := items(t)
+	tenanted.TenantColumn = 2
 	var n int
-	c := oneTable{t: items(t), reads: &n}
-	for sql, want := range map[string]reasons.Error{
-		"TRUNCATE TABLE u":                        reasons.ObjectNotFound,
-		"TRUNCATE TABLE t FOR TENANT 'tenant_42'": reasons.Unimplemented,
-		"TRUNCATE TABLE u FOR TENANT 'tenant_42'": reasons.Unimplemented,
-		"PURGE TENANT 'tenant_42'":                reasons.Unimplemented,
+	for _, c := range []struct {
+		sql   string
+		table *catalog.Table
+		kinds []types.Kind
+		want  reasons.Error
+	}{
+		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: tenanted},
+		{sql: "TRUNCATE TABLE t FOR TENANT 42", table: tenanted},
+		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, kinds: []types.Kind{0}},
+		{sql: "TRUNCATE TABLE t FOR TENANT TRUE", table: tenanted, want: reasons.TypeMismatch},
+		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, kinds: []types.Kind{types.Bool}, want: reasons.TypeMismatch},
+		{sql: "TRUNCATE TABLE t FOR TENANT name", table: tenanted, want: reasons.ObjectNotFound},
+		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: items(t), want: reasons.InvalidRequest},
+		{sql: "TRUNCATE TABLE u FOR TENANT 'tenant_42'", table: tenanted, want: reasons.ObjectNotFound},
+		{sql: "TRUNCATE TABLE u", table: items(t), want: reasons.ObjectNotFound},
+		{sql: "PURGE TENANT 'tenant_42'", table: items(t)},
+		{sql: "PURGE TENANT 7", table: items(t)},
+		{sql: "PURGE TENANT ?", table: items(t), kinds: []types.Kind{types.String}},
+		{sql: "PURGE TENANT FALSE", table: items(t), want: reasons.TypeMismatch},
 	} {
-		if _, err := bindIn(t, sql, c, c); reasonOf(err) != want {
-			t.Errorf("bind %q: %v, want the reason %v", sql, err, want)
+		cat := oneTable{t: c.table, reads: &n}
+		s, err := bindIn(t, c.sql, cat, cat, c.kinds...)
+		if reasonOf(err) != c.want || (err == nil) != (c.want == reasons.Error{}) {
+			t.Errorf("bind %q: %v, want the reason %v", c.sql, err, c.want)
+			continue
+		}
+		switch s := s.(type) {
+		case *TruncateTable:
+			if s.Tenant == nil {
+				t.Errorf("bind %q has no tenant ID", c.sql)
+			}
+		case *PurgeTenant:
+			if s.Tenant == nil {
+				t.Errorf("bind %q has no tenant ID", c.sql)
+			}
 		}
 	}
 }

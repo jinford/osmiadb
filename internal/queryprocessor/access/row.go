@@ -104,6 +104,26 @@ func rowTenant(t *catalog.Table, name string, row []types.Value) (tenant.ID, err
 	return tenant.Of(row[pos], "the tenant column "+c.Name+" of a row of the table "+name)
 }
 
+// tenantSpans returns the spans of the keys of the rows of the tenant id in
+// the table t, which has a tenant column, with the index entries and the
+// unique entries of those rows. A table has no index and no unique
+// constraint but its primary key, so the rows of one tenant are one span.
+// It fails when t has no tenant column, or id is the zero ID.
+func tenantSpans(t *catalog.Table, id tenant.ID) ([]keyspace.Span, error) {
+	if !t.HasTenant() {
+		return nil, fmt.Errorf("the spans of a tenant of the table %d: the table has no tenant column", t.ID)
+	}
+	kt, err := keyTenant(t, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := keyspace.TableRowSpan(uint64(t.ID), kt.Scope())
+	if err != nil {
+		return nil, err
+	}
+	return []keyspace.Span{rows}, nil
+}
+
 // keySpan returns the range of the keys of the rows of t whose primary key
 // begins with the values pk, one for each of the first len(pk) columns of
 // the primary key. In a table with a tenant column, the rows are of the
