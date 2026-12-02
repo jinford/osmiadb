@@ -31,6 +31,9 @@ type Request struct {
 	EntryPoint string `json:"entry_point"`
 	// Life is the life of the server that got the request, from 0.
 	Life int `json:"life"`
+	// Tenant is the tenant ID of the transaction or of the Query, or ""
+	// for none.
+	Tenant string `json:"tenant,omitempty"`
 	// Steps are the statements of a batch, or the one statement of a Query.
 	Steps []Step `json:"steps"`
 }

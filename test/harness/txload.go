@@ -30,12 +30,22 @@ import (
 // entry.
 //
 // The data of the load is in the tables of txLoad.tables and txLoad.dropped,
-// which all have the columns of dataColumns. Most writes are on a few hot
-// keys, which the workers contend for. In a contended load, which the seed
+// which all have the columns of dataColumns, and in the tables of
+// txLoad.tenantTables, which have the tenant column g and the columns of
+// dataColumns. The names of the tables with a tenant column, and only
+// theirs, begin with tenantTablePrefix. Most writes are on a few hot keys,
+// which the workers contend for. Each tenant has its own rows at the hot
+// keys of a table with a tenant column. In a contended load, which the seed
 // chooses, more workers write one hot key of the first table, so that some
 // batches conflict in each of their runs at the same time as the others,
-// and the server runs them alone or fails them with TX_CONFLICT. The load
-// sends these requests:
+// and the server runs them alone or fails them with TX_CONFLICT.
+//
+// About half of the requests that do not change a table definition have a
+// tenant ID of the load: the reads of a table with a tenant column then see
+// only the rows of the tenant, and the inserts into such a table leave out
+// the tenant column, which the server fills with the tenant ID. A request
+// without a tenant ID reads the rows of every tenant, and its inserts give
+// the tenant column a tenant ID of the load. The load sends these requests:
 //
 //   - a batch that writes rows: it inserts rows, at hot keys and at keys of
 //     the batch alone; or it moves an amount of n from one row to another;
@@ -43,15 +53,20 @@ import (
 //     n of a row to NULL, which the column does not allow, so that the
 //     server refuses the batch when the row exists; or it deletes a row. The
 //     setup inserts a row at each hot key of the tables of txLoad.tables
-//     that it creates,
+//     that it creates, and a row of each tenant at each hot key of the
+//     tables with a tenant column that it creates,
 //   - a batch that reads a whole table, or a range of its keys, with or
 //     without a marker,
 //   - a batch that reads, and then writes rows,
 //   - a Query that reads a whole table, or a range of its keys,
-//   - a batch that creates a table of txLoad.tables, sometimes with IF NOT
-//     EXISTS, and sometimes inserts rows into it. The tables that the setup
-//     does not create are created this way, while other batches write to
-//     them,
+//   - a batch that truncates a table that no batch drops, and sometimes
+//     inserts rows into it after the truncate. With a tenant ID, it
+//     truncates only the rows of the tenant of a table with a tenant
+//     column,
+//   - a batch that creates a table of txLoad.tables or of
+//     txLoad.tenantTables, sometimes with IF NOT EXISTS, and sometimes
+//     inserts rows into it. The tables that the setup does not create are
+//     created this way, while other batches write to them,
 //   - a batch that drops a table of txLoad.dropped, sometimes with IF
 //     EXISTS; or that creates it, sometimes with IF NOT EXISTS, and
 //     sometimes inserts rows into it; or that drops it with IF EXISTS,
@@ -78,12 +93,30 @@ const createMarkerTable = "CREATE TABLE " + markerTable + " (id INT64, PRIMARY K
 // NULL, and an amount that the batches move between the rows.
 const dataColumns = "(k INT64, w STRING, b Nullable(BOOL), n INT64, PRIMARY KEY (k))"
 
+// tenantDataColumns are the columns of each table of the data with a tenant
+// column: the tenant column g, and the columns of dataColumns. The key k is
+// unique in the rows of one tenant.
+const tenantDataColumns = "(g STRING, k INT64, w STRING, b Nullable(BOOL), n INT64, PRIMARY KEY (k)) TENANT BY g"
+
+// tenantTablePrefix begins the names of the tables of the data with a tenant
+// column, and no other name of a table of the load.
+const tenantTablePrefix = "tn"
+
+// isTenantTable reports whether the table name of the load has a tenant
+// column.
+func isTenantTable(name string) bool { return strings.HasPrefix(name, tenantTablePrefix) }
+
 // insertColumns are the columns that an insert of the load writes, and
-// insertParams their number.
+// tenantInsertColumns those of an insert into a table with a tenant column
+// in a batch without a tenant ID.
 const (
-	insertColumns = "(k, w, b, n)"
-	insertParams  = 4
+	insertColumns       = "(k, w, b, n)"
+	tenantInsertColumns = "(g, k, w, b, n)"
 )
+
+// setupTenantTables is the number of the tables with a tenant column that the
+// setup creates. Batches of the load create the others.
+const setupTenantTables = 2
 
 // startAmount is the amount n of a new row.
 const startAmount = 100
@@ -108,8 +141,10 @@ type txLoad struct {
 	// tables are the names of the tables of the data that no batch drops.
 	// The setup creates the first of them, and batches of the load create
 	// the others. dropped are the names of the tables that batches of the
-	// load drop and create again. The setup creates them.
-	tables, dropped []string
+	// load drop and create again. The setup creates them. tenantTables are
+	// the names of the tables of the data with a tenant column, which no
+	// batch drops.
+	tables, dropped, tenantTables []string
 	// setup is the batch that creates the tables before the workers start.
 	setup txOp
 	// workers holds the entry point and the requests of each worker.
@@ -126,6 +161,8 @@ type txWorker struct {
 // txOp is one request of the load.
 type txOp struct {
 	method string
+	// tenant is the tenant ID of the request, or "" for none.
+	tenant string
 	steps  []Step
 	// limit, when it is not 0, is the time after which the client gives up
 	// on the request, so that its outcome is unknown.
@@ -136,6 +173,9 @@ type txOp struct {
 // the next marker.
 type planner struct {
 	tables, dropped []string
+	// tenantTables are the names of the tables of the data with a tenant
+	// column, and tenants the tenant IDs of the load.
+	tenantTables, tenants []string
 	// hot is the number of the hot keys.
 	hot int
 	// contended says that the batches write the hot keys of one table.
@@ -162,9 +202,16 @@ func newTxLoad(seed Seed) txLoad {
 	for i := range 1 + shape.IntN(2) {
 		p.dropped = append(p.dropped, fmt.Sprintf("d%d", i))
 	}
-	l := txLoad{tables: p.tables, dropped: p.dropped}
+	tr := seed.Rand(streamTenants)
+	for i := range setupTenantTables + tr.IntN(2) {
+		p.tenantTables = append(p.tenantTables, fmt.Sprintf("%s%d", tenantTablePrefix, i))
+	}
+	for i := range 2 + tr.IntN(3) {
+		p.tenants = append(p.tenants, fmt.Sprintf("tenant-%d", i))
+	}
+	l := txLoad{tables: p.tables, dropped: p.dropped, tenantTables: p.tenantTables}
 	setup := []Step{{SQL: createMarkerTable}}
-	for _, name := range p.tables[:created] {
+	for _, name := range slices.Concat(p.tables[:created], p.tenantTables[:setupTenantTables]) {
 		setup = append(setup, Step{SQL: createData(name, false)}, p.hotRows(name))
 	}
 	for _, name := range p.dropped {
@@ -191,10 +238,14 @@ func newTxLoad(seed Seed) txLoad {
 
 // createData returns the statement that creates the table name of the data.
 func createData(name string, ifNotExists bool) string {
-	if ifNotExists {
-		return "CREATE TABLE IF NOT EXISTS " + name + " " + dataColumns
+	columns := dataColumns
+	if isTenantTable(name) {
+		columns = tenantDataColumns
 	}
-	return "CREATE TABLE " + name + " " + dataColumns
+	if ifNotExists {
+		return "CREATE TABLE IF NOT EXISTS " + name + " " + columns
+	}
+	return "CREATE TABLE " + name + " " + columns
 }
 
 // dropData returns the statement that drops the table name of the data.
@@ -211,30 +262,57 @@ func selectAll(name string) Step { return Step{SQL: "SELECT * FROM " + name} }
 // next returns the next request of a worker, which reads its random numbers
 // from rng. created is the number of the tables that the setup creates.
 func (p *planner) next(rng *rand.Rand, created int) txOp {
-	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
-	switch k := rng.IntN(100); {
+	k := rng.IntN(100)
+	// A batch that creates or drops a table has no tenant ID: a transaction
+	// with a tenant ID runs no DDL.
+	tn := ""
+	if k < 90 && rng.IntN(2) == 0 {
+		tn = p.tenants[rng.IntN(len(p.tenants))]
+	}
+	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
+	switch {
 	case k < 50:
-		return batch(p.marked(p.writes(rng)))
+		return batch(p.marked(p.writes(rng, tn)))
 	case k < 62:
 		if rng.IntN(4) == 0 {
 			return batch(p.reads(rng, p.all()))
 		}
 		return batch(p.marked(p.reads(rng, p.all())))
 	case k < 72:
-		return batch(p.marked(append(p.reads(rng, p.all()), p.writes(rng)...)))
+		return batch(p.marked(append(p.reads(rng, p.all()), p.writes(rng, tn)...)))
 	case k < 86:
-		return txOp{method: MethodQuery, steps: []Step{p.read(rng, p.all())}}
-	case k < 94:
+		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.read(rng, p.all())}}
+	case k < 90:
+		return batch(p.marked(p.removal(rng, tn)))
+	case k < 95:
 		// A table that the setup does not create, or the last table that it
 		// creates, so that some of the creates find the name taken.
 		name := p.tables[created-1+rng.IntN(len(p.tables)-created+1)]
+		if rng.IntN(3) == 0 {
+			name = p.tenantTables[setupTenantTables-1+rng.IntN(len(p.tenantTables)-setupTenantTables+1)]
+		}
 		steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
 		if rng.IntN(2) == 0 {
-			steps = append(steps, p.insert(rng, name, 0))
+			s, _ := p.insert(rng, name, 0, "")
+			steps = append(steps, s)
 		}
 		return batch(p.marked(steps))
 	}
 	return batch(p.marked(p.dropOrCreate(rng)))
+}
+
+// removal returns statements that remove rows in a batch with the tenant ID
+// tn, or with none when tn is "": a truncate of a table that no batch drops,
+// sometimes with an insert into the table after it.
+func (p *planner) removal(rng *rand.Rand, tn string) []Step {
+	names := slices.Concat(p.tables, p.tenantTables)
+	name := names[rng.IntN(len(names))]
+	steps := []Step{{SQL: "TRUNCATE TABLE " + name}}
+	if rng.IntN(2) == 0 {
+		s, _ := p.insert(rng, name, 0, tn)
+		steps = append(steps, s)
+	}
+	return steps
 }
 
 // dropOrCreate returns statements that drop or create a table of p.dropped:
@@ -249,24 +327,28 @@ func (p *planner) dropOrCreate(rng *rand.Rand) []Step {
 	case k < 75:
 		steps := []Step{{SQL: createData(name, rng.IntN(2) == 0)}}
 		if rng.IntN(2) == 0 {
-			steps = append(steps, p.insert(rng, name, 0))
+			s, _ := p.insert(rng, name, 0, "")
+			steps = append(steps, s)
 		}
 		return steps
 	}
-	return []Step{dropData(name, true), {SQL: createData(name, false)}, p.insert(rng, name, 0)}
+	s, _ := p.insert(rng, name, 0, "")
+	return []Step{dropData(name, true), {SQL: createData(name, false)}, s}
 }
 
-// table returns a table of the data that no batch drops. In a contended
-// load, it is the first table, which the setup creates.
+// table returns a table of the data that no batch drops, with a tenant
+// column or without one. In a contended load, it is the first table, which
+// the setup creates.
 func (p *planner) table(rng *rand.Rand) string {
 	if p.contended {
 		return p.tables[0]
 	}
-	return p.tables[rng.IntN(len(p.tables))]
+	names := slices.Concat(p.tables, p.tenantTables)
+	return names[rng.IntN(len(names))]
 }
 
 // all returns every table of the data.
-func (p *planner) all() []string { return slices.Concat(p.tables, p.dropped) }
+func (p *planner) all() []string { return slices.Concat(p.tables, p.dropped, p.tenantTables) }
 
 // hotKey returns a hot key.
 func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.IntN(p.hot))) }
@@ -315,11 +397,14 @@ func (p *planner) read(rng *rand.Rand, names []string) Step {
 	return Step{SQL: "SELECT * FROM " + name + " WHERE k >= ? AND k < ?", Params: []Value{Int64Value(lo), Int64Value(hi)}}
 }
 
-// writes returns statements that write rows: one or two inserts into any
-// table, or, in a table that no batch drops, a move of an amount from one
-// hot row to another, an addition to the amount of a hot row, a write of
-// NULL to the amount of a hot row, or a delete of a hot row.
-func (p *planner) writes(rng *rand.Rand) []Step {
+// writes returns statements that write rows in a batch with the tenant ID
+// tn, or with none when tn is "": one or two inserts into any table, or, in
+// a table that no batch drops, a move of an amount from one hot row to
+// another, an addition to the amount of a hot row, a write of NULL to the
+// amount of a hot row, or a delete of a hot row. Without a tenant ID, the
+// statements on a hot key of a table with a tenant column write the row of
+// each tenant at that key.
+func (p *planner) writes(rng *rand.Rand, tn string) []Step {
 	name := p.table(rng)
 	switch k := rng.IntN(100); {
 	case k < 50:
@@ -327,8 +412,8 @@ func (p *planner) writes(rng *rand.Rand) []Step {
 		row := 0
 		all := p.all()
 		for range 1 + rng.IntN(2) {
-			s := p.insert(rng, all[rng.IntN(len(all))], row)
-			row += len(s.Params) / insertParams
+			s, n := p.insert(rng, all[rng.IntN(len(all))], row, tn)
+			row += n
 			steps = append(steps, s)
 		}
 		return steps
@@ -348,23 +433,44 @@ func (p *planner) writes(rng *rand.Rand) []Step {
 }
 
 // hotRows returns a statement that inserts a row at each hot key into the
-// table name.
+// table name, in a batch without a tenant ID. Into a table with a tenant
+// column, it inserts a row of each tenant at each hot key.
 func (p *planner) hotRows(name string) Step {
 	var tuples []string
 	var params []Value
-	for k := range p.hot {
-		tuples = append(tuples, "(?, ?, ?, ?)")
-		params = append(params, Int64Value(int64(k)), p.writer(), NullValue(), Int64Value(startAmount))
+	tenants, columns := []string{""}, insertColumns
+	if isTenantTable(name) {
+		tenants, columns = p.tenants, tenantInsertColumns
 	}
-	return Step{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES " + strings.Join(tuples, ", "), Params: params}
+	for _, tn := range tenants {
+		for k := range p.hot {
+			if tn != "" {
+				tuples = append(tuples, "(?, ?, ?, ?, ?)")
+				params = append(params, StringValue(tn))
+			} else {
+				tuples = append(tuples, "(?, ?, ?, ?)")
+			}
+			params = append(params, Int64Value(int64(k)), p.writer(), NullValue(), Int64Value(startAmount))
+		}
+	}
+	return Step{SQL: "INSERT INTO " + name + " " + columns + " VALUES " + strings.Join(tuples, ", "), Params: params}
 }
 
 // insert returns a statement that inserts one or two rows into the table
-// name. The rows of the batch before it are row. The marker of the batch is
-// the next marker, which marked gives to the batch.
-func (p *planner) insert(rng *rand.Rand, name string, row int) Step {
+// name, in a batch with the tenant ID tn, or with none when tn is "", and
+// the number of its rows. The rows of the batch before it are row. The
+// marker of the batch is the next marker, which marked gives to the batch.
+// In a batch with a tenant ID, an insert into a table with a tenant column
+// leaves out the tenant column, which the server fills. Without one, each
+// row gets a tenant ID of the load.
+func (p *planner) insert(rng *rand.Rand, name string, row int, tn string) (Step, int) {
 	n := 1 + rng.IntN(2)
 	marker := p.markers + 1
+	columns := insertColumns
+	withTenant := isTenantTable(name) && tn == ""
+	if withTenant {
+		columns = tenantInsertColumns
+	}
 	var tuples []string
 	var params []Value
 	for j := range n {
@@ -376,10 +482,15 @@ func (p *planner) insert(rng *rand.Rand, name string, row int) Step {
 		if v := rng.IntN(3); v > 0 {
 			b = BoolValue(v == 1)
 		}
-		tuples = append(tuples, "(?, ?, ?, ?)")
+		if withTenant {
+			tuples = append(tuples, "(?, ?, ?, ?, ?)")
+			params = append(params, StringValue(p.tenants[rng.IntN(len(p.tenants))]))
+		} else {
+			tuples = append(tuples, "(?, ?, ?, ?)")
+		}
 		params = append(params, k, p.writer(), b, Int64Value(startAmount))
 	}
-	return Step{SQL: "INSERT INTO " + name + " " + insertColumns + " VALUES " + strings.Join(tuples, ", "), Params: params}
+	return Step{SQL: "INSERT INTO " + name + " " + columns + " VALUES " + strings.Join(tuples, ", "), Params: params}, n
 }
 
 // marked returns steps with the insert of the next marker at the end.
@@ -392,7 +503,7 @@ func (p *planner) marked(steps []Step) []Step {
 // the load: a Query of each table of the data, and of markerTable.
 func (l txLoad) finalReads() []txOp {
 	var ops []txOp
-	for _, name := range slices.Concat([]string{markerTable}, l.tables, l.dropped) {
+	for _, name := range slices.Concat([]string{markerTable}, l.tables, l.dropped, l.tenantTables) {
 		ops = append(ops, txOp{method: MethodQuery, steps: []Step{selectAll(name)}})
 	}
 	return ops
@@ -433,7 +544,7 @@ func (c *serverClient) close() { c.tr.CloseIdleConnections() }
 func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error) {
 	switch req.Method {
 	case MethodExecuteTx:
-		in := &osmiav1.ExecuteTxRequest{}
+		in := &osmiav1.ExecuteTxRequest{Tenant: req.Tenant}
 		for _, s := range req.Steps {
 			in.Statements = append(in.Statements, &osmiav1.SqlStep{Sql: s.SQL, Params: protoParams(s.Params)})
 		}
@@ -454,7 +565,7 @@ func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error
 		if len(req.Steps) != 1 {
 			return nil, fmt.Errorf("a Query has %d statements, and the harness sends a Query with one", len(req.Steps))
 		}
-		stream, err := c.db.Query(ctx, &osmiav1.QueryRequest{Sql: req.Steps[0].SQL, Params: protoParams(req.Steps[0].Params)})
+		stream, err := c.db.Query(ctx, &osmiav1.QueryRequest{Sql: req.Steps[0].SQL, Params: protoParams(req.Steps[0].Params), Tenant: req.Tenant})
 		if err != nil {
 			return nil, err
 		}
@@ -584,7 +695,7 @@ func sendAll(ctx context.Context, addr, entry string, life, w int, ops []txOp, r
 // sendOp sends the request p as worker w of the life life, and records it in
 // rec, as sendAll does.
 func (c *serverClient) sendOp(ctx context.Context, life, w int, p txOp, rec *recorder) error {
-	req := &Request{Method: p.method, EntryPoint: c.entry, Life: life, Steps: p.steps}
+	req := &Request{Method: p.method, EntryPoint: c.entry, Life: life, Tenant: p.tenant, Steps: p.steps}
 	op, err := rec.request(w, req)
 	if err != nil {
 		return fmt.Errorf("worker %d: record the start of a request: %w", w, err)

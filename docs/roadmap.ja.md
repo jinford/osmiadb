@@ -166,6 +166,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `commit_without_conflict_check` | defect | The leader checks no conflict on the rows that a transaction read, and commits it also when a transaction that committed after its snapshot wrote a row that it read |
 | `snapshot_misses_last_commit` | defect | A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit |
 | `null_in_not_null_column` | defect | A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION` |
+| `statement_ignores_tenant` | defect | The tables of a statement of a transaction with a tenant ID do not get the tenant ID, so the statement reads, changes, and removes the rows of every tenant of a table with a tenant column |
 | `flush_drops_an_item` | defect | The flush of a memtable of the storage engine leaves out the first item that it would write, and still writes the applied record of the memtable |
 | `snapshot_reads_later_batches` | defect | A snapshot of the storage engine reads the batches that a Write added to its memtables after the snapshot |
 | `merge_keeps_older_item` | defect | A merge of the storage engine keeps the item of the oldest source of a key, in place of the item of the newest source |

@@ -195,3 +195,16 @@ func TestRunFaultsReportsASnapshotThatMissesTheLastCommit(t *testing.T) {
 func TestRunFaultsReportsANullInAColumnThatDoesNotAllowNull(t *testing.T) {
 	runDefect(t, "null_in_not_null_column", "TX-5", harness.Size{ClockJumps: 40})
 }
+
+// TestRunFaultsReportsAStatementThatIgnoresItsTenant runs clock jumps with a
+// defect of the statements: the tables of a statement of a transaction with
+// a tenant ID do not get the tenant ID. A read of a table with a tenant
+// column in a batch or a Query with a tenant ID then returns the rows of
+// every tenant, and an UPDATE, a DELETE, or a TRUNCATE TABLE changes or
+// removes them. The setup inserts rows of each tenant into the tables with a
+// tenant column, and about a quarter of the requests of the load read such a
+// table with a tenant ID, so each run on a server meets the defect. The
+// history check reports TN-1.
+func TestRunFaultsReportsAStatementThatIgnoresItsTenant(t *testing.T) {
+	runDefect(t, "statement_ignores_tenant", "TN-1", harness.Size{ClockJumps: 10})
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // Catalog is the catalog in which a statement binds.
@@ -194,6 +195,11 @@ func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
 	return f(&binder{catalog: c, params: req.Params, tenant: req.Tenant}, p.Statement)
 }
 
+// defectIgnoresTenant is the defect of the test-only build that gives the
+// tables of a statement no tenant ID, so that a statement of a transaction
+// with a tenant ID reads, changes, and removes the rows of every tenant.
+const defectIgnoresTenant = "statement_ignores_tenant"
+
 // useTable returns the table name, which the statement only uses, with the
 // tenant ID of the transaction. It reads the names and the definition from
 // the catalog Uses. The definition is shared, so no stage changes it.
@@ -202,8 +208,12 @@ func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
 	if err != nil {
 		return Table{}, err
 	}
+	tn := b.tenant
+	if testport.Enabled && testport.Defect(defectIgnoresTenant) {
+		tn = tenant.ID{}
+	}
 	return Table{
-		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: b.tenant},
+		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: tn},
 		Schema: schema,
 		Object: name.Name.Name,
 	}, nil

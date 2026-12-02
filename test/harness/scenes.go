@@ -89,6 +89,13 @@ const (
 	// SceneCreatesOfOneName is a batch with CREATE TABLE that overlaps a
 	// batch of another worker with CREATE TABLE of the same name.
 	SceneCreatesOfOneName = "creates_of_one_name_overlap"
+	// SceneTenantsOverlap is a batch with a tenant ID that overlaps a batch
+	// of another worker with another tenant ID.
+	SceneTenantsOverlap = "batches_of_tenants_overlap"
+	// SceneTenantAndPlainTables is a batch that succeeded, and wrote rows
+	// of a table with a tenant column and of a table of the data without
+	// one.
+	SceneTenantAndPlainTables = "tenant_and_plain_tables_in_one_batch"
 )
 
 // The scenes of the storage engine of the Table / State layer. The harness
@@ -145,6 +152,7 @@ var batchScenes = []string{SceneRetried, SceneSerialized, SceneMergeWithOlderSna
 var TxSceneNames = []string{
 	SceneKillInCommit, SceneSharedSync, SceneRetried, SceneSerialized, SceneTxConflict,
 	SceneBatchUnknown, SceneKillInCheckpoint, SceneDDLAndDML, SceneCreatesOfOneName,
+	SceneTenantsOverlap, SceneTenantAndPlainTables,
 }
 
 // SceneNames are the names of the scenes that CountScenes counts.
@@ -241,7 +249,7 @@ func CountScenes(h []Event, commits []Commit) Scenes {
 // run on a server whose history has events events. An operation that has no
 // end overlaps each later operation of its life.
 func countTxScenes(ops []Op, events int) Scenes {
-	s := Scenes{SceneTxConflict: 0, SceneBatchUnknown: 0, SceneDDLAndDML: 0, SceneCreatesOfOneName: 0}
+	s := Scenes{SceneTxConflict: 0, SceneBatchUnknown: 0, SceneDDLAndDML: 0, SceneCreatesOfOneName: 0, SceneTenantsOverlap: 0, SceneTenantAndPlainTables: 0}
 	type batch struct {
 		op        Op
 		end       int
@@ -263,6 +271,9 @@ func countTxScenes(ops []Op, events int) Scenes {
 		if b.end < 0 {
 			b.end = events
 		}
+		if tenantAndPlainRows(op) {
+			s[SceneTenantAndPlainTables]++
+		}
 		for _, step := range op.Request.Steps {
 			switch {
 			case strings.HasPrefix(step.SQL, "CREATE TABLE "):
@@ -277,15 +288,12 @@ func countTxScenes(ops []Op, events int) Scenes {
 				b.rows = true
 			}
 		}
-		if b.ddl || b.rows {
+		if b.ddl || b.rows || op.Request.Tenant != "" {
 			batches = append(batches, b)
 		}
 	}
 	for i, a := range batches {
-		if !a.ddl {
-			continue
-		}
-		var rows, create bool
+		var rows, create, tenants bool
 		for j, b := range batches {
 			if i == j || a.op.Worker == b.op.Worker || a.op.Request.Life != b.op.Request.Life || a.op.Invoked > b.end || b.op.Invoked > a.end {
 				continue
@@ -294,15 +302,55 @@ func countTxScenes(ops []Op, events int) Scenes {
 			for _, name := range a.creates {
 				create = create || slices.Contains(b.creates, name)
 			}
+			tenants = tenants || a.op.Request.Tenant != "" && b.op.Request.Tenant != "" && a.op.Request.Tenant != b.op.Request.Tenant
 		}
-		if rows {
+		if a.ddl && rows {
 			s[SceneDDLAndDML]++
 		}
 		if create {
 			s[SceneCreatesOfOneName]++
 		}
+		if tenants {
+			s[SceneTenantsOverlap]++
+		}
 	}
 	return s
+}
+
+// tenantAndPlainRows reports whether op is a batch that succeeded, and wrote
+// rows of a table with a tenant column and of a table of the data without
+// one: an INSERT, an UPDATE, or a DELETE of each kind of table whose count
+// is not 0.
+func tenantAndPlainRows(op Op) bool {
+	if op.Outcome != OK || op.Response == nil || len(op.Response.Results) != len(op.Request.Steps) {
+		return false
+	}
+	var tenant, plain bool
+	for j, step := range op.Request.Steps {
+		name := writtenTable(step.SQL)
+		if name == "" || name == markerTable || op.Response.Results[j].Count == 0 {
+			continue
+		}
+		if isTenantTable(name) {
+			tenant = true
+		} else {
+			plain = true
+		}
+	}
+	return tenant && plain
+}
+
+// writtenTable returns the table whose rows the statement sql of the load
+// writes with INSERT, UPDATE, or DELETE, or "" for another statement.
+func writtenTable(sql string) string {
+	for _, prefix := range []string{"INSERT INTO ", "UPDATE ", "DELETE FROM "} {
+		if rest, ok := strings.CutPrefix(sql, prefix); ok {
+			if f := strings.Fields(rest); len(f) > 0 {
+				return f[0]
+			}
+		}
+	}
+	return ""
 }
 
 // createdTable returns the name of the table that the statement CREATE TABLE

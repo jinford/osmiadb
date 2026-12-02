@@ -9,18 +9,24 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // The checks run the statements of the load on the state that the
 // committed entries build, as the server runs them, to know the writes of a
 // batch and the rows of a read. They run only the forms that the load sends:
-// CREATE TABLE, DROP TABLE, INSERT ... VALUES with parameters, UPDATE and
-// DELETE with WHERE, and SELECT * with WHERE; and in expressions, columns,
-// parameters, literals, integer + and -, the comparisons, AND, OR, and NOT.
+// CREATE TABLE, DROP TABLE, TRUNCATE TABLE, INSERT ... VALUES with
+// parameters, UPDATE and DELETE with WHERE, and SELECT * with WHERE; and in
+// expressions, columns, parameters, literals, integer + and -, the
+// comparisons, AND, OR, and NOT. A statement of a batch with a tenant ID
+// sees only the rows of that tenant of a table with a tenant column, and an
+// insert into such a table that leaves out the tenant column gives it the
+// tenant ID.
 
 // errNotRun says that the checks cannot run a statement or an expression,
 // because the load does not send its form. It is a defect in the harness.
@@ -208,6 +214,8 @@ type batchWrite struct {
 type batchRun struct {
 	m  *txModel
 	ch *entryChanges
+	// tenant is the tenant ID of the batch, or "" for none.
+	tenant string
 	// names holds the tables that the batch creates, by their names, with
 	// the IDs and the definitions that the entry gives them, and nil for a
 	// name whose table the batch drops.
@@ -222,8 +230,8 @@ type batchRun struct {
 	wrong []string
 }
 
-func newBatchRun(m *txModel, ch *entryChanges) *batchRun {
-	return &batchRun{m: m, ch: ch, names: map[string]*catalog.Table{}, writes: map[string]batchWrite{}, created: map[string]*syntax.CreateTable{}}
+func newBatchRun(m *txModel, ch *entryChanges, tn string) *batchRun {
+	return &batchRun{m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[string]batchWrite{}, created: map[string]*syntax.CreateTable{}}
 }
 
 // errNoTable says that a statement names a table that the state does not
@@ -253,12 +261,15 @@ type keyedRow struct {
 	row []types.Value
 }
 
-// rows returns the rows of t on the state of the batch, in the order of
-// their keys.
+// rows returns the rows of t that the batch sees on its state, in the order
+// of their keys: in a batch with a tenant ID, only the rows of the tenant of
+// a table with a tenant column.
 func (b *batchRun) rows(t *catalog.Table) ([]keyedRow, error) {
 	all := map[string][]types.Value{}
 	for key, row := range b.m.rows[t.ID] {
-		all[key] = row
+		if !b.removed(key) {
+			all[key] = row
+		}
 	}
 	span := access.RowSpan(t.ID)
 	for key, w := range b.writes {
@@ -277,10 +288,49 @@ func (b *batchRun) rows(t *catalog.Table) ([]keyedRow, error) {
 	}
 	out := make([]keyedRow, 0, len(all))
 	for key, row := range all {
-		out = append(out, keyedRow{key: key, row: row})
+		if b.tenant == "" || rowTenantIs(t, row, b.tenant) {
+			out = append(out, keyedRow{key: key, row: row})
+		}
 	}
 	slices.SortFunc(out, func(a, b keyedRow) int { return strings.Compare(a.key, b.key) })
 	return out, nil
+}
+
+// rowTenantIs reports whether the row row of t has the tenant ID tn, or
+// whether t has no tenant column, so that its rows are of every tenant.
+func rowTenantIs(t *catalog.Table, row []types.Value, tn string) bool {
+	id, ok := rowTenant(t, row)
+	return !ok || id == tn
+}
+
+// rowTenant returns the tenant ID of the row row of t. ok is false when t has
+// no tenant column. A value of the tenant column that is no tenant ID gives
+// "".
+func rowTenant(t *catalog.Table, row []types.Value) (id string, ok bool) {
+	if !t.HasTenant() {
+		return "", false
+	}
+	pos, found := t.ColumnIndex(t.TenantColumn)
+	if !found {
+		return "", true
+	}
+	tid, err := tenant.Of(row[pos], "")
+	if err != nil {
+		return "", true
+	}
+	id, _ = tid.Get()
+	return id, true
+}
+
+// removed reports whether a range that a statement of the batch deleted
+// holds key, and no statement wrote key after it.
+func (b *batchRun) removed(key string) bool {
+	if _, ok := b.writes[key]; ok {
+		return false
+	}
+	return slices.ContainsFunc(b.ranges, func(r logentry.TableDeleteRange) bool {
+		return keyspace.Span{Start: r.Lower, End: r.Upper}.Contains([]byte(key))
+	})
 }
 
 // exists reports whether t has a row at key on the state of the batch.
@@ -288,8 +338,41 @@ func (b *batchRun) exists(t *catalog.Table, key string) bool {
 	if w, ok := b.writes[key]; ok {
 		return !w.deleted
 	}
+	if b.removed(key) {
+		return false
+	}
 	_, ok := b.m.rows[t.ID][key]
 	return ok
+}
+
+// deleteRanges deletes the ranges spans of keys, and the writes of the
+// statements before it in them.
+func (b *batchRun) deleteRanges(spans []keyspace.Span) {
+	for _, span := range spans {
+		for key := range b.writes {
+			if span.Contains([]byte(key)) {
+				delete(b.writes, key)
+			}
+		}
+		b.ranges = append(b.ranges, logentry.TableDeleteRange{Lower: span.Start, Upper: span.End})
+	}
+}
+
+// truncateSpans returns the ranges of the keys that TRUNCATE TABLE of t
+// deletes in a batch with the tenant ID tn, or with none when tn is "": the
+// rows of the tenant of a table with a tenant column, and otherwise every
+// row, index entry, and unique entry of t. It leaves out the counters of the
+// AUTO_INCREMENT columns, which a truncate keeps.
+func truncateSpans(t *catalog.Table, tn string) ([]keyspace.Span, error) {
+	if tn == "" || !t.HasTenant() {
+		id := uint64(t.ID)
+		return []keyspace.Span{keyspace.TableRowGroupSpan(id), keyspace.IndexEntryGroupSpan(id), keyspace.UniqueEntryGroupSpan(id)}, nil
+	}
+	span, err := keyspace.TableRowSpan(uint64(t.ID), keyspace.ForTenant(tn).Scope())
+	if err != nil {
+		return nil, err
+	}
+	return []keyspace.Span{span}, nil
 }
 
 // run runs the statement s with the parameters params. It returns an error
@@ -333,21 +416,28 @@ func (b *batchRun) run(s syntax.Statement, params []Value) error {
 		b.names[name] = nil
 		b.writes[string(catalog.NameKey(catalog.PublicID, name))] = batchWrite{deleted: true}
 		b.writes[string(catalog.DescriptorKey(t.ID))] = batchWrite{deleted: true}
-		for _, span := range access.TableSpans(t.ID) {
-			for key := range b.writes {
-				if span.Contains([]byte(key)) {
-					delete(b.writes, key)
-				}
-			}
-			b.ranges = append(b.ranges, logentry.TableDeleteRange{Lower: span.Start, Upper: span.End})
+		b.deleteRanges(access.TableSpans(t.ID))
+		return nil
+	case *syntax.TruncateTable:
+		if s.Tenant != nil {
+			break
 		}
+		t, err := b.table(s.Table.Name.Name)
+		if err != nil {
+			return err
+		}
+		spans, err := truncateSpans(t, b.tenant)
+		if err != nil {
+			return err
+		}
+		b.deleteRanges(spans)
 		return nil
 	case *syntax.Insert:
 		t, err := b.table(s.Table.Name.Name)
 		if err != nil {
 			return err
 		}
-		for _, kv := range insertRows(t, s, params) {
+		for _, kv := range insertRows(t, s, params, b.tenant) {
 			if kv.err != nil {
 				return kv.err
 			}

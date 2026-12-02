@@ -105,6 +105,64 @@ func TestCountTxScenesCountsTheScenesOfTheHistory(t *testing.T) {
 	}
 }
 
+// TestCountTxScenesCountsTheScenesOfTenants checks the scenes of the tenants
+// that the history shows: batches of two tenants that overlap, and a batch
+// that succeeded and wrote rows of a table with a tenant column and of a
+// table without one. Batches of one tenant, a batch without a tenant ID, a
+// write that changed no row, and a batch that failed do not count.
+func TestCountTxScenesCountsTheScenesOfTenants(t *testing.T) {
+	const (
+		tenantUpdate = "UPDATE tn0 SET n = n + 1 WHERE k = 1"
+		plainInsert  = "INSERT INTO t0 (k, w, b, n) VALUES (1, 'w', NULL, 100)"
+		marker       = "INSERT INTO " + markerTable + " (id) VALUES (1)"
+	)
+	// in returns the batch of txOpOf with the tenant ID tn, and the counts
+	// counts of its statements when it succeeded.
+	in := func(tn string, counts []uint64, op Op) Op {
+		req := *op.Request
+		req.Tenant = tn
+		op.Request = &req
+		if op.Outcome == OK {
+			op.Response = &Response{}
+			for _, n := range counts {
+				op.Response.Results = append(op.Response.Results, StepResult{Count: n})
+			}
+		}
+		return op
+	}
+	for _, tc := range []struct {
+		name string
+		ops  []Op
+		want Scenes
+	}{
+		{"batches of two tenants that overlap", []Op{
+			in("a", []uint64{1, 1}, txOpOf(0, 0, 0, 3, OK, "", tenantUpdate, marker)),
+			in("b", []uint64{1, 1}, txOpOf(1, 0, 1, 2, OK, "", tenantUpdate, marker)),
+		}, Scenes{SceneTenantsOverlap: 2}},
+		{"no overlap of tenants: one tenant, no tenant ID, and one worker", []Op{
+			in("a", []uint64{1, 1}, txOpOf(0, 0, 0, 3, OK, "", tenantUpdate, marker)),
+			in("a", []uint64{1, 1}, txOpOf(1, 0, 1, 2, OK, "", tenantUpdate, marker)),
+			in("", []uint64{1, 1}, txOpOf(2, 0, 1, 2, OK, "", tenantUpdate, marker)),
+			in("b", []uint64{1, 1}, txOpOf(0, 0, 4, 5, OK, "", tenantUpdate, marker)),
+		}, Scenes{}},
+		{"a batch that writes a table with a tenant column and a table without one", []Op{
+			in("a", []uint64{1, 1, 1}, txOpOf(0, 0, 0, 1, OK, "", tenantUpdate, plainInsert, marker)),
+		}, Scenes{SceneTenantAndPlainTables: 1}},
+		{"no write of both tables: no changed row, a failure, and only the marker", []Op{
+			in("a", []uint64{0, 1, 1}, txOpOf(0, 0, 0, 1, OK, "", tenantUpdate, plainInsert, marker)),
+			in("a", nil, txOpOf(0, 0, 2, 3, Fail, "UNIQUE_VIOLATION", tenantUpdate, plainInsert, marker)),
+			in("a", []uint64{1, 1}, txOpOf(0, 0, 4, 5, OK, "", tenantUpdate, marker)),
+		}, Scenes{}},
+	} {
+		got := countTxScenes(tc.ops, 10)
+		for _, name := range []string{SceneTenantsOverlap, SceneTenantAndPlainTables} {
+			if got[name] != tc.want[name] {
+				t.Errorf("%s: the scene %s has the count %d, want %d", tc.name, name, got[name], tc.want[name])
+			}
+		}
+	}
+}
+
 // TestTheScenesOfAServerProcessComeBackFromItsFile checks that the counts of
 // the scenes that a server process writes come back, that a process that
 // wrote no file, as after a kill, has no count, and that a file that is not

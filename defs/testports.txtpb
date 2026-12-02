@@ -112,6 +112,11 @@ names {
   description: "A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION`"
 }
 names {
+  name: "statement_ignores_tenant"
+  port: PORT_DEFECT
+  description: "The tables of a statement of a transaction with a tenant ID do not get the tenant ID, so the statement reads, changes, and removes the rows of every tenant of a table with a tenant column"
+}
+names {
   name: "flush_drops_an_item"
   port: PORT_DEFECT
   description: "The flush of a memtable of the storage engine leaves out the first item that it would write, and still writes the applied record of the memtable"
