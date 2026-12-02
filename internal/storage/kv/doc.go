@@ -29,6 +29,15 @@
 // the applied record of the durable state, so that a checkpoint waits for
 // the durability with no stop of the writes.
 //
+// Each flush first calls BeforeFlush of the options, and then writes its
+// files and switches the manifest. The flushes that the owner goroutine runs
+// by itself call it too, not only Flush and Close. The memtable of the flush
+// takes no batch after its freeze, so each batch that the flush makes durable
+// came before the call. The owner of the Store makes durable there the data
+// of other stores that the batches name, so that no crash leaves a durable
+// batch that names data that the crash lost. When BeforeFlush fails, the
+// Store breaks with its error, and the flush switches no manifest.
+//
 // A flush writes whole memtables, in the order of the batches. So after a
 // crash, the Store holds exactly the batches of the last flush that ended:
 // every batch up to the last Flush, and the batches after it up to the end
