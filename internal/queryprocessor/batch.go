@@ -156,7 +156,11 @@ func run(ctx context.Context, tx *txn.Tx, b batchRun) ([]exec.Result, error) {
 	results := make([]exec.Result, len(b.steps))
 	for i, s := range b.steps {
 		tx.Statement(i)
-		res, err := exec.Execute(ctx, tx, b.parsed[i], s.Params)
+		var res exec.Result
+		p, err := prepare(tx, b.parsed[i], s.Params)
+		if err == nil {
+			res, err = exec.Execute(ctx, tx, p, s.Params)
+		}
 		if err == nil {
 			err = tx.Failed()
 		}

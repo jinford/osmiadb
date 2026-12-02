@@ -1,4 +1,4 @@
-package exec
+package bind
 
 import (
 	"errors"
@@ -10,18 +10,17 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
-	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// The executor checks an expression before it evaluates it. The check
-// resolves the names of the columns, gives each part of the expression its
-// type, and refuses an operator whose operands do not have the types that it
-// takes. So a statement fails with the errors of its names and its types
-// before it reads a row, whatever the data are. The evaluation of a checked
-// expression fails only for its values, such as an overflow.
+// Bind checks each expression before the statement runs. The check resolves
+// the names of the columns, gives each part of the expression its type, and
+// refuses an operator whose operands do not have the types that it takes. So
+// a statement fails with the errors of its names and its types before it
+// reads a row, whatever the data are. The evaluation of a checked expression
+// fails only for its values, such as an overflow.
 
 // exprType is the type of an expression. The zero Kind is the type of NULL
 // written alone: the literal NULL, or a parameter whose value is NULL. Such
@@ -48,29 +47,49 @@ func columnExprType(t types.Type) exprType {
 	return exprType{kind: t.Kind, nullable: t.Nullable}
 }
 
-// expr is an expression after the check.
-type expr struct {
+// Form is the form of an expression that the planner looks into.
+type Form uint8
+
+// The forms of the expressions.
+const (
+	// FormOther is every form that the planner does not look into.
+	FormOther Form = iota
+	// FormCompare is a comparison: Args[0] Op Args[1].
+	FormCompare
+	// FormAnd is AND of the terms Args.
+	FormAnd
+)
+
+// Expr is an expression after bind. It holds no value of a parameter: Eval
+// takes them.
+type Expr struct {
 	typ exprType
-	// eval returns the value of the expression for the row row, which holds
-	// the values of the columns of the scope, in the order of the scope.
-	eval func(row []types.Value) (types.Value, error)
-	// column is the position in the scope of the column that the expression
+	// Column is the position in the row of the column that the expression
 	// reads, when the expression is a column alone. It is -1 otherwise.
-	column int
-	// constant is true when the expression reads no column of the scope.
-	constant bool
+	Column int
+	// Constant is true when the expression reads no column.
+	Constant bool
+	// Form is the form of the expression. Op is the operator of a
+	// comparison, and Args are the operands of a comparison and the terms of
+	// AND.
+	Form Form
+	Op   syntax.BinaryOp
+	Args []*Expr
+	eval func(row, params []types.Value) (types.Value, error)
 }
+
+// Eval returns the value of x for the row row, which holds the values of the
+// columns of the table of the statement in the order of its columns, and
+// the values params of the parameters. An expression that reads no column
+// takes a nil row.
+func (x *Expr) Eval(row, params []types.Value) (types.Value, error) { return x.eval(row, params) }
 
 // scope holds the columns that the expressions of a statement can read: the
 // columns of the table that the statement reads, or no column.
 type scope struct {
-	// rows is the table as the statement reads and writes it.
-	rows access.Table
 	// table is the definition of the table, or nil when the statement reads
 	// no table.
 	table *catalog.Table
-	// name is the name of the table, with its namespace.
-	name string
 	// short is the name of the table without its namespace. The name of a
 	// column in an error follows it.
 	short string
@@ -80,17 +99,15 @@ type scope struct {
 	qualifiers [][]string
 }
 
-// tableScope returns the scope of the table t. from is the name that the
-// statement writes, and alias is the name that AS gives, or nil.
-func tableScope(t access.Table, from *syntax.ObjectName, alias *syntax.Ident) *scope {
-	full := t.Name
-	s := &scope{rows: t, table: t.Def, name: full, short: from.Name.Name}
+// tableScope returns the scope of the table t. alias is the name that AS
+// gives, or nil.
+func tableScope(t Table, alias *syntax.Ident) *scope {
+	s := &scope{table: t.Def, short: t.Object}
 	if alias != nil {
 		s.qualifiers = [][]string{{alias.Name}}
 		return s
 	}
-	ns, _, _ := strings.Cut(full, ".")
-	s.qualifiers = [][]string{{from.Name.Name}, {ns, from.Name.Name}}
+	s.qualifiers = [][]string{{t.Object}, {t.Schema, t.Object}}
 	return s
 }
 
@@ -131,8 +148,8 @@ func (s *scope) qualifies(parts []*syntax.Ident) error {
 	return notFound("table", strings.Join(names, "."))
 }
 
-// literalKinds holds the kind of the value of each kind of literal that the
-// executor builds. NULL has no kind.
+// literalKinds holds the kind of the value of each kind of literal that this
+// server builds. NULL has no kind.
 var literalKinds = map[syntax.LiteralKind]types.Kind{
 	syntax.LiteralInt:    types.Int64,
 	syntax.LiteralString: types.String,
@@ -140,7 +157,7 @@ var literalKinds = map[syntax.LiteralKind]types.Kind{
 }
 
 // compile checks the expression e in the scope sc, and returns it.
-func (r *run) compile(e syntax.Expr, sc *scope) (*expr, error) {
+func (b *binder) compile(e syntax.Expr, sc *scope) (*Expr, error) {
 	switch e := e.(type) {
 	case *syntax.Literal:
 		v, err := literal(e, false)
@@ -149,25 +166,27 @@ func (r *run) compile(e syntax.Expr, sc *scope) (*expr, error) {
 		}
 		return constant(v), nil
 	case *syntax.Param:
-		return constant(r.params[e.Index]), nil
+		i := e.Index
+		return &Expr{
+			typ:      exprType{kind: b.params[i]},
+			eval:     func(_, params []types.Value) (types.Value, error) { return params[i], nil },
+			Column:   -1,
+			Constant: true,
+		}, nil
 	case *syntax.ColumnRef:
 		pos, err := sc.resolve(e)
 		if err != nil {
 			return nil, err
 		}
-		return &expr{
-			typ:    columnExprType(sc.table.Columns[pos].Type),
-			eval:   func(row []types.Value) (types.Value, error) { return row[pos], nil },
-			column: pos,
-		}, nil
+		return column(pos, sc.table.Columns[pos].Type), nil
 	case *syntax.Unary:
-		return r.compileUnary(e, sc)
+		return b.compileUnary(e, sc)
 	case *syntax.Binary:
-		return r.compileBinary(e, sc)
+		return b.compileBinary(e, sc)
 	case *syntax.Chain:
-		return r.compileChain(e, sc)
+		return b.compileChain(e, sc)
 	case *syntax.Fold:
-		return r.compileFold(e, sc)
+		return b.compileFold(e, sc)
 	case *syntax.TypedLiteral:
 		return nil, notBuilt("this server does not build the literals of the types other than INT64, STRING, and BOOL")
 	case *syntax.Call:
@@ -186,13 +205,24 @@ func (r *run) compile(e syntax.Expr, sc *scope) (*expr, error) {
 	return nil, notBuilt(fmt.Sprintf("this server does not run the expression %T", e))
 }
 
-// constant returns the expression whose value is v.
-func constant(v types.Value) *expr {
-	return &expr{
+// constant returns the expression whose value is v. v is the value of a
+// literal, which the text of the statement gives.
+func constant(v types.Value) *Expr {
+	return &Expr{
 		typ:      exprType{kind: v.Kind()},
-		eval:     func([]types.Value) (types.Value, error) { return v, nil },
-		column:   -1,
-		constant: true,
+		eval:     func(_, _ []types.Value) (types.Value, error) { return v, nil },
+		Column:   -1,
+		Constant: true,
+	}
+}
+
+// column returns the expression that reads the column at the position pos,
+// whose type is t.
+func column(pos int, t types.Type) *Expr {
+	return &Expr{
+		typ:    columnExprType(t),
+		eval:   func(row, _ []types.Value) (types.Value, error) { return row[pos], nil },
+		Column: pos,
 	}
 }
 
@@ -230,7 +260,7 @@ func literal(l *syntax.Literal, negative bool) (types.Value, error) {
 }
 
 // compileUnary checks the unary operator e.
-func (r *run) compileUnary(e *syntax.Unary, sc *scope) (*expr, error) {
+func (b *binder) compileUnary(e *syntax.Unary, sc *scope) (*Expr, error) {
 	if l, ok := e.X.(*syntax.Literal); ok && e.Op == syntax.OpNeg && l.Kind == syntax.LiteralInt {
 		// The literal is read with its sign, so that the smallest INT64
 		// can be written.
@@ -240,7 +270,7 @@ func (r *run) compileUnary(e *syntax.Unary, sc *scope) (*expr, error) {
 		}
 		return constant(v), nil
 	}
-	x, err := r.compile(e.X, sc)
+	x, err := b.compile(e.X, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -264,17 +294,17 @@ func (r *run) compileUnary(e *syntax.Unary, sc *scope) (*expr, error) {
 	if !x.typ.isNull() && x.typ.kind != want {
 		return nil, mismatch(e.At, fmt.Sprintf("the operator %s takes %s, and its operand has the type %s", unaryName(e.Op), want, x.typ))
 	}
-	return &expr{
+	return &Expr{
 		typ: exprType{kind: want, nullable: x.typ.nullable || x.typ.isNull()},
-		eval: func(row []types.Value) (types.Value, error) {
-			v, err := x.eval(row)
+		eval: func(row, params []types.Value) (types.Value, error) {
+			v, err := x.eval(row, params)
 			if err != nil || v.IsNull() {
 				return v, err
 			}
 			return op(v)
 		},
-		column:   -1,
-		constant: x.constant,
+		Column:   -1,
+		Constant: x.Constant,
 	}, nil
 }
 
@@ -286,8 +316,8 @@ func unaryName(op syntax.UnaryOp) string {
 	return "-"
 }
 
-// binaryNames holds the name in SQL of each binary operator that the
-// executor runs.
+// binaryNames holds the name in SQL of each binary operator that this
+// server runs.
 var binaryNames = map[syntax.BinaryOp]string{
 	syntax.OpAdd: "+",
 	syntax.OpSub: "-",
@@ -300,45 +330,48 @@ var binaryNames = map[syntax.BinaryOp]string{
 }
 
 // notBuiltBinary is the message of UNIMPLEMENTED for a binary operator that
-// the executor does not run.
+// this server does not run.
 const notBuiltBinary = "this server runs only the binary operators +, -, =, !=, <, <=, >, and >="
 
 // compileBinary checks the comparison e.
-func (r *run) compileBinary(e *syntax.Binary, sc *scope) (*expr, error) {
+func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 	name, ok := binaryNames[e.Op]
 	test := comparisons[e.Op]
 	if !ok || test == nil {
 		return nil, notBuilt(notBuiltBinary)
 	}
-	l, err := r.compile(e.L, sc)
+	l, err := b.compile(e.L, sc)
 	if err != nil {
 		return nil, err
 	}
-	rt, err := r.compile(e.R, sc)
+	rt, err := b.compile(e.R, sc)
 	if err != nil {
 		return nil, err
 	}
 	if _, ok := commonKind(l.typ, rt.typ); !ok {
 		return nil, mismatch(e.At, fmt.Sprintf("the operator %s has the operands of the types %s and %s", name, l.typ, rt.typ))
 	}
-	return &expr{
+	return &Expr{
 		typ: exprType{kind: types.Bool, nullable: l.typ.nullable || rt.typ.nullable || l.typ.isNull() || rt.typ.isNull()},
-		eval: func(row []types.Value) (types.Value, error) {
-			a, err := l.eval(row)
+		eval: func(row, params []types.Value) (types.Value, error) {
+			a, err := l.eval(row, params)
 			if err != nil {
 				return types.Value{}, err
 			}
-			b, err := rt.eval(row)
+			b, err := rt.eval(row, params)
 			if err != nil {
 				return types.Value{}, err
 			}
 			if a.IsNull() || b.IsNull() {
 				return types.Null(), nil
 			}
-			return types.BoolValue(test(compare(a, b))), nil
+			return types.BoolValue(test(Compare(a, b))), nil
 		},
-		column:   -1,
-		constant: l.constant && rt.constant,
+		Column:   -1,
+		Constant: l.Constant && rt.Constant,
+		Form:     FormCompare,
+		Op:       e.Op,
+		Args:     []*Expr{l, rt},
 	}, nil
 }
 
@@ -346,7 +379,7 @@ func (r *run) compileBinary(e *syntax.Binary, sc *scope) (*expr, error) {
 type foldStep struct {
 	at  int
 	sub bool
-	y   *expr
+	y   *Expr
 }
 
 // compileFold checks a chain of operators of one level, such as a + b - c.
@@ -354,7 +387,7 @@ type foldStep struct {
 // evaluates them with a loop, so that a long chain needs no deep stack. Each
 // step takes the value so far and its operand, as in a left-deep tree of
 // binary operators.
-func (r *run) compileFold(e *syntax.Fold, sc *scope) (*expr, error) {
+func (b *binder) compileFold(e *syntax.Fold, sc *scope) (*Expr, error) {
 	// The last step is the outermost operator of the chain, so its error
 	// comes first.
 	for i := len(e.Steps) - 1; i >= 0; i-- {
@@ -365,14 +398,14 @@ func (r *run) compileFold(e *syntax.Fold, sc *scope) (*expr, error) {
 			return nil, notBuilt(notBuiltBinary)
 		}
 	}
-	first, err := r.compile(e.First, sc)
+	first, err := b.compile(e.First, sc)
 	if err != nil {
 		return nil, err
 	}
-	typ, constant := first.typ, first.constant
+	typ, constant := first.typ, first.Constant
 	steps := make([]foldStep, len(e.Steps))
 	for i, s := range e.Steps {
-		y, err := r.compile(s.Y, sc)
+		y, err := b.compile(s.Y, sc)
 		if err != nil {
 			return nil, err
 		}
@@ -385,18 +418,18 @@ func (r *run) compileFold(e *syntax.Fold, sc *scope) (*expr, error) {
 			return nil, mismatch(s.At, fmt.Sprintf("the operator %s takes INT64, and its operands have the type %s", name, operand))
 		}
 		typ = exprType{kind: types.Int64, nullable: typ.nullable || y.typ.nullable || typ.isNull() || y.typ.isNull()}
-		constant = constant && y.constant
+		constant = constant && y.Constant
 		steps[i] = foldStep{at: s.At, sub: s.Op == syntax.OpSub, y: y}
 	}
-	return &expr{
+	return &Expr{
 		typ: typ,
-		eval: func(row []types.Value) (types.Value, error) {
-			v, err := first.eval(row)
+		eval: func(row, params []types.Value) (types.Value, error) {
+			v, err := first.eval(row, params)
 			if err != nil {
 				return types.Value{}, err
 			}
 			for _, s := range steps {
-				w, err := s.y.eval(row)
+				w, err := s.y.eval(row, params)
 				if err != nil {
 					return types.Value{}, err
 				}
@@ -410,8 +443,8 @@ func (r *run) compileFold(e *syntax.Fold, sc *scope) (*expr, error) {
 			}
 			return v, nil
 		},
-		column:   -1,
-		constant: constant,
+		Column:   -1,
+		Constant: constant,
 	}, nil
 }
 
@@ -443,7 +476,7 @@ var comparisons = map[syntax.BinaryOp]func(c int) bool{
 
 // commonKind returns the kind of the values that an operator with operands
 // of the types a and b takes. It is the zero Kind when both are NULL alone.
-// It is false when the operands have different kinds: the executor does not
+// It is false when the operands have different kinds: this server does not
 // convert a value to another type.
 func commonKind(a, b exprType) (types.Kind, bool) {
 	switch {
@@ -455,10 +488,10 @@ func commonKind(a, b exprType) (types.Kind, bool) {
 	return 0, false
 }
 
-// compare returns -1, 0, or 1 when a is less than, equal to, or greater
+// Compare returns -1, 0, or 1 when a is less than, equal to, or greater
 // than b. a and b have the same kind and are not NULL. STRING values compare
 // as bytes, and FALSE is less than TRUE.
-func compare(a, b types.Value) int {
+func Compare(a, b types.Value) int {
 	switch a.Kind() {
 	case types.Int64:
 		return cmpOrdered(a.AsInt64(), b.AsInt64())
@@ -467,7 +500,7 @@ func compare(a, b types.Value) int {
 	case types.Bool:
 		return cmpBool(a.AsBool(), b.AsBool())
 	}
-	panic(fmt.Sprintf("exec: compare values of the kind %s", a.Kind()))
+	panic(fmt.Sprintf("bind: compare values of the kind %s", a.Kind()))
 }
 
 func cmpOrdered(a, b int64) int {
@@ -494,7 +527,7 @@ func cmpBool(a, b bool) int {
 // evaluated from left to right, and an operand that decides the result
 // stops the evaluation: FALSE for AND, and TRUE for OR. NULL is UNKNOWN, in
 // the three-valued logic of SQL.
-func (r *run) compileChain(e *syntax.Chain, sc *scope) (*expr, error) {
+func (b *binder) compileChain(e *syntax.Chain, sc *scope) (*Expr, error) {
 	if e.Op != syntax.OpAnd && e.Op != syntax.OpOr {
 		return nil, notBuilt("this server does not run the operator ||")
 	}
@@ -502,10 +535,10 @@ func (r *run) compileChain(e *syntax.Chain, sc *scope) (*expr, error) {
 	if stop {
 		name = "OR"
 	}
-	terms := make([]*expr, len(e.Terms))
+	terms := make([]*Expr, len(e.Terms))
 	nullable, constant := false, true
 	for i, t := range e.Terms {
-		x, err := r.compile(t, sc)
+		x, err := b.compile(t, sc)
 		if err != nil {
 			return nil, err
 		}
@@ -513,15 +546,19 @@ func (r *run) compileChain(e *syntax.Chain, sc *scope) (*expr, error) {
 			return nil, mismatch(t.Pos(), fmt.Sprintf("the operator %s takes BOOL, and its operand %d has the type %s", name, i+1, x.typ))
 		}
 		nullable = nullable || x.typ.nullable || x.typ.isNull()
-		constant = constant && x.constant
+		constant = constant && x.Constant
 		terms[i] = x
 	}
-	return &expr{
+	form := FormOther
+	if !stop {
+		form = FormAnd
+	}
+	return &Expr{
 		typ: exprType{kind: types.Bool, nullable: nullable},
-		eval: func(row []types.Value) (types.Value, error) {
+		eval: func(row, params []types.Value) (types.Value, error) {
 			unknown := false
 			for _, x := range terms {
-				v, err := x.eval(row)
+				v, err := x.eval(row, params)
 				if err != nil {
 					return types.Value{}, err
 				}
@@ -538,15 +575,17 @@ func (r *run) compileChain(e *syntax.Chain, sc *scope) (*expr, error) {
 			}
 			return types.BoolValue(!stop), nil
 		},
-		column:   -1,
-		constant: constant,
+		Column:   -1,
+		Constant: constant,
+		Form:     form,
+		Args:     terms,
 	}, nil
 }
 
 // condition checks the expression e of a WHERE in the scope sc. Its type is
 // BOOL.
-func (r *run) condition(e syntax.Expr, sc *scope) (*expr, error) {
-	x, err := r.compile(e, sc)
+func (b *binder) condition(e syntax.Expr, sc *scope) (*Expr, error) {
+	x, err := b.compile(e, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -556,23 +595,10 @@ func (r *run) condition(e syntax.Expr, sc *scope) (*expr, error) {
 	return x, nil
 }
 
-// holds reports whether the condition where is TRUE for the row row. FALSE
-// and UNKNOWN do not hold. A nil where holds for every row.
-func holds(where *expr, row []types.Value) (bool, error) {
-	if where == nil {
-		return true, nil
-	}
-	v, err := where.eval(row)
-	if err != nil || v.IsNull() {
-		return false, err
-	}
-	return v.AsBool(), nil
-}
-
 // assigned checks the expression e, whose value a statement writes to the
 // column col of a table. sc is the scope of the expression.
-func (r *run) assigned(e syntax.Expr, col catalog.Column, sc *scope) (*expr, error) {
-	x, err := r.compile(e, sc)
+func (b *binder) assigned(e syntax.Expr, col catalog.Column, sc *scope) (*Expr, error) {
+	x, err := b.compile(e, sc)
 	if err != nil {
 		return nil, err
 	}

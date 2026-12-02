@@ -1,0 +1,210 @@
+// Package bind is the stage of SQL between the parser and the planner. It
+// takes the syntax tree of one statement, the catalog, and the request, and
+// returns the statement with the objects that it names: the definitions of
+// its tables, the positions of its columns, and its expressions with their
+// types checked.
+//
+// Bind is the one place that turns names into objects. So a missing object,
+// and the tenant of the keys of a table, are decided here. A table has no
+// tenant column, because CREATE TABLE ... TENANT BY is not built, so bind
+// gives each table keyspace.NoTenant.
+//
+// The result holds no value of a parameter. It depends on the text of the
+// statement, the catalog, and the kinds of the values of the parameters, so
+// the same statement with other values binds to the same result.
+package bind
+
+import (
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// Catalog is the catalog in which a statement binds.
+type Catalog struct {
+	// Uses reads the names and the definitions that a statement only uses.
+	// Its reads are not reads of the transaction, because a statement that
+	// only uses a definition does not conflict on it.
+	Uses catalog.Reader
+	// Reads reads the names and the definitions that DDL changes, and the
+	// names that it checks. Its reads are reads of the transaction, so they
+	// decide its conflicts.
+	Reads catalog.Reader
+}
+
+// Request is what the request of a statement gives to bind.
+type Request struct {
+	// Params holds the kind of the value of each parameter, in the order of
+	// the parameters. The zero Kind is the kind of NULL.
+	Params []types.Kind
+}
+
+// Statement is a statement after bind: *Select, *Insert, *Update, *Delete,
+// *CreateTable, *DropTable, or *Nothing.
+type Statement interface {
+	bound()
+}
+
+// Table is a table that a statement reads or writes.
+type Table struct {
+	access.Table
+	// Schema is the name of the namespace of the table, and Object is the
+	// name of the table in it.
+	Schema, Object string
+}
+
+// Column is a column of the rows of a result.
+type Column struct {
+	Name string
+	Type types.Type
+}
+
+// Select is a SELECT.
+type Select struct {
+	// Table is the table of FROM, or nil when the statement has no FROM.
+	Table *Table
+	// Columns are the columns of the result, and Items the expression of
+	// each column.
+	Columns []Column
+	Items   []*Expr
+	// Where is the condition of WHERE, or nil.
+	Where *Expr
+	// Order holds the items of ORDER BY.
+	Order []SortKey
+	// Limit and Offset are the expressions of LIMIT and OFFSET, each nil
+	// when the statement does not have it. Each has the type INT64.
+	Limit, Offset *Expr
+}
+
+// SortKey is an item of ORDER BY.
+type SortKey struct {
+	Value *Expr
+	Desc  bool
+}
+
+// Insert is an INSERT ... VALUES.
+type Insert struct {
+	Table Table
+	// Targets holds the position in the columns of the table of each column
+	// that the statement writes.
+	Targets []int
+	// Rows holds the rows of VALUES, each with one expression for each
+	// target. The expressions read no column.
+	Rows [][]*Expr
+}
+
+// Update is an UPDATE.
+type Update struct {
+	Table Table
+	// Targets holds the position of each column of SET, and Values its
+	// expression, which reads the row before the statement.
+	Targets []int
+	Values  []*Expr
+	// Where is the condition of WHERE, or nil.
+	Where *Expr
+}
+
+// Delete is a DELETE.
+type Delete struct {
+	Table Table
+	// Where is the condition of WHERE, or nil.
+	Where *Expr
+}
+
+// CreateTable is a CREATE TABLE of a table whose name no object has.
+type CreateTable struct {
+	// Namespace is the namespace of the table, and Name the name of the
+	// table in it.
+	Namespace catalog.ObjectID
+	Name      string
+	// Def is the definition of the table, with the object ID 0. The table
+	// gets its object ID when the statement runs.
+	Def *catalog.Table
+}
+
+// DropTable is a DROP TABLE of a table that exists.
+type DropTable struct {
+	// Namespace is the namespace of the table, Name the name of the table
+	// in it, and ID its object ID.
+	Namespace catalog.ObjectID
+	Name      string
+	ID        catalog.ObjectID
+}
+
+// Nothing is a statement that changes nothing and returns nothing: CREATE
+// TABLE IF NOT EXISTS of a name that a table has, and DROP TABLE IF EXISTS
+// of a table that does not exist.
+type Nothing struct{}
+
+func (*Select) bound()      {}
+func (*Insert) bound()      {}
+func (*Update) bound()      {}
+func (*Delete) bound()      {}
+func (*CreateTable) bound() {}
+func (*DropTable) bound()   {}
+func (*Nothing) bound()     {}
+
+// binder binds one statement.
+type binder struct {
+	catalog Catalog
+	params  []types.Kind
+}
+
+// binders holds the function that binds each kind of statement that this
+// server runs.
+var binders = map[syntax.StatementKind]func(b *binder, s syntax.Statement) (Statement, error){
+	syntax.KindSelect:      typed((*binder).bindSelect),
+	syntax.KindInsert:      typed((*binder).bindInsert),
+	syntax.KindUpdate:      typed((*binder).bindUpdate),
+	syntax.KindDelete:      typed((*binder).bindDelete),
+	syntax.KindCreateTable: typed((*binder).bindCreateTable),
+	syntax.KindDropTable:   typed((*binder).bindDropTable),
+}
+
+// typed returns the function that passes the statement to f as the type of
+// the syntax tree of its kind.
+func typed[S syntax.Statement](f func(b *binder, s S) (Statement, error)) func(b *binder, s syntax.Statement) (Statement, error) {
+	return func(b *binder, s syntax.Statement) (Statement, error) { return f(b, s.(S)) }
+}
+
+// Bind binds the statement p in the catalog c, with the request req. req
+// gives a kind for each parameter of p. A statement of a kind that this
+// server does not run fails with UNIMPLEMENTED.
+func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
+	f, ok := binders[p.Statement.Kind()]
+	if !ok {
+		return nil, notBuilt("this server does not run " + p.Statement.Kind().String())
+	}
+	return f(&binder{catalog: c, params: req.Params}, p.Statement)
+}
+
+// useTable returns the table name, which the statement only uses. It reads
+// the names and the definition from the catalog Uses. A table has no tenant
+// column, so the keys of its rows have no tenant. The definition is shared,
+// so no stage changes it.
+func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
+	t, schema, err := table(name, b.catalog.Uses)
+	if err != nil {
+		return Table{}, err
+	}
+	return Table{
+		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: keyspace.NoTenant()},
+		Schema: schema,
+		Object: name.Name.Name,
+	}, nil
+}
+
+// notBuilt returns the UNIMPLEMENTED error for a request that uses a feature
+// that this server does not build. msg says what the feature is.
+func notBuilt(msg string) error {
+	//msgcheck:allow the callers pass messages built from constants and the names of the kinds of statements
+	return dberr.New(reasons.Unimplemented, msg)
+}
+
+// notFound returns the OBJECT_NOT_FOUND error of the object of the type
+// objectType with the name name.
+func notFound(objectType, name string) error { return catalog.NotFound(objectType, name) }

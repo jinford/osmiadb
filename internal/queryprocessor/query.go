@@ -45,7 +45,10 @@ func (r *reader) query(ctx context.Context, parsed *syntax.Parsed, params []type
 	}
 	q := &queryRead{snapshot: s, view: s.View}
 	r.snapshots.watch(s.entry, q.expire)
-	err = exec.Stream(ctx, q, parsed, params, out)
+	p, err := prepare(q, parsed, params)
+	if err == nil {
+		err = exec.Stream(ctx, q, p, params, out)
+	}
 	if werr := q.wrote(); err == nil {
 		err = werr
 	}
