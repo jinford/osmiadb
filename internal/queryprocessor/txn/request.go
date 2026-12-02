@@ -5,6 +5,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/logentry"
 	"github.com/osmiadb/osmia/internal/sql/catalog"
 	"github.com/osmiadb/osmia/internal/testport"
 )
@@ -33,28 +34,28 @@ const defectNoConflictCheck = "commit_without_conflict_check"
 // wrote. The ranges that t deleted are not in them: such a range is the keys
 // of a table that t dropped, and a reader of those keys used the table.
 //
-// The mutations were built with the catalog of the snapshot. When t took an
-// object ID, the request has the mark of the counter of the object IDs, so
-// that the counter holds the highest ID at the commit.
+// The mutations were built with the catalog of the snapshot, so the catalog
+// version of the request is the catalog version of the snapshot. The request
+// changes the catalog when a mutation or a mark writes a key of the catalog,
+// as logentry.ChangesCatalog tells: the State Machine decides the catalog
+// version of the entry with the same function. When t took an object ID, the
+// request has the mark of the counter of the object IDs, so that the counter
+// holds the highest ID at the commit.
 func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 	checks, failure, err := t.checkPreconditions()
 	if err != nil {
 		return commitrequest.Request{}, nil, err
 	}
-	lsn := t.snapshot.LSN()
-	req = commitrequest.Request{Snapshot: lsn, Reads: t.conflictReads(checks), Catalog: lsn}
+	req = commitrequest.Request{Snapshot: t.snapshot.LSN(), Reads: t.conflictReads(checks), Catalog: t.snapshot.Catalog().Version()}
 	if failure != nil {
 		return req, failure, nil
 	}
-	keyList := t.writes.keys(nil, nil)
-	req.Mutations, req.Writes = t.writes.mutations(keyList)
-	req.ChangesCatalog = slices.ContainsFunc(keyList, func(k string) bool {
-		kind, _ := keys.KindOf([]byte(k))
-		return kind == keys.Descriptor || kind == keys.Name
-	})
+	req.Mutations, req.Writes = t.writes.mutations(t.writes.keys(nil, nil))
 	if t.gaveIDs {
 		req.Marks = []commitrequest.Mark{{Key: catalog.IDCounterKey(), Prefix: catalog.IDCounterPrefix(), Value: commitrequest.HighestObjectID}}
 	}
+	req.ChangesCatalog = slices.ContainsFunc(req.Mutations, logentry.ChangesCatalog) ||
+		slices.ContainsFunc(req.Marks, func(m commitrequest.Mark) bool { return logentry.ChangesCatalog(logentry.TablePut{Key: m.Key}) })
 	return req, nil, nil
 }
 

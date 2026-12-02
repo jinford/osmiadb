@@ -136,6 +136,45 @@ func TestTheMetricOfTheOldestSnapshotShowsItsAge(t *testing.T) {
 	})
 }
 
+// osmia_catalog_versions counts the catalog versions whose decoded catalog
+// the leader keeps: the newest one, and each one that a live snapshot holds.
+// A batch holds its snapshot of the old catalog at the hold point, while
+// another batch changes the catalog and a query reads the new one. The
+// leader then keeps both versions. When the held batch ends, it keeps only
+// the newest one.
+func TestTheMetricOfTheCatalogVersionsCountsTheKeptVersions(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		run: func(t *testing.T, c combination) {
+			const name = "osmia_catalog_versions"
+			s, control := startControlledIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
+			if n := gauge(t, s, name); n != 1 {
+				t.Fatalf("after a batch, %s = %v, want 1: the newest version", name, n)
+			}
+			got, _ := heldBatch(t, cl, control, sqlBatch("INSERT INTO t VALUES (1)"), func() {
+				cl.batch(t, sqlStep("CREATE TABLE u (id INT64, PRIMARY KEY (id))"))
+				if q, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM u"}); q.code != 0 {
+					t.Fatalf("a query of u = %v, want its rows", q)
+				}
+				if n := gauge(t, s, name); n != 2 {
+					t.Errorf("while a batch holds a snapshot of the catalog before a change, after a query of the new catalog, %s = %v, want 2", name, n)
+				}
+			})
+			if got.code != 0 {
+				t.Fatalf("the held batch = %v, want its results", got)
+			}
+			if n := gauge(t, s, name); n != 1 {
+				t.Errorf("after the end of the held batch, %s = %v, want 1: the newest version", name, n)
+			}
+			t.Logf("covers metric " + name)
+		},
+	})
+}
+
 // The rows of the table of the tests of Query: bigRows rows of bigRowBytes
 // bytes each. Their total is over the limit of the size of a response that
 // is not a Query, and much more than the client and the network hold while

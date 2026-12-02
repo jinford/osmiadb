@@ -1145,9 +1145,9 @@ text = 'Journal から確定済みエントリを `LSN` 順に受け取り、副
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', '責務と、その境界']
 kind = 'list_item'
-hash = '6ef5c6609885'
-test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/node.TestCloseMakesACheckpoint']
-text = 'Storage の永続した状態の根は、KV Store のマニフェスト 1 つである（マニフェスト）。適用の記録は、エントリの `LSN` とコミット時刻を持つ。各 Stream の終わりの位置は、KV Store の状態である（`stream_end`）。KV Store のフラッシュが、チェックポイントである。'
+hash = '0c5f8c2095fd'
+test = ['github.com/osmiadb/osmia/internal/statemachine.TestApplyWritesEachEntryToBothLayersInLSNOrder', 'github.com/osmiadb/osmia/internal/statemachine.TestOpenStartsAgainAtTheCheckpointOfAClosedMachine', 'github.com/osmiadb/osmia/internal/node.TestCloseMakesACheckpoint', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewGivesTheCatalogVersionOfItsState']
+text = 'Storage の永続した状態の根は、KV Store のマニフェスト 1 つである（マニフェスト）。適用の記録は、エントリの `LSN`、コミット時刻、カタログの版（カタログ）を持つ。各 Stream の終わりの位置は、KV Store の状態である（`stream_end`）。KV Store のフラッシュが、チェックポイントである。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1390,9 +1390,9 @@ text = '`NULL` を持つ行をユニーク制約のエントリに入れない�
 file = 'docs/design/architecture.ja.md'
 section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
 kind = 'list_item'
-hash = '5f9874e31315'
-test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts']
-text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、`descriptor`、`name`、`id_counter`、`role`、`grant`、`token`、`issuer`、`token_hash` である。どれも、テナント ID の部分を持たない。'
+hash = '13b61ea829b9'
+test = ['github.com/osmiadb/osmia/internal/sql/catalog.TestCatalogKeysDecodeToTheirParts', 'github.com/osmiadb/osmia/internal/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys']
+text = 'カタログは、名前空間、テーブル、Stream、Consumer の定義と、ロール、権限、トークン、トークンの発行元である。カタログのキーの種類は、キーの種類の表で、分類が `catalog` のものである。どれも、テナント ID の部分を持たない。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -1481,6 +1481,38 @@ kind = 'list_item'
 hash = 'f281c5f99fa2'
 not_a_rule = 'reason'
 text = '理由：認証は、リクエストごとに行い、メモリにキャッシュする。キャッシュにないときは、リクエストが送った値から、トークンを引くキーが要る。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
+kind = 'list_item'
+hash = '81bd1ac26384'
+test = ['github.com/osmiadb/osmia/internal/logentry.TestChangesCatalogLooksAtTheKindsOfTheKeys', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewGivesTheCatalogVersionOfItsState', 'github.com/osmiadb/osmia/internal/statemachine.TestAViewGivesTheDataAndTheCatalogVersionOfOneEntry']
+text = 'カタログの版は、カタログのキーの種類のキーを書いた、または消した、最後のエントリの `LSN` である。State Machine は、エントリが書いたキーの種類だけを見て、版を決める。適用の記録は、カタログの版を持ち、エントリと同じ書き込みで永続する。そのため、スナップショットは、データ、`LSN`、カタログの版を、1 つの状態から渡す。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
+kind = 'list_item'
+hash = '2f75ad9e9a36'
+not_a_rule = 'reason'
+text = '理由：同じカタログの版のスナップショットは、同じカタログを持つ。そのため、Query Processor は、定義を、版ごとに 1 回だけ解けばよい。定義が変わらないテーブルへの文は、定義を解かない。版を状態とは別に読むと、ある `LSN` のデータと、別の `LSN` の定義を組み合わせうる。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
+kind = 'list_item'
+hash = 'd364d179000c'
+test = ['github.com/osmiadb/osmia/internal/queryprocessor.TestAStatementReadsTheDefinitionsOfItsOwnSnapshot', 'github.com/osmiadb/osmia/internal/queryprocessor.TestABatchReadsItsOwnWritesAndLaterReadersReadTheCommit', 'github.com/osmiadb/osmia/internal/queryprocessor/txn.TestTheCatalogIsDecodedOnceForEachVersion']
+text = '文は、自分のスナップショットのカタログの版の定義を使う。カタログのキーを書いたトランザクションの文は、そのトランザクションの書き込みを重ねたカタログを使う。'
+
+[[item]]
+file = 'docs/design/architecture.ja.md'
+section = ['内部アーキテクチャ', 'KV Store の符号化', 'カタログ']
+kind = 'list_item'
+hash = '94cb3a2a7c3a'
+not_a_rule = 'reason'
+text = '理由：版のカタログは、まだコミットしていない書き込みを含まない。同じトランザクションの `CREATE TABLE` の後の `INSERT` は、作ったテーブルの定義を使う。'
 
 [[item]]
 file = 'docs/design/architecture.ja.md'
@@ -8401,6 +8433,30 @@ kind = 'list_item'
 hash = '677fef41eb66'
 test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheOldestSnapshotShowsItsAge']
 text = '生きているスナップショットがない場合、`osmia_snapshot_oldest_age_seconds` は 0 である。系列は、いつも出す。系列がないときのための、別の警告の規則が要らないようにするためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = 'c3705715f924'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCatalogVersionsCountsTheKeptVersions', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheQueryProcessorKeepsTheVersionsThatLiveSnapshotsHold', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestVersionsKeepsTheNewestVersionAndTheHeldOnes', 'github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestVersionsKeepsOneVersionMoreThanTheHolders']
+text = 'リーダーが解いた定義を持つカタログの版（カタログ）は、生きているスナップショットが持つ版と、最も新しい版である。そのため、版の数は、生きているスナップショットの数より 1 つ多いまでであり、実行中のトランザクションと `Query` の上限で、1,001 までになる。インスタンス全体の上限である。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '6b6c808490a4'
+test = ['github.com/osmiadb/osmia/internal/queryprocessor/catalog.TestVersionsKeepsOneVersionMoreThanTheHolders', 'github.com/osmiadb/osmia/internal/queryprocessor.TestTheTransactionsAndQueriesInProgressHaveALimit']
+text = 'この数が上限に達しても、エラーは返さず、`reason` もない。版を増やすのは新しいスナップショットだけであり、実行中のトランザクションと `Query` の上限が、それを `SERVER_BUSY` で断るためである。'
+
+[[item]]
+file = 'docs/design/limits.ja.md'
+section = ['上限と名前の規則', '大きさと時間の上限']
+kind = 'list_item'
+hash = '29e476a8405d'
+test = ['github.com/osmiadb/osmia/test/conformance.TestTheMetricOfTheCatalogVersionsCountsTheKeptVersions']
+text = 'リーダーが持つカタログの版の数は、`osmia_catalog_versions` で分かる（監視指標）。'
 
 [[item]]
 file = 'docs/design/limits.ja.md'

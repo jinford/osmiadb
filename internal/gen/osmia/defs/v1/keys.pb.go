@@ -21,6 +21,61 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// KeyClass tells whether the keys of a kind are a part of the catalog. The
+// catalog version of a state is the LSN of the last entry that wrote or
+// deleted a key of the class catalog.
+type KeyClass int32
+
+const (
+	KeyClass_KEY_CLASS_UNSPECIFIED KeyClass = 0
+	// A part of the catalog: the names and the definitions of the objects,
+	// the counter of their IDs, the roles, the grants, and the tokens.
+	KeyClass_KEY_CLASS_CATALOG KeyClass = 1
+	// Not a part of the catalog: the rows of the tables, and the other state.
+	KeyClass_KEY_CLASS_DATA KeyClass = 2
+)
+
+// Enum value maps for KeyClass.
+var (
+	KeyClass_name = map[int32]string{
+		0: "KEY_CLASS_UNSPECIFIED",
+		1: "KEY_CLASS_CATALOG",
+		2: "KEY_CLASS_DATA",
+	}
+	KeyClass_value = map[string]int32{
+		"KEY_CLASS_UNSPECIFIED": 0,
+		"KEY_CLASS_CATALOG":     1,
+		"KEY_CLASS_DATA":        2,
+	}
+)
+
+func (x KeyClass) Enum() *KeyClass {
+	p := new(KeyClass)
+	*p = x
+	return p
+}
+
+func (x KeyClass) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (KeyClass) Descriptor() protoreflect.EnumDescriptor {
+	return file_osmia_defs_v1_keys_proto_enumTypes[0].Descriptor()
+}
+
+func (KeyClass) Type() protoreflect.EnumType {
+	return &file_osmia_defs_v1_keys_proto_enumTypes[0]
+}
+
+func (x KeyClass) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use KeyClass.Descriptor instead.
+func (KeyClass) EnumDescriptor() ([]byte, []int) {
+	return file_osmia_defs_v1_keys_proto_rawDescGZIP(), []int{0}
+}
+
 // KeyKindList is the list of the kinds of keys of the Table / State layer.
 type KeyKindList struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -90,7 +145,9 @@ type KeyKind struct {
 	// The value at a key of the kind.
 	Value string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	// What a key of the kind holds.
-	Description   string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
+	// Whether the keys of the kind are a part of the catalog.
+	Class         KeyClass `protobuf:"varint,7,opt,name=class,proto3,enum=osmia.defs.v1.KeyClass" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -160,6 +217,13 @@ func (x *KeyKind) GetDescription() string {
 	return ""
 }
 
+func (x *KeyKind) GetClass() KeyClass {
+	if x != nil {
+		return x.Class
+	}
+	return KeyClass_KEY_CLASS_UNSPECIFIED
+}
+
 var File_osmia_defs_v1_keys_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_keys_proto_rawDesc = "" +
@@ -167,13 +231,18 @@ const file_osmia_defs_v1_keys_proto_rawDesc = "" +
 	"\x18osmia/defs/v1/keys.proto\x12\rosmia.defs.v1\"U\n" +
 	"\vKeyKindList\x12,\n" +
 	"\x05kinds\x18\x01 \x03(\v2\x16.osmia.defs.v1.KeyKindR\x05kinds\x12\x18\n" +
-	"\aretired\x18\x02 \x03(\tR\aretired\"}\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\xac\x01\n" +
 	"\aKeyKind\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\tR\x03tag\x12\x14\n" +
 	"\x05parts\x18\x03 \x03(\tR\x05parts\x12\x14\n" +
 	"\x05value\x18\x04 \x01(\tR\x05value\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescriptionB\xb0\x01\n" +
+	"\vdescription\x18\x05 \x01(\tR\vdescription\x12-\n" +
+	"\x05class\x18\a \x01(\x0e2\x17.osmia.defs.v1.KeyClassR\x05class*P\n" +
+	"\bKeyClass\x12\x19\n" +
+	"\x15KEY_CLASS_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11KEY_CLASS_CATALOG\x10\x01\x12\x12\n" +
+	"\x0eKEY_CLASS_DATA\x10\x02B\xb0\x01\n" +
 	"\x11com.osmia.defs.v1B\tKeysProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (
@@ -188,18 +257,21 @@ func file_osmia_defs_v1_keys_proto_rawDescGZIP() []byte {
 	return file_osmia_defs_v1_keys_proto_rawDescData
 }
 
+var file_osmia_defs_v1_keys_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_osmia_defs_v1_keys_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_osmia_defs_v1_keys_proto_goTypes = []any{
-	(*KeyKindList)(nil), // 0: osmia.defs.v1.KeyKindList
-	(*KeyKind)(nil),     // 1: osmia.defs.v1.KeyKind
+	(KeyClass)(0),       // 0: osmia.defs.v1.KeyClass
+	(*KeyKindList)(nil), // 1: osmia.defs.v1.KeyKindList
+	(*KeyKind)(nil),     // 2: osmia.defs.v1.KeyKind
 }
 var file_osmia_defs_v1_keys_proto_depIdxs = []int32{
-	1, // 0: osmia.defs.v1.KeyKindList.kinds:type_name -> osmia.defs.v1.KeyKind
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	2, // 0: osmia.defs.v1.KeyKindList.kinds:type_name -> osmia.defs.v1.KeyKind
+	0, // 1: osmia.defs.v1.KeyKind.class:type_name -> osmia.defs.v1.KeyClass
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_osmia_defs_v1_keys_proto_init() }
@@ -212,13 +284,14 @@ func file_osmia_defs_v1_keys_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osmia_defs_v1_keys_proto_rawDesc), len(file_osmia_defs_v1_keys_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_osmia_defs_v1_keys_proto_goTypes,
 		DependencyIndexes: file_osmia_defs_v1_keys_proto_depIdxs,
+		EnumInfos:         file_osmia_defs_v1_keys_proto_enumTypes,
 		MessageInfos:      file_osmia_defs_v1_keys_proto_msgTypes,
 	}.Build()
 	File_osmia_defs_v1_keys_proto = out.File

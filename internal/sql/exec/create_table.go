@@ -39,7 +39,7 @@ func runCreateTable(r *run, s *syntax.CreateTable) (Result, error) {
 	if s.TenantBy != nil {
 		return Result{}, notBuilt("this server does not run TENANT BY")
 	}
-	ns, nsName, err := namespace(s.Name.Schema, r.tx.Get)
+	ns, nsName, err := namespace(s.Name.Schema, reads(r.tx))
 	if err != nil {
 		return Result{}, err
 	}

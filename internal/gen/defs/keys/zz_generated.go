@@ -14,9 +14,10 @@ type Kind struct {
 }
 
 type fields struct {
-	name string
-	tag  string
-	end  string
+	name    string
+	tag     string
+	end     string
+	catalog bool
 }
 
 // Name returns the name of the kind.
@@ -29,6 +30,9 @@ func (k Kind) Tag() []byte { return []byte(k.f.tag) }
 // scan of all the keys of the kind.
 func (k Kind) End() []byte { return []byte(k.f.end) }
 
+// Catalog reports whether the keys of the kind are a part of the catalog.
+func (k Kind) Catalog() bool { return k.f.catalog }
+
 // KindOf returns the kind of key: the kind whose tag begins key. found is
 // false when no tag begins key.
 func KindOf(key []byte) (k Kind, found bool) {
@@ -40,27 +44,30 @@ func KindOf(key []byte) (k Kind, found bool) {
 	return Kind{}, false
 }
 
+// Kinds returns the kinds of the list, in its order.
+func Kinds() []Kind { return append([]Kind(nil), kinds...) }
+
 // The kinds, in the order of the list.
 var (
-	TableRow       = Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02"}}
-	IndexEntry     = Kind{f: fields{name: "index_entry", tag: "\x02", end: "\x03"}}
-	UniqueEntry    = Kind{f: fields{name: "unique_entry", tag: "\x03", end: "\x04"}}
-	AutoIncrement  = Kind{f: fields{name: "auto_increment", tag: "\x04", end: "\x05"}}
-	IdempotencyKey = Kind{f: fields{name: "idempotency_key", tag: "\x05", end: "\x06"}}
-	Job            = Kind{f: fields{name: "job", tag: "\x06", end: "\a"}}
-	StatementStats = Kind{f: fields{name: "statement_stats", tag: "\a", end: "\b"}}
-	Descriptor     = Kind{f: fields{name: "descriptor", tag: "\b", end: "\t"}}
-	Name           = Kind{f: fields{name: "name", tag: "\t", end: "\n"}}
-	IdCounter      = Kind{f: fields{name: "id_counter", tag: "\n", end: "\v"}}
-	ConsumerState  = Kind{f: fields{name: "consumer_state", tag: "\v", end: "\f"}}
-	StreamState    = Kind{f: fields{name: "stream_state", tag: "\f", end: "\r"}}
-	Role           = Kind{f: fields{name: "role", tag: "\r", end: "\x0e"}}
-	Grant          = Kind{f: fields{name: "grant", tag: "\x0e", end: "\x0f"}}
-	Token          = Kind{f: fields{name: "token", tag: "\x0f", end: "\x10"}}
-	Issuer         = Kind{f: fields{name: "issuer", tag: "\x10", end: "\x11"}}
-	TokenHash      = Kind{f: fields{name: "token_hash", tag: "\x11", end: "\x12"}}
-	ClusterState   = Kind{f: fields{name: "cluster_state", tag: "\x13", end: "\x14"}}
-	StreamEnd      = Kind{f: fields{name: "stream_end", tag: "\x14", end: "\x15"}}
+	TableRow       = Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02", catalog: false}}
+	IndexEntry     = Kind{f: fields{name: "index_entry", tag: "\x02", end: "\x03", catalog: false}}
+	UniqueEntry    = Kind{f: fields{name: "unique_entry", tag: "\x03", end: "\x04", catalog: false}}
+	AutoIncrement  = Kind{f: fields{name: "auto_increment", tag: "\x04", end: "\x05", catalog: false}}
+	IdempotencyKey = Kind{f: fields{name: "idempotency_key", tag: "\x05", end: "\x06", catalog: false}}
+	Job            = Kind{f: fields{name: "job", tag: "\x06", end: "\a", catalog: false}}
+	StatementStats = Kind{f: fields{name: "statement_stats", tag: "\a", end: "\b", catalog: false}}
+	Descriptor     = Kind{f: fields{name: "descriptor", tag: "\b", end: "\t", catalog: true}}
+	Name           = Kind{f: fields{name: "name", tag: "\t", end: "\n", catalog: true}}
+	IdCounter      = Kind{f: fields{name: "id_counter", tag: "\n", end: "\v", catalog: true}}
+	ConsumerState  = Kind{f: fields{name: "consumer_state", tag: "\v", end: "\f", catalog: false}}
+	StreamState    = Kind{f: fields{name: "stream_state", tag: "\f", end: "\r", catalog: false}}
+	Role           = Kind{f: fields{name: "role", tag: "\r", end: "\x0e", catalog: true}}
+	Grant          = Kind{f: fields{name: "grant", tag: "\x0e", end: "\x0f", catalog: true}}
+	Token          = Kind{f: fields{name: "token", tag: "\x0f", end: "\x10", catalog: true}}
+	Issuer         = Kind{f: fields{name: "issuer", tag: "\x10", end: "\x11", catalog: true}}
+	TokenHash      = Kind{f: fields{name: "token_hash", tag: "\x11", end: "\x12", catalog: true}}
+	ClusterState   = Kind{f: fields{name: "cluster_state", tag: "\x13", end: "\x14", catalog: false}}
+	StreamEnd      = Kind{f: fields{name: "stream_end", tag: "\x14", end: "\x15", catalog: false}}
 )
 
 // kinds are the kinds of the list, in its order.

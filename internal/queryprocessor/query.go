@@ -42,7 +42,7 @@ func (r *reader) query(ctx context.Context, parsed *syntax.Parsed, params []type
 	if err != nil {
 		return err
 	}
-	q := &queryRead{snapshots: r.snapshots, snap: s.entry, view: s.View}
+	q := &queryRead{snapshot: s, view: s.View}
 	r.snapshots.watch(s.entry, q.expire)
 	err = exec.Stream(ctx, q, parsed, params, out)
 	if werr := q.wrote(); err == nil {
@@ -73,8 +73,9 @@ var errChunkFull = errors.New("the chunk of the scan is full")
 // while the query waits for its client, and the reader can close the view
 // of a query that passed its limit meanwhile.
 type queryRead struct {
-	snapshots *Snapshots
-	snap      *Snapshot
+	// snapshot is the snapshot of the query. Its view is in view while it
+	// is open.
+	snapshot *snapshot
 
 	// mu guards the fields below. A read holds it while it reads the view.
 	mu sync.Mutex
@@ -101,7 +102,7 @@ func (q *queryRead) read(fn func(v View) error) error {
 	if q.view == nil {
 		return q.err
 	}
-	if err := q.snapshots.check(q.snap, holderQuery); err != nil {
+	if err := q.snapshot.snapshots.check(q.snapshot.entry, holderQuery); err != nil {
 		q.closeView(err)
 		return err
 	}
@@ -117,8 +118,10 @@ func (q *queryRead) Get(key []byte) (value []byte, found bool, err error) {
 	return value, found, err
 }
 
-// Lookup returns the value at key, as Get does.
-func (q *queryRead) Lookup(key []byte) ([]byte, bool, error) { return q.Get(key) }
+// Catalog returns the decoded catalog of the catalog version of the snapshot
+// of the query. It reads an object that no statement of that version used
+// yet with Get.
+func (q *queryRead) Catalog() exec.Catalog { return q.snapshot.catalog.Reader(q.Get) }
 
 // Scan calls fn with each key from lower up to upper and its value. It reads
 // the keys in chunks, and calls fn for the keys of a chunk after it has
@@ -237,10 +240,10 @@ func (q *queryRead) close() error {
 // errQueryEnded is the error of a read after the end of its query.
 var errQueryEnded = errors.New("the query read its view after its end")
 
-// closeView closes the view, and removes the snapshot from the registry.
-// Each later read fails with err. The caller holds mu.
+// closeView closes the snapshot: it removes it from the registry, releases
+// its catalog, and closes its view. Each later read fails with err. The
+// caller holds mu.
 func (q *queryRead) closeView(err error) {
-	q.snapshots.release(q.snap)
-	q.closeErr = q.view.Close()
+	q.closeErr = q.snapshot.Close()
 	q.view, q.err = nil, err
 }

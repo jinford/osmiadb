@@ -19,14 +19,14 @@ import (
 // same. With IF EXISTS, a table that does not exist leaves the catalog as it
 // is. DDL has no count.
 func runDropTable(r *run, s *syntax.DropTable) (Result, error) {
-	t, _, err := table(s.Name, r.tx.Get)
+	t, _, err := table(s.Name, reads(r.tx))
 	if err != nil {
 		if e, ok := errors.AsType[*dberr.Error](err); ok && s.IfExists && e.Reason() == reasons.ObjectNotFound {
 			return Result{}, nil
 		}
 		return Result{}, err
 	}
-	ns, _, err := namespace(s.Name.Schema, r.tx.Lookup)
+	ns, _, err := namespace(s.Name.Schema, r.tx.Catalog())
 	if err != nil {
 		return Result{}, err
 	}

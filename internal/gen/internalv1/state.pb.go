@@ -40,9 +40,22 @@ type AppliedRecord struct {
 	// start from a checkpoint file, which a new binary does not write. It
 	// finds the layers with no checkpoint file, and refuses to start, so it
 	// never builds another state.
-	LeaderTime    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=leader_time,json=leaderTime,proto3" json:"leader_time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LeaderTime *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=leader_time,json=leaderTime,proto3" json:"leader_time,omitempty"`
+	// The catalog version of the state after the entry: the LSN of the last
+	// entry up to this one that wrote or deleted a key of a kind of the
+	// catalog. A snapshot reads it from the same record as the LSN, so it
+	// gives the data, the LSN, and the catalog version of one state. A record
+	// without this field gives 0.
+	//
+	// Skip: an old binary that skips this field writes the same keys and
+	// values, because the State Machine only carries the version from entry
+	// to entry. Its records have no catalog version. A new binary that starts
+	// from such a record has the catalog version 0 until the next entry that
+	// writes the catalog, and 0 then names the catalog at its start: the
+	// catalog versions name the catalogs of the states that one start reads.
+	CatalogVersion uint64 `protobuf:"varint,3,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *AppliedRecord) Reset() {
@@ -89,15 +102,23 @@ func (x *AppliedRecord) GetLeaderTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *AppliedRecord) GetCatalogVersion() uint64 {
+	if x != nil {
+		return x.CatalogVersion
+	}
+	return 0
+}
+
 var File_internal_v1_state_proto protoreflect.FileDescriptor
 
 const file_internal_v1_state_proto_rawDesc = "" +
 	"\n" +
-	"\x17internal/v1/state.proto\x12\vinternal.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"^\n" +
+	"\x17internal/v1/state.proto\x12\vinternal.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x87\x01\n" +
 	"\rAppliedRecord\x12\x10\n" +
 	"\x03lsn\x18\x01 \x01(\x04R\x03lsn\x12;\n" +
 	"\vleader_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"leaderTimeB\x9c\x01\n" +
+	"leaderTime\x12'\n" +
+	"\x0fcatalog_version\x18\x03 \x01(\x04R\x0ecatalogVersionB\x9c\x01\n" +
 	"\x0fcom.internal.v1B\n" +
 	"StateProtoP\x01Z0github.com/osmiadb/osmia/internal/gen/internalv1\xa2\x02\x03IXX\xaa\x02\vInternal.V1\xca\x02\vInternal\\V1\xe2\x02\x17Internal\\V1\\GPBMetadata\xea\x02\fInternal::V1b\x06proto3"
 

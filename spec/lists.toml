@@ -622,6 +622,11 @@ milestone = 3
 
 [[item]]
 kind = 'metric'
+name = 'osmia_catalog_versions'
+milestone = 5
+
+[[item]]
+kind = 'metric'
 name = 'osmia_jobs_active'
 milestone = 22
 
