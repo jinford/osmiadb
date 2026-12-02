@@ -7,9 +7,12 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 )
 
-// A SELECT that sorts holds each row for which WHERE holds, and the account
-// of the statement counts the key and the value of each of those rows as the
-// table stores them. A SELECT in the order of the primary key holds no row.
+// A statement holds each row for which WHERE holds, and the account of the
+// statement counts the key and the value of each of those rows as the table
+// stores them: a SELECT that sorts, a SELECT in the order of the primary key
+// whose result Execute collects, and a DELETE count each row once. An UPDATE
+// counts the row before and the row after; SET s = s keeps the size of the
+// row, so it counts each row twice. A SELECT without FROM counts no byte.
 // The account of the transaction counts the content of its record of the
 // reads after each statement.
 func TestTheAccountOfAStatementCountsTheRowsThatItHolds(t *testing.T) {
@@ -36,7 +39,11 @@ func TestTheAccountOfAStatementCountsTheRowsThatItHolds(t *testing.T) {
 		want int64
 	}{
 		{"SELECT * FROM t WHERE id <= 25 ORDER BY s", held},
-		{"SELECT * FROM t WHERE id <= 25 ORDER BY id", 0},
+		{"SELECT * FROM t WHERE id <= 25 ORDER BY id", held},
+		{"SELECT id FROM t WHERE id <= 25 LIMIT 100", held},
+		{"SELECT 1", 0},
+		{"UPDATE t SET s = s WHERE id <= 25", 2 * held},
+		{"DELETE FROM t WHERE id <= 25", held},
 	} {
 		parsed, err := parse(c.sql, 0, exec.EntryTransaction)
 		if err != nil {

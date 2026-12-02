@@ -97,9 +97,11 @@ func TestARowOverTheSizeLimitFails(t *testing.T) {
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "row"}}
 			cl.fails(t, want, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(over)))
 			cl.fails(t, want, sqlStep("DELETE FROM blobs WHERE id = 2"), sqlStep("UPDATE blobs SET body = ? WHERE id = 1", stringValue(over)))
-			r := cl.batch(t, sqlStep("SELECT id FROM blobs"))[0]
-			if r.GetCount() != 2 {
-				t.Errorf("SELECT after the failed batches has the count %d, want 2", r.GetCount())
+			// The two rows are larger than the working memory of a statement
+			// together, so Query reads them.
+			got, res := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT id FROM blobs"})
+			if got.code != 0 || len(res.GetRows()) != 2 {
+				t.Errorf("Query of SELECT id FROM blobs after the failed batches = %v with %d rows, want 2 rows", got, len(res.GetRows()))
 			}
 			t.Logf("covers limit/over 行（全部の列の合計）")
 			t.Logf("covers metadata_value limit=row")
@@ -110,8 +112,8 @@ func TestARowOverTheSizeLimitFails(t *testing.T) {
 // ORDER BY that is not the order of the primary key holds the rows to sort
 // them. Rows of exactly 64 MiB in all sort. One row more fails with
 // SIZE_LIMIT_EXCEEDED and limit=statement_memory, in a batch and in a Query.
-// A statement that reads the rows in the order of the key, or holds fewer
-// rows, still runs.
+// A Query that reads the rows in the order of the key holds no row, and a
+// statement that holds fewer rows still runs.
 func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 	parallel(t)
 	// The combinations share the bodies, which are large.
@@ -142,11 +144,81 @@ func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 			cl.fails(t, want, sqlStep(sorted))
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: sorted})
 			checkFailure(t, "Query of "+sorted, got, want)
+			const inOrder = "SELECT id FROM blobs ORDER BY id"
+			got, res := cl.query(t, &osmiav1.QueryRequest{Sql: inOrder})
+			if got.code != 0 {
+				t.Fatalf("Query of %s = %v, want the rows", inOrder, got)
+			}
 			three := []*osmiav1.Row{values(int64Value(1)), values(int64Value(2)), values(int64Value(3))}
-			cl.checkBoth(t, "SELECT id FROM blobs ORDER BY id", nil, idColumn, three, true)
+			checkRowSet(t, "Query of "+inOrder, res.GetColumns(), res.GetRows(), idColumn, three, true)
 			cl.checkBoth(t, "SELECT id FROM blobs WHERE id >= 2 ORDER BY body DESC", nil, idColumn, []*osmiav1.Row{values(int64Value(3)), values(int64Value(2))}, true)
 			t.Logf("covers limit/over 1 つの文の作業メモリ")
 			t.Logf("covers metadata_value limit=statement_memory")
+		},
+	})
+}
+
+// A SELECT whose rows ExecuteTx returns, a DELETE, and an UPDATE hold their
+// rows until they end, and the working memory of the statement counts them.
+// Each statement runs with exactly 64 MiB of rows, and fails with one byte
+// more with SIZE_LIMIT_EXCEEDED and limit=statement_memory. The failed batch
+// writes nothing. The SELECT counts each row as the table stores it, also
+// when it returns only the column id, and Query does not count the rows
+// that it streams. The UPDATE counts the row before and the row after.
+func TestTheRowsThatAStatementCollectsCountInTheWorkingMemory(t *testing.T) {
+	parallel(t)
+	// The combinations share the bodies, which are large.
+	tbl := blobsTable(t)
+	first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
+	k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1 := len(k1) + len(v1)
+	// The rows 1 and 2 have 64 MiB together, and the rows 1 and 3 one byte
+	// more.
+	second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-s1, true)
+	third := blobBody(t, tbl, 3, "c", statementMemoryMaxBytes-s1+1, true)
+	// An UPDATE of the row 1 to the body at holds 64 MiB: the row before
+	// and the row after. The body over makes the row after one byte larger.
+	at := blobBody(t, tbl, 1, "u", statementMemoryMaxBytes-s1-len(k1), false)
+	over := blobBody(t, tbl, 1, "v", statementMemoryMaxBytes-s1-len(k1)+1, false)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory},
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createBlobs))
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(second)))
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(third)))
+			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
+			idColumn := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
+
+			const selectOver = "SELECT id FROM blobs WHERE id <> 2"
+			cl.fails(t, want, sqlStep(selectOver))
+			got, res := cl.query(t, &osmiav1.QueryRequest{Sql: selectOver})
+			if got.code != 0 {
+				t.Fatalf("Query of %s = %v, want the rows", selectOver, got)
+			}
+			checkRowSet(t, "Query of "+selectOver, res.GetColumns(), res.GetRows(), idColumn, []*osmiav1.Row{values(int64Value(1)), values(int64Value(3))}, true)
+			r := cl.batch(t, sqlStep("SELECT id FROM blobs WHERE id <> 3"))[0]
+			checkResult(t, "ExecuteTx of SELECT id FROM blobs WHERE id <> 3", r, idColumn, []*osmiav1.Row{values(int64Value(1)), values(int64Value(2))}, true)
+
+			cl.fails(t, want, sqlStep("DELETE FROM blobs WHERE id <> 2"))
+			if r := cl.batch(t, sqlStep("DELETE FROM blobs WHERE id <> 3"))[0]; r.GetCount() != 2 {
+				t.Errorf("DELETE of the rows 1 and 2 has the count %d, want 2", r.GetCount())
+			}
+
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
+			cl.fails(t, want, sqlStep("UPDATE blobs SET body = ? WHERE id = 1", stringValue(over)))
+			if r := cl.batch(t, sqlStep("UPDATE blobs SET body = ? WHERE id = 1", stringValue(at)))[0]; r.GetCount() != 1 {
+				t.Errorf("UPDATE of the row 1 has the count %d, want 1", r.GetCount())
+			}
+			cl.checkBoth(t, "SELECT id FROM blobs WHERE body = ?", []*osmiav1.Value{stringValue(at)}, idColumn, []*osmiav1.Row{values(int64Value(1))}, true)
+			t.Logf("covers limit/at 1 つの文の作業メモリ")
+			t.Logf("covers limit/over 1 つの文の作業メモリ")
 		},
 	})
 }
