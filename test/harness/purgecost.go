@@ -246,7 +246,8 @@ func (m *purgeCostRun) waitMerged() error {
 		if err := m.ctx.Err(); err != nil {
 			return fmt.Errorf("wait for the merge of level 0: %w", err)
 		}
-		time.Sleep(time.Millisecond)
+		t := clock.NewTimer(clock.Real{}, time.Millisecond)
+		<-t.C()
 	}
 }
 
@@ -336,7 +337,7 @@ func (m *purgeCostRun) time(n int, query func(i int) (string, []types.Value, int
 	if err != nil {
 		return 0, err
 	}
-	start := time.Now()
+	start := clock.Real{}.Now()
 	for i := range n {
 		sql, params, want := query(i)
 		var rows countRows
@@ -347,5 +348,5 @@ func (m *purgeCostRun) time(n int, query func(i int) (string, []types.Value, int
 			return 0, fmt.Errorf("%s in the tenant %s returned %d rows, want %d", sql, measuredTenant, rows.n, want)
 		}
 	}
-	return time.Since(start) / time.Duration(n), nil
+	return clock.Real{}.Now().Sub(start) / time.Duration(n), nil
 }
