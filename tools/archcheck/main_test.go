@@ -78,9 +78,9 @@ func TestTheDesignDocumentHasTheTable(t *testing.T) {
 	want := []string{
 		"internal/loglayer of the Journal imports internal/statemachine of the Storage; a package does not use a package of another responsibility",
 		"internal/loglayer/wal of the Journal imports internal/storage/kv of the Storage; a package does not use a package of another responsibility",
-		"internal/statemachine in layer 5 imports internal/loglayer in layer 4; a package uses only the layers with a larger number",
+		"internal/statemachine in layer 6 imports internal/loglayer in layer 5; a package uses only the layers with a larger number",
 		"internal/statemachine of the Storage imports internal/loglayer of the Journal; a package does not use a package of another responsibility",
-		"internal/storage/kv in layer 6 imports internal/loglayer/wal in layer 4; a package uses only the layers with a larger number",
+		"internal/storage/kv in layer 7 imports internal/loglayer/wal in layer 5; a package uses only the layers with a larger number",
 		"internal/storage/kv of the Storage imports internal/loglayer/wal of the Journal; a package does not use a package of another responsibility",
 	}
 	if got := check(layers, pkgs); !slices.Equal(got, want) {

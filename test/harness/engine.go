@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"regexp"
@@ -182,4 +183,32 @@ func engineFailure(err error) (_ Violation, ok bool) {
 		return Violation{}, false
 	}
 	return Violation{Check: CheckNameEngine, Invariant: m[1], Message: fmt.Sprintf("the storage engine of the harness found a violation of %s while it read a state of the run: %v", m[1], err)}, true
+}
+
+// jsonTableState is a TableState as JSON holds it: its tables in
+// hexadecimal, as in a Model.
+type jsonTableState struct {
+	LSN     logentry.LSN                   `json:"lsn"`
+	Tables  map[string]string              `json:"tables"`
+	Streams map[logentry.StreamID][]string `json:"streams,omitempty"`
+}
+
+// MarshalJSON writes s with the keys and the values of its tables in
+// hexadecimal.
+func (s TableState) MarshalJSON() ([]byte, error) {
+	return json.Marshal(jsonTableState{LSN: s.LSN, Tables: hexTables(s.Tables), Streams: s.Streams})
+}
+
+// UnmarshalJSON reads a TableState that MarshalJSON wrote.
+func (s *TableState) UnmarshalJSON(b []byte) error {
+	var j jsonTableState
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	tables, err := unhexTables(j.Tables)
+	if err != nil {
+		return err
+	}
+	s.LSN, s.Tables, s.Streams = j.LSN, tables, j.Streams
+	return nil
 }

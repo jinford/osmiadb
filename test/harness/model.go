@@ -2,6 +2,8 @@ package harness
 
 import (
 	bin "encoding/binary"
+	"encoding/hex"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
@@ -176,4 +178,64 @@ func CheckModel(commits []Commit, state State, layers Model) []Violation {
 		}
 	}
 	return vs
+}
+
+// hexTables returns tables with each key and each value in hexadecimal. A
+// key or a value of the Table / State layer can hold bytes that are not
+// UTF-8, such as the end of a stream, and a JSON string holds only UTF-8.
+func hexTables(tables map[string]string) map[string]string {
+	if tables == nil {
+		return nil
+	}
+	out := make(map[string]string, len(tables))
+	for k, v := range tables {
+		out[hex.EncodeToString([]byte(k))] = hex.EncodeToString([]byte(v))
+	}
+	return out
+}
+
+// unhexTables returns the tables that hexTables wrote as hex.
+func unhexTables(hexed map[string]string) (map[string]string, error) {
+	if hexed == nil {
+		return nil, nil
+	}
+	out := make(map[string]string, len(hexed))
+	for k, v := range hexed {
+		key, err := hex.DecodeString(k)
+		if err != nil {
+			return nil, fmt.Errorf("a key of the tables is not hexadecimal: %w", err)
+		}
+		value, err := hex.DecodeString(v)
+		if err != nil {
+			return nil, fmt.Errorf("a value of the tables is not hexadecimal: %w", err)
+		}
+		out[string(key)] = string(value)
+	}
+	return out, nil
+}
+
+// jsonModel is a Model as JSON holds it: its tables in hexadecimal.
+type jsonModel struct {
+	Tables  map[string]string              `json:"tables"`
+	Streams map[logentry.StreamID][]string `json:"streams"`
+}
+
+// MarshalJSON writes m with the keys and the values of its tables in
+// hexadecimal.
+func (m Model) MarshalJSON() ([]byte, error) {
+	return json.Marshal(jsonModel{Tables: hexTables(m.Tables), Streams: m.Streams})
+}
+
+// UnmarshalJSON reads a Model that MarshalJSON wrote.
+func (m *Model) UnmarshalJSON(b []byte) error {
+	var j jsonModel
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	tables, err := unhexTables(j.Tables)
+	if err != nil {
+		return err
+	}
+	m.Tables, m.Streams = tables, j.Streams
+	return nil
 }

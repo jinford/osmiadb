@@ -138,8 +138,8 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
 | `token` | `0f` | token ID | The definition of the token: its name, its role, its expiry, and the hash of its value | One token that the DB issued |
 | `issuer` | `10` | unspecified parts | The settings of the token issuer | One token issuer |
 | `token_hash` | `11` | hash of the value of a token | The token ID | The token that has the hash. Authentication uses it to find the token of the value that a request sends |
-| `stream_end` | `14` | stream ID | The number of events of the Stream: the position after its last event | The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it |
 | `cluster_state` | `13` | None | The disk format that the cluster writes, and how far the data migrations have gone | The result of finalize that all the nodes share. The instance has one key of this kind |
+| `stream_end` | `14` | stream ID | The number of events of the Stream: the position after its last event | The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it |
 <!-- defgen end: defs/keys.txtpb -->
 
 * KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。
