@@ -310,6 +310,14 @@ func dumpTo(b *strings.Builder, n any) {
 			items = append(items, "cascade")
 		}
 		list("drop-table", items...)
+	case *TruncateTable:
+		items := []any{n.Table}
+		if n.Tenant != nil {
+			items = append(items, "(for-tenant "+dump(n.Tenant)+")")
+		}
+		list("truncate-table", items...)
+	case *PurgeTenant:
+		list("purge-tenant", n.Tenant)
 	case *Explain:
 		list("explain", n.Statement)
 	case *Unparsed:

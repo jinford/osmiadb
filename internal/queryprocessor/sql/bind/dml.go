@@ -134,3 +134,16 @@ func (b *binder) bindDelete(s *syntax.Delete) (Statement, error) {
 	}
 	return out, nil
 }
+
+// bindTruncateTable binds TRUNCATE TABLE <table>. The statement only uses
+// the definition of the table, as DELETE does.
+func (b *binder) bindTruncateTable(s *syntax.TruncateTable) (Statement, error) {
+	if s.Tenant != nil {
+		return nil, notBuilt("this server does not run TRUNCATE TABLE ... FOR TENANT")
+	}
+	t, err := b.useTable(s.Table)
+	if err != nil {
+		return nil, err
+	}
+	return &TruncateTable{Table: t}, nil
+}

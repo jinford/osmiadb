@@ -30,9 +30,10 @@ const defectNoConflictCheck = "commit_without_conflict_check"
 // The reads of the request are the reads of the statements and of the
 // checks, and the definition of each table that a statement used. The drop
 // of a table writes its definition, so a transaction that used the table
-// conflicts with the drop. The writes of the request are the keys that t
-// wrote. The ranges that t deleted are not in them: such a range is the keys
-// of a table that t dropped, and a reader of those keys used the table.
+// conflicts with the drop. The writes of the request are the ranges that t
+// deleted and the keys that t wrote. So a transaction that read a key in a
+// range that t deleted conflicts with t, as a reader of a key that t wrote
+// does.
 //
 // The mutations were built with the catalog of the snapshot, so the catalog
 // version of the request is the catalog version of the snapshot. The request

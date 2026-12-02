@@ -32,6 +32,15 @@ func DropTable(tx Txn, ns catalog.ObjectID, name string, id catalog.ObjectID) {
 	}
 }
 
+// TruncateTable removes every row of the table id, of every tenant, with the
+// index entries and the unique entries of the rows. The counters of the
+// AUTO_INCREMENT columns stay.
+func TruncateTable(tx Txn, id catalog.ObjectID) {
+	for _, span := range rowSpans(id) {
+		tx.DeleteRange(span.Start, span.End)
+	}
+}
+
 // RowSpan returns the span of the keys of the rows of the table id, of every
 // tenant.
 func RowSpan(id catalog.ObjectID) keyspace.Span { return keyspace.TableRowGroupSpan(uint64(id)) }
@@ -41,10 +50,15 @@ func RowSpan(id catalog.ObjectID) keyspace.Span { return keyspace.TableRowGroupS
 // AUTO_INCREMENT columns, in that order. They hold no key of another table,
 // and the keys of every tenant.
 func TableSpans(id catalog.ObjectID) []keyspace.Span {
+	return append(rowSpans(id), keyspace.AutoIncrementGroupSpan(uint64(id)))
+}
+
+// rowSpans returns the spans of the rows, the index entries, and the unique
+// entries of the table id, of every tenant, in that order.
+func rowSpans(id catalog.ObjectID) []keyspace.Span {
 	return []keyspace.Span{
 		keyspace.TableRowGroupSpan(uint64(id)),
 		keyspace.IndexEntryGroupSpan(uint64(id)),
 		keyspace.UniqueEntryGroupSpan(uint64(id)),
-		keyspace.AutoIncrementGroupSpan(uint64(id)),
 	}
 }

@@ -631,6 +631,21 @@ type DropTable struct {
 	Cascade  bool
 }
 
+// TruncateTable is TRUNCATE TABLE.
+type TruncateTable struct {
+	At    int
+	Table *ObjectName
+	// Tenant is the expression of FOR TENANT, or nil when the statement has
+	// no FOR TENANT.
+	Tenant Expr
+}
+
+// PurgeTenant is PURGE TENANT.
+type PurgeTenant struct {
+	At     int
+	Tenant Expr
+}
+
 // Explain is EXPLAIN <statement>.
 type Explain struct {
 	At        int
@@ -663,6 +678,12 @@ func (n *CreateTable) Pos() int { return n.At }
 // Pos returns the offset of DROP.
 func (n *DropTable) Pos() int { return n.At }
 
+// Pos returns the offset of TRUNCATE.
+func (n *TruncateTable) Pos() int { return n.At }
+
+// Pos returns the offset of PURGE.
+func (n *PurgeTenant) Pos() int { return n.At }
+
 // Pos returns the offset of EXPLAIN.
 func (n *Explain) Pos() int { return n.At }
 
@@ -692,6 +713,12 @@ func (*CreateTable) Kind() StatementKind { return KindCreateTable }
 
 // Kind returns KindDropTable.
 func (*DropTable) Kind() StatementKind { return KindDropTable }
+
+// Kind returns KindTruncateTable.
+func (*TruncateTable) Kind() StatementKind { return KindTruncateTable }
+
+// Kind returns KindPurgeTenant.
+func (*PurgeTenant) Kind() StatementKind { return KindPurgeTenant }
 
 // Kind returns KindExplain.
 func (*Explain) Kind() StatementKind { return KindExplain }

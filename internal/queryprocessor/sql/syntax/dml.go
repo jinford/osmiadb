@@ -108,6 +108,26 @@ func (p *parser) delete() *Delete {
 	return d
 }
 
+// truncateTable parses TRUNCATE TABLE <table> [FOR TENANT <expression>].
+func (p *parser) truncateTable() *TruncateTable {
+	tr := &TruncateTable{At: p.advance().pos}
+	p.advance()
+	tr.Table = p.objectName("the name of a table")
+	if p.acceptKeyword("FOR") {
+		p.expectKeyword("TENANT")
+		tr.Tenant = p.expr()
+	}
+	return tr
+}
+
+// purgeTenant parses PURGE TENANT <expression>.
+func (p *parser) purgeTenant() *PurgeTenant {
+	pt := &PurgeTenant{At: p.advance().pos}
+	p.advance()
+	pt.Tenant = p.expr()
+	return pt
+}
+
 // returning parses RETURNING <item>, ..., or returns nil when the next token
 // is not RETURNING.
 func (p *parser) returning() []*SelectItem {

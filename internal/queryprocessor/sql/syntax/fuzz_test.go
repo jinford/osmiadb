@@ -21,6 +21,8 @@ func FuzzParse(f *testing.F) {
 		"DELETE FROM dead_letters(w) WHERE t < NOW() - INTERVAL '1 day' RETURNING id;",
 		"CREATE TABLE IF NOT EXISTS t (id UUID DEFAULT uuidv7(), n INT64 AUTO_INCREMENT, c STRING AS (b->>'c') STORED, CONSTRAINT pk PRIMARY KEY (id), UNIQUE (n), CHECK (n >= 0)) TENANT BY c",
 		"DROP TABLE IF EXISTS s.t CASCADE",
+		"TRUNCATE TABLE s.t FOR TENANT ?",
+		"PURGE TENANT 'tenant_42';",
 		"EXPLAIN UPDATE t SET a = ? WHERE b = ?",
 		"CREATE TOKEN ISSUER i (a = 'b')",
 		"-- c\nSELECT /* a /* b */ c */ 'it''s', \"q\"\"n\", 1.5e-3, .5",

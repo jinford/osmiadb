@@ -170,8 +170,10 @@ func wantReasonOf(code connect.Code, reason string) func(t *testing.T, got outco
 // scanned, which is the whole table with no condition, the range that the
 // WHERE of UPDATE and DELETE scanned, the primary key that INSERT read as
 // absent, and the name that CREATE TABLE read as unused. A condition on the
-// primary key narrows the range. A write elsewhere is no conflict, and a
-// batch that only reads never conflicts. The server runs a batch that conflicts again on the state with
+// primary key narrows the range. The rows that TRUNCATE TABLE removes are a
+// write into each range that held them. A write elsewhere is no conflict,
+// and a batch that only reads never conflicts. TRUNCATE TABLE reads no
+// range: it removes the rows at its commit, also the rows that B wrote. The server runs a batch that conflicts again on the state with
 // the commit of B, so A returns the results of that run: a SELECT that
 // reads the row of B, or the error that the run meets. The metrics count
 // each conflict, each commit, and the time of each commit that wrote.
@@ -290,6 +292,32 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 					b:        sqlBatch("INSERT INTO u VALUES (4)"),
 					readOnly: true,
 					check:    wantSelect(1, 2, 3, 5),
+				},
+				{
+					name:     "a scan narrowed by the primary key, and a truncate of its table",
+					a:        sqlBatch("SELECT * FROM t WHERE id = 1", "INSERT INTO w VALUES (20, 0)"),
+					b:        sqlBatch("TRUNCATE TABLE t"),
+					conflict: true,
+					check:    wantSelect(),
+				},
+				{
+					name:  "a scan, and a truncate of another table",
+					a:     sqlBatch("SELECT * FROM u", "INSERT INTO w VALUES (21, 0)"),
+					b:     sqlBatch("TRUNCATE TABLE t"),
+					check: wantSelect(1, 2, 3, 4, 5),
+				},
+				{
+					name: "a truncate, and an insert into its table",
+					a:    sqlBatch("TRUNCATE TABLE u"),
+					b:    sqlBatch("INSERT INTO u VALUES (6)"),
+					check: func(t *testing.T, got outcome, res *osmiav1.ExecuteTxResponse) {
+						t.Helper()
+						wantCommit(t, got, res)
+						q, qres := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT * FROM u"})
+						if q.code != 0 || len(qres.GetRows()) != 0 {
+							t.Errorf("u has the rows %v after batch A, want none", qres.GetRows())
+						}
+					},
 				},
 			} {
 				got, res := heldBatch(t, cl, control, cc.a, func() {

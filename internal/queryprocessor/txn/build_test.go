@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
@@ -82,7 +83,8 @@ func del(key string) logentry.Mutation { return logentry.TableDelete{Key: []byte
 // BuildAgain builds the key and the value of each row that a transaction
 // wrote again through its table, with the definitions of the catalog of the
 // new state, and the key of each row that it removed. The writes of other
-// keys, the reads, and the marks stay, and the request gets the version of
+// keys, the ranges that it deleted, the reads, and the marks stay, and the
+// request gets the version of
 // the new catalog. A table that the transaction created has the definition
 // that the transaction wrote.
 func TestBuildAgainBuildsTheWritesOfTheRowsWithTheNewCatalog(t *testing.T) {
@@ -117,6 +119,7 @@ func TestBuildAgainBuildsTheWritesOfTheRowsWithTheNewCatalog(t *testing.T) {
 			tx.PutRow(fmt.Appendf(nil, "\x7fr1#%d", before), fmt.Appendf(nil, "columns=%d", before), shapeRows{table: c.table})
 			tx.DeleteRow(fmt.Appendf(nil, "\x7fr2#%d", before), shapeRows{table: c.table})
 			tx.Put([]byte("\x7fplain"), []byte("v"))
+			tx.DeleteRange([]byte("\x7fq"), []byte("\x7fr"))
 			req, failure, err := tx.Request()
 			if err != nil || failure != nil {
 				t.Fatalf("Request: %v, %v", failure, err)
@@ -131,19 +134,22 @@ func TestBuildAgainBuildsTheWritesOfTheRowsWithTheNewCatalog(t *testing.T) {
 				t.Fatal(err)
 			}
 			after := map[bool]int{false: 2, true: 3}[c.created]
+			deleted := logentry.TableDeleteRange{Lower: []byte("\x7fq"), Upper: []byte("\x7fr")}
 			want := []logentry.Mutation{put("\x7fplain", "v"), put(fmt.Sprintf("\x7fr1#%d", after), fmt.Sprintf("columns=%d", after)), del(fmt.Sprintf("\x7fr2#%d", after))}
 			if c.created {
 				want = slices.Insert(want, 0, put(string(catalog.DescriptorKey(8)), definition(t, 8, 3)[1]))
 			}
+			want = slices.Insert(want, 0, logentry.Mutation(deleted))
 			if !slices.EqualFunc(again.Mutations, want, sameMutation) {
 				t.Errorf("the mutations built again = %v, want %v", again.Mutations, want)
 			}
 			var keys [][]byte
-			for _, m := range want {
+			for _, m := range want[1:] {
 				keys = append(keys, mutationKey(m))
 			}
-			if !slices.EqualFunc(again.Writes, points(keys...), sameRange) {
-				t.Errorf("the writes built again = %v, want the keys of %v", again.Writes, want)
+			wantWrites := append([]commitrequest.Range{{Lower: deleted.Lower, Upper: deleted.Upper}}, points(keys...)...)
+			if !slices.EqualFunc(again.Writes, wantWrites, sameRange) {
+				t.Errorf("the writes built again = %v, want the deleted range and the keys of %v", again.Writes, want[1:])
 			}
 			if again.Catalog != 6 || !slices.EqualFunc(again.Reads, req.Reads, sameRange) || len(again.Marks) != len(req.Marks) || again.ChangesCatalog != req.ChangesCatalog {
 				t.Errorf("the request built again = %+v, want the catalog version 6 and the reads, the marks, and the change of the catalog of %+v", again, req)
@@ -196,9 +202,13 @@ func mutationKey(m logentry.Mutation) []byte {
 	panic(fmt.Sprintf("the test has no key of the mutation %T", m))
 }
 
-// sameMutation reports whether a and b are the same put or delete.
+// sameMutation reports whether a and b are the same put, delete, or delete
+// of a range.
 func sameMutation(a, b logentry.Mutation) bool {
 	switch a := a.(type) {
+	case logentry.TableDeleteRange:
+		b, ok := b.(logentry.TableDeleteRange)
+		return ok && string(a.Lower) == string(b.Lower) && string(a.Upper) == string(b.Upper)
 	case logentry.TablePut:
 		b, ok := b.(logentry.TablePut)
 		return ok && string(a.Key) == string(b.Key) && string(a.Value) == string(b.Value)

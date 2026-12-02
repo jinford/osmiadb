@@ -63,6 +63,7 @@ func TestADropFailsTheBatchesThatWroteTheTable(t *testing.T) {
 				sqlBatch("INSERT INTO notes VALUES (2, 'b')"),
 				sqlBatch("UPDATE notes SET body = 'c' WHERE id = 1"),
 				sqlBatch("SELECT * FROM tags", "DELETE FROM notes WHERE id = 1"),
+				sqlBatch("TRUNCATE TABLE notes"),
 			} {
 				got, _ := heldBatch(t, cl, control, a, func() {
 					cl.batch(t, sqlStep("DROP TABLE notes"), sqlStep(createNotes))

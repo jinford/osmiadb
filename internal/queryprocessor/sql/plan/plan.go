@@ -17,7 +17,7 @@ import (
 )
 
 // Plan is the plan of a statement: *Select, *Insert, *Update, *Delete,
-// *CreateTable, *DropTable, or *Nothing.
+// *TruncateTable, *CreateTable, *DropTable, or *Nothing.
 type Plan interface {
 	planned()
 }
@@ -66,6 +66,10 @@ type Delete struct {
 	Where *bind.Expr
 }
 
+// TruncateTable is the plan of a TRUNCATE TABLE. It reads no key and no
+// range.
+type TruncateTable struct{ bind.TruncateTable }
+
 // CreateTable is the plan of a CREATE TABLE.
 type CreateTable struct{ bind.CreateTable }
 
@@ -76,13 +80,14 @@ type DropTable struct{ bind.DropTable }
 // nothing.
 type Nothing struct{}
 
-func (*Select) planned()      {}
-func (*Insert) planned()      {}
-func (*Update) planned()      {}
-func (*Delete) planned()      {}
-func (*CreateTable) planned() {}
-func (*DropTable) planned()   {}
-func (*Nothing) planned()     {}
+func (*Select) planned()        {}
+func (*Insert) planned()        {}
+func (*Update) planned()        {}
+func (*Delete) planned()        {}
+func (*TruncateTable) planned() {}
+func (*CreateTable) planned()   {}
+func (*DropTable) planned()     {}
+func (*Nothing) planned()       {}
 
 // Build returns the plan of the bound statement s.
 func Build(s bind.Statement) Plan {
@@ -100,6 +105,8 @@ func Build(s bind.Statement) Plan {
 		return &Update{Scan: Scan{Table: s.Table, Range: chooseRange(s.Where, &s.Table)}, Where: s.Where, Targets: s.Targets, Values: s.Values}
 	case *bind.Delete:
 		return &Delete{Scan: Scan{Table: s.Table, Range: chooseRange(s.Where, &s.Table)}, Where: s.Where}
+	case *bind.TruncateTable:
+		return &TruncateTable{*s}
 	case *bind.CreateTable:
 		return &CreateTable{*s}
 	case *bind.DropTable:

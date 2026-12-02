@@ -42,6 +42,15 @@ func TestStatements(t *testing.T) {
 		{"DELETE FROM t WHERE a < NOW() - INTERVAL '90 days' IN BACKGROUND", "(delete t (where (< a (- (call NOW) (INTERVAL '90 days')))) in-background)"},
 		{"DELETE FROM dead_letters(w) WHERE type = 'x' RETURNING id", "(delete (dead-letters w) (where (= type 'x')) (returning [id]))"},
 
+		// TRUNCATE TABLE.
+		{"TRUNCATE TABLE t", "(truncate-table t)"},
+		{"truncate table s.t for tenant ?;", "(truncate-table s.t (for-tenant ?0))"},
+		{"TRUNCATE TABLE invoices FOR TENANT 'tenant_42'", "(truncate-table invoices (for-tenant 'tenant_42'))"},
+
+		// PURGE TENANT.
+		{"PURGE TENANT 'tenant_42'", "(purge-tenant 'tenant_42')"},
+		{"purge tenant ?;", "(purge-tenant ?0)"},
+
 		// CREATE TABLE.
 		{"CREATE TABLE t (id INT64, PRIMARY KEY (id))", "(create-table t (column id INT64) (primary-key (id)))"},
 		{"CREATE TABLE IF NOT EXISTS s.t (a STRING, b BOOL, PRIMARY KEY (a, b))", "(create-table if-not-exists s.t (column a STRING) (column b BOOL) (primary-key (a b)))"},
@@ -154,6 +163,13 @@ func TestStatementErrors(t *testing.T) {
 		{"CREATE TABLE t (a INT64) TENANT a", 32, "expected BY, found a name"},
 		{"DROP TABLE", 10, "expected the name of a table, found the end of the statement"},
 		{"DROP TABLE t RESTRICT", 13, "expected the end of the statement, found a name"},
+		{"TRUNCATE TABLE", 14, "expected the name of a table, found the end of the statement"},
+		{"TRUNCATE TABLE t FOR", 20, "expected TENANT, found the end of the statement"},
+		{"TRUNCATE TABLE t FOR TENANT", 27, "expected an expression, found the end of the statement"},
+		{"TRUNCATE TABLE t FOR NO TENANT", 21, "expected TENANT, found a name"},
+		{"TRUNCATE TABLE t CASCADE", 17, "expected the end of the statement, found a name"},
+		{"PURGE TENANT", 12, "expected an expression, found the end of the statement"},
+		{"PURGE TENANT 'a' 'b'", 17, "expected the end of the statement, found a string literal"},
 	}
 	for _, tt := range tests {
 		checkError(t, tt.sql, "SQL_SYNTAX", tt.offset, tt.message)
@@ -262,6 +278,7 @@ func TestNodePositions(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT 1", "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1", "DELETE FROM t",
 		"CREATE TABLE t (a INT64)", "DROP TABLE t", "EXPLAIN SELECT 1", "TRUNCATE TABLE t",
+		"PURGE TENANT 'a'",
 	} {
 		parsed, err := Parse(sql)
 		if err != nil {

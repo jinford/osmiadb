@@ -109,6 +109,7 @@ func TestBindReadsTheNamesThatDDLChangesFromReads(t *testing.T) {
 		{sql: "INSERT INTO t VALUES (1, 'a')", uses: true},
 		{sql: "UPDATE t SET name = 'b'", uses: true},
 		{sql: "DELETE FROM t", uses: true},
+		{sql: "TRUNCATE TABLE t", uses: true},
 		{sql: "CREATE TABLE u (id INT64, PRIMARY KEY (id))"},
 		{sql: "DROP TABLE t"},
 	} {
@@ -129,6 +130,8 @@ func TestBindReadsTheNamesThatDDLChangesFromReads(t *testing.T) {
 		case *Update:
 			tables = append(tables, s.Table)
 		case *Delete:
+			tables = append(tables, s.Table)
+		case *TruncateTable:
 			tables = append(tables, s.Table)
 		}
 		for _, tb := range tables {
@@ -156,6 +159,23 @@ func TestDDLOfANameThatIsUsedOrMissingBindsToNothingWithIf(t *testing.T) {
 		}
 		if _, nothing := s.(*Nothing); err == nil && !nothing {
 			t.Errorf("bind %q = %#v, want Nothing", sql, s)
+		}
+	}
+}
+
+// TRUNCATE TABLE of a missing table fails with OBJECT_NOT_FOUND. FOR TENANT
+// and PURGE TENANT fail with UNIMPLEMENTED, also on a missing table.
+func TestTruncateBindsOnlyWithoutATenant(t *testing.T) {
+	var n int
+	c := oneTable{t: items(t), reads: &n}
+	for sql, want := range map[string]reasons.Error{
+		"TRUNCATE TABLE u":                        reasons.ObjectNotFound,
+		"TRUNCATE TABLE t FOR TENANT 'tenant_42'": reasons.Unimplemented,
+		"TRUNCATE TABLE u FOR TENANT 'tenant_42'": reasons.Unimplemented,
+		"PURGE TENANT 'tenant_42'":                reasons.Unimplemented,
+	} {
+		if _, err := bindIn(t, sql, c, c); reasonOf(err) != want {
+			t.Errorf("bind %q: %v, want the reason %v", sql, err, want)
 		}
 	}
 }

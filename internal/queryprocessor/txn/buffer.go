@@ -94,19 +94,21 @@ func (b *buffer) keys(lower, upper []byte) []string {
 // wrote. The ranges come first, so that they do not remove the keys that the
 // transaction wrote after it deleted them.
 //
-// It also returns the point range of each key of keys, in the same order.
-// The key of a mutation and its range share one copy of the key.
+// It also returns the ranges that the transaction wrote, in the same order:
+// each range that it deleted, and the point range of each key of keys. The
+// key of a mutation and its range share one copy of the key.
 func (b *buffer) mutations(keys []string) ([]logentry.Mutation, []commitrequest.Range) {
 	mutations := make([]logentry.Mutation, 0, len(b.ranges)+len(keys))
+	written := make([]commitrequest.Range, 0, len(b.ranges)+len(keys))
 	for _, r := range b.ranges {
 		mutations = append(mutations, r)
+		written = append(written, commitrequest.Range{Lower: r.Lower, Upper: r.Upper})
 	}
-	points := make([]commitrequest.Range, len(keys))
-	for i, k := range keys {
+	for _, k := range keys {
 		buf := make([]byte, len(k)+1)
 		copy(buf, k)
 		key := buf[:len(k):len(k)]
-		points[i] = commitrequest.Range{Lower: key, Upper: buf}
+		written = append(written, commitrequest.Range{Lower: key, Upper: buf})
 		w := b.writes[k]
 		if w.deleted {
 			mutations = append(mutations, logentry.TableDelete{Key: key})
@@ -114,7 +116,7 @@ func (b *buffer) mutations(keys []string) ([]logentry.Mutation, []commitrequest.
 			mutations = append(mutations, logentry.TablePut{Key: key, Value: w.value})
 		}
 	}
-	return mutations, points
+	return mutations, written
 }
 
 // buildAgain builds the key of each write of a row again through the table

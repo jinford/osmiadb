@@ -278,8 +278,8 @@ func points(keys ...[]byte) []commitrequest.Range {
 
 // The request of a transaction reads what its statements read, what the
 // checks of its preconditions read on the snapshot, and the definition of
-// each table that it used. It writes the point of each key that it wrote,
-// and not the ranges that it deleted. It marks the counter of the object IDs
+// each table that it used. It writes each range that it deleted, and the
+// point of each key that it wrote. It marks the counter of the object IDs
 // when it took an ID, and changes the catalog when it wrote a name or a
 // definition. A precondition that does not hold makes the request one with
 // no write, with the failure of the precondition.
@@ -344,8 +344,9 @@ func TestTheRequestHoldsTheReadsTheWritesAndTheMarks(t *testing.T) {
 			if c.newObject {
 				written = [][]byte{descriptor, row}
 			}
-			if !slices.EqualFunc(req.Writes, points(written...), sameRange) {
-				t.Errorf("the request writes %v, want the points of %q", req.Writes, written)
+			wantWrites := append([]commitrequest.Range{{Lower: []byte("\x7fa"), Upper: []byte("\x7fb")}}, points(written...)...)
+			if !slices.EqualFunc(req.Writes, wantWrites, sameRange) {
+				t.Errorf("the request writes %v, want the deleted range and the points of %q", req.Writes, written)
 			}
 			if n := len(req.Mutations); n != len(written)+1 {
 				t.Errorf("the request has %d mutations, want the delete of the range and %d writes", n, len(written))
