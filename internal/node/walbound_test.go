@@ -1,0 +1,239 @@
+package node
+
+import (
+	"bytes"
+	"math/rand/v2"
+	"path"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/osmiadb/osmia/internal/clock"
+	"github.com/osmiadb/osmia/internal/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/vfs"
+)
+
+// walBound is the time from the apply of the entry that deletes data to the
+// moment after which no file of the WAL holds the bytes of that data.
+const walBound = time.Hour
+
+// The rows of the tests of the bound: droppedRows rows of the table gone,
+// each with a body of bodyBytes random letters, inserted by batches of
+// rowsPerBatch rows.
+const (
+	droppedRows  = 24
+	rowsPerBatch = 8
+	bodyBytes    = 200
+)
+
+// boundDir is the data directory of the tests of the bound.
+const boundDir = "data"
+
+// openBound opens a node on fsys in boundDir, with the clock of the operating
+// system, which runs on the virtual time of the bubble, and makes it lead.
+// The test closes it with closeBound.
+func openBound(t *testing.T, fsys vfs.FS) (*Node, *queryprocessor.Processor, *[]int) {
+	t.Helper()
+	h, _, codes := testHalter()
+	n, err := Open(Options{FS: fsys, Dir: boundDir, Clock: clock.Real{}, Stop: h.Stop})
+	if err != nil {
+		t.Fatalf("open the node: %v", err)
+	}
+	lead, err := n.Lead(t.Context())
+	if err != nil {
+		t.Fatalf("lead: %v", err)
+	}
+	return n, lead, codes
+}
+
+// closeBound closes the node n with no checkpoint, so that the WAL keeps what
+// the node left in it, and fails the test when the node stopped its owner.
+func closeBound(t *testing.T, n *Node, codes *[]int) {
+	t.Helper()
+	if err := n.Close(t.Context(), false); err != nil {
+		t.Errorf("close the node: %v", err)
+	}
+	if len(*codes) != 0 {
+		t.Errorf("the node stopped its owner with the exit codes %v", *codes)
+	}
+}
+
+// runBatch runs the statements as one batch on lead.
+func runBatch(t *testing.T, lead *queryprocessor.Processor, steps ...queryprocessor.Step) {
+	t.Helper()
+	if _, err := lead.ExecuteTx(t.Context(), steps, nil); err != nil {
+		t.Fatalf("run the batch %v: %v", steps, err)
+	}
+}
+
+// fillGone creates the tables kept and gone, and inserts droppedRows rows
+// into each. It returns the bodies of the rows of gone.
+func fillGone(t *testing.T, lead *queryprocessor.Processor) []string {
+	t.Helper()
+	runBatch(t, lead,
+		queryprocessor.Step{SQL: "CREATE TABLE kept (id INT64, body STRING, PRIMARY KEY (id))"},
+		queryprocessor.Step{SQL: "CREATE TABLE gone (id INT64, body STRING, PRIMARY KEY (id))"})
+	rnd := rand.New(rand.NewPCG(492, 0))
+	var bodies []string
+	for b := range droppedRows / rowsPerBatch {
+		var steps []queryprocessor.Step
+		for i := range rowsPerBatch {
+			id := types.Int64Value(int64(b*rowsPerBatch + i))
+			kept, gone := letters(rnd, bodyBytes), letters(rnd, bodyBytes)
+			bodies = append(bodies, gone)
+			steps = append(steps,
+				queryprocessor.Step{SQL: "INSERT INTO kept VALUES (?, ?)", Params: []types.Value{id, types.StringValue(kept)}},
+				queryprocessor.Step{SQL: "INSERT INTO gone VALUES (?, ?)", Params: []types.Value{id, types.StringValue(gone)}})
+		}
+		runBatch(t, lead, steps...)
+	}
+	return bodies
+}
+
+// letters returns n random lowercase letters.
+func letters(rnd *rand.Rand, n int) string {
+	var b strings.Builder
+	for range n {
+		b.WriteByte(byte('a' + rnd.IntN(26)))
+	}
+	return b.String()
+}
+
+// walHolding returns the names of the files of the WAL of the data
+// directory on fsys that hold one of bodies.
+func walHolding(t *testing.T, fsys vfs.FS, bodies []string) []string {
+	t.Helper()
+	dir := path.Join(boundDir, WALDir)
+	names, err := fsys.List(dir)
+	if err != nil {
+		t.Fatalf("list the WAL directory: %v", err)
+	}
+	var out []string
+	for _, name := range names {
+		data, err := vfs.ReadFile(fsys, path.Join(dir, name))
+		if err != nil {
+			t.Fatalf("read the WAL file %s: %v", name, err)
+		}
+		for _, body := range bodies {
+			if bytes.Contains(data, []byte(body)) {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// A node drops a table and then gets no other entry, so the amount of
+// entries after the last checkpoint stays far under the amount of a
+// checkpoint. Once the bound of the WAL has passed since the apply of the
+// drop, no file of the WAL holds the bytes of a row of the dropped table.
+func TestNoFileOfTheWALHoldsTheRowsOfADroppedTableAfterTheBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fsys := vfs.NewMem()
+		n, lead, codes := openBound(t, fsys)
+		bodies := fillGone(t, lead)
+		// ExecuteTx returns after the apply of the drop.
+		runBatch(t, lead, queryprocessor.Step{SQL: "DROP TABLE gone"})
+		if got := walHolding(t, fsys, bodies); len(got) == 0 {
+			t.Fatal("right after the drop, no file of the WAL holds the bytes of a row of the dropped table, so the check reads nothing")
+		}
+		time.Sleep(walBound)
+		synctest.Wait()
+		if got := walHolding(t, fsys, bodies); len(got) > 0 {
+			t.Errorf("%s after the apply of the drop, the files %v of the WAL hold the bytes of rows of the dropped table", walBound, got)
+		}
+		if t.Failed() {
+			t.Logf("the WAL holds the files %v", walNames(t, fsys))
+		}
+		closeBound(t, n, codes)
+	})
+}
+
+// walNames returns the names of the files of the WAL of the data directory
+// on fsys.
+func walNames(t *testing.T, fsys vfs.FS) []string {
+	t.Helper()
+	names, err := fsys.List(path.Join(boundDir, WALDir))
+	if err != nil {
+		t.Fatalf("list the WAL directory: %v", err)
+	}
+	return names
+}
+
+// appendWaiting appends an entry of one put to the Journal of n, and waits
+// for its commit. The caller holds applyMu, so the entry waits for its apply.
+func appendWaiting(t *testing.T, n *Node, key string) logentry.LSN {
+	t.Helper()
+	data, err := logentry.EncodeEntry(logentry.Entry{
+		LeaderTime: time.Now(),
+		Mutations:  []logentry.Mutation{logentry.TablePut{Key: []byte(key), Value: []byte("v")}},
+	})
+	if err != nil {
+		t.Fatalf("encode the entry: %v", err)
+	}
+	lsn, err := n.journal.Append(t.Context(), data)
+	if err != nil {
+		t.Fatalf("append the entry: %v", err)
+	}
+	if err := n.journal.WaitCommitted(t.Context(), lsn); err != nil {
+		t.Fatalf("wait for the commit of LSN %d: %v", lsn, err)
+	}
+	return lsn
+}
+
+// checkpointWith makes a checkpoint of n, as at its time, while an entry
+// that the Journal committed waits for its apply. It holds applyMu, as the
+// goroutine of the time does, so Run applies the entry after the checkpoint.
+// It returns the LSN of the entry.
+func checkpointWith(t *testing.T, n *Node, key string) logentry.LSN {
+	t.Helper()
+	n.applyMu.Lock()
+	defer n.applyMu.Unlock()
+	lsn := appendWaiting(t, n, key)
+	if err := n.checkpoint(); err != nil {
+		t.Fatalf("make a checkpoint: %v", err)
+	}
+	if n.saved >= lsn {
+		t.Fatalf("the checkpoint is at LSN %d, and holds the entry at LSN %d that waits for its apply", n.saved, lsn)
+	}
+	if want := time.Now().Add(checkpointTime); !n.due.Equal(want) {
+		t.Errorf("after a checkpoint that leaves the committed entry at LSN %d, the next checkpoint is at %v, want %v: %s after this one", lsn, n.due, want, checkpointTime)
+	}
+	return lsn
+}
+
+// A checkpoint can find an entry that the Journal committed, and that the
+// State Machine did not apply yet, because a commit comes before its apply.
+// The last segment of the WAL holds that entry, and the checkpoint does not.
+// Here each checkpoint before the bound finds such an entry. Once the bound
+// of the WAL has passed since the apply of the drop, no file of the WAL holds
+// the bytes of a row of the dropped table all the same.
+func TestTheWALKeepsItsBoundWhenEachCheckpointFindsAnEntryThatWaitsForItsApply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fsys := vfs.NewMem()
+		n, lead, codes := openBound(t, fsys)
+		bodies := fillGone(t, lead)
+		runBatch(t, lead, queryprocessor.Step{SQL: "DROP TABLE gone"})
+		start := time.Now()
+		// The State Machine applied the first entry after the open at the
+		// start, so each checkpoint below comes before the time of the
+		// next checkpoint.
+		time.Sleep(checkpointTime - time.Minute)
+		checkpointWith(t, n, "first")
+		time.Sleep(checkpointTime - time.Minute)
+		checkpointWith(t, n, "second")
+		time.Sleep(walBound - time.Since(start))
+		synctest.Wait()
+		if got := walHolding(t, fsys, bodies); len(got) > 0 {
+			t.Errorf("%s after the apply of the drop, the files %v of the WAL hold the bytes of rows of the dropped table", walBound, got)
+		}
+		if t.Failed() {
+			t.Logf("the WAL holds the files %v", walNames(t, fsys))
+		}
+		closeBound(t, n, codes)
+	})
+}

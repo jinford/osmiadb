@@ -29,6 +29,17 @@
 // flushes by itself, and each of those flushes syncs the Stream Store first
 // too, so every flush leaves every store at one LSN after a crash.
 //
+// The node also makes a checkpoint checkpointTime after the State Machine
+// applied the first entry after the last checkpoint, however small the
+// amount of entries is. An entry that the Journal committed before a
+// checkpoint and that the checkpoint does not hold counts as applied at the
+// end of that checkpoint. So the checkpoints are at most checkpointTime apart
+// while entries come. The WAL Journal closes its last segment at a checkpoint
+// that holds an entry of it, so it keeps no segment for more than twice
+// checkpointTime after the apply of an entry of the segment. Twice
+// checkpointTime is one hour: the bound of the time for which deleted data
+// stays in the WAL.
+//
 // # Role
 //
 // The node of the single-node configuration has no election. It is the
@@ -41,7 +52,9 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/adjudicator"
 	"github.com/osmiadb/osmia/internal/clock"
@@ -80,6 +93,10 @@ const (
 	// test-only build.
 	smallCheckpointAmount = 4 << 10
 )
+
+// checkpointTime is the longest time from the apply of the first entry after
+// a checkpoint to the next checkpoint.
+const checkpointTime = 30 * time.Minute
 
 // Options are the settings of a node.
 type Options struct {
@@ -131,18 +148,27 @@ type Node struct {
 	// nil.
 	leader *queryprocessor.Processor
 	o      Options
+	// dueSet gets a value when due changes from the zero time, to wake the
+	// goroutine of the time. It holds one value at most.
+	dueSet chan struct{}
+	// timed is closed when the goroutine of the time returns.
+	timed chan struct{}
 
-	// Only Run changes the fields below, and Close reads them after Run
-	// returned.
-	//
+	// applyMu lets one goroutine at a time apply an entry to the State
+	// Machine or make a checkpoint: the goroutine of Run, the goroutine of
+	// the time, and Close. It guards the fields below. The metric of the
+	// checkpoint reads unsaved at any time.
+	applyMu sync.Mutex
 	// saved is the LSN of the last checkpoint that the Journal got: the LSN
 	// of the State Machine at Open, or of the last checkpoint that the node
 	// made.
 	saved logentry.LSN
 	// unsaved is the sum of the sizes of the entries that the State Machine
 	// applied after the last checkpoint that the node made, or after Open.
-	// The metric of the checkpoint reads it at any time.
 	unsaved atomic.Int64
+	// due is the time of the next checkpoint, or the zero time when no
+	// entry after the last checkpoint is applied or committed.
+	due time.Time
 }
 
 // Open opens the Journal and Storage of the node, and starts to pass the
@@ -187,11 +213,12 @@ func Open(o Options) (*Node, error) {
 }
 
 // start starts to pass the committed entries of l to m, and to make a
-// checkpoint after each amount of entries. When Run of l ends before Close,
-// l has stopped the owner, and failed receives the error of that stop.
+// checkpoint after each amount of entries, and at the time of the next
+// checkpoint. When Run of l ends before Close, l has stopped the owner, and
+// failed receives the error of that stop.
 func start(l loglayer.Log, m *statemachine.Machine, durable bool, o Options) *Node {
 	ctx, stopRun := context.WithCancel(context.Background())
-	n := &Node{journal: l, machine: m, durable: durable, amount: o.CheckpointAmount, stopRun: stopRun, ran: make(chan error, 1), failed: make(chan error, 1), o: o, saved: m.AppliedLSN()}
+	n := &Node{journal: l, machine: m, durable: durable, amount: o.CheckpointAmount, stopRun: stopRun, ran: make(chan error, 1), failed: make(chan error, 1), o: o, saved: m.AppliedLSN(), dueSet: make(chan struct{}, 1), timed: make(chan struct{})}
 	if o.Metrics != nil {
 		tables, _ := m.Layers()
 		o.Metrics.ObserveStorage(storageStats(tables))
@@ -204,7 +231,59 @@ func start(l loglayer.Log, m *statemachine.Machine, durable bool, o Options) *No
 		}
 		n.ran <- err
 	}()
+	go n.keepTime(ctx)
 	return n
+}
+
+// keepTime makes a checkpoint at each time of the next checkpoint, until ctx
+// ends. When a checkpoint fails, it stops the owner with the error, and
+// returns.
+func (n *Node) keepTime(ctx context.Context) {
+	defer close(n.timed)
+	for {
+		n.applyMu.Lock()
+		due := n.due
+		n.applyMu.Unlock()
+		if !n.wait(ctx, due) {
+			return
+		}
+		if err := n.checkpointIfDue(); err != nil {
+			// Stop returns the error of the stop. This goroutine has no
+			// caller that could get it.
+			_ = n.o.Stop(context.WithoutCancel(ctx), err)
+			return
+		}
+	}
+}
+
+// wait waits until the time due passes, until due changes from the zero
+// time, or until ctx ends. A zero due never passes. It reports false when ctx
+// ended.
+func (n *Node) wait(ctx context.Context, due time.Time) bool {
+	var at <-chan time.Time
+	if !due.IsZero() {
+		t := clock.NewTimer(n.o.Clock, due.Sub(n.o.Clock.Now()))
+		defer t.Stop()
+		at = t.C()
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-n.dueSet:
+	case <-at:
+	}
+	return true
+}
+
+// checkpointIfDue makes a checkpoint when the time of the next checkpoint
+// has come.
+func (n *Node) checkpointIfDue() error {
+	n.applyMu.Lock()
+	defer n.applyMu.Unlock()
+	if n.due.IsZero() || n.o.Clock.Now().Before(n.due) {
+		return nil
+	}
+	return n.checkpoint()
 }
 
 // Failed receives the error of the stop that the node made, when the
@@ -321,11 +400,15 @@ func (n *Node) Close(ctx context.Context, checkpoint bool) error {
 		}
 	}
 	n.stopRun()
-	if rerr := <-n.ran; !errors.Is(rerr, context.Canceled) {
+	rerr := <-n.ran
+	<-n.timed
+	if !errors.Is(rerr, context.Canceled) {
 		err = errors.Join(err, fmt.Errorf("pass the committed entries to the state machine: %w", rerr))
 	} else if err == nil && checkpoint && n.durable {
 		if err = n.applyCommitted(); err == nil {
+			n.applyMu.Lock()
 			err = n.checkpoint()
+			n.applyMu.Unlock()
 		}
 	}
 	if cerr := n.journal.Close(); cerr != nil {
@@ -342,42 +425,68 @@ func (n *Node) Close(ctx context.Context, checkpoint bool) error {
 // entries that the Machine applied after the last checkpoint of n, or after
 // Open, reach the amount of n, it makes a checkpoint.
 //
-// The checkpoint runs in the goroutine of Run, because the Machine is not
-// safe for concurrent use. Run passes no entry while it runs, so the commits
-// that wait for the apply of their entry wait for the checkpoint too. When
-// the checkpoint fails, Apply returns the error, and the Journal stops the
-// owner.
+// The Machine is not safe for concurrent use, so Apply holds applyMu, and a
+// checkpoint at its time waits for the apply that runs. The checkpoint after
+// an amount runs in the goroutine of Run. Run passes no entry while a
+// checkpoint runs, so the commits that wait for the apply of their entry wait
+// for the checkpoint too. When the checkpoint fails, Apply returns the error,
+// and the Journal stops the owner.
 type applier struct{ n *Node }
 
-func (a applier) AppliedLSN() logentry.LSN { return a.n.machine.AppliedLSN() }
+func (a applier) AppliedLSN() logentry.LSN {
+	a.n.applyMu.Lock()
+	defer a.n.applyMu.Unlock()
+	return a.n.machine.AppliedLSN()
+}
 
 func (a applier) Apply(lsn logentry.LSN, data []byte) error {
-	if err := a.n.machine.Apply(lsn, data); err != nil {
+	n := a.n
+	n.applyMu.Lock()
+	defer n.applyMu.Unlock()
+	if err := n.machine.Apply(lsn, data); err != nil {
 		return err
 	}
-	if a.n.unsaved.Add(int64(len(data))) < a.n.amount {
+	n.setDue()
+	if n.unsaved.Add(int64(len(data))) < n.amount {
 		return nil
 	}
-	return a.n.checkpoint()
+	return n.checkpoint()
+}
+
+// setDue sets the time of the next checkpoint to checkpointTime from now,
+// unless it is set. applyMu must be held.
+func (n *Node) setDue() {
+	if !n.due.IsZero() {
+		return
+	}
+	n.due = n.o.Clock.Now().Add(checkpointTime)
+	select {
+	case n.dueSet <- struct{}{}:
+	default:
+	}
 }
 
 // checkpoint makes a checkpoint of the State Machine, and passes its LSN to
-// the Journal. It does nothing when the State Machine applied no entry after
-// saved, because the Journal then has no entry to drop. Only the goroutine of
-// Run calls it, or Close after Run returned.
+// the Journal. It makes none when the State Machine applied no entry after
+// saved, because the Journal then has no entry to drop. Then it sets the time
+// of the next checkpoint when the Journal committed entries after the
+// checkpoint, and clears it otherwise. applyMu must be held.
 func (n *Node) checkpoint() error {
+	n.due = time.Time{}
 	lsn := n.machine.AppliedLSN()
-	if lsn <= n.saved {
-		return nil
+	if lsn > n.saved {
+		if err := n.machine.Checkpoint(); err != nil {
+			return fmt.Errorf("make a checkpoint at LSN %d: %w", lsn, err)
+		}
+		if err := n.journal.Checkpointed(lsn); err != nil {
+			return fmt.Errorf("pass the checkpoint at LSN %d to the journal: %w", lsn, err)
+		}
+		n.saved = lsn
+		n.unsaved.Store(0)
 	}
-	if err := n.machine.Checkpoint(); err != nil {
-		return fmt.Errorf("make a checkpoint at LSN %d: %w", lsn, err)
+	if n.journal.CommittedLSN() > lsn {
+		n.setDue()
 	}
-	if err := n.journal.Checkpointed(lsn); err != nil {
-		return fmt.Errorf("pass the checkpoint at LSN %d to the journal: %w", lsn, err)
-	}
-	n.saved = lsn
-	n.unsaved.Store(0)
 	return nil
 }
 

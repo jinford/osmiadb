@@ -13,8 +13,21 @@
 // part, and Open cuts that frame. Open and Run report any other data that
 // fails a check as corrupted.
 //
-// The Log keeps no copy of the state. Checkpointed removes the segments whose
-// entries are all in the checkpoint, except the last segment.
+// The Log keeps no copy of the state. Checkpointed closes the last segment
+// when the checkpoint holds an entry of it: the writer appends the next frame
+// to a new segment. Then Checkpointed removes every segment, other than the
+// last, whose entries are all in the checkpoint. So a WAL that gets no entry
+// after a checkpoint keeps none of the entries of the checkpoint, and a
+// segment leaves the WAL at the first checkpoint that holds all its entries,
+// whatever its size. The last segment can hold entries after the checkpoint,
+// because an entry commits before the State Machine applies it, and a
+// checkpoint holds only the applied entries. The checkpoint closes that
+// segment all the same, so that the next checkpoint, which holds those
+// entries, removes it. With checkpoints at most a time T apart while entries
+// come, every segment leaves the WAL at most 2T after the apply of any of its
+// entries: the first checkpoint after that apply closes the segment, and the
+// next one holds all its entries, because they were all committed before the
+// first one.
 //
 // The errors of a failed write or sync have loglayer.ErrWriteFailed in their
 // chain. The errors of committed data that the Log could not read correctly
@@ -110,6 +123,12 @@ type Log struct {
 	// pending holds the groups that Append filled and the writer did not
 	// take yet, in LSN order.
 	pending []*group
+	// closeAt is the LSN of the checkpoint at which Checkpointed waits for
+	// the writer to close the last segment, or 0. closeDone receives the
+	// result of the close. One Checkpointed runs at a time, so one close
+	// waits at most.
+	closeAt   logentry.LSN
+	closeDone chan error
 
 	// wake tells the writer that a group or Close is waiting.
 	wake chan struct{}
@@ -164,6 +183,7 @@ func Open(fsys vfs.FS, dir string, opts Options) (*Log, error) {
 		maxGroup:    opts.maxGroup,
 		changed:     make(chan struct{}),
 		wake:        make(chan struct{}, 1),
+		closeDone:   make(chan error, 1),
 		writerDone:  make(chan struct{}),
 	}
 	if l.segmentSize <= 0 {
@@ -323,11 +343,27 @@ func (l *Log) CommittedLSN() logentry.LSN {
 
 // write is the writer. It writes the groups in LSN order, each with one write
 // and one sync, until Close, or until a write fails. After Close, it writes
-// the groups that wait, and then returns.
+// the groups that wait, and then returns. It closes the last segment that a
+// checkpoint asks it to close before it writes the next group, so that the
+// group goes to the new segment.
 func (l *Log) write() {
 	defer close(l.writerDone)
 	for {
 		l.mu.Lock()
+		if at := l.closeAt; at != 0 {
+			l.closeAt = 0
+			seg := l.segments[len(l.segments)-1]
+			l.mu.Unlock()
+			err := l.closeLast(seg, at)
+			if err != nil {
+				l.fail(err)
+			}
+			l.closeDone <- err
+			if err != nil {
+				return
+			}
+			continue
+		}
 		if len(l.pending) == 0 {
 			closed := l.closed
 			l.mu.Unlock()
@@ -366,6 +402,18 @@ func (l *Log) write() {
 	}
 }
 
+// closeLast closes the last segment seg when it holds the entry at lsn or an
+// entry before it, so that the writer appends the next frame to a new
+// segment. lsn is committed, so seg then holds committed entries, and the new
+// segment starts after the last of them. Only the writer calls it.
+func (l *Log) closeLast(seg *segment, lsn logentry.LSN) error {
+	if seg.first > lsn {
+		return nil
+	}
+	_, err := l.startSegment(seg.last + 1)
+	return err
+}
+
 // sceneSegmentStarted is the scene of a new segment that the writer starts,
 // because the last segment reached the segment size.
 const sceneSegmentStarted = "wal_segment_started"
@@ -402,12 +450,17 @@ func (l *Log) writeFrame(seg *segment, frame []byte) error {
 	return nil
 }
 
-// fail stops the writer for good after the write that failed with err.
+// fail stops the writer for good after the write that failed with err. A
+// close of the last segment that waits gets err.
 func (l *Log) fail(err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.failed = err
 	l.pending = nil
+	if l.closeAt != 0 {
+		l.closeAt = 0
+		l.closeDone <- err
+	}
 	l.notify()
 }
 
@@ -639,10 +692,12 @@ func readAt(f vfs.File, p []byte, off int64) error {
 	return err
 }
 
-// Checkpointed removes the segments whose entries are all at lsn or before
-// it, except the last segment. It removes them one at a time, the oldest
-// first, and syncs the directory after each removal, so a crash leaves no
-// gap between the segments.
+// Checkpointed closes the last segment when it holds the entry at lsn or an
+// entry before it, and waits until the writer closed it. Then it removes the
+// segments whose entries are all at lsn or before it, except the last
+// segment. It removes them one at a time, the oldest first, and syncs the
+// directory after each removal, so a crash leaves no gap between the
+// segments.
 func (l *Log) Checkpointed(lsn logentry.LSN) error {
 	l.checkpointMu.Lock()
 	defer l.checkpointMu.Unlock()
@@ -658,9 +713,23 @@ func (l *Log) Checkpointed(lsn logentry.LSN) error {
 	case lsn <= l.checkpointed:
 		l.mu.Unlock()
 		return nil
+	case l.failed != nil:
+		err := l.failed
+		l.mu.Unlock()
+		return fmt.Errorf("drop the entries of the checkpoint at LSN %d: %w", lsn, err)
 	}
 	l.checkpointed = lsn
+	closing := l.segments[len(l.segments)-1].first <= lsn
+	if closing {
+		l.closeAt = lsn
+		l.wakeWriter()
+	}
 	l.mu.Unlock()
+	if closing {
+		if err := <-l.closeDone; err != nil {
+			return fmt.Errorf("close the last WAL segment at the checkpoint at LSN %d: %w", lsn, err)
+		}
+	}
 	for {
 		l.readMu.Lock()
 		l.mu.Lock()

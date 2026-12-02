@@ -145,9 +145,9 @@ func TestAppendRefusesATooLargeEntry(t *testing.T) {
 }
 
 // TestCheckpointedRemovesSegments checks that Checkpointed removes the
-// segments whose entries are all in the checkpoint, keeps the last segment,
-// and keeps the entries after the checkpoint, also after a restart. A Run
-// for a state before the first segment fails with corrupted data.
+// segments whose entries are all in the checkpoint, and keeps the entries
+// after the checkpoint, also after a restart. A Run for a state before the
+// first segment fails with corrupted data.
 func TestCheckpointedRemovesSegments(t *testing.T) {
 	fsys := vfs.NewMem()
 	// Each segment holds one frame.
@@ -172,11 +172,12 @@ func TestCheckpointedRemovesSegments(t *testing.T) {
 		t.Errorf("Checkpointed(2) after Checkpointed(4) = %v, want nil", err)
 	}
 
-	// A checkpoint at the last entry keeps the last segment.
+	// A checkpoint at the last entry closes the last segment, and removes
+	// it.
 	if err := l.Checkpointed(6); err != nil {
 		t.Fatalf("Checkpointed: %v", err)
 	}
-	if got, want := segments(t, fsys), []string{segmentName(6)}; !slices.Equal(got, want) {
+	if got, want := segments(t, fsys), []string{segmentName(7)}; !slices.Equal(got, want) {
 		t.Errorf("the segments after the checkpoint at LSN 6 are %v, want %v", got, want)
 	}
 	if err := l.Checkpointed(7); err == nil {
@@ -190,7 +191,59 @@ func TestCheckpointedRemovesSegments(t *testing.T) {
 	mustClose(t, l)
 	l = mustOpen(t, fsys, opts)
 	checkCollected(t, collect(t, l, 6), 6, payloads(7, 7))
-	checkCollected(t, collect(t, l, 5), 5, payloads(6, 7))
+	if _, err := tryCollect(t, l, 5); !errors.Is(err, loglayer.ErrDataCorrupted) {
+		t.Errorf("Run for a state at LSN 5 after the checkpoint at LSN 6 = %v, want an error of corrupted data", err)
+	}
+}
+
+// TestACheckpointClosesTheLastSegment checks that Checkpointed closes the last
+// segment when the checkpoint holds an entry of it, also when the segment is
+// far under the segment size. A segment whose entries are all in the
+// checkpoint leaves the WAL at once. A segment that also holds entries after
+// the checkpoint leaves at the next checkpoint that holds them, and the
+// entries after the close go to a new segment. A last segment that holds no
+// entry of the checkpoint stays open.
+func TestACheckpointClosesTheLastSegment(t *testing.T) {
+	fsys := vfs.NewMem()
+	l := mustOpen(t, fsys, Options{})
+	appendCommitted(t, l, payloads(1, 3)...)
+	if err := l.Checkpointed(3); err != nil {
+		t.Fatalf("Checkpointed(3): %v", err)
+	}
+	if got, want := segments(t, fsys), []string{segmentName(4)}; !slices.Equal(got, want) {
+		t.Errorf("the segments after the checkpoint at the last entry, LSN 3, are %v, want only the new segment %v", got, want)
+	}
+	mustClose(t, l)
+
+	l = mustOpen(t, fsys, Options{})
+	if got := l.CommittedLSN(); got != 3 {
+		t.Errorf("CommittedLSN of a WAL whose only segment has no entry and starts at LSN 4 = %d, want 3", got)
+	}
+	appendCommitted(t, l, payloads(4, 6)...)
+	// The checkpoint holds the entries 4 and 5 of the last segment, and not
+	// the entry 6.
+	if err := l.Checkpointed(5); err != nil {
+		t.Fatalf("Checkpointed(5): %v", err)
+	}
+	if got, want := segments(t, fsys), []string{segmentName(4), segmentName(7)}; !slices.Equal(got, want) {
+		t.Errorf("the segments after the checkpoint at LSN 5 of the segment of the entries 4 to 6 are %v, want %v", got, want)
+	}
+	appendCommitted(t, l, payload(7))
+	if got, want := frameCounts(t, fsys, segmentPath(7)), []int{1}; !slices.Equal(got, want) {
+		t.Errorf("the new segment holds frames of %v entries, want %v: the entry after the close", got, want)
+	}
+	if err := l.Checkpointed(6); err != nil {
+		t.Fatalf("Checkpointed(6): %v", err)
+	}
+	if got, want := segments(t, fsys), []string{segmentName(7)}; !slices.Equal(got, want) {
+		t.Errorf("the segments after the checkpoint at LSN 6, which holds no entry of the last segment, are %v, want %v", got, want)
+	}
+	checkCollected(t, collect(t, l, 6), 6, payloads(7, 7))
+	mustClose(t, l)
+
+	l = mustOpen(t, fsys, Options{})
+	checkCollected(t, collect(t, l, 6), 6, payloads(7, 7))
+	mustClose(t, l)
 }
 
 // TestOpenFinishesWhatACrashStopped checks that Open removes the segments
@@ -601,6 +654,50 @@ func TestCheckpointedWriteFailures(t *testing.T) {
 			if got, want := segments(t, mem), []string{segmentName(4)}; !slices.Equal(got, want) {
 				t.Errorf("the segments after the checkpoint at LSN 3 are %v, want %v", got, want)
 			}
+		})
+	}
+}
+
+// TestACloseAtACheckpointThatFails checks that a failed write of the new
+// segment of a checkpoint that closes the last segment comes back from
+// Checkpointed as an error of a failed write. Then the Log takes no entry, as
+// after any failed write, and a later checkpoint fails too. The next Open has
+// every committed entry.
+func TestACloseAtACheckpointThatFails(t *testing.T) {
+	cases := []struct {
+		name  string
+		op    string
+		match func(string) bool
+	}{
+		{"the creation of the new segment", opCreate, isSegment},
+		{"the sync of the new segment", opSync, isSegment},
+		{"the rename of the new segment", opRename, isSegment},
+		{"the sync of the directory after the new segment", opSyncDir, anyPath},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &faults{}
+			mem := vfs.NewMem()
+			l := mustOpen(t, &hookFS{FS: mem, hook: f.hook}, Options{})
+			appendCommitted(t, l, payloads(1, 2)...)
+			f.arm(c.op, c.match)
+			err := l.Checkpointed(1)
+			if !errors.Is(err, loglayer.ErrWriteFailed) || !errors.Is(err, errInjected) {
+				t.Fatalf("Checkpointed after the failure = %v, want an error of a failed write with the injected error", err)
+			}
+			f.disarm()
+			if lsn, err := l.Append(t.Context(), payload(3)); !errors.Is(err, loglayer.ErrWriteFailed) {
+				t.Errorf("Append after the failure = %d, %v, want an error of a failed write", lsn, err)
+			}
+			if err := l.Checkpointed(2); !errors.Is(err, loglayer.ErrWriteFailed) {
+				t.Errorf("a second Checkpointed after the failure = %v, want an error of a failed write", err)
+			}
+			if err := l.Close(); !errors.Is(err, loglayer.ErrWriteFailed) {
+				t.Errorf("Close after the failure = %v, want an error of a failed write", err)
+			}
+			l = mustOpen(t, mem, Options{})
+			checkCollected(t, collect(t, l, 0), 0, payloads(1, 2))
+			mustClose(t, l)
 		})
 	}
 }
