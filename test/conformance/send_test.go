@@ -166,7 +166,7 @@ func TestTheClientSendsATransactionInItsSendMode(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    []entryPoint{entryGRPC},
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
