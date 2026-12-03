@@ -11,14 +11,29 @@ import (
 )
 
 // Interval is an INTERVAL: a length of time in microseconds, which can be
-// negative. Every int64 is an Interval. A day is always 24 hours. Two
-// Intervals are equal with == when they have the same length.
+// negative, from -MaxIntervalMicros to MaxIntervalMicros. A day is always
+// 24 hours. Two Intervals are equal with == when they have the same length.
 type Interval struct {
 	micros int64
 }
 
-// IntervalFromMicros returns the interval of micros microseconds.
-func IntervalFromMicros(micros int64) Interval { return Interval{micros: micros} }
+// MaxIntervalMicros is the length of the longest INTERVAL, 315,576,000,000
+// seconds, in microseconds. It is the range of google.protobuf.Duration, so
+// that every INTERVAL has a Duration, also in the JSON of Protobuf. The
+// shortest INTERVAL is -MaxIntervalMicros.
+const MaxIntervalMicros = 315_576_000_000 * microsPerSecond
+
+// intervalRange names the range of INTERVAL in the messages.
+const intervalRange = "the range of INTERVAL, -315576000000 to 315576000000 seconds"
+
+// IntervalFromMicros returns the interval of micros microseconds. ok is
+// false when micros is outside the range of INTERVAL.
+func IntervalFromMicros(micros int64) (i Interval, ok bool) {
+	if micros < -MaxIntervalMicros || micros > MaxIntervalMicros {
+		return Interval{}, false
+	}
+	return Interval{micros: micros}, true
+}
 
 // Micros returns the length in microseconds.
 func (i Interval) Micros() int64 { return i.micros }
@@ -39,10 +54,9 @@ func (i Interval) AppendFormat(b []byte) []byte {
 	if i.micros == 0 {
 		return append(b, "0 seconds"...)
 	}
-	// The magnitude of math.MinInt64 does not fit in an int64.
 	m := uint64(i.micros)
 	if i.micros < 0 {
-		m = -m
+		m = uint64(-i.micros)
 	}
 	first := true
 	term := func(n, micros uint64, unit string) {
@@ -105,8 +119,9 @@ var units = map[string]uint64{
 //     after its last term.
 //
 // It fails with INVALID_VALUE when s breaks the form, or a term is not a
-// whole number of microseconds. It fails with VALUE_OUT_OF_RANGE when a
-// term or the sum is outside the range of INTERVAL.
+// whole number of microseconds. It fails with VALUE_OUT_OF_RANGE when the
+// sum is outside the range of INTERVAL. A term outside the range counts
+// only through the sum, so 4000000 days -1000000 days is 3000000 days.
 func ParseInterval(s string) (Interval, error) {
 	if s == "" {
 		return Interval{}, dberr.New(reasons.InvalidValue, "the INTERVAL text is empty; write one or more terms such as 30 minutes")
@@ -129,10 +144,11 @@ func ParseInterval(s string) (Interval, error) {
 			return Interval{}, intervalFault(needSpace, at)
 		}
 	}
-	if hi != int64(lo)>>63 {
-		return Interval{}, dberr.New(reasons.ValueOutOfRange, "the INTERVAL text is outside the range of INTERVAL, -9223372036854775808 to 9223372036854775807 microseconds")
+	i, ok := IntervalFromMicros(int64(lo))
+	if hi != int64(lo)>>63 || !ok {
+		return Interval{}, dberr.New(reasons.ValueOutOfRange, "the INTERVAL text is outside "+intervalRange)
 	}
-	return Interval{micros: int64(lo)}, nil
+	return i, nil
 }
 
 // scanTerm reads the term at the offset at of s, and returns its length in
@@ -180,7 +196,9 @@ func scanTerm(s string, at int) (micros int64, end int, err error) {
 	case !exact:
 		return 0, 0, intervalFault(subMicro, start)
 	case !fits || m > math.MaxInt64 && (!negative || m != 1<<63):
-		return 0, 0, dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the term of the INTERVAL text at the position %d is outside the range of INTERVAL, -9223372036854775808 to 9223372036854775807 microseconds", start))
+		// The sum of the terms is an int64, which holds the range of
+		// INTERVAL with a wide margin.
+		return 0, 0, dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the term of the INTERVAL text at the position %d is outside "+intervalRange, start))
 	}
 	if negative {
 		return int64(-m), at, nil

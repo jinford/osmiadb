@@ -34,11 +34,12 @@ func TestFormatInterval(t *testing.T) {
 		{second + us, "1.000001 seconds"},
 		{2*day + hour + minute + second, "2 days 1 hour 1 minute 1 second"},
 		{day + 120*ms, "1 day 0.12 seconds"},
-		{math.MaxInt64, "106751991 days 4 hours 54.775807 seconds"},
-		{math.MinInt64, "-106751991 days -4 hours -54.775808 seconds"},
+		{MaxIntervalMicros, "3652500 days"},
+		{-MaxIntervalMicros, "-3652500 days"},
+		{MaxIntervalMicros - us, "3652499 days 23 hours 59 minutes 59.999999 seconds"},
 	}
 	for _, tt := range tests {
-		if got := IntervalFromMicros(tt.micros).Format(); got != tt.want {
+		if got := mustInterval(t, tt.micros).Format(); got != tt.want {
 			t.Errorf("Format(%d) = %q, want %q", tt.micros, got, tt.want)
 		}
 	}
@@ -81,9 +82,15 @@ func TestParseInterval(t *testing.T) {
 		{"1 day -24 hours", 0, ""},
 		{"-0 seconds", 0, ""},
 		{"1  day   2 hours", day + 2*hour, ""},
-		{"9223372036854775807 microseconds", math.MaxInt64, ""},
-		{"-9223372036854775808 microseconds", math.MinInt64, ""},
-		{"9223372036854775807 microseconds 1 microsecond -1 microsecond", math.MaxInt64, ""},
+		{"3652500 days", MaxIntervalMicros, ""},
+		{"-3652500 days", -MaxIntervalMicros, ""},
+		{"315576000000 seconds", MaxIntervalMicros, ""},
+		{"-315576000000000000 microseconds", -MaxIntervalMicros, ""},
+		{"3652500 days 1 microsecond -1 microsecond", MaxIntervalMicros, ""},
+		// A term outside the range counts only through the sum.
+		{"4000000 days -1000000 days", 3000000 * day, ""},
+		{"9223372036854775807 microseconds -9223372036854775807 microseconds", 0, ""},
+		{"-9223372036854775808 microseconds 9223372036854775807 microseconds", -us, ""},
 		{"0000000000000000000000000001 microsecond", us, ""},
 		// A fraction of a microsecond is not cut.
 		{"0.0000005 seconds", 0, "INVALID_VALUE"},
@@ -91,9 +98,15 @@ func TestParseInterval(t *testing.T) {
 		{"0.0005 milliseconds", 0, "INVALID_VALUE"},
 		{"0.0000005 seconds 0.0000005 seconds", 0, "INVALID_VALUE"},
 		// The range.
+		{"3652500 days 1 microsecond", 0, "VALUE_OUT_OF_RANGE"},
+		{"-3652500 days -1 microsecond", 0, "VALUE_OUT_OF_RANGE"},
+		{"315576000000.000001 seconds", 0, "VALUE_OUT_OF_RANGE"},
+		{"3652501 days", 0, "VALUE_OUT_OF_RANGE"},
+		{"9223372036854775807 microseconds", 0, "VALUE_OUT_OF_RANGE"},
+		{"-9223372036854775808 microseconds", 0, "VALUE_OUT_OF_RANGE"},
 		{"9223372036854775808 microseconds", 0, "VALUE_OUT_OF_RANGE"},
-		{"9223372036854775807 microseconds 1 microsecond", 0, "VALUE_OUT_OF_RANGE"},
-		{"-9223372036854775808 microseconds -1 microsecond", 0, "VALUE_OUT_OF_RANGE"},
+		{"9223372036854775807 microseconds 9223372036854775807 microseconds", 0, "VALUE_OUT_OF_RANGE"},
+		{"-9223372036854775808 microseconds -9223372036854775808 microseconds", 0, "VALUE_OUT_OF_RANGE"},
 		{"106751992 days", 0, "VALUE_OUT_OF_RANGE"},
 		{"99999999999999999999 microseconds", 0, "VALUE_OUT_OF_RANGE"},
 		{"1e3 seconds", 0, "INVALID_VALUE"},
@@ -132,16 +145,49 @@ func TestParseInterval(t *testing.T) {
 	}
 }
 
+// IntervalFromMicros takes the lengths from -MaxIntervalMicros to
+// MaxIntervalMicros, and refuses the others.
+func TestIntervalFromMicrosTakesItsRange(t *testing.T) {
+	for _, tt := range []struct {
+		micros int64
+		ok     bool
+	}{
+		{-MaxIntervalMicros, true},
+		{MaxIntervalMicros, true},
+		{0, true},
+		{-MaxIntervalMicros - 1, false},
+		{MaxIntervalMicros + 1, false},
+		{math.MinInt64, false},
+		{math.MaxInt64, false},
+	} {
+		i, ok := IntervalFromMicros(tt.micros)
+		if ok != tt.ok || ok && i.Micros() != tt.micros {
+			t.Errorf("IntervalFromMicros(%d) = %d, %v, want ok %v", tt.micros, i.Micros(), ok, tt.ok)
+		}
+	}
+}
+
+// mustInterval returns the interval of micros microseconds, which is in the
+// range of INTERVAL.
+func mustInterval(t *testing.T, micros int64) Interval {
+	t.Helper()
+	i, ok := IntervalFromMicros(micros)
+	if !ok {
+		t.Fatalf("IntervalFromMicros(%d) is outside the range", micros)
+	}
+	return i
+}
+
 // TestFormatThenParseInterval checks that the text of an interval names the
 // interval, for random intervals and the ends of the range.
 func TestFormatThenParseInterval(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
-	values := []int64{math.MinInt64, math.MinInt64 + 1, math.MaxInt64, math.MaxInt64 - 1, -1, 0, 1, day, -day}
+	values := []int64{-MaxIntervalMicros, -MaxIntervalMicros + 1, MaxIntervalMicros, MaxIntervalMicros - 1, -1, 0, 1, day, -day}
 	for range 5000 {
-		values = append(values, int64(r.Uint64()), r.Int64N(2*day)-day, r.Int64N(2*second)-second)
+		values = append(values, r.Int64N(2*MaxIntervalMicros+1)-MaxIntervalMicros, r.Int64N(2*day)-day, r.Int64N(2*second)-second)
 	}
 	for _, v := range values {
-		text := IntervalFromMicros(v).Format()
+		text := mustInterval(t, v).Format()
 		if got, err := ParseInterval(text); err != nil || got.Micros() != v {
 			t.Errorf("ParseInterval(%q) = %d, %v, want %d", text, got.Micros(), err, v)
 		}
