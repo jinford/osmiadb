@@ -429,7 +429,6 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し |
 | --- | --- | --- | --- |
 | `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |
-| `NOT_LEADER` | `UNAVAILABLE` | A follower got the request. The `metadata` has the address of the leader | Retries automatically |
 | `LEADER_UNAVAILABLE` | `UNAVAILABLE` | The server is starting or stopping, or there is no leader | Retries automatically |
 | `ISSUER_KEYS_UNAVAILABLE` | `UNAVAILABLE` | A JWT came from an issuer whose public keys (JWKS) the server has never fetched. A new token does not help | Retries automatically |
 | `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | It is not known whether the transaction was committed | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
@@ -506,7 +505,6 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
-| `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
 | `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `computed_value`, `definition`, `catalog`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
@@ -525,22 +523,14 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 
 ## マルチシャード対応の拡張
 
-Tenant-Sharded Multi-Raft（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）の実装 Milestone で、`proto/osmia/v1/database_service.proto` と `defs/reasons.txtpb` に次の項目を追加する。
+Tenant-Sharded Multi-Raft（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）の実装 Milestone で、次のメタデータヘッダを追加する。
 
-### 追加 RPC とメタデータヘッダ
+### 追加メタデータヘッダ
 
 | 項目 | 種別 | 内容 |
 | --- | --- | --- |
-| `GetShardMap` | Unary RPC | 最新の `ShardMap`（`epoch`、仮想バケット割当、ピン留めテナント表、各シャードのリーダー・レプリカアドレス一覧）を返す |
-| `x-osmia-shard-epoch` | リクエストヘッダ | クライアントが参照している `ShardMap` の `epoch`。サーバーの最新と食い違い、そのノードが担当シャードでない場合は `SHARD_MOVED` を返す |
 | `x-osmia-catalog-version` | 応答ヘッダ | DDL トランザクションが確定させた `catalog_version` |
 | `x-osmia-min-catalog-version` | リクエストヘッダ | Data Shard に対してこの版以上のカタログで実行することを要求する（DDL 直後の別トランザクションでの `INSERT` 等を線形化可能にする） |
-
-### 追加エラー `reason`
-
-| `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し | `metadata` |
-| --- | --- | --- | --- | --- |
-| `SHARD_MOVED` | `UNAVAILABLE` | 対象テナントのシャードが移動または分割され、このノードが担当でなくなった | `GetShardMap` を取り直して自動でやり直す | `shardEpoch`, `leaderAddress` |
 
 ## Append-Only 一括追記の拡張
 

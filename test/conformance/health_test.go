@@ -8,9 +8,8 @@ import (
 )
 
 // While the server starts, its port is open. /healthz and /metrics answer
-// 200, /readyz and /leaderz answer 503, and each RPC fails with
-// LEADER_UNAVAILABLE. After
-// the start, /readyz and /leaderz answer 200.
+// 200, /readyz answers 503, and each RPC fails with LEADER_UNAVAILABLE.
+// After the start, /readyz answers 200.
 //
 // The test-only build stalls the start before the server opens its data, as
 // a long replay of the WAL would. The server writes the line of
@@ -31,7 +30,7 @@ func TestHealthWhileTheServerStarts(t *testing.T) {
 	}
 
 	starting := &osmiaServer{addr: defaultAddress}
-	for path, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusServiceUnavailable, "/leaderz": http.StatusServiceUnavailable} {
+	for path, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusServiceUnavailable} {
 		if got := endpointsGet(t, starting, path).status; got != want {
 			t.Errorf("GET %s while the server starts = %d, want %d", path, got, want)
 		}
@@ -48,7 +47,7 @@ func TestHealthWhileTheServerStarts(t *testing.T) {
 
 	control(`{"op":"fault","kind":"disk","name":"startup_stall","on":false}`)
 	s := awaitServer(t, p)
-	for _, path := range []string{"/healthz", "/readyz", "/leaderz"} {
+	for _, path := range []string{"/healthz", "/readyz"} {
 		if got := endpointsGet(t, s, path).status; got != http.StatusOK {
 			t.Errorf("GET %s after the start = %d, want 200", path, got)
 		}
