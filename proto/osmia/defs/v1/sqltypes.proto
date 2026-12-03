@@ -44,8 +44,8 @@ message SqlType {
   string value_note = 14;
 }
 
-// ArgType is the type that an argument of a function or an operand of an
-// operator takes: a type of the list of types, or a rule.
+// ArgType is the type that an argument of a function takes: a type of the
+// list of types, or a rule.
 message ArgType {
   oneof of {
     // The name of a type of the list. A type with arguments stands for every
@@ -74,7 +74,7 @@ message ResultType {
   bool nullable = 3;
 }
 
-// ArgRule is the type of an argument that words give. The first line of the
+// ArgRule is the type of an argument or an operand that words give. The first line of the
 // comment on each value is the text of the tables in the documents. The lines
 // after it say what the rule is.
 enum ArgRule {
@@ -87,32 +87,28 @@ enum ArgRule {
   // every type but `JSON`, `Array(T)`, `Struct`, and `Map`
   // Every type that < orders.
   ARG_RULE_ORDER = 3;
-  // `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`
-  // The forms of the arithmetic, with the types of the operands and of the
-  // result. The forms of the times are rules of the types.
-  ARG_RULE_ARITHMETIC = 4;
   // an integer literal
   // An INT64 that the statement writes as a literal, so that its value is
   // known before the statement runs.
-  ARG_RULE_INTEGER_LITERAL = 5;
+  ARG_RULE_INTEGER_LITERAL = 4;
   // `T`
   // The type of the elements of the Array of the first argument.
-  ARG_RULE_ELEMENT = 6;
+  ARG_RULE_ELEMENT = 5;
   // `Array(T)`
   // The type of the first argument, an Array.
-  ARG_RULE_SAME_ARRAY = 7;
+  ARG_RULE_SAME_ARRAY = 6;
   // every type but a `Map` whose keys are not `STRING`
   // A type that JSON can hold.
-  ARG_RULE_JSON_VALUE = 8;
+  ARG_RULE_JSON_VALUE = 7;
   // a column, written as `<table>.<column>`
   // The name of a table and of one of its columns, and not an expression.
-  ARG_RULE_COLUMN = 9;
+  ARG_RULE_COLUMN = 8;
   // the name of a Consumer
   // The name of a Consumer, and not an expression.
-  ARG_RULE_CONSUMER = 10;
+  ARG_RULE_CONSUMER = 9;
   // the name of a Stream
   // The name of a Stream, and not an expression.
-  ARG_RULE_STREAM = 11;
+  ARG_RULE_STREAM = 10;
 }
 
 // ResultRule is the type of a result that a rule gives from the arguments.
@@ -138,4 +134,18 @@ enum ResultRule {
   // the type of the column
   // The type of the column that the argument names.
   RESULT_RULE_COLUMN = 5;
+  // `DECIMAL(38, max(s1, s2))`
+  // DECIMAL with 38 digits, and the larger scale of the two operands.
+  RESULT_RULE_DECIMAL_ADD = 6;
+  // `DECIMAL(38, min(s1 + s2, 38))`
+  // DECIMAL with 38 digits, and the sum of the scales of the two operands,
+  // or 38 when the sum is larger.
+  RESULT_RULE_DECIMAL_MULTIPLY = 7;
+  // `DECIMAL(38, max(s1, s2, 9))`
+  // DECIMAL with 38 digits, and the largest of the scales of the two
+  // operands and 9.
+  RESULT_RULE_DECIMAL_DIVIDE = 8;
+  // `TIMESTAMP`
+  // TIMESTAMP in the time zone of the type of the first operand.
+  RESULT_RULE_TIMESTAMP_OF_FIRST = 9;
 }

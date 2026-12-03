@@ -177,11 +177,13 @@
 * 桁数は、型ではなく値で判定する。小数点以下の末尾の 0 は数えない。たとえば、値が `150.000` であれば `DECIMAL(12, 2)` の列に入る。`111.0111` は入らない。
 * 四則演算の結果の型は次のとおりとする。38 桁を超えた場合はエラー（`VALUE_OUT_OF_RANGE`）とする。
 
+<!-- defgen begin: defs/operators.txtpb#decimal -->
 | 演算 | 結果の型 |
 | --- | --- |
-| `+`、`-` | `DECIMAL(38, max(s1, s2))` |
-| `*` | `DECIMAL(38, min(s1 + s2, 38))`。正確な結果が収まらない場合は、エラー（`VALUE_OUT_OF_RANGE`）とする |
-| `/` | `DECIMAL(38, max(s1, s2, 9))`。収まらない桁は四捨五入する |
+| `+`, `-` | `DECIMAL(38, max(s1, s2))` |
+| `*` | `DECIMAL(38, min(s1 + s2, 38))`. When the exact result does not fit, it fails with `VALUE_OUT_OF_RANGE` |
+| `/` | `DECIMAL(38, max(s1, s2, 9))`. Rounds the digits that do not fit, half away from 0 |
+<!-- defgen end: defs/operators.txtpb#decimal -->
 
 * 0 で割った場合は、エラー（`DIVISION_BY_ZERO`）とする。
 * 四捨五入は、ちょうど半分のとき、0 から遠い方へ丸める。`2.5` は `3` に、`-2.5` は `-3` になる。除算、`avg`、`round()` に共通である。
@@ -251,14 +253,16 @@
 
 #### 日時と期間の演算
 
+<!-- defgen begin: defs/operators.txtpb#time -->
 | 演算 | 結果の型 | 規則 |
 | --- | --- | --- |
-| `TIMESTAMP + INTERVAL`、`TIMESTAMP - INTERVAL` | `TIMESTAMP` | 値域を超えた場合はエラー（`VALUE_OUT_OF_RANGE`） |
-| `TIMESTAMP - TIMESTAMP` | `INTERVAL` | 2 つの瞬間の差を返す |
-| `DATE + INTERVAL`、`DATE - INTERVAL` | `DATE` | 日単位の整数倍の `INTERVAL` だけを受け付ける。日未満の端数がある場合はエラー（`INVALID_VALUE`）。値域超過はエラー（`VALUE_OUT_OF_RANGE`） |
-| `DATE - DATE` | `INT64` | 2 つの日付の差の日数を返す |
-| `INTERVAL + INTERVAL`、`INTERVAL - INTERVAL` | `INTERVAL` | 値域を超えた場合はエラー（`VALUE_OUT_OF_RANGE`） |
-| `INTERVAL * INT64`、`INTERVAL / INT64` | `INTERVAL` | 除算はマイクロ秒単位で 0 に近い方へ切り捨てる。0 除算はエラー（`DIVISION_BY_ZERO`）、値域超過はエラー（`VALUE_OUT_OF_RANGE`） |
+| `TIMESTAMP + INTERVAL`, `TIMESTAMP - INTERVAL` | `TIMESTAMP` | A result out of the range fails with `VALUE_OUT_OF_RANGE` |
+| `TIMESTAMP - TIMESTAMP` | `INTERVAL` | Returns the difference between the two instants |
+| `DATE + INTERVAL`, `DATE - INTERVAL` | `DATE` | Takes only an `INTERVAL` of a whole number of days. A part of a day fails with `INVALID_VALUE`. A result out of the range fails with `VALUE_OUT_OF_RANGE` |
+| `DATE - DATE` | `INT64` | Returns the number of days between the two dates |
+| `INTERVAL + INTERVAL`, `INTERVAL - INTERVAL` | `INTERVAL` | A result out of the range fails with `VALUE_OUT_OF_RANGE` |
+| `INTERVAL * INT64`, `INTERVAL / INT64` | `INTERVAL` | The division truncates toward 0 in microseconds. A division by 0 fails with `DIVISION_BY_ZERO`. A result out of the range fails with `VALUE_OUT_OF_RANGE` |
+<!-- defgen end: defs/operators.txtpb#time -->
 
 ### `JSON`
 

@@ -80,6 +80,7 @@ type paramDef struct {
 type signatureDef struct {
 	args   []argRef
 	result *resultRef // nil for a table function
+	method string     // the name of the method of the interface of the kind
 }
 
 // functionSchema holds the fields of the schema of the list of the
@@ -144,6 +145,9 @@ func readFunctions(root fs.FS, p string, files *protoregistry.Files) (source, er
 		}
 		seen[f.name] = true
 		l.functions = append(l.functions, f)
+	}
+	if err := l.nameMethods(); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if err := l.checkIdents(); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
@@ -363,6 +367,45 @@ func (f *functionDef) checkSignatures() error {
 	return nil
 }
 
+// nameMethods names the method of the interface of the kind of each
+// signature: the name of the function when it has one signature, and
+// otherwise the name of the function and the types of the arguments, or
+// "Star" for *. It fails when two signatures give one name.
+func (l *functionList) nameMethods() error {
+	seen := map[string]string{}
+	for _, f := range l.functions {
+		var sigs []*signatureDef
+		var forms []*formDef
+		for _, form := range f.forms {
+			for _, sig := range form.signatures {
+				sigs = append(sigs, sig)
+				forms = append(forms, form)
+			}
+		}
+		for i, sig := range sigs {
+			sig.method = f.ident
+			switch {
+			case len(sigs) == 1:
+			case forms[i].star:
+				sig.method += "Star"
+			default:
+				for _, a := range sig.args {
+					if a.rule != nil {
+						sig.method += goName(a.rule.short)
+					} else {
+						sig.method += a.typ.ident
+					}
+				}
+			}
+			if other, ok := seen[sig.method]; ok {
+				return fmt.Errorf("a signature of %s gives the method %s, which a signature of %s also gives", f.name, sig.method, other)
+			}
+			seen[sig.method] = f.name
+		}
+	}
+	return nil
+}
+
 // checkIdents checks that the functions give distinct Go identifiers, and
 // that no function gives an identifier of the Go code of the list.
 func (l *functionList) checkIdents() error {
@@ -503,6 +546,23 @@ func (form *formDef) resultText() string {
 	return strings.Join(texts, " / ")
 }
 
+// text returns the signature of the form of the function f as a comment
+// shows it, such as "abs(INT64)" or "count(*)".
+func (sig *signatureDef) text(f *functionDef, form *formDef) string {
+	if form.star {
+		return f.name + "(*)"
+	}
+	args := make([]string, len(sig.args))
+	for i, a := range sig.args {
+		if a.rule != nil {
+			args[i] = a.rule.short
+		} else {
+			args[i] = a.typ.name
+		}
+	}
+	return f.name + "(" + strings.Join(args, ", ") + ")"
+}
+
 // goFiles returns the Go package of the list.
 func (l *functionList) goFiles() (outputs, error) {
 	var b bytes.Buffer
@@ -512,9 +572,9 @@ func (l *functionList) goFiles() (outputs, error) {
 // them, and the types of their arguments and of their results.
 //
 // The interfaces Scalar, Aggregate, and Table have one method for each
-// function of their kind. The code that computes the functions implements
-// them, so that it has a kernel for each signature of each function: a type
-// that lacks a method does not compile as one of them.
+// signature of each function of their kind. The code that computes the
+// functions implements them, so that it has a kernel for each signature: a
+// type that lacks a method does not compile as one of them.
 package functions
 
 import (
@@ -634,11 +694,16 @@ func Lookup(name string) (Function, bool) {
 		{kindAggregate, "Aggregate", "Aggregate is the code that computes the aggregate functions"},
 		{kindTable, "Table", "Table is the code that gives the rows of the table functions"},
 	} {
-		p("// %s. It has one method for\n// each function, which returns the kernel of a signature of the function.\n", k.doc)
+		p("// %s. It has one method for\n// each signature of each function, which returns the kernel of the signature.\n", k.doc)
 		p("type %s[K any] interface {\n", k.iface)
 		for _, f := range l.functions {
-			if f.kind.short == k.kind {
-				p("\t// %s returns the kernel of the signature s of the function %s.\n\t%s(s Signature) K\n", f.ident, f.name, f.ident)
+			if f.kind.short != k.kind {
+				continue
+			}
+			for _, form := range f.forms {
+				for _, sig := range form.signatures {
+					p("\t// %s returns the kernel of %s.\n\t%s(s Signature) K\n", sig.method, sig.text(f, form), sig.method)
+				}
 			}
 		}
 		p("}\n\n")
@@ -647,10 +712,10 @@ func Lookup(name string) (Function, bool) {
 		n := 0
 		for _, f := range l.functions {
 			for _, form := range f.forms {
-				for range form.signatures {
+				for _, sig := range form.signatures {
 					n++
 					if f.kind.short == k.kind {
-						p("\tks.k[%d] = impl.%s(Signature{%d})\n", n, f.ident, n)
+						p("\tks.k[%d] = impl.%s(Signature{%d})\n", n, sig.method, n)
 					}
 				}
 			}

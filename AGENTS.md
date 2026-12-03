@@ -21,7 +21,7 @@
   3. Does the code break that promise? If so, report it. Do not change the code or the specification to make them agree without approval.
   4. If the code keeps the promise, or the sentence serves no promise, the sentence only describes a behavior. The code is right. Remove the sentence in the same pull request, and say so in its description. Do not write the new behavior in its place. Do not create an issue.
 * A conformance test checks the promises of the specification, and nothing else. The [roadmap](docs/roadmap.ja.md#適合テスト) gives its rules.
-* Do not keep a list in both the documents and the code. Move a list to a definition file when it has consumers that would otherwise copy it. The consumers are the server code, the documents, the SDKs, and the tools. Generate each consumer from the definition file. Each item of the list has a name. When a part of an item does not fit in a row of a table, make it a named rule in the definition file, or keep it in the body of the document.
+* Do not keep a list in both the documents and the code. Move a list to a definition file when code that must handle every item of the list can be generated from it or checked against it. Such code is the server, an SDK, a tool, a test generator, or a document. Then a missing item or an inconsistent item fails at build time, and does not become a bug. Each item of the list has a name. When a part of an item does not fit in a row of a table, make it a named rule in the definition file, or keep it in the body of the document.
 * A change to a definition file is a change to the specification.
 
 ## Issues and milestones

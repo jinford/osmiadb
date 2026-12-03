@@ -187,7 +187,6 @@ func TestRejectsABrokenListOfTypes(t *testing.T) {
 			edit: func(t *testing.T, dir string) {
 				replace(t, dir, sqlTypesSchemaFile, "message ArgType {", "message ArgumentType {")
 				replace(t, dir, "proto/osmia/defs/v1/functions.proto", "repeated ArgType args", "repeated ArgumentType args")
-				replace(t, dir, "proto/osmia/defs/v1/operators.proto", "repeated ArgType operands", "repeated ArgumentType operands")
 			},
 			want: "the file osmia/defs/v1/sqltypes.proto must have the messages ArgType and ResultType",
 		},

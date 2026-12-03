@@ -9,7 +9,7 @@
 <!-- defgen begin: defs/operators.txtpb#operators -->
 | 分類 | 演算子 | 対象型と規則 |
 | --- | --- | --- |
-| Arithmetic | `+`, `-`, `*`, `/`, unary `-` | `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`. Unary `-` does not take `UINT64` |
+| Arithmetic | `+`, `-`, `*`, `/`, unary `-` | `+`, `-`, `*`, `/`: `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`; unary `-`: `INT64`, `DECIMAL`, `FLOAT64` |
 | Modulo | `%` | `INT64`, `UINT64`. The result has the sign of the left operand. A division by 0 fails with `DIVISION_BY_ZERO` |
 | Equality | `=`, `!=` (`<>`) | Every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |
 | Order | `<`, `<=`, `>`, `>=` | Every type but `JSON`, `Array(T)`, `Struct`, and `Map` |

@@ -7,7 +7,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "additive"
   group: OPERATOR_GROUP_ARITHMETIC
-  operands { rule: ARG_RULE_ARITHMETIC }
 }
 operators {
   name: "subtract"
@@ -15,7 +14,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "additive"
   group: OPERATOR_GROUP_ARITHMETIC
-  operands { rule: ARG_RULE_ARITHMETIC }
 }
 operators {
   name: "multiply"
@@ -23,7 +21,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "multiplicative"
   group: OPERATOR_GROUP_ARITHMETIC
-  operands { rule: ARG_RULE_ARITHMETIC }
 }
 operators {
   name: "divide"
@@ -31,7 +28,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "multiplicative"
   group: OPERATOR_GROUP_ARITHMETIC
-  operands { rule: ARG_RULE_ARITHMETIC }
 }
 operators {
   name: "negate"
@@ -39,8 +35,6 @@ operators {
   fixity: FIXITY_PREFIX
   level: "unary"
   group: OPERATOR_GROUP_ARITHMETIC
-  operands { rule: ARG_RULE_ARITHMETIC }
-  description: "Unary `-` does not take `UINT64`"
 }
 operators {
   name: "modulo"
@@ -48,8 +42,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "multiplicative"
   group: OPERATOR_GROUP_MODULO
-  operands { type: "INT64" }
-  operands { type: "UINT64" }
   description: "The result has the sign of the left operand. A division by 0 fails with `DIVISION_BY_ZERO`"
 }
 operators {
@@ -58,7 +50,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "comparison"
   group: OPERATOR_GROUP_EQUALITY
-  operands { rule: ARG_RULE_EQUALITY }
+  operand_rule: ARG_RULE_EQUALITY
 }
 operators {
   name: "not_equal"
@@ -67,7 +59,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "comparison"
   group: OPERATOR_GROUP_EQUALITY
-  operands { rule: ARG_RULE_EQUALITY }
+  operand_rule: ARG_RULE_EQUALITY
 }
 operators {
   name: "less"
@@ -75,7 +67,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "comparison"
   group: OPERATOR_GROUP_ORDER
-  operands { rule: ARG_RULE_ORDER }
+  operand_rule: ARG_RULE_ORDER
 }
 operators {
   name: "less_or_equal"
@@ -83,7 +75,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "comparison"
   group: OPERATOR_GROUP_ORDER
-  operands { rule: ARG_RULE_ORDER }
+  operand_rule: ARG_RULE_ORDER
 }
 operators {
   name: "greater"
@@ -91,7 +83,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "comparison"
   group: OPERATOR_GROUP_ORDER
-  operands { rule: ARG_RULE_ORDER }
+  operand_rule: ARG_RULE_ORDER
 }
 operators {
   name: "greater_or_equal"
@@ -99,7 +91,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "comparison"
   group: OPERATOR_GROUP_ORDER
-  operands { rule: ARG_RULE_ORDER }
+  operand_rule: ARG_RULE_ORDER
 }
 operators {
   name: "is_null"
@@ -107,7 +99,7 @@ operators {
   fixity: FIXITY_POSTFIX
   level: "test"
   group: OPERATOR_GROUP_NULL_TEST
-  operands { rule: ARG_RULE_ANY }
+  operand_rule: ARG_RULE_ANY
 }
 operators {
   name: "is_distinct_from"
@@ -115,7 +107,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "test"
   group: OPERATOR_GROUP_NULL_TEST
-  operands { rule: ARG_RULE_ANY }
+  operand_rule: ARG_RULE_ANY
 }
 operators {
   name: "between"
@@ -123,7 +115,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "range"
   group: OPERATOR_GROUP_RANGE
-  operands { rule: ARG_RULE_ORDER }
+  operand_rule: ARG_RULE_ORDER
 }
 operators {
   name: "in"
@@ -131,7 +123,7 @@ operators {
   fixity: FIXITY_INFIX
   level: "range"
   group: OPERATOR_GROUP_RANGE
-  operands { rule: ARG_RULE_EQUALITY }
+  operand_rule: ARG_RULE_EQUALITY
 }
 operators {
   name: "and"
@@ -139,7 +131,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "and"
   group: OPERATOR_GROUP_LOGIC
-  operands { type: "BOOL" }
   description: "Three-valued logic"
 }
 operators {
@@ -148,7 +139,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "or"
   group: OPERATOR_GROUP_LOGIC
-  operands { type: "BOOL" }
   description: "Three-valued logic"
 }
 operators {
@@ -157,7 +147,6 @@ operators {
   fixity: FIXITY_PREFIX
   level: "not"
   group: OPERATOR_GROUP_LOGIC
-  operands { type: "BOOL" }
   description: "Three-valued logic"
 }
 operators {
@@ -166,8 +155,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "concatenation"
   group: OPERATOR_GROUP_STRING
-  operands { type: "STRING" }
-  operands { type: "BYTES" }
   description: "Concatenates two values"
 }
 operators {
@@ -176,7 +163,6 @@ operators {
   fixity: FIXITY_INFIX
   level: "range"
   group: OPERATOR_GROUP_STRING
-  operands { type: "STRING" }
   description: "Matches a pattern. `%` matches 0 or more characters, and `_` matches any one character (a Unicode code point). Upper case and lower case differ. `ESCAPE '<one character>'` can follow"
 }
 operators {
@@ -219,6 +205,274 @@ operators {
   result { type: "STRING" nullable: true }
   description: "Means the same as `json_value(doc, '$.k')`"
   usage: "doc->>'k'"
+}
+
+forms {
+  operator: "add"
+  operands: "INT64"
+  operands: "INT64"
+  result { type: "INT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "add"
+  operands: "UINT64"
+  operands: "UINT64"
+  result { type: "UINT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "add"
+  operands: "DECIMAL"
+  operands: "DECIMAL"
+  result { rule: RESULT_RULE_DECIMAL_ADD }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "add"
+  operands: "FLOAT64"
+  operands: "FLOAT64"
+  result { type: "FLOAT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "subtract"
+  operands: "INT64"
+  operands: "INT64"
+  result { type: "INT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "subtract"
+  operands: "UINT64"
+  operands: "UINT64"
+  result { type: "UINT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "subtract"
+  operands: "DECIMAL"
+  operands: "DECIMAL"
+  result { rule: RESULT_RULE_DECIMAL_ADD }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "subtract"
+  operands: "FLOAT64"
+  operands: "FLOAT64"
+  result { type: "FLOAT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "multiply"
+  operands: "INT64"
+  operands: "INT64"
+  result { type: "INT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "multiply"
+  operands: "UINT64"
+  operands: "UINT64"
+  result { type: "UINT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "multiply"
+  operands: "DECIMAL"
+  operands: "DECIMAL"
+  result { rule: RESULT_RULE_DECIMAL_MULTIPLY }
+  description: "When the exact result does not fit, it fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "multiply"
+  operands: "FLOAT64"
+  operands: "FLOAT64"
+  result { type: "FLOAT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "divide"
+  operands: "INT64"
+  operands: "INT64"
+  result { type: "INT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "divide"
+  operands: "UINT64"
+  operands: "UINT64"
+  result { type: "UINT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "divide"
+  operands: "DECIMAL"
+  operands: "DECIMAL"
+  result { rule: RESULT_RULE_DECIMAL_DIVIDE }
+  description: "Rounds the digits that do not fit, half away from 0"
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "divide"
+  operands: "FLOAT64"
+  operands: "FLOAT64"
+  result { type: "FLOAT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "negate"
+  operands: "INT64"
+  result { type: "INT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "negate"
+  operands: "DECIMAL"
+  result { rule: RESULT_RULE_ARGUMENT }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "negate"
+  operands: "FLOAT64"
+  result { type: "FLOAT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "modulo"
+  operands: "INT64"
+  operands: "INT64"
+  result { type: "INT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "modulo"
+  operands: "UINT64"
+  operands: "UINT64"
+  result { type: "UINT64" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "add"
+  operands: "TIMESTAMP"
+  operands: "INTERVAL"
+  result { rule: RESULT_RULE_TIMESTAMP_OF_FIRST }
+  description: "A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "subtract"
+  operands: "TIMESTAMP"
+  operands: "INTERVAL"
+  result { rule: RESULT_RULE_TIMESTAMP_OF_FIRST }
+  description: "A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "subtract"
+  operands: "TIMESTAMP"
+  operands: "TIMESTAMP"
+  result { type: "INTERVAL" }
+  description: "Returns the difference between the two instants"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "add"
+  operands: "DATE"
+  operands: "INTERVAL"
+  result { type: "DATE" }
+  description: "Takes only an `INTERVAL` of a whole number of days. A part of a day fails with `INVALID_VALUE`. A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "subtract"
+  operands: "DATE"
+  operands: "INTERVAL"
+  result { type: "DATE" }
+  description: "Takes only an `INTERVAL` of a whole number of days. A part of a day fails with `INVALID_VALUE`. A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "subtract"
+  operands: "DATE"
+  operands: "DATE"
+  result { type: "INT64" }
+  description: "Returns the number of days between the two dates"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "add"
+  operands: "INTERVAL"
+  operands: "INTERVAL"
+  result { type: "INTERVAL" }
+  description: "A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "subtract"
+  operands: "INTERVAL"
+  operands: "INTERVAL"
+  result { type: "INTERVAL" }
+  description: "A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "multiply"
+  operands: "INTERVAL"
+  operands: "INT64"
+  result { type: "INTERVAL" }
+  description: "The division truncates toward 0 in microseconds. A division by 0 fails with `DIVISION_BY_ZERO`. A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "divide"
+  operands: "INTERVAL"
+  operands: "INT64"
+  result { type: "INTERVAL" }
+  description: "The division truncates toward 0 in microseconds. A division by 0 fails with `DIVISION_BY_ZERO`. A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+  table: FORM_TABLE_TIMES
+}
+forms {
+  operator: "and"
+  operands: "BOOL"
+  operands: "BOOL"
+  result { type: "BOOL" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "or"
+  operands: "BOOL"
+  operands: "BOOL"
+  result { type: "BOOL" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "not"
+  operands: "BOOL"
+  result { type: "BOOL" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "concat"
+  operands: "STRING"
+  operands: "STRING"
+  result { type: "STRING" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "concat"
+  operands: "BYTES"
+  operands: "BYTES"
+  result { type: "BYTES" }
+  table: FORM_TABLE_OPERATORS
+}
+forms {
+  operator: "like"
+  operands: "STRING"
+  operands: "STRING"
+  result { type: "BOOL" }
+  table: FORM_TABLE_OPERATORS
 }
 
 levels {

@@ -106,32 +106,28 @@ const (
 	// every type but `JSON`, `Array(T)`, `Struct`, and `Map`
 	// Every type that < orders.
 	ArgRuleOrder ArgRule = 3
-	// `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`
-	// The forms of the arithmetic, with the types of the operands and of the
-	// result. The forms of the times are rules of the types.
-	ArgRuleArithmetic ArgRule = 4
 	// an integer literal
 	// An INT64 that the statement writes as a literal, so that its value is
 	// known before the statement runs.
-	ArgRuleIntegerLiteral ArgRule = 5
+	ArgRuleIntegerLiteral ArgRule = 4
 	// `T`
 	// The type of the elements of the Array of the first argument.
-	ArgRuleElement ArgRule = 6
+	ArgRuleElement ArgRule = 5
 	// `Array(T)`
 	// The type of the first argument, an Array.
-	ArgRuleSameArray ArgRule = 7
+	ArgRuleSameArray ArgRule = 6
 	// every type but a `Map` whose keys are not `STRING`
 	// A type that JSON can hold.
-	ArgRuleJsonValue ArgRule = 8
+	ArgRuleJsonValue ArgRule = 7
 	// a column, written as `<table>.<column>`
 	// The name of a table and of one of its columns, and not an expression.
-	ArgRuleColumn ArgRule = 9
+	ArgRuleColumn ArgRule = 8
 	// the name of a Consumer
 	// The name of a Consumer, and not an expression.
-	ArgRuleConsumer ArgRule = 10
+	ArgRuleConsumer ArgRule = 9
 	// the name of a Stream
 	// The name of a Stream, and not an expression.
-	ArgRuleStream ArgRule = 11
+	ArgRuleStream ArgRule = 10
 )
 
 // String returns the name of the value in lower case, or "" for a number
@@ -144,8 +140,6 @@ func (v ArgRule) String() string {
 		return "equality"
 	case ArgRuleOrder:
 		return "order"
-	case ArgRuleArithmetic:
-		return "arithmetic"
 	case ArgRuleIntegerLiteral:
 		return "integer_literal"
 	case ArgRuleElement:
@@ -190,6 +184,20 @@ const (
 	// the type of the column
 	// The type of the column that the argument names.
 	ResultRuleColumn ResultRule = 5
+	// `DECIMAL(38, max(s1, s2))`
+	// DECIMAL with 38 digits, and the larger scale of the two operands.
+	ResultRuleDecimalAdd ResultRule = 6
+	// `DECIMAL(38, min(s1 + s2, 38))`
+	// DECIMAL with 38 digits, and the sum of the scales of the two operands,
+	// or 38 when the sum is larger.
+	ResultRuleDecimalMultiply ResultRule = 7
+	// `DECIMAL(38, max(s1, s2, 9))`
+	// DECIMAL with 38 digits, and the largest of the scales of the two
+	// operands and 9.
+	ResultRuleDecimalDivide ResultRule = 8
+	// `TIMESTAMP`
+	// TIMESTAMP in the time zone of the type of the first operand.
+	ResultRuleTimestampOfFirst ResultRule = 9
 )
 
 // String returns the name of the value in lower case, or "" for a number
@@ -206,6 +214,14 @@ func (v ResultRule) String() string {
 		return "avg"
 	case ResultRuleColumn:
 		return "column"
+	case ResultRuleDecimalAdd:
+		return "decimal_add"
+	case ResultRuleDecimalMultiply:
+		return "decimal_multiply"
+	case ResultRuleDecimalDivide:
+		return "decimal_divide"
+	case ResultRuleTimestampOfFirst:
+		return "timestamp_of_first"
 	}
 	return ""
 }

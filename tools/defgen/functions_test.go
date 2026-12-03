@@ -40,7 +40,7 @@ func TestRendersTheFunctions(t *testing.T) {
 }
 
 // The Go code of the functions has a method of an interface for each
-// function of a kind, and calls it for each signature of the function.
+// signature of each function of a kind, and calls it for the signature.
 func TestGeneratesAKernelForEachSignature(t *testing.T) {
 	t.Parallel()
 	dir := sourceTree(t)
@@ -52,10 +52,13 @@ func TestGeneratesAKernelForEachSignature(t *testing.T) {
 	}
 	src := string(want["internal/gen/defs/functions/zz_generated.go"])
 	for _, line := range []string{
-		"\t// ByteLength returns the kernel of the signature s of the function byte_length.\n\tByteLength(s Signature) K\n",
-		"\tks.k[4] = impl.ByteLength(Signature{4})\n\tks.k[5] = impl.ByteLength(Signature{5})\n\tks.k[6] = impl.ByteLength(Signature{6})\n",
+		"\t// ByteLengthUuid returns the kernel of byte_length(UUID).\n\tByteLengthUuid(s Signature) K\n",
+		"\tks.k[4] = impl.ByteLengthString(Signature{4})\n\tks.k[5] = impl.ByteLengthBytes(Signature{5})\n\tks.k[6] = impl.ByteLengthUuid(Signature{6})\n",
 		"{form: Form{4}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Uuid)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},",
-		"\t// Count returns the kernel of the signature s of the function count.\n\tCount(s Signature) K\n",
+		// A function with one signature gives its own name. The signature of
+		// * gives "Star", and a rule gives its name.
+		"\t// Lower returns the kernel of lower(STRING).\n\tLower(s Signature) K\n",
+		"\t// CountStar returns the kernel of count(*).\n\tCountStar(s Signature) K\n\t// CountAny returns the kernel of count(any).\n\tCountAny(s Signature) K\n",
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q", line)
@@ -240,6 +243,11 @@ func TestRejectsABrokenListOfFunctions(t *testing.T) {
 			name: "a name that gives an identifier of the Go code",
 			edit: edit(functionsPath, `name: "lower"`, `name: "lookup"`),
 			want: "defs/functions.txtpb: the function lookup gives the Go identifier Lookup, which the Go code of the list also gives",
+		},
+		{
+			name: "two signatures that give one method",
+			edit: edit(functionsPath, `name: "lower"`, `name: "byte_length_string"`),
+			want: "defs/functions.txtpb: a signature of byte_length gives the method ByteLengthString, which a signature of byte_length_string also gives",
 		},
 		{
 			name: "a name that gives the identifier of a kind",

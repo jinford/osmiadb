@@ -21,7 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ArgRule is the type of an argument that words give. The first line of the
+// ArgRule is the type of an argument or an operand that words give. The first line of the
 // comment on each value is the text of the tables in the documents. The lines
 // after it say what the rule is.
 type ArgRule int32
@@ -36,32 +36,28 @@ const (
 	// every type but `JSON`, `Array(T)`, `Struct`, and `Map`
 	// Every type that < orders.
 	ArgRule_ARG_RULE_ORDER ArgRule = 3
-	// `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`
-	// The forms of the arithmetic, with the types of the operands and of the
-	// result. The forms of the times are rules of the types.
-	ArgRule_ARG_RULE_ARITHMETIC ArgRule = 4
 	// an integer literal
 	// An INT64 that the statement writes as a literal, so that its value is
 	// known before the statement runs.
-	ArgRule_ARG_RULE_INTEGER_LITERAL ArgRule = 5
+	ArgRule_ARG_RULE_INTEGER_LITERAL ArgRule = 4
 	// `T`
 	// The type of the elements of the Array of the first argument.
-	ArgRule_ARG_RULE_ELEMENT ArgRule = 6
+	ArgRule_ARG_RULE_ELEMENT ArgRule = 5
 	// `Array(T)`
 	// The type of the first argument, an Array.
-	ArgRule_ARG_RULE_SAME_ARRAY ArgRule = 7
+	ArgRule_ARG_RULE_SAME_ARRAY ArgRule = 6
 	// every type but a `Map` whose keys are not `STRING`
 	// A type that JSON can hold.
-	ArgRule_ARG_RULE_JSON_VALUE ArgRule = 8
+	ArgRule_ARG_RULE_JSON_VALUE ArgRule = 7
 	// a column, written as `<table>.<column>`
 	// The name of a table and of one of its columns, and not an expression.
-	ArgRule_ARG_RULE_COLUMN ArgRule = 9
+	ArgRule_ARG_RULE_COLUMN ArgRule = 8
 	// the name of a Consumer
 	// The name of a Consumer, and not an expression.
-	ArgRule_ARG_RULE_CONSUMER ArgRule = 10
+	ArgRule_ARG_RULE_CONSUMER ArgRule = 9
 	// the name of a Stream
 	// The name of a Stream, and not an expression.
-	ArgRule_ARG_RULE_STREAM ArgRule = 11
+	ArgRule_ARG_RULE_STREAM ArgRule = 10
 )
 
 // Enum value maps for ArgRule.
@@ -71,28 +67,26 @@ var (
 		1:  "ARG_RULE_ANY",
 		2:  "ARG_RULE_EQUALITY",
 		3:  "ARG_RULE_ORDER",
-		4:  "ARG_RULE_ARITHMETIC",
-		5:  "ARG_RULE_INTEGER_LITERAL",
-		6:  "ARG_RULE_ELEMENT",
-		7:  "ARG_RULE_SAME_ARRAY",
-		8:  "ARG_RULE_JSON_VALUE",
-		9:  "ARG_RULE_COLUMN",
-		10: "ARG_RULE_CONSUMER",
-		11: "ARG_RULE_STREAM",
+		4:  "ARG_RULE_INTEGER_LITERAL",
+		5:  "ARG_RULE_ELEMENT",
+		6:  "ARG_RULE_SAME_ARRAY",
+		7:  "ARG_RULE_JSON_VALUE",
+		8:  "ARG_RULE_COLUMN",
+		9:  "ARG_RULE_CONSUMER",
+		10: "ARG_RULE_STREAM",
 	}
 	ArgRule_value = map[string]int32{
 		"ARG_RULE_UNSPECIFIED":     0,
 		"ARG_RULE_ANY":             1,
 		"ARG_RULE_EQUALITY":        2,
 		"ARG_RULE_ORDER":           3,
-		"ARG_RULE_ARITHMETIC":      4,
-		"ARG_RULE_INTEGER_LITERAL": 5,
-		"ARG_RULE_ELEMENT":         6,
-		"ARG_RULE_SAME_ARRAY":      7,
-		"ARG_RULE_JSON_VALUE":      8,
-		"ARG_RULE_COLUMN":          9,
-		"ARG_RULE_CONSUMER":        10,
-		"ARG_RULE_STREAM":          11,
+		"ARG_RULE_INTEGER_LITERAL": 4,
+		"ARG_RULE_ELEMENT":         5,
+		"ARG_RULE_SAME_ARRAY":      6,
+		"ARG_RULE_JSON_VALUE":      7,
+		"ARG_RULE_COLUMN":          8,
+		"ARG_RULE_CONSUMER":        9,
+		"ARG_RULE_STREAM":          10,
 	}
 )
 
@@ -148,6 +142,20 @@ const (
 	// the type of the column
 	// The type of the column that the argument names.
 	ResultRule_RESULT_RULE_COLUMN ResultRule = 5
+	// `DECIMAL(38, max(s1, s2))`
+	// DECIMAL with 38 digits, and the larger scale of the two operands.
+	ResultRule_RESULT_RULE_DECIMAL_ADD ResultRule = 6
+	// `DECIMAL(38, min(s1 + s2, 38))`
+	// DECIMAL with 38 digits, and the sum of the scales of the two operands,
+	// or 38 when the sum is larger.
+	ResultRule_RESULT_RULE_DECIMAL_MULTIPLY ResultRule = 7
+	// `DECIMAL(38, max(s1, s2, 9))`
+	// DECIMAL with 38 digits, and the largest of the scales of the two
+	// operands and 9.
+	ResultRule_RESULT_RULE_DECIMAL_DIVIDE ResultRule = 8
+	// `TIMESTAMP`
+	// TIMESTAMP in the time zone of the type of the first operand.
+	ResultRule_RESULT_RULE_TIMESTAMP_OF_FIRST ResultRule = 9
 )
 
 // Enum value maps for ResultRule.
@@ -159,14 +167,22 @@ var (
 		3: "RESULT_RULE_SUM",
 		4: "RESULT_RULE_AVG",
 		5: "RESULT_RULE_COLUMN",
+		6: "RESULT_RULE_DECIMAL_ADD",
+		7: "RESULT_RULE_DECIMAL_MULTIPLY",
+		8: "RESULT_RULE_DECIMAL_DIVIDE",
+		9: "RESULT_RULE_TIMESTAMP_OF_FIRST",
 	}
 	ResultRule_value = map[string]int32{
-		"RESULT_RULE_UNSPECIFIED": 0,
-		"RESULT_RULE_ARGUMENT":    1,
-		"RESULT_RULE_ROUND":       2,
-		"RESULT_RULE_SUM":         3,
-		"RESULT_RULE_AVG":         4,
-		"RESULT_RULE_COLUMN":      5,
+		"RESULT_RULE_UNSPECIFIED":        0,
+		"RESULT_RULE_ARGUMENT":           1,
+		"RESULT_RULE_ROUND":              2,
+		"RESULT_RULE_SUM":                3,
+		"RESULT_RULE_AVG":                4,
+		"RESULT_RULE_COLUMN":             5,
+		"RESULT_RULE_DECIMAL_ADD":        6,
+		"RESULT_RULE_DECIMAL_MULTIPLY":   7,
+		"RESULT_RULE_DECIMAL_DIVIDE":     8,
+		"RESULT_RULE_TIMESTAMP_OF_FIRST": 9,
 	}
 )
 
@@ -417,8 +433,8 @@ func (x *SqlType) GetValueNote() string {
 	return ""
 }
 
-// ArgType is the type that an argument of a function or an operand of an
-// operator takes: a type of the list of types, or a rule.
+// ArgType is the type that an argument of a function takes: a type of the
+// list of types, or a rule.
 type ArgType struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Of:
@@ -649,21 +665,20 @@ const file_osmia_defs_v1_sqltypes_proto_rawDesc = "" +
 	"\x04type\x18\x01 \x01(\tH\x00R\x04type\x12/\n" +
 	"\x04rule\x18\x02 \x01(\x0e2\x19.osmia.defs.v1.ResultRuleH\x00R\x04rule\x12\x1a\n" +
 	"\bnullable\x18\x03 \x01(\bR\bnullableB\x04\n" +
-	"\x02of*\xa0\x02\n" +
+	"\x02of*\x87\x02\n" +
 	"\aArgRule\x12\x18\n" +
 	"\x14ARG_RULE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fARG_RULE_ANY\x10\x01\x12\x15\n" +
 	"\x11ARG_RULE_EQUALITY\x10\x02\x12\x12\n" +
-	"\x0eARG_RULE_ORDER\x10\x03\x12\x17\n" +
-	"\x13ARG_RULE_ARITHMETIC\x10\x04\x12\x1c\n" +
-	"\x18ARG_RULE_INTEGER_LITERAL\x10\x05\x12\x14\n" +
-	"\x10ARG_RULE_ELEMENT\x10\x06\x12\x17\n" +
-	"\x13ARG_RULE_SAME_ARRAY\x10\a\x12\x17\n" +
-	"\x13ARG_RULE_JSON_VALUE\x10\b\x12\x13\n" +
-	"\x0fARG_RULE_COLUMN\x10\t\x12\x15\n" +
-	"\x11ARG_RULE_CONSUMER\x10\n" +
-	"\x12\x13\n" +
-	"\x0fARG_RULE_STREAM\x10\v*\x9c\x01\n" +
+	"\x0eARG_RULE_ORDER\x10\x03\x12\x1c\n" +
+	"\x18ARG_RULE_INTEGER_LITERAL\x10\x04\x12\x14\n" +
+	"\x10ARG_RULE_ELEMENT\x10\x05\x12\x17\n" +
+	"\x13ARG_RULE_SAME_ARRAY\x10\x06\x12\x17\n" +
+	"\x13ARG_RULE_JSON_VALUE\x10\a\x12\x13\n" +
+	"\x0fARG_RULE_COLUMN\x10\b\x12\x15\n" +
+	"\x11ARG_RULE_CONSUMER\x10\t\x12\x13\n" +
+	"\x0fARG_RULE_STREAM\x10\n" +
+	"*\x9f\x02\n" +
 	"\n" +
 	"ResultRule\x12\x1b\n" +
 	"\x17RESULT_RULE_UNSPECIFIED\x10\x00\x12\x18\n" +
@@ -671,7 +686,11 @@ const file_osmia_defs_v1_sqltypes_proto_rawDesc = "" +
 	"\x11RESULT_RULE_ROUND\x10\x02\x12\x13\n" +
 	"\x0fRESULT_RULE_SUM\x10\x03\x12\x13\n" +
 	"\x0fRESULT_RULE_AVG\x10\x04\x12\x16\n" +
-	"\x12RESULT_RULE_COLUMN\x10\x05B\xb4\x01\n" +
+	"\x12RESULT_RULE_COLUMN\x10\x05\x12\x1b\n" +
+	"\x17RESULT_RULE_DECIMAL_ADD\x10\x06\x12 \n" +
+	"\x1cRESULT_RULE_DECIMAL_MULTIPLY\x10\a\x12\x1e\n" +
+	"\x1aRESULT_RULE_DECIMAL_DIVIDE\x10\b\x12\"\n" +
+	"\x1eRESULT_RULE_TIMESTAMP_OF_FIRST\x10\tB\xb4\x01\n" +
 	"\x11com.osmia.defs.v1B\rSqltypesProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (

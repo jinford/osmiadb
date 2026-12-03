@@ -4,9 +4,9 @@
 // them, and the types of their arguments and of their results.
 //
 // The interfaces Scalar, Aggregate, and Table have one method for each
-// function of their kind. The code that computes the functions implements
-// them, so that it has a kernel for each signature of each function: a type
-// that lacks a method does not compile as one of them.
+// signature of each function of their kind. The code that computes the
+// functions implements them, so that it has a kernel for each signature: a
+// type that lacks a method does not compile as one of them.
 package functions
 
 import (
@@ -198,57 +198,65 @@ var (
 )
 
 // Scalar is the code that computes the scalar functions. It has one method for
-// each function, which returns the kernel of a signature of the function.
+// each signature of each function, which returns the kernel of the signature.
 type Scalar[K any] interface {
-	// Lower returns the kernel of the signature s of the function lower.
+	// Lower returns the kernel of lower(STRING).
 	Lower(s Signature) K
-	// Upper returns the kernel of the signature s of the function upper.
+	// Upper returns the kernel of upper(STRING).
 	Upper(s Signature) K
-	// CharLength returns the kernel of the signature s of the function char_length.
+	// CharLength returns the kernel of char_length(STRING).
 	CharLength(s Signature) K
-	// ByteLength returns the kernel of the signature s of the function byte_length.
-	ByteLength(s Signature) K
-	// Trim returns the kernel of the signature s of the function trim.
+	// ByteLengthString returns the kernel of byte_length(STRING).
+	ByteLengthString(s Signature) K
+	// ByteLengthBytes returns the kernel of byte_length(BYTES).
+	ByteLengthBytes(s Signature) K
+	// Trim returns the kernel of trim(STRING, STRING).
 	Trim(s Signature) K
-	// Substring returns the kernel of the signature s of the function substring.
+	// Substring returns the kernel of substring(STRING, INT64, INT64).
 	Substring(s Signature) K
-	// Abs returns the kernel of the signature s of the function abs.
-	Abs(s Signature) K
-	// Round returns the kernel of the signature s of the function round.
+	// AbsInt64 returns the kernel of abs(INT64).
+	AbsInt64(s Signature) K
+	// AbsUint64 returns the kernel of abs(UINT64).
+	AbsUint64(s Signature) K
+	// AbsDecimal returns the kernel of abs(DECIMAL).
+	AbsDecimal(s Signature) K
+	// AbsFloat64 returns the kernel of abs(FLOAT64).
+	AbsFloat64(s Signature) K
+	// Round returns the kernel of round(DECIMAL, integer_literal).
 	Round(s Signature) K
-	// RoundHalfEven returns the kernel of the signature s of the function round_half_even.
+	// RoundHalfEven returns the kernel of round_half_even(DECIMAL, integer_literal).
 	RoundHalfEven(s Signature) K
-	// Now returns the kernel of the signature s of the function now.
+	// Now returns the kernel of now().
 	Now(s Signature) K
-	// JsonValue returns the kernel of the signature s of the function json_value.
+	// JsonValue returns the kernel of json_value(JSON, STRING).
 	JsonValue(s Signature) K
-	// JsonQuery returns the kernel of the signature s of the function json_query.
+	// JsonQuery returns the kernel of json_query(JSON, STRING).
 	JsonQuery(s Signature) K
-	// JsonExists returns the kernel of the signature s of the function json_exists.
+	// JsonExists returns the kernel of json_exists(JSON, STRING).
 	JsonExists(s Signature) K
-	// JsonObject returns the kernel of the signature s of the function json_object.
+	// JsonObject returns the kernel of json_object(STRING, json_value).
 	JsonObject(s Signature) K
-	// JsonArray returns the kernel of the signature s of the function json_array.
+	// JsonArray returns the kernel of json_array(json_value).
 	JsonArray(s Signature) K
-	// JsonContains returns the kernel of the signature s of the function json_contains.
+	// JsonContains returns the kernel of json_contains(JSON, JSON).
 	JsonContains(s Signature) K
-	// JsonSet returns the kernel of the signature s of the function json_set.
+	// JsonSet returns the kernel of json_set(JSON, STRING, json_value).
 	JsonSet(s Signature) K
-	// JsonRemove returns the kernel of the signature s of the function json_remove.
+	// JsonRemove returns the kernel of json_remove(JSON, STRING).
 	JsonRemove(s Signature) K
-	// Has returns the kernel of the signature s of the function has.
+	// Has returns the kernel of has(Array, element).
 	Has(s Signature) K
-	// HasAny returns the kernel of the signature s of the function has_any.
+	// HasAny returns the kernel of has_any(Array, same_array).
 	HasAny(s Signature) K
-	// HasAll returns the kernel of the signature s of the function has_all.
+	// HasAll returns the kernel of has_all(Array, same_array).
 	HasAll(s Signature) K
-	// Length returns the kernel of the signature s of the function length.
+	// Length returns the kernel of length(Array).
 	Length(s Signature) K
-	// Uuidv7 returns the kernel of the signature s of the function uuidv7.
+	// Uuidv7 returns the kernel of uuidv7().
 	Uuidv7(s Signature) K
-	// Uuidv4 returns the kernel of the signature s of the function uuidv4.
+	// Uuidv4 returns the kernel of uuidv4().
 	Uuidv4(s Signature) K
-	// LastInsertValue returns the kernel of the signature s of the function last_insert_value.
+	// LastInsertValue returns the kernel of last_insert_value(column).
 	LastInsertValue(s Signature) K
 }
 
@@ -258,14 +266,14 @@ func ScalarKernels[K any](impl Scalar[K]) Kernels[K] {
 	ks.k[1] = impl.Lower(Signature{1})
 	ks.k[2] = impl.Upper(Signature{2})
 	ks.k[3] = impl.CharLength(Signature{3})
-	ks.k[4] = impl.ByteLength(Signature{4})
-	ks.k[5] = impl.ByteLength(Signature{5})
+	ks.k[4] = impl.ByteLengthString(Signature{4})
+	ks.k[5] = impl.ByteLengthBytes(Signature{5})
 	ks.k[6] = impl.Trim(Signature{6})
 	ks.k[7] = impl.Substring(Signature{7})
-	ks.k[8] = impl.Abs(Signature{8})
-	ks.k[9] = impl.Abs(Signature{9})
-	ks.k[10] = impl.Abs(Signature{10})
-	ks.k[11] = impl.Abs(Signature{11})
+	ks.k[8] = impl.AbsInt64(Signature{8})
+	ks.k[9] = impl.AbsUint64(Signature{9})
+	ks.k[10] = impl.AbsDecimal(Signature{10})
+	ks.k[11] = impl.AbsFloat64(Signature{11})
 	ks.k[12] = impl.Round(Signature{12})
 	ks.k[13] = impl.RoundHalfEven(Signature{13})
 	ks.k[14] = impl.Now(Signature{14})
@@ -288,46 +296,60 @@ func ScalarKernels[K any](impl Scalar[K]) Kernels[K] {
 }
 
 // Aggregate is the code that computes the aggregate functions. It has one method for
-// each function, which returns the kernel of a signature of the function.
+// each signature of each function, which returns the kernel of the signature.
 type Aggregate[K any] interface {
-	// Count returns the kernel of the signature s of the function count.
-	Count(s Signature) K
-	// Sum returns the kernel of the signature s of the function sum.
-	Sum(s Signature) K
-	// Avg returns the kernel of the signature s of the function avg.
-	Avg(s Signature) K
-	// Min returns the kernel of the signature s of the function min.
+	// CountStar returns the kernel of count(*).
+	CountStar(s Signature) K
+	// CountAny returns the kernel of count(any).
+	CountAny(s Signature) K
+	// SumInt64 returns the kernel of sum(INT64).
+	SumInt64(s Signature) K
+	// SumUint64 returns the kernel of sum(UINT64).
+	SumUint64(s Signature) K
+	// SumDecimal returns the kernel of sum(DECIMAL).
+	SumDecimal(s Signature) K
+	// SumFloat64 returns the kernel of sum(FLOAT64).
+	SumFloat64(s Signature) K
+	// AvgInt64 returns the kernel of avg(INT64).
+	AvgInt64(s Signature) K
+	// AvgUint64 returns the kernel of avg(UINT64).
+	AvgUint64(s Signature) K
+	// AvgDecimal returns the kernel of avg(DECIMAL).
+	AvgDecimal(s Signature) K
+	// AvgFloat64 returns the kernel of avg(FLOAT64).
+	AvgFloat64(s Signature) K
+	// Min returns the kernel of min(order).
 	Min(s Signature) K
-	// Max returns the kernel of the signature s of the function max.
+	// Max returns the kernel of max(order).
 	Max(s Signature) K
 }
 
 // AggregateKernels returns the kernel of each signature of the aggregate functions.
 func AggregateKernels[K any](impl Aggregate[K]) Kernels[K] {
 	ks := Kernels[K]{k: make([]K, len(signatureTable))}
-	ks.k[30] = impl.Count(Signature{30})
-	ks.k[31] = impl.Count(Signature{31})
-	ks.k[32] = impl.Sum(Signature{32})
-	ks.k[33] = impl.Sum(Signature{33})
-	ks.k[34] = impl.Sum(Signature{34})
-	ks.k[35] = impl.Sum(Signature{35})
-	ks.k[36] = impl.Avg(Signature{36})
-	ks.k[37] = impl.Avg(Signature{37})
-	ks.k[38] = impl.Avg(Signature{38})
-	ks.k[39] = impl.Avg(Signature{39})
+	ks.k[30] = impl.CountStar(Signature{30})
+	ks.k[31] = impl.CountAny(Signature{31})
+	ks.k[32] = impl.SumInt64(Signature{32})
+	ks.k[33] = impl.SumUint64(Signature{33})
+	ks.k[34] = impl.SumDecimal(Signature{34})
+	ks.k[35] = impl.SumFloat64(Signature{35})
+	ks.k[36] = impl.AvgInt64(Signature{36})
+	ks.k[37] = impl.AvgUint64(Signature{37})
+	ks.k[38] = impl.AvgDecimal(Signature{38})
+	ks.k[39] = impl.AvgFloat64(Signature{39})
 	ks.k[40] = impl.Min(Signature{40})
 	ks.k[41] = impl.Max(Signature{41})
 	return ks
 }
 
 // Table is the code that gives the rows of the table functions. It has one method for
-// each function, which returns the kernel of a signature of the function.
+// each signature of each function, which returns the kernel of the signature.
 type Table[K any] interface {
-	// Unnest returns the kernel of the signature s of the function unnest.
+	// Unnest returns the kernel of unnest(Array).
 	Unnest(s Signature) K
-	// DeadLetters returns the kernel of the signature s of the function dead_letters.
+	// DeadLetters returns the kernel of dead_letters(consumer).
 	DeadLetters(s Signature) K
-	// ScheduledEvents returns the kernel of the signature s of the function scheduled_events.
+	// ScheduledEvents returns the kernel of scheduled_events(stream).
 	ScheduledEvents(s Signature) K
 }
 

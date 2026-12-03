@@ -21,6 +21,59 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// FormTable is the table of the documents that shows a form.
+type FormTable int32
+
+const (
+	FormTable_FORM_TABLE_UNSPECIFIED FormTable = 0
+	// The table of the operators lists the type of the first operand of the
+	// form. The table of DECIMAL shows a form whose operands are DECIMAL.
+	FormTable_FORM_TABLE_OPERATORS FormTable = 1
+	// The table of the times shows the form.
+	FormTable_FORM_TABLE_TIMES FormTable = 2
+)
+
+// Enum value maps for FormTable.
+var (
+	FormTable_name = map[int32]string{
+		0: "FORM_TABLE_UNSPECIFIED",
+		1: "FORM_TABLE_OPERATORS",
+		2: "FORM_TABLE_TIMES",
+	}
+	FormTable_value = map[string]int32{
+		"FORM_TABLE_UNSPECIFIED": 0,
+		"FORM_TABLE_OPERATORS":   1,
+		"FORM_TABLE_TIMES":       2,
+	}
+)
+
+func (x FormTable) Enum() *FormTable {
+	p := new(FormTable)
+	*p = x
+	return p
+}
+
+func (x FormTable) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FormTable) Descriptor() protoreflect.EnumDescriptor {
+	return file_osmia_defs_v1_operators_proto_enumTypes[0].Descriptor()
+}
+
+func (FormTable) Type() protoreflect.EnumType {
+	return &file_osmia_defs_v1_operators_proto_enumTypes[0]
+}
+
+func (x FormTable) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FormTable.Descriptor instead.
+func (FormTable) EnumDescriptor() ([]byte, []int) {
+	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{0}
+}
+
 // Fixity is where an operator stands among its operands.
 type Fixity int32
 
@@ -61,11 +114,11 @@ func (x Fixity) String() string {
 }
 
 func (Fixity) Descriptor() protoreflect.EnumDescriptor {
-	return file_osmia_defs_v1_operators_proto_enumTypes[0].Descriptor()
+	return file_osmia_defs_v1_operators_proto_enumTypes[1].Descriptor()
 }
 
 func (Fixity) Type() protoreflect.EnumType {
-	return &file_osmia_defs_v1_operators_proto_enumTypes[0]
+	return &file_osmia_defs_v1_operators_proto_enumTypes[1]
 }
 
 func (x Fixity) Number() protoreflect.EnumNumber {
@@ -74,7 +127,7 @@ func (x Fixity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Fixity.Descriptor instead.
 func (Fixity) EnumDescriptor() ([]byte, []int) {
-	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{0}
+	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{1}
 }
 
 // OperatorGroup is the row of the tables of the documents that shows an
@@ -148,11 +201,11 @@ func (x OperatorGroup) String() string {
 }
 
 func (OperatorGroup) Descriptor() protoreflect.EnumDescriptor {
-	return file_osmia_defs_v1_operators_proto_enumTypes[1].Descriptor()
+	return file_osmia_defs_v1_operators_proto_enumTypes[2].Descriptor()
 }
 
 func (OperatorGroup) Type() protoreflect.EnumType {
-	return &file_osmia_defs_v1_operators_proto_enumTypes[1]
+	return &file_osmia_defs_v1_operators_proto_enumTypes[2]
 }
 
 func (x OperatorGroup) Number() protoreflect.EnumNumber {
@@ -161,7 +214,7 @@ func (x OperatorGroup) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use OperatorGroup.Descriptor instead.
 func (OperatorGroup) EnumDescriptor() ([]byte, []int) {
-	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{1}
+	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{2}
 }
 
 // Associativity is how a level applies a chain of its operators. The comment
@@ -205,11 +258,11 @@ func (x Associativity) String() string {
 }
 
 func (Associativity) Descriptor() protoreflect.EnumDescriptor {
-	return file_osmia_defs_v1_operators_proto_enumTypes[2].Descriptor()
+	return file_osmia_defs_v1_operators_proto_enumTypes[3].Descriptor()
 }
 
 func (Associativity) Type() protoreflect.EnumType {
-	return &file_osmia_defs_v1_operators_proto_enumTypes[2]
+	return &file_osmia_defs_v1_operators_proto_enumTypes[3]
 }
 
 func (x Associativity) Number() protoreflect.EnumNumber {
@@ -218,20 +271,24 @@ func (x Associativity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Associativity.Descriptor instead.
 func (Associativity) EnumDescriptor() ([]byte, []int) {
-	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{2}
+	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{3}
 }
 
-// OperatorList is the list of the operators of SQL, and of the levels of
-// their precedence.
+// OperatorList is the list of the operators of SQL, of their forms, and of
+// the levels of their precedence.
 type OperatorList struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Operators []*Operator            `protobuf:"bytes,1,rep,name=operators,proto3" json:"operators,omitempty"`
+	// The forms of the operators whose operands take fixed types. The forms of
+	// one operator are in the order of the tables, and so are the forms of the
+	// times.
+	Forms []*OperatorForm `protobuf:"bytes,2,rep,name=forms,proto3" json:"forms,omitempty"`
 	// The levels of precedence, from the level that binds most tightly.
-	Levels []*Level `protobuf:"bytes,2,rep,name=levels,proto3" json:"levels,omitempty"`
+	Levels []*Level `protobuf:"bytes,3,rep,name=levels,proto3" json:"levels,omitempty"`
 	// The names that operators and levels of the list had before, and that no
 	// item can take again. A program that reads the list would read a new
 	// item with such a name with the meaning of the old item.
-	Retired       []string `protobuf:"bytes,3,rep,name=retired,proto3" json:"retired,omitempty"`
+	Retired       []string `protobuf:"bytes,4,rep,name=retired,proto3" json:"retired,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -273,6 +330,13 @@ func (x *OperatorList) GetOperators() []*Operator {
 	return nil
 }
 
+func (x *OperatorList) GetForms() []*OperatorForm {
+	if x != nil {
+		return x.Forms
+	}
+	return nil
+}
+
 func (x *OperatorList) GetLevels() []*Level {
 	if x != nil {
 		return x.Levels
@@ -301,14 +365,15 @@ type Operator struct {
 	Level string `protobuf:"bytes,4,opt,name=level,proto3" json:"level,omitempty"`
 	// The row of the tables of the documents that shows the operator.
 	Group OperatorGroup `protobuf:"varint,5,opt,name=group,proto3,enum=osmia.defs.v1.OperatorGroup" json:"group,omitempty"`
-	// The types that the operands take. The operands of one use have the same
-	// one of these types, unless a rule says another thing. It is empty when
-	// the documents give the types in another place.
-	Operands []*ArgType `protobuf:"bytes,6,rep,name=operands,proto3" json:"operands,omitempty"`
-	// The type of the result, when the table shows it.
+	// The rule that gives the types of the operands, for an operator that takes
+	// every type with a capability. The operands of one use have the same
+	// type. It is not set for an operator with forms, and for an operator
+	// whose types its own section of the documents gives.
+	OperandRule ArgRule `protobuf:"varint,6,opt,name=operand_rule,json=operandRule,proto3,enum=osmia.defs.v1.ArgRule" json:"operand_rule,omitempty"`
+	// The type of the result of an operator with no forms, when the table
+	// shows it.
 	Result *ResultType `protobuf:"bytes,7,opt,name=result,proto3" json:"result,omitempty"`
-	// What the operator does, or a rule that it adds to the types of its
-	// operands.
+	// What the operator does, or a rule that it adds to its forms.
 	Description string `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
 	// How the table writes a use of the operator, when it shows a use and not
 	// the operator alone, as doc->'k'.
@@ -382,11 +447,11 @@ func (x *Operator) GetGroup() OperatorGroup {
 	return OperatorGroup_OPERATOR_GROUP_UNSPECIFIED
 }
 
-func (x *Operator) GetOperands() []*ArgType {
+func (x *Operator) GetOperandRule() ArgRule {
 	if x != nil {
-		return x.Operands
+		return x.OperandRule
 	}
-	return nil
+	return ArgRule_ARG_RULE_UNSPECIFIED
 }
 
 func (x *Operator) GetResult() *ResultType {
@@ -410,6 +475,88 @@ func (x *Operator) GetUsage() string {
 	return ""
 }
 
+// OperatorForm is one form of an operator: the types of its operands, and
+// the type of its result.
+type OperatorForm struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The name of the operator.
+	Operator string `protobuf:"bytes,1,opt,name=operator,proto3" json:"operator,omitempty"`
+	// The name of the type of each operand, in order: a type of the list of
+	// types. A type with arguments stands for every type with that name.
+	Operands []string    `protobuf:"bytes,2,rep,name=operands,proto3" json:"operands,omitempty"`
+	Result   *ResultType `protobuf:"bytes,3,opt,name=result,proto3" json:"result,omitempty"`
+	// A rule of the values of the form, such as when it fails.
+	Description   string    `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	Table         FormTable `protobuf:"varint,5,opt,name=table,proto3,enum=osmia.defs.v1.FormTable" json:"table,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OperatorForm) Reset() {
+	*x = OperatorForm{}
+	mi := &file_osmia_defs_v1_operators_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OperatorForm) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OperatorForm) ProtoMessage() {}
+
+func (x *OperatorForm) ProtoReflect() protoreflect.Message {
+	mi := &file_osmia_defs_v1_operators_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OperatorForm.ProtoReflect.Descriptor instead.
+func (*OperatorForm) Descriptor() ([]byte, []int) {
+	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *OperatorForm) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
+func (x *OperatorForm) GetOperands() []string {
+	if x != nil {
+		return x.Operands
+	}
+	return nil
+}
+
+func (x *OperatorForm) GetResult() *ResultType {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *OperatorForm) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *OperatorForm) GetTable() FormTable {
+	if x != nil {
+		return x.Table
+	}
+	return FormTable_FORM_TABLE_UNSPECIFIED
+}
+
 // Level is one level of precedence.
 type Level struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -422,7 +569,7 @@ type Level struct {
 
 func (x *Level) Reset() {
 	*x = Level{}
-	mi := &file_osmia_defs_v1_operators_proto_msgTypes[2]
+	mi := &file_osmia_defs_v1_operators_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -434,7 +581,7 @@ func (x *Level) String() string {
 func (*Level) ProtoMessage() {}
 
 func (x *Level) ProtoReflect() protoreflect.Message {
-	mi := &file_osmia_defs_v1_operators_proto_msgTypes[2]
+	mi := &file_osmia_defs_v1_operators_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -447,7 +594,7 @@ func (x *Level) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Level.ProtoReflect.Descriptor instead.
 func (*Level) Descriptor() ([]byte, []int) {
-	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{2}
+	return file_osmia_defs_v1_operators_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Level) GetName() string {
@@ -468,24 +615,35 @@ var File_osmia_defs_v1_operators_proto protoreflect.FileDescriptor
 
 const file_osmia_defs_v1_operators_proto_rawDesc = "" +
 	"\n" +
-	"\x1dosmia/defs/v1/operators.proto\x12\rosmia.defs.v1\x1a\x1cosmia/defs/v1/sqltypes.proto\"\x8d\x01\n" +
+	"\x1dosmia/defs/v1/operators.proto\x12\rosmia.defs.v1\x1a\x1cosmia/defs/v1/sqltypes.proto\"\xc0\x01\n" +
 	"\fOperatorList\x125\n" +
-	"\toperators\x18\x01 \x03(\v2\x17.osmia.defs.v1.OperatorR\toperators\x12,\n" +
-	"\x06levels\x18\x02 \x03(\v2\x14.osmia.defs.v1.LevelR\x06levels\x12\x18\n" +
-	"\aretired\x18\x03 \x03(\tR\aretired\"\xce\x02\n" +
+	"\toperators\x18\x01 \x03(\v2\x17.osmia.defs.v1.OperatorR\toperators\x121\n" +
+	"\x05forms\x18\x02 \x03(\v2\x1b.osmia.defs.v1.OperatorFormR\x05forms\x12,\n" +
+	"\x06levels\x18\x03 \x03(\v2\x14.osmia.defs.v1.LevelR\x06levels\x12\x18\n" +
+	"\aretired\x18\x04 \x03(\tR\aretired\"\xd5\x02\n" +
 	"\bOperator\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06syntax\x18\x02 \x03(\tR\x06syntax\x12-\n" +
 	"\x06fixity\x18\x03 \x01(\x0e2\x15.osmia.defs.v1.FixityR\x06fixity\x12\x14\n" +
 	"\x05level\x18\x04 \x01(\tR\x05level\x122\n" +
-	"\x05group\x18\x05 \x01(\x0e2\x1c.osmia.defs.v1.OperatorGroupR\x05group\x122\n" +
-	"\boperands\x18\x06 \x03(\v2\x16.osmia.defs.v1.ArgTypeR\boperands\x121\n" +
+	"\x05group\x18\x05 \x01(\x0e2\x1c.osmia.defs.v1.OperatorGroupR\x05group\x129\n" +
+	"\foperand_rule\x18\x06 \x01(\x0e2\x16.osmia.defs.v1.ArgRuleR\voperandRule\x121\n" +
 	"\x06result\x18\a \x01(\v2\x19.osmia.defs.v1.ResultTypeR\x06result\x12 \n" +
 	"\vdescription\x18\b \x01(\tR\vdescription\x12\x14\n" +
-	"\x05usage\x18\t \x01(\tR\x05usage\"_\n" +
+	"\x05usage\x18\t \x01(\tR\x05usage\"\xcb\x01\n" +
+	"\fOperatorForm\x12\x1a\n" +
+	"\boperator\x18\x01 \x01(\tR\boperator\x12\x1a\n" +
+	"\boperands\x18\x02 \x03(\tR\boperands\x121\n" +
+	"\x06result\x18\x03 \x01(\v2\x19.osmia.defs.v1.ResultTypeR\x06result\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12.\n" +
+	"\x05table\x18\x05 \x01(\x0e2\x18.osmia.defs.v1.FormTableR\x05table\"_\n" +
 	"\x05Level\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12B\n" +
-	"\rassociativity\x18\x02 \x01(\x0e2\x1c.osmia.defs.v1.AssociativityR\rassociativity*Y\n" +
+	"\rassociativity\x18\x02 \x01(\x0e2\x1c.osmia.defs.v1.AssociativityR\rassociativity*W\n" +
+	"\tFormTable\x12\x1a\n" +
+	"\x16FORM_TABLE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14FORM_TABLE_OPERATORS\x10\x01\x12\x14\n" +
+	"\x10FORM_TABLE_TIMES\x10\x02*Y\n" +
 	"\x06Fixity\x12\x16\n" +
 	"\x12FIXITY_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rFIXITY_PREFIX\x10\x01\x12\x10\n" +
@@ -523,31 +681,36 @@ func file_osmia_defs_v1_operators_proto_rawDescGZIP() []byte {
 	return file_osmia_defs_v1_operators_proto_rawDescData
 }
 
-var file_osmia_defs_v1_operators_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_osmia_defs_v1_operators_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_osmia_defs_v1_operators_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_osmia_defs_v1_operators_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_osmia_defs_v1_operators_proto_goTypes = []any{
-	(Fixity)(0),          // 0: osmia.defs.v1.Fixity
-	(OperatorGroup)(0),   // 1: osmia.defs.v1.OperatorGroup
-	(Associativity)(0),   // 2: osmia.defs.v1.Associativity
-	(*OperatorList)(nil), // 3: osmia.defs.v1.OperatorList
-	(*Operator)(nil),     // 4: osmia.defs.v1.Operator
-	(*Level)(nil),        // 5: osmia.defs.v1.Level
-	(*ArgType)(nil),      // 6: osmia.defs.v1.ArgType
-	(*ResultType)(nil),   // 7: osmia.defs.v1.ResultType
+	(FormTable)(0),       // 0: osmia.defs.v1.FormTable
+	(Fixity)(0),          // 1: osmia.defs.v1.Fixity
+	(OperatorGroup)(0),   // 2: osmia.defs.v1.OperatorGroup
+	(Associativity)(0),   // 3: osmia.defs.v1.Associativity
+	(*OperatorList)(nil), // 4: osmia.defs.v1.OperatorList
+	(*Operator)(nil),     // 5: osmia.defs.v1.Operator
+	(*OperatorForm)(nil), // 6: osmia.defs.v1.OperatorForm
+	(*Level)(nil),        // 7: osmia.defs.v1.Level
+	(ArgRule)(0),         // 8: osmia.defs.v1.ArgRule
+	(*ResultType)(nil),   // 9: osmia.defs.v1.ResultType
 }
 var file_osmia_defs_v1_operators_proto_depIdxs = []int32{
-	4, // 0: osmia.defs.v1.OperatorList.operators:type_name -> osmia.defs.v1.Operator
-	5, // 1: osmia.defs.v1.OperatorList.levels:type_name -> osmia.defs.v1.Level
-	0, // 2: osmia.defs.v1.Operator.fixity:type_name -> osmia.defs.v1.Fixity
-	1, // 3: osmia.defs.v1.Operator.group:type_name -> osmia.defs.v1.OperatorGroup
-	6, // 4: osmia.defs.v1.Operator.operands:type_name -> osmia.defs.v1.ArgType
-	7, // 5: osmia.defs.v1.Operator.result:type_name -> osmia.defs.v1.ResultType
-	2, // 6: osmia.defs.v1.Level.associativity:type_name -> osmia.defs.v1.Associativity
-	7, // [7:7] is the sub-list for method output_type
-	7, // [7:7] is the sub-list for method input_type
-	7, // [7:7] is the sub-list for extension type_name
-	7, // [7:7] is the sub-list for extension extendee
-	0, // [0:7] is the sub-list for field type_name
+	5,  // 0: osmia.defs.v1.OperatorList.operators:type_name -> osmia.defs.v1.Operator
+	6,  // 1: osmia.defs.v1.OperatorList.forms:type_name -> osmia.defs.v1.OperatorForm
+	7,  // 2: osmia.defs.v1.OperatorList.levels:type_name -> osmia.defs.v1.Level
+	1,  // 3: osmia.defs.v1.Operator.fixity:type_name -> osmia.defs.v1.Fixity
+	2,  // 4: osmia.defs.v1.Operator.group:type_name -> osmia.defs.v1.OperatorGroup
+	8,  // 5: osmia.defs.v1.Operator.operand_rule:type_name -> osmia.defs.v1.ArgRule
+	9,  // 6: osmia.defs.v1.Operator.result:type_name -> osmia.defs.v1.ResultType
+	9,  // 7: osmia.defs.v1.OperatorForm.result:type_name -> osmia.defs.v1.ResultType
+	0,  // 8: osmia.defs.v1.OperatorForm.table:type_name -> osmia.defs.v1.FormTable
+	3,  // 9: osmia.defs.v1.Level.associativity:type_name -> osmia.defs.v1.Associativity
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_osmia_defs_v1_operators_proto_init() }
@@ -561,8 +724,8 @@ func file_osmia_defs_v1_operators_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osmia_defs_v1_operators_proto_rawDesc), len(file_osmia_defs_v1_operators_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   3,
+			NumEnums:      4,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
