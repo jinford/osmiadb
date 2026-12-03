@@ -157,10 +157,18 @@ func wantIDs(t *testing.T, what string, cl *client, ids ...int64) {
 	}
 }
 
-// interactive is the scenario of a test of interactive transactions on the
+// interactive is the scenario of a test of the stream of Transaction on the
 // configurations cfs. Only gRPC has bidirectional streams, so only it runs.
+// The test opens its streams itself, and its client sends batches to set up
+// the tables, so that the batches do not change the metrics of the
+// interactive transactions.
 func interactive(cfs []configuration, run func(t *testing.T, c combination)) scenario {
-	return scenario{entryPoints: entryPoints, configurations: cfs, sendModes: []sendMode{sendInteractive}, run: run}
+	return scenario{
+		entryPoints:    []entryPoint{entryGRPC},
+		configurations: cfs,
+		sends:          batchOnly("the test opens its own streams of Transaction, and sends batches only to set up its tables"),
+		run:            run,
+	}
 }
 
 // An interactive transaction reads the snapshot at its begin, and the writes

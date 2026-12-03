@@ -52,7 +52,8 @@ func startAskedIn(t *testing.T, cf configuration) (*osmiaServer, func(req string
 
 // heldBatch runs batch a, holds it at the hold point, runs the function
 // between, and then lets a go on to its commit. It returns the outcome and
-// the response of a.
+// the response of a. It sends a as a batch in each send mode, because the
+// hold point is on the path of a batch.
 func heldBatch(t *testing.T, cl *client, control func(string), a *osmiav1.ExecuteTxRequest, between func()) (outcome, *osmiav1.ExecuteTxResponse) {
 	t.Helper()
 	control(`{"op":"fault","kind":"disk","name":"` + faultBatchHold + `","on":true}`)
@@ -182,6 +183,7 @@ func TestABatchConflictsWhenALaterCommitWroteIntoARangeThatItRead(t *testing.T) 
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it holds a batch at a point of the path of a batch, and counts the metrics of BATCH_TX"),
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -354,6 +356,7 @@ func TestAQueryDoesNotWaitForABatchAndReadsTheLastCommit(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it holds a batch at a point of the path of a batch, and counts the metrics of BATCH_TX"),
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
