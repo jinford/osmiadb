@@ -162,7 +162,7 @@ func TestACaseMappingOverTheComputedValueLimitFails(t *testing.T) {
 	upperArg := strings.Repeat("\u0250", k) + strings.Repeat("a", pad)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
@@ -273,7 +273,7 @@ func TestLowerAndUpperFollowTheUnicodeData(t *testing.T) {
 	}
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
