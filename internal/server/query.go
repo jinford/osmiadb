@@ -7,8 +7,6 @@ import (
 	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
@@ -26,7 +24,7 @@ const queryPartBytes = 1 << 20
 // after some parts, the client has those parts, and then gets the error.
 func (s *databaseService) Query(ctx context.Context, req *osmiav1.QueryRequest, stream osmiav1connect.DatabaseServiceQueryServerStream) error {
 	if req.GetTag() != "" {
-		return dberr.New(reasons.Unimplemented, "this server does not build the field tag of QueryRequest")
+		return unbuilt("tag", "QueryRequest")
 	}
 	tn, err := requestTenant(req.GetTenant(), "QueryRequest")
 	if err != nil {

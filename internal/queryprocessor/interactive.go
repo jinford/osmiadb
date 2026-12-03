@@ -207,9 +207,10 @@ func (it *Interactive) end(err error) {
 }
 
 // conflicted returns the error of the commit of an interactive transaction
-// that the Adjudicator aborted, as c tells: TX_CONFLICT. When one of the preconditions of
-// the transaction does not hold on the state after the entries that it
-// conflicted with, it returns the error of that precondition instead.
+// that the Adjudicator aborted, as c tells: TX_CONFLICT. When one of the
+// preconditions of the transaction does not hold on the state after the
+// entries that it conflicted with, it returns the error of that
+// precondition instead.
 func (p *Processor) conflicted(ctx context.Context, preconditions []txn.Required, c conflictError) error {
 	s, err := p.snapshot(ctx, c.last, false)
 	if err != nil {
