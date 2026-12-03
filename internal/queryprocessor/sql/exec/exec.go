@@ -15,8 +15,9 @@
 // the Txn, the source of the UUIDs, which the caller gives, and the account
 // of the statement, in which the evaluations count their work. It is the
 // QueryRunner of that Env: an expression runs a subquery through it, and
-// the run of a subquery has its own Env, with the row of the expression as
-// the first of its outer frames.
+// reads the rows of its paths through it, in path.go. The run of a subquery
+// has its own Env, with the row of the expression as the first of its outer
+// frames.
 //
 // The plan of a query is a tree of nodes, and one function runs the nodes
 // of each type. The file of a node registers its function. The functions
@@ -185,8 +186,11 @@ type run struct {
 	// Index of its bind.Subquery.
 	subqueries []plan.Node
 	// kept holds what the statement keeps of its subqueries, by the Index
-	// of their bind.Subquery. The runs of its subqueries share it.
-	kept map[int]any
+	// of their bind.Subquery, and followed the last row of each of its
+	// paths, by the Index of their bind.Path. The runs of its subqueries
+	// share them.
+	kept     map[int]any
+	followed map[int]*followed
 }
 
 // newRun returns the run of the plan p of a statement in tx, with the
@@ -194,13 +198,23 @@ type run struct {
 // values params of its parameters and the leader lead, which gives the
 // UUIDs. Its expressions read the transaction time of tx, to the
 // microsecond of a TIMESTAMP, and count their work in acct. The statement
-// uses the definition of each table that it scans.
+// uses the definition of each table that it scans, and of each table that
+// a path reads.
 func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader) (*run, *bind.Env) {
+	useTables(tx, p)
+	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}, followed: map[int]*followed{}}
+	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r, Inserts: tx}
+}
+
+// useTables records that the statement of the plan p uses the definition of
+// each table that it scans, and of each table that a path of it reads.
+func useTables(tx Txn, p plan.Plan) {
 	for _, s := range plan.Scans(p) {
 		tx.UseTable(s.Table.Def.ID)
 	}
-	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}}
-	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r, Inserts: tx}
+	for _, path := range plan.Paths(p) {
+		tx.UseTable(path.Target.Def.ID)
+	}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,

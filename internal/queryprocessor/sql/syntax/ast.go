@@ -95,6 +95,10 @@ type Param struct {
 // which the fields: that depends on the names of the table and its columns.
 type ColumnRef struct {
 	Parts []*Ident
+	// Depth is the level of nesting at the reference, without the items of
+	// the FROM of the queries around it: a name can follow links, and each
+	// link counts as a level there.
+	Depth int
 }
 
 // UnaryOp is an operator with one operand.
@@ -178,6 +182,9 @@ type Chain struct {
 type Fold struct {
 	First Expr
 	Steps []Step
+	// Depth is the level of nesting at the chain, without the items of the
+	// FROM of the queries around it, as in ColumnRef.
+	Depth int
 }
 
 // Step is one operator of a Fold and its right operand. At is the offset of

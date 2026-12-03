@@ -68,7 +68,7 @@ func (qr *queryRun) groups(s *syntax.Select, items []fromItem, base *frame, out 
 				out.ok = out.ok && o.ok
 				key[i] = resultValue(o.v)
 			}
-			text := rowText(key)
+			text := distinctText(key)
 			g := index[text]
 			if g == nil {
 				g = &rowGroup{}
@@ -147,9 +147,9 @@ func (ev *evaluator) aggregate(e *syntax.Call) (outcome, error) {
 		case !o.ok:
 			failed = true
 		case o.v.isNull():
-		case e.Distinct && seen[rowText([]Value{o.v})]:
+		case e.Distinct && seen[distinctText([]Value{o.v})]:
 		default:
-			seen[rowText([]Value{o.v})] = true
+			seen[distinctText([]Value{o.v})] = true
 			vs = append(vs, o.v)
 		}
 	}

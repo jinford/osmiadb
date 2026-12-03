@@ -205,7 +205,7 @@ func (b *batchRun) queries(params []Value) *queryRun {
 			return nil, nil, err
 		}
 		return t, b.rows(t), nil
-	}, evaluator{params: params, ids: b.ids})
+	}, evaluator{params: params, ids: b.ids, everyTenant: b.tenant == ""})
 }
 
 // errNoTable says that a statement names a table that the state does not

@@ -36,6 +36,17 @@ type relation struct {
 	// item is the index of the relation in the items of FROM of its level,
 	// and offset the slot of its first column. put sets them.
 	item, offset int
+	// at is the offset of the read of the relation in the text of the
+	// statement: of its item of FROM, or 0 for the table of an INSERT, an
+	// UPDATE, or a DELETE. link is the name of a table with its namespace,
+	// or of a query of WITH, whose link columns begin paths, and empty for
+	// another relation.
+	at   int
+	link string
+	// tenant is the position of the tenant column plus 1, in a table whose
+	// rows the statement reads of every tenant, and 0 otherwise. The values
+	// of its columns that name rows then have the tenant ID of their row.
+	tenant int
 	// positions holds the position of each column by its name. put sets it.
 	positions map[string]int
 }
@@ -53,12 +64,22 @@ type columnRef struct {
 
 // expr returns the expression that reads the column c from the row of the
 // query level that is level levels out. 0 is the level of the expression.
+// A column that names a row of a table whose rows the statement reads of
+// every tenant gives its value the tenant ID of the row.
 func (c columnRef) expr(level int) *Expr {
 	col, key := c.rel.columns[c.pos], c.rel.keyOf(c.pos)
-	if level > 0 {
-		return outerColumn(level, c.rel.offset+c.pos, col.Name, col.Type, key)
+	read := func(pos int) *Expr {
+		if level > 0 {
+			return outerColumn(level, c.rel.offset+pos, col.Name, col.Type, key)
+		}
+		return column(c.rel.offset+pos, c.rel.item, col.Name, col.Type, key)
 	}
-	return column(c.rel.offset+c.pos, c.rel.item, col.Name, col.Type, key)
+	x := read(c.pos)
+	x.from = c.rel.originOf(c.pos)
+	if _, link := refOf(col.Type); c.rel.tenant > 0 && (link || key != 0) {
+		inTenant(x, read(c.rel.tenant-1), c.rel.name)
+	}
+	return x
 }
 
 // keyOf returns the object ID of the table whose primary key the column at
@@ -86,6 +107,10 @@ type level struct {
 	// reads holds the slots of the level that its expressions read, when
 	// the binder needs to know them, and is nil otherwise.
 	reads map[int]bool
+	// items is the number of the items of FROM of the query of the level,
+	// of its SELECT with the most: each is a level of nesting around
+	// everything that the query holds.
+	items int
 }
 
 // scope holds the columns that the expressions of a query level can read:
@@ -288,24 +313,32 @@ func (s *scope) named(parts []*syntax.Ident) (*relation, error) {
 }
 
 // compileColumnRef checks the reference ref to a column of the scope sc,
-// or to a field of the column.
+// or to a field of the column, or to a column that a path from the column
+// reads. In a grouped scope, the names after a key of GROUP BY that the
+// first names of ref write read the key.
 func (b *binder) compileColumnRef(ref *syntax.ColumnRef, sc *scope) (*Expr, error) {
-	x, fields, err := sc.resolve(ref)
-	if err != nil {
-		return nil, err
-	}
-	if err := b.rule.column(x, ref.Parts[0].At); err != nil {
-		return nil, err
-	}
-	if len(fields) == 0 {
-		return x, nil
-	}
-	typ := x.typ
-	steps := make([]foldStep, len(fields))
-	for i, name := range fields {
-		if steps[i], typ, err = fieldRule(b, typ, syntax.Step{At: name.At, Op: syntax.OpField, Name: name}, sc); err != nil {
+	x, fields := sc.group.prefix(ref)
+	if x == nil {
+		var err error
+		if x, fields, err = sc.resolve(ref); err != nil {
+			return nil, err
+		}
+		if err := b.rule.column(x, ref.Parts[0].At); err != nil {
 			return nil, err
 		}
 	}
-	return folded(typ, x, steps), nil
+	var err error
+	if len(fields) == 0 {
+		return x, nil
+	}
+	typ, from := x.typ, x.from
+	steps := make([]foldStep, len(fields))
+	for i, name := range fields {
+		if steps[i], typ, from, err = b.dot(typ, from, syntax.Step{At: name.At, Op: syntax.OpField, Name: name}, ref.Depth, sc); err != nil {
+			return nil, err
+		}
+	}
+	y := folded(typ, x, steps)
+	y.from = from
+	return y, nil
 }

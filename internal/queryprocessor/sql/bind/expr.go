@@ -65,6 +65,8 @@ const (
 	// FormHasAll is has_all(Args[0], Args[1]): whether the Array Args[0]
 	// has every element of the Array Args[1].
 	FormHasAll
+	// FormInQuery is Args[0] IN (Query), with a subquery and without NOT.
+	FormInQuery
 )
 
 // Expr is an expression after bind. It holds no value of a parameter: Eval
@@ -89,6 +91,8 @@ type Expr struct {
 	Form Form
 	Op   syntax.BinaryOp
 	Args []*Expr
+	// Query is the subquery of the form FormInQuery, and nil otherwise.
+	Query *Subquery
 	// name is the name of the column, when the expression is a column
 	// alone.
 	name string
@@ -98,7 +102,10 @@ type Expr struct {
 	// expression can take the place of a REF.
 	keyOf   uint64
 	outside bool
-	eval    evalFunc
+	// from is where the value of a REF comes from, when a path can begin
+	// there, or nil.
+	from *origin
+	eval evalFunc
 }
 
 // Deps says which rows an expression reads besides its Env. A query joins
@@ -259,7 +266,7 @@ func (b *binder) compileForm(e syntax.Expr, sc *scope, want expect) (*Expr, erro
 	case *syntax.Subquery:
 		return b.compileScalarQuery(e, sc)
 	case *syntax.ArrayQuery:
-		return nil, notBuilt("this server does not run ARRAY(<query>)")
+		return b.compileArrayQuery(e, sc)
 	}
 	return nil, notBuilt(fmt.Sprintf("this server does not run the expression %T", e))
 }

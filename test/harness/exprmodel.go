@@ -118,6 +118,27 @@ type rowScope struct {
 	row  []Value
 }
 
+// value returns the value of the column at pos of the row of r. In a
+// statement that reads the rows of every tenant, everyTenant is true, and a
+// value that names a row of a tenant has the tenant ID of the row: the
+// value of the primary key of one column, or of a link, of a row of a table
+// with a tenant column.
+func (r *rowScope) value(pos int, everyTenant bool) Value {
+	v := r.row[pos]
+	if !everyTenant || !r.t.HasTenant() || v.isNull() {
+		return v
+	}
+	c := r.t.Columns[pos]
+	key := len(r.t.PrimaryKey.Columns) == 1 && r.t.PrimaryKey.Columns[0] == c.ID
+	if !c.IsLink() && !key {
+		return v
+	}
+	if at, ok := r.t.ColumnIndex(r.t.TenantColumn); ok {
+		v.tenant, _ = tenantOf(r.row[at])
+	}
+	return v
+}
+
 // volatile gives the values of NOW() and uuidv7(), which the checks cannot
 // compute.
 type volatile interface {
@@ -156,6 +177,10 @@ type evaluator struct {
 	// aggregate functions run, or is nil for an expression of no grouped
 	// query.
 	group *rowGroup
+	// everyTenant says that the statement reads the rows of every tenant:
+	// its request has no tenant ID. A value that names a row of a tenant
+	// then has the tenant ID of its row.
+	everyTenant bool
 }
 
 // typeOf returns the type of the expression e, in a place that expects the
@@ -420,7 +445,7 @@ func (ev *evaluator) column(e *syntax.ColumnRef) (outcome, error) {
 	if ev.frame == nil {
 		return outcome{}, notRunForm("a column reference without a table")
 	}
-	return ev.frame.column(e)
+	return ev.frame.column(e, ev.everyTenant)
 }
 
 // resolveColumn returns the position in the table t of the column of the
@@ -502,9 +527,33 @@ func (ev *evaluator) binary(e *syntax.Binary) (outcome, error) {
 			cerr = err
 			return outcome{}
 		}
+		if (e.Op == syntax.OpEq || e.Op == syntax.OpNe) && c == 0 && !sameTenant(vs[0], vs[1]) {
+			// The keys of two tenants name two rows.
+			c = 1
+		}
 		return give(BoolValue(holdsOrder(e.Op, c)), boolType)
 	})
 	return o, cerr
+}
+
+// sameTenant reports whether a and b can name one row: they can, unless
+// both name rows of tenants, and the tenants differ. A value without a
+// tenant ID, such as a parameter, names the row of its key in any tenant.
+// The order of the values does not depend on their tenants.
+func sameTenant(a, b Value) bool { return a.tenant == "" || b.tenant == "" || a.tenant == b.tenant }
+
+// distinctText returns the text of the values of row, by which a set of
+// distinct rows tells rows apart: the text of rowText, and the tenant ID of
+// each value that names a row of a tenant. So the equal keys of two
+// tenants are two values, and a key without a tenant ID is a third.
+func distinctText(row []Value) string {
+	var tenants strings.Builder
+	for i, v := range row {
+		if v.tenant != "" {
+			fmt.Fprintf(&tenants, " %d:%q", i, v.tenant)
+		}
+	}
+	return rowText(row) + tenants.String()
 }
 
 // holdsOrder reports whether the comparison op holds for two values whose
@@ -822,7 +871,7 @@ func (ev *evaluator) in(e *syntax.In) (outcome, error) {
 			if err != nil {
 				return outcome{}, err
 			}
-			decided = c == 0
+			decided = c == 0 && sameTenant(x.v, el.v)
 		}
 	}
 	switch {
@@ -1130,7 +1179,7 @@ func sameValue(a, b Value) bool {
 		return true
 	}
 	c, err := compareValues(a, b)
-	return err == nil && c == 0
+	return err == nil && c == 0 && sameTenant(a, b)
 }
 
 func sameValues(a, b []Value) bool {

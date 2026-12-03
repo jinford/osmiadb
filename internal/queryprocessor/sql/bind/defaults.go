@@ -103,6 +103,16 @@ func (r *exprRule) subquery(at int) error {
 	return dberr.New(reasons.InvalidRequest, fmt.Sprintf("%s has a subquery at the offset %d; the table keeps the expression, which runs no subquery", r.what, at))
 }
 
+// path fails with INVALID_REQUEST for a step of a path of the expression of
+// r at the offset at, which reads another row.
+func (r *exprRule) path(at int) error {
+	if r == nil {
+		return nil
+	}
+	//msgcheck:allow the message holds the name of a column and an offset, which the rule allows
+	return dberr.New(reasons.InvalidRequest, fmt.Sprintf("%s follows a link at the offset %d; the table keeps the expression, which reads no row but the row that a statement writes", r.what, at))
+}
+
 // call fails with INVALID_REQUEST when the expression of r does not call the
 // function f, which it calls at the offset at: a function whose value
 // depends on the data, and for a deterministic r, every function whose

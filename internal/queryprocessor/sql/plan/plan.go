@@ -52,28 +52,40 @@ type Select struct {
 	Root Node
 }
 
-// Subplans holds the plans of the subqueries of a statement.
+// Subplans holds the plans of the subqueries of a statement, and its paths.
 type Subplans struct {
 	// Subqueries holds the node of the rows of the result of each subquery
 	// of the statement, at the Index of its bind.Subquery.
 	Subqueries []Node
+	// Paths holds the paths of the statement, at their Index. Each reads
+	// the row that a REF names by the primary key of its target.
+	Paths []*bind.Path
 }
 
-// subplans returns the plans of the subqueries.
-func (s *Subplans) subplans() []Node { return s.Subqueries }
+// subplans returns the plans of the subqueries, and the paths.
+func (s *Subplans) subplans() *Subplans { return s }
 
 // Subqueries returns the node of the rows of the result of each subquery of
 // the plan p, at the Index of its bind.Subquery.
 func Subqueries(p Plan) []Node {
-	if s, ok := p.(interface{ subplans() []Node }); ok {
-		return s.subplans()
+	if s, ok := p.(interface{ subplans() *Subplans }); ok {
+		return s.subplans().Subqueries
 	}
 	return nil
 }
 
-// nested returns the plans of the subqueries n of a statement.
+// Paths returns the paths of the plan p, at their Index.
+func Paths(p Plan) []*bind.Path {
+	if s, ok := p.(interface{ subplans() *Subplans }); ok {
+		return s.subplans().Paths
+	}
+	return nil
+}
+
+// nested returns the plans of the subqueries of n, the subqueries and the
+// paths of a statement, and its paths.
 func nested(n bind.Nested) Subplans {
-	var s Subplans
+	s := Subplans{Paths: n.Paths}
 	for _, q := range n.Subqueries {
 		s.Subqueries = append(s.Subqueries, query(q.Query))
 	}
@@ -211,7 +223,8 @@ type Read struct {
 	// narrows the range.
 	RangeColumns []string
 	// Path is the name by which the statement reads the table: its alias,
-	// or its name. It is empty for the read of a check of a link.
+	// or its name, or the path of a read of a path, such as
+	// e.manager.manager. It is empty for the read of a check of a link.
 	Path string
 	// Check is true for the read of a check of a link, which reads the key
 	// of the row that a link names, or the range of the rows that point to
@@ -232,16 +245,41 @@ func (r Read) String() string {
 
 // Reads returns the reads of the plan p, in the order in which the tables
 // appear in the text of the statement, and then the reads of the checks of
-// its links. A read of the key of a row that a statement writes, as INSERT
-// does, is not a read here: the reads of an INSERT ... SELECT are those of
-// its query.
+// its links. The read of each path is right after the read where the path
+// begins, and the paths of one read are in the order in which the text
+// first follows them, a path before the longer paths after it. A read of
+// the key of a row that a statement writes, as INSERT does, is not a read
+// here: the reads of an INSERT ... SELECT are those of its query, and the
+// paths that begin at the table of an INSERT, as in its RETURNING, come
+// first.
 func Reads(p Plan) []Read {
-	scans := Scans(p)
-	reads := make([]Read, len(scans))
-	for i, s := range scans {
-		reads[i] = s.read()
+	type placed struct {
+		read          Read
+		at, path, hop int
+	}
+	var all []placed
+	for _, s := range Scans(p) {
+		all = append(all, placed{read: s.read(), at: s.At, path: -1})
+	}
+	for _, path := range Paths(p) {
+		all = append(all, placed{read: pathRead(path), at: path.At, path: path.First, hop: path.Hops})
+	}
+	slices.SortStableFunc(all, func(a, b placed) int {
+		return cmp.Or(cmp.Compare(a.at, b.at), cmp.Compare(a.path, b.path), cmp.Compare(a.hop, b.hop))
+	})
+	reads := make([]Read, len(all))
+	for i, r := range all {
+		reads[i] = r.read
 	}
 	return append(reads, checkReads(p)...)
+}
+
+// pathRead returns the read of the path p, as EXPLAIN shows it: a read of
+// one key of the primary key of its target.
+func pathRead(p *bind.Path) Read {
+	def := p.Target.Def
+	pos, _ := def.ColumnIndex(def.PrimaryKey.Columns[0])
+	return Read{ObjectType: "TABLE", Schema: p.Target.Schema, Object: p.Target.Object, KeyType: "PRIMARY KEY", RangeColumns: []string{def.Columns[pos].Name}, Path: p.Name}
 }
 
 // Scans returns the scans of the plan p, in the order in which their tables
