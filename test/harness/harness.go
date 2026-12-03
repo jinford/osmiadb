@@ -169,6 +169,9 @@ var fixedSeeds = []Seed{
 	// The cuts of connections: the history check ordered the values of
 	// uuidv7() and NOW() of a batch whose outcome was unknown before those of
 	// the next request, and the server ran the batch after the client gave up.
+	// The faults: after a change of a bit of a data file, the check of SE-6
+	// compared the rows of a Query of uuidv7() and NOW() with those of the
+	// life before.
 	11,
 	2025349402783862722,
 }
