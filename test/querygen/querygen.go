@@ -1,6 +1,8 @@
 // Package querygen makes tables, rows, and queries, and rewrites each query
 // into other forms whose rows the specification makes the same as its rows.
-// It is the generator of the transformation check of the queries.
+// It is the generator of the transformation check of the queries. IndexGen
+// makes the tables and the statements of the check that indexes do not
+// change the rows of a read.
 //
 // The generator knows the rules of the types and of the clauses from the
 // specification, and shares no code with the server. It does not know the
