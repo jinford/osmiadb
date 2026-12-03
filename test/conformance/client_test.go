@@ -31,12 +31,16 @@ const clientReadMaxBytes = 256 << 20
 type client struct {
 	db   osmiav1connect.DatabaseServiceClient
 	test osmiav1connect.TestServiceClient
+	// mode is how the client sends a transaction. It is empty in a
+	// scenario that sends no transaction.
+	mode sendMode
 }
 
 // newClient returns a client that sends requests to s through the entry
 // point e. gRPC uses HTTP/2 without TLS. HTTP/JSON uses the Connect protocol
 // with JSON over HTTP/1.1. The client reads a response message of up to
-// clientReadMaxBytes.
+// clientReadMaxBytes. It sends a transaction in the send mode of the
+// combination that t runs, or as a batch when t runs no scenario.
 func newClient(t *testing.T, s *osmiaServer, e entryPoint) *client {
 	t.Helper()
 	return newClientWith(t, s, e, func(*http.Transport) {})
@@ -62,7 +66,59 @@ func newClientWith(t *testing.T, s *osmiaServer, e entryPoint, configure func(*h
 	configure(tr)
 	t.Cleanup(tr.CloseIdleConnections)
 	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tr}, s.baseURL(), opts...))
-	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc)}
+	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc), mode: modeOf(t)}
+}
+
+// clientModes holds the send mode of each running combination of a
+// scenario, by the name of its test.
+var clientModes = &byTest[sendMode]{values: map[string]sendMode{}}
+
+// modeOf returns the send mode of the combination that t, or the test that
+// t is a subtest of, runs. It returns the batch mode when t runs no
+// combination.
+func modeOf(t *testing.T) sendMode {
+	if m, ok := clientModes.nearest(t); ok {
+		return m
+	}
+	return sendBatch
+}
+
+// byTest holds a value for each running test that has one, by the name of
+// the test. A value goes away when its test ends.
+type byTest[V any] struct {
+	mu     sync.Mutex
+	values map[string]V
+}
+
+// set gives t the value v until t ends.
+func (b *byTest[V]) set(t *testing.T, v V) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.values[t.Name()] = v
+	t.Cleanup(func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.values, t.Name())
+	})
+}
+
+// nearest returns the value of t, or of the nearest test that t is a
+// subtest of and that has a value. It reports false when no such test has
+// one.
+func (b *byTest[V]) nearest(t *testing.T) (V, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for name := t.Name(); ; {
+		if v, ok := b.values[name]; ok {
+			return v, true
+		}
+		i := strings.LastIndex(name, "/")
+		if i < 0 {
+			var none V
+			return none, false
+		}
+		name = name[:i]
+	}
 }
 
 // outcome is the result of one call, in a form that does not depend on the
@@ -144,28 +200,26 @@ func (o outcome) String() string {
 
 // outcomes holds the outcomes that the running combinations of scenarios
 // record, by the name of the subtest of each combination.
-var outcomes = &outcomeRecords{byTest: map[string]*[]outcome{}}
+var outcomes = &outcomeRecords{byTest: byTest[*outcomeList]{values: map[string]*outcomeList{}}}
 
 // outcomeRecords holds the outcomes of each running combination.
 type outcomeRecords struct {
-	mu     sync.Mutex
-	byTest map[string]*[]outcome
+	byTest byTest[*outcomeList]
+}
+
+// outcomeList is the outcomes of one combination, in the order of the calls.
+type outcomeList struct {
+	mu   sync.Mutex
+	list []outcome
 }
 
 // collect starts to collect the outcomes that t and its subtests record. It
-// returns the slice that the outcomes go to. The collection stops when t
+// returns the list that the outcomes go to. The collection stops when t
 // ends.
-func (r *outcomeRecords) collect(t *testing.T) *[]outcome {
+func (r *outcomeRecords) collect(t *testing.T) *outcomeList {
 	t.Helper()
-	got := new([]outcome)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.byTest[t.Name()] = got
-	t.Cleanup(func() {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		delete(r.byTest, t.Name())
-	})
+	got := &outcomeList{}
+	r.byTest.set(t, got)
 	return got
 }
 
@@ -173,85 +227,80 @@ func (r *outcomeRecords) collect(t *testing.T) *[]outcome {
 // or the test that t is a subtest of. It does nothing when no such test
 // collects outcomes.
 func (r *outcomeRecords) add(t *testing.T, o outcome) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	name := t.Name()
-	for {
-		if got, ok := r.byTest[name]; ok {
-			*got = append(*got, o)
-			return
-		}
-		i := strings.LastIndex(name, "/")
-		if i < 0 {
-			return
-		}
-		name = name[:i]
+	if got, ok := r.byTest.nearest(t); ok {
+		got.mu.Lock()
+		defer got.mu.Unlock()
+		got.list = append(got.list, o)
 	}
 }
 
-// entryComparison compares the outcomes of the combinations of one scenario
-// that differ only in the entry point. It fails the test of the scenario when
-// two such combinations give different outcomes.
-type entryComparison struct {
+// comparison compares the outcomes of the combinations of one scenario that
+// differ only in the entry point or the send mode. It fails the test of the
+// scenario when two such combinations give different outcomes.
+type comparison struct {
 	mu      sync.Mutex
-	results map[combination]entryResult
+	results map[combination]comparedResult
 }
 
-// entryResult is what one combination of a scenario recorded.
-type entryResult struct {
+// comparedResult is what one combination of a scenario recorded.
+type comparedResult struct {
 	outcomes []outcome
 	skipped  bool
 }
 
-// compareEntryPoints returns an entryComparison for the scenario that t
-// runs. It compares the outcomes when t ends, after every subtest of t has
-// ended.
-func compareEntryPoints(t *testing.T) *entryComparison {
+// compareCombinations returns a comparison for the scenario that t runs.
+// It compares the outcomes when t ends, after every subtest of t has ended.
+func compareCombinations(t *testing.T) *comparison {
 	t.Helper()
-	ec := &entryComparison{results: map[combination]entryResult{}}
-	t.Cleanup(func() { ec.check(t) })
-	return ec
+	cc := &comparison{results: map[combination]comparedResult{}}
+	t.Cleanup(func() { cc.check(t) })
+	return cc
 }
 
 // track collects the outcomes that t records while it runs the combination
-// c. It does nothing when the entry point axis does not apply to c.
-func (ec *entryComparison) track(t *testing.T, c combination) {
+// c. It does nothing when neither the entry point axis nor the send mode
+// axis applies to c.
+func (cc *comparison) track(t *testing.T, c combination) {
 	t.Helper()
-	if c.entryPoint == "" {
+	if c.entryPoint == "" && c.sendMode == "" {
 		return
 	}
 	got := outcomes.collect(t)
 	t.Cleanup(func() {
-		ec.mu.Lock()
-		defer ec.mu.Unlock()
-		ec.results[c] = entryResult{outcomes: slices.Clone(*got), skipped: t.Skipped()}
+		got.mu.Lock()
+		defer got.mu.Unlock()
+		cc.mu.Lock()
+		defer cc.mu.Unlock()
+		cc.results[c] = comparedResult{outcomes: slices.Clone(got.list), skipped: t.Skipped()}
 	})
 }
 
 // check fails t when two combinations that differ only in the entry point
-// gave different outcomes. It compares each entry point with the first one,
-// in the order of entryPoints. It does not compare a combination that was
-// skipped.
-func (ec *entryComparison) check(t *testing.T) {
+// or the send mode gave different outcomes. It compares each combination
+// with the first one, in the order of sendModes and then of entryPoints. It
+// does not compare a combination that was skipped.
+func (cc *comparison) check(t *testing.T) {
 	t.Helper()
-	ec.mu.Lock()
-	defer ec.mu.Unlock()
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
 	groups := map[combination][]combination{}
-	for c, r := range ec.results {
+	for c, r := range cc.results {
 		if r.skipped {
 			continue
 		}
-		key := c
-		key.entryPoint = ""
+		key := combination{configuration: c.configuration}
 		groups[key] = append(groups[key], c)
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(groups), byName) {
 		g := groups[key]
 		slices.SortFunc(g, func(a, b combination) int {
+			if d := slices.Index(sendModes, a.sendMode) - slices.Index(sendModes, b.sendMode); d != 0 {
+				return d
+			}
 			return slices.Index(entryPoints, a.entryPoint) - slices.Index(entryPoints, b.entryPoint)
 		})
 		for _, c := range g[1:] {
-			if diff := outcomeDiff(ec.results[g[0]].outcomes, ec.results[c].outcomes); diff != "" {
+			if diff := outcomeDiff(cc.results[g[0]].outcomes, cc.results[c].outcomes); diff != "" {
 				t.Errorf("%s and %s give different outcomes: %s", g[0].name(), c.name(), diff)
 			}
 		}
@@ -282,11 +331,21 @@ func (c *client) getServerInfo(t *testing.T) outcome {
 	return record(t, "GetServerInfo", res, err)
 }
 
-// executeTx calls ExecuteTx with req.
+// executeTx sends req as one transaction in the send mode of c, and returns
+// the outcome.
 func (c *client) executeTx(t *testing.T, req *osmiav1.ExecuteTxRequest) outcome {
 	t.Helper()
-	res, err := c.db.ExecuteTx(t.Context(), req)
-	return record(t, "ExecuteTx", res, err)
+	got, _ := c.executeTxResponse(t, req)
+	return got
+}
+
+// executeTxResponse sends req as one transaction in the send mode of c, and
+// returns the outcome and the response. The response is nil when the
+// transaction failed.
+func (c *client) executeTxResponse(t *testing.T, req *osmiav1.ExecuteTxRequest) (outcome, *osmiav1.ExecuteTxResponse) {
+	t.Helper()
+	res, err := c.send(t.Context(), req)
+	return record(t, "ExecuteTx", res, err), res
 }
 
 // query calls Query with req, and reads every part of its result. The

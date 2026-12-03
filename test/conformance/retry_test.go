@@ -137,6 +137,7 @@ func TestABatchThatConflictsCommitsWhenItRunsAgain(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("the server runs a batch again after a conflict, and an interactive transaction gets TX_CONFLICT"),
 		run: func(t *testing.T, c combination) {
 			r := startRetryServer(t, c)
 			got, res := heldBatch(t, r.cl, r.control, addOne, func() {
@@ -161,6 +162,7 @@ func TestAShortBatchThatKeepsConflictingRunsAloneAndCommits(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("the server runs a batch again after a conflict, and an interactive transaction gets TX_CONFLICT"),
 		run: func(t *testing.T, c combination) {
 			r := startRetryServer(t, c)
 			got, res := r.conflictEachRun(t, addOne, addTen)
@@ -181,6 +183,7 @@ func TestALongBatchThatKeepsConflictingGetsTxConflict(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("the server runs a batch again after a conflict, and an interactive transaction gets TX_CONFLICT"),
 		run: func(t *testing.T, c combination) {
 			r := startRetryServer(t, c)
 			r.control(`{"op":"fault","kind":"clock","name":"` + faultShortBatchLimit + `","on":true}`)

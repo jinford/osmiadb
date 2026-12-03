@@ -57,6 +57,7 @@ func TestEachStatementOfABatchReturnsItsCountAndRows(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -100,6 +101,7 @@ func TestUpdateAndDeleteCountTheirRows(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -151,6 +153,7 @@ func TestABatchOfManyStatementsReturnsEachResult(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it checks the number of the statements of one ExecuteTx request"),
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -186,6 +189,7 @@ func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -296,6 +300,7 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it checks the limit of the size of the response of ExecuteTx, which holds the results of every statement"),
 		run: func(t *testing.T, c combination) {
 			largeMessages.Lock()
 			defer largeMessages.Unlock()

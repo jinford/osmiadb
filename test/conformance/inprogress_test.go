@@ -43,12 +43,14 @@ func TestTheTransactionsInProgressHaveALimit(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
 			// The held batches go through gRPC, whose connections carry many
-			// calls at the same time.
+			// calls at the same time. They are batches in each send mode,
+			// because the hold point is on the path of a batch.
 			held := newClient(t, s, entryGRPC)
 			control(`{"op":"fault","kind":"disk","name":"` + faultBatchHoldAll + `","on":true}`)
 			res := make([]*osmiav1.ExecuteTxResponse, maxInProgress)

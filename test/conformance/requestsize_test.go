@@ -53,6 +53,7 @@ func TestARequestOverTheSizeLimitFails(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it checks the limit of the size of the request of ExecuteTx, which holds every statement"),
 		run: func(t *testing.T, c combination) {
 			largeMessages.Lock()
 			defer largeMessages.Unlock()
