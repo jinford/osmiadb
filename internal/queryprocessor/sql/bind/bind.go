@@ -125,6 +125,9 @@ type Table struct {
 	// Schema is the name of the namespace of the table, and Object is the
 	// name of the table in it.
 	Schema, Object string
+	// As is the name by which the statement reads the table: the alias
+	// that AS gives it in FROM, or Object.
+	As string
 }
 
 // Column is a column of the rows of a result.
@@ -293,6 +296,7 @@ func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
 		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: tn},
 		Schema: schema,
 		Object: name.Name.Name,
+		As:     name.Name.Name,
 	}, nil
 }
 

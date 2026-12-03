@@ -43,7 +43,7 @@ func Lookup(name string) (Type, bool) {
 
 // All returns every type, in the order of the list.
 func All() []Type {
-	return []Type{Bool, Int64, Uint64, Decimal, Float64, String, Bytes, Uuid, Timestamp, Date, Interval, Json, Array, Struct, Map}
+	return []Type{Bool, Int64, Uint64, Decimal, Float64, String, Bytes, Uuid, Timestamp, Date, Interval, Json, Array, Struct, Map, Ref}
 }
 
 // The types of the list, in the order of the list.
@@ -63,6 +63,7 @@ var (
 	Array     = Type{13} // Array
 	Struct    = Type{14} // Struct
 	Map       = Type{15} // Map
+	Ref       = Type{16} // REF
 )
 
 type typeEntry struct {
@@ -88,6 +89,7 @@ var typeTable = [...]typeEntry{
 	{name: "Array", equality: true, order: false, key: false, index: true, nullable: false},
 	{name: "Struct", equality: true, order: false, key: false, index: false, nullable: true},
 	{name: "Map", equality: true, order: false, key: false, index: false, nullable: false},
+	{name: "REF", equality: true, order: false, key: true, index: true, nullable: true},
 }
 
 // ArgRule is a type of an argument or an operand that words give, and not
@@ -103,7 +105,7 @@ const (
 	// every type, also `JSON`, `Array(T)`, `Struct`, and `Map`
 	// Every type that = compares.
 	ArgRuleEquality ArgRule = 2
-	// every type but `JSON`, `Array(T)`, `Struct`, and `Map`
+	// every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF`
 	// Every type that < orders.
 	ArgRuleOrder ArgRule = 3
 	// an integer literal

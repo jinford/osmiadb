@@ -72,9 +72,77 @@ CREATE TABLE invoices (
 * 条件の評価結果が `FALSE` の場合に違反とする。`NULL` により評価結果が `UNKNOWN` となった場合は違反としない。違反した場合はエラー（`CHECK_VIOLATION`）とする。
 * `STRING` などの業務上の長さの上限は、`CHECK (char_length(name) <= 255)` のように書く（[型の上限](limits.ja.md#型の上限)）。
 
-### 外部キー
+## リンク
 
-* 外部キーは持たない（[SQL のスコープ](sql.ja.md#sql-のスコープ)）。参照の整合性が必要な場合は、Serializable トランザクションの中で検証する。テナントをまたいだ参照の事故は、[テナント](tenants.ja.md)の仕組みで防ぐ。
+```sql
+CREATE TABLE customers (
+  tenant_id STRING,
+  id        UUID DEFAULT uuidv7(),
+  name      STRING,
+  status    STRING,
+  PRIMARY KEY (id)
+) TENANT BY tenant_id;
+
+CREATE TABLE invoices (
+  tenant_id  STRING,
+  id         UUID DEFAULT uuidv7(),
+  customer   REF(customers),
+  created_at TIMESTAMP DEFAULT NOW(),
+  PRIMARY KEY (id)
+) TENANT BY tenant_id;
+
+CREATE TABLE invoice_lines (
+  tenant_id STRING,
+  invoice   REF(invoices),
+  line_no   INT64,
+  sku       STRING,
+  amount    DECIMAL(12, 2),
+  PRIMARY KEY (invoice, line_no)
+) TENANT BY tenant_id;
+
+CREATE TABLE employees (
+  tenant_id STRING,
+  id        UUID DEFAULT uuidv7(),
+  name      STRING,
+  manager   Nullable(REF(employees)),
+  PRIMARY KEY (id)
+) TENANT BY tenant_id;
+```
+
+* 型が `REF(<テーブル>)` か `Nullable(REF(<テーブル>))` の列を、リンクと呼ぶ。リンクの値は、対象のテーブルの 1 行を指す。指される行を親、指す行を子と呼ぶ。型の規則は、[`REF`](types.ja.md#ref) にある。
+* リンクは、テーブルの間の関係を、スキーマに宣言する。DB は、指す行があることを確かめ（[リンクの検査](#リンクの検査)）、逆向きに読むためのキーを持つ（[逆向きのキー](#逆向きのキー)）。文は、リンクを `.` でたどる（[リンクをたどる](expressions.ja.md#リンクをたどる)）。1 つの行と、それを指す行の一覧は、`ARRAY(<query>)` で読む（[入れ子の結果](expressions.ja.md#入れ子の結果)）。
+* テナントの規則は、[リンクとテナント](tenants.ja.md#リンクとテナント)にある。
+* `CREATE TABLE` と `ALTER TABLE` は、対象を確かめる。対象は、テーブルである。すでにあるか、その文が作るテーブル自身である。1 つの列の主キーを持つ。対象がない場合は、エラー（`OBJECT_NOT_FOUND`）とする。それ以外の条件を満たさない場合は、エラー（`INVALID_REQUEST`）とする。
+* リンクは、定数の `DEFAULT` を持てる。生成列は、`REF` の型を持てない。
+* `CHECK` 制約、生成列、`DEFAULT` の式は、他の行を読まない。そのため、リンクをたどれない。
+* DB は、すべてのリンクを確かめる。確かめないリンクは、持たない。行がなくなった後も値を残す列（履歴や監査の列）は、`REF` ではなく、キーの型の普通の列にする。
+  * 理由：確かめるリンクと、確かめないリンクがあると、すべての規則が 2 通りになる（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+* `Nullable` でないリンクの列が、テーブルの間で循環する定義は、エラー（`INVALID_REQUEST`）とする。自分のテーブルを指すリンクも、循環である。そのようなテーブルには、最初の行を入れられないためである。`Nullable` のリンクは、循環を切る。最初の行は `NULL` を持ち、後の `UPDATE` がリンクを設定する。上の `employees.manager` が、その例である。
+* 1 つのテーブルを指すリンクの列の数には、上限がある（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
+
+### リンクの検査
+
+* `NULL` でない値をリンクに書く文は、指す行があることを確かめる。値を書く文は、`INSERT`、リンクの値を変える `UPDATE`、`ON CONFLICT DO UPDATE` である。行がない場合は、エラー（`REFERENCE_VIOLATION`）とする。`metadata` の `table` と `column` は、リンクの列を示す（[エラー](api.ja.md#エラー)）。
+* 行の `DELETE` と、行の主キーを変える `UPDATE` は、その行を指すリンクがないことを確かめる。ある場合は、エラー（`DEPENDENTS_EXIST`）とする。`objectType` は `column` である。`objectName` は、まだその行を指しているリンクの列を、`<テーブル>.<列>` で示す。
+  * プログラムは、オブジェクトの削除と同じに扱う。指している行を、先に消す。
+* 検査は、`RESTRICT` だけである。`CASCADE`、`SET NULL`、遅らせる検査は、持たない。
+  * 理由：`CASCADE` は、文が名指ししない行を書く。その量に上限がなく、読んだ範囲も予測しにくい（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)）。遅らせる検査は、検査の時点を 2 つにする。
+* 検査は、[制約](#制約)と同じく、文ごとに、文が終わった時点の状態で行う。DML のジョブの塊ごとの検査と、1 つの文が複数の規則に違反する場合の規則も、制約と同じである。
+  * 例：1 つの `DELETE` で、上司と、その上司を指す部下を、まとめて消せる。
+  * 例：トランザクションは、親を、子より前の文で挿入する。
+* 検査が読むキーは、トランザクションの読んだ範囲に入る（[競合の条件](transactions.ja.md#競合の条件)）。そのため、親の削除と、その親を指す子の挿入を並行に実行すると、競合する。コミットした状態では、すべてのリンクが、ある行を指す。
+* 検査には、対象のテーブルの権限は要らない（[リンクと権限](security.ja.md#リンクと権限)）。
+
+### 逆向きのキー
+
+* 削除の検査と、親から子を読む読み取りは、リンクの列で始まるキーを使う。
+* 主キーがリンクの列で始まる場合は、主キーが、そのキーである。上の `invoice_lines.invoice` は、主キーを使う。
+* それ以外の場合は、リンクの列が、その列だけからなる自分のキーを持つ。DB が、そのキーを保つ。上の `invoices.customer` は、自分のキーを持つ。
+* 利用者は、このキーを作らず、名前を付けず、消さない。キーは、列を消したときと、列が `REF` でなくなったときに、なくなる。
+  * 理由：スキーマが、キーが要ることを、すでに述べている。利用者が作るキーにすると、テーブルと索引を 2 つの文で作ることになり、コミットのときに確かめる規則が要る。
+* `EXPLAIN` は、このキーを、`key_type` が `'REF'`、`key_name` がリンクの列の名前の行で示す（[`EXPLAIN`](sql.ja.md#explain)）。
+* 文がこのキーを選ぶ規則は、[索引の選び方](sql.ja.md#索引の選び方)にある。
+* このキーは、行ごとに 1 つのエントリを書く。そのため、テーブルの索引と一意制約の数に数える（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
 
 ## 索引
 

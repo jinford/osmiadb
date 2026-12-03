@@ -438,9 +438,21 @@ func (p *parser) cast() Expr {
 	return &Cast{At: at, X: x, Type: typ}
 }
 
-// arrayLit parses ARRAY[<expression>, ...], which can be empty.
+// arrayLit parses ARRAY[<expression>, ...], which can be empty, and
+// ARRAY(<query>).
 func (p *parser) arrayLit() Expr {
 	a := &ArrayLit{At: p.advance().pos}
+	if p.peek().kind == tLParen {
+		p.advance()
+		p.enter()
+		if !p.startsQuery(0) {
+			p.unexpected("a query")
+		}
+		q := p.query()
+		p.leave()
+		p.expect(tRParen)
+		return &ArrayQuery{At: a.At, Query: q}
+	}
 	p.expect(tLBracket)
 	p.enter()
 	if p.peek().kind != tRBracket {
@@ -543,6 +555,10 @@ func (p *parser) typ() *Type {
 		p.expect(tComma)
 		typ.Elem = p.typ()
 		p.leave()
+		p.expect(tRParen)
+	case TypeRef:
+		p.expect(tLParen)
+		typ.Target = p.objectName("the name of a table")
 		p.expect(tRParen)
 	case TypeStruct:
 		p.expect(tLParen)

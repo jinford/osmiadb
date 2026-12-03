@@ -94,7 +94,7 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 | 演算子、条件式、組み込み関数、集計関数、ID 生成関数、`last_insert_value()` | 採用（[式と関数](expressions.ja.md)） |
 | `SELECT` の基本（`WHERE`、`ORDER BY`、`LIMIT` / `OFFSET`、`DISTINCT`、`GROUP BY` / `HAVING`） | 採用 |
 | `JOIN` | `INNER`、`LEFT`、`CROSS` を採用。`RIGHT` と `FULL` は持たない |
-| サブクエリ（`IN`、`EXISTS`、スカラー。相関するものを含む） | 採用。相関を外して結合に書き換えるような最適化はしない |
+| サブクエリ（`IN`、`EXISTS`、スカラー、`ARRAY(<query>)`。相関するものを含む） | 採用。相関を外して結合に書き換えるような最適化はしない（[入れ子の結果](expressions.ja.md#入れ子の結果)） |
 | `WITH`（共通テーブル式） | 再帰しないものだけを採用。木構造は、経路を列に持つ（materialized path）などの設計で表す |
 | `UNION` / `UNION ALL`、`INSERT ... SELECT`、`RETURNING`（`INSERT`、`UPDATE`、`DELETE`） | 採用 |
 | upsert（`INSERT ... ON CONFLICT`） | 採用（下記） |
@@ -103,7 +103,8 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 | `UPDATE ... FROM`、`DELETE ... USING` | 持たない。サブクエリで書く |
 | `SELECT ... FOR UPDATE` / `SKIP LOCKED` | 持たない。Serializable なのでロックは要らず、キューは Stream で作る |
 | ビュー、トリガー、ストアドプロシージャ、ユーザー定義関数、一時テーブル、シーケンス | 持たない。トリガーの役目は `EMIT` と Consumer が担い、ロジックはアプリに置く |
-| 外部キー | 持たない（[外部キー](tables.ja.md#外部キー)） |
+| リンク（`REF` の列）と、リンクをたどる `.` | 採用（[リンク](tables.ja.md#リンク)、[リンクをたどる](expressions.ja.md#リンクをたどる)） |
+| 外部キー（`FOREIGN KEY`、`REFERENCES`） | 持たない。テーブルの間の関係は、リンクで宣言する |
 | 塊に分けて実行する、原子的でない更新、削除、挿入 | 採用。`UPDATE`、`DELETE`、`INSERT ... SELECT` に `IN BACKGROUND` を付ける（[バックグラウンドの `UPDATE` と `DELETE`](jobs.ja.md#バックグラウンドの-update-と-delete)、[バックグラウンドの `INSERT ... SELECT`](jobs.ja.md#バックグラウンドの-insert--select)） |
 
 ## 実行規則
@@ -130,16 +131,23 @@ SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
 
 ### 索引の選び方
 
-文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引である。
+文がテーブルを読むたびに、読むのに使うキーを、次の規則で 1 つ選ぶ。候補は、主キーと、そのテーブルのユニーク制約と索引と、リンクの列の逆向きのキー（[逆向きのキー](tables.ja.md#逆向きのキー)）である。
 
 * 範囲を狭める条件は、`WHERE` と、そのテーブルを結合する `JOIN ... ON` の条件のうち、一番外側で `AND` でつながった、次の形のものである。`<式>` は、読むテーブルの列を参照しない式である。前に結合したテーブルの列、外側のクエリの列、パラメータ、リテラルを含められる。
   * 評価するたびに値が変わりうる式（`uuidv7()`、`uuidv4()`、それらを含む式）は、`<式>` に含めない。そのような式との条件は、範囲を狭めない。これらの関数は行ごとに評価し、文で一度だけの値に置き換えないので（[ID の生成](expressions.ja.md#id-の生成)）、範囲の端が 1 つに決まらないためである。
-  * 等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`
+  * 等しい条件：`<列> = <式>`、`<列> IN (<式>, ...)`、`<列> IN (<query>)`、`<列> IS NULL`、`Array(T)` の列への `has`、`has_any`、`has_all`
   * 範囲の条件：`<列>` と `<式>` の `<`、`<=`、`>`、`>=`、`BETWEEN`
+* `<列> IN (<query>)` が範囲を狭めるのは、クエリが外側のクエリを参照せず、評価するたびに新しい値を返す関数（`uuidv7()`、`uuidv4()`）を呼ばない場合である。それ以外の `IN (<query>)` と、`NOT IN (<query>)` は、範囲を狭めない。
+  * クエリは、1 回だけ実行する。読み取りは、クエリが返す値ごとに 1 つの範囲を読む。値の集合は、文の作業メモリに数える（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
+  * 読んだ範囲には、値ごとの範囲と、クエリが読んだ範囲が入る（[競合の条件](transactions.ja.md#競合の条件)）。
+  * 例：`WHERE l.invoice IN (SELECT i.id FROM invoices AS i WHERE i.created_at >= ?)` は、`invoice_lines` の読み取りを、条件に合う請求書の明細に狭める（[リンク](tables.ja.md#リンク)）。
+* パス（[リンクをたどる](expressions.ja.md#リンクをたどる)）の条件は、範囲を狭めない。たとえば、`WHERE i.customer.status = 'VIP'` では、`invoices` の行を読み、行ごとにパスをたどる。狭めるには、`WHERE i.customer IN (SELECT c.id FROM customers AS c WHERE c.status = 'VIP')` と書く。
+  * DB は、前の形を後の形に書き換えない。サブクエリを結合に書き換えるのと同じ種類の変更であり、[SQL のスコープ](#sql-のスコープ)がそれをしないと定めているためである。
 * `<式> = <列>` も、`<列> = <式>` と同じに範囲を狭める。`=` の結果は両辺の順によらないので、書き方によって読む範囲が変わらないようにするためである。
 * `LEFT JOIN` の右のテーブルでは、`ON` の条件だけを使う。
 * キーごとに、先頭の列から順に、等しい条件のある列を数える。その次の列に範囲の条件があれば、その列も数える。数えた列が、`EXPLAIN` の `range_columns` になる。
-* `range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キー、ユニーク制約、索引の順に選ぶ。ユニーク制約どうしと索引どうしでは、名前がバイト順で最も前のものを選ぶ。
+* `range_columns` の最も長いキーを選ぶ。同じ長さのキーが複数ある場合は、等しい条件の列が多いキーを選ぶ。それでも同じ場合は、主キー、ユニーク制約、索引、リンクの列の逆向きのキーの順に選ぶ。ユニーク制約どうし、索引どうし、逆向きのキーどうしでは、名前がバイト順で最も前のものを選ぶ。逆向きのキーの名前は、リンクの列の名前である。
+  * 例：`WHERE i.customer = ?` では、`(customer, created_at)` の索引が、`customer` の逆向きのキーより先に選ばれる。
 * `range_columns` が空になるキーしかない場合は、主キーで全件を走査する。
 * 選ぶキーは、文の字面とスキーマだけで決まる。パラメータの値、行の数、データには、よらない。そのため、`EXPLAIN` は、同じスキーマの下でのどの実行とも同じキーと範囲を示す。読む範囲は競合の判定に使うので、利用者が実行の前に知れるようにするためである（[競合の条件](transactions.ja.md#競合の条件)）。
 * 索引やユニーク制約を作ったり消したりすると、すでにある文が使うキーが変わることがある。文が返す行の集合は、変わらない（[索引](tables.ja.md#索引)）。行の順序は、変わることがある（[行の順序](#行の順序)）。
@@ -163,6 +171,8 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * 文が読むテーブルと Stream ごとに、1 行を返す。行は、対象が文に現れる順に並ぶ。サブクエリと `WITH` が読む対象も、含める。
 * 行にするのは、テーブルと、`FROM <stream>` の読み取りである。それ以外の読み取りは、行にしない。`dead_letters()`、`scheduled_events()`、システムビュー、`unnest` が、これに当たる。
 * 走査しない読み取りも、行にしない。`INSERT` が、キーがまだないことを読んだとみなす場合などである。
+* パス（[リンクをたどる](expressions.ja.md#リンクをたどる)）は、異なるパスごとに 1 行を返す。パスの行は、パスが始まる読み取りの行のすぐ後に置く。1 つの読み取りから始まるパスは、文に初めて現れる順に並ぶ。
+* リンクの検査の読み取り（[リンクの検査](tables.ja.md#リンクの検査)）も、走査しなくても、行にする。検査の行は、他のすべての行の後に置く。検査の読み取りも、競合の判定に入るためである。
 * 行にする読み取りがない文では、0 行を返す。
 
 <!-- defgen begin: defs/systemviews.txtpb#explain -->
@@ -171,14 +181,32 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 | `object_type` | `STRING` | `'TABLE'` or `'STREAM'` |
 | `schema_name` | `STRING` | The namespace of the object |
 | `object_name` | `STRING` | The name of the object |
-| `key_type` | `Nullable(STRING)` | The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), or `'INDEX'` (an index). `NULL` for a Stream |
-| `key_name` | `Nullable(STRING)` | The name of the unique constraint or the index that it reads with. `NULL` when it reads with the primary key, and for a Stream |
+| `key_type` | `Nullable(STRING)` | The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), `'INDEX'` (an index), or `'REF'` (the key of a `REF` column). `NULL` for a Stream |
+| `key_name` | `Nullable(STRING)` | The name of the unique constraint, the index, or the `REF` column whose key it reads with. `NULL` when it reads with the primary key, and for a Stream |
 | `range_columns` | `Array(STRING)` | The columns that narrow the range that it reads, in order. An empty array means that no condition narrows the range |
+| `path` | `Nullable(STRING)` | Which read of the statement the row shows. For a table or a Stream that the statement names, its alias, or its name when it has no alias. For a path, the path, such as `e.manager.manager`. `NULL` for a read of a check of a `REF` |
 <!-- defgen end: defs/systemviews.txtpb#explain -->
 
 * テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。
 * Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。
 * トランザクションのテナント ID による絞り込みは、`range_columns` に含めない。その絞り込みは、常に働く（[競合の条件](transactions.ja.md#競合の条件)）。
+* `path` は、同じテーブルを 2 回読む文で、どの行がどの読み取りかを示す。
+
+```sql
+EXPLAIN SELECT e.name,
+               e.manager.name AS manager_name,
+               ARRAY(SELECT r.name FROM employees AS r WHERE r.manager = e.id) AS reports
+        FROM employees AS e
+        WHERE e.id = ?;
+```
+
+| `object_name` | `key_type` | `key_name` | `range_columns` | `path` |
+| --- | --- | --- | --- | --- |
+| `employees` | `PRIMARY KEY` | `NULL` | `[id]` | `e` |
+| `employees` | `PRIMARY KEY` | `NULL` | `[id]` | `e.manager` |
+| `employees` | `REF` | `manager` | `[manager]` | `r` |
+
+* 例のテーブルは、[リンク](tables.ja.md#リンク)にある。表は、結果の列の一部である。
 
 ## 文の結果
 

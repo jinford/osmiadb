@@ -36,11 +36,11 @@ The specification is what a user or an operator can depend on. It exists because
 | Document | Contents |
 | --- | --- |
 | [Objects and namespaces](design/objects.ja.md) | Instances, namespaces and tenants, Table, Stream, and Consumer, and name uniqueness |
-| [Tables](design/tables.ja.md) | `CREATE TABLE`, primary keys, constraints, indexes, generated columns, and auto-increment |
+| [Tables](design/tables.ja.md) | `CREATE TABLE`, primary keys, constraints, links between tables (`REF`), indexes, generated columns, and auto-increment |
 | [Streams](design/streams.ja.md) | `CREATE STREAM`, event structure, `EMIT`, scheduled events, `CANCEL`, cron ticks, and reading streams |
 | [Consumers](design/consumers.ja.md) | `CREATE CONSUMER`, filters, event states and `receipt`, delivery and ordering, `ACK` / `NAK` / `TERM`, the DLQ, `REDRIVE` and deletion, `SEEK`, and pausing |
 | [Types](design/types.ja.md) | The type system, `NULL`, literals, `CAST`, and rules for each type |
-| [Expressions and functions](design/expressions.ja.md) | Operators, conditional expressions, evaluation order, and built-in scalar, aggregate, and table-valued functions |
+| [Expressions and functions](design/expressions.ja.md) | Operators, following links, conditional expressions, nested results, evaluation order, and built-in scalar, aggregate, and table-valued functions |
 | [SQL](design/sql.ja.md) | Syntax notation, lexical rules, list of SQL statements (including extensions) and how to send them, SQL scope, execution rules, `EXPLAIN`, statement results and `assert`, and upsert |
 | [Transactions](design/transactions.ja.md) | Serializable isolation, the two ways to send a transaction, conflicts, results, transaction time, and idempotency keys |
 | [Tenants](design/tenants.ja.md) | Tenant keys and tenant IDs, data with no tenant, rules for transactions and credentials, and `TRUNCATE` and `PURGE` |

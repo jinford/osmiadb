@@ -39,8 +39,11 @@ message SqlType {
   // Literals of the type, as SQL writes them.
   repeated string literals = 12;
   // The field of the message osmia.v1.Value that holds a value of the type.
+  // It is empty for a type whose values a field of another type holds:
+  // value_note then says which field.
   string value_field = 13;
-  // How the field holds the value, when the table shows a note.
+  // How the field holds the value, when the table shows a note. Without a
+  // value_field, it says which field holds the value.
   string value_note = 14;
 }
 
@@ -84,7 +87,7 @@ enum ArgRule {
   // every type, also `JSON`, `Array(T)`, `Struct`, and `Map`
   // Every type that = compares.
   ARG_RULE_EQUALITY = 2;
-  // every type but `JSON`, `Array(T)`, `Struct`, and `Map`
+  // every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF`
   // Every type that < orders.
   ARG_RULE_ORDER = 3;
   // an integer literal

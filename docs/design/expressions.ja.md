@@ -12,9 +12,9 @@
 | Arithmetic | `+`, `-`, `*`, `/`, unary `-` | `+`, `-`, `*`, `/`: `INT64`, `UINT64`, `DECIMAL`, `FLOAT64`; unary `-`: `INT64`, `DECIMAL`, `FLOAT64` |
 | Modulo | `%` | `INT64`, `UINT64`. The result has the sign of the left operand. A division by 0 fails with `DIVISION_BY_ZERO` |
 | Equality | `=`, `!=` (`<>`) | Every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |
-| Order | `<`, `<=`, `>`, `>=` | Every type but `JSON`, `Array(T)`, `Struct`, and `Map` |
+| Order | `<`, `<=`, `>`, `>=` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` |
 | `NULL` test | `IS [NOT] NULL`, `IS [NOT] DISTINCT FROM` | Every type |
-| Range and set | `[NOT] BETWEEN`, `[NOT] IN` | `[NOT] BETWEEN`: every type but `JSON`, `Array(T)`, `Struct`, and `Map`; `[NOT] IN`: every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |
+| Range and set | `[NOT] BETWEEN`, `[NOT] IN` | `[NOT] BETWEEN`: every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF`; `[NOT] IN`: every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |
 | Logic | `AND`, `OR`, `NOT` | `BOOL`. Three-valued logic |
 <!-- defgen end: defs/operators.txtpb#operators -->
 
@@ -57,6 +57,36 @@
 * 結果の型は、フィールドの型とする。`Nullable(Struct(...))` のフィールドを取り出した結果の型は、フィールドの型を `Nullable` で包んだ型とし、`Struct` が `NULL` なら `NULL` を返す。
   * フィールドの型が `Nullable` で包めない型（`Nullable(T)`、`Array(T)`、`Map(K, V)`）の場合は、型をそのままとする。`Struct` が `NULL` なら、`NULL`、空の配列、空の `Map` を、それぞれ返す。
 
+### リンクをたどる
+
+```sql
+SELECT i.id, i.customer.name
+FROM invoices AS i
+WHERE i.created_at >= ?
+ORDER BY i.created_at DESC
+LIMIT 50;
+```
+
+* `<式>.<列>` は、`REF` の値が指す行を読み、その列を返す。`<式>` は、リンクの列、`t.<リンクの列>`、そのほかの `REF` の型の式である。例のテーブルは、[リンク](tables.ja.md#リンク)にある。
+* `e.manager.manager` のように、`.` でリンクをたどる段の並びを、パスと呼ぶ。
+* 名前は、`Struct` のフィールドと同じ規則で解決する（[フィールドの参照](#フィールドの参照)）。先頭の名前が、`FROM` の名前と列の両方に当たる場合は、エラー（`INVALID_REQUEST`）とする。対象のテーブルの列でない名前は、エラー（`OBJECT_NOT_FOUND`）とする。
+* たどる先は、続けて書ける。`i.customer.org.name` のように、リンクをさらにたどれる。対象の `Struct` の列には、`i.customer.address.city` のように、フィールドの参照を続けられる。
+* 結果の型は、次のとおりとする。
+  * `REF(T)` からは、列の型とする。指す行は、必ずある。
+  * `Nullable(REF(T))` からは、`Nullable(Struct(...))` のフィールドを取り出す場合と同じ規則で決める。値が `NULL` なら、`NULL`、空の配列、空の `Map` を、型に応じて返す。
+  * `Nullable` の段の後は、それより後の段も、すべてこの規則に従う。
+* 主キーの列へたどる段は、行を読まない。`REF` が、その値を持つためである。`r.<主キーの列>` は、キーの値を返す。たとえば、`ORDER BY i.customer.id` は、キーで並べる。
+* 読み取りは、次のとおりとする。
+  * パスが始まる行ごとに、文の中の異なるパスを、それぞれ 1 回たどる。`i.customer.name` と `i.customer.status` は、同じパス `i.customer` なので、`customers` の 1 行を読む。
+  * 読んだキーは、トランザクションの読んだ範囲に入る（[競合の条件](transactions.ja.md#競合の条件)）。読んだ範囲の記録の上限に数える（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
+  * パスの条件は、パスが始まるテーブルの読み取りを狭めない（[索引の選び方](sql.ja.md#索引の選び方)）。
+  * `EXPLAIN` は、パスごとに 1 行を示す（[`EXPLAIN`](sql.ja.md#explain)）。
+* リンクをたどる段は、SQL の文の入れ子の段に数える（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
+* `GROUP BY` のキーが `REF` の型の式である場合は、そのキーから始まるパスを、選択リスト、`HAVING`、`ORDER BY` に書ける。グループごとに 1 回たどる。たとえば、`GROUP BY i.customer` では、選択リストに `i.customer.name` を書ける。
+* パスは、読むすべてのテーブルの `SELECT` の権限が要る（[リンクと権限](security.ja.md#リンクと権限)）。
+* DML のジョブの規則では、パスは、対象のテーブルの読み取りとして数える（[書ける文](jobs.ja.md#書ける文)、[文の形](jobs.ja.md#文の形)）。
+* **原則の例外（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)）：** `i.customer.name` は、別のテーブルを読むが、フィールドの参照と同じ形をしている。スキーマが対象を宣言し、`EXPLAIN` が読み取りを示し、権限の検査がパスを示すので、読み取りは隠れない。`.` は、`Struct` でも `REF` でも、値の名前の付いた部分を読む。読む形を 1 つにするためである（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+
 ### `Map` の参照
 
 * `m[k]` で、`Map(K, V)` のキー `k` の値を取り出す。`k` の型は `K` である。例：`attrs['color']`。
@@ -95,6 +125,29 @@
 | `COALESCE(e1, e2, ...)` | 引数を左から評価し、最初の `NULL` でない値を返す。すべて `NULL` なら `NULL` とする。全引数の基底型は一致しなければならない |
 | `NULLIF(a, b)` | `a = b` が `TRUE` なら `NULL`、そうでなければ `a` を返す。`a` と `b` の基底型は一致しなければならない |
 
+## 入れ子の結果
+
+```sql
+SELECT i.id,
+       ARRAY(SELECT l.line_no, l.sku, l.amount
+             FROM invoice_lines AS l
+             WHERE l.invoice = i.id
+             ORDER BY l.line_no) AS lines
+FROM invoices AS i
+WHERE i.id = ?;
+```
+
+* `ARRAY(<query>)` は、クエリの行から配列を作る。クエリは、外側のクエリを参照できる。例のテーブルは、[リンク](tables.ja.md#リンク)にある。
+* 選択リストの列が 1 つで、その型が `T` の場合は、結果の型を `Array(T)` とする。列が 2 つ以上の場合は、`Array(Struct(<名前> T, ...))` とする。
+* フィールドの名前は、列の名前、または `AS` の後の名前である。名前のない列は、エラー（`INVALID_REQUEST`）とする。同じ名前の列が 2 つある場合も、エラー（`INVALID_REQUEST`）とする。
+* 列が 1 つで、その型が配列の要素になれない型（`Nullable`、`Array`、`JSON`）の場合は、エラー（`TYPE_MISMATCH`）とする（[配列](types.ja.md#配列arrayt)）。列が 2 つ以上の場合は、それぞれの列がフィールドになるので、どの型でもよい。
+* 行のないクエリは、空の配列を返す。
+* 要素の順は、クエリの `ORDER BY` で決まる。`ORDER BY` がなければ、文の行と同じく、順は決めない（[行の順序](sql.ja.md#行の順序)）。
+* リンクを逆向きにたどる構文は、持たない。子の一覧は、リンクの列で絞る、外側を参照する `ARRAY(<query>)` で書く。子の数や合計は、スカラーのサブクエリで書く。
+  * 理由：1 つの子のテーブルが、同じ親を指すリンクを 2 つ持つと、逆向きの名前が 2 つ要る。絞り込み、順、数には、それぞれ新しい句が要る。`ARRAY(<query>)` は、それらをすでに持つ（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+* 1 つの配列は、式が計算する値である。配列を作る間に持つ行は、文の作業メモリに数える。どちらの上限も、[大きさと時間の上限](limits.ja.md#大きさと時間の上限)にある。
+* 結果は、Protobuf では `StructValue` を要素に持つ `ArrayValue` で返す。フィールドの名前は、`Column.type` にある（[型の Protobuf 表現](api.ja.md#型の-protobuf-表現)）。
+
 ## 評価の順
 
 式は、次の規則で評価したものとして扱う。「評価しない」とは、その式のエラーが起きない、という意味である。
@@ -114,6 +167,9 @@ SELECT 10 / x FROM t WHERE x <> 0;
 ```
 
 * `WHERE` と `JOIN ... ON` で除かれた行については、他の句の式を評価しない。
+* 1 つの `SELECT` の選択リストの項目のうち、`ORDER BY` と `DISTINCT` が使わないものは、`LIMIT` と `OFFSET` の後に残った行についてだけ評価する。サブクエリ、`ARRAY(<query>)`、パスも、これに従う。
+  * 他の行について、それらのエラーは起きない。それらが読む範囲も、トランザクションの読んだ範囲に入らない（[競合の条件](transactions.ja.md#競合の条件)）。
+  * 理由：読む量と読んだ範囲が、候補の行の数で増えず、実行のしかたにもよらず、文だけで決まるようにするためである。
 * 定数だけの式も、同じ規則に従う。`CASE WHEN x > 0 THEN x ELSE 1 / 0 END` は、`ELSE` が選ばれた行があるときだけ、失敗する。
 * この規則は、`CHECK` 制約と生成列の式にも当てはまる。
 * 文の検査のエラー（文法、名前、型）は、この規則の対象ではない。評価の前に、文の全体について起きる。
@@ -190,7 +246,7 @@ SELECT 10 / x FROM t WHERE x <> 0;
 
 * 読む関数の結果は[読む関数の結果](#読む関数の結果)に、包含は[包含](#包含)に、書き換える関数の規則は [`json_set`](#json_set) と [`json_remove`](#json_remove) にある。
 * `json_object` の値、`json_array` の要素、`json_set` の `value` に渡した SQL の `NULL` は、JSON の `null` として格納する（式全体を `NULL` にはしない）。
-* これらの値引数には、`STRING` 以外のキーを持つ `Map` を除く、すべての型を渡せる。`BOOL` は真偽値、数値型は JSON 数値、`STRING` は文字列、`UUID`・`TIMESTAMP`・`DATE`・`INTERVAL` は[文字列との変換](types.ja.md#文字列との変換)の形の文字列、`BYTES` は Base64 の文字列（RFC 4648 の標準の文字と、`=` の詰め物を使う）、`JSON` はそのまま、`Array(T)` は JSON 配列として格納する。`Struct` は、フィールドの名前をキーにした JSON オブジェクトとして、`Map(STRING, V)` は JSON オブジェクトとして格納する。
+* これらの値引数には、`STRING` 以外のキーを持つ `Map` を除く、すべての型を渡せる。`BOOL` は真偽値、数値型は JSON 数値、`STRING` は文字列、`UUID`・`TIMESTAMP`・`DATE`・`INTERVAL` は[文字列との変換](types.ja.md#文字列との変換)の形の文字列、`BYTES` は Base64 の文字列（RFC 4648 の標準の文字と、`=` の詰め物を使う）、`JSON` はそのまま、`Array(T)` は JSON 配列として格納する。`Struct` は、フィールドの名前をキーにした JSON オブジェクトとして、`Map(STRING, V)` は JSON オブジェクトとして格納する。`REF` は、指す行のキーの値として格納する。
 
 #### パス
 
@@ -345,8 +401,8 @@ INSERT INTO invoice_lines (invoice_id, item) VALUES (last_insert_value(invoices.
 | `count([DISTINCT] x)` | Every type | `INT64` | `0` | Counts the values that are not `NULL` |
 | `sum([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `INT64` / `UINT64` / `DECIMAL(38, s)` / `FLOAT64` | `NULL` | Ignores `NULL`. A result out of the range fails with `VALUE_OUT_OF_RANGE` |
 | `avg([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `DECIMAL(38, max(s, 9))` (`s = 0` for an integer), `FLOAT64` for `FLOAT64` | `NULL` | Ignores `NULL`. Rounds the digits of a `DECIMAL` that do not fit, half away from 0 |
-| `min(x)` | Every type but `JSON`, `Array(T)`, `Struct`, and `Map` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
-| `max(x)` | Every type but `JSON`, `Array(T)`, `Struct`, and `Map` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
+| `min(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
+| `max(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
 <!-- defgen end: defs/functions.txtpb#aggregate -->
 
 ## テーブル値関数
