@@ -306,7 +306,9 @@ const generatedStatements = 60
 // write into a key that meets the conditions on the range columns
 // conflicts, and a write into another key does not. The generator knows the
 // forms of the terms that narrow a range, and reads the range columns from
-// EXPLAIN alone.
+// EXPLAIN alone. The second table of a join is read for the rows of the
+// first that the join keeps, and the test checks no write whose conflict
+// depends on when the join evaluates WHERE, which no rule decides.
 func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 	parallel(t)
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
@@ -333,7 +335,7 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 			cols := explainedRanges(t, cl, st, params)
 			for _, w := range candidateWrites(r, st, cols, tableRows(t, cl, st.Tables)) {
 				rows := tableRows(t, cl, st.Tables)
-				want := st.Conflicts(w.table.Name, w.key, cols, rows)
+				want, certain := st.Conflicts(w.table.Name, w.key, cols, rows)
 				log++
 				a := cl.begin(t, &osmiav1.BeginTx{})
 				a.run(t, sqlStep(st.SQL, params...))
@@ -348,7 +350,7 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 				if got.code != 0 && !conflict {
 					t.Fatalf("the commit after %q and %q = %v, want committed or TX_CONFLICT", st.SQL, write, got)
 				}
-				if conflict != want {
+				if certain && conflict != want {
 					t.Errorf("the commit of %q with the parameters %v, after %q, conflicts: %v; want %v, by the range columns %q and the rows %v", st.SQL, st.Params, write, conflict, want, cols, rows)
 				}
 			}
@@ -448,9 +450,10 @@ type candidateWrite struct {
 // candidateWrites returns writes into the tables that st reads, with keys
 // that a table can hold, when the tables hold the rows rows and EXPLAIN
 // shows the range columns cols. For each table, it takes the keys that
-// conflict with st, and then the keys that do not: of each, the first and
-// the last in the order of the keys, which are at the ends of a range or
-// after the rows where LIMIT stops a scan, and one more.
+// conflict with st, and then the keys that do not, leaving out the keys
+// whose conflict is not certain: of each, the first and the last in the
+// order of the keys, which are at the ends of a range or after the rows
+// where LIMIT stops a scan, and one more.
 func candidateWrites(r *rand.Rand, st *rangegen.Statement, cols [][]string, rows map[string][][]rangegen.Value) []candidateWrite {
 	var out []candidateWrite
 	seen := map[string]bool{}
@@ -461,9 +464,10 @@ func candidateWrites(r *rand.Rand, st *rangegen.Statement, cols [][]string, rows
 		seen[tb.Name] = true
 		var in, notIn [][]rangegen.Value
 		for _, key := range tb.Keys() {
-			if st.Conflicts(tb.Name, key, cols, rows) {
+			switch conflict, certain := st.Conflicts(tb.Name, key, cols, rows); {
+			case certain && conflict:
 				in = append(in, key)
-			} else {
+			case certain:
 				notIn = append(notIn, key)
 			}
 		}

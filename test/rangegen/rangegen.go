@@ -292,23 +292,36 @@ func compared(a, b Value, holds func(int) bool) truth {
 // tables held the rows rows, by their names, when s ran. It does when the
 // key is in the range of a read of the table: the key meets each term that
 // narrows the read on a column of cols. The second table is read for each
-// row of the first table in the range of the first read for which each
-// early term of WHERE is TRUE.
-func (s *Statement) Conflicts(table string, key []Value, cols [][]string, rows map[string][][]Value) bool {
+// row of the first table in the range of the first read that the join
+// keeps.
+//
+// The specification does not say whether a join keeps a row of the first
+// table that an early term of WHERE removes, so certain is false when the
+// key is in the range of the second table for such rows alone: the write
+// may conflict, or not.
+func (s *Statement) Conflicts(table string, key []Value, cols [][]string, rows map[string][][]Value) (conflict, certain bool) {
+	maybe := false
 	for i, t := range s.Tables {
 		if t.Name != table {
 			continue
 		}
 		if i == 0 && s.narrowed(0, cols[0], key, nil) {
-			return true
+			return true, true
 		}
-		if i == 1 && slices.ContainsFunc(rows[s.Tables[0].Name], func(first []Value) bool {
-			return s.narrowed(0, cols[0], first, nil) && s.joins(first) && s.narrowed(1, cols[1], key, first)
-		}) {
-			return true
+		if i != 1 {
+			continue
+		}
+		for _, first := range rows[s.Tables[0].Name] {
+			if !s.narrowed(0, cols[0], first, nil) || !s.narrowed(1, cols[1], key, first) {
+				continue
+			}
+			if s.joins(first) {
+				return true, true
+			}
+			maybe = true
 		}
 	}
-	return false
+	return false, !maybe
 }
 
 // joins reports whether each early term of WHERE is TRUE for the row first
