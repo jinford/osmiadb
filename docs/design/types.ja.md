@@ -22,6 +22,7 @@
 | `Array(T)` | A sequence of values of one type (`T` is not `Array`, `JSON`, or `Nullable`) | ○ | × | × | ○ (multi-valued) | × | `ARRAY['a', 'b']` |
 | `Struct(<name> T, ...)` | A group of named fields | ○ | × | × | × | ○ | `STRUCT(1 AS id, 'x' AS name)` |
 | `Map(K, V)` | A mapping from keys to values, in the order of the keys | ○ | × | × | × | × | `MAP['color' => 'red']` |
+| `REF(<table>)` | A row of the table, named by the value of its primary key of one column. A literal of the type of the key names a row | ○ (with a `REF` of the same table, or with a key of the table) | × | ○ | ○ | ○ | `42` |
 <!-- defgen end: defs/sqltypes.txtpb#types -->
 
 * 幅の違う整数型（`INT32` など）は持たない。
@@ -86,7 +87,7 @@
 
 ### 明示的な型変換（`CAST`）
 
-`CAST(<式> AS <型>)` で明示的に型を変換する。`NULL` を `CAST` した結果は、変換先の型の `NULL` とする。変換先が `Array(T)` か `Map(K, V)` の場合は、`NULL` を持たない型なので、空の値とする。同じ型への `CAST` は、すべての型で、値をそのまま返す。それ以外で下表にない組み合わせはエラー（`TYPE_MISMATCH`）とする。
+`CAST(<式> AS <型>)` で明示的に型を変換する。`NULL` を `CAST` した結果は、変換先の型の `NULL` とする。変換先が `Array(T)` か `Map(K, V)` の場合は、`NULL` を持たない型なので、空の値とする。同じ型への `CAST` は、`REF` を除くすべての型で、値をそのまま返す。それ以外で下表にない組み合わせはエラー（`TYPE_MISMATCH`）とする。`REF` の `CAST` は、[`REF`](#ref) にある。
 
 | 変換元 | 変換先 | 規則・エラー条件 |
 | --- | --- | --- |
@@ -336,3 +337,22 @@
 * すべてのキーの型と、すべての値の型は、それぞれ一致しなければならない。型が定まる文脈では、キーの式は `K` を、値の式は `V` を、期待される型とする（[定数リテラルの型](#定数リテラルの型)）。
 
 **等しさ。** 2 つの `Map` は、キーの集合が同じで、同じキーの値がすべて等しいとき、等しい。並びはキーで決まるので、書いた順に関係しない。
+
+### `REF`
+
+* `REF(<テーブル>)` の値は、対象のテーブルの 1 行を、その主キーの値で指す。対象のテーブルは、1 つの列の主キーを持つ。対象は、その列を持つテーブル自身でもよい。
+* 列の型にすると、その列はリンクになる。DB は、リンクが指す行があることを確かめ続ける。リンクの列の規則は、[リンク](tables.ja.md#リンク)にある。テナントの規則は、[リンクとテナント](tenants.ja.md#リンクとテナント)にある。
+* `REF` は、対象のテーブルで区別する。`REF(customers)` と `REF(users)` は、別の型である。`REF(customers)` は、`customers` の主キーの型とも、別の型である。
+* `REF(T)` と比べる値（`=`、`!=`、`IN`、`IS [NOT] DISTINCT FROM`）と、`REF(T)` に代入する値は、次のどれかでなければならない。それ以外の値は、エラー（`TYPE_MISMATCH`）とする。
+  * 別の `REF(T)` か `Nullable(REF(T))`。
+  * `T` の行の主キーの列。サブクエリや `WITH` のクエリが、その列をそのまま返した列も含む。
+  * `last_insert_value(T.<主キーの列>)`。
+  * `T` の主キーの型の、パラメータかリテラル。
+  * 理由：別のテーブルの ID を入れる誤りを、型の検査で止めるためである（[誤用できない構造にする](../principles.ja.md#誤用できない構造にする)）。DB の外から来たキーは、パラメータかリテラルでだけ入り、書き込みの検査が、指す行があることを確かめる。
+* `<`、`<=`、`>`、`>=`、`BETWEEN`、`min`、`max` には、`REF` を使えない。`REF` は行を指し、行は、それ自身の順を持たないためである。キーの順に並べるには、`ORDER BY i.customer.id` のように、主キーの列までたどる（[リンクをたどる](expressions.ja.md#リンクをたどる)）。
+* `REF` への `CAST` と、`REF` からの `CAST` は、同じ型への `CAST` も含めて、持たない。書いた場合は、エラー（`TYPE_MISMATCH`）とする。
+  * 理由：`CAST` は、どの値からも `REF` を作れる。そのような `REF` は、どの行も指さないことがある。たどる規則に、指す行のない `REF` の場合が要ることになる。キーの値は、`r.<主キーの列>` で取り出せる。
+* 列の型に `REF` を書けるのは、型の一番外側だけである。`REF(T)` か `Nullable(REF(T))` と書く。`Array(REF(T))` の列と、`Struct` か `Map` の中に `REF` を持つ列は、作れない。
+  * 理由：多対多の関係は、2 つの `REF` の列を持つテーブルで表す。配列の要素や `Struct` のフィールドがリンクになると、そのそれぞれに、検査と、逆向きのキーのエントリが要る。
+* クエリが計算する値は、`Array` と `Struct` の中に `REF` を持てる。例は、`ARRAY(SELECT it.tag FROM item_tags AS it WHERE ...)` の結果である（[入れ子の結果](expressions.ja.md#入れ子の結果)）。
+* 型の名前は、対象のテーブルを名前空間付きで書く。例：`REF(public.customers)`。結果の `Column.type`（[型の Protobuf 表現](api.ja.md#型の-protobuf-表現)）と、`system.columns` の `data_type` が、この形になる。クライアントが、既定の名前空間の規則を知らずに、対象のテーブルを知れるようにするためである。

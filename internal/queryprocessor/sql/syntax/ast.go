@@ -279,6 +279,12 @@ type ArrayLit struct {
 	Elems []Expr
 }
 
+// ArrayQuery is ARRAY(<query>), the array of the rows of a query.
+type ArrayQuery struct {
+	At    int
+	Query *Query
+}
+
 // StructLit is STRUCT(<expression> [AS <name>], ...). It has at least one
 // field. Either every field has a name, or none has.
 type StructLit struct {
@@ -354,6 +360,9 @@ func (n *Subquery) Pos() int { return n.At }
 // Pos returns the offset of ARRAY.
 func (n *ArrayLit) Pos() int { return n.At }
 
+// Pos returns the offset of ARRAY.
+func (n *ArrayQuery) Pos() int { return n.At }
+
 // Pos returns the offset of STRUCT.
 func (n *StructLit) Pos() int { return n.At }
 
@@ -378,6 +387,7 @@ func (*Call) expr()         {}
 func (*Exists) expr()       {}
 func (*Subquery) expr()     {}
 func (*ArrayLit) expr()     {}
+func (*ArrayQuery) expr()   {}
 func (*StructLit) expr()    {}
 func (*MapLit) expr()       {}
 
@@ -402,6 +412,7 @@ const (
 	TypeNullable
 	TypeStruct
 	TypeMap
+	TypeRef
 )
 
 // typeNames are the names of the types, in upper case. The name of a type
@@ -423,6 +434,7 @@ var typeNames = map[string]TypeKind{
 	"NULLABLE":  TypeNullable,
 	"STRUCT":    TypeStruct,
 	"MAP":       TypeMap,
+	"REF":       TypeRef,
 }
 
 // Type is a type that a statement writes. The parser checks the grammar of
@@ -443,6 +455,8 @@ type Type struct {
 	// Fields are the fields of Struct(<name> T, ...), in their order. A
 	// Struct has at least one.
 	Fields []*TypeField
+	// Target is the table of REF(<table>).
+	Target *ObjectName
 }
 
 // TypeField is a field of a Struct type: its name and its type.

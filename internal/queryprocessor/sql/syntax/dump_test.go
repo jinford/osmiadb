@@ -133,6 +133,8 @@ func dumpTo(b *strings.Builder, n any) {
 		list("exists", n.Query)
 	case *Subquery:
 		list("subquery", n.Query)
+	case *ArrayQuery:
+		list("array-query", n.Query)
 	case *ArrayLit:
 		items := []any{}
 		for _, e := range n.Elems {
@@ -163,6 +165,8 @@ func dumpTo(b *strings.Builder, n any) {
 			list(typeName(n.Kind), n.Elem)
 		case TypeMap:
 			list(typeName(n.Kind), n.Key, n.Elem)
+		case TypeRef:
+			list(typeName(n.Kind), n.Target)
 		case TypeStruct:
 			var items []any
 			for _, f := range n.Fields {
@@ -344,6 +348,22 @@ func dumpTo(b *strings.Builder, n any) {
 			items = append(items, "cascade")
 		}
 		list("drop-table", items...)
+	case *CreateSchema:
+		items := []any{}
+		if n.IfNotExists {
+			items = append(items, "if-not-exists")
+		}
+		list("create-schema", append(items, n.Name)...)
+	case *DropSchema:
+		items := []any{}
+		if n.IfExists {
+			items = append(items, "if-exists")
+		}
+		items = append(items, n.Name)
+		if n.Cascade {
+			items = append(items, "cascade")
+		}
+		list("drop-schema", items...)
 	case *CreateIndex:
 		items := []any{}
 		if n.IfNotExists {

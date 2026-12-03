@@ -317,6 +317,7 @@ func TestTheWritesOfIndexesCountInTheLimitOfATransaction(t *testing.T) {
 		entryPoints:    []entryPoint{entryGRPC},
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          batchOnly("the batch at the limit holds the rows of one statement, which an interactive transaction counts the same way"),
+		large:          true,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)

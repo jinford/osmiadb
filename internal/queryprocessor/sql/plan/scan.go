@@ -106,7 +106,7 @@ func (s *Scan) read() Read {
 		pos, _ := s.Table.Def.ColumnIndex(s.Table.Def.PrimaryKey.Columns[i])
 		cols[i] = s.Table.Def.Columns[pos].Name
 	}
-	return Read{ObjectType: "TABLE", Schema: s.Table.Schema, Object: s.Table.Object, KeyType: "PRIMARY KEY", RangeColumns: cols}
+	return Read{ObjectType: "TABLE", Schema: s.Table.Schema, Object: s.Table.Object, KeyType: "PRIMARY KEY", RangeColumns: cols, Path: s.Table.As}
 }
 
 // flipped holds the operator that compares b with a, for each operator that

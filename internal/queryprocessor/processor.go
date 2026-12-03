@@ -73,7 +73,8 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
@@ -172,6 +173,8 @@ type Config struct {
 	// Metrics records the metrics of the transactions. It is nil when no
 	// metric is recorded.
 	Metrics Metrics
+	// Server is the state of the server, which system.server shows.
+	Server sysview.Server
 }
 
 // Processor runs the batches and the queries. Its methods are safe for
@@ -223,7 +226,7 @@ func Start(ctx context.Context, c Config) (*Processor, error) {
 		return nil, fmt.Errorf("start the leader: %w", err)
 	}
 	p := &Processor{
-		reader:  newReader(c.Journal, c.Storage, c.Adjudicator.LeaderTime, uuids{v7: c.Adjudicator.NewV7}),
+		reader:  newReader(c.Journal, c.Storage, c.Adjudicator.LeaderTime, services{v7: c.Adjudicator.NewV7, server: c.Server}),
 		adj:     c.Adjudicator,
 		wall:    c.Clock,
 		metrics: c.Metrics,
@@ -335,9 +338,10 @@ type reader struct {
 	storage Storage
 	// now gives the leader time of the snapshots.
 	now func() time.Time
-	// ids gives the UUIDs of uuidv7() and uuidv4() to the statements of the
-	// leader: the statements of every transaction and every query.
-	ids       bind.IDs
+	// lead gives the UUIDs of uuidv7() and uuidv4(), and the state of the
+	// server, to the statements of the leader: the statements of every
+	// transaction and every query.
+	lead      exec.Leader
 	snapshots *Snapshots
 	// catalogs keeps the decoded catalog of the catalog versions of the
 	// snapshots.
@@ -350,20 +354,25 @@ type reader struct {
 
 // newReader returns the reader of the snapshots of storage at the LSNs that
 // journal committed, which measures the limit of a snapshot in the leader
-// time that now gives. Its statements take their UUIDs from ids.
-func newReader(journal Journal, storage Storage, now func() time.Time, ids bind.IDs) *reader {
-	return &reader{journal: journal, storage: storage, now: now, ids: ids, snapshots: newSnapshots(now), catalogs: catalog.NewVersions()}
+// time that now gives. Its statements take their UUIDs and the state of
+// the server from lead.
+func newReader(journal Journal, storage Storage, now func() time.Time, lead exec.Leader) *reader {
+	return &reader{journal: journal, storage: storage, now: now, lead: lead, snapshots: newSnapshots(now), catalogs: catalog.NewVersions()}
 }
 
-// uuids gives the UUIDs of the statements: those of version 7 from v7, and
-// those of version 4 from the random bytes of the operating system.
-type uuids struct {
-	v7 func() uuid.UUID
+// services is what the leader gives the statements: the UUIDs of version 7
+// from v7, those of version 4 from the random bytes of the operating
+// system, and the state of the server.
+type services struct {
+	v7     func() uuid.UUID
+	server sysview.Server
 }
 
-func (u uuids) NewV7() uuid.UUID { return u.v7() }
+func (s services) NewV7() uuid.UUID { return s.v7() }
 
-func (uuids) NewV4() uuid.UUID { return uuid.NewV4() }
+func (services) NewV4() uuid.UUID { return uuid.NewV4() }
+
+func (s services) Server() sysview.Server { return s.server }
 
 // snapshot is a view of the state at one LSN, its entry in the registry of
 // the live snapshots, and the decoded catalog of its catalog version, which

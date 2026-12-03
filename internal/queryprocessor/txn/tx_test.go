@@ -507,3 +507,42 @@ func TestAStatementRecordsARangeThatItReadsAgainOnce(t *testing.T) {
 		t.Errorf("a read of a range that the record has allocates %v times, want 0", n)
 	}
 }
+
+// LookupRange reads the keys of a range as Scan reads them: the writes of
+// the transaction over its snapshot, without the keys that it deleted. It
+// records no read, so the commit request has no range of it. After the
+// transaction held its snapshot past the limit, it fails as Scan does.
+func TestLookupRangeReadsAsScanAndRecordsNoRead(t *testing.T) {
+	s := newSnapshot(1, "a", "1", "b", "2", "c", "3")
+	tx := New(s, &counter{}, request(t))
+	tx.Put([]byte("bb"), []byte("4"))
+	tx.Delete([]byte("c"))
+	tx.Put([]byte("a"), []byte("5"))
+	read := func(f func(lower, upper []byte, fn func(key, value []byte) error) error) []string {
+		t.Helper()
+		var got []string
+		if err := f([]byte("a"), []byte("d"), func(key, value []byte) error {
+			got = append(got, string(key)+"="+string(value))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := read(tx.LookupRange)
+	if want := []string{"a=5", "b=2", "bb=4"}; !slices.Equal(got, want) {
+		t.Errorf("LookupRange reads %q, want %q", got, want)
+	}
+	if len(tx.Reads()) != 0 || tx.acct.ReadRecord() != 0 {
+		t.Errorf("after LookupRange, the transaction records %d reads of %d bytes, want none", len(tx.Reads()), tx.acct.ReadRecord())
+	}
+	if scanned := read(tx.Scan); !slices.Equal(scanned, got) {
+		t.Errorf("Scan reads %q, and LookupRange %q, want the same keys", scanned, got)
+	}
+	s.expired = dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
+	if tx.Failed() == nil {
+		t.Fatal("the check after the expiry passed")
+	}
+	err := tx.LookupRange([]byte("a"), nil, func(_, _ []byte) error { return nil })
+	wantReason(t, "a LookupRange after the check", err, reasons.SnapshotExpired)
+}

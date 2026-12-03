@@ -45,8 +45,7 @@ type exprRule struct {
 
 // kept checks an expression of the definition of the table of the rule r,
 // by r: check checks the expression in the scope of a row of the table,
-// whose name without its namespace is name. A CHECK constraint checks its
-// condition with a deterministic rule that refuses no column.
+// whose name without its namespace is name.
 func (b *binder) kept(r *exprRule, name string, check func(sc *scope) (*Expr, error)) (*Expr, error) {
 	b.rule = r
 	defer func() { b.rule = nil }()

@@ -87,7 +87,8 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 // targets, values, with the tenant ID of the transaction when the INSERT
 // fills the tenant column. A column that the INSERT does not write gets its
 // DEFAULT, evaluated for the row, or else NULL. Each generated column then
-// gets the value of its expression for the row.
+// gets the value of its expression for the row. It fails with
+// CHECK_VIOLATION when the row breaks a CHECK constraint of the table.
 func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (access.Row, error) {
 	t := p.Table.Table
 	row := make([]types.Value, len(t.Def.Columns))
@@ -108,7 +109,11 @@ func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (ac
 		}
 		row[d.Pos] = v
 	}
-	return encodeRow(t, row, p.Generated, env)
+	next, err := encodeRow(t, row, p.Generated, env)
+	if err != nil {
+		return access.Row{}, err
+	}
+	return next, checkRow(p.Table, next.Values, env)
 }
 
 // encodeRow sets each generated column of generated in the row row of the
@@ -151,6 +156,9 @@ func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 		}
 		next, err := encodeRow(t, row, p.Generated, env)
 		if err != nil {
+			return false, err
+		}
+		if err := checkRow(p.Scan.Table, next.Values, env); err != nil {
 			return false, err
 		}
 		if err := r.acct.Hold(size + next.Size()); err != nil {

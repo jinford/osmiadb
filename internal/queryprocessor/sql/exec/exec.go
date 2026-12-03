@@ -50,6 +50,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
@@ -79,6 +80,22 @@ type Txn interface {
 	// Time returns the transaction time: the leader time at which the
 	// leader took the snapshot of the transaction.
 	Time() time.Time
+	// Catalog returns the catalog as the statements of the transaction
+	// read it. Its reads are not reads of the transaction.
+	Catalog() catalog.Reader
+	// LookupRange calls fn with each key from lower up to upper and its
+	// value, as Scan does, and adds nothing to the reads of the
+	// transaction. A statement reads the system views through it, because
+	// what it reads of a view decides no conflict.
+	LookupRange(lower, upper []byte, fn func(key, value []byte) error) error
+}
+
+// Leader is what the leader gives the statements: the UUIDs of uuidv7()
+// and uuidv4(), and the state of the server, which system.server shows.
+type Leader interface {
+	bind.IDs
+	// Server returns the state of the server.
+	Server() sysview.Server
 }
 
 // Result is the result of one statement: its count, and the rows that it
@@ -146,7 +163,8 @@ func notSendable(kind statements.Kind, rpc statements.Rpc) error {
 
 // run is one statement as it runs, or one run of a subquery of it.
 type run struct {
-	tx Txn
+	tx   Txn
+	lead Leader
 	// acct is the account of the statement, or of the run of the subquery.
 	acct *account.Statement
 	// subqueries holds the node of each subquery of the statement, at the
@@ -159,25 +177,26 @@ type run struct {
 
 // newRun returns the run of the plan p of a statement in tx, with the
 // account acct of the statement, and the Env of its evaluations, with the
-// values params of its parameters and the source ids of the UUIDs. Its
-// expressions read the transaction time of tx, to the microsecond of a
-// TIMESTAMP, and count their work in acct. The statement uses the
-// definition of each table that it scans.
-func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs) (*run, *bind.Env) {
+// values params of its parameters and the leader lead, which gives the
+// UUIDs. Its expressions read the transaction time of tx, to the
+// microsecond of a TIMESTAMP, and count their work in acct. The statement
+// uses the definition of each table that it scans.
+func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader) (*run, *bind.Env) {
 	for _, s := range plan.Scans(p) {
 		tx.UseTable(s.Table.Def.ID)
 	}
-	r := &run{tx: tx, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}}
-	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids, Work: acct, Queries: r}
+	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}}
+	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,
 // with the account acct of the statement, and returns its result. params
-// has a value of the kind that bind took for each parameter, and ids gives
-// the UUIDs of the statement. When Execute fails, tx can hold a part of the
-// writes of the statement, and the transaction must not commit.
-func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs) (Result, error) {
-	r, env := newRun(tx, acct, p, params, ids)
+// has a value of the kind that bind took for each parameter, and lead gives
+// the UUIDs of the statement and the state of the server. When Execute
+// fails, tx can hold a part of the writes of the statement, and the
+// transaction must not commit.
+func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader) (Result, error) {
+	r, env := newRun(tx, acct, p, params, lead)
 	switch p := p.(type) {
 	case *plan.Select:
 		res := collected{acct: acct, rows: [][]types.Value{}}
@@ -198,6 +217,10 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 		return r.truncateTable(p, env)
 	case *plan.PurgeTenant:
 		return r.purgeTenant(p, env)
+	case *plan.CreateSchema:
+		return r.createSchema(p)
+	case *plan.DropSchema:
+		return Result{}, access.DropNamespace(tx, acct, p.ID, p.Name, p.Cascade)
 	case *plan.CreateTable:
 		return r.createTable(p)
 	case *plan.DropTable:
@@ -212,19 +235,19 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 }
 
 // Stream runs the plan p of a query with the values params of its
-// parameters and the source ids of the UUIDs in tx, as Execute does. It
-// passes the columns of the result to out, and then each row, in the order
-// of the result. A SELECT passes each row as soon as it has it, so out can
-// make the statement wait, and the statement reads no more meanwhile. When
+// parameters and the leader lead in tx, as Execute does. It passes the
+// columns of the result to out, and then each row, in the order of the
+// result. A SELECT passes each row as soon as it has it, so out can make
+// the statement wait, and the statement reads no more meanwhile. When
 // Stream fails after it passed rows, those rows are the first rows of the
 // result.
-func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs, out Rows) error {
+func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader, out Rows) error {
 	if s, ok := p.(*plan.Select); ok {
-		r, env := newRun(tx, acct, p, params, ids)
+		r, env := newRun(tx, acct, p, params, lead)
 		_, err := r.selectRows(s, env, out)
 		return err
 	}
-	res, err := Execute(tx, acct, p, params, ids)
+	res, err := Execute(tx, acct, p, params, lead)
 	if err != nil {
 		return err
 	}

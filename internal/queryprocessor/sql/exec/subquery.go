@@ -15,7 +15,7 @@ import (
 // each evaluation of its expression, and the rows of one run are not held
 // in the next.
 func (r *run) Run(q *bind.Subquery, row []types.Value, env *bind.Env, fn func(row []types.Value, size int) (bool, error)) error {
-	sub := &run{tx: r.tx, acct: r.acct.Scope(), subqueries: r.subqueries, kept: r.kept}
+	sub := &run{tx: r.tx, lead: r.lead, acct: r.acct.Scope(), subqueries: r.subqueries, kept: r.kept}
 	defer sub.acct.Release()
 	inner := *env
 	inner.Outer = &bind.Frame{Row: row, Outer: env.Outer}

@@ -33,7 +33,7 @@ const (
 	// every type, also `JSON`, `Array(T)`, `Struct`, and `Map`
 	// Every type that = compares.
 	ArgRule_ARG_RULE_EQUALITY ArgRule = 2
-	// every type but `JSON`, `Array(T)`, `Struct`, and `Map`
+	// every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF`
 	// Every type that < orders.
 	ArgRule_ARG_RULE_ORDER ArgRule = 3
 	// an integer literal
@@ -298,8 +298,11 @@ type SqlType struct {
 	// Literals of the type, as SQL writes them.
 	Literals []string `protobuf:"bytes,12,rep,name=literals,proto3" json:"literals,omitempty"`
 	// The field of the message osmia.v1.Value that holds a value of the type.
+	// It is empty for a type whose values a field of another type holds:
+	// value_note then says which field.
 	ValueField string `protobuf:"bytes,13,opt,name=value_field,json=valueField,proto3" json:"value_field,omitempty"`
-	// How the field holds the value, when the table shows a note.
+	// How the field holds the value, when the table shows a note. Without a
+	// value_field, it says which field holds the value.
 	ValueNote     string `protobuf:"bytes,14,opt,name=value_note,json=valueNote,proto3" json:"value_note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

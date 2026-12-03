@@ -36,8 +36,8 @@ import (
 )
 
 // Plan is the plan of a statement: *Select, *Explain, *Insert, *Update,
-// *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable,
-// *CreateIndex, or *Nothing.
+// *Delete, *TruncateTable, *PurgeTenant, *CreateSchema, *DropSchema,
+// *CreateTable, *DropTable, *CreateIndex, or *Nothing.
 type Plan interface {
 	planned()
 }
@@ -124,6 +124,12 @@ type TruncateTable struct{ bind.TruncateTable }
 // PurgeTenant is the plan of a PURGE TENANT. It reads no key and no range.
 type PurgeTenant struct{ bind.PurgeTenant }
 
+// CreateSchema is the plan of a CREATE SCHEMA.
+type CreateSchema struct{ bind.CreateSchema }
+
+// DropSchema is the plan of a DROP SCHEMA.
+type DropSchema struct{ bind.DropSchema }
+
 // CreateTable is the plan of a CREATE TABLE.
 type CreateTable struct{ bind.CreateTable }
 
@@ -143,6 +149,8 @@ func (*Update) planned()        {}
 func (*Delete) planned()        {}
 func (*TruncateTable) planned() {}
 func (*PurgeTenant) planned()   {}
+func (*CreateSchema) planned()  {}
+func (*DropSchema) planned()    {}
 func (*CreateTable) planned()   {}
 func (*DropTable) planned()     {}
 func (*CreateIndex) planned()   {}
@@ -169,6 +177,10 @@ func Build(s bind.Statement) Plan {
 		return &TruncateTable{*s}
 	case *bind.PurgeTenant:
 		return &PurgeTenant{*s}
+	case *bind.CreateSchema:
+		return &CreateSchema{*s}
+	case *bind.DropSchema:
+		return &DropSchema{*s}
 	case *bind.CreateTable:
 		return &CreateTable{*s}
 	case *bind.DropTable:
@@ -197,6 +209,9 @@ type Read struct {
 	// last column that a condition narrows. It is empty when no condition
 	// narrows the range.
 	RangeColumns []string
+	// Path is the name by which the statement reads the table: its alias,
+	// or its name.
+	Path string
 }
 
 // String returns r in one line.
