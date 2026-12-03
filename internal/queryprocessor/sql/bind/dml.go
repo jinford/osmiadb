@@ -50,6 +50,7 @@ func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 	if out.Defaults, err = b.insertDefaults(t, out.Targets); err != nil {
 		return nil, err
 	}
+	out.AutoIncrement = insertAutoColumns(t, out.Targets)
 	if out.Generated, err = b.generatedColumns(t); err != nil {
 		return nil, err
 	}

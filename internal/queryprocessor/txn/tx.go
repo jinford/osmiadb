@@ -71,12 +71,6 @@ type Snapshot interface {
 	Close() error
 }
 
-// ObjectIDs gives the object IDs of the new objects.
-type ObjectIDs interface {
-	// NewObjectID returns an object ID that the instance never gave.
-	NewObjectID() (uint64, error)
-}
-
 // Tx is one transaction: a snapshot, and the writes of its statements over
 // it. Each statement of the transaction reads and writes through it. A Tx is
 // not safe for concurrent use.
@@ -97,10 +91,18 @@ type Tx struct {
 	// and of which tx wrote no row after that, with the tenants of the rows
 	// that it truncated.
 	truncated map[catalog.ObjectID]truncation
-	// ids gives the object IDs of the new objects of tx.
-	ids ObjectIDs
+	// lead gives the object IDs of the new objects of tx, and the numbers
+	// of the counters.
+	lead Leader
 	// gaveIDs is true when tx took an object ID.
 	gaveIDs bool
+	// counters holds each counter that tx took a number from or raised, by
+	// its key, and counterOrder the same in the order of their first uses.
+	counters     map[string]*counterUse
+	counterOrder []*counterUse
+	// inserted holds the last row that tx added to each table, by the ID of
+	// the table.
+	inserted map[catalog.ObjectID]inserted
 	// wroteCatalog is true when tx wrote or deleted a key of a kind of the
 	// catalog. Its statements then read the catalog from its writes.
 	wroteCatalog bool
@@ -114,11 +116,12 @@ type Tx struct {
 }
 
 // New returns the transaction of the request req that reads s, and takes
-// the IDs of its new objects from ids. Its account ends it when it holds s
-// past the limit that s.Check checks. The caller closes it.
-func New(s Snapshot, ids ObjectIDs, req *account.Request) *Tx {
+// the IDs of its new objects and the numbers of the counters from lead. Its
+// account ends it when it holds s past the limit that s.Check checks. The
+// caller closes it.
+func New(s Snapshot, lead Leader, req *account.Request) *Tx {
 	acct := req.Transaction(s.Check)
-	return &Tx{snapshot: s, acct: acct, writes: newBuffer(acct), reads: readSet{acct: acct}, ids: ids}
+	return &Tx{snapshot: s, acct: acct, writes: newBuffer(acct), reads: readSet{acct: acct}, lead: lead}
 }
 
 // Tenant returns the tenant ID of the request of t, or the zero ID when it
@@ -151,9 +154,11 @@ func (t *Tx) Writes() []logentry.Mutation {
 	return mutations
 }
 
-// WroteNothing reports whether t wrote nothing, and writes no record of an
-// idempotency key.
-func (t *Tx) WroteNothing() bool { return t.writes.empty() && t.record == nil }
+// WroteNothing reports whether t wrote nothing, writes no record of an
+// idempotency key, and writes no counter.
+func (t *Tx) WroteNothing() bool {
+	return t.writes.empty() && t.record == nil && len(t.counterOrder) == 0
+}
 
 // Record makes the commit of t write the record of an idempotency key: the
 // mark m of the value LeaderTime, which the Adjudicator fills with the commit
@@ -515,7 +520,7 @@ func (t *Tx) UseTable(id catalog.ObjectID) {
 // read of t. The commit of t writes the counter of the IDs with a mark, so
 // that the counter holds the highest ID at the commit.
 func (t *Tx) NewObjectID() (catalog.ObjectID, error) {
-	id, err := t.ids.NewObjectID()
+	id, err := t.lead.NewObjectID()
 	if err != nil {
 		return 0, err
 	}
@@ -543,6 +548,9 @@ func (t *Tx) Recount() error {
 	}
 	if t.record != nil {
 		writes += int64(len(t.record.Key) + markSize(*t.record))
+	}
+	for _, u := range t.counterOrder {
+		writes += int64(len(u.mark.Key) + counterSize(u.mark))
 	}
 	for _, r := range t.reads.reads {
 		reads += r.size()

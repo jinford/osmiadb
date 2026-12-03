@@ -97,12 +97,6 @@ type scalars struct{}
 
 var scalarKernels = functions.ScalarKernels[scalarKernel](scalars{})
 
-// LastInsertValue is the kernel of last_insert_value, which this server does
-// not run.
-func (scalars) LastInsertValue(functions.Signature) scalarKernel {
-	return func(c *call) (*Expr, error) { return nil, notBuilt("this server does not run the function " + c.name) }
-}
-
 // callForm returns the form of the function f with the * and the DISTINCT
 // of the call e, which takes the number of its arguments. A function has one
 // form with * and one without. It fails with SQL_SYNTAX at the call.
@@ -179,14 +173,17 @@ func (a arity) param(i int) int {
 // call is a call of a function after its check, at the offset at. written
 // holds the arguments as the statement writes them, and args as expressions:
 // nil for a name. typ is the type of the result that the signature gives.
+// inserted is the column that the argument names, for a function whose
+// result has the type of a column.
 type call struct {
-	name    string
-	at      int
-	sig     functions.Signature
-	arity   arity
-	args    []*Expr
-	written []syntax.Expr
-	typ     types.Type
+	name     string
+	at       int
+	sig      functions.Signature
+	arity    arity
+	args     []*Expr
+	written  []syntax.Expr
+	typ      types.Type
+	inserted *lastInsert
 }
 
 // bindCall checks each argument of the call e, of the form form, in the
@@ -217,6 +214,12 @@ func (b *binder) bindCall(form functions.Form, e *syntax.Call, sc *scope) (*call
 	r, ok := c.sig.Result()
 	if !ok { // a table function
 		return c, nil
+	}
+	if rule, _ := r.Rule(); rule == sqltypes.ResultRuleColumn {
+		var err error
+		if c.inserted, err = b.insertedColumn(c.written[0]); err != nil {
+			return nil, err
+		}
 	}
 	ts := make([]types.Type, len(c.args))
 	for i, x := range c.args {
@@ -524,7 +527,7 @@ func resultType(r sqltypes.Result, ts []types.Type, c *call) (types.Type, error)
 			typ = ts[0]
 		}
 	case sqltypes.ResultRuleColumn:
-		return types.Type{}, notBuilt("this server does not run the function " + c.name)
+		typ = c.inserted.typ
 	case sqltypes.ResultRuleDecimalAdd:
 		typ = decimalType(max(ts[0].Scale(), ts[1].Scale()))
 	case sqltypes.ResultRuleDecimalMultiply:
