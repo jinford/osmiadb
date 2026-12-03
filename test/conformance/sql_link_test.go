@@ -234,6 +234,7 @@ func TestCreateTableChecksItsLinks(t *testing.T) {
 				{"CREATE TABLE x (id INT64, st Struct(c REF(customers)), PRIMARY KEY (id))", invalid},
 				{"CREATE TABLE x (id INT64, c REF(customers) AS (id) STORED, PRIMARY KEY (id))", invalid},
 				{"CREATE TABLE x (id INT64, c REF(system.tables), PRIMARY KEY (id))", invalid},
+				{"CREATE TABLE x (id INT64, c REF(customers) DEFAULT 1 + 1, PRIMARY KEY (id))", failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": "51"}}},
 				{"CREATE TABLE x (id INT64" + refColumns(65, "customers") + ", PRIMARY KEY (id))", invalidValue},
 				{"CREATE TABLE x (id INT64" + refColumns(64, "customers") + ", n INT64, PRIMARY KEY (id), UNIQUE (n))", invalidValue},
 			} {
@@ -246,6 +247,8 @@ func TestCreateTableChecksItsLinks(t *testing.T) {
 			cl.fails(t, invalidValue, sqlStep("CREATE TABLE y (id INT64, c REF(customers), PRIMARY KEY (id))"))
 			cl.batch(t, sqlStep("DROP TABLE x"), sqlStep("CREATE TABLE y (id INT64, c REF(customers), PRIMARY KEY (id))"))
 			cl.batch(t, sqlStep("CREATE TABLE z (id INT64, parent Nullable(REF(z)), c REF(public.customers), PRIMARY KEY (id))"))
+			cl.batch(t, sqlStep("CREATE TABLE d (id INT64, c REF(customers) DEFAULT 1, PRIMARY KEY (id))"), sqlStep("INSERT INTO customers VALUES (1, 'a')"), sqlStep("INSERT INTO d (id) VALUES (1)"))
+			cl.fails(t, wantReferenceViolation("public.d", "c"), sqlStep("DELETE FROM d"), sqlStep("DELETE FROM customers"), sqlStep("INSERT INTO d (id) VALUES (2)"))
 			cl.checkBoth(t, "SELECT column_name, data_type FROM system.columns WHERE table_name = 'z'", nil,
 				[]*osmiav1.Column{{Name: "column_name", Type: "STRING"}, {Name: "data_type", Type: "STRING"}},
 				[]*osmiav1.Row{
