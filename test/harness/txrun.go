@@ -35,9 +35,10 @@ import (
 // directory and from the removed segments, and checks the history against
 // them with CheckTransactions. It also checks each stop with CheckStop, the
 // replay of the committed entries from the empty state against the
-// checkpoint that the server made at its last stop with CheckReplay, the
-// state of that checkpoint with CheckState and CheckRemovedKeys, and the
-// leader times of the entries with CheckLeaderTime. Then a serial run sends
+// checkpoint that the server made at its last stop, with the committed
+// entries after it, with CheckReplay, that state with CheckState and
+// CheckRemovedKeys, and the leader times of the entries with
+// CheckLeaderTime. Then a serial run sends
 // the batches again, one at a time, to a new server, and CheckSerial and
 // CheckSerialState check it.
 
@@ -141,11 +142,15 @@ func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean
 	res.Replays = []Replay{replay}
 	if clean {
 		// The state of the run is the state that the server kept in its
-		// checkpoint at its last stop, which SIGTERM began: the checkpoint
-		// has every committed entry.
-		m, err := openMachine(vfs.OS{}, filepath.Join(dataDir, serverStateDir), nil)
+		// checkpoint at its last stop, which SIGTERM began, with the
+		// committed entries after the checkpoint, as the next start applies
+		// them. The checkpoint has every committed entry of the requests,
+		// which the stop waits for. An entry that the leader committed by
+		// itself while it stopped, as a removal of the expired records of the
+		// idempotency keys, can stay in the WAL after the checkpoint.
+		m, err := openStop(dataDir, res.Commits)
 		if err != nil {
-			res.Violations = append(res.Violations, Violation{Check: CheckNameReplay, Invariant: "TX-1", Message: fmt.Sprintf("the state that the server kept at its stop does not open: %v", err)})
+			res.Violations = append(res.Violations, Violation{Check: CheckNameReplay, Invariant: "TX-1", Message: fmt.Sprintf("the state that the server kept at its stop does not open, or does not apply the committed entries after it: %v", err)})
 		} else {
 			state, err := stateOf(m.Machine)
 			if err == nil {
@@ -180,6 +185,25 @@ func checkServerRun(ctx context.Context, dir, dataDir string, res *Result, clean
 	res.Scenes.Add(tc.scenes)
 	res.Scenes[SceneKillAfterPurge] += countKillsAfterPurge(tc, killed)
 	return nil
+}
+
+// openStop opens the state that a server kept in the data directory dataDir
+// at its stop, and applies to it the commits after its last entry, in
+// order, as the next start of the server does.
+func openStop(dataDir string, commits []Commit) (*machine, error) {
+	m, err := openMachine(vfs.OS{}, filepath.Join(dataDir, serverStateDir), nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range commits {
+		if c.LSN <= m.AppliedLSN() {
+			continue
+		}
+		if err := m.Apply(c.LSN, c.Data); err != nil {
+			return nil, errors.Join(fmt.Errorf("apply the committed entry at LSN %d: %w", c.LSN, err), m.Close())
+		}
+	}
+	return m, nil
 }
 
 // serverArgs returns the settings of a server on the data directory dataDir,
