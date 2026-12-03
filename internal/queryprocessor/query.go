@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
@@ -51,7 +52,7 @@ func (r *reader) query(ctx context.Context, req *account.Request, parsed *syntax
 	r.snapshots.watch(s.entry, holderQuery, q.expire)
 	p, err := prepare(q, parsed, params)
 	if err == nil {
-		err = exec.Stream(q, q.acct.Statement(), p, params, out)
+		err = exec.Stream(q, q.acct.Statement(), p, params, r.ids, out)
 	}
 	if werr := q.wrote(); err == nil {
 		err = werr
@@ -219,6 +220,10 @@ func (q *queryRead) Require(txn.Precondition) { q.wroteOnce() }
 
 // Tenant returns the tenant ID of the request of the query.
 func (q *queryRead) Tenant() tenant.ID { return q.acct.Request().Tenant() }
+
+// Time returns the leader time at which the leader took the snapshot of the
+// query.
+func (q *queryRead) Time() time.Time { return q.snapshot.entry.Taken }
 
 // UseTable records nothing, because a query does not commit.
 func (q *queryRead) UseTable(catalog.ObjectID) {}

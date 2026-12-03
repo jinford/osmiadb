@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -67,6 +68,7 @@ func (s *memSnapshot) Scan(lower, upper []byte, fn func(key, value []byte) error
 }
 
 func (s *memSnapshot) LSN() logentry.LSN { return s.lsn }
+func (s *memSnapshot) Taken() time.Time  { return time.Time{} }
 func (s *memSnapshot) Check() error      { return s.expired }
 func (s *memSnapshot) Close() error      { return nil }
 

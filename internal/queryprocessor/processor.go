@@ -72,6 +72,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
@@ -328,7 +329,10 @@ type reader struct {
 	journal Journal
 	storage Storage
 	// now gives the leader time of the snapshots.
-	now       func() time.Time
+	now func() time.Time
+	// ids gives the UUIDs of uuidv7() and uuidv4() to the statements of the
+	// leader: the statements of every transaction and every query.
+	ids       bind.IDs
 	snapshots *Snapshots
 	// catalogs keeps the decoded catalog of the catalog versions of the
 	// snapshots.
@@ -356,6 +360,9 @@ type snapshot struct {
 	catalog   *catalog.Version
 	catalogs  *catalog.Versions
 }
+
+// Taken returns the leader time at which the leader took the snapshot.
+func (s *snapshot) Taken() time.Time { return s.entry.Taken }
 
 // Catalog returns the decoded catalog of the catalog version of the state.
 func (s *snapshot) Catalog() *catalog.Version { return s.catalog }

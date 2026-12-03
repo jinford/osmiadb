@@ -39,6 +39,7 @@ package txn
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
@@ -56,6 +57,8 @@ type Snapshot interface {
 	Scan(lower, upper []byte, fn func(key, value []byte) error) error
 	// LSN returns the LSN of the state.
 	LSN() logentry.LSN
+	// Taken returns the leader time at which the leader took the snapshot.
+	Taken() time.Time
 	// Catalog returns the decoded catalog of the catalog version of the
 	// state, which the snapshot holds until it closes.
 	Catalog() *catalog.Version
@@ -118,6 +121,10 @@ func (t *Tx) Tenant() tenant.ID { return t.acct.Request().Tenant() }
 
 // Snapshot returns the snapshot that t reads.
 func (t *Tx) Snapshot() Snapshot { return t.snapshot }
+
+// Time returns the transaction time of t: the leader time at which the
+// leader took the snapshot that t reads.
+func (t *Tx) Time() time.Time { return t.snapshot.Taken() }
 
 // Statement makes step the index of the statement that runs, in its batch,
 // and returns the account of the statement. The reads and the preconditions

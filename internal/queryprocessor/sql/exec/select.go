@@ -62,7 +62,7 @@ func (r *run) selectRows(p *plan.Select, out Rows) (uint64, error) {
 	w := &rowWindow{limit: limit, offset: offset, pass: func(row []types.Value) error {
 		values := make([]types.Value, len(p.Items))
 		for j, x := range p.Items {
-			v, err := x.Eval(row, r.params)
+			v, err := x.Eval(row, &r.env)
 			if err != nil {
 				return err
 			}
@@ -101,7 +101,7 @@ func (r *run) readRows(p *plan.Select, w *rowWindow) error {
 		}
 		keys := make([]types.Value, len(order))
 		for i, k := range order {
-			v, err := k.Value.Eval(row, r.params)
+			v, err := k.Value.Eval(row, &r.env)
 			if err != nil {
 				return false, err
 			}
@@ -199,7 +199,7 @@ func (r *run) count(x *bind.Expr, clause string) (int64, error) {
 	if x == nil {
 		return -1, nil
 	}
-	v, err := x.Eval(nil, r.params)
+	v, err := x.Eval(nil, &r.env)
 	if err != nil {
 		return 0, err
 	}

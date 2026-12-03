@@ -10,6 +10,10 @@
 // reads. The executor reads no name and builds no key: the plan holds the
 // tables, and access builds the keys.
 //
+// The executor evaluates the expressions of a statement in one bind.Env:
+// the values of the parameters, the transaction time, which it reads from
+// the Txn, and the source of the UUIDs, which the caller gives.
+//
 // A statement counts the rows that it holds in the account of the
 // statement: the rows that it sorts, the changes of an UPDATE, the rows that
 // a DELETE removes, and the values of the rows of the result that Execute
@@ -23,6 +27,7 @@ package exec
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
@@ -58,6 +63,9 @@ type Txn interface {
 	// Tenant returns the tenant ID of the transaction, or the zero ID when
 	// it has none.
 	Tenant() tenant.ID
+	// Time returns the transaction time: the leader time at which the
+	// leader took the snapshot of the transaction.
+	Time() time.Time
 }
 
 // Result is the result of one statement: its count, and the rows that it
@@ -151,20 +159,29 @@ func notSendable(kind syntax.StatementKind, e Entry) error {
 	return dberr.New(reasons.InvalidRequest, kind.String()+why)
 }
 
-// run is one statement as it runs.
+// run is one statement as it runs. env is the Env of every evaluation of
+// the statement.
 type run struct {
-	tx     Txn
-	acct   *account.Statement
-	params []types.Value
+	tx   Txn
+	acct *account.Statement
+	env  bind.Env
+}
+
+// newRun returns the run of a statement in tx, with the account acct of the
+// statement, the values params of its parameters, and the source ids of the
+// UUIDs. Its expressions read the transaction time of tx, to the
+// microsecond of a TIMESTAMP.
+func newRun(tx Txn, acct *account.Statement, params []types.Value, ids bind.IDs) *run {
+	return &run{tx: tx, acct: acct, env: bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids}}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,
 // with the account acct of the statement, and returns its result. params
-// has a value of the kind that bind took for
-// each parameter. When Execute fails, tx can hold a part of the writes of
-// the statement, and the transaction must not commit.
-func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value) (Result, error) {
-	r := &run{tx: tx, acct: acct, params: params}
+// has a value of the kind that bind took for each parameter, and ids gives
+// the UUIDs of the statement. When Execute fails, tx can hold a part of the
+// writes of the statement, and the transaction must not commit.
+func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs) (Result, error) {
+	r := newRun(tx, acct, params, ids)
 	switch p := p.(type) {
 	case *plan.Select:
 		res := collected{acct: acct, rows: [][]types.Value{}}
@@ -195,17 +212,18 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value)
 }
 
 // Stream runs the plan p of a query with the values params of its
-// parameters in tx, as Execute does. It passes the columns of the result to
-// out, and then each row, in the order of the result. A SELECT passes each
-// row as soon as it has it, so out can make the statement wait, and the
-// statement reads no more meanwhile. When Stream fails after it passed rows,
-// those rows are the first rows of the result.
-func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, out Rows) error {
+// parameters and the source ids of the UUIDs in tx, as Execute does. It
+// passes the columns of the result to out, and then each row, in the order
+// of the result. A SELECT passes each row as soon as it has it, so out can
+// make the statement wait, and the statement reads no more meanwhile. When
+// Stream fails after it passed rows, those rows are the first rows of the
+// result.
+func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs, out Rows) error {
 	if s, ok := p.(*plan.Select); ok {
-		_, err := (&run{tx: tx, acct: acct, params: params}).selectRows(s, out)
+		_, err := newRun(tx, acct, params, ids).selectRows(s, out)
 		return err
 	}
-	res, err := Execute(tx, acct, p, params)
+	res, err := Execute(tx, acct, p, params, ids)
 	if err != nil {
 		return err
 	}

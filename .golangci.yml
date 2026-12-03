@@ -73,7 +73,7 @@ linters:
           msg: write a log line with internal/logging, which takes a generated event
   exclusions:
     rules:
-      - path-except: internal/(statemachine|logentry)/
+      - path-except: internal/(storage/statemachine|format/logentry)/
         linters:
           - forbidigo
         text: uuid\.New
