@@ -33,6 +33,8 @@ type ConflictUpdate struct {
 	// expression.
 	Targets []int
 	Values  []*Expr
+	// AutoIncrement holds the AUTO_INCREMENT columns that SET writes.
+	AutoIncrement []AutoColumn
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
 }
@@ -72,6 +74,7 @@ func (b *binder) onConflict(c *syntax.OnConflict, t Table) (*OnConflict, error) 
 	if u.Targets, u.Values, err = b.assignments(c.Set, t, sc); err != nil {
 		return nil, err
 	}
+	u.AutoIncrement = setAutoColumns(t, u.Targets)
 	if c.Where != nil {
 		if u.Where, err = b.condition(c.Where, sc, "WHERE"); err != nil {
 			return nil, err

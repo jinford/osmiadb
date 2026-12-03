@@ -158,6 +158,7 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 	if out.Targets, out.Values, err = b.assignments(s.Set, t, sc); err != nil {
 		return nil, err
 	}
+	out.AutoIncrement = setAutoColumns(t, out.Targets)
 	if out.Generated, err = b.generatedColumns(t); err != nil {
 		return nil, err
 	}
