@@ -47,13 +47,13 @@
 //   - returning.go: RETURNING, and the query of INSERT ... SELECT.
 //   - explain.go: EXPLAIN.
 //
-// The functions of SQL are in a table by name. Each file of the package
-// registers the functions of its area at init, with register: the name in
-// lower case, the function that checks a call and returns its expression,
-// and whether the function is volatile. A call finds its function by the
-// name without case. A name that no function has fails with SQL_SYNTAX, and
-// a function without a check, such as an aggregate function, fails with
-// UNIMPLEMENTED. Two functions of one name stop the program at init.
+// The functions of SQL are the functions of the list of the functions. A
+// call finds its function by the name without case, and compileCall checks
+// every call in the same way: its form, the signature that its arguments
+// take, and the type of its result. A name that no function has fails with
+// SQL_SYNTAX. The arithmetic operators take the forms of the list of the
+// operators. Each signature and each form has a kernel, in the file of its
+// area, so a signature or a form without one does not compile.
 //
 // The checks of the expressions are in files by area:
 //
@@ -68,7 +68,9 @@
 //     json.go (-> and ->>).
 //   - composite.go, json.go, strings.go, and timeid.go: the functions of
 //     their areas.
-//   - call.go: the table of the functions, and the check of a call.
+//   - call.go: the check of a call, and the rules of the types of the
+//     arguments and of the results. kinds.go: the types of the lists.
+//   - aggregate.go: the kernels of the aggregate functions.
 package bind
 
 import (
@@ -110,8 +112,9 @@ type Request struct {
 	Tenant tenant.ID
 }
 
-// Statement is a statement after bind: *Select, *Insert, *Update, *Delete,
-// *TruncateTable, *PurgeTenant, *CreateTable, *DropTable, or *Nothing.
+// Statement is a statement after bind: *Select, *Explain, *Insert,
+// *Update, *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable,
+// or *Nothing.
 type Statement interface {
 	bound()
 }
@@ -249,10 +252,10 @@ type binder struct {
 }
 
 // binders holds the function that binds each kind of statement that this
-// server runs.
+// server runs. explain.go adds EXPLAIN at init, because its function binds
+// its statement through binders.
 var binders = map[syntax.StatementKind]func(b *binder, s syntax.Statement) (Statement, error){
 	syntax.KindSelect:        typed((*binder).bindSelect),
-	syntax.KindExplain:       typed((*binder).bindExplain),
 	syntax.KindInsert:        typed((*binder).bindInsert),
 	syntax.KindUpdate:        typed((*binder).bindUpdate),
 	syntax.KindDelete:        typed((*binder).bindDelete),
@@ -272,19 +275,25 @@ func typed[S syntax.Statement](f func(b *binder, s S) (Statement, error)) func(b
 // gives a type for each parameter of p. A statement of a kind that this
 // server does not run fails with UNIMPLEMENTED.
 func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
-	f, ok := binders[p.Statement.Kind()]
-	if !ok {
-		return nil, notBuilt("this server does not run " + p.Statement.Kind().String())
-	}
 	b := &binder{catalog: c, params: req.Params, tenant: req.Tenant}
-	s, err := f(b, p.Statement)
+	return b.statement(p.Statement)
+}
+
+// statement binds the statement s with the function of its kind, and gives
+// it the subqueries of the statement.
+func (b *binder) statement(s syntax.Statement) (Statement, error) {
+	f, ok := binders[s.Kind()]
+	if !ok {
+		return nil, notBuilt("this server does not run " + s.Kind().String())
+	}
+	st, err := f(b, s)
 	if err != nil {
 		return nil, err
 	}
-	if n, ok := s.(interface{ nest([]*Subquery) }); ok {
+	if n, ok := st.(interface{ nest([]*Subquery) }); ok {
 		n.nest(b.subqueries)
 	}
-	return s, nil
+	return st, nil
 }
 
 // defectIgnoresTenant is the defect of the test-only build that gives the

@@ -2,60 +2,28 @@ package bind
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/functions"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/sqltypes"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
 )
 
-// function is a function of SQL that a statement can call.
-type function struct {
-	// name is the name of the function, in lower case.
-	name string
-	// compile checks the call e of the function in the scope sc, and
-	// returns its expression. It is nil for a function that this server
-	// does not run: a call of it fails with UNIMPLEMENTED.
-	compile func(b *binder, e *syntax.Call, sc *scope) (*Expr, error)
-	// volatile is true for a function that can return another value at
-	// each call with the same arguments, such as uuidv7(). The expression
-	// of a call of it is Volatile.
-	volatile bool
-}
+// The functions of SQL are the functions of the list of the functions. Every
+// call is checked in one way: callForm chooses its form, and bindCall the
+// first signature of the form whose types the arguments have, with the type
+// of the result. argTypeOf implements each type of a parameter, and
+// resultType each type of a result. The kernel of the signature builds the
+// call, so a signature without a kernel does not compile. COALESCE and
+// NULLIF are conditional expressions, and no functions of the list.
 
-// functions holds each function of SQL by its name. Each file of the
-// package adds the functions of its area at init, with register. The map
-// does not depend on the order of the files.
-var functions = map[string]function{}
-
-// register adds the functions fs to functions. It panics when a name is not
-// in lower case, or another function has it: such a mistake stops each
-// program and each test of the package at its start.
-func register(fs ...function) {
-	for _, f := range fs {
-		if f.name != lowerASCII(f.name) {
-			panic("bind: the name of the function " + f.name + " is not in lower case")
-		}
-		if _, dup := functions[f.name]; dup {
-			panic("bind: two functions have the name " + f.name)
-		}
-		functions[f.name] = f
-	}
-}
-
-func init() {
-	// The aggregate functions, the table functions, and last_insert_value().
-	register(
-		function{name: "avg"},
-		function{name: "count"},
-		function{name: "dead_letters"},
-		function{name: "last_insert_value"},
-		function{name: "max"},
-		function{name: "min"},
-		function{name: "scheduled_events"},
-		function{name: "sum"},
-		function{name: "unnest"},
-	)
-}
+// testCalls holds the functions that the tests of the package add, by name.
+var testCalls = map[string]func(b *binder, e *syntax.Call, sc *scope) (*Expr, error){}
 
 // lowerASCII returns s with the ASCII letters in lower case. The names of
 // the functions are ASCII, and a name does not depend on case, as a keyword.
@@ -71,29 +39,497 @@ func lowerASCII(s string) string {
 
 // compileCall checks the call e of a function in the scope sc. A name that
 // no function has fails with SQL_SYNTAX, as a name that the grammar does not
-// have. A function that this server does not run fails with UNIMPLEMENTED.
-// Only an aggregate function takes * or DISTINCT, so a call of another
-// function with them fails with SQL_SYNTAX.
+// have. A table function gives rows, which FROM reads: this server does not
+// run a call of it in an expression, which fails with UNIMPLEMENTED. The
+// call of a volatile function is Volatile.
 func (b *binder) compileCall(e *syntax.Call, sc *scope) (*Expr, error) {
 	name := lowerASCII(e.Name.Name)
-	f, ok := functions[name]
-	switch {
-	case !ok:
-		//msgcheck:allow the name of a function is a name in the text of the statement, which the rule allows
-		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the DB has no function %s", name)), e.Pos())
-	case f.compile == nil:
-		return nil, notBuilt("this server does not run the function " + name)
-	case e.Star || e.Distinct:
-		//msgcheck:allow the name is the name of a function of the DB, a constant of the table
-		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the function %s takes no * and no DISTINCT; only an aggregate function takes them", name)), e.Pos())
+	if compile, ok := testCalls[name]; ok {
+		return compile(b, e, sc)
 	}
-	x, err := f.compile(b, e, sc)
+	f, ok := functions.Lookup(name)
+	if !ok {
+		compile := conditional(name)
+		switch {
+		case compile == nil:
+			//msgcheck:allow the name of a function is a name in the text of the statement, which the rule allows
+			return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the DB has no function %s", name)), e.Pos())
+		case e.Star || e.Distinct:
+			return nil, shapeError(name, e)
+		}
+		return compile(b, e, sc)
+	}
+	if f.Kind() == functions.KindTable {
+		return nil, notBuilt("this server runs the table function " + name + " only as an item of FROM")
+	}
+	form, err := callForm(f, e)
 	if err != nil {
 		return nil, err
 	}
-	if f.volatile {
+	var x *Expr
+	if f.Kind() == functions.KindAggregate {
+		x, err = b.compileAggregate(form, e, sc)
+	} else {
+		var c *call
+		if c, err = b.bindCall(form, e, sc); err == nil {
+			x, err = scalarKernels.Of(c.sig)(c)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if f.Volatile() {
 		x.Volatile = true
 		b.volatile++
 	}
 	return x, nil
+}
+
+// scalarKernel is the kernel of a signature of a scalar function: it returns
+// the expression of the call c. The files of the areas have the methods of
+// scalars.
+type scalarKernel func(c *call) (*Expr, error)
+
+type scalars struct{}
+
+var scalarKernels = functions.ScalarKernels[scalarKernel](scalars{})
+
+// LastInsertValue is the kernel of last_insert_value, which this server does
+// not run.
+func (scalars) LastInsertValue(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) { return nil, notBuilt("this server does not run the function " + c.name) }
+}
+
+// callForm returns the form of the function f with the * and the DISTINCT
+// of the call e, which takes the number of its arguments. A function has one
+// form with * and one without. It fails with SQL_SYNTAX at the call.
+func callForm(f functions.Function, e *syntax.Call) (functions.Form, error) {
+	forms := f.Forms()
+	i := slices.IndexFunc(forms, func(form functions.Form) bool {
+		return form.Star() == e.Star && (form.Distinct() || !e.Distinct)
+	})
+	if i < 0 {
+		return functions.Form{}, shapeError(f.Name(), e)
+	}
+	a, n, takes := arityOf(forms[i]), len(e.Args), ""
+	switch {
+	case a.group == 1 && n < a.fixed:
+		takes = fmt.Sprintf("%d or more", a.fixed)
+	case a.group > 1 && (n < a.fixed || (n-a.fixed)%a.group != 0):
+		takes = fmt.Sprintf("groups of %d", a.group)
+	case a.group == 0 && a.optional > 0 && (n < a.fixed || n > a.fixed+a.optional):
+		takes = fmt.Sprintf("%d to %d", a.fixed, a.fixed+a.optional)
+	case a.group == 0 && a.optional == 0 && n != a.fixed:
+		takes = fmt.Sprint(a.fixed)
+	}
+	if takes != "" {
+		return functions.Form{}, countError(f.Name(), n, takes, e.Pos())
+	}
+	return forms[i], nil
+}
+
+// shapeError returns the SQL_SYNTAX error of the call e of the function
+// name, which has no form with the * or the DISTINCT of e.
+func shapeError(name string, e *syntax.Call) error {
+	what := "DISTINCT"
+	if e.Star {
+		what = "*"
+	}
+	//msgcheck:allow the name is the name of a function of the DB, a constant of the list
+	return at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the function %s takes no %s", name, what)), e.Pos())
+}
+
+// countError returns the SQL_SYNTAX error of a call, at the offset pos, of
+// the function name with n arguments, where the function takes takes.
+func countError(name string, n int, takes string, pos int) error {
+	//msgcheck:allow the name is the name of a function of the DB, and takes says a number of arguments
+	return at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the call of the function %s has %d arguments, and the function takes %s", name, n, takes)), pos)
+}
+
+// arity is the numbers of the parameters of a form: fixed ones, and then one
+// optional parameter or a group that repeats.
+type arity struct{ fixed, optional, group int }
+
+func arityOf(form functions.Form) arity {
+	var a arity
+	for _, p := range form.Params() {
+		switch {
+		case p.Optional():
+			a.optional++
+		case p.Variadic():
+			a.group++
+		default:
+			a.fixed++
+		}
+	}
+	return a
+}
+
+// param returns the index of the parameter of the argument i.
+func (a arity) param(i int) int {
+	if a.group == 0 || i < a.fixed {
+		return i
+	}
+	return a.fixed + (i-a.fixed)%a.group
+}
+
+// call is a call of a function after its check, at the offset at. written
+// holds the arguments as the statement writes them, and args as expressions:
+// nil for a name. typ is the type of the result that the signature gives.
+type call struct {
+	name    string
+	at      int
+	sig     functions.Signature
+	arity   arity
+	args    []*Expr
+	written []syntax.Expr
+	typ     types.Type
+}
+
+// bindCall checks each argument of the call e, of the form form, in the
+// scope sc, against the signatures that the arguments before it left. Then
+// the first signature left gives the type of the result.
+func (b *binder) bindCall(form functions.Form, e *syntax.Call, sc *scope) (*call, error) {
+	c := &call{name: form.Function().Name(), at: e.Pos(), arity: arityOf(form), args: make([]*Expr, len(e.Args)), written: e.Args}
+	sigs := form.Signatures()
+	for i, arg := range e.Args {
+		t := c.param(sigs, i)
+		var err error
+		switch {
+		case i == 1 && t.lead != nil:
+			// compilePair read it with the first argument.
+		case i == 0 && len(e.Args) > 1 && c.param(sigs, 1).lead != nil:
+			err = b.compilePair(c, t, c.param(sigs, 1), sc)
+		default:
+			c.args[i], err = t.read(b, arg, sc, t.expects(c.first()))
+		}
+		if err == nil {
+			sigs, err = c.check(sigs, i)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	c.sig = sigs[0]
+	r, ok := c.sig.Result()
+	if !ok { // a table function
+		return c, nil
+	}
+	ts := make([]types.Type, len(c.args))
+	for i, x := range c.args {
+		if x != nil {
+			ts[i] = x.typ.NonNull()
+		}
+	}
+	var err error
+	c.typ, err = resultType(r, ts, c)
+	return c, err
+}
+
+// param returns the type of the parameter of the argument i when sigs is
+// one signature, and otherwise the type of any expression.
+func (c *call) param(sigs []functions.Signature, i int) argType {
+	if len(sigs) > 1 {
+		return argType{}
+	}
+	return argTypeOf(sigs[0].Args()[c.arity.param(i)])
+}
+
+// compilePair reads the first two arguments of c, of the types t0 and t1,
+// where the type of the second comes from the first, as the operands of a
+// comparison: the one of the lower rank first.
+func (b *binder) compilePair(c *call, t0, t1 argType, sc *scope) error {
+	e0, e1 := c.written[0], c.written[1]
+	var err error
+	if rank(e0) > rank(e1) {
+		if c.args[1], err = t1.read(b, e1, sc, expect{}); err == nil {
+			c.args[0], err = t0.read(b, e0, sc, t1.lead(c.args[1].typ))
+		}
+		return err
+	}
+	if c.args[0], err = t0.read(b, e0, sc, t0.expects(types.Type{})); err != nil {
+		return err
+	}
+	var want expect
+	if rank(e0) != takesAll {
+		want = t1.expects(c.args[0].typ)
+	}
+	c.args[1], err = t1.read(b, e1, sc, want)
+	return err
+}
+
+// first returns the type of the first argument of c, or NULL alone.
+func (c *call) first() types.Type {
+	if len(c.args) == 0 || c.args[0] == nil {
+		return types.Type{}
+	}
+	return c.args[0].typ
+}
+
+// check returns the signatures of sigs whose parameter takes the argument i
+// of c. NULL alone takes every parameter. It fails with TYPE_MISMATCH at the
+// argument when none takes it.
+func (c *call) check(sigs []functions.Signature, i int) ([]functions.Signature, error) {
+	x := c.args[i]
+	if x != nil && isNull(x.typ) {
+		return sigs, nil
+	}
+	var kept []functions.Signature
+	var texts []string
+	for _, s := range sigs {
+		switch t := argTypeOf(s.Args()[c.arity.param(i)]); {
+		case t.check == nil || t.check(x, c.first()):
+			kept = append(kept, s)
+		case !slices.Contains(texts, t.text):
+			texts = append(texts, t.text)
+		}
+	}
+	if len(kept) > 0 {
+		return kept, nil
+	}
+	msg := fmt.Sprintf("the function %s takes %s as its argument %d", c.name, orList(texts), i+1)
+	if x != nil {
+		msg += fmt.Sprintf(", and the argument has the type %s", x.typ)
+	}
+	return nil, mismatch(c.written[i].Pos(), msg)
+}
+
+// orList returns the words ws joined as alternatives: "a", "a or b", or
+// "a, b, or c".
+func orList(ws []string) string {
+	switch len(ws) {
+	case 1:
+		return ws[0]
+	case 2:
+		return ws[0] + " or " + ws[1]
+	}
+	return strings.Join(ws[:len(ws)-1], ", ") + ", or " + ws[len(ws)-1]
+}
+
+// argValues holds the values of the arguments of a call, at most maxArgs:
+// each form whose parameters do not repeat has no more. An array passes them
+// by value, so that an evaluation allocates nothing.
+type argValues [maxArgs]types.Value
+
+const maxArgs = 3
+
+// valueFunc computes the value of a call from the values vs of its
+// arguments. A lenient argument can be NULL.
+type valueFunc func(vs argValues, env *Env) (types.Value, error)
+
+// expr returns the expression of the call c, whose arguments are
+// expressions, with the value that f computes. It evaluates the arguments in
+// their order. Its value is NULL, without f, when an argument that is not
+// lenient is NULL, and its type is then Nullable.
+func (c *call) expr(f valueFunc) (*Expr, error) {
+	if len(c.args) > maxArgs {
+		return nil, fmt.Errorf("bind: the call of %s has %d arguments, and expr evaluates %d at most", c.name, len(c.args), maxArgs)
+	}
+	typ, args := c.typ, c.args
+	var lenient [maxArgs]bool
+	for i, x := range args {
+		lenient[i] = argTypeOf(c.sig.Args()[c.arity.param(i)]).lenient
+		if !lenient[i] && isNullable(x.typ) && !isNull(typ) {
+			// The results of the scalar functions can be Nullable.
+			typ, _ = types.NullableOf(typ.NonNull())
+		}
+	}
+	return newExpr(typ, func(row []types.Value, env *Env) (types.Value, error) {
+		var vs argValues
+		null := false
+		for i, x := range args {
+			v, err := x.eval(row, env)
+			if err != nil {
+				return types.Value{}, err
+			}
+			vs[i], null = v, null || v.IsNull() && !lenient[i]
+		}
+		if null {
+			return types.Null(), nil
+		}
+		return f(vs, env)
+	}, args...), nil
+}
+
+// argType is what the type of a parameter does to its argument. Each field
+// can be its zero value:
+//   - readWritten reads an argument that is no expression: an integer
+//     literal, or a name, which it reads as nil.
+//   - want returns what a literal argument expects, where the first argument
+//     has the type t. lead returns what a literal first argument expects,
+//     where the argument has the type t, when the type of the parameter
+//     comes from the first argument.
+//   - check reports whether the parameter takes the argument x, which is not
+//     NULL alone, and text says what it takes.
+//   - lenient is true when a NULL argument does not make the call NULL.
+type argType struct {
+	readWritten func(e syntax.Expr) (*Expr, error)
+	want, lead  func(t types.Type) expect
+	check       func(x *Expr, first types.Type) bool
+	text        string
+	lenient     bool
+}
+
+// read reads the argument e in the scope sc, where a literal expects want.
+func (t argType) read(b *binder, e syntax.Expr, sc *scope, want expect) (*Expr, error) {
+	if t.readWritten != nil {
+		return t.readWritten(e)
+	}
+	return b.compileAs(e, sc, want)
+}
+
+// expects returns what a literal argument expects, as want says.
+func (t argType) expects(first types.Type) expect {
+	if t.want == nil {
+		return expect{}
+	}
+	return t.want(first)
+}
+
+// argTypeOf returns what the type a of a parameter does to its argument. A
+// literal takes a type without arguments, and a number a DECIMAL of its own
+// digits.
+func argTypeOf(a sqltypes.Arg) argType {
+	if t, ok := a.Type(); ok {
+		k := kindOf(t)
+		var want expect
+		switch {
+		case k == types.Decimal:
+			want = expect{t: decimalType(0), compare: true}
+		case !k.Composite():
+			want.t = types.Of(k)
+		}
+		return argType{
+			want:  func(types.Type) expect { return want },
+			check: func(x *Expr, _ types.Type) bool { return x.typ.Kind() == k },
+			text:  t.Name(),
+		}
+	}
+	rule, _ := a.Rule()
+	switch rule {
+	case sqltypes.ArgRuleAny:
+		return argType{}
+	case sqltypes.ArgRuleEquality:
+		return argType{
+			check: func(x *Expr, _ types.Type) bool { return sqlType(x.typ.Kind()).Equality() },
+			text:  "a value of a type that = compares",
+		}
+	case sqltypes.ArgRuleOrder:
+		return argType{
+			check: func(x *Expr, _ types.Type) bool { return sqlType(x.typ.Kind()).Order() },
+			text:  "a value of a type with an order",
+		}
+	case sqltypes.ArgRuleIntegerLiteral:
+		// The INT64 constant of an integer literal with an optional sign -.
+		return argType{
+			readWritten: func(e syntax.Expr) (*Expr, error) {
+				l, _ := e.(*syntax.Literal)
+				negative := false
+				if u, ok := e.(*syntax.Unary); ok {
+					l, negative = negativeNumber(u)
+				}
+				if l == nil || l.Kind != syntax.LiteralInt {
+					return nil, nil
+				}
+				return literal(l, negative, expect{t: types.Of(types.Int64)})
+			},
+			check: func(x *Expr, _ types.Type) bool { return x != nil },
+			text:  "an integer literal",
+		}
+	case sqltypes.ArgRuleElement:
+		// A number keeps its digits, as in a comparison with the elements.
+		return argType{
+			want: func(first types.Type) expect {
+				if first.Kind() != types.Array {
+					return expect{}
+				}
+				return expect{t: first.Elem(), compare: true}
+			},
+			lead: func(t types.Type) expect {
+				if elem := t.NonNull(); elem.Complete() {
+					if arr, err := types.ArrayOf(elem); err == nil {
+						return expect{t: arr, compare: true}
+					}
+				}
+				return expect{}
+			},
+			check: func(x *Expr, first types.Type) bool {
+				return first.Kind() != types.Array || alike(first.Elem(), x.typ)
+			},
+			text: "an element of its argument 1",
+		}
+	case sqltypes.ArgRuleSameArray:
+		return argType{
+			want: func(first types.Type) expect { return expect{t: first, compare: true} },
+			lead: func(t types.Type) expect { return expect{t: t, compare: true} },
+			check: func(x *Expr, first types.Type) bool {
+				return x.typ.Kind() == types.Array && alike(first, x.typ)
+			},
+			text: "an Array of the type of its argument 1",
+		}
+	case sqltypes.ArgRuleJsonValue:
+		// cast.AppendJSON gives the value of JSON: NULL is the null of JSON.
+		return argType{
+			check:   func(x *Expr, _ types.Type) bool { return noJSON(x.typ) == "" },
+			text:    "a value of a type that JSON holds: no Map with keys other than STRING, and no Struct with fields without names",
+			lenient: true,
+		}
+	case sqltypes.ArgRuleColumn, sqltypes.ArgRuleConsumer, sqltypes.ArgRuleStream:
+		return argType{readWritten: func(syntax.Expr) (*Expr, error) { return nil, nil }}
+	}
+	panic(fmt.Sprintf("bind: the parameter has the rule %d, which is no rule of the list", rule))
+}
+
+// resultType returns the type of the result r of a function or an operator
+// whose arguments or operands have the types ts, none Nullable. c is the
+// call of a function, and nil for an operator.
+func resultType(r sqltypes.Result, ts []types.Type, c *call) (types.Type, error) {
+	var typ types.Type
+	if t, ok := r.Type(); ok {
+		typ = typeOf(t)
+	}
+	rule, _ := r.Rule()
+	switch rule {
+	case sqltypes.ResultRuleArgument, sqltypes.ResultRuleTimestampOfFirst:
+		// A TIMESTAMP keeps its time zone.
+		typ = ts[0]
+	case sqltypes.ResultRuleRound:
+		// The scale is the integer literal of the argument 2, a constant.
+		v, _ := c.args[1].eval(nil, nil)
+		if s := v.AsInt64(); s < 0 || s > decimal.MaxDigits {
+			//msgcheck:allow the name is the name of a function of the DB, and the offset and the limit are numbers
+			return types.Type{}, dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the scale of the function %s at the offset %d is out of the range 0 to %d", c.name, c.written[1].Pos(), decimal.MaxDigits))
+		}
+		typ = decimalType(int(v.AsInt64()))
+	case sqltypes.ResultRuleSum:
+		typ = decimalType(ts[0].Scale())
+	case sqltypes.ResultRuleAvg:
+		// The scale of an integer is 0.
+		typ = decimalType(max(ts[0].Scale(), quotientScale))
+		if ts[0].Kind() == types.Float64 {
+			typ = ts[0]
+		}
+	case sqltypes.ResultRuleColumn:
+		return types.Type{}, notBuilt("this server does not run the function " + c.name)
+	case sqltypes.ResultRuleDecimalAdd:
+		typ = decimalType(max(ts[0].Scale(), ts[1].Scale()))
+	case sqltypes.ResultRuleDecimalMultiply:
+		typ = decimalType(min(ts[0].Scale()+ts[1].Scale(), decimal.MaxDigits))
+	case sqltypes.ResultRuleDecimalDivide:
+		typ = decimalType(max(ts[0].Scale(), ts[1].Scale(), quotientScale))
+	}
+	if r.Nullable() && !isNull(typ) {
+		// The results that the lists give as Nullable can be Nullable.
+		typ, _ = types.NullableOf(typ)
+	}
+	return typ, nil
+}
+
+// quotientScale is the least scale of a DECIMAL quotient, of / and of avg.
+const quotientScale = 9
+
+// decimalType returns DECIMAL(38, s), for a scale s from 0 to 38.
+func decimalType(s int) types.Type {
+	t, _ := types.DecimalOf(decimal.MaxDigits, s)
+	return t
 }

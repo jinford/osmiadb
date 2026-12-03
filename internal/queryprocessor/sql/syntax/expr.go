@@ -1,18 +1,22 @@
 package syntax
 
-// The levels of the operators, from the loosest to the tightest.
-const (
-	precOr = iota + 1
-	precAnd
-	precNot
-	precIs
-	precCmp
-	precRange
-	precConcat
-	precAdd
-	precMul
-	precUnary
-	precPostfix
+import "github.com/osmiadb/osmia/internal/gen/defs/operators"
+
+// The levels of the operators: the precedence of each level of the list of
+// the operators, from 1 for the loosest. The precedences of two levels next
+// to each other differ by 1.
+var (
+	precOr      = operators.LevelOr.Precedence()
+	precAnd     = operators.LevelAnd.Precedence()
+	precNot     = operators.LevelNot.Precedence()
+	precIs      = operators.LevelTest.Precedence()
+	precCmp     = operators.LevelComparison.Precedence()
+	precRange   = operators.LevelRange.Precedence()
+	precConcat  = operators.LevelConcatenation.Precedence()
+	precAdd     = operators.LevelAdditive.Precedence()
+	precMul     = operators.LevelMultiplicative.Precedence()
+	precUnary   = operators.LevelUnary.Precedence()
+	precPostfix = operators.LevelPostfix.Precedence()
 )
 
 // expr parses an expression.

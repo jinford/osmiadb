@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -28,11 +26,17 @@ import (
 // the first that is not NULL. BETWEEN, IN, LIKE, NULLIF, and || evaluate
 // each operand.
 
-func init() {
-	register(
-		function{name: "coalesce", compile: compileCoalesce},
-		function{name: "nullif", compile: compileNullif},
-	)
+// conditional returns the check of the conditional expression that SQL
+// writes as a call of the function name: COALESCE or NULLIF. It returns nil
+// for another name.
+func conditional(name string) func(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
+	switch name {
+	case "coalesce":
+		return compileCoalesce
+	case "nullif":
+		return compileNullif
+	}
+	return nil
 }
 
 // compileAlike checks the expressions es in the scope sc: a group of values
@@ -206,7 +210,7 @@ func (b *binder) compileCase(e *syntax.Case, sc *scope) (*Expr, error) {
 // can be.
 func compileCoalesce(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 	if len(e.Args) == 0 {
-		return nil, at(dberr.New(reasons.SqlSyntax, "the call of the function coalesce has 0 arguments, and the function takes one or more"), e.Pos())
+		return nil, countError("coalesce", 0, "1 or more", e.Pos())
 	}
 	xs, err := b.compileAlike(e.Args, sc)
 	if err != nil {
@@ -237,11 +241,10 @@ func compileCoalesce(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 // compileNullif checks NULLIF(a, b). It evaluates a and b, and returns NULL
 // when a = b is TRUE, and a otherwise. a and b compare as the operands of =.
 func compileNullif(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	args, err := arguments(e, 2)
-	if err != nil {
-		return nil, err
+	if len(e.Args) != 2 {
+		return nil, countError("nullif", len(e.Args), "2", e.Pos())
 	}
-	x, y, err := b.operands(args[0], args[1], sc)
+	x, y, err := b.operands(e.Args[0], e.Args[1], sc)
 	if err != nil {
 		return nil, err
 	}
@@ -322,8 +325,9 @@ func (b *binder) compileBetween(e *syntax.Between, sc *scope) (*Expr, error) {
 // compileIn checks X [NOT] IN (...) with a list of values. The values
 // compare with X as the operands of =. IN is TRUE when X = a value is TRUE,
 // else UNKNOWN when X = a value is UNKNOWN, and FALSE otherwise. NOT IN is
-// its negation. It evaluates X once, and each value of the list. The check
-// of IN with a subquery is compileInQuery.
+// its negation. It evaluates X once, and each value of the list. IN
+// without NOT has the form FormIn, with the operands X and the values. The
+// check of IN with a subquery is compileInQuery.
 func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 	if e.Query != nil {
 		return b.compileInQuery(e, sc)
@@ -345,7 +349,7 @@ func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 		nullable = nullable || holdsNull(x.typ)
 	}
 	v, list := xs[0], xs[1:]
-	return newExpr(scalar(types.Bool, nullable), func(row []types.Value, env *Env) (types.Value, error) {
+	x := newExpr(scalar(types.Bool, nullable), func(row []types.Value, env *Env) (types.Value, error) {
 		a, err := v.eval(row, env)
 		if err != nil {
 			return types.Value{}, err
@@ -373,7 +377,11 @@ func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 			t = not(t)
 		}
 		return truthValue(t), nil
-	}, xs...), nil
+	}, xs...)
+	if !e.Not {
+		x.Form, x.Args = FormIn, xs
+	}
+	return x, nil
 }
 
 // compileLike checks X [NOT] LIKE Pattern [ESCAPE Escape]. Its operands are

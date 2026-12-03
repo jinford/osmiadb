@@ -35,3 +35,19 @@ func TestLookupAllocatesNothing(t *testing.T) {
 		t.Errorf("Lookup allocates %v times, want 0", n)
 	}
 }
+
+func TestAllHoldsTheWordsThatLookupFinds(t *testing.T) {
+	all := All()
+	if len(all) != len(words) {
+		t.Errorf("All returns %d words, want %d", len(all), len(words))
+	}
+	for _, w := range all {
+		if got, ok := Lookup([]byte(w)); !ok || got != w {
+			t.Errorf("Lookup(%q) = %q, %v, want the word", w, got, ok)
+		}
+	}
+	all[0] = "CHANGED"
+	if All()[0] == "CHANGED" {
+		t.Error("a change to the result of All changes the list")
+	}
+}

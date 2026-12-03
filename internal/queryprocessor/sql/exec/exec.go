@@ -213,6 +213,8 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 			return Result{}, err
 		}
 		return Result{Count: n, HasCount: true, Columns: res.columns, Rows: res.rows}, nil
+	case *plan.Explain:
+		return explain(tx, acct, p)
 	case *plan.Insert:
 		return r.insert(p, env)
 	case *plan.Update:

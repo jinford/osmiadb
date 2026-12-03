@@ -1,0 +1,105 @@
+package exec
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+)
+
+// oneTable is a catalog with the namespace public and its table t alone.
+type oneTable struct{ t *catalog.Table }
+
+func (c oneTable) Name(ns catalog.ObjectID, name string) (catalog.NameTarget, bool, error) {
+	switch {
+	case ns == catalog.NoNamespace && name == catalog.PublicName:
+		return catalog.NameTarget{Kind: catalog.KindNamespace, ID: catalog.PublicID}, true, nil
+	case ns == catalog.PublicID && name == "t":
+		return c.t.Object(), true, nil
+	}
+	return catalog.NameTarget{}, false, nil
+}
+
+func (c oneTable) Descriptor(id catalog.ObjectID) (catalog.Descriptor, bool, error) {
+	if id == c.t.ID {
+		return c.t, true, nil
+	}
+	return nil, false, nil
+}
+
+// rangeOf returns the range of the scan of the table t (a INT64, b INT64,
+// PRIMARY KEY (a, b)) by the SELECT with the condition where.
+func rangeOf(t *testing.T, where string) plan.Range {
+	t.Helper()
+	tbl := catalog.NewTable(7)
+	for _, name := range []string{"a", "b"} {
+		if _, err := tbl.AddColumn(name, types.Of(types.Int64)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tbl.SetPrimaryKey("_pkey", []catalog.ColumnID{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	p, perr := syntax.Parse("SELECT * FROM t WHERE " + where)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	c := oneTable{t: tbl}
+	s, err := bind.Bind(p, bind.Catalog{Uses: c, Reads: c}, bind.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.Scans(plan.Build(s))[0].Range
+}
+
+// The values of the list of an IN that narrows a scan count in the working
+// memory of the statement, by the bytes of the values, until the scan
+// releases them: the scan of the list of values that fill the working
+// memory runs, and one more byte fails with SIZE_LIMIT_EXCEEDED. A
+// condition of one value counts nothing.
+func TestTheValuesOfAnInCountInTheWorkingMemoryOfTheScan(t *testing.T) {
+	list := []types.Value{types.Int64Value(1), types.Int64Value(2), types.Int64Value(3)}
+	size := access.ValuesSize(list)
+	r := rangeOf(t, "a IN (1, 2, 3) AND b = 4")
+	for _, c := range []struct {
+		held int
+		ok   bool
+	}{
+		{account.MemoryMax - size, true},
+		{account.MemoryMax - size + 1, false},
+	} {
+		acct := account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(func() error { return nil }).Statement()
+		if err := acct.Hold(c.held); err != nil {
+			t.Fatal(err)
+		}
+		scope := acct.Scope()
+		_, ok, err := values(r, nil, &bind.Env{Work: acct}, func() *account.Statement { return scope })
+		var e *dberr.Error
+		switch {
+		case c.ok && (err != nil || !ok || scope.Memory() != int64(size)):
+			t.Errorf("the values of the IN with %d bytes held = %v, %v, and the scan holds %d bytes; want the range, and %d bytes", c.held, ok, err, scope.Memory(), size)
+		case !c.ok && (!errors.As(err, &e) || e.Reason() != reasons.SizeLimitExceeded):
+			t.Errorf("the values of the IN with %d bytes held = %v, want SIZE_LIMIT_EXCEEDED", c.held, err)
+		}
+		scope.Release()
+		if n := acct.Memory(); n != int64(c.held) {
+			t.Errorf("the statement holds %d bytes after the scan released its values, want %d", n, c.held)
+		}
+	}
+	_, ok, err := values(rangeOf(t, "a = 1 AND b IN (2)"), nil, &bind.Env{}, func() *account.Statement {
+		t.Fatal("the values of conditions of one value count in the working memory")
+		return nil
+	})
+	if err != nil || !ok {
+		t.Errorf("the values of conditions of one value = %v, %v; want the range", ok, err)
+	}
+}

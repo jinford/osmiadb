@@ -30,6 +30,7 @@ func TestGeneratesTheLengthOfTheLongestReservedWord(t *testing.T) {
 		"const MaxLen = 15\n",
 		`"ALL_THE_LONGEST": "ALL_THE_LONGEST",`,
 		`"WITH":            "WITH",`,
+		"\t\"ALL_THE_LONGEST\",\n",
 	} {
 		if !strings.Contains(src, line) {
 			t.Errorf("the generated Go code does not contain %q:\n%s", line, src)

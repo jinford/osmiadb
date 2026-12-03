@@ -2,10 +2,16 @@ package access
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"slices"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/format/keyspace"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // pairs returns the table with the object ID 7:
@@ -25,9 +31,35 @@ func pairs(t *testing.T) Table {
 	return Table{Def: tbl, Name: "public.t"}
 }
 
+// statementAccount returns the account of a statement that never stops.
+func statementAccount(*testing.T) *account.Statement {
+	return account.NewRequest(context.Background(), tenant.ID{}, account.User).Transaction(func() error { return nil }).Statement()
+}
+
+// spansOf returns the keys of the ranges of r in tbl.
+func spansOf(tbl Table, r Range) ([][2][]byte, error) {
+	var out [][2][]byte
+	err := r.ranges(tbl, statementAccount(nil), func(s keyspace.Span) error {
+		out = append(out, [2][]byte{s.Start, s.End})
+		return nil
+	})
+	return out, err
+}
+
+// pair returns the span from start up to end.
+func pair(start, end []byte) [2][]byte { return [2][]byte{start, end} }
+
+// sameSpans reports whether a and b are the same spans.
+func sameSpans(a, b [][2][]byte) bool {
+	return slices.EqualFunc(a, b, func(x, y [2][]byte) bool { return bytes.Equal(x[0], y[0]) && bytes.Equal(x[1], y[1]) })
+}
+
 // The keys of a range begin at the rows whose primary key begins with the
-// values of Equal, and each bound moves an end inward: an inclusive bound to
-// the first or the last row with its value, and another bound past them.
+// values of the conditions of equality, and each bound moves an end inward:
+// an inclusive bound to the first or the last row with its value, and
+// another bound past them. A column with several values gives a range for
+// each value, in the order of the keys, and each once. A value meets every
+// condition of its column, or gives no range.
 func TestTheKeysOfARangeFollowItsValuesAndBounds(t *testing.T) {
 	tbl := pairs(t)
 	span := func(vs ...types.Value) [2][]byte {
@@ -37,45 +69,117 @@ func TestTheKeysOfARangeFollowItsValuesAndBounds(t *testing.T) {
 		}
 		return [2][]byte{s.Start, s.End}
 	}
-	i, s := types.Int64Value, types.StringValue
+	i, s, null := types.Int64Value, types.StringValue, types.Null()
 	after := func(v types.Value) Bound { return Bound{Value: v} }
 	from := func(v types.Value) Bound { return Bound{Value: v, Inclusive: true} }
+	is := func(vs ...types.Value) []types.Value { return vs }
+	eq := func(vss ...[]types.Value) Column { return Column{Equal: vss} }
+	keys := func(spans ...[2][]byte) [][2][]byte { return spans }
 	all := span()
 	for _, c := range []struct {
-		name  string
-		r     Range
-		want  [2][]byte
-		empty bool
+		name string
+		r    Range
+		want [][2][]byte
 	}{
-		{name: "no value", want: all},
-		{name: "a = 1", r: Range{Equal: []types.Value{i(1)}}, want: span(i(1))},
-		{name: "a = 1, b = 'x'", r: Range{Equal: []types.Value{i(1), s("x")}}, want: span(i(1), s("x"))},
-		{name: "a = 1, b > 'x'", r: Range{Equal: []types.Value{i(1)}, Lower: []Bound{after(s("x"))}}, want: [2][]byte{span(i(1), s("x"))[1], span(i(1))[1]}},
-		{name: "a = 1, 'x' <= b < 'z'", r: Range{Equal: []types.Value{i(1)}, Lower: []Bound{from(s("x"))}, Upper: []Bound{after(s("z"))}}, want: [2][]byte{span(i(1), s("x"))[0], span(i(1), s("z"))[0]}},
-		{name: "1 < a <= 5", r: Range{Lower: []Bound{after(i(1))}, Upper: []Bound{from(i(5))}}, want: [2][]byte{span(i(1))[1], span(i(5))[1]}},
-		{name: "a > 1 and a > 3", r: Range{Lower: []Bound{after(i(1)), after(i(3))}}, want: [2][]byte{span(i(3))[1], all[1]}},
-		{name: "a < 5 and a <= 3", r: Range{Upper: []Bound{after(i(5)), from(i(3))}}, want: [2][]byte{all[0], span(i(3))[1]}},
-		{name: "a > 5 and a < 3", r: Range{Lower: []Bound{after(i(5))}, Upper: []Bound{after(i(3))}}, empty: true},
-		{name: "a >= 5 and a < 5", r: Range{Lower: []Bound{from(i(5))}, Upper: []Bound{after(i(5))}}, empty: true},
-		{name: "a = NULL", r: Range{Equal: []types.Value{types.Null()}}, empty: true},
-		{name: "a = 1, b < NULL", r: Range{Equal: []types.Value{i(1)}, Upper: []Bound{after(types.Null())}}, empty: true},
-		{name: "a > NULL", r: Range{Lower: []Bound{after(types.Null())}}, empty: true},
+		{name: "no condition", want: keys(all)},
+		{name: "a = 1", r: Range{[]Column{eq(is(i(1)))}}, want: keys(span(i(1)))},
+		{name: "a = 1, b = 'x'", r: Range{[]Column{eq(is(i(1))), eq(is(s("x")))}}, want: keys(span(i(1), s("x")))},
+		{name: "a = 1, b > 'x'", r: Range{[]Column{eq(is(i(1))), {Lower: []Bound{after(s("x"))}}}}, want: keys(pair(span(i(1), s("x"))[1], span(i(1))[1]))},
+		{name: "a = 1, 'x' <= b < 'z'", r: Range{[]Column{eq(is(i(1))), {Lower: []Bound{from(s("x"))}, Upper: []Bound{after(s("z"))}}}}, want: keys(pair(span(i(1), s("x"))[0], span(i(1), s("z"))[0]))},
+		{name: "1 < a <= 5", r: Range{[]Column{{Lower: []Bound{after(i(1))}, Upper: []Bound{from(i(5))}}}}, want: keys(pair(span(i(1))[1], span(i(5))[1]))},
+		{name: "a > 1 and a > 3", r: Range{[]Column{{Lower: []Bound{after(i(1)), after(i(3))}}}}, want: keys(pair(span(i(3))[1], all[1]))},
+		{name: "a < 5 and a <= 3", r: Range{[]Column{{Upper: []Bound{after(i(5)), from(i(3))}}}}, want: keys(pair(all[0], span(i(3))[1]))},
+		{name: "a > 5 and a < 3", r: Range{[]Column{{Lower: []Bound{after(i(5))}, Upper: []Bound{after(i(3))}}}}},
+		{name: "a >= 5 and a < 5", r: Range{[]Column{{Lower: []Bound{from(i(5))}, Upper: []Bound{after(i(5))}}}}},
+		{name: "a = NULL", r: Range{[]Column{eq(is(null))}}},
+		{name: "a = 1, b < NULL", r: Range{[]Column{eq(is(i(1))), {Upper: []Bound{after(null)}}}}},
+		{name: "a > NULL", r: Range{[]Column{{Lower: []Bound{after(null)}}}}},
+		{name: "a IS NULL", r: Range{[]Column{eq(is())}}},
+		{name: "a IN (3, 1, 3)", r: Range{[]Column{eq(is(i(3), i(1), i(3)))}}, want: keys(span(i(1)), span(i(3)))},
+		{name: "a IN (1, NULL)", r: Range{[]Column{eq(is(i(1), null))}}, want: keys(span(i(1)))},
+		{name: "a IN (1, 2) and a = 2", r: Range{[]Column{eq(is(i(1), i(2)), is(i(2)))}}, want: keys(span(i(2)))},
+		{name: "a = 1 and a = 2", r: Range{[]Column{eq(is(i(1)), is(i(2)))}}},
+		{name: "a IN (1, 5) and a > 3", r: Range{[]Column{{Equal: [][]types.Value{is(i(1), i(5))}, Lower: []Bound{after(i(3))}}}}, want: keys(span(i(5)))},
+		{name: "a IN (1, 5) and a <= 1", r: Range{[]Column{{Equal: [][]types.Value{is(i(1), i(5))}, Upper: []Bound{from(i(1))}}}}, want: keys(span(i(1)))},
+		{
+			name: "a IN (2, 1), b IN ('y', 'x')",
+			r:    Range{[]Column{eq(is(i(2), i(1))), eq(is(s("y"), s("x")))}},
+			want: keys(span(i(1), s("x")), span(i(1), s("y")), span(i(2), s("x")), span(i(2), s("y"))),
+		},
+		{
+			name: "a IN (2, 1), b > 'x'",
+			r:    Range{[]Column{eq(is(i(2), i(1))), {Lower: []Bound{after(s("x"))}}}},
+			want: keys(pair(span(i(1), s("x"))[1], span(i(1))[1]), pair(span(i(2), s("x"))[1], span(i(2))[1])),
+		},
+		{name: "a IN (2, 1), b = NULL", r: Range{[]Column{eq(is(i(2), i(1))), eq(is(null))}}},
 	} {
-		start, end, empty, err := c.r.span(tbl)
-		if err != nil {
-			t.Fatalf("%s: span: %v", c.name, err)
-		}
-		if empty != c.empty || !c.empty && (!bytes.Equal(start, c.want[0]) || !bytes.Equal(end, c.want[1])) {
-			t.Errorf("the keys of %s = [%x, %x), empty %v; want [%x, %x), empty %v", c.name, start, end, empty, c.want[0], c.want[1], c.empty)
+		if got, err := spansOf(tbl, c.r); err != nil || !sameSpans(got, c.want) {
+			t.Errorf("the keys of %s = %x, %v; want %x", c.name, got, err, c.want)
 		}
 	}
 	for name, r := range map[string]Range{
-		"a STRING value of an INT64 column":            {Equal: []types.Value{s("1")}},
-		"a bound of a STRING column of the wrong kind": {Equal: []types.Value{i(1)}, Lower: []Bound{after(i(2))}},
-		"more values than the primary key has columns": {Equal: []types.Value{i(1), s("x")}, Lower: []Bound{after(i(2))}},
+		"a STRING value of an INT64 column":                {[]Column{eq(is(s("1")))}},
+		"a bound of a STRING column of the wrong kind":     {[]Column{eq(is(i(1))), {Lower: []Bound{after(i(2))}}}},
+		"more columns than the primary key has":            {[]Column{eq(is(i(1))), eq(is(s("x"))), {Lower: []Bound{after(i(2))}}}},
+		"a value of the wrong kind in a second condition":  {[]Column{eq(is(i(1)), is(s("1")))}},
+		"a value of the wrong kind in the list of a value": {[]Column{eq(is(i(1), s("1")))}},
 	} {
-		if start, end, _, err := r.span(tbl); err == nil {
-			t.Errorf("%s: span = [%x, %x), want an error", name, start, end)
+		if spans, err := spansOf(tbl, r); err == nil {
+			t.Errorf("%s: the keys = %x, want an error", name, spans)
 		}
 	}
+}
+
+// A scan reads its ranges in the order of the keys, and passes each row of
+// them once. A scan that its caller stops still adds each of its ranges to
+// the reads of the transaction, and an error of the caller stops it at
+// once.
+func TestAScanReadsEachOfItsRangesInTheOrderOfTheKeys(t *testing.T) {
+	tbl := pairs(t)
+	m := &recordingTxn{memTxn: memTxn{keys: map[string][]byte{}}}
+	i, s := types.Int64Value, types.StringValue
+	for _, a := range []int64{1, 2, 3} {
+		for _, b := range []string{"x", "y"} {
+			m.put(t, tbl, []types.Value{i(a), s(b), i(0)})
+		}
+	}
+	r := Range{[]Column{{Equal: [][]types.Value{{i(3), i(1), i(3)}}}, {Equal: [][]types.Value{{s("y"), s("x")}}}}}
+	read := func(stop int, fail error) ([][2]types.Value, error) {
+		var got [][2]types.Value
+		m.reads = nil
+		err := Scan(m, statementAccount(t), tbl, r, func(row Row, _ int) (bool, error) {
+			got = append(got, [2]types.Value{row.Values[0], row.Values[1]})
+			if len(got) == stop {
+				return false, fail
+			}
+			return true, nil
+		})
+		return got, err
+	}
+	key := func(a int64, b string) [2]types.Value { return [2]types.Value{i(a), s(b)} }
+	same := func(a, b [][2]types.Value) bool {
+		return slices.EqualFunc(a, b, func(x, y [2]types.Value) bool { return types.Equal(x[0], y[0]) && types.Equal(x[1], y[1]) })
+	}
+	want := [][2]types.Value{key(1, "x"), key(1, "y"), key(3, "x"), key(3, "y")}
+	if got, err := read(0, nil); err != nil || !same(got, want) || len(m.reads) != 4 {
+		t.Errorf("the scan of a IN (3, 1, 3) AND b IN ('y', 'x') reads %v and %d ranges, %v; want %v and 4 ranges", got, len(m.reads), err, want)
+	}
+	if got, err := read(1, nil); err != nil || !same(got, want[:1]) || len(m.reads) != 4 {
+		t.Errorf("the scan stopped after a row reads %v and %d ranges, %v; want %v and 4 ranges", got, len(m.reads), err, want[:1])
+	}
+	stop := errors.New("the caller fails")
+	if got, err := read(2, stop); !errors.Is(err, stop) || !same(got, want[:2]) || len(m.reads) != 2 {
+		t.Errorf("the scan that fails at the second row reads %v and %d ranges, %v; want %v, 2 ranges, and the error of the caller", got, len(m.reads), err, want[:2])
+	}
+}
+
+// recordingTxn is a memTxn that records the ranges that it scans.
+type recordingTxn struct {
+	memTxn
+	reads [][2][]byte
+}
+
+func (m *recordingTxn) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	m.reads = append(m.reads, [2][]byte{lower, upper})
+	return m.memTxn.Scan(lower, upper, fn)
 }

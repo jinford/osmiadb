@@ -92,9 +92,21 @@ type bound struct {
 // sameBound reports whether a and b are the same bound.
 func sameBound(a, b bound) bool { return a.inclusive == b.inclusive && types.Equal(a.value, b.value) }
 
-// rangeValues returns the values of the range r with the values params of
-// the parameters.
-func rangeValues(t *testing.T, r Range, params []types.Value) (equal []types.Value, lower, upper []bound) {
+// column is the conditions on a column of a range, with their values.
+type column struct {
+	equal        [][]types.Value
+	lower, upper []bound
+}
+
+// sameColumn reports whether a and b are the same conditions.
+func sameColumn(a, b column) bool {
+	return slices.EqualFunc(a.equal, b.equal, func(x, y []types.Value) bool { return slices.EqualFunc(x, y, types.Equal) }) &&
+		slices.EqualFunc(a.lower, b.lower, sameBound) && slices.EqualFunc(a.upper, b.upper, sameBound)
+}
+
+// rangeValues returns the conditions of the range r with the values params
+// of the parameters.
+func rangeValues(t *testing.T, r Range, params []types.Value) []column {
 	t.Helper()
 	eval := func(x *bind.Expr) types.Value {
 		v, err := x.Eval(nil, &bind.Env{Params: params, Work: unlimited{}})
@@ -103,58 +115,83 @@ func rangeValues(t *testing.T, r Range, params []types.Value) (equal []types.Val
 		}
 		return v
 	}
-	for _, x := range r.Equal {
-		equal = append(equal, eval(x))
+	var out []column
+	for _, c := range r.Columns {
+		var col column
+		for _, xs := range c.Equal {
+			vs := []types.Value{}
+			for _, x := range xs {
+				vs = append(vs, eval(x))
+			}
+			col.equal = append(col.equal, vs)
+		}
+		for _, b := range c.Lower {
+			col.lower = append(col.lower, bound{eval(b.Value), b.Inclusive})
+		}
+		for _, b := range c.Upper {
+			col.upper = append(col.upper, bound{eval(b.Value), b.Inclusive})
+		}
+		out = append(out, col)
 	}
-	for _, b := range r.Lower {
-		lower = append(lower, bound{eval(b.Value), b.Inclusive})
-	}
-	for _, b := range r.Upper {
-		upper = append(upper, bound{eval(b.Value), b.Inclusive})
-	}
-	return equal, lower, upper
+	return out
 }
 
-// The range of the primary key that a statement reads takes the conditions
-// of '=' on the first columns of the key, and then the conditions of '<',
-// '<=', '>', '>=', and BETWEEN on the next column, from the outermost chain
-// of AND.
-// Another condition does not narrow the range. The columns of the range are
-// the range_columns of EXPLAIN.
+// The ranges of the primary key that a statement reads take the conditions
+// of equality on the first columns of the key: '=', IN with a list, and IS
+// NULL, which has no value. They then take the conditions of '<', '<=',
+// '>', '>=', and BETWEEN on the next column, from the outermost chain of
+// AND. Each such condition on a column of the ranges narrows them, also a
+// second condition on one column. Another condition does not narrow the
+// ranges. The columns of the ranges are the range_columns of EXPLAIN.
 func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 	tbl := pairs(t)
-	i, s := types.Int64Value, types.StringValue
+	i, s, null := types.Int64Value, types.StringValue, types.Null()
 	after := func(v types.Value) bound { return bound{value: v} }
 	from := func(v types.Value) bound { return bound{value: v, inclusive: true} }
+	is := func(vs ...types.Value) []types.Value { return append([]types.Value{}, vs...) }
+	eq := func(vss ...[]types.Value) column { return column{equal: vss} }
+	cols := func(cs ...column) []column { return cs }
 	for _, c := range []struct {
-		where        string
-		params       []types.Value
-		equal        []types.Value
-		lower, upper []bound
-		columns      []string
+		where   string
+		params  []types.Value
+		want    []column
+		columns []string
 	}{
 		{where: "TRUE"},
-		{where: "a = 1", equal: []types.Value{i(1)}, columns: []string{"a"}},
-		{where: "1 = a", equal: []types.Value{i(1)}, columns: []string{"a"}},
-		{where: "a = 1 AND b = 'x'", equal: []types.Value{i(1), s("x")}, columns: []string{"a", "b"}},
-		{where: "b = 'x' AND a = 1 AND c = 3", equal: []types.Value{i(1), s("x")}, columns: []string{"a", "b"}},
-		{where: "a = 1 AND b > 'x'", equal: []types.Value{i(1)}, lower: []bound{after(s("x"))}, columns: []string{"a", "b"}},
-		{where: "a = 1 AND b >= 'x' AND b < 'z'", equal: []types.Value{i(1)}, lower: []bound{from(s("x"))}, upper: []bound{after(s("z"))}, columns: []string{"a", "b"}},
-		{where: "a > 1 AND a <= 5", lower: []bound{after(i(1))}, upper: []bound{from(i(5))}, columns: []string{"a"}},
-		{where: "5 >= a AND 1 < a", lower: []bound{after(i(1))}, upper: []bound{from(i(5))}, columns: []string{"a"}},
-		{where: "a > 1 AND a > ?", params: []types.Value{i(3)}, lower: []bound{after(i(1)), after(i(3))}, columns: []string{"a"}},
-		{where: "a > 1 AND b = 'x'", lower: []bound{after(i(1))}, columns: []string{"a"}},
-		{where: "a = 1 AND a = 2", equal: []types.Value{i(1)}, columns: []string{"a"}},
-		{where: "a > 5 AND a < 3", lower: []bound{after(i(5))}, upper: []bound{after(i(3))}, columns: []string{"a"}},
-		{where: "a = ?", params: []types.Value{types.Null()}, equal: []types.Value{types.Null()}, columns: []string{"a"}},
-		{where: "a = 1 AND b < ?", params: []types.Value{types.Null()}, equal: []types.Value{i(1)}, upper: []bound{after(types.Null())}, columns: []string{"a", "b"}},
-		{where: "a BETWEEN 1 AND 5", lower: []bound{from(i(1))}, upper: []bound{from(i(5))}, columns: []string{"a"}},
-		{where: "a = 1 AND b BETWEEN 'x' AND ?", params: []types.Value{s("z")}, equal: []types.Value{i(1)}, lower: []bound{from(s("x"))}, upper: []bound{from(s("z"))}, columns: []string{"a", "b"}},
-		{where: "a BETWEEN 1 AND 5 AND a > 2", lower: []bound{from(i(1)), after(i(2))}, upper: []bound{from(i(5))}, columns: []string{"a"}},
+		{where: "a = 1", want: cols(eq(is(i(1)))), columns: []string{"a"}},
+		{where: "1 = a", want: cols(eq(is(i(1)))), columns: []string{"a"}},
+		{where: "a = 1 AND b = 'x'", want: cols(eq(is(i(1))), eq(is(s("x")))), columns: []string{"a", "b"}},
+		{where: "b = 'x' AND a = 1 AND c = 3", want: cols(eq(is(i(1))), eq(is(s("x")))), columns: []string{"a", "b"}},
+		{where: "a = 1 AND b > 'x'", want: cols(eq(is(i(1))), column{lower: []bound{after(s("x"))}}), columns: []string{"a", "b"}},
+		{where: "a = 1 AND b >= 'x' AND b < 'z'", want: cols(eq(is(i(1))), column{lower: []bound{from(s("x"))}, upper: []bound{after(s("z"))}}), columns: []string{"a", "b"}},
+		{where: "a > 1 AND a <= 5", want: cols(column{lower: []bound{after(i(1))}, upper: []bound{from(i(5))}}), columns: []string{"a"}},
+		{where: "5 >= a AND 1 < a", want: cols(column{lower: []bound{after(i(1))}, upper: []bound{from(i(5))}}), columns: []string{"a"}},
+		{where: "a > 1 AND a > ?", params: []types.Value{i(3)}, want: cols(column{lower: []bound{after(i(1)), after(i(3))}}), columns: []string{"a"}},
+		{where: "a > 1 AND b = 'x'", want: cols(column{lower: []bound{after(i(1))}}), columns: []string{"a"}},
+		{where: "a = 1 AND a = 2", want: cols(eq(is(i(1)), is(i(2)))), columns: []string{"a"}},
+		{where: "a = 1 AND a > 0 AND b = 'x'", want: cols(column{equal: [][]types.Value{is(i(1))}, lower: []bound{after(i(0))}}, eq(is(s("x")))), columns: []string{"a", "b"}},
+		{where: "a > 5 AND a < 3", want: cols(column{lower: []bound{after(i(5))}, upper: []bound{after(i(3))}}), columns: []string{"a"}},
+		{where: "a = ?", params: []types.Value{null}, want: cols(eq(is(null))), columns: []string{"a"}},
+		{where: "a = 1 AND b < ?", params: []types.Value{null}, want: cols(eq(is(i(1))), column{upper: []bound{after(null)}}), columns: []string{"a", "b"}},
+		{where: "a BETWEEN 1 AND 5", want: cols(column{lower: []bound{from(i(1))}, upper: []bound{from(i(5))}}), columns: []string{"a"}},
+		{where: "a = 1 AND b BETWEEN 'x' AND ?", params: []types.Value{s("z")}, want: cols(eq(is(i(1))), column{lower: []bound{from(s("x"))}, upper: []bound{from(s("z"))}}), columns: []string{"a", "b"}},
+		{where: "a BETWEEN 1 AND 5 AND a > 2", want: cols(column{lower: []bound{from(i(1)), after(i(2))}, upper: []bound{from(i(5))}}), columns: []string{"a"}},
+		{where: "a IN (3, ?, 1)", params: []types.Value{i(2)}, want: cols(eq(is(i(3), i(2), i(1)))), columns: []string{"a"}},
+		{where: "a IN (1) AND b IN ('y', 'x')", want: cols(eq(is(i(1))), eq(is(s("y"), s("x")))), columns: []string{"a", "b"}},
+		{where: "a IN (1, 2) AND a = 2 AND b < 'x'", want: cols(eq(is(i(1), i(2)), is(i(2))), column{upper: []bound{after(s("x"))}}), columns: []string{"a", "b"}},
+		{where: "a IS NULL", want: cols(eq(is())), columns: []string{"a"}},
+		{where: "a IS NULL AND b IS NULL AND c IS NULL", want: cols(eq(is()), eq(is())), columns: []string{"a", "b"}},
+		{where: "a = 1 AND b IS NULL", want: cols(eq(is(i(1))), eq(is())), columns: []string{"a", "b"}},
 		{where: "a NOT BETWEEN 1 AND 5"},
 		{where: "1 BETWEEN a AND 5"},
 		{where: "a BETWEEN c AND 5"},
+		{where: "a NOT IN (1, 2)"},
+		{where: "a IN (1, c)"},
+		{where: "1 IN (a, 2)"},
+		{where: "a IS NOT NULL"},
+		{where: "NOT a IS NULL"},
 		{where: "b = 'x'"},
+		{where: "b IN ('x')"},
 		{where: "a = 1 OR a = 2"},
 		{where: "a = c"},
 		{where: "c = 1"},
@@ -167,9 +204,8 @@ func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 		if _, ok := p.(*Select); !ok || len(scans) != 1 {
 			t.Fatalf("the plan of %q is %#v, want a SELECT with a scan", c.where, p)
 		}
-		equal, lower, upper := rangeValues(t, scans[0].Range, c.params)
-		if !slices.EqualFunc(equal, c.equal, types.Equal) || !slices.EqualFunc(lower, c.lower, sameBound) || !slices.EqualFunc(upper, c.upper, sameBound) {
-			t.Errorf("the range of %q = %v, lower %v, upper %v; want %v, lower %v, upper %v", c.where, equal, lower, upper, c.equal, c.lower, c.upper)
+		if got := rangeValues(t, scans[0].Range, c.params); !slices.EqualFunc(got, c.want, sameColumn) {
+			t.Errorf("the range of %q = %+v, want %+v", c.where, got, c.want)
 		}
 		reads := Reads(p)
 		if len(reads) != 1 || !slices.Equal(reads[0].RangeColumns, c.columns) {
@@ -180,7 +216,8 @@ func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 
 // A comparison with a Volatile expression, such as a call of uuidv7(),
 // narrows no range: the expression has a value for each row, and none for
-// the whole statement. The other terms of AND narrow the range as before.
+// the whole statement. An IN with a Volatile value in its list narrows
+// nothing either. The other terms of AND narrow the range as before.
 func TestAVolatileExpressionNarrowsNoRange(t *testing.T) {
 	tbl := pairs(t)
 	for _, c := range []struct {
@@ -194,14 +231,17 @@ func TestAVolatileExpressionNarrowsNoRange(t *testing.T) {
 		{"a = 1 AND b = 'x'", func(w *bind.Expr) *bind.Expr { return w.Args[1].Args[1] }, []string{"a"}},
 		{"a = 1 AND b = 'x'", func(w *bind.Expr) *bind.Expr { return w.Args[0].Args[1] }, nil},
 		{"a > 1 AND a < 5", func(w *bind.Expr) *bind.Expr { return w.Args[0].Args[1] }, []string{"a"}},
+		{"a IN (1, 2)", func(w *bind.Expr) *bind.Expr { return w.Args[2] }, nil},
+		{"a IN (1, 2) AND a = 3", func(w *bind.Expr) *bind.Expr { return w.Args[0].Args[1] }, []string{"a"}},
 	} {
 		sel := boundOf(t, tbl, "SELECT * FROM t WHERE "+c.where, nil).(*bind.Select)
 		c.operand(sel.Where).Volatile = true
 		p := Build(sel).(*Select)
-		r := Scans(p)[0].Range
-		for _, x := range slices.Concat(r.Equal, boundValues(r.Lower), boundValues(r.Upper)) {
-			if x.Volatile {
-				t.Errorf("the range of %q has a Volatile value", c.where)
+		for _, col := range Scans(p)[0].Range.Columns {
+			for _, x := range slices.Concat(slices.Concat(col.Equal...), boundValues(col.Lower), boundValues(col.Upper)) {
+				if x.Volatile {
+					t.Errorf("the range of %q has a Volatile value", c.where)
+				}
 			}
 		}
 		if reads := Reads(p); len(reads) != 1 || !slices.Equal(reads[0].RangeColumns, c.columns) {
@@ -233,9 +273,9 @@ func TestAPlanHoldsNoValueOfAParameter(t *testing.T) {
 		t.Fatalf("the plan of %q is %#v, want an UPDATE", sql, p)
 	}
 	for _, params := range [][]types.Value{first, second} {
-		equal, lower, _ := rangeValues(t, u.Scan.Range, params)
-		if !slices.EqualFunc(equal, params[1:2], types.Equal) || len(lower) != 1 || !sameBound(lower[0], bound{params[2], true}) {
-			t.Errorf("the range of the plan with %v = %v, lower %v; want the values of the parameters", params, equal, lower)
+		want := []column{{equal: [][]types.Value{params[1:2]}}, {lower: []bound{{params[2], true}}}}
+		if got := rangeValues(t, u.Scan.Range, params); !slices.EqualFunc(got, want, sameColumn) {
+			t.Errorf("the range of the plan with %v = %+v; want the values of the parameters", params, got)
 		}
 		if v, err := u.Values[0].Eval(nil, &bind.Env{Params: params, Work: unlimited{}}); err != nil || !types.Equal(v, params[0]) {
 			t.Errorf("the value of SET with %v = %v, %v, want %v", params, v, err, params[0])

@@ -35,8 +35,9 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 )
 
-// Plan is the plan of a statement: *Select, *Insert, *Update, *Delete,
-// *TruncateTable, *PurgeTenant, *CreateTable, *DropTable, or *Nothing.
+// Plan is the plan of a statement: *Select, *Explain, *Insert, *Update,
+// *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable, or
+// *Nothing.
 type Plan interface {
 	planned()
 }
@@ -145,6 +146,8 @@ func Build(s bind.Statement) Plan {
 	switch s := s.(type) {
 	case *bind.Select:
 		return &Select{Subplans: nested(s.Nested), Columns: s.Columns, Root: query(&s.Query)}
+	case *bind.Explain:
+		return &Explain{Of: Build(s.Statement)}
 	case *bind.Insert:
 		p := &Insert{Subplans: nested(s.Nested), Insert: *s}
 		if s.Query != nil {
