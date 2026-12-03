@@ -27,9 +27,8 @@ type followed struct {
 // tenant of the transaction, or in the tenant of v when the statement reads
 // the target of every tenant. The statement keeps the last row of each
 // path, also for its subqueries, so the expressions of one row that follow
-// one path read it once, and a row of a later row with the same value is
-// not read again. The kept row counts in the working memory of the
-// statement.
+// one path read it once, and a later row with the same value reads nothing.
+// The kept row counts in the working memory of the statement.
 func (r *run) Follow(p *bind.Path, v types.Value) ([]types.Value, bool, error) {
 	last := r.followed[p.Index]
 	if last != nil && types.Identical(last.key, v) {
