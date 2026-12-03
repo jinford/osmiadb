@@ -107,6 +107,8 @@ func run(pass *analysis.Pass) (any, error) {
 		switch {
 		case isFunc(fn, dberrPkg, "New") && len(call.Args) >= 2:
 			checkMessage(pass, call.Args[1], report)
+		case isMethod(fn, dberrPkg, "Error", "Within") && len(call.Args) == 1:
+			checkMessage(pass, call.Args[0], report)
 		case isFunc(fn, dberrPkg, "Field") && len(call.Args) == 2:
 			checkArg(pass, call.Args[1], report)
 		case isMethod(fn, loggingPkg, "Logger", "Debug") && len(call.Args) >= 2:

@@ -27,6 +27,9 @@ func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.Checks, err = b.rowChecks(t); err != nil {
+		return nil, err
+	}
 	targets, err := insertColumns(s.Columns, t.Def.Columns, t.Object)
 	if err != nil {
 		return nil, err
@@ -128,6 +131,9 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 	}
 	t, err := b.useTable(s.Table)
 	if err != nil {
+		return nil, err
+	}
+	if t.Checks, err = b.rowChecks(t); err != nil {
 		return nil, err
 	}
 	sc := tableScope(t, nil)
