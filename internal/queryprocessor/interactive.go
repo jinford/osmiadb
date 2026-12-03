@@ -207,7 +207,7 @@ func (it *Interactive) end(err error) {
 }
 
 // conflicted returns the error of the commit of an interactive transaction
-// that conflicted, as c tells: TX_CONFLICT. When one of the preconditions of
+// that the Adjudicator aborted, as c tells: TX_CONFLICT. When one of the preconditions of
 // the transaction does not hold on the state after the entries that it
 // conflicted with, it returns the error of that precondition instead.
 func (p *Processor) conflicted(ctx context.Context, preconditions []txn.Required, c conflictError) error {
@@ -217,7 +217,7 @@ func (p *Processor) conflicted(ctx context.Context, preconditions []txn.Required
 	}
 	err = p.recheck(s, kindInteractive, preconditions, c.reason == commitrequest.HistoryLimit)
 	if err == nil {
-		err = interactiveConflict(c)
+		err = interactiveConflict(c.reason)
 	}
 	if cerr := s.Close(); cerr != nil {
 		err = errors.Join(err, cerr)
@@ -226,10 +226,14 @@ func (p *Processor) conflicted(ctx context.Context, preconditions []txn.Required
 }
 
 // interactiveConflict returns the TX_CONFLICT error of an interactive
-// transaction whose commit conflicted, as c tells.
-func interactiveConflict(c conflictError) error {
-	if c.reason == commitrequest.HistoryLimit {
+// transaction whose commit the Adjudicator aborted for the reason reason.
+func interactiveConflict(reason commitrequest.Reason) error {
+	switch reason {
+	case commitrequest.HistoryLimit:
 		return dberr.New(reasons.TxConflict, "the transaction committed nothing, because the history of the committed writes dropped an entry after its snapshot at its budget, so its conflicts cannot be checked; run the transaction again from its begin")
+	case commitrequest.BeforeFloor:
+		return dberr.New(reasons.TxConflict, "the transaction committed nothing, because its snapshot is before the history of the committed writes of the leader, which begins at the start of its term, so its conflicts cannot be checked; run the transaction again from its begin")
+	case commitrequest.Conflict:
 	}
 	return dberr.New(reasons.TxConflict, "the transaction committed nothing, because a transaction that committed after its snapshot wrote into a range that it read; run the transaction again from its begin")
 }
