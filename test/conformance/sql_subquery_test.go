@@ -185,7 +185,7 @@ func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
 				sqlStep("DELETE FROM lines WHERE NOT EXISTS (SELECT 1 FROM orders AS o WHERE o.id = order_id)"),
 				sqlStep("INSERT INTO orders VALUES ((SELECT l.n + 3 FROM lines AS l WHERE l.order_id = 1 AND l.sku = 'ink'), 'dan')"),
 				sqlStep("SELECT l.order_id AS id, l.n, l.note, (SELECT s.price FROM skus AS s WHERE s.sku = l.sku) AS price FROM lines AS l WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.id = l.order_id) "+
-					"UNION ALL SELECT o.id, NULL, NULL, NULL FROM orders AS o WHERE NOT EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id) ORDER BY id, n"),
+					"UNION ALL SELECT o.id, CAST(NULL AS Nullable(INT64)), CAST(NULL AS Nullable(STRING)), CAST(NULL AS Nullable(INT64)) FROM orders AS o WHERE NOT EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id) ORDER BY id, n"),
 			)
 			for k, want := range []uint64{1, 3, 1, 1} {
 				if writes[k].GetCount() != want {
