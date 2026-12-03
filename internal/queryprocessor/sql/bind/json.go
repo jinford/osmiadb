@@ -132,7 +132,7 @@ func pathOf(c *call, i int) func(types.Value) (jsonvalue.Path, error) {
 func reading(read func(found string, ok bool) types.Value) scalarKernel {
 	return func(c *call) (*Expr, error) {
 		parse := pathOf(c, 1)
-		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 			if err := env.step(vs[0].Len() + vs[1].Len()); err != nil {
 				return types.Value{}, err
 			}
@@ -142,7 +142,7 @@ func reading(read func(found string, ok bool) types.Value) scalarKernel {
 			}
 			found, ok := jsonvalue.Find(vs[0].AsJSON(), p)
 			return read(found, ok), nil
-		}), nil
+		})
 	}
 }
 
@@ -165,13 +165,13 @@ func (scalars) JsonExists(functions.Signature) scalarKernel {
 // its work in the account of the statement.
 func (scalars) JsonContains(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 			in, err := jsonvalue.Contains(vs[0].AsJSON(), vs[1].AsJSON(), env.Work)
 			if err != nil {
 				return types.Value{}, err
 			}
 			return types.BoolValue(in), nil
-		}), nil
+		})
 	}
 }
 
@@ -189,7 +189,7 @@ func textForm(v types.Value, t types.Type) (string, error) {
 func (scalars) JsonSet(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
 		parse, at, valueType := pathOf(c, 1), c.at, c.args[2].typ
-		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 			if err := env.step(vs[0].Len() + vs[1].Len() + vs[2].Len()); err != nil {
 				return types.Value{}, err
 			}
@@ -209,7 +209,7 @@ func (scalars) JsonSet(functions.Signature) scalarKernel {
 				return types.Value{}, err
 			}
 			return types.JSONValue(out), nil
-		}), nil
+		})
 	}
 }
 
@@ -218,7 +218,7 @@ func (scalars) JsonSet(functions.Signature) scalarKernel {
 func (scalars) JsonRemove(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
 		parse, at := pathOf(c, 1), c.at
-		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 			if err := env.step(vs[0].Len() + vs[1].Len()); err != nil {
 				return types.Value{}, err
 			}
@@ -231,7 +231,7 @@ func (scalars) JsonRemove(functions.Signature) scalarKernel {
 				return types.Value{}, perr.DBError(fmt.Sprintf("the function json_remove at the offset %d cannot remove the value: the path", at))
 			}
 			return types.JSONValue(out), nil
-		}), nil
+		})
 	}
 }
 

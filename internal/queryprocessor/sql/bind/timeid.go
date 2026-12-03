@@ -18,14 +18,14 @@ import (
 // and so has every statement of the transaction.
 func (scalars) Now(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(_ []types.Value, env *Env) (types.Value, error) {
+		return c.expr(func(_ argValues, env *Env) (types.Value, error) {
 			ts, err := timeval.TimestampFromUnix(env.Now.Unix(), int32(env.Now.Nanosecond()))
 			if err != nil {
 				//msgcheck:allow the transaction time is the leader time, not a value of the data
 				return types.Value{}, dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("NOW() has no value: the transaction time %s is outside the range of TIMESTAMP, 0001-01-01T00:00:00Z to 9999-12-31T23:59:59.999999Z", env.Now.UTC().Format(time.RFC3339Nano)))
 			}
 			return types.TimestampValue(ts), nil
-		}), nil
+		})
 	}
 }
 
@@ -43,6 +43,6 @@ func (scalars) Uuidv4(functions.Signature) scalarKernel {
 // order of the evaluation reaches it.
 func newUUID(gen func(IDs) types.Value) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(_ []types.Value, env *Env) (types.Value, error) { return gen(env.IDs), nil }), nil
+		return c.expr(func(_ argValues, env *Env) (types.Value, error) { return gen(env.IDs), nil })
 	}
 }

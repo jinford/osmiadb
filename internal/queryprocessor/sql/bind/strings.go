@@ -36,8 +36,8 @@ const asciiSpace = " \t\n\v\f\r"
 // stringCall returns the expression of the call c whose value f computes from
 // the values of its arguments, none of which is NULL, in a time that grows
 // with their sizes.
-func stringCall(c *call, f func(vs []types.Value) (types.Value, error)) *Expr {
-	return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+func stringCall(c *call, f func(vs argValues) (types.Value, error)) (*Expr, error) {
+	return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 		n := 0
 		for _, v := range vs {
 			n += v.Len()
@@ -58,13 +58,13 @@ func (scalars) Upper(functions.Signature) scalarKernel { return caseMapping(unic
 func caseMapping(to func(rune) rune) scalarKernel {
 	return func(c *call) (*Expr, error) {
 		what, pos := "the function "+c.name, c.at
-		return stringCall(c, func(vs []types.Value) (types.Value, error) {
+		return stringCall(c, func(vs argValues) (types.Value, error) {
 			s, err := mapCase(vs[0].AsString(), to, what, pos)
 			if err != nil {
 				return types.Value{}, err
 			}
 			return types.StringValue(s), nil
-		}), nil
+		})
 	}
 }
 
@@ -93,9 +93,9 @@ func mapCase(s string, to func(rune) rune, what string, pos int) (string, error)
 // characters.
 func (scalars) CharLength(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return stringCall(c, func(vs []types.Value) (types.Value, error) {
+		return stringCall(c, func(vs argValues) (types.Value, error) {
 			return types.Int64Value(int64(utf8.RuneCountInString(vs[0].AsString()))), nil
-		}), nil
+		})
 	}
 }
 
@@ -103,9 +103,9 @@ func (scalars) CharLength(functions.Signature) scalarKernel {
 // of the STRING s, in UTF-8.
 func (scalars) ByteLengthString(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return stringCall(c, func(vs []types.Value) (types.Value, error) {
+		return stringCall(c, func(vs argValues) (types.Value, error) {
 			return types.Int64Value(int64(len(vs[0].AsString()))), nil
-		}), nil
+		})
 	}
 }
 
@@ -113,22 +113,23 @@ func (scalars) ByteLengthString(functions.Signature) scalarKernel {
 // of the BYTES x.
 func (scalars) ByteLengthBytes(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return stringCall(c, func(vs []types.Value) (types.Value, error) {
+		return stringCall(c, func(vs argValues) (types.Value, error) {
 			return types.Int64Value(int64(len(vs[0].AsBytes()))), nil
-		}), nil
+		})
 	}
 }
 
 // Trim is the kernel of trim(s [, chars]).
 func (scalars) Trim(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return stringCall(c, func(vs []types.Value) (types.Value, error) {
+		chars := len(c.args) == 2
+		return stringCall(c, func(vs argValues) (types.Value, error) {
 			cut := asciiSpace
-			if len(vs) == 2 {
+			if chars {
 				cut = vs[1].AsString()
 			}
 			return types.StringValue(trimmed(vs[0].AsString(), cut)), nil
-		}), nil
+		})
 	}
 }
 
@@ -157,21 +158,21 @@ func trimmed(s, cut string) string {
 // characters from 1.
 func (scalars) Substring(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		pos := c.at
-		return stringCall(c, func(vs []types.Value) (types.Value, error) {
+		pos, hasLen := c.at, len(c.args) == 3
+		return stringCall(c, func(vs argValues) (types.Value, error) {
 			s, start := vs[0].AsString(), vs[1].AsInt64()
 			if start < 1 {
 				return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the function substring at the offset %d takes a start of 1 or more", pos))
 			}
 			length := int64(-1)
-			if len(vs) == 3 {
+			if hasLen {
 				length = vs[2].AsInt64()
 				if length < 0 {
 					return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the function substring at the offset %d takes a length of 0 or more", pos))
 				}
 			}
 			return types.StringValue(substringOf(s, start, length)), nil
-		}), nil
+		})
 	}
 }
 

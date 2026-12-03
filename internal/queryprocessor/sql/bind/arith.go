@@ -602,13 +602,13 @@ func (b *binder) compileNeg(e *syntax.Unary, sc *scope) (*Expr, error) {
 func numericKernel(f func(v types.Value, t types.Type) (types.Value, fault)) scalarKernel {
 	return func(c *call) (*Expr, error) {
 		where := site{what: "the function " + c.name, at: c.at, typ: c.typ}
-		return c.expr(func(vs []types.Value, _ *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, _ *Env) (types.Value, error) {
 			r, ft := f(vs[0], where.typ)
 			if ft != noFault {
 				return types.Value{}, where.err(ft)
 			}
 			return r, nil
-		}), nil
+		})
 	}
 }
 

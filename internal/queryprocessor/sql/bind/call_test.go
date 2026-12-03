@@ -8,6 +8,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
 )
 
 // A call finds its function by the name without case. A name that no
@@ -211,5 +212,43 @@ func TestACallOfAVolatileFunctionIsVolatile(t *testing.T) {
 		if x.Volatile != c.volatile || x.Deps.None() != c.constant {
 			t.Errorf("%s is Volatile %t and a constant %t, want %t and %t", c.expr, x.Volatile, x.Deps.None(), c.volatile, c.constant)
 		}
+	}
+}
+
+// The evaluation of a call allocates nothing, as an evaluation runs once for
+// each row.
+func TestTheEvaluationOfACallAllocatesNothing(t *testing.T) {
+	d, err := types.DecimalOf(10, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := bindIn(t, "SELECT abs(id) AS a, round(?, 1) AS r, length(tags) AS l, has(tags, 'y') AS h FROM u", twoTables(t), twoTables(t), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	half, err := decimal.Parse("-2.25")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := []types.Value{types.Int64Value(-5), types.Int64Value(1), types.ArrayValue([]types.Value{types.StringValue("x"), types.StringValue("y")})}
+	env := &Env{Params: []types.Value{types.DecimalValue(half)}, Work: unlimited{}}
+	for i, x := range s.(*Select).Items {
+		var evalErr error
+		allocs := testing.AllocsPerRun(100, func() { _, evalErr = x.Eval(row, env) })
+		if evalErr != nil {
+			t.Fatalf("item %d: %v", i+1, evalErr)
+		}
+		if allocs != 0 {
+			t.Errorf("item %d allocates %v times in each evaluation, want 0", i+1, allocs)
+		}
+	}
+}
+
+// expr evaluates a call of at most maxArgs arguments, and fails for a call
+// with more, as no kernel of such a call uses it.
+func TestExprFailsForACallOfMoreArgumentsThanItTakes(t *testing.T) {
+	c := &call{name: "f", args: make([]*Expr, maxArgs+1)}
+	if x, err := c.expr(nil); err == nil {
+		t.Errorf("expr of %d arguments returned %v, want an error", maxArgs+1, x)
 	}
 }

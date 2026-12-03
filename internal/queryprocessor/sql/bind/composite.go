@@ -162,9 +162,9 @@ func field(t types.Type, name *syntax.Ident) (func(types.Value) types.Value, typ
 // Array arr.
 func (scalars) Length(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(vs []types.Value, _ *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, _ *Env) (types.Value, error) {
 			return types.Int64Value(int64(len(vs[0].Elems()))), nil
-		}), nil
+		})
 	}
 }
 
@@ -178,13 +178,13 @@ func (scalars) Length(functions.Signature) scalarKernel {
 // Has is the kernel of has(arr, x): whether the Array arr has the value x.
 func (scalars) Has(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 			a, y := vs[0], vs[1]
 			if err := env.step(a.Len() + y.Len()); err != nil {
 				return types.Value{}, err
 			}
 			return types.BoolValue(slices.ContainsFunc(a.Elems(), func(v types.Value) bool { return types.Equal(v, y) })), nil
-		}), nil
+		})
 	}
 }
 
@@ -200,7 +200,7 @@ func (scalars) HasAll(functions.Signature) scalarKernel { return hasSomeOf(true)
 // otherwise.
 func hasSomeOf(all bool) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
 			a, ys := vs[0], vs[1]
 			if err := env.step(a.Len() + ys.Len()); err != nil {
 				return types.Value{}, err
@@ -210,7 +210,7 @@ func hasSomeOf(all bool) scalarKernel {
 				return types.Value{}, err
 			}
 			return types.BoolValue(has), nil
-		}), nil
+		})
 	}
 }
 
