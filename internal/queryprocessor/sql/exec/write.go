@@ -85,7 +85,9 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 
 // insertRow returns the row that an INSERT writes for the values of its
 // targets, values, with the tenant ID of the transaction when the INSERT
-// fills the tenant column. The other columns are NULL. It fails with
+// fills the tenant column. A column that the INSERT does not write gets its
+// DEFAULT, evaluated for the row, or else NULL. Each generated column then
+// gets the value of its expression for the row. It fails with
 // CHECK_VIOLATION when the row breaks a CHECK constraint of the table.
 func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (access.Row, error) {
 	t := p.Table.Table
@@ -100,11 +102,33 @@ func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (ac
 		}
 		row[p.Targets[len(p.Targets)-1]] = v
 	}
-	next, err := access.Encode(t, row)
+	for _, d := range p.Defaults {
+		v, err := d.Value.Eval(nil, env)
+		if err != nil {
+			return access.Row{}, err
+		}
+		row[d.Pos] = v
+	}
+	next, err := encodeRow(t, row, p.Generated, env)
 	if err != nil {
 		return access.Row{}, err
 	}
 	return next, checkRow(p.Table, next.Values, env)
+}
+
+// encodeRow sets each generated column of generated in the row row of the
+// table t to the value of its expression for row, and returns the row as
+// access.Encode does. The expression of a generated column reads no
+// generated column, so the order of generated does not matter.
+func encodeRow(t access.Table, row []types.Value, generated []bind.ColumnExpr, env *bind.Env) (access.Row, error) {
+	for _, g := range generated {
+		v, err := g.Value.Eval(row, env)
+		if err != nil {
+			return access.Row{}, err
+		}
+		row[g.Pos] = v
+	}
+	return access.Encode(t, row)
 }
 
 // update runs the plan p of an UPDATE. It reads the range of the scan
@@ -116,7 +140,8 @@ func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (ac
 // row of the statement leaves. The count is the number of the rows for
 // which WHERE holds, also those whose values do not change. The statement
 // holds each change until it writes them, and counts the row before and the
-// row after in its working memory.
+// row after in its working memory. Each generated column gets the value of
+// its expression for the row after SET.
 func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 	t := p.Scan.Table.Table
 	var changes []access.Change
@@ -129,7 +154,7 @@ func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 			}
 			row[p.Targets[i]] = v
 		}
-		next, err := access.Encode(t, row)
+		next, err := encodeRow(t, row, p.Generated, env)
 		if err != nil {
 			return false, err
 		}

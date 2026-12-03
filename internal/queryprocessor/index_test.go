@@ -29,10 +29,17 @@ var createDocs = []Step{
 // state, and the keys of the entries that its rows give.
 func docEntries(t *testing.T, state kv.Reader) (got, want []string) {
 	t.Helper()
-	def := definitionIn(t, state, "docs")
+	return tableEntries(t, state, "docs")
+}
+
+// tableEntries returns the keys of the index entries of the table name in
+// state, and the keys of the entries that its rows give.
+func tableEntries(t *testing.T, state kv.Reader, name string) (got, want []string) {
+	t.Helper()
+	def := definitionIn(t, state, name)
 	span := keyspace.IndexEntryGroupSpan(uint64(def.ID))
 	got = keysIn(t, state, span.Start, span.End)
-	tbl := access.Table{Def: def, Name: "public.docs"}
+	tbl := access.Table{Def: def, Name: "public." + name}
 	rows := keyspace.TableRowGroupSpan(uint64(def.ID))
 	err := state.Scan(rows.Start, rows.End, func(key, value []byte) error {
 		values, err := tbl.DecodeRow(key, value)

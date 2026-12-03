@@ -59,6 +59,9 @@ func (b *binder) compileCall(e *syntax.Call, sc *scope) (*Expr, error) {
 		}
 		return compile(b, e, sc)
 	}
+	if err := b.rule.call(f, e.Pos()); err != nil {
+		return nil, err
+	}
 	if f.Kind() == functions.KindTable {
 		return nil, notBuilt("this server runs the table function " + name + " only as an item of FROM")
 	}
@@ -78,7 +81,7 @@ func (b *binder) compileCall(e *syntax.Call, sc *scope) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if f.Volatile() {
+	if f.Dependence() == functions.DependenceCall {
 		x.Volatile = true
 		b.volatile++
 	}

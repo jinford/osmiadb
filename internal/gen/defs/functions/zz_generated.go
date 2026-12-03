@@ -43,6 +43,46 @@ func (v Kind) String() string {
 	return ""
 }
 
+// Dependence is what the value of a call of a function depends on.
+// The zero value is not one of the values.
+type Dependence int32
+
+// The values of Dependence.
+const (
+	// The value depends on the arguments alone.
+	// Two calls with the same arguments give the same value, in any
+	// transaction.
+	DependenceArguments Dependence = 1
+	// The value depends on the arguments and on the transaction.
+	// Two calls with the same arguments in one transaction give the same
+	// value, such as the time at which the transaction started.
+	DependenceTransaction Dependence = 2
+	// The value depends on the arguments and on the data.
+	// The data are the rows and the events that the transaction reads or
+	// writes, such as the rows that it added.
+	DependenceData Dependence = 3
+	// The value can change at each call.
+	// A call can give another value each time that it is evaluated with the
+	// same arguments.
+	DependenceCall Dependence = 4
+)
+
+// String returns the name of the value in lower case, or "" for a number
+// that is not a value.
+func (v Dependence) String() string {
+	switch v {
+	case DependenceArguments:
+		return "arguments"
+	case DependenceTransaction:
+		return "transaction"
+	case DependenceData:
+		return "data"
+	case DependenceCall:
+		return "call"
+	}
+	return ""
+}
+
 // EmptyResult is the result of an aggregate function over no rows.
 // The zero value is not one of the values.
 type EmptyResult int32
@@ -79,9 +119,8 @@ func (f Function) Name() string { return functionTable[f.i].name }
 // Kind returns what the function gives.
 func (f Function) Kind() Kind { return functionTable[f.i].kind }
 
-// Volatile reports whether a call can return another value each time that it
-// is evaluated with the same arguments.
-func (f Function) Volatile() bool { return functionTable[f.i].volatile }
+// Dependence returns what the value of a call depends on.
+func (f Function) Dependence() Dependence { return functionTable[f.i].dependence }
 
 // Forms returns the ways to call the function.
 func (f Function) Forms() []Form { return slices.Clone(functionTable[f.i].forms) }
@@ -372,10 +411,10 @@ type Kernels[K any] struct {
 func (ks Kernels[K]) Of(s Signature) K { return ks.k[s.i] }
 
 type functionEntry struct {
-	name     string
-	kind     Kind
-	volatile bool
-	forms    []Form
+	name       string
+	kind       Kind
+	dependence Dependence
+	forms      []Form
 }
 
 type formEntry struct {
@@ -397,39 +436,39 @@ type signatureEntry struct {
 // Function.
 var functionTable = [...]functionEntry{
 	{},
-	{name: "lower", kind: KindScalar, volatile: false, forms: []Form{{1}}},
-	{name: "upper", kind: KindScalar, volatile: false, forms: []Form{{2}}},
-	{name: "char_length", kind: KindScalar, volatile: false, forms: []Form{{3}}},
-	{name: "byte_length", kind: KindScalar, volatile: false, forms: []Form{{4}}},
-	{name: "trim", kind: KindScalar, volatile: false, forms: []Form{{5}}},
-	{name: "substring", kind: KindScalar, volatile: false, forms: []Form{{6}}},
-	{name: "abs", kind: KindScalar, volatile: false, forms: []Form{{7}}},
-	{name: "round", kind: KindScalar, volatile: false, forms: []Form{{8}}},
-	{name: "round_half_even", kind: KindScalar, volatile: false, forms: []Form{{9}}},
-	{name: "now", kind: KindScalar, volatile: false, forms: []Form{{10}}},
-	{name: "json_value", kind: KindScalar, volatile: false, forms: []Form{{11}}},
-	{name: "json_query", kind: KindScalar, volatile: false, forms: []Form{{12}}},
-	{name: "json_exists", kind: KindScalar, volatile: false, forms: []Form{{13}}},
-	{name: "json_object", kind: KindScalar, volatile: false, forms: []Form{{14}}},
-	{name: "json_array", kind: KindScalar, volatile: false, forms: []Form{{15}}},
-	{name: "json_contains", kind: KindScalar, volatile: false, forms: []Form{{16}}},
-	{name: "json_set", kind: KindScalar, volatile: false, forms: []Form{{17}}},
-	{name: "json_remove", kind: KindScalar, volatile: false, forms: []Form{{18}}},
-	{name: "has", kind: KindScalar, volatile: false, forms: []Form{{19}}},
-	{name: "has_any", kind: KindScalar, volatile: false, forms: []Form{{20}}},
-	{name: "has_all", kind: KindScalar, volatile: false, forms: []Form{{21}}},
-	{name: "length", kind: KindScalar, volatile: false, forms: []Form{{22}}},
-	{name: "uuidv7", kind: KindScalar, volatile: true, forms: []Form{{23}}},
-	{name: "uuidv4", kind: KindScalar, volatile: true, forms: []Form{{24}}},
-	{name: "last_insert_value", kind: KindScalar, volatile: false, forms: []Form{{25}}},
-	{name: "count", kind: KindAggregate, volatile: false, forms: []Form{{26}, {27}}},
-	{name: "sum", kind: KindAggregate, volatile: false, forms: []Form{{28}}},
-	{name: "avg", kind: KindAggregate, volatile: false, forms: []Form{{29}}},
-	{name: "min", kind: KindAggregate, volatile: false, forms: []Form{{30}}},
-	{name: "max", kind: KindAggregate, volatile: false, forms: []Form{{31}}},
-	{name: "unnest", kind: KindTable, volatile: false, forms: []Form{{32}}},
-	{name: "dead_letters", kind: KindTable, volatile: false, forms: []Form{{33}}},
-	{name: "scheduled_events", kind: KindTable, volatile: false, forms: []Form{{34}}},
+	{name: "lower", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{1}}},
+	{name: "upper", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{2}}},
+	{name: "char_length", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{3}}},
+	{name: "byte_length", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{4}}},
+	{name: "trim", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{5}}},
+	{name: "substring", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{6}}},
+	{name: "abs", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{7}}},
+	{name: "round", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{8}}},
+	{name: "round_half_even", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{9}}},
+	{name: "now", kind: KindScalar, dependence: DependenceTransaction, forms: []Form{{10}}},
+	{name: "json_value", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{11}}},
+	{name: "json_query", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{12}}},
+	{name: "json_exists", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{13}}},
+	{name: "json_object", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{14}}},
+	{name: "json_array", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{15}}},
+	{name: "json_contains", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{16}}},
+	{name: "json_set", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{17}}},
+	{name: "json_remove", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{18}}},
+	{name: "has", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{19}}},
+	{name: "has_any", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{20}}},
+	{name: "has_all", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{21}}},
+	{name: "length", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{22}}},
+	{name: "uuidv7", kind: KindScalar, dependence: DependenceCall, forms: []Form{{23}}},
+	{name: "uuidv4", kind: KindScalar, dependence: DependenceCall, forms: []Form{{24}}},
+	{name: "last_insert_value", kind: KindScalar, dependence: DependenceData, forms: []Form{{25}}},
+	{name: "count", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{26}, {27}}},
+	{name: "sum", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{28}}},
+	{name: "avg", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{29}}},
+	{name: "min", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{30}}},
+	{name: "max", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{31}}},
+	{name: "unnest", kind: KindTable, dependence: DependenceArguments, forms: []Form{{32}}},
+	{name: "dead_letters", kind: KindTable, dependence: DependenceData, forms: []Form{{33}}},
+	{name: "scheduled_events", kind: KindTable, dependence: DependenceData, forms: []Form{{34}}},
 }
 
 // formTable holds the forms. Its first entry is the zero value of Form.

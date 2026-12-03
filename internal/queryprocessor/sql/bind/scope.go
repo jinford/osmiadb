@@ -281,6 +281,9 @@ func (b *binder) compileColumnRef(ref *syntax.ColumnRef, sc *scope) (*Expr, erro
 	if err != nil {
 		return nil, err
 	}
+	if err := b.rule.column(x, ref.Parts[0].At); err != nil {
+		return nil, err
+	}
 	if len(fields) == 0 {
 		return x, nil
 	}

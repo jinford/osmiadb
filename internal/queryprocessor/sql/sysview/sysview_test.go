@@ -328,9 +328,9 @@ func TestTheViewsOfTheDefinitionsListTheCatalog(t *testing.T) {
 		sizes[name] = size
 	}
 	want := []string{
-		fmt.Sprintf("'billing' | 'invoices' | NULL | 1 | %d", sizes["invoices"].Bytes),
-		fmt.Sprintf("'public' | 'accounts' | 'tn' | 3 | %d", sizes["accounts"].Bytes),
-		"'public' | 'empty' | NULL | 0 | 0",
+		fmt.Sprintf("'billing' | 'invoices' | NULL | 1 | %d | 'STANDARD' | NULL | NULL", sizes["invoices"].Bytes),
+		fmt.Sprintf("'public' | 'accounts' | 'tn' | 3 | %d | 'STANDARD' | NULL | NULL", sizes["accounts"].Bytes),
+		"'public' | 'empty' | NULL | 0 | 0 | 'STANDARD' | NULL | NULL",
 	}
 	if got := read(t, systemviews.Tables, c); !slices.Equal(got, want) || sizes["invoices"].Bytes == 0 {
 		t.Errorf("system.tables has the rows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -416,9 +416,9 @@ func TestATransactionWithATenantIDSeesTheRowsOfItsTenant(t *testing.T) {
 }
 
 // system.server has one row, with the versions of the build, and the state
-// of the server: the free space that the server measures, whether it runs
-// in memory, and its memory limit, NULL with no limit. A failure to measure
-// the free space fails the read.
+// of the server: the free space that the server measures, NULL in memory,
+// whether it runs in memory, and its memory limit, NULL with no limit. A
+// failure to measure the free space fails the read.
 func TestSystemServerShowsTheBuildAndTheServer(t *testing.T) {
 	c := newState().context(t, "")
 	c.Server = Server{MemoryLimit: 1 << 30, DiskFree: func() (uint64, error) { return 12345, nil }}
@@ -431,8 +431,8 @@ func TestSystemServerShowsTheBuildAndTheServer(t *testing.T) {
 	for _, limit := range []int64{0, math.MaxInt64} {
 		c.Server = Server{InMemory: true, MemoryLimit: limit}
 		got := read(t, systemviews.Server, c)
-		if len(got) != 1 || !strings.HasSuffix(got[0], " | 0 | 0 | FALSE | 0 | NULL | TRUE | NULL") {
-			t.Errorf("system.server in memory with the limit %d has the rows %q, want 0 free bytes, TRUE in memory, and no limit", limit, got)
+		if len(got) != 1 || !strings.HasSuffix(got[0], " | NULL | 0 | FALSE | 0 | NULL | TRUE | NULL") {
+			t.Errorf("system.server in memory with the limit %d has the rows %q, want no free space, TRUE in memory, and no limit", limit, got)
 		}
 	}
 	broken := errors.New("statfs failed")

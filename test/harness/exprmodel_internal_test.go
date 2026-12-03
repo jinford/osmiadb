@@ -186,3 +186,30 @@ func TestTheModelGivesWhatTheRulesOfTheExpressionsSay(t *testing.T) {
 		})
 	}
 }
+
+// A reference to a field of a Struct column, such as st.x, reads the row of
+// the FROM item that has the column, also in a term that compares the key k
+// of that item. The model reads every row for such a term, and keeps the
+// rows for which it holds, as the server does.
+func TestTheModelReadsAStructFieldInATermOfTheKey(t *testing.T) {
+	tbl := exTestTable(t)
+	other := exTestRow()
+	other[0] = Int64Value(5)
+	rows := []keyedRow{{key: "1", row: exTestRow()}, {key: "5", row: other}}
+	src := func(name string) (*catalog.Table, []keyedRow, error) { return tbl, rows, nil }
+	p, perr := syntax.Parse("SELECT x.k FROM ex AS x WHERE st.x = x.k")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	spec, err := readOf(p.Statement.(*syntax.Query))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := spec.run(newQueryRun(src, evaluator{ids: anyVolatile{}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(rel.rows); got != 1 || rowText(rel.rows[0]) != rowText([]Value{Int64Value(5)}) {
+		t.Fatalf("got the rows %v, want the row of k 5", rel.rows)
+	}
+}

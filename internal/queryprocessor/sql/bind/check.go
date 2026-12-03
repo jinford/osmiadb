@@ -75,24 +75,15 @@ func (b *binder) checkConstraints(t *catalog.Table, s *syntax.CreateTable, full 
 
 // checkCondition checks the condition e of a CHECK constraint of the table
 // t, and returns it. It reads the columns of a row of t alone, and adds the
-// position of each column that it reads to reads when reads is not nil. It
-// has no subquery. The bind does not check whether the functions that it
-// calls are deterministic: a check of them belongs after the compile,
-// next to the check of the subqueries. The text of a
-// definition of a table has no parameter, so the condition binds with
-// none.
+// position of each column that it reads to reads when reads is not nil. The
+// table keeps its text, so it binds by the deterministic rule of a kept
+// expression: it has no parameter and no subquery, and calls only the
+// functions whose values depend on their arguments alone.
 func (b *binder) checkCondition(e syntax.Expr, t Table, reads map[int]bool) (*Expr, error) {
-	cb := &binder{catalog: b.catalog, tenant: b.tenant}
+	cb := &binder{catalog: b.catalog, tenant: b.tenant, rule: &exprRule{what: "the condition of a CHECK constraint", table: t.Def, deterministic: true}}
 	sc := tableScope(t, nil)
 	sc.level.reads = reads
-	x, err := cb.condition(e, sc, "CHECK")
-	if err != nil {
-		return nil, err
-	}
-	if len(cb.subqueries) > 0 {
-		return nil, dberr.New(reasons.InvalidRequest, "the condition of a CHECK constraint has a subquery; the condition reads the columns of its row alone")
-	}
-	return x, nil
+	return cb.condition(e, sc, "CHECK")
 }
 
 // rowChecks returns the CHECK constraints of the table t, which the

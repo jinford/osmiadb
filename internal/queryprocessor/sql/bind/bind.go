@@ -177,6 +177,9 @@ type Insert struct {
 	// Tenant is the value of the last target, the tenant column, which the
 	// statement fills with the tenant ID of the transaction, or nil.
 	Tenant *Expr
+	// Defaults holds the DEFAULT of each column that the statement does not
+	// write, and Generated the expression of each generated column.
+	Defaults, Generated []ColumnExpr
 	Returning
 }
 
@@ -188,6 +191,9 @@ type Update struct {
 	// expression, which reads the row before the statement.
 	Targets []int
 	Values  []*Expr
+	// Generated holds the expression of each generated column, which reads
+	// the row after SET.
+	Generated []ColumnExpr
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
 	Returning
@@ -273,6 +279,9 @@ type binder struct {
 	// volatile is the number of the calls of volatile functions that the
 	// binder checked so far.
 	volatile int
+	// rule is the rule of the expression that the definition of a table
+	// keeps, while the binder checks one, and nil otherwise.
+	rule *exprRule
 }
 
 // Bind binds the statement p in the catalog c, with the request req. req

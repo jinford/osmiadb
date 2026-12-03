@@ -165,9 +165,10 @@ func TestCreateTableNamesItsCheckConstraints(t *testing.T) {
 }
 
 // The condition of a CHECK constraint is a BOOL that reads the columns of
-// its row alone. CREATE TABLE fails with no table for a condition of
-// another type, a column that the table does not have, a parameter, a
-// subquery, or an aggregate function.
+// its row alone, and calls only deterministic functions. CREATE TABLE fails
+// with no table for a condition of another type, a column that the table
+// does not have, a parameter, a subquery, an aggregate function, or a call
+// of NOW(), uuidv7(), uuidv4(), or last_insert_value().
 func TestCreateTableChecksTheConditionOfACheckConstraint(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -191,9 +192,14 @@ func TestCreateTableChecksTheConditionOfACheckConstraint(t *testing.T) {
 				{"EXISTS (SELECT 1 FROM other)", invalid},
 				{"id IN (SELECT id FROM other)", invalid},
 				{"count(*) > 0", invalid},
+				{"id > ?", invalid},
+				{"NOW() IS NOT NULL", invalid},
+				{"CAST(uuidv7() AS STRING) <> ''", invalid},
+				{"id > 0 OR uuidv4() IS NULL", invalid},
+				{"last_insert_value(other.id) > 0", invalid},
 			} {
 				step := sqlStep(head + tc.cond + "))")
-				if strings.Contains(tc.cond, "$1") {
+				if strings.Contains(tc.cond, "$1") || strings.Contains(tc.cond, "?") {
 					step.Params = []*osmiav1.Value{int64Value(1)}
 				}
 				cl.fails(t, tc.want, step)

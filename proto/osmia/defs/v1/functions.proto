@@ -22,9 +22,8 @@ message Function {
   // The table of the documents that shows a scalar function. It is not set
   // for an aggregate function and a table function.
   FunctionGroup group = 3;
-  // Whether a call can return another value each time that it is evaluated
-  // with the same arguments.
-  bool volatile = 4;
+  // What the value of a call depends on.
+  Dependence dependence = 4;
   // The ways to call the function. Each is a row of a table.
   repeated Form forms = 5;
 }
@@ -38,6 +37,30 @@ enum FunctionKind {
   FUNCTION_KIND_AGGREGATE = 2;
   // Rows that FROM reads as a table.
   FUNCTION_KIND_TABLE = 3;
+}
+
+// Dependence is what the value of a call of a function depends on. An
+// expression that a table keeps, such as the expression of a generated
+// column, calls only the functions whose values it can compute again with
+// the same result.
+enum Dependence {
+  DEPENDENCE_UNSPECIFIED = 0;
+  // The value depends on the arguments alone.
+  // Two calls with the same arguments give the same value, in any
+  // transaction.
+  DEPENDENCE_ARGUMENTS = 1;
+  // The value depends on the arguments and on the transaction.
+  // Two calls with the same arguments in one transaction give the same
+  // value, such as the time at which the transaction started.
+  DEPENDENCE_TRANSACTION = 2;
+  // The value depends on the arguments and on the data.
+  // The data are the rows and the events that the transaction reads or
+  // writes, such as the rows that it added.
+  DEPENDENCE_DATA = 3;
+  // The value can change at each call.
+  // A call can give another value each time that it is evaluated with the
+  // same arguments.
+  DEPENDENCE_CALL = 4;
 }
 
 // FunctionGroup is the table of the documents that shows a scalar function.
