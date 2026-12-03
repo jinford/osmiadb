@@ -281,7 +281,9 @@
 * フィールドの型には、すべての型を使える。`Nullable(T)`、`Array(T)`、`Map(K, V)`、`Struct(...)`、`JSON` も使える。
 * フィールドの名前に使える文字と長さは、[名前の規則](limits.ja.md#名前の規則)にある。1 つの `Struct` の中で、同じ名前を 2 回使った場合は、エラー（`INVALID_REQUEST`）とする。
 * フィールドの数と入れ子の深さの上限は、[型の上限](limits.ja.md#型の上限)にある。
-* 2 つの `Struct` の型は、フィールドの名前、順、型がすべて同じときだけ、同じ型である。違う型の `Struct` どうしの比較と代入は、エラー（`TYPE_MISMATCH`）とする。
+* 2 つの `Struct` の型は、フィールドの名前、順、型がすべて同じときだけ、同じ型である。違う型の `Struct` への代入は、エラー（`TYPE_MISMATCH`）とする。
+* ただし、比較は、フィールドの名前と順が同じで、同じ位置のフィールドどうしを比べられれば、できる。フィールドの型の `Nullable` と、`DECIMAL` と `TIMESTAMP` の引数の違いは問わない。`Array` の要素と `Map` のキーと値も、同じである。たとえば、`STRUCT(CAST(NULL AS INT64) AS a) = STRUCT(1 AS a)` は比べられる。
+  * 理由：`Nullable(INT64)` と `INT64`、`DECIMAL(10, 2)` と `DECIMAL(5, 2)` は、`Struct` の外では比べられる。比べられるかどうかの規則を、`Struct` の中と外で同じにするためである。
 * `Nullable` でないフィールドに `NULL` を持つ `Struct` を作ろうとした場合は、エラー（`INVALID_VALUE`）とする。
 * `Nullable(Struct(...))` の `NULL`（値の全体がない）と、フィールドが `NULL` の `Struct` は、別の値である。`IS [NOT] NULL` の規則は、[`NULL`](#null) にある。
 * 主キー、ユニーク制約、索引には使えない。フィールドに索引を張る場合は、[生成列](tables.ja.md#生成列)に取り出して索引を張る。
