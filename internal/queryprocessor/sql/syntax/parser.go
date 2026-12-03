@@ -395,6 +395,10 @@ func (p *parser) statement() Statement {
 		return p.dropTable()
 	case isWord(t, "CREATE") && isWord(p.peekAt(1), "INDEX"):
 		return p.createIndex()
+	case isWord(t, "CREATE") && isWord(p.peekAt(1), "SCHEMA"):
+		return p.createSchema()
+	case isWord(t, "DROP") && isWord(p.peekAt(1), "SCHEMA"):
+		return p.dropSchema()
 	}
 	if k, ok := p.otherKind(); ok {
 		// The rest of the statement is not parsed, only split into tokens

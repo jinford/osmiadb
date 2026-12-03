@@ -29,7 +29,7 @@ const reservedPrefix = "_"
 // EXISTS, a name that an object already has binds to Nothing, and the
 // statement does not check its definition.
 func (b *binder) bindCreateTable(s *syntax.CreateTable) (Statement, error) {
-	ns, nsName, err := namespace(s.Name.Schema, b.catalog.Reads)
+	ns, nsName, err := creatableNamespace(s.Name.Schema, b.catalog.Reads)
 	if err != nil {
 		return nil, err
 	}
