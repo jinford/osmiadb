@@ -20,6 +20,7 @@ func TestTheReadsOfWithUnionAndUnnestAreInTheOrderOfTheText(t *testing.T) {
 		{"WITH w AS (SELECT a FROM t WHERE a = 1) SELECT * FROM u JOIN w ON w.a = u.a", []string{"TABLE public.t PRIMARY KEY (a)", "TABLE public.u PRIMARY KEY ()"}},
 		{"WITH w AS (SELECT id FROM u) SELECT * FROM w AS x JOIN w AS y ON y.id = x.id", []string{"TABLE public.u PRIMARY KEY ()"}},
 		{"WITH w AS (SELECT id FROM u), v AS (SELECT a FROM t) SELECT * FROM v", []string{"TABLE public.t PRIMARY KEY ()"}},
+		{"WITH w AS (SELECT id FROM u), v AS (SELECT id FROM w) SELECT a FROM t", []string{"TABLE public.t PRIMARY KEY ()"}},
 		{"WITH w AS (SELECT id FROM u), v AS (SELECT id FROM w) SELECT * FROM t JOIN v ON v.id = t.c", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY ()"}},
 		{"SELECT a FROM t WHERE a = ? UNION SELECT id FROM u UNION ALL SELECT x FROM unnest(ARRAY[1]) AS x", []string{"TABLE public.t PRIMARY KEY (a)", "TABLE public.u PRIMARY KEY ()"}},
 		{"SELECT u.id FROM u CROSS JOIN unnest(ARRAY[u.a]) AS x JOIN t ON t.a = x", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a)"}},
