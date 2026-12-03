@@ -22,15 +22,17 @@ const (
 
 // indexKeyKinds are the kinds of the keys that the reads of the queries of
 // TestIndexesGiveTheRowsOfTablesWithoutThem must choose, by the key_type of
-// EXPLAIN, and a multi-valued index for an index whose range begins at an
-// Array column.
-var indexKeyKinds = []string{"PRIMARY KEY", "UNIQUE", "INDEX", "multi-valued INDEX", "REF"}
+// EXPLAIN, a multi-valued index for an index whose range begins at an
+// Array column, and the primary key of a link for a primary key whose range
+// begins at a link, which makes it the reverse key of the link.
+var indexKeyKinds = []string{"PRIMARY KEY", "UNIQUE", "INDEX", "multi-valued INDEX", "REF", "PRIMARY KEY of a link"}
 
 // An index, a unique constraint, and the reverse key of a link do not
 // change the rows of a read. A generator makes two sets of tables with the
 // same columns. The tables of one set have secondary indexes of one and of
 // two columns, in ascending and descending order, multi-valued indexes on
-// Array columns, unique constraints, and links, with their reverse keys. The
+// Array columns, unique constraints, and links, with their reverse keys, one
+// of which is a primary key that begins with its link. The
 // tables of the other set have only their primary keys, and an INT64
 // column in the place of each link. The same rows go into both sets, and
 // the same writes change them: an UPDATE of one row that changes its keys
@@ -151,6 +153,8 @@ func countKeys(t *testing.T, cl *client, sql string, keys map[string]int) {
 			continue
 		case kind == "INDEX" && slices.Contains([]string{"tags", "names"}, cols[0].GetStringValue()):
 			kind = "multi-valued INDEX"
+		case kind == "PRIMARY KEY" && cols[0].GetStringValue() == querygen.KeyLink:
+			kind = "PRIMARY KEY of a link"
 		}
 		keys[kind]++
 	}

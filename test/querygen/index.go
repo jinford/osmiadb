@@ -67,6 +67,10 @@ func joined(sep string, ps []pair) pair {
 	return out
 }
 
+// KeyLink is the name of the link that begins the primary key of a table
+// with indexes.
+const KeyLink = "o"
+
 // valueKind is the kind of a column of the generated tables.
 type valueKind int
 
@@ -142,7 +146,11 @@ type itable struct {
 	// set with indexes, as the text in the parentheses of CREATE TABLE and
 	// of the statements of CREATE INDEX.
 	uniques, indexes []string
-	rows             []*irow
+	// keyLink is the link whose column begins the primary key in the set
+	// with indexes, (keyLink, id), or "". The primary key of the other set
+	// is id alone, so it narrows no read by the link.
+	keyLink string
+	rows    []*irow
 	// next is the key of the next row that an INSERT adds.
 	next int64
 }
@@ -161,19 +169,22 @@ type irow struct {
 // NewIndexGen returns an IndexGen that takes its choices from r. Its
 // tables are t0, whose link up names a row of t0 or is NULL, t1, whose
 // link p names a row of t0, and t2, whose link q names a row of t1 or is
-// NULL and whose link r names a row of t0.
+// NULL and whose link r names a row of t0, and t3, whose link o names a row
+// of t1 and begins its primary key in the set with indexes, which makes the
+// primary key the reverse key of o.
 func NewIndexGen(r *rand.Rand) *IndexGen {
 	g := &IndexGen{r: r, tables: []*itable{
 		{name: "t0", links: []ilink{{name: "up", target: 0, null: true}}},
 		{name: "t1", links: []ilink{{name: "p", target: 0}}},
 		{name: "t2", links: []ilink{{name: "q", target: 1, null: true}, {name: "r", target: 0}}},
+		{name: "t3", links: []ilink{{name: KeyLink, target: 1}}, keyLink: KeyLink},
 	}}
 	for i, tb := range g.tables {
 		tb.next = 1
 		keys := []string{"a", "b", "s", "u", "a, b", "b DESC, s", "s, a DESC", "a DESC", "tags", "tags, a", "a, tags", "names", "b, names"}
 		for j, l := range tb.links {
-			if i == 2 && j == 1 {
-				// No index begins with the link r, so a read that
+			if i == 2 && j == 1 || l.name == tb.keyLink {
+				// No index begins with the link r or o, so a read that
 				// its conditions narrow uses its reverse key.
 				keys = append(keys, "a, "+l.name)
 				continue
@@ -226,7 +237,11 @@ func (g *IndexGen) Create() []Twin {
 			}
 			defs = append(defs, cat(both(l.name+" "), typ))
 		}
-		defs = append(defs, both("PRIMARY KEY (id)"))
+		if tb.keyLink != "" {
+			defs = append(defs, pair{"PRIMARY KEY (" + tb.keyLink + ", id)", "PRIMARY KEY (id)"})
+		} else {
+			defs = append(defs, both("PRIMARY KEY (id)"))
+		}
 		for _, u := range tb.uniques {
 			defs = append(defs, pair{"CONSTRAINT " + keyName() + " UNIQUE (" + u + ")", ""})
 		}
@@ -410,7 +425,7 @@ func (g *IndexGen) referenced(i int, row *irow) bool {
 // one row that no link names, or an UPDATE or a DELETE whose generated
 // condition chooses its rows. The last two return the keys of their rows,
 // and change only the columns that no key and no link of the generator
-// holds, or delete the rows of t2, which no link names.
+// holds, or delete the rows of t2 and t3, which no link names.
 func (g *IndexGen) Write() Twin {
 	g.names = 0
 	i := g.r.IntN(len(g.tables))
@@ -455,8 +470,9 @@ func (g *IndexGen) Write() Twin {
 	}
 	src := source{q: name, table: i}
 	where := g.where(src, 1)
-	if i == 2 && g.r.IntN(2) == 0 {
-		// The rows that the statement deletes stay in the rows of the
+	if i >= 2 && g.r.IntN(2) == 0 {
+		// No link names a row of t2 or t3. The rows that the statement
+		// deletes stay in the rows of the
 		// generator: their values of the keys are not taken by new rows,
 		// and a later write of one of them changes no row in either set.
 		s := cat(both("DELETE FROM "), name, both(" WHERE "), where, both(" RETURNING id"))
