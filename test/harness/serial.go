@@ -18,6 +18,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
 // The serial run of a run on a server sends the batches of the run again,
@@ -78,7 +79,9 @@ func serialViolation(format string, args ...any) Violation {
 //
 // Two results are the same when they have the same count, the same columns,
 // and the same rows in any order, because the order of the rows of a
-// statement without ORDER BY is not decided.
+// statement without ORDER BY is not decided. A query with LIMIT and without
+// ORDER BY returns any of its rows, so its two results are the same when
+// they have the same number of rows.
 func CheckSerial(ops []Op, steps []SerialStep) []Violation {
 	var vs []Violation
 	reads := map[int][]SerialStep{}
@@ -95,7 +98,7 @@ func CheckSerial(ops []Op, steps []SerialStep) []Violation {
 		if op.Outcome != OK {
 			continue
 		}
-		if d := diffResponses(op.Response, s.Response); d != "" {
+		if d := diffResponses(op.Response, s.Response, op.Request.Steps); d != "" {
 			vs = append(vs, serialViolation("the transaction of operation %d, committed at LSN %d, %s", op.ID, s.Commit, d))
 		}
 	}
@@ -105,7 +108,7 @@ func CheckSerial(ops []Op, steps []SerialStep) []Violation {
 		for _, s := range rs {
 			d := "fails with " + describeSerialError(s)
 			if s.Response != nil {
-				if d = diffResponses(op.Response, s.Response); d == "" {
+				if d = diffResponses(op.Response, s.Response, op.Request.Steps); d == "" {
 					break
 				}
 			}
@@ -129,8 +132,11 @@ func describeSerialError(s SerialStep) string {
 
 // diffResponses says how got, the answer of the serial run, differs from
 // want, the answer of the run, as the end of a sentence about the request.
-// It returns "" when the two answers have the same results.
-func diffResponses(want, got *Response) string {
+// It returns "" when the two answers have the same results. steps are the
+// statements of the request, whose queries with LIMIT and without ORDER BY
+// have the same results with the same number of rows, or nil to compare
+// their rows too.
+func diffResponses(want, got *Response, steps []Step) string {
 	if len(want.Results) != len(got.Results) {
 		return fmt.Sprintf("has %d results, and %d in the serial run", len(want.Results), len(got.Results))
 	}
@@ -142,11 +148,29 @@ func diffResponses(want, got *Response) string {
 		if !slices.Equal(w.Columns, g.Columns) {
 			return fmt.Sprintf("gives the columns %v for statement %d, and %v in the serial run", w.Columns, j, g.Columns)
 		}
+		if j < len(steps) && anyRows(steps[j].SQL) {
+			if len(w.Rows) != len(g.Rows) {
+				return fmt.Sprintf("gives %d rows for statement %d, with LIMIT and without ORDER BY, and %d in the serial run", len(w.Rows), j, len(g.Rows))
+			}
+			continue
+		}
 		if a, b := rowSet(w.Rows), rowSet(g.Rows); !slices.Equal(a, b) {
 			return fmt.Sprintf("gives other rows for statement %d than the serial run: %s", j, describeRowDiff("the run", a, "the serial run", b))
 		}
 	}
 	return ""
+}
+
+// anyRows reports whether the statement sql is a query with LIMIT and
+// without ORDER BY, which returns any of the rows of the query, as many as
+// LIMIT says.
+func anyRows(sql string) bool {
+	p, err := syntax.Parse(sql)
+	if err != nil {
+		return false
+	}
+	q, ok := p.Statement.(*syntax.Query)
+	return ok && q.Limit != nil && len(q.OrderBy) == 0
 }
 
 // describeRowDiff says which rows of the sorted lists of rows a and b only

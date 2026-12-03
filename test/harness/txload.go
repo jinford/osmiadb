@@ -82,8 +82,10 @@ import (
 //     them at the same time,
 //   - between these requests, a request on the tables of the types, which
 //     have a column of every type and a primary key of every type that a key
-//     can have (typeload.go), and a request with expressions of the
-//     operators and the functions, NOW(), and uuidv7() (exprload.go).
+//     can have (typeload.go), a request with expressions of the operators
+//     and the functions, NOW(), and uuidv7() (exprload.go), and a request
+//     with queries of more than one table: joins, subqueries, WITH, UNION,
+//     LIMIT, INSERT ... SELECT, and RETURNING (queryload.go).
 //
 // About a third of the batches go as an interactive transaction instead
 // (interactive.go): the same statements, one at a time on a stream of
@@ -220,6 +222,9 @@ type planner struct {
 	// tenantTables are the names of the tables of the data with a tenant
 	// column, and tenants the tenant IDs of the load.
 	tenantTables, tenants []string
+	// created is the number of the tables of tables that the setup
+	// creates.
+	created int
 	// hot is the number of the hot keys.
 	hot int
 	// contended says that the batches write the hot keys of one table.
@@ -245,7 +250,7 @@ func newTxLoad(seed Seed) txLoad {
 	created := 1 + shape.IntN(tables)
 	workers := 2 + shape.IntN(5)
 	opsPerWorker := 10 + shape.IntN(31)
-	p := &planner{hot: 2 + shape.IntN(4)}
+	p := &planner{hot: 2 + shape.IntN(4), created: created}
 	if seed.Rand(streamContention).IntN(contendedOneIn) == 0 {
 		// Many workers write one hot row, so that some batches conflict in
 		// each of their runs at the same time as the others.
@@ -282,6 +287,7 @@ func newTxLoad(seed Seed) txLoad {
 		modes := seed.Rand(streamSendModes + uint64(w))
 		typed := seed.Rand(streamTypes + uint64(w))
 		exprs := seed.Rand(streamExprs + uint64(w))
+		queries := seed.Rand(streamQueries + uint64(w))
 		tw := txWorker{entry: EntryGRPC}
 		if rng.IntN(2) == 1 {
 			tw.entry = EntryHTTPJSON
@@ -298,6 +304,13 @@ func newTxLoad(seed Seed) txLoad {
 				op := p.exprOp(exprs)
 				if exprs.IntN(100) < 3 {
 					op.limit = time.Duration(1 + exprs.Int64N(int64(2*time.Millisecond)))
+				}
+				tw.ops = append(tw.ops, op)
+			}
+			if queries.IntN(queryOpOneIn) == 0 {
+				op := p.queryOp(queries)
+				if queries.IntN(100) < 3 {
+					op.limit = time.Duration(1 + queries.Int64N(int64(2*time.Millisecond)))
 				}
 				tw.ops = append(tw.ops, op)
 			}

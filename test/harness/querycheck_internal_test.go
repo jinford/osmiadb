@@ -1,0 +1,315 @@
+package harness
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The operations of queryRequests, by their numbers in the history.
+const (
+	qSetup = iota
+	qJoin
+	qLeft
+	qReads
+	qLimit
+	qOrder
+	qReadWrite
+	qInsertSelect
+	qTransaction
+	qAfter
+)
+
+// The statements of the batch qReads that only reads.
+const (
+	qReadExists = iota
+	qReadIn
+	qReadScalar
+	qReadWith
+	qReadUnion
+	qReadCross
+	qReadLimit
+)
+
+// queryRequests are requests with queries that one worker sends one after
+// the other, so that the history and the commits are the same in each run.
+// The setup creates t0 and t1, and inserts three rows into each.
+func queryRequests() []txOp {
+	row := func(k int64, w string, b Value, n int64) []Value {
+		return []Value{Int64Value(k), StringValue(w), b, Int64Value(n)}
+	}
+	insert := func(table string, rows ...[]Value) Step {
+		s := Step{SQL: "INSERT INTO " + table + " " + insertColumns + " VALUES " + strings.TrimSuffix(strings.Repeat("(?, ?, ?, ?), ", len(rows)), ", ")}
+		for _, r := range rows {
+			s.Params = append(s.Params, r...)
+		}
+		return s
+	}
+	step := func(sql string, params ...Value) Step { return Step{SQL: sql, Params: params} }
+	ints := func(vs ...int64) []Value {
+		out := make([]Value, len(vs))
+		for i, v := range vs {
+			out[i] = Int64Value(v)
+		}
+		return out
+	}
+	query := func(sql string, params ...Value) txOp {
+		return txOp{method: MethodQuery, steps: []Step{step(sql, params...)}}
+	}
+	batch := func(steps ...Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
+	return []txOp{
+		qSetup: batch(Step{SQL: createMarkerTable}, Step{SQL: createData("t0", false)}, Step{SQL: createData("t1", false)},
+			insert("t0", row(1, "a", NullValue(), 100), row(2, "b", BoolValue(true), 100), row(3, "c", BoolValue(false), 90)),
+			insert("t1", row(1, "x", BoolValue(true), 100), row(2, "y", NullValue(), 120), row(4, "z", BoolValue(false), 100)),
+			markerStep(1)),
+		qJoin: query("SELECT x.k AS xk, x.n, y.k AS yk, y.n AS yn FROM t0 AS x JOIN t1 AS y ON y.k = x.k WHERE x.k >= ? AND x.k < ?", ints(1, 10)...),
+		qLeft: query("SELECT x.k, x.w, y.w AS yw, y.b FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k AND y.b IS NOT NULL"),
+		qReads: {method: MethodExecuteTx, steps: []Step{
+			qReadExists: step("SELECT x.k, x.n FROM t0 AS x WHERE EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = x.k AND y.n >= x.n)"),
+			qReadIn:     step("SELECT x.k, x.b FROM t0 AS x WHERE x.b IN (SELECT y.b FROM t1 AS y)"),
+			qReadScalar: step("SELECT x.k, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x"),
+			qReadWith:   step("WITH c AS (SELECT x.k, x.n, x.b FROM t0 AS x WHERE x.n >= ?) SELECT c.k, c.n, y.w FROM c JOIN t1 AS y ON y.k = c.k", Int64Value(100)),
+			qReadUnion:  step("SELECT x.b FROM t0 AS x UNION SELECT x.b FROM t1 AS x UNION ALL SELECT x.b FROM t0 AS x WHERE x.k = ?", Int64Value(1)),
+			qReadCross:  step("SELECT x.k, y.k AS yk, x.n - y.n FROM t0 AS x CROSS JOIN t1 AS y WHERE x.k IN (?, ?) AND y.k = ?", ints(1, 3, 4)...),
+			qReadLimit:  step("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
+		}},
+		qLimit: query("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
+		qOrder: query("SELECT x.k AS xk, y.n AS yn FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k ORDER BY xk DESC LIMIT ? OFFSET ?", ints(2, 1)...),
+		qReadWrite: batch(
+			step("SELECT x.k, y.n AS yn FROM t0 AS x JOIN t1 AS y ON y.k = x.k"),
+			step("UPDATE t0 SET n = n + ?, w = ? WHERE k = ? AND EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = t0.k AND y.n >= ?) RETURNING k, n, w", Int64Value(5), StringValue("m2"), Int64Value(2), Int64Value(100)),
+			markerStep(2)),
+		qInsertSelect: batch(
+			step("INSERT INTO t1 (k, w, b, n) SELECT ? + x.k, ?, x.b, x.n FROM t0 AS x WHERE x.k >= ? AND x.k < ? RETURNING *", Int64Value(10), StringValue("m3"), Int64Value(1), Int64Value(3)),
+			markerStep(3)),
+		qTransaction: {method: MethodTransaction, steps: []Step{
+			step("SELECT * FROM t0 AS x JOIN t1 AS y ON y.k = x.k WHERE x.k = ?", Int64Value(1)),
+			step("UPDATE t0 SET n = coalesce((SELECT y.n FROM t1 AS y WHERE y.k = ?), n), w = ? WHERE k = ? RETURNING *", Int64Value(12), StringValue("m4"), Int64Value(3)),
+			step("DELETE FROM t1 WHERE k IN (SELECT y.k FROM t0 AS y WHERE y.k >= ? AND y.k < ? AND y.b IS NULL) RETURNING *", ints(1, 3)...),
+			markerStep(4),
+		}},
+		qAfter: query("SELECT * FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k"),
+	}
+}
+
+// queryScript runs queryRequests on a server, and returns the history, the
+// commits, and the content of the Table / State layer that the server kept
+// at its stop.
+func queryScript(t *testing.T) ([]Op, []Commit, Model) {
+	t.Helper()
+	reqs := queryRequests()
+	want := make([]Outcome, len(reqs))
+	for i := range want {
+		want[i] = OK
+	}
+	return runScript(t, reqs, want)
+}
+
+// withRows returns ops with the rows of the result of statement j of
+// operation i set to rows.
+func withRows(ops []Op, i, j int, rows ...[]Value) []Op {
+	ops = slices.Clone(ops)
+	op := ops[i]
+	res := &Response{Results: slices.Clone(op.Response.Results)}
+	res.Results[j].Rows = rows
+	op.Response = res
+	ops[i] = op
+	return ops
+}
+
+// rowOf returns a row of the values vs.
+func rowOf(vs ...Value) []Value { return vs }
+
+func TestTheChecksFindNoViolationInTheQueryScript(t *testing.T) {
+	ops, commits, state := queryScript(t)
+	if vs, err := CheckTransactions(ops, commits); err != nil || len(vs) > 0 {
+		t.Errorf("CheckTransactions reported %v, %v on the query script, want none", vs, err)
+	}
+	if vs := runSerialCheck(t, ops, commits, state); len(vs) > 0 {
+		t.Errorf("the checks of the serial run reported %v on the query script, want none", vs)
+	}
+}
+
+// The script gives the rows that the rules give, which the model of the
+// checks also computes: a test of the script against the model alone would
+// pass with a model that agrees with a wrong server.
+func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
+	ops, _, _ := queryScript(t)
+	null, i := NullValue(), Int64Value
+	for _, tc := range []struct {
+		op, step int
+		want     [][]Value
+	}{
+		{qJoin, 0, [][]Value{rowOf(i(1), i(100), i(1), i(100)), rowOf(i(2), i(100), i(2), i(120))}},
+		{qLeft, 0, [][]Value{rowOf(i(1), StringValue("a"), StringValue("x"), BoolValue(true)), rowOf(i(2), StringValue("b"), null, null), rowOf(i(3), StringValue("c"), null, null)}},
+		{qReads, qReadExists, [][]Value{rowOf(i(1), i(100)), rowOf(i(2), i(100))}},
+		{qReads, qReadIn, [][]Value{rowOf(i(2), BoolValue(true)), rowOf(i(3), BoolValue(false))}},
+		{qReads, qReadScalar, [][]Value{rowOf(i(1), i(100)), rowOf(i(2), i(120)), rowOf(i(3), null)}},
+		{qReads, qReadWith, [][]Value{rowOf(i(1), i(100), StringValue("x")), rowOf(i(2), i(100), StringValue("y"))}},
+		{qReads, qReadUnion, [][]Value{rowOf(null), rowOf(BoolValue(true)), rowOf(BoolValue(false)), rowOf(null)}},
+		{qReads, qReadCross, [][]Value{rowOf(i(1), i(4), i(0)), rowOf(i(3), i(4), i(-10))}},
+		{qOrder, 0, [][]Value{rowOf(i(2), i(120)), rowOf(i(1), i(100))}},
+		{qReadWrite, 1, [][]Value{rowOf(i(2), i(105), StringValue("m2"))}},
+		{qInsertSelect, 0, [][]Value{rowOf(i(11), StringValue("m3"), null, i(100)), rowOf(i(12), StringValue("m3"), BoolValue(true), i(105))}},
+		{qTransaction, 1, [][]Value{rowOf(i(3), StringValue("m4"), BoolValue(false), i(105))}},
+		{qTransaction, 2, [][]Value{rowOf(i(1), StringValue("x"), BoolValue(true), i(100))}},
+	} {
+		got := rowSet(ops[tc.op].Response.Results[tc.step].Rows)
+		if want := rowSet(tc.want); !slices.Equal(got, want) {
+			t.Errorf("statement %d of operation %d returned %v, want %v", tc.step, tc.op, got, want)
+		}
+	}
+	if got := rowText(ops[qOrder].Response.Results[0].Rows[0]); got != rowText(rowOf(i(2), i(120))) {
+		t.Errorf("the first row of operation %d is %s, want the row of xk 2 in the descending order", qOrder, got)
+	}
+	if n := len(ops[qLimit].Response.Results[0].Rows); n != 2 {
+		t.Errorf("the query with LIMIT 2 returned %d rows", n)
+	}
+}
+
+func TestCheckTransactionsReportsAJoinOfAQueryWithRowsOfNoState(t *testing.T) {
+	ops, commits, _ := queryScript(t)
+	i := Int64Value
+	ops = withRows(ops, qJoin, 0, rowOf(i(1), i(100), i(1), i(100)), rowOf(i(2), i(100), i(2), i(100)))
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 1 see no committed state", "rows of a query of t0, t1")
+}
+
+func TestCheckTransactionsReportsALeftJoinWithoutItsRowOfNoMatch(t *testing.T) {
+	ops, commits, _ := queryScript(t)
+	ops = withRows(ops, qLeft, 0, ops[qLeft].Response.Results[0].Rows[:2]...)
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 2 see no committed state")
+}
+
+func TestCheckTransactionsReportsSubqueriesWithRowsOfNoState(t *testing.T) {
+	i, null := Int64Value, NullValue()
+	for _, tc := range []struct {
+		name string
+		step int
+		rows [][]Value
+	}{
+		{"a correlated EXISTS", qReadExists, [][]Value{rowOf(i(1), i(100))}},
+		{"IN with a NULL value", qReadIn, [][]Value{rowOf(i(1), null), rowOf(i(2), BoolValue(true)), rowOf(i(3), BoolValue(false))}},
+		{"a subquery of one value", qReadScalar, [][]Value{rowOf(i(1), i(100)), rowOf(i(2), i(120)), rowOf(i(3), i(100))}},
+		{"WITH", qReadWith, [][]Value{rowOf(i(1), i(100), StringValue("x"))}},
+		{"UNION without its NULL", qReadUnion, [][]Value{rowOf(BoolValue(true)), rowOf(BoolValue(false)), rowOf(null)}},
+		{"CROSS JOIN", qReadCross, [][]Value{rowOf(i(1), i(4), i(0))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops, commits, _ := queryScript(t)
+			ops = withRows(ops, qReads, tc.step, tc.rows...)
+			checkReports(t, ops, commits, "TX-4", "the reads of operation 3 see no committed state")
+		})
+	}
+}
+
+func TestTheChecksTakeAnyRowsOfALimitWithoutOrderBy(t *testing.T) {
+	ops, commits, state := queryScript(t)
+	i := Int64Value
+	// The rows of t0 at the keys 1 and 3, which the server can return as
+	// well as any other two of its three rows.
+	rows := [][]Value{rowOf(i(1), i(100)), rowOf(i(3), i(90))}
+	ops = withRows(ops, qLimit, 0, rows...)
+	ops = withRows(ops, qReads, qReadLimit, rows...)
+	if vs, err := CheckTransactions(ops, commits); err != nil || len(vs) > 0 {
+		t.Errorf("CheckTransactions reported %v, %v on two of the rows of a LIMIT 2, want none", vs, err)
+	}
+	if vs := runSerialCheck(t, ops, commits, state); len(vs) > 0 {
+		t.Errorf("the checks of the serial run reported %v on two of the rows of a LIMIT 2, want none", vs)
+	}
+}
+
+func TestCheckTransactionsReportsALimitWithoutOrderByWithARowOfNoState(t *testing.T) {
+	i := Int64Value
+	for _, tc := range []struct {
+		name string
+		rows [][]Value
+	}{
+		{"a row of no state", [][]Value{rowOf(i(1), i(100)), rowOf(i(3), i(91))}},
+		{"fewer rows than LIMIT", [][]Value{rowOf(i(1), i(100))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops, commits, _ := queryScript(t)
+			ops = withRows(ops, qLimit, 0, tc.rows...)
+			checkReports(t, ops, commits, "TX-4", "the reads of operation 4 see no committed state")
+		})
+	}
+}
+
+func TestCheckSerialReportsALimitWithoutOrderByWithAnotherNumberOfRows(t *testing.T) {
+	ops, commits, state := queryScript(t)
+	ops = withRows(ops, qReads, qReadLimit, ops[qReads].Response.Results[qReadLimit].Rows[:1]...)
+	serialReports(t, ops, commits, state, "the transaction of operation 3, which only reads", "gives 1 rows for statement 6, with LIMIT and without ORDER BY, and 2 in the serial run")
+}
+
+func TestCheckTransactionsReportsALimitWithOrderByWithAnotherRow(t *testing.T) {
+	ops, commits, _ := queryScript(t)
+	i := Int64Value
+	ops = withRows(ops, qOrder, 0, rowOf(i(3), NullValue()), rowOf(i(2), i(120)))
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 5 see no committed state")
+}
+
+func TestCheckTransactionsReportsALimitWithOrderByOutOfItsOrder(t *testing.T) {
+	ops, commits, _ := queryScript(t)
+	rows := ops[qOrder].Response.Results[0].Rows
+	ops = withRows(ops, qOrder, 0, rows[1], rows[0])
+	checkReports(t, ops, commits, "TX-3", "statement 0 of operation 5 returned its rows out of the order of its ORDER BY")
+}
+
+func TestCheckTransactionsReportsAJoinOfACommittedBatchWithOtherRows(t *testing.T) {
+	ops, commits, _ := queryScript(t)
+	rows := ops[qReadWrite].Response.Results[0].Rows
+	ops = withRows(ops, qReadWrite, 0, rows[:len(rows)-1]...)
+	checkReports(t, ops, commits, "TX-3", "operation 6", "has its read 0, which returned other rows than the state before the entry has")
+}
+
+func TestCheckTransactionsReportsOtherRowsOfReturning(t *testing.T) {
+	i := Int64Value
+	for _, tc := range []struct {
+		name     string
+		op, step int
+		rows     [][]Value
+		words    string
+	}{
+		{"of an UPDATE", qReadWrite, 1, [][]Value{rowOf(i(2), i(100), StringValue("m2"))}, "operation 6"},
+		{"of INSERT ... SELECT", qInsertSelect, 0, [][]Value{rowOf(i(11), StringValue("m3"), NullValue(), i(100))}, "operation 7"},
+		{"of a DELETE", qTransaction, 2, nil, "operation 8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops, commits, _ := queryScript(t)
+			ops = withRows(ops, tc.op, tc.step, tc.rows...)
+			checkReports(t, ops, commits, "TX-3", tc.words, "has its statement with RETURNING")
+		})
+	}
+}
+
+// The model writes the rows of INSERT ... SELECT that the query gives with
+// other parameters, which the entry does not have.
+func TestCheckTransactionsReportsAnInsertSelectThatWritesOtherRows(t *testing.T) {
+	ops, commits, _ := queryScript(t)
+	ops = slices.Clone(ops)
+	op := ops[qInsertSelect]
+	req := *op.Request
+	req.Steps = slices.Clone(req.Steps)
+	params := slices.Clone(req.Steps[0].Params)
+	params[3] = Int64Value(2)
+	req.Steps[0].Params = params
+	op.Request = &req
+	ops[qInsertSelect] = op
+	checkReports(t, ops, commits, "TX-2", "operation 7", "which no statement of the batch writes")
+}
+
+// An UPDATE whose EXISTS finds no row writes nothing in the model, and the
+// entry of the batch updated the row.
+func TestCheckTransactionsReportsAnUpdateWhoseSubqueryFindsOtherRows(t *testing.T) {
+	ops, commits, _ := queryScript(t)
+	ops = slices.Clone(ops)
+	op := ops[qReadWrite]
+	req := *op.Request
+	req.Steps = slices.Clone(req.Steps)
+	params := slices.Clone(req.Steps[1].Params)
+	params[3] = Int64Value(200)
+	req.Steps[1].Params = params
+	op.Request = &req
+	ops[qReadWrite] = op
+	checkReports(t, ops, commits, "TX-2", "operation 6", "which no statement of the batch writes")
+}

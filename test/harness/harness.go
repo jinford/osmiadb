@@ -24,14 +24,16 @@
 //   - CheckTransactions checks TX-1 and TX-2 at the unit of a transaction,
 //     and TX-4, on the history of the requests to a server. It also checks
 //     the writes of each committed batch against its statements, which run
-//     on the state before its entry, and the order of the rows of each read
-//     with ORDER BY (TX-3), the rows that each committed entry writes
+//     on the state before its entry, with the rows of its reads and of its
+//     RETURNING, and the order of the rows of each read with ORDER BY
+//     (TX-3), the rows that each committed entry writes
 //     (TX-5), the rows that a batch or a Query with a tenant ID reads and
 //     writes (TN-1), and the rows that a read returns after a PURGE TENANT
 //     (TN-2). It computes the values of every type and every expression
-//     that the statements write and read from the rules of the types and
-//     of the expressions, and not with the code of the server, so that a
-//     fault of that code is a violation. A request that failed with the
+//     that the statements write and read, and the rows of the queries with
+//     joins, subqueries, WITH, UNION, and LIMIT, from the rules of the
+//     types, of the expressions, and of the queries, and not with the code
+//     of the server, so that a fault of that code is a violation. A request that failed with the
 //     error of an expression gives that error on a state that it can read
 //     (TX-4). The values of NOW() and uuidv7(), which it cannot compute,
 //     keep the order that their rules promise (TX-7 for NOW()).
@@ -150,6 +152,11 @@ const (
 	streamExprShape uint64 = 1 << 35
 	streamExprs     uint64 = 1<<35 + 1
 )
+
+// streamQueries is the stream of the requests of worker 0 of a run on a
+// server with queries: worker w reads streamQueries + w, so that these
+// requests leave the other streams of the worker as they are.
+const streamQueries uint64 = 1 << 36
 
 // Rand returns the stream of random numbers with the number stream.
 func (s Seed) Rand(stream uint64) *rand.Rand {

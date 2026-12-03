@@ -328,7 +328,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 	b.ids = &recorded{rows: c.genRows[lsn], calls: map[types.Kind]int{}}
 	got := c.entryResults(i)
 	for j, s := range c.statements[i] {
-		rows, err := b.run(s, op.Request.Steps[j].Params)
+		res, err := b.run(s, op.Request.Steps[j].Params)
 		if errors.Is(err, errNotRun) {
 			return fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
 		}
@@ -336,13 +336,13 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 			add("TX-3", "has its statement %d, which fails on the state before the entry: %v", j, err)
 			return nil
 		}
-		if q, read := s.(*syntax.Query); read && j < len(got) {
-			spec, err := readOf(q)
-			if err != nil {
-				return fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
-			}
-			if seen := spec.resultRows(got[j].Rows); spec.table != "" && !slices.Equal(seen, rows) {
-				add("TX-3", "has its read %d, which returned other rows than the state before the entry has: %s", j, describeRowDiff("the read", seen, "the state", rows))
+		if seen := []string(nil); res != nil && j < len(got) {
+			if seen = resultSet(got[j].Rows); !res.gives(seen) {
+				what := "read"
+				if _, read := s.(*syntax.Query); !read {
+					what = "statement with RETURNING"
+				}
+				add("TX-3", "has its %s %d, which returned other rows than the state before the entry has: %s", what, j, describeRowDiff("the "+what, seen, "the state", rowSet(res.rows)))
 			}
 		}
 	}
@@ -482,18 +482,24 @@ type insertRow struct {
 
 // insertRows returns the rows that the insert s writes into t with the
 // evaluator ev of its expressions, in a batch with the tenant ID tn, or with
-// none when tn is "". In a batch with a tenant ID, a row of a table with a
-// tenant column whose insert leaves out the tenant column gets the tenant
-// ID, and a row of another tenant fails. A column that the insert leaves out
-// gets NULL.
-func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) []insertRow {
+// none when tn is "": a row for each tuple of VALUES, or for each row of the
+// query of INSERT ... SELECT. In a batch with a tenant ID, a row of a table
+// with a tenant column whose insert leaves out the tenant column gets the
+// tenant ID, and a row of another tenant fails. A column that the insert
+// leaves out gets NULL. It returns the error of a query that fails, or that
+// the checks do not run.
+func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) ([]insertRow, error) {
 	var out []insertRow
 	fill := -1
 	if pos, ok := t.ColumnIndex(t.TenantColumn); ok && tn != "" && t.HasTenant() && s.Columns != nil &&
 		!slices.ContainsFunc(s.Columns, func(c *syntax.Ident) bool { return c.Name == t.Columns[pos].Name }) {
 		fill = pos
 	}
-	for _, tuple := range s.Values {
+	tuples, err := insertTuples(s, ev)
+	if err != nil {
+		return nil, err
+	}
+	for _, tuple := range tuples {
 		r, err := insertRow{}, error(nil)
 		r.row = make([]Value, len(t.Columns))
 		for i := range r.row {
@@ -517,7 +523,7 @@ func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) []i
 				col = pos
 			}
 			var o outcome
-			if o, err = ev.eval(e, t.Columns[col].Type); err != nil {
+			if o, err = e(t.Columns[col].Type); err != nil {
 				break
 			}
 			r.fails |= o.fails
@@ -554,7 +560,55 @@ func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) []i
 		r.err = err
 		out = append(out, r)
 	}
-	return out
+	return out, nil
+}
+
+// insertTuples returns the values of each row that the insert s writes, as
+// functions that give the outcome of a value in a column of a type: the
+// expressions of VALUES, which ev evaluates, or the values of the rows of
+// the query of INSERT ... SELECT. A query that fails gives one row whose
+// values fail.
+func insertTuples(s *syntax.Insert, ev evaluator) ([][]func(types.Type) (outcome, error), error) {
+	var out [][]func(types.Type) (outcome, error)
+	if s.Query == nil {
+		for _, tuple := range s.Values {
+			fs := make([]func(types.Type) (outcome, error), len(tuple))
+			for k, e := range tuple {
+				fs[k] = func(want types.Type) (outcome, error) { return ev.eval(e, want) }
+			}
+			out = append(out, fs)
+		}
+		return out, nil
+	}
+	spec, err := readOf(s.Query)
+	if err != nil {
+		return nil, err
+	}
+	if ev.queries == nil {
+		return nil, notRunForm("INSERT ... SELECT outside a statement on a state")
+	}
+	res, err := spec.run(ev.queries)
+	if err != nil {
+		return nil, err
+	}
+	if res.limit >= 0 {
+		return nil, notRunForm("INSERT ... SELECT with LIMIT and without ORDER BY")
+	}
+	if !res.ok {
+		return nil, &failError{fails: res.fails, what: "the query of the INSERT"}
+	}
+	for _, row := range res.rows {
+		fs := make([]func(types.Type) (outcome, error), len(row))
+		for k, v := range row {
+			fs[k] = func(want types.Type) (outcome, error) {
+				o := give(v, want)
+				o.fails = res.fails
+				return o, nil
+			}
+		}
+		out = append(out, fs)
+	}
+	return out, nil
 }
 
 // rowKey returns the text of the key of the row row of t: the values of the
@@ -651,8 +705,8 @@ func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 	return nil
 }
 
-// observation is what one read saw: the rows of a table for which a
-// condition holds, or that the table does not exist.
+// observation is what one read saw: the rows of a query, or that a table
+// of the query does not exist.
 type observation struct {
 	// spec is the read.
 	spec readSpec
@@ -689,11 +743,11 @@ func (c *txChecker) observations(i int) ([]observation, error) {
 		switch {
 		case op.Outcome == OK && len(res) != len(c.statements[i]):
 			return nil, fmt.Errorf("operation %d succeeded with no result for each of its %d statements", op.ID, len(c.statements[i]))
-		case spec.table == "":
+		case spec.fromless():
 			// A read without FROM reads no state. The values of NOW() and
 			// uuidv7() that it returns are checked by checkIDs.
 		case j < len(res):
-			o.exists, o.rows = true, spec.resultRows(res[j].Rows)
+			o.exists, o.rows = true, resultSet(res[j].Rows)
 			out = append(out, o)
 		case op.Request.Method == MethodQuery && op.Outcome == Fail && op.Reason == reasons.ObjectNotFound.Reason():
 			out = append(out, o)
@@ -740,7 +794,7 @@ func (c *txChecker) checkReads() error {
 
 // checkOrders checks the order of the rows of each read with ORDER BY that
 // the server answered: each row comes after the row before it, in the order
-// of the columns of ORDER BY, by the rules of their types. A read in another
+// of the columns of ORDER BY, by the rules of their types and of NULL. A read in another
 // order is a violation of TX-3: no run of the batches one at a time returns
 // it.
 func (c *txChecker) checkOrders() {
@@ -763,16 +817,15 @@ func (c *txChecker) checkOrders() {
 	}
 }
 
-// orderProblem says where the rows of res are out of the ascending order of
-// the columns order, as the end of a sentence. It returns "" for rows in the
-// order. The load sorts only by the columns of a primary key, which hold no
-// NULL.
-func orderProblem(res StepResult, order []string) string {
+// orderProblem says where the rows of res are out of the order of the
+// columns order, as the end of a sentence. It returns "" for rows in the
+// order.
+func orderProblem(res StepResult, order []sortColumn) string {
 	pos := make([]int, len(order))
-	for k, name := range order {
-		pos[k] = slices.IndexFunc(res.Columns, func(c Column) bool { return c.Name == name })
+	for k, o := range order {
+		pos[k] = slices.IndexFunc(res.Columns, func(c Column) bool { return c.Name == o.name })
 		if pos[k] < 0 {
-			return fmt.Sprintf("the result has no column %s", name)
+			return fmt.Sprintf("the result has no column %s", o.name)
 		}
 	}
 	keyOf := func(row []Value) string {
@@ -785,9 +838,9 @@ func orderProblem(res StepResult, order []string) string {
 	for r := 1; r < len(res.Rows); r++ {
 		a, b := res.Rows[r-1], res.Rows[r]
 		c := 0
-		for _, p := range pos {
+		for k, p := range pos {
 			var err error
-			if c, err = compareValues(a[p], b[p]); err != nil {
+			if c, err = sortOrder(a[p], b[p], order[k].desc); err != nil {
 				return fmt.Sprintf("the rows %d and %d have values of ORDER BY without an order: %v", r-1, r, err)
 			}
 			if c != 0 {
@@ -883,13 +936,14 @@ func describeObservations(obs []observation) string {
 		if k > 0 {
 			b.WriteString("; ")
 		}
+		names := strings.Join(o.spec.tables, ", ")
 		switch {
 		case !o.exists:
-			fmt.Fprintf(&b, "no table %s", o.spec.table)
-		case o.spec.where != nil:
-			fmt.Fprintf(&b, "%d rows of %s with a condition", len(o.rows), o.spec.table)
+			fmt.Fprintf(&b, "a table of %s missing", names)
+		case o.spec.whole != "":
+			fmt.Fprintf(&b, "%d rows of %s", len(o.rows), names)
 		default:
-			fmt.Fprintf(&b, "%d rows of %s", len(o.rows), o.spec.table)
+			fmt.Fprintf(&b, "%d rows of a query of %s", len(o.rows), names)
 		}
 	}
 	return b.String()
@@ -927,8 +981,11 @@ type tableVersion struct {
 	table *catalog.Table
 	rows  [][]Value
 	// all is the set of the texts of all the rows, which allRows computes
-	// when a read first needs it.
-	all []string
+	// when a read first needs it, and seen holds the rows that a read with
+	// each tenant ID sees, which keyed computes when a read first needs
+	// them.
+	all  []string
+	seen map[string][]keyedRow
 }
 
 // allRows returns the set of the texts of all the rows of v.
@@ -1249,9 +1306,11 @@ func (m *txModel) version(name string, lsn logentry.LSN) *tableVersion {
 func (m *txModel) changes(obs []observation, lower, upper logentry.LSN) []logentry.LSN {
 	set := map[logentry.LSN]bool{lower: true}
 	for _, o := range obs {
-		for _, v := range m.versions[o.spec.table] {
-			if v.lsn > lower && v.lsn <= upper {
-				set[v.lsn] = true
+		for _, name := range o.spec.tables {
+			for _, v := range m.versions[name] {
+				if v.lsn > lower && v.lsn <= upper {
+					set[v.lsn] = true
+				}
 			}
 		}
 	}
@@ -1260,41 +1319,67 @@ func (m *txModel) changes(obs []observation, lower, upper logentry.LSN) []logent
 	return out
 }
 
-// matches reports whether each observation is the state of its table at
+// matches reports whether each observation is the state of its tables at
 // lsn: whether the read can succeed on that state, and return the rows of
 // the observation.
 func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 	for _, o := range obs {
-		v := m.version(o.spec.table, lsn)
-		if (v.table != nil) != o.exists {
-			return false, nil
-		}
-		if !o.exists {
-			continue
-		}
-		var want []string
-		if o.spec.where == nil && o.spec.items == nil && (o.tenant == "" || !v.table.HasTenant()) {
-			want = v.allRows()
-		} else {
-			res, err := o.spec.run(evaluator{params: o.params, ids: anyVolatile{}}, v.table, v.keyed(o.tenant))
-			if err != nil {
-				return false, err
+		if o.spec.whole != "" && o.exists {
+			// The rows of a read of a whole table without a tenant ID are
+			// all the rows of the table.
+			if v := m.version(o.spec.whole, lsn); v.table != nil && (o.tenant == "" || !v.table.HasTenant()) {
+				if !slices.Equal(v.allRows(), o.rows) {
+					return false, nil
+				}
+				continue
 			}
-			if !res.ok {
+		}
+		res, err := o.spec.run(newQueryRun(m.source(lsn, o.tenant), evaluator{params: o.params, ids: anyVolatile{}}))
+		if errors.Is(err, errNoTable) {
+			if o.exists {
 				return false, nil
 			}
-			want = rowSet(res.rows)
+			continue
 		}
-		if !slices.Equal(want, o.rows) {
+		if err != nil {
+			return false, err
+		}
+		if !o.exists || !res.ok || !res.gives(o.rows) {
 			return false, nil
 		}
 	}
 	return true, nil
 }
 
+// source returns the tables of the state at lsn, as a read with the tenant
+// ID tn sees them, or a read without one when tn is "".
+func (m *txModel) source(lsn logentry.LSN, tn string) source {
+	return func(name string) (*catalog.Table, []keyedRow, error) {
+		v := m.version(name, lsn)
+		if v.table == nil {
+			return nil, nil, fmt.Errorf("%w %s", errNoTable, name)
+		}
+		return v.table, v.keyed(tn), nil
+	}
+}
+
 // keyed returns the rows of v that a read with the tenant ID tn sees, or
 // with none when tn is "", in the order of the texts of their keys.
 func (v *tableVersion) keyed(tn string) []keyedRow {
+	if out, ok := v.seen[tn]; ok {
+		return out
+	}
+	if v.seen == nil {
+		v.seen = map[string][]keyedRow{}
+	}
+	out := v.rowsOf(tn)
+	v.seen[tn] = out
+	return out
+}
+
+// rowsOf returns the rows of v that a read with the tenant ID tn sees, as
+// keyed does.
+func (v *tableVersion) rowsOf(tn string) []keyedRow {
 	var out []keyedRow
 	for _, row := range v.rows {
 		if tn != "" && !rowTenantIs(v.table, row, tn) {

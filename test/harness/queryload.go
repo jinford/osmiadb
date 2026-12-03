@@ -1,0 +1,396 @@
+package harness
+
+import (
+	"math/rand/v2"
+	"slices"
+	"strings"
+)
+
+// The queries of the load of a run on a server read more than one table, or
+// one table in more than one step: JOIN, LEFT JOIN, and CROSS JOIN;
+// EXISTS, IN, and subqueries that give one value, which read the rows of
+// the levels around them or not; WITH; UNION and UNION ALL; and LIMIT, with
+// ORDER BY and without it. They read the tables of the data. Some narrow
+// the read of a table to a range of its keys, to one key, or to the keys of
+// IN, so that a write outside those keys does not conflict with them, and
+// the others read the whole table. The statements that write with queries
+// are INSERT ... SELECT, an UPDATE whose condition or value has a subquery,
+// and a DELETE whose condition has one. Many writes have RETURNING.
+//
+// Before each request of a worker, the worker sends a request with queries
+// in about one in queryOpOneIn: a Query; a batch that only reads; a batch
+// that reads with queries, and then writes rows as the other batches do; or
+// a batch that writes with queries. A batch goes as a Transaction with the
+// same statements as the batches of the load do.
+//
+// A subquery that gives one value, and a query with LIMIT and ORDER BY,
+// read only tables whose rows each have their own key for the request: the
+// tables without a tenant column, and with a tenant ID the tables with one.
+// So a subquery gives at most one row, and ORDER BY of the key decides the
+// rows of LIMIT.
+
+// queryOpOneIn says how often a worker sends a request with queries.
+const queryOpOneIn = 4
+
+// queryOp returns the next request of a worker with queries, with the
+// random numbers of rng.
+func (p *planner) queryOp(rng *rand.Rand) txOp {
+	tn := ""
+	if rng.IntN(2) == 0 {
+		tn = p.tenants[rng.IntN(len(p.tenants))]
+	}
+	var op txOp
+	switch k := rng.IntN(100); {
+	case k < 25:
+		return txOp{method: MethodQuery, tenant: tn, steps: []Step{p.query(rng, tn)}}
+	case k < 40:
+		steps := []Step{p.query(rng, tn)}
+		if rng.IntN(3) == 0 {
+			steps = append(steps, p.query(rng, tn))
+		}
+		if rng.IntN(4) > 0 {
+			steps = p.marked(steps)
+		}
+		op = txOp{method: MethodExecuteTx, tenant: tn, steps: steps}
+	case k < 65:
+		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.marked(append([]Step{p.query(rng, tn)}, p.writes(rng, tn)...))}
+	default:
+		op = txOp{method: MethodExecuteTx, tenant: tn, steps: p.marked(p.queryWrites(rng, tn))}
+	}
+	if rng.IntN(100) < sameStatementsPercent {
+		op.method, op.rollback = MethodTransaction, rng.IntN(rollbackOneIn) == 0
+	}
+	return op
+}
+
+// queryGen writes the text of a statement and its parameters, in the order
+// of the text.
+type queryGen struct {
+	p      *planner
+	r      *rand.Rand
+	tn     string
+	sql    strings.Builder
+	params []Value
+}
+
+// w writes the texts.
+func (g *queryGen) w(texts ...string) {
+	for _, t := range texts {
+		g.sql.WriteString(t)
+	}
+}
+
+// v writes a parameter with the value v.
+func (g *queryGen) v(v Value) {
+	g.sql.WriteString("?")
+	g.params = append(g.params, v)
+}
+
+// step returns the statement.
+func (g *queryGen) step() Step { return Step{SQL: g.sql.String(), Params: g.params} }
+
+// any returns a table of the data: in about three of four calls, a table
+// that the setup creates and no batch drops, so that most queries find
+// each of their tables.
+func (g *queryGen) any() string {
+	names := g.p.all()
+	if g.r.IntN(4) > 0 {
+		names = slices.Concat(g.p.tables[:g.p.created], g.p.tenantTables[:setupTenantTables])
+	}
+	return names[g.r.IntN(len(names))]
+}
+
+// keyed returns a table of the data whose rows each have their own key for
+// the request: a table without a tenant column, or with a tenant ID, any
+// table.
+func (g *queryGen) keyed() string {
+	names := slices.Concat(g.p.tables, g.p.dropped)
+	if g.tn != "" {
+		names = append(names, g.p.tenantTables...)
+	}
+	return names[g.r.IntN(len(names))]
+}
+
+// hotRange returns the bounds of a range of the hot keys.
+func (g *queryGen) hotRange() (lo, hi int64) {
+	lo = int64(g.r.IntN(g.p.hot))
+	return lo, lo + 1 + int64(g.r.IntN(g.p.hot))
+}
+
+// narrow writes a condition on the key of x that narrows the read of x: a
+// range of the hot keys, a range of the keys of the batches alone, one hot
+// key, or two hot keys with IN.
+func (g *queryGen) narrow(x string) {
+	switch g.r.IntN(5) {
+	case 0, 4:
+		lo, hi := g.hotRange()
+		g.w(x, ".k >= ")
+		g.v(Int64Value(lo))
+		g.w(" AND ", x, ".k < ")
+		g.v(Int64Value(hi))
+	case 1:
+		lo := uniqueKeys + int64(g.r.IntN(int(g.p.markers+1)*rowsPerBatch))
+		g.w(x, ".k >= ")
+		g.v(Int64Value(lo))
+		g.w(" AND ", x, ".k < ")
+		g.v(Int64Value(lo + 4*rowsPerBatch))
+	case 2:
+		g.w(x, ".k = ")
+		g.v(g.p.hotKey(g.r))
+	default:
+		g.w(x, ".k IN (")
+		g.v(g.p.hotKey(g.r))
+		g.w(", ")
+		g.v(g.p.hotKey(g.r))
+		g.w(")")
+	}
+}
+
+// where writes WHERE with a condition that narrows the read of x, in about
+// half of the calls, and else nothing, so that the read of x is wide.
+func (g *queryGen) where(x string) {
+	if g.r.IntN(2) == 0 {
+		g.w(" WHERE ")
+		g.narrow(x)
+	}
+}
+
+// query returns a query of the load in a request with the tenant ID tn, or
+// with none when tn is "".
+func (p *planner) query(rng *rand.Rand, tn string) Step {
+	g := &queryGen{p: p, r: rng, tn: tn}
+	switch rng.IntN(13) {
+	case 0:
+		g.w("SELECT x.k AS xk, x.n, y.k AS yk, y.n AS yn FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k")
+		if rng.IntN(2) == 0 {
+			g.w(" AND y.n >= x.n")
+		}
+		g.where("x")
+	case 1:
+		g.w("SELECT x.k, x.w, y.w AS yw, y.b FROM ", g.any(), " AS x LEFT JOIN ", g.any(), " AS y ON y.k = x.k")
+		if rng.IntN(2) == 0 {
+			g.w(" AND y.b IS NOT NULL")
+		}
+		g.where("x")
+	case 2:
+		g.w("SELECT x.k, y.k AS yk, x.n - y.n FROM ", g.any(), " AS x CROSS JOIN ", g.any(), " AS y WHERE ")
+		g.narrow("x")
+		g.w(" AND ")
+		g.narrow("y")
+	case 3:
+		g.w("SELECT * FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k LEFT JOIN ", g.any(), " AS z ON z.k = y.k AND z.n > ")
+		g.v(Int64Value(startAmount))
+		g.where("x")
+	case 4:
+		g.w("SELECT x.k, x.n FROM ", g.any(), " AS x WHERE ")
+		if rng.IntN(2) == 0 {
+			g.narrow("x")
+			g.w(" AND ")
+		}
+		if rng.IntN(3) == 0 {
+			g.w("NOT ")
+		}
+		if rng.IntN(3) == 0 {
+			g.w("EXISTS (SELECT y.k FROM ", g.any(), " AS y WHERE ")
+			g.narrow("y")
+			g.w(")")
+			break
+		}
+		g.w("EXISTS (SELECT 1 FROM ", g.any(), " AS y WHERE y.k = x.k")
+		if rng.IntN(2) == 0 {
+			g.w(" AND y.n >= x.n")
+		}
+		g.w(")")
+	case 5:
+		g.w("SELECT x.k, x.b FROM ", g.any(), " AS x WHERE ")
+		switch rng.IntN(3) {
+		case 0:
+			g.w("x.b ")
+			if rng.IntN(2) == 0 {
+				g.w("NOT ")
+			}
+			g.w("IN (SELECT y.b FROM ", g.any(), " AS y")
+			g.where("y")
+			g.w(")")
+		case 1:
+			g.w("x.k IN (SELECT y.k FROM ", g.any(), " AS y WHERE y.n >= ")
+			g.v(Int64Value(startAmount))
+			g.w(")")
+		default:
+			g.narrow("x")
+			g.w(" AND x.n IN (SELECT y.n FROM ", g.any(), " AS y WHERE y.k = x.k)")
+		}
+	case 6:
+		if rng.IntN(2) == 0 {
+			g.w("SELECT x.k, x.n, (SELECT y.n FROM ", g.keyed(), " AS y WHERE y.k = x.k) AS yn FROM ", g.any(), " AS x")
+			g.where("x")
+			break
+		}
+		g.w("SELECT x.k, x.w FROM ", g.any(), " AS x WHERE x.n >= (SELECT y.n FROM ", g.keyed(), " AS y WHERE y.k = ")
+		g.v(p.hotKey(rng))
+		g.w(")")
+	case 7:
+		g.w("WITH c AS (SELECT x.k, x.n, x.b FROM ", g.any(), " AS x")
+		g.where("x")
+		switch rng.IntN(3) {
+		case 0:
+			g.w(") SELECT c.k, c.n, y.w FROM c JOIN ", g.any(), " AS y ON y.k = c.k")
+		case 1:
+			g.w(") SELECT * FROM c WHERE c.b IS NULL")
+		default:
+			g.w("), d AS (SELECT c.k, c.n FROM c WHERE c.n >= ")
+			g.v(Int64Value(startAmount))
+			g.w(") SELECT d.k FROM d UNION SELECT c.k FROM c WHERE c.b")
+		}
+	case 8:
+		parts := 2 + rng.IntN(2)
+		col := "k, x.n"
+		if rng.IntN(3) == 0 {
+			col = "b"
+		}
+		for i := range parts {
+			if i > 0 {
+				g.w(" UNION ")
+				if rng.IntN(2) == 0 {
+					g.w("ALL ")
+				}
+			}
+			g.w("SELECT x.", col, " FROM ", g.any(), " AS x")
+			g.where("x")
+		}
+	case 9:
+		g.w("SELECT x.k AS xk, x.n FROM ", g.keyed(), " AS x")
+		g.where("x")
+		g.orderLimit()
+	case 10:
+		g.w("SELECT x.k AS xk, y.n AS yn FROM ", g.keyed(), " AS x LEFT JOIN ", g.keyed(), " AS y ON y.k = x.k")
+		g.where("x")
+		g.orderLimit()
+	case 11:
+		g.w("SELECT x.k, x.n FROM ", g.any(), " AS x")
+		g.where("x")
+		g.w(" LIMIT ")
+		g.v(Int64Value(int64(rng.IntN(4))))
+	default:
+		g.w("SELECT x.k, y.k AS yk FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k LIMIT ")
+		g.v(Int64Value(int64(1 + rng.IntN(3))))
+	}
+	return g.step()
+}
+
+// orderLimit writes ORDER BY of the column xk of the result, in either
+// order, with LIMIT, and sometimes OFFSET.
+func (g *queryGen) orderLimit() {
+	g.w(" ORDER BY xk")
+	if g.r.IntN(2) == 0 {
+		g.w(" DESC")
+	}
+	g.w(" LIMIT ")
+	g.v(Int64Value(int64(1 + g.r.IntN(3))))
+	if g.r.IntN(3) == 0 {
+		g.w(" OFFSET ")
+		g.v(Int64Value(int64(g.r.IntN(3))))
+	}
+}
+
+// queryWrites returns one or two statements that write with queries in a
+// batch with the tenant ID tn, or with none when tn is "": INSERT ...
+// SELECT of rows at hot keys into the keys of the batch alone; an UPDATE of
+// a hot row whose condition has EXISTS, or whose amount is the amount of a
+// hot row of another table; a DELETE of the hot rows that a subquery finds;
+// or an INSERT, an UPDATE, or a DELETE with RETURNING.
+func (p *planner) queryWrites(rng *rand.Rand, tn string) []Step {
+	var steps []Step
+	row := 0
+	for range 1 + rng.IntN(2) {
+		g := &queryGen{p: p, r: rng, tn: tn}
+		name := p.table(rng)
+		switch k := rng.IntN(100); {
+		case k < 35 && row < rowsPerBatch:
+			row += g.insertSelect(row)
+		case k < 55:
+			g.w("UPDATE ", name, " SET n = n + ")
+			g.v(Int64Value(int64(rng.IntN(11) - 5)))
+			g.w(", w = ")
+			g.v(p.writer())
+			g.w(" WHERE k = ")
+			g.v(p.hotKey(rng))
+			g.w(" AND ")
+			if rng.IntN(3) == 0 {
+				g.w("NOT ")
+			}
+			g.w("EXISTS (SELECT 1 FROM ", g.any(), " AS y WHERE y.k = ", name, ".k AND y.n >= ")
+			g.v(Int64Value(startAmount))
+			g.w(")")
+		case k < 70:
+			g.w("UPDATE ", name, " SET n = coalesce((SELECT y.n FROM ", g.keyed(), " AS y WHERE y.k = ")
+			g.v(p.hotKey(rng))
+			g.w("), n), w = ")
+			g.v(p.writer())
+			g.w(" WHERE k = ")
+			g.v(p.hotKey(rng))
+		case k < 75:
+			lo, hi := g.hotRange()
+			g.w("DELETE FROM ", name, " WHERE k IN (SELECT y.k FROM ", g.any(), " AS y WHERE y.k >= ")
+			g.v(Int64Value(lo))
+			g.w(" AND y.k < ")
+			g.v(Int64Value(hi))
+			g.w(" AND y.b IS NULL)")
+		case k < 85:
+			g.w("UPDATE ", name, " SET n = n + ")
+			g.v(Int64Value(int64(rng.IntN(11) - 5)))
+			g.w(", w = ")
+			g.v(p.writer())
+			g.w(" WHERE k = ")
+			g.v(p.hotKey(rng))
+		case k < 90 || row+2 > rowsPerBatch:
+			g.w("DELETE FROM ", name, " WHERE k = ")
+			g.v(p.hotKey(rng))
+		default:
+			s, n := p.insert(rng, g.any(), row, tn)
+			row += n
+			g.w(s.SQL)
+			g.params = s.Params
+		}
+		if k := g.sql.String(); !strings.Contains(k, "SELECT") || rng.IntN(2) == 0 {
+			g.returning()
+		}
+		steps = append(steps, g.step())
+	}
+	return steps
+}
+
+// returning writes RETURNING with every column, or with some of them.
+func (g *queryGen) returning() {
+	if g.r.IntN(2) == 0 {
+		g.w(" RETURNING *")
+		return
+	}
+	g.w(" RETURNING k, n, w")
+}
+
+// insertSelect writes INSERT ... SELECT that copies the rows at a range of
+// the hot keys of a table, or of a join of two tables, into a table at the
+// keys of the batch alone, from the row number row of the batch. It
+// returns the number of the rows that it can write.
+func (g *queryGen) insertSelect(row int) int {
+	p := g.p
+	lo := int64(g.r.IntN(p.hot))
+	n := 1 + g.r.IntN(min(rowsPerBatch-row, p.hot-int(lo)))
+	base := int64(uniqueKeys) + (p.markers+1)*rowsPerBatch + int64(row) - lo
+	target := slices.Concat(p.tables, p.dropped)[g.r.IntN(len(p.tables)+len(p.dropped))]
+	g.w("INSERT INTO ", target, " ", insertColumns, " SELECT ")
+	g.v(Int64Value(base))
+	g.w(" + x.k, ")
+	g.v(p.writer())
+	if g.r.IntN(2) == 0 {
+		g.w(", x.b, x.n FROM ", g.keyed(), " AS x")
+	} else {
+		g.w(", y.b, x.n + y.n FROM ", g.keyed(), " AS x JOIN ", g.keyed(), " AS y ON y.k = x.k")
+	}
+	g.w(" WHERE x.k >= ")
+	g.v(Int64Value(lo))
+	g.w(" AND x.k < ")
+	g.v(Int64Value(lo + int64(n)))
+	return n
+}

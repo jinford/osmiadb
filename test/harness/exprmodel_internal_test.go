@@ -175,12 +175,8 @@ func TestTheModelGivesWhatTheRulesOfTheExpressionsSay(t *testing.T) {
 			if perr != nil {
 				t.Fatal(perr)
 			}
-			spec, err := readOf(p.Statement.(*syntax.Query))
-			if err != nil {
-				t.Fatal(err)
-			}
-			ev := evaluator{row: &rowScope{t: tbl, name: exTable, row: exTestRow()}, params: tc.params, ids: anyVolatile{}}
-			o, err := ev.eval(spec.items[0], types.Type{})
+			ev := evaluator{frame: (*frame)(nil).one(tbl, exTable, exTestRow()), params: tc.params, ids: anyVolatile{}}
+			o, err := ev.eval(p.Statement.(*syntax.Query).Selects[0].Items[0].Expr, types.Type{})
 			if err != nil {
 				t.Fatal(err)
 			}
