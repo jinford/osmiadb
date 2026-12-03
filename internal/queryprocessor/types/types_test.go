@@ -413,6 +413,7 @@ func TestAValueKeepsItsKindAndItsValue(t *testing.T) {
 	u := [16]byte{0x01, 0x93, 0xa4, 0xb2, 0x7c, 0x1e, 0x7d, 0x3f, 0x9a, 0x2b, 0x4c, 0x5d, 0x6e, 0x7f, 0x80, 0x91}
 	ts, _ := timeval.TimestampFromMicros(-62135596800000000)
 	day, _ := timeval.DateFromDays(2932896)
+	iv, _ := timeval.IntervalFromMicros(-timeval.MaxIntervalMicros)
 	for name, ok := range map[string]bool{
 		"INT64":     types.Int64Value(math.MinInt64).AsInt64() == math.MinInt64,
 		"UINT64":    types.Uint64Value(math.MaxUint64).AsUint64() == math.MaxUint64,
@@ -425,7 +426,7 @@ func TestAValueKeepsItsKindAndItsValue(t *testing.T) {
 		"UUID":      types.UUIDValue(u).AsUUID() == u,
 		"TIMESTAMP": types.TimestampValue(ts).AsTimestamp() == ts,
 		"DATE":      types.DateValue(day).AsDate() == day,
-		"INTERVAL":  types.IntervalValue(timeval.IntervalFromMicros(math.MinInt64)).AsInterval().Micros() == math.MinInt64,
+		"INTERVAL":  types.IntervalValue(iv).AsInterval() == iv,
 		"JSON":      types.JSONValue(`{"a":1}`).AsJSON() == `{"a":1}`,
 		"Array":     len(types.ArrayValue([]types.Value{types.Null()}).Elems()) == 1,
 		"Struct":    len(types.StructValue([]types.Value{types.Null(), types.Null()}).Fields()) == 2,

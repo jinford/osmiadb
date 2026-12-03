@@ -5,9 +5,9 @@
 // 1970-01-01T00:00:00Z, from 0001-01-01T00:00:00Z to
 // 9999-12-31T23:59:59.999999Z. A Date is a count of days since 1970-01-01 on
 // the proleptic Gregorian calendar, from 0001-01-01 to 9999-12-31. An
-// Interval is a count of microseconds: every int64 is one. A Timestamp or a
-// Date exists only inside its range, because every function that makes one
-// checks the range.
+// Interval is a count of microseconds, from -315,576,000,000 to
+// 315,576,000,000 seconds. A Timestamp, a Date, or an Interval exists only
+// inside its range, because every function that makes one checks the range.
 //
 // A Zone is the time zone argument of a TIMESTAMP type. It gives the offset
 // that the text of a Timestamp has, the reading of a text without an

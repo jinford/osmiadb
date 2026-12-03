@@ -1,0 +1,703 @@
+package bind
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/cast"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/numeric"
+)
+
+// A literal has a type by its form: a number INT64, DECIMAL, or FLOAT64 by
+// its point and its exponent, a string STRING, X'...' BYTES, and a typed
+// literal its type. Where the place of a literal expects a type, the
+// literal takes that type instead when the type holds its value:
+//
+//   - A number takes INT64, UINT64, and DECIMAL(p, s) when the type holds
+//     it exactly, and fails with VALUE_OUT_OF_RANGE when it does not. It
+//     takes the FLOAT64 nearest to it.
+//   - A string takes UUID, TIMESTAMP, DATE, INTERVAL, and JSON, and fails
+//     with INVALID_VALUE when it is not in the form of the type. In a
+//     TIMESTAMP with a time zone, a string without an offset is a time on
+//     the clock of that zone.
+//   - ARRAY[...], STRUCT(...), and MAP[...] take the type, and their parts
+//     expect its parts. ARRAY[] and MAP[] have no other type, and STRUCT(...)
+//     without names takes the names of the fields from it.
+//
+// The value that a statement writes to a column expects the type of the
+// column, LIMIT and OFFSET expect INT64, and CAST expects its type for
+// ARRAY[...], STRUCT(...), and MAP[...]. NULL alone takes the type of its
+// place, also in CAST. An operand of a comparison expects the type of the
+// other operand, when that operand is not a literal that takes its type
+// from its place too. There a number for a DECIMAL keeps its own digits, as
+// a comparison of DECIMAL values does not depend on the arguments of their
+// types. No other expression converts to the type that its place expects.
+
+// expect is the type that the place of an expression expects.
+type expect struct {
+	// t is the expected type, or the zero Type when the place expects none.
+	t types.Type
+	// compare is true for an operand of a comparison.
+	compare bool
+}
+
+// The ranks of the operands of a comparison: how much of its type an
+// operand takes from the other. The operand of the lower rank is checked
+// first, and the other expects its type.
+const (
+	// ownType is an operand with a type of its own: a column, a parameter,
+	// an expression, or a typed literal other than TIMESTAMP.
+	ownType = iota
+	// zoneOnly is a TIMESTAMP literal, which takes only the time zone that
+	// reads a text without an offset.
+	zoneOnly
+	// takesAll is a literal that takes its type from its place.
+	takesAll
+)
+
+// rank returns the rank of the operand e of a comparison.
+func rank(e syntax.Expr) int {
+	switch e := e.(type) {
+	case *syntax.Literal, *syntax.ArrayLit, *syntax.StructLit, *syntax.MapLit:
+		return takesAll
+	case *syntax.TypedLiteral:
+		if e.Type == syntax.TypeTimestamp {
+			return zoneOnly
+		}
+	case *syntax.Unary:
+		if _, ok := negativeNumber(e); ok {
+			return takesAll
+		}
+	}
+	return ownType
+}
+
+// negativeNumber returns the numeric literal after the unary '-' e, and
+// true, when e is one.
+func negativeNumber(e *syntax.Unary) (*syntax.Literal, bool) {
+	l, ok := e.X.(*syntax.Literal)
+	if !ok || e.Op != syntax.OpNeg {
+		return nil, false
+	}
+	switch l.Kind {
+	case syntax.LiteralInt, syntax.LiteralDecimal, syntax.LiteralFloat:
+		return l, true
+	case syntax.LiteralString, syntax.LiteralBytes, syntax.LiteralBool, syntax.LiteralNull:
+	}
+	return nil, false
+}
+
+// constantOf returns the expression whose value is v, of the type t.
+func constantOf(v types.Value, t types.Type) *Expr {
+	return &Expr{
+		typ:      t,
+		eval:     func(_, _ []types.Value) (types.Value, error) { return v, nil },
+		Column:   -1,
+		Constant: true,
+	}
+}
+
+// literal returns the expression of the literal l, where its place expects
+// want. negative is true when l is a number after a unary '-', so that the
+// value is the negative of the number that l writes.
+func literal(l *syntax.Literal, negative bool, want expect) (*Expr, error) {
+	switch l.Kind {
+	case syntax.LiteralNull:
+		return constant(types.Null()), nil
+	case syntax.LiteralBool:
+		return constantOf(types.BoolValue(l.Text == "TRUE"), types.Of(types.Bool)), nil
+	case syntax.LiteralString:
+		return textLiteral(l.At, l.Text, types.String, want)
+	case syntax.LiteralBytes:
+		b, err := hex.DecodeString(l.Text)
+		if err != nil {
+			return nil, badBytes(l)
+		}
+		return constantOf(types.BytesValue(string(b)), types.Of(types.Bytes)), nil
+	case syntax.LiteralInt, syntax.LiteralDecimal, syntax.LiteralFloat:
+		return numberLiteral(l, negative, want)
+	}
+	return nil, fmt.Errorf("the literal at the offset %d has the kind %d, which bind does not know", l.At, l.Kind)
+}
+
+// hexDigits are the hexadecimal digits, in either case.
+const hexDigits = "0123456789abcdefABCDEF"
+
+// badBytes returns the INVALID_VALUE error of the bytes literal l, whose
+// digits hex.DecodeString refuses: a character that is not a hexadecimal
+// digit, or an odd number of digits.
+func badBytes(l *syntax.Literal) error {
+	for i := range len(l.Text) {
+		if !strings.ContainsRune(hexDigits, rune(l.Text[i])) {
+			return dberr.New(reasons.InvalidValue, fmt.Sprintf("the bytes literal at the offset %d has a character at the position %d of its digits that is not a hexadecimal digit", l.At, i))
+		}
+	}
+	return dberr.New(reasons.InvalidValue, fmt.Sprintf("the bytes literal at the offset %d has an odd number of hexadecimal digits; each byte has two", l.At))
+}
+
+// typedLiterals holds the kind of each type of a typed literal.
+var typedLiterals = map[syntax.TypeKind]types.Kind{
+	syntax.TypeUUID:      types.UUID,
+	syntax.TypeTimestamp: types.Timestamp,
+	syntax.TypeDate:      types.Date,
+	syntax.TypeInterval:  types.Interval,
+	syntax.TypeJSON:      types.JSON,
+}
+
+// textTypes are the kinds of the types that a string literal takes where
+// its place expects them, as if the literal had the name of the type.
+var textTypes = map[types.Kind]bool{
+	types.UUID: true, types.Timestamp: true, types.Date: true, types.Interval: true, types.JSON: true,
+}
+
+// textLiteral returns the expression of the literal at the offset at whose
+// text is text: a string literal when kind is STRING, or a typed literal of
+// the kind. A string literal takes the type that want expects when textTypes
+// has its kind. A TIMESTAMP reads a text without an offset as a time in the
+// time zone that want expects. The type of the literal has no time zone.
+func textLiteral(at int, text string, kind types.Kind, want expect) (*Expr, error) {
+	w := want.t.NonNull()
+	if kind == types.String && textTypes[w.Kind()] {
+		kind = w.Kind()
+	}
+	if kind == types.String {
+		return constantOf(types.StringValue(text), types.Of(types.String)), nil
+	}
+	read := types.Of(kind)
+	if kind == types.Timestamp && w.Kind() == types.Timestamp {
+		read = w
+	}
+	v, err := cast.Parse(text, read)
+	if err != nil {
+		return nil, literalError(err, at)
+	}
+	return constantOf(v, types.Of(kind)), nil
+}
+
+// literalError returns err, the failure of the value of the literal at the
+// offset at, with the offset in its message.
+func literalError(err error, at int) error {
+	var e *dberr.Error
+	if !errors.As(err, &e) {
+		return fmt.Errorf("the literal at the offset %d: %w", at, err)
+	}
+	//msgcheck:allow the offset is a number, and the message of e follows the rule
+	return dberr.New(e.Reason(), fmt.Sprintf("the literal at the offset %d: %s", at, e.Error()))
+}
+
+// numberLiteral returns the expression of the numeric literal l, where its
+// place expects want. negative is true when l follows a unary '-'.
+func numberLiteral(l *syntax.Literal, negative bool, want expect) (*Expr, error) {
+	text := l.Text
+	if negative {
+		text = "-" + text
+	}
+	n, err := numeric.ParseNumber(text)
+	if err != nil {
+		return nil, fmt.Errorf("read the numeric literal at the offset %d: %w", l.At, err)
+	}
+	w := want.t.NonNull()
+	// The other kinds take no number: the literal keeps the type of its form.
+	//exhaustive:ignore
+	switch w.Kind() {
+	case types.Int64:
+		return int64Literal(n, l.At)
+	case types.Uint64:
+		u, err := n.Uint64()
+		if err != nil {
+			return nil, literalError(numberError(err), l.At)
+		}
+		return constantOf(types.Uint64Value(u), types.Of(types.Uint64)), nil
+	case types.Float64:
+		return float64Literal(n, l.At)
+	case types.Decimal:
+		if want.compare {
+			if l.Kind == syntax.LiteralDecimal {
+				return decimalLiteral(text, l.At)
+			}
+			integer, scale := n.Digits()
+			return decimalOf(n, max(integer+scale, 1), scale, l.At)
+		}
+		return decimalOf(n, int64(w.Precision()), int64(w.Scale()), l.At)
+	}
+	switch l.Kind {
+	case syntax.LiteralDecimal:
+		return decimalLiteral(text, l.At)
+	case syntax.LiteralFloat:
+		return float64Literal(n, l.At)
+	case syntax.LiteralInt, syntax.LiteralString, syntax.LiteralBytes, syntax.LiteralBool, syntax.LiteralNull:
+	}
+	return int64Literal(n, l.At)
+}
+
+// numberError returns err, a failure of package numeric, as an error of the
+// DB with its reason.
+func numberError(err error) error {
+	var r interface{ Reason() reasons.Error }
+	if errors.As(err, &r) {
+		//msgcheck:allow package numeric writes messages with the names of types, numbers of digits, and limits, and no value
+		return dberr.New(r.Reason(), err.Error())
+	}
+	return err
+}
+
+func int64Literal(n numeric.Number, at int) (*Expr, error) {
+	i, err := n.Int64()
+	if err != nil {
+		return nil, literalError(numberError(err), at)
+	}
+	return constantOf(types.Int64Value(i), types.Of(types.Int64)), nil
+}
+
+func float64Literal(n numeric.Number, at int) (*Expr, error) {
+	f, err := n.Float64()
+	if err != nil {
+		return nil, literalError(numberError(err), at)
+	}
+	return constantOf(types.Float64Value(f), types.Of(types.Float64)), nil
+}
+
+// decimalOf returns the literal of the number n, at the offset at, as a
+// value of DECIMAL(precision, scale). It fails with VALUE_OUT_OF_RANGE when
+// the type does not hold n, or the DB has no such type.
+func decimalOf(n numeric.Number, precision, scale int64, at int) (*Expr, error) {
+	if precision > decimal.MaxDigits {
+		return nil, dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the numeric literal at the offset %d has more than the %d digits of DECIMAL", at, decimal.MaxDigits))
+	}
+	d, err := n.Decimal(int(precision), int(scale))
+	if err != nil {
+		return nil, literalError(numberError(err), at)
+	}
+	t, err := types.DecimalOf(int(precision), int(scale))
+	if err != nil {
+		return nil, err
+	}
+	return constantOf(types.DecimalValue(d), t), nil
+}
+
+// decimalLiteral returns the literal text, the digits of a number with a
+// point and an optional sign, at the offset at, as a DECIMAL. Its scale is
+// the number of the digits that it writes after the point, and its
+// precision the digits of its integer part and its scale.
+func decimalLiteral(text string, at int) (*Expr, error) {
+	n, err := numeric.ParseNumber(text)
+	if err != nil {
+		return nil, fmt.Errorf("read the decimal literal at the offset %d: %w", at, err)
+	}
+	integer, _ := n.Digits()
+	scale := int64(0)
+	for i := len(text) - 1; i >= 0 && text[i] != '.'; i-- {
+		scale++
+	}
+	return decimalOf(n, max(integer+scale, 1), scale, at)
+}
+
+// compileArray checks ARRAY[...], where its place expects want.
+func (b *binder) compileArray(e *syntax.ArrayLit, sc *scope, want expect) (*Expr, error) {
+	w := want.t.NonNull()
+	var elemWant expect
+	if w.Kind() == types.Array {
+		elemWant = expect{t: w.Elem(), compare: want.compare}
+	}
+	elems := make([]*Expr, len(e.Elems))
+	for i, el := range e.Elems {
+		x, err := b.compileAs(el, sc, elemWant)
+		if err != nil {
+			return nil, err
+		}
+		elems[i] = x
+	}
+	typ, check, err := literalType(w, types.Array, want, func(w types.Type) bool {
+		for _, x := range elems {
+			if !w.Elem().Accepts(x.typ) {
+				return false
+			}
+		}
+		return true
+	}, func() (types.Type, error) {
+		elemType, err := unifyAll(elems, e.Elems, "the elements of ARRAY[...] have the types %s and %s; an Array has elements of one type")
+		if err != nil {
+			return types.Type{}, err
+		}
+		if !elemType.Complete() {
+			return types.Type{}, mismatch(e.At, "ARRAY[...] has no type of its elements at this place; write CAST(ARRAY[] AS Array(<type>))")
+		}
+		if err := types.CheckElement(elemType); err != nil {
+			return types.Type{}, mismatch(e.At, fmt.Sprintf("ARRAY[...] has elements of the type %s, and an Array does not hold Nullable, Array, or JSON elements", elemType))
+		}
+		return types.ArrayOf(elemType)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Expr{
+		typ: typ,
+		eval: func(row, params []types.Value) (types.Value, error) {
+			vs := make([]types.Value, len(elems))
+			for i, x := range elems {
+				v, err := x.eval(row, params)
+				if err != nil {
+					return types.Value{}, err
+				}
+				if v.IsNull() {
+					return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the element %d of the ARRAY[...] at the offset %d is NULL; an Array has no NULL element", i+1, e.At))
+				}
+				vs[i] = v
+			}
+			return checked(types.ArrayValue(vs), typ, check, "ARRAY[...]", e.At)
+		},
+		Column:   -1,
+		Constant: allConstant(elems),
+	}, nil
+}
+
+// compileMap checks MAP[...], where its place expects want.
+func (b *binder) compileMap(e *syntax.MapLit, sc *scope, want expect) (*Expr, error) {
+	w := want.t.NonNull()
+	var keyWant, valueWant expect
+	if w.Kind() == types.Map {
+		keyWant = expect{t: w.Key(), compare: want.compare}
+		valueWant = expect{t: w.Value(), compare: want.compare}
+	}
+	keys, values := make([]*Expr, len(e.Keys)), make([]*Expr, len(e.Values))
+	for i := range e.Keys {
+		k, err := b.compileAs(e.Keys[i], sc, keyWant)
+		if err != nil {
+			return nil, err
+		}
+		v, err := b.compileAs(e.Values[i], sc, valueWant)
+		if err != nil {
+			return nil, err
+		}
+		keys[i], values[i] = k, v
+	}
+	typ, check, err := literalType(w, types.Map, want, func(w types.Type) bool {
+		for i := range keys {
+			if !w.Key().Accepts(keys[i].typ) || !w.Value().Accepts(values[i].typ) {
+				return false
+			}
+		}
+		return true
+	}, func() (types.Type, error) {
+		keyType, err := unifyAll(keys, e.Keys, "the keys of MAP[...] have the types %s and %s; a Map has keys of one type")
+		if err != nil {
+			return types.Type{}, err
+		}
+		valueType, err := unifyAll(values, e.Values, "the values of MAP[...] have the types %s and %s; a Map has values of one type")
+		if err != nil {
+			return types.Type{}, err
+		}
+		switch {
+		case !keyType.Complete() || !valueType.Complete():
+			return types.Type{}, mismatch(e.At, "MAP[...] has no type of its keys or its values at this place; write CAST(MAP[] AS Map(<type>, <type>))")
+		case !keyType.Kind().Ordered():
+			return types.Type{}, mismatch(e.At, fmt.Sprintf("MAP[...] has keys of the type %s; the keys of a Map have a type with an order", keyType))
+		}
+		return types.MapOf(keyType, valueType)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Expr{
+		typ: typ,
+		eval: func(row, params []types.Value) (types.Value, error) {
+			ks, vs := make([]types.Value, len(keys)), make([]types.Value, len(values))
+			for i := range keys {
+				var err error
+				if ks[i], err = keys[i].eval(row, params); err != nil {
+					return types.Value{}, err
+				}
+				if vs[i], err = values[i].eval(row, params); err != nil {
+					return types.Value{}, err
+				}
+			}
+			m, err := types.MapValue(ks, vs)
+			if err != nil {
+				return types.Value{}, inLiteral(err, "MAP[...]", e.At)
+			}
+			return checked(m, typ, check, "MAP[...]", e.At)
+		},
+		Column:   -1,
+		Constant: allConstant(keys) && allConstant(values),
+	}, nil
+}
+
+// compileStruct checks STRUCT(...), where its place expects want. A
+// STRUCT(...) without names takes the names from the Struct that its place
+// expects, which has as many fields.
+func (b *binder) compileStruct(e *syntax.StructLit, sc *scope, want expect) (*Expr, error) {
+	w := want.t.NonNull()
+	named := e.Fields[0].Name != nil
+	usable := w.Kind() == types.Struct && w.Complete() && len(w.Fields()) == len(e.Fields)
+	for i, f := range e.Fields {
+		if usable && named && w.Fields()[i].Name != f.Name.Name {
+			usable = false
+		}
+	}
+	if !named && !usable {
+		return nil, mismatch(e.At, "STRUCT(...) without the names of its fields needs the type of a Struct with as many fields from its place, such as a column; write <expression> AS <name>")
+	}
+	fields := make([]*Expr, len(e.Fields))
+	for i, f := range e.Fields {
+		var fw expect
+		if usable {
+			fw = expect{t: w.Fields()[i].Type, compare: want.compare}
+		}
+		x, err := b.compileAs(f.X, sc, fw)
+		if err != nil {
+			return nil, err
+		}
+		fields[i] = x
+	}
+	typ, check, err := literalType(w, types.Struct, want, func(w types.Type) bool {
+		if !usable {
+			return false
+		}
+		for i, x := range fields {
+			if !w.Fields()[i].Type.Accepts(x.typ) {
+				return false
+			}
+		}
+		return true
+	}, func() (types.Type, error) {
+		if !named {
+			return types.Type{}, mismatch(e.At, fmt.Sprintf("STRUCT(...) has fields whose types are not the types of the fields of %s", w))
+		}
+		fs := make([]types.Field, len(fields))
+		for i, x := range fields {
+			if !x.typ.Complete() {
+				return types.Type{}, mismatch(e.Fields[i].X.Pos(), fmt.Sprintf("the field %s of STRUCT(...) has no type at this place; write CAST(NULL AS <type>)", e.Fields[i].Name.Name))
+			}
+			fs[i] = types.Field{Name: e.Fields[i].Name.Name, Type: x.typ}
+		}
+		return types.StructOf(fs)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Expr{
+		typ: typ,
+		eval: func(row, params []types.Value) (types.Value, error) {
+			vs := make([]types.Value, len(fields))
+			for i, x := range fields {
+				v, err := x.eval(row, params)
+				if err != nil {
+					return types.Value{}, err
+				}
+				if f := typ.Fields()[i]; v.IsNull() && !f.Type.Nullable() {
+					//msgcheck:allow the name of a field is the name of an object, which the rule allows
+					return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the field %s of the STRUCT(...) at the offset %d is NULL, and its type %s does not allow NULL", f.Name, e.At, f.Type))
+				}
+				vs[i] = v
+			}
+			return checked(types.StructValue(vs), typ, check, "STRUCT(...)", e.At)
+		},
+		Column:   -1,
+		Constant: allConstant(fields),
+	}, nil
+}
+
+// literalType returns the type of ARRAY[...], STRUCT(...), or MAP[...], of
+// the kind kind, where its place expects want, whose type without Nullable
+// is w. The literal takes w when w is a whole type of
+// the kind, and fits reports that w takes the types of the parts of the
+// literal. Otherwise own returns the type from the types of its parts.
+// check is true when the value of the literal needs a check against w: a
+// part can have more digits of a DECIMAL than w holds, or NULL where w has
+// none, and the literal is not an operand of a comparison.
+func literalType(w types.Type, kind types.Kind, want expect, fits func(types.Type) bool, own func() (types.Type, error)) (typ types.Type, check bool, err error) {
+	if w.Kind() == kind && w.Complete() && fits(w) {
+		return w, !want.compare, nil
+	}
+	typ, err = own()
+	if err != nil {
+		return types.Type{}, false, err
+	}
+	return typ, false, nil
+}
+
+// checked returns v, the value of the literal what at the offset at, of the
+// type typ. When check is true, it checks v against typ first.
+func checked(v types.Value, typ types.Type, check bool, what string, at int) (types.Value, error) {
+	if check {
+		if err := typ.Check(v); err != nil {
+			return types.Value{}, inLiteral(err, what, at)
+		}
+	}
+	return v, nil
+}
+
+// inLiteral returns err, an error of the value of the literal what at the
+// offset at, with the literal in front of its message.
+func inLiteral(err error, what string, at int) error {
+	var e *dberr.Error
+	if !errors.As(err, &e) {
+		return fmt.Errorf("the %s at the offset %d: %w", what, at, err)
+	}
+	//msgcheck:allow what is a constant of the callers, the offset is a number, and the message of e follows the rule
+	return dberr.New(e.Reason(), fmt.Sprintf("the %s at the offset %d: %s", what, at, e.Error()))
+}
+
+// unifyAll returns the type of the values of the expressions xs together,
+// without Nullable: the parts of an ARRAY[...] or a MAP[...], which es
+// write. It fails with TYPE_MISMATCH, whose message is the format msg with
+// two types, when no type holds the values of all.
+func unifyAll(xs []*Expr, es []syntax.Expr, msg string) (types.Type, error) {
+	var t types.Type
+	for i, x := range xs {
+		u, ok := unify(t, x.typ.NonNull())
+		if !ok {
+			return types.Type{}, mismatch(es[i].Pos(), fmt.Sprintf(msg, t, x.typ))
+		}
+		t = u
+	}
+	return t, nil
+}
+
+// allConstant reports whether no expression of xs reads a column.
+func allConstant(xs []*Expr) bool {
+	for _, x := range xs {
+		if !x.Constant {
+			return false
+		}
+	}
+	return true
+}
+
+// unify returns the type of the values of the types a and b together, as
+// the parts of an ARRAY[...] or a MAP[...]: the type of the kind of both,
+// which holds the values of each. NULL alone takes the other type. A
+// DECIMAL holds the digits of each before and after the point, a TIMESTAMP
+// keeps a time zone that both have, a Struct has the names of both, and
+// each part is Nullable where one is. A type with parts without a type, of
+// a parameter, takes a whole type that has its kinds. ok is false when no
+// type holds the values of both.
+func unify(a, b types.Type) (types.Type, bool) {
+	switch {
+	case a.Kind() == 0:
+		return b, true
+	case b.Kind() == 0:
+		return a, true
+	case a.Kind() != b.Kind():
+		return types.Type{}, false
+	case !a.Complete() || !b.Complete():
+		switch {
+		case a.Complete() && a.Accepts(b):
+			return a, true
+		case b.Accepts(a):
+			return b, true
+		}
+		return types.Type{}, false
+	}
+	t, ok := unifyNonNull(a.NonNull(), b.NonNull())
+	if ok && (a.Nullable() || b.Nullable()) && types.CheckNullable(t) == nil {
+		t, _ = types.NullableOf(t)
+	}
+	return t, ok
+}
+
+// unifyNonNull is unify of the whole types a and b of one kind, neither of
+// them Nullable.
+func unifyNonNull(a, b types.Type) (types.Type, bool) {
+	// The other kinds have no argument and no part.
+	//exhaustive:ignore
+	switch a.Kind() {
+	case types.Decimal:
+		scale := max(a.Scale(), b.Scale())
+		t, err := types.DecimalOf(max(a.Precision()-a.Scale(), b.Precision()-b.Scale())+scale, scale)
+		return t, err == nil
+	case types.Timestamp:
+		if a.Zone() != b.Zone() {
+			return types.Of(types.Timestamp), true
+		}
+	case types.Array:
+		elem, ok := unify(a.Elem(), b.Elem())
+		if !ok {
+			return types.Type{}, false
+		}
+		t, err := types.ArrayOf(elem)
+		return t, err == nil
+	case types.Map:
+		key, ok := unify(a.Key(), b.Key())
+		if !ok {
+			return types.Type{}, false
+		}
+		value, ok := unify(a.Value(), b.Value())
+		if !ok {
+			return types.Type{}, false
+		}
+		t, err := types.MapOf(key, value)
+		return t, err == nil
+	case types.Struct:
+		af, bf := a.Fields(), b.Fields()
+		if len(af) != len(bf) {
+			return types.Type{}, false
+		}
+		fields := make([]types.Field, len(af))
+		for i := range af {
+			if af[i].Name != bf[i].Name {
+				return types.Type{}, false
+			}
+			t, ok := unify(af[i].Type, bf[i].Type)
+			if !ok {
+				return types.Type{}, false
+			}
+			fields[i] = types.Field{Name: af[i].Name, Type: t}
+		}
+		t, err := types.StructOf(fields)
+		return t, err == nil
+	}
+	return a, true
+}
+
+// compileCast checks CAST(<expression> AS <type>). The expression expects
+// the type when it is ARRAY[...], STRUCT(...), or MAP[...], so that CAST
+// gives them a type. Any other expression keeps its type, and CAST
+// converts its value: a CAST between two types that CAST does not convert
+// fails with TYPE_MISMATCH. The result allows NULL when the type does, or
+// the expression does and the type can.
+func (b *binder) compileCast(e *syntax.Cast, sc *scope) (*Expr, error) {
+	to, err := bindType(e.Type)
+	if err != nil {
+		return nil, err
+	}
+	var want expect
+	switch e.X.(type) {
+	case *syntax.ArrayLit, *syntax.StructLit, *syntax.MapLit:
+		want = expect{t: to}
+	}
+	x, err := b.compileAs(e.X, sc, want)
+	if err != nil {
+		return nil, err
+	}
+	conv, err := cast.Compile(x.typ, to)
+	if err != nil {
+		return nil, at(err, e.At)
+	}
+	typ := to
+	if !typ.Nullable() && (x.typ.Nullable() || isNull(x.typ)) && types.CheckNullable(typ) == nil {
+		typ, _ = types.NullableOf(typ)
+	}
+	return &Expr{
+		typ: typ,
+		eval: func(row, params []types.Value) (types.Value, error) {
+			v, err := x.eval(row, params)
+			if err != nil {
+				return types.Value{}, err
+			}
+			if v, err = conv(v); err != nil {
+				return types.Value{}, inLiteral(err, "CAST", e.At)
+			}
+			return v, nil
+		},
+		Column:   -1,
+		Constant: x.Constant,
+	}, nil
+}

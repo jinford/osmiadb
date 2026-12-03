@@ -1,7 +1,6 @@
 package bind
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -144,23 +143,36 @@ func (s *scope) qualifies(parts []*syntax.Ident) error {
 	return notFound("table", strings.Join(names, "."))
 }
 
-// literalKinds holds the kind of the value of each kind of literal that this
-// server builds. NULL has no kind.
-var literalKinds = map[syntax.LiteralKind]types.Kind{
-	syntax.LiteralInt:    types.Int64,
-	syntax.LiteralString: types.String,
-	syntax.LiteralBool:   types.Bool,
+// compile checks the expression e in the scope sc, where its place expects
+// no type, and returns it.
+func (b *binder) compile(e syntax.Expr, sc *scope) (*Expr, error) {
+	return b.compileAs(e, sc, expect{})
 }
 
-// compile checks the expression e in the scope sc, and returns it.
-func (b *binder) compile(e syntax.Expr, sc *scope) (*Expr, error) {
+// compileAs checks the expression e in the scope sc, where its place
+// expects want, and returns it. Only a literal takes the type that want
+// expects.
+func (b *binder) compileAs(e syntax.Expr, sc *scope, want expect) (*Expr, error) {
 	switch e := e.(type) {
 	case *syntax.Literal:
-		v, err := literal(e, false)
-		if err != nil {
-			return nil, err
+		return literal(e, false, want)
+	case *syntax.TypedLiteral:
+		return textLiteral(e.At, e.Text, typedLiterals[e.Type], want)
+	case *syntax.ArrayLit:
+		return b.compileArray(e, sc, want)
+	case *syntax.StructLit:
+		return b.compileStruct(e, sc, want)
+	case *syntax.MapLit:
+		return b.compileMap(e, sc, want)
+	case *syntax.Unary:
+		if l, ok := negativeNumber(e); ok {
+			// The literal is read with its sign, so that the smallest INT64
+			// can be written.
+			return literal(l, true, want)
 		}
-		return constant(v), nil
+		return b.compileUnary(e, sc)
+	case *syntax.Cast:
+		return b.compileCast(e, sc)
 	case *syntax.Param:
 		i := e.Index
 		return &Expr{
@@ -175,33 +187,20 @@ func (b *binder) compile(e syntax.Expr, sc *scope) (*Expr, error) {
 			return nil, err
 		}
 		return column(pos, sc.table.Columns[pos].Type), nil
-	case *syntax.Unary:
-		return b.compileUnary(e, sc)
 	case *syntax.Binary:
 		return b.compileBinary(e, sc)
 	case *syntax.Chain:
 		return b.compileChain(e, sc)
 	case *syntax.Fold:
 		return b.compileFold(e, sc)
-	case *syntax.TypedLiteral:
-		return nil, notBuilt("this server does not build the literals of the types other than INT64, STRING, and BOOL")
 	case *syntax.Call:
 		return nil, notBuilt("this server does not run functions")
 	case *syntax.IsNull, *syntax.Between, *syntax.In, *syntax.Like:
 		return nil, notBuilt("this server does not run IS NULL, BETWEEN, IN, and LIKE")
 	case *syntax.Case:
 		return nil, notBuilt("this server does not run CASE")
-	case *syntax.Cast:
-		// The type of a CAST follows the rules of the types, as the type of
-		// a column does.
-		if _, err := bindType(e.Type); err != nil {
-			return nil, err
-		}
-		return nil, notBuilt("this server does not run CAST")
 	case *syntax.Exists, *syntax.Subquery:
 		return nil, notBuilt("this server does not run subqueries")
-	case *syntax.ArrayLit:
-		return nil, notBuilt("this server does not build arrays")
 	}
 	return nil, notBuilt(fmt.Sprintf("this server does not run the expression %T", e))
 }
@@ -233,52 +232,8 @@ func column(pos int, t types.Type) *Expr {
 	}
 }
 
-// literal returns the value of the literal l. negative is true when the
-// literal follows a unary '-', so that the value is the negative of the
-// number that the literal writes.
-func literal(l *syntax.Literal, negative bool) (types.Value, error) {
-	if l.Kind == syntax.LiteralNull {
-		return types.Null(), nil
-	}
-	kind, ok := literalKinds[l.Kind]
-	if !ok {
-		return types.Value{}, notBuilt("this server builds only the literals of INT64, STRING, BOOL, and NULL")
-	}
-	// literalKinds has only these kinds.
-	//exhaustive:ignore
-	switch kind {
-	case types.Int64:
-		text := l.Text
-		if negative {
-			text = "-" + text
-		}
-		v, err := strconv.ParseInt(text, 10, 64)
-		if errors.Is(err, strconv.ErrRange) {
-			return types.Value{}, dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the integer literal at the offset %d is out of the range of INT64", l.At))
-		}
-		if err != nil {
-			return types.Value{}, fmt.Errorf("read the integer literal at the offset %d: %w", l.At, err)
-		}
-		return types.Int64Value(v), nil
-	case types.String:
-		return types.StringValue(l.Text), nil
-	case types.Bool:
-		return types.BoolValue(l.Text == "TRUE"), nil
-	}
-	return types.Value{}, fmt.Errorf("the literal at the offset %d has the kind %s, which has no value", l.At, kind)
-}
-
 // compileUnary checks the unary operator e.
 func (b *binder) compileUnary(e *syntax.Unary, sc *scope) (*Expr, error) {
-	if l, ok := e.X.(*syntax.Literal); ok && e.Op == syntax.OpNeg && l.Kind == syntax.LiteralInt {
-		// The literal is read with its sign, so that the smallest INT64
-		// can be written.
-		v, err := literal(l, true)
-		if err != nil {
-			return nil, err
-		}
-		return constant(v), nil
-	}
 	x, err := b.compile(e.X, sc)
 	if err != nil {
 		return nil, err
@@ -349,11 +304,7 @@ func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 	if !ok || test == nil {
 		return nil, notBuilt(notBuiltBinary)
 	}
-	l, err := b.compile(e.L, sc)
-	if err != nil {
-		return nil, err
-	}
-	rt, err := b.compile(e.R, sc)
+	l, rt, err := b.operands(e.L, e.R, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -382,6 +333,32 @@ func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 		Op:       e.Op,
 		Args:     []*Expr{l, rt},
 	}, nil
+}
+
+// operands checks the operands l and r of a comparison in the scope sc. The
+// operand of the lower rank is checked first, and the other expects its
+// type, unless both are literals that take their types from their place.
+func (b *binder) operands(l, r syntax.Expr, sc *scope) (*Expr, *Expr, error) {
+	if rank(r) < rank(l) {
+		y, x, err := b.ordered(r, l, sc)
+		return x, y, err
+	}
+	return b.ordered(l, r, sc)
+}
+
+// ordered checks first, and then second, which expects the type of first
+// unless first takes its type from its place.
+func (b *binder) ordered(first, second syntax.Expr, sc *scope) (*Expr, *Expr, error) {
+	x, err := b.compile(first, sc)
+	if err != nil {
+		return nil, nil, err
+	}
+	var want expect
+	if rank(first) != takesAll {
+		want = expect{t: x.typ, compare: true}
+	}
+	y, err := b.compileAs(second, sc, want)
+	return x, y, err
 }
 
 // foldStep is a step of a Fold after the check.
@@ -579,7 +556,7 @@ func (b *binder) condition(e syntax.Expr, sc *scope) (*Expr, error) {
 // assigned checks the expression e, whose value a statement writes to the
 // column col of a table. sc is the scope of the expression.
 func (b *binder) assigned(e syntax.Expr, col catalog.Column, sc *scope) (*Expr, error) {
-	x, err := b.compile(e, sc)
+	x, err := b.compileAs(e, sc, expect{t: col.Type})
 	if err != nil {
 		return nil, err
 	}

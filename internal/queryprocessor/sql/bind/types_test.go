@@ -134,8 +134,7 @@ func failureOf(t *testing.T, err error) failure {
 	return f
 }
 
-// The type of a CAST follows the rules of the types, before the server
-// refuses the CAST that it does not run.
+// The type of a CAST follows the rules of the types.
 func TestTheTypeOfACastFollowsTheRules(t *testing.T) {
 	var n int
 	cat := oneTable{t: items(t), reads: &n}
@@ -143,9 +142,9 @@ func TestTheTypeOfACastFollowsTheRules(t *testing.T) {
 	if got, want := failureOf(t, err), (failure{reasons.SqlSyntax, "26"}); got != want {
 		t.Errorf("a CAST to Array(Nullable(INT64)): %v (%+v), want %+v", err, got, want)
 	}
-	_, err = bindIn(t, "SELECT CAST(NULL AS Array(INT64))", cat, cat)
-	if got := failureOf(t, err); got != (failure{reason: reasons.Unimplemented}) {
-		t.Errorf("a CAST to Array(INT64): %v, want UNIMPLEMENTED", err)
+	s, err := bindIn(t, "SELECT CAST(NULL AS Array(INT64))", cat, cat)
+	if err != nil || s.(*Select).Columns[0].Type.String() != "Array(INT64)" {
+		t.Errorf("a CAST to Array(INT64): %v, want the type Array(INT64)", err)
 	}
 }
 

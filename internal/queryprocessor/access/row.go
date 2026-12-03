@@ -413,7 +413,10 @@ func timeValue(t types.Type, n int64) (types.Value, error) {
 		}
 		return types.Value{}, fmt.Errorf("the DATE value is outside the range of DATE")
 	case types.Interval:
-		return types.IntervalValue(timeval.IntervalFromMicros(n)), nil
+		if iv, ok := timeval.IntervalFromMicros(n); ok {
+			return types.IntervalValue(iv), nil
+		}
+		return types.Value{}, fmt.Errorf("the INTERVAL value is outside the range of INTERVAL")
 	}
 	return types.Value{}, fmt.Errorf("the type %s has no value of an integer", t)
 }

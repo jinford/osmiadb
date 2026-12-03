@@ -139,7 +139,13 @@ func Value(r *rand.Rand, t types.Type) types.Value {
 		d, _ := timeval.DateFromDays(n)
 		return types.DateValue(d)
 	case types.Interval:
-		return types.IntervalValue(timeval.IntervalFromMicros(int64(edgeOr(r, []uint64{1 << 63, 1<<63 - 1, 0, 1<<64 - 1}, r.Uint64()>>r.IntN(64)))))
+		const limit = timeval.MaxIntervalMicros
+		m := []int64{-limit, limit, 0, -1, 1}[r.IntN(5)]
+		if r.IntN(2) == 0 {
+			m = r.Int64N(2*limit+1) - limit
+		}
+		iv, _ := timeval.IntervalFromMicros(m)
+		return types.IntervalValue(iv)
 	case types.JSON:
 		text, err := jsonvalue.Parse(jsonDocs[r.IntN(len(jsonDocs))])
 		if err != nil {

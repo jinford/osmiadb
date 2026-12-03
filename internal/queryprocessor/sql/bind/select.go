@@ -93,7 +93,7 @@ func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []
 		}
 		switch {
 		case isNull(x.typ):
-			return nil, nil, notBuilt("this server does not return a column whose only value is NULL, because the column has no type")
+			return nil, nil, mismatch(item.Expr.Pos(), "the item of the SELECT is NULL alone, which has no type; write CAST(NULL AS <type>)")
 		case !x.typ.Complete():
 			return nil, nil, mismatch(item.Expr.Pos(), "the value of the parameter does not give its whole type: an empty Array or Map, or a Struct, whose fields have no names, takes its type from a column, and the item of the SELECT has none")
 		}
@@ -163,7 +163,7 @@ func (b *binder) count(e syntax.Expr, clause string) (*Expr, error) {
 	if e == nil {
 		return nil, nil
 	}
-	x, err := b.compile(e, &scope{})
+	x, err := b.compileAs(e, &scope{}, expect{t: types.Of(types.Int64)})
 	if err != nil {
 		return nil, err
 	}

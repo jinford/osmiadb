@@ -56,11 +56,12 @@ func FuzzParseDate(f *testing.F) {
 }
 
 // FuzzParseInterval checks that ParseInterval fails only with its reasons,
-// and that the text of each interval that it reads names the same interval.
+// that each interval that it reads is in the range of INTERVAL, and that
+// the text of each interval that it reads names the same interval.
 func FuzzParseInterval(f *testing.F) {
 	for _, s := range []string{
 		"30 minutes", "-1 day", "1 day 2 hours 30 seconds", "1.5 seconds", "-1 hour -30 minutes",
-		"0.0000000003125 days", "9223372036854775807 microseconds", "0.0000005 seconds", "",
+		"0.0000000003125 days", "3652500 days", "9223372036854775807 microseconds", "0.0000005 seconds", "",
 	} {
 		f.Add(s)
 	}
@@ -71,6 +72,9 @@ func FuzzParseInterval(f *testing.F) {
 				t.Fatalf("ParseInterval(%q) failed with %v, not INVALID_VALUE or VALUE_OUT_OF_RANGE", s, err)
 			}
 			return
+		}
+		if i.Micros() < -MaxIntervalMicros || i.Micros() > MaxIntervalMicros {
+			t.Fatalf("ParseInterval(%q) = %d, outside the range of INTERVAL", s, i.Micros())
 		}
 		text := i.Format()
 		if got, err := ParseInterval(text); err != nil || got != i {

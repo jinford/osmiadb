@@ -328,9 +328,14 @@ func (p *parser) primary() Expr {
 			return p.cast()
 		case "ARRAY":
 			return p.arrayLit()
+		case "MAP":
+			return p.mapLit()
 		}
 	case tIdent:
 		next := p.peekAt(1)
+		if isWord(t, "STRUCT") && next.kind == tLParen {
+			return p.structLit()
+		}
 		if k, ok := typedLiterals[upperASCII(t.text)]; ok && next.kind == tString {
 			p.advance()
 			p.advance()
@@ -440,6 +445,53 @@ func (p *parser) arrayLit() Expr {
 	p.leave()
 	p.expect(tRBracket)
 	return a
+}
+
+// structLit parses STRUCT(<expression> [AS <name>], ...). The fields have
+// names with AS, all of them or none.
+func (p *parser) structLit() Expr {
+	s := &StructLit{At: p.advance().pos}
+	p.expect(tLParen)
+	p.enter()
+	if p.peek().kind == tRParen {
+		fail(p.peek().pos, "a STRUCT(...) has at least one field")
+	}
+	for {
+		f := &StructField{X: p.expr()}
+		at := p.peek().pos
+		if p.acceptKeyword("AS") {
+			f.Name = p.ident("the name of a field")
+		}
+		if len(s.Fields) > 0 && (f.Name == nil) != (s.Fields[0].Name == nil) {
+			fail(at, "the fields of a STRUCT(...) have names with AS, all of them or none")
+		}
+		s.Fields = append(s.Fields, f)
+		if p.peek().kind != tComma {
+			break
+		}
+		p.advance()
+	}
+	p.leave()
+	p.expect(tRParen)
+	return s
+}
+
+// mapLit parses MAP[<key> => <value>, ...], which can be empty.
+func (p *parser) mapLit() Expr {
+	m := &MapLit{At: p.advance().pos}
+	p.expect(tLBracket)
+	p.enter()
+	for p.peek().kind != tRBracket {
+		if len(m.Keys) > 0 {
+			p.expect(tComma)
+		}
+		m.Keys = append(m.Keys, p.expr())
+		p.expect(tFatArrow)
+		m.Values = append(m.Values, p.expr())
+	}
+	p.leave()
+	p.expect(tRBracket)
+	return m
 }
 
 // typ parses a type.
