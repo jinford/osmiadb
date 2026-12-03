@@ -57,10 +57,19 @@ type QueryRunner interface {
 	// Run runs the subquery q for the row row of the query level of the
 	// expression that holds q, in the environment env of that level. It
 	// calls fn with each row of the result of q, which has one value for
-	// each column of q, until fn returns false. The query of q reads row
+	// each column of q, and with the size of the row in the working memory
+	// of the statement, until fn returns false. The query of q reads row
 	// and the rows of env.Outer as the rows of the levels that enclose it.
 	// Each call runs q again.
-	Run(q *Subquery, row []types.Value, env *Env, fn func(row []types.Value) (bool, error)) error
+	Run(q *Subquery, row []types.Value, env *Env, fn func(row []types.Value, size int) (bool, error)) error
+	// Keep returns the result of the subquery q that build gives, for a q
+	// that gives the same rows at each run. The first call for q in a run
+	// of the statement calls build, and each later call returns what that
+	// call returned. hold counts a row that the result holds, of size
+	// bytes, in the working memory of the statement until the statement
+	// ends. When build fails, Keep keeps nothing, the statement holds none
+	// of the rows that build held, and the next call calls build again.
+	Keep(q *Subquery, build func(hold func(size int) error) (any, error)) (any, error)
 }
 
 // IDs gives new UUIDs. Its methods are safe for concurrent use.
