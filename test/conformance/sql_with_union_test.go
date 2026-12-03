@@ -384,7 +384,8 @@ func TestAUnionOverTheWorkingMemoryLimitFails(t *testing.T) {
 // unnest(arr) in FROM gives one row for each element of the Array, in the
 // order of the elements. Its column has the name that AS gives, or else
 // unnest. Its Array can read the columns of the tables before it in FROM,
-// so a join gives each row with each element of its Array column. An empty
+// so a join, or a comma before unnest, gives each row with each element of
+// its Array column. An empty
 // Array gives no row, so a LEFT JOIN keeps the row with NULL.
 func TestUnnestGivesARowForEachElement(t *testing.T) {
 	parallel(t)
@@ -411,6 +412,12 @@ func TestUnnestGivesARowForEachElement(t *testing.T) {
 				{sql: "SELECT x FROM unnest(ARRAY[1, 2, 3]) AS x WHERE x > 1 ORDER BY x DESC", columns: cols("x", "INT64"), want: []*osmiav1.Row{values(i(3)), values(i(2))}, ordered: true},
 				{
 					sql:     "SELECT l.order_id, l.n, tag FROM lines AS l CROSS JOIN unnest(l.tags) AS tag ORDER BY l.order_id, l.n",
+					columns: cols("order_id", "INT64", "n", "INT64", "tag", "STRING"),
+					want:    []*osmiav1.Row{values(i(1), i(1), str("a")), values(i(2), i(1), str("b")), values(i(2), i(1), str("c"))},
+					ordered: true,
+				},
+				{
+					sql:     "SELECT l.order_id, l.n, tag FROM lines AS l, unnest(l.tags) AS tag ORDER BY l.order_id, l.n",
 					columns: cols("order_id", "INT64", "n", "INT64", "tag", "STRING"),
 					want:    []*osmiav1.Row{values(i(1), i(1), str("a")), values(i(2), i(1), str("b")), values(i(2), i(1), str("c"))},
 					ordered: true,
