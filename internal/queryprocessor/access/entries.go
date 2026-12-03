@@ -123,6 +123,7 @@ func uniqueEntries(def *catalog.Table, u catalog.Unique) (entrySet, error) {
 		key: func(kt keyspace.Tenant, values []keyspace.EntryValue, pk []keyspace.Value) ([]byte, error) {
 			return keyspace.UniqueEntryKey(uint64(def.ID), uint64(u.ID), kt, values, pk)
 		},
+		verify: uniqueCheck(def, u),
 	}
 	for _, id := range u.Columns {
 		col, err := entryColumnOf(def, id, false)
