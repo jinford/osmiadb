@@ -533,6 +533,52 @@ var steps = [][]step{
 		// not happen.
 		{name: "check that each scene of interactive transactions and of idempotency keys happened in the completion run", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
+	// Types. The tests send the values of every type through a server.
+	7: {
+		// CAST of each pair of types: a pair that has a rule converts as
+		// the rule says, and a pair without one is TYPE_MISMATCH.
+		{name: "check CAST for every pair of types", group: groupCheck, check: passed(conformancePackage,
+			"TestCastOfEveryPairOfTypes",
+			"TestCastOfAValueFollowsTheRuleOfItsPair",
+		)},
+		// The test vectors of each external standard, kept in testdata
+		// with their sources, go through CAST on a server.
+		{name: "check the types against the IANA Time Zone Database, RFC 3339, RFC 9562, RFC 8785, RFC 4648, and a public JSON test suite", group: groupCheck, check: passed(conformancePackage,
+			"TestCastFollowsTheTimeZoneDatabase",
+			"TestCastReadsTheTimestampsOfRFC3339",
+			"TestCastReadsTheUUIDsOfRFC9562",
+			"TestCastWritesFloat64InTheTextOfRFC8785",
+			"TestCastWritesBytesInJSONInTheBase64OfRFC4648",
+			"TestCastToJSONFollowsJSONTestSuite",
+		)},
+		// The values come from a generator: each scalar type with the edges
+		// of its range, and Array, Map, and Struct in each other, with NULL
+		// where the types allow it.
+		{name: "check with generated values that a value reads back from its text and from Protobuf, and that the comparisons agree with the order of a primary key", group: groupCheck, check: passed(conformancePackage,
+			"TestAValueOfEachTypeReadsBackFromItsText",
+			"TestAValueOfEachTypeComesBackFromItsParameter",
+			"TestTheComparisonsOfEachTypeAgreeWithTheOrderOfAPrimaryKey",
+		)},
+		// The load of the verification harness has a table with a column of
+		// each type, and a table with a primary key of each type that can be
+		// a key. The short run checks the replay of the committed entries of
+		// each run. The checkers of the types report a value in another
+		// form, a row out of the order of its ORDER BY, and a NULL where the
+		// type has none.
+		{name: "check the load of every type and the replay on a server, and that the checkers of the types report a violation", group: groupCheck, check: passed(harnessPackage,
+			"TestShortRun",
+			"TestTheChecksFindNoViolationInTheTypeScript",
+			"TestTheModelWritesAParameterAsTheRulesOfTheTypesSay",
+			"TestTheModelOrdersTheValuesAsTheRulesOfTheTypesSay",
+			"TestCheckTransactionsReportsARowOutOfTheOrderOfOrderBy",
+			"TestCheckTransactionsReportsAReadOfAValueInAnotherForm",
+			"TestCheckTransactionsReportsAnEntryThatWritesAnotherDecimal",
+			"TestCheckStateReportsANullInAFieldOfAStructThatDoesNotAllowNull",
+		)},
+		// The completion run sends the load of every type with the faults,
+		// and checks the replay of each run.
+		{name: "check that the completion run with the load of every type passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
+	},
 }
 
 // purgeCostLine starts the line of the output of TestCompletionRun with the
