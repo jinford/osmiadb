@@ -126,6 +126,18 @@ type Journal interface {
 type Adjudicator interface {
 	// NewObjectID returns an object ID that the instance never gave.
 	NewObjectID() (uint64, error)
+	// TakeNumber returns the next number of the counter of an
+	// AUTO_INCREMENT column at key, a number that the counter never gave,
+	// or 0 when the counter gave limit, its highest number. It reads a
+	// counter that it does not hold with read.
+	TakeNumber(key []byte, limit uint64, read commitrequest.ReadCounter) (uint64, error)
+	// RaiseCounter raises the counter at key to n, when the counter gave
+	// no number as high as n. It reads the counter as TakeNumber does.
+	RaiseCounter(key []byte, limit, n uint64, read commitrequest.ReadCounter) error
+	// SaveNumbers returns when a committed entry holds the counter of each
+	// save at the number of the save or above it, so that no later term
+	// gives the number again.
+	SaveNumbers(ctx context.Context, saves []commitrequest.Save) error
 	// Commit decides the request, and answers it. It returns an error when
 	// the request did not run.
 	Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error)
@@ -330,7 +342,7 @@ func (p *Processor) CatalogBytes() (int64, error) {
 
 // newTx returns the transaction of the request req that reads s.
 func (p *Processor) newTx(s *snapshot, req *account.Request) *txn.Tx {
-	return txn.New(s, p.adj, req)
+	return txn.New(s, leader{p}, req)
 }
 
 // newRequest returns the account of a request of a client with the tenant

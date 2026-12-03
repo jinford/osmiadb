@@ -41,14 +41,17 @@ const defectNoConflictCheck = "commit_without_conflict_check"
 // as logentry.ChangesCatalog tells: the State Machine decides the catalog
 // version of the entry with the same function. When t took an object ID, the
 // request has the mark of the counter of the object IDs, so that the counter
-// holds the highest ID at the commit.
+// holds the highest ID at the commit. The request has the mark of each
+// counter of an AUTO_INCREMENT column that t took a number from or raised,
+// so that the counter holds each number of t at the commit. The key of a
+// counter is no write of the request: no transaction reads it.
 //
 // When t writes the record of an idempotency key, the request has its mark,
 // and the key of the record is a write of the request. When t wrote nothing
 // else, the key of the record is the only read of the request, and t checks
 // no precondition, as a transaction that only reads commits nothing to check.
 func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
-	if t.writes.empty() && t.record != nil {
+	if t.writes.empty() && len(t.counterOrder) == 0 && t.record != nil {
 		req = commitrequest.Request{Snapshot: t.snapshot.LSN(), Reads: []commitrequest.Range{commitrequest.Point(t.record.Key)}, Catalog: t.snapshot.Catalog().Version()}
 		t.addRecord(&req)
 		return req, nil, nil
@@ -65,6 +68,7 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 	if t.gaveIDs {
 		req.Marks = []commitrequest.Mark{{Key: catalog.IDCounterKey(), Prefix: catalog.IDCounterPrefix(), Value: commitrequest.HighestObjectID}}
 	}
+	req.Marks = append(req.Marks, t.counterMarks()...)
 	t.addRecord(&req)
 	req.ChangesCatalog = slices.ContainsFunc(req.Mutations, logentry.ChangesCatalog) ||
 		slices.ContainsFunc(req.Marks, func(m commitrequest.Mark) bool { return logentry.ChangesCatalog(logentry.TablePut{Key: m.Key}) })

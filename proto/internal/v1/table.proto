@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package internal.v1;
+
+// The messages of this file are the values of the keys of the tables in the
+// Table / State layer that hold no row. The keys themselves are not
+// Protobuf: each begins with the tag of its kind, and the parts after the tag
+// keep the order of their values.
+
+// AutoIncrementCounter is the value of an auto_increment key: the counter of
+// one AUTO_INCREMENT column, of one tenant in a table with a tenant column.
+message AutoIncrementCounter {
+  // A number at least as high as each number that the counter gave, and as
+  // each number that a statement wrote to the column itself and that raised
+  // the counter. A new number of the counter is higher.
+  uint64 highest_number = 1;
+}

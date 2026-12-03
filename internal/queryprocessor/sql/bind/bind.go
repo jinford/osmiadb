@@ -180,6 +180,8 @@ type Insert struct {
 	// Defaults holds the DEFAULT of each column that the statement does not
 	// write, and Generated the expression of each generated column.
 	Defaults, Generated []ColumnExpr
+	// AutoIncrement holds the AUTO_INCREMENT columns of the table.
+	AutoIncrement []AutoColumn
 	Returning
 }
 

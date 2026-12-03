@@ -4,13 +4,15 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // Env is what the expressions of one run of a query read besides the row:
 // the values of the parameters, the transaction time, the source of the
 // UUIDs, the account in which they count their work, the rows of the query
-// levels that enclose the query, and what runs its subqueries. The executor
+// levels that enclose the query, what runs its subqueries, and the rows that
+// the transaction added. The executor
 // builds one Env for each run of a statement, and passes it to every
 // evaluation of the run, with the row of each. A run of a subquery has its
 // own Env, which differs in Outer and Queries alone.
@@ -38,6 +40,17 @@ type Env struct {
 	Outer *Frame
 	// Queries runs the subqueries of the statement.
 	Queries QueryRunner
+	// Inserts gives the rows that the transaction added, which
+	// last_insert_value() reads.
+	Inserts Inserts
+}
+
+// Inserts gives the rows that a transaction added to the tables.
+type Inserts interface {
+	// LastInserted returns the last row that the transaction added to the
+	// table id, with the definition of the table that the row has, and
+	// false when it added no row to the table.
+	LastInserted(id catalog.ObjectID) (*catalog.Table, []types.Value, bool)
 }
 
 // Frame is the row of a query level, as the queries inside the level read

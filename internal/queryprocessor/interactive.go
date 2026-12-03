@@ -96,7 +96,7 @@ func (p *Processor) Transaction(ctx context.Context, b Begin, run func(*Interact
 		p.end(kindInteractive)
 		return err
 	}
-	it := &Interactive{p: p, tx: p.newTx(s, newRequest(ctx, b.Tenant)), key: key}
+	it := &Interactive{p: p, ctx: ctx, tx: p.newTx(s, newRequest(ctx, b.Tenant)), key: key}
 	if key != nil {
 		if done, err := it.recorded(); done || err != nil {
 			return err
@@ -122,6 +122,8 @@ func (p *Processor) Transaction(ctx context.Context, b Begin, run func(*Interact
 // safe for concurrent use.
 type Interactive struct {
 	p *Processor
+	// ctx is the context of the request.
+	ctx context.Context
 
 	// mu guards the fields below. A statement and the commit hold it while
 	// they run, so the transaction does not end under them.
@@ -147,6 +149,11 @@ var errEnded = errors.New("the interactive transaction ended")
 // aborts, and Execute returns the error, with no index of the statement.
 // After the transaction ended, Execute runs nothing, and returns the reason
 // of the end.
+//
+// The result can show the numbers that the statement took from the counters
+// of the AUTO_INCREMENT columns, before the commit. So Execute first saves
+// them in a committed entry: no later term gives them again, even when the
+// transaction does not commit.
 func (it *Interactive) Execute(s Step) (exec.Result, error) {
 	it.mu.Lock()
 	defer it.mu.Unlock()
@@ -159,6 +166,9 @@ func (it *Interactive) Execute(s Step) (exec.Result, error) {
 	parsed, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, it.tx.Tenant())
 	if err == nil {
 		res, err = execute(it.tx, i, parsed, s, it.p.lead)
+	}
+	if saves := it.tx.Unsaved(); err == nil && len(saves) > 0 {
+		err = it.p.adj.SaveNumbers(it.ctx, saves)
 	}
 	if err != nil {
 		it.end(err)
