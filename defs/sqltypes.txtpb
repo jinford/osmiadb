@@ -1,0 +1,182 @@
+# proto-file: osmia/defs/v1/sqltypes.proto
+# proto-message: osmia.defs.v1.SqlTypeList
+
+types {
+  name: "BOOL"
+  forms: "BOOL"
+  description: "A truth value (`TRUE` / `FALSE`)"
+  equality: true
+  order: true
+  order_note: "`FALSE < TRUE`"
+  key: true
+  index: true
+  nullable: true
+  literals: "TRUE"
+  value_field: "bool_value"
+}
+types {
+  name: "INT64"
+  forms: "INT64"
+  description: "A signed 64-bit integer (`-2⁶³` to `2⁶³ - 1`)"
+  equality: true
+  order: true
+  key: true
+  index: true
+  nullable: true
+  literals: "42"
+  literals: "-1"
+  value_field: "int64_value"
+}
+types {
+  name: "UINT64"
+  forms: "UINT64"
+  description: "An unsigned 64-bit integer (`0` to `2⁶⁴ - 1`)"
+  equality: true
+  order: true
+  key: true
+  index: true
+  nullable: true
+  literals: "CAST(42 AS UINT64)"
+  value_field: "uint64_value"
+}
+types {
+  name: "DECIMAL"
+  forms: "DECIMAL(p, s)"
+  description: "A fixed-point decimal number (`0 <= s <= p`)"
+  equality: true
+  order: true
+  key: true
+  index: true
+  nullable: true
+  literals: "12.34"
+  value_field: "decimal_value"
+}
+types {
+  name: "FLOAT64"
+  forms: "FLOAT64"
+  description: "An IEEE 754 double-precision floating-point number (no `NaN` and no `±Infinity`)"
+  equality: true
+  order: true
+  key: true
+  index: true
+  nullable: true
+  literals: "1.5e2"
+  value_field: "float64_value"
+}
+types {
+  name: "STRING"
+  forms: "STRING"
+  description: "A valid UTF-8 string"
+  equality: true
+  order: true
+  order_note: "byte order"
+  key: true
+  index: true
+  nullable: true
+  literals: "'hello'"
+  value_field: "string_value"
+}
+types {
+  name: "BYTES"
+  forms: "BYTES"
+  description: "Any sequence of bytes"
+  equality: true
+  order: true
+  order_note: "byte order"
+  key: true
+  index: true
+  nullable: true
+  literals: "X'deadbeef'"
+  value_field: "bytes_value"
+}
+types {
+  name: "UUID"
+  forms: "UUID"
+  description: "A 128-bit identifier of RFC 9562"
+  equality: true
+  order: true
+  order_note: "order of 128-bit unsigned integers"
+  key: true
+  index: true
+  nullable: true
+  literals: "UUID '0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091'"
+  value_field: "uuid_value"
+  value_note: "the standard form in lowercase"
+}
+types {
+  name: "TIMESTAMP"
+  forms: "TIMESTAMP"
+  forms: "TIMESTAMP('<tz>')"
+  description: "An instant (`0001-01-01T00:00:00Z` to `9999-12-31T23:59:59.999999Z`, in microseconds)"
+  equality: true
+  order: true
+  key: true
+  index: true
+  nullable: true
+  literals: "TIMESTAMP '2026-01-15T09:00:00+09:00'"
+  value_field: "timestamp_value"
+}
+types {
+  name: "DATE"
+  forms: "DATE"
+  description: "A date of the calendar (`0001-01-01` to `9999-12-31`)"
+  equality: true
+  order: true
+  key: true
+  index: true
+  nullable: true
+  literals: "DATE '2026-01-15'"
+  value_field: "date_value"
+}
+types {
+  name: "INTERVAL"
+  forms: "INTERVAL"
+  description: "A period of a fixed length (in microseconds, ±315,576,000,000 seconds, also negative)"
+  equality: true
+  order: true
+  key: true
+  index: true
+  nullable: true
+  literals: "INTERVAL '30 minutes'"
+  value_field: "interval_value"
+}
+types {
+  name: "JSON"
+  forms: "JSON"
+  description: "A valid JSON document"
+  equality: true
+  equality_note: "by the content"
+  nullable: true
+  literals: "JSON '{\"a\":1}'"
+  value_field: "json_value"
+}
+types {
+  name: "Array"
+  forms: "Array(T)"
+  description: "A sequence of values of one type (`T` is not `Array`, `JSON`, or `Nullable`)"
+  equality: true
+  index: true
+  index_note: "multi-valued"
+  literals: "ARRAY['a', 'b']"
+  value_field: "array_value"
+  value_note: "`repeated Value`"
+}
+types {
+  name: "Struct"
+  forms: "Struct(<name> T, ...)"
+  description: "A group of named fields"
+  equality: true
+  nullable: true
+  literals: "STRUCT(1 AS id, 'x' AS name)"
+  value_field: "struct_value"
+  value_note: "`repeated Value`, in the order of the fields"
+}
+types {
+  name: "Map"
+  forms: "Map(K, V)"
+  description: "A mapping from keys to values, in the order of the keys"
+  equality: true
+  literals: "MAP['color' => 'red']"
+  value_field: "map_value"
+  value_note: "`repeated MapEntry`. A `MapEntry` has the `Value`s `key` and `value`"
+}

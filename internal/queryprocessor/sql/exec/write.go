@@ -13,31 +13,93 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
-// insert runs the plan p of an INSERT. Each row is written before the next
-// is evaluated, and reads its primary key through Get, so the transaction
-// reads that the key does not exist. The count is the number of the rows.
+// insert runs the plan p of an INSERT. The count is the number of the rows.
+//
+// An INSERT ... VALUES writes each row before it evaluates the next, and
+// reads its primary key through Get, so the transaction reads that the key
+// does not exist.
+//
+// An INSERT ... SELECT runs its query to the end before it writes a row,
+// so the query reads the rows as of the start of the statement, and never
+// a row of the statement itself. It holds each row until it writes them,
+// and counts it in its working memory. It then writes the rows, and reads
+// the primary key of each, as an INSERT ... VALUES does.
 func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 	t := p.Table.Table
 	r.tx.UseTable(t.Def.ID)
-	for i, values := range p.Rows {
-		row := make([]types.Value, len(t.Def.Columns))
-		for j, x := range values {
-			v, err := x.Eval(nil, env)
+	var written []access.Row
+	if p.Source == nil {
+		for i, exprs := range p.Rows {
+			values := make([]types.Value, len(exprs))
+			for j, x := range exprs {
+				v, err := x.Eval(nil, env)
+				if err != nil {
+					return Result{}, err
+				}
+				values[j] = v
+			}
+			next, err := r.insertRow(p, values, env)
 			if err != nil {
 				return Result{}, err
 			}
-			row[p.Targets[j]] = v
+			if err := access.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
+				return Result{}, err
+			}
+			if p.Items != nil {
+				if err := r.acct.Hold(next.Size()); err != nil {
+					return Result{}, err
+				}
+				written = append(written, next)
+			}
 		}
-		next, err := access.Encode(t, row)
+	} else {
+		var changes []access.Change
+		err := r.rows(p.Source, env, nil, func(values []types.Value, _ int) (bool, error) {
+			next, err := r.insertRow(p, values, env)
+			if err != nil {
+				return false, err
+			}
+			if err := r.acct.Hold(next.Size()); err != nil {
+				return false, err
+			}
+			changes = append(changes, access.Change{New: &next, N: len(changes)})
+			written = append(written, next)
+			return true, nil
+		})
 		if err != nil {
 			return Result{}, err
 		}
-		if err := access.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
+		if err := access.Apply(r.tx, r.acct, &t, "the rows of the SELECT", changes...); err != nil {
 			return Result{}, err
 		}
 	}
-	access.Wrote(r.tx, t)
-	return Result{Count: uint64(len(p.Rows)), HasCount: true}, nil
+	n := len(p.Rows)
+	if p.Source != nil {
+		n = len(written)
+	}
+	if n > 0 {
+		access.Wrote(r.tx, t)
+	}
+	return r.returned(p.Returning, uint64(n), written, env)
+}
+
+// insertRow returns the row that an INSERT writes for the values of its
+// targets, values, with the tenant ID of the transaction when the INSERT
+// fills the tenant column. The other columns are NULL.
+func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (access.Row, error) {
+	t := p.Table.Table
+	row := make([]types.Value, len(t.Def.Columns))
+	for j, v := range values {
+		row[p.Targets[j]] = v
+	}
+	if p.Tenant != nil {
+		v, err := p.Tenant.Eval(nil, env)
+		if err != nil {
+			return access.Row{}, err
+		}
+		row[p.Targets[len(p.Targets)-1]] = v
+	}
+	return access.Encode(t, row)
 }
 
 // update runs the plan p of an UPDATE. It reads the range of the scan
@@ -81,7 +143,11 @@ func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 	if len(changes) > 0 {
 		access.Wrote(r.tx, t)
 	}
-	return Result{Count: uint64(len(changes)), HasCount: true}, nil
+	written := make([]access.Row, len(changes))
+	for i, c := range changes {
+		written[i] = *c.New
+	}
+	return r.returned(p.Returning, uint64(len(changes)), written, env)
 }
 
 // delete runs the plan p of a DELETE. It reads the range of the scan through
@@ -107,7 +173,40 @@ func (r *run) delete(p *plan.Delete, env *bind.Env) (Result, error) {
 	if len(removed) > 0 {
 		access.Wrote(r.tx, t)
 	}
-	return Result{Count: uint64(len(removed)), HasCount: true}, nil
+	written := make([]access.Row, len(removed))
+	for i, c := range removed {
+		written[i] = *c.Old
+	}
+	return r.returned(p.Returning, uint64(len(removed)), written, env)
+}
+
+// returned returns the result of a statement that wrote the rows rows, with
+// the count n. With RETURNING, ret, the result has a row for each row of
+// rows, in their order: the values of the items of ret for the row. The
+// statement evaluates them after it wrote every row, and holds each row of
+// the result in its working memory, as the rows of a SELECT.
+func (r *run) returned(ret bind.Returning, n uint64, rows []access.Row, env *bind.Env) (Result, error) {
+	if ret.Items == nil {
+		return Result{Count: n, HasCount: true}, nil
+	}
+	res := collected{acct: r.acct, columns: ret.Columns, rows: [][]types.Value{}}
+	for _, row := range rows {
+		values := make([]types.Value, len(ret.Items))
+		for j, x := range ret.Items {
+			v, err := x.Eval(row.Values, env)
+			if err != nil {
+				return Result{}, err
+			}
+			values[j] = v
+		}
+		if err := res.Row(values); err != nil {
+			return Result{}, err
+		}
+		if err := r.acct.Pass(0); err != nil {
+			return Result{}, err
+		}
+	}
+	return Result{Count: n, HasCount: true, Columns: res.columns, Rows: res.rows}, nil
 }
 
 // truncateTable runs the plan p of a TRUNCATE TABLE. It removes the rows of

@@ -1,8 +1,6 @@
 package conformance
 
 import (
-	"strconv"
-	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -18,17 +16,6 @@ const (
 	createVals = "CREATE TABLE vals (id INT64, d DECIMAL(10, 2), j JSON, n Nullable(INT64), PRIMARY KEY (id))"
 	insertVals = `INSERT INTO vals VALUES (1, 1.50, JSON '{"a":1}', NULL), (2, 2.00, JSON '{"a":1.0}', 7), (3, 1.50, JSON '[1]', NULL)`
 )
-
-// offsetOf returns the offset of the first mark in sql, as the metadata
-// sqlOffset gives it.
-func offsetOf(t *testing.T, sql, mark string) string {
-	t.Helper()
-	i := strings.Index(sql, mark)
-	if i < 0 {
-		t.Fatalf("%q has no %q", sql, mark)
-	}
-	return strconv.Itoa(i)
-}
 
 // A query of WITH is a named query, which FROM reads as a table: by its
 // name, or by the name that AS gives. A query of WITH reads the queries of
@@ -143,7 +130,7 @@ func TestAWithThatIsNoStatementFails(t *testing.T) {
 				sql  string
 				want failure
 			}{
-				{recursive, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": offsetOf(t, recursive, "r AS")}}},
+				{recursive, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: offsetOf(t, recursive, "r AS")}},
 				{"WITH a AS (SELECT 1 AS n), a AS (SELECT 2 AS n) SELECT n FROM a", failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}},
 				{"WITH a AS (SELECT n FROM a) SELECT n FROM a", missing("table", "public.a")},
 				{"WITH a AS (SELECT n FROM b), b AS (SELECT 1 AS n) SELECT n FROM a", missing("table", "public.b")},
@@ -284,6 +271,11 @@ func TestUnionJoinsTheRowsOfItsSelects(t *testing.T) {
 			} {
 				cl.checkBoth(t, q.sql, q.params, q.columns, q.want, q.ordered)
 			}
+			// INSERT ... SELECT writes the rows of a UNION, and a literal of
+			// each SELECT takes the type of its column of the table.
+			cl.batch(t, sqlStep("INSERT INTO vals SELECT id + 10, d, j, n FROM vals WHERE id = 1 UNION ALL SELECT 20, 3, JSON '1', 4"))
+			cl.checkBoth(t, "SELECT id, d, n FROM vals WHERE id >= 10", nil, cols("id", "INT64", "d", "DECIMAL(10, 2)", "n", "Nullable(INT64)"),
+				[]*osmiav1.Row{values(i(11), dec("1.50"), null), values(i(20), dec("3.00"), i(4))}, false)
 			// LIMIT without ORDER BY stops the UNION after its rows.
 			if r := cl.batch(t, sqlStep("SELECT id FROM orders UNION SELECT order_id FROM lines LIMIT 2"))[0]; r.GetCount() != 2 {
 				t.Errorf("the UNION with LIMIT 2 has the count %d, want 2", r.GetCount())
@@ -309,7 +301,7 @@ func TestAUnionThatIsNoStatementFails(t *testing.T) {
 			joinTables(t, cl)
 			cl.batch(t, sqlStep(createVals), sqlStep(insertVals))
 			mismatch := func(sql, mark string) failure {
-				return failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": offsetOf(t, sql, mark)}}
+				return failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: offsetOf(t, sql, mark)}
 			}
 			const (
 				intString  = "SELECT id FROM orders UNION SELECT sku FROM skus"
@@ -447,7 +439,7 @@ func TestAnUnnestThatIsNoStatementFails(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			joinTables(t, cl)
 			at := func(reason, sql, mark string) failure {
-				return failure{code: connect.CodeInvalidArgument, reason: reason, metadata: map[string]string{"sqlOffset": offsetOf(t, sql, mark)}}
+				return failure{code: connect.CodeInvalidArgument, reason: reason, metadata: offsetOf(t, sql, mark)}
 			}
 			const (
 				notArray = "SELECT x FROM unnest(1) AS x"
