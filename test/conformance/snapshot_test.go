@@ -66,6 +66,7 @@ func TestABatchThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpired(t *testing.T)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it holds a batch at a point of the path of a batch, and counts the metrics of BATCH_TX"),
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -99,6 +100,7 @@ func TestTheMetricOfTheOldestSnapshotShowsItsAge(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			const name = "osmia_snapshot_oldest_age_seconds"
 			s, control := startControlledIn(t, c.configuration)
@@ -139,6 +141,7 @@ func TestTheMetricOfTheCatalogVersionsCountsTheKeptVersions(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			const name = "osmia_catalog_versions"
 			s, control := startControlledIn(t, c.configuration)
@@ -324,6 +327,7 @@ func TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows(t
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it checks Query, and its transactions only write the rows that the Query reads"),
 		run: func(t *testing.T, c combination) {
 			largeMessages.Lock()
 			defer largeMessages.Unlock()

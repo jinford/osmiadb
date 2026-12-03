@@ -180,6 +180,7 @@ func TestStopWaitLetsABatchInProgressCommitAndRefusesNewRequests(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s, control := startStopTest(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -235,6 +236,7 @@ func TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s, control := startStopTest(t, c.configuration)
 			control(`{"op":"fault","kind":"clock","name":"stop_wait","on":true}`)
@@ -248,7 +250,7 @@ func TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit(t *testing.T) {
 				err error
 			)
 			calls := testworkers.Start(1, func(int) error {
-				res, err = cl.db.ExecuteTx(t.Context(), sqlBatch("INSERT INTO t VALUES (1)"))
+				res, err = cl.send(t.Context(), sqlBatch("INSERT INTO t VALUES (1)"))
 				return nil
 			})
 			// The only sync after the fault is the sync of the entry of the

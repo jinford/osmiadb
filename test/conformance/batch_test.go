@@ -31,14 +31,6 @@ func nullValue() *osmiav1.Value {
 	return &osmiav1.Value{Kind: &osmiav1.Value_Null{Null: structpb.NullValue_NULL_VALUE}}
 }
 
-// executeTxResponse calls ExecuteTx with req, and returns the outcome and the
-// response. The response is nil when the call failed.
-func (c *client) executeTxResponse(t *testing.T, req *osmiav1.ExecuteTxRequest) (outcome, *osmiav1.ExecuteTxResponse) {
-	t.Helper()
-	res, err := c.db.ExecuteTx(t.Context(), req)
-	return record(t, "ExecuteTx", res, err), res
-}
-
 // The table of the batch tests, and the rows that the tests insert.
 const createAccounts = "CREATE TABLE accounts (id INT64, owner STRING, active Nullable(BOOL), PRIMARY KEY (id))"
 
@@ -114,6 +106,7 @@ func TestBatchesAndQueriesReadTheCommittedRows(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -161,6 +154,7 @@ func TestAQueryOfAnEmptyTableReturnsTheColumns(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it checks Query, and its transactions only write the rows that the Query reads"),
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
@@ -184,6 +178,7 @@ func TestAnEmptyBatchAndAWrongNumberOfValuesAreInvalidRequests(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("a batch with no statement is invalid, and an interactive transaction with no statement commits"),
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)

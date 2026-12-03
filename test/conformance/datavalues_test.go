@@ -33,7 +33,7 @@ func callError(t *testing.T, cl *client, method string, step *osmiav1.SqlStep) w
 	switch method {
 	case "ExecuteTx":
 		var res *osmiav1.ExecuteTxResponse
-		res, err = cl.db.ExecuteTx(t.Context(), &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{step}})
+		res, err = cl.send(t.Context(), &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{step}})
 		record(t, method, res, err)
 	case "Query":
 		err = queryError(t, cl, &osmiav1.QueryRequest{Sql: step.GetSql(), Params: step.GetParams()})
@@ -90,6 +90,7 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			// At the level debug, the server writes a line for each request.
 			// The rule covers every level.
@@ -196,6 +197,7 @@ func TestALongNameIsCutInTheError(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)

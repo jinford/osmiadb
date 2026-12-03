@@ -36,6 +36,7 @@ func TestAQueryRequestOverTheSizeLimitFails(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it checks Query, and its transactions only write the rows that the Query reads"),
 		run: func(t *testing.T, c combination) {
 			largeMessages.Lock()
 			defer largeMessages.Unlock()

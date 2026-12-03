@@ -83,6 +83,7 @@ func TestTheHistoryOfTheCommittedWritesHasALimit(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    []entryPoint{entryGRPC},
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it holds a batch at a point of the path of a batch, and the server runs that batch again after a conflict"),
 		run: func(t *testing.T, c combination) {
 			tab := stringKeyTable(t, 0)
 			for over := range 2 {

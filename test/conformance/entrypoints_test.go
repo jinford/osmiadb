@@ -21,6 +21,7 @@ func TestSameFailureOnEveryEntryPoint(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
+		sends:       batchOnly("a batch with no statement is invalid, and an interactive transaction with no statement commits"),
 		run: func(t *testing.T, c combination) {
 			s := startServer(t)
 			cl := newClient(t, s, c.entryPoint)
@@ -42,7 +43,7 @@ func TestSameFailureOnEveryEntryPoint(t *testing.T) {
 	})
 }
 
-func TestRunnerMatrixComparesEntryPoints(t *testing.T) {
+func TestRunnerMatrixComparesEntryPointsAndSendModes(t *testing.T) {
 	parallel(t)
 	const method = "Method"
 	info := map[string]string{"objectType": "table"}
@@ -124,6 +125,22 @@ func TestRunnerMatrixComparesEntryPoints(t *testing.T) {
 				},
 			})
 		})
+		t.Run("same in each send mode", func(t *testing.T) {
+			runScenario(t, scenario{
+				entryPoints: entryPoints,
+				sends:       eachSendMode,
+				run:         func(t *testing.T, c combination) { feed(t, cases["same failure"](c)) },
+			})
+		})
+		t.Run("different send modes", func(t *testing.T) {
+			runScenario(t, scenario{
+				entryPoints: []entryPoint{entryGRPC},
+				sends:       eachSendMode,
+				run: func(t *testing.T, c combination) {
+					feed(t, outcome{method: method, response: string(c.sendMode)})
+				},
+			})
+		})
 		t.Run("one entry point", func(t *testing.T) {
 			runScenario(t, scenario{
 				entryPoints: []entryPoint{entryGRPC},
@@ -159,6 +176,8 @@ func TestRunnerMatrixComparesEntryPoints(t *testing.T) {
 		"different but skipped":     "PASS",
 		"different configurations":  "PASS",
 		"one entry point":           "PASS",
+		"same in each send mode":    "PASS",
+		"different send modes":      "FAIL",
 	} {
 		// The names of subtests have "_" in place of a space.
 		want[name+"/"+strings.ReplaceAll(c, " ", "_")] = result
