@@ -201,9 +201,10 @@ func mustKey(t testing.TB, tbl Table, pk ...types.Value) []byte {
 	return key
 }
 
-// A range on a DECIMAL column holds every key of a value in it, also when
-// its bounds have more digits after the point than the column, or more
-// digits before it, and is empty when no value of the column can be in it.
+// A range on a DECIMAL column holds the keys of the values in it and no
+// other key, also when its bounds have more digits after the point than the
+// column, or more digits before it, and is empty when no value of the
+// column can be in it.
 func TestARangeOnADecimalHoldsTheKeysOfItsValues(t *testing.T) {
 	tbl := tableOf(t, 5, []types.Type{decimalOf(4, 2)}, 0)
 	var keys [][]byte
@@ -223,25 +224,25 @@ func TestARangeOnADecimalHoldsTheKeysOfItsValues(t *testing.T) {
 		}
 		bv := decOf(t, b)
 		for _, op := range []string{">", ">=", "<", "<=", "="} {
-			var r Range
+			var c Column
 			switch op {
 			case ">", ">=":
-				r.Lower = []Bound{{Value: bv, Inclusive: op == ">="}}
+				c.Lower = []Bound{{Value: bv, Inclusive: op == ">="}}
 			case "<", "<=":
-				r.Upper = []Bound{{Value: bv, Inclusive: op == "<="}}
+				c.Upper = []Bound{{Value: bv, Inclusive: op == "<="}}
 			default:
-				r.Equal = []types.Value{bv}
+				c.Equal = [][]types.Value{{bv}}
 			}
-			start, end, empty, err := r.span(tbl)
+			spans, err := Range{[]Column{c}}.spans(tbl, statementAccount(t))
 			if err != nil {
-				t.Fatalf("c1 %s %s: span: %v", op, b, err)
+				t.Fatalf("c1 %s %s: spans: %v", op, b, err)
 			}
 			for i, k := range keys {
-				c := vals[i].Compare(bv.AsDecimal())
-				holds := map[string]bool{">": c > 0, ">=": c >= 0, "<": c < 0, "<=": c <= 0, "=": c == 0}[op]
-				in := !empty && bytes.Compare(k, start) >= 0 && (end == nil || bytes.Compare(k, end) < 0)
-				if holds && !in {
-					t.Errorf("c1 %s %s: the range [%x, %x), empty %v, does not hold the key of a value in it", op, b, start, end, empty)
+				cmp := vals[i].Compare(bv.AsDecimal())
+				holds := map[string]bool{">": cmp > 0, ">=": cmp >= 0, "<": cmp < 0, "<=": cmp <= 0, "=": cmp == 0}[op]
+				in := slices.ContainsFunc(spans, func(s keyspace.Span) bool { return s.Contains(k) })
+				if holds != in {
+					t.Errorf("c1 %s %s: the ranges %x hold the key of %s: %v, want %v", op, b, spans, vals[i].Format(2), in, holds)
 				}
 			}
 		}

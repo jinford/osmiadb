@@ -144,16 +144,16 @@ func TestTheEndsOfTheRangeOfAJoinedTableReadTheRowOfTheItemsBeforeIt(t *testing.
 		t.Fatalf("the plan has %d scans, want 3", len(scans))
 	}
 	r := scans[2].Range
-	if len(r.Equal) != 1 || len(r.Lower) != 1 || len(r.Upper) != 0 || !r.Lower[0].Inclusive {
+	if len(r.Columns) != 2 || len(r.Columns[0].Equal) != 1 || len(r.Columns[0].Equal[0]) != 1 || len(r.Columns[1].Lower) != 1 || len(r.Columns[1].Upper) != 0 || !r.Columns[1].Lower[0].Inclusive {
 		t.Fatalf("the range of t is %+v, want one value of the key and one lower end", r)
 	}
 	i := types.Int64Value
 	left := []types.Value{i(1), i(30), i(2), i(4)}
 	env := &bind.Env{Params: []types.Value{types.StringValue("m")}, Work: unlimited{}}
-	if v, err := r.Equal[0].Eval(left, env); err != nil || v.AsInt64() != 34 {
+	if v, err := r.Columns[0].Equal[0][0].Eval(left, env); err != nil || v.AsInt64() != 34 {
 		t.Errorf("the value of the key for the row of u and v = %v, %v; want 34", v, err)
 	}
-	if v, err := r.Lower[0].Value.Eval(left, env); err != nil || v.AsString() != "m" {
+	if v, err := r.Columns[1].Lower[0].Value.Eval(left, env); err != nil || v.AsString() != "m" {
 		t.Errorf("the lower end = %v, %v; want the value of the parameter", v, err)
 	}
 }

@@ -458,7 +458,6 @@ func TestTheStepOfAClauseThatThisServerDoesNotRunFails(t *testing.T) {
 		"SELECT id FROM t WHERE id IN (SELECT ref FROM u)",
 		"SELECT id FROM t WHERE id NOT IN (SELECT ref FROM u)",
 		"SELECT id FROM t ORDER BY 1",
-		"EXPLAIN SELECT id FROM t",
 		"INSERT INTO t SELECT id, name FROM t",
 		"INSERT INTO t VALUES (1, 'a') RETURNING id",
 		"UPDATE t SET name = 'b' RETURNING id",

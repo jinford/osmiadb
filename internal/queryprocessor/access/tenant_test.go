@@ -216,15 +216,15 @@ func TestAScanReadsTheRowsOfTheTenantOfTheTransaction(t *testing.T) {
 	}
 	read := func(tbl Table, r Range) [][]types.Value {
 		var got [][]types.Value
-		if err := Scan(m, tbl, r, func(row Row, _ int) error {
+		if err := Scan(m, statementAccount(t), tbl, r, func(row Row, _ int) (bool, error) {
 			got = append(got, row.Values)
-			return nil
+			return true, nil
 		}); err != nil {
 			t.Fatalf("Scan: %v", err)
 		}
 		return got
 	}
-	one := Range{Equal: []types.Value{types.Int64Value(1)}}
+	one := Range{[]Column{{Equal: [][]types.Value{{types.Int64Value(1)}}}}}
 	a := tenantID(t, "a")
 	for _, c := range []struct {
 		name string

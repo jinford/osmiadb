@@ -521,7 +521,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 	}{
 		{"INSERT", "INSERT INTO t VALUES (2, 'a', NULL)", reasons.InvalidRequest},
 		{"CREATE TABLE", "CREATE TABLE u (id INT64, PRIMARY KEY (id))", reasons.InvalidRequest},
-		{"EXPLAIN", "EXPLAIN SELECT * FROM t", reasons.Unimplemented},
+		{"EXPLAIN of CREATE TABLE", "EXPLAIN CREATE TABLE u (id INT64, PRIMARY KEY (id))", reasons.InvalidRequest},
 	} {
 		t.Run("Query of "+c.name, func(t *testing.T) {
 			err := l.Query(t.Context(), tenant.ID{}, c.sql, nil, &queryRows{})
