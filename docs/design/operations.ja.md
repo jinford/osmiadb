@@ -226,6 +226,29 @@
 | `osmia_storage_files` | gauge | `kind` | The number of the files of the state of the storage engine. `kind` is `data` or `value` | all |
 <!-- defgen end: defs/metrics.txtpb -->
 
+#### マルチシャード・列指向ストレージ向けの追加指標
+
+Tenant-Sharded Multi-Raft と Columnar Store の実装 Milestone で、`defs/metrics.txtpb` に次の指標を追加する。
+
+| 指標 | 種類 | ラベル | 内容 | 返すノード |
+| --- | --- | --- | --- | --- |
+| `osmia_shards_total` | gauge | `role` | このノードが保持するシャードの数（`leader`、`follower`、`learner`） | all |
+| `osmia_shard_epoch` | gauge | `shard_id` | シャードの現在の `ShardMap` `epoch` | all |
+| `osmia_shard_split_in_progress` | gauge | — | 進行中のシャード分割の数 | meta leader |
+| `osmia_catalog_version` | gauge | `role` | カタログの版（`meta` または `local`） | all |
+| `osmia_catalog_sync_lag_versions` | gauge | `shard_id` | Meta Raft からのローカルカタログ同期の遅れ（版数） | all |
+| `osmia_commitlog_fsync_duration_seconds` | histogram | — | ノード共有 CommitLog の 1 回の `fsync` にかかった時間 | all |
+| `osmia_commitlog_group_size` | histogram | — | 1 回の `fsync` に束ねたシャード・エントリの数 | all |
+| `osmia_columnar_write_buffer_bytes` | gauge | — | Columnar Store の MemPart が占めるメモリ | all |
+| `osmia_columnar_write_stall_seconds_total` | counter | — | Columnar Store のフラッシュまたは併合待ちで書き込みが止まった時間 | all |
+| `osmia_columnar_parts` | gauge | — | 有効な `.cpart` ファイルの総数 | all |
+| `osmia_columnar_max_parts_per_partition` | gauge | — | 1 パーティションあたりの未併合 `.cpart` の最大数 | all |
+| `osmia_columnar_size_bytes` | gauge | `schema_name`, `table_name` | Append-Only テーブルの `.cpart` 合計サイズ | all |
+| `osmia_columnar_step_bytes_total` | counter | `kind` | Columnar Store のステップが書いたバイト数（`flush`、`merge`、`rewrite`） | all |
+| `osmia_columnar_deleted_data_parts` | gauge | — | 消したデータを含み書き直し待ちの `.cpart` 数 | all |
+| `osmia_columnar_deleted_data_oldest_age_seconds` | gauge | — | 消したデータを含む最古の `.cpart` の経過時間 | all |
+| `osmia_columnar_expired_parts_total` | counter | — | TTL で期限切れ削除した `.cpart` の数 | all |
+
 * `osmia_build_info` のラベルは、[`osmia version`](cli.ja.md#osmia-version) の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。
 * `method` の値は、RPC の名前である（`ExecuteTx` など）。
@@ -268,7 +291,8 @@
 * 既定で 14 日分を残す（`--backup-retention`）。この期間の中の任意の時点に戻せる。
 * 保持の期間の中のどの時点への復元にも使わないファイルは、消す。
 * 復元は `osmia restore --from <URL> [--to-time <時刻>] --data-dir <新しいディレクトリ>` で行う。時刻を省略すると、送り先にある最後のエントリまでを戻す。新しいディレクトリに復元するため、既存のデータは壊さない。
-* 時刻 `T` への復元は、時刻が `T` 以前のエントリを、すべて適用した状態を作る。エントリの時刻は、そのエントリのリーダーの時刻である（[トランザクションの時刻](transactions.ja.md#トランザクションの時刻)）。ベースのチェックポイントの時刻は、その位置のエントリの時刻である。
+* Multi-Raft 構成では、Meta Raft と各 Data Shard のリーダーが、それぞれ `--backup-url` 配下のシャード別領域（`shards/<shard_id>/...`）へベースチェックポイントと WAL を退避する。時刻 `T` への復元は、Meta とすべてのシャードをそれぞれ時刻が `T` 以前のエントリまで適用した状態にそろえる。各シャード内はコミット順と一致するが、異なるシャード間の厳密な同時点は約束しない（[保証](../guarantees.ja.md#同一テナント内での順序)）。
+* 時刻 `T` への復元は、時刻が `T` 以前のエントリを、すべて適用した状態を作る。エントリの時刻は、そのエントリのシャードリーダーの時刻である（[トランザクションの時刻](transactions.ja.md#トランザクションの時刻)）。ベースのチェックポイントの時刻は、その位置のエントリの時刻である。
 * 復元は、時刻が `T` 以前のベースのチェックポイントのうち、最も新しいものから始める。その後のエントリを、`T` まで再生する。
 * 戻せる時刻の範囲は、送り先にある最も古いベースのチェックポイントの時刻から、最後のエントリの時刻の前までである。最後のエントリの時刻は、範囲に含めない。同じ時刻を持つ次のエントリが、まだ送れていないことがあるためである。最後のエントリまで戻すには、時刻を省略する。
 * 送るベースのチェックポイントと WAL のセグメントは、どれも、DB の ID を持つ。DB の ID は、空のデータディレクトリで DB を作ったときに決まる。高可用性構成では、すべてのノードが同じ ID を持つ。
@@ -304,12 +328,12 @@
 | データディレクトリのすべてのファイル | 24 時間 |
 | バックアップの送り先のすべてのファイル | 保持の期間（`--backup-retention`）に、8 日を足した時間 |
 
-* 対象は、`DROP`、`TRUNCATE`、`PURGE TENANT` と、[領域の回収](schema-changes.ja.md#領域の回収)が挙げる DDL が、消したデータである。消すものと、読み取りと配信から消える時点は、それぞれの文の節にある（[削除](schema-changes.ja.md#削除)、[`TRUNCATE` と `PURGE`](tenants.ja.md#truncate-と-purge)）。
+* 対象は、`DROP`、`TRUNCATE`、`PURGE TENANT`、Append-Only テーブルの `TTL` 期限切れ削除、および [領域の回収](schema-changes.ja.md#領域の回収)が挙げる DDL が消したデータである。消すものと、読み取りと配信から消える時点は、それぞれの文の節にある（[削除](schema-changes.ja.md#削除)、[`TRUNCATE` と `PURGE`](tenants.ja.md#truncate-と-purge)、[TTL 削除と範囲の削除](columnar-storage.ja.md#ttl-削除と範囲の削除)）。
 * 上限を過ぎた後は、その場所のどのファイルも、消したデータのバイト列を持たない。
 * 時間は、その文のエントリを適用した時点から数える。高可用性構成では、ノードごとに、そのノードが適用した時点から数える。送り先では、リーダーが適用した時点から数える。
 * WAL の上限は、チェックポイントで守る。DB は、前のチェックポイントの後にエントリを適用したら、WAL の上限の時間の中で、次のチェックポイントを取る。
   * 理由：チェックポイントの費用は、KV Store の memtable のフラッシュで、小さい。上限を短くすると、小さなファイルが増える。高可用性構成では、止まっていたフォロワーに、ログの代わりにチェックポイントを送ることが増える。
-* データディレクトリの上限は、範囲の削除のフラッシュと、ファイルの書き直しで守る（[範囲の削除](storage-engine.ja.md#範囲の削除)）。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメントと、ストレージエンジンのデータファイルと値ファイルが、これに当たる。
+* データディレクトリの上限は、範囲の削除のフラッシュと、ファイルの書き直しで守る（[範囲の削除](storage-engine.ja.md#範囲の削除)、[TTL 削除と範囲の削除](columnar-storage.ja.md#ttl-削除と範囲の削除)）。消したデータを、残るデータと一緒に持つファイルは、消したデータを除いて書き直す。Stream のセグメント、KV Store のデータファイルと値ファイル、Columnar Store の `.cpart` ファイルが、これに当たる。
   * 理由：24 時間は、それより前のスナップショットを待つ時間（[スナップショットを保持できる時間](limits.ja.md#大きさと時間の上限)）と、書き直しの時間を含む。書き直しの費用は、書き直すファイルの大きさに比例し、消したデータの量によらない。`PURGE TENANT` は、そのテナントのデータを持つ、多くのファイルを書き直させる。24 時間にすれば、書き直しをまとめて行える。テナントを何度も消す使い方でも、1 つのファイルを書き直す回数は、消した回数ではなく、時間で決まる。
 * 送り先の上限は、データディレクトリの上限の後に作るベースのチェックポイントで守る。そのチェックポイントは、消したデータを持たない。それより前のファイルは、そのチェックポイントの時刻から保持の期間がたつと、どの復元にも使わなくなり、消える（[バックアップと復元](#バックアップと復元)）。
   * 理由：保持の期間の中の時点へ戻せるように、消す前の時点への復元に使うファイルは、消せない。8 日は、データディレクトリの上限と、ベースのチェックポイントを送る間隔の上限（[バックアップと復元](#バックアップと復元)）の和である。消したデータを持たない最初のベースのチェックポイントは、適用から、この和の時間がたつまでに作る。
