@@ -68,3 +68,28 @@ func TestTheSortOfAStatementStopsAtTheEndOfItsTransaction(t *testing.T) {
 		t.Errorf("the sort = %v after %d comparisons, want the end after 1023", err, comparisons)
 	}
 }
+
+// ORDER BY compares values in the order of types.Compare, or its reverse,
+// and puts NULL first or last as its item says, whatever the direction.
+func TestCompareSortedPutsNullWhereTheItemSays(t *testing.T) {
+	one, two, null := types.Int64Value(1), types.Int64Value(2), types.Null()
+	for _, c := range []struct {
+		a, b             types.Value
+		desc, nullsFirst bool
+		want             int
+	}{
+		{one, two, false, false, -1},
+		{one, two, true, false, 1},
+		{null, one, false, false, 1},
+		{null, one, false, true, -1},
+		{null, one, true, true, -1},
+		{null, one, true, false, 1},
+		{one, null, true, true, 1},
+		{null, null, true, true, 0},
+		{two, two, true, false, 0},
+	} {
+		if got := compareSorted(c.a, c.b, c.desc, c.nullsFirst); got != c.want {
+			t.Errorf("compareSorted of %+v = %d, want %d", c, got, c.want)
+		}
+	}
+}

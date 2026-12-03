@@ -33,6 +33,16 @@ func (p *parser) query() *Query {
 			if !p.acceptKeyword("ASC") {
 				item.Desc = p.acceptKeyword("DESC")
 			}
+			if p.acceptKeyword("NULLS") {
+				switch {
+				case p.acceptKeyword("FIRST"):
+					item.Nulls = NullsFirst
+				case p.acceptKeyword("LAST"):
+					item.Nulls = NullsLast
+				default:
+					p.unexpected("FIRST or LAST")
+				}
+			}
 			q.OrderBy = append(q.OrderBy, item)
 			if p.peek().kind != tComma {
 				break

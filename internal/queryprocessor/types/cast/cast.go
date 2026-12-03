@@ -18,8 +18,8 @@
 //     in the text form of the type, and STRING to each of them, from it,
 //   - STRING to BYTES, BYTES to STRING, STRING and BYTES to JSON, and JSON
 //     to STRING and BYTES,
-//   - JSON to an Array, a Struct, or a Map with STRING keys, and a Struct
-//     or a Map with STRING keys to JSON,
+//   - JSON to an Array, a Struct, or a Map with STRING keys, and an Array,
+//     a Struct, or a Map with STRING keys to JSON,
 //   - TIMESTAMP to DATE, and DATE to TIMESTAMP.
 //
 // The identity of an Array, a Struct, or a Map takes the same type only:
@@ -144,6 +144,7 @@ var rules = map[pair]rule{
 	{types.JSON, types.Array}:  jsonToComposite,
 	{types.JSON, types.Struct}: jsonToComposite,
 	{types.JSON, types.Map}:    jsonToComposite,
+	{types.Array, types.JSON}:  compositeToJSON,
 	{types.Struct, types.JSON}: compositeToJSON,
 	{types.Map, types.JSON}:    compositeToJSON,
 

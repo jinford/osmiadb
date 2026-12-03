@@ -41,6 +41,75 @@ func Equal(a, b Value) bool {
 	return a.scale == b.scale && a.i == b.i && a.j == b.j && a.s == b.s
 }
 
+// Truth is a value of the three-valued logic of SQL: TRUE, FALSE, or
+// UNKNOWN, the truth of a comparison with NULL.
+type Truth uint8
+
+// The values of the three-valued logic.
+const (
+	Unknown Truth = iota
+	False
+	True
+)
+
+// Eq returns the result of a = b in the three-valued logic. A NULL operand
+// gives UNKNOWN, also NULL = NULL. Two JSON values are equal when their
+// content is. Two Arrays of different lengths, and two Maps with different
+// sets of keys, are FALSE. Otherwise an Array, a Struct, and a Map combine
+// the results of their elements, fields, and values: FALSE when one is
+// FALSE, else UNKNOWN when one is UNKNOWN, else TRUE. a and b have one kind,
+// or one is NULL: Eq panics for two kinds.
+func Eq(a, b Value) Truth {
+	if a.IsNull() || b.IsNull() {
+		return Unknown
+	}
+	if a.kind != b.kind {
+		panic(fmt.Sprintf("types: Eq of a value of the kind %s and a value of the kind %s", a.kind, b.kind))
+	}
+	// The other kinds have one representation of each value: Equal compares it.
+	//exhaustive:ignore
+	switch a.kind {
+	case Array, Struct:
+		if len(a.elems) != len(b.elems) {
+			return False
+		}
+		return all(len(a.elems), func(i int) Truth { return Eq(a.elems[i], b.elems[i]) })
+	case Map:
+		if len(a.elems) != len(b.elems) {
+			return False
+		}
+		// The entries are in the order of their keys, so two Maps with one
+		// set of keys have each key at the same place.
+		for i := 0; i < len(a.elems); i += 2 {
+			if Compare(a.elems[i], b.elems[i]) != 0 {
+				return False
+			}
+		}
+		return all(len(a.elems)/2, func(i int) Truth { return Eq(a.elems[2*i+1], b.elems[2*i+1]) })
+	}
+	if Equal(a, b) {
+		return True
+	}
+	return False
+}
+
+// all combines the results of n comparisons, part(0) to part(n-1), as AND
+// does: FALSE when one is FALSE, else UNKNOWN when one is UNKNOWN, else
+// TRUE.
+func all(n int, part func(int) Truth) Truth {
+	t := True
+	for i := range n {
+		switch part(i) {
+		case False:
+			return False
+		case Unknown:
+			t = Unknown
+		case True:
+		}
+	}
+	return t
+}
+
 // TypeOf returns the type that the value v of a parameter gives. The value
 // gives no type for NULL, the elements of an empty Array, and the keys and
 // the values of an empty Map: TypeOf has the zero Kind there. A Struct

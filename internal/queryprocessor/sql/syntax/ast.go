@@ -568,7 +568,19 @@ func (*TableFunc) tableRef() {}
 type OrderItem struct {
 	Expr Expr
 	Desc bool
+	// Nulls is where the item puts NULL: NullsFirst or NullsLast, or 0 when
+	// the statement writes no NULLS.
+	Nulls Nulls
 }
+
+// Nulls is NULLS FIRST or NULLS LAST of an item of ORDER BY.
+type Nulls uint8
+
+// The places of NULL in an order.
+const (
+	NullsFirst Nulls = iota + 1
+	NullsLast
+)
 
 // Insert is INSERT.
 type Insert struct {

@@ -67,8 +67,8 @@ func jsonable(t, from, to types.Type) error {
 	return nil
 }
 
-// compositeToJSON is the rule of a CAST of a Struct or a Map with STRING
-// keys to JSON.
+// compositeToJSON is the rule of a CAST of an Array, a Struct, or a Map
+// with STRING keys to JSON.
 func compositeToJSON(from, to types.Type) (Func, error) {
 	if err := jsonable(from, from, to); err != nil {
 		return nil, err

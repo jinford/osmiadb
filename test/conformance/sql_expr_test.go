@@ -288,7 +288,6 @@ func TestAnUnbuiltFormOfAStatementIsUnimplemented(t *testing.T) {
 			want := failure{code: connect.CodeUnimplemented}
 			for _, sql := range []string{
 				"SELECT id FROM items WHERE id IN (1, 2)",
-				"SELECT id FROM items WHERE qty IS NULL",
 				"SELECT id * 2 AS n FROM items",
 				"SELECT DISTINCT id FROM items",
 				"SELECT a.id FROM items AS a JOIN items AS b ON a.id = b.id",
