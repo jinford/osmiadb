@@ -126,6 +126,16 @@ const (
 // of the worker as it is.
 const streamSendModes uint64 = 1 << 33
 
+// The streams of the load of the types of a run on a server. streamTypeShape
+// decides the hot keys of the tables of the types and the rows that the
+// setup inserts. streamTypes is the stream of the requests of worker 0 on
+// the tables of the types: worker w reads streamTypes + w, so that these
+// requests leave the stream of the worker as it is.
+const (
+	streamTypeShape uint64 = 1 << 34
+	streamTypes     uint64 = 1<<34 + 1
+)
+
 // Rand returns the stream of random numbers with the number stream.
 func (s Seed) Rand(stream uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(uint64(s), stream))

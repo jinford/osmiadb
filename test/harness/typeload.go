@@ -1,0 +1,836 @@
+package harness
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
+)
+
+// The load of the types writes and reads the tables of typeTables: the
+// table tyTable, which has a column of each type, a table with a primary key
+// of each type that a key can have, and a table with a primary key of five
+// columns of other types. typeTables makes the columns and the keys from the
+// kinds of package types, so a new kind gets its columns and its key. The
+// values come from the seed, and are often at an edge of their types: the
+// smallest and the largest values, -0 of FLOAT64, DECIMAL texts with fewer
+// digits after the point than the scale, a TIMESTAMP with a part of a
+// microsecond, the empty STRING, BYTES, Array, and Map, a STRING with the
+// byte 00, NULL in the fields of a Struct, a type that nests as many levels
+// as a type can, and a Struct with as many fields as a Struct can have.
+// Every value goes in through a parameter.
+//
+// The setup creates the tables, and inserts a row at each hot key of each:
+// the keys 0 up to the number of the hot keys of tyTable, as in the tables
+// of the data, and keys of the type of each other table. The workers insert
+// rows at hot keys and at other keys, change the rows at hot keys, delete
+// them, truncate a table now and then, and read the tables whole, by a range
+// of the first column of their keys, and by a key, with ORDER BY of the key
+// or without it. A statement that names a row by its key often gives a
+// parameter in another form of the same value: -0 for 0, a DECIMAL with
+// other zeros, a TIMESTAMP with a part of a microsecond. A bound of a range
+// of DECIMAL can have more digits than the column holds.
+
+// tyTable is the table with a column of each type.
+const tyTable = "ty"
+
+// Before each request of a worker, the worker sends a request on the tables
+// of the types in about one in typeOpOneIn.
+const typeOpOneIn = 3
+
+// typeTable is a table of the load of the types.
+type typeTable struct {
+	name string
+	// columns are the columns of the table, in their order, and key the
+	// positions of the columns of the primary key in columns, in the order
+	// of the key.
+	columns []typeColumn
+	key     []int
+	// create is the statement that creates the table.
+	create string
+}
+
+// typeColumn is a column of a table of the load of the types.
+type typeColumn struct {
+	name string
+	typ  types.Type
+}
+
+// typeTables returns the tables of the load of the types: tyTable, a table
+// with a primary key of each type of scalarTypes that a key can have, and
+// the table kc, whose primary key has five columns of other types. It fails
+// when the check cannot read the type of a column, which is a defect in the
+// harness.
+func typeTables() ([]typeTable, error) {
+	scalars, err := scalarTypes()
+	if err != nil {
+		return nil, err
+	}
+	type spec struct {
+		name    string
+		columns [][2]string
+		key     []string
+	}
+	columns, err := tyColumns(scalars)
+	if err != nil {
+		return nil, err
+	}
+	specs := []spec{{tyTable, slices.Concat([][2]string{{"k", "INT64"}}, columns), []string{"k"}}}
+	for _, t := range scalars {
+		if t.Kind().Ordered() {
+			specs = append(specs, spec{"k_" + typeName(t), [][2]string{{"k", t.String()}, {"v", "INT64"}}, []string{"k"}})
+		}
+	}
+	specs = append(specs, spec{"kc", [][2]string{{"c", "STRING"}, {"a", "BOOL"}, {"b", "DECIMAL(10, 2)"}, {"e", "TIMESTAMP"}, {"y", "BYTES"}, {"v", "INT64"}}, []string{"c", "a", "b", "e", "y"}})
+	out := make([]typeTable, 0, len(specs))
+	for _, sp := range specs {
+		var defs []string
+		for _, c := range sp.columns {
+			defs = append(defs, c[0]+" "+c[1])
+		}
+		create := fmt.Sprintf("CREATE TABLE %s (%s, PRIMARY KEY (%s))", sp.name, strings.Join(defs, ", "), strings.Join(sp.key, ", "))
+		p, err := syntax.Parse(create)
+		if err != nil {
+			return nil, fmt.Errorf("the statement that creates the table %s: %w", sp.name, err)
+		}
+		ct, ok := p.Statement.(*syntax.CreateTable)
+		if !ok {
+			return nil, fmt.Errorf("the statement that creates the table %s is a %T", sp.name, p.Statement)
+		}
+		tt := typeTable{name: sp.name, create: create}
+		for _, c := range ct.Columns {
+			typ, err := typeOf(c.Type)
+			if err != nil {
+				return nil, fmt.Errorf("the column %s of the table %s: %w", c.Name.Name, sp.name, err)
+			}
+			tt.columns = append(tt.columns, typeColumn{name: c.Name.Name, typ: typ})
+		}
+		for _, name := range sp.key {
+			tt.key = append(tt.key, slices.IndexFunc(tt.columns, func(c typeColumn) bool { return c.name == name }))
+		}
+		out = append(out, tt)
+	}
+	return out, nil
+}
+
+// scalarTypes returns a type of each kind that holds no other value: of
+// DECIMAL, with the edges of its precision and its scale, and of TIMESTAMP,
+// without a time zone and with one.
+func scalarTypes() ([]types.Type, error) {
+	var out []types.Type
+	for k := types.Kind(1); k.Valid(); k++ {
+		switch {
+		case k.Composite():
+		case k == types.Decimal:
+			for _, ps := range [][2]int{{38, 0}, {38, 38}, {12, 4}} {
+				t, err := types.DecimalOf(ps[0], ps[1])
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, t)
+			}
+		case k == types.Timestamp:
+			z, err := timeval.LoadZone("Asia/Tokyo")
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, types.Of(k), types.TimestampIn(z))
+		default:
+			out = append(out, types.Of(k))
+		}
+	}
+	return out, nil
+}
+
+// typeName returns the name of the type t in the names of the columns and
+// the tables of the load, such as decimal_12_4 or timestamp_asia_tokyo.
+func typeName(t types.Type) string {
+	name := strings.ToLower(t.Kind().String())
+	// The other kinds have no argument.
+	//exhaustive:ignore
+	switch t.Kind() {
+	case types.Decimal:
+		name += fmt.Sprintf("_%d_%d", t.Precision(), t.Scale())
+	case types.Timestamp:
+		if zone, ok := t.Zone().Name(); ok {
+			name += "_" + strings.ToLower(strings.ReplaceAll(zone, "/", "_"))
+		}
+	}
+	return name
+}
+
+// tyColumns returns the columns of tyTable after its key: for each type of
+// scalars, a column of the type, of Nullable of the type, of an Array of the
+// type when an Array can hold it, and of a Map with keys of the type when a
+// key can have it. Then columns of Arrays, Structs, and Maps that hold one
+// another, of a type that nests as many levels as a type can, and of a
+// Struct with as many fields as a Struct can have.
+func tyColumns(scalars []types.Type) ([][2]string, error) {
+	var out [][2]string
+	for i, t := range scalars {
+		name := typeName(t)
+		nullable, err := types.NullableOf(t)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, [2]string{"c_" + name, t.String()}, [2]string{"n_" + name, nullable.String()})
+		if types.CheckElement(t) == nil {
+			a, err := types.ArrayOf(t)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, [2]string{"a_" + name, a.String()})
+		}
+		if types.CheckMapKey(t) == nil {
+			// The values have the type after t, so that each type is the type
+			// of the values of a Map too.
+			m, err := types.MapOf(t, scalars[(i+1)%len(scalars)])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, [2]string{"m_" + name, m.String()})
+		}
+	}
+	return append(out,
+		[2]string{"ast", "Array(Struct(n INT64, tag Nullable(STRING)))"},
+		[2]string{"am", "Array(Map(STRING, INT64))"},
+		[2]string{"st", `Struct(id INT64, "order" DATE, name Nullable(STRING), tags Array(STRING), attrs Map(STRING, JSON), doc JSON, sub Nullable(Struct(x FLOAT64, at Nullable(TIMESTAMP))))`},
+		[2]string{"nst", "Nullable(Struct(flag BOOL, ref Nullable(UUID)))"},
+		[2]string{"ms", "Map(STRING, Struct(a INT64, b Nullable(BOOL)))"},
+		[2]string{"ma", "Map(DECIMAL(12, 3), Array(INT64))"},
+		[2]string{"mm", "Map(INTERVAL, Map(STRING, BOOL))"},
+		[2]string{"deep", deepType()},
+		[2]string{"wide", wideType()},
+	), nil
+}
+
+// deepType returns a type that nests as many levels as a type can:
+// types.MaxDepth levels of Array and Struct.
+func deepType() string {
+	n := types.MaxDepth / 2
+	return strings.Repeat("Array(Struct(a ", n) + "INT64" + strings.Repeat("))", n)
+}
+
+// wideType returns a Struct with as many fields as a Struct can have:
+// types.MaxFields fields that allow NULL.
+func wideType() string {
+	fields := make([]string, types.MaxFields)
+	for i := range fields {
+		fields[i] = fmt.Sprintf("f%d Nullable(INT64)", i+1)
+	}
+	return "Struct(" + strings.Join(fields, ", ") + ")"
+}
+
+// typeLoad is the part of the load of a run on a server that writes and
+// reads the tables of the types.
+type typeLoad struct {
+	tables []typeTable
+	// hot holds the hot keys of each table, by its name, which the setup
+	// inserts. A key has a value for each column of the key.
+	hot map[string][][]Value
+}
+
+// theTypeTables holds what typeTables returns, which is the same in each
+// call.
+var theTypeTables = sync.OnceValues(typeTables)
+
+// newTypeLoad returns the tables of the types, with the hot keys that r
+// chooses. hot is the number of the hot keys of tyTable. It panics when
+// typeTables fails, which is a defect in the harness that a test finds.
+func newTypeLoad(r *rand.Rand, hot int) *typeLoad {
+	tables, err := theTypeTables()
+	if err != nil {
+		panic(fmt.Sprintf("harness: the tables of the types: %v", err))
+	}
+	l := &typeLoad{tables: tables, hot: map[string][][]Value{}}
+	g := valueGen{r: r}
+	for _, t := range tables {
+		if t.name == tyTable {
+			for k := range hot {
+				l.hot[t.name] = append(l.hot[t.name], []Value{Int64Value(int64(k))})
+			}
+			continue
+		}
+		want := 3 + r.IntN(4)
+		for tries := 0; len(l.hot[t.name]) < want && tries < 4*want; tries++ {
+			key := g.key(t)
+			if !slices.ContainsFunc(l.hot[t.name], func(k []Value) bool { return sameKey(t, k, key) }) {
+				l.hot[t.name] = append(l.hot[t.name], key)
+			}
+		}
+	}
+	return l
+}
+
+// sameKey reports whether the keys a and b of t name one row.
+func sameKey(t typeTable, a, b []Value) bool {
+	for i, pos := range t.key {
+		x, err := storedParam(a[i], t.columns[pos].typ)
+		if err != nil {
+			return false
+		}
+		y, err := storedParam(b[i], t.columns[pos].typ)
+		if err != nil {
+			return false
+		}
+		if c, err := compareValues(x, y); err != nil || c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// table returns the table of the name.
+func (l *typeLoad) table(name string) typeTable {
+	i := slices.IndexFunc(l.tables, func(t typeTable) bool { return t.name == name })
+	return l.tables[i]
+}
+
+// setup returns the statements of the setup: the creation of each table,
+// and the insert of its hot rows.
+func (l *typeLoad) setup(r *rand.Rand) []Step {
+	g := valueGen{r: r}
+	var steps []Step
+	for _, t := range l.tables {
+		steps = append(steps, Step{SQL: t.create}, insertStep(t, g.rows(t, l.hot[t.name])))
+	}
+	return steps
+}
+
+// insertStep returns the statement that inserts the rows into t, each with a
+// value for each column of t.
+func insertStep(t typeTable, rows [][]Value) Step {
+	names := make([]string, len(t.columns))
+	marks := make([]string, len(t.columns))
+	for i, c := range t.columns {
+		names[i], marks[i] = c.name, "?"
+	}
+	tuple := "(" + strings.Join(marks, ", ") + ")"
+	tuples := make([]string, len(rows))
+	var params []Value
+	for i, row := range rows {
+		tuples[i] = tuple
+		params = append(params, row...)
+	}
+	return Step{SQL: "INSERT INTO " + t.name + " (" + strings.Join(names, ", ") + ") VALUES " + strings.Join(tuples, ", "), Params: params}
+}
+
+// keyCondition returns the condition that names the row of t with the key
+// key, with its parameters.
+func keyCondition(t typeTable, key []Value) (string, []Value) {
+	terms := make([]string, len(t.key))
+	for i, pos := range t.key {
+		terms[i] = t.columns[pos].name + " = ?"
+	}
+	return strings.Join(terms, " AND "), key
+}
+
+// orderBy returns ORDER BY with the columns of the key of t.
+func orderBy(t typeTable) string {
+	names := make([]string, len(t.key))
+	for i, pos := range t.key {
+		names[i] = t.columns[pos].name
+	}
+	return " ORDER BY " + strings.Join(names, ", ")
+}
+
+// typeOp returns the next request of a worker on the tables of the types,
+// which reads its random numbers from rng: a batch that writes rows, a read
+// in a batch or in a Query, a batch that reads and then writes, or a batch
+// that truncates a table. A batch can go as a Transaction with the same
+// statements.
+func (p *planner) typeOp(rng *rand.Rand) txOp {
+	l := p.types
+	tn := ""
+	if rng.IntN(2) == 0 {
+		tn = p.tenants[rng.IntN(len(p.tenants))]
+	}
+	batch := func(steps []Step) txOp { return txOp{method: MethodExecuteTx, tenant: tn, steps: steps} }
+	var op txOp
+	switch k := rng.IntN(100); {
+	case k < 45:
+		op = batch(p.marked(p.typeWrites(rng)))
+	case k < 55:
+		op = batch(p.typeReads(rng))
+	case k < 65:
+		op = batch(p.marked(p.typeReads(rng)))
+	case k < 85:
+		op = txOp{method: MethodQuery, tenant: tn, steps: []Step{p.typeRead(rng)}}
+	case k < 95:
+		op = batch(p.marked(append(p.typeReads(rng), p.typeWrites(rng)...)))
+	default:
+		t := l.tables[rng.IntN(len(l.tables))]
+		steps := []Step{{SQL: "TRUNCATE TABLE " + t.name}}
+		if rng.IntN(2) == 0 {
+			steps = append(steps, p.typeInsert(rng, t))
+		}
+		op = batch(p.marked(steps))
+	}
+	if op.method == MethodExecuteTx && rng.IntN(100) < sameStatementsPercent {
+		op.method, op.rollback = MethodTransaction, rng.IntN(rollbackOneIn) == 0
+	}
+	return op
+}
+
+// typeWrites returns one or two statements that write rows of the tables of
+// the types: inserts, changes of rows at hot keys, and deletes of them.
+func (p *planner) typeWrites(rng *rand.Rand) []Step {
+	var steps []Step
+	for range 1 + rng.IntN(2) {
+		steps = append(steps, p.typeWrite(rng))
+	}
+	return steps
+}
+
+// typeWrite returns a statement that writes rows of a table of the types.
+func (p *planner) typeWrite(rng *rand.Rand) Step {
+	l := p.types
+	g := valueGen{r: rng}
+	t := l.tables[rng.IntN(len(l.tables))]
+	if rng.IntN(3) == 0 {
+		t = l.table(tyTable)
+	}
+	hot := l.hot[t.name]
+	key := hot[rng.IntN(len(hot))]
+	switch k := rng.IntN(100); {
+	case k < 50:
+		return p.typeInsert(rng, t)
+	case k < 90:
+		cond, params := keyCondition(t, g.sameKey(t, key))
+		if t.name == tyTable {
+			var sets []string
+			var values []Value
+			for _, i := range rng.Perm(len(t.columns) - 1)[:1+rng.IntN(4)] {
+				c := t.columns[i+1]
+				sets = append(sets, c.name+" = ?")
+				values = append(values, g.value(c.typ, 0))
+			}
+			return Step{SQL: "UPDATE " + t.name + " SET " + strings.Join(sets, ", ") + " WHERE " + cond, Params: append(values, params...)}
+		}
+		return Step{SQL: "UPDATE " + t.name + " SET v = v + ? WHERE " + cond, Params: append([]Value{Int64Value(int64(rng.IntN(21) - 10))}, params...)}
+	}
+	cond, params := keyCondition(t, g.sameKey(t, key))
+	return Step{SQL: "DELETE FROM " + t.name + " WHERE " + cond, Params: params}
+}
+
+// typeInsert returns a statement that inserts one or two rows into the
+// table t of the types: at hot keys, which can have a row, and at other
+// keys. The keys of tyTable that are not hot are the keys of the batch
+// alone, as in the tables of the data.
+func (p *planner) typeInsert(rng *rand.Rand, t typeTable) Step {
+	g := valueGen{r: rng}
+	hot := p.types.hot[t.name]
+	var keys [][]Value
+	for range 1 + rng.IntN(2) {
+		switch {
+		case rng.IntN(4) == 0:
+			keys = append(keys, g.sameKey(t, hot[rng.IntN(len(hot))]))
+		case t.name == tyTable:
+			keys = append(keys, []Value{Int64Value(p.typeKey())})
+		default:
+			keys = append(keys, g.key(t))
+		}
+	}
+	return insertStep(t, g.rows(t, keys))
+}
+
+// typeKey returns a key of tyTable for a row that only the next batch
+// inserts. A batch inserts at most rowsPerBatch rows into tyTable at such
+// keys.
+func (p *planner) typeKey() int64 {
+	if p.typeKeyMarker != p.markers {
+		p.typeKeyMarker, p.typeKeyRow = p.markers, 0
+	}
+	k := uniqueKeys + (p.markers+1)*rowsPerBatch + p.typeKeyRow
+	p.typeKeyRow++
+	return k
+}
+
+// typeReads returns one or two statements that read a table of the types:
+// the whole table, a range of the first column of its key, or one key, with
+// ORDER BY of the key or without it.
+func (p *planner) typeReads(rng *rand.Rand) []Step {
+	steps := []Step{p.typeRead(rng)}
+	if rng.IntN(3) == 0 {
+		steps = append(steps, p.typeRead(rng))
+	}
+	return steps
+}
+
+// typeRead returns a statement that reads a table of the types.
+func (p *planner) typeRead(rng *rand.Rand) Step {
+	l := p.types
+	g := valueGen{r: rng}
+	t := l.tables[rng.IntN(len(l.tables))]
+	order := ""
+	if rng.IntN(4) > 0 {
+		order = orderBy(t)
+	}
+	first := t.columns[t.key[0]]
+	switch k := rng.IntN(100); {
+	case k < 25:
+		return Step{SQL: "SELECT * FROM " + t.name + order}
+	case k < 40:
+		hot := l.hot[t.name]
+		cond, params := keyCondition(t, g.sameKey(t, hot[rng.IntN(len(hot))]))
+		return Step{SQL: "SELECT * FROM " + t.name + " WHERE " + cond + order, Params: params}
+	}
+	lo, hi := g.bound(first.typ), g.bound(first.typ)
+	if t.name == tyTable {
+		lo = Int64Value(int64(rng.IntN(len(l.hot[t.name]))))
+		hi = Int64Value(*lo.Int64 + 1 + int64(rng.IntN(len(l.hot[t.name]))))
+		if rng.IntN(3) == 0 {
+			lo = Int64Value(uniqueKeys + int64(rng.IntN(int(p.markers+1)*rowsPerBatch)))
+			hi = Int64Value(*lo.Int64 + 4*rowsPerBatch)
+		}
+	}
+	ops := [][2]string{{">=", "<"}, {">", "<="}, {">=", "<="}}[rng.IntN(3)]
+	return Step{SQL: "SELECT * FROM " + t.name + " WHERE " + first.name + " " + ops[0] + " ? AND " + first.name + " " + ops[1] + " ?" + order, Params: []Value{lo, hi}}
+}
+
+// finalReads returns the requests that read every table of the types after
+// the load, in the order of their keys.
+func (l *typeLoad) finalReads() []txOp {
+	var ops []txOp
+	for _, t := range l.tables {
+		ops = append(ops, txOp{method: MethodQuery, steps: []Step{{SQL: "SELECT * FROM " + t.name + orderBy(t)}}})
+	}
+	return ops
+}
+
+// valueGen makes the values of the load of the types with the random
+// numbers of r.
+type valueGen struct{ r *rand.Rand }
+
+// rows returns a row of t for each key: the values of the key, and new values
+// of the other columns.
+func (g valueGen) rows(t typeTable, keys [][]Value) [][]Value {
+	out := make([][]Value, len(keys))
+	for i, key := range keys {
+		row := make([]Value, len(t.columns))
+		for j, c := range t.columns {
+			switch {
+			case slices.Contains(t.key, j):
+				row[j] = key[slices.Index(t.key, j)]
+			case c.name == "v" && t.name != tyTable:
+				row[j] = Int64Value(startAmount)
+			default:
+				row[j] = g.value(c.typ, 0)
+			}
+		}
+		out[i] = row
+	}
+	return out
+}
+
+// key returns a new key of t, which can be the key of a row.
+func (g valueGen) key(t typeTable) []Value {
+	key := make([]Value, len(t.key))
+	for i, pos := range t.key {
+		key[i] = g.value(t.columns[pos].typ, 0)
+	}
+	return key
+}
+
+// sameKey returns the key key in another form of the same values, now and
+// then.
+func (g valueGen) sameKey(t typeTable, key []Value) []Value {
+	out := make([]Value, len(key))
+	for i, v := range key {
+		out[i] = g.sameValue(v, t.columns[t.key[i]].typ)
+	}
+	return out
+}
+
+// sameValue returns v, a value of a column of the type t, or another
+// parameter that the column holds as the same value: -0 for 0, a DECIMAL
+// with other zeros at its ends or a sign, a TIMESTAMP with a part of a
+// microsecond.
+func (g valueGen) sameValue(v Value, t types.Type) Value {
+	if g.r.IntN(2) == 0 {
+		return v
+	}
+	// The values of the other kinds have one form.
+	//exhaustive:ignore
+	switch v.kind() {
+	case types.Float64:
+		if *v.Float64 == 0 {
+			return Float64Value(math.Copysign(0, -1))
+		}
+	case types.Decimal:
+		d, err := decimal.Parse(*v.Decimal)
+		if err != nil {
+			return v
+		}
+		text := d.Format(d.Scale())
+		switch g.r.IntN(3) {
+		case 0:
+			if d.Scale() < t.Scale() {
+				text = d.Format(t.Scale())
+			}
+		case 1:
+			if !strings.HasPrefix(text, "-") {
+				text = "+" + text
+			}
+		default:
+			if d.IntegerDigits()+t.Scale() < decimal.MaxDigits {
+				text = d.Format(t.Scale())
+				if !strings.Contains(text, ".") {
+					text += "."
+				}
+				text += "0"
+			}
+		}
+		return DecimalValue(text)
+	case types.Timestamp:
+		ts, err := parseTimestamp(*v.Timestamp)
+		if err != nil || ts.Nanosecond()%1000 != 0 {
+			return v
+		}
+		return TimestampValue(ts.Unix(), int32(ts.Nanosecond()+g.r.IntN(1000)))
+	}
+	return v
+}
+
+// bound returns a bound of a range of a column of the type t: a value of the
+// column, or for DECIMAL now and then a value with more digits than the
+// column holds.
+func (g valueGen) bound(t types.Type) Value {
+	if t.Kind() == types.Decimal && g.r.IntN(3) == 0 {
+		return DecimalValue(g.decimalText(decimal.MaxDigits, min(t.Scale()+1+g.r.IntN(3), decimal.MaxDigits)))
+	}
+	return g.value(t, 0)
+}
+
+// The edges of the types, which the values of the load often take.
+var (
+	int64Edges   = []int64{math.MinInt64, math.MinInt64 + 1, -1, 0, 1, math.MaxInt64 - 1, math.MaxInt64}
+	uint64Edges  = []uint64{0, 1, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64 - 1, math.MaxUint64}
+	float64Edges = []float64{
+		0, math.Copysign(0, -1), 1, -1, 0.1, -0.1, 1.5, 1 << 53, -(1 << 53), 0x1p-1022, -0x1p-1022,
+		math.SmallestNonzeroFloat64, -math.SmallestNonzeroFloat64, math.MaxFloat64, -math.MaxFloat64,
+	}
+	stringEdges = []string{
+		"", "\x00", "\x00\x00", "a", "a\x00", "a\x00b", "a\x00\x00", "a\x01", "b", "'", "\x7f", "\u0080",
+		"é", "日本語", "😀", "\U0010ffff", strings.Repeat("x", 200),
+	}
+	bytesEdges = [][]byte{{}, {0}, {0, 0}, {0, 0xff}, {1}, {0xff}, {0xff, 0}, {0xff, 0xff}}
+	uuidEdges  = []string{
+		"00000000-0000-0000-0000-000000000000", "00000000-0000-0000-0000-000000000001",
+		"7fffffff-ffff-ffff-ffff-ffffffffffff", "80000000-0000-0000-0000-000000000000",
+		"ffffffff-ffff-ffff-ffff-ffffffffffff",
+	}
+	jsonEdges = []string{
+		"null", "true", "false", "0", "-0", "1.10", "1e400", "-1E-400", `"a"`, `"A\n\u001f"`,
+		"{}", "[]", `{ "b": 1.10, "a": "A" }`, `{"a":{"b":[1,2,{"c":null}]}}`, `[1, "x", true, null, 1.5e3]`,
+		`{"日本":"語","😀":[]}`, strings.Repeat("[", 100) + strings.Repeat("]", 100),
+	}
+)
+
+// The range of TIMESTAMP in seconds of the Unix time, and the range of DATE
+// in days from the Unix epoch.
+const (
+	minTimestampSecond = -62135596800
+	maxTimestampSecond = 253402300799
+	minDateDay         = -719162
+	maxDateDay         = 2932896
+)
+
+// maxIntervalMicros is the largest INTERVAL, 315,576,000,000 seconds, in
+// microseconds. The smallest is its negative.
+const maxIntervalMicros = 315576000000 * 1000000
+
+// value returns a value of the type t. depth is the number of the Arrays,
+// Structs, and Maps that hold the value: an Array and a Map deep in a value
+// have at most one element, so that the values of a deep type stay small.
+func (g valueGen) value(t types.Type, depth int) Value {
+	r := g.r
+	if t.Nullable() && r.IntN(4) == 0 {
+		return NullValue()
+	}
+	edge := r.IntN(3) == 0
+	switch t.Kind() {
+	case types.Bool:
+		return BoolValue(r.IntN(2) == 0)
+	case types.Int64:
+		if edge {
+			return Int64Value(int64Edges[r.IntN(len(int64Edges))])
+		}
+		return Int64Value(int64(r.Uint64()))
+	case types.Uint64:
+		if edge {
+			return Uint64Value(uint64Edges[r.IntN(len(uint64Edges))])
+		}
+		return Uint64Value(r.Uint64())
+	case types.Float64:
+		if edge {
+			return Float64Value(float64Edges[r.IntN(len(float64Edges))])
+		}
+		f := math.Float64frombits(r.Uint64())
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			f = r.NormFloat64()
+		}
+		return Float64Value(f)
+	case types.Decimal:
+		return DecimalValue(g.decimalText(t.Precision(), t.Scale()))
+	case types.String:
+		if edge {
+			return StringValue(stringEdges[r.IntN(len(stringEdges))])
+		}
+		runes := []rune("az09 '\x00\x7féß日本😀")
+		var b strings.Builder
+		for range r.IntN(12) {
+			b.WriteRune(runes[r.IntN(len(runes))])
+		}
+		return StringValue(b.String())
+	case types.Bytes:
+		if edge {
+			return BytesValue(bytesEdges[r.IntN(len(bytesEdges))])
+		}
+		b := make([]byte, r.IntN(16))
+		for i := range b {
+			b[i] = byte(r.Uint32())
+		}
+		return BytesValue(b)
+	case types.UUID:
+		if edge {
+			return UUIDValue(uuidEdges[r.IntN(len(uuidEdges))])
+		}
+		var b [16]byte
+		for i := range b {
+			b[i] = byte(r.Uint32())
+		}
+		// A UUID of version 7 or 4, with the variant of RFC 9562.
+		b[6] = b[6]&0x0f | []byte{0x40, 0x70}[r.IntN(2)]
+		b[8] = b[8]&0x3f | 0x80
+		return UUIDValue(fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]))
+	case types.Timestamp:
+		if edge {
+			e := [][2]int64{{minTimestampSecond, 0}, {maxTimestampSecond, 999999000}, {maxTimestampSecond, 999999999}, {0, 0}, {-1, 999999000}, {-1, 999999500}, {0, 1000}, {0, 999}}
+			s := e[r.IntN(len(e))]
+			return TimestampValue(s[0], int32(s[1]))
+		}
+		return TimestampValue(minTimestampSecond+r.Int64N(maxTimestampSecond-minTimestampSecond+1), int32(r.IntN(1e9)))
+	case types.Date:
+		days := minDateDay + r.Int64N(maxDateDay-minDateDay+1)
+		if edge {
+			days = []int64{minDateDay, maxDateDay, 0, -1, 11016}[r.IntN(5)]
+		}
+		d, _ := timeval.DateFromDays(days)
+		return DateValue(d)
+	case types.Interval:
+		if edge {
+			return IntervalValue([]int64{0, 1, -1, 1e6, -1e6, 86400e6, maxIntervalMicros, -maxIntervalMicros}[r.IntN(8)])
+		}
+		return IntervalValue(r.Int64N(2*maxIntervalMicros+1) - maxIntervalMicros)
+	case types.JSON:
+		if edge || r.IntN(2) == 0 {
+			return JSONValue(jsonEdges[r.IntN(len(jsonEdges))])
+		}
+		text, err := json.Marshal(map[string]any{"n": r.IntN(1000), "s": stringEdges[r.IntN(len(stringEdges))], "a": []any{r.Float64(), r.IntN(2) == 0, nil}})
+		if err != nil {
+			panic(fmt.Sprintf("harness: a JSON document of the load: %v", err))
+		}
+		return JSONValue(string(text))
+	case types.Array:
+		elems := make([]Value, g.size(depth))
+		for i := range elems {
+			elems[i] = g.value(t.Elem(), depth+1)
+		}
+		return ArrayValue(elems...)
+	case types.Struct:
+		fields := t.Fields()
+		out := make([]Value, len(fields))
+		for i, f := range fields {
+			if len(fields) > 16 && f.Type.Nullable() && r.IntN(8) > 0 {
+				out[i] = NullValue()
+				continue
+			}
+			out[i] = g.value(f.Type, depth+1)
+		}
+		return StructValue(out...)
+	case types.Map:
+		var entries []MapEntry
+		for range g.size(depth) {
+			key := g.value(t.Key(), depth+1)
+			if slices.ContainsFunc(entries, func(e MapEntry) bool { return sameParam(e.Key, key, t.Key()) }) {
+				continue
+			}
+			entries = append(entries, MapEntry{Key: key, Value: g.value(t.Value(), depth+1)})
+		}
+		r.Shuffle(len(entries), func(i, j int) { entries[i], entries[j] = entries[j], entries[i] })
+		return MapValue(entries...)
+	}
+	panic(fmt.Sprintf("harness: the load makes no value of the type %s", t))
+}
+
+// size returns the number of the elements of an Array or a Map that depth
+// others hold: 0 now and then, and at most 1 deep in a value.
+func (g valueGen) size(depth int) int {
+	if depth >= 2 {
+		return g.r.IntN(2)
+	}
+	return []int{0, 1, 2, 3, 4}[g.r.IntN(5)]
+}
+
+// sameParam reports whether the parameters a and b are the same value in a
+// place of the type t, such as two keys of a Map.
+func sameParam(a, b Value, t types.Type) bool {
+	x, err := storedParam(a, t)
+	if err != nil {
+		return false
+	}
+	y, err := storedParam(b, t)
+	if err != nil {
+		return false
+	}
+	c, err := compareValues(x, y)
+	return err == nil && c == 0
+}
+
+// decimalText returns the text of a DECIMAL with at most p digits, of
+// which at most s after the point: often the largest, the smallest, or the
+// smallest step, and in the forms that a text can have.
+func (g valueGen) decimalText(p, s int) string {
+	r := g.r
+	intDigits, fracDigits := r.IntN(p-s+1), r.IntN(s+1)
+	digit := func() byte { return byte('0' + r.IntN(10)) }
+	switch r.IntN(6) {
+	case 0:
+		intDigits, fracDigits = p-s, s
+		digit = func() byte { return '9' }
+	case 1:
+		if s > 0 {
+			return "0." + strings.Repeat("0", s-1) + "1"
+		}
+		return "1"
+	}
+	var b strings.Builder
+	switch r.IntN(4) {
+	case 0:
+		b.WriteByte('-')
+	case 1:
+		b.WriteByte('+')
+	}
+	for range intDigits {
+		b.WriteByte(digit())
+	}
+	if intDigits == 0 && (fracDigits == 0 || r.IntN(2) == 0) {
+		b.WriteByte('0')
+	}
+	if fracDigits > 0 || r.IntN(4) == 0 {
+		b.WriteByte('.')
+		for range fracDigits {
+			b.WriteByte(digit())
+		}
+	}
+	return b.String()
+}
