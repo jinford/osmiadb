@@ -171,6 +171,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `wrong_stream_event` | defect | The State Machine writes each event with one more byte at its end |
 | `events_without_table_changes` | defect | The State Machine writes only the events of an entry that has an event, and drops its table changes |
 | `commit_without_conflict_check` | defect | The leader checks no conflict on the rows that a transaction read, and commits it also when a transaction that committed after its snapshot wrote a row that it read |
+| `statement_records_first_table_only` | defect | A statement records the reads of the rows of only the first table whose rows it reads, so a write to the rows of a later table of a join, a subquery, WITH, UNION, or INSERT ... SELECT does not conflict with its transaction |
 | `snapshot_misses_last_commit` | defect | A transaction that does not run alone, or a query, can read the view of the state that the leader took for the snapshot before it, and so miss the last commit |
 | `null_in_not_null_column` | defect | A statement writes a row with `NULL` in a column that does not allow `NULL`, and does not fail with `NOT_NULL_VIOLATION` |
 | `statement_ignores_tenant` | defect | The tables of a statement of a transaction with a tenant ID do not get the tenant ID, so the statement reads, changes, and removes the rows of every tenant of a table with a tenant column |

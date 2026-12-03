@@ -19,12 +19,13 @@ import (
 // committed entries build, as the server runs them, to know the writes of a
 // batch and the rows of a read. They run only the forms that the load sends:
 // CREATE TABLE, DROP TABLE, TRUNCATE TABLE with and without FOR TENANT,
-// PURGE TENANT, INSERT ... VALUES, UPDATE and DELETE with WHERE, and SELECT
-// of * or of expressions, with WHERE and ORDER BY of columns, and SELECT of
-// expressions without FROM. The expressions are those of exprmodel.go. A
-// statement of a batch with a tenant ID sees only the rows of that tenant of
-// a table with a tenant column, and an insert into such a table that leaves
-// out the tenant column gives it the tenant ID.
+// PURGE TENANT, INSERT ... VALUES and INSERT ... SELECT, UPDATE and DELETE
+// with WHERE, each with RETURNING or without it, and the queries of
+// querymodel.go. The expressions are those of exprmodel.go, and the
+// subqueries of querymodel.go. A statement of a batch with a tenant ID sees
+// only the rows of that tenant of a table with a tenant column, and an
+// insert into such a table that leaves out the tenant column gives it the
+// tenant ID.
 //
 // The values are values of the harness, which typemodel.go and exprmodel.go
 // compute from the rules of the types and of the expressions. A row has a
@@ -107,14 +108,16 @@ func keyTerms(t *catalog.Table, name string, where syntax.Expr) []syntax.Expr {
 // that the evaluation of where on the rows can end with. A nil condition
 // passes each row. failed says that an evaluation that the statement needs
 // fails. A row outside the range of the key that a term of where gives does
-// not pass, and its errors can happen or not.
+// not pass, and its errors can happen or not. The frame of ev, which can be
+// nil, gives the level around the rows and its queries of WITH.
 func (ev evaluator) pick(t *catalog.Table, name string, where syntax.Expr, rows []keyedRow) (pass []keyedRow, fails failures, failed bool, err error) {
 	if where == nil {
 		return rows, 0, false, nil
 	}
 	terms := keyTerms(t, name, where)
+	base := ev.frame
 	for _, r := range rows {
-		ev.row = &rowScope{t: t, name: name, row: r.row}
+		ev.frame = base.one(t, name, r.row)
 		inside := true
 		for _, term := range terms {
 			o, err := ev.eval(term, boolType)
@@ -192,10 +195,17 @@ func newBatchRun(m *txModel, ch *entryChanges, tn string) *batchRun {
 	return &batchRun{m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[rowRef]batchWrite{}, keyDeletes: map[string]bool{}, created: map[string]*syntax.CreateTable{}, ids: anyVolatile{}}
 }
 
-// evaluator returns an evaluator of the expressions of a statement of the
-// batch with the parameters params.
-func (b *batchRun) evaluator(params []Value) evaluator {
-	return evaluator{params: params, ids: b.ids}
+// queries returns the runner of the queries of a statement of the batch
+// with the parameters params, on the state of the batch before the
+// statement.
+func (b *batchRun) queries(params []Value) *queryRun {
+	return newQueryRun(func(name string) (*catalog.Table, []keyedRow, error) {
+		t, err := b.table(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		return t, b.rows(t), nil
+	}, evaluator{params: params, ids: b.ids})
 }
 
 // errNoTable says that a statement names a table that the state does not
@@ -382,11 +392,12 @@ func statementTenant(e syntax.Expr, params []Value, batch string) (string, error
 	return tn, nil
 }
 
-// run runs the statement s with the parameters params. For a read, it
-// returns the rows that the read sees, as rowSet gives them. It returns an
-// error when the statement fails on the state of the batch, and an error
-// that wraps errNotRun for a form that the load does not send.
-func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
+// run runs the statement s with the parameters params. It returns the rows
+// that a read with FROM, or a statement with RETURNING, gives, and nil for
+// another statement. It returns an error when the statement fails on the
+// state of the batch, and an error that wraps errNotRun for a form that the
+// load does not send.
+func (b *batchRun) run(s syntax.Statement, params []Value) (*relation, error) {
 	switch s := s.(type) {
 	case *syntax.Query:
 		return b.read(s, params)
@@ -466,7 +477,13 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range insertRows(t, s, b.evaluator(params), b.tenant) {
+		qr := b.queries(params)
+		inserted, err := insertRows(t, s, qr.ev, b.tenant)
+		if err != nil {
+			return nil, err
+		}
+		var written [][]Value
+		for _, r := range inserted {
 			b.fails |= r.fails
 			if r.err != nil {
 				return nil, r.err
@@ -475,15 +492,17 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 				return nil, fmt.Errorf("the table %s has a row with the key %s", s.Table.Name.Name, r.key)
 			}
 			b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row}
+			written = append(written, r.row)
 		}
-		return nil, nil
+		return b.returning(qr, s.Returning, t, s.Table.Name.Name, written)
 	case *syntax.Update:
 		name := s.Table.Name.Name
 		t, err := b.table(name)
 		if err != nil {
 			return nil, err
 		}
-		ev := b.evaluator(params)
+		qr := b.queries(params)
+		ev := qr.ev
 		rows, fails, failed, err := ev.pick(t, name, s.Where, b.rows(t))
 		if err != nil {
 			return nil, err
@@ -491,7 +510,7 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		var next [][]Value
 		for _, r := range rows {
 			row := slices.Clone(r.row)
-			ev.row = &rowScope{t: t, name: name, row: r.row}
+			ev.frame = (*frame)(nil).one(t, name, r.row)
 			for _, a := range s.Set {
 				i, found := t.ColumnIndexByName(a.Column.Name)
 				if !found {
@@ -532,7 +551,7 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 			}
 			b.writes[rowRef{table: t.ID, key: key}] = batchWrite{row: row}
 		}
-		return nil, nil
+		return b.returning(qr, s.Returning, t, name, next)
 	case *syntax.Delete:
 		if s.Table == nil {
 			break
@@ -542,7 +561,8 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		rows, fails, failed, err := b.evaluator(params).pick(t, name, s.Where, b.rows(t))
+		qr := b.queries(params)
+		rows, fails, failed, err := qr.ev.pick(t, name, s.Where, b.rows(t))
 		if err != nil {
 			return nil, err
 		}
@@ -550,30 +570,44 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 			return nil, &failError{fails: fails, what: "the DELETE of the table " + name}
 		}
 		b.fails |= fails
+		var deleted [][]Value
 		for _, r := range rows {
 			b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row, deleted: true}
+			deleted = append(deleted, r.row)
 		}
-		return nil, nil
+		return b.returning(qr, s.Returning, t, name, deleted)
 	}
 	return nil, fmt.Errorf("%w: the statement %T", errNotRun, s)
 }
 
-// read returns the rows that the read q with the parameters params sees on
-// the state of the batch, as rowSet gives them.
-func (b *batchRun) read(q *syntax.Query, params []Value) ([]string, error) {
+// returning returns the rows of RETURNING with the items list of a
+// statement of the batch that writes the rows rows of t, which it names
+// name, or nil for a statement without RETURNING. qr runs the subqueries of
+// the items.
+func (b *batchRun) returning(qr *queryRun, list []*syntax.SelectItem, t *catalog.Table, name string, rows [][]Value) (*relation, error) {
+	if list == nil {
+		return nil, nil
+	}
+	res, err := qr.returning(list, t, name, rows)
+	if err != nil {
+		return nil, err
+	}
+	if !res.ok {
+		return nil, &failError{fails: res.fails, what: "the RETURNING of the table " + name}
+	}
+	b.fails |= res.fails
+	return res, nil
+}
+
+// read returns the rows that the read q with the parameters params gives
+// on the state of the batch, or nil for a read without FROM, which reads no
+// state.
+func (b *batchRun) read(q *syntax.Query, params []Value) (*relation, error) {
 	spec, err := readOf(q)
 	if err != nil {
 		return nil, err
 	}
-	var t *catalog.Table
-	var rows []keyedRow
-	if spec.table != "" {
-		if t, err = b.table(spec.table); err != nil {
-			return nil, err
-		}
-		rows = b.rows(t)
-	}
-	res, err := spec.run(b.evaluator(params), t, rows)
+	res, err := spec.run(b.queries(params))
 	if err != nil {
 		return nil, err
 	}
@@ -581,113 +615,10 @@ func (b *batchRun) read(q *syntax.Query, params []Value) ([]string, error) {
 		return nil, &failError{fails: res.fails, what: "the read"}
 	}
 	b.fails |= res.fails
-	return rowSet(res.rows), nil
-}
-
-// readSpec is a read of the load: SELECT <items> [FROM <table> [AS
-// <alias>]] [WHERE <condition>] [ORDER BY <column>, ...], whose items are *
-// or expressions.
-type readSpec struct {
-	// table is the name of the table, or "" for a read without FROM, and
-	// name the name by which the statement names it: its alias or its name.
-	table, name string
-	// where is the condition, or nil.
-	where syntax.Expr
-	// items are the expressions of the items, or nil for *.
-	items []syntax.Expr
-	// order holds the columns of ORDER BY, in their order, or nil for a read
-	// without ORDER BY. Each sorts in the ascending order.
-	order []string
-}
-
-// errReadForm says that a query is not a read of the load.
-var errReadForm = fmt.Errorf("%w: a query that is not SELECT <items> [FROM <table> [AS <alias>]] [WHERE <condition>] [ORDER BY <column>, ...]", errNotRun)
-
-// readOf returns the read q of the load.
-func readOf(q *syntax.Query) (readSpec, error) {
-	if len(q.With) > 0 || len(q.Selects) != 1 || q.Limit != nil || q.Offset != nil {
-		return readSpec{}, errReadForm
+	if spec.fromless() {
+		return nil, nil
 	}
-	s := q.Selects[0]
-	if s.Distinct || s.From != nil && len(s.From.Joins) > 0 || len(s.GroupBy) > 0 || s.Having != nil {
-		return readSpec{}, errReadForm
-	}
-	var spec readSpec
-	if s.From != nil {
-		t, ok := s.From.First.(*syntax.TableName)
-		if !ok {
-			return readSpec{}, fmt.Errorf("%w: a query that does not read a table", errNotRun)
-		}
-		spec.table, spec.name = t.Name.Name.Name, t.Name.Name.Name
-		if t.Alias != nil {
-			spec.name = t.Alias.Name
-		}
-	}
-	spec.where = s.Where
-	switch {
-	case len(s.Items) == 1 && s.Items[0].Star && s.Items[0].Table == nil && s.From != nil:
-	default:
-		for _, it := range s.Items {
-			if it.Star {
-				return readSpec{}, errReadForm
-			}
-			spec.items = append(spec.items, it.Expr)
-		}
-	}
-	for _, o := range q.OrderBy {
-		ref, ok := o.Expr.(*syntax.ColumnRef)
-		if !ok || len(ref.Parts) != 1 || o.Desc {
-			return readSpec{}, fmt.Errorf("%w: an item of ORDER BY that is not a column in the ascending order", errNotRun)
-		}
-		spec.order = append(spec.order, ref.Parts[0].Name)
-	}
-	return spec, nil
-}
-
-// readResult is what a read can give on a state: its rows when ok, and an
-// error with a reason of fails.
-type readResult struct {
-	rows  [][]Value
-	ok    bool
-	fails failures
-}
-
-// run returns what the read can give on the rows of the table t, which are
-// in the order of their keys, with the evaluator ev: the rows that its
-// condition passes, with the values of its items. A read without FROM gives
-// one row.
-func (spec readSpec) run(ev evaluator, t *catalog.Table, rows []keyedRow) (readResult, error) {
-	pass := []keyedRow{{}}
-	res := readResult{ok: true}
-	if t != nil {
-		var failed bool
-		var err error
-		if pass, res.fails, failed, err = ev.pick(t, spec.name, spec.where, rows); err != nil {
-			return readResult{}, err
-		}
-		res.ok = !failed
-	}
-	for _, r := range pass {
-		if spec.items == nil {
-			res.rows = append(res.rows, r.row)
-			continue
-		}
-		if t != nil {
-			ev.row = &rowScope{t: t, name: spec.name, row: r.row}
-		}
-		out := make([]Value, len(spec.items))
-		for i, e := range spec.items {
-			o, err := ev.eval(e, types.Type{})
-			if err != nil {
-				return readResult{}, err
-			}
-			res.fails |= o.fails
-			res.ok = res.ok && o.ok
-			out[i] = resultValue(o.v)
-		}
-		res.rows = append(res.rows, out)
-	}
-	return res, nil
+	return &res, nil
 }
 
 // resultValue returns v, a value of an expression that a read returns, as
@@ -699,20 +630,4 @@ func resultValue(v Value) Value {
 		return Float64Value(0)
 	}
 	return v
-}
-
-// resultRows returns the rows that the read spec returned, as rowSet gives
-// them, with resultValue for its items.
-func (spec readSpec) resultRows(rows [][]Value) []string {
-	if spec.items == nil {
-		return rowSet(rows)
-	}
-	out := make([][]Value, len(rows))
-	for i, row := range rows {
-		out[i] = make([]Value, len(row))
-		for j, v := range row {
-			out[i][j] = resultValue(v)
-		}
-	}
-	return rowSet(out)
 }

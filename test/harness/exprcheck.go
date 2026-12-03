@@ -34,13 +34,14 @@ func (c *txChecker) checkErrors() error {
 		names := map[string]bool{}
 		runs := true
 		for j, s := range c.statements[i] {
-			name, ok := rowStatement(s)
+			tables, ok := rowStatement(s)
 			switch {
 			case !ok:
 				runs = false
-			case name == markerTable:
+			case slices.Equal(tables, []string{markerTable}):
 				continue
-			case name != "":
+			}
+			for _, name := range tables {
 				names[name] = true
 			}
 			stmts = append(stmts, j)
@@ -68,25 +69,58 @@ func (c *txChecker) checkErrors() error {
 	return nil
 }
 
-// rowStatement returns the name of the table of a statement that reads or
-// writes rows, or "" for a read without FROM. ok is false for another
-// statement.
-func rowStatement(s syntax.Statement) (name string, ok bool) {
+// rowStatement returns the names of the tables of a statement that reads
+// or writes rows: the table that it writes, first, and the tables that it
+// reads. A read without FROM has none. ok is false for another statement,
+// and for a statement of a form that the checks do not run.
+func rowStatement(s syntax.Statement) (names []string, ok bool) {
+	var target string
+	var exprs []syntax.Expr
+	var queries []*syntax.Query
 	switch s := s.(type) {
 	case *syntax.Query:
-		spec, err := readOf(s)
-		return spec.table, err == nil
+		queries = []*syntax.Query{s}
 	case *syntax.Insert:
-		return s.Table.Name.Name, s.Values != nil
+		target = s.Table.Name.Name
+		for _, tuple := range s.Values {
+			exprs = append(exprs, tuple...)
+		}
+		if s.Query != nil {
+			queries = append(queries, s.Query)
+		}
 	case *syntax.Update:
-		return s.Table.Name.Name, true
+		target = s.Table.Name.Name
+		for _, a := range s.Set {
+			exprs = append(exprs, a.Value)
+		}
+		exprs = append(exprs, s.Where)
 	case *syntax.Delete:
 		if s.Table == nil {
-			return "", false
+			return nil, false
 		}
-		return s.Table.Name.Name, true
+		target, exprs = s.Table.Name.Name, []syntax.Expr{s.Where}
+	default:
+		return nil, false
 	}
-	return "", false
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	if target != "" {
+		add(target)
+	}
+	for _, e := range exprs {
+		if err := exprQueries(e, func(q *syntax.Query) error { queries = append(queries, q); return nil }); err != nil {
+			return nil, false
+		}
+	}
+	for _, q := range queries {
+		if err := queryTables(q, nil, add); err != nil {
+			return nil, false
+		}
+	}
+	return names, true
 }
 
 // errorsAt returns the reasons of the errors that the statements stmts of
@@ -132,9 +166,5 @@ func (m *txModel) stateAt(names []string, lsn logentry.LSN) *txModel {
 // table of the names can differ from the LSN before: lower, and each LSN
 // after it up to upper at which a version starts.
 func (m *txModel) tableChanges(names []string, lower, upper logentry.LSN) []logentry.LSN {
-	obs := make([]observation, len(names))
-	for k, name := range names {
-		obs[k].spec.table = name
-	}
-	return m.changes(obs, lower, upper)
+	return m.changes([]observation{{spec: readSpec{tables: names}}}, lower, upper)
 }

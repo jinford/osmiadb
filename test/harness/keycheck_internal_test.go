@@ -22,7 +22,7 @@ func TestTheScriptReplaysTheFirstResponseOfAKey(t *testing.T) {
 			t.Errorf("operation %d got a replayed response: %t, want %t", tc.op, got, tc.replayed)
 		}
 	}
-	if d := diffResponses(ops[opKeyJ].Response, ops[opKeyJAgain].Response); d != "" {
+	if d := diffResponses(ops[opKeyJ].Response, ops[opKeyJAgain].Response, nil); d != "" {
 		t.Errorf("the replayed response of J is not its first response: it %s", d)
 	}
 	if n := len(ops[opKeyKAgain].Request.Steps); n != 0 {

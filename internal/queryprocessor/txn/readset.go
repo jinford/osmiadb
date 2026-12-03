@@ -6,7 +6,13 @@ import (
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
+
+// defectFirstTableOnly is the defect of the test-only build that makes a
+// statement record the reads of the rows of only the first table whose rows
+// it reads.
+const defectFirstTableOnly = "statement_records_first_table_only"
 
 // Read is one read of a transaction that decides its conflicts: the keys
 // from Lower up to Upper. Lower is in the range, and Upper is not. A nil
@@ -92,11 +98,36 @@ type readSet struct {
 	spans map[string]struct{}
 	// buf is the buffer of the key of a range.
 	buf []byte
+	// firstStep is the statement of first, the table of the first rows that
+	// it read, which the defect defectFirstTableOnly keeps.
+	firstStep int
+	first     uint64
+}
+
+// laterTable reports whether the defect defectFirstTableOnly drops the read
+// of key by the statement step: a read of the rows of a table other than
+// the first table whose rows the statement read.
+func (s *readSet) laterTable(step int, key []byte) bool {
+	if !testport.Enabled || !testport.Defect(defectFirstTableOnly) {
+		return false
+	}
+	kind, object := readObject(key)
+	if kind != keys.TableRow || object == 0 {
+		return false
+	}
+	if s.first == 0 || s.firstStep != step {
+		s.firstStep, s.first = step, object
+		return false
+	}
+	return object != s.first
 }
 
 // key records the read of key by the statement step. It fails when the
 // account refuses the read, and then records nothing.
 func (s *readSet) key(step int, key []byte) error {
+	if s.laterTable(step, key) {
+		return nil
+	}
 	if err := s.acct.ReadKey(key); err != nil {
 		return err
 	}
@@ -108,6 +139,9 @@ func (s *readSet) key(step int, key []byte) error {
 // statement step, unless the statement recorded the same range before. It
 // fails as key does.
 func (s *readSet) span(step int, lower, upper []byte) error {
+	if s.laterTable(step, lower) {
+		return nil
+	}
 	if s.spans == nil || s.step != step {
 		s.step, s.spans = step, map[string]struct{}{}
 	}
