@@ -197,7 +197,7 @@ func existsForTest(t *testing.T) {
 		}
 		return q.expr(types.Of(types.Bool), func(row []types.Value, env *Env) (types.Value, error) {
 			found := false
-			err := env.Queries.Run(q, row, env, func([]types.Value) (bool, error) {
+			err := env.Queries.Run(q, row, env, func([]types.Value, int) (bool, error) {
 				found = true
 				return false, nil
 			})
@@ -214,7 +214,7 @@ type oneScan struct {
 	runs map[int]int
 }
 
-func (r *oneScan) Run(q *Subquery, row []types.Value, env *Env, fn func(row []types.Value) (bool, error)) error {
+func (r *oneScan) Run(q *Subquery, row []types.Value, env *Env, fn func(row []types.Value, size int) (bool, error)) error {
 	r.runs[q.Index]++
 	inner := *env
 	inner.Outer = &Frame{Row: row, Outer: env.Outer}
@@ -228,11 +228,16 @@ func (r *oneScan) Run(q *Subquery, row []types.Value, env *Env, fn func(row []ty
 				continue
 			}
 		}
-		if more, err := fn(in); err != nil || !more {
+		if more, err := fn(in, 0); err != nil || !more {
 			return err
 		}
 	}
 	return nil
+}
+
+// Keep builds the result at each call: oneScan keeps nothing.
+func (r *oneScan) Keep(_ *Subquery, build func(hold func(size int) error) (any, error)) (any, error) {
+	return build(func(int) error { return nil })
 }
 
 // A subquery reads the row of the query level that encloses it by the
@@ -446,17 +451,9 @@ func TestOrderByReadsTheRowsOfTheResultWhenAStepSaysSo(t *testing.T) {
 func TestTheStepOfAClauseThatThisServerDoesNotRunFails(t *testing.T) {
 	c := twoTables(t)
 	for _, sql := range []string{
-		"WITH w AS (SELECT id FROM t) SELECT id FROM w",
-		"SELECT id FROM t UNION SELECT id FROM u",
-		"SELECT id FROM t UNION ALL SELECT id FROM u",
 		"SELECT name FROM t GROUP BY name",
 		"SELECT name FROM t HAVING name = 'a'",
 		"SELECT DISTINCT name FROM t",
-		"SELECT x FROM unnest(ARRAY[1, 2]) AS x",
-		"SELECT id FROM t WHERE EXISTS (SELECT 1 FROM u)",
-		"SELECT id FROM t WHERE id = (SELECT ref FROM u)",
-		"SELECT id FROM t WHERE id IN (SELECT ref FROM u)",
-		"SELECT id FROM t WHERE id NOT IN (SELECT ref FROM u)",
 		"SELECT id FROM t ORDER BY 1",
 		"EXPLAIN SELECT id FROM t",
 		"INSERT INTO t SELECT id, name FROM t IN BACKGROUND",

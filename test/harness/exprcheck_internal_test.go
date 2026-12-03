@@ -168,6 +168,27 @@ func TestCheckTransactionsReportsAUUIDv7ThatDoesNotGrow(t *testing.T) {
 	checkReports(t, ops, commits, "", "operation 5 started after operation 4 ended", "the values of uuidv7() grow in the order of their generation")
 }
 
+// A request whose outcome is unknown can run after the client gave up on it.
+// Its values of uuidv7() and NOW() then come after those of a request that
+// the client sent next: here the inserts of operation 4 commit, the client
+// gives up on them before the result arrives, and the Query that it sends
+// next gets smaller values.
+func TestCheckTransactionsOrdersNoValueAfterAnEndWithAnUnknownOutcome(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	ops = withResult(ops, exprOpIDQuery, 0, 0, UUIDValue("00000000-0000-7000-8000-000000000000"))
+	ops = withResult(ops, exprOpIDQuery, 0, 1, TimestampValue(0, 0))
+	op := ops[exprOpIDs]
+	op.Outcome, op.Response, op.Error = Unknown, nil, "deadline_exceeded: context deadline exceeded"
+	ops[exprOpIDs] = op
+	vs, err := CheckTransactions(ops, commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) > 0 {
+		t.Errorf("the checks reported %v, want none", vs)
+	}
+}
+
 // A value of uuidv7() of another version is not a value of uuidv7().
 func TestCheckTransactionsReportsAUUIDOfAnotherVersion(t *testing.T) {
 	ops, commits, _ := exprScriptRun(t)

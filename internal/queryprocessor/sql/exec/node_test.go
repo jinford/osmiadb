@@ -65,7 +65,7 @@ func init() {
 			return err
 		}
 		if n.query != nil {
-			if err := env.Queries.Run(n.query, left, env, func([]types.Value) (bool, error) { return true, nil }); err != nil {
+			if err := env.Queries.Run(n.query, left, env, func([]types.Value, int) (bool, error) { return true, nil }); err != nil {
 				return err
 			}
 		}
@@ -222,6 +222,156 @@ func TestAJoinRunsEachItemForEachRowOfTheItemsBeforeIt(t *testing.T) {
 	}
 	if got, want := on(syntax.JoinLeft, []types.Value{types.Null(), types.Null()}), []string{"1,11,true/17", "1,13,true/17", "2,NULL,NULL/10", "3,33,true/17"}; !slices.Equal(got, want) {
 		t.Errorf("LEFT JOIN with ON passes %q, want %q", got, want)
+	}
+}
+
+// failing returns a condition that fails with DIVISION_BY_ZERO at each
+// evaluation.
+func failing(t *testing.T) *bind.Expr {
+	t.Helper()
+	parsed, perr := syntax.Parse("SELECT 1 AS one WHERE 1 / 0 = 1")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	s, err := bind.Bind(parsed, bind.Catalog{}, bind.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.(*bind.Select).Where
+}
+
+// pairs returns a probe of rows of two values: for each pair of vs, an
+// INT64 and a condition. A condition is TRUE, FALSE, or nil for NULL.
+func pairs(vs ...any) *probe {
+	var rows [][]types.Value
+	for i := 0; i < len(vs); i += 2 {
+		cond := types.Null()
+		if b, ok := vs[i+1].(bool); ok {
+			cond = types.BoolValue(b)
+		}
+		rows = append(rows, []types.Value{types.Int64Value(int64(vs[i].(int))), cond})
+	}
+	return &probe{rows: func([]types.Value) [][]types.Value { return rows }, width: 2, size: 10, trace: true}
+}
+
+// A join evaluates the terms of WHERE of an item for each row of the items
+// up to it, in their order, and joins the items after it only to a row for
+// which each term is TRUE: it does not run them for another row. WHERE
+// reads the row of a LEFT JOIN after the join: a term of its item reads the
+// values of a row that joins nothing.
+func TestAJoinRunsNoLaterItemForARowThatATermOfWhereRemoves(t *testing.T) {
+	// The second item passes, for the left row n, the rows n*10+1, with
+	// TRUE, and n*10+2, with FALSE.
+	second := func() *probe {
+		return &probe{size: 7, width: 2, trace: true, rows: func(left []types.Value) [][]types.Value {
+			n := left[0].AsInt64()
+			return [][]types.Value{{types.Int64Value(n*10 + 1), types.BoolValue(true)}, {types.Int64Value(n*10 + 2), types.BoolValue(false)}}
+		}}
+	}
+	a, b, c := pairs(1, true, 2, false, 3, nil, 4, true), second(), fixed(9)
+	join := &plan.Join{Items: []plan.JoinItem{
+		{Input: a, Where: []*bind.Expr{slot(1)}},
+		{Input: b, Kind: syntax.JoinCross, Where: []*bind.Expr{slot(1), slot(3)}},
+		{Input: c, Kind: syntax.JoinCross},
+	}}
+	if got, want := collect(t, newRunOf(t), join), []string{"1,true,11,true,9/27", "4,true,41,true,9/27"}; !slices.Equal(got, want) || b.starts != 2 || c.starts != 2 {
+		t.Errorf("the join passes %q after %d runs of its second item and %d of its third, want %q after 2 and 2", got, b.starts, c.starts, want)
+	}
+	if got := []string{text(b.lefts[0]), text(b.lefts[1])}; !slices.Equal(got, []string{"1,true", "4,true"}) {
+		t.Errorf("the second item ran for the rows %q, want the rows 1 and 4", got)
+	}
+
+	// The second item joins no row to the row 2: ON is FALSE for its rows.
+	none := []types.Value{types.Null(), types.Null()}
+	for _, q := range []struct {
+		name  string
+		where *bind.Expr
+		want  []string
+	}{
+		{"a value of the right item", slot(3), []string{"1,true,11,true/17"}},
+		{"a value of the left item", slot(1), []string{"1,true,11,true/17", "2,true,NULL,NULL/10"}},
+	} {
+		b := &probe{size: 7, width: 2, rows: func(left []types.Value) [][]types.Value {
+			n := left[0].AsInt64()
+			return [][]types.Value{{types.Int64Value(n*10 + 1), types.BoolValue(n == 1)}}
+		}}
+		left := &plan.Join{Items: []plan.JoinItem{
+			{Input: pairs(1, true, 2, true)},
+			{Input: b, Kind: syntax.JoinLeft, On: slot(3), None: none, Where: []*bind.Expr{q.where}},
+		}}
+		if got := collect(t, newRunOf(t), left); !slices.Equal(got, q.want) {
+			t.Errorf("a LEFT JOIN whose WHERE reads %s passes %q, want %q", q.name, got, q.want)
+		}
+	}
+}
+
+// A term of WHERE that fails for a row of the first items fails the
+// statement only when the row is part of a row of the whole join: the
+// statement evaluates its WHERE for those rows alone. The join then runs
+// the items after the term with no further term of WHERE, as the term that
+// fails is before them. A row that the items after it do not join fails
+// nothing, and the rows after it are evaluated as before.
+func TestATermOfWhereFailsAJoinOnlyForARowOfTheWholeJoin(t *testing.T) {
+	// only returns an item that passes, for each left row whose first value
+	// is in ns, one row with that value times ten and the condition cond.
+	only := func(cond bool, ns ...int64) *probe {
+		return &probe{size: 7, width: 2, trace: true, rows: func(left []types.Value) [][]types.Value {
+			if n := left[0].AsInt64(); slices.Contains(ns, n) {
+				return [][]types.Value{{types.Int64Value(n * 10), types.BoolValue(cond)}}
+			}
+			return nil
+		}}
+	}
+	fails := failing(t)
+	for _, q := range []struct {
+		name string
+		a, b *probe
+		// items returns the items of the join of a, b, and c.
+		items func(a, b, c *probe) []plan.JoinItem
+		fail  bool
+		// read is the number of the rows of a that the join read, and
+		// runs the number of the runs of b and of c.
+		read, runsB, runsC int
+	}{
+		{"a term of the first item, and a row of the join for the row 2", pairs(1, true, 2, true, 3, true), only(true, 2), func(a, b, c *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+		}, true, 2, 2, 1},
+		{"a term of the first item, and no row of the join", pairs(1, true, 2, true, 3, true), only(true), func(a, b, c *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+		}, false, 3, 3, 0},
+		// The term that fails is before the term of the second item, which
+		// is FALSE.
+		{"a term of the first item before a term of the second", pairs(1, true), only(false, 1), func(a, b, c *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinCross, Where: []*bind.Expr{slot(3)}}, {Input: c, Kind: syntax.JoinCross}}
+		}, true, 1, 1, 1},
+		{"a row with nothing of a LEFT JOIN", pairs(1, true, 2, true), only(true), func(a, b, c *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinLeft, None: []types.Value{types.Null(), types.Null()}}, {Input: c, Kind: syntax.JoinCross}}
+		}, true, 1, 1, 1},
+		{"a term of the last item", pairs(1, true, 2, true), only(true, 2), func(a, b, c *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross, Where: []*bind.Expr{fails}}}
+		}, true, 2, 2, 1},
+		// The term before the one that fails is FALSE for the row 2, and
+		// the items after the first join nothing to the row 1.
+		{"a term after a term that is FALSE", pairs(1, true, 2, false, 3, false), only(true, 2, 3), func(a, b, c *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{slot(1), fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+		}, false, 3, 1, 0},
+		{"a row after a row that fails nothing", pairs(1, true, 2, false, 3, true), only(true, 2, 3), func(a, b, c *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{slot(1), fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+		}, true, 3, 2, 1},
+	} {
+		c := fixed(7)
+		rows := 0
+		err := newRunOf(t).rows(&plan.Join{Items: q.items(q.a, q.b, c)}, &bind.Env{}, nil, func([]types.Value, int) (bool, error) {
+			rows++
+			return true, nil
+		})
+		e, _ := errors.AsType[*dberr.Error](err)
+		if failed := e != nil && e.Reason() == reasons.DivisionByZero; failed != q.fail || (err != nil) != q.fail || rows != 0 {
+			t.Errorf("%s: the join = %v with %d rows, want DIVISION_BY_ZERO %t, and no row", q.name, err, rows, q.fail)
+		}
+		if q.a.passed != q.read || q.b.starts != q.runsB || c.starts != q.runsC {
+			t.Errorf("%s: the join read %d rows of its first item, and ran its second %d times and its third %d times; want %d, %d, and %d", q.name, q.a.passed, q.b.starts, c.starts, q.read, q.runsB, q.runsC)
+		}
 	}
 }
 
@@ -385,7 +535,7 @@ func TestTheExecutorRunsASubqueryForARowInARunOfItsOwn(t *testing.T) {
 	for call := 1; call <= 3; call++ {
 		var got []string
 		var during int64
-		err := r.Run(&bind.Subquery{Index: 0}, row, env, func(row []types.Value) (bool, error) {
+		err := r.Run(&bind.Subquery{Index: 0}, row, env, func(row []types.Value, _ int) (bool, error) {
 			got = append(got, text(row))
 			during = r.acct.Memory()
 			return len(got) < 2, nil
@@ -412,13 +562,13 @@ func TestTheExecutorRunsASubqueryForARowInARunOfItsOwn(t *testing.T) {
 		t.Errorf("the Env of the run inside a run has the frames %+v, want the frames of the run around it after its own", in.Outer)
 	}
 	failed := errors.New("the receiver failed")
-	if err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value) (bool, error) { return false, failed }); !errors.Is(err, failed) || r.acct.Memory() != 7 {
+	if err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value, int) (bool, error) { return false, failed }); !errors.Is(err, failed) || r.acct.Memory() != 7 {
 		t.Errorf("the run with a receiver that fails = %v, and the statement holds %d bytes; want the error, and 7", err, r.acct.Memory())
 	}
 	// A run over the limit of the working memory fails, and the statement
 	// then holds what it held before the run.
 	outer.hold = account.MemoryMax
-	err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value) (bool, error) { return true, nil })
+	err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value, int) (bool, error) { return true, nil })
 	if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != reasons.SizeLimitExceeded || r.acct.Memory() != 7 {
 		t.Errorf("the run over the limit = %v, and the statement holds %d bytes; want SIZE_LIMIT_EXCEEDED, and 7", err, r.acct.Memory())
 	}

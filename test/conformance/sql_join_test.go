@@ -1,6 +1,8 @@
 package conformance
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -176,10 +178,12 @@ func TestAJoinJoinsTheTablesInTheOrderOfTheStatement(t *testing.T) {
 
 // The expressions of the other clauses are not evaluated for a row that ON
 // or WHERE removes: an item of the SELECT and WHERE do not fail on a row
-// that ON removes, and WHERE reads a row only after the join. An error of
-// ON on a row fails the statement, and the failed batch writes nothing. A
-// condition that narrows the range of a joined table fails only where the
-// order of AND reaches it, as in a statement on one table.
+// that ON removes, and WHERE reads a row only after the join. A term of
+// WHERE is not evaluated for a row for which a term before it is FALSE,
+// whichever tables the two terms read. An error of ON on a row fails the
+// statement, and the failed batch writes nothing. A condition that narrows
+// the range of a joined table fails only where the order of AND reaches
+// it, as in a statement on one table.
 func TestTheClausesOfAJoinAreEvaluatedOnlyForTheRowsThatItKeeps(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -203,6 +207,14 @@ func TestTheClausesOfAJoinAreEvaluatedOnlyForTheRowsThatItKeeps(t *testing.T) {
 				{"SELECT 10 / (l.n - 1) AS v FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE l.n != 1", []*osmiav1.Row{values(i(10))}},
 				{"SELECT o.id AS v FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE 6 / (o.id - 3) < 0", []*osmiav1.Row{values(i(1)), values(i(1)), values(i(2))}},
 				{"SELECT o.id AS v FROM orders AS o LEFT JOIN lines AS l ON l.order_id = o.id AND 6 / (o.id - 3) < 0 WHERE o.id < 3", []*osmiav1.Row{values(i(1)), values(i(1)), values(i(2))}},
+				// A term of WHERE guards the terms after it, whichever
+				// tables the terms read: the second term fails for the
+				// order 3, for the lines with n = 1, and for the order 2,
+				// whose one line has n = 1.
+				{"SELECT o.id AS v FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE o.id <> 3 AND 6 / (o.id - 3) < 0", []*osmiav1.Row{values(i(1)), values(i(1)), values(i(2))}},
+				{"SELECT o.id AS v FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE l.n <> 1 AND 10 / (l.n - 1) > o.id", []*osmiav1.Row{values(i(1))}},
+				{"SELECT o.id AS v FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE l.n <> 1 AND 10 / (o.id - 2) < 0", []*osmiav1.Row{values(i(1))}},
+				{"SELECT o.id AS v FROM orders AS o JOIN lines AS l ON l.order_id = o.id JOIN skus AS s ON s.sku = l.sku WHERE o.id <> 2 AND s.price > 3 AND 10 / (o.id - 2) < 0", []*osmiav1.Row{values(i(1))}},
 				// The value of the range of lines overflows for each order,
 				// and a term before it is FALSE.
 				{"SELECT o.id AS v FROM orders AS o JOIN lines AS l ON FALSE AND l.order_id = o.id + " + overflow, nil},
@@ -220,12 +232,98 @@ func TestTheClausesOfAJoinAreEvaluatedOnlyForTheRowsThatItKeeps(t *testing.T) {
 				{"SELECT o.id FROM orders AS o JOIN lines AS l ON l.order_id = o.id AND 10 / (l.n - 1) > 0", byZero},
 				{"SELECT o.id FROM orders AS o LEFT JOIN lines AS l ON 6 / (o.id - 3) < 0", byZero},
 				{"SELECT 10 / (l.n - 1) FROM orders AS o JOIN lines AS l ON l.order_id = o.id", byZero},
+				// The order 2 has a line, and the term decides its row.
+				{"SELECT o.id FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE 10 / (o.id - 2) < 0", byZero},
+				{"SELECT o.id FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE 10 / (o.id - 2) < 0 AND l.n <> 1", byZero},
 				{"SELECT o.id FROM orders AS o JOIN lines AS l ON l.order_id = o.id + " + overflow, outOfRange},
 				{"SELECT o.id FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE l.n > o.id + " + overflow, outOfRange},
 			} {
 				cl.fails(t, q.want, sqlStep("DELETE FROM skus"), sqlStep(q.sql))
 			}
 			cl.checkBoth(t, "SELECT sku FROM skus", nil, cols("sku", "STRING"), []*osmiav1.Row{values(stringValue("pen")), values(stringValue("ink"))}, false)
+		},
+	})
+}
+
+// selfJoin returns a FROM that joins the table orders n times, by its id:
+// the items a0 to a<n-1>.
+func selfJoin(n int) string {
+	var b strings.Builder
+	b.WriteString("FROM orders AS a0")
+	for i := 1; i < n; i++ {
+		fmt.Fprintf(&b, " JOIN orders AS a%d ON a%d.id = a%d.id", i, i, i-1)
+	}
+	return b.String()
+}
+
+// An item of FROM is a level of the nesting of a statement: a join of 1000
+// tables runs, and a join of 1001 fails with INVALID_VALUE. Everything that
+// a query holds is inside every item of its FROM, in each clause: a pair of
+// parentheses, and a query inside the query with the items of its own
+// FROM, count on top of the items. A query with UNION counts by its SELECT
+// with the most items.
+func TestAnItemOfFromIsALevelOfTheNestingOfAStatement(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			joinTables(t, cl)
+			const limit = statementMaxDepth
+			one := cols("v", "INT64")
+			orders := []*osmiav1.Row{values(int64Value(1)), values(int64Value(2)), values(int64Value(3))}
+			// build returns a statement with n levels of nesting.
+			for _, q := range []struct {
+				name  string
+				build func(n int) string
+				// rows is true when the server runs the statement at
+				// the limit, and returns the id of each order.
+				rows bool
+			}{
+				{"the items of FROM", func(n int) string { return "SELECT a0.id AS v " + selfJoin(n) }, true},
+				{"an item of the SELECT in parentheses", func(n int) string { return "SELECT (a0.id) AS v " + selfJoin(n-1) }, true},
+				{"ON in parentheses", func(n int) string {
+					return "SELECT a0.id AS v " + selfJoin(n-4) + " JOIN orders AS b ON ((b.id = a0.id)) CROSS JOIN skus AS s WHERE s.sku = 'pen'"
+				}, true},
+				{"WHERE in parentheses", func(n int) string { return "SELECT a0.id AS v " + selfJoin(n-2) + " WHERE ((a0.id > 0))" }, true},
+				{"ORDER BY and LIMIT in parentheses", func(n int) string {
+					return "SELECT a0.id AS v " + selfJoin(n-2) + " ORDER BY ((a0.id)) LIMIT (3)"
+				}, true},
+				{"a query in WHERE", func(n int) string {
+					return "SELECT id AS v FROM orders WHERE id IN (SELECT a0.id " + selfJoin(n-2) + ")"
+				}, false},
+				{"a query in an item of the SELECT", func(n int) string {
+					return "SELECT (SELECT a0.id " + selfJoin(n-3) + ") AS v FROM orders AS o CROSS JOIN skus AS s"
+				}, false},
+				{"a query in a query in ON", func(n int) string {
+					return "SELECT o.id AS v FROM orders AS o JOIN skus AS s ON EXISTS (SELECT 1 FROM lines AS l CROSS JOIN skus AS t WHERE EXISTS (SELECT 1 " + selfJoin(n-6) + "))"
+				}, false},
+				// The SELECT with the most items has n-1, and the
+				// parentheses of the other SELECT are inside them.
+				{"UNION", func(n int) string {
+					return "SELECT a0.id AS v " + selfJoin(n-1) + " UNION SELECT (a0.id) AS v " + selfJoin(2)
+				}, false},
+			} {
+				at, over := q.build(limit), q.build(limit+1)
+				if q.rows {
+					cl.checkBoth(t, at, nil, one, orders, false)
+				} else if got := cl.executeTx(t, sqlBatch(at)); got.reason == "INVALID_VALUE" {
+					// The parser counts the levels before the server
+					// runs the statement, so a statement at the limit
+					// gets no INVALID_VALUE, whether or not the server
+					// runs the rest of it.
+					t.Errorf("%s: ExecuteTx of a statement that nests %d levels = %v, want no INVALID_VALUE", q.name, limit, got)
+				}
+				if got := cl.executeTx(t, sqlBatch(over)); got.code != connect.CodeInvalidArgument || got.reason != "INVALID_VALUE" {
+					t.Errorf("%s: ExecuteTx of a statement that nests %d levels = %v, want INVALID_ARGUMENT with INVALID_VALUE", q.name, limit+1, got)
+				}
+				if got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: over}); got.code != connect.CodeInvalidArgument || got.reason != "INVALID_VALUE" {
+					t.Errorf("%s: Query that nests %d levels = %v, want INVALID_ARGUMENT with INVALID_VALUE", q.name, limit+1, got)
+				}
+			}
 		},
 	})
 }
