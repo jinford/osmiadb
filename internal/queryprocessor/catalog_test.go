@@ -143,7 +143,7 @@ func TestAStatementReadsTheDefinitionsOfItsOwnSnapshot(t *testing.T) {
 	batch(t, l, step("DROP TABLE t"), step("CREATE TABLE t (id INT64, n INT64, PRIMARY KEY (id))"), step("INSERT INTO t VALUES (1, 5)"))
 	checkNew := func(what string, res exec.Result) {
 		t.Helper()
-		columns := []exec.Column{{Name: "id", Type: types.Type{Kind: types.Int64}}, {Name: "n", Type: types.Type{Kind: types.Int64}}}
+		columns := []exec.Column{{Name: "id", Type: types.Of(types.Int64)}, {Name: "n", Type: types.Of(types.Int64)}}
 		if rows := [][]types.Value{{i64(1), i64(5)}}; !reflect.DeepEqual(res.Columns, columns) || !reflect.DeepEqual(res.Rows, rows) {
 			t.Errorf("%s = %+v, want the columns %+v and the rows %+v", what, res, columns, rows)
 		}

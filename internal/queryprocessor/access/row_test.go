@@ -11,6 +11,7 @@ import (
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 )
 
 func TestARowDecodesToTheValuesThatWereEncoded(t *testing.T) {
@@ -26,11 +27,11 @@ func TestARowDecodesToTheValuesThatWereEncoded(t *testing.T) {
 				t.Errorf("table %d: the key %x is not in the span of the rows of the table", tbl.Def.ID, key)
 			}
 			got, err := tbl.DecodeRow(key, value)
-			if err != nil || !slices.Equal(got, row) {
+			if err != nil || !slices.EqualFunc(got, row, types.Equal) {
 				t.Errorf("table %d: DecodeRow(EncodeRow(%#v)) = %#v, %v", tbl.Def.ID, row, got, err)
 			}
 			_, pk, err := decodeRowKey(tbl.Def, key)
-			if err != nil || !slices.Equal(pk, primaryKey(tbl, row)) {
+			if err != nil || !slices.EqualFunc(pk, primaryKey(tbl, row), types.Equal) {
 				t.Errorf("table %d: DecodeRowKey of the row %#v = %#v, %v", tbl.Def.ID, row, pk, err)
 			}
 			if again, err := tbl.RowKey(pk); err != nil || !bytes.Equal(again, key) {
@@ -78,7 +79,7 @@ func TestTheKeysOfTheRowsKeepTheOrderOfThePrimaryKey(t *testing.T) {
 			}
 			want := 0
 			for i := range a {
-				if want = compareValues(a[i], b[i]); want != 0 {
+				if want = types.Compare(a[i], b[i]); want != 0 {
 					break
 				}
 			}
@@ -107,7 +108,7 @@ func TestTheSpanOfTheFirstValuesOfAPrimaryKeyHoldsTheRowsThatBeginWithThem(t *te
 				if err != nil {
 					t.Fatalf("RowKey: %v", err)
 				}
-				if got, want := s.Contains(key), slices.Equal(k[:n], p[:n]); got != want {
+				if got, want := s.Contains(key), slices.EqualFunc(k[:n], p[:n], types.Equal); got != want {
 					t.Errorf("the span of the values %#v holds the primary key %#v: %v, want %v", p[:n], k, got, want)
 				}
 			}
@@ -130,7 +131,7 @@ func TestDecodeRowSkipsTheValueOfADroppedColumn(t *testing.T) {
 		pos, _ := after.Def.ColumnIndexByName(dropped)
 		after.Def.Columns = slices.Delete(after.Def.Columns, pos, pos+1)
 		got, err := after.DecodeRow(key, value)
-		if want := slices.Delete(slices.Clone(row), pos, pos+1); err != nil || !slices.Equal(got, want) {
+		if want := slices.Delete(slices.Clone(row), pos, pos+1); err != nil || !slices.EqualFunc(got, want, types.Equal) {
 			t.Errorf("after the drop of the column %s: DecodeRow = %#v, %v, want %#v", dropped, got, err, want)
 		}
 	}
@@ -291,7 +292,7 @@ func TestValuesSizeIsTheSizeOfTheFieldsWithoutTheirColumnIDs(t *testing.T) {
 		if v.IsNull() {
 			kind = types.Int64
 		}
-		c := catalog.Column{ID: 300, Type: types.Type{Kind: kind, Nullable: true}}
+		c := catalog.Column{ID: 300, Type: typestest.Nullable(types.Of(kind))}
 		field := appendField(nil, c, v)
 		id := len(binary.AppendUvarint(nil, uint64(c.ID)))
 		if got, want := ValuesSize([]types.Value{v}), len(field)-id; got != want {

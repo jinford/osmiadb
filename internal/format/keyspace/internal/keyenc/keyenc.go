@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/bits"
 	"strings"
 )
@@ -107,6 +108,72 @@ func DecodeBool(src []byte) (v bool, rest []byte, err error) {
 		return true, src[1:], nil
 	}
 	return false, nil, fmt.Errorf("decode a BOOL value: the byte of the value is neither 00 nor 01")
+}
+
+// AppendFloat64 appends the encoding of v to dst: the 8 bytes of its IEEE
+// 754 bits in big-endian order, with every bit inverted for a negative
+// value, and with the sign bit inverted otherwise. So a negative value is
+// before a positive one, and a larger magnitude is farther from 0. v is not
+// NaN and not -0.0, which no value has: their encodings are not the
+// encodings of a value.
+func AppendFloat64(dst []byte, v float64) []byte {
+	b := math.Float64bits(v)
+	if b>>63 == 1 {
+		b = ^b
+	} else {
+		b ^= 1 << 63
+	}
+	return binary.BigEndian.AppendUint64(dst, b)
+}
+
+// DecodeFloat64 decodes a number that AppendFloat64 wrote at the start of
+// src. It refuses the encodings of NaN and of -0.0.
+func DecodeFloat64(src []byte) (v float64, rest []byte, err error) {
+	if len(src) < 8 {
+		return 0, nil, fmt.Errorf("decode a FLOAT64 value: the key has %d bytes for the value, want 8", len(src))
+	}
+	b := binary.BigEndian.Uint64(src)
+	if b>>63 == 1 {
+		b ^= 1 << 63
+	} else {
+		b = ^b
+	}
+	v = math.Float64frombits(b)
+	if math.IsNaN(v) || (v == 0 && math.Signbit(v)) {
+		return 0, nil, fmt.Errorf("decode a FLOAT64 value: the bytes are the encoding of NaN or of -0.0, which no value has")
+	}
+	return v, src[8:], nil
+}
+
+// AppendInt128 appends the encoding of the signed 128-bit integer whose
+// upper 64 bits, with the sign, are hi, and whose lower 64 bits are lo: 16
+// bytes in big-endian order, with the sign bit inverted, so that a negative
+// value is before a positive one.
+func AppendInt128(dst []byte, hi int64, lo uint64) []byte {
+	return binary.BigEndian.AppendUint64(AppendInt64(dst, hi), lo)
+}
+
+// DecodeInt128 decodes an integer that AppendInt128 wrote at the start of
+// src.
+func DecodeInt128(src []byte) (hi int64, lo uint64, rest []byte, err error) {
+	if len(src) < 16 {
+		return 0, 0, nil, fmt.Errorf("decode a 128-bit integer: the key has %d bytes for the value, want 16", len(src))
+	}
+	hi, _, _ = DecodeInt64(src)
+	return hi, binary.BigEndian.Uint64(src[8:]), src[16:], nil
+}
+
+// AppendBytes16 appends the 16 bytes of b to dst, as they are, such as the
+// bytes of a UUID. The order of the encodings is the order of the bytes.
+func AppendBytes16(dst []byte, b [16]byte) []byte { return append(dst, b[:]...) }
+
+// DecodeBytes16 decodes 16 bytes that AppendBytes16 wrote at the start of
+// src.
+func DecodeBytes16(src []byte) (b [16]byte, rest []byte, err error) {
+	if len(src) < 16 {
+		return b, nil, fmt.Errorf("decode 16 bytes: the key has %d bytes for the value, want 16", len(src))
+	}
+	return [16]byte(src[:16]), src[16:], nil
 }
 
 // The bytes of the encoding of a string. In the encoding, the byte 00 is

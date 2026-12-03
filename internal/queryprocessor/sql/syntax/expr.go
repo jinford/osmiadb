@@ -445,7 +445,7 @@ func (p *parser) arrayLit() Expr {
 // typ parses a type.
 func (p *parser) typ() *Type {
 	t := p.peek()
-	if t.kind != tIdent && !isKeyword(t, "ARRAY") {
+	if t.kind != tIdent && !isKeyword(t, "ARRAY") && !isKeyword(t, "MAP") {
 		p.unexpected("a type")
 	}
 	kind, ok := typeNames[upperASCII(t.text)]
@@ -478,25 +478,31 @@ func (p *parser) typ() *Type {
 		p.expect(tLParen)
 		p.enter()
 		typ.Elem = p.typ()
-		checkElem(typ)
+		p.leave()
+		p.expect(tRParen)
+	case TypeMap:
+		p.expect(tLParen)
+		p.enter()
+		typ.Key = p.typ()
+		p.expect(tComma)
+		typ.Elem = p.typ()
+		p.leave()
+		p.expect(tRParen)
+	case TypeStruct:
+		p.expect(tLParen)
+		p.enter()
+		for {
+			name := p.ident("the name of a field")
+			typ.Fields = append(typ.Fields, &TypeField{Name: name, Type: p.typ()})
+			if p.peek().kind != tComma {
+				break
+			}
+			p.advance()
+		}
 		p.leave()
 		p.expect(tRParen)
 	}
 	return typ
-}
-
-// checkElem stops the parse with a syntax error at the type inside typ, an
-// Array or a Nullable type, when the DB has no such type: a Nullable type
-// that holds a Nullable or an Array type, or an Array type that holds a
-// Nullable type. The grammar of the types has none of them, so a column and
-// a CAST fail in the same way.
-func checkElem(typ *Type) {
-	switch elem := typ.Elem.Kind; {
-	case typ.Kind == TypeNullable && (elem == TypeNullable || elem == TypeArray):
-		fail(typ.Elem.At, "a Nullable type cannot hold a Nullable or an Array type")
-	case typ.Kind == TypeArray && elem == TypeNullable:
-		fail(typ.Elem.At, "an Array type cannot hold a Nullable type")
-	}
 }
 
 // intLit parses an integer literal.

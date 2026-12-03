@@ -53,22 +53,74 @@ message ColumnDescriptor {
   uint32 id = 1;
   string name = 2;
   ColumnType type = 3;
+  // The highest ID that the column gave to a field of a Struct in its type.
+  // It only grows, so that an ID that the column gave once goes to no other
+  // field. A stored value holds the value of a field under its ID. 0 is the
+  // value before the column gives the first ID.
+  //
+  // Skip: an old binary that skips this field applies each entry as a new
+  // binary does, because the State Machine never reads a descriptor.
+  uint32 max_field_id = 4;
 }
 
-// ColumnType is the type of a column.
+// ColumnType is the type of a column, or of a part of the type of a column.
 message ColumnType {
   TypeKind kind = 1;
-  // Whether the column allows NULL: the type is Nullable(kind).
+  // Whether the type allows NULL: the type is Nullable(kind).
   bool nullable = 2;
+  // The precision and the scale of DECIMAL(p, s).
+  //
+  // Skip: an old binary that skips this field applies each entry as a new
+  // binary does, because the State Machine never reads a descriptor.
+  uint32 precision = 3;
+  // Skip: as precision.
+  uint32 scale = 4;
+  // The name of the time zone of TIMESTAMP('<tz>') in the IANA Time Zone
+  // Database. It is empty for TIMESTAMP without a time zone.
+  //
+  // Skip: as precision.
+  string time_zone = 5;
+  // The type of the elements of an Array, and of the values of a Map.
+  //
+  // Skip: as precision.
+  ColumnType element = 6;
+  // The type of the keys of a Map.
+  //
+  // Skip: as precision.
+  ColumnType key = 7;
+  // The fields of a Struct, in their order.
+  //
+  // Skip: as precision.
+  repeated StructField fields = 8;
 }
 
-// TypeKind is a type without Nullable. A build that finds a kind that it
-// does not know refuses the descriptor.
+// StructField is a field of a Struct.
+message StructField {
+  // The ID of the field in its column. It is 1 or more.
+  uint32 id = 1;
+  string name = 2;
+  ColumnType type = 3;
+}
+
+// TypeKind is a type without its arguments and without Nullable. A build
+// that finds a kind that it does not know refuses the descriptor.
 enum TypeKind {
   TYPE_KIND_UNSPECIFIED = 0;
   TYPE_KIND_INT64 = 1;
   TYPE_KIND_STRING = 2;
   TYPE_KIND_BOOL = 3;
+  TYPE_KIND_UINT64 = 4;
+  TYPE_KIND_FLOAT64 = 5;
+  TYPE_KIND_DECIMAL = 6;
+  TYPE_KIND_BYTES = 7;
+  TYPE_KIND_UUID = 8;
+  TYPE_KIND_TIMESTAMP = 9;
+  TYPE_KIND_DATE = 10;
+  TYPE_KIND_INTERVAL = 11;
+  TYPE_KIND_JSON = 12;
+  TYPE_KIND_ARRAY = 13;
+  TYPE_KIND_STRUCT = 14;
+  TYPE_KIND_MAP = 15;
 }
 
 // PrimaryKeyDescriptor is the primary key of a table. The primary key is a

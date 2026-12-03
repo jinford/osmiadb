@@ -13,6 +13,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 )
 
 // The limits of the size of a transaction count the bytes of the keys and
@@ -60,12 +61,12 @@ func createWide() string {
 func stringKeyTable(t *testing.T, nulls int) *catalog.Table {
 	t.Helper()
 	tab := catalog.NewTable(catalog.PublicID + 1)
-	id, err := tab.AddColumn("id", types.Type{Kind: types.String})
+	id, err := tab.AddColumn("id", types.Of(types.String))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range nulls {
-		if _, err := tab.AddColumn(fmt.Sprintf("c%d", i), types.Type{Kind: types.Int64, Nullable: true}); err != nil {
+		if _, err := tab.AddColumn(fmt.Sprintf("c%d", i), typestest.Nullable(types.Of(types.Int64))); err != nil {
 			t.Fatal(err)
 		}
 	}

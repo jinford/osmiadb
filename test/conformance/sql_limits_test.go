@@ -36,11 +36,11 @@ const createBlobs = "CREATE TABLE blobs (id INT64, body STRING, PRIMARY KEY (id)
 func blobsTable(t *testing.T) *catalog.Table {
 	t.Helper()
 	tbl := catalog.NewTable(catalog.PublicID + 1)
-	id, err := tbl.AddColumn("id", types.Type{Kind: types.Int64})
+	id, err := tbl.AddColumn("id", types.Of(types.Int64))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tbl.AddColumn("body", types.Type{Kind: types.String}); err != nil {
+	if _, err := tbl.AddColumn("body", types.Of(types.String)); err != nil {
 		t.Fatal(err)
 	}
 	if err := tbl.SetPrimaryKey("_pkey", []catalog.ColumnID{id}); err != nil {

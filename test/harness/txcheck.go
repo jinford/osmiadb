@@ -484,7 +484,7 @@ func tenantValue(c catalog.Column, tn string) (types.Value, error) {
 	if err != nil {
 		return types.Value{}, err
 	}
-	v, ok := id.Value(c.Type.Kind)
+	v, ok := id.Value(c.Type.Kind())
 	if !ok {
 		return types.Value{}, fmt.Errorf("no value of the tenant column %s has the tenant ID of the batch", c.Name)
 	}
@@ -505,7 +505,7 @@ func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 		if err != nil {
 			return err
 		}
-		if got := t.Columns[i]; got.Name != col.Name.Name || got.Type != typ {
+		if got := t.Columns[i]; got.Name != col.Name.Name || !got.Type.Equal(typ) {
 			return fmt.Errorf("column %d is %s %s in the descriptor, and %s %s in the statement", i, got.Name, got.Type, col.Name.Name, typ)
 		}
 	}
@@ -556,7 +556,10 @@ func typeOf(typ *syntax.Type) (types.Type, error) {
 	if !ok {
 		return types.Type{}, fmt.Errorf("the type of kind %d, which the check does not know", typ.Kind)
 	}
-	return types.Type{Kind: k, Nullable: nullable}, nil
+	if nullable {
+		return types.NullableOf(types.Of(k))
+	}
+	return types.Of(k), nil
 }
 
 // observation is what one read saw: the rows of a table for which a

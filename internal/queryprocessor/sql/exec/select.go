@@ -186,7 +186,7 @@ func compareSorted(a, b types.Value, desc bool) int {
 	case b.IsNull():
 		c = -1
 	default:
-		c = bind.Compare(a, b)
+		c = types.Compare(a, b)
 	}
 	if desc {
 		return -c

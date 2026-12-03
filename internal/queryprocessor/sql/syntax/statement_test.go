@@ -159,7 +159,6 @@ func TestStatementErrors(t *testing.T) {
 		{"CREATE TABLE t (CONSTRAINT c FOREIGN KEY (a))", 29, "expected PRIMARY KEY, UNIQUE, or CHECK, found a name"},
 		{"CREATE TABLE t (PRIMARY (a))", 24, "expected KEY, found '('"},
 		{"CREATE TABLE t (a INT32)", 18, "expected a type, found a name that is not a type"},
-		{"CREATE TABLE t (a Nullable(Nullable(INT64)))", 27, "a Nullable type cannot hold a Nullable or an Array type"},
 		{"CREATE TABLE t (a INT64) TENANT a", 32, "expected BY, found a name"},
 		{"DROP TABLE", 10, "expected the name of a table, found the end of the statement"},
 		{"DROP TABLE t RESTRICT", 13, "expected the end of the statement, found a name"},

@@ -55,6 +55,8 @@ type queryParts struct {
 	size int
 	// sent is true after the first send.
 	sent bool
+	// cols are the columns of the rows.
+	cols []exec.Column
 }
 
 var _ exec.Rows = (*queryParts)(nil)
@@ -62,13 +64,14 @@ var _ exec.Rows = (*queryParts)(nil)
 // Columns starts the first part with the columns.
 func (p *queryParts) Columns(cols []exec.Column) error {
 	p.part = &osmiav1.QueryResponse{Columns: resultColumns(cols)}
+	p.cols = cols
 	return nil
 }
 
 // Row adds the row to the part, and sends the part when its rows reach
 // queryPartBytes.
 func (p *queryParts) Row(values []types.Value) error {
-	r := row(values)
+	r := row(values, p.cols)
 	p.part.Rows = append(p.part.Rows, r)
 	if p.size += proto.Size(r); p.size < queryPartBytes {
 		return nil

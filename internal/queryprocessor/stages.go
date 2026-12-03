@@ -1,6 +1,10 @@
 package queryprocessor
 
 import (
+	"errors"
+	"fmt"
+
+	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
@@ -24,16 +28,33 @@ type statementTx interface {
 }
 
 // prepare binds the parsed statement in the catalog of tx, with the tenant
-// ID of tx and the kinds of the values params, and returns its plan.
+// ID of tx and the types that the values params give, and returns its plan.
+// It fails with TYPE_MISMATCH when the elements of an Array or the entries
+// of a Map in a value have different types.
 func prepare(tx statementTx, parsed *syntax.Parsed, params []types.Value) (plan.Plan, error) {
-	kinds := make([]types.Kind, len(params))
+	typs := make([]types.Type, len(params))
 	for i, v := range params {
-		kinds[i] = v.Kind()
+		t, err := types.TypeOf(v)
+		if err != nil {
+			return nil, ofParameter(err, i)
+		}
+		typs[i] = t
 	}
 	c := bind.Catalog{Uses: tx.Catalog(), Reads: catalog.Get(tx.Get)}
-	s, err := bind.Bind(parsed, c, bind.Request{Params: kinds, Tenant: tx.Tenant()})
+	s, err := bind.Bind(parsed, c, bind.Request{Params: typs, Tenant: tx.Tenant()})
 	if err != nil {
 		return nil, err
 	}
 	return plan.Build(s), nil
+}
+
+// ofParameter returns err, an error of the value of the parameter at the
+// index i, with the number of the parameter in front of its message.
+func ofParameter(err error, i int) error {
+	var e *dberr.Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	//msgcheck:allow the message of e follows the rule, and the number of a parameter is a position
+	return dberr.New(e.Reason(), fmt.Sprintf("the parameter %d: %s", i+1, e.Error()))
 }

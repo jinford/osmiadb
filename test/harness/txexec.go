@@ -160,6 +160,8 @@ func binary(op syntax.BinaryOp, l, r types.Value) (types.Value, error) {
 // compare returns the order of two values of one kind that are not NULL:
 // integers by their values, strings by their bytes, and FALSE before TRUE.
 func compare(l, r types.Value) int {
+	// The load writes only INT64, STRING, and BOOL.
+	//exhaustive:ignore
 	switch l.Kind() {
 	case types.Int64:
 		return cmpInt(l.AsInt64(), r.AsInt64())

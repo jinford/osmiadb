@@ -161,7 +161,7 @@ func checkRow(t *catalog.Table, key, value []byte) ([]types.Value, string) {
 	}
 	var cols []string
 	for i, c := range t.Columns {
-		if row[i].IsNull() && !c.Type.Nullable {
+		if row[i].IsNull() && !c.Type.Nullable() {
 			cols = append(cols, c.Name)
 		}
 	}
@@ -171,13 +171,16 @@ func checkRow(t *catalog.Table, key, value []byte) ([]types.Value, string) {
 	return row, ""
 }
 
-// nullable returns a copy of t in which each column allows NULL, so that a
-// row with NULL in a column that does not allow NULL decodes.
+// nullable returns a copy of t in which each column that can allow NULL
+// allows NULL, so that a row with NULL in a column that does not allow NULL
+// decodes. An Array and a Map cannot allow NULL.
 func nullable(t *catalog.Table) *catalog.Table {
 	c := *t
 	c.Columns = slices.Clone(t.Columns)
 	for i := range c.Columns {
-		c.Columns[i].Type.Nullable = true
+		if n, err := types.NullableOf(c.Columns[i].Type); err == nil {
+			c.Columns[i].Type = n
+		}
 	}
 	return &c
 }

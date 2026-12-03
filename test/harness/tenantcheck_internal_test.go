@@ -12,6 +12,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 )
 
 // The tenants of tenantRequests.
@@ -294,11 +295,11 @@ func TestSameDefinitionComparesTheTenantColumn(t *testing.T) {
 	without := parse(createData("t0", false))
 	table := func(tenant bool) *catalog.Table {
 		cols := []catalog.Column{
-			{ID: 1, Name: "g", Type: types.Type{Kind: types.String}},
-			{ID: 2, Name: "k", Type: types.Type{Kind: types.Int64}},
-			{ID: 3, Name: "w", Type: types.Type{Kind: types.String}},
-			{ID: 4, Name: "b", Type: types.Type{Kind: types.Bool, Nullable: true}},
-			{ID: 5, Name: "n", Type: types.Type{Kind: types.Int64}},
+			{ID: 1, Name: "g", Type: types.Of(types.String)},
+			{ID: 2, Name: "k", Type: types.Of(types.Int64)},
+			{ID: 3, Name: "w", Type: types.Of(types.String)},
+			{ID: 4, Name: "b", Type: typestest.Nullable(types.Of(types.Bool))},
+			{ID: 5, Name: "n", Type: types.Of(types.Int64)},
 		}
 		t := &catalog.Table{ID: 9, Columns: cols, MaxColumnID: 5, PrimaryKey: catalog.PrimaryKey{Columns: []catalog.ColumnID{2}}}
 		if tenant {

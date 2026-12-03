@@ -132,7 +132,7 @@ func TestABatchRunsAgainFromANewSnapshotAtTheTimeOfItsStart(t *testing.T) {
 	if !res[0].HasCount || res[0].Count != 1 {
 		t.Errorf("the UPDATE of A = %+v, want the count 1", res[0])
 	}
-	if got := nOfW(t, l); got != i64(11) {
+	if got := nOfW(t, l); !types.Equal(got, i64(11)) {
 		t.Errorf("n = %v after both batches, want 11", got)
 	}
 	if metrics.conflicts[kindBatch] != 1 {
@@ -179,7 +179,7 @@ func TestABatchThatKeepsConflictingRunsAloneWhenShortAndFailsWhenLong(t *testing
 					t.Errorf("the run %d of A read the state at LSN %d, before the entry at LSN %d that the run before it conflicted with", i+1, r.snapshot.LSN, a.committed[i])
 				}
 			}
-			if got := nOfW(t, l); got != wantN {
+			if got := nOfW(t, l); !types.Equal(got, wantN) {
 				t.Errorf("n = %v after the batches, want %v", got, wantN)
 			}
 			if metrics.conflicts[kindBatch] != concurrentRuns {
@@ -204,7 +204,7 @@ func TestALongBatchWhoseTableWasDroppedFailsWithObjectNotFound(t *testing.T) {
 	a := &contender{t: t, l: l, clock: clock, others: others, took: shortBatch}
 	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{addOne}, a.fit, nil)
 	wantReason(t, "batch A", err, reasons.ObjectNotFound)
-	if got := nOfW(t, l); got != i64(0) {
+	if got := nOfW(t, l); !types.Equal(got, i64(0)) {
 		t.Errorf("n = %v in the table w created again, want 0", got)
 	}
 	if metrics.conflicts[kindBatch] != concurrentRuns-1 {
@@ -282,7 +282,7 @@ func TestARunAfterAConflictWaitsForTheEntryThatItConflictedWith(t *testing.T) {
 		if waiting != 1 || returned || runs != 2 {
 			t.Errorf("A ran %d times, and returned %t, while the entry of B waited for its sync, and %d times in all; want one run and a wait, and two runs", waiting, returned, runs)
 		}
-		if got := nOfW(t, l); got != i64(11) {
+		if got := nOfW(t, l); !types.Equal(got, i64(11)) {
 			t.Errorf("n = %v after both batches, want 11", got)
 		}
 		metrics.mu.Lock()

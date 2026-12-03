@@ -27,7 +27,7 @@ import (
 func tenanted(t testing.TB, id catalog.ObjectID, kind types.Kind, inKey bool) Table {
 	t.Helper()
 	tbl := catalog.NewTable(id)
-	for _, c := range []catalog.Column{{Name: "tenant_id", Type: types.Type{Kind: kind}}, {Name: "id", Type: int64Type}, {Name: "note", Type: nullString}} {
+	for _, c := range []catalog.Column{{Name: "tenant_id", Type: types.Of(kind)}, {Name: "id", Type: int64Type}, {Name: "note", Type: nullString}} {
 		if _, err := tbl.AddColumn(c.Name, c.Type); err != nil {
 			t.Fatalf("AddColumn(%q): %v", c.Name, err)
 		}
@@ -62,11 +62,11 @@ var someTenants = []string{"a", "ab", "b", "tenant_42", "A.Z:0-9_", strings.Repe
 
 // tenantRow returns a row of a table of tenanted from r.
 func tenantRow(r *rand.Rand, kind types.Kind) []types.Value {
-	tv := types.Int64Value(someInt64s[r.IntN(len(someInt64s))])
+	tv := randomValue(r, int64Type)
 	if kind == types.String {
 		tv = types.StringValue(someTenants[r.IntN(len(someTenants))])
 	}
-	return []types.Value{tv, types.Int64Value(someInt64s[r.IntN(len(someInt64s))]), randomValue(r, nullString)}
+	return []types.Value{tv, randomValue(r, int64Type), randomValue(r, nullString)}
 }
 
 // The key of a row of a table with a tenant column has the tenant ID of the
@@ -100,7 +100,7 @@ func TestTheKeyOfARowHasTheTenantIDOfItsTenantColumn(t *testing.T) {
 				}
 				for _, scope := range []tenant.ID{{}, id} {
 					got, err := Table{Def: tbl.Def, Tenant: scope}.DecodeRow(key, value)
-					if err != nil || !slices.Equal(got, row) {
+					if err != nil || !slices.EqualFunc(got, row, types.Equal) {
 						t.Errorf("%s: DecodeRow(EncodeRow(%#v)) = %#v, %v", name, row, got, err)
 					}
 				}
@@ -238,7 +238,7 @@ func TestAScanReadsTheRowsOfTheTenantOfTheTransaction(t *testing.T) {
 		{name: "every tenant", tbl: tbl, want: [][]types.Value{row("a", 1), row("a", 2), row("ab", 1), row("b", 1)}},
 		{name: "every tenant, id = 1", tbl: tbl, r: one, want: [][]types.Value{row("a", 1), row("a", 2), row("ab", 1), row("b", 1)}},
 	} {
-		if got := read(c.tbl, c.r); !slices.EqualFunc(got, c.want, slices.Equal) {
+		if got := read(c.tbl, c.r); !slices.EqualFunc(got, c.want, func(a, b []types.Value) bool { return slices.EqualFunc(a, b, types.Equal) }) {
 			t.Errorf("%s: the scan reads %#v, want %#v", c.name, got, c.want)
 		}
 	}

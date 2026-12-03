@@ -1,0 +1,475 @@
+package types
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/reservedwords"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
+)
+
+// MaxDepth is the limit of the nesting of a type. Each Array, Map, and
+// Struct is one level, so Array(Struct(tags Map(STRING, INT64))) has 3
+// levels. Comparing, encoding, and decoding a value use the stack for each
+// level, so the limit keeps a deep type from using up the stack.
+const MaxDepth = 16
+
+// MaxFields is the limit of the number of the fields of one Struct.
+const MaxFields = 256
+
+// FieldID is the ID of a field of a Struct in its column. A column gives
+// the IDs from 1 up, to the fields of every Struct in its type, and never
+// gives an ID twice, also after the field is dropped. A stored value holds
+// the value of a field under its ID. The zero FieldID is no ID: the field
+// gets one when its column does.
+type FieldID uint32
+
+// Field is a field of a Struct.
+type Field struct {
+	Name string
+	ID   FieldID
+	Type Type
+}
+
+// Type is a type of SQL. The zero Type is no type: the type of NULL
+// written alone.
+//
+// A Type from the functions of this package other than TypeOf is complete:
+// it has no part without a type. A Type from TypeOf, the type that the
+// value of a parameter gives, can have such parts: the zero Kind where the
+// value does not give the type, and fields without names.
+type Type struct {
+	kind     Kind
+	nullable bool
+	// depth is the number of the levels of Array, Map, and Struct.
+	depth uint8
+	// precision and scale are the arguments of DECIMAL.
+	precision, scale uint8
+	// zone is the time zone of TIMESTAMP.
+	zone timeval.Zone
+	// elem is the type of the elements of an Array, and of the values of a
+	// Map. key is the type of the keys of a Map.
+	elem, key *Type
+	// fields are the fields of a Struct, in their order.
+	fields []Field
+}
+
+// Of returns the type of the kind k: BOOL, INT64, UINT64, FLOAT64, STRING,
+// BYTES, UUID, TIMESTAMP without a time zone, DATE, INTERVAL, or JSON. It
+// panics for a kind that has arguments.
+func Of(k Kind) Type {
+	if !k.Valid() || k == Decimal || k.Composite() {
+		panic(fmt.Sprintf("types: Of the kind %s, which has arguments or is no kind", k))
+	}
+	return Type{kind: k}
+}
+
+// DecimalOf returns DECIMAL(precision, scale). It fails with INVALID_VALUE
+// when precision is not from 1 to decimal.MaxDigits, or scale is not from 0
+// to precision.
+func DecimalOf(precision, scale int) (Type, error) {
+	if precision < 1 || precision > decimal.MaxDigits {
+		return Type{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("DECIMAL(p, s) has the precision p of %d; p is from 1 to %d", precision, decimal.MaxDigits))
+	}
+	if scale < 0 || scale > precision {
+		return Type{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("DECIMAL(p, s) has the precision p of %d and the scale s of %d; s is from 0 to p", precision, scale))
+	}
+	return Type{kind: Decimal, precision: uint8(precision), scale: uint8(scale)}, nil
+}
+
+// TimestampIn returns TIMESTAMP in the time zone z: TIMESTAMP('<z>'), or
+// TIMESTAMP for the zero Zone.
+func TimestampIn(z timeval.Zone) Type { return Type{kind: Timestamp, zone: z} }
+
+// CheckNullable returns nil when Nullable(inner) is a type. It returns
+// SQL_SYNTAX when inner is Nullable, an Array, or a Map: the DB has no such
+// type. An Array and a Map have no NULL: an empty one is the value that has
+// nothing.
+func CheckNullable(inner Type) error {
+	switch {
+	case inner.nullable:
+		return syntaxError("a Nullable type cannot hold a Nullable type")
+	case inner.kind == Array || inner.kind == Map:
+		return syntaxError("a Nullable type cannot hold an Array or a Map type; an empty Array or Map is the value that has nothing")
+	}
+	return nil
+}
+
+// CheckElement returns nil when Array(elem) is a type. It returns
+// SQL_SYNTAX when elem is Nullable, an Array, or JSON: the DB has no such
+// type.
+func CheckElement(elem Type) error {
+	switch {
+	case elem.nullable:
+		return syntaxError("an Array type cannot hold a Nullable type")
+	case elem.kind == Array:
+		return syntaxError("an Array type cannot hold an Array type")
+	case elem.kind == JSON:
+		return syntaxError("an Array type cannot hold the type JSON")
+	}
+	return nil
+}
+
+// CheckMapKey returns nil when a Map can have keys of the type key. It
+// returns SQL_SYNTAX when key is Nullable, or of a kind that has no order:
+// the DB has no such type.
+func CheckMapKey(key Type) error {
+	switch {
+	case key.nullable:
+		return syntaxError("the keys of a Map cannot be of a Nullable type")
+	case !key.kind.Ordered():
+		return syntaxError("the keys of a Map are of the type BOOL, INT64, UINT64, DECIMAL, FLOAT64, STRING, BYTES, UUID, TIMESTAMP, DATE, or INTERVAL")
+	}
+	return nil
+}
+
+// CheckMapValue returns nil when a Map can have values of the type value.
+// It returns SQL_SYNTAX when value is Nullable: the DB has no such type, so
+// that a missing key and a NULL value are not two ways to have nothing.
+func CheckMapValue(value Type) error {
+	if value.nullable {
+		return syntaxError("the values of a Map cannot be of a Nullable type")
+	}
+	return nil
+}
+
+// syntaxError returns the SQL_SYNTAX error with the message msg, which is a
+// constant.
+func syntaxError(msg string) error {
+	//msgcheck:allow the callers pass constants
+	return dberr.New(reasons.SqlSyntax, msg)
+}
+
+// NullableOf returns Nullable(inner). It fails as CheckNullable does.
+func NullableOf(inner Type) (Type, error) {
+	mustComplete(inner)
+	if err := CheckNullable(inner); err != nil {
+		return Type{}, err
+	}
+	inner.nullable = true
+	return inner, nil
+}
+
+// ArrayOf returns Array(elem). It fails as CheckElement does, and with
+// INVALID_VALUE when the type nests more than MaxDepth levels.
+func ArrayOf(elem Type) (Type, error) {
+	mustComplete(elem)
+	if err := CheckElement(elem); err != nil {
+		return Type{}, err
+	}
+	return nested(Type{kind: Array, elem: &elem}, elem.depth)
+}
+
+// MapOf returns Map(key, value). It fails as CheckMapKey and CheckMapValue
+// do, and with INVALID_VALUE when the type nests more than MaxDepth levels.
+func MapOf(key, value Type) (Type, error) {
+	mustComplete(key)
+	mustComplete(value)
+	if err := CheckMapKey(key); err != nil {
+		return Type{}, err
+	}
+	if err := CheckMapValue(value); err != nil {
+		return Type{}, err
+	}
+	return nested(Type{kind: Map, key: &key, elem: &value}, value.depth)
+}
+
+// StructOf returns Struct(fields), with the fields in their order. A field
+// can have the ID 0. StructOf fails with SQL_SYNTAX when fields is empty,
+// with INVALID_VALUE when there are more than MaxFields fields, a name
+// breaks the rule of the names of objects, or the type nests more than
+// MaxDepth levels, and with INVALID_REQUEST when two fields have the same
+// name.
+func StructOf(fields []Field) (Type, error) {
+	if len(fields) == 0 {
+		return Type{}, syntaxError("a Struct type has at least one field")
+	}
+	if len(fields) > MaxFields {
+		return Type{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the Struct type has %d fields, more than the limit of %d fields", len(fields), MaxFields))
+	}
+	var depth uint8
+	seen := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		mustComplete(f.Type)
+		if err := CheckName("field", f.Name); err != nil {
+			return Type{}, err
+		}
+		if seen[f.Name] {
+			//msgcheck:allow the name of a field is the name of an object, which the rule allows
+			return Type{}, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the Struct type has two fields with the name %s", f.Name))
+		}
+		seen[f.Name] = true
+		depth = max(depth, f.Type.depth)
+	}
+	return nested(Type{kind: Struct, fields: append([]Field{}, fields...)}, depth)
+}
+
+// nested returns t, an Array, a Map, or a Struct whose deepest part has
+// inner levels, with its depth. It fails with INVALID_VALUE when t has more
+// than MaxDepth levels.
+func nested(t Type, inner uint8) (Type, error) {
+	if inner >= MaxDepth {
+		return Type{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the type nests more than the limit of %d levels of Array, Map, and Struct", MaxDepth))
+	}
+	t.depth = inner + 1
+	return t, nil
+}
+
+// mustComplete panics when t has a part without a type. The functions that
+// build a type take only complete types.
+func mustComplete(t Type) {
+	if !t.Complete() {
+		panic("types: a type is built from a type that is not complete")
+	}
+}
+
+// Kind returns the kind of t. It is the zero Kind for the zero Type.
+func (t Type) Kind() Kind { return t.kind }
+
+// Nullable reports whether t allows NULL: whether t is Nullable(T).
+func (t Type) Nullable() bool { return t.nullable }
+
+// NonNull returns t without Nullable: T for Nullable(T), and t otherwise.
+func (t Type) NonNull() Type {
+	t.nullable = false
+	return t
+}
+
+// Precision and Scale return the arguments of DECIMAL(p, s).
+func (t Type) Precision() int { return int(t.precision) }
+func (t Type) Scale() int     { return int(t.scale) }
+
+// Zone returns the time zone of TIMESTAMP: the zero Zone when the type has
+// no argument.
+func (t Type) Zone() timeval.Zone { return t.zone }
+
+// Elem returns the type of the elements of an Array. It panics when t is
+// not an Array.
+func (t Type) Elem() Type {
+	t.must(Array)
+	return *t.elem
+}
+
+// Key returns the type of the keys of a Map. It panics when t is not a Map.
+func (t Type) Key() Type {
+	t.must(Map)
+	return *t.key
+}
+
+// Value returns the type of the values of a Map. It panics when t is not a
+// Map.
+func (t Type) Value() Type {
+	t.must(Map)
+	return *t.elem
+}
+
+// Fields returns the fields of a Struct, in their order. The caller does not
+// change them. It panics when t is not a Struct.
+func (t Type) Fields() []Field {
+	t.must(Struct)
+	return t.fields
+}
+
+// must panics when t is not of the kind k.
+func (t Type) must(k Kind) {
+	if t.kind != k {
+		panic(fmt.Sprintf("types: a type of the kind %s is used as a type of the kind %s", t.kind, k))
+	}
+}
+
+// Complete reports whether every part of t has a type: whether t has no
+// part of the zero Kind, and every field of a Struct in t has a name.
+func (t Type) Complete() bool {
+	// The other kinds have no part.
+	//exhaustive:ignore
+	switch t.kind {
+	case 0:
+		return false
+	case Array:
+		return t.elem.Complete()
+	case Map:
+		return t.key.Complete() && t.elem.Complete()
+	case Struct:
+		for _, f := range t.fields {
+			if f.Name == "" || !f.Type.Complete() {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Equal reports whether t and u are the same type: the same kind, the same
+// Nullable, the same precision and scale of DECIMAL, and the same types in
+// their parts, with the same names of the fields in the same order. The
+// time zone of TIMESTAMP and the IDs of the fields do not count.
+func (t Type) Equal(u Type) bool {
+	if t.kind != u.kind || t.nullable != u.nullable || t.precision != u.precision || t.scale != u.scale {
+		return false
+	}
+	// The other kinds have no part.
+	//exhaustive:ignore
+	switch t.kind {
+	case Array:
+		return t.elem.Equal(*u.elem)
+	case Map:
+		return t.key.Equal(*u.key) && t.elem.Equal(*u.elem)
+	case Struct:
+		if len(t.fields) != len(u.fields) {
+			return false
+		}
+		for i, f := range t.fields {
+			if f.Name != u.fields[i].Name || !f.Type.Equal(u.fields[i].Type) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Accepts reports whether a value of the type p can take the place of a
+// value of t without a conversion: every part of p with a type has the kind
+// of the same part of t. A part of p without a type takes the type of t.
+// The arguments of DECIMAL and TIMESTAMP and Nullable do not count: the
+// write of the value checks its digits and its NULLs. A Struct of p has as
+// many fields as the Struct of t. A Struct of p whose fields have names,
+// the Struct of a type that is not from TypeOf, is the same type as the
+// Struct of t, as Equal says: a Struct takes no value of another Struct
+// type.
+func (t Type) Accepts(p Type) bool {
+	if p.kind == 0 {
+		return true
+	}
+	if t.kind != p.kind {
+		return false
+	}
+	// The other kinds have no part.
+	//exhaustive:ignore
+	switch t.kind {
+	case Array:
+		return t.elem.Accepts(*p.elem)
+	case Map:
+		return t.key.Accepts(*p.key) && t.elem.Accepts(*p.elem)
+	case Struct:
+		if len(t.fields) != len(p.fields) {
+			return false
+		}
+		for i, f := range p.fields {
+			if f.Name != "" {
+				return t.NonNull().Equal(p.NonNull())
+			}
+			if !t.fields[i].Type.Accepts(f.Type) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// GiveFieldIDs returns t with an ID for each field of a Struct in t whose ID
+// is 0. The IDs follow last, the highest ID that the column gave, in the
+// order of the fields in the text of the type. It also returns the highest
+// ID after it. It fails when the IDs run out.
+func (t Type) GiveFieldIDs(last FieldID) (Type, FieldID, error) {
+	// The other kinds hold no Struct.
+	//exhaustive:ignore
+	switch t.kind {
+	case Array, Map:
+		elem, last, err := t.elem.GiveFieldIDs(last)
+		if err != nil {
+			return Type{}, 0, err
+		}
+		// The key of a Map has no Struct, so it has no field.
+		t.elem = &elem
+		return t, last, nil
+	case Struct:
+		fields := append([]Field{}, t.fields...)
+		for i := range fields {
+			if fields[i].ID == 0 {
+				if last == ^FieldID(0) {
+					return Type{}, 0, fmt.Errorf("give an ID to the field %q: the column has given every field ID up to %d", fields[i].Name, last)
+				}
+				last++
+				fields[i].ID = last
+			}
+			var err error
+			if fields[i].Type, last, err = fields[i].Type.GiveFieldIDs(last); err != nil {
+				return Type{}, 0, err
+			}
+		}
+		t.fields = fields
+	}
+	return t, last, nil
+}
+
+// String returns the name of t in SQL, such as "DECIMAL(12, 2)",
+// "TIMESTAMP('Asia/Tokyo')", or "Struct(id INT64, name Nullable(STRING))".
+// A statement can write the type with this name. A part without a type is
+// "NULL", and a field without a name has only its type.
+func (t Type) String() string {
+	var b strings.Builder
+	t.write(&b)
+	return b.String()
+}
+
+// write writes the name of t to b.
+func (t Type) write(b *strings.Builder) {
+	if t.nullable {
+		b.WriteString("Nullable(")
+		t.NonNull().write(b)
+		b.WriteByte(')')
+		return
+	}
+	// The other kinds have no argument and no part: their name is the name of the kind.
+	//exhaustive:ignore
+	switch t.kind {
+	case 0:
+		b.WriteString("NULL")
+	case Decimal:
+		fmt.Fprintf(b, "DECIMAL(%d, %d)", t.precision, t.scale)
+	case Timestamp:
+		b.WriteString("TIMESTAMP")
+		if name, ok := t.zone.Name(); ok {
+			b.WriteString("('" + name + "')")
+		}
+	case Array:
+		b.WriteString("Array(")
+		t.elem.write(b)
+		b.WriteByte(')')
+	case Map:
+		b.WriteString("Map(")
+		t.key.write(b)
+		b.WriteString(", ")
+		t.elem.write(b)
+		b.WriteByte(')')
+	case Struct:
+		b.WriteString("Struct(")
+		for i, f := range t.fields {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			if f.Name != "" {
+				b.WriteString(fieldName(f.Name))
+				b.WriteByte(' ')
+			}
+			f.Type.write(b)
+		}
+		b.WriteByte(')')
+	default:
+		b.WriteString(t.kind.String())
+	}
+}
+
+// fieldName returns the name of a field as a statement writes it: in double
+// quotes when it is a reserved word. A name follows the rule of the names of
+// objects, so it needs no other quotes.
+func fieldName(name string) string {
+	if _, reserved := reservedwords.Lookup([]byte(strings.ToUpper(name))); reserved {
+		return strconv.Quote(name)
+	}
+	return name
+}

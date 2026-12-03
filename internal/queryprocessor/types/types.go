@@ -1,9 +1,37 @@
 // Package types holds the types of SQL and their values.
+//
+// A Type is the type of a column, of an expression, or of a parameter. Its
+// Kind is one of the kinds below. DECIMAL has a precision and a scale,
+// TIMESTAMP a time zone, Array the type of its elements, Map the types of
+// its keys and its values, and Struct its fields. Nullable is a flag of a
+// Type: Nullable(T) is T with the flag.
+//
+// The functions that build a Type check the rules of the types: which type
+// can hold which, the limit of the nesting and of the fields of a Struct,
+// the names of the fields, and the digits of DECIMAL. So every Type that
+// they return is a type of the DB. A Type is a value: it never changes
+// after it is built, and it can be shared.
+//
+// A Value is one value of any type, NULL as the zero Value. A value of an
+// Array, a Map, or a Struct holds its elements, its entries, or the values
+// of its fields. A Value does not hold its Type: a Value of DECIMAL has no
+// scale, and a Value of a Struct has no names of its fields. The column or
+// the expression that holds the value has the type.
+//
+// Equal compares two values for identity, so that NULL equals NULL. Compare
+// orders the values of the kinds that a key can hold, in the order of the
+// encodings of the keys.
+//
+// Neither a Type nor a Value has a method that writes a Value as text, so
+// that a value of the data does not reach the text of an error or a log
+// line through fmt.
 package types
 
 import "fmt"
 
-// Kind is a type without Nullable. The zero Kind is no type.
+// Kind is a type without its arguments and without Nullable. The zero Kind
+// is no type: the type of NULL written alone, or a part of the type of a
+// parameter that its value does not give.
 type Kind uint8
 
 // The kinds.
@@ -11,112 +39,55 @@ const (
 	Int64 Kind = iota + 1
 	String
 	Bool
+	Uint64
+	Float64
+	Decimal
+	Bytes
+	UUID
+	Timestamp
+	Date
+	Interval
+	JSON
+	Array
+	Struct
+	Map
 )
 
-// String returns the name of the kind in SQL, such as "INT64".
+// kindNames holds the name in SQL of each kind.
+var kindNames = [...]string{
+	Int64:     "INT64",
+	String:    "STRING",
+	Bool:      "BOOL",
+	Uint64:    "UINT64",
+	Float64:   "FLOAT64",
+	Decimal:   "DECIMAL",
+	Bytes:     "BYTES",
+	UUID:      "UUID",
+	Timestamp: "TIMESTAMP",
+	Date:      "DATE",
+	Interval:  "INTERVAL",
+	JSON:      "JSON",
+	Array:     "Array",
+	Struct:    "Struct",
+	Map:       "Map",
+}
+
+// String returns the name of the kind in SQL, such as "INT64" or "Array".
 func (k Kind) String() string {
-	switch k {
-	case Int64:
-		return "INT64"
-	case String:
-		return "STRING"
-	case Bool:
-		return "BOOL"
+	if k.Valid() {
+		return kindNames[k]
 	}
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }
 
 // Valid reports whether k is one of the kinds.
-func (k Kind) Valid() bool {
-	switch k {
-	case Int64, String, Bool:
-		return true
-	}
-	return false
-}
+func (k Kind) Valid() bool { return k >= Int64 && k <= Map }
 
-// Type is the type of a column: a kind, and whether the column allows NULL.
-type Type struct {
-	Kind Kind
-	// Nullable is true when the type allows NULL: the type is
-	// Nullable(Kind).
-	Nullable bool
-}
+// Ordered reports whether the values of the kind k have an order: whether
+// the operators < and > take them, and a primary key and the key of a Map
+// can have the kind. Every kind but JSON, Array, Struct, and Map has one.
+func (k Kind) Ordered() bool { return k.Valid() && k < JSON }
 
-// String returns the name of the type in SQL, such as "INT64" or
-// "Nullable(STRING)".
-func (t Type) String() string {
-	if t.Nullable {
-		return "Nullable(" + t.Kind.String() + ")"
-	}
-	return t.Kind.String()
-}
-
-// Value is one value of SQL. The zero Value is NULL. Two Values are equal
-// with == when they have the same kind and the same value.
-//
-// Value has no String method, so that a value of the data does not reach the
-// text of an error or a log line through fmt.
-type Value struct {
-	kind Kind
-	i    int64
-	s    string
-}
-
-// Null returns NULL.
-func Null() Value { return Value{} }
-
-// Int64Value returns the INT64 value v.
-func Int64Value(v int64) Value { return Value{kind: Int64, i: v} }
-
-// StringValue returns the STRING value s. A STRING value is valid UTF-8, and
-// StringValue does not check it. The encodings of the keys and the rows
-// refuse a value that is not valid UTF-8.
-func StringValue(s string) Value { return Value{kind: String, s: s} }
-
-// BoolValue returns the BOOL value v.
-func BoolValue(v bool) Value {
-	if v {
-		return Value{kind: Bool, i: 1}
-	}
-	return Value{kind: Bool}
-}
-
-// IsNull reports whether v is NULL.
-func (v Value) IsNull() bool { return v.kind == 0 }
-
-// Kind returns the kind of v. It is the zero Kind for NULL.
-func (v Value) Kind() Kind { return v.kind }
-
-// AsInt64 returns the integer of v. It panics when v is not an INT64 value.
-func (v Value) AsInt64() int64 {
-	v.must(Int64)
-	return v.i
-}
-
-// AsString returns the string of v. It panics when v is not a STRING value.
-func (v Value) AsString() string {
-	v.must(String)
-	return v.s
-}
-
-// AsBool returns the truth value of v. It panics when v is not a BOOL value.
-func (v Value) AsBool() bool {
-	v.must(Bool)
-	return v.i != 0
-}
-
-// must panics when v does not have the kind k.
-func (v Value) must(k Kind) {
-	if v.kind != k {
-		panic(fmt.Sprintf("types: a value of the kind %s is used as a value of the kind %s", v.kindName(), k))
-	}
-}
-
-// kindName returns the name of the kind of v, or "NULL".
-func (v Value) kindName() string {
-	if v.IsNull() {
-		return "NULL"
-	}
-	return v.kind.String()
-}
+// Composite reports whether a value of the kind k holds other values: an
+// Array, a Struct, or a Map.
+func (k Kind) Composite() bool { return k == Array || k == Struct || k == Map }

@@ -9,6 +9,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 )
 
 // definitions is a catalog that holds the definitions of tables, and no
@@ -59,7 +60,7 @@ func TestARowBuildsAgainWithTheDefinitionOfItsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nullable := changed(tbl, types.Type{Kind: types.Int64, Nullable: true})
+	nullable := changed(tbl, typestest.Nullable(types.Of(types.Int64)))
 	moved, err := Encode(Table{Def: nullable, Name: tbl.Name}, []types.Value{types.Null(), values[0], values[1], values[2], values[3]})
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +74,7 @@ func TestARowBuildsAgainWithTheDefinitionOfItsTable(t *testing.T) {
 	}{
 		{name: "the same definition", def: tbl.Def, key: row.key, value: row.value},
 		{name: "a dropped column and a new one", def: nullable, key: moved.key, value: moved.value},
-		{name: "a new column that does not allow NULL", def: changed(tbl, types.Type{Kind: types.Int64}), key: moved.key, putFails: reasons.NotNullViolation},
+		{name: "a new column that does not allow NULL", def: changed(tbl, types.Of(types.Int64)), key: moved.key, putFails: reasons.NotNullViolation},
 	} {
 		in := definitions{9: c.def}
 		key, value, err := (*rows)(&tbl).BuildPut(in, row.key, row.value)

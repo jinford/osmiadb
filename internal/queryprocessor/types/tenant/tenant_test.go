@@ -48,7 +48,7 @@ func TestATenantIDConvertsToTheValueOfATenantColumnAndBack(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Of(%#v): %v", v, err)
 		}
-		if back, ok := id.Value(v.Kind()); !ok || back != v {
+		if back, ok := id.Value(v.Kind()); !ok || !types.Equal(back, v) {
 			t.Errorf("the value %#v converts back to %#v, %t", v, back, ok)
 		}
 	}

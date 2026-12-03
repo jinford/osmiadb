@@ -68,15 +68,18 @@ func (id ID) Get() (s string, ok bool) { return id.s, id.s != "" }
 // breaks the rule of tenant IDs, with of in the message as Parse does. It
 // fails when v is NULL, or of a kind that a tenant column does not have.
 func Of(v types.Value, of string) (ID, error) {
+	// A tenant column is STRING or INT64. The other kinds fail after the switch.
+	//exhaustive:ignore
 	switch v.Kind() {
 	case types.String:
 		return Parse(v.AsString(), of)
 	case types.Int64:
 		return ID{s: strconv.FormatInt(v.AsInt64(), 10)}, nil
-	case types.Bool:
-		return ID{}, fmt.Errorf("%s is of the kind %s, and a tenant column is STRING or INT64", of, v.Kind())
 	}
-	return ID{}, fmt.Errorf("%s is NULL, and a tenant column does not allow NULL", of)
+	if v.IsNull() {
+		return ID{}, fmt.Errorf("%s is NULL, and a tenant column does not allow NULL", of)
+	}
+	return ID{}, fmt.Errorf("%s is of the kind %s, and a tenant column is STRING or INT64", of, v.Kind())
 }
 
 // Value returns the value of a tenant column of the kind kind whose tenant
@@ -87,6 +90,8 @@ func (id ID) Value(kind types.Kind) (v types.Value, ok bool) {
 	if id.s == "" {
 		return types.Value{}, false
 	}
+	// A tenant column is STRING or INT64. No value of the other kinds has a tenant ID.
+	//exhaustive:ignore
 	switch kind {
 	case types.String:
 		return types.StringValue(id.s), true
@@ -96,7 +101,6 @@ func (id ID) Value(kind types.Kind) (v types.Value, ok bool) {
 			return types.Value{}, false
 		}
 		return types.Int64Value(n), true
-	case types.Bool:
 	}
 	return types.Value{}, false
 }

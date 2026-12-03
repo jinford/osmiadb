@@ -25,8 +25,8 @@
 package access
 
 import (
+	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -36,7 +36,6 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
-	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // Txn is the transaction through which a statement reads and writes the
@@ -127,7 +126,9 @@ type Row struct {
 
 // Encode checks the values of a row that a statement writes to t, and
 // returns the row. It fails with NOT_NULL_VIOLATION when the row has NULL in
-// a column that does not allow NULL, INVALID_VALUE when the value of the
+// a column that does not allow NULL, VALUE_OUT_OF_RANGE when a DECIMAL does
+// not fit its type, INVALID_VALUE when a part of a value is NULL where its
+// type has no NULL, such as a field of a Struct, INVALID_VALUE when the value of the
 // tenant column breaks the rule of tenant IDs, TENANT_MISMATCH when the row
 // is of another tenant than the transaction, INVALID_VALUE when the key of
 // the row is larger than keyMaxBytes, and SIZE_LIMIT_EXCEEDED when the value
@@ -137,17 +138,26 @@ func Encode(t Table, values []types.Value) (Row, error) {
 	if len(values) != len(def.Columns) {
 		return Row{}, fmt.Errorf("encode a row of the table %d: the row has %d values, and the table has %d columns", def.ID, len(values), len(def.Columns))
 	}
-	if testport.Enabled && testport.Defect(defectNullInNotNull) {
-		def = nullable(def)
-	}
 	for j, c := range def.Columns {
-		if values[j].IsNull() && !c.Type.Nullable {
-			//msgcheck:allow the message and the metadata hold the names of a table and a column, which the rule allows
-			return Row{}, dberr.New(reasons.NotNullViolation, fmt.Sprintf("the column %s of the table %s does not allow NULL", c.Name, t.Name),
-				//msgcheck:allow the name of a table is allowed in an error
-				dberr.Field(reasons.MetadataTable, t.Name),
-				//msgcheck:allow the name of a column is allowed in an error
-				dberr.Field(reasons.MetadataColumn, c.Name))
+		v := values[j]
+		if v.IsNull() {
+			if !allowsNull(c) {
+				//msgcheck:allow the message and the metadata hold the names of a table and a column, which the rule allows
+				return Row{}, dberr.New(reasons.NotNullViolation, fmt.Sprintf("the column %s of the table %s does not allow NULL", c.Name, t.Name),
+					//msgcheck:allow the name of a table is allowed in an error
+					dberr.Field(reasons.MetadataTable, t.Name),
+					//msgcheck:allow the name of a column is allowed in an error
+					dberr.Field(reasons.MetadataColumn, c.Name))
+			}
+			continue
+		}
+		if err := c.Type.Check(v); err != nil {
+			var e *dberr.Error
+			if !errors.As(err, &e) {
+				return Row{}, fmt.Errorf("encode a row of the table %d: the column %q: %w", def.ID, c.Name, err)
+			}
+			//msgcheck:allow the message holds the names of a column and a table, and the message of e, which follows the rule
+			return Row{}, dberr.New(e.Reason(), fmt.Sprintf("the value of the column %s of the table %s: %s", c.Name, t.Name, e.Error()))
 		}
 	}
 	id, err := rowTenant(def, t.Name, values)
@@ -178,16 +188,6 @@ func Encode(t Table, values []types.Value) (Row, error) {
 // Size returns the size of the row r from Encode as the table stores it: the
 // bytes of its key and of its value.
 func (r Row) Size() int { return len(r.key) + len(r.value) }
-
-// nullable returns a copy of t whose columns all allow NULL.
-func nullable(t *catalog.Table) *catalog.Table {
-	c := *t
-	c.Columns = slices.Clone(t.Columns)
-	for i := range c.Columns {
-		c.Columns[i].Type.Nullable = true
-	}
-	return &c
-}
 
 // Change is the change of one row by a statement. Old is the row before the
 // statement, from a scan, or nil for a row that the statement inserts. New

@@ -107,6 +107,8 @@ func valueOf(v types.Value) (Value, error) {
 	if v.IsNull() {
 		return NullValue(), nil
 	}
+	// The load writes only INT64, STRING, and BOOL. The other kinds fail after the switch.
+	//exhaustive:ignore
 	switch v.Kind() {
 	case types.Int64:
 		return Int64Value(v.AsInt64()), nil

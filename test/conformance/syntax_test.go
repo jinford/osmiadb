@@ -95,10 +95,11 @@ func TestASyntaxErrorHasTheOffsetInTheStatement(t *testing.T) {
 	})
 }
 
-// A Nullable type that holds a Nullable or an Array type, and an Array type
-// that holds a Nullable type, fail with SQL_SYNTAX. The DB has no such type,
-// and the grammar of the types has none of them. sqlOffset is the offset of
-// the type inside. A column of CREATE TABLE and the type of a CAST fail in
+// A Nullable type that holds a Nullable, an Array, or a Map type, an Array
+// type that holds a Nullable, an Array, or a JSON type, and a Map type whose
+// keys are Nullable or of a type without an order, or whose values are
+// Nullable, fail with SQL_SYNTAX. The DB has no such type. sqlOffset is the
+// offset of the type inside that breaks the rule. A column of CREATE TABLE and the type of a CAST fail in
 // the same way, and a batch with such a statement commits none of its
 // statements.
 func TestANestedTypeThatTheDBDoesNotHaveIsASyntaxError(t *testing.T) {
@@ -110,9 +111,21 @@ func TestANestedTypeThatTheDBDoesNotHaveIsASyntaxError(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			for _, typ := range []string{"Nullable(Nullable(INT64))", "Nullable(Array(INT64))", "Array(Nullable(INT64))"} {
+			for _, nt := range []struct{ typ, at string }{
+				{"Nullable(Nullable(INT64))", "Nullable(INT64)"},
+				{"Nullable(Array(INT64))", "Array"},
+				{"Array(Nullable(INT64))", "Nullable"},
+				{"Nullable(Map(STRING, INT64))", "Map"},
+				{"Array(Array(INT64))", "Array(INT64)"},
+				{"Array(JSON)", "JSON"},
+				{"Map(JSON, INT64)", "JSON"},
+				{"Map(Array(INT64), INT64)", "Array"},
+				{"Map(STRING, Nullable(INT64))", "Nullable"},
+				{"Struct(a Map(Nullable(DATE), INT64))", "Nullable"},
+			} {
+				typ := nt.typ
 				// inner is the offset of the type inside, in typ.
-				inner := strings.Index(typ, "(") + 1
+				inner := strings.Index(typ, nt.at)
 				create := "CREATE TABLE prices (id INT64, price " + typ + ", PRIMARY KEY (id))"
 				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": strconv.Itoa(strings.Index(create, typ) + inner)}},
 					sqlStep("CREATE TABLE others (id INT64, PRIMARY KEY (id))"),

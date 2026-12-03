@@ -4,15 +4,16 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 )
 
 var (
-	int64Type    = types.Type{Kind: types.Int64}
-	stringType   = types.Type{Kind: types.String}
-	boolType     = types.Type{Kind: types.Bool}
-	nullString   = types.Type{Kind: types.String, Nullable: true}
-	nullInt64    = types.Type{Kind: types.Int64, Nullable: true}
-	nullBoolType = types.Type{Kind: types.Bool, Nullable: true}
+	int64Type    = types.Of(types.Int64)
+	stringType   = types.Of(types.String)
+	boolType     = types.Of(types.Bool)
+	nullString   = typestest.Nullable(types.Of(types.String))
+	nullInt64    = typestest.Nullable(types.Of(types.Int64))
+	nullBoolType = typestest.Nullable(types.Of(types.Bool))
 )
 
 // accounts returns a table with the ID id, with a primary key of one INT64

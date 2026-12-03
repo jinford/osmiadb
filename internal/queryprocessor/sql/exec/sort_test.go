@@ -45,7 +45,7 @@ func TestTheSortOfAStatementIsStable(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := range rows {
-			if rows[i].row[0] != want[i].row[0] {
+			if !types.Equal(rows[i].row[0], want[i].row[0]) {
 				t.Fatalf("the sort of %d rows has the row %d at %d, want the row %d", n, rows[i].row[0].AsInt64(), i, want[i].row[0].AsInt64())
 			}
 		}
