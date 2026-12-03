@@ -104,9 +104,9 @@ type Adjudicator struct {
 	ids objectIDs
 	// waits holds the commits that wait for the Journal.
 	waits *waits
-	// stopped closes when StopWaiting is called.
-	stopped  chan struct{}
-	stopOnce sync.Once
+	// beforeStop, when it is not nil, runs in StopWaiting before it ends the
+	// waits and takes the contexts of the commits. Only tests set it.
+	beforeStop func()
 }
 
 // Start starts the Adjudicator of a term on c.
@@ -121,7 +121,6 @@ func Start(c Config) *Adjudicator {
 		history:  history{floor: c.Floor, max: maxHistoryBytes},
 		ids:      objectIDs{highest: c.ObjectIDs},
 		waits:    newWaits(),
-		stopped:  make(chan struct{}),
 	}
 	if a.metrics == nil {
 		a.metrics = noMetrics{}
@@ -377,15 +376,19 @@ func (a *Adjudicator) Release(lsn logentry.LSN) { a.waits.done(lsn) }
 //
 // StopWaiting returns the contexts of the commits that hand their entries to
 // the Journal, of the commits whose entries the Journal took, and of the
-// commits answered Committed whose callers did not call Release yet.
+// commits answered Committed whose callers did not call Release yet. It takes
+// them at the moment it ends the waits, so a caller that Stopped wakes, and
+// that calls Release at once, is among them.
 func (a *Adjudicator) StopWaiting() []context.Context {
-	a.stopOnce.Do(func() { close(a.stopped) })
+	if a.beforeStop != nil {
+		a.beforeStop()
+	}
 	return a.waits.stop()
 }
 
 // Stopped returns a channel that closes when StopWaiting is called. The
 // caller of a commit stops its own wait for the entry then.
-func (a *Adjudicator) Stopped() <-chan struct{} { return a.stopped }
+func (a *Adjudicator) Stopped() <-chan struct{} { return a.waits.stopped() }
 
 // objectIDs gives the object IDs. A transaction takes an ID from it, and not
 // from the state of its snapshot, so the ID is not a read of the transaction,

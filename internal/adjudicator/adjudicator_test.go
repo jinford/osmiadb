@@ -130,6 +130,36 @@ func TestStopWaitingEndsTheWaitsForTheJournal(t *testing.T) {
 	})
 }
 
+// StopWaiting returns the context of a commit answered Committed whose
+// caller waits for Stopped, and calls Release as soon as Stopped closes, as a
+// caller that waits for the apply of the entry does. The hook runs the
+// goroutines of the bubble right before StopWaiting takes the contexts. So a
+// caller that StopWaiting woke before it took them calls Release first.
+func TestStopWaitingReturnsTheCommitsThatItWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := Start(Config{Journal: newJournal(0), Clock: fixedClock{}})
+		ctx := context.WithValue(t.Context(), commitKey{}, "committed")
+		ans, err := a.Commit(ctx, write(0, "a"))
+		if err != nil || ans.Kind != Committed {
+			t.Fatalf("Commit: %+v, %v", ans, err)
+		}
+		released := make(chan struct{})
+		go func() {
+			<-a.Stopped()
+			a.Release(ans.LSN)
+			close(released)
+		}()
+		synctest.Wait()
+
+		a.beforeStop = synctest.Wait
+		ctxs := a.StopWaiting()
+		<-released
+		if len(ctxs) != 1 || ctxs[0] != ctx {
+			t.Fatalf("StopWaiting returned %d contexts, want the one of the commit whose caller waits for Stopped", len(ctxs))
+		}
+	})
+}
+
 // While a run alone lasts, a commit waits. The request of the run alone reads
 // the last entry, so it does not conflict.
 func TestARunAloneDecidesNoOtherRequest(t *testing.T) {
