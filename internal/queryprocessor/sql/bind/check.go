@@ -49,7 +49,7 @@ func (b *binder) checkConstraints(t *catalog.Table, s *syntax.CreateTable, full 
 			continue
 		}
 		reads := map[int]bool{}
-		if _, err := b.checkCondition(c.Check, Table{Table: access.Table{Def: t, Name: full}, Schema: strings.TrimSuffix(full, "."+short), Object: short}, reads); err != nil {
+		if _, err := b.checkCondition(c.Check, Table{Table: access.Table{Def: t, Name: full}, Schema: strings.TrimSuffix(full, "."+short), Object: short, As: short}, reads); err != nil {
 			return err
 		}
 		var names []string

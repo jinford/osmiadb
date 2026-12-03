@@ -1,0 +1,258 @@
+package sysview
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// The views of the definitions list the namespaces in the byte order of
+// their names, the tables of a namespace in the byte order of their names,
+// and the columns, the indexes, and the constraints of a table in the order
+// of the table. The namespace system holds the views, which are no tables,
+// so the views of the tables list none of them.
+
+// The constraint types of system.constraints.
+const (
+	primaryKeyType = "PRIMARY_KEY"
+	uniqueType     = "UNIQUE"
+	checkType      = "CHECK"
+)
+
+// eachNamespace calls fn with the name and the ID of each namespace of the
+// catalog of c, in the byte order of the names.
+func eachNamespace(c *Context, fn func(name string, id catalog.ObjectID) error) error {
+	return c.names().Names(catalog.NoNamespace, func(name string, target catalog.NameTarget) error {
+		if target.Kind != catalog.KindNamespace {
+			return fmt.Errorf("the name %q of a namespace names a %s", name, target.Kind)
+		}
+		return fn(name, target.ID)
+	})
+}
+
+// eachTable calls fn with the name of the namespace, the name, and the
+// definition of each table of the catalog of c, by namespace and then by
+// name. The definition is shared, so fn does not change it.
+func eachTable(c *Context, fn func(schema, name string, t *catalog.Table) error) error {
+	return eachNamespace(c, func(schema string, ns catalog.ObjectID) error {
+		return c.names().Names(ns, func(name string, target catalog.NameTarget) error {
+			if target.Kind != catalog.KindTable {
+				return nil
+			}
+			d, found, err := c.Catalog.Descriptor(target.ID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("the table %d has a name and no descriptor", target.ID)
+			}
+			t, ok := d.(*catalog.Table)
+			if !ok {
+				return fmt.Errorf("the name of the table %d names a descriptor of a %s", target.ID, d.Object().Kind)
+			}
+			return fn(schema, name, t)
+		})
+	})
+}
+
+// readSchemas reads system.schemas: the namespaces of the catalog, and the
+// namespace system in the order of its name among them.
+func readSchemas(c *Context, yield func(row systemviews.SchemasRow[types.Value]) error) error {
+	row := func(name string, builtIn bool) systemviews.SchemasRow[types.Value] {
+		return systemviews.SchemasRow[types.Value]{SchemaName: types.StringValue(name), BuiltIn: types.BoolValue(builtIn)}
+	}
+	system := false
+	err := eachNamespace(c, func(name string, _ catalog.ObjectID) error {
+		if !system && name > Namespace {
+			system = true
+			if err := yield(row(Namespace, true)); err != nil {
+				return err
+			}
+		}
+		return yield(row(name, name == catalog.PublicName))
+	})
+	if err != nil || system {
+		return err
+	}
+	return yield(row(Namespace, true))
+}
+
+// readTables reads system.tables: each table, with its size in every
+// tenant, which access.TableSize measures from its keys.
+func readTables(c *Context, yield func(row systemviews.TablesRow[types.Value]) error) error {
+	return eachTable(c, func(schema, name string, t *catalog.Table) error {
+		size, err := access.TableSize(c.Look, c.Acct, t)
+		if err != nil {
+			return err
+		}
+		tenantColumn := types.Null()
+		if t.HasTenant() {
+			i, found := t.ColumnIndex(t.TenantColumn)
+			if !found {
+				return fmt.Errorf("the table %d has the tenant column %d, which is not a column of the table", t.ID, t.TenantColumn)
+			}
+			tenantColumn = types.StringValue(t.Columns[i].Name)
+		}
+		return yield(systemviews.TablesRow[types.Value]{
+			SchemaName:   types.StringValue(schema),
+			TableName:    types.StringValue(name),
+			TenantColumn: tenantColumn,
+			RowCount:     types.Uint64Value(size.Rows),
+			SizeBytes:    types.Uint64Value(size.Bytes),
+		})
+	})
+}
+
+// readTableTenants reads system.table_tenants: each tenant with rows in
+// each table with a tenant column, with its size, which
+// access.TenantSizes measures from its keys. In a transaction with a tenant
+// ID, it reads the rows of that tenant alone.
+func readTableTenants(c *Context, yield func(row systemviews.TableTenantsRow[types.Value]) error) error {
+	return eachTable(c, func(schema, name string, t *catalog.Table) error {
+		if !t.HasTenant() {
+			return nil
+		}
+		return access.TenantSizes(c.Look, c.Acct, t, c.Tenant, func(id string, size access.Size) error {
+			return yield(systemviews.TableTenantsRow[types.Value]{
+				SchemaName: types.StringValue(schema),
+				TableName:  types.StringValue(name),
+				Tenant:     types.StringValue(id),
+				RowCount:   types.Uint64Value(size.Rows),
+				SizeBytes:  types.Uint64Value(size.Bytes),
+			})
+		})
+	})
+}
+
+// readColumns reads system.columns: each column of each table, with its
+// type as a statement writes it, and its expressions as their SQL text.
+func readColumns(c *Context, yield func(row systemviews.ColumnsRow[types.Value]) error) error {
+	return eachTable(c, func(schema, name string, t *catalog.Table) error {
+		for i, col := range t.Columns {
+			err := yield(systemviews.ColumnsRow[types.Value]{
+				SchemaName:      types.StringValue(schema),
+				TableName:       types.StringValue(name),
+				ColumnName:      types.StringValue(col.Name),
+				OrdinalPosition: types.Uint64Value(uint64(i + 1)),
+				DataType:        types.StringValue(col.Type.String()),
+				DefaultExpr:     expression(col.Default),
+				GeneratedExpr:   expression(col.Generated),
+				AutoIncrement:   types.BoolValue(col.AutoIncrement),
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// expression returns the SQL text of x, or NULL when x is nil.
+func expression(x *catalog.Expression) types.Value {
+	if x == nil {
+		return types.Null()
+	}
+	return types.StringValue(x.SQL)
+}
+
+// readIndexes reads system.indexes: each secondary index of each table,
+// with its columns in the order of the index, each with DESC after its
+// name when the index has it in descending order.
+func readIndexes(c *Context, yield func(row systemviews.IndexesRow[types.Value]) error) error {
+	return eachTable(c, func(schema, name string, t *catalog.Table) error {
+		for _, ix := range t.Indexes {
+			cols := make([]types.Value, len(ix.Columns))
+			for i, ic := range ix.Columns {
+				col, err := columnName(t, ic.ID)
+				if err != nil {
+					return err
+				}
+				if ic.Descending {
+					col += " DESC"
+				}
+				cols[i] = types.StringValue(col)
+			}
+			err := yield(systemviews.IndexesRow[types.Value]{
+				SchemaName:         types.StringValue(schema),
+				TableName:          types.StringValue(name),
+				IndexName:          types.StringValue(ix.Name),
+				Columns:            types.ArrayValue(cols),
+				MultiValued:        types.BoolValue(ix.MultiValued(t)),
+				KeyEncodingVersion: types.Uint64Value(uint64(ix.KeyVersion)),
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// readConstraints reads system.constraints: the primary key, the unique
+// constraints, and the CHECK constraints of each table, in that order. The
+// definition of a key is the names of its columns in its order, with ", "
+// between them, and the definition of a CHECK constraint is the SQL text
+// of its condition.
+func readConstraints(c *Context, yield func(row systemviews.ConstraintsRow[types.Value]) error) error {
+	return eachTable(c, func(schema, name string, t *catalog.Table) error {
+		row := func(constraint, kind, definition string, version types.Value) error {
+			return yield(systemviews.ConstraintsRow[types.Value]{
+				SchemaName:         types.StringValue(schema),
+				TableName:          types.StringValue(name),
+				ConstraintName:     types.StringValue(constraint),
+				ConstraintType:     types.StringValue(kind),
+				Definition:         types.StringValue(definition),
+				KeyEncodingVersion: version,
+			})
+		}
+		pk, err := columnList(t, t.PrimaryKey.Columns)
+		if err != nil {
+			return err
+		}
+		if err := row(t.PrimaryKey.Name, primaryKeyType, pk, types.Uint64Value(uint64(t.KeyVersion))); err != nil {
+			return err
+		}
+		for _, u := range t.Uniques {
+			cols, err := columnList(t, u.Columns)
+			if err != nil {
+				return err
+			}
+			if err := row(u.Name, uniqueType, cols, types.Uint64Value(uint64(u.KeyVersion))); err != nil {
+				return err
+			}
+		}
+		for _, ch := range t.Checks {
+			if err := row(ch.Name, checkType, ch.Condition.SQL, types.Null()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// columnList returns the names of the columns ids of t, in their order,
+// with ", " between them.
+func columnList(t *catalog.Table, ids []catalog.ColumnID) (string, error) {
+	names := make([]string, len(ids))
+	for i, id := range ids {
+		name, err := columnName(t, id)
+		if err != nil {
+			return "", err
+		}
+		names[i] = name
+	}
+	return strings.Join(names, ", "), nil
+}
+
+// columnName returns the name of the column id of t.
+func columnName(t *catalog.Table, id catalog.ColumnID) (string, error) {
+	i, found := t.ColumnIndex(id)
+	if !found {
+		return "", fmt.Errorf("the table %d has no column %d, which a key or an index of the table names", t.ID, id)
+	}
+	return t.Columns[i].Name, nil
+}

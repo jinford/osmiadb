@@ -158,7 +158,7 @@ func (it *Interactive) Execute(s Step) (exec.Result, error) {
 	var res exec.Result
 	parsed, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, it.tx.Tenant())
 	if err == nil {
-		res, err = execute(it.tx, i, parsed, s, it.p.ids)
+		res, err = execute(it.tx, i, parsed, s, it.p.lead)
 	}
 	if err != nil {
 		it.end(err)

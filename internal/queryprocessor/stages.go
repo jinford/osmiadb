@@ -19,12 +19,10 @@ import (
 // plan with the values of the parameters. Only the executor reads the
 // values of the parameters, and only bind reads names.
 
-// statementTx is a transaction in which a statement runs.
+// statementTx is a transaction in which a statement runs. A statement
+// reads the names and the definitions that it only uses from its Catalog.
 type statementTx interface {
 	exec.Txn
-	// Catalog returns the catalog of the transaction, from which a
-	// statement reads the names and the definitions that it only uses.
-	Catalog() catalog.Reader
 	// SnapshotCatalog returns the catalog at the snapshot of the
 	// transaction, without its writes.
 	SnapshotCatalog() catalog.Reader

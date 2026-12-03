@@ -42,7 +42,8 @@
 //     OFFSET.
 //   - group.go: GROUP BY and HAVING. distinct.go: DISTINCT.
 //   - with.go: WITH, and its queries in FROM. union.go: UNION.
-//   - unnest.go: the functions in FROM.
+//   - unnest.go: the functions in FROM. sysview.go: the views of the
+//     namespace system in FROM.
 //   - subquery.go: the subqueries, and how an expression runs one.
 //   - returning.go: RETURNING, and the query of INSERT ... SELECT.
 //   - explain.go: EXPLAIN.
@@ -130,6 +131,9 @@ type Table struct {
 	// Schema is the name of the namespace of the table, and Object is the
 	// name of the table in it.
 	Schema, Object string
+	// As is the name by which the statement reads the table: the alias
+	// that AS gives it in FROM, or Object.
+	As string
 	// Checks are the CHECK constraints of the table when the statement
 	// writes its rows, and nil otherwise.
 	Checks []Check
@@ -312,6 +316,7 @@ func (b *binder) useTable(name *syntax.ObjectName) (Table, error) {
 		Table:  access.Table{Def: t, Name: schema + "." + name.Name.Name, Tenant: tn},
 		Schema: schema,
 		Object: name.Name.Name,
+		As:     name.Name.Name,
 	}, nil
 }
 

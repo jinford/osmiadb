@@ -35,8 +35,9 @@ type Deps struct {
 	// the operating system.
 	Disk vfs.FS
 	// MemoryLimit is the memory limit that the process set, in bytes. 0 and
-	// math.MaxInt64 mean no limit. The server reports it in its metrics, and
-	// gives all of it to its one node as the memory budget of the KV Store.
+	// math.MaxInt64 mean no limit. The server reports it in its metrics and
+	// in system.server, and gives all of it to its one node as the memory
+	// budget of the KV Store.
 	// The server reads no memory limit of the Go runtime.
 	MemoryLimit int64
 }
@@ -126,7 +127,7 @@ func Run(ctx context.Context, d Deps) error {
 func openNode(ctx context.Context, d Deps, fsys vfs.FS, reg *metrics.Registry) (*node.Node, error) {
 	n, err := node.Open(node.Options{
 		FS: fsys, Dir: d.Config.DataDir, InMemory: d.Config.InMemory,
-		Clock: d.Clock, Metrics: reg, Stop: d.Halt.Stop, MemoryBudget: d.MemoryLimit,
+		Clock: d.Clock, Metrics: reg, Stop: d.Halt.Stop, MemoryBudget: d.MemoryLimit, MemoryLimit: d.MemoryLimit,
 	})
 	if err != nil {
 		if halt.Fatal(err) {
