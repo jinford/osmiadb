@@ -1,7 +1,5 @@
 package bind
 
-import "github.com/osmiadb/osmia/internal/queryprocessor/types"
-
 // The work of an evaluation.
 //
 // The account of a statement checks its limits after a fixed amount of
@@ -13,13 +11,14 @@ import "github.com/osmiadb/osmia/internal/queryprocessor/types"
 // account, through Env.Work, and stop with the error that it returns.
 //
 // A step whose time grows with the size of its values, such as lower or a
-// comparison of two strings, counts that size when it runs: size gives it.
-// A loop whose time can grow faster than the size of its values counts each
-// turn, or each batch of turns: the match of LIKE, the comparisons of the
-// objects and the arrays of json_contains, and the comparisons in a lookup
-// of has_any and has_all. A step of a fixed time counts nothing, and neither
-// does a loop over the operands of an expression: the statement bounds their
-// number. A step of values smaller than smallStep counts nothing too.
+// comparison of two strings, counts that size when it runs: the sum of the
+// lengths that types.Value.Len gives. A loop whose time can grow faster than
+// the size of its values counts each turn, or each batch of turns: the match
+// of LIKE, the comparisons of the objects and the arrays of json_contains,
+// and the comparisons in a lookup of has_any and has_all. A step of a fixed
+// time counts nothing, and neither does a loop over the operands of an
+// expression: the statement bounds their number. A step of values smaller
+// than smallStep counts nothing too.
 //
 // So the work of an evaluation between two checks is the fixed amount of
 // work of the account, and the work that counts nothing: the small steps,
@@ -35,30 +34,6 @@ type Work interface {
 	// its limit. It returns the error that ends the statement, such as
 	// SNAPSHOT_EXPIRED, and keeps returning it.
 	Pass(size int) error
-}
-
-// size returns the size of v that a step counts: the bytes of a STRING, a
-// BYTES, or the text of a JSON, and the number of the elements, the fields,
-// or the keys and the values of an Array, a Struct, or a Map. It is 0 for
-// the values of a fixed size.
-func size(v types.Value) int {
-	// The other kinds have a fixed size.
-	//exhaustive:ignore
-	switch v.Kind() {
-	case types.String:
-		return len(v.AsString())
-	case types.Bytes:
-		return len(v.AsBytes())
-	case types.JSON:
-		return len(v.AsJSON())
-	case types.Array:
-		return len(v.Elems())
-	case types.Struct:
-		return len(v.Fields())
-	case types.Map:
-		return 2 * v.Entries()
-	}
-	return 0
 }
 
 // smallStep is the size of the values under which a step counts nothing. A

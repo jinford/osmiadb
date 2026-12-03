@@ -244,7 +244,7 @@ func compileHas(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if a.IsNull() || y.IsNull() {
 			return types.Null(), nil
 		}
-		if err := env.step(size(a) + size(y)); err != nil {
+		if err := env.step(a.Len() + y.Len()); err != nil {
 			return types.Value{}, err
 		}
 		return types.BoolValue(slices.ContainsFunc(a.Elems(), func(v types.Value) bool { return types.Equal(v, y) })), nil
@@ -325,7 +325,7 @@ func (b *binder) compileHasSome(e *syntax.Call, sc *scope, name string, all bool
 		if a.IsNull() || ys.IsNull() {
 			return types.Null(), nil
 		}
-		if err := env.step(size(a) + size(ys)); err != nil {
+		if err := env.step(a.Len() + ys.Len()); err != nil {
 			return types.Value{}, err
 		}
 		has, err := hasSome(a.Elems(), ys.Elems(), all, env)
@@ -394,7 +394,7 @@ func (ix valueIndex) has(y types.Value, env *Env) (bool, error) {
 	h := hashOf(y)
 	i, _ := slices.BinarySearchFunc(ix.hashes, h, func(e hashedValue, h uint64) int { return cmp.Compare(e.hash, h) })
 	for ; i < len(ix.hashes) && ix.hashes[i].hash == h; i++ {
-		if err := env.Work.Pass(size(y)); err != nil {
+		if err := env.Work.Pass(y.Len()); err != nil {
 			return false, err
 		}
 		if types.Equal(ix.values[ix.hashes[i].at], y) {

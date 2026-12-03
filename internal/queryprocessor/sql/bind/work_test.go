@@ -105,7 +105,7 @@ func TestEachStepCountsTheSizeOfItsValues(t *testing.T) {
 	} {
 		want := 0
 		for _, v := range c.params {
-			want += size(v)
+			want += v.Len()
 		}
 		counted := &stopAt{at: math.MaxInt}
 		if _, err := evalWith(t, c.expr, c.params, counted); err != nil {

@@ -667,7 +667,7 @@ func (b *binder) compileCast(e *syntax.Cast, sc *scope) (*Expr, error) {
 		if err != nil {
 			return types.Value{}, err
 		}
-		if err := env.step(size(v)); err != nil {
+		if err := env.step(v.Len()); err != nil {
 			return types.Value{}, err
 		}
 		if v, err = conv(v); err != nil {

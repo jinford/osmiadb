@@ -148,12 +148,13 @@ type Work interface {
 // element that contains it, in any order and any number of times. A scalar
 // contains a scalar that Equal finds equal to it. No other pair contains.
 //
-// Contains counts in w each pair of values that it compares, with the bytes
-// of both, and stops with the error of w. It finds a scalar element of the
-// candidate among the scalar elements of the array by a hash, so its time for
-// two arrays of scalars grows with their lengths. It compares an object or
-// an array element of the candidate with each element of its kind, so its
-// time for two arrays of those can grow with the product of their lengths.
+// Contains counts in w each pair of values that it compares, and each
+// element of an array that it reads, with their bytes, and stops with the
+// error of w. It finds a scalar element of the candidate among the scalar
+// elements of the array by a hash, so its time for two arrays of scalars
+// grows with their lengths. It compares an object or an array element of the
+// candidate with each element of its kind, so its time for two arrays of
+// those can grow with the product of their lengths.
 func Contains(doc, candidate string, w Work) (bool, error) {
 	if err := w.Pass(len(doc) + len(candidate)); err != nil {
 		return false, err
@@ -195,7 +196,11 @@ func containsElements(doc, candidate string, w Work) (bool, error) {
 	// composites holds the objects and the arrays of doc.
 	var composites []string
 	for start, end := range elementSpans(doc) {
-		if e := doc[start:end]; e[0] == '{' || e[0] == '[' {
+		e := doc[start:end]
+		if err := w.Pass(len(e)); err != nil {
+			return false, err
+		}
+		if e[0] == '{' || e[0] == '[' {
 			composites = append(composites, e)
 		} else {
 			scalars[keyOf(e)] = struct{}{}
@@ -203,6 +208,9 @@ func containsElements(doc, candidate string, w Work) (bool, error) {
 	}
 	for start, end := range elementSpans(candidate) {
 		c := candidate[start:end]
+		if err := w.Pass(len(c)); err != nil {
+			return false, err
+		}
 		if c[0] != '{' && c[0] != '[' {
 			if _, ok := scalars[keyOf(c)]; !ok {
 				return false, nil

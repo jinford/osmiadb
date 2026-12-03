@@ -99,7 +99,7 @@ func stringCall(k types.Kind, xs []*Expr, f func(vs []types.Value) (types.Value,
 			}
 			vs[i] = v
 			null = null || v.IsNull()
-			n += size(v)
+			n += v.Len()
 		}
 		if null {
 			return types.Null(), nil

@@ -53,7 +53,7 @@ func jsonRule(op syntax.BinaryOp) (postfixRule, error) {
 			if v.IsNull() {
 				return types.Null(), nil
 			}
-			if err := env.step(size(v)); err != nil {
+			if err := env.step(v.Len()); err != nil {
 				return types.Value{}, err
 			}
 			found, ok := jsonvalue.Find(v.AsJSON(), path)
@@ -234,7 +234,7 @@ func compileRead(name string, read func(found string, ok bool) readResult) func(
 			if err != nil || null {
 				return types.Null(), err
 			}
-			if err := env.step(size(vs[0]) + size(vs[1])); err != nil {
+			if err := env.step(vs[0].Len() + vs[1].Len()); err != nil {
 				return types.Value{}, err
 			}
 			p, err := parse(vs[1])
@@ -319,7 +319,7 @@ func compileJSONSet(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if err != nil || vs[0].IsNull() || vs[1].IsNull() {
 			return types.Null(), err
 		}
-		if err := env.step(size(vs[0]) + size(vs[1]) + size(vs[2])); err != nil {
+		if err := env.step(vs[0].Len() + vs[1].Len() + vs[2].Len()); err != nil {
 			return types.Value{}, err
 		}
 		p, err := parse(vs[1])
@@ -362,7 +362,7 @@ func compileJSONRemove(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if err != nil || null {
 			return types.Null(), err
 		}
-		if err := env.step(size(vs[0]) + size(vs[1])); err != nil {
+		if err := env.step(vs[0].Len() + vs[1].Len()); err != nil {
 			return types.Value{}, err
 		}
 		p, err := parse(vs[1])

@@ -254,7 +254,7 @@ func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 		if err != nil {
 			return types.Value{}, err
 		}
-		if err := env.step(size(a) + size(b)); err != nil {
+		if err := env.step(a.Len() + b.Len()); err != nil {
 			return types.Value{}, err
 		}
 		return truthValue(test(a, b)), nil

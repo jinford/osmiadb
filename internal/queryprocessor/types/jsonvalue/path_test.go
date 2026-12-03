@@ -332,10 +332,10 @@ func arrayOf(n int, reverse bool, elem func(i int) string) string {
 }
 
 // Contains finds the scalars of an array by a hash: for two arrays of
-// scalars, it counts one pass with the bytes of both, also when each element
-// of the candidate is at the other end of the document. It compares the
-// objects of two arrays in pairs, counts a pass for each pair, and stops with
-// the error of its account.
+// scalars, it counts a pass for each element and the arrays, with their
+// bytes, also when each element of the candidate is at the other end of the
+// document. It compares the objects of two arrays in pairs, counts a pass
+// for each pair, and stops with the error of its account.
 func TestContainsCountsItsWork(t *testing.T) {
 	const n = 2000
 	numbers := func(i int) string { return fmt.Sprintf("%d.0", i) }
@@ -344,8 +344,8 @@ func TestContainsCountsItsWork(t *testing.T) {
 	if in, err := Contains(doc, candidate, w); err != nil || !in {
 		t.Fatalf("Contains of the numbers = %v, %v, want true", in, err)
 	}
-	if w.passes != 1 || w.size != len(doc)+len(candidate) {
-		t.Errorf("Contains of two arrays of %d numbers counted %d passes of %d bytes, want 1 pass of the %d bytes of both", n, w.passes, w.size, len(doc)+len(candidate))
+	if want := 1 + 2*n; w.passes != want || w.size >= 2*(len(doc)+len(candidate)) {
+		t.Errorf("Contains of two arrays of %d numbers counted %d passes of %d bytes, want %d passes of less than twice the %d bytes of both", n, w.passes, w.size, want, len(doc)+len(candidate))
 	}
 	object := func(i int) string { return fmt.Sprintf(`{"k":%d}`, i) }
 	doc, candidate = arrayOf(n/10, false, object), arrayOf(n/10, true, object)
