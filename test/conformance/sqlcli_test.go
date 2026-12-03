@@ -1,0 +1,300 @@
+package conformance
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// cliRun is the result of one run of a command of the CLI.
+type cliRun struct {
+	code   int
+	stdout string
+	stderr string
+}
+
+// runCLI runs the osmia binary with args, in a new working directory, with
+// only the environment variables in env, and with stdin as its standard
+// input. It waits for the process to exit.
+func runCLI(t *testing.T, args, env []string, stdin string) cliRun {
+	t.Helper()
+	cmd := exec.Command(osmiaPath(t), args...)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append([]string{}, env...)
+	cmd.Stdin = strings.NewReader(stdin)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		exit, ok := errors.AsType[*exec.ExitError](err)
+		if !ok {
+			t.Fatalf("run osmia %q: %v", args, err)
+		}
+		code = exit.ExitCode()
+	}
+	return cliRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+// sqlCLI runs osmia sql against the server s with args after --addr.
+func sqlCLI(t *testing.T, s *osmiaServer, stdin string, args ...string) cliRun {
+	t.Helper()
+	return runCLI(t, append([]string{"sql", "--addr", s.addr}, args...), nil, stdin)
+}
+
+// wantExit fails the test unless the run exited with code.
+func (r cliRun) wantExit(t *testing.T, code int) {
+	t.Helper()
+	if r.code != code {
+		t.Fatalf("osmia exited with %d, want %d\nstdout:\n%s\nstderr:\n%s", r.code, code, r.stdout, r.stderr)
+	}
+}
+
+// jsonRecords reads the standard output of a run as JSON Lines. It fails the
+// test when a line is not a JSON object.
+func (r cliRun) jsonRecords(t *testing.T) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for line := range strings.Lines(r.stdout) {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("a line of the standard output is not a JSON object: %q: %v", line, err)
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+// ownerRecords returns the records of the JSON Lines that have the member
+// "owner", with its values in order.
+func ownerRecords(t *testing.T, r cliRun) []any {
+	t.Helper()
+	var owners []any
+	for _, rec := range r.jsonRecords(t) {
+		if o, ok := rec["owner"]; ok {
+			owners = append(owners, o)
+		}
+	}
+	return owners
+}
+
+// closedAddress is an address on which no server listens: the port 1 of the
+// loopback address, which a test machine does not open.
+const closedAddress = "127.0.0.1:1"
+
+// The SQL of the tests of osmia sql.
+const (
+	cliSetUp      = createAccounts + "; INSERT INTO accounts (id, owner, active) VALUES (1, 'a;b', TRUE), (2, 'c', NULL);"
+	cliSelectRows = "SELECT id, owner FROM accounts ORDER BY id;"
+)
+
+// osmia sql runs the statements of -c, of -f, and of the standard input in
+// order, and writes the rows in JSON Lines when the standard output is not a
+// terminal.
+func TestSQLRunsTheStatementsOfEachSource(t *testing.T) {
+	parallel(t)
+	script := cliSetUp + "\n" + cliSelectRows
+	sources := map[string]func(t *testing.T, s *osmiaServer) cliRun{
+		"-c": func(t *testing.T, s *osmiaServer) cliRun { return sqlCLI(t, s, "", "-c", script) },
+		"-f": func(t *testing.T, s *osmiaServer) cliRun {
+			path := filepath.Join(t.TempDir(), "script.sql")
+			if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return sqlCLI(t, s, "", "-f", path)
+		},
+		"stdin": func(t *testing.T, s *osmiaServer) cliRun { return sqlCLI(t, s, script) },
+	}
+	for name, run := range sources {
+		t.Run(name, func(t *testing.T) {
+			s := startServer(t)
+			r := run(t, s)
+			r.wantExit(t, 0)
+			if got, want := ownerRecords(t, r), []any{"a;b", "c"}; !slices.Equal(got, want) {
+				t.Errorf("the owners of the rows are %v, want %v\nstdout:\n%s", got, want, r.stdout)
+			}
+			for _, rec := range r.jsonRecords(t) {
+				if id, ok := rec["id"]; ok && id != 1.0 && id != 2.0 {
+					t.Errorf("the record %v has the id %v, want a JSON number", rec, id)
+				}
+			}
+		})
+	}
+}
+
+// A JSON Lines record has a member for each column, also when the value is
+// NULL.
+func TestSQLWritesNullAsJSONNull(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	sqlCLI(t, s, "", "-c", cliSetUp).wantExit(t, 0)
+	r := sqlCLI(t, s, "", "-c", "SELECT active FROM accounts ORDER BY id", "--format", "json")
+	r.wantExit(t, 0)
+	var actives []any
+	for _, rec := range r.jsonRecords(t) {
+		if v, ok := rec["active"]; ok {
+			actives = append(actives, v)
+		}
+	}
+	if want := []any{true, nil}; !slices.Equal(actives, want) {
+		t.Errorf("the values of active are %v, want %v\nstdout:\n%s", actives, want, r.stdout)
+	}
+}
+
+// osmia sql stops at the first statement that fails, exits with 1, and
+// writes the error to the standard error. The statements after it do not
+// run.
+func TestSQLStopsAtTheFirstFailure(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	sqlCLI(t, s, "", "-c", createAccounts).wantExit(t, 0)
+	r := sqlCLI(t, s, "", "-c", "INSERT INTO accounts (id, owner) VALUES (1, 'x'); SELECT nope FROM accounts; INSERT INTO accounts (id, owner) VALUES (2, 'y')")
+	r.wantExit(t, 1)
+	if r.stderr == "" {
+		t.Error("osmia sql wrote no error to the standard error")
+	}
+	r.jsonRecords(t)
+	after := sqlCLI(t, s, "", "-c", cliSelectRows)
+	after.wantExit(t, 0)
+	if got, want := ownerRecords(t, after), []any{"x"}; !slices.Equal(got, want) {
+		t.Errorf("after the failure, the owners are %v, want %v", got, want)
+	}
+}
+
+// --format table writes a table for a person, which is not JSON Lines.
+func TestSQLFormatTable(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	sqlCLI(t, s, "", "-c", cliSetUp).wantExit(t, 0)
+	for _, args := range [][]string{{"--format", "table"}, {"--format=table"}} {
+		r := sqlCLI(t, s, "", append([]string{"-c", cliSelectRows}, args...)...)
+		r.wantExit(t, 0)
+		first, _, _ := strings.Cut(r.stdout, "\n")
+		if !strings.Contains(first, "id") || !strings.Contains(first, "owner") || json.Valid([]byte(first)) {
+			t.Errorf("with %q, the first line is %q, want the names of the columns", args, first)
+		}
+		if !strings.Contains(r.stdout, "a;b") {
+			t.Errorf("with %q, the table has no value a;b:\n%s", args, r.stdout)
+		}
+	}
+}
+
+// A flag sets a common option before its environment variable does.
+func TestSQLTakesTheCommonOptionsFromTheEnvironment(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	sqlCLI(t, s, "", "-c", cliSetUp).wantExit(t, 0)
+
+	r := runCLI(t, []string{"sql", "-c", cliSelectRows}, []string{"OSMIA_ADDR=" + s.addr, "OSMIA_FORMAT=json"}, "")
+	r.wantExit(t, 0)
+	if got := ownerRecords(t, r); len(got) != 2 {
+		t.Errorf("with OSMIA_ADDR, the owners are %v, want 2 of them", got)
+	}
+	r = runCLI(t, []string{"sql", "--addr", s.addr, "-c", cliSelectRows}, []string{"OSMIA_ADDR=" + closedAddress}, "")
+	r.wantExit(t, 0)
+	r = runCLI(t, []string{"sql", "--format", "json", "-c", cliSelectRows}, []string{"OSMIA_ADDR=" + s.addr, "OSMIA_FORMAT=table"}, "")
+	r.wantExit(t, 0)
+	r.jsonRecords(t)
+}
+
+// osmia sql exits with 1 when it cannot reach the server.
+func TestSQLFailsWithoutAServer(t *testing.T) {
+	parallel(t)
+	r := runCLI(t, []string{"sql", "--addr", closedAddress, "-c", "SELECT 1"}, nil, "")
+	r.wantExit(t, 1)
+	if r.stderr == "" {
+		t.Error("osmia sql wrote no error to the standard error")
+	}
+}
+
+// An error in the command line or in the settings ends osmia sql with 3,
+// before it sends any statement. A common option that is not implemented is
+// refused when a flag or its environment variable gives it, also with its
+// default value.
+func TestSQLRefusesAnErrorInTheArguments(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	sqlCLI(t, s, "", "-c", createAccounts).wantExit(t, 0)
+	insert := "INSERT INTO accounts (id, owner) VALUES (9, 'refused')"
+	tests := map[string]struct {
+		args []string
+		env  []string
+	}{
+		"--token":                {args: []string{"--token", "t"}},
+		"OSMIA_TOKEN":            {env: []string{"OSMIA_TOKEN=t"}},
+		"--tls-ca":               {args: []string{"--tls-ca", "ca.pem"}},
+		"OSMIA_TLS_CA":           {env: []string{"OSMIA_TLS_CA=ca.pem"}},
+		"--insecure":             {args: []string{"--insecure"}},
+		"--insecure=false":       {args: []string{"--insecure=false"}},
+		"OSMIA_INSECURE":         {env: []string{"OSMIA_INSECURE=false"}},
+		"an unknown flag":        {args: []string{"--verbose"}},
+		"an argument":            {args: []string{"extra"}},
+		"a format":               {args: []string{"--format", "csv"}},
+		"OSMIA_FORMAT":           {env: []string{"OSMIA_FORMAT=csv"}},
+		"a flag twice":           {args: []string{"--tenant", "a", "--tenant", "b"}},
+		"an address with a host": {args: []string{"--addr", "10.0.0.1:7600"}},
+		"an address":             {args: []string{"--addr", "nowhere"}},
+		"-c with no value":       {args: []string{"-c"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			args := append([]string{"sql", "--addr", s.addr, "-c", insert}, tt.args...)
+			r := runCLI(t, args, tt.env, "")
+			r.wantExit(t, 3)
+			if r.stderr == "" || r.stdout != "" {
+				t.Errorf("osmia sql wrote %q to the standard output and %q to the standard error, want only an error", r.stdout, r.stderr)
+			}
+		})
+	}
+	t.Run("-c and -f", func(t *testing.T) {
+		r := sqlCLI(t, s, "", "-c", insert, "-f", "script.sql")
+		r.wantExit(t, 3)
+	})
+	after := sqlCLI(t, s, "", "-c", "SELECT id, owner FROM accounts")
+	after.wantExit(t, 0)
+	if got := ownerRecords(t, after); len(got) != 0 {
+		t.Errorf("a refused run inserted rows: %v", got)
+	}
+}
+
+// A command of the list that is not implemented, and a word that is not a
+// command, end with 3.
+func TestCLIRefusesACommandThatIsNotImplemented(t *testing.T) {
+	parallel(t)
+	for _, args := range [][]string{{"migrate", "up"}, {"jobs", "wait", "1"}, {"nosuchcommand"}} {
+		r := runCLI(t, args, nil, "")
+		r.wantExit(t, 3)
+		if r.stderr == "" {
+			t.Errorf("osmia %q wrote no error to the standard error", args)
+		}
+	}
+}
+
+// A statement of the CLI that is not valid, or that does not fit the state
+// of the transaction, fails as a statement: osmia sql exits with 1.
+func TestSQLRefusesATransactionStatementThatDoesNotFit(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	for name, args := range map[string][]string{
+		"COMMIT with no transaction":   {"-c", "COMMIT"},
+		"ROLLBACK with no transaction": {"-c", "ROLLBACK"},
+		"BEGIN FOR with no tenant":     {"-c", "BEGIN FOR"},
+		"BEGIN with another word":      {"-c", "BEGIN TRANSACTION"},
+		"two tenant IDs":               {"--tenant", "tenant_1", "-c", "BEGIN FOR TENANT 'tenant_2'"},
+		"a file that does not exist":   {"-f", "missing.sql"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := sqlCLI(t, s, "", args...)
+			r.wantExit(t, 1)
+			if r.stderr == "" {
+				t.Error("osmia sql wrote no error to the standard error")
+			}
+		})
+	}
+}
