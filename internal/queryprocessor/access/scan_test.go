@@ -2,12 +2,12 @@ package access
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/dberr"
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -32,24 +32,18 @@ func pairs(t *testing.T) Table {
 }
 
 // statementAccount returns the account of a statement that never stops.
-func statementAccount(t *testing.T) *account.Statement {
-	t.Helper()
-	return account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(func() error { return nil }).Statement()
+func statementAccount(*testing.T) *account.Statement {
+	return account.NewRequest(context.Background(), tenant.ID{}, account.User).Transaction(func() error { return nil }).Statement()
 }
 
-// spansOf returns the spans of the range r of tbl, and fails the test when
-// spans fails.
-func spansOf(t *testing.T, tbl Table, name string, r Range) [][2][]byte {
-	t.Helper()
-	spans, err := r.spans(tbl, statementAccount(t))
-	if err != nil {
-		t.Fatalf("%s: spans: %v", name, err)
-	}
-	out := make([][2][]byte, len(spans))
-	for i, s := range spans {
-		out[i] = [2][]byte{s.Start, s.End}
-	}
-	return out
+// spansOf returns the keys of the ranges of r in tbl.
+func spansOf(tbl Table, r Range) ([][2][]byte, error) {
+	var out [][2][]byte
+	err := r.ranges(tbl, statementAccount(nil), func(s keyspace.Span) error {
+		out = append(out, [2][]byte{s.Start, s.End})
+		return nil
+	})
+	return out, err
 }
 
 // pair returns the span from start up to end.
@@ -119,8 +113,8 @@ func TestTheKeysOfARangeFollowItsValuesAndBounds(t *testing.T) {
 		},
 		{name: "a IN (2, 1), b = NULL", r: Range{[]Column{eq(is(i(2), i(1))), eq(is(null))}}},
 	} {
-		if got := spansOf(t, tbl, c.name, c.r); !sameSpans(got, c.want) {
-			t.Errorf("the keys of %s = %x, want %x", c.name, got, c.want)
+		if got, err := spansOf(tbl, c.r); err != nil || !sameSpans(got, c.want) {
+			t.Errorf("the keys of %s = %x, %v; want %x", c.name, got, err, c.want)
 		}
 	}
 	for name, r := range map[string]Range{
@@ -130,8 +124,8 @@ func TestTheKeysOfARangeFollowItsValuesAndBounds(t *testing.T) {
 		"a value of the wrong kind in a second condition":  {[]Column{eq(is(i(1)), is(s("1")))}},
 		"a value of the wrong kind in the list of a value": {[]Column{eq(is(i(1), s("1")))}},
 	} {
-		if spans, err := r.spans(tbl, statementAccount(t)); err == nil {
-			t.Errorf("%s: spans = %x, want an error", name, spans)
+		if spans, err := spansOf(tbl, r); err == nil {
+			t.Errorf("%s: the keys = %x, want an error", name, spans)
 		}
 	}
 }
@@ -188,36 +182,4 @@ type recordingTxn struct {
 func (m *recordingTxn) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	m.reads = append(m.reads, [2][]byte{lower, upper})
 	return m.memTxn.Scan(lower, upper, fn)
-}
-
-// The ranges of a scan count in the working memory of its statement while
-// the scan runs: a scan whose ranges pass the limit of the working memory
-// fails with SIZE_LIMIT_EXCEEDED before it reads, and a scan that ends gives
-// back the memory of its ranges.
-func TestTheRangesOfAScanCountInTheWorkingMemory(t *testing.T) {
-	tbl := pairs(t)
-	m := &recordingTxn{memTxn: memTxn{keys: map[string][]byte{}}}
-	acct := statementAccount(t)
-	two := Range{[]Column{{Equal: [][]types.Value{{types.Int64Value(1), types.Int64Value(2)}}}}}
-	if err := Scan(m, acct, tbl, two, func(Row, int) (bool, error) { return true, nil }); err != nil {
-		t.Fatalf("the scan of two ranges: %v", err)
-	}
-	if n := acct.Memory(); n != 0 {
-		t.Errorf("the working memory after the scan of two ranges = %d bytes, want 0", n)
-	}
-	// The statement holds all but 30 bytes of its working memory, and the
-	// two ranges have more than 30 bytes.
-	const held = account.MemoryMax - 30
-	if err := acct.Hold(held); err != nil {
-		t.Fatal(err)
-	}
-	m.reads = nil
-	err := Scan(m, acct, tbl, two, func(Row, int) (bool, error) { return true, nil })
-	var e *dberr.Error
-	if !errors.As(err, &e) || e.Reason() != reasons.SizeLimitExceeded || len(m.reads) != 0 {
-		t.Errorf("the scan of two ranges over the limit = %v after %d reads, want SIZE_LIMIT_EXCEEDED before a read", err, len(m.reads))
-	}
-	if n := acct.Memory(); n != held {
-		t.Errorf("the working memory after the scan that failed = %d bytes, want %d", n, held)
-	}
 }

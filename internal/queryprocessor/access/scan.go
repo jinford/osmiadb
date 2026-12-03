@@ -8,6 +8,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
 )
@@ -41,89 +42,102 @@ type Bound struct {
 	Inclusive bool
 }
 
-// spans returns the keys of the rows of t in r: a span for each range of r
-// that can hold a row, in the order of the keys. No two spans hold one key.
-// When the statement reads the rows of every tenant of t, r is no range of
-// their keys, so spans returns the keys of every row of t. It counts each
-// value that it takes, and each span, in the account acct, and passes each
-// value through it: their number is the product of the numbers of the
-// values of the columns.
+// ranges calls fn with the keys of each range of r that can hold a row, in
+// the order of the keys. No two ranges hold one key. When the statement
+// reads the rows of every tenant of t, r is no range of their keys, so
+// ranges gives the keys of every row of t. It stops at the first error of
+// fn, and returns it.
+//
+// The values of each column of the key that meet the conditions of the
+// column do not depend on the columns before it, so ranges takes them once
+// for each column, and makes the ranges one by one, as the product of the
+// values of the columns. It passes each value through the account acct.
 //
 // A value can be a value that no key holds: a DECIMAL with more digits
 // after the point than the scale of its column, or with an integer part too
 // large for the column. No row has such a value, and a bound of such a
 // value bounds the column at the closest value that a key can hold inside
-// the range, so that the spans hold the rows of r and no other row.
-func (r Range) spans(t Table, acct *account.Statement) ([]keyspace.Span, error) {
+// the range, so that the ranges hold the rows of r and no other row.
+func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) error) error {
 	if t.EveryTenant() {
 		all, err := keyspace.TableRowSpan(uint64(t.Def.ID), keyspace.AllTenants())
-		return []keyspace.Span{all}, err
+		if err != nil {
+			return err
+		}
+		return fn(all)
 	}
 	if n := len(t.Def.PrimaryKey.Columns); len(r.Columns) > n {
-		return nil, fmt.Errorf("the ranges of the rows of the table %d have conditions on %d columns, and the primary key has %d columns", t.Def.ID, len(r.Columns), n)
+		return fmt.Errorf("the ranges of the rows of the table %d have conditions on %d columns, and the primary key has %d columns", t.Def.ID, len(r.Columns), n)
 	}
-	// prefixes holds the values of the columns before the column i of each
-	// range so far.
-	prefixes := [][]types.Value{nil}
-	var spans []keyspace.Span
+	// lists holds the values of each column with a condition of equality,
+	// and bounds is the column after them with bounds alone, or -1. first
+	// holds the first value of each list: the values of the columns before
+	// a column, for its keys.
+	var lists [][]types.Value
+	var first []types.Value
+	bounds := -1
 	for i, c := range r.Columns {
+		if len(c.Equal) == 0 {
+			bounds = i
+			break
+		}
 		col, err := keyColumn(t.Def, i)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		var next [][]types.Value
-		for _, pk := range prefixes {
-			within, empty, err := t.bounded(pk, col.Type, c.Lower, c.Upper)
-			if err != nil {
-				return nil, err
-			}
-			switch {
-			case empty:
-				continue
-			case len(c.Equal) == 0:
-				if err := acct.Hold(len(within.Start) + len(within.End)); err != nil {
-					return nil, err
-				}
-				spans = append(spans, within)
-				continue
-			}
-			values, err := t.meeting(pk, col.Type, c.Equal, within, acct)
-			if err != nil {
-				return nil, err
-			}
-			for _, v := range values {
-				next = append(next, append(pk[:len(pk):len(pk)], v))
-			}
+		within, empty, err := t.bounded(first, col.Type, c.Lower, c.Upper)
+		if err != nil || empty {
+			return err
 		}
-		if len(c.Equal) == 0 {
-			return sorted(spans), nil
+		values, err := t.meeting(first, col.Type, c.Equal, within, acct)
+		if err != nil || len(values) == 0 {
+			return err
 		}
-		prefixes = next
+		lists = append(lists, values)
+		first = append(first, values[0])
 	}
-	for _, pk := range prefixes {
+	// at holds the position of the value of each column in its list, for
+	// the range that comes next.
+	at := make([]int, len(lists))
+	pk := make([]types.Value, len(lists))
+	for {
+		for i, vs := range lists {
+			pk[i] = vs[at[i]]
+		}
 		s, err := t.keySpan(pk)
+		empty := false
+		if err == nil && bounds >= 0 {
+			c := r.Columns[bounds]
+			var col catalog.Column
+			if col, err = keyColumn(t.Def, bounds); err == nil {
+				s, empty, err = t.bounded(pk, col.Type, c.Lower, c.Upper)
+			}
+		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if err := acct.Hold(len(s.Start) + len(s.End)); err != nil {
-			return nil, err
+		if !empty {
+			if err := fn(s); err != nil {
+				return err
+			}
 		}
-		spans = append(spans, s)
+		i := len(at) - 1
+		for ; i >= 0; i-- {
+			if at[i]++; at[i] < len(lists[i]) {
+				break
+			}
+			at[i] = 0
+		}
+		if i < 0 {
+			return nil
+		}
 	}
-	return sorted(spans), nil
-}
-
-// sorted returns the spans, which hold no key of each other, in the order
-// of the keys.
-func sorted(spans []keyspace.Span) []keyspace.Span {
-	slices.SortFunc(spans, func(a, b keyspace.Span) int { return bytes.Compare(a.Start, b.Start) })
-	return spans
 }
 
 // meeting returns the values of the column of the type typ after the values
 // pk of the columns before it that meet the conditions equal and are in
 // the keys within, each once, in the order of the keys. A value is one of
-// the values of each element of equal. It counts each value in acct.
+// the values of each element of equal. It passes each value through acct.
 func (t Table) meeting(pk []types.Value, typ types.Type, equal [][]types.Value, within keyspace.Span, acct *account.Statement) ([]types.Value, error) {
 	// start returns the first key of the rows with the value v after pk,
 	// or false when no row has v.
@@ -167,9 +181,6 @@ func (t Table) meeting(pk []types.Value, typ types.Type, equal [][]types.Value, 
 		}
 		if !ok || seen[string(k)] || slices.ContainsFunc(others, func(o map[string]bool) bool { return !o[string(k)] }) {
 			continue
-		}
-		if err := acct.Hold(len(k)); err != nil {
-			return nil, err
 		}
 		seen[string(k)] = true
 		out = append(out, keyed{k, v})
@@ -299,28 +310,21 @@ var errRecorded = errors.New("the range is recorded")
 // passed. Scan stops at the first error of fn, and returns it. It reads no
 // range that holds no row.
 //
-// The scan holds its ranges in the account acct until it ends, and passes
-// each range after the first through it, as a turn of the loop over its
-// ranges.
+// The scan passes each range after the first through the account acct, as
+// a turn of the loop over its ranges.
 func Scan(tx Txn, acct *account.Statement, t Table, r Range, fn func(row Row, size int) (bool, error)) error {
-	scope := acct.Scope()
-	defer scope.Release()
-	spans, err := r.spans(t, scope)
-	if err != nil {
-		return err
-	}
-	more := true
-	for i, s := range spans {
-		if i > 0 {
+	more, n := true, 0
+	return r.ranges(t, acct, func(s keyspace.Span) error {
+		if n++; n > 1 {
 			if err := acct.Pass(len(s.Start) + len(s.End)); err != nil {
 				return err
 			}
 		}
 		if !more {
-			if err := tx.Scan(s.Start, s.End, func([]byte, []byte) error { return errRecorded }); err != nil && !errors.Is(err, errRecorded) {
+			if err := tx.Scan(s.Start, s.End, func([]byte, []byte) error { return errRecorded }); !errors.Is(err, errRecorded) {
 				return err
 			}
-			continue
+			return nil
 		}
 		err := tx.Scan(s.Start, s.End, func(key, value []byte) error {
 			values, err := t.DecodeRow(key, value)
@@ -332,9 +336,9 @@ func Scan(tx Txn, acct *account.Statement, t Table, r Range, fn func(row Row, si
 			}
 			return err
 		})
-		if err != nil && !errors.Is(err, errRecorded) {
-			return err
+		if errors.Is(err, errRecorded) {
+			return nil
 		}
-	}
-	return nil
+		return err
+	})
 }

@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -28,16 +29,26 @@ func init() { register((*run).scanRows) }
 // the ranges: its bounds still narrow them, and the columns after it do
 // not. The planner takes no Volatile expression for a value of a range, so
 // its evaluation here leaves no trace.
-func values(pr plan.Range, left []types.Value, env *bind.Env) (r access.Range, ok bool) {
+//
+// The values of the list of an IN grow with the statement, and the scan
+// holds them until it ends, so values counts them in the account that acct
+// gives, which the scan releases at its end. A condition of one value holds
+// one value, as '=' does, and counts nothing.
+func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *account.Statement) (r access.Range, ok bool, err error) {
 	for _, c := range pr.Columns {
 		var col access.Column
 		for _, xs := range c.Equal {
 			vs, ok := equalValues(xs, left, env)
-			switch {
-			case !ok:
+			if !ok {
 				continue
-			case !slices.ContainsFunc(vs, func(v types.Value) bool { return !v.IsNull() }):
-				return access.Range{}, false
+			}
+			if len(vs) > 1 {
+				if err := acct().Hold(access.ValuesSize(vs)); err != nil {
+					return access.Range{}, false, err
+				}
+			}
+			if !slices.ContainsFunc(vs, func(v types.Value) bool { return !v.IsNull() }) {
+				return access.Range{}, false, nil
 			}
 			col.Equal = append(col.Equal, vs)
 		}
@@ -56,17 +67,17 @@ func values(pr plan.Range, left []types.Value, env *bind.Env) (r access.Range, o
 			return out, true
 		}
 		if col.Lower, ok = bounds(c.Lower); !ok {
-			return access.Range{}, false
+			return access.Range{}, false, nil
 		}
 		if col.Upper, ok = bounds(c.Upper); !ok {
-			return access.Range{}, false
+			return access.Range{}, false, nil
 		}
 		r.Columns = append(r.Columns, col)
 		if len(col.Equal) == 0 {
 			break
 		}
 	}
-	return r, true
+	return r, true, nil
 }
 
 // equalValues returns the values of the expressions xs of a condition of
@@ -90,9 +101,20 @@ func equalValues(xs []*bind.Expr, left []types.Value, env *bind.Env) (vs []types
 // returns false to stop the scan. The scan passes each row through the
 // account of the statement. It does not read a range that holds no row.
 func (r *run) scan(s *plan.Scan, env *bind.Env, left []types.Value, fn func(row access.Row, size int) (bool, error)) error {
-	rng, ok := values(s.Range, left, env)
-	if !ok {
-		return nil
+	var scope *account.Statement
+	defer func() {
+		if scope != nil {
+			scope.Release()
+		}
+	}()
+	rng, ok, err := values(s.Range, left, env, func() *account.Statement {
+		if scope == nil {
+			scope = r.acct.Scope()
+		}
+		return scope
+	})
+	if err != nil || !ok {
+		return err
 	}
 	return access.Scan(r.tx, r.acct, s.Table.Table, rng, func(row access.Row, size int) (bool, error) {
 		more, err := fn(row, size)
@@ -103,13 +125,13 @@ func (r *run) scan(s *plan.Scan, env *bind.Env, left []types.Value, fn func(row 
 	})
 }
 
-// scanRows runs the Scan n: it passes the rows of its range, each with the
+// scanRows runs the Scan n: it passes the rows of its ranges, each with the
 // size of its key and of its value as the table stores them.
 func (r *run) scanRows(n *plan.Scan, env *bind.Env, left []types.Value, out emit) error {
 	return r.scan(n, env, left, func(row access.Row, size int) (bool, error) { return out(row.Values, size) })
 }
 
-// scanWhere reads the rows of the range of s, the scan of a statement that
+// scanWhere reads the rows of the ranges of s, the scan of a statement that
 // reads one table, and calls fn with each row for which where holds, and
 // its size. fn returns false to stop the scan.
 func (r *run) scanWhere(s *plan.Scan, where *bind.Expr, env *bind.Env, fn func(row access.Row, size int) (bool, error)) error {

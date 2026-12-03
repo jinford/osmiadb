@@ -233,9 +233,13 @@ func TestARangeOnADecimalHoldsTheKeysOfItsValues(t *testing.T) {
 			default:
 				c.Equal = [][]types.Value{{bv}}
 			}
-			spans, err := Range{[]Column{c}}.spans(tbl, statementAccount(t))
+			var spans []keyspace.Span
+			err := Range{[]Column{c}}.ranges(tbl, statementAccount(t), func(s keyspace.Span) error {
+				spans = append(spans, s)
+				return nil
+			})
 			if err != nil {
-				t.Fatalf("c1 %s %s: spans: %v", op, b, err)
+				t.Fatalf("c1 %s %s: ranges: %v", op, b, err)
 			}
 			for i, k := range keys {
 				cmp := vals[i].Compare(bv.AsDecimal())
