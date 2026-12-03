@@ -2,6 +2,7 @@ package bind
 
 import (
 	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 )
@@ -24,7 +25,7 @@ func (b *binder) systemView(name *syntax.TableName, sc *scope) (Source, error) {
 	object := name.Name.Name.Name
 	v, ok := systemviews.Lookup(object)
 	if !ok {
-		return nil, notFound("table", sysview.Namespace+"."+object)
+		return nil, notFound("table", catalog.SystemName+"."+object)
 	}
 	if !sysview.Built(v) {
 		return nil, notBuilt("this server does not build the view " + v.String())
@@ -34,7 +35,7 @@ func (b *binder) systemView(name *syntax.TableName, sc *scope) (Source, error) {
 		r.name = name.Alias.Name
 		r.qualifiers = []qualifier{{name: name.Alias.Name}}
 	} else {
-		r.qualifiers = []qualifier{{name: object}, {schema: sysview.Namespace, name: object}}
+		r.qualifiers = []qualifier{{name: object}, {schema: catalog.SystemName, name: object}}
 	}
 	if err := sc.add(r, name.Pos()); err != nil {
 		return nil, err
