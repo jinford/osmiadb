@@ -46,13 +46,12 @@ type transformTally struct {
 func (tl *transformTally) skipped() int { return tl.wider + tl.narrower + tl.order }
 
 // A query and each form of it that a transformation gives have the same
-// rows. A generator makes the tables, their rows, and the queries: joins,
-// subqueries of each form, WITH, UNION, ORDER BY with LIMIT and OFFSET, and
+// rows. A generator makes the tables, their rows, and the queries: unnest
+// after a comma, subqueries of each form, WITH, UNION, ORDER BY with LIMIT and OFFSET, and
 // expressions of each type. The transformations are these:
 //
 //   - where: the rows of WHERE p, of WHERE NOT p, and of WHERE p IS NULL,
 //     with UNION ALL or put together, are the rows of the query without p.
-//   - on: the same, with p in the ON of an INNER JOIN or a CROSS JOIN.
 //   - in: x IN (S) in the outermost AND of WHERE passes the rows that
 //     EXISTS (S') passes, where S' is S with the condition that its column
 //     equals x. S reads the rows of the query at times.

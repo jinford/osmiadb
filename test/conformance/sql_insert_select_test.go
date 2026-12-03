@@ -67,7 +67,7 @@ func TestInsertSelectWritesTheRowsOfItsQuery(t *testing.T) {
 			}{
 				{sqlStep("INSERT INTO dst (id, name, qty) SELECT id, name, 0 FROM src WHERE id < 3"), 2},
 				{sqlStep("INSERT INTO dst SELECT id + 10, NULL, 7, '" + ref + "' FROM src WHERE id = 3"), 1},
-				{sqlStep("INSERT INTO dst (qty, id) SELECT ?, s.id + 20 FROM src AS s JOIN src AS u ON u.id = s.id ORDER BY s.id DESC LIMIT 1", uint64Value(9)), 1},
+				{sqlStep("INSERT INTO dst (qty, id) SELECT ?, s.id + 20 FROM src AS s WHERE EXISTS (SELECT 1 FROM src AS u WHERE u.id = s.id) ORDER BY s.id DESC LIMIT 1", uint64Value(9)), 1},
 				{sqlStep("INSERT INTO dst (id, qty) SELECT id, 1 FROM src WHERE id > 100"), 0},
 				{sqlStep("INSERT INTO dst (id, qty) SELECT 40, 4"), 1},
 			} {

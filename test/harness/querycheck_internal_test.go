@@ -9,8 +9,8 @@ import (
 // The operations of queryRequests, by their numbers in the history.
 const (
 	qSetup = iota
-	qJoin
-	qLeft
+	qPaired
+	qMissing
 	qReads
 	qLimit
 	qOrder
@@ -27,7 +27,7 @@ const (
 	qReadScalar
 	qReadWith
 	qReadUnion
-	qReadCross
+	qReadOther
 	qReadLimit
 	qReadGroup
 	qReadAggregates
@@ -67,39 +67,40 @@ func queryRequests() []txOp {
 			insert("t0", row(1, "a", NullValue(), 100), row(2, "b", BoolValue(true), 100), row(3, "c", BoolValue(false), 90)),
 			insert("t1", row(1, "x", BoolValue(true), 100), row(2, "y", NullValue(), 120), row(4, "z", BoolValue(false), 100)),
 			markerStep(1)),
-		qJoin: query("SELECT x.k AS xk, x.n, y.k AS yk, y.n AS yn FROM t0 AS x JOIN t1 AS y ON y.k = x.k WHERE x.k >= ? AND x.k < ?", ints(1, 10)...),
-		qLeft: query("SELECT x.k, x.w, y.w AS yw, y.b FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k AND y.b IS NOT NULL"),
+		qPaired: query("SELECT x.k AS xk, x.n, (SELECT y.k FROM t1 AS y WHERE y.k = x.k) AS yk, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x "+
+			"WHERE x.k >= ? AND x.k < ? AND EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = x.k)", ints(1, 10)...),
+		qMissing: query("SELECT x.k, x.w, (SELECT y.w FROM t1 AS y WHERE y.k = x.k AND y.b IS NOT NULL) AS yw, (SELECT y.b FROM t1 AS y WHERE y.k = x.k AND y.b IS NOT NULL) AS b FROM t0 AS x"),
 		qReads: {method: MethodExecuteTx, steps: []Step{
 			qReadExists: step("SELECT x.k, x.n FROM t0 AS x WHERE EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = x.k AND y.n >= x.n)"),
 			qReadIn:     step("SELECT x.k, x.b FROM t0 AS x WHERE x.b IN (SELECT y.b FROM t1 AS y)"),
 			qReadScalar: step("SELECT x.k, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x"),
-			qReadWith:   step("WITH c AS (SELECT x.k, x.n, x.b FROM t0 AS x WHERE x.n >= ?) SELECT c.k, c.n, y.w FROM c JOIN t1 AS y ON y.k = c.k", Int64Value(100)),
+			qReadWith:   step("WITH c AS (SELECT x.k, x.n, x.b FROM t0 AS x WHERE x.n >= ?) SELECT c.k, c.n, (SELECT y.w FROM t1 AS y WHERE y.k = c.k) AS w FROM c WHERE c.k IN (SELECT y.k FROM t1 AS y)", Int64Value(100)),
 			qReadUnion:  step("SELECT x.b FROM t0 AS x UNION SELECT x.b FROM t1 AS x UNION ALL SELECT x.b FROM t0 AS x WHERE x.k = ?", Int64Value(1)),
-			qReadCross:  step("SELECT x.k, y.k AS yk, x.n - y.n FROM t0 AS x CROSS JOIN t1 AS y WHERE x.k IN (?, ?) AND y.k = ?", ints(1, 3, 4)...),
+			qReadOther:  step("SELECT x.k, (SELECT y.k FROM t1 AS y WHERE y.k = ?) AS yk, x.n - (SELECT y.n FROM t1 AS y WHERE y.k = ?) FROM t0 AS x WHERE x.k IN (?, ?)", ints(4, 4, 1, 3)...),
 			qReadLimit:  step("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
-			qReadGroup: step("SELECT y.b, count(*), sum(x.n), min(x.n), max(x.n), avg(x.n) FROM t0 AS x CROSS JOIN t1 AS y GROUP BY y.b HAVING min(y.n) >= ?",
-				Int64Value(110)),
-			qReadAggregates: step("SELECT count(*), count(y.k), count(DISTINCT x.b), sum(x.n + y.n) FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k"),
+			qReadGroup: step("SELECT x.n > 95 AS high, count(*), sum(x.n), min(x.n), max(x.n), avg(x.n) FROM t0 AS x WHERE x.k IN (SELECT y.k FROM t1 AS y WHERE y.n >= ?) OR x.k = 3 GROUP BY x.n > 95 HAVING min(x.n) < ?",
+				Int64Value(100), Int64Value(95)),
+			qReadAggregates: step("SELECT count(*), count((SELECT y.k FROM t1 AS y WHERE y.k = x.k)), count(DISTINCT x.b), sum(x.n + (SELECT y.n FROM t1 AS y WHERE y.k = x.k)) FROM t0 AS x"),
 			qReadEmptyGroup: step("SELECT count(*), sum(x.n), avg(x.n) FROM t0 AS x WHERE x.k > ?", Int64Value(10)),
 			qReadDistinct:   step("SELECT DISTINCT x.n FROM t0 AS x"),
 			qReadMaxOf:      step("SELECT x.k, (SELECT max(y.n) FROM t1 AS y WHERE y.k >= x.k) AS m FROM t0 AS x"),
 		}},
 		qLimit: query("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
-		qOrder: query("SELECT x.k AS xk, y.n AS yn FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k ORDER BY xk DESC LIMIT ? OFFSET ?", ints(2, 1)...),
+		qOrder: query("SELECT x.k AS xk, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x ORDER BY xk DESC LIMIT ? OFFSET ?", ints(2, 1)...),
 		qReadWrite: batch(
-			step("SELECT x.k, y.n AS yn FROM t0 AS x JOIN t1 AS y ON y.k = x.k"),
+			step("SELECT x.k, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x WHERE EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = x.k)"),
 			step("UPDATE t0 SET n = n + ?, w = ? WHERE k = ? AND EXISTS (SELECT 1 FROM t1 AS y WHERE y.k = t0.k AND y.n >= ?) RETURNING k, n, w", Int64Value(5), StringValue("m2"), Int64Value(2), Int64Value(100)),
 			markerStep(2)),
 		qInsertSelect: batch(
 			step("INSERT INTO t1 (k, w, b, n) SELECT ? + x.k, ?, x.b, x.n FROM t0 AS x WHERE x.k >= ? AND x.k < ? RETURNING *", Int64Value(10), StringValue("m3"), Int64Value(1), Int64Value(3)),
 			markerStep(3)),
 		qTransaction: {method: MethodTransaction, steps: []Step{
-			step("SELECT * FROM t0 AS x JOIN t1 AS y ON y.k = x.k WHERE x.k = ?", Int64Value(1)),
+			step("SELECT x.*, (SELECT y.w FROM t1 AS y WHERE y.k = x.k) AS yw FROM t0 AS x WHERE x.k = ?", Int64Value(1)),
 			step("UPDATE t0 SET n = coalesce((SELECT y.n FROM t1 AS y WHERE y.k = ?), n), w = ? WHERE k = ? RETURNING *", Int64Value(12), StringValue("m4"), Int64Value(3)),
 			step("DELETE FROM t1 WHERE k IN (SELECT y.k FROM t0 AS y WHERE y.k >= ? AND y.k < ? AND y.b IS NULL) RETURNING *", ints(1, 3)...),
 			markerStep(4),
 		}},
-		qAfter: query("SELECT * FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k"),
+		qAfter: query("SELECT x.*, (SELECT y.w FROM t1 AS y WHERE y.k = x.k) AS yw, (SELECT y.n FROM t1 AS y WHERE y.k = x.k) AS yn FROM t0 AS x"),
 	}
 }
 
@@ -151,15 +152,15 @@ func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
 		op, step int
 		want     [][]Value
 	}{
-		{qJoin, 0, [][]Value{rowOf(i(1), i(100), i(1), i(100)), rowOf(i(2), i(100), i(2), i(120))}},
-		{qLeft, 0, [][]Value{rowOf(i(1), StringValue("a"), StringValue("x"), BoolValue(true)), rowOf(i(2), StringValue("b"), null, null), rowOf(i(3), StringValue("c"), null, null)}},
+		{qPaired, 0, [][]Value{rowOf(i(1), i(100), i(1), i(100)), rowOf(i(2), i(100), i(2), i(120))}},
+		{qMissing, 0, [][]Value{rowOf(i(1), StringValue("a"), StringValue("x"), BoolValue(true)), rowOf(i(2), StringValue("b"), null, null), rowOf(i(3), StringValue("c"), null, null)}},
 		{qReads, qReadExists, [][]Value{rowOf(i(1), i(100)), rowOf(i(2), i(100))}},
 		{qReads, qReadIn, [][]Value{rowOf(i(2), BoolValue(true)), rowOf(i(3), BoolValue(false))}},
 		{qReads, qReadScalar, [][]Value{rowOf(i(1), i(100)), rowOf(i(2), i(120)), rowOf(i(3), null)}},
 		{qReads, qReadWith, [][]Value{rowOf(i(1), i(100), StringValue("x")), rowOf(i(2), i(100), StringValue("y"))}},
 		{qReads, qReadUnion, [][]Value{rowOf(null), rowOf(BoolValue(true)), rowOf(BoolValue(false)), rowOf(null)}},
-		{qReads, qReadCross, [][]Value{rowOf(i(1), i(4), i(0)), rowOf(i(3), i(4), i(-10))}},
-		{qReads, qReadGroup, [][]Value{rowOf(null, i(3), i(290), i(90), i(100), DecimalValue("96.666666667"))}},
+		{qReads, qReadOther, [][]Value{rowOf(i(1), i(4), i(0)), rowOf(i(3), i(4), i(-10))}},
+		{qReads, qReadGroup, [][]Value{rowOf(BoolValue(false), i(1), i(90), i(90), i(90), DecimalValue("90.000000000"))}},
 		{qReads, qReadAggregates, [][]Value{rowOf(i(3), i(2), i(2), i(420))}},
 		{qReads, qReadEmptyGroup, [][]Value{rowOf(i(0), null, null)}},
 		{qReads, qReadDistinct, [][]Value{rowOf(i(100)), rowOf(i(90))}},
@@ -183,16 +184,16 @@ func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
 	}
 }
 
-func TestCheckTransactionsReportsAJoinOfAQueryWithRowsOfNoState(t *testing.T) {
+func TestCheckTransactionsReportsAReadOfTwoTablesWithRowsOfNoState(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	i := Int64Value
-	ops = withRows(ops, qJoin, 0, rowOf(i(1), i(100), i(1), i(100)), rowOf(i(2), i(100), i(2), i(100)))
+	ops = withRows(ops, qPaired, 0, rowOf(i(1), i(100), i(1), i(100)), rowOf(i(2), i(100), i(2), i(100)))
 	checkReports(t, ops, commits, "TX-4", "the reads of operation 1 see no committed state", "rows of a query of t0, t1")
 }
 
-func TestCheckTransactionsReportsALeftJoinWithoutItsRowOfNoMatch(t *testing.T) {
+func TestCheckTransactionsReportsAReadWithoutItsRowOfNoMatch(t *testing.T) {
 	ops, commits, _ := queryScript(t)
-	ops = withRows(ops, qLeft, 0, ops[qLeft].Response.Results[0].Rows[:2]...)
+	ops = withRows(ops, qMissing, 0, ops[qMissing].Response.Results[0].Rows[:2]...)
 	checkReports(t, ops, commits, "TX-4", "the reads of operation 2 see no committed state")
 }
 
@@ -208,11 +209,11 @@ func TestCheckTransactionsReportsQueriesOfABatchWithRowsOfNoState(t *testing.T) 
 		{"a subquery of one value", qReadScalar, [][]Value{rowOf(i(1), i(100)), rowOf(i(2), i(120)), rowOf(i(3), i(100))}},
 		{"WITH", qReadWith, [][]Value{rowOf(i(1), i(100), StringValue("x"))}},
 		{"UNION without its NULL", qReadUnion, [][]Value{rowOf(BoolValue(true)), rowOf(BoolValue(false)), rowOf(null)}},
-		{"CROSS JOIN", qReadCross, [][]Value{rowOf(i(1), i(4), i(0))}},
-		{"avg cut instead of rounded", qReadGroup, [][]Value{rowOf(null, i(3), i(290), i(90), i(100), DecimalValue("96.666666666"))}},
+		{"a subquery of a parameter", qReadOther, [][]Value{rowOf(i(1), i(4), i(0))}},
+		{"avg of other digits", qReadGroup, [][]Value{rowOf(BoolValue(false), i(1), i(90), i(90), i(90), DecimalValue("90.000000001"))}},
 		{"a group that HAVING does not pass", qReadGroup, [][]Value{
-			rowOf(null, i(3), i(290), i(90), i(100), DecimalValue("96.666666667")),
-			rowOf(BoolValue(true), i(3), i(290), i(90), i(100), DecimalValue("96.666666667")),
+			rowOf(BoolValue(false), i(1), i(90), i(90), i(90), DecimalValue("90.000000000")),
+			rowOf(BoolValue(true), i(2), i(200), i(100), i(100), DecimalValue("100.000000000")),
 		}},
 		{"count(DISTINCT) of NULL", qReadAggregates, [][]Value{rowOf(i(3), i(2), i(3), i(420))}},
 		{"sum of no row", qReadEmptyGroup, [][]Value{rowOf(i(0), i(0), null)}},
@@ -280,7 +281,7 @@ func TestCheckTransactionsReportsALimitWithOrderByOutOfItsOrder(t *testing.T) {
 	checkReports(t, ops, commits, "TX-3", "statement 0 of operation 5 returned its rows out of the order of its ORDER BY")
 }
 
-func TestCheckTransactionsReportsAJoinOfACommittedBatchWithOtherRows(t *testing.T) {
+func TestCheckTransactionsReportsAReadOfACommittedBatchWithOtherRows(t *testing.T) {
 	ops, commits, _ := queryScript(t)
 	rows := ops[qReadWrite].Response.Results[0].Rows
 	ops = withRows(ops, qReadWrite, 0, rows[:len(rows)-1]...)
@@ -343,7 +344,7 @@ func TestCheckTransactionsReportsAnUpdateWhoseSubqueryFindsOtherRows(t *testing.
 // tables tn0 and tn1, which have a tenant column: the tenants ta and tb
 // have rows with the key 1 in tn0, and tn1 has the key 1 of ta and the key
 // 2 of tb. The values of a key name the rows of the tenant of their row, so
-// the join and IN match the rows of one tenant, and UNION keeps the keys of
+// a correlated subquery and IN match the rows of one tenant, and UNION keeps the keys of
 // two tenants apart.
 func tenantQueryRequests() []txOp {
 	step := func(sql string) Step { return Step{SQL: sql} }
@@ -355,7 +356,7 @@ func tenantQueryRequests() []txOp {
 			step("INSERT INTO tn1 (g, k, w, b, n) VALUES ('ta', 1, 'x', NULL, 3), ('tb', 2, 'y', NULL, 4)"),
 			markerStep(1),
 		}},
-		query("SELECT x.g, x.k AS xk, y.n AS yn FROM tn0 AS x JOIN tn1 AS y ON y.k = x.k"),
+		query("SELECT x.g, x.k AS xk, (SELECT y.n FROM tn1 AS y WHERE y.k = x.k) AS yn FROM tn0 AS x WHERE EXISTS (SELECT 1 FROM tn1 AS y WHERE y.k = x.k)"),
 		query("SELECT x.g, x.k FROM tn0 AS x WHERE x.k IN (SELECT y.k FROM tn1 AS y)"),
 		query("SELECT x.k FROM tn0 AS x UNION SELECT y.k FROM tn1 AS y"),
 	}
@@ -363,7 +364,7 @@ func tenantQueryRequests() []txOp {
 
 // A query without a tenant ID compares the keys of two rows with their
 // tenants: the server returns the rows that the model gives, and the checks
-// report a join that matches the rows of two tenants.
+// report a subquery that matches the rows of two tenants.
 func TestTheChecksCompareTheKeysOfTwoTenants(t *testing.T) {
 	reqs := tenantQueryRequests()
 	want := make([]Outcome, len(reqs))

@@ -364,23 +364,20 @@ type Statement struct {
 	SQL    string
 	Params []Value
 	// Tables are the tables that the statement reads, in the order of the
-	// text: the first item of FROM, and the second when it joins one.
+	// text: the table of FROM, and the table of the subquery of the last
+	// term of WHERE when it has one.
 	Tables []Table
-	// left is true when the second table is the right table of a LEFT
-	// JOIN.
-	left  bool
-	terms []term
+	terms  []term
 }
 
-// term is a term of the outermost AND of WHERE or of an ON.
+// term is a term of the outermost AND of WHERE, or of the WHERE of the
+// subquery.
 type term struct {
-	// on is true for a term of the ON of the second table.
-	on bool
-	// early is true for a term of WHERE of a join that reads the first
-	// table alone, when no term before it reads the second: the join
-	// evaluates it on each row of the first table, and reads the second
-	// table only for a row for which it is TRUE.
-	early bool
+	// sub is true for a term of the WHERE of the subquery, which reads the
+	// second table. A term of the outer WHERE reads the first table alone:
+	// the statement evaluates the subquery, after the terms before it, only
+	// for a row of the first table for which they are all TRUE.
+	sub bool
 	// narrow is true when the term has a form that narrows a range: it
 	// compares the column col of a row of the table of the item item, a
 	// column of the key or x, with constants, parameters, or columns of the
@@ -427,12 +424,13 @@ func compared(a, b Value, holds func(int) bool) truth {
 // and of x. The write conflicts when old or next is in the range of a read
 // of the table: it meets each term that narrows the read on a column of
 // cols. The second table is read for each row of the first table in the
-// range of the first read that the join keeps.
+// range of the first read for which each term of the outer WHERE is TRUE.
 //
-// The specification does not say whether a join keeps a row of the first
-// table that an early term of WHERE removes, so certain is false when a row
-// of the write is in the range of the second table for such rows alone: the
-// write may conflict, or not.
+// The rule of the evaluation of AND says that a term after a FALSE term
+// gives no error, and not whether the statement reads the table of its
+// subquery, so certain is false when a row of the write is in the range of
+// the second table for rows that the terms before the subquery remove
+// alone: the write may conflict, or not.
 func (s *Statement) Conflicts(table string, old, next []Value, cols [][]string, rows map[string][][]Value) (conflict, certain bool) {
 	written := [][]Value{next}
 	if old != nil {
@@ -456,7 +454,7 @@ func (s *Statement) Conflicts(table string, old, next []Value, cols [][]string, 
 			if !s.narrowed(0, cols[0], first, nil) || !in(1, first) {
 				continue
 			}
-			if s.joins(first) {
+			if s.kept(first) {
 				return true, true
 			}
 			maybe = true
@@ -465,19 +463,18 @@ func (s *Statement) Conflicts(table string, old, next []Value, cols [][]string, 
 	return false, !maybe
 }
 
-// joins reports whether each early term of WHERE is TRUE for the row first
-// of the first table.
-func (s *Statement) joins(first []Value) bool {
-	return !slices.ContainsFunc(s.terms, func(t term) bool { return t.early && t.value(first, nil) != isTrue })
+// kept reports whether each term of the outer WHERE is TRUE for the row
+// first of the first table, so that the statement runs the subquery for it.
+func (s *Statement) kept(first []Value) bool {
+	return !slices.ContainsFunc(s.terms, func(t term) bool { return !t.sub && t.value(first, nil) != isTrue })
 }
 
 // narrowed reports whether the row row of the table of the item item meets
 // each term that narrows its read on a column of cols, for the row first of
-// the first table. The right table of a LEFT JOIN takes the terms of its ON
-// alone.
+// the first table.
 func (s *Statement) narrowed(item int, cols []string, row, first []Value) bool {
 	for _, t := range s.terms {
-		if !t.narrow || t.item != item || !slices.Contains(cols, s.Tables[item].Column(t.col)) || item == 1 && s.left && !t.on {
+		if !t.narrow || t.item != item || !slices.Contains(cols, s.Tables[item].Column(t.col)) {
 			continue
 		}
 		if t.value(row, first) != isTrue {
@@ -488,7 +485,9 @@ func (s *Statement) narrowed(item int, cols []string, row, first []Value) bool {
 }
 
 // Statement returns a statement on the tables ts: a SELECT, an UPDATE, or
-// a DELETE of one table, or a SELECT of a join of two.
+// a DELETE of one table, or a SELECT of one table whose last term of WHERE
+// has a subquery that reads a second table, at times at the values of the
+// row of the first.
 func (g *Gen) Statement(ts []Table) *Statement {
 	s := &Statement{}
 	if g.r.IntN(2) == 0 {
@@ -519,35 +518,29 @@ func (g *Gen) Statement(ts []Table) *Statement {
 	}
 	a, b := ts[g.r.IntN(len(ts))], ts[g.r.IntN(len(ts))]
 	s.Tables = []Table{a, b}
-	from := "SELECT * FROM " + a.Name + " AS a "
-	switch g.r.IntN(3) {
-	case 0:
-		s.SQL = from + "CROSS JOIN " + b.Name + " AS b"
-	case 1:
-		s.left = true
-		s.SQL = from + "LEFT JOIN " + b.Name + " AS b ON " + g.on(s)
-	default:
-		s.SQL = from + "JOIN " + b.Name + " AS b ON " + g.on(s)
+	where := g.where(s, func() int { return 0 }, true)
+	if where == "" {
+		where = " WHERE "
+	} else {
+		where += " AND "
 	}
-	n := len(s.terms)
-	s.SQL += g.where(s, func() int { return g.r.IntN(2) }, true)
-	for i := n; i < len(s.terms) && s.terms[i].item == 0; i++ {
-		s.terms[i].early = true
-	}
+	// count(*) is never NULL, so the last term is TRUE: it reads the second
+	// table, and removes no row.
+	s.SQL = "SELECT * FROM " + a.Name + " AS a" + where + "(SELECT count(*) FROM " + b.Name + " AS b" + g.sub(s) + ") >= 0"
 	return s
 }
 
-// on returns the ON of the second table of s: terms on the second table,
-// whose values can read the first.
-func (g *Gen) on(s *Statement) string {
+// sub returns the WHERE of the subquery of s, or nothing: terms on the
+// second table, whose values can read the row of the first.
+func (g *Gen) sub(s *Statement) string {
 	var conds []string
 	for range g.r.IntN(3) {
 		conds = append(conds, g.term(s, 1, true, true))
 	}
 	if len(conds) == 0 {
-		return "TRUE"
+		return ""
 	}
-	return strings.Join(conds, " AND ")
+	return " WHERE " + strings.Join(conds, " AND ")
 }
 
 // where returns the WHERE of s, or nothing: terms on the item that item
@@ -572,8 +565,8 @@ type operand struct {
 }
 
 // term adds a term on the table of the item item of s to s, and returns its
-// text. on is true for a term of the ON of the second table.
-func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
+// text. sub is true for a term of the WHERE of the subquery.
+func (g *Gen) term(s *Statement, item int, sub, aliased bool) string {
 	t := s.Tables[item]
 	name := func(col string) string {
 		if aliased {
@@ -594,7 +587,7 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 			{" IS NOT NULL", func([]Value) truth { return isTrue }},
 		}
 		op := ops[g.r.IntN(len(ops))]
-		s.terms = append(s.terms, term{on: on, item: item, value: func(row, _ []Value) truth { return op.value(row) }})
+		s.terms = append(s.terms, term{sub: sub, item: item, value: func(row, _ []Value) truth { return op.value(row) }})
 		return name("v") + op.sql
 	}
 	// The first column of the key starts every range of the primary key, and
@@ -609,7 +602,7 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 	kind := t.kind(col)
 	c := name(t.Column(col))
 	x := func() operand { return g.operand(s, item, kind) }
-	tm := term{on: on, item: item, col: col, narrow: true}
+	tm := term{sub: sub, item: item, col: col, narrow: true}
 	// cmp returns the truth of the comparison of the column with o, which
 	// holds when holds is true for their order.
 	cmp := func(o operand, holds func(int) bool) func(row, first []Value) truth {
