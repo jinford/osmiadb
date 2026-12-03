@@ -10,22 +10,27 @@ import (
 // scope sc, and returns the step, and the type of the value after it.
 type postfixRule func(b *binder, t types.Type, s syntax.Step, sc *scope) (foldStep, types.Type, error)
 
-// isPostfix reports whether op is a postfix operator: [i], ->'k', or ->>'k'.
+// isPostfix reports whether op is a postfix operator: [i], .name, ->'k', or
+// ->>'k'.
 func isPostfix(op syntax.BinaryOp) bool {
-	return op == syntax.OpIndex || op == syntax.OpJSON || op == syntax.OpJSONText
+	return op == syntax.OpIndex || op == syntax.OpField || op == syntax.OpJSON || op == syntax.OpJSONText
 }
 
-// postfixRuleOf returns the rule of the postfix operator op. The rule of [i]
-// is in composite.go, and the rules of ->'k' and ->>'k' are in json.go. It
-// fails with UNIMPLEMENTED for an operator that this server does not run.
+// postfixRuleOf returns the rule of the postfix operator op. The rules of [i]
+// and .name are in composite.go, and the rules of ->'k' and ->>'k' are in
+// json.go. It fails with UNIMPLEMENTED for an operator that this server does
+// not run.
 func postfixRuleOf(op syntax.BinaryOp) (postfixRule, error) {
 	if op == syntax.OpIndex {
 		return indexRule()
 	}
+	if op == syntax.OpField {
+		return fieldRule, nil
+	}
 	return jsonRule(op)
 }
 
-// compilePostfix checks a chain of postfix operators, such as m['k'][1] or
+// compilePostfix checks a chain of postfix operators, such as m['k'][1].a or
 // doc->'a'->>'b'. Each step applies the rule of its operator to the value
 // so far.
 func (b *binder) compilePostfix(e *syntax.Fold, sc *scope) (*Expr, error) {

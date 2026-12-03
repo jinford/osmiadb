@@ -13,7 +13,8 @@ import (
 
 // foldStep is a step of a Fold after the check: its operand y, and apply,
 // which returns the value after the step from the value so far v and the
-// value w of y. apply gets NULL values too.
+// value w of y. apply gets NULL values too. y is nil for a step without an
+// operand, the field .name of a Struct, and apply gets NULL for w.
 type foldStep struct {
 	y     *Expr
 	apply func(v, w types.Value) (types.Value, error)
@@ -36,7 +37,9 @@ func folded(typ types.Type, first *Expr, steps []foldStep) *Expr {
 	operands := make([]*Expr, 0, len(steps)+1)
 	operands = append(operands, first)
 	for _, s := range steps {
-		operands = append(operands, s.y)
+		if s.y != nil {
+			operands = append(operands, s.y)
+		}
 	}
 	return newExpr(typ, func(row []types.Value, env *Env) (types.Value, error) {
 		v, err := first.eval(row, env)
@@ -44,9 +47,11 @@ func folded(typ types.Type, first *Expr, steps []foldStep) *Expr {
 			return types.Value{}, err
 		}
 		for _, s := range steps {
-			w, err := s.y.eval(row, env)
-			if err != nil {
-				return types.Value{}, err
+			var w types.Value
+			if s.y != nil {
+				if w, err = s.y.eval(row, env); err != nil {
+					return types.Value{}, err
+				}
 			}
 			if v, err = s.apply(v, w); err != nil {
 				return types.Value{}, err

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"math"
 	"math/big"
 	"math/rand/v2"
@@ -463,8 +464,15 @@ func TestAValueKeepsItsKindAndItsValue(t *testing.T) {
 
 // Equal is the identity of values: NULLs are equal, also inside composite
 // values, values of two kinds are not, and two JSON documents are equal
-// when their content is.
+// when their content is. Two equal values write the same hash.
 func TestEqualIsTheIdentityOfValues(t *testing.T) {
+	seed := maphash.MakeSeed()
+	hash := func(v types.Value) uint64 {
+		var h maphash.Hash
+		h.SetSeed(seed)
+		types.WriteHash(&h, v)
+		return h.Sum64()
+	}
 	i64, s := types.Int64Value, types.StringValue
 	for _, c := range []struct {
 		a, b types.Value
@@ -477,6 +485,8 @@ func TestEqualIsTheIdentityOfValues(t *testing.T) {
 		{types.BoolValue(false), types.Null(), false},
 		{types.JSONValue(`{"a":1,"b":[1]}`), types.JSONValue(`{"a":1.0,"b":[1]}`), true},
 		{types.JSONValue(`[1,2]`), types.JSONValue(`[2,1]`), false},
+		{types.StructValue([]types.Value{types.JSONValue(`1`)}), types.StructValue([]types.Value{types.JSONValue(`1.0`)}), true},
+		{types.Float64Value(0), types.Float64Value(math.Copysign(0, -1)), true},
 		{types.DecimalValue(dec(t, "1.5")), types.DecimalValue(dec(t, "1.50")), true},
 		{types.StructValue([]types.Value{types.Null(), s("a")}), types.StructValue([]types.Value{types.Null(), s("a")}), true},
 		{types.StructValue([]types.Value{types.Null()}), types.StructValue([]types.Value{i64(1)}), false},
@@ -487,6 +497,9 @@ func TestEqualIsTheIdentityOfValues(t *testing.T) {
 	} {
 		if got := types.Equal(c.a, c.b); got != c.want || types.Equal(c.b, c.a) != c.want {
 			t.Errorf("Equal of the case %+v = %v, want %v", c, got, c.want)
+		}
+		if c.want && hash(c.a) != hash(c.b) {
+			t.Errorf("the equal values of the case %+v write different hashes", c)
 		}
 	}
 }

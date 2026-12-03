@@ -58,7 +58,7 @@ type Func func(types.Value) (types.Value, error)
 func Compile(from, to types.Type) (Func, error) {
 	to = to.NonNull()
 	if from.Kind() == 0 {
-		return func(types.Value) (types.Value, error) { return nullOf(to), nil }, nil
+		return func(types.Value) (types.Value, error) { return types.NullOf(to), nil }, nil
 	}
 	f, err := convert(from.NonNull(), to)
 	if err != nil {
@@ -66,25 +66,10 @@ func Compile(from, to types.Type) (Func, error) {
 	}
 	return func(v types.Value) (types.Value, error) {
 		if v.IsNull() {
-			return nullOf(to), nil
+			return types.NullOf(to), nil
 		}
 		return f(v)
 	}, nil
-}
-
-// nullOf returns the NULL of the type t: the empty value for an Array and
-// a Map.
-func nullOf(t types.Type) types.Value {
-	// The other kinds have a NULL.
-	//exhaustive:ignore
-	switch t.Kind() {
-	case types.Array:
-		return types.ArrayValue(nil)
-	case types.Map:
-		m, _ := types.MapValue(nil, nil)
-		return m
-	}
-	return types.Null()
 }
 
 // pair is a kind to convert from, and a kind to convert to.
