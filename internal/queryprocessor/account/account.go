@@ -36,9 +36,12 @@
 // So the count of a limit is never over the limit, and a test reaches the
 // limit exactly, and passes it by one byte.
 //
-// A loop that runs once for each row or key calls Pass for each turn. After
-// a fixed amount of work, Pass checks that the request was not canceled, and
-// that the transaction has not held its snapshot past its limit.
+// A loop that runs once for each row or key calls Pass for each turn. An
+// evaluation of an expression calls Pass for each step whose time grows with
+// the size of its values, so that the evaluation of one row is counted too.
+// After a fixed amount of work, Pass checks that the request was not
+// canceled, and that the transaction has not held its snapshot past its
+// limit.
 //
 // An account is not safe for concurrent use.
 package account
@@ -303,5 +306,6 @@ func (s *Statement) Hold(size int) error {
 	return nil
 }
 
-// Pass counts one turn of a loop of s, as the Pass of its transaction does.
+// Pass counts one turn of a loop of s, or one step of an evaluation of s, as
+// the Pass of its transaction does.
 func (s *Statement) Pass(size int) error { return s.tx.Pass(size) }

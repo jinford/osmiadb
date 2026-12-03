@@ -82,10 +82,11 @@ func TestLikeMatchesAsTheRegularExpressionOfItsPattern(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the pattern %q with the escape %q: %v, want no error", p, escape, err)
 			}
-			if got, want := rule.match(s, p), re.MatchString(s); got != want {
-				t.Errorf("%q LIKE %q ESCAPE %q = %v, want %v", s, p, escape, got, want)
+			got, err := rule.match(s, p, &Env{Work: unlimited{}})
+			if want := re.MatchString(s); err != nil || got != want {
+				t.Errorf("%q LIKE %q ESCAPE %q = %v, %v, want %v", s, p, escape, got, err, want)
 			}
-			if rule.match(s, p) {
+			if got {
 				matched++
 			}
 		}

@@ -12,7 +12,8 @@
 //
 // The executor evaluates the expressions of a statement in one bind.Env:
 // the values of the parameters, the transaction time, which it reads from
-// the Txn, and the source of the UUIDs, which the caller gives.
+// the Txn, the source of the UUIDs, which the caller gives, and the account
+// of the statement, in which the evaluations count their work.
 //
 // A statement counts the rows that it holds in the account of the
 // statement: the rows that it sorts, the changes of an UPDATE, the rows that
@@ -170,9 +171,9 @@ type run struct {
 // newRun returns the run of a statement in tx, with the account acct of the
 // statement, the values params of its parameters, and the source ids of the
 // UUIDs. Its expressions read the transaction time of tx, to the
-// microsecond of a TIMESTAMP.
+// microsecond of a TIMESTAMP, and count their work in acct.
 func newRun(tx Txn, acct *account.Statement, params []types.Value, ids bind.IDs) *run {
-	return &run{tx: tx, acct: acct, env: bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids}}
+	return &run{tx: tx, acct: acct, env: bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids, Work: acct}}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,

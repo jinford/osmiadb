@@ -8,9 +8,10 @@ import (
 )
 
 // Env is what the expressions of one run of a statement read besides the
-// row: the values of the parameters, the transaction time, and the source of
-// the UUIDs. The executor builds one Env for each run of a statement, and
-// passes it to every evaluation of the run, with the row of each.
+// row: the values of the parameters, the transaction time, the source of
+// the UUIDs, and the account in which they count their work. The executor
+// builds one Env for each run of a statement, and passes it to every
+// evaluation of the run, with the row of each.
 //
 // The row and the Env are two arguments of an evaluation: the row changes at
 // each row, and the Env stays for the run. So the executor builds no value
@@ -26,6 +27,9 @@ type Env struct {
 	Now time.Time
 	// IDs gives the values of uuidv7() and uuidv4().
 	IDs IDs
+	// Work counts the work of the evaluations in the account of the
+	// statement, which stops them when the statement must end.
+	Work Work
 }
 
 // IDs gives new UUIDs. Its methods are safe for concurrent use.
