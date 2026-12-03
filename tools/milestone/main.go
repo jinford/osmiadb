@@ -618,6 +618,36 @@ var steps = [][]step{
 			"TestTheCheckOfTheUUIDv7OrderFindsUUIDsThatGoBack",
 			"TestUUIDv7AfterARestartIsGreaterThanEachCommittedValue",
 		)},
+		// The load of the verification harness reads and writes the
+		// values of expressions and functions, with uuidv7() and NOW(). A
+		// model of the rules of the expressions gives their outcomes. The
+		// short run checks the replay of the committed entries of each
+		// run. The checkers report a computed value or an error that no
+		// state gives, a uuidv7() that does not grow or has another
+		// version, and a NOW() that goes back or changes in one
+		// transaction.
+		{name: "check the load of expressions and functions and the replay on a server, and that the checkers of the expressions report a violation", group: groupCheck, check: passed(harnessPackage,
+			"TestShortRun",
+			"TestTheModelGivesWhatTheRulesOfTheExpressionsSay",
+			"TestTheChecksFindNoViolationInTheExpressionScript",
+			"TestCheckTransactionsReportsAReadOfAnotherComputedValue",
+			"TestCheckTransactionsReportsAnEntryWithAnotherComputedValue",
+			"TestCheckTransactionsReportsAnErrorThatNoStateGives",
+			"TestCheckTransactionsReportsAUUIDv7ThatDoesNotGrow",
+			"TestCheckTransactionsReportsAUUIDOfAnotherVersion",
+			"TestCheckTransactionsReportsANowThatGoesBack",
+			"TestCheckTransactionsReportsAnotherNowInOneTransaction",
+		)},
+		// The check of the verification harness itself: with a defect of
+		// the test-only build that makes uuidv7() or NOW() go back, the
+		// harness reports it under the load of the completion run.
+		{name: "check that the verification harness reports a uuidv7() and a NOW() that go back", group: groupCheck, check: passed(harnessPackage,
+			"TestRunFaultsReportsAUUIDv7ThatGoesBack",
+			"TestRunFaultsReportsANowThatGoesBack",
+		)},
+		// The completion run sends the load of expressions and functions
+		// with the faults, and checks the replay of each run.
+		{name: "check that the completion run with the load of expressions and functions passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
 
