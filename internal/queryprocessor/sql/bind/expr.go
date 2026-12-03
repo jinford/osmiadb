@@ -254,6 +254,9 @@ func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 		if err != nil {
 			return types.Value{}, err
 		}
+		if err := env.step(size(a) + size(b)); err != nil {
+			return types.Value{}, err
+		}
 		return truthValue(test(a, b)), nil
 	}, l, rt)
 	x.Form, x.Op, x.Args = FormCompare, e.Op, []*Expr{l, rt}

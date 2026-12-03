@@ -52,7 +52,7 @@ func rowOutcome(t *testing.T, expr string, row map[string]types.Value) outcome {
 	for i, c := range sel.Table.Def.Columns {
 		values[i] = row[c.Name]
 	}
-	v, err := sel.Where.Eval(values, &Env{})
+	v, err := sel.Where.Eval(values, &Env{Work: unlimited{}})
 	if err != nil {
 		return outcome{typ: sel.Where.typ.String(), reason: reasonOf(err)}
 	}

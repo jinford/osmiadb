@@ -186,6 +186,9 @@ func (b *binder) compileCase(e *syntax.Case, sc *scope) (*Expr, error) {
 			if err != nil {
 				return types.Value{}, err
 			}
+			if err := env.step(size(v) + size(c)); err != nil {
+				return types.Value{}, err
+			}
 			if operand != nil && types.Eq(v, c) == types.True || operand == nil && !c.IsNull() && c.AsBool() {
 				return values[i].eval(row, env)
 			}
@@ -258,6 +261,9 @@ func compileNullif(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if err != nil {
 			return types.Value{}, err
 		}
+		if err := env.step(size(v) + size(w)); err != nil {
+			return types.Value{}, err
+		}
 		if types.Eq(v, w) == types.True {
 			return types.Null(), nil
 		}
@@ -300,6 +306,9 @@ func (b *binder) compileBetween(e *syntax.Between, sc *scope) (*Expr, error) {
 		}
 		if null {
 			return types.Null(), nil
+		}
+		if err := env.step(size(vs[0]) + size(vs[1]) + size(vs[2])); err != nil {
+			return types.Value{}, err
 		}
 		in := types.Compare(vs[1], vs[0]) <= 0 && types.Compare(vs[0], vs[2]) <= 0
 		return types.BoolValue(in != e.Not), nil
@@ -345,6 +354,9 @@ func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 		for _, x := range list {
 			w, err := x.eval(row, env)
 			if err != nil {
+				return types.Value{}, err
+			}
+			if err := env.step(size(a) + size(w)); err != nil {
 				return types.Value{}, err
 			}
 			switch types.Eq(a, w) {
@@ -404,6 +416,9 @@ func (b *binder) compileLike(e *syntax.Like, sc *scope) (*Expr, error) {
 		if null {
 			return types.Null(), nil
 		}
+		if err := env.step(size(vs[0]) + size(vs[1]) + size(vs[2])); err != nil {
+			return types.Value{}, err
+		}
 		rule := likeRule{at: e.At}
 		if len(xs) == 3 {
 			var err error
@@ -415,7 +430,11 @@ func (b *binder) compileLike(e *syntax.Like, sc *scope) (*Expr, error) {
 		if err := rule.check(pattern); err != nil {
 			return types.Value{}, err
 		}
-		return types.BoolValue(rule.match(vs[0].AsString(), pattern) != e.Not), nil
+		match, err := rule.match(vs[0].AsString(), pattern, env)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.BoolValue(match != e.Not), nil
 	}, xs...), nil
 }
 
@@ -481,6 +500,9 @@ func (b *binder) compileConcat(e *syntax.Chain, sc *scope) (*Expr, error) {
 		}
 		if null {
 			return types.Null(), nil
+		}
+		if err := env.step(size); err != nil {
+			return types.Value{}, err
 		}
 		var s strings.Builder
 		s.Grow(size)

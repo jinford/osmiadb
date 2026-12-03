@@ -85,11 +85,13 @@ func anyNullable(xs []*Expr) bool {
 
 // stringCall returns the expression of a call whose arguments are xs and
 // whose result has the kind k. f computes the result from the values of the
-// arguments, none of which is NULL. The result is NULL when an argument is.
+// arguments, none of which is NULL, in a time that grows with their sizes.
+// The result is NULL when an argument is.
 func stringCall(k types.Kind, xs []*Expr, f func(vs []types.Value) (types.Value, error)) *Expr {
 	return newExpr(scalar(k, anyNullable(xs)), func(row []types.Value, env *Env) (types.Value, error) {
 		vs := make([]types.Value, len(xs))
 		null := false
+		n := 0
 		for i, x := range xs {
 			v, err := x.eval(row, env)
 			if err != nil {
@@ -97,9 +99,13 @@ func stringCall(k types.Kind, xs []*Expr, f func(vs []types.Value) (types.Value,
 			}
 			vs[i] = v
 			null = null || v.IsNull()
+			n += size(v)
 		}
 		if null {
 			return types.Null(), nil
+		}
+		if err := env.step(n); err != nil {
+			return types.Value{}, err
 		}
 		return f(vs)
 	}, xs...)
@@ -197,8 +203,29 @@ func compileTrim(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if len(vs) == 2 {
 			cut = vs[1].AsString()
 		}
-		return types.StringValue(strings.Trim(vs[0].AsString(), cut)), nil
+		return types.StringValue(trimmed(vs[0].AsString(), cut)), nil
 	}), nil
+}
+
+// shortCut is the most bytes of a cutset that trimmed searches for each
+// character. A longer cutset becomes a set, so that the time of trim grows
+// with the sum of the lengths of s and of the cutset, and not with their
+// product.
+const shortCut = 64
+
+// trimmed returns s without the characters of cut at its start and its end.
+func trimmed(s, cut string) string {
+	if len(cut) <= shortCut {
+		return strings.Trim(s, cut)
+	}
+	set := make(map[rune]struct{})
+	for _, r := range cut {
+		set[r] = struct{}{}
+	}
+	return strings.TrimFunc(s, func(r rune) bool {
+		_, ok := set[r]
+		return ok
+	})
 }
 
 // compileSubstring checks substring(s, start [, len]). start counts the
