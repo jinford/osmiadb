@@ -59,6 +59,8 @@
 
 クラスタ内の各シャード（Meta、Shard 0、および各 Data Shard）の配置ごとに 1 行を返す（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。
 
+このビューは、`admin` と `monitor` ロールだけが閲覧できる（[システムビューの閲覧範囲](security.ja.md#システムビューの閲覧範囲)）。`pinned_tenant` が、専用のシャードを持つテナントの ID を示すので、他の認証情報に、テナントの存在が分からないようにするためである。
+
 <!-- defgen begin: defs/systemviews.txtpb#shards -->
 | 列 | 型 | 内容 |
 | --- | --- | --- |

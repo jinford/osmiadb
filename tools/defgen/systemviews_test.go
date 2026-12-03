@@ -26,7 +26,7 @@ func TestRendersTheSystemViews(t *testing.T) {
 		// A rule of access lists its views, in the order of the list.
 		securityDoc: {
 			"| Per tenant | `system.table_tenants`, `system.stream_tenants`, `system.consumer_tenants`, `system.inflight` | Read by the rules of a table that declares `TENANT BY tenant`.",
-			"| Statement statistics, settings, authentication and privileges | `system.settings`, `system.statement_stats`, `system.tokens`,",
+			"| Shards, statement statistics, settings, authentication and privileges | `system.shards`, `system.settings`, `system.statement_stats`, `system.tokens`,",
 		},
 	} {
 		content := readFile(t, "../../"+doc)

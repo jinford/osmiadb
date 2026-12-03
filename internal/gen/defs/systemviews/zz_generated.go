@@ -30,7 +30,7 @@ const (
 	AccessAuthenticated Access = 1 // Totals and definitions
 	AccessTenant        Access = 2 // Per tenant
 	AccessOwner         Access = 3 // Jobs and running queries
-	AccessOperator      Access = 4 // Statement statistics, settings, authentication and privileges
+	AccessOperator      Access = 4 // Shards, statement statistics, settings, authentication and privileges
 )
 
 // Title returns the name of the rule in the documents, or "" for a number
@@ -44,7 +44,7 @@ func (a Access) Title() string {
 	case AccessOwner:
 		return "Jobs and running queries"
 	case AccessOperator:
-		return "Statement statistics, settings, authentication and privileges"
+		return "Shards, statement statistics, settings, authentication and privileges"
 	}
 	return ""
 }
@@ -808,7 +808,7 @@ var viewTable = [...]viewEntry{
 		{name: "log_lag_entries", typeName: "UINT64", typ: sqltypes.Uint64, description: "The lag behind the log of the leader, in entries"},
 		{name: "disk_free_bytes", typeName: "UINT64", typ: sqltypes.Uint64, description: "The free space of the data directory of the node, in bytes"},
 	}},
-	{name: "shards", access: AccessAuthenticated, columns: []Column{
+	{name: "shards", access: AccessOperator, columns: []Column{
 		{name: "shard_id", typeName: "STRING", typ: sqltypes.String, description: "The ID of the shard (`'meta'`, `'shard_0'`, `'shard_1'`, and so on)"},
 		{name: "epoch", typeName: "UINT64", typ: sqltypes.Uint64, description: "The `epoch` of the current `ShardMap`"},
 		{name: "bucket_start", typeName: "Nullable(UINT64)", typ: sqltypes.Uint64, nullable: true, description: "The start of the range of the virtual buckets that the shard serves, included. `NULL` for Meta, Shard 0, and a shard dedicated to a pinned tenant"},
