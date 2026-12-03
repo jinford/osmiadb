@@ -596,6 +596,7 @@ var oneConfiguration = []oneConfigurationTest{
 	{conformancePackage, "TestABatchAtTheLimitOfTheWritesMakesACheckpoint", "a server with --in-memory makes no checkpoint"},
 	{conformancePackage, "TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself", "the server stops itself when it cannot write its checkpoint, which a server with --in-memory does not write"},
 	{conformancePackage, "TestStopWaitAnswersCommitResultUnknownToACommitAtTheLimit", "with --in-memory, the Log Layer commits each entry when it takes it, so no commit waits for it"},
+	{conformancePackage, "TestUUIDv7AfterARestartIsGreaterThanEachCommittedValue", "a server with --in-memory keeps no committed value across a restart"},
 }
 
 func main() {

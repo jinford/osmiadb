@@ -471,7 +471,7 @@ func TestTheCheckOfTheUUIDv7OrderFindsUUIDsThatGoBack(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
