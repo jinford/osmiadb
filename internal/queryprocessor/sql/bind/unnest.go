@@ -4,9 +4,9 @@ import (
 	"fmt"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/functions"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // Unnest is the source of the item unnest(arr) of FROM: one row for each
@@ -20,56 +20,74 @@ type Unnest struct {
 
 func (*Unnest) source() {}
 
+// tableKernel is the kernel of a signature of a table function: it adds the
+// relation of the rows of the call c, the item f of FROM, to the scope sc,
+// and returns the source of the rows.
+type tableKernel func(c *call, f *syntax.TableFunc, sc *scope) (Source, error)
+
+// tableFunctions holds the kernels of the signatures of the table
+// functions.
+type tableFunctions struct{}
+
+// tableKernels holds the kernel of each signature of the table functions.
+var tableKernels = functions.TableKernels[tableKernel](tableFunctions{})
+
 // tableFunction binds the item f of FROM, a call of a function that returns
-// rows: it adds the relation of the rows to the scope sc, and returns the
-// source of the rows. A name that no function in FROM has fails with
-// SQL_SYNTAX, as for a function in an expression.
-//
-// unnest(arr) takes an Array, and its column has the type of the elements.
-// The column and the item have the name that AS gives, or else the name
-// unnest. The argument reads the items of FROM before the item, so that a
-// query can join each row to the elements of its Array column: FROM t CROSS
-// JOIN unnest(t.tags) AS tag.
+// rows. It checks the call as compileCall checks a call in an expression,
+// and the kernel of its signature adds the relation of the rows to the scope
+// sc. A name that no table function has fails with SQL_SYNTAX, as for a
+// function in an expression.
 func (b *binder) tableFunction(f *syntax.TableFunc, sc *scope) (Source, error) {
 	name := lowerASCII(f.Name.Name)
-	switch name {
-	case "unnest":
-	case "dead_letters", "scheduled_events":
-		return nil, notBuilt("this server does not run the function " + name)
-	default:
+	fn, ok := functions.Lookup(name)
+	if !ok || fn.Kind() != functions.KindTable {
 		//msgcheck:allow the name of a function is a name in the text of the statement, which the rule allows
 		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the DB has no function %s in FROM", name)), f.Pos())
 	}
-	if len(f.Args) != 1 {
-		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the call of the function unnest has %d arguments, and the function takes 1", len(f.Args))), f.Pos())
-	}
-	arg := f.Args[0]
-	x, err := b.compile(arg, sc)
+	e := &syntax.Call{Name: f.Name, Args: f.Args}
+	form, err := callForm(fn, e)
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case x.typ.Kind() != types.Array:
-		return nil, mismatch(arg.Pos(), fmt.Sprintf("unnest takes an Array, and the argument has the type %s", typeName(x.typ)))
-	case !x.typ.Complete():
-		return nil, mismatch(arg.Pos(), "the Array of unnest does not give the type of its elements; write CAST(<array> AS Array(<type>))")
-	}
-	r := &relation{name: "unnest", columns: []Column{{Name: "unnest", Type: x.typ.Elem()}}}
-	if f.Alias != nil {
-		r.name, r.columns[0].Name = f.Alias.Name, f.Alias.Name
-	}
-	r.qualifiers = []qualifier{{name: r.name}}
-	if err := sc.add(r, f.Pos()); err != nil {
+	c, err := b.bindCall(form, e, sc)
+	if err != nil {
 		return nil, err
 	}
-	return &Unnest{Array: x}, nil
+	return tableKernels.Of(c.sig)(c, f, sc)
 }
 
-// typeName returns the name of the type t in a message: NULL for the type
-// of NULL alone, which has no type.
-func typeName(t types.Type) string {
-	if isNull(t) {
-		return "NULL"
+// Unnest is the kernel of unnest(arr). Its column has the type of the
+// elements. The column and the item have the name that AS gives, or else
+// the name unnest. The argument reads the items of FROM before the item, so
+// that a query can join each row to the elements of its Array column: FROM t
+// CROSS JOIN unnest(t.tags) AS tag. An Array that gives no type of its
+// elements fails with TYPE_MISMATCH.
+func (tableFunctions) Unnest(functions.Signature) tableKernel {
+	return func(c *call, f *syntax.TableFunc, sc *scope) (Source, error) {
+		x, arg := c.args[0], c.written[0]
+		switch {
+		case isNull(x.typ):
+			return nil, mismatch(arg.Pos(), "unnest takes an Array, and the argument has the type NULL")
+		case !x.typ.Complete():
+			return nil, mismatch(arg.Pos(), "the Array of unnest does not give the type of its elements; write CAST(<array> AS Array(<type>))")
+		}
+		r := &relation{name: c.name, columns: []Column{{Name: c.name, Type: x.typ.Elem()}}}
+		if f.Alias != nil {
+			r.name, r.columns[0].Name = f.Alias.Name, f.Alias.Name
+		}
+		r.qualifiers = []qualifier{{name: r.name}}
+		if err := sc.add(r, f.Pos()); err != nil {
+			return nil, err
+		}
+		return &Unnest{Array: x}, nil
 	}
-	return t.String()
 }
+
+// notRead is the kernel of a table function that this server does not run:
+// a call of it fails with UNIMPLEMENTED.
+func notRead(c *call, _ *syntax.TableFunc, _ *scope) (Source, error) {
+	return nil, notBuilt("this server does not run the function " + c.name)
+}
+
+func (tableFunctions) DeadLetters(functions.Signature) tableKernel     { return notRead }
+func (tableFunctions) ScheduledEvents(functions.Signature) tableKernel { return notRead }
