@@ -10,13 +10,14 @@ import "strings"
 // before its FROM, so it counts the items of FROM at the end of the query:
 // it adds their number to the deepest level of what the query holds.
 func (p *parser) query() *Query {
+	p.queries++
 	around := p.high
 	p.high = p.depth
 	q := p.clauses()
 	items := 0
 	for _, s := range q.Selects {
 		if s.From != nil {
-			items = max(items, 1+len(s.From.Joins))
+			items = max(items, s.From.Items())
 		}
 	}
 	p.nests(p.high + items)
@@ -147,46 +148,28 @@ func (p *parser) selectItem() *SelectItem {
 // isName says whether the token t is a name.
 func isName(t token) bool { return t.kind == tIdent || t.kind == tQuotedIdent }
 
-// from parses the tables of FROM and their joins. LEFT OUTER JOIN is LEFT
-// JOIN: OUTER is a word of this place alone, and no reserved word. A comma
-// is followed only by unnest(...), and joins it as CROSS JOIN does.
+// from parses the items of FROM: one item, and after a comma unnest(...).
+// The argument of that unnest reads the row of the first item, so it has no
+// subquery: with one, the item would read any table for each row, as a
+// join does. JOIN and a second item of another kind are not in the
+// grammar, so the parse stops at them.
 func (p *parser) from() *From {
 	f := &From{First: p.tableRef()}
-	for {
-		t := p.peek()
-		if t.kind == tComma {
-			if n := p.peekAt(1); n.kind != tIdent || !strings.EqualFold(n.text, "unnest") || p.peekAt(2).kind != tLParen {
-				return f
-			}
-			p.advance()
-			f.Joins = append(f.Joins, &Join{At: t.pos, Kind: JoinCross, Table: p.tableRef()})
-			continue
-		}
-		var kind JoinKind
-		switch {
-		case isKeyword(t, "JOIN"):
-			kind = JoinInner
-		case isKeyword(t, "INNER"):
-			kind = JoinInner
-			p.advance()
-		case isKeyword(t, "LEFT"):
-			kind = JoinLeft
-			p.advance()
-			p.acceptKeyword("OUTER")
-		case isKeyword(t, "CROSS"):
-			kind = JoinCross
-			p.advance()
-		default:
-			return f
-		}
-		p.expectKeyword("JOIN")
-		j := &Join{At: t.pos, Kind: kind, Table: p.tableRef()}
-		if kind != JoinCross {
-			p.expectKeyword("ON")
-			j.On = p.expr()
-		}
-		f.Joins = append(f.Joins, j)
+	t := p.peek()
+	if t.kind != tComma {
+		return f
 	}
+	n := p.peekAt(1)
+	if n.kind != tIdent || !strings.EqualFold(n.text, "unnest") || p.peekAt(2).kind != tLParen {
+		return f
+	}
+	p.advance()
+	queries := p.queries
+	f.Unnest = p.tableRef().(*TableFunc)
+	if p.queries != queries {
+		fail(n.pos, "unnest after a comma in FROM takes no subquery")
+	}
+	return f
 }
 
 // tableRef parses a table by its name, or a function that returns a table,

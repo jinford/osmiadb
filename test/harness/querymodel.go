@@ -17,8 +17,8 @@ import (
 //
 //   - WITH, whose queries the parts after them read by their names;
 //   - SELECT parts joined by UNION and UNION ALL;
-//   - in a SELECT part: FROM with tables and queries of WITH, with or
-//     without AS, joined by JOIN, LEFT JOIN, and CROSS JOIN; WHERE; GROUP
+//   - in a SELECT part: FROM with one table or query of WITH, with or
+//     without AS; WHERE; GROUP
 //     BY, HAVING, and the aggregate functions (groupmodel.go); the items
 //     '*', <name>.*, and expressions with or without AS; and DISTINCT;
 //   - ORDER BY of the names of the columns of the result, LIMIT, and
@@ -27,12 +27,10 @@ import (
 //     the expressions. A subquery can read the rows of the levels around
 //     it.
 //
-// A level of a query with one FROM item passes its rows as a read of one
+// A level of a query passes the rows of its FROM item as a read of one
 // table does (pick): a row outside a range of the key that a term of WHERE
 // gives does not pass, and the errors of the expressions on it can happen
-// or not. A level with more than one FROM item evaluates its conditions on
-// each row that reaches them, so their errors are certain there: the load
-// sends no join whose conditions can fail.
+// or not.
 //
 // LIMIT without ORDER BY gives any rows of the query, as many as LIMIT
 // says. The checks compare the rows of such a query with all the rows of
@@ -96,7 +94,7 @@ func readOf(q *syntax.Query) (readSpec, error) {
 		spec.order = append(spec.order, sortColumn{name: ref.Parts[0].Name, desc: o.Desc})
 	}
 	s := q.Selects[0]
-	if len(q.Selects) == 1 && len(q.With) == 0 && q.Limit == nil && q.Offset == nil && s.From != nil && len(s.From.Joins) == 0 &&
+	if len(q.Selects) == 1 && len(q.With) == 0 && q.Limit == nil && q.Offset == nil && s.From != nil && s.From.Unnest == nil &&
 		s.Where == nil && !s.Distinct && len(s.GroupBy) == 0 && s.Having == nil && len(s.Items) == 1 && s.Items[0].Star && s.Items[0].Table == nil {
 		spec.whole = spec.tables[0]
 	}
@@ -116,7 +114,7 @@ func (spec readSpec) rowsOf() string {
 		return ""
 	}
 	s := q.Selects[0]
-	if s.From == nil || len(s.From.Joins) > 0 || len(s.Items) != 1 || !s.Items[0].Star || s.Items[0].Table != nil {
+	if s.From == nil || s.From.Unnest != nil || len(s.Items) != 1 || !s.Items[0].Star || s.Items[0].Table != nil {
 		return ""
 	}
 	name, _, err := fromName(s.From.First)
@@ -154,19 +152,15 @@ func queryTables(q *syntax.Query, with []string, add func(string)) error {
 	var exprs []syntax.Expr
 	for _, s := range q.Selects {
 		if s.From != nil {
-			refs := []syntax.TableRef{s.From.First}
-			for _, j := range s.From.Joins {
-				refs = append(refs, j.Table)
-				exprs = append(exprs, j.On)
+			if s.From.Unnest != nil {
+				return notRunForm("unnest after a comma in FROM")
 			}
-			for _, ref := range refs {
-				name, _, err := fromName(ref)
-				if err != nil {
-					return err
-				}
-				if !slices.Contains(with, name) {
-					add(name)
-				}
+			name, _, err := fromName(s.From.First)
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(with, name) {
+				add(name)
 			}
 		}
 		for _, it := range s.Items {
@@ -478,16 +472,6 @@ func (d *tableData) at(k int64) []keyedRow {
 	return d.byKey[k]
 }
 
-// nulls returns the row that LEFT JOIN gives the table when no row joins:
-// the value of each column that has nothing.
-func (d *tableData) nulls() []Value {
-	row := make([]Value, len(d.t.Columns))
-	for i, c := range d.t.Columns {
-		row[i] = nullOf(c.Type)
-	}
-	return row
-}
-
 // queryRun runs the queries of one statement on the state of src, with the
 // parameters and the values of NOW() and uuidv7() of ev.
 type queryRun struct {
@@ -644,45 +628,32 @@ func (qr *queryRun) selectPart(s *syntax.Select, outer *frame, with *withScope) 
 	return out, nil
 }
 
-// fromItem is a FROM item of a SELECT part: the name by which the
-// statement names it, its rows, and how it joins the items before it.
+// fromItem is the FROM item of a SELECT part: the name by which the
+// statement names it, and its rows.
 type fromItem struct {
 	name string
 	data *tableData
-	kind syntax.JoinKind
-	on   syntax.Expr
 }
 
-// fromItems returns the FROM items of from, with the queries of WITH with.
-// It adds to out the errors of the queries of WITH that they read.
+// fromItems returns the FROM items of from, with the queries of WITH with:
+// one item, as the load sends no unnest after a comma. It adds to out the
+// errors of the queries of WITH that they read.
 func (qr *queryRun) fromItems(from *syntax.From, with *withScope, out *relation) ([]fromItem, error) {
-	add := func(ref syntax.TableRef, kind syntax.JoinKind, on syntax.Expr) (fromItem, error) {
-		name, as, err := fromName(ref)
-		if err != nil {
-			return fromItem{}, err
-		}
-		it := fromItem{name: as, kind: kind, on: on}
-		if w := with.find(name); w != nil {
-			it.data = w.data
-			out.ok, out.fails = out.ok && w.ok, out.fails|w.fails
-			return it, nil
-		}
-		it.data, err = qr.table(name)
-		return it, err
+	if from.Unnest != nil {
+		return nil, notRunForm("unnest after a comma in FROM")
 	}
-	first, err := add(from.First, 0, nil)
+	name, as, err := fromName(from.First)
 	if err != nil {
 		return nil, err
 	}
-	items := []fromItem{first}
-	for _, j := range from.Joins {
-		it, err := add(j.Table, j.Kind, j.On)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, it)
+	it := fromItem{name: as}
+	if w := with.find(name); w != nil {
+		it.data = w.data
+		out.ok, out.fails = out.ok && w.ok, out.fails|w.fails
+		return []fromItem{it}, nil
 	}
-	return items, nil
+	it.data, err = qr.table(name)
+	return []fromItem{it}, err
 }
 
 // columnNames returns the columns of the result of the items of a SELECT
@@ -750,90 +721,26 @@ func (qr *queryRun) project(list []*syntax.SelectItem, ev evaluator, out *relati
 	return nil
 }
 
-// join calls emit with each row of the FROM items that WHERE passes, as a
-// frame of the level of base. A level of one item passes its rows as pick
-// does.
+// join calls emit with each row of the FROM item of items that WHERE
+// passes, as a frame of the level of base, as pick passes them.
 func (qr *queryRun) join(items []fromItem, where syntax.Expr, base *frame, out *relation, emit func(*frame) error) error {
-	names := make([]string, len(items))
-	for i, it := range items {
-		names[i] = it.name
+	it := items[0]
+	rows, err := qr.candidates(it, nil, items, andTerms(where), base)
+	if err != nil {
+		return err
 	}
-	whereTerms := andTerms(where)
-	if len(items) == 1 {
-		it := items[0]
-		rows, err := qr.candidates(it, nil, items, whereTerms, base)
-		if err != nil {
+	pass, fails, failed, err := qr.evaluator(base).pick(it.data.t, it.name, where, rows)
+	if err != nil {
+		return err
+	}
+	out.fails |= fails
+	out.ok = out.ok && !failed
+	for _, r := range pass {
+		if err := emit(base.one(it.data.t, it.name, r.row)); err != nil {
 			return err
 		}
-		pass, fails, failed, err := qr.evaluator(base).pick(it.data.t, it.name, where, rows)
-		if err != nil {
-			return err
-		}
-		out.fails |= fails
-		out.ok = out.ok && !failed
-		for _, r := range pass {
-			if err := emit(base.one(it.data.t, it.name, r.row)); err != nil {
-				return err
-			}
-		}
-		return nil
 	}
-	row := make([]rowScope, len(items))
-	at := func(n int) *frame { return &frame{items: row[:n], outer: base.outer, with: base.with} }
-	// condition evaluates the condition c on the first n items of row, and
-	// reports whether it passes them.
-	condition := func(c syntax.Expr, n int) (bool, error) {
-		ev := qr.evaluator(at(n))
-		o, err := ev.eval(c, boolType)
-		if err != nil {
-			return false, err
-		}
-		out.fails |= o.fails
-		out.ok = out.ok && o.ok
-		return o.isTrue(), nil
-	}
-	var step func(i int) error
-	step = func(i int) error {
-		if i == len(items) {
-			if where != nil {
-				if pass, err := condition(where, i); err != nil || !pass {
-					return err
-				}
-			}
-			return emit(at(i))
-		}
-		it := items[i]
-		terms := andTerms(it.on)
-		if i == 0 {
-			terms = whereTerms
-		}
-		rows, err := qr.candidates(it, names[:i], items, terms, at(i))
-		if err != nil {
-			return err
-		}
-		matched := false
-		for _, r := range rows {
-			row[i] = rowScope{t: it.data.t, name: it.name, row: r.row}
-			if it.on != nil {
-				if pass, err := condition(it.on, i+1); err != nil || !pass {
-					if err != nil {
-						return err
-					}
-					continue
-				}
-			}
-			matched = true
-			if err := step(i + 1); err != nil {
-				return err
-			}
-		}
-		if !matched && it.kind == syntax.JoinLeft {
-			row[i] = rowScope{t: it.data.t, name: it.name, row: it.data.nulls()}
-			return step(i + 1)
-		}
-		return nil
-	}
-	return step(0)
+	return nil
 }
 
 // andTerms returns the terms of the top AND of the condition c, or c alone,

@@ -35,7 +35,7 @@ func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			i, str, b, null := int64Value, stringValue, boolValue, nullValue()
 			ids := func(vs ...int64) []*osmiav1.Row { return int64Rows(vs...) }
 			id := cols("id", "INT64")
@@ -160,7 +160,7 @@ func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
 					want:    []*osmiav1.Row{values(i(2), i(1))},
 				},
 				{
-					sql:     "SELECT o.id, l.n FROM orders AS o JOIN lines AS l ON l.order_id = o.id AND l.sku IN (SELECT sku FROM skus WHERE price < 4)",
+					sql:     "SELECT l.order_id AS id, l.n FROM lines AS l WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.id = l.order_id) AND l.sku IN (SELECT sku FROM skus WHERE price < 4)",
 					columns: cols("id", "INT64", "n", "INT64"),
 					want:    []*osmiav1.Row{values(i(1), i(1)), values(i(2), i(1))},
 				},
@@ -184,7 +184,8 @@ func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
 				sqlStep("UPDATE lines SET note = (SELECT o.customer FROM orders AS o WHERE o.id = order_id) WHERE n = 1"),
 				sqlStep("DELETE FROM lines WHERE NOT EXISTS (SELECT 1 FROM orders AS o WHERE o.id = order_id)"),
 				sqlStep("INSERT INTO orders VALUES ((SELECT l.n + 3 FROM lines AS l WHERE l.order_id = 1 AND l.sku = 'ink'), 'dan')"),
-				sqlStep("SELECT o.id, l.n, l.note, (SELECT s.price FROM skus AS s WHERE s.sku = l.sku) AS price FROM orders AS o LEFT JOIN lines AS l ON l.order_id = o.id ORDER BY o.id, l.n"),
+				sqlStep("SELECT l.order_id AS id, l.n, l.note, (SELECT s.price FROM skus AS s WHERE s.sku = l.sku) AS price FROM lines AS l WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.id = l.order_id) "+
+					"UNION ALL SELECT o.id, CAST(NULL AS Nullable(INT64)), CAST(NULL AS Nullable(STRING)), CAST(NULL AS Nullable(INT64)) FROM orders AS o WHERE NOT EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id) ORDER BY id, n"),
 			)
 			for k, want := range []uint64{1, 3, 1, 1} {
 				if writes[k].GetCount() != want {
@@ -220,7 +221,7 @@ func TestASubqueryFailsOnlyWhereItRuns(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			cl.checkBoth(t, "SELECT o.id FROM orders AS o WHERE o.customer = 'nobody' AND (SELECT l.n FROM lines AS l) = 1", nil, cols("id", "INT64"), nil, false)
 			cl.checkBoth(t, "SELECT CASE WHEN o.id > 5 THEN (SELECT l.n FROM lines AS l) END AS v FROM orders AS o", nil, cols("v", "Nullable(INT64)"),
 				[]*osmiav1.Row{values(nullValue()), values(nullValue()), values(nullValue())}, false)

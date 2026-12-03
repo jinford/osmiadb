@@ -22,8 +22,8 @@ const (
 // name, or by the name that AS gives. A query of WITH reads the queries of
 // WITH before it, and the FROM of a query can name one query of WITH more
 // than once. The name of a query of WITH comes before the name of a table.
-// A query of WITH can sort and take LIMIT, and the right item of a LEFT JOIN
-// can be a query of WITH.
+// A query of WITH can sort and take LIMIT, and a subquery can read a query
+// of WITH.
 func TestAQueryOfWithIsReadAsATable(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -33,8 +33,8 @@ func TestAQueryOfWithIsReadAsATable(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
-			i, str, null := int64Value, stringValue, nullValue()
+			orderTables(t, cl)
+			i, str := int64Value, stringValue
 			for _, q := range []struct {
 				sql     string
 				params  []*osmiav1.Value
@@ -49,14 +49,14 @@ func TestAQueryOfWithIsReadAsATable(t *testing.T) {
 					want:    []*osmiav1.Row{values(str("bob")), values(str("cat"))},
 				},
 				{
-					sql:     "WITH a AS (SELECT order_id, sku FROM lines WHERE n = 1), b AS (SELECT a.sku, s.price FROM a JOIN skus AS s ON s.sku = a.sku) SELECT * FROM b ORDER BY price",
-					columns: cols("sku", "STRING", "price", "INT64"),
+					sql:     "WITH a AS (SELECT order_id, sku FROM lines WHERE n = 1), b AS (SELECT a.sku, (SELECT s.price FROM skus AS s WHERE s.sku = a.sku) AS price FROM a WHERE a.sku IN (SELECT sku FROM skus)) SELECT * FROM b ORDER BY price",
+					columns: cols("sku", "STRING", "price", "Nullable(INT64)"),
 					want:    []*osmiav1.Row{values(str("pen"), i(3)), values(str("pen"), i(3))},
 					ordered: true,
 				},
 				{
-					sql:     "WITH o AS (SELECT id FROM orders) SELECT x.id, y.id FROM o AS x JOIN o AS y ON y.id = x.id + 1 ORDER BY x.id",
-					columns: cols("id", "INT64", "id", "INT64"),
+					sql:     "WITH o AS (SELECT id FROM orders) SELECT x.id, (SELECT y.id FROM o AS y WHERE y.id = x.id + 1) AS next FROM o AS x WHERE x.id + 1 IN (SELECT id FROM o) ORDER BY x.id",
+					columns: cols("id", "INT64", "next", "Nullable(INT64)"),
 					want:    []*osmiav1.Row{values(i(1), i(2)), values(i(2), i(3))},
 					ordered: true,
 				},
@@ -77,9 +77,9 @@ func TestAQueryOfWithIsReadAsATable(t *testing.T) {
 					ordered: true,
 				},
 				{
-					sql:     "WITH l AS (SELECT order_id, n FROM lines) SELECT o.id, l.n FROM orders AS o LEFT JOIN l ON l.order_id = o.id ORDER BY o.id, l.n",
-					columns: cols("id", "INT64", "n", "Nullable(INT64)"),
-					want:    []*osmiav1.Row{values(i(1), i(1)), values(i(1), i(2)), values(i(2), i(1)), values(i(3), null)},
+					sql:     "WITH l AS (SELECT order_id, n FROM lines) SELECT o.id, ARRAY(SELECT l.n FROM l WHERE l.order_id = o.id ORDER BY l.n) AS ns FROM orders AS o ORDER BY o.id",
+					columns: cols("id", "INT64", "ns", "Array(INT64)"),
+					want:    []*osmiav1.Row{values(i(1), arrayValue(i(1), i(2))), values(i(2), arrayValue(i(1))), values(i(3), arrayValue())},
 					ordered: true,
 				},
 				{
@@ -93,7 +93,7 @@ func TestAQueryOfWithIsReadAsATable(t *testing.T) {
 					want:    []*osmiav1.Row{values(i(10)), values(i(20))},
 				},
 				{
-					sql:     "WITH a AS (SELECT id FROM orders WHERE id > 1), b AS (WITH c AS (SELECT id FROM a) SELECT c.id FROM c JOIN a ON a.id = c.id) SELECT id FROM b",
+					sql:     "WITH a AS (SELECT id FROM orders WHERE id > 1), b AS (WITH c AS (SELECT id FROM a) SELECT c.id FROM c WHERE c.id IN (SELECT a.id FROM a)) SELECT id FROM b",
 					columns: cols("id", "INT64"),
 					want:    []*osmiav1.Row{values(i(2)), values(i(3))},
 				},
@@ -122,7 +122,7 @@ func TestAWithThatIsNoStatementFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			missing := func(kind, name string) failure {
 				return failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": kind, "objectName": name}}
 			}
@@ -138,7 +138,7 @@ func TestAWithThatIsNoStatementFails(t *testing.T) {
 				{"WITH a AS (SELECT id FROM orders) SELECT a.customer FROM a", missing("column", "a.customer")},
 				{"WITH a AS (SELECT id FROM nothing) SELECT id FROM orders", missing("table", "public.nothing")},
 				{"WITH a AS (SELECT id FROM orders) SELECT id FROM public.a", missing("table", "public.a")},
-				{"WITH a AS (SELECT id FROM orders) SELECT a.id FROM a JOIN a ON TRUE", failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}},
+				{"WITH a AS (SELECT id FROM orders) SELECT a.id FROM a, unnest(ARRAY[1]) AS a", failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}},
 			} {
 				cl.fails(t, q.want, sqlStep(q.sql))
 			}
@@ -233,7 +233,7 @@ func TestUnionJoinsTheRowsOfItsSelects(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			cl.batch(t, sqlStep(createVals), sqlStep(insertVals))
 			i, str, null, dec := int64Value, stringValue, nullValue(), decimalValue
 			id := cols("id", "INT64")
@@ -267,8 +267,8 @@ func TestUnionJoinsTheRowsOfItsSelects(t *testing.T) {
 					values(arrayValue(), mapValue()),
 					values(arrayValue(str("b"), str("c")), mapValue()),
 				}},
-				// A SELECT of a UNION can have WHERE and a join.
-				{sql: "SELECT o.customer FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE l.n = 2 UNION SELECT customer FROM orders WHERE id = 3", columns: cols("customer", "STRING"), want: []*osmiav1.Row{values(str("ann")), values(str("cat"))}},
+				// A SELECT of a UNION can have WHERE and a subquery.
+				{sql: "SELECT o.customer FROM orders AS o WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id AND l.n = 2) UNION SELECT customer FROM orders WHERE id = 3", columns: cols("customer", "STRING"), want: []*osmiav1.Row{values(str("ann")), values(str("cat"))}},
 			} {
 				cl.checkBoth(t, q.sql, q.params, q.columns, q.want, q.ordered)
 			}
@@ -299,7 +299,7 @@ func TestAUnionThatIsNoStatementFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			cl.batch(t, sqlStep(createVals), sqlStep(insertVals))
 			mismatch := func(sql, mark string) failure {
 				return failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: offsetOf(t, sql, mark)}
@@ -383,10 +383,9 @@ func TestAUnionOverTheWorkingMemoryLimitFails(t *testing.T) {
 
 // unnest(arr) in FROM gives one row for each element of the Array, in the
 // order of the elements. Its column has the name that AS gives, or else
-// unnest. Its Array can read the columns of the tables before it in FROM,
-// so a join, or a comma before unnest, gives each row with each element of
-// its Array column. An empty
-// Array gives no row, so a LEFT JOIN keeps the row with NULL.
+// unnest. Its Array can read the columns of the table before it in FROM,
+// so a comma before unnest gives each row with each element of its Array
+// column, and an empty Array gives no row.
 func TestUnnestGivesARowForEachElement(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -396,8 +395,8 @@ func TestUnnestGivesARowForEachElement(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
-			i, str, null := int64Value, stringValue, nullValue()
+			orderTables(t, cl)
+			i, str := int64Value, stringValue
 			for _, q := range []struct {
 				sql     string
 				params  []*osmiav1.Value
@@ -411,25 +410,13 @@ func TestUnnestGivesARowForEachElement(t *testing.T) {
 				{sql: "SELECT x FROM unnest(CAST(ARRAY[] AS Array(INT64))) AS x", columns: cols("x", "INT64"), want: nil},
 				{sql: "SELECT x FROM unnest(ARRAY[1, 2, 3]) AS x WHERE x > 1 ORDER BY x DESC", columns: cols("x", "INT64"), want: []*osmiav1.Row{values(i(3)), values(i(2))}, ordered: true},
 				{
-					sql:     "SELECT l.order_id, l.n, tag FROM lines AS l CROSS JOIN unnest(l.tags) AS tag ORDER BY l.order_id, l.n",
-					columns: cols("order_id", "INT64", "n", "INT64", "tag", "STRING"),
-					want:    []*osmiav1.Row{values(i(1), i(1), str("a")), values(i(2), i(1), str("b")), values(i(2), i(1), str("c"))},
-					ordered: true,
-				},
-				{
 					sql:     "SELECT l.order_id, l.n, tag FROM lines AS l, unnest(l.tags) AS tag ORDER BY l.order_id, l.n",
 					columns: cols("order_id", "INT64", "n", "INT64", "tag", "STRING"),
 					want:    []*osmiav1.Row{values(i(1), i(1), str("a")), values(i(2), i(1), str("b")), values(i(2), i(1), str("c"))},
 					ordered: true,
 				},
 				{
-					sql:     "SELECT l.order_id, l.n, tag FROM lines AS l LEFT JOIN unnest(l.tags) AS tag ON TRUE WHERE l.order_id < 9 ORDER BY l.order_id, l.n, tag",
-					columns: cols("order_id", "INT64", "n", "INT64", "tag", "Nullable(STRING)"),
-					want:    []*osmiav1.Row{values(i(1), i(1), str("a")), values(i(1), i(2), null), values(i(2), i(1), str("b")), values(i(2), i(1), str("c"))},
-					ordered: true,
-				},
-				{
-					sql:     "SELECT o.customer FROM unnest(?) AS want JOIN orders AS o ON o.id = want",
+					sql:     "SELECT o.customer FROM orders AS o WHERE o.id IN (SELECT want FROM unnest(?) AS want)",
 					params:  []*osmiav1.Value{arrayValue(i(3), i(1), i(7))},
 					columns: cols("customer", "STRING"),
 					want:    []*osmiav1.Row{values(str("cat")), values(str("ann"))},
@@ -455,7 +442,7 @@ func TestAnUnnestThatIsNoStatementFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			at := func(reason, sql, mark string) failure {
 				return failure{code: connect.CodeInvalidArgument, reason: reason, metadata: offsetOf(t, sql, mark)}
 			}
@@ -477,7 +464,7 @@ func TestAnUnnestThatIsNoStatementFails(t *testing.T) {
 				{twoArgs, at("SQL_SYNTAX", twoArgs, "unnest")},
 				{noArgs, at("SQL_SYNTAX", noArgs, "unnest")},
 				{unknown, at("SQL_SYNTAX", unknown, "explode")},
-				{"SELECT tag FROM unnest(l.tags) AS tag CROSS JOIN lines AS l", failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "l"}}},
+				{"SELECT tag FROM unnest(l.tags) AS tag", failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "l"}}},
 				{"SELECT 1 FROM dead_letters('c')", failure{code: connect.CodeUnimplemented}},
 				{"SELECT 1 FROM scheduled_events('s')", failure{code: connect.CodeUnimplemented}},
 			} {

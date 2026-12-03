@@ -92,69 +92,25 @@ func readsOf(p Plan) []string {
 	return out
 }
 
-// The range of a joined table takes the conditions of its ON and of WHERE
-// that compare a column of its primary key with an expression of the items
-// before it, of parameters, and of literals. A condition with a column of
-// the table itself, or of an item after it, narrows nothing. The right
-// table of a LEFT JOIN takes the conditions of its ON alone. The reads are
-// in the order of the statement.
-func TestTheRangeOfAJoinedTableFollowsItsOnAndWhere(t *testing.T) {
+// The range of the first item of FROM takes the terms of WHERE that
+// compare a column of its primary key with parameters and literals. A term
+// with a column of unnest after the comma narrows nothing, and unnest is no
+// read. The reads are in the order of the statement.
+func TestTheRangeOfTheFirstItemFollowsWhere(t *testing.T) {
 	c := joined(t)
 	for _, q := range []struct {
 		sql  string
 		want []string
 	}{
-		{"SELECT * FROM u JOIN t ON t.a = u.a", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a)"}},
-		{"SELECT * FROM u JOIN t ON u.a = t.a", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a)"}},
-		{"SELECT * FROM u JOIN t ON t.a = u.a AND t.b > 'x' WHERE u.id = ? AND t.c = 1", []string{"TABLE public.u PRIMARY KEY (id)", "TABLE public.t PRIMARY KEY (a, b)"}},
-		{"SELECT * FROM u JOIN t ON t.a = u.a WHERE t.b = 'x' AND u.id < 9", []string{"TABLE public.u PRIMARY KEY (id)", "TABLE public.t PRIMARY KEY (a, b)"}},
-		{"SELECT * FROM u JOIN t ON TRUE WHERE t.a = u.id + 1 AND t.b BETWEEN 'a' AND 'b'", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a, b)"}},
-		{"SELECT * FROM u CROSS JOIN t WHERE t.a = u.a", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a)"}},
-		// The first item reads no row of a later item.
-		{"SELECT * FROM t JOIN u ON t.a = u.a", []string{"TABLE public.t PRIMARY KEY ()", "TABLE public.u PRIMARY KEY ()"}},
-		{"SELECT * FROM t JOIN u ON u.id = t.c WHERE t.a = u.a", []string{"TABLE public.t PRIMARY KEY ()", "TABLE public.u PRIMARY KEY (id)"}},
-		// A column of the table itself is no value of its range.
-		{"SELECT * FROM u JOIN t ON t.a = t.c", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY ()"}},
-		{"SELECT * FROM u JOIN t ON t.a = u.a OR t.a = 1", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY ()"}},
-		// The right table of a LEFT JOIN takes its ON alone, and the table
-		// on its left takes WHERE.
-		{"SELECT * FROM u LEFT JOIN t ON t.a = u.a WHERE t.b = 'x' AND u.id = 1", []string{"TABLE public.u PRIMARY KEY (id)", "TABLE public.t PRIMARY KEY (a)"}},
-		{"SELECT * FROM u LEFT JOIN t ON t.a = u.a AND t.b = 'x'", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a, b)"}},
-		{"SELECT * FROM u LEFT JOIN t ON TRUE WHERE t.a = 1", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY ()"}},
-		// A table after a LEFT JOIN takes WHERE again, and reads the items
-		// before it.
-		{"SELECT * FROM u LEFT JOIN t ON t.a = u.a JOIN u AS v ON v.id = t.c WHERE v.id > 3", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a)", "TABLE public.u PRIMARY KEY (id)"}},
-		{"SELECT * FROM t AS x JOIN t AS y ON y.a = x.c AND y.b = x.b", []string{"TABLE public.t PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a, b)"}},
+		{"SELECT * FROM u, unnest(ARRAY[u.a]) AS x WHERE u.id = ?", []string{"TABLE public.u PRIMARY KEY (id)"}},
+		{"SELECT * FROM u, unnest(ARRAY[u.a]) AS x WHERE u.id = x", []string{"TABLE public.u PRIMARY KEY ()"}},
+		{"SELECT * FROM t, unnest(ARRAY[t.c]) AS x WHERE t.a = 1 AND t.b > 'x' AND x = 2", []string{"TABLE public.t PRIMARY KEY (a, b)"}},
+		{"SELECT * FROM t, unnest(ARRAY[t.c]) AS x WHERE t.a = x OR t.a = 1", []string{"TABLE public.t PRIMARY KEY ()"}},
 	} {
 		p := Build(selectOf(t, c, q.sql, types.Of(types.Int64)))
 		if got := readsOf(p); !slices.Equal(got, q.want) {
 			t.Errorf("the reads of %q = %q, want %q", q.sql, got, q.want)
 		}
-	}
-}
-
-// The executor evaluates the ends of the range of a joined table for the
-// row of the items before it: the values of the range read the slots of
-// that row.
-func TestTheEndsOfTheRangeOfAJoinedTableReadTheRowOfTheItemsBeforeIt(t *testing.T) {
-	c := joined(t)
-	p := Build(selectOf(t, c, "SELECT * FROM u JOIN u AS v ON TRUE JOIN t ON t.a = u.a + v.a AND t.b >= ?", types.Of(types.String)))
-	scans := Scans(p)
-	if len(scans) != 3 {
-		t.Fatalf("the plan has %d scans, want 3", len(scans))
-	}
-	r := scans[2].Range
-	if len(r.Columns) != 2 || len(r.Columns[0].Equal) != 1 || len(r.Columns[0].Equal[0]) != 1 || len(r.Columns[1].Lower) != 1 || len(r.Columns[1].Upper) != 0 || !r.Columns[1].Lower[0].Inclusive {
-		t.Fatalf("the range of t is %+v, want one value of the key and one lower end", r)
-	}
-	i := types.Int64Value
-	left := []types.Value{i(1), i(30), i(2), i(4)}
-	env := &bind.Env{Params: []types.Value{types.StringValue("m")}, Work: unlimited{}}
-	if v, err := r.Columns[0].Equal[0][0].Eval(left, env); err != nil || v.AsInt64() != 34 {
-		t.Errorf("the value of the key for the row of u and v = %v, %v; want 34", v, err)
-	}
-	if v, err := r.Columns[1].Lower[0].Value.Eval(left, env); err != nil || v.AsString() != "m" {
-		t.Errorf("the lower end = %v, %v; want the value of the parameter", v, err)
 	}
 }
 
@@ -184,22 +140,21 @@ func TestTheNodesOfAQueryRunItsClausesInOneOrder(t *testing.T) {
 		{"SELECT c FROM t WHERE c > 1 ORDER BY a, b LIMIT 3", "Project(Limit(Filter(Scan)))", 1},
 		{"SELECT c FROM t ORDER BY b", "Project(Sort(Scan))", 1},
 		{"SELECT c FROM t ORDER BY a DESC", "Project(Sort(Scan))", 1},
-		{"SELECT * FROM u JOIN t ON t.a = u.a", "Project(Join(Scan, Scan))", 5},
-		{"SELECT u.id FROM u JOIN t ON t.a = u.a LEFT JOIN u AS v ON TRUE WHERE v.id IS NULL", "Project(Join(Scan, Scan, Scan))", 1},
+		{"SELECT * FROM u, unnest(ARRAY[u.a]) AS x", "Project(Join(Scan, Unnest))", 3},
 		// A join keeps the order of the rows of its first item.
-		{"SELECT t.c FROM u JOIN t ON t.a = u.a WHERE t.c > 1 ORDER BY u.id LIMIT 1", "Project(Limit(Join(Scan, Scan)))", 1},
-		{"SELECT t.c FROM u JOIN t ON t.a = u.a ORDER BY t.a", "Project(Sort(Join(Scan, Scan)))", 1},
-		{"SELECT t.c AS x FROM u JOIN t ON t.a = u.a ORDER BY x, u.id", "Project(SortStore(Join(Scan, Scan)))", 1},
+		{"SELECT x FROM u, unnest(ARRAY[u.a]) AS x WHERE x > 1 ORDER BY u.id LIMIT 1", "Project(Limit(Join(Scan, Unnest)))", 1},
+		{"SELECT u.a FROM u, unnest(ARRAY[u.a]) AS x ORDER BY x", "Project(Sort(Join(Scan, Unnest)))", 1},
+		{"SELECT x + 1 AS y FROM u, unnest(ARRAY[u.a]) AS x ORDER BY y, u.id", "Project(SortStore(Join(Scan, Unnest)))", 1},
 	} {
 		p := Build(selectOf(t, c, q.sql)).(*Select)
 		if got := shape(p.Root); got != q.want || p.Root.Width() != q.width {
 			t.Errorf("the nodes of %q are %s with the width %d, want %s with the width %d", q.sql, got, p.Root.Width(), q.want, q.width)
 		}
 	}
-	p := Build(selectOf(t, c, "SELECT t.c AS x FROM u JOIN t ON t.a = u.a ORDER BY x, u.id")).(*Select)
+	p := Build(selectOf(t, c, "SELECT x + 1 AS y FROM u, unnest(ARRAY[u.a]) AS x ORDER BY y, u.id")).(*Select)
 	sort := p.Root.(*Project).Input.(*Sort)
-	if sort.Input.Width() != 5 || sort.Width() != 7 || p.Root.(*Project).Items[0].Slot != 5 {
-		t.Errorf("the sort has the widths %d and %d, and the item reads the slot %d; want 5, 7, and the slot 5 of the first key", sort.Input.Width(), sort.Width(), p.Root.(*Project).Items[0].Slot)
+	if sort.Input.Width() != 3 || sort.Width() != 5 || p.Root.(*Project).Items[0].Slot != 3 {
+		t.Errorf("the sort has the widths %d and %d, and the item reads the slot %d; want 3, 5, and the slot 3 of the first key", sort.Input.Width(), sort.Width(), p.Root.(*Project).Items[0].Slot)
 	}
 }
 
@@ -217,28 +172,22 @@ func TestAJoinEvaluatesEachTermOfWhereAfterTheFirstItemThatHasItsColumns(t *test
 		// want is the number of the terms of each item.
 		want []int
 	}{
-		{"SELECT u.id FROM u JOIN t ON TRUE", []int{0, 0}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1", []int{1, 0}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE t.c = 1", []int{0, 1}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1 AND u.id > 2 AND t.c = 2", []int{2, 1}},
+		{"", []int{0, 0}},
+		{" WHERE u.a = 1", []int{1, 0}},
+		{" WHERE x = 1", []int{0, 1}},
+		{" WHERE u.a = 1 AND u.id > 2 AND x = 2", []int{2, 1}},
 		// A term after a term of a later item stays after it.
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1 AND t.c = 2 AND u.id = 3", []int{1, 2}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE t.c = 2 AND u.a = 1", []int{0, 2}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = t.c AND u.a = 1", []int{0, 2}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE u.a = 1 OR t.c = 2", []int{0, 1}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE (u.a = 1 OR u.a = 2) AND (t.c = 2 AND u.id = 1)", []int{1, 1}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE 1 = 2 AND t.c = 2", []int{1, 1}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE NOT (u.a = 1 AND t.c = 2)", []int{0, 1}},
-		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE u.a = 1 AND u.id = 2 AND v.a = u.a AND t.c = 1", []int{2, 0, 2}},
-		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE u.a = 1 AND t.c = u.a AND t.c = 1 AND v.a = 1 AND u.id = 2", []int{1, 2, 2}},
-		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE v.a = 1", []int{0, 0, 1}},
-		// WHERE reads the row of a LEFT JOIN after the join, with the
-		// values of a row that joins nothing.
-		{"SELECT u.id FROM u LEFT JOIN t ON t.a = u.a WHERE u.id = 1 AND t.c IS NULL", []int{1, 1}},
-		{"SELECT u.id FROM u LEFT JOIN t ON t.a = u.a JOIN u AS v ON TRUE WHERE t.c IS NULL AND u.id = 1", []int{0, 2, 0}},
-		{"SELECT u.id FROM u JOIN t ON TRUE JOIN u AS v ON TRUE WHERE u.a = 1 AND uuidv4() = uuidv4() AND u.id = 2", []int{1, 0, 2}},
-		{"SELECT u.id FROM u JOIN t ON TRUE WHERE uuidv7() > uuidv7()", []int{0, 1}},
+		{" WHERE u.a = 1 AND x = 2 AND u.id = 3", []int{1, 2}},
+		{" WHERE x = 2 AND u.a = 1", []int{0, 2}},
+		{" WHERE u.a = x AND u.a = 1", []int{0, 2}},
+		{" WHERE u.a = 1 OR x = 2", []int{0, 1}},
+		{" WHERE (u.a = 1 OR u.a = 2) AND (x = 2 AND u.id = 1)", []int{1, 1}},
+		{" WHERE 1 = 2 AND x = 2", []int{1, 1}},
+		{" WHERE NOT (u.a = 1 AND x = 2)", []int{0, 1}},
+		{" WHERE u.a = 1 AND uuidv4() = uuidv4() AND u.id = 2", []int{1, 2}},
+		{" WHERE uuidv7() > uuidv7()", []int{0, 1}},
 	} {
+		q.sql = "SELECT u.id FROM u, unnest(ARRAY[u.a, u.id]) AS x" + q.sql
 		sel := selectOf(t, c, q.sql)
 		join := Build(sel).(*Select).Root.(*Project).Input.(*Join)
 		var got []int
@@ -286,9 +235,9 @@ func TestAQueryThatSortsTheRowsOfItsResultEvaluatesItsItemsFirst(t *testing.T) {
 func TestTheReadsOfAPlanAreInTheOrderOfTheText(t *testing.T) {
 	c := joined(t)
 	// The spaces put the table of each subquery at an offset of its own:
-	// the table u of first is between the two tables of sel, and the table
-	// t of second is after them.
-	sel := selectOf(t, c, "SELECT * FROM t CROSS JOIN               u")
+	// the table u of first is after the table of sel, and the table t of
+	// second is after it.
+	sel := selectOf(t, c, "SELECT * FROM t, unnest(ARRAY[t.a]) AS x")
 	first := selectOf(t, c, "SELECT a FROM            u WHERE id = 1")
 	second := selectOf(t, c, "SELECT c FROM                                     t WHERE a = 1 AND b = 'x'")
 	sel.Subqueries = []*bind.Subquery{{Index: 0, Query: &second.Query}, {Index: 1, Query: &first.Query}}
@@ -301,7 +250,7 @@ func TestTheReadsOfAPlanAreInTheOrderOfTheText(t *testing.T) {
 		inner1 = "TABLE public.u PRIMARY KEY (id)"
 		inner2 = "TABLE public.t PRIMARY KEY (a, b)"
 	)
-	if got, want := readsOf(p), []string{whole, inner1, "TABLE public.u PRIMARY KEY ()", inner2}; !slices.Equal(got, want) {
+	if got, want := readsOf(p), []string{whole, inner1, inner2}; !slices.Equal(got, want) {
 		t.Errorf("the reads of the statement with its subqueries = %q, want %q", got, want)
 	}
 	// The table of an UPDATE and of a DELETE is before every other table,

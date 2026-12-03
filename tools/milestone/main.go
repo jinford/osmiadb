@@ -672,7 +672,7 @@ var steps = [][]step{
 			"TestInAndIsNullNarrowTheRangesOfAConflict",
 		)},
 		// The load of the verification harness sends transactions with
-		// JOIN, subqueries, WITH, UNION, aggregates, INSERT ... SELECT, and
+		// subqueries, WITH, UNION, aggregates, INSERT ... SELECT, and
 		// RETURNING. A model of the rules of the queries gives their rows.
 		// The short run checks each run against its serial run, and the
 		// replay of its committed entries. The checkers report a read or a
@@ -683,13 +683,13 @@ var steps = [][]step{
 			"TestTheQueryScriptReturnsTheRowsOfTheRules",
 			"TestTheChecksFindNoViolationInTheQueryScript",
 			"TestTheChecksTakeAnyRowsOfALimitWithoutOrderBy",
-			"TestCheckTransactionsReportsAJoinOfAQueryWithRowsOfNoState",
-			"TestCheckTransactionsReportsALeftJoinWithoutItsRowOfNoMatch",
+			"TestCheckTransactionsReportsAReadOfTwoTablesWithRowsOfNoState",
+			"TestCheckTransactionsReportsAReadWithoutItsRowOfNoMatch",
 			"TestCheckTransactionsReportsQueriesOfABatchWithRowsOfNoState",
 			"TestCheckTransactionsReportsALimitWithoutOrderByWithARowOfNoState",
 			"TestCheckTransactionsReportsALimitWithOrderByWithAnotherRow",
 			"TestCheckTransactionsReportsALimitWithOrderByOutOfItsOrder",
-			"TestCheckTransactionsReportsAJoinOfACommittedBatchWithOtherRows",
+			"TestCheckTransactionsReportsAReadOfACommittedBatchWithOtherRows",
 			"TestCheckTransactionsReportsOtherRowsOfReturning",
 			"TestCheckTransactionsReportsAnInsertSelectThatWritesOtherRows",
 			"TestCheckTransactionsReportsAnUpdateWhoseSubqueryFindsOtherRows",

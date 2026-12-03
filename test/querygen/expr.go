@@ -172,7 +172,7 @@ func (g *Gen) general(sc *scope, t *typ, depth int) (string, bool) {
 		}
 		return "NULLIF(" + g.expr(sc, t, depth) + ", " + g.expr(sc, t, depth) + ")", true
 	}
-	if sc.level >= maxLevel {
+	if sc.level >= maxLevel || g.noSub {
 		return "", false
 	}
 	return paren(g.subquery(sc, shape{types: []*typ{t}, one: true})), true
@@ -373,12 +373,12 @@ func (g *Gen) pred(sc *scope, depth int) string {
 			}
 			return "NOT " + paren(g.pred(sc, depth-1))
 		case n < 17:
-			if sc.level >= maxLevel {
+			if sc.level >= maxLevel || g.noSub {
 				continue
 			}
 			return g.one("", "NOT ") + "EXISTS (" + g.subquery(sc, shape{limit: true}) + ")"
 		case n < 18:
-			if sc.level >= maxLevel {
+			if sc.level >= maxLevel || g.noSub {
 				continue
 			}
 			t := g.exprType(sc)

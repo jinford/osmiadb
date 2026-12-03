@@ -58,9 +58,9 @@ func (b *binder) tableFunction(f *syntax.TableFunc, sc *scope) (Source, error) {
 
 // Unnest is the kernel of unnest(arr). Its column has the type of the
 // elements. The column and the item have the name that AS gives, or else
-// the name unnest. The argument reads the items of FROM before the item, so
-// that a query can join each row to the elements of its Array column: FROM t
-// CROSS JOIN unnest(t.tags) AS tag. An Array that gives no type of its
+// the name unnest. The argument reads the item of FROM before the item, so
+// that a query can pair each row with the elements of its Array column:
+// FROM t, unnest(t.tags) AS tag. An Array that gives no type of its
 // elements fails with TYPE_MISMATCH.
 func (tableFunctions) Unnest(functions.Signature) tableKernel {
 	return func(c *call, f *syntax.TableFunc, sc *scope) (Source, error) {

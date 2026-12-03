@@ -54,10 +54,9 @@ func keyReadAs(path, table, keyType, name string, cols ...string) *osmiav1.Row {
 // multi-valued index takes has, has_any with the Array on either side, and
 // has_all, and no other condition, and IS NULL narrows a column that allows
 // NULL. A key whose range takes no column narrows nothing, so the read then
-// reads the whole table by the primary key. The right table of a LEFT JOIN
-// takes the ON alone, and the conditions of a later table can read the
-// tables before it. The key does not depend on the values of the
-// parameters.
+// reads the whole table by the primary key. The conditions of a subquery
+// can read the row of the query around it. The key does not depend on the
+// values of the parameters.
 func TestEachReadOfATableChoosesItsKeyByTheRule(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -101,11 +100,11 @@ func TestEachReadOfATableChoosesItsKeyByTheRule(t *testing.T) {
 				{sql: "EXPLAIN SELECT * FROM docs WHERE tags = ARRAY['x']", want: rows(readOf("docs"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE s != 'a' AND NOT has(tags, 'x')", want: rows(readOf("docs"))},
 				{
-					sql:  "EXPLAIN SELECT * FROM plain AS p JOIN docs AS d ON d.s = p.s WHERE p.id = 1",
-					want: rows(readAs("p", "plain", "id"), keyReadAs("d", "docs", "INDEX", "by_s", "s")),
+					sql:  "EXPLAIN SELECT p.id, ARRAY(SELECT d.id FROM docs AS d WHERE d.s = p.s) AS ds FROM plain AS p WHERE p.id = 1",
+					want: rows(keyReadAs("d", "docs", "INDEX", "by_s", "s"), readAs("p", "plain", "id")),
 				},
 				{
-					sql:  "EXPLAIN SELECT * FROM plain AS p LEFT JOIN docs AS d ON d.s > p.s WHERE d.n = 1",
+					sql:  "EXPLAIN SELECT p.id FROM plain AS p WHERE EXISTS (SELECT 1 FROM docs AS d WHERE d.s > p.s)",
 					want: rows(readAs("p", "plain"), keyReadAs("d", "docs", "INDEX", "by_s", "s")),
 				},
 				{sql: "EXPLAIN UPDATE docs SET n = n + 1 WHERE s >= 'a'", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
@@ -122,7 +121,8 @@ func TestEachReadOfATableChoosesItsKeyByTheRule(t *testing.T) {
 // the index returns: with a condition of equality, of a range, and of IS
 // NULL on a column that allows NULL, a range on a column in descending
 // order, and has, has_any, and has_all on the Array of a multi-valued
-// index, which returns each row once, also in a join and in a subquery.
+// index, which returns each row once, also in a subquery that reads the
+// row of the query around it.
 func TestAReadByAnIndexReturnsTheRowsOfAReadWithoutIt(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -162,19 +162,19 @@ func TestAReadByAnIndexReturnsTheRowsOfAReadWithoutIt(t *testing.T) {
 				cl.checkBoth(t, got, nil, cols("id", "INT64"), res.GetRows(), false)
 			}
 			for _, on := range []string{"d.s = p.s", "has(d.tags, p.s)", "d.n = p.n AND d.s IS NULL"} {
-				cl.checkBoth(t, "SELECT p.id, d.id FROM plain AS p JOIN docs AS d ON "+on, nil, cols("id", "INT64", "id", "INT64"), joinedOn(t, cl, on), false)
+				cl.checkBoth(t, "SELECT p.id, ARRAY(SELECT d.id FROM docs AS d WHERE "+on+" ORDER BY d.id) AS ids FROM plain AS p", nil, cols("id", "INT64", "ids", "Array(INT64)"), matchedOn(t, cl, on), false)
 			}
 		},
 	})
 }
 
-// joinedOn returns the rows of the join of plain with itself on the
-// condition on, with the ids of both tables.
-func joinedOn(t *testing.T, cl *client, on string) []*osmiav1.Row {
+// matchedOn returns the rows of plain, each with the ids of the rows of
+// plain for which the condition on holds.
+func matchedOn(t *testing.T, cl *client, on string) []*osmiav1.Row {
 	t.Helper()
-	code, res := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT p.id, d.id FROM plain AS p JOIN plain AS d ON " + on})
+	code, res := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT p.id, ARRAY(SELECT d.id FROM plain AS d WHERE " + on + " ORDER BY d.id) AS ids FROM plain AS p"})
 	if code.code != 0 {
-		t.Fatalf("Query of the join of plain on %s = %v, want the rows", on, code)
+		t.Fatalf("Query of the rows of plain on %s = %v, want the rows", on, code)
 	}
 	return res.GetRows()
 }
