@@ -129,7 +129,8 @@ func (r *rowScope) value(pos int, everyTenant bool) Value {
 		return v
 	}
 	c := r.t.Columns[pos]
-	if !c.IsLink() && !(len(r.t.PrimaryKey.Columns) == 1 && r.t.PrimaryKey.Columns[0] == c.ID) {
+	key := len(r.t.PrimaryKey.Columns) == 1 && r.t.PrimaryKey.Columns[0] == c.ID
+	if !c.IsLink() && !key {
 		return v
 	}
 	if at, ok := r.t.ColumnIndex(r.t.TenantColumn); ok {
