@@ -201,8 +201,13 @@ func (g *Gen) core(outer *scope, sh shape) *selectCore {
 	}
 	s := &selectCore{sc: sc}
 	n := sh.items[0] + g.r.IntN(sh.items[1]-sh.items[0]+1)
+	// A query of WITH runs again where an item names it, and a subquery
+	// that reads an outer row runs again for each row: an item of WITH is
+	// in the outermost level, or alone in a subquery of the level 1, so that
+	// the work of a query stays small.
+	with := !sh.tables && !sh.one && (sc.level == 0 || sc.level == 1 && n == 1)
 	for i := range n {
-		s.from = append(s.from, g.fromItem(sc, i, sh.tables || sh.one))
+		s.from = append(s.from, g.fromItem(sc, i, sh.tables || sh.one, with))
 	}
 	if outer != nil && g.r.IntN(3) > 0 || outer == nil && g.r.IntN(2) == 0 {
 		s.where = g.pred(sc, 2)
@@ -253,11 +258,12 @@ func (g *Gen) keyOrder(s *selectCore) []string {
 
 // fromItem returns the FROM item i of the level of sc, and adds its
 // columns to sc. A later item has a join, and its ON reads the columns of
-// the items up to it. When tables is true, the item is a table.
-func (g *Gen) fromItem(sc *scope, i int, tables bool) fromItem {
+// the items up to it. When tables is true, the item is a table. It names a
+// query of WITH only when with is true.
+func (g *Gen) fromItem(sc *scope, i int, tables, with bool) fromItem {
 	var f fromItem
 	switch n := g.r.IntN(10); {
-	case tables || n < 6 || n < 8 && len(g.withs) == 0:
+	case tables || n < 6 || n < 8 && (len(g.withs) == 0 || !with):
 		tb := pick(g, g.s.tables)
 		f = fromItem{source: tb.name, alias: g.alias("a"), table: true}
 		f.cols = append(f.cols, ref{f.alias + ".id", int64Type})
@@ -324,11 +330,11 @@ func (g *Gen) joinOn(sc *scope, f fromItem) string {
 func (g *Gen) subquery(sc *scope, sh shape) string {
 	saved, level := g.lowest, sc.level+1
 	g.lowest = level
-	sh.items = [2]int{1, 2}
+	sh.items = [2]int{1, maxLevel - sc.level}
 	first := g.core(sc, sh)
 	s := first.String()
 	if !sh.one && first.limit == "" && g.r.IntN(5) == 0 {
-		s += " UNION " + g.one("", "ALL ") + g.core(sc, shape{items: [2]int{1, 2}, types: first.types()}).String()
+		s += " UNION " + g.one("", "ALL ") + g.core(sc, shape{items: sh.items, types: first.types()}).String()
 	}
 	if g.lowest >= level && g.lifting {
 		g.lifts = append(g.lifts, s)
@@ -346,7 +352,7 @@ func (g *Gen) withQueries() []*withQuery {
 			break
 		}
 		g.withs = ws
-		s := g.core(nil, shape{items: [2]int{1, 2}, limit: true})
+		s := g.core(nil, shape{items: [2]int{1, 1}, limit: true})
 		ws = append(ws, &withQuery{name: "w" + strconv.Itoa(i), text: s.String(), types: s.types()})
 	}
 	g.withs = ws
