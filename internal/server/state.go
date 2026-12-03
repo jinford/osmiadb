@@ -144,7 +144,7 @@ func (s *state) healthz(w http.ResponseWriter, _ *http.Request) {
 // can have the line before its write returns, so a request that comes while
 // the server writes the line waits for the end of the write. A client that
 // read the line then gets 200, and a client that gets 200 knows that the
-// line is written.
+// write of the line ended.
 func (s *state) readyz(w http.ResponseWriter, r *http.Request) {
 	if phase(s.phase.Load()) == phaseServing {
 		select {

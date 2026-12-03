@@ -210,8 +210,9 @@ func stopStarting(ctx context.Context, d Deps, st *state, hs *http.Server, serve
 func serve(ctx context.Context, d Deps, st *state, hs *http.Server, ln net.Listener, served <-chan error, failed <-chan error, stopWaiting func() []context.Context) error {
 	// The server writes the line of server_started before it answers 200 on
 	// /readyz, and before it runs any RPC. So a client that gets such an
-	// answer knows that the server already wrote that line, or counted it as
-	// a line that it could not write.
+	// answer knows that the server already wrote that line, counted it as a
+	// line that it could not write, or dropped it because a stop of the
+	// process wrote the last line before it.
 	st.serving(ctx, ln.Addr().String())
 
 	// Serve returns only after Shutdown, Close, or the close of ln below.

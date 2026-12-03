@@ -1,15 +1,23 @@
 // Package logging writes the log of the server. The log has one JSON object
 // on each line. A line at the level info or higher has an event, and Log is
 // the only way to write it.
+//
+// The line of a stop of the process is the last line of the log. LogLast
+// writes it. A stop ends the process only after its line, and the other
+// goroutines of the process run until the end. So from the moment LogLast
+// begins, the logger writes no other line: a line whose write runs at that
+// moment ends before the last line, and the logger drops each later line.
 package logging
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -43,7 +51,17 @@ type Logger struct {
 	exit func(code int)
 
 	writeFailures atomic.Uint64
+
+	// mu orders each line with the last line. A line holds it for reading
+	// while the logger writes the line, and LogLast holds it for writing.
+	mu sync.RWMutex
+	// ended is true after LogLast began. Its lock is mu.
+	ended bool
 }
+
+// errEnded reports a line that the logger dropped, because it began its last
+// line before.
+var errEnded = errors.New("the logger began its last line")
 
 // New returns a Logger that writes the lines at the level min or higher to w.
 // An audit line is written at any level min.
@@ -79,8 +97,10 @@ func replace(groups []string, a slog.Attr) slog.Attr {
 // field trace_id, the line gets the trace ID.
 //
 // An audit line is written at any minimum level. When the logger cannot write
-// it, the logger writes the line of audit_write_failed and ends the process
-// with the exit code 1, because an audit line must not be lost.
+// it, the logger writes the line of audit_write_failed as its last line, and
+// ends the process with the exit code 1, because an audit line must not be
+// lost. An audit line that the logger drops after its last line does not
+// stop the process again: the process already stops with that last line.
 func (l *Logger) Log(ctx context.Context, r events.Record) {
 	attrs := []slog.Attr{slog.String(keyEvent, r.Event())}
 	if r.Event() == auditEvent {
@@ -91,19 +111,31 @@ func (l *Logger) Log(ctx context.Context, r events.Record) {
 		l.write(ctx, r.Level(), r.Message(), attrs)
 		return
 	}
-	if l.handle(ctx, r.Level(), r.Message(), attrs) {
+	if err := l.handle(ctx, r.Level(), r.Message(), attrs); err == nil || errors.Is(err, errEnded) {
 		return
 	}
-	l.Log(context.WithoutCancel(ctx), events.AuditWriteFailed())
+	l.LogLast(context.WithoutCancel(ctx), events.AuditWriteFailed())
 	l.exit(serverexitcodes.Code1.Code())
 }
 
-// TryLog writes the line of the record r, which must not be an audit line,
-// and reports whether the line was written. It reports false for a line
-// below the minimum level.
-func (l *Logger) TryLog(ctx context.Context, r events.Record) bool {
+// LogLast writes the line of the record r, which must not be an audit line,
+// as the last line of the logger, and reports whether the line was written.
+// It waits for the lines whose writes run, and the logger drops each line
+// after it. It reports false for a line below the minimum level, and when
+// the logger began its last line before. The logger writes no other line
+// after LogLast began, also when it reports false.
+func (l *Logger) LogLast(ctx context.Context, r events.Record) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ended {
+		return false
+	}
+	l.ended = true
+	if !l.h.Enabled(ctx, r.Level()) {
+		return false
+	}
 	attrs := append([]slog.Attr{slog.String(keyEvent, r.Event())}, r.Fields()...)
-	return l.write(ctx, r.Level(), r.Message(), attrs)
+	return l.emit(ctx, r.Level(), r.Message(), attrs) == nil
 }
 
 // Debug writes a line at the level debug. A line at this level has no event.
@@ -112,19 +144,29 @@ func (l *Logger) Debug(ctx context.Context, msg string, attrs ...slog.Attr) {
 	l.write(ctx, slog.LevelDebug, msg, attrs)
 }
 
-// write writes one line, when its level is enabled. It reports whether it
-// wrote the line.
-func (l *Logger) write(ctx context.Context, level slog.Level, msg string, attrs []slog.Attr) bool {
-	if !l.h.Enabled(ctx, level) {
-		return false
+// write writes one line, when its level is enabled.
+func (l *Logger) write(ctx context.Context, level slog.Level, msg string, attrs []slog.Attr) {
+	if l.h.Enabled(ctx, level) {
+		_ = l.handle(ctx, level, msg, attrs) // handle counts a failed write
 	}
-	return l.handle(ctx, level, msg, attrs)
 }
 
-// handle writes one line at any level. It adds the trace ID of ctx when attrs
-// has no trace_id. It counts the line when the write fails, and reports
-// whether the write succeeded.
-func (l *Logger) handle(ctx context.Context, level slog.Level, msg string, attrs []slog.Attr) bool {
+// handle writes one line at any level, unless the logger began its last
+// line. Then it drops the line, and returns errEnded. It returns the error of
+// a failed write, which emit counted.
+func (l *Logger) handle(ctx context.Context, level slog.Level, msg string, attrs []slog.Attr) error {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.ended {
+		return errEnded
+	}
+	return l.emit(ctx, level, msg, attrs)
+}
+
+// emit writes one line at any level. It adds the trace ID of ctx when attrs
+// has no trace_id. It counts the line when the write fails, and returns the
+// error of the write. The caller holds mu.
+func (l *Logger) emit(ctx context.Context, level slog.Level, msg string, attrs []slog.Attr) error {
 	if id, ok := TraceID(ctx); ok && !hasKey(attrs, keyTraceID) {
 		attrs = append(attrs, slog.String(keyTraceID, id))
 	}
@@ -132,9 +174,9 @@ func (l *Logger) handle(ctx context.Context, level slog.Level, msg string, attrs
 	rec.AddAttrs(attrs...)
 	if err := l.h.Handle(ctx, rec); err != nil {
 		l.writeFailures.Add(1)
-		return false
+		return err
 	}
-	return true
+	return nil
 }
 
 // hasKey reports whether attrs has an attribute with the key.
