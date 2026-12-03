@@ -34,6 +34,11 @@ type JoinItem struct {
 	// JOIN for which no row of the item joins: NULL, or the empty Array or
 	// Map for a column that has no NULL. It is nil for another kind.
 	None []types.Value
+	// Where holds the terms of WHERE that the join evaluates once it has
+	// the row of the items up to this one, in their order. They read that
+	// row. A row for which one of them is not TRUE joins no row of the
+	// items after this one.
+	Where []*bind.Expr
 }
 
 // Inputs returns the inputs of the items, in their order.
@@ -63,34 +68,63 @@ func (n *Join) Width() int {
 // of its ON alone: a row with no match must stay in the result, and WHERE
 // only removes rows after the join.
 func from(q *bind.Query) Node {
-	var n Node = &OneRow{}
-	if len(q.From) > 0 {
-		where := terms(q.Where)
-		items := make([]JoinItem, len(q.From))
-		offset := 0
-		for i, item := range q.From {
-			conds := terms(item.On)
-			if item.Join != syntax.JoinLeft {
-				conds = append(conds[:len(conds):len(conds)], where...)
-			}
-			items[i] = JoinItem{Input: source(item, Place{Item: i, Offset: offset}, conds), Kind: item.Join, On: item.On}
-			if item.Join == syntax.JoinLeft {
-				items[i].None = make([]types.Value, len(item.Columns))
-				for j, c := range item.Columns {
-					items[i].None[j] = types.NullOf(c.Type)
-				}
-			}
-			offset += len(item.Columns)
-		}
-		n = items[0].Input
-		if len(items) > 1 {
-			n = &Join{Items: items}
-		}
+	if len(q.From) == 0 {
+		return filtered(&OneRow{}, q)
 	}
-	if q.Where != nil {
-		n = &Filter{Input: n, Cond: q.Where}
+	where := terms(q.Where)
+	items := make([]JoinItem, len(q.From))
+	offset := 0
+	for i, item := range q.From {
+		conds := terms(item.On)
+		if item.Join != syntax.JoinLeft {
+			conds = append(conds[:len(conds):len(conds)], where...)
+		}
+		items[i] = JoinItem{Input: source(item, Place{Item: i, Offset: offset}, conds), Kind: item.Join, On: item.On}
+		if item.Join == syntax.JoinLeft {
+			items[i].None = make([]types.Value, len(item.Columns))
+			for j, c := range item.Columns {
+				items[i].None[j] = types.NullOf(c.Type)
+			}
+		}
+		offset += len(item.Columns)
 	}
-	return n
+	if len(items) == 1 {
+		return filtered(items[0].Input, q)
+	}
+	place(where, items)
+	return &Join{Items: items}
+}
+
+// filtered returns the node of the rows of n for which the WHERE of q
+// holds. It is n for a query with no WHERE.
+func filtered(n Node, q *bind.Query) Node {
+	if q.Where == nil {
+		return n
+	}
+	return &Filter{Input: n, Cond: q.Where}
+}
+
+// place gives each term of where, the terms of the WHERE of a query, to
+// the item of items, the items of its FROM, after which the join evaluates
+// it: the first item at which the row has every column that the term
+// reads, and that is not before the item of the term before it. So a row
+// that a term removes joins no row of the items after the item of the
+// term, and the join reads nothing of them for it.
+//
+// The terms keep their order: for each row, a term is evaluated only when
+// the terms before it are TRUE, as the AND of the terms is. A Volatile
+// term has another value at each row of the whole join, so it is a term of
+// the last item, and so are the terms after it.
+func place(where []*bind.Expr, items []JoinItem) {
+	at := 0
+	for _, x := range where {
+		if x.Volatile {
+			at = len(items) - 1
+		}
+		// The term reads the first Deps.Items items.
+		at = max(at, x.Deps.Items-1)
+		items[at].Where = append(items[at].Where, x)
+	}
 }
 
 // terms returns the terms of the outermost chain of AND of the condition x,

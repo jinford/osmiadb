@@ -107,6 +107,90 @@ func TestNestingLimit(t *testing.T) {
 	}
 }
 
+// from returns a FROM with n items.
+func from(n int) string { return "FROM t" + strings.Repeat(" CROSS JOIN t", n-1) }
+
+// joins build a statement with n levels of nesting, some of them the items
+// of the FROM of a query.
+var joins = map[string]func(n int) string{
+	"the items of FROM": func(n int) string { return "SELECT 1 " + from(n) },
+	"the items of SELECT": func(n int) string {
+		return "SELECT 1, ((1)), 1 " + from(n-2)
+	},
+	"ON": func(n int) string { return "SELECT 1 " + from(n-3) + " JOIN t ON (TRUE) CROSS JOIN t" },
+	"WHERE": func(n int) string {
+		return "SELECT 1 " + from(n-3) + " WHERE (((TRUE)))"
+	},
+	"GROUP BY and HAVING": func(n int) string {
+		return "SELECT 1 " + from(n-2) + " GROUP BY (a) HAVING ((TRUE))"
+	},
+	"ORDER BY": func(n int) string { return "SELECT 1 " + from(n-1) + " ORDER BY (a)" },
+	"LIMIT and OFFSET": func(n int) string {
+		return "SELECT 1 " + from(n-2) + " ORDER BY a LIMIT (1) OFFSET ((1))"
+	},
+	"a function in FROM": func(n int) string {
+		return "SELECT 1 " + from(n-3) + " CROSS JOIN unnest((a)) AS u"
+	},
+	"a subquery in the items of SELECT": func(n int) string {
+		return "SELECT (SELECT 1 " + from(n-3) + ") FROM t CROSS JOIN t"
+	},
+	"a subquery in ON": func(n int) string {
+		return "SELECT 1 FROM t JOIN t ON EXISTS (SELECT 1 " + from(n-4) + ") CROSS JOIN t"
+	},
+	"a subquery in WHERE": func(n int) string {
+		return "SELECT 1 FROM t WHERE a IN (SELECT 1 " + from(n-2) + ")"
+	},
+	"a subquery in ORDER BY": func(n int) string {
+		return "SELECT 1 FROM t CROSS JOIN t ORDER BY (SELECT 1 " + from(n-3) + ")"
+	},
+	"a subquery in each query": func(n int) string {
+		return "SELECT (SELECT (SELECT 1 " + from(n-6) + ") FROM t CROSS JOIN t) FROM t CROSS JOIN t"
+	},
+	// Two subqueries of one query are not inside each other.
+	"two subqueries": func(n int) string {
+		sub := "(SELECT 1 " + from(n-2) + ")"
+		return "SELECT " + sub + " FROM t WHERE " + sub + " = " + sub
+	},
+	// The parts of a UNION are not inside each other: the query counts
+	// the items of the part with the most.
+	"UNION": func(n int) string {
+		return "SELECT 1 " + from(n) + " UNION SELECT 1 " + from(n) + " UNION ALL SELECT 1"
+	},
+	"the nesting of another part of a UNION": func(n int) string {
+		return "SELECT ((1)) FROM t UNION SELECT 1 " + from(n-2) + " ORDER BY 1"
+	},
+	"WITH": func(n int) string {
+		return "WITH a AS (SELECT 1 " + from(n-3) + ") SELECT 1 FROM a CROSS JOIN a"
+	},
+	"INSERT ... SELECT": func(n int) string { return "INSERT INTO t SELECT 1 " + from(n) },
+	"EXPLAIN":           func(n int) string { return "EXPLAIN SELECT 1 " + from(n-1) },
+	// The table of a DELETE and of an UPDATE is no item of the FROM of a
+	// query.
+	"a subquery of DELETE": func(n int) string {
+		return "DELETE FROM t WHERE EXISTS (SELECT 1 " + from(n-1) + ")"
+	},
+	"a subquery of UPDATE": func(n int) string {
+		return "UPDATE t SET a = (SELECT 1 " + from(n-1) + ")"
+	},
+}
+
+// An item of the FROM of a query is a level of nesting, around everything
+// that the query holds: the levels of each of its clauses, and the queries
+// inside it, with the items of their FROM.
+func TestTheItemsOfFromAreLevelsOfNesting(t *testing.T) {
+	for name, build := range joins {
+		if _, err := Parse(build(MaxDepth)); err != nil {
+			t.Errorf("%s: %d levels fail: %v", name, MaxDepth, err)
+		}
+		checkError(t, build(MaxDepth+1), "INVALID_VALUE", -1, "the statement nests more than the limit of 1000 levels")
+		// The same statement with fewer items of FROM is far under the
+		// limit, so the items are what the statement counts.
+		if _, err := Parse(build(MaxDepth / 2)); err != nil {
+			t.Errorf("%s: %d levels fail: %v", name, MaxDepth/2, err)
+		}
+	}
+}
+
 // TestChainsDoNotNest checks that a long chain of the operators of one level
 // adds no level of nesting, and that the parser keeps it as one node.
 func TestChainsDoNotNest(t *testing.T) {
