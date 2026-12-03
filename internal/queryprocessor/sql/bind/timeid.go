@@ -21,22 +21,11 @@ func init() {
 	)
 }
 
-// noArgs checks that the call e of the function name has no argument. An
-// argument fails with SQL_SYNTAX at its offset, as a call that the grammar
-// of the function does not have.
-func noArgs(e *syntax.Call, name string) error {
-	if len(e.Args) == 0 {
-		return nil
-	}
-	//msgcheck:allow the name is the name of a function of the DB, a constant of the table
-	return at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the function %s takes no argument, and the call has %d", name, len(e.Args))), e.Args[0].Pos())
-}
-
 // compileNow checks a call of NOW(). Its value is the transaction time of
 // the Env, a TIMESTAMP in UTC. Every call in a run of a statement has the
 // same value, and so has every statement of the transaction.
 func compileNow(_ *binder, e *syntax.Call, _ *scope) (*Expr, error) {
-	if err := noArgs(e, "now"); err != nil {
+	if _, err := arguments(e, 0); err != nil {
 		return nil, err
 	}
 	return newExpr(types.Of(types.Timestamp), func(_ []types.Value, env *Env) (types.Value, error) {
@@ -55,7 +44,7 @@ func compileNow(_ *binder, e *syntax.Call, _ *scope) (*Expr, error) {
 // each place where the order of the evaluation reaches it.
 func compileUUID(gen func(IDs) types.Value) func(*binder, *syntax.Call, *scope) (*Expr, error) {
 	return func(_ *binder, e *syntax.Call, _ *scope) (*Expr, error) {
-		if err := noArgs(e, lowerASCII(e.Name.Name)); err != nil {
+		if _, err := arguments(e, 0); err != nil {
 			return nil, err
 		}
 		return newExpr(types.Of(types.UUID), func(_ []types.Value, env *Env) (types.Value, error) {

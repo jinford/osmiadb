@@ -308,7 +308,7 @@ func TestUUIDFunctionsGiveANewValueAtEachEvaluation(t *testing.T) {
 }
 
 // NOW(), uuidv7(), and uuidv4() take no argument: a call with one fails
-// with SQL_SYNTAX at the offset of the first argument.
+// with SQL_SYNTAX at the offset of the name of the function.
 func TestATimeOrIDFunctionWithAnArgumentIsASyntaxError(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -321,9 +321,9 @@ func TestATimeOrIDFunctionWithAnArgumentIsASyntaxError(t *testing.T) {
 			for _, q := range []struct {
 				sql, offset string
 			}{
-				{"SELECT NOW(1) AS a", "11"},
-				{"SELECT uuidv7(NULL) AS a", "14"},
-				{"SELECT uuidv4('a', 'b') AS a", "14"},
+				{"SELECT NOW(1) AS a", "7"},
+				{"SELECT uuidv7(NULL) AS a", "7"},
+				{"SELECT 1 AS a WHERE uuidv4('a', 'b') IS NULL", "20"},
 			} {
 				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": q.offset}}, sqlStep(q.sql))
 			}
