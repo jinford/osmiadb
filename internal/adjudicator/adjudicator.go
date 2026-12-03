@@ -29,6 +29,7 @@ import (
 	"math"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -146,6 +147,11 @@ func (noMetrics) TxHistorySize(int64) {}
 // LeaderTime returns the leader time now. It does not go back: the leader
 // time of an entry that the Adjudicator appends later is at it or after it.
 func (a *Adjudicator) LeaderTime() time.Time { return a.clock.Now() }
+
+// NewV7 returns a UUID of version 7 on the leader time. It is greater than
+// every UUID that NewV7 returned before, and every UUID that a committed
+// transaction of an earlier term wrote.
+func (a *Adjudicator) NewV7() uuid.UUID { return a.clock.NewV7() }
 
 // lock takes the token of serial. It fails when ctx ends first.
 func (a *Adjudicator) lock(ctx context.Context) error {

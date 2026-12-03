@@ -160,6 +160,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 | `error_at_size_limit` | defect | Each request fails with an error whose message and metadata have exactly the largest size |
 | `error_over_size_limit` | defect | Each request fails with an error whose message and metadata have one byte more than the largest size |
 | `leader_time_goes_back` | defect | The leader time goes back with the clock under the leader |
+| `uuidv7_goes_back` | defect | The UUIDs of uuidv7() take the millisecond of the clock under the leader and a random counter, so they go back with that clock |
 | `commit_without_fsync` | defect | The WAL commits each group after the write of its frame, without the sync of the segment |
 | `ignore_failed_fsync` | defect | The WAL ignores a failed sync of the segment, and commits the group |
 | `wrong_table_value` | defect | The State Machine writes each value of a table change with one more byte at its end |
