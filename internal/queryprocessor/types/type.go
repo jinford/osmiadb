@@ -284,6 +284,8 @@ func (t Type) must(k Kind) {
 // Complete reports whether every part of t has a type: whether t has no
 // part of the zero Kind, and every field of a Struct in t has a name.
 func (t Type) Complete() bool {
+	// The other kinds have no part.
+	//exhaustive:ignore
 	switch t.kind {
 	case 0:
 		return false
@@ -309,6 +311,8 @@ func (t Type) Equal(u Type) bool {
 	if t.kind != u.kind || t.nullable != u.nullable || t.precision != u.precision || t.scale != u.scale {
 		return false
 	}
+	// The other kinds have no part.
+	//exhaustive:ignore
 	switch t.kind {
 	case Array:
 		return t.elem.Equal(*u.elem)
@@ -343,6 +347,8 @@ func (t Type) Accepts(p Type) bool {
 	if t.kind != p.kind {
 		return false
 	}
+	// The other kinds have no part.
+	//exhaustive:ignore
 	switch t.kind {
 	case Array:
 		return t.elem.Accepts(*p.elem)
@@ -369,6 +375,8 @@ func (t Type) Accepts(p Type) bool {
 // order of the fields in the text of the type. It also returns the highest
 // ID after it. It fails when the IDs run out.
 func (t Type) GiveFieldIDs(last FieldID) (Type, FieldID, error) {
+	// The other kinds hold no Struct.
+	//exhaustive:ignore
 	switch t.kind {
 	case Array, Map:
 		elem, last, err := t.elem.GiveFieldIDs(last)
@@ -416,6 +424,8 @@ func (t Type) write(b *strings.Builder) {
 		b.WriteByte(')')
 		return
 	}
+	// The other kinds have no argument and no part: their name is the name of the kind.
+	//exhaustive:ignore
 	switch t.kind {
 	case 0:
 		b.WriteString("NULL")

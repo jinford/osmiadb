@@ -24,6 +24,8 @@ var zones = []string{"", "Asia/Tokyo", "America/New_York"}
 // KeyType returns a type that a key can hold, of the kind k: k itself, or
 // for DECIMAL and TIMESTAMP, one with arguments from r.
 func KeyType(r *rand.Rand, k types.Kind) types.Type {
+	// The other kinds have no argument.
+	//exhaustive:ignore
 	switch k {
 	case types.Decimal:
 		p := 1 + r.IntN(decimal.MaxDigits)

@@ -215,6 +215,8 @@ func keyValues(t *catalog.Table, pk []types.Value) ([]keyspace.Value, error) {
 // keyValue returns the value v of the type t as a value of a key. v is not
 // NULL and fits t. It fails when t has no order.
 func keyValue(t types.Type, v types.Value) (keyspace.Value, error) {
+	// A key holds the kinds with an order. The others fail after the switch.
+	//exhaustive:ignore
 	switch t.Kind() {
 	case types.Bool:
 		return keyspace.Bool(v.AsBool()), nil
@@ -346,6 +348,8 @@ func decodeRowKey(t *catalog.Table, key []byte) (keyspace.Tenant, []types.Value,
 // holds. v has the kind of keyKinds for t. It fails when v is no value of
 // t.
 func keyValueOf(t types.Type, v keyspace.Value) (types.Value, error) {
+	// The kinds with an order are in a key. TIMESTAMP, DATE, and INTERVAL take the path after the switch.
+	//exhaustive:ignore
 	switch t.Kind() {
 	case types.Bool:
 		return types.BoolValue(v.AsBool()), nil
@@ -395,6 +399,8 @@ func decimalValue(t types.Type, hi int64, lo uint64) (types.Value, error) {
 // with the microseconds or the days n. It fails when n is outside the range
 // of t.
 func timeValue(t types.Type, n int64) (types.Value, error) {
+	// The other kinds have no value of an integer, and fail after the switch.
+	//exhaustive:ignore
 	switch t.Kind() {
 	case types.Timestamp:
 		if ts, ok := timeval.TimestampFromMicros(n); ok {
@@ -593,6 +599,8 @@ func appendField(dst []byte, c catalog.Column, v types.Value) []byte {
 // payloadSize returns the number of the bytes that appendPayload appends for
 // the value v of the type t.
 func payloadSize(t types.Type, v types.Value) int {
+	// The size of the other kinds does not depend on the type: valueSize gives it.
+	//exhaustive:ignore
 	switch t.Kind() {
 	case types.Decimal:
 		hi, lo, _ := v.AsDecimal().Unscaled(t.Scale())

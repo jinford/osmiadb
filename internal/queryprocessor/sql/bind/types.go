@@ -33,6 +33,8 @@ var simpleKinds = map[syntax.TypeKind]types.Kind{
 // inside that breaks the rule, such as Nullable(INT64) in
 // Array(Nullable(INT64)).
 func bindType(st *syntax.Type) (types.Type, error) {
+	// The other kinds have no argument and no part: simpleKinds has them.
+	//exhaustive:ignore
 	switch st.Kind {
 	case syntax.TypeNullable:
 		inner, err := bindType(st.Elem)
@@ -114,6 +116,7 @@ func typeArgument(l *syntax.Literal) int {
 func at(err error, pos int) error {
 	var e *dberr.Error
 	if errors.As(err, &e) && (e.Reason() == reasons.SqlSyntax || e.Reason() == reasons.TypeMismatch) {
+		//msgcheck:allow the offset is a number
 		return e.With(dberr.Field(reasons.MetadataSqlOffset, strconv.Itoa(pos)))
 	}
 	return err

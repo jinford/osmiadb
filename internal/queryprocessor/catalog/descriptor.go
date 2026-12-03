@@ -256,6 +256,8 @@ func (t *Table) validate() error {
 // in the order of the fields, which is the order of their values in a row. seen holds the IDs of the column that
 // the check has met.
 func checkFieldIDs(typ types.Type, maxID types.FieldID, seen map[types.FieldID]bool) error {
+	// The other kinds hold no Struct.
+	//exhaustive:ignore
 	switch typ.Kind() {
 	case types.Array:
 		return checkFieldIDs(typ.Elem(), maxID, seen)
@@ -367,6 +369,8 @@ var kindsOfMessages = func() map[internalv1.TypeKind]types.Kind {
 // typeMessage returns the message of the type t, which is complete.
 func typeMessage(t types.Type) *internalv1.ColumnType {
 	msg := &internalv1.ColumnType{Kind: typeKinds[t.Kind()], Nullable: t.Nullable()}
+	// The other kinds have no argument and no part.
+	//exhaustive:ignore
 	switch t.Kind() {
 	case types.Decimal:
 		msg.Precision, msg.Scale = uint32(t.Precision()), uint32(t.Scale())
@@ -393,6 +397,8 @@ func columnType(msg *internalv1.ColumnType) (types.Type, error) {
 	}
 	var t types.Type
 	var err error
+	// The other kinds have no argument and no part: Of builds them.
+	//exhaustive:ignore
 	switch kind {
 	case types.Decimal:
 		t, err = types.DecimalOf(int(msg.GetPrecision()), int(msg.GetScale()))

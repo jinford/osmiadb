@@ -3,6 +3,7 @@ package access
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -272,7 +273,7 @@ func TestEncodeRefusesAValueThatDoesNotFitItsType(t *testing.T) {
 		values := slices.Clone(valid)
 		values[c.pos] = c.v
 		_, err := Encode(tbl, values)
-		if e, ok := err.(*dberr.Error); !ok || e.Reason() != c.want {
+		if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != c.want {
 			t.Errorf("Encode of %s: %v, want the reason %v", c.name, err, c.want)
 		}
 		if _, _, err := tbl.EncodeRow(values); err == nil {
@@ -487,6 +488,8 @@ func sameScale(t types.Type, v types.Value) bool {
 	if v.IsNull() {
 		return true
 	}
+	// The other kinds hold no DECIMAL.
+	//exhaustive:ignore
 	switch t.Kind() {
 	case types.Decimal:
 		return v.AsDecimal().Scale() == t.Scale()

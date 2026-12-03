@@ -289,6 +289,8 @@ func Compare(a, b Value) int {
 	if a.kind != b.kind || !a.kind.Ordered() {
 		panic(fmt.Sprintf("types: compare a value of the kind %s with a value of the kind %s", a.kindName(), b.kindName()))
 	}
+	// The check above refuses the kinds without an order.
+	//exhaustive:ignore
 	switch a.kind {
 	case Bool, Uint64:
 		return cmp.Compare(a.i, b.i)

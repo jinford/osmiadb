@@ -244,6 +244,8 @@ func literal(l *syntax.Literal, negative bool) (types.Value, error) {
 	if !ok {
 		return types.Value{}, notBuilt("this server builds only the literals of INT64, STRING, BOOL, and NULL")
 	}
+	// literalKinds has only these kinds.
+	//exhaustive:ignore
 	switch kind {
 	case types.Int64:
 		text := l.Text

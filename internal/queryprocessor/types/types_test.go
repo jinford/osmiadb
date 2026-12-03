@@ -495,6 +495,8 @@ func TestEqualIsTheIdentityOfValues(t *testing.T) {
 // themselves.
 func reference(a, b types.Value) int {
 	sign := func(c int) int { return max(-1, min(1, c)) }
+	// The test calls it for the kinds with an order.
+	//exhaustive:ignore
 	switch a.Kind() {
 	case types.Bool:
 		return sign(boolInt(a.AsBool()) - boolInt(b.AsBool()))
@@ -577,6 +579,8 @@ func TestGiveFieldIDsNumbersTheFieldsInTheOrderOfTheText(t *testing.T) {
 	var ids []types.FieldID
 	var walk func(types.Type)
 	walk = func(t types.Type) {
+		// The other kinds hold no Struct.
+		//exhaustive:ignore
 		switch t.Kind() {
 		case types.Array:
 			walk(t.Elem())

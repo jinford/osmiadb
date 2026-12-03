@@ -20,6 +20,8 @@ func Equal(a, b Value) bool {
 	if a.kind != b.kind {
 		return false
 	}
+	// The other kinds have one representation of each value: the path after the switch compares it.
+	//exhaustive:ignore
 	switch a.kind {
 	case JSON:
 		return jsonvalue.Equal(a.s, b.s)
@@ -51,6 +53,8 @@ func Equal(a, b Value) bool {
 // TypeOf fails with TYPE_MISMATCH when two elements of an Array, two keys or
 // two values of a Map, have different types.
 func TypeOf(v Value) (Type, error) {
+	// The other kinds give their type without arguments: the path after the switch.
+	//exhaustive:ignore
 	switch v.kind {
 	case 0:
 		return Type{}, nil
@@ -116,6 +120,8 @@ func join(a, b Type) (Type, bool) {
 	case a.kind != b.kind:
 		return Type{}, false
 	}
+	// The other kinds have no argument and no part to join.
+	//exhaustive:ignore
 	switch a.kind {
 	case Decimal:
 		a.scale = max(a.scale, b.scale)
@@ -173,9 +179,12 @@ func (t Type) Check(v Value) error {
 	if v.kind != t.kind {
 		return fmt.Errorf("the value is of the kind %s, and its type is %s", v.kind, t)
 	}
+	// Each value of the other kinds is a value of its type.
+	//exhaustive:ignore
 	switch t.kind {
 	case Decimal:
 		if !v.AsDecimal().FitsIn(int(t.precision), int(t.scale)) {
+			//msgcheck:allow the name of a type holds no value of the data
 			return dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the value does not fit %s: it has more than %d digits after the point, or more than %d digits before it", t, t.scale, t.precision-t.scale))
 		}
 	case String:
