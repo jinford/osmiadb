@@ -80,6 +80,7 @@ func TestAResendWithARecordedKeyGetsTheFirstResponse(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("a resend of an interactive transaction gets only the first commit, and the server does not compare its statements"),
 		run: func(t *testing.T, c combination) {
 			cl := startCounter(t, startIn(t, c.configuration), c.entryPoint)
 			got, first := cl.executeTxResponse(t, keyedAdd("order-1", 0))
@@ -120,6 +121,7 @@ func TestTheKeyAndTheTTLFollowTheirRules(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
+		sends:       eachSendMode,
 		run: func(t *testing.T, c combination) {
 			cl := startCounter(t, startServer(t), c.entryPoint)
 			for _, tc := range []struct {
@@ -158,6 +160,7 @@ func TestTwoRequestsWithOneKeyAtTheSameTimeRunOnce(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := startCounter(t, s, c.entryPoint)
@@ -194,6 +197,7 @@ func TestAResendAfterTheTTLRunsAgain(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
+		sends:       batchOnly("a resend of an interactive transaction gets only the first commit, and the server does not compare its statements"),
 		run: func(t *testing.T, c combination) {
 			cl := startCounter(t, startServer(t), c.entryPoint)
 			got, res := cl.executeTxResponse(t, keyedAdd("k", time.Second))
@@ -218,6 +222,7 @@ func TestTheRemovalOfTheExpiredRecordsShowsInTheMetrics(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints: entryPoints,
+		sends:       batchOnly("a resend of an interactive transaction gets only the first commit, and the server does not compare its statements"),
 		run: func(t *testing.T, c combination) {
 			p, control := startControlled(t, []string{"--listen", listenAnyPort, "--in-memory"})
 			control(`{"op":"fault","kind":"clock","name":"` + faultRemovalTurn + `","on":true}`)
@@ -262,6 +267,7 @@ func TestTheRecordOfTheKeyCountsTowardTheWriteLimit(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("the record of a key of a batch holds the results of its statements, and the record of an interactive transaction holds only its commit"),
 		run: func(t *testing.T, c combination) {
 			largeMessages.Lock()
 			defer largeMessages.Unlock()
