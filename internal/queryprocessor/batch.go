@@ -161,7 +161,9 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 // entry, and commits it. No other entry comes between its snapshot and its
 // entry, so it does not conflict. When a precondition of the run of b that
 // conflicted does not hold on the snapshot, runAlone fails with its error,
-// and does not run b. Otherwise it counts the conflict.
+// and does not run b. Otherwise it counts the conflict. The statements take
+// the numbers of the counters through the run, which holds the token that
+// an entry of the Adjudicator needs.
 func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, error) {
 	alone, err := p.adj.Alone(ctx)
 	if err != nil {
@@ -172,7 +174,7 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 	if err != nil {
 		return nil, err
 	}
-	tx := p.newTx(s, b.req)
+	tx := txn.New(s, leader{p: p, alone: alone}, b.req)
 	if done, err := p.recorded(tx, b); done || err != nil {
 		return nil, abort(tx, err)
 	}

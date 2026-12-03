@@ -85,22 +85,22 @@ func (c *counter) NewObjectID() (uint64, error) {
 	return c.highest, nil
 }
 
-func (c *counter) TakeNumber(_ context.Context, key []byte, limit uint64) (uint64, error) {
+func (c *counter) TakeNumber(_ context.Context, m commitrequest.Mark, limit uint64) (uint64, error) {
 	if c.numbers == nil {
 		c.numbers = map[string]uint64{}
 	}
-	if c.numbers[string(key)] == limit {
+	if c.numbers[string(m.Key)] == limit {
 		return 0, nil
 	}
-	c.numbers[string(key)]++
-	return c.numbers[string(key)], nil
+	c.numbers[string(m.Key)]++
+	return c.numbers[string(m.Key)], nil
 }
 
-func (c *counter) RaiseCounter(_ context.Context, key []byte, _, n uint64) error {
+func (c *counter) RaiseCounter(_ context.Context, m commitrequest.Mark, _, n uint64) error {
 	if c.numbers == nil {
 		c.numbers = map[string]uint64{}
 	}
-	c.numbers[string(key)] = max(c.numbers[string(key)], n)
+	c.numbers[string(m.Key)] = max(c.numbers[string(m.Key)], n)
 	return nil
 }
 
