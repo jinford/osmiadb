@@ -36,7 +36,7 @@
 | 文書 | 内容 |
 | --- | --- |
 | [オブジェクトと名前空間](design/objects.ja.md) | インスタンス、名前空間とテナント、Table・Stream・Consumer、名前の一意性 |
-| [テーブル](design/tables.ja.md) | `CREATE TABLE`、主キー、制約、テーブルの間のリンク（`REF`）、索引、生成列、自動採番 |
+| [テーブル](design/tables.ja.md) | `CREATE TABLE`、主キー、制約、テーブルの間のリンク（`REF`）、索引、生成列、自動採番、Append-Only テーブル（`TIME INDEX`、`TTL`） |
 | [Stream](design/streams.ja.md) | `CREATE STREAM`、イベントの構造、`EMIT`、時刻指定イベント、`CANCEL`、cron による合図、Stream を読む |
 | [Consumer](design/consumers.ja.md) | `CREATE CONSUMER`、フィルタ、イベントの状態と `receipt`、配信と順序、`ACK` / `NAK` / `TERM`、DLQ、再投入と削除、`SEEK`、一時停止 |
 | [型](design/types.ja.md) | 型の体系、`NULL`、リテラル、`CAST`、各型の規則 |
@@ -53,11 +53,12 @@
 | [運用](design/operations.ja.md) | 起動と設定、エンドポイント、監視指標、ログ、ディスク、バックアップ、消したデータが残る時間、アップグレード、テスト |
 | [CLI](design/cli.ja.md) | サブコマンド一覧、共通オプションと環境変数、`osmia sql`、安全規則 |
 | [システムビュー](design/system-views.ja.md) | `system` 名前空間の読み取り専用ビュー、`KILL QUERY`、文の統計 |
-| [高可用性構成](design/high-availability.ja.md) | 耐えられる障害、Raft クラスタの起動、クライアント接続、リーダーの交代、読み取りの一貫性、メンバー変更、復旧 |
+| [高可用性構成](design/high-availability.ja.md) | Tenant-Sharded Multi-Raft、シャードとテナント配置、耐えられる障害、クライアント接続、フォロワー読み取り、シャード移動と分割、復旧 |
 | [上限と名前の規則](design/limits.ja.md) | 大きさと時間の上限、エラーコード、設定値の範囲、型の上限、名前に使える文字 |
 | [エラーとログ](design/errors-and-logs.ja.md) | 伝える手段、失敗の分け方、プロセスを止める場合と復旧、エラーの規則、ログの行と `event` の一覧、監査、書かないもの |
 | [内部アーキテクチャ](design/architecture.ja.md) | 責務とその境界、ストレージ、配信のスケジューラ、スナップショット、不変条件 |
 | [ストレージエンジン](design/storage-engine.ja.md) | KV Store のファイル、クラッシュの後の状態、ステップ、範囲の削除、大きな値、失敗の扱い、上限、監視指標 |
+| [列指向ストレージ](design/columnar-storage.ja.md) | Columnar Store の `.cpart` ファイル、パーティション、圧縮と ZoneMap、スナップショット、併合、TTL、失敗の扱い、上限、監視指標 |
 
 ## 計画
 

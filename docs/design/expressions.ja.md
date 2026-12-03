@@ -227,6 +227,20 @@ SELECT 10 / x FROM t WHERE x <> 0;
 * DML のジョブの中の `NOW()` は、[処理のしかた](jobs.ja.md#処理のしかた)にある。
 * 評価した瞬間の時刻を返す関数と、コミットした時刻を行に書き込む機能は持たない。変更をコミット順に追いかける場合は Stream を使う。
 
+#### 時系列集計向けの時刻関数
+
+管理画面の日別・月別・固定幅のグラフ集計や曜日・時間帯別集計に使うため、次のスカラー関数を提供する（実装する Milestone で `defs/functions.txtpb` へ移す）。
+
+| 関数 | 引数 | 戻り値 | 内容 |
+| --- | --- | --- | --- |
+| `date_trunc(unit, ts [, tz])` | 文字列リテラル, `TIMESTAMP` [, 文字列リテラル] | `TIMESTAMP` | `ts` を暦の単位（`'year'`、`'quarter'`、`'month'`、`'week'`、`'day'`、`'hour'`、`'minute'`、`'second'`）の始まりへ切り捨てる。`'week'` は月曜始まり（ISO 8601）とする。`tz` を省略した場合は `ts` のタイムゾーン（引数なしは UTC）を、指定した場合は IANA Time Zone Database の `tz` を使う |
+| `time_bucket(width, ts [, origin])` | `INTERVAL`, `TIMESTAMP` [, `TIMESTAMP`] | `TIMESTAMP` | `ts` を `origin`（省略時は `TIMESTAMP '1970-01-01T00:00:00Z'`）基準の固定幅 `width`（正の `INTERVAL`）のバケットの始まりへ丸める |
+| `date_part(unit, ts [, tz])` | 文字列リテラル, `TIMESTAMP` [, 文字列リテラル] | `INT64` | `ts` から指定した暦の要素を取り出す。`unit` は `'year'`、`'quarter'`、`'month'`、`'day'`、`'hour'`、`'minute'`、`'second'`、`'dow'`（ISO 曜日：`1`=月曜〜`7`=日曜）とする。タイムゾーンの扱いは `date_trunc` と同じ |
+
+* `unit` と `tz` には文字列リテラルだけを書ける。それ以外の式を書いた場合はエラー（`TYPE_MISMATCH`）とする。知らない `unit` または不正な `tz` はエラー（`INVALID_VALUE`）とする。
+* `time_bucket` の `width` が 0 以下の場合はエラー（`INVALID_VALUE`）とする。結果が `TIMESTAMP` の値域を超える場合はエラー（`VALUE_OUT_OF_RANGE`）とする。
+* `date_trunc` と `date_part` はバイナリに同梱したタイムゾーン規則を使う（[組み込みのデータ](operations.ja.md#組み込みのデータ)）。夏時間の切り替えで `00:00:00` が存在しない日は、その日の最初に存在する瞬間を返す（[`TIMESTAMP`](types.ja.md#timestamp) の `DATE` 変換と同じ規則）。
+
 ### `JSON`
 
 `json_value`、`json_query`、`json_exists`、`json_object`、`json_array` は、SQL:2016 の関数の名前を使う。引数の書き方と意味は、この節が定める。`json_contains`、`json_set`、`json_remove` は、標準にない関数である。パスには、SQL/JSON path の一部を使う（[パス](#パス)）。
@@ -404,6 +418,17 @@ INSERT INTO invoice_lines (invoice_id, item) VALUES (last_insert_value(invoices.
 | `min(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
 | `max(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |
 <!-- defgen end: defs/functions.txtpb#aggregate -->
+
+#### 時系列・分布集計向けの追加集計関数
+
+レスポンス時間や処理時間の p50・p95・p99 を管理画面やレポートで算出するため、次の集計関数を提供する（実装する Milestone で `defs/functions.txtpb` へ移す）。
+
+| 関数 | 引数型 | 戻り値型 | 対象が 0 行のとき | 規則 |
+| --- | --- | --- | --- | --- |
+| `percentile(x, p)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64`, `FLOAT64` リテラル | `FLOAT64` | `NULL` | `NULL` を無視し、厳密・決定論的な線形補間（SQL 標準 `percentile_cont` と同じ定義）で分位点 `p`（`0.0 <= p <= 1.0`）を返す |
+
+* `p` には `0.0` 以上 `1.0` 以下の定数リテラルだけを書ける。範囲外は `VALUE_OUT_OF_RANGE`、リテラル以外は `TYPE_MISMATCH` とする。
+* `percentile` が保持する値は、1 つの文の作業メモリの上限（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）に数える。近似アルゴリズムは使わず、同じ入力から常に同じ値を返す。
 
 ## テーブル値関数
 

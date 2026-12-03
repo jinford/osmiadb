@@ -213,6 +213,54 @@ CREATE TABLE users (
 * 一括トランザクションをサーバーがやり直した場合は、やり直すたびに採番し直す。前の試行の番号は、欠番になる。
 * 同じトランザクションの中で直前に挿入した値を取得するには、[`last_insert_value()`](expressions.ja.md#直前の挿入値の取得)を使う。
 
+## Append-Only テーブル
+
+Append-Only テーブルは、売上明細、課金イベント、監査ログ、配信履歴、Wide Events のような「過去に起きた確定事実」を型付きのまま追記専用で保存し、時間範囲の絞り込みと集計を高速に行うためのテーブルである。物理構造は [列指向ストレージ](columnar-storage.ja.md) に置く。
+
+```sql
+CREATE APPEND ONLY TABLE [IF NOT EXISTS] <テーブル> (
+  { <列の定義> | TIME INDEX (<列>) | <CHECK 制約> }, ...
+)
+[TENANT BY <列>]
+[TTL <timestamp式>];
+```
+
+```sql
+CREATE APPEND ONLY TABLE order_facts (
+  tenant_id   STRING,
+  occurred_at TIMESTAMP DEFAULT NOW(),
+  order_id    UUID,
+  plan        STRING,
+  category    STRING,
+  amount      DECIMAL(12, 2),
+  latency_ms  INT64,
+  TIME INDEX (occurred_at),
+  CHECK (amount >= 0)
+)
+TENANT BY tenant_id
+TTL occurred_at + INTERVAL '180 days';
+```
+
+### 宣言と制約の規則
+
+* `CREATE APPEND ONLY TABLE` は、**`TIME INDEX (<列>)` をちょうど 1 つ必須**とする。
+  * `TIME INDEX` に指定できる列は `TIMESTAMP`（`Nullable` でないもの）の 1 列に限る。生成列は指定できない。
+  * `TIME INDEX` は時間パーティションの分割軸、シャード内の物理ソート順（`(tenant_id, time_index)`）、および時間範囲プルーニングの基準となる。
+* `PRIMARY KEY`、`UNIQUE` 制約、`AUTO_INCREMENT`、セカンダリ索引（`CREATE INDEX`）は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。
+* `TENANT BY <列>`、`DEFAULT <式>`、`CHECK (<条件>)`、`AS (<式>) STORED` は通常テーブルと同じ規則で宣言できる。
+* **`TTL <timestamp式>`** は省略できる（省略時は自動削除しない）。
+  * 指定できる形は `<time_index列> + <正の INTERVAL 定数>` とし、期間の下限は [設定値の範囲](limits.ja.md#設定値の範囲) に従う（最小 `1 hour`）。
+  * 期限を過ぎた時間パーティションは、バックグラウンドでファイル単位に自動削除する（[列指向ストレージ](columnar-storage.ja.md#ttl-削除と範囲の削除)）。
+* `APPEND ONLY` の有無、`TENANT BY`、および `TIME INDEX` は作成後に変更できない（[主キーと `TENANT BY`](schema-changes.ja.md#主キーと-tenant-by)）。`TTL` は `ALTER TABLE ... SET TTL` / `DROP TTL` でオンライン変更できる。
+* Append-Only テーブルの 1 行の大きさの上限は **1 MiB** とする（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。添付ファイルのような大きな値は通常テーブルに保存し、その参照 ID を入れる。
+
+### 操作の規則
+
+* **`INSERT`（`VALUES`、`INSERT ... SELECT`、`RETURNING`）：** 通常テーブルの更新や `EMIT` と同じトランザクションで原子的に確定できる（同一シャード内）。
+* **`UPDATE`、`DELETE`、`INSERT ... ON CONFLICT`、`IN BACKGROUND` DML：** 禁止する（`INVALID_REQUEST`）。
+* **`TRUNCATE TABLE [FOR TENANT ...]` および `PURGE TENANT`：** 通常テーブルと同じく使える。コミット時点で読み取りから即座に見えなくなり、物理ファイルは上限時間内にディスクから消去する（[消したデータが残る時間](operations.ja.md#消したデータが残る時間)）。
+* **競合判定（OCC）：** `INSERT` だけは読んだ範囲を持たず、他の並行 `INSERT` と競合しない。トランザクション内の `SELECT` は読んだ `(tenant_id, time_index の範囲)` を記録し、同じ範囲への並行 `INSERT` と競合する（[競合の条件](transactions.ja.md#競合の条件)）。
+
 ## テーブルのデータを消す
 
 `TRUNCATE TABLE` と `PURGE TENANT` は、[`TRUNCATE` と `PURGE`](tenants.ja.md#truncate-と-purge)にある。テーブル自体の削除は、[削除](schema-changes.ja.md#削除)にある。

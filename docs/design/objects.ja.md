@@ -1,6 +1,6 @@
 # オブジェクトと名前空間
 
-OsmiaDB では、名前空間の中に Table、Stream、Consumer を配置する。Table は可変ステートを、Stream は不変イベントログを保持し、Consumer は Stream からイベントを受け取る。
+OsmiaDB では、名前空間の中に Table（通常テーブルおよび Append-Only テーブル）、Stream、Consumer を配置する。通常テーブルは「現在の状態（State）」を、Append-Only テーブルは「過去に起きた事実（Fact）」を、Stream は「非同期に処理する動作・通知（Action）」を保持し、Consumer は Stream からイベントを受け取る。
 
 ## インスタンスと名前空間
 
@@ -29,19 +29,20 @@ CREATE STREAM billing.domain_events ( ... );
 
 ## Table と Stream
 
-Table（可変ステート）と Stream（不変イベントログ）は、それぞれ次の役割を持つ。
+Table（通常テーブル・Append-Only テーブル）と Stream は、データの性質に応じて次の 3 つの役割を分担する。
 
-| 観点 | Table（可変ステート） | Stream（不変イベントログ） |
-| --- | --- | --- |
-| **役割** | 業務の現在状態（正規化スキーマ） | 状態遷移に伴う事実通知・非同期ジョブ |
-| **定義** | `CREATE TABLE` | `CREATE STREAM` / `CREATE CONSUMER` |
-| **書き込み** | `INSERT` / `UPDATE` / `DELETE` | `EMIT INTO <stream>`（存在しない Stream は `OBJECT_NOT_FOUND`）、`CANCEL` |
-| **読み出し** | `SELECT`（`WHERE` 句 / 索引） | 配信は Consumer。調査や `JOIN` には `SELECT ... FROM <stream>` |
-| **スキーマ方針** | 厳格な型付き列・制約 | ペイロードは不透明なバイト列（スキーマ検証はアプリ責務） |
-| **テナント隔離** | `TENANT BY <列>` で宣言する | 各イベントが属性としてテナント ID を持つ |
-| **仕様** | [テーブル](tables.ja.md) | [Stream](streams.ja.md)、[Consumer](consumers.ja.md) |
+| 観点 | 通常テーブル（状態 / State） | Append-Only テーブル（事実 / Fact） | Stream（動作・通知 / Action） |
+| --- | --- | --- | --- |
+| **役割** | 業務の現在状態（正規化スキーマ） | 過去に起きた確定事実・履歴・Wide Events の長期保存と集計 | 状態遷移に伴う非同期ジョブ・外部連携・通知 |
+| **定義** | `CREATE TABLE`（`PRIMARY KEY` 必須） | `CREATE APPEND ONLY TABLE`（`TIME INDEX` 必須） | `CREATE STREAM` / `CREATE CONSUMER` |
+| **書き込み** | `INSERT` / `UPDATE` / `DELETE` | `INSERT` のみ（`UPDATE` / `DELETE` 不可） | `EMIT INTO <stream>`（存在しない Stream は `OBJECT_NOT_FOUND`）、`CANCEL` |
+| **読み出し** | `SELECT`（`WHERE` 句 / 索引） | `SELECT`（時間範囲・列指向 `GROUP BY` 集計） | 配信は Consumer。調査や `JOIN` には `SELECT ... FROM <stream>` |
+| **スキーマ方針** | 厳格な型付き列・制約 | 厳格な型付き列・`CHECK` 制約（列指向圧縮） | ペイロードは不透明なバイト列（スキーマ検証はアプリ責務） |
+| **寿命・回収** | 業務が続く限り | 中長期（`TTL` で時間パーティション単位の自動削除） | 処理完了または短い期間で回収 |
+| **テナント隔離** | `TENANT BY <列>` で宣言する | `TENANT BY <列>` で宣言する | 各イベントが属性としてテナント ID を持つ |
+| **仕様** | [テーブル](tables.ja.md) | [Append-Only テーブル](tables.ja.md#append-only-テーブル)、[列指向ストレージ](columnar-storage.ja.md) | [Stream](streams.ja.md)、[Consumer](consumers.ja.md) |
 
-イベントは、業務の意図として、状態を更新するトランザクションの中で明示的に `EMIT` する。Table への書き込みを自動でイベントに変換する仕組み（CDC やトリガー）は持たない。DB が自分でイベントを出すのは、cron による合図だけである（[cron による合図](streams.ja.md#cron-による合図)）。
+同一テナントの通常テーブル・Append-Only テーブル・Stream はすべて同じ Data Shard に配置され、1 つのトランザクションで原子的に更新・追記・`EMIT` できる（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。イベントは、業務の意図として、状態を更新するトランザクションの中で明示的に `EMIT` する。Table への書き込みを自動でイベントに変換する仕組み（CDC やトリガー）は持たない。DB が自分でイベントを出すのは、cron による合図だけである（[cron による合図](streams.ja.md#cron-による合図)）。
 
 ## Stream と Consumer
 

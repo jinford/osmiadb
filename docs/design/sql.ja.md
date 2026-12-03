@@ -55,7 +55,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 * クエリ：`SELECT` は、テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビューを読む。仕様の正本は、[SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md)である。
 * テーブル DML：`INSERT` は、`ON CONFLICT` を含む。`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む。`TRUNCATE TABLE` は、`FOR TENANT` を含む。仕様の正本は、[`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
 * Stream / Consumer 操作（DML）：`TRUNCATE STREAM` は、`FOR TENANT` を含む。仕様の正本は、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
-* DDL：`CREATE / ALTER / DROP TABLE` は、`TENANT BY` と `IN BACKGROUND` を含む。`CREATE / ALTER / DROP INDEX` は、`IN BACKGROUND` を含む。DML と同じトランザクションに書ける。仕様の正本は、[オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md)である。
+* DDL：`CREATE / ALTER / DROP TABLE` は、`CREATE APPEND ONLY TABLE`、`TENANT BY`、`TIME INDEX`、`TTL`、`IN BACKGROUND` を含む（`CREATE APPEND ONLY TABLE` は実装する Milestone で `defs/statements.txtpb` に加える）。`CREATE / ALTER / DROP INDEX` は、`IN BACKGROUND` を含む。DDL と認証・権限の文は Meta Raft 専用のトランザクションとして実行し、データ DML とは同じトランザクションに混ぜられない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。仕様の正本は、[オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md)である。
 * 認証・権限：仕様の正本は、[認証と権限](security.ja.md)である。
 * 運用制御：仕様の正本は、[状態と操作](jobs.ja.md#状態と操作)、[一時停止](consumers.ja.md#一時停止)、[`system.queries` と `KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)である。
 * トランザクション制御：`BEGIN` は、`FOR TENANT` を含む。`osmia sql` が解釈する。サーバーに送る文には書けない。仕様の正本は、[テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md)である。
@@ -84,13 +84,14 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 
 ## SQL のスコープ
 
-SQL の構文は、OLTP の実務に必要な範囲へ明確に絞る。
+SQL の構文は、OLTP とアプリ内蔵の時系列集計（管理画面・顧客向けレポート・監査ログ）の実務に必要な範囲へ明確に絞る。
 
-日常的に書く SQL は素直に書けるようにし、分析的な処理は、自身の Stream から専用の Read モデルへ非同期に投影する設計を推奨する。実装を複雑にするものや、実行時間が読めないものは持たない。
+日常的に書く SQL と Append-Only テーブル上の時系列集計は素直に書けるようにし、ペタバイト級の全社 BI のような大規模 OLAP は外部の分析基盤へ委ねる。実装を複雑にするものや、実行時間が読めないものは持たない。
 
 | 機能 | 扱い |
 | --- | --- |
 | 厳格な型定義、主キー、複合セカンダリ索引、ユニーク制約、`CHECK` 制約、生成列（`STORED`）、`Array(T)` の列への multi-valued index、自動採番 | 採用（[テーブル](tables.ja.md)） |
+| Append-Only テーブル（`CREATE APPEND ONLY TABLE`、`TIME INDEX`、`TTL`）と時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`） | 採用（[Append-Only テーブル](tables.ja.md#append-only-テーブル)、[式と関数](expressions.ja.md)） |
 | 演算子、条件式、組み込み関数、集計関数、ID 生成関数、`last_insert_value()` | 採用（[式と関数](expressions.ja.md)） |
 | `SELECT` の基本（`WHERE`、`ORDER BY`、`LIMIT` / `OFFSET`、`DISTINCT`、`GROUP BY` / `HAVING`） | 採用 |
 | `JOIN` | `INNER`、`LEFT`、`CROSS` を採用。`RIGHT` と `FULL` は持たない |
@@ -188,6 +189,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 <!-- defgen end: defs/systemviews.txtpb#explain -->
 
 * テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。
+* Append-Only テーブルでは、`key_type` を `'TIME INDEX'`、`key_name` を `NULL` とし、`range_columns` には時間範囲のプルーニングに使う `TIME INDEX` 列を含める（実装する Milestone で `defs/systemviews.txtpb#explain` の説明に反映する）。
 * Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。
 * トランザクションのテナント ID による絞り込みは、`range_columns` に含めない。その絞り込みは、常に働く（[競合の条件](transactions.ja.md#競合の条件)）。
 * `path` は、同じテーブルを 2 回読む文で、どの行がどの読み取りかを示す。

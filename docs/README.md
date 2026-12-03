@@ -36,7 +36,7 @@ The specification is what a user or an operator can depend on. It exists because
 | Document | Contents |
 | --- | --- |
 | [Objects and namespaces](design/objects.ja.md) | Instances, namespaces and tenants, Table, Stream, and Consumer, and name uniqueness |
-| [Tables](design/tables.ja.md) | `CREATE TABLE`, primary keys, constraints, links between tables (`REF`), indexes, generated columns, and auto-increment |
+| [Tables](design/tables.ja.md) | `CREATE TABLE`, primary keys, constraints, links between tables (`REF`), indexes, generated columns, auto-increment, and Append-Only tables (`TIME INDEX`, `TTL`) |
 | [Streams](design/streams.ja.md) | `CREATE STREAM`, event structure, `EMIT`, scheduled events, `CANCEL`, cron ticks, and reading streams |
 | [Consumers](design/consumers.ja.md) | `CREATE CONSUMER`, filters, event states and `receipt`, delivery and ordering, `ACK` / `NAK` / `TERM`, the DLQ, `REDRIVE` and deletion, `SEEK`, and pausing |
 | [Types](design/types.ja.md) | The type system, `NULL`, literals, `CAST`, and rules for each type |
@@ -53,11 +53,12 @@ The specification is what a user or an operator can depend on. It exists because
 | [Operations](design/operations.ja.md) | Startup and configuration, endpoints, metrics, logging, disks, backups, how long deleted data stays, upgrades, and testing |
 | [CLI](design/cli.ja.md) | Subcommands, shared options and environment variables, `osmia sql`, and safety rules |
 | [System views](design/system-views.ja.md) | Read-only views in the `system` namespace, `KILL QUERY`, and statement statistics |
-| [High availability](design/high-availability.ja.md) | Fault tolerance, Raft cluster setup, client routing, leader changes, read consistency, membership changes, and recovery |
+| [High availability](design/high-availability.ja.md) | Tenant-Sharded Multi-Raft, shards and tenant placement, fault tolerance, client routing, follower reads, shard move and split, and recovery |
 | [Limits and naming rules](design/limits.ja.md) | Size and time limits, error codes, ranges of setting values, type limits, and the characters allowed in names |
 | [Errors and logs](design/errors-and-logs.ja.md) | Channels for each kind of information, kinds of failure, when the process stops and how to recover, rules for errors, log lines and the list of events, audit lines, and what errors and logs must not contain |
 | [Internal architecture](design/architecture.ja.md) | Responsibilities and their boundaries, storage, the delivery scheduler, snapshots, and invariants |
 | [Storage engine](design/storage-engine.ja.md) | The files of the KV Store, the state after a crash, steps, range deletion, large values, failures, limits, and metrics |
+| [Columnar storage](design/columnar-storage.ja.md) | The `.cpart` files of the Columnar Store, partitions, compression and ZoneMaps, snapshots, merges, TTL, failures, limits, and metrics |
 
 ## Plans
 

@@ -494,3 +494,48 @@ DB が発行したトークンごとに 1 行を返す（[DB が発行するト�
 * 組み込みのロールが持つ権限は、このビューに現れない。内容は[組み込みのロール](security.ja.md#組み込みのロール)にある。
 * ロールに含めた別のロール（`GRANT <ロール> TO <ロール>`）は、このビューに現れない。[`system.roles`](#systemroles) に現れる。
 * ロールが実際に使える権限は、そのロールの行と、`system.roles` の `inherited_roles` にあるロールの行を、合わせたものである。
+
+## マルチシャード・列指向向けの追加ビュー
+
+Tenant-Sharded Multi-Raft と Append-Only テーブルの実装 Milestone で、`defs/systemviews.txtpb` に次のビューおよび列を追加する。
+
+### `system.tables` への追加列
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `table_kind` | `STRING` | `'STANDARD'`（通常テーブル）または `'APPEND_ONLY'`（Append-Only テーブル） |
+| `time_index_column` | `Nullable(STRING)` | Append-Only テーブルの `TIME INDEX` 列。通常テーブルでは `NULL` |
+| `ttl_interval` | `Nullable(INTERVAL)` | Append-Only テーブルに設定された `TTL` の期間。無期限または通常テーブルでは `NULL` |
+
+### `system.shards`
+
+クラスタ内の各シャード（Meta、Shard 0、および各 Data Shard）の配置ごとに 1 行を返す（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `shard_id` | `STRING` | シャードの識別子（`'meta'`、`'shard_0'`、`'shard_1'` など） |
+| `epoch` | `UINT64` | 現在の `ShardMap` の `epoch` |
+| `bucket_start` | `Nullable(UINT64)` | 担当する仮想バケット区間の開始（含む）。Meta・Shard 0・専用ピン留めシャードでは `NULL` |
+| `bucket_end` | `Nullable(UINT64)` | 担当する仮想バケット区間の終了（含まない）。同上 |
+| `pinned_tenant` | `Nullable(STRING)` | 専用ピン留めされたテナント ID。それ以外は `NULL` |
+| `leader_node_id` | `Nullable(STRING)` | 現在のリーダーのノード ID。リーダー不在時は `NULL` |
+| `replicas` | `Array(STRING)` | レプリカを持つノード ID の一覧 |
+| `learners` | `Array(STRING)` | Read-only Learner のノード ID の一覧 |
+| `splitting` | `BOOL` | シャード分割が進行中かどうか |
+
+### `system.columnar_parts`
+
+Columnar Store が保持する有効な `.cpart` ファイルごとに 1 行を返す（[列指向ストレージ](columnar-storage.ja.md)）。
+
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `shard_id` | `STRING` | シャードの識別子 |
+| `schema_name` | `STRING` | 名前空間 |
+| `table_name` | `STRING` | Append-Only テーブルの名前 |
+| `partition_date` | `DATE` | UTC の時間パーティション日 |
+| `part_name` | `STRING` | `.cpart` ファイル名（SHA-256） |
+| `row_count` | `UINT64` | パートに含まれる行数 |
+| `size_bytes` | `UINT64` | パートのファイルサイズ（バイト） |
+| `min_time` | `TIMESTAMP` | パート内の最小 `TIME INDEX` 値 |
+| `max_time` | `TIMESTAMP` | パート内の最大 `TIME INDEX` 値 |
+| `has_deleted_data` | `BOOL` | `PURGE TENANT` や `DROP COLUMN` により書き直し待ちのデータを含むかどうか |
