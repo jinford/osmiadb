@@ -58,9 +58,12 @@ type Log interface {
 	// lost what a checkpoint made durable.
 	//
 	// Run returns when ctx ends, with the error of ctx, when sm fails, with
-	// the error of sm, or when the Journal closes, with ErrClosed. Run does
-	// not hold a lock of the Journal while it calls sm, so sm can call the
-	// methods of the Journal. Only one Run runs at a time.
+	// the error of sm, or when the Journal closes, with ErrClosed. When the
+	// Journal can commit no more entries because a write failed, Run passes
+	// the entries that were committed, and then returns an error with
+	// ErrWriteFailed in the chain. Run does not hold a lock of the Journal
+	// while it calls sm, so sm can call the methods of the Journal. Only one
+	// Run runs at a time.
 	Run(ctx context.Context, sm StateMachine) error
 
 	// Checkpointed tells the Journal that the state is durable up to lsn:

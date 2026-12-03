@@ -13,8 +13,9 @@ import (
 // calls a stop function when that Journal could not make a write durable, or
 // could not read committed data correctly: the failures of halt.Fatal. Run
 // also calls it when it ends for another reason than the end of its context
-// or Close: then the State Machine refused a committed entry, or the Journal
-// has a defect.
+// or Close: then a write of the Journal failed, the State Machine refused a
+// committed entry, or the Journal has a defect. So the owner stops after a
+// failed write also when no caller waits for the commit of its entry.
 //
 // With Stop of a halt.Halter as the stop function, the call that stops the
 // process does not return while the process ends. So no caller sees the
