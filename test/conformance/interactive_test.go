@@ -304,7 +304,7 @@ func TestAConflictAbortsAnInteractiveTransactionWithTxConflict(t *testing.T) {
 // fail with UNIMPLEMENTED.
 func TestTheMessagesOfAStreamOfTransactionComeInOrder(t *testing.T) {
 	parallel(t)
-	runScenario(t, interactive([]configuration{configInMemory}, func(t *testing.T, c combination) {
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
 		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
@@ -459,7 +459,7 @@ const streamDeadline = 2 * time.Second
 // stream, and its own context has none, so only the server ends the stream.
 func TestAnInteractiveTransactionAbortsAtTheDeadlineOfItsStream(t *testing.T) {
 	parallel(t)
-	runScenario(t, interactive([]configuration{configInMemory}, func(t *testing.T, c combination) {
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
 		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
@@ -533,7 +533,7 @@ func TestAnIdleInteractiveTransactionGetsSnapshotExpiredPastTheLimit(t *testing.
 // ends, a new one begins.
 func TestInteractiveTransactionsCountInTheLimitOfTransactionsInProgress(t *testing.T) {
 	parallel(t)
-	runScenario(t, interactive([]configuration{configInMemory}, func(t *testing.T, c combination) {
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
 		cl.batch(t, sqlStep("CREATE TABLE t (id INT64, PRIMARY KEY (id))"))
@@ -605,7 +605,7 @@ func TestStopWaitLetsAnInteractiveTransactionInProgressCommit(t *testing.T) {
 // SIZE_LIMIT_EXCEEDED and limit=response, and aborts the transaction.
 func TestTheSizeLimitHoldsForEachResponseOfTheStream(t *testing.T) {
 	parallel(t)
-	runScenario(t, interactive([]configuration{configInMemory}, func(t *testing.T, c combination) {
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		largeMessages.Lock()
 		defer largeMessages.Unlock()
 		s := startIn(t, c.configuration)
