@@ -72,7 +72,7 @@ func TestGeneratesAKernelForEachSignature(t *testing.T) {
 func TestRejectsABrokenListOfFunctions(t *testing.T) {
 	t.Parallel()
 	// A function before the first one of the list, with no form.
-	const formless = "\nfunctions {\n  name: \"nothing\"\n  kind: FUNCTION_KIND_SCALAR\n  group: FUNCTION_GROUP_STRING\n}\nfunctions {\n  name: \"lower\""
+	const formless = "\nfunctions {\n  name: \"nothing\"\n  kind: FUNCTION_KIND_SCALAR\n  group: FUNCTION_GROUP_STRING\n  dependence: DEPENDENCE_ARGUMENTS\n}\nfunctions {\n  name: \"lower\""
 	wantRefusals(t, []refusal{
 		{
 			name: "a name in upper case",
@@ -88,6 +88,11 @@ func TestRejectsABrokenListOfFunctions(t *testing.T) {
 			name: "a function with no kind",
 			edit: edit(functionsPath, "  kind: FUNCTION_KIND_SCALAR\n", ""),
 			want: "defs/functions.txtpb: function 1: lower has no kind",
+		},
+		{
+			name: "a function with no dependence",
+			edit: edit(functionsPath, "  dependence: DEPENDENCE_ARGUMENTS\n", ""),
+			want: "defs/functions.txtpb: function 1: lower has no dependence",
 		},
 		{
 			name: "a scalar function with no group",

@@ -78,7 +78,7 @@ func (b *binder) compileCall(e *syntax.Call, sc *scope) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if f.Volatile() {
+	if f.Dependence() == functions.DependenceCall {
 		x.Volatile = true
 		b.volatile++
 	}

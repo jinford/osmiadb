@@ -146,10 +146,10 @@ func checkChangedEngine(c engineChange, stop Stop, h []Event, life int) ([]Viola
 	return vs, nil
 }
 
-// callsChangingFunction reports whether the statement sql calls NOW(), whose
-// value is the time of its transaction, or a volatile function, whose value
-// can change at each call: the rows of such a statement change from one
-// read to the next.
+// callsChangingFunction reports whether the statement sql calls a function
+// whose value depends on more than its arguments, such as NOW(), whose value
+// is the time of its transaction, or uuidv7(), whose value changes at each
+// call: the rows of such a statement change from one read to the next.
 func callsChangingFunction(sql string) (bool, error) {
 	p, perr := syntax.Parse(sql)
 	if perr != nil {
@@ -166,7 +166,7 @@ func callsChangingFunction(sql string) (bool, error) {
 		if (k == reflect.Pointer || k == reflect.Interface) && !v.IsNil() {
 			if c, ok := v.Interface().(*syntax.Call); ok && c.Name != nil {
 				f, ok := functions.Lookup(strings.ToLower(c.Name.Name))
-				if ok && (f == functions.Now || f.Volatile()) {
+				if ok && f.Dependence() != functions.DependenceArguments {
 					found = true
 					return
 				}
