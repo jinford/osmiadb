@@ -185,14 +185,9 @@ func Encode(t Table, values []types.Value) (Row, error) {
 			return Row{}, columnError(err, t, c)
 		}
 	}
-	id, err := rowTenant(def, t.Name, values)
+	id, err := t.writtenTenant(values)
 	if err != nil {
 		return Row{}, err
-	}
-	if _, ok := t.Tenant.Get(); ok && def.HasTenant() && id != t.Tenant {
-		pos, _ := def.ColumnIndex(def.TenantColumn)
-		//msgcheck:allow the message holds the names of a column and a table, which the rule allows
-		return Row{}, dberr.New(reasons.TenantMismatch, fmt.Sprintf("the tenant column %s of a row of the table %s has another tenant ID than the transaction; a transaction with a tenant ID writes only the rows of its tenant", def.Columns[pos].Name, t.Name))
 	}
 	key, value, err := encodeRow(def, id, values)
 	if err != nil {
@@ -208,6 +203,23 @@ func Encode(t Table, values []types.Value) (Row, error) {
 			dberr.Field(reasons.MetadataLimit, "row"))
 	}
 	return Row{Values: values, key: key, value: value}, nil
+}
+
+// writtenTenant returns the tenant ID of the row values that a statement
+// writes to t, as rowTenant does. It fails with TENANT_MISMATCH when the row
+// is of another tenant than the transaction.
+func (t Table) writtenTenant(values []types.Value) (tenant.ID, error) {
+	def := t.Def
+	id, err := rowTenant(def, t.Name, values)
+	if err != nil {
+		return tenant.ID{}, err
+	}
+	if _, ok := t.Tenant.Get(); ok && def.HasTenant() && id != t.Tenant {
+		pos, _ := def.ColumnIndex(def.TenantColumn)
+		//msgcheck:allow the message holds the names of a column and a table, which the rule allows
+		return tenant.ID{}, dberr.New(reasons.TenantMismatch, fmt.Sprintf("the tenant column %s of a row of the table %s has another tenant ID than the transaction; a transaction with a tenant ID writes only the rows of its tenant", def.Columns[pos].Name, t.Name))
+	}
+	return id, nil
 }
 
 // Size returns the size of the row r from Encode as the table stores it: the

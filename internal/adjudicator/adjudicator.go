@@ -103,6 +103,8 @@ type Adjudicator struct {
 	history history
 	// ids gives the object IDs.
 	ids objectIDs
+	// counters holds the counters of the AUTO_INCREMENT columns.
+	counters counters
 	// waits holds the commits that wait for the Journal.
 	waits *waits
 	// beforeStop, when it is not nil, runs in StopWaiting before it ends the
@@ -121,6 +123,7 @@ func Start(c Config) *Adjudicator {
 		appended: c.Floor,
 		history:  history{floor: c.Floor, max: maxHistoryBytes},
 		ids:      objectIDs{highest: c.ObjectIDs},
+		counters: counters{held: map[string]*counter{}, max: maxHeldCounters, floor: c.Floor},
 		waits:    newWaits(),
 	}
 	if a.metrics == nil {
@@ -133,7 +136,7 @@ func Start(c Config) *Adjudicator {
 // checkMark returns an error when the Adjudicator cannot fill the mark m.
 func checkMark(m commitrequest.Mark) error {
 	switch m.Value {
-	case commitrequest.HighestObjectID, commitrequest.LeaderTime:
+	case commitrequest.HighestObjectID, commitrequest.LeaderTime, commitrequest.Counter:
 		return nil
 	}
 	return fmt.Errorf("a mark has the value %d, which has no meaning", m.Value)
@@ -287,10 +290,12 @@ func (a *Adjudicator) decide(ctx context.Context, p prepared) (commitrequest.Ans
 		return commitrequest.Answer{Kind: commitrequest.BuildAgain, Catalog: a.catalog}, nil
 	}
 	now := a.clock.Now()
-	lsn, err := a.append(ctx, now, a.fill(p.req, now))
+	mutations, filled := a.fill(p.req.Mutations, p.req.Marks, now)
+	lsn, err := a.append(ctx, now, mutations)
 	if err != nil {
 		return commitrequest.Answer{}, err
 	}
+	a.counters.appended(lsn, filled, p.req.Mutations)
 	a.history.add(lsn, p.writes)
 	if p.req.ChangesCatalog {
 		a.catalog = lsn
@@ -299,17 +304,20 @@ func (a *Adjudicator) decide(ctx context.Context, p prepared) (commitrequest.Ans
 	return commitrequest.Answer{Kind: commitrequest.Committed, LSN: lsn}, nil
 }
 
-// fill returns the mutations of the entry of req: its mutations, and then
-// the write of each of its marks. now is the leader time of the entry. The
-// caller holds the token of serial, so the values of the marks follow the
-// order of the LSNs.
-func (a *Adjudicator) fill(req commitrequest.Request, now time.Time) []logentry.Mutation {
-	if len(req.Marks) == 0 {
-		return req.Mutations
+// fill returns the mutations of an entry: mutations, and then the write of
+// each mark of marks. now is the leader time of the entry. A mark of a
+// counter that the Adjudicator no longer holds writes nothing. fill also
+// returns the value that each other mark of a counter writes. The caller
+// holds the token of serial, so the values of the marks follow the order of
+// the LSNs.
+func (a *Adjudicator) fill(mutations []logentry.Mutation, marks []commitrequest.Mark, now time.Time) ([]logentry.Mutation, []filled) {
+	if len(marks) == 0 {
+		return mutations, nil
 	}
-	mutations := make([]logentry.Mutation, 0, len(req.Mutations)+len(req.Marks))
-	mutations = append(mutations, req.Mutations...)
-	for _, m := range req.Marks {
+	out := make([]logentry.Mutation, 0, len(mutations)+len(marks))
+	out = append(out, mutations...)
+	var counters []filled
+	for _, m := range marks {
 		var v uint64
 		appendNumber := binary.AppendUvarint
 		switch m.Value {
@@ -319,6 +327,13 @@ func (a *Adjudicator) fill(req commitrequest.Request, now time.Time) []logentry.
 			// The leader time does not go back, and starts after the epoch.
 			v = uint64(now.UnixNano())
 			appendNumber = binary.BigEndian.AppendUint64
+		case commitrequest.Counter:
+			c, high := a.counters.value(m.Key)
+			if c == nil {
+				continue
+			}
+			v = high
+			counters = append(counters, filled{c: c, value: v})
 		}
 		value := make([]byte, 0, len(m.Prefix)+(1+len(m.Plus))*binary.MaxVarintLen64+len(m.Suffix))
 		value = appendNumber(append(value, m.Prefix...), v)
@@ -326,9 +341,9 @@ func (a *Adjudicator) fill(req commitrequest.Request, now time.Time) []logentry.
 			value = appendNumber(value, v+plus)
 		}
 		value = append(value, m.Suffix...)
-		mutations = append(mutations, logentry.TablePut{Key: m.Key, Value: value})
+		out = append(out, logentry.TablePut{Key: m.Key, Value: value})
 	}
-	return mutations
+	return out, counters
 }
 
 // append appends the entry of mutations with the leader time now, and
