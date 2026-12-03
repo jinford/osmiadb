@@ -112,6 +112,37 @@ func Parse(sql string) (parsed *Parsed, err *Error) {
 	return &Parsed{Statement: s, Params: p.params}, nil
 }
 
+// ParseType parses a type as a statement writes it, such as
+// "Array(Nullable(INT64))", with nothing after it. The error is nil or an
+// *Error, whose offset is in text.
+func ParseType(text string) (typ *Type, err *Error) {
+	if len(text) > MaxStatementBytes {
+		return nil, &Error{
+			reason:  reasons.InvalidValue,
+			offset:  -1,
+			message: fmt.Sprintf("the type is %d bytes, which exceeds the limit of %d bytes", len(text), MaxStatementBytes),
+		}
+	}
+	p := &parser{lex: lexer{src: text}}
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*Error)
+			if !ok {
+				panic(r)
+			}
+			typ, err = nil, e
+		}
+	}()
+	if at, ok := invalidUTF8(text); ok {
+		fail(at, "the type has a byte that is not valid UTF-8")
+	}
+	typ = p.typ()
+	if p.peek().kind != tEOF {
+		p.unexpected("the end of the type")
+	}
+	return typ, nil
+}
+
 // invalidUTF8 returns the offset of the first byte of s that is not valid
 // UTF-8, and true. It returns false when s is valid UTF-8.
 func invalidUTF8(s string) (int, bool) {

@@ -2,6 +2,7 @@ package bind
 
 import (
 	"errors"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
@@ -247,6 +249,32 @@ func TestAParameterTakesTheTypeOfTheColumnThatItTakesThePlaceOf(t *testing.T) {
 		_, err := bindIn(t, c.sql, cat, cat, c.params...)
 		if got := reasonOf(err); got != c.want || (err == nil) != (c.want == reasons.Error{}) {
 			t.Errorf("bind %q with %v: %v, want the reason %v", c.sql, c.params, err, c.want)
+		}
+	}
+}
+
+// ParseType reads the name of each type back as the type: the name of a
+// column of a result gives its type, with its time zone and the names of its
+// fields.
+func TestParseTypeReadsTheNameOfEachType(t *testing.T) {
+	r := rand.New(rand.NewPCG(0x7061727365, 1))
+	for range 500 {
+		want := typestest.Type(r, 3)
+		got, err := ParseType(want.String())
+		if err != nil {
+			t.Fatalf("ParseType(%s): %v", want, err)
+		}
+		if !got.Equal(want) || got.String() != want.String() {
+			t.Errorf("ParseType(%s) = %s", want, got)
+		}
+	}
+}
+
+// ParseType refuses a text that is not one type of the DB.
+func TestParseTypeRefusesATextThatIsNotAType(t *testing.T) {
+	for _, text := range []string{"", "VARCHAR", "INT64 INT64", "INT64;", "Array(Nullable(INT64))", "Struct(INT64)", "DECIMAL(39, 1)", "TIMESTAMP('Nowhere/Town')", "STRING\xff", strings.Repeat("Array(", 1000), strings.Repeat(" ", syntax.MaxStatementBytes+1)} {
+		if typ, err := ParseType(text); err == nil {
+			t.Errorf("ParseType(%q) = %s, want an error", text, typ)
 		}
 	}
 }
