@@ -74,8 +74,8 @@ func TestACallOfAVolatileFunctionIsVolatile(t *testing.T) {
 			continue
 		}
 		x := s.(*Select).Items[0]
-		if x.Volatile != c.volatile || x.Constant != c.constant {
-			t.Errorf("%s is Volatile %t and Constant %t, want %t and %t", c.expr, x.Volatile, x.Constant, c.volatile, c.constant)
+		if x.Volatile != c.volatile || x.Deps.None() != c.constant {
+			t.Errorf("%s is Volatile %t and a constant %t, want %t and %t", c.expr, x.Volatile, x.Deps.None(), c.volatile, c.constant)
 		}
 	}
 	for _, sql := range []string{"SELECT test_volatile(*) AS v", "SELECT test_volatile(DISTINCT 1) AS v"} {

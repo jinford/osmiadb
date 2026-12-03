@@ -115,6 +115,60 @@ func TestEachLimitOfARequestAcceptsTheLimitAndRefusesOneByteMore(t *testing.T) {
 	}
 }
 
+// The working memory of a statement counts the rows of its scopes until
+// each is released. A scope counts the rows that it holds itself, the
+// limit is the limit of the statement with all its scopes, and a refused
+// row counts nowhere. After the release of a scope, the statement holds as
+// much as before the scope, so a part that runs many times, each in a scope
+// of its own, holds only the rows of one run.
+func TestAScopeOfAStatementCountsItsRowsUntilItsRelease(t *testing.T) {
+	st := newTransaction(t).Statement()
+	if err := st.Hold(1000); err != nil {
+		t.Fatal(err)
+	}
+	outer := st.Scope()
+	if outer.Transaction() != st.Transaction() {
+		t.Error("the scope has another transaction than its statement")
+	}
+	if err := outer.Hold(200); err != nil {
+		t.Fatal(err)
+	}
+	inner := outer.Scope()
+	if err := inner.Hold(30); err != nil || st.Memory() != 1230 || outer.Memory() != 200 || inner.Memory() != 30 {
+		t.Fatalf("after the holds: %v, the statement %d, the outer scope %d, the inner scope %d; want 1230, 200, and 30", err, st.Memory(), outer.Memory(), inner.Memory())
+	}
+	// The limit is the limit of the statement: the scopes fill it together.
+	if err := inner.Hold(MemoryMax - 1230); err != nil || st.Memory() != MemoryMax {
+		t.Fatalf("a hold of a scope up to the limit = %v with the count %d, want nil and the limit", err, st.Memory())
+	}
+	for _, s := range []*Statement{st, outer, inner} {
+		before := s.Memory()
+		wantLimit(t, "a hold of one byte at the limit", s.Hold(1), reasons.SizeLimitExceeded, "statement_memory")
+		if s.Memory() != before || st.Memory() != MemoryMax {
+			t.Errorf("the counts after the refused byte are %d and %d, want %d and the limit", s.Memory(), st.Memory(), before)
+		}
+	}
+	inner.Release()
+	if st.Memory() != 1200 || inner.Memory() != 0 || outer.Memory() != 200 {
+		t.Errorf("after the release of the inner scope: the statement %d, the inner scope %d, the outer scope %d; want 1200, 0, and 200", st.Memory(), inner.Memory(), outer.Memory())
+	}
+	outer.Release()
+	if st.Memory() != 1000 {
+		t.Errorf("the statement holds %d bytes after the release of its scopes, want 1000", st.Memory())
+	}
+	// A part that runs once for each row holds the rows of one run.
+	for range 100 {
+		run := st.Scope()
+		if err := run.Hold(MemoryMax - 1000); err != nil {
+			t.Fatalf("a run that fills the working memory: %v", err)
+		}
+		run.Release()
+	}
+	if st.Memory() != 1000 {
+		t.Errorf("the statement holds %d bytes after the runs, want 1000", st.Memory())
+	}
+}
+
 // A transaction keeps its first failure. After a refused write, it refuses
 // every growth of its writes and of its record of the reads with that
 // failure, also a growth within the limits. It still counts the writes that

@@ -278,31 +278,69 @@ func (t *Transaction) Statement() *Statement { return &Statement{tx: t} }
 
 // Statement is the account of one statement: its working memory. The
 // statement holds its rows until it ends, and its account ends with it.
+//
+// A part of a statement that runs several times, such as a subquery that
+// runs once for each row, holds the rows of one run only until that run
+// ends. Each run takes its own account from Scope, counts its rows in it,
+// and releases it at its end. The working memory of the statement counts
+// the rows of the scopes that are not released, so its limit is the limit
+// of what the statement holds at one time.
 type Statement struct {
 	tx *Transaction
-	// memory is the count of the working memory.
+	// whole is the account of the statement, when s is the account of a
+	// scope of it. It is nil for the account of the statement.
+	whole *Statement
+	// memory is the count of the working memory: of the statement with its
+	// scopes, or of the rows that a scope holds itself.
 	memory int64
 }
 
 // Transaction returns the account of the transaction of s.
 func (s *Statement) Transaction() *Transaction { return s.tx }
 
-// Memory returns the count of the working memory of s.
+// Memory returns the count of the working memory of s. For the account of
+// a scope, it is the count of the rows that the scope holds itself.
 func (s *Statement) Memory() int64 { return s.memory }
 
-// Hold counts a row of size bytes, which s holds until it ends. The size of
-// a row is the bytes of its key and of its value as the table stores them,
-// which the scan of the rows gives. A row of a table whose columns are all in
-// the primary key has an empty value, and still counts its key. Hold refuses
-// the row with SIZE_LIMIT_EXCEEDED when the working memory would grow over
-// MemoryMax.
+// Scope returns the account of one run of a part of the statement of s.
+// The rows that the run holds count in the working memory of the statement
+// until Release.
+func (s *Statement) Scope() *Statement {
+	whole := s
+	if s.whole != nil {
+		whole = s.whole
+	}
+	return &Statement{tx: s.tx, whole: whole}
+}
+
+// Release ends the scope s: the statement holds the rows of s no more, and
+// its working memory does not count them. A scope inside s is released
+// before s.
+func (s *Statement) Release() {
+	s.whole.memory -= s.memory
+	s.memory = 0
+}
+
+// Hold counts a row of size bytes, which s holds until it ends, or is
+// released. The size of a row is the bytes of its key and of its value as
+// the table stores them, which the scan of the rows gives. A row of a table
+// whose columns are all in the primary key has an empty value, and still
+// counts its key. Hold refuses the row with SIZE_LIMIT_EXCEEDED when the
+// working memory of the statement would grow over MemoryMax.
 func (s *Statement) Hold(size int) error {
-	n := s.memory + int64(size)
+	whole := s
+	if s.whole != nil {
+		whole = s.whole
+	}
+	n := whole.memory + int64(size)
 	if n > MemoryMax {
 		return dberr.New(reasons.SizeLimitExceeded, fmt.Sprintf("the rows that the statement holds reach %d bytes, over the limit of %d bytes of the working memory of a statement", n, MemoryMax),
 			dberr.Field(reasons.MetadataLimit, "statement_memory"))
 	}
-	s.memory = n
+	whole.memory = n
+	if s.whole != nil {
+		s.memory += int64(size)
+	}
 	return nil
 }
 

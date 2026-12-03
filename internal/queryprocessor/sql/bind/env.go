@@ -7,11 +7,13 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// Env is what the expressions of one run of a statement read besides the
-// row: the values of the parameters, the transaction time, the source of
-// the UUIDs, and the account in which they count their work. The executor
+// Env is what the expressions of one run of a query read besides the row:
+// the values of the parameters, the transaction time, the source of the
+// UUIDs, the account in which they count their work, the rows of the query
+// levels that enclose the query, and what runs its subqueries. The executor
 // builds one Env for each run of a statement, and passes it to every
-// evaluation of the run, with the row of each.
+// evaluation of the run, with the row of each. A run of a subquery has its
+// own Env, which differs in Outer and Queries alone.
 //
 // The row and the Env are two arguments of an evaluation: the row changes at
 // each row, and the Env stays for the run. So the executor builds no value
@@ -30,6 +32,35 @@ type Env struct {
 	// Work counts the work of the evaluations in the account of the
 	// statement, which stops them when the statement must end.
 	Work Work
+	// Outer is the frame of the query level that encloses the query of the
+	// run: the row for which the subquery runs. It is nil in a run of the
+	// query of the statement itself.
+	Outer *Frame
+	// Queries runs the subqueries of the statement.
+	Queries QueryRunner
+}
+
+// Frame is the row of a query level, as the queries inside the level read
+// it: the row for which a subquery runs, and the frame of the level that
+// encloses that level.
+type Frame struct {
+	// Row holds the values of the columns of the items of FROM of the
+	// level, as the row of Expr.Eval does.
+	Row []types.Value
+	// Outer is the frame of the level that encloses the level, or nil.
+	Outer *Frame
+}
+
+// QueryRunner runs the subqueries of a statement. The executor is the
+// QueryRunner of the Env that it builds.
+type QueryRunner interface {
+	// Run runs the subquery q for the row row of the query level of the
+	// expression that holds q, in the environment env of that level. It
+	// calls fn with each row of the result of q, which has one value for
+	// each column of q, until fn returns false. The query of q reads row
+	// and the rows of env.Outer as the rows of the levels that enclose it.
+	// Each call runs q again.
+	Run(q *Subquery, row []types.Value, env *Env, fn func(row []types.Value) (bool, error)) error
 }
 
 // IDs gives new UUIDs. Its methods are safe for concurrent use.

@@ -1,6 +1,8 @@
 package txn
 
 import (
+	"encoding/binary"
+
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
@@ -76,11 +78,20 @@ func readObject(key []byte) (keys.Kind, uint64) {
 }
 
 // readSet is the record of the reads of a transaction, in the order of the
-// reads. It keeps each read as its own range, and never merges two. The
-// account of the transaction counts the reads.
+// reads. It keeps each read as its own range, and never merges two. A
+// statement that reads one range several times, as a join does for each row
+// of the tables before a table, records the range once: a range that the
+// statement recorded before adds nothing to the record. The account of the
+// transaction counts the reads.
 type readSet struct {
 	acct  *account.Transaction
 	reads []Read
+	// step is the statement of spans, and spans holds the ranges that the
+	// statement step recorded, each as the key that spanKey gives.
+	step  int
+	spans map[string]struct{}
+	// buf is the buffer of the key of a range.
+	buf []byte
 }
 
 // key records the read of key by the statement step. It fails when the
@@ -94,11 +105,30 @@ func (s *readSet) key(step int, key []byte) error {
 }
 
 // span records the read of the range from lower up to upper by the
-// statement step. It fails as key does.
+// statement step, unless the statement recorded the same range before. It
+// fails as key does.
 func (s *readSet) span(step int, lower, upper []byte) error {
+	if s.spans == nil || s.step != step {
+		s.step, s.spans = step, map[string]struct{}{}
+	}
+	s.buf = spanKey(s.buf[:0], lower, upper)
+	if _, ok := s.spans[string(s.buf)]; ok {
+		return nil
+	}
 	if err := s.acct.ReadRange(lower, upper); err != nil {
 		return err
 	}
+	s.spans[string(s.buf)] = struct{}{}
 	s.reads = append(s.reads, spanRead(step, lower, upper))
 	return nil
+}
+
+// spanKey appends to dst a key that only the range from lower up to upper
+// has in the record, and returns it: the length of lower, lower, and upper.
+// A range with no upper end has no byte of upper, as its read in the record
+// has none.
+func spanKey(dst, lower, upper []byte) []byte {
+	dst = binary.AppendUvarint(dst, uint64(len(lower)))
+	dst = append(dst, lower...)
+	return append(dst, upper...)
 }

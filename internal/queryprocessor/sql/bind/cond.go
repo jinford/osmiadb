@@ -322,11 +322,11 @@ func (b *binder) compileBetween(e *syntax.Between, sc *scope) (*Expr, error) {
 // compileIn checks X [NOT] IN (...) with a list of values. The values
 // compare with X as the operands of =. IN is TRUE when X = a value is TRUE,
 // else UNKNOWN when X = a value is UNKNOWN, and FALSE otherwise. NOT IN is
-// its negation. It evaluates X once, and each value of the list. A subquery
-// fails with UNIMPLEMENTED: this server does not run it.
+// its negation. It evaluates X once, and each value of the list. The check
+// of IN with a subquery is compileInQuery.
 func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 	if e.Query != nil {
-		return nil, notBuilt("this server does not run subqueries")
+		return b.compileInQuery(e, sc)
 	}
 	es := append([]syntax.Expr{e.X}, e.List...)
 	xs, err := b.compileAlike(es, sc)

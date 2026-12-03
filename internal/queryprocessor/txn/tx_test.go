@@ -443,3 +443,67 @@ func TestARecordOverTheWriteLimitFails(t *testing.T) {
 		t.Fatalf("Record over the limit = %v, want TX_TOO_LARGE", err)
 	}
 }
+
+// A statement that reads one range several times records the range once,
+// and the account counts it once: a join reads the range of a table again
+// for each row of the tables before it. A range with another end is a read
+// of its own, also when the bytes of its two ends together are the same,
+// and when it has no upper end: the record keeps an empty upper end as
+// none. The read of the same range by another statement, and each read of
+// one key, are reads of their own. A read that the record has adds nothing
+// to the memory of the transaction.
+func TestAStatementRecordsARangeThatItReadsAgainOnce(t *testing.T) {
+	tx := New(newSnapshot(1, "b", "1"), &counter{}, request(t))
+	scan := func(lower string, upper []byte) {
+		t.Helper()
+		if err := tx.Scan([]byte(lower), upper, func(_, _ []byte) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx.Statement(0)
+	for range 3 {
+		scan("a", []byte("c"))
+	}
+	if got := tx.Reads(); len(got) != 1 || tx.acct.ReadRecord() != 2 {
+		t.Fatalf("three reads of one range are %d reads of %d bytes, want one read of 2 bytes", len(got), tx.acct.ReadRecord())
+	}
+	scan("ab", []byte("c"))
+	scan("a", []byte("bc"))
+	scan("a", nil)
+	scan("a", []byte{})
+	for range 2 {
+		scan("ab", []byte("c"))
+		scan("a", nil)
+		if _, _, err := tx.Get([]byte("a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx.Statement(1)
+	scan("a", []byte("c"))
+	scan("a", []byte("c"))
+	var got []string
+	for _, r := range tx.Reads() {
+		upper := fmt.Sprintf("%q", r.Upper)
+		if r.Upper == nil {
+			upper = "nil"
+		}
+		got = append(got, fmt.Sprintf("%d %q %s", r.Step, r.Lower, upper))
+	}
+	want := []string{
+		`0 "a" "c"`, `0 "ab" "c"`, `0 "a" "bc"`, `0 "a" nil`,
+		`0 "a" "a\x00"`, `0 "a" "a\x00"`,
+		`1 "a" "c"`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the record of the reads is %q, want %q", got, want)
+	}
+	recount(t, "the reads", tx)
+	lower, upper := []byte("a"), []byte("c")
+	if n := testing.AllocsPerRun(100, func() {
+		if err := tx.reads.span(1, lower, upper); err != nil {
+			t.Fatal(err)
+		}
+	}); n != 0 {
+		t.Errorf("a read of a range that the record has allocates %v times, want 0", n)
+	}
+}

@@ -1,0 +1,166 @@
+package exec
+
+import (
+	"fmt"
+	"reflect"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// The executor runs each kind of node of a plan with one function, which
+// the file of the node registers at init, with register. A node pushes its
+// rows: its function calls the receiver with each row, and the receiver
+// says whether it takes more. So a node above stops the nodes under it
+// after the rows that it needs.
+//
+// A row that a node passes never changes after the call, so the receiver
+// can keep it. A node that keeps rows counts them in the account of the
+// run, and each loop of a node that runs once for each row passes its turn
+// through the account.
+
+// emit receives a row of a node. size is the size of the row for the
+// working memory of the statement: the bytes of the rows of the tables that
+// the row comes from, as the tables store them. emit returns false when its
+// receiver takes no more row, and the node then stops, without an error.
+type emit func(row []types.Value, size int) (bool, error)
+
+// runner runs a node of one type: it calls out with each row of the node n,
+// until out returns false. env is the Env of the run of the query of n.
+// left is the row of the items of FROM before n, when n is an item of a
+// join, and nil otherwise: the expressions that a node evaluates when it
+// starts, such as the ends of the range of a scan, read it. left does not
+// change while the node runs, and the node does not keep it after that.
+type runner[N plan.Node] func(r *run, n N, env *bind.Env, left []types.Value, out emit) error
+
+// runners holds the function that runs the nodes of each type.
+var runners = map[reflect.Type]runner[plan.Node]{}
+
+// register makes f the function that runs the nodes of the type N. It
+// panics when the type has a function: such a mistake stops each program
+// and each test of the package at its start.
+func register[N plan.Node](f runner[N]) {
+	t := reflect.TypeFor[N]()
+	if _, dup := runners[t]; dup {
+		panic("exec: two functions run the node " + t.String())
+	}
+	runners[t] = func(r *run, n plan.Node, env *bind.Env, left []types.Value, out emit) error {
+		return f(r, n.(N), env, left, out)
+	}
+}
+
+// rows runs the node n: it calls out with each row of n, until out returns
+// false. env and left are those of runner.
+func (r *run) rows(n plan.Node, env *bind.Env, left []types.Value, out emit) error {
+	f, ok := runners[reflect.TypeOf(n)]
+	if !ok {
+		return fmt.Errorf("the executor has no function for the node %T", n)
+	}
+	return f(r, n, env, left, out)
+}
+
+func init() {
+	register((*run).oneRow)
+	register((*run).filter)
+	register((*run).limit)
+	register((*run).project)
+}
+
+// oneRow runs a OneRow: it passes one row with no column.
+func (r *run) oneRow(_ *plan.OneRow, _ *bind.Env, _ []types.Value, out emit) error {
+	_, err := out(nil, 0)
+	return err
+}
+
+// filter runs the Filter n: it passes the rows of its input for which its
+// condition is TRUE.
+func (r *run) filter(n *plan.Filter, env *bind.Env, left []types.Value, out emit) error {
+	return r.rows(n.Input, env, left, func(row []types.Value, size int) (bool, error) {
+		ok, err := holds(n.Cond, row, env)
+		if err != nil || !ok {
+			return err == nil, err
+		}
+		return out(row, size)
+	})
+}
+
+// holds reports whether the condition cond is TRUE for the row row. FALSE
+// and UNKNOWN do not hold. A nil cond holds for every row.
+func holds(cond *bind.Expr, row []types.Value, env *bind.Env) (bool, error) {
+	if cond == nil {
+		return true, nil
+	}
+	v, err := cond.Eval(row, env)
+	if err != nil || v.IsNull() {
+		return false, err
+	}
+	return v.AsBool(), nil
+}
+
+// limit runs the Limit n: it skips the first rows of its input that OFFSET
+// counts, passes the next rows that LIMIT counts, and then stops its input.
+// It evaluates LIMIT and OFFSET once, before it reads a row.
+func (r *run) limit(n *plan.Limit, env *bind.Env, left []types.Value, out emit) error {
+	limit, err := count(n.Limit, "LIMIT", env)
+	if err != nil {
+		return err
+	}
+	offset, err := count(n.Offset, "OFFSET", env)
+	if err != nil {
+		return err
+	}
+	if limit == 0 {
+		return nil
+	}
+	return r.rows(n.Input, env, left, func(row []types.Value, size int) (bool, error) {
+		if offset > 0 {
+			offset--
+			return true, nil
+		}
+		more, err := out(row, size)
+		if err != nil || !more {
+			return false, err
+		}
+		if limit > 0 {
+			limit--
+		}
+		return limit != 0, nil
+	})
+}
+
+// count returns the value of the expression x of LIMIT or OFFSET, which
+// clause names. It is -1 when x is nil. The value is an INT64 that is not
+// negative.
+func count(x *bind.Expr, clause string, env *bind.Env) (int64, error) {
+	if x == nil {
+		return -1, nil
+	}
+	v, err := x.Eval(nil, env)
+	if err != nil {
+		return 0, err
+	}
+	if v.IsNull() || v.AsInt64() < 0 {
+		//msgcheck:allow clause is a keyword of the callers
+		return 0, dberr.New(reasons.InvalidValue, fmt.Sprintf("%s takes an INT64 that is not negative and not NULL", clause))
+	}
+	return v.AsInt64(), nil
+}
+
+// project runs the Project n: for each row of its input, it passes the row
+// of the values of its items.
+func (r *run) project(n *plan.Project, env *bind.Env, left []types.Value, out emit) error {
+	return r.rows(n.Input, env, left, func(row []types.Value, size int) (bool, error) {
+		values := make([]types.Value, len(n.Items))
+		for j, x := range n.Items {
+			v, err := x.Eval(row, env)
+			if err != nil {
+				return false, err
+			}
+			values[j] = v
+		}
+		return out(values, size)
+	})
+}
