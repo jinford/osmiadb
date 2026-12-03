@@ -235,10 +235,11 @@ func TestRunFaultsReportsACommitWithoutAConflictCheck(t *testing.T) {
 // read, differ from what its statements give on the state before its entry,
 // and the history check reports TX-3. Only the queries of the load read
 // more than one table in one statement, so the checks of the queries find
-// the defect, and the checks of the other reads cannot. About one run on a
-// server in twelve meets the defect, so the size runs 175 of them.
+// the defect, and the checks of the other reads cannot. The runs in the
+// process send no query, so the test runs only the clock jumps of a server.
+// About one in eleven meets the defect, so the size runs 150 of them.
 func TestRunFaultsReportsAStatementThatRecordsItsFirstTableOnly(t *testing.T) {
-	runDefect(t, "statement_records_first_table_only", "TX-3", harness.Size{ClockJumps: 350})
+	runDefectOf(t, "statement_records_first_table_only", ofInvariant("TX-3"), harness.Size{ClockJumps: 150}, "as a server reads it")
 }
 
 // TestRunFaultsReportsASnapshotThatMissesTheLastCommit runs clock jumps with
