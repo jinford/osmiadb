@@ -180,6 +180,24 @@ func (b *binder) tableSteps() []tableStep {
 	return []tableStep{b.columnExpressions, b.autoIncrementColumns, b.uniqueConstraints, b.checkConstraints}
 }
 
+// maxEntrySets is the limit of the indexes and the unique constraints of a
+// table, counted together: each has an entry for each row, so a write of a
+// row writes one entry for each. The primary key is the key of the row, and
+// is not counted.
+const maxEntrySets = 64
+
+// checkEntrySets fails with INVALID_VALUE when the table t, whose name with
+// its namespace is full, has more indexes and unique constraints together
+// than maxEntrySets. A statement that adds an index or a unique constraint
+// checks the table that it makes.
+func checkEntrySets(t *catalog.Table, full string) error {
+	if n := len(t.Indexes) + len(t.Uniques); n > maxEntrySets {
+		//msgcheck:allow the message holds the name of a table and counts, which the rule allows
+		return dberr.New(reasons.InvalidValue, fmt.Sprintf("the table %s would have %d indexes and unique constraints, more than the limit of %d of a table", full, n, maxEntrySets))
+	}
+	return nil
+}
+
 // constraintName returns the name of a new constraint of the table t: name,
 // which CONSTRAINT gives, or given when name is nil. short and full are the
 // name of the table without and with its namespace. A name that the

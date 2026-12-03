@@ -23,6 +23,8 @@ import (
 // each of the table at most once, of a type that an index takes, with at
 // most one Array. On a table that the transaction created, the statement
 // builds the index at once, and IN BACKGROUND fails with INVALID_REQUEST.
+// The table with the new index has at most maxEntrySets indexes and unique
+// constraints.
 // On another table, a job builds the index, and this server runs no job:
 // the statement fails with UNIMPLEMENTED.
 func (b *binder) bindCreateIndex(s *syntax.CreateIndex) (Statement, error) {
@@ -64,6 +66,9 @@ func (b *binder) bindCreateIndex(s *syntax.CreateIndex) (Statement, error) {
 	def := t.Clone()
 	id, err := def.AddIndex(name, columns)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkEntrySets(def, full); err != nil {
 		return nil, err
 	}
 	return &CreateIndex{Table: Table{Table: access.Table{Def: def, Name: full}, Schema: schema, Object: short}, Index: id}, nil

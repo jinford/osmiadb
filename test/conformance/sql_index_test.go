@@ -340,3 +340,25 @@ func TestTheWritesOfIndexesCountInTheLimitOfATransaction(t *testing.T) {
 		},
 	})
 }
+
+// A table has at most 64 indexes and unique constraints together: the 64th
+// CREATE INDEX succeeds, and the 65th fails with INVALID_VALUE.
+func TestATableHasAtMost64Indexes(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			sqls := []string{"CREATE TABLE many (id INT64, n INT64, PRIMARY KEY (id))"}
+			for i := range 64 {
+				sqls = append(sqls, fmt.Sprintf("CREATE INDEX i%d ON many (n, id)", i))
+			}
+			cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_VALUE"}, sqlSteps(append(sqls, "CREATE INDEX i64 ON many (id)")...)...)
+			cl.batch(t, sqlSteps(append(sqls, "INSERT INTO many VALUES (1, 2)")...)...)
+			cl.checkBoth(t, "SELECT * FROM many", nil, []*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "n", Type: "INT64"}}, []*osmiav1.Row{values(int64Value(1), int64Value(2))}, false)
+		},
+	})
+}
