@@ -37,12 +37,19 @@ func (*databaseService) GetServerInfo(context.Context, *osmiav1.GetServerInfoReq
 }
 
 // ExecuteTx runs the statements of the request as one batch transaction,
-// with the tenant ID of the request.
+// with the tenant ID of the request. A request with an idempotency key gets
+// the first response of the key, with replayed, when the key has a valid
+// record of the same request.
 func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxRequest) (*osmiav1.ExecuteTxResponse, error) {
 	if err := refuseUnbuiltTxFields(req); err != nil {
 		return nil, err
 	}
 	tn, err := requestTenant(req.GetTenant(), "ExecuteTxRequest")
+	if err != nil {
+		return nil, err
+	}
+	var res *osmiav1.ExecuteTxResponse
+	key, err := batchIdempotency(req, &res)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +68,6 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 	if err != nil {
 		return nil, err
 	}
-	var res *osmiav1.ExecuteTxResponse
 	fit := func(results []exec.Result) error {
 		res = &osmiav1.ExecuteTxResponse{Results: make([]*osmiav1.StepResult, len(results))}
 		for i, r := range results {
@@ -69,7 +75,7 @@ func (s *databaseService) ExecuteTx(ctx context.Context, req *osmiav1.ExecuteTxR
 		}
 		return fitResponse(res)
 	}
-	if _, err := l.ExecuteTx(ctx, tn, steps, fit); err != nil {
+	if _, err := l.ExecuteTx(ctx, tn, steps, fit, key); err != nil {
 		return nil, s.failed(ctx, err)
 	}
 	return res, nil
@@ -130,8 +136,6 @@ func fitResponse(res proto.Message) error {
 func refuseUnbuiltTxFields(req *osmiav1.ExecuteTxRequest) error {
 	var field string
 	switch {
-	case req.GetIdempotencyKey() != "" || req.GetIdempotencyTtl() != nil:
-		field = "idempotency_key and idempotency_ttl"
 	case len(req.GetEmits()) > 0:
 		field = "emits"
 	case len(req.GetSettlements()) > 0:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -17,6 +18,27 @@ import (
 type Begin struct {
 	// Tenant is the tenant ID of the transaction, or the zero ID for none.
 	Tenant tenant.ID
+	// Key is the idempotency key of the transaction, or nil for none.
+	Key *InteractiveKey
+}
+
+// InteractiveKey is the idempotency key of an interactive transaction, and
+// what the record of the key holds of its response. The statements of the
+// transaction are not compared: a transaction with the same key and tenant
+// ID is the same operation.
+type InteractiveKey struct {
+	// Key is the idempotency key, which the server checked.
+	Key string
+	// TTL is the time from the commit for which the record is valid.
+	TTL time.Duration
+	// Response returns the bytes of the response of the commit. The commit
+	// calls it before it sends its request, and records the bytes as the
+	// first response.
+	Response func() ([]byte, error)
+	// Replay receives the first response of a valid record of the key.
+	// fromBatch is true when a batch wrote the record: the response is then
+	// the response of the batch. Transaction then runs nothing.
+	Replay func(fromBatch bool, response []byte) error
 }
 
 // End is how the client ends an interactive transaction. The zero End is
@@ -49,16 +71,36 @@ const (
 // aborts the transaction at once, and the commit of another transaction
 // aborts it when it holds its snapshot past the limit. Execute and the
 // commit then fail with the error of the abort.
+//
+// When b has an idempotency key, Transaction first waits until no other
+// transaction with the key is in progress, for at most snapshotHoldMax. The
+// transaction reads the record of the key on its snapshot. When the record
+// is valid, Transaction gives its first response to Replay, and ends with no
+// effect, before run. Otherwise the commit writes the record.
 func (p *Processor) Transaction(ctx context.Context, b Begin, run func(*Interactive) (End, error)) error {
 	if err := p.begin(kindInteractive); err != nil {
 		return err
+	}
+	var key *keyOfInteractive
+	if b.Key != nil {
+		var err error
+		if key, err = p.holdKey(ctx, b.Tenant, b.Key); err != nil {
+			p.end(kindInteractive)
+			return err
+		}
+		defer key.release()
 	}
 	s, err := p.snapshot(ctx, p.journal.CommittedLSN(), false)
 	if err != nil {
 		p.end(kindInteractive)
 		return err
 	}
-	it := &Interactive{p: p, tx: p.newTx(s, newRequest(ctx, b.Tenant))}
+	it := &Interactive{p: p, tx: p.newTx(s, newRequest(ctx, b.Tenant)), key: key}
+	if key != nil {
+		if done, err := it.recorded(); done || err != nil {
+			return err
+		}
+	}
 	p.snapshots.watch(s.entry, holderTransaction, it.expire)
 	stop := context.AfterFunc(ctx, func() { it.abort(ctx.Err()) })
 	defer stop()
@@ -90,6 +132,8 @@ type Interactive struct {
 	err error
 	// steps is the number of the statements that ran.
 	steps int
+	// key is the idempotency key of the transaction, or nil.
+	key *keyOfInteractive
 }
 
 // errEnded is the reason of the end of a transaction that committed or
@@ -131,7 +175,10 @@ func (it *Interactive) commit(ctx context.Context) error {
 		return it.err
 	}
 	tx := it.tx
-	err := it.p.commit(ctx, tx, it.p.adj.Commit)
+	err := it.writeRecord()
+	if err == nil {
+		err = it.p.commit(ctx, tx, it.p.adj.Commit)
+	}
 	if c, ok := errors.AsType[conflictError](err); ok {
 		err = it.p.conflicted(ctx, tx.Preconditions(), c)
 	}
@@ -140,6 +187,7 @@ func (it *Interactive) commit(ctx context.Context) error {
 		return it.err
 	}
 	it.p.metrics.TxCommitted(kindInteractive)
+	it.key.committed(it.p.records)
 	it.end(errEnded)
 	return nil
 }

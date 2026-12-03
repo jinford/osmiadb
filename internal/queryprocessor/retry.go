@@ -96,11 +96,18 @@ func (p *Processor) recheck(s txn.State, kind string, conflicted []txn.Required,
 			return err
 		}
 	}
+	p.countConflict(kind, limited)
+	return nil
+}
+
+// countConflict counts the conflict of a transaction of the kind kind, and
+// also counts it as a conflict at the budget of the history when limited is
+// true.
+func (p *Processor) countConflict(kind string, limited bool) {
 	p.metrics.TxConflicted(kind)
 	if limited {
 		p.metrics.TxHistoryLimitConflicted(kind)
 	}
-	return nil
 }
 
 // failLong fails the batch b with TX_CONFLICT. b conflicted in each of its

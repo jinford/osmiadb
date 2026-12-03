@@ -61,7 +61,7 @@ func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			ctx := context.WithValue(t.Context(), batchKey{}, "the first batch")
-			_, err := l.ExecuteTx(ctx, tenant.ID{}, []Step{step("INSERT INTO t VALUES (1)")}, nil)
+			_, err := l.ExecuteTx(ctx, tenant.ID{}, []Step{step("INSERT INTO t VALUES (1)")}, nil, nil)
 			done <- err
 		}()
 		synctest.Wait()
@@ -73,7 +73,7 @@ func TestStopWaitingEndsTheWaitsForTheLogLayer(t *testing.T) {
 			t.Errorf("StopWaiting returned %d contexts, want the one of the batch that waits", len(ctxs))
 		}
 		wantReason(t, "the batch that waits for the sync", <-done, reasons.CommitResultUnknown)
-		_, err = l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (2)")}, nil)
+		_, err = l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (2)")}, nil, nil)
 		wantReason(t, "a batch after StopWaiting", err, reasons.CommitResultUnknown)
 
 		fsys.release()
@@ -101,7 +101,7 @@ func TestStopWaitingDoesNotWaitForTheStateMachine(t *testing.T) {
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)")}, nil)
+			_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step("INSERT INTO t VALUES (1, 'a', NULL)")}, nil, nil)
 			done <- err
 		}()
 		synctest.Wait()

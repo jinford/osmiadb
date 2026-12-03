@@ -61,13 +61,17 @@ func Point(key []byte) Range {
 
 // Mark is the write of a value that the commit order fixes. The Adjudicator
 // fills the value when it appends the entry: the entry writes at Key the
-// bytes of Prefix and then the value as an unsigned varint. So no code of
-// the Query Processor runs while the Adjudicator decides a commit, and the
-// Adjudicator knows no format of a value except the varint.
+// bytes of Prefix, then the value, then the value plus each number of Plus,
+// in the order of Plus, and then the bytes of Suffix. Each number has the
+// encoding of its Value. So no code of the Query Processor runs while the
+// Adjudicator decides a commit, and the Adjudicator knows no format of a
+// value except the encodings of the numbers.
 type Mark struct {
 	Key    []byte
 	Prefix []byte
 	Value  Value
+	Plus   []uint64
+	Suffix []byte
 }
 
 // Value is a value that the commit order fixes.
@@ -75,11 +79,19 @@ type Value uint8
 
 // The values that a mark can hold.
 const (
-	// HighestObjectID is the highest object ID that the Adjudicator gave.
-	// Each entry after the entry of the mark holds the same ID or a higher
-	// one, so the counter of the object IDs does not go back in LSN order.
+	// HighestObjectID is the highest object ID that the Adjudicator gave,
+	// as an unsigned varint. Each entry after the entry of the mark holds
+	// the same ID or a higher one, so the counter of the object IDs does
+	// not go back in LSN order.
 	HighestObjectID Value = iota + 1
+	// LeaderTime is the leader time of the entry, in nanoseconds since the
+	// Unix epoch, as 8 bytes in big-endian order. The leader time of an
+	// entry is the commit time of its transactions.
+	LeaderTime
 )
+
+// LeaderTimeBytes is the size of a number of a mark of LeaderTime.
+const LeaderTimeBytes = 8
 
 // Kind is the kind of an answer to a commit request.
 type Kind uint8

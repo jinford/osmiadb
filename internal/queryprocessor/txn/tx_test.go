@@ -372,3 +372,72 @@ func TestTheRequestHoldsTheReadsTheWritesAndTheMarks(t *testing.T) {
 func sameRange(a, b commitrequest.Range) bool {
 	return bytes.Equal(a.Lower, b.Lower) && bytes.Equal(a.Upper, b.Upper) && (a.Upper == nil) == (b.Upper == nil)
 }
+
+// A transaction that records an idempotency key has the mark of the record,
+// and writes the key of the record. With other writes, its reads are those of
+// its statements. With no other write, the key of the record is its only
+// read. The account counts the record as a write of the value that the mark
+// fills.
+func TestTheRequestOfATransactionWithARecordWritesTheRecord(t *testing.T) {
+	read, row, key := []byte("\x7fread"), []byte("\x7frow"), []byte("\x05\x00k")
+	mark := commitrequest.Mark{Key: key, Prefix: []byte("p"), Value: commitrequest.LeaderTime, Plus: []uint64{1}, Suffix: []byte("response")}
+	for _, writes := range []bool{true, false} {
+		tx := New(newSnapshot(7, string(read), "v"), &counter{}, request(t))
+		if _, _, err := tx.Get(read); err != nil {
+			t.Fatal(err)
+		}
+		if writes {
+			tx.Put(row, []byte("v"))
+		}
+		if err := tx.Record(mark); err != nil {
+			t.Fatal(err)
+		}
+		if tx.WroteNothing() {
+			t.Fatal("WroteNothing reports true for a transaction with a record")
+		}
+		if err := tx.Recount(); err != nil {
+			t.Error(err)
+		}
+		req, failure, err := tx.Request()
+		if err != nil || failure != nil {
+			t.Fatalf("Request: %v, %v", failure, err)
+		}
+		wantReads, wantWrites := points(key), points(key)
+		if writes {
+			wantReads, wantWrites = points(read), points(row, key)
+		}
+		if !slices.EqualFunc(req.Reads, wantReads, sameRange) || !slices.EqualFunc(req.Writes, wantWrites, sameRange) {
+			t.Errorf("with writes %t, the request reads %v and writes %v, want %v and %v", writes, req.Reads, req.Writes, wantReads, wantWrites)
+		}
+		if len(req.Marks) != 1 || !bytes.Equal(req.Marks[0].Key, key) || req.Marks[0].Value != commitrequest.LeaderTime {
+			t.Errorf("with writes %t, the request has the marks %+v, want the mark of the record", writes, req.Marks)
+		}
+	}
+}
+
+// A transaction has one record, whose mark is of the leader time.
+func TestATransactionHasOneRecordOfTheLeaderTime(t *testing.T) {
+	tx := New(newSnapshot(7), &counter{}, request(t))
+	key := []byte("\x05\x00k")
+	if err := tx.Record(commitrequest.Mark{Key: key, Value: commitrequest.HighestObjectID}); err == nil {
+		t.Error("Record took a mark of the highest object ID")
+	}
+	if err := tx.Record(commitrequest.Mark{Key: key, Value: commitrequest.LeaderTime}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Record(commitrequest.Mark{Key: key, Value: commitrequest.LeaderTime}); err == nil {
+		t.Error("Record took a second record")
+	}
+}
+
+// The record counts toward the write limit: a record whose value would take
+// the writes over the limit fails with TX_TOO_LARGE.
+func TestARecordOverTheWriteLimitFails(t *testing.T) {
+	tx := New(newSnapshot(7), &counter{}, request(t))
+	key := []byte("\x05\x00k")
+	over := account.WritesMax - len(key) - 2*commitrequest.LeaderTimeBytes + 1
+	err := tx.Record(commitrequest.Mark{Key: key, Value: commitrequest.LeaderTime, Plus: []uint64{1}, Suffix: make([]byte, over)})
+	if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != reasons.TxTooLarge {
+		t.Fatalf("Record over the limit = %v, want TX_TOO_LARGE", err)
+	}
+}
