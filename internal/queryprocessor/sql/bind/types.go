@@ -15,16 +15,16 @@ import (
 
 // simpleKinds holds the kind of each type that has no argument.
 var simpleKinds = map[syntax.TypeKind]types.Kind{
-	syntax.TypeBool:      types.Bool,
-	syntax.TypeInt64:     types.Int64,
-	syntax.TypeUint64:    types.Uint64,
-	syntax.TypeFloat64:   types.Float64,
-	syntax.TypeString:    types.String,
-	syntax.TypeBytes:     types.Bytes,
-	syntax.TypeUUID:      types.UUID,
-	syntax.TypeDate:      types.Date,
-	syntax.TypeInterval:  types.Interval,
-	syntax.TypeJSON:      types.JSON,
+	syntax.TypeBool:     types.Bool,
+	syntax.TypeInt64:    types.Int64,
+	syntax.TypeUint64:   types.Uint64,
+	syntax.TypeFloat64:  types.Float64,
+	syntax.TypeString:   types.String,
+	syntax.TypeBytes:    types.Bytes,
+	syntax.TypeUUID:     types.UUID,
+	syntax.TypeDate:     types.Date,
+	syntax.TypeInterval: types.Interval,
+	syntax.TypeJSON:     types.JSON,
 }
 
 // bindType returns the type that a statement writes as st. The functions of

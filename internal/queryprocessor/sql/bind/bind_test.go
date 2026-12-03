@@ -172,10 +172,10 @@ func TestTheTenantIDOfTruncateAndPurgeIsAStringOrAnInt64(t *testing.T) {
 	tenanted.TenantColumn = 2
 	var n int
 	for _, c := range []struct {
-		sql   string
-		table *catalog.Table
+		sql    string
+		table  *catalog.Table
 		params []types.Type
-		want  reasons.Error
+		want   reasons.Error
 	}{
 		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: tenanted},
 		{sql: "TRUNCATE TABLE t FOR TENANT 42", table: tenanted},

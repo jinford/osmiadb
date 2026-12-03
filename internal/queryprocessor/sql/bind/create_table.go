@@ -190,4 +190,3 @@ func setTenantColumn(t *catalog.Table, name, short, full string) error {
 	t.TenantColumn = col.ID
 	return nil
 }
-
