@@ -57,14 +57,13 @@ type Path struct {
 	// the name of the column of the last link: the names of a
 	// REFERENCE_VIOLATION when the target has no row of the value.
 	Link, Column string
-	// rel is the relation of the read where the path begins.
-	rel *relation
 }
 
 // origin is where the value of an expression of a REF comes from, when a
 // path can begin there: a link column of a relation, or the end of a path
 // from one. A path that follows the value has the name name, and is
-// hops+1 links long.
+// hops+1 links long. The offset at of the relation is the read where the
+// path begins.
 type origin struct {
 	rel  *relation
 	name string
@@ -135,7 +134,7 @@ func (b *binder) follow(t types.Type, from *origin, s syntax.Step, depth int, sc
 	}
 	pos, found := def.ColumnIndexByName(s.Name.Name)
 	if !found {
-		return foldStep{}, types.Type{}, nil, notFound("column", r.Target().Name+"."+s.Name.Name)
+		return foldStep{}, types.Type{}, nil, notFound("column", object+"."+s.Name.Name)
 	}
 	if err := b.rule.path(s.At); err != nil {
 		return foldStep{}, types.Type{}, nil, err
@@ -224,16 +223,18 @@ func (b *binder) pathTable(def *catalog.Table, schema, object string) Table {
 
 // path returns the Path of the statement that follows the value of the
 // origin from, and reads the table target. at is the offset of the name
-// that follows it. A path that the statement follows already is the same
-// Path.
+// that follows it. A path of the same name from the same read is the same
+// Path: the clauses of an INSERT, an UPDATE, or a DELETE, such as WHERE and
+// RETURNING, read its table through scopes of their own, and the read is
+// one.
 func (b *binder) path(from *origin, target Table, at int) *Path {
 	for _, p := range b.paths {
-		if p.rel == from.rel && p.Name == from.name {
+		if p.At == from.rel.at && p.Name == from.name {
 			p.First = min(p.First, at)
 			return p
 		}
 	}
-	p := &Path{Index: len(b.paths), Name: from.name, At: from.rel.at, First: at, Hops: from.hops + 1, Target: target, Link: from.link, Column: from.column, rel: from.rel}
+	p := &Path{Index: len(b.paths), Name: from.name, At: from.rel.at, First: at, Hops: from.hops + 1, Target: target, Link: from.link, Column: from.column}
 	b.paths = append(b.paths, p)
 	return p
 }

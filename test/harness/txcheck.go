@@ -1334,7 +1334,7 @@ func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 				continue
 			}
 		}
-		res, err := o.spec.run(newQueryRun(m.source(lsn, o.tenant), evaluator{params: o.params, ids: anyVolatile{}}))
+		res, err := o.spec.run(newQueryRun(m.source(lsn, o.tenant), evaluator{params: o.params, ids: anyVolatile{}, everyTenant: o.tenant == ""}))
 		if errors.Is(err, errNoTable) {
 			if o.exists {
 				return false, nil
