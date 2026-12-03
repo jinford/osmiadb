@@ -876,7 +876,7 @@ type txModel struct {
 	// versions holds the states of each name, in LSN order, after each
 	// commit that changed it. Before its first version, a name has no
 	// table.
-	versions map[string][]tableVersion
+	versions map[string][]*tableVersion
 }
 
 // storedRow is a row that the Table / State layer holds: the text of its
@@ -892,12 +892,21 @@ type tableVersion struct {
 	lsn   logentry.LSN
 	table *catalog.Table
 	rows  [][]Value
-	// all is the set of the texts of all the rows.
+	// all is the set of the texts of all the rows, which allRows computes
+	// when a read first needs it.
 	all []string
 }
 
+// allRows returns the set of the texts of all the rows of v.
+func (v *tableVersion) allRows() []string {
+	if v.all == nil {
+		v.all = rowSet(v.rows)
+	}
+	return v.all
+}
+
 func newTxModel() *txModel {
-	return &txModel{tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string]storedRow{}, keys: map[catalog.ObjectID]map[string]string{}, versions: map[string][]tableVersion{}}
+	return &txModel{tables: map[catalog.ObjectID]*catalog.Table{}, names: map[string]catalog.ObjectID{}, rows: map[catalog.ObjectID]map[string]storedRow{}, keys: map[catalog.ObjectID]map[string]string{}, versions: map[string][]*tableVersion{}}
 }
 
 // removeRow removes the row of the table id at the key key.
@@ -1178,24 +1187,24 @@ func (m *txModel) apply(lsn logentry.LSN, ch *entryChanges) error {
 	for name := range changed {
 		id, ok := m.names[name]
 		if !ok {
-			m.versions[name] = append(m.versions[name], tableVersion{lsn: lsn})
+			m.versions[name] = append(m.versions[name], &tableVersion{lsn: lsn})
 			continue
 		}
 		var rows [][]Value
 		for _, r := range m.rows[id] {
 			rows = append(rows, r.values)
 		}
-		m.versions[name] = append(m.versions[name], tableVersion{lsn: lsn, table: m.tables[id], rows: rows, all: rowSet(rows)})
+		m.versions[name] = append(m.versions[name], &tableVersion{lsn: lsn, table: m.tables[id], rows: rows})
 	}
 	return nil
 }
 
 // version returns the state of the table name at lsn.
-func (m *txModel) version(name string, lsn logentry.LSN) tableVersion {
+func (m *txModel) version(name string, lsn logentry.LSN) *tableVersion {
 	vs := m.versions[name]
 	k := sort.Search(len(vs), func(k int) bool { return vs[k].lsn > lsn })
 	if k == 0 {
-		return tableVersion{}
+		return &tableVersion{}
 	}
 	return vs[k-1]
 }
@@ -1228,8 +1237,10 @@ func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 		if !o.exists {
 			continue
 		}
-		want := v.all
-		if o.where != nil || o.tenant != "" && v.table.HasTenant() {
+		var want []string
+		if o.where == nil && (o.tenant == "" || !v.table.HasTenant()) {
+			want = v.allRows()
+		} else {
 			var rows [][]Value
 			for _, row := range v.rows {
 				if o.tenant != "" && !rowTenantIs(v.table, row, o.tenant) {
