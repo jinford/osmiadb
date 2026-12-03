@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/functions"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -20,15 +21,6 @@ import (
 // An Array and a Map have no NULL. Where a part has no value, such as a
 // missing key, the part is NULL, or the empty value when it is an Array or
 // a Map: types.NullOf gives it. NULL alone has NULL parts.
-
-func init() {
-	register(
-		function{name: "has", compile: compileHas},
-		function{name: "has_all", compile: compileHasAll},
-		function{name: "has_any", compile: compileHasAny},
-		function{name: "length", compile: compileLength},
-	)
-}
 
 // orNone returns the type of a value of the type t, or of the value of t
 // that has nothing: Nullable(t) for a type that Nullable can hold, and t
@@ -166,174 +158,60 @@ func field(t types.Type, name *syntax.Ident) (func(types.Value) types.Value, typ
 	return nil, types.Type{}, mismatch(name.At, fmt.Sprintf("the type %s has no field %s", t, name.Name))
 }
 
-// arguments returns the arguments of the call e of a function that takes n
-// arguments. Another number fails with SQL_SYNTAX: the grammar of the
-// function has no such call.
-func arguments(e *syntax.Call, n int) ([]syntax.Expr, error) {
-	if len(e.Args) != n {
-		//msgcheck:allow the name of a function is a name in the text of the statement, which the rule allows
-		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the call of the function %s has %d arguments, and the function takes %d", lowerASCII(e.Name.Name), len(e.Args), n)), e.Pos())
-	}
-	return e.Args, nil
-}
-
-// arrayArgument checks that the argument x of the function name, at the
-// position pos and written by e, is an Array or NULL alone.
-func arrayArgument(name string, pos int, x *Expr, e syntax.Expr) error {
-	if isNull(x.typ) || x.typ.Kind() == types.Array {
-		return nil
-	}
-	return mismatch(e.Pos(), fmt.Sprintf("the function %s takes an Array as its argument %d, and the argument has the type %s", name, pos, x.typ))
-}
-
-// compileLength checks length(arr): the number of the elements of the
+// Length is the kernel of length(arr): the number of the elements of the
 // Array arr.
-func compileLength(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	args, err := arguments(e, 1)
-	if err != nil {
-		return nil, err
+func (scalars) Length(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		return c.expr(func(vs []types.Value, _ *Env) (types.Value, error) {
+			return types.Int64Value(int64(len(vs[0].Elems()))), nil
+		}), nil
 	}
-	arr, err := b.compile(args[0], sc)
-	if err != nil {
-		return nil, err
-	}
-	if err := arrayArgument("length", 1, arr, args[0]); err != nil {
-		return nil, err
-	}
-	return newExpr(scalar(types.Int64, isNull(arr.typ)), func(row []types.Value, env *Env) (types.Value, error) {
-		v, err := arr.eval(row, env)
-		if err != nil || v.IsNull() {
-			return v, err
-		}
-		return types.Int64Value(int64(len(v.Elems()))), nil
-	}, arr), nil
 }
 
 // The functions has, has_any, and has_all find a value in an Array as
 // IS NOT DISTINCT FROM does: a Struct whose field is NULL is the same as a
 // Struct with NULL in that field. So they give TRUE or FALSE, and never
 // UNKNOWN for the NULL fields of the elements. They return NULL only for a
-// NULL argument.
+// NULL argument. Their arguments are checked as the operands of a
+// comparison: the argument of the lower rank first.
 
-// compileHas checks has(arr, x): whether the Array arr has the value x.
-func compileHas(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	args, err := arguments(e, 2)
-	if err != nil {
-		return nil, err
+// Has is the kernel of has(arr, x): whether the Array arr has the value x.
+func (scalars) Has(functions.Signature) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+			a, y := vs[0], vs[1]
+			if err := env.step(a.Len() + y.Len()); err != nil {
+				return types.Value{}, err
+			}
+			return types.BoolValue(slices.ContainsFunc(a.Elems(), func(v types.Value) bool { return types.Equal(v, y) })), nil
+		}), nil
 	}
-	arr, x, err := b.hasArguments(args[0], args[1], sc)
-	if err != nil {
-		return nil, err
-	}
-	if err := arrayArgument("has", 1, arr, args[0]); err != nil {
-		return nil, err
-	}
-	if !isNull(arr.typ) && !isNull(x.typ) && !alike(arr.typ.Elem(), x.typ) {
-		return nil, mismatch(args[1].Pos(), fmt.Sprintf("the function has takes an element of its Array as its argument 2: the Array has elements of the type %s, and the argument has the type %s", arr.typ.Elem(), x.typ))
-	}
-	nullable := isNull(arr.typ) || isNull(x.typ) || x.typ.Nullable()
-	return newExpr(scalar(types.Bool, nullable), func(row []types.Value, env *Env) (types.Value, error) {
-		a, err := arr.eval(row, env)
-		if err != nil {
-			return types.Value{}, err
-		}
-		y, err := x.eval(row, env)
-		if err != nil {
-			return types.Value{}, err
-		}
-		if a.IsNull() || y.IsNull() {
-			return types.Null(), nil
-		}
-		if err := env.step(a.Len() + y.Len()); err != nil {
-			return types.Value{}, err
-		}
-		return types.BoolValue(slices.ContainsFunc(a.Elems(), func(v types.Value) bool { return types.Equal(v, y) })), nil
-	}, arr, x), nil
 }
 
-// hasArguments checks the arguments arr and x of has. As the operands of a
-// comparison, the argument of the lower rank is checked first: x expects
-// the type of the elements of arr, or arr expects an Array of the type of x.
-func (b *binder) hasArguments(arrExpr, xExpr syntax.Expr, sc *scope) (*Expr, *Expr, error) {
-	if rank(arrExpr) <= rank(xExpr) {
-		arr, err := b.compile(arrExpr, sc)
-		if err != nil {
-			return nil, nil, err
-		}
-		var want expect
-		if arr.typ.Kind() == types.Array && rank(arrExpr) != takesAll {
-			want = expect{t: arr.typ.Elem(), compare: true}
-		}
-		x, err := b.compileAs(xExpr, sc, want)
-		return arr, x, err
-	}
-	x, err := b.compile(xExpr, sc)
-	if err != nil {
-		return nil, nil, err
-	}
-	var want expect
-	if elem := x.typ.NonNull(); elem.Complete() && types.CheckElement(elem) == nil {
-		if t, err := types.ArrayOf(elem); err == nil {
-			want = expect{t: t, compare: true}
-		}
-	}
-	arr, err := b.compileAs(arrExpr, sc, want)
-	return arr, x, err
-}
-
-// compileHasAny checks has_any(arr, xs): whether the Array arr has one of
+// HasAny is the kernel of has_any(arr, xs): whether the Array arr has one of
 // the elements of the Array xs. It is FALSE for an empty xs.
-func compileHasAny(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	return b.compileHasSome(e, sc, "has_any", false)
-}
+func (scalars) HasAny(functions.Signature) scalarKernel { return hasSomeOf(false) }
 
-// compileHasAll checks has_all(arr, xs): whether the Array arr has every
+// HasAll is the kernel of has_all(arr, xs): whether the Array arr has every
 // element of the Array xs. It is TRUE for an empty xs.
-func compileHasAll(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	return b.compileHasSome(e, sc, "has_all", true)
-}
+func (scalars) HasAll(functions.Signature) scalarKernel { return hasSomeOf(true) }
 
-// compileHasSome checks the call e of the function name: has_all when all
-// is true, and has_any otherwise. Its arguments are two Arrays of one type,
-// as the operands of a comparison.
-func (b *binder) compileHasSome(e *syntax.Call, sc *scope, name string, all bool) (*Expr, error) {
-	args, err := arguments(e, 2)
-	if err != nil {
-		return nil, err
+// hasSomeOf returns the kernel of has_all when all is true, and of has_any
+// otherwise.
+func hasSomeOf(all bool) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		return c.expr(func(vs []types.Value, env *Env) (types.Value, error) {
+			a, ys := vs[0], vs[1]
+			if err := env.step(a.Len() + ys.Len()); err != nil {
+				return types.Value{}, err
+			}
+			has, err := hasSome(a.Elems(), ys.Elems(), all, env)
+			if err != nil {
+				return types.Value{}, err
+			}
+			return types.BoolValue(has), nil
+		}), nil
 	}
-	arr, xs, err := b.operands(args[0], args[1], sc)
-	if err != nil {
-		return nil, err
-	}
-	for i, x := range []*Expr{arr, xs} {
-		if err := arrayArgument(name, i+1, x, args[i]); err != nil {
-			return nil, err
-		}
-	}
-	if !isNull(arr.typ) && !isNull(xs.typ) && !alike(arr.typ, xs.typ) {
-		return nil, mismatch(args[1].Pos(), fmt.Sprintf("the function %s takes two Arrays with elements of one type, and its arguments have the types %s and %s", name, arr.typ, xs.typ))
-	}
-	return newExpr(scalar(types.Bool, isNull(arr.typ) || isNull(xs.typ)), func(row []types.Value, env *Env) (types.Value, error) {
-		a, err := arr.eval(row, env)
-		if err != nil {
-			return types.Value{}, err
-		}
-		ys, err := xs.eval(row, env)
-		if err != nil {
-			return types.Value{}, err
-		}
-		if a.IsNull() || ys.IsNull() {
-			return types.Null(), nil
-		}
-		if err := env.step(a.Len() + ys.Len()); err != nil {
-			return types.Value{}, err
-		}
-		has, err := hasSome(a.Elems(), ys.Elems(), all, env)
-		if err != nil {
-			return types.Value{}, err
-		}
-		return types.BoolValue(has), nil
-	}, arr, xs), nil
 }
 
 // hasSome reports whether vs has every value of ys, when all is true, or

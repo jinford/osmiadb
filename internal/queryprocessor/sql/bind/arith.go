@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"math"
 	"math/bits"
-	"strconv"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/functions"
+	"github.com/osmiadb/osmia/internal/gen/defs/operators"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -17,14 +18,11 @@ import (
 // The arithmetic: the unary '-', the operators +, -, *, /, and %, and the
 // numeric functions abs, round, and round_half_even.
 //
-// A binary operator takes the forms of arithTable: a form is the kinds of
-// the two operands, in their order, with the type of the result and the
-// computation of its value. A pair of kinds that has no form fails with
+// An operator takes the forms of the list of the operators: a form is the
+// types of the operands, in their order, with the type of the result, and
+// its kernel computes the value. A pair of types that has no form fails with
 // TYPE_MISMATCH, also the operands of a form in the other order, such as
-// INTERVAL + TIMESTAMP. A numeric type takes the four operators with
-// operands of its own kind, and % on INT64 and UINT64. The times take the
-// forms with an INTERVAL. An operation never converts a value to another
-// type.
+// INTERVAL + TIMESTAMP. An operation never converts a value to another type.
 //
 // An operator gives NULL when an operand is NULL. NULL alone takes the type
 // of the other operand, where the operator takes two operands of that type,
@@ -41,30 +39,27 @@ import (
 // infinite, a time out of its range, and a DECIMAL with more digits than its
 // type. A division or % by 0 fails with DIVISION_BY_ZERO.
 
-func init() {
-	register(
-		function{name: "abs", compile: compileAbs},
-		function{name: "round", compile: compileRound("round", decimal.Decimal.Round)},
-		function{name: "round_half_even", compile: compileRound("round_half_even", decimal.Decimal.RoundHalfEven)},
-	)
+// arithOperators holds the operator of the list of the operators of each
+// binary arithmetic operator of the syntax.
+var arithOperators = map[syntax.BinaryOp]operators.Operator{
+	syntax.OpAdd: operators.Add,
+	syntax.OpSub: operators.Subtract,
+	syntax.OpMul: operators.Multiply,
+	syntax.OpDiv: operators.Divide,
+	syntax.OpMod: operators.Modulo,
 }
 
-// arithKey is the operator of a form and the kinds of its operands.
-type arithKey struct {
-	op   syntax.BinaryOp
-	x, y types.Kind
-}
+// opKernel is the kernel of a form of an operator: it computes the operator
+// from the values v and w of its operands, neither of them NULL, as a value
+// of the type t of the result. w is the zero Value for an operator with one
+// operand.
+type opKernel func(v, w types.Value, t types.Type) (types.Value, fault)
 
-// arithForm is a form of a binary arithmetic operator.
-type arithForm struct {
-	arithKey
-	// result returns the type of the result from the types of the
-	// operands, neither of them Nullable.
-	result func(x, y types.Type) types.Type
-	// apply returns the result of the values v and w of the operands,
-	// neither of them NULL, as a value of the type t of the result.
-	apply func(v, w types.Value, t types.Type) (types.Value, fault)
-}
+// opForms holds the kernels of the forms of the operators.
+type opForms struct{}
+
+// formKernels holds the kernel of each form of the operators.
+var formKernels = operators.FormKernels[opKernel](opForms{})
 
 // fault is a failure of the value of an operation, which the expression
 // returns as the error of the operator or the function.
@@ -105,164 +100,38 @@ func (s site) err(f fault) error {
 	return dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the result of %s at the offset %d is out of the range of %s", s.what, s.at, s.typ))
 }
 
-// arithNames holds the name in SQL of each arithmetic operator.
-var arithNames = map[syntax.BinaryOp]string{
-	syntax.OpAdd: "+",
-	syntax.OpSub: "-",
-	syntax.OpMul: "*",
-	syntax.OpDiv: "/",
-	syntax.OpMod: "%",
+// int64Op returns the kernel of a form of INT64 that f computes.
+func int64Op(f func(x, y int64) (int64, fault)) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		r, ft := f(v.AsInt64(), w.AsInt64())
+		return types.Int64Value(r), ft
+	}
 }
 
-// arithTable holds each form of the binary arithmetic operators.
-var arithTable = func() []arithForm {
-	var forms []arithForm
-	add := func(op syntax.BinaryOp, x, y types.Kind, result func(x, y types.Type) types.Type, apply func(v, w types.Value, t types.Type) (types.Value, fault)) {
-		forms = append(forms, arithForm{arithKey{op, x, y}, result, apply})
+// uint64Op returns the kernel of a form of UINT64 that f computes.
+func uint64Op(f func(x, y uint64) (uint64, fault)) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		r, ft := f(v.AsUint64(), w.AsUint64())
+		return types.Uint64Value(r), ft
 	}
-	for op, f := range map[syntax.BinaryOp]func(x, y int64) (int64, fault){
-		syntax.OpAdd: addInt64, syntax.OpSub: subInt64, syntax.OpMul: mulInt64, syntax.OpDiv: divInt64, syntax.OpMod: modInt64,
-	} {
-		add(op, types.Int64, types.Int64, firstType, func(v, w types.Value, _ types.Type) (types.Value, fault) {
-			r, f := f(v.AsInt64(), w.AsInt64())
-			return types.Int64Value(r), f
-		})
-	}
-	for op, f := range map[syntax.BinaryOp]func(x, y uint64) (uint64, fault){
-		syntax.OpAdd: addUint64, syntax.OpSub: subUint64, syntax.OpMul: mulUint64, syntax.OpDiv: divUint64, syntax.OpMod: modUint64,
-	} {
-		add(op, types.Uint64, types.Uint64, firstType, func(v, w types.Value, _ types.Type) (types.Value, fault) {
-			r, f := f(v.AsUint64(), w.AsUint64())
-			return types.Uint64Value(r), f
-		})
-	}
-	for op, f := range map[syntax.BinaryOp]func(x, y float64) float64{
-		syntax.OpAdd: func(x, y float64) float64 { return x + y },
-		syntax.OpSub: func(x, y float64) float64 { return x - y },
-		syntax.OpMul: func(x, y float64) float64 { return x * y },
-		syntax.OpDiv: func(x, y float64) float64 { return x / y },
-	} {
-		div := op == syntax.OpDiv
-		add(op, types.Float64, types.Float64, firstType, func(v, w types.Value, _ types.Type) (types.Value, fault) {
-			if div && w.AsFloat64() == 0 {
-				return types.Value{}, byZero
-			}
-			// The operands are finite, so the result is NaN or infinite
-			// only when it overflows.
-			r := f(v.AsFloat64(), w.AsFloat64())
-			if math.IsInf(r, 0) || math.IsNaN(r) {
-				return types.Value{}, outside
-			}
-			return types.Float64Value(r), noFault
-		})
-	}
-	add(syntax.OpAdd, types.Decimal, types.Decimal, decimalResult(func(s1, s2 int) int { return max(s1, s2) }), exactDecimal(decimal.Decimal.Add))
-	add(syntax.OpSub, types.Decimal, types.Decimal, decimalResult(func(s1, s2 int) int { return max(s1, s2) }), exactDecimal(decimal.Decimal.Sub))
-	add(syntax.OpMul, types.Decimal, types.Decimal, decimalResult(func(s1, s2 int) int { return min(s1+s2, decimal.MaxDigits) }), exactDecimal(decimal.Decimal.Mul))
-	add(syntax.OpDiv, types.Decimal, types.Decimal, decimalResult(func(s1, s2 int) int { return max(s1, s2, 9) }), func(v, w types.Value, t types.Type) (types.Value, fault) {
-		if w.AsDecimal().Sign() == 0 {
-			return types.Value{}, byZero
-		}
-		q, ok := v.AsDecimal().Div(w.AsDecimal(), t.Scale())
-		if !ok {
+}
+
+// float64Op returns the kernel of a form of FLOAT64 that f computes. The
+// operands are finite, so the result is NaN or infinite only when it
+// overflows.
+func float64Op(f func(x, y float64) float64) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		r := f(v.AsFloat64(), w.AsFloat64())
+		if math.IsInf(r, 0) || math.IsNaN(r) {
 			return types.Value{}, outside
 		}
-		return types.DecimalValue(q), noFault
-	})
-
-	// The times. A TIMESTAMP that moves by an INTERVAL keeps the time zone
-	// of its type.
-	moveTimestamp := func(sign int64) func(v, w types.Value, _ types.Type) (types.Value, fault) {
-		return func(v, w types.Value, _ types.Type) (types.Value, fault) {
-			i := w.AsInterval()
-			if sign < 0 {
-				i = i.Neg()
-			}
-			ts, ok := v.AsTimestamp().Add(i)
-			if !ok {
-				return types.Value{}, outside
-			}
-			return types.TimestampValue(ts), noFault
-		}
-	}
-	add(syntax.OpAdd, types.Timestamp, types.Interval, firstType, moveTimestamp(1))
-	add(syntax.OpSub, types.Timestamp, types.Interval, firstType, moveTimestamp(-1))
-	add(syntax.OpSub, types.Timestamp, types.Timestamp, kindType(types.Interval), func(v, w types.Value, _ types.Type) (types.Value, fault) {
-		return types.IntervalValue(v.AsTimestamp().Sub(w.AsTimestamp())), noFault
-	})
-	moveDate := func(sign int64) func(v, w types.Value, _ types.Type) (types.Value, fault) {
-		return func(v, w types.Value, _ types.Type) (types.Value, fault) {
-			days, whole := w.AsInterval().Days()
-			if !whole {
-				return types.Value{}, partDay
-			}
-			d, ok := v.AsDate().AddDays(sign * days)
-			if !ok {
-				return types.Value{}, outside
-			}
-			return types.DateValue(d), noFault
-		}
-	}
-	add(syntax.OpAdd, types.Date, types.Interval, firstType, moveDate(1))
-	add(syntax.OpSub, types.Date, types.Interval, firstType, moveDate(-1))
-	add(syntax.OpSub, types.Date, types.Date, kindType(types.Int64), func(v, w types.Value, _ types.Type) (types.Value, fault) {
-		return types.Int64Value(v.AsDate().Sub(w.AsDate())), noFault
-	})
-	addInterval := func(sign int64) func(v, w types.Value, _ types.Type) (types.Value, fault) {
-		return func(v, w types.Value, _ types.Type) (types.Value, fault) {
-			j := w.AsInterval()
-			if sign < 0 {
-				j = j.Neg()
-			}
-			return intervalResult(v.AsInterval().Add(j))
-		}
-	}
-	add(syntax.OpAdd, types.Interval, types.Interval, firstType, addInterval(1))
-	add(syntax.OpSub, types.Interval, types.Interval, firstType, addInterval(-1))
-	add(syntax.OpMul, types.Interval, types.Int64, firstType, func(v, w types.Value, _ types.Type) (types.Value, fault) {
-		return intervalResult(v.AsInterval().Mul(w.AsInt64()))
-	})
-	add(syntax.OpDiv, types.Interval, types.Int64, firstType, func(v, w types.Value, _ types.Type) (types.Value, fault) {
-		if w.AsInt64() == 0 {
-			return types.Value{}, byZero
-		}
-		return types.IntervalValue(v.AsInterval().Div(w.AsInt64())), noFault
-	})
-	return forms
-}()
-
-// arithForms holds each form of arithTable by its operator and kinds.
-var arithForms = func() map[arithKey]arithForm {
-	m := make(map[arithKey]arithForm, len(arithTable))
-	for _, f := range arithTable {
-		m[f.arithKey] = f
-	}
-	return m
-}()
-
-// firstType is the result type of a form whose result has the type of its first
-// operand.
-func firstType(x, _ types.Type) types.Type { return x }
-
-// kindType returns the result type of a form whose result has the type of the
-// kind k.
-func kindType(k types.Kind) func(x, y types.Type) types.Type {
-	return func(types.Type, types.Type) types.Type { return types.Of(k) }
-}
-
-// decimalResult returns the result type of a form of DECIMAL: DECIMAL(38, s),
-// with s from the scales of the operands.
-func decimalResult(scale func(s1, s2 int) int) func(x, y types.Type) types.Type {
-	return func(x, y types.Type) types.Type {
-		// The scales are from 0 to 38, and so is s.
-		t, _ := types.DecimalOf(decimal.MaxDigits, scale(x.Scale(), y.Scale()))
-		return t
+		return types.Float64Value(r), noFault
 	}
 }
 
-// exactDecimal returns the computation of a form of DECIMAL whose result is
+// exactDecimal returns the kernel of a form of DECIMAL whose result is
 // exact: the result of op, which the type of the result holds.
-func exactDecimal(op func(d, e decimal.Decimal) (decimal.Decimal, bool)) func(v, w types.Value, t types.Type) (types.Value, fault) {
+func exactDecimal(op func(d, e decimal.Decimal) (decimal.Decimal, bool)) opKernel {
 	return func(v, w types.Value, t types.Type) (types.Value, fault) {
 		r, ok := op(v.AsDecimal(), w.AsDecimal())
 		if !ok || !r.FitsIn(t.Precision(), t.Scale()) {
@@ -279,6 +148,177 @@ func intervalResult(i timeval.Interval, ok bool) (types.Value, fault) {
 	}
 	return types.IntervalValue(i), noFault
 }
+
+func (opForms) AddInt64Int64(operators.Form) opKernel      { return int64Op(addInt64) }
+func (opForms) SubtractInt64Int64(operators.Form) opKernel { return int64Op(subInt64) }
+func (opForms) MultiplyInt64Int64(operators.Form) opKernel { return int64Op(mulInt64) }
+func (opForms) DivideInt64Int64(operators.Form) opKernel   { return int64Op(divInt64) }
+func (opForms) ModuloInt64Int64(operators.Form) opKernel   { return int64Op(modInt64) }
+
+func (opForms) AddUint64Uint64(operators.Form) opKernel      { return uint64Op(addUint64) }
+func (opForms) SubtractUint64Uint64(operators.Form) opKernel { return uint64Op(subUint64) }
+func (opForms) MultiplyUint64Uint64(operators.Form) opKernel { return uint64Op(mulUint64) }
+func (opForms) DivideUint64Uint64(operators.Form) opKernel   { return uint64Op(divUint64) }
+func (opForms) ModuloUint64Uint64(operators.Form) opKernel   { return uint64Op(modUint64) }
+
+func (opForms) AddFloat64Float64(operators.Form) opKernel {
+	return float64Op(func(x, y float64) float64 { return x + y })
+}
+
+func (opForms) SubtractFloat64Float64(operators.Form) opKernel {
+	return float64Op(func(x, y float64) float64 { return x - y })
+}
+
+func (opForms) MultiplyFloat64Float64(operators.Form) opKernel {
+	return float64Op(func(x, y float64) float64 { return x * y })
+}
+
+func (opForms) DivideFloat64Float64(operators.Form) opKernel {
+	quotient := float64Op(func(x, y float64) float64 { return x / y })
+	return func(v, w types.Value, t types.Type) (types.Value, fault) {
+		if w.AsFloat64() == 0 {
+			return types.Value{}, byZero
+		}
+		return quotient(v, w, t)
+	}
+}
+
+func (opForms) AddDecimalDecimal(operators.Form) opKernel { return exactDecimal(decimal.Decimal.Add) }
+
+func (opForms) SubtractDecimalDecimal(operators.Form) opKernel {
+	return exactDecimal(decimal.Decimal.Sub)
+}
+
+func (opForms) MultiplyDecimalDecimal(operators.Form) opKernel {
+	return exactDecimal(decimal.Decimal.Mul)
+}
+
+func (opForms) DivideDecimalDecimal(operators.Form) opKernel {
+	return func(v, w types.Value, t types.Type) (types.Value, fault) {
+		if w.AsDecimal().Sign() == 0 {
+			return types.Value{}, byZero
+		}
+		q, ok := v.AsDecimal().Div(w.AsDecimal(), t.Scale())
+		if !ok {
+			return types.Value{}, outside
+		}
+		return types.DecimalValue(q), noFault
+	}
+}
+
+func (opForms) NegateInt64(operators.Form) opKernel {
+	return func(v, _ types.Value, _ types.Type) (types.Value, fault) {
+		if v.AsInt64() == math.MinInt64 {
+			return types.Value{}, outside
+		}
+		return types.Int64Value(-v.AsInt64()), noFault
+	}
+}
+
+func (opForms) NegateDecimal(operators.Form) opKernel {
+	return func(v, _ types.Value, _ types.Type) (types.Value, fault) {
+		return types.DecimalValue(v.AsDecimal().Neg()), noFault
+	}
+}
+
+func (opForms) NegateFloat64(operators.Form) opKernel {
+	return func(v, _ types.Value, _ types.Type) (types.Value, fault) {
+		return types.Float64Value(-v.AsFloat64()), noFault
+	}
+}
+
+// The times. A TIMESTAMP that moves by an INTERVAL keeps the time zone of
+// its type.
+
+// moveTimestamp returns the kernel of TIMESTAMP + INTERVAL, or of
+// TIMESTAMP - INTERVAL when sign is negative.
+func moveTimestamp(sign int64) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		i := w.AsInterval()
+		if sign < 0 {
+			i = i.Neg()
+		}
+		ts, ok := v.AsTimestamp().Add(i)
+		if !ok {
+			return types.Value{}, outside
+		}
+		return types.TimestampValue(ts), noFault
+	}
+}
+
+// moveDate returns the kernel of DATE + INTERVAL, or of DATE - INTERVAL when
+// sign is negative.
+func moveDate(sign int64) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		days, whole := w.AsInterval().Days()
+		if !whole {
+			return types.Value{}, partDay
+		}
+		d, ok := v.AsDate().AddDays(sign * days)
+		if !ok {
+			return types.Value{}, outside
+		}
+		return types.DateValue(d), noFault
+	}
+}
+
+// addInterval returns the kernel of INTERVAL + INTERVAL, or of
+// INTERVAL - INTERVAL when sign is negative.
+func addInterval(sign int64) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		j := w.AsInterval()
+		if sign < 0 {
+			j = j.Neg()
+		}
+		return intervalResult(v.AsInterval().Add(j))
+	}
+}
+
+func (opForms) AddTimestampInterval(operators.Form) opKernel      { return moveTimestamp(1) }
+func (opForms) SubtractTimestampInterval(operators.Form) opKernel { return moveTimestamp(-1) }
+func (opForms) AddDateInterval(operators.Form) opKernel           { return moveDate(1) }
+func (opForms) SubtractDateInterval(operators.Form) opKernel      { return moveDate(-1) }
+func (opForms) AddIntervalInterval(operators.Form) opKernel       { return addInterval(1) }
+func (opForms) SubtractIntervalInterval(operators.Form) opKernel  { return addInterval(-1) }
+
+func (opForms) SubtractTimestampTimestamp(operators.Form) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		return types.IntervalValue(v.AsTimestamp().Sub(w.AsTimestamp())), noFault
+	}
+}
+
+func (opForms) SubtractDateDate(operators.Form) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		return types.Int64Value(v.AsDate().Sub(w.AsDate())), noFault
+	}
+}
+
+func (opForms) MultiplyIntervalInt64(operators.Form) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		return intervalResult(v.AsInterval().Mul(w.AsInt64()))
+	}
+}
+
+func (opForms) DivideIntervalInt64(operators.Form) opKernel {
+	return func(v, w types.Value, _ types.Type) (types.Value, fault) {
+		if w.AsInt64() == 0 {
+			return types.Value{}, byZero
+		}
+		return types.IntervalValue(v.AsInterval().Div(w.AsInt64())), noFault
+	}
+}
+
+// AND, OR, NOT, ||, and LIKE check their operands, and compute their values,
+// in their own code: the logic of three values that stops at the operand that
+// decides it, a chain of || that joins its operands in one pass, and the
+// ESCAPE of LIKE. Their forms have no kernel.
+
+func (opForms) AndBoolBool(operators.Form) opKernel        { return nil }
+func (opForms) OrBoolBool(operators.Form) opKernel         { return nil }
+func (opForms) NotBool(operators.Form) opKernel            { return nil }
+func (opForms) ConcatStringString(operators.Form) opKernel { return nil }
+func (opForms) ConcatBytesBytes(operators.Form) opKernel   { return nil }
+func (opForms) LikeStringString(operators.Form) opKernel   { return nil }
 
 // The operations on INT64 and UINT64. Each returns outside for a result out
 // of the range of its type, and byZero for a division or % by 0. Go's / and %
@@ -436,33 +476,38 @@ func (b *binder) arithFirst(e *syntax.Fold, sc *scope) (first, y *Expr, err erro
 // value so far has the type x. It returns the step and the type of its
 // result.
 func arithStep(s syntax.Step, x types.Type, y *Expr) (foldStep, types.Type, error) {
-	name := arithNames[s.Op]
+	op := arithOperators[s.Op]
+	name := op.Syntax()[0]
 	if isNull(x) && isNull(y.typ) {
 		return foldStep{y: y, apply: func(types.Value, types.Value, *Env) (types.Value, error) { return types.Null(), nil }}, types.Type{}, nil
 	}
 	nullable := isNull(x) || isNull(y.typ) || x.Nullable() || y.typ.Nullable()
-	xt, yt, err := operandTypes(s, name, x, y.typ)
+	xt, yt, err := operandTypes(s, op, name, x, y.typ)
 	if err != nil {
 		return foldStep{}, types.Type{}, err
 	}
-	form, ok := arithForms[arithKey{s.Op, xt.Kind(), yt.Kind()}]
+	form, ok := op.Form(sqlType(xt.Kind()), sqlType(yt.Kind()))
 	if !ok {
-		if _, other := arithForms[arithKey{s.Op, yt.Kind(), xt.Kind()}]; other {
+		if _, other := op.Form(sqlType(yt.Kind()), sqlType(xt.Kind())); other {
 			return foldStep{}, types.Type{}, mismatch(s.At, fmt.Sprintf("the operator %s does not take the types %s and %s in this order; write the operand of the type %s first", name, x, y.typ, y.typ))
 		}
 		return foldStep{}, types.Type{}, mismatch(s.At, fmt.Sprintf("the operator %s does not take operands of the types %s and %s", name, x, y.typ))
 	}
-	t := form.result(xt.NonNull(), yt.NonNull())
+	t, err := resultType(form.Result(), []types.Type{xt.NonNull(), yt.NonNull()}, nil)
+	if err != nil {
+		return foldStep{}, types.Type{}, err
+	}
 	where := site{what: "the operator " + name, at: s.At, typ: t}
 	if nullable {
 		// The result types of the forms can be Nullable.
 		t, _ = types.NullableOf(t)
 	}
+	kernel := formKernels.Of(form)
 	return foldStep{y: y, apply: func(v, w types.Value, _ *Env) (types.Value, error) {
 		if v.IsNull() || w.IsNull() {
 			return types.Null(), nil
 		}
-		r, f := form.apply(v, w, where.typ)
+		r, f := kernel(v, w, where.typ)
 		if f != noFault {
 			return types.Value{}, where.err(f)
 		}
@@ -471,11 +516,11 @@ func arithStep(s syntax.Step, x types.Type, y *Expr) (foldStep, types.Type, erro
 }
 
 // operandTypes returns the types x and y of the operands of the step s,
-// whose operator has the name name, with a type for NULL alone: the type of
-// the other operand, where the operator takes two operands of that type,
-// and otherwise the type that the form of the other operand takes. One of
-// x and y is not NULL alone.
-func operandTypes(s syntax.Step, name string, x, y types.Type) (types.Type, types.Type, error) {
+// whose operator op has the name name, with a type for NULL alone: the type
+// of the other operand, where the operator takes two operands of that type,
+// and otherwise the type that the first form of the other operand takes.
+// One of x and y is not NULL alone.
+func operandTypes(s syntax.Step, op operators.Operator, name string, x, y types.Type) (types.Type, types.Type, error) {
 	known, knownFirst := x, true
 	switch {
 	case isNull(x):
@@ -483,16 +528,16 @@ func operandTypes(s syntax.Step, name string, x, y types.Type) (types.Type, type
 	case !isNull(y):
 		return x, y, nil
 	}
-	k := known.Kind()
+	k := sqlType(known.Kind())
 	t, ok := known.NonNull(), false
-	if _, ok = arithForms[arithKey{s.Op, k, k}]; !ok {
-		for _, f := range arithTable {
+	if _, ok = op.Form(k, k); !ok {
+		for _, f := range op.Forms() {
+			ts := f.Operands()
 			switch {
-			case f.op != s.Op:
-			case knownFirst && f.x == k:
-				t, ok = types.Of(f.y), true
-			case !knownFirst && f.y == k:
-				t, ok = types.Of(f.x), true
+			case knownFirst && ts[0] == k:
+				t, ok = typeOf(ts[1]), true
+			case !knownFirst && ts[1] == k:
+				t, ok = typeOf(ts[0]), true
 			}
 			if ok {
 				break
@@ -510,145 +555,109 @@ func operandTypes(s syntax.Step, name string, x, y types.Type) (types.Type, type
 	return t, y, nil
 }
 
-// negations holds the unary '-' of each kind that it takes. The type of the
-// result is the type of the operand.
-var negations = map[types.Kind]func(v types.Value) (types.Value, fault){
-	types.Int64: func(v types.Value) (types.Value, fault) {
-		if v.AsInt64() == math.MinInt64 {
-			return types.Value{}, outside
-		}
-		return types.Int64Value(-v.AsInt64()), noFault
-	},
-	types.Decimal: func(v types.Value) (types.Value, fault) { return types.DecimalValue(v.AsDecimal().Neg()), noFault },
-	types.Float64: func(v types.Value) (types.Value, fault) { return types.Float64Value(-v.AsFloat64()), noFault },
-}
-
 // compileNeg checks the unary '-' of an expression other than a numeric
-// literal. It takes INT64, DECIMAL, and FLOAT64, and its result has the type
-// of its operand.
+// literal. It takes the operands of the forms of the operator, and is NULL
+// for NULL.
 func (b *binder) compileNeg(e *syntax.Unary, sc *scope) (*Expr, error) {
 	x, err := b.compile(e.X, sc)
 	if err != nil {
 		return nil, err
 	}
-	return unaryNumeric(x, site{what: "the operator -", at: e.At, typ: x.typ.NonNull()}, negations, func() error {
-		return mismatch(e.At, fmt.Sprintf("the operator - takes INT64, DECIMAL, or FLOAT64, and its operand has the type %s", x.typ))
-	})
-}
-
-// unaryNumeric returns the expression of an operation on x, at the site s,
-// that ops computes for each kind that it takes. The result has the type of
-// x, and is NULL for NULL. It fails with the error of refuse for another
-// kind.
-func unaryNumeric(x *Expr, s site, ops map[types.Kind]func(types.Value) (types.Value, fault), refuse func() error) (*Expr, error) {
-	op, ok := ops[x.typ.Kind()]
-	if !ok && !isNull(x.typ) {
-		return nil, refuse()
+	typ := x.typ
+	var kernel opKernel
+	var where site
+	if !isNull(x.typ) {
+		form, ok := operators.Negate.Form(sqlType(x.typ.Kind()))
+		if !ok {
+			var takes []string
+			for _, f := range operators.Negate.Forms() {
+				takes = append(takes, f.Operands()[0].Name())
+			}
+			return nil, mismatch(e.At, fmt.Sprintf("the operator - takes %s, and its operand has the type %s", orList(takes), x.typ))
+		}
+		t, err := resultType(form.Result(), []types.Type{x.typ.NonNull()}, nil)
+		if err != nil {
+			return nil, err
+		}
+		typ, kernel, where = t, formKernels.Of(form), site{what: "the operator -", at: e.At, typ: t}
+		if x.typ.Nullable() {
+			typ, _ = types.NullableOf(t)
+		}
 	}
-	return newExpr(x.typ, func(row []types.Value, env *Env) (types.Value, error) {
+	return newExpr(typ, func(row []types.Value, env *Env) (types.Value, error) {
 		v, err := x.eval(row, env)
 		if err != nil || v.IsNull() {
 			return v, err
 		}
-		r, f := op(v)
+		r, f := kernel(v, types.Value{}, where.typ)
 		if f != noFault {
-			return types.Value{}, s.err(f)
+			return types.Value{}, where.err(f)
 		}
 		return r, nil
 	}, x), nil
 }
 
-// absolutes holds abs of each kind that it takes. The type of the result is
-// the type of the argument.
-var absolutes = map[types.Kind]func(v types.Value) (types.Value, fault){
-	types.Int64: func(v types.Value) (types.Value, fault) {
+// numericKernel returns the kernel of a signature of a function of one
+// numeric argument whose value f computes, with the fault of the value.
+func numericKernel(f func(v types.Value, t types.Type) (types.Value, fault)) scalarKernel {
+	return func(c *call) (*Expr, error) {
+		where := site{what: "the function " + c.name, at: c.at, typ: c.typ}
+		return c.expr(func(vs []types.Value, _ *Env) (types.Value, error) {
+			r, ft := f(vs[0], where.typ)
+			if ft != noFault {
+				return types.Value{}, where.err(ft)
+			}
+			return r, nil
+		}), nil
+	}
+}
+
+// abs returns the absolute value of its argument, of the type of the
+// argument.
+
+func (scalars) AbsInt64(functions.Signature) scalarKernel {
+	return numericKernel(func(v types.Value, _ types.Type) (types.Value, fault) {
 		x := v.AsInt64()
 		if x == math.MinInt64 {
 			return types.Value{}, outside
 		}
 		return types.Int64Value(max(x, -x)), noFault
-	},
-	types.Uint64:  func(v types.Value) (types.Value, fault) { return v, noFault },
-	types.Decimal: func(v types.Value) (types.Value, fault) { return types.DecimalValue(v.AsDecimal().Abs()), noFault },
-	types.Float64: func(v types.Value) (types.Value, fault) { return types.Float64Value(math.Abs(v.AsFloat64())), noFault },
-}
-
-// compileAbs checks abs(x): the absolute value of an INT64, a UINT64, a
-// DECIMAL, or a FLOAT64, of the type of x.
-func compileAbs(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	args, err := arguments(e, 1)
-	if err != nil {
-		return nil, err
-	}
-	x, err := b.compile(args[0], sc)
-	if err != nil {
-		return nil, err
-	}
-	return unaryNumeric(x, site{what: "the function abs", at: e.Pos(), typ: x.typ.NonNull()}, absolutes, func() error {
-		return mismatch(args[0].Pos(), fmt.Sprintf("the function abs takes INT64, UINT64, DECIMAL, or FLOAT64, and its argument has the type %s", x.typ))
 	})
 }
 
-// compileRound returns the check of the call of round(x, s) or
-// round_half_even(x, s), whose name is name, and which rounds with round:
-// x rounded to s digits after the point, of the type DECIMAL(38, s). x is a
-// DECIMAL, and a numeric literal there keeps its own digits. s is an
-// integer literal from 0 to 38, as the type of the result depends on it.
-func compileRound(name string, round func(d decimal.Decimal, s int) decimal.Decimal) func(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	anyDecimal, _ := types.DecimalOf(decimal.MaxDigits, 0)
-	return func(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-		args, err := arguments(e, 2)
-		if err != nil {
-			return nil, err
-		}
-		x, err := b.compileAs(args[0], sc, expect{t: anyDecimal, compare: true})
-		if err != nil {
-			return nil, err
-		}
-		if !isNull(x.typ) && x.typ.Kind() != types.Decimal {
-			return nil, mismatch(args[0].Pos(), fmt.Sprintf("the function %s takes a DECIMAL, and its argument has the type %s", name, x.typ))
-		}
-		s, err := scaleLiteral(name, args[1])
-		if err != nil {
-			return nil, err
-		}
-		// s is from 0 to 38.
-		t, _ := types.DecimalOf(decimal.MaxDigits, s)
-		where := site{what: "the function " + name, at: e.Pos(), typ: t}
-		if x.typ.Nullable() || isNull(x.typ) {
-			t, _ = types.NullableOf(t)
-		}
-		return newExpr(t, func(row []types.Value, env *Env) (types.Value, error) {
-			v, err := x.eval(row, env)
-			if err != nil || v.IsNull() {
-				return v, err
-			}
-			r := round(v.AsDecimal(), s)
-			if !r.FitsIn(decimal.MaxDigits, s) {
-				return types.Value{}, where.err(outside)
-			}
-			return types.DecimalValue(r), nil
-		}, x), nil
-	}
+func (scalars) AbsUint64(functions.Signature) scalarKernel {
+	return numericKernel(func(v types.Value, _ types.Type) (types.Value, fault) { return v, noFault })
 }
 
-// scaleLiteral returns the scale that the argument e of the function name
-// gives: an integer literal, with an optional sign -, from 0 to 38. It
-// fails with TYPE_MISMATCH for another expression, and with
-// VALUE_OUT_OF_RANGE for a number out of the range.
-func scaleLiteral(name string, e syntax.Expr) (int, error) {
-	l, _ := e.(*syntax.Literal)
-	negative := false
-	if u, ok := e.(*syntax.Unary); ok {
-		l, negative = negativeNumber(u)
-	}
-	if l == nil || l.Kind != syntax.LiteralInt {
-		return 0, mismatch(e.Pos(), fmt.Sprintf("the function %s takes an integer literal as its scale, the number of digits after the point of its result", name))
-	}
-	s, err := strconv.Atoi(l.Text)
-	if err != nil || negative && s != 0 || s > decimal.MaxDigits {
-		//msgcheck:allow name is the name of a function of the DB, and the offset and the limit are numbers
-		return 0, dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the scale of the function %s at the offset %d is out of the range 0 to %d", name, e.Pos(), decimal.MaxDigits))
-	}
-	return s, nil
+func (scalars) AbsDecimal(functions.Signature) scalarKernel {
+	return numericKernel(func(v types.Value, _ types.Type) (types.Value, fault) {
+		return types.DecimalValue(v.AsDecimal().Abs()), noFault
+	})
+}
+
+func (scalars) AbsFloat64(functions.Signature) scalarKernel {
+	return numericKernel(func(v types.Value, _ types.Type) (types.Value, fault) {
+		return types.Float64Value(math.Abs(v.AsFloat64())), noFault
+	})
+}
+
+// round and round_half_even round their DECIMAL argument to the scale of the
+// type of their result, which their integer literal gives.
+
+func (scalars) Round(functions.Signature) scalarKernel { return rounding(decimal.Decimal.Round) }
+
+func (scalars) RoundHalfEven(functions.Signature) scalarKernel {
+	return rounding(decimal.Decimal.RoundHalfEven)
+}
+
+// rounding returns the kernel of a function that rounds with round to the
+// scale of the type of its result.
+func rounding(round func(d decimal.Decimal, s int) decimal.Decimal) scalarKernel {
+	return numericKernel(func(v types.Value, t types.Type) (types.Value, fault) {
+		r := round(v.AsDecimal(), t.Scale())
+		if !r.FitsIn(decimal.MaxDigits, t.Scale()) {
+			return types.Value{}, outside
+		}
+		return types.DecimalValue(r), noFault
+	})
 }

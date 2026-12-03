@@ -28,6 +28,8 @@ func TestACallFindsItsFunctionByNameWithoutCase(t *testing.T) {
 		{"SELECT Sum(id) AS n FROM t", failure{reason: reasons.Unimplemented}},
 		{"SELECT unnest(ARRAY[1]) AS n", failure{reason: reasons.Unimplemented}},
 		{"SELECT last_insert_value(t.id) AS n", failure{reason: reasons.Unimplemented}},
+		{"SELECT Lower(name) AS n FROM t", failure{}},
+		{"SELECT NULLIF(id, 1) AS n FROM t", failure{}},
 	} {
 		_, err := bindIn(t, c.sql, cat, cat)
 		if got := failureOf(t, err); got != c.want {
@@ -36,35 +38,167 @@ func TestACallFindsItsFunctionByNameWithoutCase(t *testing.T) {
 	}
 }
 
-// registerForTest registers f for the test t, and removes it at the end of
-// t.
+// A call has the form that its function takes: * and DISTINCT only where a
+// form of the function takes them, and a number of arguments that the
+// parameters of the form take. Another call fails with SQL_SYNTAX at the
+// name of the function.
+func TestACallHasAFormOfItsFunction(t *testing.T) {
+	var n int
+	cat := oneTable{t: items(t), reads: &n}
+	for _, sql := range []string{
+		"SELECT lower(*) AS v",
+		"SELECT lower(DISTINCT 'a') AS v",
+		"SELECT coalesce(*) AS v",
+		"SELECT nullif(DISTINCT 1, 2) AS v",
+		"SELECT min(DISTINCT id) AS v FROM t",
+		"SELECT sum(*) AS v FROM t",
+		"SELECT lower() AS v",
+		"SELECT lower('a', 'b') AS v",
+		"SELECT trim('a', 'b', 'c') AS v",
+		"SELECT substring('a') AS v",
+		"SELECT now(1) AS v",
+		"SELECT json_object('a') AS v",
+		"SELECT json_object('a', 1, 'b') AS v",
+		"SELECT coalesce() AS v",
+		"SELECT nullif(1) AS v",
+		"SELECT count(id, id) AS v FROM t",
+	} {
+		_, err := bindIn(t, sql, cat, cat)
+		name := strings.Index(sql, "SELECT ") + len("SELECT ")
+		if got, want := failureOf(t, err), (failure{reasons.SqlSyntax, strconv.Itoa(name)}); got != want {
+			t.Errorf("%s: %v (%+v), want %+v", sql, err, got, want)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT trim('a') AS v",
+		"SELECT trim('a', 'b') AS v",
+		"SELECT substring('a', 1) AS v",
+		"SELECT substring('a', 1, 2) AS v",
+		"SELECT json_object() AS v",
+		"SELECT json_object('a', 1, 'b', 2) AS v",
+		"SELECT json_array() AS v",
+		"SELECT json_array(1, 'a', NULL) AS v",
+	} {
+		if _, err := bindIn(t, sql, cat, cat); err != nil {
+			t.Errorf("%s: %v", sql, err)
+		}
+	}
+}
+
+// An argument has a type that the parameter of a signature of the form
+// takes. Another argument fails with TYPE_MISMATCH at the argument. NULL
+// alone has every type, and the call then takes the first signature.
+func TestAnArgumentHasATypeOfItsParameter(t *testing.T) {
+	var n int
+	cat := oneTable{t: items(t), reads: &n}
+	for _, c := range []struct {
+		sql string
+		arg string
+	}{
+		{"SELECT lower(id) AS v FROM t", "id"},
+		{"SELECT substring(name, name) AS v FROM t", "name)"},
+		{"SELECT byte_length(1) AS v", "1"},
+		{"SELECT abs(name) AS v FROM t", "name"},
+		{"SELECT round(1.5, id) AS v FROM t", "id"},
+		{"SELECT round(id, 1) AS v FROM t", "id"},
+		{"SELECT json_value('{}', 1) AS v", "1"},
+		{"SELECT json_array(MAP[1 => 2]) AS v", "MAP"},
+		{"SELECT has(ARRAY[1], name) AS v FROM t", "name"},
+		{"SELECT has(id, 1) AS v FROM t", "id"},
+		{"SELECT has_any(ARRAY[1], ARRAY[name]) AS v FROM t", "ARRAY[name]"},
+		{"SELECT length(name) AS v FROM t", "name"},
+	} {
+		_, err := bindIn(t, c.sql, cat, cat)
+		if got, want := failureOf(t, err), (failure{reasons.TypeMismatch, strconv.Itoa(strings.LastIndex(c.sql, c.arg))}); got != want {
+			t.Errorf("%s: %v (%+v), want %+v", c.sql, err, got, want)
+		}
+	}
+	for _, c := range []struct {
+		expr string
+		want types.Type
+	}{
+		{"abs(-2)", types.Of(types.Int64)},
+		{"abs(2.50)", decimalTypeOf(t, 3, 2)},
+		{"byte_length(NULL)", nullableOf(t, types.Of(types.Int64))},
+		{"byte_length(X'00')", types.Of(types.Int64)},
+		{"round(NULL, 2)", nullableOf(t, decimalTypeOf(t, 38, 2))},
+		{"json_value(NULL, '$')", nullableOf(t, types.Of(types.String))},
+		{"json_set('{}', '$.a', NULL)", types.Of(types.JSON)},
+		{"json_object('a', NULL)", types.Of(types.JSON)},
+	} {
+		s, err := bindIn(t, "SELECT "+c.expr+" AS v", cat, cat)
+		if err != nil {
+			t.Errorf("%s: %v", c.expr, err)
+			continue
+		}
+		if got := s.(*Select).Items[0].typ; !got.Equal(c.want) {
+			t.Errorf("%s has the type %s, want %s", c.expr, got, c.want)
+		}
+	}
+}
+
+// decimalTypeOf returns DECIMAL(p, s).
+func decimalTypeOf(t *testing.T, p, s int) types.Type {
+	t.Helper()
+	d, err := types.DecimalOf(p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// nullableOf returns Nullable(typ).
+func nullableOf(t *testing.T, typ types.Type) types.Type {
+	t.Helper()
+	n, err := types.NullableOf(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// function is a function that a test adds: compile checks a call of it, and
+// a call of a volatile function is Volatile.
+type function struct {
+	name     string
+	compile  func(b *binder, e *syntax.Call, sc *scope) (*Expr, error)
+	volatile bool
+}
+
+// registerForTest adds f for the test t, and removes it at the end of t.
 func registerForTest(t *testing.T, f function) {
 	t.Helper()
-	register(f)
-	t.Cleanup(func() { delete(functions, f.name) })
+	testCalls[f.name] = func(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
+		x, err := f.compile(b, e, sc)
+		if err == nil && f.volatile {
+			x.Volatile = true
+			b.volatile++
+		}
+		return x, err
+	}
+	t.Cleanup(func() { delete(testCalls, f.name) })
 }
 
 // A call of a volatile function is Volatile, and so is each expression
 // that takes it as an operand. A call reads no column when its arguments
-// read none. A call of a function that is not an aggregate function fails
-// with SQL_SYNTAX for * and DISTINCT.
+// read none.
 func TestACallOfAVolatileFunctionIsVolatile(t *testing.T) {
-	registerForTest(t, function{name: "test_volatile", volatile: true, compile: func(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-		return constantOf(types.Int64Value(1), types.Of(types.Int64)), nil
-	}})
 	var n int
 	cat := oneTable{t: items(t), reads: &n}
 	for _, c := range []struct {
 		expr               string
 		volatile, constant bool
 	}{
-		{"test_volatile()", true, true},
-		{"TEST_VOLATILE() + id", true, false},
-		{"-test_volatile()", true, true},
-		{"CAST(test_volatile() AS STRING)", true, true},
-		{"ARRAY[1, test_volatile()]", true, true},
-		{"test_volatile() = 1 AND id = 1", true, false},
-		{"test_volatile() IS NULL", true, true},
+		{"uuidv7()", true, true},
+		{"UUIDV4()", true, true},
+		{"char_length(CAST(uuidv7() AS STRING)) + id", true, false},
+		{"-char_length(CAST(uuidv7() AS STRING))", true, true},
+		{"CAST(uuidv7() AS STRING)", true, true},
+		{"ARRAY[uuidv7(), uuidv4()]", true, true},
+		{"uuidv7() IS NULL AND id = 1", true, false},
+		{"lower(CAST(uuidv7() AS STRING))", true, true},
+		{"now()", false, true},
+		{"lower(name)", false, false},
 		{"1 + 1", false, true},
 		{"id = ?", false, false},
 	} {
@@ -77,29 +211,5 @@ func TestACallOfAVolatileFunctionIsVolatile(t *testing.T) {
 		if x.Volatile != c.volatile || x.Deps.None() != c.constant {
 			t.Errorf("%s is Volatile %t and a constant %t, want %t and %t", c.expr, x.Volatile, x.Deps.None(), c.volatile, c.constant)
 		}
-	}
-	for _, sql := range []string{"SELECT test_volatile(*) AS v", "SELECT test_volatile(DISTINCT 1) AS v"} {
-		_, err := bindIn(t, sql, cat, cat)
-		if got, want := failureOf(t, err), (failure{reasons.SqlSyntax, strconv.Itoa(strings.Index(sql, "test_volatile"))}); got != want {
-			t.Errorf("%s: %v (%+v), want %+v", sql, err, got, want)
-		}
-	}
-}
-
-// Two functions of one name, and a name that is not in lower case, stop the
-// program at the registration.
-func TestARegistrationOfADuplicateOrUpperCaseNamePanics(t *testing.T) {
-	for _, f := range []function{{name: "count"}, {name: "Test_Upper"}} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("register of the function %s did not panic", f.name)
-				}
-			}()
-			register(f)
-		}()
-	}
-	if _, ok := functions["Test_Upper"]; ok {
-		t.Errorf("register added the function Test_Upper")
 	}
 }
