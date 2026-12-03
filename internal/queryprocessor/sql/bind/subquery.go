@@ -305,7 +305,6 @@ func (b *binder) compileArrayQuery(e *syntax.ArrayQuery, sc *scope) (*Expr, erro
 		for i, c := range cols {
 			switch {
 			case c.Name == "":
-				//msgcheck:allow the message holds the position of the column and an offset, which are numbers
 				return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %d of the query of ARRAY(<query>) at the offset %d has no name, and the query of two or more columns gives an Array of Structs whose fields are its columns; give the column a name with AS", i+1, e.At))
 			case names[c.Name]:
 				//msgcheck:allow the name is a name in the text of the statement, which the rule allows, and the offset is a number
