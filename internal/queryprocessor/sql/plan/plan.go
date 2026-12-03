@@ -36,8 +36,8 @@ import (
 )
 
 // Plan is the plan of a statement: *Select, *Explain, *Insert, *Update,
-// *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable,
-// *CreateIndex, or *Nothing.
+// *Delete, *TruncateTable, *PurgeTenant, *CreateSchema, *DropSchema,
+// *CreateTable, *DropTable, *CreateIndex, or *Nothing.
 type Plan interface {
 	planned()
 }
@@ -121,6 +121,12 @@ type TruncateTable struct{ bind.TruncateTable }
 // PurgeTenant is the plan of a PURGE TENANT. It reads no key and no range.
 type PurgeTenant struct{ bind.PurgeTenant }
 
+// CreateSchema is the plan of a CREATE SCHEMA.
+type CreateSchema struct{ bind.CreateSchema }
+
+// DropSchema is the plan of a DROP SCHEMA.
+type DropSchema struct{ bind.DropSchema }
+
 // CreateTable is the plan of a CREATE TABLE.
 type CreateTable struct{ bind.CreateTable }
 
@@ -140,6 +146,8 @@ func (*Update) planned()        {}
 func (*Delete) planned()        {}
 func (*TruncateTable) planned() {}
 func (*PurgeTenant) planned()   {}
+func (*CreateSchema) planned()  {}
+func (*DropSchema) planned()    {}
 func (*CreateTable) planned()   {}
 func (*DropTable) planned()     {}
 func (*CreateIndex) planned()   {}
@@ -166,6 +174,10 @@ func Build(s bind.Statement) Plan {
 		return &TruncateTable{*s}
 	case *bind.PurgeTenant:
 		return &PurgeTenant{*s}
+	case *bind.CreateSchema:
+		return &CreateSchema{*s}
+	case *bind.DropSchema:
+		return &DropSchema{*s}
 	case *bind.CreateTable:
 		return &CreateTable{*s}
 	case *bind.DropTable:
@@ -185,7 +197,8 @@ type Read struct {
 	// Schema is the name of the namespace of the table, and Object the name
 	// of the table.
 	Schema, Object string
-	// KeyType is the kind of the key that the read uses: PRIMARY KEY.
+	// KeyType is the kind of the key that the read uses: PRIMARY KEY,
+	// UNIQUE, or INDEX.
 	KeyType string
 	// KeyName is the name of the unique constraint or of the index that the
 	// read uses. It is empty for the primary key.

@@ -133,3 +133,19 @@ func TestWithAddsFieldsToACopy(t *testing.T) {
 		t.Errorf("e has the metadata %v after With, want objectType alone", got)
 	}
 }
+
+func TestWithinPrefixesTheMessageAndKeepsTheRest(t *testing.T) {
+	cause := errors.New("cause")
+	e := New(reasons.SizeLimitExceeded, "a value is too large", Field(reasons.MetadataLimit, "computed_value"))
+	e.cause = cause
+	w := e.Within("the condition of c")
+	if w.Error() != "the condition of c: a value is too large" || w.Reason() != reasons.SizeLimitExceeded || !errors.Is(w, cause) {
+		t.Errorf("Within = %q with the reason %v, want the prefixed message, the reason of e, and its cause", w.Error(), w.Reason())
+	}
+	if got := metadata(t, w.Wire("t")); len(got) != 1 || got["limit"] != "computed_value" {
+		t.Errorf("Within has the metadata %v, want limit=computed_value", got)
+	}
+	if e.Error() != "a value is too large" {
+		t.Errorf("e has the message %q after Within, want its own", e.Error())
+	}
+}

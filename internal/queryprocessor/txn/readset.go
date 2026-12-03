@@ -26,13 +26,14 @@ type Read struct {
 	// Step is the index of the statement that read, in its batch.
 	Step int
 	// Kind is the kind of the keys of the range. The rows of a table are
-	// the keys of its primary key. It is the zero Kind when Lower has no
-	// kind.
+	// the keys of its primary key, and a read by a unique constraint or an
+	// index reads the keys of its entries. It is the zero Kind when Lower
+	// has no kind.
 	Kind keys.Kind
-	// Object is the ID of the object of the keys: the table of the rows,
-	// the object of the descriptor, or the namespace of the name. It is 0
-	// when the keys of the kind belong to no object, such as the key of
-	// id_counter, and when Lower ends before the ID.
+	// Object is the ID of the object of the keys: the table of the rows or
+	// of the entries, the object of the descriptor, or the namespace of the
+	// name. It is 0 when the keys of the kind belong to no object, such as
+	// the key of id_counter, and when Lower ends before the ID.
 	Object uint64
 	// Lower and Upper are the range.
 	Lower, Upper []byte
@@ -75,12 +76,19 @@ func spanRead(step int, lower, upper []byte) Read {
 func readObject(key []byte) (keys.Kind, uint64) {
 	kind, id, ok := keyspace.GroupID(key)
 	switch kind {
-	case keys.TableRow, keys.Descriptor, keys.Name:
+	case keys.TableRow, keys.IndexEntry, keys.UniqueEntry, keys.Descriptor, keys.Name:
 		if ok {
 			return kind, id
 		}
 	}
 	return kind, 0
+}
+
+// tableData reports whether the keys of the kind kind are the data of the
+// rows of a table: its rows, and the entries of its unique constraints and
+// of its indexes.
+func tableData(kind keys.Kind) bool {
+	return kind == keys.TableRow || kind == keys.IndexEntry || kind == keys.UniqueEntry
 }
 
 // readSet is the record of the reads of a transaction, in the order of the
@@ -105,14 +113,15 @@ type readSet struct {
 }
 
 // laterTable reports whether the defect defectFirstTableOnly drops the read
-// of key by the statement step: a read of the rows of a table other than
-// the first table whose rows the statement read.
+// of key by the statement step: a read of the rows or of the entries of a
+// table other than the first table whose rows or entries the statement
+// read.
 func (s *readSet) laterTable(step int, key []byte) bool {
 	if !testport.Enabled || !testport.Defect(defectFirstTableOnly) {
 		return false
 	}
 	kind, object := readObject(key)
-	if kind != keys.TableRow || object == 0 {
+	if !tableData(kind) || object == 0 {
 		return false
 	}
 	if s.first == 0 || s.firstStep != step {

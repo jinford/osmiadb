@@ -119,8 +119,8 @@ type Request struct {
 }
 
 // Statement is a statement after bind: *Select, *Explain, *Insert,
-// *Update, *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable,
-// *CreateIndex, or *Nothing.
+// *Update, *Delete, *TruncateTable, *PurgeTenant, *CreateSchema,
+// *DropSchema, *CreateTable, *DropTable, *CreateIndex, or *Nothing.
 type Statement interface {
 	bound()
 }
@@ -134,6 +134,9 @@ type Table struct {
 	// As is the name by which the statement reads the table: the alias
 	// that AS gives it in FROM, or Object.
 	As string
+	// Checks are the CHECK constraints of the table when the statement
+	// writes its rows, and nil otherwise.
+	Checks []Check
 }
 
 // Column is a column of the rows of a result.
@@ -244,8 +247,9 @@ type CreateIndex struct {
 
 // Nothing is a statement that changes nothing and returns nothing: CREATE
 // TABLE IF NOT EXISTS of a name that a table has, CREATE INDEX IF NOT EXISTS
-// of a name that an index of the table has, and DROP TABLE IF EXISTS of a
-// table that does not exist.
+// of a name that an index of the table has, CREATE SCHEMA IF NOT EXISTS of a
+// name that a namespace has, and DROP TABLE IF EXISTS and DROP SCHEMA IF
+// EXISTS of an object that does not exist.
 type Nothing struct{}
 
 func (*Select) bound()        {}

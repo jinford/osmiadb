@@ -1,8 +1,6 @@
 package exec
 
 import (
-	"slices"
-
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
@@ -12,11 +10,14 @@ import (
 
 func init() { register((*run).scanRows) }
 
-// values returns the ranges of the primary key that pr gives for the row
-// left of the items of FROM before the scan, in the environment env. It
-// evaluates the values of the columns of the key in its order. ok is false
-// when no row can be in the ranges: a condition of equality has no value
-// but NULL, or a bound is NULL. The values after it are not evaluated.
+// values returns the ranges of the key that pr gives for the row left of
+// the items of FROM before the scan, in the environment env. It evaluates
+// the values of the columns of the key in its order. ok is false when no
+// row can be in the ranges: a condition of equality has no value but NULL,
+// a condition on the elements of an Array has no element, or a bound is
+// NULL. The values after it are not evaluated. A NULL of '=' and of IN
+// equals no value, so the ranges leave it out, and IS NULL takes the NULL
+// of its column.
 //
 // A value of the ranges only skips rows for which a condition of the
 // statement does not hold: the statement evaluates its conditions on each
@@ -30,27 +31,37 @@ func init() { register((*run).scanRows) }
 // not. The planner takes no Volatile expression for a value of a range, so
 // its evaluation here leaves no trace.
 //
-// The values of the list of an IN grow with the statement, and the scan
-// holds them until it ends, so values counts them in the account that acct
-// gives, which the scan releases at its end. A condition of one value holds
-// one value, as '=' does, and counts nothing.
+// The values of the list of an IN, and the elements of has_any, grow with
+// the statement, and the scan holds them until it ends, so values counts
+// them in the account that acct gives, which the scan releases at its end.
+// A condition of one value holds one value, as '=' does, and counts
+// nothing.
 func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *account.Statement) (r access.Range, ok bool, err error) {
+	r.Key = pr.Key
 	for _, c := range pr.Columns {
 		var col access.Column
 		for _, xs := range c.Equal {
-			vs, ok := equalValues(xs, left, env)
-			if !ok {
+			vs, ok, err := equalValues(xs, left, env, acct)
+			switch {
+			case err != nil:
+				return access.Range{}, false, err
+			case !ok:
 				continue
-			}
-			if len(vs) > 1 {
-				if err := acct().Hold(access.ValuesSize(vs)); err != nil {
-					return access.Range{}, false, err
-				}
-			}
-			if !slices.ContainsFunc(vs, func(v types.Value) bool { return !v.IsNull() }) {
+			case len(vs) == 0:
 				return access.Range{}, false, nil
 			}
 			col.Equal = append(col.Equal, vs)
+		}
+		if c.Elements != nil {
+			vs, ok, err := elementValues(c.Elements, left, env, acct)
+			switch {
+			case err != nil:
+				return access.Range{}, false, err
+			case ok && len(vs) == 0:
+				return access.Range{}, false, nil
+			case ok:
+				col.Equal = append(col.Equal, vs)
+			}
 		}
 		bounds := func(ends []plan.Bound) ([]access.Bound, bool) {
 			var out []access.Bound
@@ -72,6 +83,9 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 		if col.Upper, ok = bounds(c.Upper); !ok {
 			return access.Range{}, false, nil
 		}
+		if len(col.Equal)+len(col.Lower)+len(col.Upper) == 0 {
+			break
+		}
 		r.Columns = append(r.Columns, col)
 		if len(col.Equal) == 0 {
 			break
@@ -80,19 +94,66 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 	return r, true, nil
 }
 
-// equalValues returns the values of the expressions xs of a condition of
-// equality for the row left, in the environment env. ok is false when the
-// evaluation of one of them fails: the condition then narrows nothing.
-func equalValues(xs []*bind.Expr, left []types.Value, env *bind.Env) (vs []types.Value, ok bool) {
-	vs = make([]types.Value, len(xs))
-	for i, x := range xs {
+// equalValues returns the values of a condition of equality for the row
+// left, in the environment env: NULL for IS NULL, which has no expression,
+// and the values of the expressions xs of '=' and of IN that are not NULL.
+// ok is false when the evaluation of one of them fails: the condition then
+// narrows nothing. It counts a list of more than one value in the account
+// that acct gives.
+func equalValues(xs []*bind.Expr, left []types.Value, env *bind.Env, acct func() *account.Statement) (vs []types.Value, ok bool, err error) {
+	if xs == nil {
+		return []types.Value{types.Null()}, true, nil
+	}
+	vs = make([]types.Value, 0, len(xs))
+	for _, x := range xs {
 		v, err := x.Eval(left, env)
 		if err != nil {
-			return nil, false
+			return nil, false, nil
 		}
-		vs[i] = v
+		if !v.IsNull() {
+			vs = append(vs, v)
+		}
 	}
-	return vs, true
+	if len(xs) > 1 {
+		if err := acct().Hold(access.ValuesSize(vs)); err != nil {
+			return nil, false, err
+		}
+	}
+	return vs, true, nil
+}
+
+// elementValues returns the elements that the condition e on the elements
+// of an Array column takes, for the row left, in the environment env: the
+// value of has, the elements of has_any, and the first element of has_all,
+// which each row of has_all has. A NULL value gives no element, because
+// the call is then NULL. ok is false when the condition narrows nothing:
+// the evaluation fails, or has_all has no element, for which every row
+// holds. It counts the elements of has_any in the account that acct gives.
+func elementValues(e *plan.Elements, left []types.Value, env *bind.Env, acct func() *account.Statement) (vs []types.Value, ok bool, err error) {
+	v, err := e.Value.Eval(left, env)
+	switch {
+	case err != nil:
+		return nil, false, nil
+	case v.IsNull():
+		return nil, true, nil
+	}
+	//exhaustive:ignore
+	switch e.Form {
+	case bind.FormHas:
+		return []types.Value{v}, true, nil
+	case bind.FormHasAll:
+		if v.Len() == 0 {
+			return nil, false, nil
+		}
+		return v.Elems()[:1], true, nil
+	}
+	vs = v.Elems()
+	if len(vs) > 1 {
+		if err := acct().Hold(access.ValuesSize(vs)); err != nil {
+			return nil, false, err
+		}
+	}
+	return vs, true, nil
 }
 
 // scan reads the rows of the ranges of s through Scan, and calls fn with

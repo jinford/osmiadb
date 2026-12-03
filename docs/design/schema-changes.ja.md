@@ -69,7 +69,7 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | `DROP TTL` | Append-Only テーブルの TTL を解除して無期限にする |
 
 * 1 つの `ALTER TABLE` に書ける操作は 1 つとする。
-* Append-Only テーブルでは、`ADD COLUMN`（`Nullable`、または定数・`NOW()` の `DEFAULT` 付き）、`DROP COLUMN`、`RENAME TO`、`RENAME COLUMN`、`ALTER COLUMN ... SET DEFAULT / DROP DEFAULT / SET DATA TYPE`（`Nullable` 化、`DECIMAL` 桁拡張、`TIMESTAMP` タイムゾーン変更）、`ADD / DROP CHECK`、`SET TTL`、`DROP TTL` だけを行える。`TIME INDEX` の列は変更・削除できず、主キー・ユニーク制約・索引・`AUTO_INCREMENT` は追加できない（[Append-Only テーブル](tables.ja.md#append-only-テーブル)）。
+* Append-Only テーブルでは、`ADD COLUMN`（`Nullable`、または定数・`NOW()` の `DEFAULT` 付き）、`DROP COLUMN`、`RENAME TO`、`RENAME COLUMN`、`ALTER COLUMN ... SET DEFAULT / DROP DEFAULT / SET DATA TYPE`（`Nullable` 化、`DECIMAL` 桁拡張、`TIMESTAMP` タイムゾーン変更）、`ADD / DROP CHECK`、`SET TTL`、`DROP TTL`、および単一列等価検索用の `CREATE INDEX` / `DROP INDEX` / `ALTER INDEX ... REBUILD` を行える。`TIME INDEX` の列は変更・削除できず、主キー・ユニーク制約・`AUTO_INCREMENT` は追加できない（[Append-Only テーブル](tables.ja.md#append-only-テーブル)）。
 * `<フィールド>` は、列の型の中の `Struct` のフィールドを、`address.city` のように、`.` で区切った名前の並びで指す。`Array` の要素と `Map` の値の `Struct` は、名前を書かずに通る。たとえば、`Array(Struct(...))` の列では、要素の `Struct` のフィールドを、そのフィールドの名前で指す。
 * `ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
 * `IN BACKGROUND` は、バックグラウンドで処理する操作にだけ書ける。それ以外の操作に書いた場合はエラー（`INVALID_REQUEST`）とする。
@@ -115,9 +115,9 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 
 ### 参照されている列
 
-列は、主キー、`TENANT BY`、索引、ユニーク制約、`CHECK` 制約、生成列の式から参照される。参照されている列への操作は、次のとおりとする。
+列は、主キー、`TENANT BY`、`TIME INDEX`、索引、ユニーク制約、`CHECK` 制約、生成列の式から参照される。参照されている列への操作は、次のとおりとする。
 
-| 操作 | 主キーの列、`TENANT BY` の列 | 索引、ユニーク制約、`CHECK` 制約、生成列の式が参照する列 |
+| 操作 | 主キーの列、`TENANT BY` の列、`TIME INDEX` の列 | 索引、ユニーク制約、`CHECK` 制約、生成列の式が参照する列 |
 | --- | --- | --- |
 | `DROP COLUMN` | できない | エラー（`DEPENDENTS_EXIST`）とする。参照しているものを、先に削除する |
 | `RENAME COLUMN` | できる | できる。参照しているものは、名前を変えた列を参照し続ける |

@@ -316,20 +316,23 @@ func wantFirstCount(n uint64) func(t *testing.T, got outcome, res *osmiav1.Execu
 const generatedStatements = 60
 
 // The ranges that EXPLAIN shows agree with the conflicts. The tables, their
-// rows, and the statements come from a generator: SELECT, UPDATE, and DELETE
-// of a table, and SELECT of a join of two, with terms of WHERE and of ON
-// that narrow a range and terms that do not, on the columns of the primary
-// keys and on another column. For each statement, a transaction runs it and
-// writes a row of its own, a batch then writes into a key of a table that
-// the statement reads, and the transaction commits. The commit conflicts
-// exactly when the key meets each term that narrows a read of the table on
-// the range columns that EXPLAIN shows for the read, for some read: so a
-// write into a key that meets the conditions on the range columns
-// conflicts, and a write into another key does not. The generator knows the
-// forms of the terms that narrow a range, and reads the range columns from
-// EXPLAIN alone. The second table of a join is read for the rows of the
-// first that the join keeps, and the test checks no write whose conflict
-// depends on when the join evaluates WHERE, which no rule decides.
+// rows, and the statements come from a generator: tables with unique
+// constraints and indexes on a column that allows NULL, SELECT, UPDATE, and DELETE of a table, and
+// SELECT of a join of two, with terms of WHERE and of ON that narrow a range
+// and terms that do not, on the columns of the primary keys, on the column
+// of the indexes, and on another column. For each statement, a transaction
+// runs it and writes a row of its own, a batch then inserts a row into a
+// table that the statement reads, or changes the indexed column of a row,
+// and the transaction commits. The commit conflicts exactly when the row
+// before or after the write meets each term that narrows a read of the
+// table on the range columns that EXPLAIN shows for the read, for some
+// read, whether the read is by the primary key, by a unique constraint, or
+// by an index: so a write
+// into the range conflicts, and a write elsewhere does not. The generator
+// knows the forms of the terms that narrow a range, and reads the range
+// columns from EXPLAIN alone. The second table of a join is read for the
+// rows of the first that the join keeps, and the test checks no write whose
+// conflict depends on when the join evaluates WHERE, which no rule decides.
 func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 	parallel(t)
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
@@ -340,9 +343,11 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 		tables := g.Tables()
 		setup := []*osmiav1.SqlStep{sqlStep("CREATE TABLE log (id INT64, PRIMARY KEY (id))")}
 		for _, tb := range tables {
-			setup = append(setup, sqlStep(tb.Create()))
-			for _, key := range g.Rows(tb) {
-				setup = append(setup, sqlStep(tb.Insert(key)))
+			for _, create := range tb.Create() {
+				setup = append(setup, sqlStep(create))
+			}
+			for _, row := range g.Rows(tb) {
+				setup = append(setup, sqlStep(tb.Insert(row)))
 			}
 		}
 		cl.batch(t, setup...)
@@ -354,16 +359,18 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 				params[i] = rangeParam(v)
 			}
 			cols := explainedRanges(t, cl, st, params)
-			for _, w := range candidateWrites(r, st, cols, tableRows(t, cl, st.Tables)) {
+			for _, w := range candidateWrites(g, r, st, cols, tableRows(t, cl, st.Tables)) {
 				rows := tableRows(t, cl, st.Tables)
-				want, certain := st.Conflicts(w.table.Name, w.key, cols, rows)
+				old := rowOf(rows[w.table.Name], w.key)
+				next := append(slices.Clone(w.key), w.x)
+				want, certain := st.Conflicts(w.table.Name, old, next, cols, rows)
 				log++
 				a := cl.begin(t, &osmiav1.BeginTx{})
 				a.run(t, sqlStep(st.SQL, params...))
 				a.run(t, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
-				write := w.table.Insert(w.key)
-				if slices.ContainsFunc(rows[w.table.Name], func(row []rangegen.Value) bool { return slices.Equal(row[:len(w.key)], w.key) }) {
-					write = w.table.Update(w.key)
+				write := w.table.Insert(next)
+				if old != nil {
+					write = w.table.Update(w.key, w.x)
 				}
 				cl.batch(t, sqlStep(write))
 				got := a.commit(t)
@@ -377,6 +384,17 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 			}
 		}
 	}))
+}
+
+// rowOf returns the row of rows whose key is key, without the value of v,
+// or nil when no row has key.
+func rowOf(rows [][]rangegen.Value, key []rangegen.Value) []rangegen.Value {
+	for _, row := range rows {
+		if slices.Equal(row[:len(key)], key) {
+			return row[:len(key)+1]
+		}
+	}
+	return nil
 }
 
 // rangeParam returns the value v of a parameter of a generated statement.
@@ -395,7 +413,8 @@ func rangeParam(v rangegen.Value) *osmiav1.Value {
 // explainedRanges returns the range columns that EXPLAIN shows for each read
 // of the statement st with the parameters params, through Query. It fails
 // the test unless EXPLAIN shows a read of each table of st, in its order,
-// by the primary key.
+// by the primary key, a unique constraint, or an index of the table, whose
+// range columns are the first columns of that key.
 func explainedRanges(t *testing.T, cl *client, st *rangegen.Statement, params []*osmiav1.Value) [][]string {
 	t.Helper()
 	got, res := cl.query(t, &osmiav1.QueryRequest{Sql: "EXPLAIN " + st.SQL, Params: params})
@@ -405,19 +424,23 @@ func explainedRanges(t *testing.T, cl *client, st *rangegen.Statement, params []
 	cols := make([][]string, len(st.Tables))
 	for i, row := range res.GetRows() {
 		v := row.GetValues()
-		if v[2].GetStringValue() != st.Tables[i].Name || v[3].GetStringValue() != "PRIMARY KEY" {
-			t.Fatalf("the row %d of EXPLAIN %s is %v, want a read of %s by its primary key", i, st.SQL, row, st.Tables[i].Name)
+		key, ok := st.Tables[i].KeyColumns(v[3].GetStringValue(), v[4].GetStringValue())
+		if v[2].GetStringValue() != st.Tables[i].Name || !ok {
+			t.Fatalf("the row %d of EXPLAIN %s is %v, want a read of %s by one of its keys", i, st.SQL, row, st.Tables[i].Name)
 		}
 		cols[i] = []string{}
 		for _, c := range v[5].GetArrayValue().GetValues() {
 			cols[i] = append(cols[i], c.GetStringValue())
+		}
+		if len(cols[i]) > len(key) || !slices.Equal(cols[i], key[:len(cols[i])]) {
+			t.Fatalf("the row %d of EXPLAIN %s has the range columns %q, want the first columns of its key %q", i, st.SQL, cols[i], key)
 		}
 	}
 	return cols
 }
 
 // tableRows returns the rows of each table of tables, by its name, as Query
-// reads them: the values of the columns of the key, and then of v.
+// reads them: the values of the columns of the key, of x, and then of v.
 func tableRows(t *testing.T, cl *client, tables []rangegen.Table) map[string][][]rangegen.Value {
 	t.Helper()
 	rows := map[string][][]rangegen.Value{}
@@ -432,14 +455,17 @@ func tableRows(t *testing.T, cl *client, tables []rangegen.Table) map[string][][
 		}
 		for _, r := range res.GetRows() {
 			vs := r.GetValues()
-			row := make([]rangegen.Value, len(tb.Key)+1)
-			for i, k := range tb.Key {
+			row := make([]rangegen.Value, len(tb.Key)+2)
+			for i, k := range append(slices.Clone(tb.Key), tb.X) {
 				row[i] = rangegen.Value{Kind: k, Int: vs[i].GetInt64Value(), Str: vs[i].GetStringValue()}
-				if k == rangegen.Decimal {
+				switch {
+				case isNull(vs[i]):
+					row[i] = rangegen.Value{Kind: k, Null: true}
+				case k == rangegen.Decimal:
 					row[i].Int = hundredths(t, vs[i].GetDecimalValue())
 				}
 			}
-			row[len(tb.Key)] = rangegen.Value{Kind: rangegen.Int64, Int: vs[len(tb.Key)].GetInt64Value()}
+			row[len(tb.Key)+1] = rangegen.Value{Kind: rangegen.Int64, Int: vs[len(tb.Key)+1].GetInt64Value()}
 			rows[tb.Name] = append(rows[tb.Name], row)
 		}
 	}
@@ -462,20 +488,24 @@ func hundredths(t *testing.T, s string) int64 {
 	return n
 }
 
-// candidateWrite is a write into the row of a table with a key.
+// candidateWrite is a write of the row of a table with a key: an insert of
+// the row with the value x of the column x, or a change of its column x to
+// x when the table has the row.
 type candidateWrite struct {
 	table rangegen.Table
 	key   []rangegen.Value
+	x     rangegen.Value
 }
 
 // candidateWrites returns writes into the tables that st reads, with keys
 // that a table can hold, when the tables hold the rows rows and EXPLAIN
-// shows the range columns cols. For each table, it takes the keys that
-// conflict with st, and then the keys that do not, leaving out the keys
-// whose conflict is not certain: of each, the first and the last in the
-// order of the keys, which are at the ends of a range or after the rows
-// where LIMIT stops a scan, and one more.
-func candidateWrites(r *rand.Rand, st *rangegen.Statement, cols [][]string, rows map[string][][]rangegen.Value) []candidateWrite {
+// shows the range columns cols. A write takes a value of x from g other than
+// the value of the row. For each table, it takes the writes that conflict
+// with st, and then the writes that do not, leaving out the writes whose
+// conflict is not certain: of each, the first and the last in the order of
+// the keys, which are at the ends of a range or after the rows where LIMIT
+// stops a scan, and one more.
+func candidateWrites(g *rangegen.Gen, r *rand.Rand, st *rangegen.Statement, cols [][]string, rows map[string][][]rangegen.Value) []candidateWrite {
 	var out []candidateWrite
 	seen := map[string]bool{}
 	for _, tb := range st.Tables {
@@ -483,23 +513,25 @@ func candidateWrites(r *rand.Rand, st *rangegen.Statement, cols [][]string, rows
 			continue
 		}
 		seen[tb.Name] = true
-		var in, notIn [][]rangegen.Value
+		var in, notIn []candidateWrite
 		for _, key := range tb.Keys() {
-			switch conflict, certain := st.Conflicts(tb.Name, key, cols, rows); {
+			old := rowOf(rows[tb.Name], key)
+			w := candidateWrite{table: tb, key: key, x: g.X(tb, old)}
+			switch conflict, certain := st.Conflicts(tb.Name, old, append(slices.Clone(key), w.x), cols, rows); {
 			case certain && conflict:
-				in = append(in, key)
+				in = append(in, w)
 			case certain:
-				notIn = append(notIn, key)
+				notIn = append(notIn, w)
 			}
 		}
-		for _, ks := range [][][]rangegen.Value{in, notIn} {
-			if len(ks) == 0 {
+		for _, ws := range [][]candidateWrite{in, notIn} {
+			if len(ws) == 0 {
 				continue
 			}
-			picked := []int{0, len(ks) - 1, r.IntN(len(ks))}
+			picked := []int{0, len(ws) - 1, r.IntN(len(ws))}
 			slices.Sort(picked)
 			for _, i := range slices.Compact(picked) {
-				out = append(out, candidateWrite{table: tb, key: ks[i]})
+				out = append(out, ws[i])
 			}
 		}
 	}

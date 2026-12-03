@@ -61,7 +61,7 @@ func TestDocumentExamples(t *testing.T) {
 		}
 	}
 	t.Logf("parsed examples by kind: %v", parsed)
-	for _, k := range []statements.Kind{statements.Select, statements.Insert, statements.Update, statements.Delete, statements.TruncateTable, statements.PurgeTenant, statements.CreateTable, statements.DropTable, statements.CreateIndex} {
+	for _, k := range []statements.Kind{statements.Select, statements.Insert, statements.Update, statements.Delete, statements.TruncateTable, statements.PurgeTenant, statements.CreateSchema, statements.CreateTable, statements.DropTable, statements.CreateIndex} {
 		if parsed[k] == 0 {
 			t.Errorf("no example of %s parsed", k)
 		}
@@ -79,8 +79,10 @@ func parsesInFull(stmt string) bool {
 	case "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "EXPLAIN":
 		return true
 	case "CREATE":
-		return len(f) > 1 && (f[1] == "TABLE" || f[1] == "INDEX")
-	case "DROP", "TRUNCATE":
+		return len(f) > 1 && (f[1] == "TABLE" || f[1] == "INDEX" || f[1] == "SCHEMA")
+	case "DROP":
+		return len(f) > 1 && (f[1] == "TABLE" || f[1] == "SCHEMA")
+	case "TRUNCATE":
 		return len(f) > 1 && f[1] == "TABLE"
 	case "PURGE":
 		return len(f) > 1 && f[1] == "TENANT"
