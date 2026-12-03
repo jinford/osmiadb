@@ -25,7 +25,8 @@ func isSQLSyntax(got outcome) bool {
 
 // A form of SQL that the DB does not have fails with SQL_SYNTAX at the word
 // where the form leaves the grammar, in a batch and with Query. These forms
-// are RIGHT and FULL JOIN, WITH RECURSIVE, window functions, MERGE, UPDATE
+// are JOIN of each kind, a second item of FROM other than unnest after a
+// comma, WITH RECURSIVE, window functions, MERGE, UPDATE
 // ... FROM, DELETE ... USING, a lock of rows with SKIP LOCKED, views,
 // triggers, stored procedures, user-defined functions, temporary tables,
 // sequences, and foreign keys. A batch with such a statement commits none of
@@ -36,6 +37,11 @@ func TestSQLScopeSyntaxTheDBDoesNotHaveFails(t *testing.T) {
 		sql, at string
 		query   bool
 	}{
+		{sql: "SELECT * FROM accounts AS a JOIN accounts AS b ON a.id = b.id", at: "JOIN", query: true},
+		{sql: "SELECT * FROM accounts AS a INNER JOIN accounts AS b ON a.id = b.id", at: "INNER", query: true},
+		{sql: "SELECT * FROM accounts AS a LEFT JOIN accounts AS b ON a.id = b.id", at: "LEFT", query: true},
+		{sql: "SELECT * FROM accounts AS a CROSS JOIN accounts AS b", at: "CROSS", query: true},
+		{sql: "SELECT * FROM accounts AS a, accounts AS b", at: ", accounts AS b", query: true},
 		{sql: "SELECT * FROM accounts AS a RIGHT JOIN accounts AS b ON a.id = b.id", at: "RIGHT", query: true},
 		{sql: "SELECT * FROM accounts AS a RIGHT OUTER JOIN accounts AS b ON a.id = b.id", at: "RIGHT", query: true},
 		{sql: "SELECT * FROM accounts AS a FULL JOIN accounts AS b ON a.id = b.id", at: "FULL", query: true},

@@ -321,7 +321,7 @@ func TestAGroupedQueryThatBreaksItsRulesFails(t *testing.T) {
 				{"SELECT qty + 1 AS q FROM sales GROUP BY qty + 2", invalid},
 				{"SELECT region, (SELECT count(*) FROM sales AS s WHERE s.qty = sales.qty) AS n FROM sales GROUP BY region", invalid},
 				{"SELECT id FROM sales WHERE count(*) > 1", invalid},
-				{"SELECT a.id FROM sales AS a JOIN sales AS b ON count(*) > 0", invalid},
+				{"SELECT a.id FROM sales AS a, unnest(ARRAY[count(*)]) AS n", invalid},
 				{"SELECT count(*) AS n FROM sales GROUP BY count(*)", invalid},
 				{"SELECT sum(count(*)) AS n FROM sales", invalid},
 				{"SELECT id FROM sales ORDER BY count(*)", invalid},

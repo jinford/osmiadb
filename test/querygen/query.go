@@ -23,22 +23,17 @@ type ref struct {
 	t    *typ
 }
 
-// fromItem is an item of FROM.
+// fromItem is an item of FROM. The second item is unnest after a comma,
+// whose argument reads the first.
 type fromItem struct {
-	// join is "" for the first item, and the join of a later item: "JOIN",
-	// "LEFT JOIN", or "CROSS JOIN".
-	join string
 	// source is the name of a table, the name of a query of WITH, or a call
 	// of unnest.
-	source, alias, on string
+	source, alias string
 	// table is true for a table of the schema, whose column id is its
 	// primary key.
 	table bool
-	// cols are the columns of the item, and visible is the number of the
-	// columns of the level that its ON reads: the columns of the items up
-	// to it.
-	cols    []ref
-	visible int
+	// cols are the columns of the item.
+	cols []ref
 }
 
 // item is an item of SELECT: an expression of the type t, named alias.
@@ -79,12 +74,9 @@ func (s *selectCore) String() string {
 	b.WriteString(" FROM ")
 	for i, f := range s.from {
 		if i > 0 {
-			b.WriteString(" " + f.join + " ")
+			b.WriteString(", ")
 		}
 		b.WriteString(f.source + " AS " + f.alias)
-		if f.on != "" {
-			b.WriteString(" ON " + f.on)
-		}
 	}
 	if s.where != "" {
 		b.WriteString(" WHERE " + s.where)
@@ -182,6 +174,8 @@ func withText(ws []*withQuery) string {
 // shape is what a generated SELECT must be.
 type shape struct {
 	// items are the number of the FROM items, from the first to the last.
+	// A SELECT has at most two: the second is unnest after a comma, so a
+	// SELECT of tables alone has one.
 	items [2]int
 	// tables is true when each FROM item is a table of the schema.
 	tables bool
@@ -211,6 +205,12 @@ func (g *Gen) core(outer *scope, sh shape) *selectCore {
 	}
 	s := &selectCore{sc: sc}
 	n := sh.items[0] + g.r.IntN(sh.items[1]-sh.items[0]+1)
+	if n > 2 {
+		n = 2
+	}
+	if sh.tables || sh.one {
+		n = 1
+	}
 	// A query of WITH runs again where an item names it, and a subquery
 	// that reads an outer row runs again for each row: an item of WITH is
 	// in the outermost level, or alone in a subquery of the level 1, so that
@@ -267,18 +267,36 @@ func (g *Gen) keyOrder(s *selectCore) []string {
 }
 
 // fromItem returns the FROM item i of the level of sc, and adds its
-// columns to sc. A later item has a join, and its ON reads the columns of
-// the items up to it. When tables is true, the item is a table. It names a
-// query of WITH only when with is true.
+// columns to sc. The second item is unnest after a comma, whose argument
+// reads the first item and has no subquery. When tables is true, the item
+// is a table. It names a query of WITH only when with is true.
 func (g *Gen) fromItem(sc *scope, i int, tables, with bool) fromItem {
 	var f fromItem
 	switch n := g.r.IntN(10); {
+	case i > 0:
+		arr := g.one2(int64sType, stringsType)
+		g.noSub = true
+		f = fromItem{source: "unnest(" + g.expr(sc, arr, 1) + ")", alias: g.alias("u")}
+		g.noSub = false
+		f.cols = []ref{{f.alias, arr.elem}}
 	case tables || n < 6 || n < 8 && (len(g.withs) == 0 || !with):
 		tb := pick(g, g.s.tables)
 		f = fromItem{source: tb.name, alias: g.alias("a"), table: true}
 		f.cols = append(f.cols, ref{f.alias + ".id", int64Type})
 		for _, c := range tb.cols {
 			f.cols = append(f.cols, ref{f.alias + "." + c.name, c.t})
+		}
+		if tb.link != nil {
+			// A path through the link, which can be NULL, gives NULL, or the
+			// empty value of a type that has no NULL.
+			f.cols = append(f.cols, ref{f.alias + ".l.id", nullable(int64Type)})
+			for _, c := range tb.link.cols {
+				t := c.t
+				if t.holdsNull() {
+					t = nullable(t)
+				}
+				f.cols = append(f.cols, ref{f.alias + ".l." + c.name, t})
+			}
 		}
 	case n < 8:
 		w := pick(g, g.withs)
@@ -292,47 +310,7 @@ func (g *Gen) fromItem(sc *scope, i int, tables, with bool) fromItem {
 		f.cols = []ref{{f.alias, arr.elem}}
 	}
 	sc.cols = append(sc.cols, f.cols...)
-	f.visible = len(sc.cols)
-	if i == 0 {
-		return f
-	}
-	switch n := g.r.IntN(10); {
-	case n < 5:
-		f.join = "JOIN"
-	case n < 8:
-		f.join = "LEFT JOIN"
-	default:
-		f.join = "CROSS JOIN"
-		return f
-	}
-	f.on = g.joinOn(sc, f)
 	return f
-}
-
-// joinOn returns the ON of the item f, whose columns are the last of sc: most
-// often an equality of a column of f and a column of an item before it.
-func (g *Gen) joinOn(sc *scope, f fromItem) string {
-	before := sc.cols[:len(sc.cols)-len(f.cols)]
-	if g.r.IntN(4) > 0 {
-		for range 5 {
-			c := pick(g, f.cols)
-			var same []ref
-			for _, b := range before {
-				if b.t.base() == c.t.base() {
-					same = append(same, b)
-				}
-			}
-			if len(same) == 0 {
-				continue
-			}
-			eq := c.text + " = " + pick(g, same).text
-			if g.r.IntN(4) == 0 {
-				eq = "(" + eq + ") AND (" + g.pred(sc, 1) + ")"
-			}
-			return eq
-		}
-	}
-	return g.pred(sc, 1)
 }
 
 // subquery returns a SELECT of the shape sh in sc. When lifting, it

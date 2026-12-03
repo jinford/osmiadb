@@ -220,6 +220,8 @@ type parser struct {
 	// last is the offset after the last byte of the last token that
 	// advance consumed.
 	last int
+	// queries counts the queries that the parser read, subqueries included.
+	queries int
 }
 
 // peek returns the next token without consuming it.

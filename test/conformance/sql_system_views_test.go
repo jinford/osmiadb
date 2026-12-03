@@ -259,7 +259,7 @@ func TestAReadOfASystemViewDecidesNoConflict(t *testing.T) {
 		for _, v := range []string{"schemas", "tables", "table_tenants", "columns", "indexes", "constraints", "server"} {
 			tx.run(t, sqlStep("SELECT * FROM system."+v))
 		}
-		explain := tx.run(t, sqlStep("EXPLAIN SELECT * FROM system.tables CROSS JOIN system.columns"))
+		explain := tx.run(t, sqlStep("EXPLAIN SELECT * FROM system.tables WHERE EXISTS (SELECT 1 FROM system.columns)"))
 		checkResult(t, "EXPLAIN of a query of views", explain, explainColumns, nil, true)
 		cl.batch(t, sqlStep("CREATE TABLE later (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO plans VALUES (2, 'q')"))
 		cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, NULL, ARRAY[])"))
