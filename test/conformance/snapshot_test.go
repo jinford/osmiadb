@@ -236,7 +236,7 @@ func newSmallBufferClient(t *testing.T, s *osmiaServer, e entryPoint) *client {
 		},
 	}
 	t.Cleanup(tr.CloseIdleConnections)
-	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tr}, s.baseURL(), opts...))
+	cc := newConnectClient(t, connecthttp.NewTransport(&http.Client{Transport: tr}, s.baseURL(), opts...))
 	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc)}
 }
 
@@ -328,9 +328,8 @@ func TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows(t
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          batchOnly("it checks Query, and its transactions only write the rows that the Query reads"),
+		large:          true,
 		run: func(t *testing.T, c combination) {
-			largeMessages.Lock()
-			defer largeMessages.Unlock()
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			fillBig(t, cl)

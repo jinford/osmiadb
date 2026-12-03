@@ -314,19 +314,20 @@ func TestAnExpressionThatIsNotEvaluatedCausesNoError(t *testing.T) {
 // value. The value of a column is not a computed value.
 func TestAConcatenationOverTheComputedValueLimitFails(t *testing.T) {
 	parallel(t)
-	// A STRING of n bytes in a result takes n bytes and the varint of n + 1.
-	const limit = 32 << 20
-	half := (limit - 4) / 2
-	if access.BytesSize(2*half) != limit {
-		t.Fatalf("a value of %d bytes takes %d bytes, want %d", 2*half, access.BytesSize(2*half), limit)
-	}
-	// The combinations share the body, which is large.
-	body := strings.Repeat("a", half)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			// A STRING of n bytes in a result takes n bytes and the varint
+			// of n + 1.
+			const limit = 32 << 20
+			half := (limit - 4) / 2
+			if access.BytesSize(2*half) != limit {
+				t.Fatalf("a value of %d bytes takes %d bytes, want %d", 2*half, access.BytesSize(2*half), limit)
+			}
+			body := strings.Repeat("a", half)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs), sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(body)))

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"strings"
-	"sync"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -235,11 +234,6 @@ func TestAFailedBatchReturnsTheErrorAloneAndAppliesNothing(t *testing.T) {
 	})
 }
 
-// largeMessages lets one combination at a time send and receive messages
-// near the limit of their size, so that the tests of the limits do not hold
-// several of them in memory at once.
-var largeMessages sync.Mutex
-
 // responseMaxBytes is the limit of the size of the response of ExecuteTx,
 // counted in the bytes of its Protobuf encoding.
 const responseMaxBytes = 64 << 20
@@ -301,9 +295,8 @@ func TestAResponseOverTheSizeLimitFails(t *testing.T) {
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          batchOnly("it checks the limit of the size of the response of ExecuteTx, which holds the results of every statement"),
+		large:          true,
 		run: func(t *testing.T, c combination) {
-			largeMessages.Lock()
-			defer largeMessages.Unlock()
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			big := strings.Repeat("b", bigValueBytes)
