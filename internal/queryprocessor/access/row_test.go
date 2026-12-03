@@ -303,3 +303,17 @@ func TestValuesSizeIsTheSizeOfTheFieldsWithoutTheirColumnIDs(t *testing.T) {
 		t.Errorf("ValuesSize of three values = %d, want the sum %d", got, want)
 	}
 }
+
+// BytesSize gives the size of a STRING or a BYTES value of n bytes as
+// ValuesSize counts it, also where the varint of the size takes one more
+// byte.
+func TestBytesSizeIsTheSizeOfAStringOrBytesValue(t *testing.T) {
+	for _, n := range []int{0, 1, 126, 127, 128, 16382, 16383, 16384, 2097150, 2097151, 2097152} {
+		s := string(make([]byte, n))
+		for _, v := range []types.Value{types.StringValue(s), types.BytesValue(s)} {
+			if got, want := BytesSize(n), ValuesSize([]types.Value{v}); got != want {
+				t.Errorf("BytesSize(%d) = %d, want %d for %s", n, got, want, v.Kind())
+			}
+		}
+	}
+}

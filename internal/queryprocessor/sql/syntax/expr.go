@@ -108,7 +108,7 @@ func (p *parser) infixPrec() int {
 		return precAdd
 	case tStar, tSlash, tPercent:
 		return precMul
-	case tLBracket, tArrow, tArrowText:
+	case tLBracket, tDot, tArrow, tArrowText:
 		return precPostfix
 	}
 	return 0
@@ -232,7 +232,7 @@ func (p *parser) rangeOp(x Expr) Expr {
 	return in
 }
 
-// postfix parses [i], ->'k', or ->>'k' after an operand.
+// postfix parses [i], .name, ->'k', or ->>'k' after an operand.
 func (p *parser) postfix() Step {
 	t := p.advance()
 	// The other kinds take the path after the switch.
@@ -244,6 +244,8 @@ func (p *parser) postfix() Step {
 		p.leave()
 		p.expect(tRBracket)
 		return Step{At: t.pos, Op: OpIndex, Y: i}
+	case tDot:
+		return Step{At: t.pos, Op: OpField, Name: p.ident("the name of a field")}
 	case tArrow, tArrowText:
 		k := p.expect(tString)
 		op := OpJSON
@@ -355,13 +357,11 @@ func (p *parser) primary() Expr {
 	return nil
 }
 
-// columnRef parses a reference to a column.
+// columnRef parses a reference to a column, or to a field of a column: names
+// joined by '.'.
 func (p *parser) columnRef() Expr {
 	ref := &ColumnRef{Parts: []*Ident{p.ident("a name")}}
 	for p.peek().kind == tDot {
-		if len(ref.Parts) == 3 {
-			fail(p.peek().pos, "a reference to a column has at most three names")
-		}
 		p.advance()
 		ref.Parts = append(ref.Parts, p.ident("a name"))
 	}

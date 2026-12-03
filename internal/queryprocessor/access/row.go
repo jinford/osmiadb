@@ -530,6 +530,11 @@ func ValuesSize(values []types.Value) int {
 	return n
 }
 
+// BytesSize returns the size that ValuesSize counts for a value of STRING
+// or BYTES of n bytes. A caller that builds such a value can know its size
+// before it builds it.
+func BytesSize(n int) int { return uvarintLen(uint64(n)+1) + n }
+
 // valueSize returns about the size of the payload of the value v, which is
 // not NULL, as ValuesSize counts it.
 func valueSize(v types.Value) int {

@@ -1,0 +1,201 @@
+package conformance
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+)
+
+// The table of the tests of composite values: an Array, Maps, a Struct with
+// nested parts, a Nullable Struct, and an Array of Structs with a Nullable
+// field.
+const createDocs = `CREATE TABLE docs (
+	id INT64,
+	tags Array(STRING),
+	attrs Map(STRING, STRING),
+	lists Map(STRING, Array(INT64)),
+	addr Struct(city STRING, geo Struct(lat INT64, lng INT64), zip Nullable(STRING), opt Nullable(Struct(n INT64))),
+	alt Nullable(Struct(city STRING, lines Array(STRING), extra Map(STRING, INT64), geo Struct(lat INT64))),
+	people Array(Struct(name STRING, nick Nullable(STRING))),
+	PRIMARY KEY (id))`
+
+// The rows of docs. The row 2 has empty Arrays and Maps, and a NULL alt.
+const insertDocs = `INSERT INTO docs VALUES
+	(1, ARRAY['a', 'b'], MAP['color' => 'red'], MAP['k' => ARRAY[1, 2]],
+		STRUCT('Tokyo', STRUCT(35, 139), NULL, STRUCT(9)),
+		STRUCT('Osaka', ARRAY['y'], MAP['q' => 6], STRUCT(34)),
+		ARRAY[STRUCT('ann', NULL), STRUCT('bob', 'b')]),
+	(2, ARRAY[], MAP[], MAP[],
+		STRUCT('Kyoto', STRUCT(35, 135), '600', NULL),
+		NULL,
+		ARRAY[])`
+
+// arr[i] reads an element counted from 1, m[k] the value of a key, and
+// .field a field of a Struct, also of a nested one, after the table, and
+// of an expression in parentheses. A missing key, a NULL subscript, and a
+// field of a NULL Struct give NULL, or the empty value for an Array and a
+// Map. length counts the elements, and has, has_any, and has_all find
+// values as IS NOT DISTINCT FROM does, so an element whose field is NULL is
+// found. The errors of these sections fail the statement, and the batch
+// writes nothing.
+func TestElementsEntriesAndFieldsOfCompositeValues(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createDocs), sqlStep(insertDocs),
+				sqlStep("CREATE TABLE point (id INT64, point Struct(x INT64), x INT64, PRIMARY KEY (id))"),
+				sqlStep("INSERT INTO point VALUES (1, STRUCT(3), 2)"))
+			yes, no, null := boolValue(true), boolValue(false), nullValue()
+			type item struct {
+				expr, typ string
+				want      *osmiav1.Value
+			}
+			// checkItems checks the items of SELECT ... FROM from on the
+			// one row that it reads.
+			checkItems := func(from string, params []*osmiav1.Value, items []item) {
+				t.Helper()
+				var exprs []string
+				var columns []*osmiav1.Column
+				var row []*osmiav1.Value
+				for i, it := range items {
+					name := "v" + strconv.Itoa(i)
+					exprs = append(exprs, it.expr+" AS "+name)
+					columns = append(columns, &osmiav1.Column{Name: name, Type: it.typ})
+					row = append(row, it.want)
+				}
+				cl.checkBoth(t, "SELECT "+strings.Join(exprs, ", ")+from, params, columns, []*osmiav1.Row{values(row...)}, true)
+			}
+			checkItems(" FROM docs WHERE id = 1", nil, []item{
+				{"tags[1]", "STRING", stringValue("a")},
+				{"tags[id + 1]", "STRING", stringValue("b")},
+				{"attrs['color']", "Nullable(STRING)", stringValue("red")},
+				{"attrs['size']", "Nullable(STRING)", null},
+				{"lists['k'][2]", "INT64", int64Value(2)},
+				{"lists['nope']", "Array(INT64)", arrayValue()},
+				{"addr.city", "STRING", stringValue("Tokyo")},
+				{"docs.addr.geo.lat", "INT64", int64Value(35)},
+				{"public.docs.addr.geo.lng", "INT64", int64Value(139)},
+				{"(addr).geo.lng", "INT64", int64Value(139)},
+				{"addr.zip", "Nullable(STRING)", null},
+				{"addr.opt.n", "Nullable(INT64)", int64Value(9)},
+				{"alt.city", "Nullable(STRING)", stringValue("Osaka")},
+				{"alt.extra['q']", "Nullable(INT64)", int64Value(6)},
+				{"people[2].nick", "Nullable(STRING)", stringValue("b")},
+				{"people[1].nick", "Nullable(STRING)", null},
+				{"length(tags)", "INT64", int64Value(2)},
+				{"has(tags, 'b')", "BOOL", yes},
+				{"has(tags, 'z')", "BOOL", no},
+				{"has(people, STRUCT('ann' AS name, NULL AS nick))", "BOOL", yes},
+				{"has_any(tags, ARRAY['z', 'a'])", "BOOL", yes},
+				{"has_any(ARRAY['z'], tags)", "BOOL", no},
+				{"has_all(tags, ARRAY['b', 'a', 'b'])", "BOOL", yes},
+				{"has_all(tags, ARRAY['a', 'z'])", "BOOL", no},
+				{"has_all(people, people)", "BOOL", yes},
+			})
+			checkItems(" FROM docs WHERE id = 2", nil, []item{
+				{"attrs['color']", "Nullable(STRING)", null},
+				{"addr.zip", "Nullable(STRING)", stringValue("600")},
+				{"addr.opt.n", "Nullable(INT64)", null},
+				{"alt.city", "Nullable(STRING)", null},
+				{"alt.lines", "Array(STRING)", arrayValue()},
+				{"alt.extra", "Map(STRING, INT64)", mapValue()},
+				{"alt.geo", "Nullable(Struct(lat INT64))", null},
+				{"alt.geo.lat", "Nullable(INT64)", null},
+				{"length(tags)", "INT64", int64Value(0)},
+				{"has(tags, 'a')", "BOOL", no},
+				{"has_any(tags, ARRAY['a'])", "BOOL", no},
+				{"has_all(tags, CAST(ARRAY[] AS Array(STRING)))", "BOOL", yes},
+			})
+			checkItems(" FROM docs WHERE id = 1", []*osmiav1.Value{int64Value(2), stringValue("color"), nullValue()}, []item{
+				{"tags[?]", "STRING", stringValue("b")},
+				{"attrs[?]", "Nullable(STRING)", stringValue("red")},
+				{"tags[?]", "Nullable(STRING)", null},
+			})
+			checkItems("", nil, []item{
+				{"ARRAY[10, 20, 30][3]", "INT64", int64Value(30)},
+				{"ARRAY[1][NULL]", "Nullable(INT64)", null},
+				{"MAP['k' => 1, 'j' => 2]['j']", "Nullable(INT64)", int64Value(2)},
+				{"MAP[1 => 'x'][NULL]", "Nullable(STRING)", null},
+				{"STRUCT(1 AS x, STRUCT('y' AS z) AS s).s.z", "STRING", stringValue("y")},
+				{"ARRAY[STRUCT(1 AS x)][1].x", "INT64", int64Value(1)},
+				{"length(ARRAY[1, 2, 3])", "INT64", int64Value(3)},
+				{"length(NULL)", "Nullable(INT64)", null},
+				{"has(ARRAY[1, 2], NULL)", "Nullable(BOOL)", null},
+				{"has(ARRAY[STRUCT(1 AS a, CAST(NULL AS Nullable(INT64)) AS b)], STRUCT(1 AS a, CAST(NULL AS Nullable(INT64)) AS b))", "BOOL", yes},
+			})
+			ids := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
+			for _, q := range []struct {
+				where string
+				want  []*osmiav1.Row
+			}{
+				{"addr.city = 'Tokyo' AND has(tags, 'a')", []*osmiav1.Row{values(int64Value(1))}},
+				{"attrs['color'] IS NULL", []*osmiav1.Row{values(int64Value(2))}},
+				{"alt.city IS NULL", []*osmiav1.Row{values(int64Value(2))}},
+				{"length(people) = 0 OR people[1].name = 'ann'", []*osmiav1.Row{values(int64Value(1)), values(int64Value(2))}},
+			} {
+				cl.checkBoth(t, "SELECT id FROM docs WHERE "+q.where+" ORDER BY id", nil, ids, q.want, true)
+			}
+
+			// A first name of both the table and a column fails, and an
+			// alias of the table resolves it.
+			cl.checkBoth(t, "SELECT p.point.x AS a, p.x AS b, point.x AS c FROM point AS p", nil,
+				[]*osmiav1.Column{{Name: "a", Type: "INT64"}, {Name: "b", Type: "INT64"}, {Name: "c", Type: "INT64"}},
+				[]*osmiav1.Row{values(int64Value(3), int64Value(2), int64Value(3))}, true)
+			// update comes before each failing statement of a batch: the
+			// failed batch writes nothing.
+			update := sqlStep("UPDATE docs SET attrs = MAP['changed' => 'x']")
+			cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}, sqlStep("SELECT point.x FROM point"))
+
+			outOfRange := failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}
+			for _, sql := range []string{
+				"SELECT tags[0] AS v FROM docs WHERE id = 1",
+				"SELECT tags[3] AS v FROM docs WHERE id = 1",
+				"SELECT tags[-1] AS v FROM docs WHERE id = 1",
+				"SELECT tags[1] AS v FROM docs WHERE id = 2",
+				"UPDATE docs SET tags = ARRAY['x'] WHERE people[2].name = 'bob'",
+			} {
+				cl.fails(t, outOfRange, update, sqlStep(sql))
+			}
+			const prefix = "SELECT "
+			for _, cs := range []struct{ expr, at string }{
+				{"addr.nope", "nope"},
+				{"docs.addr.geo.nope", "nope"},
+				{"(addr).nope", "nope"},
+				{"STRUCT(1 AS a).b", "b"},
+				{"addr.city.x", "x"},
+				{"tags[1].x", "x"},
+				{"id.x", "x"},
+				{"tags['a']", "'a'"},
+				{"tags[CAST(1 AS UINT64)]", "CAST"},
+				{"attrs[1]", "1"},
+				{"addr[1]", "["},
+				{"has(tags, 1)", "1"},
+				{"has_any(tags, lists['k'])", "lists"},
+				{"length(attrs)", "attrs"},
+			} {
+				at := len(prefix) + strings.Index(cs.expr, cs.at)
+				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": strconv.Itoa(at)}},
+					update, sqlStep(prefix+cs.expr+" AS v FROM docs"))
+			}
+			for _, expr := range []string{"length(tags, 1)", "has(tags)"} {
+				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "SQL_SYNTAX", metadata: map[string]string{"sqlOffset": strconv.Itoa(len(prefix))}},
+					update, sqlStep(prefix+expr+" AS v FROM docs"))
+			}
+			cl.checkBoth(t, "SELECT attrs, tags FROM docs ORDER BY id", nil,
+				[]*osmiav1.Column{{Name: "attrs", Type: "Map(STRING, STRING)"}, {Name: "tags", Type: "Array(STRING)"}},
+				[]*osmiav1.Row{
+					values(mapValue(stringValue("color"), stringValue("red")), arrayValue(stringValue("a"), stringValue("b"))),
+					values(mapValue(), arrayValue()),
+				}, true)
+		},
+	})
+}

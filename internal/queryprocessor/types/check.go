@@ -3,6 +3,7 @@ package types
 import (
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"unicode/utf8"
 
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -39,6 +40,29 @@ func Equal(a, b Value) bool {
 	// Each scalar value has one representation: a DECIMAL has no zeros at
 	// the end of its coefficient, and a FLOAT64 is not -0.0.
 	return a.scale == b.scale && a.i == b.i && a.j == b.j && a.s == b.s
+}
+
+// WriteHash writes v to h, so that two values that Equal finds equal write
+// the same bytes, and a lookup can compare a value only with the values of
+// its hash. A JSON value writes only its kind: two equal JSON values can
+// have different texts, such as 1 and 1.0.
+func WriteHash(h *maphash.Hash, v Value) {
+	_ = h.WriteByte(byte(v.kind))
+	// The other kinds have one representation of each value: the path after the switch writes it.
+	//exhaustive:ignore
+	switch v.kind {
+	case JSON:
+		return
+	case Array, Struct, Map:
+		maphash.WriteComparable(h, len(v.elems))
+		for _, e := range v.elems {
+			WriteHash(h, e)
+		}
+		return
+	}
+	maphash.WriteComparable(h, [2]uint64{v.i, v.j})
+	_ = h.WriteByte(v.scale)
+	_, _ = h.WriteString(v.s)
 }
 
 // Truth is a value of the three-valued logic of SQL: TRUE, FALSE, or

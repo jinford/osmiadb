@@ -558,21 +558,6 @@ func unaryNumeric(x *Expr, s site, ops map[types.Kind]func(types.Value) (types.V
 	}, x), nil
 }
 
-// arguments checks that the call e of the function name has n arguments. A
-// call with another number of arguments is not a form of the function, so it
-// fails with SQL_SYNTAX at the call.
-func arguments(e *syntax.Call, name string, n int) error {
-	if len(e.Args) == n {
-		return nil
-	}
-	count := "1 argument"
-	if n != 1 {
-		count = strconv.Itoa(n) + " arguments"
-	}
-	//msgcheck:allow name is the name of a function of the DB, and the counts are numbers
-	return at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the function %s takes %s, and the call has %d", name, count, len(e.Args))), e.Pos())
-}
-
 // absolutes holds abs of each kind that it takes. The type of the result is
 // the type of the argument.
 var absolutes = map[types.Kind]func(v types.Value) (types.Value, fault){
@@ -591,15 +576,16 @@ var absolutes = map[types.Kind]func(v types.Value) (types.Value, fault){
 // compileAbs checks abs(x): the absolute value of an INT64, a UINT64, a
 // DECIMAL, or a FLOAT64, of the type of x.
 func compileAbs(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	if err := arguments(e, "abs", 1); err != nil {
+	args, err := arguments(e, 1)
+	if err != nil {
 		return nil, err
 	}
-	x, err := b.compile(e.Args[0], sc)
+	x, err := b.compile(args[0], sc)
 	if err != nil {
 		return nil, err
 	}
 	return unaryNumeric(x, site{what: "the function abs", at: e.Pos(), typ: x.typ.NonNull()}, absolutes, func() error {
-		return mismatch(e.Args[0].Pos(), fmt.Sprintf("the function abs takes INT64, UINT64, DECIMAL, or FLOAT64, and its argument has the type %s", x.typ))
+		return mismatch(args[0].Pos(), fmt.Sprintf("the function abs takes INT64, UINT64, DECIMAL, or FLOAT64, and its argument has the type %s", x.typ))
 	})
 }
 
@@ -611,17 +597,18 @@ func compileAbs(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 func compileRound(name string, round func(d decimal.Decimal, s int) decimal.Decimal) func(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 	anyDecimal, _ := types.DecimalOf(decimal.MaxDigits, 0)
 	return func(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-		if err := arguments(e, name, 2); err != nil {
+		args, err := arguments(e, 2)
+		if err != nil {
 			return nil, err
 		}
-		x, err := b.compileAs(e.Args[0], sc, expect{t: anyDecimal, compare: true})
+		x, err := b.compileAs(args[0], sc, expect{t: anyDecimal, compare: true})
 		if err != nil {
 			return nil, err
 		}
 		if !isNull(x.typ) && x.typ.Kind() != types.Decimal {
-			return nil, mismatch(e.Args[0].Pos(), fmt.Sprintf("the function %s takes a DECIMAL, and its argument has the type %s", name, x.typ))
+			return nil, mismatch(args[0].Pos(), fmt.Sprintf("the function %s takes a DECIMAL, and its argument has the type %s", name, x.typ))
 		}
-		s, err := scaleLiteral(name, e.Args[1])
+		s, err := scaleLiteral(name, args[1])
 		if err != nil {
 			return nil, err
 		}
