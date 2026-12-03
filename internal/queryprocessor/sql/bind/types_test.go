@@ -1,0 +1,250 @@
+package bind
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2/connectproto"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
+)
+
+// createType binds CREATE TABLE of a table with the column c of the type
+// typ, and returns the type of c.
+func createType(t *testing.T, typ string) (types.Type, error) {
+	t.Helper()
+	var n int
+	cat := oneTable{t: items(t), reads: &n}
+	s, err := bindIn(t, "CREATE TABLE u (id INT64, c "+typ+", PRIMARY KEY (id))", cat, cat)
+	if err != nil {
+		return types.Type{}, err
+	}
+	return s.(*CreateTable).Def.Columns[1].Type, nil
+}
+
+// A column has the type that the statement writes, with the arguments of
+// DECIMAL and TIMESTAMP and the parts of Array, Map, and Struct. The name of
+// the type is the name that the statement writes.
+func TestAColumnHasTheTypeThatTheStatementWrites(t *testing.T) {
+	for typ, want := range map[string]string{
+		"bool":                    "BOOL",
+		"UINT64":                  "UINT64",
+		"FLOAT64":                 "FLOAT64",
+		"decimal(12, 2)":          "DECIMAL(12, 2)",
+		"DECIMAL(38,38)":          "DECIMAL(38, 38)",
+		"BYTES":                   "BYTES",
+		"UUID":                    "UUID",
+		"TIMESTAMP":               "TIMESTAMP",
+		"TIMESTAMP('Asia/Tokyo')": "TIMESTAMP('Asia/Tokyo')",
+		"DATE":                    "DATE",
+		"INTERVAL":                "INTERVAL",
+		"Nullable(JSON)":          "Nullable(JSON)",
+		"Array(Struct(x INT64, \"order\" Nullable(STRING)))":    `Array(Struct(x INT64, "order" Nullable(STRING)))`,
+		"map(STRING, Array(INT64))":                             "Map(STRING, Array(INT64))",
+		"Nullable(Struct(p DECIMAL(5, 1), q Map(DATE, BYTES)))": "Nullable(Struct(p DECIMAL(5, 1), q Map(DATE, BYTES)))",
+	} {
+		got, err := createType(t, typ)
+		if err != nil || got.String() != want {
+			t.Errorf("the column of the type %s has the type %s, %v; want %s", typ, got, err, want)
+		}
+		if again, err := createType(t, got.String()); err != nil || !again.Equal(got) {
+			t.Errorf("the name %s of a type binds to %s, %v", got, again, err)
+		}
+	}
+}
+
+// A type that breaks a rule of the types fails with the reason of the
+// rule. A type that the DB does not have fails with SQL_SYNTAX, and
+// sqlOffset is the offset of the type inside that breaks the rule.
+func TestATypeThatBreaksARuleFailsWithItsReason(t *testing.T) {
+	syntaxAt := func(typ, inner string) failure {
+		return failure{reasons.SqlSyntax, strconv.Itoa(len("CREATE TABLE u (id INT64, c ") + strings.Index(typ, inner))}
+	}
+	deep := "INT64"
+	for range types.MaxDepth + 1 {
+		deep = "Array(Struct(f " + deep + "))"
+	}
+	fields := make([]string, types.MaxFields+1)
+	for i := range fields {
+		fields[i] = "f" + strconv.Itoa(i) + " INT64"
+	}
+	for _, c := range []struct {
+		typ  string
+		want failure
+	}{
+		{"Nullable(Nullable(INT64))", syntaxAt("Nullable(Nullable(INT64))", "Nullable(INT64)")},
+		{"Nullable(Array(INT64))", syntaxAt("Nullable(Array(INT64))", "Array")},
+		{"Nullable(Map(STRING, INT64))", syntaxAt("Nullable(Map(STRING, INT64))", "Map")},
+		{"Array(Nullable(INT64))", syntaxAt("Array(Nullable(INT64))", "Nullable")},
+		{"Array(Array(INT64))", syntaxAt("Array(Array(INT64))", "Array(INT64)")},
+		{"Array(JSON)", syntaxAt("Array(JSON)", "JSON")},
+		{"Map(JSON, INT64)", syntaxAt("Map(JSON, INT64)", "JSON")},
+		{"Map(Nullable(STRING), INT64)", syntaxAt("Map(Nullable(STRING), INT64)", "Nullable")},
+		{"Map(STRING, Nullable(INT64))", syntaxAt("Map(STRING, Nullable(INT64))", "Nullable")},
+		{"Struct(a Map(Array(INT64), INT64))", syntaxAt("Struct(a Map(Array(INT64), INT64))", "Array")},
+		{"Struct(a INT64, a STRING)", failure{reason: reasons.InvalidRequest}},
+		{"Struct(\"A\" INT64)", failure{reason: reasons.InvalidValue}},
+		{"Struct(" + strings.Join(fields, ", ") + ")", failure{reason: reasons.InvalidValue}},
+		{"Struct(" + strings.Join(fields[:types.MaxFields], ", ") + ")", failure{}},
+		{deep, failure{reason: reasons.InvalidValue}},
+		{"DECIMAL(39, 0)", failure{reason: reasons.InvalidValue}},
+		{"DECIMAL(99999999999999999999, 0)", failure{reason: reasons.InvalidValue}},
+		{"DECIMAL(5, 6)", failure{reason: reasons.InvalidValue}},
+		{"DECIMAL(0, 0)", failure{reason: reasons.InvalidValue}},
+		{"TIMESTAMP('asia/tokyo')", failure{reason: reasons.InvalidValue}},
+	} {
+		_, err := createType(t, c.typ)
+		if got := failureOf(t, err); got != c.want {
+			t.Errorf("a column of %.60s: %v (%+v), want %+v", c.typ, err, got, c.want)
+		}
+	}
+}
+
+// failure is the reason and the sqlOffset of an error.
+type failure struct {
+	reason reasons.Error
+	offset string
+}
+
+// failureOf returns the reason and the sqlOffset of err.
+func failureOf(t *testing.T, err error) failure {
+	t.Helper()
+	var e *dberr.Error
+	if !errors.As(err, &e) {
+		return failure{}
+	}
+	f := failure{reason: e.Reason()}
+	for _, d := range e.Wire("t").Details() {
+		m, err := connectproto.UnmarshalErrorDetail(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, ok := m.(*errdetails.ErrorInfo); ok {
+			f.offset = info.GetMetadata()["sqlOffset"]
+		}
+	}
+	return f
+}
+
+// The type of a CAST follows the rules of the types, before the server
+// refuses the CAST that it does not run.
+func TestTheTypeOfACastFollowsTheRules(t *testing.T) {
+	var n int
+	cat := oneTable{t: items(t), reads: &n}
+	_, err := bindIn(t, "SELECT CAST(NULL AS Array(Nullable(INT64)))", cat, cat)
+	if got, want := failureOf(t, err), (failure{reasons.SqlSyntax, "26"}); got != want {
+		t.Errorf("a CAST to Array(Nullable(INT64)): %v (%+v), want %+v", err, got, want)
+	}
+	_, err = bindIn(t, "SELECT CAST(NULL AS Array(INT64))", cat, cat)
+	if got := failureOf(t, err); got != (failure{reason: reasons.Unimplemented}) {
+		t.Errorf("a CAST to Array(INT64): %v, want UNIMPLEMENTED", err)
+	}
+}
+
+// A primary key has no column of a type without an order: JSON, Array,
+// Struct, or Map. It can have a column of each other type.
+func TestAPrimaryKeyHasAColumnOfATypeWithAnOrder(t *testing.T) {
+	var n int
+	cat := oneTable{t: items(t), reads: &n}
+	for typ, want := range map[string]reasons.Error{
+		"JSON":                      reasons.InvalidRequest,
+		"Array(INT64)":              reasons.InvalidRequest,
+		"Struct(a INT64)":           reasons.InvalidRequest,
+		"Map(STRING, INT64)":        reasons.InvalidRequest,
+		"FLOAT64":                   {},
+		"DECIMAL(10, 2)":            {},
+		"UUID":                      {},
+		"TIMESTAMP('Europe/Paris')": {},
+		"BYTES":                     {},
+	} {
+		_, err := bindIn(t, "CREATE TABLE u (k "+typ+", PRIMARY KEY (k))", cat, cat)
+		if got := reasonOf(err); got != want || (err == nil) != (want == reasons.Error{}) {
+			t.Errorf("a primary key of %s: %v, want the reason %v", typ, err, want)
+		}
+	}
+}
+
+// stretch returns the table with the object ID 7 and a column of a type
+// with parts:
+//
+//	id INT64, d DECIMAL(5, 2), a Array(Struct(x INT64, y Nullable(STRING))),
+//	m Map(STRING, INT64), j JSON, PRIMARY KEY (id)
+func stretch(t *testing.T) *catalog.Table {
+	t.Helper()
+	tbl := catalog.NewTable(7)
+	row := typestest.Must(types.StructOf([]types.Field{{Name: "x", Type: types.Of(types.Int64)}, {Name: "y", Type: typestest.Nullable(types.Of(types.String))}}))
+	for _, c := range []catalog.Column{
+		{Name: "id", Type: types.Of(types.Int64)},
+		{Name: "d", Type: typestest.Must(types.DecimalOf(5, 2))},
+		{Name: "a", Type: typestest.Must(types.ArrayOf(row))},
+		{Name: "m", Type: typestest.Must(types.MapOf(types.Of(types.String), types.Of(types.Int64)))},
+		{Name: "j", Type: types.Of(types.JSON)},
+	} {
+		if _, err := tbl.AddColumn(c.Name, c.Type); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tbl.SetPrimaryKey("_pkey", []catalog.ColumnID{1}); err != nil {
+		t.Fatal(err)
+	}
+	return tbl
+}
+
+// A parameter takes the place of a column when every part of the type that
+// its value gives has the kind of the column. A comparison takes values of
+// one kind with an order, and ORDER BY a value of a kind with an order. An
+// item of a SELECT has a whole type.
+func TestAParameterTakesTheTypeOfTheColumnThatItTakesThePlaceOf(t *testing.T) {
+	var n int
+	cat := oneTable{t: stretch(t), reads: &n}
+	partial := func(v types.Value) types.Type {
+		typ, err := types.TypeOf(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return typ
+	}
+	d, err := decimal.Parse("1.23456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := partial(types.DecimalValue(d))
+	emptyArray := partial(types.ArrayValue(nil))
+	rowValue := partial(types.ArrayValue([]types.Value{types.StructValue([]types.Value{types.Int64Value(1), types.Null()})}))
+	shortRow := partial(types.ArrayValue([]types.Value{types.StructValue([]types.Value{types.Int64Value(1)})}))
+	for _, c := range []struct {
+		sql    string
+		params []types.Type
+		want   reasons.Error
+	}{
+		{"INSERT INTO t (id, d) VALUES (1, ?)", []types.Type{dec}, reasons.Error{}},
+		{"INSERT INTO t (id, d) VALUES (1, ?)", []types.Type{types.Of(types.Float64)}, reasons.TypeMismatch},
+		{"INSERT INTO t (id, a) VALUES (1, ?)", []types.Type{emptyArray}, reasons.Error{}},
+		{"INSERT INTO t (id, a) VALUES (1, ?)", []types.Type{rowValue}, reasons.Error{}},
+		{"INSERT INTO t (id, a) VALUES (1, ?)", []types.Type{shortRow}, reasons.TypeMismatch},
+		{"UPDATE t SET m = ? WHERE id = 1", []types.Type{partial(types.ArrayValue(nil))}, reasons.TypeMismatch},
+		{"SELECT id FROM t WHERE d > ?", []types.Type{dec}, reasons.Error{}},
+		{"SELECT id FROM t WHERE d > ?", []types.Type{types.Of(types.Int64)}, reasons.TypeMismatch},
+		{"SELECT id FROM t WHERE a = ?", []types.Type{emptyArray}, reasons.Unimplemented},
+		{"SELECT id FROM t WHERE j < ?", []types.Type{types.Of(types.JSON)}, reasons.TypeMismatch},
+		{"SELECT id FROM t ORDER BY m", nil, reasons.TypeMismatch},
+		{"SELECT id FROM t ORDER BY d DESC", nil, reasons.Error{}},
+		{"SELECT ?", []types.Type{emptyArray}, reasons.TypeMismatch},
+		{"SELECT ?", []types.Type{partial(types.StructValue([]types.Value{types.Int64Value(1)}))}, reasons.TypeMismatch},
+		{"SELECT ?", []types.Type{dec}, reasons.Error{}},
+		{"SELECT a, m, j FROM t", nil, reasons.Error{}},
+	} {
+		_, err := bindIn(t, c.sql, cat, cat, c.params...)
+		if got := reasonOf(err); got != c.want || (err == nil) != (c.want == reasons.Error{}) {
+			t.Errorf("bind %q with %v: %v, want the reason %v", c.sql, c.params, err, c.want)
+		}
+	}
+}
