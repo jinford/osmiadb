@@ -64,6 +64,9 @@ var transformations = []struct {
 	{"with", (*Gen).with},
 	{"union", (*Gen).union},
 	{"limit", (*Gen).limit},
+	{"aggregate", (*Gen).aggregate},
+	{"group", (*Gen).group},
+	{"distinct", (*Gen).distinct},
 }
 
 // Transformations returns the names of the transformations, in the order

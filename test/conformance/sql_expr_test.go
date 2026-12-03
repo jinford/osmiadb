@@ -287,7 +287,7 @@ func TestAnUnbuiltFormOfAStatementIsUnimplemented(t *testing.T) {
 			cl.batch(t, sqlStep(createItems))
 			want := failure{code: connect.CodeUnimplemented}
 			for _, sql := range []string{
-				"SELECT DISTINCT id FROM items",
+				"SELECT id FROM items ORDER BY 1",
 				"UPDATE items SET qty = 1 IN BACKGROUND",
 			} {
 				cl.fails(t, want, sqlStep(sql))

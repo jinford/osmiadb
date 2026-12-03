@@ -152,7 +152,12 @@ func (b *binder) compile(e syntax.Expr, sc *scope) (*Expr, error) {
 // compileAs checks the expression e in the scope sc, where its place
 // expects want, and returns it. Only a literal takes the type that want
 // expects. Each form of expression has its check in the file of its area.
+// In a scope of a grouped query, an expression that is a key of GROUP BY
+// reads the key from the row of a group.
 func (b *binder) compileAs(e syntax.Expr, sc *scope, want expect) (*Expr, error) {
+	if x := sc.group.key(e); x != nil {
+		return x, nil
+	}
 	switch e := e.(type) {
 	case *syntax.Literal:
 		return literal(e, false, want)
