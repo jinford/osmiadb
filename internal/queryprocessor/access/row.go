@@ -913,7 +913,13 @@ func decodeMap(t types.Type, maxField types.FieldID, b []byte) (types.Value, err
 	if len(rest) != 0 {
 		return types.Value{}, fmt.Errorf("the Map value has %d bytes after its entries", len(rest))
 	}
-	return types.MapValue(keys, values)
+	m, err := types.MapValue(keys, values)
+	if err != nil {
+		// Broken bytes are a defect, not an error of the request, so the
+		// error drops the reason of MapValue.
+		return types.Value{}, fmt.Errorf("the Map value: %s", err.Error())
+	}
+	return m, nil
 }
 
 // decodeStruct returns the Struct value of the type t whose payload is b.

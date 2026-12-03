@@ -389,7 +389,8 @@ func typeMessage(t types.Type) *internalv1.ColumnType {
 }
 
 // columnType returns the type of the message msg. It fails when msg has a
-// kind that this build does not know, or is not a type of the DB.
+// kind that this build does not know, or is not a type of the DB. The error
+// of a type that breaks a rule has the reason of that rule.
 func columnType(msg *internalv1.ColumnType) (types.Type, error) {
 	kind, ok := kindsOfMessages[msg.GetKind()]
 	if !ok {
@@ -499,7 +500,11 @@ func table(id ObjectID, msg *internalv1.TableDescriptor) (*Table, error) {
 			}
 			typ, err := columnType(c.GetType())
 			if err != nil {
-				return nil, fmt.Errorf("the column %q of the table %d: %w", c.GetName(), id, err)
+				// The functions that build a type fail with the reasons of a
+				// request, such as INVALID_VALUE. A type that a descriptor
+				// holds is broken data, a defect, so the error keeps the
+				// message and drops the reason.
+				return nil, fmt.Errorf("the column %q of the table %d: %s", c.GetName(), id, err.Error())
 			}
 			t.Columns[i] = Column{
 				ID:         ColumnID(c.GetId()),

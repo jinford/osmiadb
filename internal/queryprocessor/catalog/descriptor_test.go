@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
@@ -318,7 +320,9 @@ func TestTheCatalogRefusesTheFieldIDsThatBreakTheRules(t *testing.T) {
 
 // The catalog refuses a type in a descriptor that is no type of the DB: a
 // part without a type, a type that breaks a rule of the types, and a time
-// zone that the server does not have.
+// zone that the server does not have. Such a descriptor is broken data, so
+// the error has no reason of a request, such as INVALID_VALUE: the server
+// reports it as a defect.
 func TestDecodeDescriptorRefusesATypeThatIsNoTypeOfTheDB(t *testing.T) {
 	kind := func(k internalv1.TypeKind) *internalv1.ColumnType { return &internalv1.ColumnType{Kind: k} }
 	for name, typ := range map[string]*internalv1.ColumnType{
@@ -338,8 +342,12 @@ func TestDecodeDescriptorRefusesATypeThatIsNoTypeOfTheDB(t *testing.T) {
 		msg := tableMessage(accounts(t, 5))
 		msg.Columns[1].Type = typ
 		msg.Columns[1].MaxFieldId = 1
-		if got, err := DecodeDescriptor(5, mustMarshal(t, &internalv1.Descriptor{Kind: &internalv1.Descriptor_Table{Table: msg}})); err == nil {
+		got, err := DecodeDescriptor(5, mustMarshal(t, &internalv1.Descriptor{Kind: &internalv1.Descriptor_Table{Table: msg}}))
+		if err == nil {
 			t.Errorf("%s: DecodeDescriptor = %+v, want an error", name, got)
+		}
+		if e, ok := errors.AsType[*dberr.Error](err); ok {
+			t.Errorf("%s: DecodeDescriptor fails with the reason %v, want an error without a reason", name, e.Reason())
 		}
 	}
 }

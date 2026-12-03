@@ -394,8 +394,14 @@ func TestDecodeRowRefusesPayloadsThatEncodeRowDoesNotWrite(t *testing.T) {
 			t.Errorf("%s: the valid payload %x does not decode: %v", c.name, c.valid, err)
 		}
 		for name, p := range c.invalid {
-			if got, err := tbl.DecodeRow(key, value(p)); err == nil {
+			got, err := tbl.DecodeRow(key, value(p))
+			if err == nil {
 				t.Errorf("%s %s: DecodeRow of the payload %x = %v, want an error", c.name, name, p, got)
+			}
+			// The bytes are broken data, so the error has no reason of a
+			// request: the server reports it as a defect.
+			if e, ok := errors.AsType[*dberr.Error](err); ok {
+				t.Errorf("%s %s: DecodeRow fails with the reason %v, want an error without a reason", c.name, name, e.Reason())
 			}
 		}
 	}
