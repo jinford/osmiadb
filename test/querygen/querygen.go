@@ -9,7 +9,8 @@
 // reads the tables, the queries of WITH, and unnest in FROM, with INNER,
 // LEFT, and CROSS JOIN, and has WHERE, subqueries of each form, which read
 // the rows of the outer queries at times, UNION, ORDER BY with LIMIT and
-// OFFSET, and expressions of each type.
+// OFFSET, GROUP BY with the aggregate functions, DISTINCT, and expressions
+// of each type.
 package querygen
 
 import (
