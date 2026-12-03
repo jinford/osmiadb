@@ -220,11 +220,6 @@ type precOp struct {
 	check func(ts []mtype) (mtype, bool)
 	// eval evaluates the operator on the operands kids, which check took.
 	eval func(kids []*mnode) mout
-	// probe is an expression of the operator alone on the columns of the
-	// table, for an operator that the server may not run: the test skips
-	// the pairs of such an operator when its probe fails, and says so. It
-	// is "" for the other operators.
-	probe string
 }
 
 // mnode is an expression of the model: an operator and its operands, or a
@@ -390,13 +385,12 @@ func precOps() []*precOp {
 		}
 		return name
 	}
-	arith := func(name string, level int, fn func(a, b int64) mout, probe string) *precOp {
+	arith := func(name string, level int, fn func(a, b int64) mout) *precOp {
 		return &precOp{
 			name: name, level: level, assoc: assocLeft, shape: shapeInfix,
 			text:  fixed(" " + name + " "),
 			check: only(mInt, mInt, mInt),
 			eval:  strict(mInt, func(vs []mval) mout { return fn(vs[0].i, vs[1].i) }),
-			probe: probe,
 		}
 	}
 	add := func(a, b int64) mout {
@@ -521,7 +515,7 @@ func precOps() []*precOp {
 	}
 	// part returns an operator of the first row, which takes a part of a
 	// value whose type parts has, with the subscript sub, or none for nil.
-	part := func(name, text string, parts map[mtype]mtype, sub *precColumn, probe string) *precOp {
+	part := func(name, text string, parts map[mtype]mtype, sub *precColumn) *precOp {
 		var extra []precColumn
 		if sub != nil {
 			extra = append(extra, *sub)
@@ -543,14 +537,13 @@ func precOps() []*precOp {
 				}
 				return precParts[vs[0].t]
 			},
-			probe: probe,
 		}
 	}
 	i3, sb := precColumnNamed("i3"), precColumnNamed("sb")
 	return []*precOp{
-		part("[i]", "[i3]", precElems, &i3, "arr[i3]"),
-		part("[k]", "[sb]", precValues, &sb, "mp[sb]"),
-		part(".field", " .f", precFields, nil, "(st).f = st.f"),
+		part("[i]", "[i3]", precElems, &i3),
+		part("[k]", "[sb]", precValues, &sb),
+		part(".field", " .f", precFields, nil),
 		{
 			name: "->", level: 1, assoc: assocLeft, shape: shapePostfix,
 			text:  fixed(" ->'k'"),
@@ -561,7 +554,6 @@ func precOps() []*precOp {
 				}
 				return mout{v: mval{t: mJSON, s: "1"}}
 			}),
-			probe: "js->'k'",
 		},
 		{
 			name: "->>", level: 1, assoc: assocLeft, shape: shapePostfix,
@@ -573,7 +565,6 @@ func precOps() []*precOp {
 				}
 				return mString("1")
 			}),
-			probe: "js->>'k'",
 		},
 		{
 			name: "unary -", level: 2, assoc: assocRight, shape: shapePrefix,
@@ -592,20 +583,20 @@ func precOps() []*precOp {
 				return mout{err: rangeErr}
 			}
 			return mInt64(p)
-		}, "i2 * i3"),
+		}),
 		arith("/", 3, func(a, b int64) mout {
 			if b == 0 {
 				return mout{err: zeroErr}
 			}
 			return mInt64(a / b)
-		}, "i7 / i2"),
+		}),
 		arith("%", 3, func(a, b int64) mout {
 			if b == 0 {
 				return mout{err: zeroErr}
 			}
 			return mInt64(a % b)
-		}, "i7 % i2"),
-		arith("+", 4, add, ""),
+		}),
+		arith("+", 4, add),
 		arith("-", 4, func(a, b int64) mout {
 			if b == math.MinInt64 {
 				if a >= 0 {
@@ -614,7 +605,7 @@ func precOps() []*precOp {
 				return mInt64(a - b)
 			}
 			return add(a, -b)
-		}, ""),
+		}),
 		{
 			name: "||", level: 5, assoc: assocLeft, shape: shapeInfix,
 			text:  fixed(" || "),
@@ -975,24 +966,8 @@ func TestEachPairOfOperatorsFollowsThePrecedence(t *testing.T) {
 				o, _ := cl.query(t, &osmiav1.QueryRequest{Sql: "SELECT " + expr + " AS v FROM p"})
 				return o
 			}
-			// unrun holds the operators whose probe fails, by their names,
-			// with the outcome of the probe.
-			unrun := map[string]string{}
-			for _, op := range precOps() {
-				if op.probe == "" {
-					continue
-				}
-				if o := run(op.probe); o.code != 0 {
-					unrun[op.name] = op.probe + " gives " + o.String()
-				}
-			}
 			for _, p := range pairs {
 				t.Run(p.name(), func(t *testing.T) {
-					for _, name := range []string{p.x.name, p.y.name} {
-						if why, ok := unrun[name]; ok {
-							t.Skipf("the server does not run the operator %s: %s", name, why)
-						}
-					}
 					bare := p.text(0)
 					if p.want == groupNone {
 						if got := run(bare); got.code != connect.CodeInvalidArgument || got.reason != "SQL_SYNTAX" {
