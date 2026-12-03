@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// CliList is the list of the commands, the common options, and the exit
+// codes of the CLI.
+message CliList {
+  repeated CliCommand commands = 1;
+  repeated CliOption options = 2;
+  repeated CliExitCode exit_codes = 3;
+  // The names that items of the list had before, and that no item can take
+  // again: the words of a command, the name of an option, or an exit code in
+  // decimal. A script written for an old binary would run a new item with
+  // such a name with the meaning of the old item.
+  repeated string retired = 4;
+}
+
+// CliCommand is one command of the CLI.
+message CliCommand {
+  // Kind is what the command touches. It decides the table of the command,
+  // and the common options that the command takes.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // The command uses only the public API of a running server. It takes the
+    // remote common options.
+    KIND_REMOTE = 1;
+    // The command works on a data directory with the storage engine of the
+    // binary. It takes the local common options.
+    KIND_LOCAL = 2;
+    // The command touches only files. It takes no common option.
+    KIND_FILES = 3;
+    // The command touches only the binary itself.
+    KIND_BINARY = 4;
+  }
+
+  // The words of the command after "osmia", separated by one space, such as
+  // "migrate up".
+  string name = 1;
+  // The arguments that are not flags, in order, such as "<id>". The last
+  // one ends with "..." when it can repeat.
+  repeated string arguments = 2;
+  // What the command touches.
+  Kind kind = 3;
+  // The state of the server in which the command can run. Only a command of
+  // KIND_LOCAL has it.
+  string server_state = 4;
+  // What the command does.
+  string description = 5;
+}
+
+// CliOption is one option that every command of a kind takes.
+message CliOption {
+  // Scope is the kind of the commands that take the option.
+  enum Scope {
+    SCOPE_UNSPECIFIED = 0;
+    // The commands of CliCommand.KIND_REMOTE.
+    SCOPE_REMOTE = 1;
+    // The commands of CliCommand.KIND_LOCAL.
+    SCOPE_LOCAL = 2;
+  }
+
+  // Kind is the kind of the value of an option. defgen reads the default
+  // value as this kind.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // Any text.
+    KIND_STRING = 1;
+    // The path of a file or a directory.
+    KIND_PATH = 2;
+    // A host and a port, such as "127.0.0.1:7600".
+    KIND_ADDRESS = 3;
+    // "true" or "false".
+    KIND_BOOL = 4;
+  }
+
+  // The name of the flag, with the leading "--".
+  string name = 1;
+  // The environment variable that gives the value when the flag is not
+  // given.
+  string env = 2;
+  // The commands that take the option.
+  Scope scope = 3;
+  // The kind of the value.
+  Kind kind = 4;
+  // The default value, as the flag takes it. It is empty when the default
+  // value is not one fixed value.
+  string default_value = 5;
+  // The default value in words, when it is not one fixed value. It is empty
+  // when default_value is set, or when the option has no default value.
+  string default_text = 6;
+  // What the option sets.
+  string description = 7;
+}
+
+// CliExitCode is one exit code of the CLI.
+message CliExitCode {
+  // The exit code.
+  uint32 code = 1;
+  // When the CLI exits with this code.
+  string meaning = 2;
+  // The Go runtime, and no code of the CLI, ends the process with this code.
+  bool go_runtime = 3;
+}

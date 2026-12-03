@@ -8,32 +8,53 @@
 
 公開している gRPC API のみを使い、稼働中のサーバーに対して実行する。
 
-| コマンド | 用途 | 仕様 |
-| --- | --- | --- |
-| `osmia sql` | SQL の対話実行および非対話実行 | [`osmia sql`](#osmia-sql) |
-| `osmia migrate up` | 未適用のマイグレーションを適用する | [`osmia migrate up`](migrations.ja.md#osmia-migrate-up) |
-| `osmia migrate status` | マイグレーションの状態と、定義のずれを表示する | [`osmia migrate status`](migrations.ja.md#osmia-migrate-status) |
-| `osmia schema inspect` | DB の定義を、スキーマの宣言の形で出力する | [`osmia schema inspect`](migrations.ja.md#osmia-schema-inspect) |
-| `osmia jobs` | ジョブの一覧表示 | [ジョブ](jobs.ja.md) |
-| `osmia jobs wait <id>` | ジョブの進み具合を表示しながら完了を待つ | [ジョブ](jobs.ja.md) |
-| `osmia dlq redrive <consumer>` | DLQ のイベントを対象確認のうえ分割して再投入する | [再投入](consumers.ja.md#再投入) |
-| `osmia dlq delete <consumer>` | DLQ のイベントを対象確認のうえ分割して消す | [削除](consumers.ja.md#削除) |
-| `osmia cluster add <node-id> <raft-address>` | 高可用性クラスタへノードを追加する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
-| `osmia cluster remove <node-id>` | 高可用性クラスタからノードを削除する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
-| `osmia cluster transfer-leader <node-id>` | リーダー権限を指定ノードへ移譲する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
-| `osmia finalize` | 互換モードから新しいディスクフォーマットへ切り替える | [アップグレード](operations.ja.md#アップグレード) |
+<!-- defgen begin: defs/cli.txtpb#remote_commands -->
+| コマンド | 用途 |
+| --- | --- |
+| `osmia sql` | Run SQL interactively or non-interactively |
+| `osmia migrate up` | Apply the migrations that are not applied |
+| `osmia migrate status` | Show the state of the migrations, and the drift of the definitions |
+| `osmia schema inspect` | Write the definitions of the DB in the form of a schema declaration |
+| `osmia jobs` | List the jobs |
+| `osmia jobs wait <id>` | Wait for a job to complete, and show its progress |
+| `osmia dlq redrive <consumer>` | Send the events of a DLQ again in parts, after a check of the target |
+| `osmia dlq delete <consumer>` | Delete the events of a DLQ in parts, after a check of the target |
+| `osmia cluster add <node-id> <raft-address>` | Add a node to a high availability cluster |
+| `osmia cluster remove <node-id>` | Remove a node from a high availability cluster |
+| `osmia cluster transfer-leader <node-id>` | Transfer the leadership to the given node |
+| `osmia finalize` | Switch from the compatibility mode to the new disk format |
+<!-- defgen end: defs/cli.txtpb#remote_commands -->
+
+* 各コマンドの仕様は、次の節にある。
+  * `osmia sql`：[`osmia sql`](#osmia-sql)
+  * `osmia migrate up`：[`osmia migrate up`](migrations.ja.md#osmia-migrate-up)
+  * `osmia migrate status`：[`osmia migrate status`](migrations.ja.md#osmia-migrate-status)
+  * `osmia schema inspect`：[`osmia schema inspect`](migrations.ja.md#osmia-schema-inspect)
+  * `osmia jobs`、`osmia jobs wait`：[ジョブ](jobs.ja.md)
+  * `osmia dlq redrive`：[再投入](consumers.ja.md#再投入)
+  * `osmia dlq delete`：[削除](consumers.ja.md#削除)
+  * `osmia cluster add`、`osmia cluster remove`、`osmia cluster transfer-leader`：[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)
+  * `osmia finalize`：[アップグレード](operations.ja.md#アップグレード)
 
 ### ローカル操作コマンド
 
 データディレクトリを直接操作するため、同じバイナリ内のストレージエンジンを使用する。
 
-| コマンド | サーバー状態 | 用途 | 仕様 |
-| --- | --- | --- | --- |
-| `osmia status` | 稼働中・停止中どちらも可 | ディスクフォーマット、finalize 状態、戻せるリリースを表示する | [アップグレード](operations.ja.md#アップグレード) |
-| `osmia upgrade-check` | 停止中（またはコピー先） | データを変えずに新しいバイナリへの移行可否を検証する | [アップグレード](operations.ja.md#アップグレード) |
-| `osmia restore` | 新規ディレクトリへ復元 | バックアップから任意の時点へ復元する | [バックアップと復元](operations.ja.md#バックアップと復元) |
-| `osmia create-admin-token` | 停止必須 | 紛失時に新しい `admin` トークンを発行する | [最初の管理者](security.ja.md#最初の管理者) |
-| `osmia cluster force-single` | 停止必須 | 過半数喪失時に生き残ったノードを単一ノードへ切り戻す | [過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧) |
+<!-- defgen begin: defs/cli.txtpb#local_commands -->
+| コマンド | サーバー状態 | 用途 |
+| --- | --- | --- |
+| `osmia status` | Running or stopped | Show the disk format, the finalize state, and the releases to which the data can go back |
+| `osmia upgrade-check` | Stopped (or a copy of the data) | Check, without a change to the data, whether the data can move to a new binary |
+| `osmia restore` | Restores into a new directory | Restore from a backup to any point in time |
+| `osmia create-admin-token` | Must be stopped | Issue a new `admin` token when the token is lost |
+| `osmia cluster force-single` | Must be stopped | Make a surviving node a single node when the majority is lost |
+<!-- defgen end: defs/cli.txtpb#local_commands -->
+
+* 各コマンドの仕様は、次の節にある。
+  * `osmia status`、`osmia upgrade-check`：[アップグレード](operations.ja.md#アップグレード)
+  * `osmia restore`：[バックアップと復元](operations.ja.md#バックアップと復元)
+  * `osmia create-admin-token`：[最初の管理者](security.ja.md#最初の管理者)
+  * `osmia cluster force-single`：[過半数喪失時の復旧](high-availability.ja.md#過半数喪失時の復旧)
 
 * 論理ダンプ・インポート専用のコマンド（SQL ダンプ等）は持たない。バックアップと復元は物理的なチェックポイントと WAL を使う `osmia restore` に一本化し、アドホックなデータ抽出には `osmia sql --format json` を使う。`osmia schema inspect` が出力するのは、定義だけである。行とイベントは、出力しない。
 
@@ -41,12 +62,20 @@
 
 サーバーにも、データディレクトリにも、触れない。同じバイナリの中のエンジンを、メモリだけで動かす（[全体の形](migrations.ja.md#全体の形)）。
 
-| コマンド | 用途 | 仕様 |
-| --- | --- | --- |
-| `osmia migrate diff <名前>` | スキーマの宣言との差から、マイグレーションのファイルを書く | [`osmia migrate diff`](migrations.ja.md#osmia-migrate-diff) |
-| `osmia migrate new <名前>` | 手で書くための、空のファイルを作る | [手で書くファイル](migrations.ja.md#手で書くファイル) |
-| `osmia migrate rebase <版>...` | ファイルの版を付け直し、最後に移す | [`osmia migrate rebase`](migrations.ja.md#osmia-migrate-rebase) |
-| `osmia migrate validate` | ファイルが空の DB に適用でき、結果が宣言と同じであることを確かめる | [`osmia migrate validate`](migrations.ja.md#osmia-migrate-validate) |
+<!-- defgen begin: defs/cli.txtpb#file_commands -->
+| コマンド | 用途 |
+| --- | --- |
+| `osmia migrate diff <name>` | Write a migration file from the difference with the schema declaration |
+| `osmia migrate new <name>` | Make an empty file to write by hand |
+| `osmia migrate rebase <version>...` | Give the files new versions, and move them to the end |
+| `osmia migrate validate` | Check that the files apply to an empty DB, and that the result is the same as the declaration |
+<!-- defgen end: defs/cli.txtpb#file_commands -->
+
+* 各コマンドの仕様は、次の節にある。
+  * `osmia migrate diff`：[`osmia migrate diff`](migrations.ja.md#osmia-migrate-diff)
+  * `osmia migrate new`：[手で書くファイル](migrations.ja.md#手で書くファイル)
+  * `osmia migrate rebase`：[`osmia migrate rebase`](migrations.ja.md#osmia-migrate-rebase)
+  * `osmia migrate validate`：[`osmia migrate validate`](migrations.ja.md#osmia-migrate-validate)
 
 * これらのコマンドは、リモート操作コマンド共通のオプションも、ローカル操作コマンド共通のオプションも、使わない。
 
@@ -54,9 +83,13 @@
 
 サーバーにも、データディレクトリにも、ファイルにも、触れない。
 
-| コマンド | 用途 | 仕様 |
-| --- | --- | --- |
-| `osmia version` | バイナリの版を表示する | [`osmia version`](#osmia-version) |
+<!-- defgen begin: defs/cli.txtpb#binary_commands -->
+| コマンド | 用途 |
+| --- | --- |
+| `osmia version` | Show the version of the binary |
+<!-- defgen end: defs/cli.txtpb#binary_commands -->
+
+* `osmia version` の仕様は、[`osmia version`](#osmia-version)にある。
 
 ## 共通オプションと環境変数
 
@@ -64,21 +97,27 @@
 
 ### リモート操作コマンド共通
 
+<!-- defgen begin: defs/cli.txtpb#remote_options -->
 | フラグ | 環境変数 | 既定値 | 内容 |
 | --- | --- | --- | --- |
-| `--addr` | `OSMIA_ADDR` | `127.0.0.1:7600` | 接続先サーバーのアドレス |
-| `--token` | `OSMIA_TOKEN` | なし | 認証トークン（DB 発行トークンまたは JWT） |
-| `--tenant` | `OSMIA_TENANT` | なし | 操作に指定するテナント ID |
-| `--tag` | `OSMIA_TAG` | なし | リクエストに付ける `tag`（[`tag`](api.ja.md#tag)） |
-| `--tls-ca` | `OSMIA_TLS_CA` | なし | サーバー証明書の検証に使う CA 証明書 |
-| `--insecure` | `OSMIA_INSECURE` | `false` | `localhost` 以外へ TLS なしで接続する |
-| `--format` | `OSMIA_FORMAT` | 端末時は `table`、非端末時は `json` | 出力形式（`table` または `json`） |
+| `--addr` | `OSMIA_ADDR` | `127.0.0.1:7600` | The address of the server to connect to |
+| `--token` | `OSMIA_TOKEN` | none | The authentication token (a token that the DB issued, or a JWT) |
+| `--tenant` | `OSMIA_TENANT` | none | The tenant ID for the operation |
+| `--tag` | `OSMIA_TAG` | none | The `tag` to attach to the requests |
+| `--tls-ca` | `OSMIA_TLS_CA` | none | The CA certificate that verifies the certificate of the server |
+| `--insecure` | `OSMIA_INSECURE` | `false` | Connect without TLS to an address other than `localhost` |
+| `--format` | `OSMIA_FORMAT` | `table` on a terminal, `json` otherwise | The output format (`table` or `json`) |
+<!-- defgen end: defs/cli.txtpb#remote_options -->
+
+* `--tag` が付ける `tag` は、[`tag`](api.ja.md#tag)にある。
 
 ### ローカル操作コマンド共通
 
+<!-- defgen begin: defs/cli.txtpb#local_options -->
 | フラグ | 環境変数 | 既定値 | 内容 |
 | --- | --- | --- | --- |
-| `--data-dir` | `OSMIA_DATA_DIR` | `./osmia-data` | 対象のデータディレクトリ |
+| `--data-dir` | `OSMIA_DATA_DIR` | `./osmia-data` | The data directory to work on |
+<!-- defgen end: defs/cli.txtpb#local_options -->
 
 ## `osmia sql`
 
@@ -131,9 +170,13 @@ osmia version --format json
 * 非対話環境（スクリプトや CI）では確認プロンプトを自動で承認せずエラー終了する。確認を省略する場合は `--yes` を明示する。
 * 終了コードは次のとおりとする。
 
+<!-- defgen begin: defs/cli.txtpb#exit_codes -->
 | 終了コード | 意味 |
 | --- | --- |
-| `0` | 成功 |
-| `1` | 実行エラーまたはサーバーエラー |
-| `2` | Go のランタイムがプロセスを終わらせた（[終了コード](errors-and-logs.ja.md#終了コード)） |
-| `3` | コマンドライン引数や設定の誤り |
+| `0` | Success |
+| `1` | An error in the execution, or an error from the server |
+| `2` | The Go runtime ended the process |
+| `3` | An error in the command-line arguments or in the settings |
+<!-- defgen end: defs/cli.txtpb#exit_codes -->
+
+* 終了コード `2` の規則は、[終了コード](errors-and-logs.ja.md#終了コード)にある。

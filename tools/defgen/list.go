@@ -49,6 +49,7 @@ type listReader func(root fs.FS, p string, files *protoregistry.Files) (source, 
 // listReaders maps the name of a list to its reader. readList reads every
 // other list.
 var listReaders = map[string]listReader{
+	"cli":     readCLI,
 	"events":  readEvents,
 	"keys":    readKeys,
 	"metrics": readMetrics,

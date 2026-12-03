@@ -609,7 +609,13 @@ func TestRejectsABrokenSource(t *testing.T) {
 		eventsSchema  = "proto/osmia/defs/v1/events.proto"
 		metricsList   = "defs/metrics.txtpb"
 		metricsSchema = "proto/osmia/defs/v1/metrics.proto"
+		cliList       = "defs/cli.txtpb"
+		cliSchema     = "proto/osmia/defs/v1/cli.proto"
 	)
+	// cliEdit replaces the first old with new in the list of the CLI.
+	cliEdit := func(old, new string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) { replace(t, dir, cliList, old, new) }
+	}
 	// metricEdit replaces the first old with new in the list of metrics.
 	metricEdit := func(old, new string) func(t *testing.T, dir string) {
 		return func(t *testing.T, dir string) { replace(t, dir, metricsList, old, new) }
@@ -1377,6 +1383,138 @@ func TestRejectsABrokenSource(t *testing.T) {
 				replace(t, dir, eventsSchema, "repeated Event events = 1;", "repeated Event events = 1;\n  string title = 3;")
 			},
 			want: "defs/events.txtpb: the message osmia.defs.v1.EventList must have exactly these fields, in this order: repeated Event events; repeated string retired",
+		},
+		{
+			name: "a schema of the CLI with a command that has no kind",
+			edit: func(t *testing.T, dir string) {
+				replace(t, dir, cliSchema, "  Kind kind = 3;\n  // The state", "  string kind = 3;\n  // The state")
+			},
+			want: "defs/cli.txtpb: the message osmia.defs.v1.CliCommand must have exactly these fields, in this order: string name; repeated string arguments; Kind kind; string server_state; string description",
+		},
+		{
+			name: "a CLI command that is not lowercase words",
+			edit: cliEdit(`name: "migrate up"`, `name: "migrate  up"`),
+			want: `defs/cli.txtpb: item 2 of commands: the command "migrate  up" must be words of lowercase letters and digits joined by "-", separated by one space`,
+		},
+		{
+			name: "a CLI command that is not unique",
+			edit: cliEdit(`name: "migrate status"`, `name: "migrate up"`),
+			want: `defs/cli.txtpb: item 3 of commands: the command "migrate up" is not unique`,
+		},
+		{
+			name: "a CLI command that gives the Go identifier of a type",
+			edit: cliEdit(`name: "migrate up"`, `name: "kind"`),
+			want: `defs/cli.txtpb: the command "kind" gives the Go identifier CommandKind, which the type CommandKind also gives`,
+		},
+		{
+			name: "a CLI command with an argument that is not in angle brackets",
+			edit: cliEdit(`arguments: "<id>"`, `arguments: "id"`),
+			want: `defs/cli.txtpb: item 6 of commands: the argument "id" of the command "jobs wait" must be "<", lowercase words joined by "-", and ">"`,
+		},
+		{
+			name: "a CLI command with a repeating argument that is not the last",
+			edit: cliEdit("arguments: \"<node-id>\"\n  arguments: \"<raft-address>\"", "arguments: \"<node-id>...\"\n  arguments: \"<raft-address>\""),
+			want: `defs/cli.txtpb: item 9 of commands: the argument "<node-id>..." of the command "cluster add" repeats, but it is not the last argument`,
+		},
+		{
+			name: "a CLI command with no kind",
+			edit: cliEdit("name: \"sql\"\n  kind: KIND_REMOTE\n", "name: \"sql\"\n"),
+			want: `defs/cli.txtpb: item 1 of commands: the command "sql" has the kind "KIND_UNSPECIFIED", but a command must have one of the kinds of the enum other than KIND_UNSPECIFIED`,
+		},
+		{
+			name: "a local CLI command with no server state",
+			edit: cliEdit(`server_state: "Running or stopped"`, ``),
+			want: `defs/cli.txtpb: item 13 of commands: the command "status" of KIND_LOCAL has no server_state`,
+		},
+		{
+			name: "a remote CLI command with a server state",
+			edit: cliEdit("kind: KIND_REMOTE\n", "kind: KIND_REMOTE\n  server_state: \"Must be stopped\"\n"),
+			want: `defs/cli.txtpb: item 1 of commands: the command "sql" has a server_state, but only a command of KIND_LOCAL has one`,
+		},
+		{
+			name: "a CLI command with no description",
+			edit: cliEdit(`description: "List the jobs"`, ``),
+			want: `defs/cli.txtpb: item 5 of commands: the command "jobs" has no description`,
+		},
+		{
+			name: "a CLI command with a link",
+			edit: cliEdit(`List the jobs`, `List the [jobs](jobs.ja.md)`),
+			want: "defs/cli.txtpb: item 5: the field description has a Markdown link, but the text of a definition file must not link to the specification",
+		},
+		{
+			name: "a CLI command with arguments whose words begin another command",
+			edit: cliEdit(`name: "jobs"`+"\n", `name: "jobs"`+"\n  arguments: \"<id>\"\n"),
+			want: `defs/cli.txtpb: the command "jobs" takes arguments, but its words begin the command "jobs wait", so an argument could be a word of the other command`,
+		},
+		{
+			name: "a CLI option that does not begin with two hyphens",
+			edit: cliEdit(`name: "--addr"`, `name: "addr"`),
+			want: `defs/cli.txtpb: item 1 of options: the option "addr" must be "--" and then lowercase words joined by "-"`,
+		},
+		{
+			name: "a CLI option that is not unique",
+			edit: cliEdit(`name: "--token"`, `name: "--addr"`),
+			want: `defs/cli.txtpb: item 2 of options: the option "--addr" is not unique`,
+		},
+		{
+			name: "a CLI option with an environment variable that is not uppercase",
+			edit: cliEdit(`env: "OSMIA_ADDR"`, `env: "osmia_addr"`),
+			want: `defs/cli.txtpb: item 1 of options: the environment variable "osmia_addr" of the option "--addr" must be "OSMIA_" and then uppercase words joined by "_"`,
+		},
+		{
+			name: "a CLI option with an environment variable that is not unique",
+			edit: cliEdit(`env: "OSMIA_TOKEN"`, `env: "OSMIA_ADDR"`),
+			want: `defs/cli.txtpb: item 2 of options: the environment variable "OSMIA_ADDR" of the option "--token" is not unique`,
+		},
+		{
+			name: "a CLI option with no scope",
+			edit: cliEdit("env: \"OSMIA_ADDR\"\n  scope: SCOPE_REMOTE\n", "env: \"OSMIA_ADDR\"\n"),
+			want: `defs/cli.txtpb: item 1 of options: the option "--addr" has the scope "SCOPE_UNSPECIFIED", but an option must have one of the scopes of the enum other than SCOPE_UNSPECIFIED`,
+		},
+		{
+			name: "a CLI option with no kind",
+			edit: cliEdit("scope: SCOPE_REMOTE\n  kind: KIND_ADDRESS\n", "scope: SCOPE_REMOTE\n"),
+			want: `defs/cli.txtpb: item 1 of options: the option "--addr" has the kind "KIND_UNSPECIFIED", but an option must have one of the kinds of the enum other than KIND_UNSPECIFIED`,
+		},
+		{
+			name: "a CLI option with no description",
+			edit: cliEdit(`description: "The tenant ID for the operation"`, ``),
+			want: `defs/cli.txtpb: item 3 of options: the option "--tenant" has no description`,
+		},
+		{
+			name: "a CLI option with both a default value and a default text",
+			edit: cliEdit(`default_value: "127.0.0.1:7600"`, `default_value: "127.0.0.1:7600"`+"\n  default_text: \"the local server\""),
+			want: `defs/cli.txtpb: item 1 of options: the option "--addr" has both default_value and default_text; give one of them`,
+		},
+		{
+			name: "a CLI option with a default value that is not of its kind",
+			edit: cliEdit(`default_value: "false"`, `default_value: "no"`),
+			want: `defs/cli.txtpb: item 6 of options: the default value "no" of the option "--insecure" is not a value of the kind KIND_BOOL: a bool is "true" or "false"`,
+		},
+		{
+			name: "a CLI exit code that is too large",
+			edit: cliEdit("code: 3\n", "code: 256\n"),
+			want: "defs/cli.txtpb: item 4 of exit_codes: the exit code 256 is larger than 255, the largest exit code that a process can report",
+		},
+		{
+			name: "a CLI exit code that is not unique",
+			edit: cliEdit("code: 3\n", "code: 1\n"),
+			want: "defs/cli.txtpb: item 4 of exit_codes: the exit code 1 is not unique",
+		},
+		{
+			name: "a CLI exit code with no meaning",
+			edit: cliEdit(`meaning: "Success"`, `meaning: ""`),
+			want: "defs/cli.txtpb: item 1 of exit_codes: the exit code 0 has no meaning",
+		},
+		{
+			name: "a range of the CLI with no table",
+			edit: appendRange("defs/cli.txtpb"),
+			want: "the source defs/cli.txtpb# must name a table of the list after \"#\": one of defs/cli.txtpb#remote_commands,",
+		},
+		{
+			name: "a range of the CLI with an unknown table",
+			edit: appendRange("defs/cli.txtpb#commands"),
+			want: "the source defs/cli.txtpb#commands must name a table of the list after \"#\"",
 		},
 		{
 			name: "a schema of events with another field in a field",
