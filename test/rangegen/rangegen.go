@@ -167,13 +167,14 @@ func (t Table) Update(key []Value) string {
 	return "UPDATE " + t.Name + " SET v = v + 1 WHERE " + strings.Join(conds, " AND ")
 }
 
-// SelectKeys returns the SELECT of the keys of the rows of t.
-func (t Table) SelectKeys() string {
+// SelectRows returns the SELECT of the rows of t: the columns of the key,
+// and then v.
+func (t Table) SelectRows() string {
 	names := make([]string, len(t.Key))
 	for i := range t.Key {
 		names[i] = column(i)
 	}
-	return "SELECT " + strings.Join(names, ", ") + " FROM " + t.Name
+	return "SELECT " + strings.Join(names, ", ") + ", v FROM " + t.Name
 }
 
 // Keys returns every key that a row of t can have: the product of the
@@ -243,24 +244,57 @@ type Statement struct {
 type term struct {
 	// on is true for a term of the ON of the second table.
 	on bool
+	// early is true for a term of WHERE of a join that reads the first
+	// table alone, when no term before it reads the second: the join
+	// evaluates it on each row of the first table, and reads the second
+	// table only for a row for which it is TRUE.
+	early bool
 	// narrow is true when the term has a form that narrows a range: it
 	// compares the column col of the key of the table of the item item with
 	// constants, parameters, or columns of the first table.
 	narrow    bool
 	item, col int
-	// holds reports whether the term is TRUE for the key key of the row of
-	// the item, and the key first of the row of the first table.
-	holds func(key, first []Value) bool
+	// value returns the value of the term for the row row of the item, and
+	// the row first of the first table. A row holds the values of the
+	// columns of the key, and then the value of v. The key alone is enough
+	// for a term that narrows a range.
+	value func(row, first []Value) truth
+}
+
+// truth is a value of the logic of SQL: FALSE, UNKNOWN, or TRUE, in their
+// order, so that AND is the least of two values, and OR the greatest.
+type truth int
+
+const (
+	isFalse truth = iota
+	isUnknown
+	isTrue
+)
+
+// not returns NOT t.
+func not(t truth) truth { return isTrue - t }
+
+// compared returns the truth of the comparison of a with b, which holds
+// when holds is true for their order. It is UNKNOWN when one is NULL.
+func compared(a, b Value, holds func(int) bool) truth {
+	switch {
+	case a.Null || b.Null:
+		return isUnknown
+	case holds(compare(a, b)):
+		return isTrue
+	}
+	return isFalse
 }
 
 // Conflicts reports whether a write into the row of the table named table
 // with the key key conflicts with a transaction that ran s, when EXPLAIN
 // shows the range columns cols for each read of s, in their order, and the
-// tables held the keys keys, by their names, when s ran. It does when the
+// tables held the rows rows, by their names, when s ran. It does when the
 // key is in the range of a read of the table: the key meets each term that
 // narrows the read on a column of cols. The second table is read for each
-// row of the first table in the range of the first read.
-func (s *Statement) Conflicts(table string, key []Value, cols [][]string, keys map[string][][]Value) bool {
+// row of the first table in the range of the first read for which each
+// early term of WHERE is TRUE.
+func (s *Statement) Conflicts(table string, key []Value, cols [][]string, rows map[string][][]Value) bool {
 	for i, t := range s.Tables {
 		if t.Name != table {
 			continue
@@ -268,8 +302,8 @@ func (s *Statement) Conflicts(table string, key []Value, cols [][]string, keys m
 		if i == 0 && s.narrowed(0, cols[0], key, nil) {
 			return true
 		}
-		if i == 1 && slices.ContainsFunc(keys[s.Tables[0].Name], func(first []Value) bool {
-			return s.narrowed(0, cols[0], first, nil) && s.narrowed(1, cols[1], key, first)
+		if i == 1 && slices.ContainsFunc(rows[s.Tables[0].Name], func(first []Value) bool {
+			return s.narrowed(0, cols[0], first, nil) && s.joins(first) && s.narrowed(1, cols[1], key, first)
 		}) {
 			return true
 		}
@@ -277,16 +311,22 @@ func (s *Statement) Conflicts(table string, key []Value, cols [][]string, keys m
 	return false
 }
 
+// joins reports whether each early term of WHERE is TRUE for the row first
+// of the first table.
+func (s *Statement) joins(first []Value) bool {
+	return !slices.ContainsFunc(s.terms, func(t term) bool { return t.early && t.value(first, nil) != isTrue })
+}
+
 // narrowed reports whether the key key of the table of the item item meets
-// each term that narrows its read on a column of cols, for the key first of
-// the row of the first table. The right table of a LEFT JOIN takes the terms
-// of its ON alone.
+// each term that narrows its read on a column of cols, for the row first of
+// the first table. The right table of a LEFT JOIN takes the terms of its ON
+// alone.
 func (s *Statement) narrowed(item int, cols []string, key, first []Value) bool {
 	for _, t := range s.terms {
 		if !t.narrow || t.item != item || !slices.Contains(cols, column(t.col)) || item == 1 && s.left && !t.on {
 			continue
 		}
-		if !t.holds(key, first) {
+		if t.value(key, first) != isTrue {
 			return false
 		}
 	}
@@ -334,7 +374,11 @@ func (g *Gen) Statement(ts []Table) *Statement {
 	default:
 		s.SQL = from + "JOIN " + b.Name + " AS b ON " + g.on(s)
 	}
+	n := len(s.terms)
 	s.SQL += g.where(s, func() int { return g.r.IntN(2) }, true)
+	for i := n; i < len(s.terms) && s.terms[i].item == 0; i++ {
+		s.terms[i].early = true
+	}
 	return s
 }
 
@@ -384,8 +428,19 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 	}
 	if g.r.IntN(6) == 0 {
 		// A condition on the column v narrows nothing.
-		s.terms = append(s.terms, term{on: on, item: item})
-		return name("v") + []string{" = 0", " >= 1", " IS NOT NULL"}[g.r.IntN(3)]
+		v := len(t.Key)
+		n := Value{Kind: Int64, Int: int64(g.r.IntN(2))}
+		ops := []struct {
+			sql   string
+			value func(row []Value) truth
+		}{
+			{" = " + n.SQL(), func(row []Value) truth { return compared(row[v], n, func(c int) bool { return c == 0 }) }},
+			{" >= " + n.SQL(), func(row []Value) truth { return compared(row[v], n, func(c int) bool { return c >= 0 }) }},
+			{" IS NOT NULL", func([]Value) truth { return isTrue }},
+		}
+		op := ops[g.r.IntN(len(ops))]
+		s.terms = append(s.terms, term{on: on, item: item, value: func(row, _ []Value) truth { return op.value(row) }})
+		return name("v") + op.sql
 	}
 	// The first column of the key starts every range, so half of the
 	// terms are on it.
@@ -397,22 +452,39 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 	c := name(column(col))
 	x := func() operand { return g.operand(s, item, kind) }
 	tm := term{on: on, item: item, col: col, narrow: true}
+	// cmp returns the truth of the comparison of the column with o, which
+	// holds when holds is true for their order.
+	cmp := func(o operand, holds func(int) bool) func(row, first []Value) truth {
+		return func(row, first []Value) truth { return compared(row[col], o.value(first), holds) }
+	}
+	eq := func(c int) bool { return c == 0 }
+	in := func(list []operand) func(row, first []Value) truth {
+		return func(row, first []Value) truth {
+			t := isFalse
+			for _, o := range list {
+				t = max(t, cmp(o, eq)(row, first))
+			}
+			return t
+		}
+	}
+	between := func(lo, hi operand) func(row, first []Value) truth {
+		return func(row, first []Value) truth {
+			return min(cmp(lo, func(c int) bool { return c >= 0 })(row, first), cmp(hi, func(c int) bool { return c <= 0 })(row, first))
+		}
+	}
 	var sql string
-	cmp := func(op string, holds func(int) bool) {
+	compare := func(op string, holds func(int) bool) {
 		v := x()
 		if g.r.IntN(2) == 0 {
 			sql = c + " " + op + " " + v.sql
 		} else {
 			sql = v.sql + " " + flipped[op] + " " + c
 		}
-		tm.holds = func(key, first []Value) bool {
-			w := v.value(first)
-			return !w.Null && holds(compare(key[col], w))
-		}
+		tm.value = cmp(v, holds)
 	}
 	switch g.r.IntN(14) {
 	case 0, 1, 2:
-		cmp("=", func(c int) bool { return c == 0 })
+		compare("=", eq)
 	case 3, 4, 5:
 		list := make([]operand, 1+g.r.IntN(4))
 		texts := make([]string, len(list))
@@ -421,16 +493,11 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 			texts[i] = list[i].sql
 		}
 		sql = c + " IN (" + strings.Join(texts, ", ") + ")"
-		tm.holds = func(key, first []Value) bool {
-			return slices.ContainsFunc(list, func(o operand) bool {
-				w := o.value(first)
-				return !w.Null && compare(key[col], w) == 0
-			})
-		}
+		tm.value = in(list)
 	case 6, 7, 8:
 		ops := []string{"<", "<=", ">", ">="}
 		op := ops[g.r.IntN(len(ops))]
-		cmp(op, map[string]func(int) bool{
+		compare(op, map[string]func(int) bool{
 			"<":  func(c int) bool { return c < 0 },
 			"<=": func(c int) bool { return c <= 0 },
 			">":  func(c int) bool { return c > 0 },
@@ -439,31 +506,42 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 	case 9:
 		lo, hi := x(), x()
 		sql = c + " BETWEEN " + lo.sql + " AND " + hi.sql
-		tm.holds = func(key, first []Value) bool {
-			l, h := lo.value(first), hi.value(first)
-			return !l.Null && !h.Null && compare(key[col], l) >= 0 && compare(key[col], h) <= 0
-		}
+		tm.value = between(lo, hi)
 	case 10:
+		// No column of a key is NULL.
 		sql = c + " IS NULL"
-		tm.holds = func([]Value, []Value) bool { return false }
+		tm.value = func([]Value, []Value) truth { return isFalse }
 	default:
-		// A form that narrows nothing.
-		// The operands are made in the order of the text, which numbers
-		// the parameters.
+		// A form that narrows nothing. The operands are made in the order
+		// of the text, which numbers the parameters.
 		tm.narrow = false
 		switch g.r.IntN(6) {
 		case 0:
-			sql = c + " != " + x().sql
+			v := x()
+			sql = c + " != " + v.sql
+			tm.value = cmp(v, func(c int) bool { return c != 0 })
 		case 1:
-			sql = c + " NOT IN (" + x().sql + ", " + x().sql + ")"
+			v, w := x(), x()
+			sql = c + " NOT IN (" + v.sql + ", " + w.sql + ")"
+			f := in([]operand{v, w})
+			tm.value = func(row, first []Value) truth { return not(f(row, first)) }
 		case 2:
 			sql = c + " IS NOT NULL"
+			tm.value = func([]Value, []Value) truth { return isTrue }
 		case 3:
-			sql = "NOT " + c + " = " + x().sql
+			v := x()
+			sql = "NOT " + c + " = " + v.sql
+			f := cmp(v, eq)
+			tm.value = func(row, first []Value) truth { return not(f(row, first)) }
 		case 4:
-			sql = "(" + c + " = " + x().sql + " OR " + c + " = " + x().sql + ")"
+			v, w := x(), x()
+			sql = "(" + c + " = " + v.sql + " OR " + c + " = " + w.sql + ")"
+			tm.value = in([]operand{v, w})
 		default:
-			sql = c + " NOT BETWEEN " + x().sql + " AND " + x().sql
+			v, w := x(), x()
+			sql = c + " NOT BETWEEN " + v.sql + " AND " + w.sql
+			f := between(v, w)
+			tm.value = func(row, first []Value) truth { return not(f(row, first)) }
 		}
 	}
 	s.terms = append(s.terms, tm)

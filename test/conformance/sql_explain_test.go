@@ -331,15 +331,15 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 				params[i] = rangeParam(v)
 			}
 			cols := explainedRanges(t, cl, st, params)
-			for _, w := range candidateWrites(r, st, cols, tableKeys(t, cl, st.Tables)) {
-				keys := tableKeys(t, cl, st.Tables)
-				want := st.Conflicts(w.table.Name, w.key, cols, keys)
+			for _, w := range candidateWrites(r, st, cols, tableRows(t, cl, st.Tables)) {
+				rows := tableRows(t, cl, st.Tables)
+				want := st.Conflicts(w.table.Name, w.key, cols, rows)
 				log++
 				a := cl.begin(t, &osmiav1.BeginTx{})
 				a.run(t, sqlStep(st.SQL, params...))
 				a.run(t, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
 				write := w.table.Insert(w.key)
-				if slices.ContainsFunc(keys[w.table.Name], func(k []rangegen.Value) bool { return slices.Equal(k, w.key) }) {
+				if slices.ContainsFunc(rows[w.table.Name], func(row []rangegen.Value) bool { return slices.Equal(row[:len(w.key)], w.key) }) {
 					write = w.table.Update(w.key)
 				}
 				cl.batch(t, sqlStep(write))
@@ -349,7 +349,7 @@ func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 					t.Fatalf("the commit after %q and %q = %v, want committed or TX_CONFLICT", st.SQL, write, got)
 				}
 				if conflict != want {
-					t.Errorf("the commit of %q with the parameters %v, after %q, conflicts: %v; want %v, by the range columns %q and the keys %v", st.SQL, st.Params, write, conflict, want, cols, keys)
+					t.Errorf("the commit of %q with the parameters %v, after %q, conflicts: %v; want %v, by the range columns %q and the rows %v", st.SQL, st.Params, write, conflict, want, cols, rows)
 				}
 			}
 		}
@@ -393,33 +393,34 @@ func explainedRanges(t *testing.T, cl *client, st *rangegen.Statement, params []
 	return cols
 }
 
-// tableKeys returns the keys of the rows of each table of tables, by its
-// name, as Query reads them.
-func tableKeys(t *testing.T, cl *client, tables []rangegen.Table) map[string][][]rangegen.Value {
+// tableRows returns the rows of each table of tables, by its name, as Query
+// reads them: the values of the columns of the key, and then of v.
+func tableRows(t *testing.T, cl *client, tables []rangegen.Table) map[string][][]rangegen.Value {
 	t.Helper()
-	keys := map[string][][]rangegen.Value{}
+	rows := map[string][][]rangegen.Value{}
 	for _, tb := range tables {
-		if _, ok := keys[tb.Name]; ok {
+		if _, ok := rows[tb.Name]; ok {
 			continue
 		}
-		keys[tb.Name] = [][]rangegen.Value{}
-		got, res := cl.query(t, &osmiav1.QueryRequest{Sql: tb.SelectKeys()})
+		rows[tb.Name] = [][]rangegen.Value{}
+		got, res := cl.query(t, &osmiav1.QueryRequest{Sql: tb.SelectRows()})
 		if got.code != 0 {
-			t.Fatalf("Query of the keys of %s = %v, want the rows", tb.Name, got)
+			t.Fatalf("Query of the rows of %s = %v, want the rows", tb.Name, got)
 		}
-		for _, row := range res.GetRows() {
-			key := make([]rangegen.Value, len(tb.Key))
+		for _, r := range res.GetRows() {
+			vs := r.GetValues()
+			row := make([]rangegen.Value, len(tb.Key)+1)
 			for i, k := range tb.Key {
-				v := row.GetValues()[i]
-				key[i] = rangegen.Value{Kind: k, Int: v.GetInt64Value(), Str: v.GetStringValue()}
+				row[i] = rangegen.Value{Kind: k, Int: vs[i].GetInt64Value(), Str: vs[i].GetStringValue()}
 				if k == rangegen.Decimal {
-					key[i].Int = hundredths(t, v.GetDecimalValue())
+					row[i].Int = hundredths(t, vs[i].GetDecimalValue())
 				}
 			}
-			keys[tb.Name] = append(keys[tb.Name], key)
+			row[len(tb.Key)] = rangegen.Value{Kind: rangegen.Int64, Int: vs[len(tb.Key)].GetInt64Value()}
+			rows[tb.Name] = append(rows[tb.Name], row)
 		}
 	}
-	return keys
+	return rows
 }
 
 // hundredths returns the hundredths of the DECIMAL with the text s.
@@ -445,12 +446,12 @@ type candidateWrite struct {
 }
 
 // candidateWrites returns writes into the tables that st reads, with keys
-// that a table can hold, when the tables hold the keys keys and EXPLAIN
+// that a table can hold, when the tables hold the rows rows and EXPLAIN
 // shows the range columns cols. For each table, it takes the keys that
 // conflict with st, and then the keys that do not: of each, the first and
 // the last in the order of the keys, which are at the ends of a range or
 // after the rows where LIMIT stops a scan, and one more.
-func candidateWrites(r *rand.Rand, st *rangegen.Statement, cols [][]string, keys map[string][][]rangegen.Value) []candidateWrite {
+func candidateWrites(r *rand.Rand, st *rangegen.Statement, cols [][]string, rows map[string][][]rangegen.Value) []candidateWrite {
 	var out []candidateWrite
 	seen := map[string]bool{}
 	for _, tb := range st.Tables {
@@ -460,7 +461,7 @@ func candidateWrites(r *rand.Rand, st *rangegen.Statement, cols [][]string, keys
 		seen[tb.Name] = true
 		var in, notIn [][]rangegen.Value
 		for _, key := range tb.Keys() {
-			if st.Conflicts(tb.Name, key, cols, keys) {
+			if st.Conflicts(tb.Name, key, cols, rows) {
 				in = append(in, key)
 			} else {
 				notIn = append(notIn, key)
