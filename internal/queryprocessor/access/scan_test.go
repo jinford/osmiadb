@@ -82,47 +82,47 @@ func TestTheKeysOfARangeFollowItsValuesAndBounds(t *testing.T) {
 		want [][2][]byte
 	}{
 		{name: "no condition", want: keys(all)},
-		{name: "a = 1", r: Range{[]Column{eq(is(i(1)))}}, want: keys(span(i(1)))},
-		{name: "a = 1, b = 'x'", r: Range{[]Column{eq(is(i(1))), eq(is(s("x")))}}, want: keys(span(i(1), s("x")))},
-		{name: "a = 1, b > 'x'", r: Range{[]Column{eq(is(i(1))), {Lower: []Bound{after(s("x"))}}}}, want: keys(pair(span(i(1), s("x"))[1], span(i(1))[1]))},
-		{name: "a = 1, 'x' <= b < 'z'", r: Range{[]Column{eq(is(i(1))), {Lower: []Bound{from(s("x"))}, Upper: []Bound{after(s("z"))}}}}, want: keys(pair(span(i(1), s("x"))[0], span(i(1), s("z"))[0]))},
-		{name: "1 < a <= 5", r: Range{[]Column{{Lower: []Bound{after(i(1))}, Upper: []Bound{from(i(5))}}}}, want: keys(pair(span(i(1))[1], span(i(5))[1]))},
-		{name: "a > 1 and a > 3", r: Range{[]Column{{Lower: []Bound{after(i(1)), after(i(3))}}}}, want: keys(pair(span(i(3))[1], all[1]))},
-		{name: "a < 5 and a <= 3", r: Range{[]Column{{Upper: []Bound{after(i(5)), from(i(3))}}}}, want: keys(pair(all[0], span(i(3))[1]))},
-		{name: "a > 5 and a < 3", r: Range{[]Column{{Lower: []Bound{after(i(5))}, Upper: []Bound{after(i(3))}}}}},
-		{name: "a >= 5 and a < 5", r: Range{[]Column{{Lower: []Bound{from(i(5))}, Upper: []Bound{after(i(5))}}}}},
-		{name: "a = NULL", r: Range{[]Column{eq(is(null))}}},
-		{name: "a = 1, b < NULL", r: Range{[]Column{eq(is(i(1))), {Upper: []Bound{after(null)}}}}},
-		{name: "a > NULL", r: Range{[]Column{{Lower: []Bound{after(null)}}}}},
-		{name: "a IS NULL", r: Range{[]Column{eq(is())}}},
-		{name: "a IN (3, 1, 3)", r: Range{[]Column{eq(is(i(3), i(1), i(3)))}}, want: keys(span(i(1)), span(i(3)))},
-		{name: "a IN (1, NULL)", r: Range{[]Column{eq(is(i(1), null))}}, want: keys(span(i(1)))},
-		{name: "a IN (1, 2) and a = 2", r: Range{[]Column{eq(is(i(1), i(2)), is(i(2)))}}, want: keys(span(i(2)))},
-		{name: "a = 1 and a = 2", r: Range{[]Column{eq(is(i(1)), is(i(2)))}}},
-		{name: "a IN (1, 5) and a > 3", r: Range{[]Column{{Equal: [][]types.Value{is(i(1), i(5))}, Lower: []Bound{after(i(3))}}}}, want: keys(span(i(5)))},
-		{name: "a IN (1, 5) and a <= 1", r: Range{[]Column{{Equal: [][]types.Value{is(i(1), i(5))}, Upper: []Bound{from(i(1))}}}}, want: keys(span(i(1)))},
+		{name: "a = 1", r: Range{Columns: []Column{eq(is(i(1)))}}, want: keys(span(i(1)))},
+		{name: "a = 1, b = 'x'", r: Range{Columns: []Column{eq(is(i(1))), eq(is(s("x")))}}, want: keys(span(i(1), s("x")))},
+		{name: "a = 1, b > 'x'", r: Range{Columns: []Column{eq(is(i(1))), {Lower: []Bound{after(s("x"))}}}}, want: keys(pair(span(i(1), s("x"))[1], span(i(1))[1]))},
+		{name: "a = 1, 'x' <= b < 'z'", r: Range{Columns: []Column{eq(is(i(1))), {Lower: []Bound{from(s("x"))}, Upper: []Bound{after(s("z"))}}}}, want: keys(pair(span(i(1), s("x"))[0], span(i(1), s("z"))[0]))},
+		{name: "1 < a <= 5", r: Range{Columns: []Column{{Lower: []Bound{after(i(1))}, Upper: []Bound{from(i(5))}}}}, want: keys(pair(span(i(1))[1], span(i(5))[1]))},
+		{name: "a > 1 and a > 3", r: Range{Columns: []Column{{Lower: []Bound{after(i(1)), after(i(3))}}}}, want: keys(pair(span(i(3))[1], all[1]))},
+		{name: "a < 5 and a <= 3", r: Range{Columns: []Column{{Upper: []Bound{after(i(5)), from(i(3))}}}}, want: keys(pair(all[0], span(i(3))[1]))},
+		{name: "a > 5 and a < 3", r: Range{Columns: []Column{{Lower: []Bound{after(i(5))}, Upper: []Bound{after(i(3))}}}}},
+		{name: "a >= 5 and a < 5", r: Range{Columns: []Column{{Lower: []Bound{from(i(5))}, Upper: []Bound{after(i(5))}}}}},
+		{name: "a = NULL", r: Range{Columns: []Column{eq(is(null))}}},
+		{name: "a = 1, b < NULL", r: Range{Columns: []Column{eq(is(i(1))), {Upper: []Bound{after(null)}}}}},
+		{name: "a > NULL", r: Range{Columns: []Column{{Lower: []Bound{after(null)}}}}},
+		{name: "a IS NULL", r: Range{Columns: []Column{eq(is())}}},
+		{name: "a IN (3, 1, 3)", r: Range{Columns: []Column{eq(is(i(3), i(1), i(3)))}}, want: keys(span(i(1)), span(i(3)))},
+		{name: "a IN (1, NULL)", r: Range{Columns: []Column{eq(is(i(1), null))}}, want: keys(span(i(1)))},
+		{name: "a IN (1, 2) and a = 2", r: Range{Columns: []Column{eq(is(i(1), i(2)), is(i(2)))}}, want: keys(span(i(2)))},
+		{name: "a = 1 and a = 2", r: Range{Columns: []Column{eq(is(i(1)), is(i(2)))}}},
+		{name: "a IN (1, 5) and a > 3", r: Range{Columns: []Column{{Equal: [][]types.Value{is(i(1), i(5))}, Lower: []Bound{after(i(3))}}}}, want: keys(span(i(5)))},
+		{name: "a IN (1, 5) and a <= 1", r: Range{Columns: []Column{{Equal: [][]types.Value{is(i(1), i(5))}, Upper: []Bound{from(i(1))}}}}, want: keys(span(i(1)))},
 		{
 			name: "a IN (2, 1), b IN ('y', 'x')",
-			r:    Range{[]Column{eq(is(i(2), i(1))), eq(is(s("y"), s("x")))}},
+			r:    Range{Columns: []Column{eq(is(i(2), i(1))), eq(is(s("y"), s("x")))}},
 			want: keys(span(i(1), s("x")), span(i(1), s("y")), span(i(2), s("x")), span(i(2), s("y"))),
 		},
 		{
 			name: "a IN (2, 1), b > 'x'",
-			r:    Range{[]Column{eq(is(i(2), i(1))), {Lower: []Bound{after(s("x"))}}}},
+			r:    Range{Columns: []Column{eq(is(i(2), i(1))), {Lower: []Bound{after(s("x"))}}}},
 			want: keys(pair(span(i(1), s("x"))[1], span(i(1))[1]), pair(span(i(2), s("x"))[1], span(i(2))[1])),
 		},
-		{name: "a IN (2, 1), b = NULL", r: Range{[]Column{eq(is(i(2), i(1))), eq(is(null))}}},
+		{name: "a IN (2, 1), b = NULL", r: Range{Columns: []Column{eq(is(i(2), i(1))), eq(is(null))}}},
 	} {
 		if got, err := spansOf(tbl, c.r); err != nil || !sameSpans(got, c.want) {
 			t.Errorf("the keys of %s = %x, %v; want %x", c.name, got, err, c.want)
 		}
 	}
 	for name, r := range map[string]Range{
-		"a STRING value of an INT64 column":                {[]Column{eq(is(s("1")))}},
-		"a bound of a STRING column of the wrong kind":     {[]Column{eq(is(i(1))), {Lower: []Bound{after(i(2))}}}},
-		"more columns than the primary key has":            {[]Column{eq(is(i(1))), eq(is(s("x"))), {Lower: []Bound{after(i(2))}}}},
-		"a value of the wrong kind in a second condition":  {[]Column{eq(is(i(1)), is(s("1")))}},
-		"a value of the wrong kind in the list of a value": {[]Column{eq(is(i(1), s("1")))}},
+		"a STRING value of an INT64 column":                {Columns: []Column{eq(is(s("1")))}},
+		"a bound of a STRING column of the wrong kind":     {Columns: []Column{eq(is(i(1))), {Lower: []Bound{after(i(2))}}}},
+		"more columns than the primary key has":            {Columns: []Column{eq(is(i(1))), eq(is(s("x"))), {Lower: []Bound{after(i(2))}}}},
+		"a value of the wrong kind in a second condition":  {Columns: []Column{eq(is(i(1)), is(s("1")))}},
+		"a value of the wrong kind in the list of a value": {Columns: []Column{eq(is(i(1), s("1")))}},
 	} {
 		if spans, err := spansOf(tbl, r); err == nil {
 			t.Errorf("%s: the keys = %x, want an error", name, spans)
@@ -143,7 +143,7 @@ func TestAScanReadsEachOfItsRangesInTheOrderOfTheKeys(t *testing.T) {
 			m.put(t, tbl, []types.Value{i(a), s(b), i(0)})
 		}
 	}
-	r := Range{[]Column{{Equal: [][]types.Value{{i(3), i(1), i(3)}}}, {Equal: [][]types.Value{{s("y"), s("x")}}}}}
+	r := Range{Columns: []Column{{Equal: [][]types.Value{{i(3), i(1), i(3)}}}, {Equal: [][]types.Value{{s("y"), s("x")}}}}}
 	read := func(stop int, fail error) ([][2]types.Value, error) {
 		var got [][2]types.Value
 		m.reads = nil

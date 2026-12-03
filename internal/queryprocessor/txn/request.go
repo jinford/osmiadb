@@ -5,13 +5,13 @@ import (
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
-	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // defectNoConflictCheck is the defect of the test-only build that makes the
-// leader check no conflict on the rows that a transaction read, so that a
+// leader check no conflict on the rows that a transaction read, and on the
+// entries of unique constraints and indexes that it read, so that a
 // transaction commits on rows that a later commit changed. The reads of the
 // catalog still conflict.
 const defectNoConflictCheck = "commit_without_conflict_check"
@@ -133,7 +133,7 @@ func (t *Tx) conflictReads(checks []Read) []commitrequest.Range {
 	noRows := testport.Enabled && testport.Defect(defectNoConflictCheck)
 	for _, reads := range [][]Read{t.reads.reads, checks} {
 		for _, r := range reads {
-			if noRows && r.Kind == keys.TableRow {
+			if noRows && tableData(r.Kind) {
 				continue
 			}
 			ranges = append(ranges, commitrequest.Range{Lower: r.Lower, Upper: r.Upper})

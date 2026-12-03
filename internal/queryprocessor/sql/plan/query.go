@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 )
 
@@ -78,10 +79,10 @@ func limited(n Node, q *bind.Query) Node {
 
 // inKeyOrder reports whether the rows of the node rows are in the order
 // order. They are when rows is the node of a FROM whose first item is a scan
-// of a table, and each item of order reads a column of the primary key of
-// that table, in the order of the key from the first column, ascending. A
-// scan gives the rows in the order of the primary key, and a join keeps the
-// order of the rows of its first item.
+// of a table by its primary key, and each item of order reads a column of
+// the primary key of that table, in the order of the key from the first
+// column, ascending. A scan by the primary key gives the rows in the order
+// of the key, and a join keeps the order of the rows of its first item.
 func inKeyOrder(order []bind.SortKey, rows Node) bool {
 	if f, ok := rows.(*Filter); ok {
 		rows = f.Input
@@ -95,7 +96,7 @@ func inKeyOrder(order []bind.SortKey, rows Node) bool {
 	}
 	t := &s.Table
 	pk := t.Def.PrimaryKey.Columns
-	if len(order) > len(pk) || t.EveryTenant() {
+	if len(order) > len(pk) || t.EveryTenant() || s.Range.Key.Kind != access.PrimaryKey {
 		return false
 	}
 	for i, k := range order {
