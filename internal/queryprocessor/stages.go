@@ -25,6 +25,9 @@ type statementTx interface {
 	// Catalog returns the catalog of the transaction, from which a
 	// statement reads the names and the definitions that it only uses.
 	Catalog() catalog.Reader
+	// SnapshotCatalog returns the catalog at the snapshot of the
+	// transaction, without its writes.
+	SnapshotCatalog() catalog.Reader
 }
 
 // prepare binds the parsed statement in the catalog of tx, with the tenant
@@ -40,7 +43,7 @@ func prepare(tx statementTx, parsed *syntax.Parsed, params []types.Value) (plan.
 		}
 		typs[i] = t
 	}
-	c := bind.Catalog{Uses: tx.Catalog(), Reads: catalog.Get(tx.Get)}
+	c := bind.Catalog{Uses: tx.Catalog(), Reads: catalog.Get(tx.Get), Snapshot: tx.SnapshotCatalog()}
 	s, err := bind.Bind(parsed, c, bind.Request{Params: typs, Tenant: tx.Tenant()})
 	if err != nil {
 		return nil, err

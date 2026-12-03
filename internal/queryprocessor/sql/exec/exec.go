@@ -203,6 +203,8 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 	case *plan.DropTable:
 		access.DropTable(tx, p.Namespace, p.Name, p.ID)
 		return Result{}, nil
+	case *plan.CreateIndex:
+		return Result{}, access.CreateIndex(tx, acct, p.Table.Table, p.Index)
 	case *plan.Nothing:
 		return Result{}, nil
 	}

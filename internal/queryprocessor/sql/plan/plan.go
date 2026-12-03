@@ -36,8 +36,8 @@ import (
 )
 
 // Plan is the plan of a statement: *Select, *Explain, *Insert, *Update,
-// *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable, or
-// *Nothing.
+// *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable,
+// *CreateIndex, or *Nothing.
 type Plan interface {
 	planned()
 }
@@ -127,6 +127,9 @@ type CreateTable struct{ bind.CreateTable }
 // DropTable is the plan of a DROP TABLE.
 type DropTable struct{ bind.DropTable }
 
+// CreateIndex is the plan of a CREATE INDEX.
+type CreateIndex struct{ bind.CreateIndex }
+
 // Nothing is the plan of a statement that changes nothing and returns
 // nothing.
 type Nothing struct{}
@@ -139,6 +142,7 @@ func (*TruncateTable) planned() {}
 func (*PurgeTenant) planned()   {}
 func (*CreateTable) planned()   {}
 func (*DropTable) planned()     {}
+func (*CreateIndex) planned()   {}
 func (*Nothing) planned()       {}
 
 // Build returns the plan of the bound statement s.
@@ -166,6 +170,8 @@ func Build(s bind.Statement) Plan {
 		return &CreateTable{*s}
 	case *bind.DropTable:
 		return &DropTable{*s}
+	case *bind.CreateIndex:
+		return &CreateIndex{*s}
 	case *bind.Nothing:
 		return &Nothing{}
 	}

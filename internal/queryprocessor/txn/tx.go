@@ -334,6 +334,14 @@ func (t *Tx) Catalog() catalog.Reader {
 	if t.wroteCatalog {
 		return txCatalog{t: t, c: catalog.Get(t.Lookup)}
 	}
+	return t.SnapshotCatalog()
+}
+
+// SnapshotCatalog returns the catalog at the snapshot of t, without the
+// writes of t: the decoded catalog of the catalog version of the snapshot.
+// Its reads are not reads of t. They fail with the failure of t, as Lookup
+// does.
+func (t *Tx) SnapshotCatalog() catalog.Reader {
 	return txCatalog{t: t, c: t.snapshot.Catalog().Reader(t.snapshot.Get)}
 }
 
