@@ -649,6 +649,26 @@ var steps = [][]step{
 		// with the faults, and checks the replay of each run.
 		{name: "check that the completion run with the load of expressions and functions passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
+	// Queries. The tests send generated queries through a server.
+	9: {
+		// Each form of SQL that the DB does not have fails with SQL_SYNTAX,
+		// in a batch and with Query, and a batch with one commits nothing.
+		{name: "check that the syntax the DB does not have fails", group: groupCheck, check: passed(conformancePackage, "TestSQLScopeSyntaxTheDBDoesNotHaveFails")},
+		// A generator makes queries, and rewrites each into forms that
+		// must give the same rows, such as the rows where a condition is
+		// TRUE, FALSE, and NULL, put together. The rows of each form are
+		// the rows of the query.
+		{name: "check that the transformed forms of generated queries give the same rows", group: groupCheck, check: passed(conformancePackage, "TestTransformedFormsOfGeneratedQueriesGiveTheSameRows")},
+		// A generator makes statements whose terms narrow the ranges of
+		// their reads, and terms that do not. A write into a key that meets
+		// the terms on the range columns that EXPLAIN shows conflicts with
+		// the transaction of the statement, and a write into another key
+		// does not.
+		{name: "check that EXPLAIN agrees with the conflicts of generated statements", group: groupCheck, check: passed(conformancePackage,
+			"TestExplainAgreesWithTheConflictsOfGeneratedStatements",
+			"TestInAndIsNullNarrowTheRangesOfAConflict",
+		)},
+	},
 }
 
 // purgeCostLine starts the line of the output of TestCompletionRun with the
