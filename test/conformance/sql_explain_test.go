@@ -25,13 +25,20 @@ var explainColumns = func() []*osmiav1.Column {
 }()
 
 // readOf returns the row of EXPLAIN of a read of the table public.table by
-// its primary key, whose range the columns of the key cols narrow.
+// its primary key, whose range the columns of the key cols narrow. The
+// statement names the table with no alias.
 func readOf(table string, cols ...string) *osmiav1.Row {
+	return readAs(table, table, cols...)
+}
+
+// readAs returns the row of readOf for a table that the statement names
+// with the alias path.
+func readAs(path, table string, cols ...string) *osmiav1.Row {
 	names := make([]*osmiav1.Value, len(cols))
 	for i, c := range cols {
 		names[i] = stringValue(c)
 	}
-	return values(stringValue("TABLE"), stringValue("public"), stringValue(table), stringValue("PRIMARY KEY"), nullValue(), arrayValue(names...))
+	return values(stringValue("TABLE"), stringValue("public"), stringValue(table), stringValue("PRIMARY KEY"), nullValue(), arrayValue(names...), stringValue(path))
 }
 
 // EXPLAIN returns a row for each read of a table by its statement, in the
@@ -45,6 +52,8 @@ func readOf(table string, cols ...string) *osmiav1.Row {
 // returns no row, and INSERT ... SELECT returns the reads of its query. The
 // queries of WITH and the parts of UNION give their reads too, and unnest
 // reads no table.
+// The path of a row is the alias of its table, or the name of the table
+// when it has no alias, so two reads of one table differ.
 // The range columns do not depend on the values of the parameters. EXPLAIN
 // is a query: Query sends it, and so do a batch and an interactive
 // transaction.
@@ -85,36 +94,36 @@ func TestExplainShowsEachReadOfAStatement(t *testing.T) {
 				// it.
 				{
 					sql:  "EXPLAIN SELECT * FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE o.id = 1",
-					want: rows(readOf("orders", "id"), readOf("lines", "order_id")),
+					want: rows(readAs("o", "orders", "id"), readAs("l", "lines", "order_id")),
 				},
 				{
 					sql:  "EXPLAIN SELECT * FROM lines AS l JOIN orders AS o ON o.id = l.order_id JOIN skus AS s ON s.sku = l.sku WHERE l.order_id IN (1, 2) AND l.n = 1",
-					want: rows(readOf("lines", "order_id", "n"), readOf("orders", "id"), readOf("skus", "sku")),
+					want: rows(readAs("l", "lines", "order_id", "n"), readAs("o", "orders", "id"), readAs("s", "skus", "sku")),
 				},
 				{
 					sql:  "EXPLAIN SELECT * FROM orders AS o LEFT JOIN lines AS l ON l.order_id = o.id WHERE l.n = 1",
-					want: rows(readOf("orders"), readOf("lines", "order_id")),
+					want: rows(readAs("o", "orders"), readAs("l", "lines", "order_id")),
 				},
 				{
 					sql:  "EXPLAIN SELECT * FROM orders AS o CROSS JOIN orders AS p WHERE p.id > o.id AND o.id = 2",
-					want: rows(readOf("orders", "id"), readOf("orders", "id")),
+					want: rows(readAs("o", "orders", "id"), readAs("p", "orders", "id")),
 				},
 				{sql: "EXPLAIN UPDATE lines SET sku = ? WHERE order_id = 1 AND n IN (1, 2)", params: []*osmiav1.Value{str("cap")}, want: rows(readOf("lines", "order_id", "n"))},
 				{sql: "EXPLAIN DELETE FROM orders WHERE id >= 2", want: rows(readOf("orders", "id"))},
 				{sql: "EXPLAIN DELETE FROM orders", want: rows(readOf("orders"))},
 				{sql: "EXPLAIN INSERT INTO orders VALUES (9, 'dan')", want: rows()},
-				{sql: "EXPLAIN INSERT INTO skus SELECT l.sku, o.id FROM lines AS l JOIN orders AS o ON o.id = l.order_id WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readOf("lines", "order_id", "n"), readOf("orders", "id"))},
+				{sql: "EXPLAIN INSERT INTO skus SELECT l.sku, o.id FROM lines AS l JOIN orders AS o ON o.id = l.order_id WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readAs("l", "lines", "order_id", "n"), readAs("o", "orders", "id"))},
 				{sql: "EXPLAIN TRUNCATE TABLE skus", want: rows()},
 				{sql: "EXPLAIN SELECT 1 AS one", want: rows()},
 				// The reads of WITH and of each part of UNION are in the
 				// order of the text, and unnest reads no table.
 				{
 					sql:  "EXPLAIN WITH w AS (SELECT id FROM orders WHERE id IN (1, 2)) SELECT l.n FROM lines AS l JOIN w ON l.order_id = w.id",
-					want: rows(readOf("orders", "id"), readOf("lines")),
+					want: rows(readOf("orders", "id"), readAs("l", "lines")),
 				},
 				{sql: "EXPLAIN SELECT id FROM orders WHERE id = 1 UNION SELECT order_id FROM lines WHERE order_id > 1", want: rows(readOf("orders", "id"), readOf("lines", "order_id"))},
 				{sql: "EXPLAIN SELECT x FROM unnest(ARRAY[1, 2]) AS x", want: rows()},
-				{sql: "EXPLAIN SELECT o.id FROM orders AS o JOIN unnest(ARRAY[1, 2]) AS x ON x = o.id", want: rows(readOf("orders"))},
+				{sql: "EXPLAIN SELECT o.id FROM orders AS o JOIN unnest(ARRAY[1, 2]) AS x ON x = o.id", want: rows(readAs("o", "orders"))},
 			} {
 				cl.checkBoth(t, q.sql, q.params, explainColumns, q.want, true)
 			}

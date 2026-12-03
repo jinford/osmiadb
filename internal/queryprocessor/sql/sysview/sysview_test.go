@@ -1,0 +1,480 @@
+package sysview
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+	"github.com/osmiadb/osmia/internal/testkit/leakcheck"
+	"github.com/osmiadb/osmia/internal/tzdata"
+	"github.com/osmiadb/osmia/internal/version"
+)
+
+func TestMain(m *testing.M) { os.Exit(leakcheck.Run(m)) }
+
+// state is a state in memory: the keys of the catalog and of the tables.
+// It is the access.Txn through which a test writes rows.
+type state struct{ keys map[string][]byte }
+
+func newState() *state { return &state{keys: map[string][]byte{}} }
+
+func (s *state) Get(key []byte) ([]byte, bool, error) {
+	v, ok := s.keys[string(key)]
+	return v, ok, nil
+}
+
+func (s *state) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
+	var in []string
+	for k := range s.keys {
+		if k >= string(lower) && (upper == nil || k < string(upper)) {
+			in = append(in, k)
+		}
+	}
+	slices.Sort(in)
+	for _, k := range in {
+		if err := fn([]byte(k), s.keys[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *state) Put(key, value []byte)                { s.keys[string(key)] = value }
+func (s *state) Delete(key []byte)                    { delete(s.keys, string(key)) }
+func (s *state) PutRow(key, value []byte, _ txn.Rows) { s.Put(key, value) }
+func (s *state) DeleteRow(key []byte, _ txn.Rows)     { s.Delete(key) }
+func (s *state) DeleteRange(_, _ []byte)              {}
+func (s *state) Wrote([]byte) bool                    { return false }
+func (s *state) Require(txn.Precondition)             {}
+
+// object writes the descriptor of d, and its name name in the namespace ns.
+func (s *state) object(t *testing.T, ns catalog.ObjectID, name string, d catalog.Descriptor) {
+	t.Helper()
+	value, err := catalog.EncodeDescriptor(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := catalog.EncodeNameTarget(d.Object())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Put(catalog.DescriptorKey(d.Object().ID), value)
+	s.Put(catalog.NameKey(ns, name), target)
+}
+
+// rows writes the rows of the table def.
+func (s *state) rows(t *testing.T, def *catalog.Table, rows ...[]types.Value) {
+	t.Helper()
+	tbl := access.Table{Def: def, Name: "the table of the test"}
+	for _, values := range rows {
+		row, err := access.Encode(tbl, values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := access.Apply(s, statementOf(t, nil), &tbl, "the rows", access.Change{New: &row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// statementOf returns the account of a statement of a transaction whose
+// check returns expired, or nil when expired is nil.
+func statementOf(t *testing.T, expired error) *account.Statement {
+	return account.NewRequest(t.Context(), tenant.ID{}, account.User).Transaction(func() error { return expired }).Statement()
+}
+
+// context returns the context of a read of s by a transaction with the
+// tenant ID tn, or none for "".
+func (s *state) context(t *testing.T, tn string) *Context {
+	t.Helper()
+	var id tenant.ID
+	if tn != "" {
+		var err error
+		if id, err = tenant.Parse(tn, "the tenant ID of the test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Context{Catalog: catalog.Get(s.Get), Look: s.Scan, Tenant: id, Acct: statementOf(t, nil)}
+}
+
+// read returns the rows of the view v in c, each as its values in SQL.
+func read(t *testing.T, v systemviews.View, c *Context) []string {
+	t.Helper()
+	var got []string
+	err := Read(v, c, func(row []types.Value) error {
+		if len(row) != len(v.Columns()) {
+			t.Fatalf("a row of %s has %d values, and the view has %d columns", v, len(row), len(v.Columns()))
+		}
+		parts := make([]string, len(row))
+		for i, x := range row {
+			parts[i] = literal(t, x)
+		}
+		got = append(got, strings.Join(parts, " | "))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("read %s: %v", v, err)
+	}
+	return got
+}
+
+// literal returns the value x as SQL writes it: NULL, TRUE, FALSE, an
+// integer, a string in quotes, or an Array.
+func literal(t *testing.T, x types.Value) string {
+	t.Helper()
+	//exhaustive:ignore
+	switch x.Kind() {
+	case 0:
+		return "NULL"
+	case types.Bool:
+		if x.AsBool() {
+			return "TRUE"
+		}
+		return "FALSE"
+	case types.Uint64:
+		return fmt.Sprint(x.AsUint64())
+	case types.String:
+		return "'" + strings.ReplaceAll(x.AsString(), "'", "''") + "'"
+	case types.Array:
+		elems := make([]string, len(x.Elems()))
+		for i, e := range x.Elems() {
+			elems[i] = literal(t, e)
+		}
+		return "[" + strings.Join(elems, ", ") + "]"
+	}
+	t.Fatalf("a view has a value of the kind %s", x.Kind())
+	return ""
+}
+
+// The server reads the views of system.server and of the definitions, and
+// no other view of the list.
+func TestTheServerBuildsTheViewsOfTheServerAndOfTheDefinitions(t *testing.T) {
+	built := []systemviews.View{systemviews.Server, systemviews.Schemas, systemviews.Tables, systemviews.TableTenants, systemviews.Columns, systemviews.Indexes, systemviews.Constraints}
+	for _, v := range systemviews.All() {
+		if got, want := Built(v), slices.Contains(built, v); got != want {
+			t.Errorf("Built(%s) = %v, want %v", v, got, want)
+		}
+	}
+	err := Read(systemviews.Streams, newState().context(t, ""), func([]types.Value) error { return nil })
+	if err == nil {
+		t.Error("a read of a view that the server does not build succeeded")
+	}
+}
+
+// testCatalog writes a catalog with the namespaces public and billing, and
+// the namespace zeta with no table, and returns the tables:
+//
+//	public.accounts (tn STRING, id INT64, note Nullable(STRING) DEFAULT 'x',
+//	  n INT64 AUTO_INCREMENT, PRIMARY KEY (id) TENANT BY tn), with two rows
+//	  of the tenant a and one of b
+//	public.empty (id INT64, PRIMARY KEY (id))
+//	billing.invoices (id INT64, total Nullable(DECIMAL(12, 2)), tags
+//	  Array(STRING), doubled INT64 AS (id * 2) STORED, CONSTRAINT invoices_pk
+//	  PRIMARY KEY (id), INDEX by_total (total DESC, id), INDEX by_tags (tags),
+//	  UNIQUE (total, id), CONSTRAINT positive CHECK (total > 0)), with one row
+func testCatalog(t *testing.T) (*state, []*catalog.Table) {
+	t.Helper()
+	s := newState()
+	for _, ns := range []struct {
+		name string
+		id   catalog.ObjectID
+	}{{catalog.PublicName, catalog.PublicID}, {"billing", 7}, {"zeta", 9}} {
+		s.object(t, catalog.NoNamespace, ns.name, &catalog.Namespace{ID: ns.id})
+	}
+	accounts := catalog.NewTable(3)
+	for _, c := range []struct {
+		name string
+		typ  types.Type
+	}{{"tn", types.Of(types.String)}, {"id", types.Of(types.Int64)}, {"note", nullable(t, types.Of(types.String))}, {"n", types.Of(types.Int64)}} {
+		if _, err := accounts.AddColumn(c.name, c.typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts.Columns[2].Default = &catalog.Expression{SQL: "'x'"}
+	accounts.Columns[3].AutoIncrement = true
+	accounts.TenantColumn = 1
+	if err := accounts.SetPrimaryKey("_pkey", []catalog.ColumnID{2}); err != nil {
+		t.Fatal(err)
+	}
+	s.object(t, catalog.PublicID, "accounts", accounts)
+
+	empty := catalog.NewTable(4)
+	if _, err := empty.AddColumn("id", types.Of(types.Int64)); err != nil {
+		t.Fatal(err)
+	}
+	if err := empty.SetPrimaryKey("_pkey", []catalog.ColumnID{1}); err != nil {
+		t.Fatal(err)
+	}
+	s.object(t, catalog.PublicID, "empty", empty)
+
+	invoices := catalog.NewTable(8)
+	dec, err := types.DecimalOf(12, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arr, err := types.ArrayOf(types.Of(types.String))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		typ  types.Type
+	}{{"id", types.Of(types.Int64)}, {"total", nullable(t, dec)}, {"tags", arr}, {"doubled", types.Of(types.Int64)}} {
+		if _, err := invoices.AddColumn(c.name, c.typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invoices.Columns[3].Generated = &catalog.Expression{SQL: "id * 2"}
+	if err := invoices.SetPrimaryKey("invoices_pk", []catalog.ColumnID{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoices.AddIndex("by_total", []catalog.IndexColumn{{ID: 2, Descending: true}, {ID: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoices.AddIndex("by_tags", []catalog.IndexColumn{{ID: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoices.AddUnique("_total_key", []catalog.ColumnID{2, 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoices.AddCheck("positive", catalog.Expression{SQL: "total > 0"}); err != nil {
+		t.Fatal(err)
+	}
+	s.object(t, 7, "invoices", invoices)
+
+	row := func(tn string, id int64) []types.Value {
+		return []types.Value{types.StringValue(tn), types.Int64Value(id), types.Null(), types.Int64Value(id)}
+	}
+	s.rows(t, accounts, row("b", 1), row("a", 2), row("a", 3))
+	s.rows(t, invoices, []types.Value{types.Int64Value(1), types.Null(), types.ArrayValue([]types.Value{types.StringValue("q"), types.StringValue("r")}), types.Int64Value(2)})
+	return s, []*catalog.Table{accounts, empty, invoices}
+}
+
+// nullable returns the type typ with NULL.
+func nullable(t *testing.T, typ types.Type) types.Type {
+	t.Helper()
+	n, err := types.NullableOf(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// The views of the definitions list each namespace, table, column, index,
+// and constraint of the catalog, with the names, the types as a statement
+// writes them, the expressions as their SQL text, the columns of the keys
+// in their order, and the key versions. system.schemas has the namespace
+// system among the others. A namespace with no table has no row in the
+// other views.
+func TestTheViewsOfTheDefinitionsListTheCatalog(t *testing.T) {
+	s, tables := testCatalog(t)
+	c := s.context(t, "")
+	for _, tc := range []struct {
+		view systemviews.View
+		want []string
+	}{
+		{systemviews.Schemas, []string{
+			"'billing' | FALSE", "'public' | TRUE", "'system' | TRUE", "'zeta' | FALSE",
+		}},
+		{systemviews.Columns, []string{
+			"'billing' | 'invoices' | 'id' | 1 | 'INT64' | NULL | NULL | FALSE",
+			"'billing' | 'invoices' | 'total' | 2 | 'Nullable(DECIMAL(12, 2))' | NULL | NULL | FALSE",
+			"'billing' | 'invoices' | 'tags' | 3 | 'Array(STRING)' | NULL | NULL | FALSE",
+			"'billing' | 'invoices' | 'doubled' | 4 | 'INT64' | NULL | 'id * 2' | FALSE",
+			"'public' | 'accounts' | 'tn' | 1 | 'STRING' | NULL | NULL | FALSE",
+			"'public' | 'accounts' | 'id' | 2 | 'INT64' | NULL | NULL | FALSE",
+			"'public' | 'accounts' | 'note' | 3 | 'Nullable(STRING)' | '''x''' | NULL | FALSE",
+			"'public' | 'accounts' | 'n' | 4 | 'INT64' | NULL | NULL | TRUE",
+			"'public' | 'empty' | 'id' | 1 | 'INT64' | NULL | NULL | FALSE",
+		}},
+		{systemviews.Indexes, []string{
+			"'billing' | 'invoices' | 'by_total' | ['total DESC', 'id'] | FALSE | 1",
+			"'billing' | 'invoices' | 'by_tags' | ['tags'] | TRUE | 1",
+		}},
+		{systemviews.Constraints, []string{
+			"'billing' | 'invoices' | 'invoices_pk' | 'PRIMARY_KEY' | 'id' | 1",
+			"'billing' | 'invoices' | '_total_key' | 'UNIQUE' | 'total, id' | 1",
+			"'billing' | 'invoices' | 'positive' | 'CHECK' | 'total > 0' | NULL",
+			"'public' | 'accounts' | '_pkey' | 'PRIMARY_KEY' | 'id' | 1",
+			"'public' | 'empty' | '_pkey' | 'PRIMARY_KEY' | 'id' | 1",
+		}},
+	} {
+		if got := read(t, tc.view, c); !slices.Equal(got, tc.want) {
+			t.Errorf("%s has the rows\n%s\nwant\n%s", tc.view, strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+		}
+	}
+
+	sizes := map[string]access.Size{}
+	for i, name := range []string{"accounts", "empty", "invoices"} {
+		size, err := access.TableSize(s.Scan, statementOf(t, nil), tables[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes[name] = size
+	}
+	want := []string{
+		fmt.Sprintf("'billing' | 'invoices' | NULL | 1 | %d", sizes["invoices"].Bytes),
+		fmt.Sprintf("'public' | 'accounts' | 'tn' | 3 | %d", sizes["accounts"].Bytes),
+		"'public' | 'empty' | NULL | 0 | 0",
+	}
+	if got := read(t, systemviews.Tables, c); !slices.Equal(got, want) || sizes["invoices"].Bytes == 0 {
+		t.Errorf("system.tables has the rows\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// system.table_tenants has a row for each tenant with rows in each table
+// with a tenant column, and the sizes of the tenants of a table add up to
+// the size of the table in system.tables. A transaction with a tenant ID
+// sees the row of its tenant alone, and system.tables still shows the
+// whole table to it.
+func TestTheTenantsOfATableAddUpToTheTable(t *testing.T) {
+	s, tables := testCatalog(t)
+	var sum uint64
+	err := Read(systemviews.TableTenants, s.context(t, ""), func(row []types.Value) error {
+		sum += row[4].AsUint64()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, err := access.TableSize(s.Scan, statementOf(t, nil), tables[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum != total.Bytes {
+		t.Errorf("the sizes of the tenants of accounts add up to %d bytes, and the table has %d", sum, total.Bytes)
+	}
+	got := read(t, systemviews.TableTenants, s.context(t, ""))
+	if len(got) != 2 || !strings.HasPrefix(got[0], "'public' | 'accounts' | 'a' | 2 | ") || !strings.HasPrefix(got[1], "'public' | 'accounts' | 'b' | 1 | ") {
+		t.Errorf("system.table_tenants has the rows %q, want the tenant a with 2 rows and b with 1", got)
+	}
+	if one := read(t, systemviews.TableTenants, s.context(t, "a")); !slices.Equal(one, got[:1]) {
+		t.Errorf("the tenant a sees the rows %q of system.table_tenants, want %q", one, got[:1])
+	}
+	if none := read(t, systemviews.TableTenants, s.context(t, "c")); len(none) != 0 {
+		t.Errorf("a tenant with no row sees the rows %q of system.table_tenants, want none", none)
+	}
+	if all, tn := read(t, systemviews.Tables, s.context(t, "")), read(t, systemviews.Tables, s.context(t, "a")); !slices.Equal(all, tn) {
+		t.Errorf("the tenant a sees the rows %q of system.tables, want the rows of every tenant %q", tn, all)
+	}
+}
+
+// The rule of a view per tenant drops each row of another tenant, and each
+// row with no tenant, for a transaction with a tenant ID, whatever its
+// reader passes. A transaction without one, and a view of another rule,
+// see each row.
+func TestATransactionWithATenantIDSeesTheRowsOfItsTenant(t *testing.T) {
+	a, err := tenant.Parse("a", "the tenant ID of the test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := [][]types.Value{
+		{types.StringValue("s"), types.StringValue("x"), types.StringValue("a")},
+		{types.StringValue("s"), types.StringValue("x"), types.StringValue("b")},
+		{types.StringValue("s"), types.StringValue("x"), types.Null()},
+		{types.StringValue("s"), types.StringValue("y"), types.StringValue("a")},
+	}
+	pass := func(v systemviews.View, tn tenant.ID) int {
+		t.Helper()
+		n := 0
+		yield, err := visible(v, tn, func([]types.Value) error { n++; return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if err := yield(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return n
+	}
+	// The column tenant of stream_tenants is the third, as in the rows.
+	if got := pass(systemviews.StreamTenants, a); got != 2 {
+		t.Errorf("the tenant a sees %d rows of a view per tenant, want its 2 rows", got)
+	}
+	if got := pass(systemviews.StreamTenants, tenant.ID{}); got != len(rows) {
+		t.Errorf("a transaction without a tenant ID sees %d rows of a view per tenant, want %d", got, len(rows))
+	}
+	if got := pass(systemviews.Tables, a); got != len(rows) {
+		t.Errorf("the tenant a sees %d rows of a view of totals, want %d", got, len(rows))
+	}
+}
+
+// system.server has one row, with the versions of the build, and the state
+// of the server: the free space that the server measures, whether it runs
+// in memory, and its memory limit, NULL with no limit. A failure to measure
+// the free space fails the read.
+func TestSystemServerShowsTheBuildAndTheServer(t *testing.T) {
+	c := newState().context(t, "")
+	c.Server = Server{MemoryLimit: 1 << 30, DiskFree: func() (uint64, error) { return 12345, nil }}
+	got := read(t, systemviews.Server, c)
+	want := fmt.Sprintf("'%s' | %d | %d | TRUE | '%s' | '%s' | '%s' | 12345 | 0 | FALSE | 0 | NULL | FALSE | %d",
+		version.String(), version.FormatVersion(), version.FeatureLevel(), version.String(), tzdata.Version(), version.UnicodeVersion(), 1<<30)
+	if !slices.Equal(got, []string{want}) {
+		t.Errorf("system.server has the rows %q, want %q", got, want)
+	}
+	for _, limit := range []int64{0, math.MaxInt64} {
+		c.Server = Server{InMemory: true, MemoryLimit: limit}
+		got := read(t, systemviews.Server, c)
+		if len(got) != 1 || !strings.HasSuffix(got[0], " | 0 | 0 | FALSE | 0 | NULL | TRUE | NULL") {
+			t.Errorf("system.server in memory with the limit %d has the rows %q, want 0 free bytes, TRUE in memory, and no limit", limit, got)
+		}
+	}
+	broken := errors.New("statfs failed")
+	c.Server = Server{DiskFree: func() (uint64, error) { return 0, broken }}
+	if err := Read(systemviews.Server, c, func([]types.Value) error { return nil }); !errors.Is(err, broken) {
+		t.Errorf("a read of system.server when the free space cannot be measured = %v, want its error", err)
+	}
+}
+
+// A read passes each key of the catalog and of the tables through the
+// account of the statement, so a read over many names or many rows stops
+// with the failure of the transaction. An error of the receiver of the rows
+// stops the read too.
+func TestAReadStopsWhenTheTransactionFails(t *testing.T) {
+	expired := dberr.New(reasons.SnapshotExpired, "the transaction held its snapshot past the limit")
+	s, _ := testCatalog(t)
+	for i := range 1100 {
+		s.object(t, catalog.NoNamespace, fmt.Sprintf("ns_%04d", i), &catalog.Namespace{ID: catalog.ObjectID(100 + i)})
+	}
+	c := s.context(t, "")
+	c.Acct = statementOf(t, expired)
+	err := Read(systemviews.Schemas, c, func([]types.Value) error { return nil })
+	if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != reasons.SnapshotExpired {
+		t.Errorf("a read of system.schemas over many names in a transaction that failed = %v, want SNAPSHOT_EXPIRED", err)
+	}
+
+	s, tables := testCatalog(t)
+	rows := make([][]types.Value, 1100)
+	for i := range rows {
+		rows[i] = []types.Value{types.Int64Value(int64(i))}
+	}
+	s.rows(t, tables[1], rows...)
+	c = s.context(t, "")
+	c.Acct = statementOf(t, expired)
+	err = Read(systemviews.Tables, c, func([]types.Value) error { return nil })
+	if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != reasons.SnapshotExpired {
+		t.Errorf("a read of system.tables over many rows in a transaction that failed = %v, want SNAPSHOT_EXPIRED", err)
+	}
+
+	stop := errors.New("stop")
+	for _, v := range []systemviews.View{systemviews.Server, systemviews.Schemas, systemviews.Tables, systemviews.TableTenants, systemviews.Columns, systemviews.Indexes, systemviews.Constraints} {
+		n := 0
+		if err := Read(v, s.context(t, ""), func([]types.Value) error { n++; return stop }); !errors.Is(err, stop) || n != 1 {
+			t.Errorf("a read of %s whose receiver fails = %v after %d rows, want the error of the receiver after 1 row", v, err, n)
+		}
+	}
+}

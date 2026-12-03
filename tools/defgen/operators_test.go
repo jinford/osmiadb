@@ -21,7 +21,7 @@ func TestRendersTheOperators(t *testing.T) {
 		// Another spelling of an operator.
 		"| Equality | `=`, `!=` (`<>`) | Every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |\n",
 		// The operators of a group take different types.
-		"| Range and set | `[NOT] BETWEEN`, `[NOT] IN` | `[NOT] BETWEEN`: every type but `JSON`, `Array(T)`, `Struct`, and `Map`; `[NOT] IN`: every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |\n",
+		"| Range and set | `[NOT] BETWEEN`, `[NOT] IN` | `[NOT] BETWEEN`: every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF`; `[NOT] IN`: every type, also `JSON`, `Array(T)`, `Struct`, and `Map` |\n",
 		"| `\\|\\|` | `STRING`, `BYTES` | Concatenates two values |\n",
 		"| `doc->'k'` | `Nullable(JSON)` | Means the same as `json_query(doc, '$.k')` |\n",
 		// The levels of the precedence.

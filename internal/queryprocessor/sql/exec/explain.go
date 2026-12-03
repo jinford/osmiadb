@@ -42,6 +42,7 @@ func explain(tx Txn, acct *account.Statement, p *plan.Explain) (Result, error) {
 			KeyType:      orNull(r.KeyType),
 			KeyName:      orNull(r.KeyName),
 			RangeColumns: types.ArrayValue(cols),
+			Path:         types.StringValue(r.Path),
 		}.Values())
 		if err != nil {
 			return Result{}, err

@@ -93,6 +93,8 @@ func bindType(st *syntax.Type) (types.Type, error) {
 		return types.StructOf(fields)
 	case syntax.TypeDecimal:
 		return types.DecimalOf(typeArgument(st.Precision), typeArgument(st.Scale))
+	case syntax.TypeRef:
+		return types.Type{}, notBuilt("this server does not build the type REF")
 	case syntax.TypeTimestamp:
 		if st.TimeZone == nil {
 			return types.Of(types.Timestamp), nil

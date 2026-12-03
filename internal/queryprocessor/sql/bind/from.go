@@ -2,6 +2,7 @@ package bind
 
 import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 )
 
 // FromItem is an item of FROM: a source of rows, which the query joins to
@@ -24,7 +25,8 @@ type FromItem struct {
 	Columns []Column
 }
 
-// Source is what gives the rows of an item of FROM: *Table.
+// Source is what gives the rows of an item of FROM: *Table, *SystemView,
+// *Unnest, or *WithRef.
 type Source interface {
 	source()
 }
@@ -102,12 +104,18 @@ func (b *binder) fromItem(ref syntax.TableRef, sc *scope) (Source, error) {
 	if src, ok, err := b.withQuery(name, sc); ok || err != nil {
 		return src, err
 	}
+	if s := name.Name.Schema; s != nil && s.Name == sysview.Namespace {
+		return b.systemView(name, sc)
+	}
 	t, err := b.useTable(name.Name)
 	if err != nil {
 		return nil, err
 	}
 	if err := sc.add(tableRelation(t, name.Alias), name.Pos()); err != nil {
 		return nil, err
+	}
+	if name.Alias != nil {
+		t.As = name.Alias.Name
 	}
 	return &t, nil
 }

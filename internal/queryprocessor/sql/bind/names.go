@@ -3,18 +3,27 @@ package bind
 import (
 	"fmt"
 
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 )
 
 // namespace returns the ID and the name of the namespace schema, or of the
 // namespace public when schema is nil. It reads the name of the namespace
-// from c. It returns OBJECT_NOT_FOUND when the namespace does not exist.
+// from c. It returns OBJECT_NOT_FOUND when the namespace does not exist. The
+// namespace system holds the system views, which a statement only reads: it
+// returns INVALID_REQUEST for it, so each statement that creates, changes,
+// or drops an object in it, or writes in it, fails.
 func namespace(schema *syntax.Ident, c catalog.Reader) (catalog.ObjectID, string, error) {
 	if schema == nil {
 		return catalog.PublicID, catalog.PublicName, nil
 	}
 	name := schema.Name
+	if name == sysview.Namespace {
+		return 0, "", dberr.New(reasons.InvalidRequest, "the namespace "+sysview.Namespace+" holds the system views, which are read-only")
+	}
 	target, found, err := c.Name(catalog.NoNamespace, name)
 	if err != nil {
 		return 0, "", err

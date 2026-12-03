@@ -53,7 +53,7 @@ type sqlType struct {
 	equalityNote, orderNote, indexNote    string
 	literals                              []string
 	valueField, valueNote                 string
-	protoType                             string // the type of the field valueField, as the table shows it
+	protoType                             string // the type of the field valueField, as the table shows it, or "" without valueField
 	ident                                 string
 }
 
@@ -177,6 +177,13 @@ func (l *sqlTypeList) checkType(t *sqlType, value protoreflect.MessageDescriptor
 	if err := checkTexts(t.name, append([]string{t.description, t.equalityNote, t.orderNote, t.indexNote, t.valueNote}, append(t.forms, t.literals...)...)...); err != nil {
 		return err
 	}
+	t.ident = goName(t.name)
+	if t.valueField == "" {
+		if t.valueNote == "" {
+			return fmt.Errorf("the type %s has neither a value_field nor a value_note; give the field of %s that holds its values, or say in value_note which field holds them", t.name, value.FullName())
+		}
+		return nil
+	}
 	fd := value.Fields().ByName(protoreflect.Name(t.valueField))
 	if fd == nil || fd.ContainingOneof() == nil {
 		return fmt.Errorf("the value_field %q of %s is not a field of a oneof of %s", t.valueField, t.name, value.FullName())
@@ -187,7 +194,6 @@ func (l *sqlTypeList) checkType(t *sqlType, value protoreflect.MessageDescriptor
 		}
 	}
 	t.protoType = protoTypeName(fd, value.ParentFile().Package())
-	t.ident = goName(t.name)
 	return nil
 }
 
@@ -266,7 +272,11 @@ func (l *sqlTypeList) rows(table string, body []string) ([]string, error) {
 		return tableRows(src, 8, body, cells)
 	case protobufTable:
 		for _, t := range l.types {
-			cells = append(cells, []string{codeSpan(t.forms[0]), withNote(codeSpan(t.protoType), t.valueNote)})
+			value := t.valueNote
+			if t.protoType != "" {
+				value = withNote(codeSpan(t.protoType), t.valueNote)
+			}
+			cells = append(cells, []string{codeSpan(t.forms[0]), value})
 		}
 		return tableRows(src, 2, body, cells)
 	default:

@@ -702,7 +702,11 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **作るもの**
 
-* テーブルの機能のすべて（[テーブル](design/tables.ja.md)）。制約、索引、生成列、自動採番である。テナントごとの一意性と採番を含む。
+* テーブルの機能のすべて（[テーブル](design/tables.ja.md)）。制約、リンク、索引、生成列、自動採番である。テナントごとの一意性と採番を含む。
+* リンクの型、検査、テナントの規則（[`REF`](design/types.ja.md#ref)、[リンク](design/tables.ja.md#リンク)、[リンクとテナント](design/tenants.ja.md#リンクとテナント)）。逆向きのキー（[逆向きのキー](design/tables.ja.md#逆向きのキー)）は、テーブルを作るトランザクションの中で作る。
+* リンクをたどる `.`、`ARRAY(<query>)`、範囲を狭める `IN (<query>)`、選択リストを評価する時点（[リンクをたどる](design/expressions.ja.md#リンクをたどる)、[入れ子の結果](design/expressions.ja.md#入れ子の結果)、[索引の選び方](design/sql.ja.md#索引の選び方)、[評価の順](design/expressions.ja.md#評価の順)）。
+* リンクが指すテーブルの `DROP TABLE`、`DROP SCHEMA`、`TRUNCATE TABLE`、`PURGE TENANT`（[削除](design/schema-changes.ja.md#削除)、[`TRUNCATE` と `PURGE`](design/tenants.ja.md#truncate-と-purge)）。
+* 1 つのテーブルを指すリンクの列の上限（[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
 * 索引の自動の選択、索引についての `EXPLAIN` の表示、索引で狭まる読んだ範囲（[実行規則](design/sql.ja.md#実行規則)、[競合の条件](design/transactions.ja.md#競合の条件)）。
 * 名前空間と、名前の一意性（[インスタンスと名前空間](design/objects.ja.md#インスタンスと名前空間)、[名前の一意性](design/objects.ja.md#名前の一意性)）。名前空間の削除を含む（[削除](design/schema-changes.ja.md#削除)）。
 * upsert と、`last_insert_value()`（[upsert](design/sql.ja.md#upsert)、[直前の挿入値の取得](design/expressions.ja.md#直前の挿入値の取得)）。
@@ -712,14 +716,19 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 * `ALTER TABLE` と、索引の削除（[Milestone 23](#milestone-23オンラインのスキーマ変更)）。
 * すでに行があるテーブルへの、索引と制約の追加（[Milestone 24](#milestone-24ジョブとバックグラウンドの-ddl)）。この Milestone では、テーブルを作ったトランザクションの中でだけ、索引を作れる（[変更できるもの](design/schema-changes.ja.md#変更できるもの)）。
+* リンクの `ALTER TABLE`（[変更できるもの](design/schema-changes.ja.md#変更できるもの)）。すぐ終わる変更は [Milestone 23](#milestone-23オンラインのスキーマ変更) で、既存の行を確かめるジョブは [Milestone 24](#milestone-24ジョブとバックグラウンドの-ddl) で作る。
+* パスとリンクの作成に要る権限（[リンクと権限](design/security.ja.md#リンクと権限)）。すべての文の権限と同じく、[Milestone 15](#milestone-15認証と権限) で作る。
+* `system.statement_stats` の `max_value_bytes` と `max_memory_bytes`（[`system.statement_stats`](design/system-views.ja.md#systemstatement_stats)）。文の統計と同じく、[Milestone 17](#milestone-17実行中のクエリと文の統計) で作る。
+* DML のジョブの、塊ごとのリンクの検査（[Milestone 25](#milestone-25dml-のジョブ)）。
 
 **完了の条件**
 
-* TX-5 の照合を、ユニーク制約、`CHECK` 制約、索引に広げる。
+* TX-5 の照合を、ユニーク制約、`CHECK` 制約、リンク、索引に広げる。
 * 索引の照合が通る。同じ行を、索引のあるテーブルと、索引のないテーブルに入れる。機械的に作った問い合わせの結果が、一致する。
 * 索引で絞り込んだ読み取りが、範囲の外への書き込みと競合しない。
 * 自動採番が、並行の挿入で重複しない。アボートと、サーバーのやり直しの後に、番号を使い回さない。
 * 場面：同じ値の同時の挿入による、ユニーク制約の取り合い。索引のあるテーブルへの、並行の更新。生成列と `CHECK` 制約を持つ行の、並行の更新。複数のテナントでの、並行の自動採番。
+* 場面：親の削除と、その親を指す子の挿入の並行。1 つのテナントの中と、テナントなしのテーブルで確かめる。1 つの `DELETE` による、上司と、その上司を指す部下の削除。テナント ID を指定していない `Query` での、リンクをたどる読み取りと、子の一覧。2 つのテナントが、`AUTO_INCREMENT` の等しいキーを持つ。
 
 ### Milestone 11：シャード抽象と DDL 分離
 

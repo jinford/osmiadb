@@ -8,7 +8,6 @@ import (
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
@@ -141,7 +140,7 @@ func (p *Processor) runConcurrent(ctx context.Context, b *batchRun) ([]exec.Resu
 	}
 	b.runs++
 	start := p.wall.Now()
-	results, err := run(tx, *b, p.ids)
+	results, err := run(tx, *b, p.lead)
 	b.took = p.wall.Now().Sub(start)
 	if err != nil {
 		return nil, abort(tx, err)
@@ -180,7 +179,7 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 	if err := p.again(s, b); err != nil {
 		return nil, abort(tx, err)
 	}
-	results, err := run(tx, b, p.ids)
+	results, err := run(tx, b, p.lead)
 	if err != nil {
 		return nil, abort(tx, err)
 	}
@@ -190,14 +189,14 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 	return results, nil
 }
 
-// run runs the steps of the batch b in tx, with the source ids of the
-// UUIDs, and returns the result of each step. Then it checks the results
+// run runs the steps of the batch b in tx, with the leader lead, and
+// returns the result of each step. Then it checks the results
 // with the fit of b. When a step fails, run returns its error with the index
 // of the step.
-func run(tx *txn.Tx, b batchRun, ids bind.IDs) ([]exec.Result, error) {
+func run(tx *txn.Tx, b batchRun, lead exec.Leader) ([]exec.Result, error) {
 	results := make([]exec.Result, len(b.steps))
 	for i, s := range b.steps {
-		res, err := execute(tx, i, b.parsed[i], s, ids)
+		res, err := execute(tx, i, b.parsed[i], s, lead)
 		if err != nil {
 			return nil, AtStep(i, err)
 		}
@@ -222,17 +221,17 @@ func run(tx *txn.Tx, b batchRun, ids bind.IDs) ([]exec.Result, error) {
 }
 
 // execute runs the statement parsed of the step s in tx, as the statement
-// at index i of tx, with the account of the statement and the source ids of
-// the UUIDs. Then it checks that tx has not failed, and checks the
+// at index i of tx, with the account of the statement and the leader lead.
+// Then it checks that tx has not failed, and checks the
 // assertion of s. It returns the result of the statement. When it fails, tx
 // can hold a part of the writes of the statement, and must not commit.
-func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step, ids bind.IDs) (exec.Result, error) {
+func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step, lead exec.Leader) (exec.Result, error) {
 	acct := tx.Statement(i)
 	p, err := prepare(tx, parsed, s.Params)
 	if err != nil {
 		return exec.Result{}, err
 	}
-	res, err := exec.Execute(tx, acct, p, s.Params, ids)
+	res, err := exec.Execute(tx, acct, p, s.Params, lead)
 	if err == nil {
 		err = tx.Failed()
 	}
