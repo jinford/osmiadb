@@ -32,6 +32,9 @@ import (
 func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 	t := p.Table.Table
 	r.tx.UseTable(t.Def.ID)
+	if p.OnConflict != nil {
+		return r.upsert(p, env)
+	}
 	var written []access.Row
 	if p.Source == nil {
 		var checks access.Checks

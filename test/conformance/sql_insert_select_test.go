@@ -240,8 +240,9 @@ func TestInsertSelectWithATenantIDWritesTheRowsOfItsTenant(t *testing.T) {
 // whose column has a type that its column does not take, with
 // TYPE_MISMATCH at the item: no value changes its type. A row of the query
 // that breaks a rule of the table fails as a row of VALUES does, and so
-// does an error of the query or of RETURNING. A failed statement writes no
-// row. ON CONFLICT and IN BACKGROUND fail with UNIMPLEMENTED.
+// does an error of the query or of RETURNING, and two rows of the query
+// that DO UPDATE would write to one row. A failed statement writes no row.
+// IN BACKGROUND fails with UNIMPLEMENTED.
 func TestAnInsertSelectOrAReturningThatBreaksARuleFails(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -283,7 +284,7 @@ func TestAnInsertSelectOrAReturningThatBreaksARuleFails(t *testing.T) {
 				{"INSERT INTO dst (id, qty) SELECT id + 10, 1 FROM src RETURNING 10 / (id - 12)", failure{code: connect.CodeOutOfRange, reason: "DIVISION_BY_ZERO"}},
 				{"UPDATE src SET n = 0 RETURNING 1 / n", failure{code: connect.CodeOutOfRange, reason: "DIVISION_BY_ZERO"}},
 				{"DELETE FROM src RETURNING missing", failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "column", "objectName": "src.missing"}}},
-				{"INSERT INTO dst (id, qty) SELECT id + 10, 1 FROM src ON CONFLICT DO NOTHING", unimplemented},
+				{"INSERT INTO dst (id, qty) SELECT 1, 2 FROM src ON CONFLICT (id) DO UPDATE SET qty = excluded.qty", invalid},
 				{"INSERT INTO dst (id, qty) SELECT id + 10, 1 FROM src IN BACKGROUND", unimplemented},
 			} {
 				cl.fails(t, q.want, sqlStep("DELETE FROM src WHERE id = 3"), sqlStep(q.sql))

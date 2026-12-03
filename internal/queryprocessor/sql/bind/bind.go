@@ -182,6 +182,8 @@ type Insert struct {
 	Defaults, Generated []ColumnExpr
 	// AutoIncrement holds the AUTO_INCREMENT columns of the table.
 	AutoIncrement []AutoColumn
+	// OnConflict is ON CONFLICT, or nil.
+	OnConflict *OnConflict
 	Returning
 }
 

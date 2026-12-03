@@ -490,7 +490,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"too many values of parameters", []Step{step("SELECT * FROM t", i64(1))}, reasons.InvalidRequest},
 		{"a statement of operational control", []Step{step("PAUSE JOB j")}, reasons.InvalidRequest},
 		{"BEGIN", []Step{step("BEGIN")}, reasons.InvalidRequest},
-		{"INSERT with ON CONFLICT", []Step{step("INSERT INTO t VALUES (2, 'b', NULL) ON CONFLICT DO NOTHING")}, reasons.Unimplemented},
+		{"an upsert that changes its row twice", []Step{step("INSERT INTO t VALUES (2, 'b', NULL), (2, 'c', NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name")}, reasons.InvalidRequest},
 		{"UPDATE IN BACKGROUND", []Step{step("UPDATE t SET name = 'b' IN BACKGROUND")}, reasons.Unimplemented},
 		{"a RETURNING that fails", []Step{step("DELETE FROM t RETURNING 1 / (id - 1)")}, reasons.DivisionByZero},
 		{"a read of a table that the batch dropped", []Step{step("DROP TABLE t"), step("SELECT * FROM t")}, reasons.ObjectNotFound},

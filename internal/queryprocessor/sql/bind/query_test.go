@@ -454,7 +454,6 @@ func TestTheStepOfAClauseThatThisServerDoesNotRunFails(t *testing.T) {
 		"SELECT id FROM t ORDER BY 1",
 		"SELECT name FROM t GROUP BY 1",
 		"INSERT INTO t SELECT id, name FROM t IN BACKGROUND",
-		"INSERT INTO t SELECT id, name FROM t ON CONFLICT DO NOTHING",
 	} {
 		p, perr := syntax.Parse(sql)
 		if perr != nil {
