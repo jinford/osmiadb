@@ -56,13 +56,24 @@ type Type struct {
 	elem, key *Type
 	// fields are the fields of a Struct, in their order.
 	fields []Field
+	// target is the table that a REF names. elem is then the type of the
+	// primary key of that table.
+	target *RefTarget
+}
+
+// RefTarget is the table whose rows a REF names: its object ID, and its
+// name with its namespace, such as "public.customers". A REF is the same
+// type as another REF of the same ID.
+type RefTarget struct {
+	ID   uint64
+	Name string
 }
 
 // Of returns the type of the kind k: BOOL, INT64, UINT64, FLOAT64, STRING,
 // BYTES, UUID, TIMESTAMP without a time zone, DATE, INTERVAL, or JSON. It
 // panics for a kind that has arguments.
 func Of(k Kind) Type {
-	if !k.Valid() || k == Decimal || k.Composite() {
+	if !k.Valid() || k == Decimal || k == Ref || k.Composite() {
 		panic(fmt.Sprintf("types: Of the kind %s, which has arguments or is no kind", k))
 	}
 	return Type{kind: k}
@@ -208,6 +219,19 @@ func StructOf(fields []Field) (Type, error) {
 	return nested(Type{kind: Struct, fields: append([]Field{}, fields...)}, depth)
 }
 
+// RefOf returns REF(<target>), whose values are values of the primary key
+// of the table target, of the type key. key does not allow NULL, and has an
+// order, as the column of a primary key, or is the zero Type when the type
+// of the key is not known, as in the name of a type that a result gives:
+// RefOf panics otherwise. A REF has no level of nesting: its value is a
+// value of key.
+func RefOf(target RefTarget, key Type) Type {
+	if key.kind != 0 && (key.nullable || !key.kind.Ordered()) {
+		panic(fmt.Sprintf("types: a REF has the key type %s, which a primary key does not have", key))
+	}
+	return Type{kind: Ref, elem: &key, target: &target}
+}
+
 // nested returns t, an Array, a Map, or a Struct whose deepest part has
 // inner levels, with its depth. It fails with INVALID_VALUE when t has more
 // than MaxDepth levels.
@@ -274,6 +298,37 @@ func (t Type) Fields() []Field {
 	return t.fields
 }
 
+// Target returns the table whose rows a REF names. It panics when t is not
+// a REF.
+func (t Type) Target() RefTarget {
+	t.must(Ref)
+	return *t.target
+}
+
+// KeyType returns the type of the primary key of the table whose rows a REF
+// names: the type of the values of the REF. It panics when t is not a REF.
+func (t Type) KeyType() Type {
+	t.must(Ref)
+	return *t.elem
+}
+
+// ValueType returns the type whose values the values of t are: the type of
+// the key of a REF, Nullable when t is, and t itself for the other kinds.
+// The encodings of the values of a column take this type.
+func (t Type) ValueType() Type {
+	if t.kind != Ref {
+		return t
+	}
+	v := *t.elem
+	v.nullable = t.nullable
+	return v
+}
+
+// Keyable reports whether a primary key, a unique constraint, and an index
+// can hold a column of the type t as it is: its values have an order of
+// their own, or it is a REF, whose values are values of a primary key.
+func (t Type) Keyable() bool { return t.ValueType().kind.Ordered() }
+
 // must panics when t is not of the kind k.
 func (t Type) must(k Kind) {
 	if t.kind != k {
@@ -282,7 +337,9 @@ func (t Type) must(k Kind) {
 }
 
 // Complete reports whether every part of t has a type: whether t has no
-// part of the zero Kind, and every field of a Struct in t has a name.
+// part of the zero Kind, and every field of a Struct in t has a name. A REF
+// is complete without the type of its key, which the name of a type does not
+// give.
 func (t Type) Complete() bool {
 	// The other kinds have no part.
 	//exhaustive:ignore
@@ -304,9 +361,10 @@ func (t Type) Complete() bool {
 }
 
 // Equal reports whether t and u are the same type: the same kind, the same
-// Nullable, the same precision and scale of DECIMAL, and the same types in
-// their parts, with the same names of the fields in the same order. The
-// time zone of TIMESTAMP and the IDs of the fields do not count.
+// Nullable, the same precision and scale of DECIMAL, the same table of a
+// REF, and the same types in their parts, with the same names of the fields
+// in the same order. The time zone of TIMESTAMP and the IDs of the fields do
+// not count.
 func (t Type) Equal(u Type) bool {
 	if t.kind != u.kind || t.nullable != u.nullable || t.precision != u.precision || t.scale != u.scale {
 		return false
@@ -318,6 +376,8 @@ func (t Type) Equal(u Type) bool {
 		return t.elem.Equal(*u.elem)
 	case Map:
 		return t.key.Equal(*u.key) && t.elem.Equal(*u.elem)
+	case Ref:
+		return t.target.ID == u.target.ID
 	case Struct:
 		if len(t.fields) != len(u.fields) {
 			return false
@@ -339,7 +399,8 @@ func (t Type) Equal(u Type) bool {
 // many fields as the Struct of t. A Struct of p whose fields have names,
 // the Struct of a type that is not from TypeOf, is the same type as the
 // Struct of t, as Equal says: a Struct takes no value of another Struct
-// type.
+// type. A REF takes only a REF of the same table: a value of the key of the
+// table is not a REF without the rules of bind.
 func (t Type) Accepts(p Type) bool {
 	if p.kind == 0 {
 		return true
@@ -354,6 +415,8 @@ func (t Type) Accepts(p Type) bool {
 		return t.elem.Accepts(*p.elem)
 	case Map:
 		return t.key.Accepts(*p.key) && t.elem.Accepts(*p.elem)
+	case Ref:
+		return t.target.ID == p.target.ID
 	case Struct:
 		if len(t.fields) != len(p.fields) {
 			return false
@@ -407,7 +470,8 @@ func (t Type) GiveFieldIDs(last FieldID) (Type, FieldID, error) {
 }
 
 // String returns the name of t in SQL, such as "DECIMAL(12, 2)",
-// "TIMESTAMP('Asia/Tokyo')", or "Struct(id INT64, name Nullable(STRING))".
+// "TIMESTAMP('Asia/Tokyo')", "REF(public.customers)", or "Struct(id INT64,
+// name Nullable(STRING))".
 // A statement can write the type with this name. A part without a type is
 // "NULL", and a field without a name has only its type.
 func (t Type) String() string {
@@ -446,6 +510,8 @@ func (t Type) write(b *strings.Builder) {
 		b.WriteString(", ")
 		t.elem.write(b)
 		b.WriteByte(')')
+	case Ref:
+		b.WriteString("REF(" + t.target.Name + ")")
 	case Struct:
 		b.WriteString("Struct(")
 		for i, f := range t.fields {

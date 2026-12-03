@@ -18,7 +18,7 @@ func namespaceWith(t *testing.T) *memTxn {
 	if err := CreateNamespace(m, "billing", &catalog.Namespace{ID: 2}); err != nil {
 		t.Fatalf("CreateNamespace: %v", err)
 	}
-	if err := CreateTable(m, 2, "invoices", accounts(t, 3).Def); err != nil {
+	if err := CreateTable(m, 2, "invoices", "billing.invoices", accounts(t, 3).Def); err != nil {
 		t.Fatalf("CreateTable: %v", err)
 	}
 	return m

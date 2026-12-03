@@ -26,9 +26,12 @@ func CreateNamespace(tx Txn, name string, n *catalog.Namespace) error {
 // DropNamespace removes the namespace id with the name name. It reads every
 // name in the namespace, so a transaction that adds or removes an object in
 // it conflicts with this one. When the namespace has an object, it fails
-// with DEPENDENTS_EXIST, unless cascade is true: then it drops each object
-// as DropTable does, after it reads the definition of the object. It holds
-// the names of the objects in acct while it drops them.
+// with DEPENDENTS_EXIST, unless cascade is true: then it drops the objects
+// as DropTable drops a table, after it reads the definition of each. It
+// also fails with DEPENDENTS_EXIST when a link of a table of another
+// namespace points to one of the tables, with CASCADE too: CASCADE does not
+// change the columns of another table. It holds the names of the objects in
+// acct while it drops them.
 func DropNamespace(tx Txn, acct *account.Statement, id catalog.ObjectID, name string, cascade bool) error {
 	type object struct {
 		name   string
@@ -57,19 +60,26 @@ func DropNamespace(tx Txn, acct *account.Statement, id catalog.ObjectID, name st
 	if err != nil {
 		return err
 	}
+	tables := make([]droppedTable, 0, len(objects))
 	for _, o := range objects {
 		if o.target.Kind != catalog.KindTable {
 			return fmt.Errorf("drop the namespace %d: the name %q in it names a %s, and DROP SCHEMA drops only tables", id, o.name, o.target.Kind)
 		}
-		if _, found, err := catalog.Get(tx.Get).Descriptor(o.target.ID); err != nil {
+		d, found, err := catalog.Get(tx.Get).Descriptor(o.target.ID)
+		if err != nil {
 			return err
-		} else if !found {
+		}
+		def, ok := d.(*catalog.Table)
+		if !found || !ok {
 			return fmt.Errorf("drop the namespace %d: the table %d has a name and no descriptor", id, o.target.ID)
 		}
-		DropTable(tx, id, o.name, o.target.ID)
+		tables = append(tables, droppedTable{ns: id, name: o.name, full: name + "." + o.name, def: def})
 		if err := acct.Pass(0); err != nil {
 			return err
 		}
+	}
+	if err := dropTables(tx, tables, "DROP SCHEMA"); err != nil {
+		return err
 	}
 	tx.Delete(catalog.NameKey(catalog.NoNamespace, name))
 	tx.Delete(catalog.DescriptorKey(id))

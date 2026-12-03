@@ -14,8 +14,8 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// The rows of a table decide the entries of its indexes and of its unique
-// constraints. For each row, an index or a unique constraint has an entry
+// The rows of a table decide the entries of its indexes, of its unique
+// constraints, and of the keys of its REF columns. For each row, an index or a unique constraint has an entry
 // whose key holds the values of its columns in the row and the primary key
 // of the row. An index with an Array column has an entry for each distinct
 // element of the Array of the row instead, and one entry with NULL in the
@@ -24,8 +24,8 @@ import (
 // empty.
 //
 // The definition of the table lists the sets of entries: entrySets builds
-// one entrySet for each index and each unique constraint of the definition,
-// whatever made them. The writes of rows keep every set in step with the
+// one entrySet for each index, each unique constraint, and each key of a
+// REF column of the definition, whatever made them. The writes of rows keep every set in step with the
 // rows. For the change of a row, Apply removes each entry of the old row
 // that the new row does not have, and writes each entry of the new row that
 // the old row does not have. An entry that both rows have is not written,
@@ -39,8 +39,8 @@ import (
 // table that the transaction used, so the definitions that built the
 // entries are the definitions at the commit.
 
-// entrySet is the entries of one index or one unique constraint of a
-// table.
+// entrySet is the entries of one index, one unique constraint, or the key
+// of one REF column of a table.
 type entrySet struct {
 	// what names the index or the constraint in the errors, such as "the
 	// index by_tag".
@@ -74,12 +74,14 @@ type writtenEntry struct {
 }
 
 // entrySets returns the sets of entries of the table def: one for each of
-// its indexes, and then one for each of its unique constraints.
+// its indexes, then one for each of its unique constraints, and then one
+// for each key of a REF column.
 func entrySets(def *catalog.Table) ([]entrySet, error) {
-	if len(def.Indexes)+len(def.Uniques) == 0 {
+	n := len(def.Indexes) + len(def.Uniques) + len(def.RefKeys)
+	if n == 0 {
 		return nil, nil
 	}
-	sets := make([]entrySet, 0, len(def.Indexes)+len(def.Uniques))
+	sets := make([]entrySet, 0, n)
 	for _, ix := range def.Indexes {
 		s, err := indexEntries(def, ix)
 		if err != nil {
@@ -89,6 +91,13 @@ func entrySets(def *catalog.Table) ([]entrySet, error) {
 	}
 	for _, u := range def.Uniques {
 		s, err := uniqueEntries(def, u)
+		if err != nil {
+			return nil, err
+		}
+		sets = append(sets, s)
+	}
+	for _, k := range def.RefKeys {
+		s, err := refKeyEntries(def, k)
 		if err != nil {
 			return nil, err
 		}
@@ -133,6 +142,22 @@ func uniqueEntries(def *catalog.Table, u catalog.Unique) (entrySet, error) {
 		s.columns = append(s.columns, col)
 	}
 	return s, nil
+}
+
+// refKeyEntries returns the entries of the key k of a REF column of the
+// table def. They are entries of the kind of the entries of an index.
+func refKeyEntries(def *catalog.Table, k catalog.RefKey) (entrySet, error) {
+	col, err := entryColumnOf(def, k.Column, false)
+	if err != nil {
+		return entrySet{}, fmt.Errorf("the key %d of a REF column of the table %d: %w", k.ID, def.ID, err)
+	}
+	return entrySet{
+		what: "the key of the REF column " + def.Columns[col.pos].Name,
+		key: func(kt keyspace.Tenant, values []keyspace.EntryValue, pk []keyspace.Value) ([]byte, error) {
+			return keyspace.IndexEntryKey(uint64(def.ID), uint64(k.ID), kt, values, pk)
+		},
+		columns: []entryColumn{col},
+	}, nil
 }
 
 // entryColumnOf returns the column id of def as a column of entries.

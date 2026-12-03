@@ -152,9 +152,10 @@ func rowTenant(t *catalog.Table, name string, row []types.Value) (tenant.ID, err
 }
 
 // tenantSpans returns the spans of the keys of the rows of the tenant id in
-// the table t, which has a tenant column, with the entries of its indexes
-// and of its unique constraints of those rows: one span for the rows, then
-// one for each index, and one for each unique constraint. It fails when t
+// the table t, which has a tenant column, with the entries of its indexes,
+// of its unique constraints, and of the keys of its REF columns of those
+// rows: one span for the rows, then one for each index, one for each unique
+// constraint, and one for each key of a REF column. It fails when t
 // has no tenant column, or id is the zero ID.
 func tenantSpans(t *catalog.Table, id tenant.ID) ([]keyspace.Span, error) {
 	if !t.HasTenant() {
@@ -168,7 +169,8 @@ func tenantSpans(t *catalog.Table, id tenant.ID) ([]keyspace.Span, error) {
 }
 
 // tenantKeySpans returns the spans of the rows of t with the tenant part
-// kt, and of their index entries and unique entries, in that order.
+// kt, and of their index entries, unique entries, and entries of the keys
+// of the REF columns, in that order.
 func tenantKeySpans(t *catalog.Table, kt keyspace.Tenant) ([]keyspace.Span, error) {
 	rows, err := keyspace.TableRowSpan(uint64(t.ID), kt.Scope())
 	if err != nil {
@@ -184,6 +186,13 @@ func tenantKeySpans(t *catalog.Table, kt keyspace.Tenant) ([]keyspace.Span, erro
 	}
 	for _, u := range t.Uniques {
 		s, err := keyspace.UniqueEntrySpan(uint64(t.ID), uint64(u.ID), kt.Scope())
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, s)
+	}
+	for _, k := range t.RefKeys {
+		s, err := keyspace.IndexEntrySpan(uint64(t.ID), uint64(k.ID), kt.Scope())
 		if err != nil {
 			return nil, err
 		}
@@ -234,8 +243,10 @@ func keyValues(t *catalog.Table, pk []types.Value) ([]keyspace.Value, error) {
 }
 
 // keyValue returns the value v of the type t as a value of a key. v is not
-// NULL and fits t. It fails when t has no order.
+// NULL and fits t. It fails when the values of t have no order. A REF holds
+// the value of its key.
 func keyValue(t types.Type, v types.Value) (keyspace.Value, error) {
+	t = t.ValueType()
 	// A key holds the kinds with an order. The others fail after the switch.
 	//exhaustive:ignore
 	switch t.Kind() {
@@ -343,7 +354,7 @@ func decodeRowKey(t *catalog.Table, key []byte) (keyspace.Tenant, []types.Value,
 		if err != nil {
 			return keyspace.Tenant{}, nil, err
 		}
-		kind, ok := keyKinds[c.Type.Kind()]
+		kind, ok := keyKinds[c.Type.ValueType().Kind()]
 		if !ok {
 			return keyspace.Tenant{}, nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key has the type %s, which a key has no value of", t.ID, c.Name, c.Type)
 		}
@@ -367,8 +378,9 @@ func decodeRowKey(t *catalog.Table, key []byte) (keyspace.Tenant, []types.Value,
 
 // keyValueOf returns the value of the type t that the value v of a key
 // holds. v has the kind of keyKinds for t. It fails when v is no value of
-// t.
+// t. A REF holds the value of its key.
 func keyValueOf(t types.Type, v keyspace.Value) (types.Value, error) {
+	t = t.ValueType()
 	// The kinds with an order are in a key. TIMESTAMP, DATE, and INTERVAL take the path after the switch.
 	//exhaustive:ignore
 	switch t.Kind() {
@@ -559,6 +571,9 @@ func BytesSize(n int) int { return uvarintLen(uint64(n)+1) + n }
 // valueSize returns about the size of the payload of the value v, which is
 // not NULL, as ValuesSize counts it.
 func valueSize(v types.Value) int {
+	// A value has the kind of the values of its type: a REF has the kind of
+	// its key.
+	//exhaustive:ignore
 	switch v.Kind() {
 	case types.Bool:
 		return 1
@@ -628,6 +643,7 @@ func appendField(dst []byte, c catalog.Column, v types.Value) []byte {
 // payloadSize returns the number of the bytes that appendPayload appends for
 // the value v of the type t.
 func payloadSize(t types.Type, v types.Value) int {
+	t = t.ValueType()
 	// The size of the other kinds does not depend on the type: valueSize gives it.
 	//exhaustive:ignore
 	switch t.Kind() {
@@ -671,6 +687,8 @@ func sizedPayloadSize(t types.Type, v types.Value) int {
 // is not NULL and fits t.
 func appendPayload(dst []byte, t types.Type, v types.Value) []byte {
 	switch t.Kind() {
+	case types.Ref:
+		return appendPayload(dst, t.KeyType(), v)
 	case types.Bool:
 		if v.AsBool() {
 			return append(dst, 1)
@@ -840,6 +858,8 @@ func decodeField(c catalog.Column, null bool, payload []byte) (types.Value, erro
 // the payload that appendPayload appends for a value of t.
 func decodePayload(t types.Type, maxField types.FieldID, b []byte) (types.Value, error) {
 	switch t.Kind() {
+	case types.Ref:
+		return decodePayload(t.KeyType(), maxField, b)
 	case types.Bool:
 		if len(b) != 1 || b[0] > 1 {
 			return types.Value{}, fmt.Errorf("the BOOL value is not the byte 00 or 01")

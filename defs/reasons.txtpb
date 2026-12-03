@@ -8,12 +8,6 @@ errors {
   retry: RETRY_ALWAYS
 }
 errors {
-  name: "NOT_LEADER"
-  code: UNAVAILABLE
-  situation: "A follower got the request. The `metadata` has the address of the leader"
-  retry: RETRY_ALWAYS
-}
-errors {
   name: "LEADER_UNAVAILABLE"
   code: UNAVAILABLE
   situation: "The server is starting or stopping, or there is no leader"
@@ -290,11 +284,6 @@ metadata_fields {
   description: "The name of the column"
   reasons: "NOT_NULL_VIOLATION"
   reasons: "REFERENCE_VIOLATION"
-}
-metadata_fields {
-  name: "leaderAddress"
-  description: "The address of the leader for clients"
-  reasons: "NOT_LEADER"
 }
 metadata_fields {
   name: "limit"

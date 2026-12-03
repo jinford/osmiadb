@@ -17,7 +17,8 @@ import (
 //
 // An INSERT ... VALUES writes each row before it evaluates the next, and
 // reads its primary key through Get, so the transaction reads that the key
-// does not exist.
+// does not exist. It checks the links of its rows after the last row, so a
+// row can name a row that a later row of VALUES inserts.
 //
 // An INSERT ... SELECT runs its query to the end before it writes a row,
 // so the query reads the rows as of the start of the statement, and never
@@ -33,6 +34,7 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 	r.tx.UseTable(t.Def.ID)
 	var written []access.Row
 	if p.Source == nil {
+		var checks access.Checks
 		for i, exprs := range p.Rows {
 			values := make([]types.Value, len(exprs))
 			for j, x := range exprs {
@@ -46,7 +48,7 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 			if err != nil {
 				return Result{}, err
 			}
-			if err := access.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
+			if err := checks.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
 				return Result{}, err
 			}
 			r.tx.Inserted(t.Def, next.Values)
@@ -56,6 +58,9 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 				}
 				written = append(written, next)
 			}
+		}
+		if err := checks.Finish(r.tx, r.acct); err != nil {
+			return Result{}, err
 		}
 	} else {
 		var changes []access.Change
@@ -309,7 +314,7 @@ func (r *run) truncateTable(p *plan.TruncateTable, env *bind.Env) (Result, error
 		if err != nil {
 			return Result{}, err
 		}
-		if err := access.TruncateTenant(r.tx, t.Def, id); err != nil {
+		if err := access.TruncateTenant(r.tx, t, id); err != nil {
 			return Result{}, err
 		}
 	}
@@ -368,9 +373,9 @@ func (r *run) createTable(p *plan.CreateTable) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	def := *p.Def
-	def.ID = id
-	if err := access.CreateTable(r.tx, p.Namespace, p.Name, &def); err != nil {
+	def := p.Def.Clone()
+	def.SetID(id)
+	if err := access.CreateTable(r.tx, p.Namespace, p.Name, p.Full, def); err != nil {
 		return Result{}, err
 	}
 	return Result{}, nil

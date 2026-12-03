@@ -76,6 +76,12 @@ type Txn interface {
 	Wrote(key []byte) bool
 	// Require adds a condition that the state at the commit must meet.
 	Require(p txn.Precondition)
+	// Truncated records that a statement truncated the rows of the table id
+	// of the tenant ten, or of every tenant for the zero ID. HasTruncated
+	// reports whether a statement of the transaction did so for the rows of
+	// ten, and the transaction wrote no row of the table since.
+	Truncated(id catalog.ObjectID, ten tenant.ID)
+	HasTruncated(id catalog.ObjectID, ten tenant.ID) bool
 	// Lookup returns the value at key, as Get does, and adds nothing to the
 	// reads of the transaction.
 	Lookup(key []byte) (value []byte, found bool, err error)
@@ -99,6 +105,10 @@ type Table struct {
 	// column has no tenants, so the statement reads and writes each of its
 	// rows.
 	Tenant tenant.ID
+	// Links holds what the checks of the links of a write to the table
+	// read, or nil for a statement that only reads the table, or whose
+	// table has no link and is the target of none.
+	Links *Links
 }
 
 // EveryTenant reports whether the statement reads the rows of every tenant
@@ -252,9 +262,12 @@ func writes(c Change) (removed, put *Row, free bool) {
 // its row. It fails with UNIQUE_VIOLATION when another row has the primary
 // key of a row that the statement inserts or moves. So a row can take the
 // key that another row of the same changes leaves, and an entry that
-// another row of the changes leaves. Last, it checks the entries that it
-// wrote by the checks of their sets. of names the rows of the statement in
-// the errors, such as "VALUES".
+// another row of the changes leaves. Then it checks the entries that it
+// wrote by the checks of their sets. Last, it checks the links of the
+// changes, as Checks does at the end of a statement: a statement that
+// passes its changes to one call of Apply ends with it. A statement that
+// passes them to several calls keeps the checks of the links in a Checks.
+// of names the rows of the statement in the errors, such as "VALUES".
 //
 // The transaction keeps t with each write of a row, as the table of the
 // row, so the caller does not change t after the call. A statement that
@@ -264,11 +277,11 @@ func writes(c Change) (removed, put *Row, free bool) {
 // fails, tx can hold a part of the writes, and the transaction must not
 // commit.
 func Apply(tx Txn, acct *account.Statement, t *Table, of string, changes ...Change) error {
-	sets, err := entrySets(t.Def)
-	if err != nil {
+	var c Checks
+	if err := c.Apply(tx, acct, t, of, changes...); err != nil {
 		return err
 	}
-	return apply(tx, acct, t, of, sets, changes)
+	return c.Finish(tx, acct)
 }
 
 // apply writes the changes as Apply does, with the sets of entries sets of

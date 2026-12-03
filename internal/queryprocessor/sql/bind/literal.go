@@ -642,7 +642,9 @@ func unifyNonNull(a, b types.Type) (types.Type, bool) {
 // fails with TYPE_MISMATCH. The result allows NULL when the type does, or
 // the expression does and the type can.
 func (b *binder) compileCast(e *syntax.Cast, sc *scope) (*Expr, error) {
-	to, err := bindType(e.Type)
+	to, err := bindType(e.Type, func(st *syntax.Type) (types.Type, error) {
+		return types.Type{}, mismatch(st.At, "CAST has no conversion to a REF type; a statement writes the key of a row where a REF takes it")
+	})
 	if err != nil {
 		return nil, err
 	}

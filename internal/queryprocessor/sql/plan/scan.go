@@ -149,8 +149,9 @@ type keyColumn struct {
 
 // keyDefs returns the keys of the table def in the order in which a scan
 // prefers them when their ranges take the same columns: the primary key,
-// then the unique constraints, and then the indexes, each kind in the order
-// of the bytes of the names.
+// then the unique constraints, then the indexes, and then the keys of the
+// REF columns, each kind in the order of the bytes of the names. The name
+// of the key of a REF column is the name of the column.
 func keyDefs(def *catalog.Table) []keyDef {
 	columns := func(ids ...catalog.ColumnID) []keyColumn {
 		out := make([]keyColumn, len(ids))
@@ -161,7 +162,7 @@ func keyDefs(def *catalog.Table) []keyDef {
 		return out
 	}
 	keys := []keyDef{{key: access.Key{Kind: access.PrimaryKey}, kind: "PRIMARY KEY", columns: columns(def.PrimaryKey.Columns...)}}
-	var uniques, indexes []keyDef
+	var uniques, indexes, refs []keyDef
 	for _, u := range def.Uniques {
 		uniques = append(uniques, keyDef{key: access.Key{Kind: access.UniqueKey, ID: uint32(u.ID)}, kind: "UNIQUE", name: u.Name, columns: columns(u.Columns...)})
 	}
@@ -174,10 +175,15 @@ func keyDefs(def *catalog.Table) []keyDef {
 		}
 		indexes = append(indexes, k)
 	}
+	for _, r := range def.RefKeys {
+		col := columns(r.Column)
+		refs = append(refs, keyDef{key: access.Key{Kind: access.RefKey, ID: uint32(r.ID)}, kind: "REF", name: def.Columns[col[0].pos].Name, columns: col})
+	}
 	byName := func(a, b keyDef) int { return cmp.Compare(a.name, b.name) }
 	slices.SortFunc(uniques, byName)
 	slices.SortFunc(indexes, byName)
-	return slices.Concat(keys, uniques, indexes)
+	slices.SortFunc(refs, byName)
+	return slices.Concat(keys, uniques, indexes, refs)
 }
 
 // read returns the read of s, as EXPLAIN shows it.

@@ -98,7 +98,7 @@ func (g *grouping) key(e syntax.Expr) *Expr {
 	}
 	for i, k := range g.keys {
 		if g.query.Keys[i].Slot < 0 && sameSyntax(reflect.ValueOf(k), reflect.ValueOf(e)) {
-			return column(i, 0, "", g.query.Keys[i].typ)
+			return column(i, 0, "", g.query.Keys[i].typ, g.query.Keys[i].keyOf)
 		}
 	}
 	return nil
@@ -114,9 +114,9 @@ func (g *grouping) column(c columnRef, level, at int) (*Expr, error) {
 	for i, k := range g.query.Keys {
 		if k.Slot == c.rel.offset+c.pos {
 			if level > 0 {
-				return outerColumn(level, i, col.Name, k.typ), nil
+				return outerColumn(level, i, col.Name, k.typ, k.keyOf), nil
 			}
-			return column(i, 0, col.Name, k.typ), nil
+			return column(i, 0, col.Name, k.typ, k.keyOf), nil
 		}
 	}
 	//msgcheck:allow the names are names in the text of the statement, which the rule allows, and the offset is a number

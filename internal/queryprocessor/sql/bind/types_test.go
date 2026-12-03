@@ -279,20 +279,12 @@ func TestParseTypeRefusesATextThatIsNotAType(t *testing.T) {
 	}
 }
 
-// The server does not build the type REF and ARRAY(<query>). A statement
-// that writes one of them fails with UNIMPLEMENTED, also with REF inside
-// Nullable and in CAST.
-func TestARefAndAnArrayOfAQueryFailWithUnimplemented(t *testing.T) {
+// The server does not build ARRAY(<query>). A statement that writes one
+// fails with UNIMPLEMENTED.
+func TestAnArrayOfAQueryFailsWithUnimplemented(t *testing.T) {
 	var n int
 	cat := oneTable{t: items(t), reads: &n}
-	for _, sql := range []string{
-		"CREATE TABLE u (id INT64, c REF(t), PRIMARY KEY (id))",
-		"CREATE TABLE u (id INT64, c Nullable(REF(u)), PRIMARY KEY (id))",
-		"SELECT CAST(id AS REF(t)) AS r FROM t",
-		"SELECT ARRAY(SELECT id FROM t) AS ids",
-	} {
-		if _, err := bindIn(t, sql, cat, cat); reasonOf(err) != reasons.Unimplemented {
-			t.Errorf("%s: %v, want UNIMPLEMENTED", sql, err)
-		}
+	if _, err := bindIn(t, "SELECT ARRAY(SELECT id FROM t) AS ids", cat, cat); reasonOf(err) != reasons.Unimplemented {
+		t.Errorf("ARRAY(<query>): %v, want UNIMPLEMENTED", err)
 	}
 }

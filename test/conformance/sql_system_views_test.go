@@ -157,9 +157,9 @@ func TestSystemViewsReadTheDefinitionsOfTheTransaction(t *testing.T) {
 // The namespace system is read-only: a statement that writes in a view, or
 // creates, changes, or drops an object in the namespace, or drops the
 // namespace, fails with INVALID_REQUEST, also with IF EXISTS and IF NOT
-// EXISTS. A name that no
-// view has fails as a table that does not exist, and a view that the server
-// does not build fails with UNIMPLEMENTED.
+// EXISTS. A name that no view has fails as a table that does not exist.
+// Each view of the list of the views returns its columns, or fails with
+// UNIMPLEMENTED when the server does not build it.
 func TestSystemViewsAreReadOnly(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -188,7 +188,20 @@ func TestSystemViewsAreReadOnly(t *testing.T) {
 				cl.fails(t, readOnly, sqlStep(sql))
 			}
 			cl.fails(t, failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "table", "objectName": "system.nope"}}, sqlStep("SELECT * FROM system.nope"))
-			cl.fails(t, failure{code: connect.CodeUnimplemented}, sqlStep("SELECT * FROM system.streams"))
+			// LIMIT 0 reads the columns alone: the values of a view, such
+			// as the free space of the disk, differ between the runs.
+			for _, v := range systemviews.All() {
+				sql := "SELECT * FROM " + v.String() + " LIMIT 0"
+				got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep(sql)}})
+				if got.code == connect.CodeUnimplemented {
+					continue
+				}
+				if got.code != 0 || len(res.GetResults()) != 1 {
+					t.Errorf("ExecuteTx of %s = %v, want its rows or UNIMPLEMENTED", sql, got)
+					continue
+				}
+				checkRowSet(t, "the columns of "+v.String(), res.GetResults()[0].GetRows().GetColumns(), nil, viewColumns(v), nil, false)
+			}
 			cl.checkBoth(t, "SELECT schema_name FROM system.schemas WHERE schema_name = 'system'", nil,
 				viewColumns(systemviews.Schemas)[:1], []*osmiav1.Row{values(stringValue("system"))}, false)
 		},
@@ -196,8 +209,8 @@ func TestSystemViewsAreReadOnly(t *testing.T) {
 }
 
 // system.server has one row: the versions of the build, whether the server
-// runs in memory, the free space of its data directory, and the memory
-// limit that GOMEMLIMIT gives.
+// runs in memory, the free space of its data directory, which is NULL for
+// a server in memory, and the memory limit that GOMEMLIMIT gives.
 func TestSystemServerShowsTheServer(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -217,11 +230,15 @@ func TestSystemServerShowsTheServer(t *testing.T) {
 			const sql = "SELECT version, format_version, feature_level, finalized, min_downgrade_version, tzdata_version, unicode_version, " +
 				"disk_free_bytes > 0, disk_write_stop_bytes, disk_space_low, backup_pending_wal_bytes, backup_lag, in_memory, memory_limit_bytes FROM system.server"
 			all := viewColumns(systemviews.Server)
-			columns := append(append(append([]*osmiav1.Column{}, all[:7]...), &osmiav1.Column{Type: "BOOL"}), all[8:]...)
+			columns := append(append(append([]*osmiav1.Column{}, all[:7]...), &osmiav1.Column{Type: "Nullable(BOOL)"}), all[8:]...)
+			free := boolValue(true)
+			if inMemory {
+				free = nullValue()
+			}
 			cl.checkBoth(t, sql, nil, columns, []*osmiav1.Row{values(
 				stringValue(version.String()), uint64Value(version.FormatVersion()), uint64Value(uint64(version.FeatureLevel())), boolValue(true),
 				stringValue(version.String()), stringValue(tzdata.Version()), stringValue(version.UnicodeVersion()),
-				boolValue(!inMemory), uint64Value(0), boolValue(false), uint64Value(0), nullValue(), boolValue(inMemory), uint64Value(100<<20),
+				free, uint64Value(0), boolValue(false), uint64Value(0), nullValue(), boolValue(inMemory), uint64Value(100<<20),
 			)}, false)
 		},
 	})

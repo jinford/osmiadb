@@ -37,6 +37,7 @@
 package txn
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"time"
@@ -86,6 +87,10 @@ type Tx struct {
 	// used holds the IDs of the tables whose definitions the statements of
 	// tx used.
 	used map[catalog.ObjectID]struct{}
+	// truncated holds the tables whose rows a statement of tx truncated,
+	// and of which tx wrote no row after that, with the tenants of the rows
+	// that it truncated.
+	truncated map[catalog.ObjectID]truncation
 	// lead gives the object IDs of the new objects of tx, and the numbers
 	// of the counters.
 	lead Leader
@@ -360,6 +365,55 @@ func (t *Tx) PutRow(key, value []byte, rows Rows) {
 	if t.writes.put(key, value, rows) == nil {
 		t.wrote(logentry.TablePut{Key: key})
 	}
+	if rows != nil {
+		for id := range t.truncated {
+			if span := keyspace.TableRowGroupSpan(uint64(id)); bytes.Compare(key, span.Start) >= 0 && bytes.Compare(key, span.End) < 0 {
+				delete(t.truncated, id)
+			}
+		}
+	}
+}
+
+// truncation is what the statements of a transaction truncated of one
+// table: the rows of every tenant when all is true, and else the rows of
+// the tenants in tenants.
+type truncation struct {
+	all     bool
+	tenants map[tenant.ID]bool
+}
+
+// Truncated records that a statement of t truncated the rows of the table
+// id of the tenant ten, or of every tenant for the zero ID. A later write of
+// a row of the table ends the record.
+func (t *Tx) Truncated(id catalog.ObjectID, ten tenant.ID) {
+	if t.truncated == nil {
+		t.truncated = map[catalog.ObjectID]truncation{}
+	}
+	tr := t.truncated[id]
+	if _, ok := ten.Get(); !ok {
+		tr.all = true
+	} else {
+		if tr.tenants == nil {
+			tr.tenants = map[tenant.ID]bool{}
+		}
+		tr.tenants[ten] = true
+	}
+	t.truncated[id] = tr
+}
+
+// HasTruncated reports whether a statement of t truncated the rows of the
+// table id of the tenant ten, or of every tenant for the zero ID, and t
+// wrote no row of the table after that. Rows of every tenant hold the rows
+// of each tenant.
+func (t *Tx) HasTruncated(id catalog.ObjectID, ten tenant.ID) bool {
+	tr, ok := t.truncated[id]
+	if !ok {
+		return false
+	}
+	if _, one := ten.Get(); !one {
+		return tr.all
+	}
+	return tr.all || tr.tenants[ten]
 }
 
 // DeleteRow removes key, as Delete does. key is the key of a row of rows,
