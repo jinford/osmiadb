@@ -181,6 +181,7 @@ func TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself(t *test
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configSingleNode},
+		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			dir := t.TempDir()
 			p, ask := startAsked(t, []string{"--listen", listenAnyPort, "--data-dir", dir})
@@ -213,7 +214,7 @@ func TestARequestInProgressEndsWithItsConnectionWhenTheServerStopsItself(t *test
 			big := &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: "INSERT INTO t VALUES (2, ?)", Params: []*osmiav1.Value{stringValue(body)}}}}
 			// The batch commits, and the server stops after the apply of its
 			// entry. So it gets its results, or the end of its connection.
-			if _, berr := newClient(t, s, c.entryPoint).db.ExecuteTx(t.Context(), big); berr != nil {
+			if _, berr := newClient(t, s, c.entryPoint).send(t.Context(), big); berr != nil {
 				if got := outcomeOf(t, "ExecuteTx", nil, berr); got.reason != "" {
 					t.Errorf("the batch over the amount of the checkpoint = %v, want its results or the end of its connection", got)
 				}

@@ -409,7 +409,7 @@ func TestRunnerMatrixNames(t *testing.T) {
 			scenario: scenario{
 				entryPoints:    entryPoints,
 				configurations: configurations,
-				sendModes:      sendModes,
+				sends:          eachSendMode,
 			},
 			want: []string{
 				"grpc,in-memory,batch",
@@ -478,7 +478,7 @@ func TestRunnerMatrixReportsFailures(t *testing.T) {
 			runScenario(t, scenario{
 				entryPoints:    entryPoints,
 				configurations: []configuration{configInMemory},
-				sendModes:      sendModes,
+				sends:          eachSendMode,
 				run: func(t *testing.T, c combination) {
 					if c.sendMode == sendInteractive {
 						t.Error("deliberate failure")
@@ -489,7 +489,26 @@ func TestRunnerMatrixReportsFailures(t *testing.T) {
 		t.Run("empty", func(t *testing.T) {
 			runScenario(t, scenario{
 				entryPoints: []entryPoint{entryHTTPJSON},
-				sendModes:   []sendMode{sendInteractive},
+				sends:       sends{modes: []sendMode{sendInteractive}, reason: "deliberate"},
+				run:         func(*testing.T, combination) {},
+			})
+		})
+		t.Run("batch only", func(t *testing.T) {
+			runScenario(t, scenario{
+				entryPoints:    entryPoints,
+				configurations: []configuration{configInMemory},
+				sends:          batchOnly("deliberate"),
+				run: func(t *testing.T, c combination) {
+					if c.sendMode != sendBatch {
+						t.Errorf("the combination %s runs, want only the batch mode", c.name())
+					}
+				},
+			})
+		})
+		t.Run("one send mode with no reason", func(t *testing.T) {
+			runScenario(t, scenario{
+				entryPoints: []entryPoint{entryGRPC},
+				sends:       sends{modes: []sendMode{sendBatch}},
 				run:         func(*testing.T, combination) {},
 			})
 		})
@@ -514,9 +533,48 @@ func TestRunnerMatrixReportsFailures(t *testing.T) {
 		name + "/failing/grpc,in-memory,batch": "PASS",
 		name + "/failing/grpc,in-memory,interactive": "FAIL",
 		name + "/failing/http-json,in-memory,batch":  "PASS",
-		name + "/empty": "FAIL",
+		name + "/empty":                                 "FAIL",
+		name + "/batch_only":                            "PASS",
+		name + "/batch_only/grpc,in-memory,batch":       "PASS",
+		name + "/batch_only/grpc,in-memory,interactive": "SKIP",
+		name + "/batch_only/http-json,in-memory,batch":  "PASS",
+		name + "/one_send_mode_with_no_reason":          "FAIL",
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("child reported %v, want %v\n%s", got, want, out)
 	}
+}
+
+// A client takes the send mode of the combination that its test runs, also
+// in a subtest of the combination. Outside a scenario, it sends batches. In
+// a scenario that declares no send mode, it sends no transaction.
+func TestRunnerMatrixGivesTheClientTheSendMode(t *testing.T) {
+	parallel(t)
+	if m := modeOf(t); m != sendBatch {
+		t.Errorf("the send mode outside a scenario is %q, want %q", m, sendBatch)
+	}
+	t.Run("each send mode", func(t *testing.T) {
+		runScenario(t, scenario{
+			entryPoints: []entryPoint{entryGRPC},
+			sends:       eachSendMode,
+			run: func(t *testing.T, c combination) {
+				t.Run("step", func(t *testing.T) {
+					if m := modeOf(t); m != c.sendMode {
+						t.Errorf("the send mode in %s is %q, want %q", c.name(), m, c.sendMode)
+					}
+				})
+			},
+		})
+	})
+	t.Run("no send mode", func(t *testing.T) {
+		runScenario(t, scenario{
+			entryPoints: []entryPoint{entryGRPC},
+			run: func(t *testing.T, _ combination) {
+				_, err := (&client{mode: modeOf(t)}).send(t.Context(), sqlBatch("SELECT 1"))
+				if !errors.Is(err, errNoSendMode) {
+					t.Errorf("a transaction of a scenario with no send mode = %v, want %v", err, errNoSendMode)
+				}
+			},
+		})
+	})
 }

@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -31,7 +32,10 @@ const (
 	configHighAvailability configuration = "high-availability"
 )
 
-// sendMode is how a scenario sends a transaction.
+// sendMode is how the client of a scenario sends each transaction that the
+// scenario gives it: as one ExecuteTx, or as one stream of Transaction with
+// BeginTx, one SqlStep for each statement, and CommitTx. The client gives the
+// scenario the same result shape in both modes.
 type sendMode string
 
 const (
@@ -77,17 +81,60 @@ func (c combination) possible() bool {
 type scenario struct {
 	entryPoints    []entryPoint
 	configurations []configuration
-	sendModes      []sendMode
-	run            func(t *testing.T, c combination)
+	// sends is the send modes of the transactions of the scenario. Its zero
+	// value says that the scenario sends no transaction: its client then
+	// fails the test when the scenario sends one.
+	sends sends
+	run   func(t *testing.T, c combination)
+}
+
+// sends is the send modes that a scenario runs in, and the reason when it
+// does not run in each of them.
+type sends struct {
+	modes  []sendMode
+	reason string
+}
+
+// eachSendMode is the declaration of a scenario that sends transactions,
+// and runs in each send mode.
+var eachSendMode = sends{modes: sendModes}
+
+// batchOnly is the declaration of a scenario that sends transactions, and
+// runs only in the batch mode, for reason. The runner reports each
+// combination in the interactive mode as skipped, with the reason.
+func batchOnly(reason string) sends {
+	return sends{modes: []sendMode{sendBatch}, reason: reason}
 }
 
 // combinations returns every possible combination of the values that the
 // scenario supports, in the order of the subtests.
 func (s scenario) combinations() []combination {
+	return possible(s.entryPoints, s.configurations, s.sends.modes)
+}
+
+// excluded returns every possible combination in a send mode that the
+// scenario does not run in, in the order of the subtests. It returns none
+// when the scenario sends no transaction.
+func (s scenario) excluded() []combination {
+	if len(s.sends.modes) == 0 {
+		return nil
+	}
 	var cs []combination
-	for _, e := range supported(entryPoints, s.entryPoints) {
-		for _, cf := range supported(configurations, s.configurations) {
-			for _, m := range supported(sendModes, s.sendModes) {
+	for _, c := range possible(s.entryPoints, s.configurations, sendModes) {
+		if !slices.Contains(s.sends.modes, c.sendMode) {
+			cs = append(cs, c)
+		}
+	}
+	return cs
+}
+
+// possible returns every possible combination of the values es, cfs, and
+// ms, in the order of the subtests.
+func possible(es []entryPoint, cfs []configuration, ms []sendMode) []combination {
+	var cs []combination
+	for _, e := range supported(entryPoints, es) {
+		for _, cf := range supported(configurations, cfs) {
+			for _, m := range supported(sendModes, ms) {
 				if c := (combination{e, cf, m}); c.possible() {
 					cs = append(cs, c)
 				}
@@ -116,10 +163,13 @@ func supported[V comparable](all, declared []V) []V {
 
 // runScenario runs the scenario once for each of its combinations, each in a
 // parallel subtest with the name of the combination. It does not run, and
-// does not report, the combinations that the scenario does not support. When
-// no axis applies, it runs the scenario once in t. It fails t when the
-// scenario has no combination to run. It also fails t when two combinations
-// that differ only in the entry point give different outcomes.
+// does not report, the combinations that the scenario does not support,
+// except a send mode that the scenario names a reason for: it reports each
+// such combination as a subtest that it skips with the reason. When no axis
+// applies, it runs the scenario once in t. It fails t when the scenario has
+// no combination to run, or runs in one send mode with no reason. It also
+// fails t when two combinations that differ only in the entry point or the
+// send mode give different outcomes.
 //
 // The subtests start after the function of t returns, so that function
 // checks nothing after runScenario. The combinations run at the same time,
@@ -130,16 +180,26 @@ func runScenario(t *testing.T, s scenario) {
 	if len(cs) == 0 {
 		t.Fatal("the scenario supports no combination that can run")
 	}
-	ec := compareEntryPoints(t)
+	if !slices.Equal(s.sends.modes, sendModes) && len(s.sends.modes) > 0 && s.sends.reason == "" {
+		t.Fatalf("the scenario runs in the send modes %v and not in each of %v, and names no reason", s.sends.modes, sendModes)
+	}
+	cc := compareCombinations(t)
 	for _, c := range cs {
 		if c.name() == "" {
+			clientModes.set(t, c.sendMode)
 			s.run(t, c)
 			continue
 		}
 		t.Run(c.name(), func(t *testing.T) {
 			t.Parallel()
-			ec.track(t, c)
+			clientModes.set(t, c.sendMode)
+			cc.track(t, c)
 			s.run(t, c)
+		})
+	}
+	for _, c := range s.excluded() {
+		t.Run(c.name(), func(t *testing.T) {
+			t.Skip("the scenario runs only in the send modes " + fmt.Sprint(s.sends.modes) + ": " + s.sends.reason)
 		})
 	}
 }

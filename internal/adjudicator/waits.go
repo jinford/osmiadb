@@ -20,7 +20,7 @@ type waits struct {
 	// by the LSN of the entry, until the commit is done.
 	byLSN map[logentry.LSN]context.Context
 	// limit ends when stop is called. Then no commit waits for the
-	// Journal.
+	// Journal, and the channel of stopped is closed.
 	limit context.Context
 	pass  context.CancelFunc
 }
@@ -73,8 +73,13 @@ func (w *waits) until(ctx context.Context) (context.Context, func()) {
 // passed reports whether stop was called.
 func (w *waits) passed() bool { return w.limit.Err() != nil }
 
+// stopped returns a channel that closes when stop is called.
+func (w *waits) stopped() <-chan struct{} { return w.limit.Done() }
+
 // stop ends the waits for the Journal, now and later, and returns the
-// contexts of the commits that wait now.
+// contexts of the commits that wait now. It ends the waits and takes the
+// contexts under one hold of mu. A commit whose wait ends calls done, which
+// waits for mu, so the commit is still among the contexts that stop takes.
 func (w *waits) stop() []context.Context {
 	w.mu.Lock()
 	defer w.mu.Unlock()
