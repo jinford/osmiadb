@@ -40,9 +40,6 @@ const (
 	// DatabaseServiceGetServerInfoProcedure is the procedure name of the DatabaseService's
 	// GetServerInfo RPC.
 	DatabaseServiceGetServerInfoProcedure = "/osmia.v1.DatabaseService/GetServerInfo"
-	// DatabaseServiceGetShardMapProcedure is the procedure name of the DatabaseService's GetShardMap
-	// RPC.
-	DatabaseServiceGetShardMapProcedure = "/osmia.v1.DatabaseService/GetShardMap"
 )
 
 var (
@@ -95,13 +92,6 @@ var (
 			Procedure:  DatabaseServiceGetServerInfoProcedure,
 		}
 	})
-	databaseServiceGetShardMapSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_osmia_v1_database_service_proto.Services().ByName("DatabaseService").Methods().ByName("GetShardMap"),
-			Procedure:  DatabaseServiceGetShardMapProcedure,
-		}
-	})
 )
 
 // DatabaseServiceClient is a client for the osmia.v1.DatabaseService service.
@@ -120,8 +110,6 @@ type DatabaseServiceClient interface {
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// The version of the server, and the level of the features that clients can use.
 	GetServerInfo(context.Context, *v1.GetServerInfoRequest) (*v1.GetServerInfoResponse, error)
-	// The latest ShardMap: its epoch, the virtual buckets of each shard, the pinned tenants, and the addresses of the leader and the replicas of each shard.
-	GetShardMap(context.Context, *v1.GetShardMapRequest) (*v1.GetShardMapResponse, error)
 }
 
 // NewDatabaseServiceClient constructs a client for the osmia.v1.DatabaseService service. Multiple
@@ -239,8 +227,6 @@ type DatabaseServiceHandler interface {
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
 	// The version of the server, and the level of the features that clients can use.
 	GetServerInfo(context.Context, *v1.GetServerInfoRequest) (*v1.GetServerInfoResponse, error)
-	// The latest ShardMap: its epoch, the virtual buckets of each shard, the pinned tenants, and the addresses of the leader and the replicas of each shard.
-	GetShardMap(context.Context, *v1.GetShardMapRequest) (*v1.GetShardMapResponse, error)
 }
 
 // RegisterDatabaseServiceHandler registers svc as the osmia.v1.DatabaseService implementation on
@@ -255,7 +241,6 @@ func RegisterDatabaseServiceHandler(server *connect.Server, svc DatabaseServiceH
 		connect.Method{Spec: databaseServiceSettleSpec(), Handler: adapter.settle},
 		connect.Method{Spec: databaseServiceControlSpec(), Handler: adapter.control},
 		connect.Method{Spec: databaseServiceGetServerInfoSpec(), Handler: adapter.getServerInfo},
-		connect.Method{Spec: databaseServiceGetShardMapSpec(), Handler: adapter.getShardMap},
 	)
 }
 
@@ -354,10 +339,6 @@ func (UnimplementedDatabaseServiceHandler) GetServerInfo(context.Context, *v1.Ge
 	return nil, connect.NewError(connect.CodeUnimplemented, "osmia.v1.DatabaseService.GetServerInfo is not implemented")
 }
 
-func (UnimplementedDatabaseServiceHandler) GetShardMap(context.Context, *v1.GetShardMapRequest) (*v1.GetShardMapResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "osmia.v1.DatabaseService.GetShardMap is not implemented")
-}
-
 type databaseServiceClient struct {
 	client *connect.Client
 }
@@ -413,14 +394,6 @@ func (c *databaseServiceClient) Control(ctx context.Context, req *v1.ControlRequ
 func (c *databaseServiceClient) GetServerInfo(ctx context.Context, req *v1.GetServerInfoRequest) (*v1.GetServerInfoResponse, error) {
 	var res v1.GetServerInfoResponse
 	if err := c.client.CallUnary(ctx, databaseServiceGetServerInfoSpec(), req, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (c *databaseServiceClient) GetShardMap(ctx context.Context, req *v1.GetShardMapRequest) (*v1.GetShardMapResponse, error) {
-	var res v1.GetShardMapResponse
-	if err := c.client.CallUnary(ctx, databaseServiceGetShardMapSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -486,18 +459,6 @@ func (h databaseServiceHandler) getServerInfo(ctx context.Context, _ connect.Spe
 		return err
 	}
 	res, err := h.svc.GetServerInfo(ctx, &req)
-	if err != nil {
-		return err
-	}
-	return stream.Send(res)
-}
-
-func (h databaseServiceHandler) getShardMap(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.GetShardMapRequest
-	if err := stream.Receive(&req); err != nil {
-		return err
-	}
-	res, err := h.svc.GetShardMap(ctx, &req)
 	if err != nil {
 		return err
 	}

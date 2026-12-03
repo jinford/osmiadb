@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
@@ -17,15 +18,17 @@ func (w *writeCounter) Get([]byte) ([]byte, bool, error) { return nil, false, ni
 func (w *writeCounter) Scan(_, _ []byte, _ func(key, value []byte) error) error {
 	return nil
 }
-func (w *writeCounter) Put(_, _ []byte)                         { w.puts++ }
-func (w *writeCounter) Delete([]byte)                           { w.deletes++ }
-func (w *writeCounter) PutRow(_, _ []byte, _ txn.Rows)          { w.puts++ }
-func (w *writeCounter) DeleteRow(_ []byte, _ txn.Rows)          { w.deletes++ }
-func (w *writeCounter) DeleteRange(_, _ []byte)                 {}
-func (w *writeCounter) Wrote([]byte) bool                       { return false }
-func (w *writeCounter) CatalogBytes() (int64, error)            { return 0, nil }
-func (w *writeCounter) Lookup(key []byte) ([]byte, bool, error) { return w.Get(key) }
-func (w *writeCounter) Require(_ txn.Precondition)              {}
+func (w *writeCounter) Put(_, _ []byte)                               { w.puts++ }
+func (w *writeCounter) Delete([]byte)                                 { w.deletes++ }
+func (w *writeCounter) PutRow(_, _ []byte, _ txn.Rows)                { w.puts++ }
+func (w *writeCounter) DeleteRow(_ []byte, _ txn.Rows)                { w.deletes++ }
+func (w *writeCounter) DeleteRange(_, _ []byte)                       {}
+func (w *writeCounter) Wrote([]byte) bool                             { return false }
+func (w *writeCounter) CatalogBytes() (int64, error)                  { return 0, nil }
+func (w *writeCounter) Lookup(key []byte) ([]byte, bool, error)       { return w.Get(key) }
+func (w *writeCounter) Require(_ txn.Precondition)                    {}
+func (w *writeCounter) Truncated(catalog.ObjectID, tenant.ID)         {}
+func (w *writeCounter) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }
 
 // The loops of Apply pass each write through the account of the statement.
 // When the transaction ended, Apply stops at the first check, after 1024

@@ -17,18 +17,27 @@ import (
 //
 // An INSERT ... VALUES writes each row before it evaluates the next, and
 // reads its primary key through Get, so the transaction reads that the key
-// does not exist.
+// does not exist. It checks the links of its rows after the last row, so a
+// row can name a row that a later row of VALUES inserts.
 //
 // An INSERT ... SELECT runs its query to the end before it writes a row,
 // so the query reads the rows as of the start of the statement, and never
 // a row of the statement itself. It holds each row until it writes them,
 // and counts it in its working memory. It then writes the rows, and reads
 // the primary key of each, as an INSERT ... VALUES does.
+//
+// After it writes a row, last_insert_value() of the transaction gives the
+// row: an INSERT ... VALUES gives each row as it writes it, and an
+// INSERT ... SELECT gives its last row after it wrote them all.
 func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 	t := p.Table.Table
 	r.tx.UseTable(t.Def.ID)
+	if p.OnConflict != nil {
+		return r.upsert(p, env)
+	}
 	var written []access.Row
 	if p.Source == nil {
+		var checks access.Checks
 		for i, exprs := range p.Rows {
 			values := make([]types.Value, len(exprs))
 			for j, x := range exprs {
@@ -42,15 +51,20 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 			if err != nil {
 				return Result{}, err
 			}
-			if err := access.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
+			if err := checks.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
 				return Result{}, err
 			}
+			r.forget()
+			r.tx.Inserted(t.Def, next.Values)
 			if p.Items != nil {
 				if err := r.acct.Hold(next.Size()); err != nil {
 					return Result{}, err
 				}
 				written = append(written, next)
 			}
+		}
+		if err := checks.Finish(r.tx, r.acct); err != nil {
+			return Result{}, err
 		}
 	} else {
 		var changes []access.Change
@@ -72,6 +86,10 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 		if err := access.Apply(r.tx, r.acct, &t, "the rows of the SELECT", changes...); err != nil {
 			return Result{}, err
 		}
+		r.forget()
+		if len(changes) > 0 {
+			r.tx.Inserted(t.Def, changes[len(changes)-1].New.Values)
+		}
 	}
 	n := len(p.Rows)
 	if p.Source != nil {
@@ -86,8 +104,10 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 // insertRow returns the row that an INSERT writes for the values of its
 // targets, values, with the tenant ID of the transaction when the INSERT
 // fills the tenant column. A column that the INSERT does not write gets its
-// DEFAULT, evaluated for the row, or else NULL. Each generated column then
-// gets the value of its expression for the row. It fails with
+// DEFAULT, evaluated for the row, or else NULL. An AUTO_INCREMENT column
+// that the INSERT does not write gets the next number of its counter, and
+// one that it writes raises its counter to the value. Each generated column
+// then gets the value of its expression for the row. It fails with
 // CHECK_VIOLATION when the row breaks a CHECK constraint of the table.
 func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (access.Row, error) {
 	t := p.Table.Table
@@ -109,6 +129,9 @@ func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (ac
 		}
 		row[d.Pos] = v
 	}
+	if err := r.number(t, p.AutoIncrement, row); err != nil {
+		return access.Row{}, err
+	}
 	next, err := encodeRow(t, row, p.Generated, env)
 	if err != nil {
 		return access.Row{}, err
@@ -116,11 +139,53 @@ func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (ac
 	return next, checkRow(p.Table, next.Values, env)
 }
 
+// number gives each AUTO_INCREMENT column of auto in the row row of the
+// table t its value: the next number of its counter, for a column that the
+// statement does not write. A value that the statement writes raises the
+// counter to it. The counter of a table with a tenant column is the counter
+// of the tenant of the row, so the row has its tenant column already. The
+// number is not a read of the transaction. It fails with VALUE_OUT_OF_RANGE
+// when the counter gave the largest value of the type of the column.
+func (r *run) number(t access.Table, auto []bind.AutoColumn, row []types.Value) error {
+	for _, a := range auto {
+		col := t.Def.Columns[a.Pos]
+		raise, ok := access.Raises(col, row[a.Pos])
+		if a.Written && !ok {
+			continue
+		}
+		m, err := access.Counter(t, col, row)
+		if err != nil {
+			return err
+		}
+		limit := access.CounterLimit(col)
+		if a.Written {
+			if err := r.tx.RaiseCounter(m, limit, raise); err != nil {
+				return err
+			}
+			continue
+		}
+		n, err := r.tx.TakeNumber(m, limit)
+		switch {
+		case err != nil:
+			return err
+		case n == 0:
+			return access.CounterFull(t, col)
+		}
+		row[a.Pos] = access.Number(col, n)
+	}
+	return nil
+}
+
 // encodeRow sets each generated column of generated in the row row of the
 // table t to the value of its expression for row, and returns the row as
 // access.Encode does. The expression of a generated column reads no
-// generated column, so the order of generated does not matter.
+// generated column, so the order of generated does not matter. The row
+// keeps no tenant ID of a value that names a row: a key that a row holds
+// names a row of the tenant of that row, as the row stores it.
 func encodeRow(t access.Table, row []types.Value, generated []bind.ColumnExpr, env *bind.Env) (access.Row, error) {
+	for i, v := range row {
+		row[i] = v.WithoutTenant()
+	}
 	for _, g := range generated {
 		v, err := g.Value.Eval(row, env)
 		if err != nil {
@@ -173,6 +238,7 @@ func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 	if err := access.Apply(r.tx, r.acct, &t, "the rows that the statement changes", changes...); err != nil {
 		return Result{}, err
 	}
+	r.forget()
 	if len(changes) > 0 {
 		access.Wrote(r.tx, t)
 	}
@@ -203,6 +269,7 @@ func (r *run) delete(p *plan.Delete, env *bind.Env) (Result, error) {
 	if err := access.Apply(r.tx, r.acct, &t, "the rows that the statement removes", removed...); err != nil {
 		return Result{}, err
 	}
+	r.forget()
 	if len(removed) > 0 {
 		access.Wrote(r.tx, t)
 	}
@@ -259,7 +326,7 @@ func (r *run) truncateTable(p *plan.TruncateTable, env *bind.Env) (Result, error
 		if err != nil {
 			return Result{}, err
 		}
-		if err := access.TruncateTenant(r.tx, t.Def, id); err != nil {
+		if err := access.TruncateTenant(r.tx, t, id); err != nil {
 			return Result{}, err
 		}
 	}
@@ -318,9 +385,9 @@ func (r *run) createTable(p *plan.CreateTable) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	def := *p.Def
-	def.ID = id
-	if err := access.CreateTable(r.tx, p.Namespace, p.Name, &def); err != nil {
+	def := p.Def.Clone()
+	def.SetID(id)
+	if err := access.CreateTable(r.tx, p.Namespace, p.Name, p.Full, def); err != nil {
 		return Result{}, err
 	}
 	return Result{}, nil

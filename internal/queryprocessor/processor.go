@@ -126,6 +126,19 @@ type Journal interface {
 type Adjudicator interface {
 	// NewObjectID returns an object ID that the instance never gave.
 	NewObjectID() (uint64, error)
+	// TakeNumber returns the next number of the counter of an
+	// AUTO_INCREMENT column that the mark m writes, a number that the
+	// counter never gave, or 0 when the counter gave limit, its highest
+	// number. It reads a counter that it does not hold with read. A
+	// statement of a run alone takes its numbers through the run.
+	TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error)
+	// RaiseCounter raises the counter of the mark m to n, when the counter
+	// gave no number as high as n. It reads the counter as TakeNumber does.
+	RaiseCounter(ctx context.Context, m commitrequest.Mark, limit, n uint64, read commitrequest.ReadCounter) error
+	// SaveNumbers returns when a committed entry holds the counter of each
+	// save at the number of the save or above it, so that no later term
+	// gives the number again.
+	SaveNumbers(ctx context.Context, saves []commitrequest.Save) error
 	// Commit decides the request, and answers it. It returns an error when
 	// the request did not run.
 	Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error)
@@ -155,6 +168,10 @@ type Alone interface {
 	LSN() logentry.LSN
 	// Commit decides the request of the run, and ends the run.
 	Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error)
+	// TakeNumber and RaiseCounter are those of the Adjudicator, for a
+	// statement of the run.
+	TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error)
+	RaiseCounter(ctx context.Context, m commitrequest.Mark, limit, n uint64, read commitrequest.ReadCounter) error
 	// End ends the run. A call after the end does nothing.
 	End()
 }
@@ -330,7 +347,7 @@ func (p *Processor) CatalogBytes() (int64, error) {
 
 // newTx returns the transaction of the request req that reads s.
 func (p *Processor) newTx(s *snapshot, req *account.Request) *txn.Tx {
-	return txn.New(s, p.adj, req)
+	return txn.New(s, leader{p: p}, req)
 }
 
 // newRequest returns the account of a request of a client with the tenant

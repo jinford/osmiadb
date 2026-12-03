@@ -32,7 +32,7 @@ func postfixRuleOf(op syntax.BinaryOp) (postfixRule, error) {
 
 // compilePostfix checks a chain of postfix operators, such as m['k'][1].a or
 // doc->'a'->>'b'. Each step applies the rule of its operator to the value
-// so far.
+// so far. The step .name after a REF is a step of a path, as dot says.
 func (b *binder) compilePostfix(e *syntax.Fold, sc *scope) (*Expr, error) {
 	// The last step is the outermost operator of the chain, so its error
 	// comes first.
@@ -48,12 +48,20 @@ func (b *binder) compilePostfix(e *syntax.Fold, sc *scope) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	typ := first.typ
+	typ, from := first.typ, first.from
 	steps := make([]foldStep, len(e.Steps))
 	for i, s := range e.Steps {
-		if steps[i], typ, err = rules[i](b, typ, s, sc); err != nil {
+		if s.Op == syntax.OpField {
+			steps[i], typ, from, err = b.dot(typ, from, s, e.Depth, sc)
+		} else {
+			steps[i], typ, err = rules[i](b, typ, s, sc)
+			from = nil
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
-	return folded(typ, first, steps), nil
+	x := folded(typ, first, steps)
+	x.from = from
+	return x, nil
 }

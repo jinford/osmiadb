@@ -115,6 +115,9 @@ func NewRequest(ctx context.Context, tenant tenant.ID, class Class) *Request {
 // none.
 func (r *Request) Tenant() tenant.ID { return r.tenant }
 
+// Context returns the context whose end cancels the request.
+func (r *Request) Context() context.Context { return r.ctx }
+
 // Class returns the class of the work of the request.
 func (r *Request) Class() Class { return r.class }
 

@@ -170,11 +170,6 @@ func (s *state) wroteStarted() bool {
 	}
 }
 
-// leaderz answers 200 while the server accepts requests as the leader, and
-// 503 otherwise. A single node is always the leader, so it answers as readyz
-// does.
-func (s *state) leaderz(w http.ResponseWriter, r *http.Request) { s.readyz(w, r) }
-
 // starting reports whether the server has not begun to serve.
 func (s *state) starting() bool { return phase(s.phase.Load()) == phaseStarting }
 

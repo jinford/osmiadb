@@ -44,7 +44,10 @@
 //   - with.go: WITH, and its queries in FROM. union.go: UNION.
 //   - unnest.go: the functions in FROM. sysview.go: the views of the
 //     namespace system in FROM.
-//   - subquery.go: the subqueries, and how an expression runs one.
+//   - subquery.go: the subqueries, how an expression runs one, ARRAY(<query>),
+//     and IN (<query>).
+//   - path.go: the paths, which follow links with '.'. ref.go: the values
+//     of a REF, and the tenant of a value that names a row.
 //   - returning.go: RETURNING, and the query of INSERT ... SELECT.
 //   - explain.go: EXPLAIN.
 //
@@ -180,6 +183,10 @@ type Insert struct {
 	// Defaults holds the DEFAULT of each column that the statement does not
 	// write, and Generated the expression of each generated column.
 	Defaults, Generated []ColumnExpr
+	// AutoIncrement holds the AUTO_INCREMENT columns of the table.
+	AutoIncrement []AutoColumn
+	// OnConflict is ON CONFLICT, or nil.
+	OnConflict *OnConflict
 	Returning
 }
 
@@ -224,22 +231,23 @@ type PurgeTenant struct {
 
 // CreateTable is a CREATE TABLE of a table whose name no object has.
 type CreateTable struct {
-	// Namespace is the namespace of the table, and Name the name of the
-	// table in it.
-	Namespace catalog.ObjectID
-	Name      string
-	// Def is the definition of the table, with the object ID 0. The table
-	// gets its object ID when the statement runs.
+	// Namespace is the namespace of the table, Name the name of the table
+	// in it, and Full the name with the namespace.
+	Namespace  catalog.ObjectID
+	Name, Full string
+	// Def is the definition of the table, with the object ID 0. A link of
+	// the table to the table itself has the target 0 too. The table gets its
+	// object ID when the statement runs, with catalog.Table.SetID.
 	Def *catalog.Table
 }
 
 // DropTable is a DROP TABLE of a table that exists.
 type DropTable struct {
 	// Namespace is the namespace of the table, Name the name of the table
-	// in it, and ID its object ID.
-	Namespace catalog.ObjectID
-	Name      string
-	ID        catalog.ObjectID
+	// in it, Full the name with the namespace, and ID its object ID.
+	Namespace  catalog.ObjectID
+	Name, Full string
+	ID         catalog.ObjectID
 }
 
 // CreateIndex is a CREATE INDEX on a table that the transaction created.
@@ -274,8 +282,10 @@ type binder struct {
 	catalog Catalog
 	params  []types.Type
 	tenant  tenant.ID
-	// subqueries holds the subqueries of the statement so far.
+	// subqueries holds the subqueries of the statement so far, and paths
+	// its paths.
 	subqueries []*Subquery
+	paths      []*Path
 	// volatile is the number of the calls of volatile functions that the
 	// binder checked so far.
 	volatile int
@@ -293,14 +303,14 @@ func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
 }
 
 // statement binds the statement s with the function of its kind, and gives
-// it the subqueries of the statement.
+// it the subqueries and the paths of the statement.
 func (b *binder) statement(s syntax.Statement) (Statement, error) {
 	st, err := binders.Of(s.Kind())(b, s)
 	if err != nil {
 		return nil, err
 	}
-	if n, ok := st.(interface{ nest([]*Subquery) }); ok {
-		n.nest(b.subqueries)
+	if n, ok := st.(interface{ nest([]*Subquery, []*Path) }); ok {
+		n.nest(b.subqueries, b.paths)
 	}
 	return st, nil
 }

@@ -15,8 +15,9 @@
 // the Txn, the source of the UUIDs, which the caller gives, and the account
 // of the statement, in which the evaluations count their work. It is the
 // QueryRunner of that Env: an expression runs a subquery through it, and
-// the run of a subquery has its own Env, with the row of the expression as
-// the first of its outer frames.
+// reads the rows of its paths through it, in path.go. The run of a subquery
+// has its own Env, with the row of the expression as the first of its outer
+// frames.
 //
 // The plan of a query is a tree of nodes, and one function runs the nodes
 // of each type. The file of a node registers its function. The functions
@@ -25,7 +26,8 @@
 //
 // A statement counts the rows that it holds in the account of the
 // statement: the rows that it sorts, the changes of an UPDATE, the rows that
-// a DELETE removes, the rows that an INSERT ... SELECT writes, the rows that
+// a DELETE removes, the rows that an INSERT ... SELECT writes, the keys of
+// the rows that an INSERT ... ON CONFLICT DO UPDATE writes, the rows that
 // RETURNING reads, and the values of the rows of the result that Execute
 // returns. A run of a subquery counts the rows that it holds until it ends,
 // and the result that a statement keeps of a subquery counts its rows until
@@ -41,6 +43,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
@@ -65,6 +68,19 @@ type Txn interface {
 	// create objects at the same time do not conflict on it. The commit of
 	// the transaction keeps the counter of the IDs above it.
 	NewObjectID() (catalog.ObjectID, error)
+	// TakeNumber returns the next number of the counter of an
+	// AUTO_INCREMENT column, whose mark is m, or 0 when the counter gave
+	// limit, its highest number. It is not a read of the transaction, so
+	// transactions that insert at the same time do not conflict on it. The
+	// commit of the transaction writes the counter with m.
+	TakeNumber(m commitrequest.Mark, limit uint64) (uint64, error)
+	// RaiseCounter raises the counter of the mark m to n, when the counter
+	// gave no number as high as n, as TakeNumber takes a number.
+	RaiseCounter(m commitrequest.Mark, limit, n uint64) error
+	// Inserted records that a statement added the row values to the table
+	// def, for last_insert_value().
+	Inserted(def *catalog.Table, values []types.Value)
+	bind.Inserts
 	// UseTable records that a statement used the definition of the table
 	// id, which bind read from the catalog of the transaction. A
 	// transaction that wrote conflicts at its commit when a transaction that
@@ -171,8 +187,11 @@ type run struct {
 	// Index of its bind.Subquery.
 	subqueries []plan.Node
 	// kept holds what the statement keeps of its subqueries, by the Index
-	// of their bind.Subquery. The runs of its subqueries share it.
-	kept map[int]any
+	// of their bind.Subquery, and followed the last row of each of its
+	// paths, by the Index of their bind.Path. The runs of its subqueries
+	// share them.
+	kept     map[int]any
+	followed map[int]*followed
 }
 
 // newRun returns the run of the plan p of a statement in tx, with the
@@ -180,13 +199,23 @@ type run struct {
 // values params of its parameters and the leader lead, which gives the
 // UUIDs. Its expressions read the transaction time of tx, to the
 // microsecond of a TIMESTAMP, and count their work in acct. The statement
-// uses the definition of each table that it scans.
+// uses the definition of each table that it scans, and of each table that
+// a path reads.
 func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, lead Leader) (*run, *bind.Env) {
+	useTables(tx, p)
+	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}, followed: map[int]*followed{}}
+	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r, Inserts: tx}
+}
+
+// useTables records that the statement of the plan p uses the definition of
+// each table that it scans, and of each table that a path of it reads.
+func useTables(tx Txn, p plan.Plan) {
 	for _, s := range plan.Scans(p) {
 		tx.UseTable(s.Table.Def.ID)
 	}
-	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}}
-	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r}
+	for _, path := range plan.Paths(p) {
+		tx.UseTable(path.Target.Def.ID)
+	}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,
@@ -224,8 +253,7 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 	case *plan.CreateTable:
 		return r.createTable(p)
 	case *plan.DropTable:
-		access.DropTable(tx, p.Namespace, p.Name, p.ID)
-		return Result{}, nil
+		return Result{}, access.DropTable(tx, p.Namespace, p.Name, p.Full, p.ID)
 	case *plan.CreateIndex:
 		return Result{}, access.CreateIndex(tx, acct, p.Table.Table, p.Index)
 	case *plan.Nothing:

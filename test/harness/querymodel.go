@@ -376,8 +376,10 @@ func (f *frame) one(t *catalog.Table, name string, row []Value) *frame {
 
 // column returns the value of the column reference e: a column of a FROM
 // item of the innermost level that has one with the name, or a field of a
-// Struct of that column.
-func (f *frame) column(e *syntax.ColumnRef) (outcome, error) {
+// Struct of that column. In a statement that reads the rows of every
+// tenant, everyTenant is true, and a value that names a row of a tenant has
+// the tenant ID of its row, as rowScope.value gives it.
+func (f *frame) column(e *syntax.ColumnRef, everyTenant bool) (outcome, error) {
 	for l := f; l != nil; l = l.outer {
 		if l.wall {
 			return outcome{}, errReadsOuter
@@ -401,7 +403,7 @@ func (f *frame) column(e *syntax.ColumnRef) (outcome, error) {
 		if found == nil {
 			continue
 		}
-		o := give(found.row[pos], found.t.Columns[pos].Type)
+		o := give(found.value(pos, everyTenant), found.t.Columns[pos].Type)
 		for _, name := range fields {
 			var err error
 			if o, err = field(o, name); err != nil {
@@ -596,12 +598,13 @@ func (qr *queryRun) query(q *syntax.Query, outer *frame, with *withScope) (relat
 }
 
 // distinctRows returns the first of each set of equal rows of rows, in
-// their order. Two rows are equal when their values are, NULL included.
+// their order. Two rows are equal when their values are, NULL included, as
+// distinctText tells them apart.
 func distinctRows(rows [][]Value) [][]Value {
 	seen := map[string]bool{}
 	out := rows[:0:0]
 	for _, row := range rows {
-		if text := rowText(row); !seen[text] {
+		if text := distinctText(row); !seen[text] {
 			seen[text] = true
 			out = append(out, row)
 		}
@@ -722,8 +725,8 @@ func (qr *queryRun) project(list []*syntax.SelectItem, ev evaluator, out *relati
 			}
 			for _, r := range ev.frame.items {
 				if it.Table == nil || it.Table.Schema == nil && it.Table.Name.Name == r.name {
-					for _, v := range r.row {
-						row = append(row, resultValue(v))
+					for pos := range r.row {
+						row = append(row, resultValue(r.value(pos, ev.everyTenant)))
 					}
 				}
 			}
@@ -1123,7 +1126,7 @@ func (ev *evaluator) inQuery(e *syntax.In) (outcome, error) {
 		if err != nil {
 			return outcome{}, err
 		}
-		if c == 0 {
+		if c == 0 && sameTenant(x.v, v) {
 			found = true
 			break
 		}

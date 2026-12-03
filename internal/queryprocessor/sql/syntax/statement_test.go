@@ -25,6 +25,7 @@ func TestStatements(t *testing.T) {
 		{"SELECT * FROM a JOIN b ON a.x = b.x LEFT JOIN c ON c.y = b.y CROSS JOIN d INNER JOIN e ON TRUE", "(query (select [*] (from a (join b (= a.x b.x)) (left-join c (= c.y b.y)) (cross-join d) (join e TRUE))))"},
 		{"SELECT * FROM a LEFT OUTER JOIN b ON TRUE left outer join c ON TRUE LEFT JOIN outer ON TRUE", "(query (select [*] (from a (left-join b TRUE) (left-join c TRUE) (left-join outer TRUE))))"},
 		{"SELECT * FROM unnest(tags) AS tag", "(query (select [*] (from (func unnest tags as tag))))"},
+		{"SELECT * FROM t, UNNEST(t.tags) AS tag", "(query (select [*] (from t (cross-join (func UNNEST t.tags as tag)))))"},
 		{"SELECT * FROM dead_letters(email_worker)", "(query (select [*] (from (func dead_letters email_worker))))"},
 		{`SELECT "select" FROM "from"`, `(query (select ["select"] (from "from")))`},
 
@@ -156,6 +157,8 @@ func TestStatementErrors(t *testing.T) {
 		{"SELECT * FROM", 13, "expected the name of a table, found the end of the statement"},
 		{"SELECT * FROM t u", 16, "expected the end of the statement, found a name"},
 		{"SELECT * FROM a, b", 15, "expected the end of the statement, found ','"},
+		{"SELECT * FROM a, unnest", 15, "expected the end of the statement, found ','"},
+		{"SELECT * FROM a, f(x)", 15, "expected the end of the statement, found ','"},
 		{"SELECT * FROM a JOIN b", 22, "expected ON, found the end of the statement"},
 		{"SELECT * FROM a CROSS JOIN b ON TRUE", 29, "expected the end of the statement, found a reserved word"},
 		{"SELECT * FROM a RIGHT JOIN b ON TRUE", 16, "expected the end of the statement, found a name"},

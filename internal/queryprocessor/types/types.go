@@ -3,8 +3,9 @@
 // A Type is the type of a column, of an expression, or of a parameter. Its
 // Kind is one of the kinds below. DECIMAL has a precision and a scale,
 // TIMESTAMP a time zone, Array the type of its elements, Map the types of
-// its keys and its values, and Struct its fields. Nullable is a flag of a
-// Type: Nullable(T) is T with the flag.
+// its keys and its values, Struct its fields, and REF the table whose rows
+// it names and the type of the primary key of that table. Nullable is a
+// flag of a Type: Nullable(T) is T with the flag.
 //
 // The functions that build a Type check the rules of the types: which type
 // can hold which, the limit of the nesting and of the fields of a Struct,
@@ -16,7 +17,9 @@
 // Array, a Map, or a Struct holds its elements, its entries, or the values
 // of its fields. A Value does not hold its Type: a Value of DECIMAL has no
 // scale, and a Value of a Struct has no names of its fields. The column or
-// the expression that holds the value has the type.
+// the expression that holds the value has the type. A value of a REF is the
+// value of the primary key of the row that it names: a Value of the kind of
+// the key, as ValueType gives it.
 //
 // Equal compares two values for identity, so that NULL equals NULL. Compare
 // orders the values of the kinds that a key can hold, in the order of the
@@ -51,6 +54,7 @@ const (
 	Array
 	Struct
 	Map
+	Ref
 )
 
 // kindNames holds the name in SQL of each kind.
@@ -70,6 +74,7 @@ var kindNames = [...]string{
 	Array:     "Array",
 	Struct:    "Struct",
 	Map:       "Map",
+	Ref:       "REF",
 }
 
 // String returns the name of the kind in SQL, such as "INT64" or "Array".
@@ -81,11 +86,12 @@ func (k Kind) String() string {
 }
 
 // Valid reports whether k is one of the kinds.
-func (k Kind) Valid() bool { return k >= Int64 && k <= Map }
+func (k Kind) Valid() bool { return k >= Int64 && k <= Ref }
 
 // Ordered reports whether the values of the kind k have an order: whether
 // the operators < and > take them, and a primary key and the key of a Map
-// can have the kind. Every kind but JSON, Array, Struct, and Map has one.
+// can have the kind. Every kind but JSON, Array, Struct, Map, and REF has
+// one. A REF names a row, and a row has no order of its own.
 func (k Kind) Ordered() bool { return k.Valid() && k < JSON }
 
 // Composite reports whether a value of the kind k holds other values: an

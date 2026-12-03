@@ -20,9 +20,7 @@ var explainColumns = bind.ListColumns(systemviews.ExplainColumns())
 // its commit. It holds the rows of its result in the account acct, as a
 // SELECT does.
 func explain(tx Txn, acct *account.Statement, p *plan.Explain) (Result, error) {
-	for _, s := range plan.Scans(p.Of) {
-		tx.UseTable(s.Table.Def.ID)
-	}
+	useTables(tx, p.Of)
 	switch of := p.Of.(type) {
 	case *plan.Insert:
 		tx.UseTable(of.Table.Def.ID)
@@ -45,7 +43,7 @@ func explain(tx Txn, acct *account.Statement, p *plan.Explain) (Result, error) {
 			// Only the reads of Append-Only tables use indexes to skip row
 			// groups, and this server has no Append-Only table.
 			FilterIndexes: types.ArrayValue(nil),
-			Path:          types.StringValue(r.Path),
+			Path:          orNull(r.Path),
 		}.Values())
 		if err != nil {
 			return Result{}, err

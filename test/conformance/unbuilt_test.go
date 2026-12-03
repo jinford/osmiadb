@@ -7,29 +7,6 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 )
 
-// getShardMap calls GetShardMap.
-func (c *client) getShardMap(t *testing.T) outcome {
-	t.Helper()
-	res, err := c.db.GetShardMap(t.Context(), &osmiav1.GetShardMapRequest{})
-	return record(t, "GetShardMap", res, err)
-}
-
-// This server has a single shard and no ShardMap, so GetShardMap fails
-// with UNIMPLEMENTED, with no reason.
-func TestGetShardMapFailsWithUnimplemented(t *testing.T) {
-	parallel(t)
-	runScenario(t, scenario{
-		entryPoints: entryPoints,
-		run: func(t *testing.T, c combination) {
-			s := startServer(t)
-			got := newClient(t, s, c.entryPoint).getShardMap(t)
-			if got.code != connect.CodeUnimplemented || got.reason != "" || len(got.metadata) != 0 {
-				t.Errorf("GetShardMap = %+v, want UNIMPLEMENTED without google.rpc.ErrorInfo", got)
-			}
-		},
-	})
-}
-
 // This server has no Append-Only table: a batch with structured appends
 // fails with UNIMPLEMENTED and writes nothing, also when its statements are
 // valid.

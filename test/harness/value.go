@@ -57,6 +57,13 @@ type Value struct {
 	Array     *[]Value    `json:"array,omitzero"`
 	Struct    *[]Value    `json:"struct,omitzero"`
 	Map       *[]MapEntry `json:"map,omitzero"`
+	// tenant is the tenant ID of the row that a value of a query names, in
+	// a statement that reads the rows of every tenant: the value of the
+	// primary key of one column, or of a link, of a row of a table with a
+	// tenant column. It is no part of the value in a history or in a
+	// result, and only the comparisons of the query model read it
+	// (sameTenant).
+	tenant string
 }
 
 // MapEntry is an entry of a value of a Map.
@@ -186,6 +193,8 @@ func (v Value) proto() (*osmiav1.Value, error) {
 	if v.members() != 1 {
 		return nil, errValueForm
 	}
+	// A Value holds the value of a key for a REF.
+	//exhaustive:ignore
 	switch v.kind() {
 	case types.Bool:
 		return &osmiav1.Value{Kind: &osmiav1.Value_BoolValue{BoolValue: *v.Bool}}, nil

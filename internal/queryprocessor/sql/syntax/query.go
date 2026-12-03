@@ -1,5 +1,7 @@
 package syntax
 
+import "strings"
+
 // query parses a query: [WITH ...] SELECT ... [UNION ...] [ORDER BY ...]
 // [LIMIT ...] [OFFSET ...].
 //
@@ -146,11 +148,20 @@ func (p *parser) selectItem() *SelectItem {
 func isName(t token) bool { return t.kind == tIdent || t.kind == tQuotedIdent }
 
 // from parses the tables of FROM and their joins. LEFT OUTER JOIN is LEFT
-// JOIN: OUTER is a word of this place alone, and no reserved word.
+// JOIN: OUTER is a word of this place alone, and no reserved word. A comma
+// is followed only by unnest(...), and joins it as CROSS JOIN does.
 func (p *parser) from() *From {
 	f := &From{First: p.tableRef()}
 	for {
 		t := p.peek()
+		if t.kind == tComma {
+			if n := p.peekAt(1); n.kind != tIdent || !strings.EqualFold(n.text, "unnest") || p.peekAt(2).kind != tLParen {
+				return f
+			}
+			p.advance()
+			f.Joins = append(f.Joins, &Join{At: t.pos, Kind: JoinCross, Table: p.tableRef()})
+			continue
+		}
 		var kind JoinKind
 		switch {
 		case isKeyword(t, "JOIN"):

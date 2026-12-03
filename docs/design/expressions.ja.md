@@ -166,7 +166,7 @@ SELECT * FROM t WHERE x <> 0 AND 10 / x > 1;
 SELECT 10 / x FROM t WHERE x <> 0;
 ```
 
-* `WHERE` と `JOIN ... ON` で除かれた行については、他の句の式を評価しない。
+* `WHERE` で除かれた行については、他の句の式を評価しない。
 * 1 つの `SELECT` の選択リストの項目のうち、`ORDER BY` と `DISTINCT` が使わないものは、`LIMIT` と `OFFSET` の後に残った行についてだけ評価する。サブクエリ、`ARRAY(<query>)`、パスも、これに従う。
   * 他の行について、それらのエラーは起きない。それらが読む範囲も、トランザクションの読んだ範囲に入らない（[競合の条件](transactions.ja.md#競合の条件)）。
   * 理由：読む量と読んだ範囲が、候補の行の数で増えず、実行のしかたにもよらず、文だけで決まるようにするためである。
@@ -374,7 +374,7 @@ CREATE TABLE orders (
 | `UPDATE` の `SET` | 変える行ごとに 1 回 |
 | `EMIT` の句 | 出すイベントごとに 1 回 |
 | `uuidv7()` か `uuidv4()` を既定値にした列を足す `ALTER TABLE` | 値を埋める既存の行ごとに 1 回 |
-| 上にない場所（`WHERE`、`JOIN ... ON`、集計関数の引数など） | その式を評価する行ごとに 1 回。評価するかどうかは、[評価の順](#評価の順)に従う |
+| 上にない場所（`WHERE`、集計関数の引数など） | その式を評価する行ごとに 1 回。評価するかどうかは、[評価の順](#評価の順)に従う |
 
 * サブクエリの中の呼び出しは、サブクエリを外側の行ごとに評価したものとして数える。外側のクエリの列を参照しないサブクエリでも、同じである。
 * 1 つの文に書いた複数の呼び出しは、同じ行でも、それぞれ別の値を返す。
@@ -428,3 +428,19 @@ INSERT INTO invoice_lines (invoice_id, item) VALUES (last_insert_value(invoices.
 <!-- defgen end: defs/functions.txtpb#table -->
 
 * `dead_letters` が返す列は [DLQ のイベントの列](consumers.ja.md#dlq-のイベントの列) に、`scheduled_events` が読むイベントは [Stream を読む](streams.ja.md#stream-を読む) にある。
+
+### 配列の列を行に展開する
+
+```sql
+SELECT tag, count(*) AS n
+FROM articles AS a, unnest(a.tags) AS tag
+GROUP BY tag
+ORDER BY n DESC
+LIMIT 20;
+```
+
+* `FROM` に書ける項目は、1 つである。ただし、`FROM <項目>, unnest(<式>) [AS <名前>]` の形だけは、2 つの項目を書ける。
+* `<式>` は、前の項目の列を読める。サブクエリと `ARRAY(<query>)` は、書けない。書いた場合は、エラー（`SQL_SYNTAX`）とする。
+  * 理由：引数がサブクエリなら、この形は、任意のテーブルを結ぶ `JOIN` と同じになる（[SQL のスコープ](sql.ja.md#sql-のスコープ)）。引数を前の項目の行から計算する式に限れば、結果のどの行も、前の項目の 1 つの行から作られる。
+* 結果は、前の項目の行ごとに、配列の要素を 1 つずつ並べた行である。配列が空の行は、結果に現れない。その行も残すには、配列のまま選択リストで読む。
+* `AS <名前>` は、要素の列の名前である。`AS` がなければ、列の名前は `unnest` である。

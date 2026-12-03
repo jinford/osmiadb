@@ -220,7 +220,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * 約束していない挙動は、照合しない。例は、仕様が決めない順序と、`message` の文面である。
   * 理由：照合すると、テストが、その挙動を約束に変える。実装は、仕様を守ったままでも、その挙動を変えられなくなる。
 * 操作は、公開している入り口で行う。gRPC、HTTP/JSON、CLI である。
-* 観測は、その応答と、`/metrics`、`/healthz`、`/readyz`、`/leaderz`、`stdout` のログ、終了コードで行う。
+* 観測は、その応答と、`/metrics`、`/healthz`、`/readyz`、`stdout` のログ、終了コードで行う。
 * 成功の経路と同じように、失敗の経路を確かめる。エラーは、`reason`、gRPC コード、`metadata` で確かめる。`message` の文面では、確かめない。
 * 上限と範囲は、境目の値で確かめる。上限ちょうどの値は通り、それを超えた値は、定めたエラーになる。
 * 環境の障害についての規則は、障害を注入して確かめる。注入の仕組みは、検証ハーネスと同じものを使う。
@@ -682,7 +682,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 **作るもの**
 
 * 字句規則と、予約語（[字句規則](design/sql.ja.md#字句規則)）。
-* SQL のスコープのうち、問い合わせに関わるもの（[SQL のスコープ](design/sql.ja.md#sql-のスコープ)）。`JOIN`、サブクエリ、`WITH`、`UNION`、`GROUP BY`、`DISTINCT`、`INSERT ... SELECT`、`RETURNING`、`EXPLAIN` である。
+* SQL のスコープのうち、問い合わせに関わるもの（[SQL のスコープ](design/sql.ja.md#sql-のスコープ)）。サブクエリ、`WITH`、`UNION`、`GROUP BY`、`DISTINCT`、`INSERT ... SELECT`、`RETURNING`、`EXPLAIN` である。
 * 実行規則（[実行規則](design/sql.ja.md#実行規則)）。
 * 集計関数と、`unnest`（[集計関数](design/expressions.ja.md#集計関数)、[テーブル値関数](design/expressions.ja.md#テーブル値関数)）。
 
@@ -696,7 +696,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 変形による照合が通る。1 つの問い合わせを、結果が同じになるはずの別の形に書き換えて、結果を比べる。問い合わせは、機械的に作る。
   * 例：条件が `TRUE` の行、`FALSE` の行、`NULL` の行に分けた 3 つの結果の和は、条件のない結果と一致する。
 * `EXPLAIN` の結果（[`EXPLAIN`](design/sql.ja.md#explain)）と、競合が一致する。範囲を狭めている列の条件に合う行への書き込みは、競合になる。合わない行への書き込みは、競合にならない。
-* 検証ハーネスの負荷に、`JOIN`、サブクエリ、集計を含むトランザクションを加える。直列の実行との照合が通る。
+* 検証ハーネスの負荷に、複数のテーブルを読む問い合わせ、サブクエリ、集計を含むトランザクションを加える。直列の実行との照合が通る。
 
 ### Milestone 10：テーブル
 
@@ -704,6 +704,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 * テーブルの機能のすべて（[テーブル](design/tables.ja.md)）。制約、リンク、索引、生成列、自動採番である。テナントごとの一意性と採番を含む。
 * リンクの型、検査、テナントの規則（[`REF`](design/types.ja.md#ref)、[リンク](design/tables.ja.md#リンク)、[リンクとテナント](design/tenants.ja.md#リンクとテナント)）。逆向きのキー（[逆向きのキー](design/tables.ja.md#逆向きのキー)）は、テーブルを作るトランザクションの中で作る。
+* `JOIN` と、`FROM` の複数の項目を、文法から除く。残すのは、配列の列を行に展開する `unnest` の形だけである（[SQL のスコープ](design/sql.ja.md#sql-のスコープ)、[配列の列を行に展開する](design/expressions.ja.md#配列の列を行に展開する)）。
 * リンクをたどる `.`、`ARRAY(<query>)`、範囲を狭める `IN (<query>)`、選択リストを評価する時点（[リンクをたどる](design/expressions.ja.md#リンクをたどる)、[入れ子の結果](design/expressions.ja.md#入れ子の結果)、[索引の選び方](design/sql.ja.md#索引の選び方)、[評価の順](design/expressions.ja.md#評価の順)）。
 * リンクが指すテーブルの `DROP TABLE`、`DROP SCHEMA`、`TRUNCATE TABLE`、`PURGE TENANT`（[削除](design/schema-changes.ja.md#削除)、[`TRUNCATE` と `PURGE`](design/tenants.ja.md#truncate-と-purge)）。
 * 1 つのテーブルを指すリンクの列の上限（[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
@@ -727,6 +728,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 索引の照合が通る。同じ行を、索引のあるテーブルと、索引のないテーブルに入れる。機械的に作った問い合わせの結果が、一致する。
 * 索引で絞り込んだ読み取りが、範囲の外への書き込みと競合しない。
 * 自動採番が、並行の挿入で重複しない。アボートと、サーバーのやり直しの後に、番号を使い回さない。
+* 検証ハーネスの負荷が、リンクを持つテーブルを、パス、`ARRAY(<query>)`、`IN (<query>)` で読む。直列の実行との照合が通る。
 * 場面：同じ値の同時の挿入による、ユニーク制約の取り合い。索引のあるテーブルへの、並行の更新。生成列と `CHECK` 制約を持つ行の、並行の更新。複数のテナントでの、並行の自動採番。
 * 場面：親の削除と、その親を指す子の挿入の並行。1 つのテナントの中と、テナントなしのテーブルで確かめる。1 つの `DELETE` による、上司と、その上司を指す部下の削除。テナント ID を指定していない `Query` での、リンクをたどる読み取りと、子の一覧。2 つのテナントが、`AUTO_INCREMENT` の等しいキーを持つ。
 
@@ -740,7 +742,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * ノード共有 CommitLog（複数シャードの WAL 追記を 1 回のグループコミット `fsync` に束ねる層）。
 * シャード単位のトランザクション境界：テナント付き Tx / `Query` からの共有テーブル参照・書き込みの禁止、`CROSS TENANT` 書き込みの禁止（[テナントなしのデータ](design/tenants.ja.md#テナントなしのデータ)、[読み書きできる範囲](design/tenants.ja.md#読み書きできる範囲)、[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)）。
 * DDL とデータ DML のトランザクション分離、`catalog_version` と `min_catalog_version` の伝播（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。
-* `GetShardMap` RPC、`SHARD_MOVED`、`x-osmia-*` ヘッダ、シャードと CommitLog の監視指標（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[エラー](design/api.ja.md#エラー)、[監視指標](design/operations.ja.md#監視指標)）。
+* `x-osmia-catalog-version` / `x-osmia-min-catalog-version` ヘッダ、シャードと CommitLog の監視指標を実装へ追加する（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[監視指標](design/operations.ja.md#監視指標)）。
 * `CROSS TENANT` の読み取り専用 `Query` におけるシャード横断 scatter-gather 実行。
 
 **後に回すもの**
@@ -1096,10 +1098,10 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 * Meta Raft と各 Data Shard の Multi-Raft Journal、およびノード共有 CommitLog 上での複数 Raft グループ同時運用（[責務と、その境界](design/architecture.ja.md#責務とその境界)、[バックアップ・復旧・チェックポイント統一](design/architecture.ja.md#バックアップ復旧チェックポイント統一)）。
 * 耐えられる障害（[耐えられる障害](design/high-availability.ja.md#耐えられる障害)）。
 * 起動と、ノードの間の通信（[起動と通信](design/high-availability.ja.md#起動と通信)）。
-* クライアントからの接続、1 ホップシャードルーティング、透過プロキシ、リーダーの交代（[クライアントからの接続](design/high-availability.ja.md#クライアントからの接続)、[リーダーが替わるとき](design/high-availability.ja.md#リーダーが替わるとき)）。
+* クライアントからの接続、API / Router 層による透過プロキシ、リーダーの交代（[クライアントからの接続](design/high-availability.ja.md#クライアントからの接続)、[リーダーが替わるとき](design/high-availability.ja.md#リーダーが替わるとき)）。
 * 読み取りの一貫性、フォロワー／Read-only Learner による `ReadIndex` 読み取り、複数シャード横断 `Consume`（[読み取りの一貫性](design/high-availability.ja.md#読み取りの一貫性)）。
 * シャードリーダーが行うバックアップ送信と、シャードごとの状態の照合（[バックアップとアップグレード](design/high-availability.ja.md#バックアップとアップグレード)、[状態の照合](design/high-availability.ja.md#状態の照合)）。
-* 公式 SDK の `GetShardMap`・シャード追従・`min_catalog_version` 伝播（[接続・認証・機能レベル](design/sdk.ja.md#接続認証機能レベル)）。
+* 公式 SDK の `min_catalog_version` 伝播（[接続・認証・機能レベル](design/sdk.ja.md#接続認証機能レベル)）。
 * クラスタとシャードの状態（[`system.cluster`](design/system-views.ja.md#systemcluster)、[`system.shards`](design/system-views.ja.md#systemshards)）。
 
 **完了の条件**
@@ -1129,7 +1131,7 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 * 負荷を流したまま、1 台ずつアップグレードする。公式 SDK を使うトランザクションと `Query` は、すべて成功する。
 * 高可用性構成のシャード別バックアップから復元した DB が、単一ノード構成で起動する。
 * 破損で止まったノードを外し、新しいノードを足す。コミットしたデータを失わない。
-* 場面：シャード移動・分割の途中でのリーダー停止。古い `epoch` 宛て書き込みの `SHARD_MOVED` 拒否と SDK 自動追従。追いつく前のノードの停止。過半数を割る削除とノード上限超過の拒否。過半数を失った後の単一ノード構成への切り戻し。
+* 場面：シャード移動・分割の途中でのリーダー停止。古い `epoch` 宛て内部転送の拒否と入口ノードによる自動再転送。追いつく前のノードの停止。過半数を割る削除とノード上限超過の拒否。過半数を失った後の単一ノード構成への切り戻し。
 
 ## 段階 9：全体の検証
 

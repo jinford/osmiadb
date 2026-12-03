@@ -45,45 +45,43 @@ func (f MetadataField) Values() []string { return slices.Clone(fieldTable[f.i].v
 // The errors of the list, in the order of the list.
 var (
 	TxConflict            = Error{1}  // TX_CONFLICT
-	NotLeader             = Error{2}  // NOT_LEADER
-	LeaderUnavailable     = Error{3}  // LEADER_UNAVAILABLE
-	ShardMoved            = Error{4}  // SHARD_MOVED
-	IssuerKeysUnavailable = Error{5}  // ISSUER_KEYS_UNAVAILABLE
-	CommitResultUnknown   = Error{6}  // COMMIT_RESULT_UNKNOWN
-	QueryKilled           = Error{7}  // QUERY_KILLED
-	AssertionFailed       = Error{8}  // ASSERTION_FAILED
-	ReceiptInvalid        = Error{9}  // RECEIPT_INVALID
-	IdempotencyKeyReused  = Error{10} // IDEMPOTENCY_KEY_REUSED
-	CheckViolation        = Error{11} // CHECK_VIOLATION
-	NotNullViolation      = Error{12} // NOT_NULL_VIOLATION
-	ReferenceViolation    = Error{13} // REFERENCE_VIOLATION
-	DependentsExist       = Error{14} // DEPENDENTS_EXIST
-	JobInProgress         = Error{15} // JOB_IN_PROGRESS
-	InvalidState          = Error{16} // INVALID_STATE
-	UniqueViolation       = Error{17} // UNIQUE_VIOLATION
-	NamedEventExists      = Error{18} // NAMED_EVENT_EXISTS
-	ObjectAlreadyExists   = Error{19} // OBJECT_ALREADY_EXISTS
-	ObjectNotFound        = Error{20} // OBJECT_NOT_FOUND
-	SqlSyntax             = Error{21} // SQL_SYNTAX
-	TypeMismatch          = Error{22} // TYPE_MISMATCH
-	TenantMismatch        = Error{23} // TENANT_MISMATCH
-	InvalidRequest        = Error{24} // INVALID_REQUEST
-	InvalidValue          = Error{25} // INVALID_VALUE
-	ValueOutOfRange       = Error{26} // VALUE_OUT_OF_RANGE
-	DivisionByZero        = Error{27} // DIVISION_BY_ZERO
-	StreamFull            = Error{28} // STREAM_FULL
-	TenantQuotaExceeded   = Error{29} // TENANT_QUOTA_EXCEEDED
-	DiskFull              = Error{30} // DISK_FULL
-	TxTooLarge            = Error{31} // TX_TOO_LARGE
-	SnapshotExpired       = Error{32} // SNAPSHOT_EXPIRED
-	SizeLimitExceeded     = Error{33} // SIZE_LIMIT_EXCEEDED
-	ServerBusy            = Error{34} // SERVER_BUSY
-	DeadlineExceeded      = Error{35} // no reason, DEADLINE_EXCEEDED
-	Cancelled             = Error{36} // no reason, CANCELLED
-	PermissionDenied      = Error{37} // no reason, PERMISSION_DENIED
-	Unauthenticated       = Error{38} // no reason, UNAUTHENTICATED
-	Unimplemented         = Error{39} // no reason, UNIMPLEMENTED
-	Internal              = Error{40} // no reason, INTERNAL
+	LeaderUnavailable     = Error{2}  // LEADER_UNAVAILABLE
+	IssuerKeysUnavailable = Error{3}  // ISSUER_KEYS_UNAVAILABLE
+	CommitResultUnknown   = Error{4}  // COMMIT_RESULT_UNKNOWN
+	QueryKilled           = Error{5}  // QUERY_KILLED
+	AssertionFailed       = Error{6}  // ASSERTION_FAILED
+	ReceiptInvalid        = Error{7}  // RECEIPT_INVALID
+	IdempotencyKeyReused  = Error{8}  // IDEMPOTENCY_KEY_REUSED
+	CheckViolation        = Error{9}  // CHECK_VIOLATION
+	NotNullViolation      = Error{10} // NOT_NULL_VIOLATION
+	ReferenceViolation    = Error{11} // REFERENCE_VIOLATION
+	DependentsExist       = Error{12} // DEPENDENTS_EXIST
+	JobInProgress         = Error{13} // JOB_IN_PROGRESS
+	InvalidState          = Error{14} // INVALID_STATE
+	UniqueViolation       = Error{15} // UNIQUE_VIOLATION
+	NamedEventExists      = Error{16} // NAMED_EVENT_EXISTS
+	ObjectAlreadyExists   = Error{17} // OBJECT_ALREADY_EXISTS
+	ObjectNotFound        = Error{18} // OBJECT_NOT_FOUND
+	SqlSyntax             = Error{19} // SQL_SYNTAX
+	TypeMismatch          = Error{20} // TYPE_MISMATCH
+	TenantMismatch        = Error{21} // TENANT_MISMATCH
+	InvalidRequest        = Error{22} // INVALID_REQUEST
+	InvalidValue          = Error{23} // INVALID_VALUE
+	ValueOutOfRange       = Error{24} // VALUE_OUT_OF_RANGE
+	DivisionByZero        = Error{25} // DIVISION_BY_ZERO
+	StreamFull            = Error{26} // STREAM_FULL
+	TenantQuotaExceeded   = Error{27} // TENANT_QUOTA_EXCEEDED
+	DiskFull              = Error{28} // DISK_FULL
+	TxTooLarge            = Error{29} // TX_TOO_LARGE
+	SnapshotExpired       = Error{30} // SNAPSHOT_EXPIRED
+	SizeLimitExceeded     = Error{31} // SIZE_LIMIT_EXCEEDED
+	ServerBusy            = Error{32} // SERVER_BUSY
+	DeadlineExceeded      = Error{33} // no reason, DEADLINE_EXCEEDED
+	Cancelled             = Error{34} // no reason, CANCELLED
+	PermissionDenied      = Error{35} // no reason, PERMISSION_DENIED
+	Unauthenticated       = Error{36} // no reason, UNAUTHENTICATED
+	Unimplemented         = Error{37} // no reason, UNIMPLEMENTED
+	Internal              = Error{38} // no reason, INTERNAL
 )
 
 // The fields of the metadata, in the order of the list.
@@ -98,11 +96,9 @@ var (
 	MetadataTable           = MetadataField{8}  // table
 	MetadataConstraint      = MetadataField{9}  // constraint
 	MetadataColumn          = MetadataField{10} // column
-	MetadataLeaderAddress   = MetadataField{11} // leaderAddress
-	MetadataShardEpoch      = MetadataField{12} // shardEpoch
-	MetadataLimit           = MetadataField{13} // limit
-	MetadataJobId           = MetadataField{14} // jobId
-	MetadataSqlOffset       = MetadataField{15} // sqlOffset
+	MetadataLimit           = MetadataField{11} // limit
+	MetadataJobId           = MetadataField{12} // jobId
+	MetadataSqlOffset       = MetadataField{13} // sqlOffset
 )
 
 type errorEntry struct {
@@ -119,18 +115,8 @@ var errorTable = [...]errorEntry{
 		code:   10, // ABORTED
 	},
 	{
-		reason:   "NOT_LEADER",
-		code:     14, // UNAVAILABLE
-		metadata: []MetadataField{MetadataLeaderAddress},
-	},
-	{
 		reason: "LEADER_UNAVAILABLE",
 		code:   14, // UNAVAILABLE
-	},
-	{
-		reason:   "SHARD_MOVED",
-		code:     14, // UNAVAILABLE
-		metadata: []MetadataField{MetadataLeaderAddress, MetadataShardEpoch},
 	},
 	{
 		reason: "ISSUER_KEYS_UNAVAILABLE",
@@ -310,8 +296,6 @@ var fieldTable = [...]fieldEntry{
 	{name: "table"},
 	{name: "constraint"},
 	{name: "column"},
-	{name: "leaderAddress"},
-	{name: "shardEpoch"},
 	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "computed_value", "definition", "catalog", "writes", "read_record", "transactions_in_progress"}},
 	{name: "jobId"},
 	{name: "sqlOffset"},

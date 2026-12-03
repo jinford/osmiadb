@@ -338,3 +338,55 @@ func TestCheckTransactionsReportsAnUpdateWhoseSubqueryFindsOtherRows(t *testing.
 	ops[qReadWrite] = op
 	checkReports(t, ops, commits, "TX-2", "operation 6", "which no statement of the batch writes")
 }
+
+// tenantQueryRequests are requests with queries without a tenant ID of the
+// tables tn0 and tn1, which have a tenant column: the tenants ta and tb
+// have rows with the key 1 in tn0, and tn1 has the key 1 of ta and the key
+// 2 of tb. The values of a key name the rows of the tenant of their row, so
+// the join and IN match the rows of one tenant, and UNION keeps the keys of
+// two tenants apart.
+func tenantQueryRequests() []txOp {
+	step := func(sql string) Step { return Step{SQL: sql} }
+	query := func(sql string) txOp { return txOp{method: MethodQuery, steps: []Step{step(sql)}} }
+	return []txOp{
+		{method: MethodExecuteTx, steps: []Step{
+			step(createMarkerTable), step(createData("tn0", false)), step(createData("tn1", false)),
+			step("INSERT INTO tn0 (g, k, w, b, n) VALUES ('ta', 1, 'a', NULL, 1), ('tb', 1, 'b', NULL, 2)"),
+			step("INSERT INTO tn1 (g, k, w, b, n) VALUES ('ta', 1, 'x', NULL, 3), ('tb', 2, 'y', NULL, 4)"),
+			markerStep(1),
+		}},
+		query("SELECT x.g, x.k AS xk, y.n AS yn FROM tn0 AS x JOIN tn1 AS y ON y.k = x.k"),
+		query("SELECT x.g, x.k FROM tn0 AS x WHERE x.k IN (SELECT y.k FROM tn1 AS y)"),
+		query("SELECT x.k FROM tn0 AS x UNION SELECT y.k FROM tn1 AS y"),
+	}
+}
+
+// A query without a tenant ID compares the keys of two rows with their
+// tenants: the server returns the rows that the model gives, and the checks
+// report a join that matches the rows of two tenants.
+func TestTheChecksCompareTheKeysOfTwoTenants(t *testing.T) {
+	reqs := tenantQueryRequests()
+	want := make([]Outcome, len(reqs))
+	for i := range want {
+		want[i] = OK
+	}
+	ops, commits, _ := runScript(t, reqs, want)
+	i, s := Int64Value, StringValue
+	for _, tc := range []struct {
+		op   int
+		want [][]Value
+	}{
+		{1, [][]Value{rowOf(s("ta"), i(1), i(3))}},
+		{2, [][]Value{rowOf(s("ta"), i(1))}},
+		{3, [][]Value{rowOf(i(1)), rowOf(i(1)), rowOf(i(2))}},
+	} {
+		if got, want := rowSet(ops[tc.op].Response.Results[0].Rows), rowSet(tc.want); !slices.Equal(got, want) {
+			t.Errorf("operation %d returned %v, want %v", tc.op, got, want)
+		}
+	}
+	if vs, err := CheckTransactions(ops, commits); err != nil || len(vs) > 0 {
+		t.Fatalf("CheckTransactions = %v, %v; want no violation", vs, err)
+	}
+	ops = withRows(ops, 1, 0, rowOf(s("ta"), i(1), i(3)), rowOf(s("tb"), i(1), i(3)))
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 1 see no committed state")
+}

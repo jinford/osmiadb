@@ -8,12 +8,6 @@ import "google/type/date.proto";
 
 // The headers of the requests and the responses, in the gRPC metadata or in
 // HTTP:
-//   x-osmia-shard-epoch          request   The epoch of the ShardMap that the
-//                                          client uses. When it differs from
-//                                          the latest epoch, and the node no
-//                                          longer holds the shard of the
-//                                          tenant, the request fails with
-//                                          SHARD_MOVED.
 //   x-osmia-catalog-version      response  The catalog_version that a DDL
 //                                          transaction made final.
 //   x-osmia-min-catalog-version  request   The Data Shard runs the request
@@ -43,8 +37,6 @@ service DatabaseService {
   // The version of the server, and the level of the features that clients can use.
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
 
-  // The latest ShardMap: its epoch, the virtual buckets of each shard, the pinned tenants, and the addresses of the leader and the replicas of each shard.
-  rpc GetShardMap(GetShardMapRequest) returns (GetShardMapResponse);
 }
 
 message GetServerInfoRequest {}
@@ -52,27 +44,6 @@ message GetServerInfoRequest {}
 message GetServerInfoResponse {
   string version = 1;            // For example, "26.2".
   uint32 feature_level = 2;      // The level of the finalized features. In compatibility mode, it stays at the old level.
-}
-
-message GetShardMapRequest {}
-
-message GetShardMapResponse {
-  uint64 epoch = 1;                          // The epoch of the ShardMap.
-  repeated ShardLocation shards = 2;         // The Data Shards.
-  repeated PinnedTenant pinned_tenants = 3;  // The tenants that have a dedicated shard.
-}
-
-message ShardLocation {
-  uint64 shard_id = 1;
-  uint32 bucket_start = 2;                   // The shard holds the virtual buckets [bucket_start, bucket_end).
-  uint32 bucket_end = 3;                     // Equal to bucket_start when the shard holds no virtual bucket.
-  string leader_address = 4;                 // The address of the leader for clients.
-  repeated string replica_addresses = 5;     // The addresses of the replicas for clients.
-}
-
-message PinnedTenant {
-  string tenant = 1;
-  uint64 shard_id = 2;                       // The dedicated shard of the tenant.
 }
 
 message Value {

@@ -17,6 +17,7 @@ import (
 // TIMESTAMP the offset of the time zone of t. Format panics for a value of
 // another kind.
 func Format(v types.Value, t types.Type) string {
+	t = t.ValueType()
 	// The other kinds have no text form.
 	//exhaustive:ignore
 	switch v.Kind() {

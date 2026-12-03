@@ -4,13 +4,15 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // Env is what the expressions of one run of a query read besides the row:
 // the values of the parameters, the transaction time, the source of the
 // UUIDs, the account in which they count their work, the rows of the query
-// levels that enclose the query, and what runs its subqueries. The executor
+// levels that enclose the query, what runs its subqueries, and the rows that
+// the transaction added. The executor
 // builds one Env for each run of a statement, and passes it to every
 // evaluation of the run, with the row of each. A run of a subquery has its
 // own Env, which differs in Outer and Queries alone.
@@ -38,6 +40,17 @@ type Env struct {
 	Outer *Frame
 	// Queries runs the subqueries of the statement.
 	Queries QueryRunner
+	// Inserts gives the rows that the transaction added, which
+	// last_insert_value() reads.
+	Inserts Inserts
+}
+
+// Inserts gives the rows that a transaction added to the tables.
+type Inserts interface {
+	// LastInserted returns the last row that the transaction added to the
+	// table id, with the definition of the table that the row has, and
+	// false when it added no row to the table.
+	LastInserted(id catalog.ObjectID) (*catalog.Table, []types.Value, bool)
 }
 
 // Frame is the row of a query level, as the queries inside the level read
@@ -70,6 +83,15 @@ type QueryRunner interface {
 	// ends. When build fails, Keep keeps nothing, the statement holds none
 	// of the rows that build held, and the next call calls build again.
 	Keep(q *Subquery, build func(hold func(size int) error) (any, error)) (any, error)
+	// Follow returns the row that the value v of a REF names in the target
+	// of the path p: a value for each column of the target. found is false
+	// when the target has no such row. v has the tenant ID of the row that
+	// it names when the statement reads the target of every tenant, and the
+	// read takes the row of that tenant. The read of the row is a read of
+	// the transaction. Follow keeps the last row of each path, and a call
+	// with the same value returns it without a read, until the statement
+	// writes.
+	Follow(p *Path, v types.Value) (row []types.Value, found bool, err error)
 }
 
 // IDs gives new UUIDs. Its methods are safe for concurrent use.

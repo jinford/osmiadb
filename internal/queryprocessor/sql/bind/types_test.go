@@ -279,20 +279,33 @@ func TestParseTypeRefusesATextThatIsNotAType(t *testing.T) {
 	}
 }
 
-// The server does not build the type REF and ARRAY(<query>). A statement
-// that writes one of them fails with UNIMPLEMENTED, also with REF inside
-// Nullable and in CAST.
-func TestARefAndAnArrayOfAQueryFailWithUnimplemented(t *testing.T) {
+// ARRAY(<query>) of one column is an Array of the type of the column, and
+// of more columns an Array of Structs whose fields are the columns, by
+// their names. A column that an Array cannot hold, a column without a name,
+// and two columns of one name fail.
+func TestTheTypeOfAnArrayOfAQuery(t *testing.T) {
 	var n int
 	cat := oneTable{t: items(t), reads: &n}
-	for _, sql := range []string{
-		"CREATE TABLE u (id INT64, c REF(t), PRIMARY KEY (id))",
-		"CREATE TABLE u (id INT64, c Nullable(REF(u)), PRIMARY KEY (id))",
-		"SELECT CAST(id AS REF(t)) AS r FROM t",
-		"SELECT ARRAY(SELECT id FROM t) AS ids",
+	for _, c := range []struct {
+		sql  string
+		want string
+	}{
+		{"SELECT ARRAY(SELECT id FROM t) AS ids", "Array(INT64)"},
+		{"SELECT ARRAY(SELECT id, name AS n FROM t) AS rows", "Array(Struct(id INT64, n STRING))"},
+		{"SELECT ARRAY(SELECT ARRAY(SELECT name FROM t) AS names FROM t) AS a", "TYPE_MISMATCH"},
+		{"SELECT ARRAY(SELECT CAST(NULL AS Nullable(INT64)) FROM t) AS a", "TYPE_MISMATCH"},
+		{"SELECT ARRAY(SELECT id, id + 1 FROM t) AS a", "INVALID_REQUEST"},
+		{"SELECT ARRAY(SELECT id, name AS id FROM t) AS a", "INVALID_REQUEST"},
 	} {
-		if _, err := bindIn(t, sql, cat, cat); reasonOf(err) != reasons.Unimplemented {
-			t.Errorf("%s: %v, want UNIMPLEMENTED", sql, err)
+		st, err := bindIn(t, c.sql, cat, cat)
+		got := ""
+		if err != nil {
+			got = reasonOf(err).Reason()
+		} else {
+			got = st.(*Select).Columns[0].Type.String()
+		}
+		if got != c.want {
+			t.Errorf("%s: %s, want %s", c.sql, got, c.want)
 		}
 	}
 }

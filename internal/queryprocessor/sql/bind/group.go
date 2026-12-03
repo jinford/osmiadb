@@ -97,11 +97,29 @@ func (g *grouping) key(e syntax.Expr) *Expr {
 		return nil
 	}
 	for i, k := range g.keys {
-		if g.query.Keys[i].Slot < 0 && sameSyntax(reflect.ValueOf(k), reflect.ValueOf(e)) {
-			return column(i, 0, "", g.query.Keys[i].typ)
+		if key := g.query.Keys[i]; key.Slot < 0 && sameSyntax(reflect.ValueOf(k), reflect.ValueOf(e)) {
+			x := column(i, 0, "", key.typ, key.keyOf)
+			x.from = key.from
+			return x
 		}
 	}
 	return nil
+}
+
+// prefix returns the expression that reads the key of GROUP BY that the
+// first names of ref write, as key does, and the names after it: the
+// fields of the key, or the columns that a path from the key reads. It
+// returns nil when g is nil, or no key is such names.
+func (g *grouping) prefix(ref *syntax.ColumnRef) (*Expr, []*syntax.Ident) {
+	if g == nil {
+		return nil, nil
+	}
+	for n := len(ref.Parts) - 1; n >= 1; n-- {
+		if x := g.key(&syntax.ColumnRef{Parts: ref.Parts[:n]}); x != nil {
+			return x, ref.Parts[n:]
+		}
+	}
+	return nil, nil
 }
 
 // column returns the expression that reads the column c of the row of FROM
@@ -113,10 +131,12 @@ func (g *grouping) column(c columnRef, level, at int) (*Expr, error) {
 	col := c.rel.columns[c.pos]
 	for i, k := range g.query.Keys {
 		if k.Slot == c.rel.offset+c.pos {
+			x := column(i, 0, col.Name, k.typ, k.keyOf)
 			if level > 0 {
-				return outerColumn(level, i, col.Name, k.typ), nil
+				x = outerColumn(level, i, col.Name, k.typ, k.keyOf)
 			}
-			return column(i, 0, col.Name, k.typ), nil
+			x.from = k.from
+			return x, nil
 		}
 	}
 	//msgcheck:allow the names are names in the text of the statement, which the rule allows, and the offset is a number
@@ -165,8 +185,9 @@ func callsAggregate(e syntax.Expr) bool {
 
 // sameSyntax reports whether a and b are the same part of the syntax of a
 // statement at two places: the same nodes, with the same operators, names,
-// and literals, at any offsets. A name in quotes is the name without them,
-// and the name of a function does not depend on case.
+// and literals, at any offsets and levels of nesting. A name in quotes is
+// the name without them, and the name of a function does not depend on
+// case.
 func sameSyntax(a, b reflect.Value) bool {
 	if a.Kind() != b.Kind() {
 		return false
@@ -193,8 +214,8 @@ func sameSyntax(a, b reflect.Value) bool {
 		return sameSyntax(a.Elem(), b.Elem())
 	case reflect.Struct:
 		for i := range a.NumField() {
-			// At is the offset of a node.
-			if a.Type().Field(i).Name != "At" && !sameSyntax(a.Field(i), b.Field(i)) {
+			// At is the offset of a node, and Depth its level of nesting.
+			if name := a.Type().Field(i).Name; name != "At" && name != "Depth" && !sameSyntax(a.Field(i), b.Field(i)) {
 				return false
 			}
 		}

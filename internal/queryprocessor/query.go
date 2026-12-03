@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
@@ -235,8 +236,34 @@ func (q *queryRead) NewObjectID() (catalog.ObjectID, error) {
 	return 0, q.wrote()
 }
 
+// TakeNumber gives no number, because a query writes no row.
+func (q *queryRead) TakeNumber(commitrequest.Mark, uint64) (uint64, error) {
+	q.wroteOnce()
+	return 0, q.wrote()
+}
+
+// RaiseCounter raises no counter, because a query writes no row.
+func (q *queryRead) RaiseCounter(commitrequest.Mark, uint64, uint64) error {
+	q.wroteOnce()
+	return q.wrote()
+}
+
+// Inserted records nothing, because a query adds no row.
+func (q *queryRead) Inserted(*catalog.Table, []types.Value) { q.wroteOnce() }
+
+// LastInserted returns no row, because a query adds none.
+func (q *queryRead) LastInserted(catalog.ObjectID) (*catalog.Table, []types.Value, bool) {
+	return nil, nil, false
+}
+
 // Require adds no condition, because a query does not commit.
 func (q *queryRead) Require(txn.Precondition) { q.wroteOnce() }
+
+// Truncated records nothing, because a query truncates no table.
+func (q *queryRead) Truncated(catalog.ObjectID, tenant.ID) { q.wroteOnce() }
+
+// HasTruncated reports false, because a query truncates no table.
+func (q *queryRead) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }
 
 // Tenant returns the tenant ID of the request of the query.
 func (q *queryRead) Tenant() tenant.ID { return q.acct.Request().Tenant() }

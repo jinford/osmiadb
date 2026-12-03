@@ -13,18 +13,19 @@ import (
 	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
-// CreateTable writes the definition of the new table t, and its name name in
-// the namespace ns.
-func CreateTable(tx Txn, ns catalog.ObjectID, name string, t *catalog.Table) error {
+// CreateTable writes the definition of the new table t, its name name in
+// the namespace ns, and the definition of each table that a link of t points
+// to, with the links of t. full is the name of t with its namespace.
+func CreateTable(tx Txn, ns catalog.ObjectID, name, full string, t *catalog.Table) error {
 	target, err := catalog.EncodeNameTarget(t.Object())
 	if err != nil {
 		return err
 	}
-	if err := putDefinition(tx, t, name); err != nil {
+	if err := putDefinition(tx, t, full); err != nil {
 		return err
 	}
 	tx.Put(catalog.NameKey(ns, name), target)
-	return nil
+	return linkTargets(tx, t, full)
 }
 
 // putDefinition writes d, the definition of the object name, which a
@@ -108,11 +109,17 @@ func CreateIndex(tx Txn, acct *account.Statement, t Table, id catalog.IndexID) e
 
 // DropTable removes the name name of the table id in the namespace ns, its
 // definition, and every key of the table: its rows, and the entries and the
-// counters that begin with the ID of the table.
-func DropTable(tx Txn, ns catalog.ObjectID, name string, id catalog.ObjectID) {
-	tx.Delete(catalog.NameKey(ns, name))
-	tx.Delete(catalog.DescriptorKey(id))
-	deleteSpans(tx, TableSpans(id))
+// counters that begin with the ID of the table. full is the name of the
+// table with its namespace. It reads the definition of the table, and fails
+// with DEPENDENTS_EXIST when a link of another table points to it. It
+// writes the definition of each table that a link of the table points to,
+// without those links.
+func DropTable(tx Txn, ns catalog.ObjectID, name, full string, id catalog.ObjectID) error {
+	def, err := tableDef(tx, id)
+	if err != nil {
+		return err
+	}
+	return dropTables(tx, []droppedTable{{ns: ns, name: name, full: full, def: def}}, "DROP TABLE")
 }
 
 // TruncateTable removes the rows of t that the statement writes, with the
@@ -122,7 +129,10 @@ func DropTable(tx Txn, ns catalog.ObjectID, name string, id catalog.ObjectID) {
 // AUTO_INCREMENT columns stay.
 func TruncateTable(tx Txn, t Table) error {
 	if _, ok := t.Tenant.Get(); ok && t.Def.HasTenant() {
-		return TruncateTenant(tx, t.Def, t.Tenant)
+		return TruncateTenant(tx, t, t.Tenant)
+	}
+	if err := checkTruncate(tx, t.Def, t.Name, tenant.ID{}); err != nil {
+		return err
 	}
 	deleteSpans(tx, rowSpans(t.Def.ID))
 	return nil
@@ -131,8 +141,16 @@ func TruncateTable(tx Txn, t Table) error {
 // TruncateTenant removes the rows of the tenant id of the table t, which has
 // a tenant column, with the index entries and the unique entries of the
 // rows. The counters of the AUTO_INCREMENT columns stay.
-func TruncateTenant(tx Txn, t *catalog.Table, id tenant.ID) error {
-	spans, err := tenantSpans(t, id)
+//
+// TruncateTable and TruncateTenant fail with DEPENDENTS_EXIST when a link of
+// another table points to the table, unless the transaction truncated the
+// rows of that table that the link can hold before, and wrote no row of it
+// since.
+func TruncateTenant(tx Txn, t Table, id tenant.ID) error {
+	if err := checkTruncate(tx, t.Def, t.Name, id); err != nil {
+		return err
+	}
+	spans, err := tenantSpans(t.Def, id)
 	if err != nil {
 		return err
 	}

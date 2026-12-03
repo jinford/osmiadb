@@ -159,6 +159,8 @@ type testAdjudicator struct {
 	*adjudicator.Adjudicator
 	// alone is true while a run alone lasts.
 	alone atomic.Bool
+	// aloneNumbers counts the numbers that runs alone took.
+	aloneNumbers atomic.Int64
 }
 
 func (a *testAdjudicator) Alone(ctx context.Context) (Alone, error) {
@@ -174,6 +176,13 @@ func (a *testAdjudicator) Alone(ctx context.Context) (Alone, error) {
 type testAlone struct {
 	*adjudicator.Alone
 	a *testAdjudicator
+}
+
+// TakeNumber counts the numbers that statements of runs alone take through
+// the run.
+func (r *testAlone) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
+	r.a.aloneNumbers.Add(1)
+	return r.Alone.TakeNumber(ctx, m, limit, read)
 }
 
 func (r *testAlone) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {
@@ -481,7 +490,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"too many values of parameters", []Step{step("SELECT * FROM t", i64(1))}, reasons.InvalidRequest},
 		{"a statement of operational control", []Step{step("PAUSE JOB j")}, reasons.InvalidRequest},
 		{"BEGIN", []Step{step("BEGIN")}, reasons.InvalidRequest},
-		{"INSERT with ON CONFLICT", []Step{step("INSERT INTO t VALUES (2, 'b', NULL) ON CONFLICT DO NOTHING")}, reasons.Unimplemented},
+		{"an upsert that changes its row twice", []Step{step("INSERT INTO t VALUES (2, 'b', NULL), (2, 'c', NULL) ON CONFLICT (id) DO UPDATE SET name = excluded.name")}, reasons.InvalidRequest},
 		{"UPDATE IN BACKGROUND", []Step{step("UPDATE t SET name = 'b' IN BACKGROUND")}, reasons.Unimplemented},
 		{"a RETURNING that fails", []Step{step("DELETE FROM t RETURNING 1 / (id - 1)")}, reasons.DivisionByZero},
 		{"a read of a table that the batch dropped", []Step{step("DROP TABLE t"), step("SELECT * FROM t")}, reasons.ObjectNotFound},

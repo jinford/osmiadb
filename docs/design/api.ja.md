@@ -18,7 +18,7 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
    Consumer の購読は同一 gRPC サービス上の双方向ストリーム `Consume` で提供する。HTTP/2 の多重化により 1 本の TCP 接続で複数の Consumer を並列に処理でき、クライアントが送るクレジットで配信量を制御する。公式 SDK は処理中の自動リース延長（`EXTEND`）と Graceful Shutdown を標準提供する。
 4. **読み取り専用 RPC、HTTP/JSON の対応範囲、認証：**
    * `Query` RPC は、読み取り専用である。どの文をどの RPC で送れるかは、[文の送り方](sql.ja.md#文の送り方)にある。
-   * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`、`GetShardMap`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
+   * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
    * 認証トークンは gRPC メタデータまたは HTTP ヘッダの `Authorization: Bearer <token>` で渡す（[認証の方式](security.ja.md#認証の方式)）。
    * リクエストには、`traceparent` ヘッダ（W3C Trace Context）を付けられる（[エラーとログの突き合わせ](errors-and-logs.ja.md#エラーとログの突き合わせ)）。
 
@@ -36,12 +36,6 @@ import "google/type/date.proto";
 
 // The headers of the requests and the responses, in the gRPC metadata or in
 // HTTP:
-//   x-osmia-shard-epoch          request   The epoch of the ShardMap that the
-//                                          client uses. When it differs from
-//                                          the latest epoch, and the node no
-//                                          longer holds the shard of the
-//                                          tenant, the request fails with
-//                                          SHARD_MOVED.
 //   x-osmia-catalog-version      response  The catalog_version that a DDL
 //                                          transaction made final.
 //   x-osmia-min-catalog-version  request   The Data Shard runs the request
@@ -71,8 +65,6 @@ service DatabaseService {
   // The version of the server, and the level of the features that clients can use.
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
 
-  // The latest ShardMap: its epoch, the virtual buckets of each shard, the pinned tenants, and the addresses of the leader and the replicas of each shard.
-  rpc GetShardMap(GetShardMapRequest) returns (GetShardMapResponse);
 }
 
 message GetServerInfoRequest {}
@@ -80,27 +72,6 @@ message GetServerInfoRequest {}
 message GetServerInfoResponse {
   string version = 1;            // For example, "26.2".
   uint32 feature_level = 2;      // The level of the finalized features. In compatibility mode, it stays at the old level.
-}
-
-message GetShardMapRequest {}
-
-message GetShardMapResponse {
-  uint64 epoch = 1;                          // The epoch of the ShardMap.
-  repeated ShardLocation shards = 2;         // The Data Shards.
-  repeated PinnedTenant pinned_tenants = 3;  // The tenants that have a dedicated shard.
-}
-
-message ShardLocation {
-  uint64 shard_id = 1;
-  uint32 bucket_start = 2;                   // The shard holds the virtual buckets [bucket_start, bucket_end).
-  uint32 bucket_end = 3;                     // Equal to bucket_start when the shard holds no virtual bucket.
-  string leader_address = 4;                 // The address of the leader for clients.
-  repeated string replica_addresses = 5;     // The addresses of the replicas for clients.
-}
-
-message PinnedTenant {
-  string tenant = 1;
-  uint64 shard_id = 2;                       // The dedicated shard of the tenant.
 }
 
 message Value {
@@ -485,9 +456,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し |
 | --- | --- | --- | --- |
 | `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |
-| `NOT_LEADER` | `UNAVAILABLE` | A follower got the request. The `metadata` has the address of the leader | Retries automatically |
 | `LEADER_UNAVAILABLE` | `UNAVAILABLE` | The server is starting or stopping, or there is no leader | Retries automatically |
-| `SHARD_MOVED` | `UNAVAILABLE` | The shard of the tenant moved or split, and this node no longer holds it | Gets the latest `ShardMap` with `GetShardMap`, and retries automatically |
 | `ISSUER_KEYS_UNAVAILABLE` | `UNAVAILABLE` | A JWT came from an issuer whose public keys (JWKS) the server has never fetched. A new token does not help | Retries automatically |
 | `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | It is not known whether the transaction was committed | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
 | `QUERY_KILLED` | `CANCELLED` | `KILL QUERY` stopped the query | Does not retry |
@@ -531,7 +500,6 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 表の行の詳しい規則は、次の節にある。
 
 * `TX_CONFLICT`：[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)
-* `SHARD_MOVED`：[クライアントからの接続](high-availability.ja.md#クライアントからの接続)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)
 * `QUERY_KILLED`：[`KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)
 * `ASSERTION_FAILED`：[`assert`](sql.ja.md#assert)
 * `RECEIPT_INVALID`：[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)
@@ -566,8 +534,6 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
-| `leaderAddress` | The address of the leader for clients | `NOT_LEADER`, `SHARD_MOVED` |
-| `shardEpoch` | The latest epoch of the `ShardMap` | `SHARD_MOVED` |
 | `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `computed_value`, `definition`, `catalog`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
