@@ -22,13 +22,6 @@ const defaultPrimaryKeyName = "_pkey"
 // name that the statement gives does not begin with it.
 const reservedPrefix = "_"
 
-// columnKinds holds the kind of each type that a column can have.
-var columnKinds = map[syntax.TypeKind]types.Kind{
-	syntax.TypeInt64:  types.Int64,
-	syntax.TypeString: types.String,
-	syntax.TypeBool:   types.Bool,
-}
-
 // bindCreateTable binds CREATE TABLE [IF NOT EXISTS] <table> (<column>
 // <type>, ..., [CONSTRAINT <name>] PRIMARY KEY (<column>, ...)) [TENANT BY
 // <column>]. It reads the names of the namespace and of the table through
@@ -92,18 +85,18 @@ func (b *binder) bindDropTable(s *syntax.DropTable) (Statement, error) {
 // OBJECT_ALREADY_EXISTS, as the name of an object that exists does.
 func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error) {
 	short := s.Name.Name.Name
-	if err := checkName("table", short); err != nil {
+	if err := types.CheckName("table", short); err != nil {
 		return nil, err
 	}
 	t := catalog.NewTable(0)
 	for _, c := range s.Columns {
-		if err := checkName("column", c.Name.Name); err != nil {
+		if err := types.CheckName("column", c.Name.Name); err != nil {
 			return nil, err
 		}
 		if c.Default != nil || c.AutoIncrement || c.Generated != nil {
 			return nil, notBuilt("this server does not run DEFAULT, AUTO_INCREMENT, or AS (...) STORED")
 		}
-		typ, err := columnType(c.Type)
+		typ, err := bindType(c.Type)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +130,7 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 	pkName := defaultPrimaryKeyName
 	if pk.Name != nil {
 		pkName = pk.Name.Name
-		if err := checkName("constraint", pkName); err != nil {
+		if err := types.CheckName("constraint", pkName); err != nil {
 			return nil, err
 		}
 		if strings.HasPrefix(pkName, reservedPrefix) {
@@ -153,9 +146,12 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 		}
 		col := t.Columns[pos]
 		switch {
-		case col.Type.Nullable:
+		case col.Type.Nullable():
 			//msgcheck:allow the names of a column and a table are allowed in an error
 			return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the primary key of the table %s has the column %s, which allows NULL; a column of a primary key does not allow NULL", full, col.Name))
+		case !col.Type.Kind().Ordered():
+			//msgcheck:allow the message holds the names of a column, a table, and a type, which the rule allows
+			return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the primary key of the table %s has the column %s of the type %s; a column of a primary key does not have the type JSON, Array, Struct, or Map", full, col.Name, col.Type))
 		case slices.Contains(ids[:i], col.ID):
 			//msgcheck:allow the names of a column and a table are allowed in an error
 			return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the primary key of the table %s has the column %s twice", full, col.Name))
@@ -184,10 +180,10 @@ func setTenantColumn(t *catalog.Table, name, short, full string) error {
 	}
 	col := t.Columns[pos]
 	switch {
-	case !tenant.ColumnKind(col.Type.Kind):
+	case !tenant.ColumnKind(col.Type.Kind()):
 		//msgcheck:allow the message holds the names of a column, a table, and a type, which the rule allows
 		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %s of TENANT BY of the table %s has the type %s; the column of TENANT BY has the type STRING or INT64", col.Name, full, col.Type))
-	case col.Type.Nullable:
+	case col.Type.Nullable():
 		//msgcheck:allow the names of a column and a table are allowed in an error
 		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %s of TENANT BY of the table %s allows NULL; the column of TENANT BY does not allow NULL", col.Name, full))
 	}
@@ -195,15 +191,3 @@ func setTenantColumn(t *catalog.Table, name, short, full string) error {
 	return nil
 }
 
-// columnType returns the type of a column that the statement writes as typ.
-func columnType(typ *syntax.Type) (types.Type, error) {
-	nullable := typ.Kind == syntax.TypeNullable
-	if nullable {
-		typ = typ.Elem
-	}
-	kind, ok := columnKinds[typ.Kind]
-	if !ok {
-		return types.Type{}, notBuilt("this server builds only the types INT64, STRING, BOOL, and Nullable of them")
-	}
-	return types.Type{Kind: kind, Nullable: nullable}, nil
-}

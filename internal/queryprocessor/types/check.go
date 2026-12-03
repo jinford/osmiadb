@@ -1,0 +1,225 @@
+package types
+
+import (
+	"errors"
+	"fmt"
+	"unicode/utf8"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/jsonvalue"
+)
+
+// Equal reports whether a and b are the same value: both NULL, or values of
+// the same kind that the operator = finds equal. The elements, the fields,
+// and the entries of composite values are equal in their order, and their
+// NULLs are equal, as GROUP BY and DISTINCT take them. Two JSON values are
+// equal when their content is, so 1 and 1.0 are equal.
+func Equal(a, b Value) bool {
+	if a.kind != b.kind {
+		return false
+	}
+	switch a.kind {
+	case JSON:
+		return jsonvalue.Equal(a.s, b.s)
+	case Array, Struct, Map:
+		if len(a.elems) != len(b.elems) {
+			return false
+		}
+		for i := range a.elems {
+			if !Equal(a.elems[i], b.elems[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	// Each scalar value has one representation: a DECIMAL has no zeros at
+	// the end of its coefficient, and a FLOAT64 is not -0.0.
+	return a.scale == b.scale && a.i == b.i && a.j == b.j && a.s == b.s
+}
+
+// TypeOf returns the type that the value v of a parameter gives. The value
+// gives no type for NULL, the elements of an empty Array, and the keys and
+// the values of an empty Map: TypeOf has the zero Kind there. A Struct
+// value has no names of its fields, so the fields of its type have no
+// names. A DECIMAL value gives DECIMAL(38, s), with the scale s of the
+// value, and a TIMESTAMP value TIMESTAMP without a time zone. The type of an
+// Array is the type of its elements together: a part that one element does
+// not give, another can.
+//
+// TypeOf fails with TYPE_MISMATCH when two elements of an Array, two keys or
+// two values of a Map, have different types.
+func TypeOf(v Value) (Type, error) {
+	switch v.kind {
+	case 0:
+		return Type{}, nil
+	case Decimal:
+		return Type{kind: Decimal, precision: decimal.MaxDigits, scale: v.scale}, nil
+	case Array:
+		elem, err := joinAll(v.elems, 0, 1, "the elements of the Array")
+		if err != nil {
+			return Type{}, err
+		}
+		return Type{kind: Array, elem: &elem}, nil
+	case Map:
+		key, err := joinAll(v.elems, 0, 2, "the keys of the Map")
+		if err != nil {
+			return Type{}, err
+		}
+		value, err := joinAll(v.elems, 1, 2, "the values of the Map")
+		if err != nil {
+			return Type{}, err
+		}
+		return Type{kind: Map, key: &key, elem: &value}, nil
+	case Struct:
+		fields := make([]Field, len(v.elems))
+		for i, f := range v.elems {
+			t, err := TypeOf(f)
+			if err != nil {
+				return Type{}, err
+			}
+			fields[i] = Field{Type: t}
+		}
+		return Type{kind: Struct, fields: fields}, nil
+	}
+	return Type{kind: v.kind}, nil
+}
+
+// joinAll returns the type of the values values[first], values[first+step],
+// and so on together. what names them in the error.
+func joinAll(values []Value, first, step int, what string) (Type, error) {
+	var t Type
+	for i := first; i < len(values); i += step {
+		u, err := TypeOf(values[i])
+		if err != nil {
+			return Type{}, err
+		}
+		var ok bool
+		if t, ok = join(t, u); !ok {
+			//msgcheck:allow what is a constant of the callers, and the types have only the names of kinds
+			return Type{}, dberr.New(reasons.TypeMismatch, fmt.Sprintf("%s have different types, such as %s and %s; they have one type", what, t, u))
+		}
+	}
+	return t, nil
+}
+
+// join returns the type of the values of the types a and b together, from
+// TypeOf. ok is false when a value of a and a value of b cannot have one
+// type.
+func join(a, b Type) (Type, bool) {
+	switch {
+	case a.kind == 0:
+		return b, true
+	case b.kind == 0:
+		return a, true
+	case a.kind != b.kind:
+		return Type{}, false
+	}
+	switch a.kind {
+	case Decimal:
+		a.scale = max(a.scale, b.scale)
+	case Array:
+		elem, ok := join(*a.elem, *b.elem)
+		if !ok {
+			return Type{}, false
+		}
+		a.elem = &elem
+	case Map:
+		key, ok := join(*a.key, *b.key)
+		if !ok {
+			return Type{}, false
+		}
+		value, ok := join(*a.elem, *b.elem)
+		if !ok {
+			return Type{}, false
+		}
+		a.key, a.elem = &key, &value
+	case Struct:
+		if len(a.fields) != len(b.fields) {
+			return Type{}, false
+		}
+		fields := make([]Field, len(a.fields))
+		for i := range fields {
+			t, ok := join(a.fields[i].Type, b.fields[i].Type)
+			if !ok {
+				return Type{}, false
+			}
+			fields[i] = Field{Type: t}
+		}
+		a.fields = fields
+	}
+	return a, true
+}
+
+// Check checks that v is a value of the type t. It fails with INVALID_VALUE
+// when v is NULL and t does not allow NULL, or a part of v is NULL where t
+// has no NULL: an element of an Array, a key or a value of a Map, a field of
+// a Struct that does not allow NULL. It fails with VALUE_OUT_OF_RANGE when a
+// DECIMAL does not fit the precision and the scale of its type. A caller
+// that has another error for a NULL in place of v checks it first, such as
+// NOT_NULL_VIOLATION for a column.
+//
+// The type of a value is the job of bind: Check fails with an error without
+// a reason, a defect, when a part of v has another kind than t, a Struct
+// has another number of fields, or a STRING is not valid UTF-8.
+func (t Type) Check(v Value) error {
+	if v.IsNull() {
+		if t.nullable {
+			return nil
+		}
+		return dberr.New(reasons.InvalidValue, "the value is NULL, and its type does not allow NULL")
+	}
+	if v.kind != t.kind {
+		return fmt.Errorf("the value is of the kind %s, and its type is %s", v.kind, t)
+	}
+	switch t.kind {
+	case Decimal:
+		if !v.AsDecimal().FitsIn(int(t.precision), int(t.scale)) {
+			return dberr.New(reasons.ValueOutOfRange, fmt.Sprintf("the value does not fit %s: it has more than %d digits after the point, or more than %d digits before it", t, t.scale, t.precision-t.scale))
+		}
+	case String:
+		if !utf8.ValidString(v.s) {
+			return errors.New("the STRING value is not valid UTF-8")
+		}
+	case Array:
+		for i, e := range v.elems {
+			if e.IsNull() {
+				return dberr.New(reasons.InvalidValue, fmt.Sprintf("the element %d of the Array is NULL; an Array has no NULL element", i+1))
+			}
+			if err := t.elem.Check(e); err != nil {
+				return within(err, fmt.Sprintf("the element %d of the Array", i+1))
+			}
+		}
+	case Map:
+		for i := 0; i < len(v.elems); i += 2 {
+			if err := t.key.Check(v.elems[i]); err != nil {
+				return within(err, fmt.Sprintf("the key of the entry %d of the Map", i/2+1))
+			}
+			if err := t.elem.Check(v.elems[i+1]); err != nil {
+				return within(err, fmt.Sprintf("the value of the entry %d of the Map", i/2+1))
+			}
+		}
+	case Struct:
+		if len(v.elems) != len(t.fields) {
+			return fmt.Errorf("the Struct value has %d fields, and its type has %d", len(v.elems), len(t.fields))
+		}
+		for i, f := range t.fields {
+			if err := f.Type.Check(v.elems[i]); err != nil {
+				return within(err, "the field "+f.Name+" of the Struct")
+			}
+		}
+	}
+	return nil
+}
+
+// within returns err, an error of a part of a value, with place, which
+// names the part, in front of its message.
+func within(err error, place string) error {
+	var e *dberr.Error
+	if errors.As(err, &e) {
+		//msgcheck:allow place names a part of a value by its position or by the name of a field, and the message of e follows the rule
+		return dberr.New(e.Reason(), place+": "+e.Error())
+	}
+	return fmt.Errorf("%s: %w", place, err)
+}

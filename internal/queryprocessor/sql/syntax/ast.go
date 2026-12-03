@@ -362,6 +362,8 @@ const (
 	TypeJSON
 	TypeArray
 	TypeNullable
+	TypeStruct
+	TypeMap
 )
 
 // typeNames are the names of the types, in upper case. The name of a type
@@ -381,9 +383,13 @@ var typeNames = map[string]TypeKind{
 	"JSON":      TypeJSON,
 	"ARRAY":     TypeArray,
 	"NULLABLE":  TypeNullable,
+	"STRUCT":    TypeStruct,
+	"MAP":       TypeMap,
 }
 
-// Type is a type that a statement writes.
+// Type is a type that a statement writes. The parser checks the grammar of
+// the names and the arguments of the types, and not which type can hold
+// which: bind checks the rules of the types.
 type Type struct {
 	At   int
 	Kind TypeKind
@@ -393,8 +399,18 @@ type Type struct {
 	// TimeZone is the string literal of TIMESTAMP('<tz>'), and nil when the
 	// type has no argument.
 	TimeZone *Literal
-	// Elem is the type in Array(T) and Nullable(T).
-	Elem *Type
+	// Elem is the type in Array(T) and Nullable(T), and the type of the
+	// values V in Map(K, V). Key is the type of the keys K.
+	Elem, Key *Type
+	// Fields are the fields of Struct(<name> T, ...), in their order. A
+	// Struct has at least one.
+	Fields []*TypeField
+}
+
+// TypeField is a field of a Struct type: its name and its type.
+type TypeField struct {
+	Name *Ident
+	Type *Type
 }
 
 // Pos returns the offset of the name of the type.

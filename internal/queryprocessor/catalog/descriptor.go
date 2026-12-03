@@ -7,6 +7,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
 )
 
 // Descriptor is the definition of one object: a *Namespace or a *Table.
@@ -87,7 +88,14 @@ type Table struct {
 type Column struct {
 	ID   ColumnID
 	Name string
+	// Type is the type of the column. Each field of a Struct in it has an
+	// ID from 1 to MaxFieldID, and no two have the same ID.
 	Type types.Type
+	// MaxFieldID is the highest ID that the column gave to a field of a
+	// Struct in its type. It only grows, so that an ID that the column gave
+	// once goes to no other field. 0 is the value before the column gives
+	// the first ID.
+	MaxFieldID types.FieldID
 }
 
 // PrimaryKey is the primary key of a table.
@@ -109,14 +117,19 @@ func NewTable(id ObjectID) *Table {
 func (t *Table) Object() NameTarget { return NameTarget{Kind: KindTable, ID: t.ID} }
 
 // AddColumn adds a column with the name and the type to the end of the
-// columns of t. The column gets the ID after t.MaxColumnID. AddColumn fails
+// columns of t. The column gets the ID after t.MaxColumnID, and each field
+// of a Struct in typ gets an ID of the column, from 1 up. AddColumn fails
 // when t has given the highest ColumnID.
 func (t *Table) AddColumn(name string, typ types.Type) (ColumnID, error) {
 	if t.MaxColumnID == math.MaxUint32 {
 		return 0, fmt.Errorf("add the column %q to the table %d: the table has given every column ID up to %d", name, t.ID, t.MaxColumnID)
 	}
+	typ, maxField, err := typ.GiveFieldIDs(0)
+	if err != nil {
+		return 0, fmt.Errorf("add the column %q to the table %d: %w", name, t.ID, err)
+	}
 	t.MaxColumnID++
-	t.Columns = append(t.Columns, Column{ID: t.MaxColumnID, Name: name, Type: typ})
+	t.Columns = append(t.Columns, Column{ID: t.MaxColumnID, Name: name, Type: typ, MaxFieldID: maxField})
 	return t.MaxColumnID, nil
 }
 
@@ -165,7 +178,8 @@ func (t *Table) ColumnIndexByName(name string) (i int, found bool) {
 // validate checks that t is a definition that a build can read and write:
 // each ID is given and unique, each name is set and unique, each type and
 // the key version are known, the primary key has at least one column, each a
-// column of t that does not allow NULL, and the tenant column, when t has
+// column of t of a type with an order that does not allow NULL, and the
+// tenant column, when t has
 // one, is a column of t of a kind that a tenant column can have, which does
 // not allow NULL.
 func (t *Table) validate() error {
@@ -181,8 +195,11 @@ func (t *Table) validate() error {
 			return fmt.Errorf("the column %q of the table %d has the ID %d, which is not from 1 to the highest column ID %d", c.Name, t.ID, c.ID, t.MaxColumnID)
 		case c.Name == "":
 			return fmt.Errorf("the column %d of the table %d has no name", c.ID, t.ID)
-		case !c.Type.Kind.Valid():
-			return fmt.Errorf("the column %q of the table %d has a type that this build does not know", c.Name, t.ID)
+		case !c.Type.Complete():
+			return fmt.Errorf("the column %q of the table %d has no type", c.Name, t.ID)
+		}
+		if err := checkFieldIDs(c.Type, c.MaxFieldID, map[types.FieldID]bool{}); err != nil {
+			return fmt.Errorf("the column %q of the table %d: %w", c.Name, t.ID, err)
 		}
 		for _, d := range t.Columns[:i] {
 			if d.ID == c.ID {
@@ -207,8 +224,10 @@ func (t *Table) validate() error {
 		switch {
 		case !found:
 			return fmt.Errorf("the primary key %q of the table %d has the column ID %d, which is no column of the table", pk.Name, t.ID, id)
-		case t.Columns[c].Type.Nullable:
+		case t.Columns[c].Type.Nullable():
 			return fmt.Errorf("the primary key %q of the table %d has the column %q, which allows NULL", pk.Name, t.ID, t.Columns[c].Name)
+		case !t.Columns[c].Type.Kind().Ordered():
+			return fmt.Errorf("the primary key %q of the table %d has the column %q of the type %s, which a primary key does not have", pk.Name, t.ID, t.Columns[c].Name, t.Columns[c].Type)
 		}
 		for _, other := range pk.Columns[:i] {
 			if other == id {
@@ -223,10 +242,42 @@ func (t *Table) validate() error {
 	switch {
 	case !found:
 		return fmt.Errorf("the table %d has the tenant column ID %d, which is no column of the table", t.ID, t.TenantColumn)
-	case !tenant.ColumnKind(t.Columns[c].Type.Kind):
+	case !tenant.ColumnKind(t.Columns[c].Type.Kind()):
 		return fmt.Errorf("the tenant column %q of the table %d has the type %s, which a tenant column does not have", t.Columns[c].Name, t.ID, t.Columns[c].Type)
-	case t.Columns[c].Type.Nullable:
+	case t.Columns[c].Type.Nullable():
 		return fmt.Errorf("the tenant column %q of the table %d allows NULL", t.Columns[c].Name, t.ID)
+	}
+	return nil
+}
+
+// checkFieldIDs checks the IDs of the fields of each Struct in typ, the
+// type of a column whose highest field ID is maxID: each ID is from 1 to
+// maxID, seen has no ID twice, and the IDs of the fields of a Struct grow
+// in the order of the fields, which is the order of their values in a row. seen holds the IDs of the column that
+// the check has met.
+func checkFieldIDs(typ types.Type, maxID types.FieldID, seen map[types.FieldID]bool) error {
+	switch typ.Kind() {
+	case types.Array:
+		return checkFieldIDs(typ.Elem(), maxID, seen)
+	case types.Map:
+		return checkFieldIDs(typ.Value(), maxID, seen)
+	case types.Struct:
+		var last types.FieldID
+		for _, f := range typ.Fields() {
+			switch {
+			case f.ID == 0 || f.ID > maxID:
+				return fmt.Errorf("the field %q has the ID %d, which is not from 1 to the highest field ID %d", f.Name, f.ID, maxID)
+			case seen[f.ID]:
+				return fmt.Errorf("two fields have the ID %d", f.ID)
+			case f.ID < last:
+				return fmt.Errorf("the field %q has the ID %d, after a field with the ID %d", f.Name, f.ID, last)
+			}
+			last = f.ID
+			seen[f.ID] = true
+			if err := checkFieldIDs(f.Type, maxID, seen); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -273,9 +324,10 @@ func tableMessage(t *Table) *internalv1.TableDescriptor {
 	}
 	for i, c := range t.Columns {
 		msg.Columns[i] = &internalv1.ColumnDescriptor{
-			Id:   uint32(c.ID),
-			Name: c.Name,
-			Type: &internalv1.ColumnType{Kind: typeKindMessage(c.Type.Kind), Nullable: c.Type.Nullable},
+			Id:         uint32(c.ID),
+			Name:       c.Name,
+			Type:       typeMessage(c.Type),
+			MaxFieldId: uint32(c.MaxFieldID),
 		}
 	}
 	for i, id := range t.PrimaryKey.Columns {
@@ -284,33 +336,115 @@ func tableMessage(t *Table) *internalv1.TableDescriptor {
 	return msg
 }
 
-// typeKindMessage returns the kind of the message of k. It returns the
-// unspecified kind for a kind that is not valid.
-func typeKindMessage(k types.Kind) internalv1.TypeKind {
-	switch k {
-	case types.Int64:
-		return internalv1.TypeKind_TYPE_KIND_INT64
-	case types.String:
-		return internalv1.TypeKind_TYPE_KIND_STRING
-	case types.Bool:
-		return internalv1.TypeKind_TYPE_KIND_BOOL
-	}
-	return internalv1.TypeKind_TYPE_KIND_UNSPECIFIED
+// typeKinds holds the kind of the message of each kind.
+var typeKinds = map[types.Kind]internalv1.TypeKind{
+	types.Int64:     internalv1.TypeKind_TYPE_KIND_INT64,
+	types.String:    internalv1.TypeKind_TYPE_KIND_STRING,
+	types.Bool:      internalv1.TypeKind_TYPE_KIND_BOOL,
+	types.Uint64:    internalv1.TypeKind_TYPE_KIND_UINT64,
+	types.Float64:   internalv1.TypeKind_TYPE_KIND_FLOAT64,
+	types.Decimal:   internalv1.TypeKind_TYPE_KIND_DECIMAL,
+	types.Bytes:     internalv1.TypeKind_TYPE_KIND_BYTES,
+	types.UUID:      internalv1.TypeKind_TYPE_KIND_UUID,
+	types.Timestamp: internalv1.TypeKind_TYPE_KIND_TIMESTAMP,
+	types.Date:      internalv1.TypeKind_TYPE_KIND_DATE,
+	types.Interval:  internalv1.TypeKind_TYPE_KIND_INTERVAL,
+	types.JSON:      internalv1.TypeKind_TYPE_KIND_JSON,
+	types.Array:     internalv1.TypeKind_TYPE_KIND_ARRAY,
+	types.Struct:    internalv1.TypeKind_TYPE_KIND_STRUCT,
+	types.Map:       internalv1.TypeKind_TYPE_KIND_MAP,
 }
 
-// typeKind returns the kind of the kind k of a message. It returns the zero
-// Kind, which is not valid, for a kind that this build does not know.
-func typeKind(k internalv1.TypeKind) types.Kind {
-	switch k {
-	case internalv1.TypeKind_TYPE_KIND_INT64:
-		return types.Int64
-	case internalv1.TypeKind_TYPE_KIND_STRING:
-		return types.String
-	case internalv1.TypeKind_TYPE_KIND_BOOL:
-		return types.Bool
-	case internalv1.TypeKind_TYPE_KIND_UNSPECIFIED:
+// kindsOfMessages holds the kind of each kind of a message.
+var kindsOfMessages = func() map[internalv1.TypeKind]types.Kind {
+	m := make(map[internalv1.TypeKind]types.Kind, len(typeKinds))
+	for k, mk := range typeKinds {
+		m[mk] = k
 	}
-	return 0
+	return m
+}()
+
+// typeMessage returns the message of the type t, which is complete.
+func typeMessage(t types.Type) *internalv1.ColumnType {
+	msg := &internalv1.ColumnType{Kind: typeKinds[t.Kind()], Nullable: t.Nullable()}
+	switch t.Kind() {
+	case types.Decimal:
+		msg.Precision, msg.Scale = uint32(t.Precision()), uint32(t.Scale())
+	case types.Timestamp:
+		msg.TimeZone, _ = t.Zone().Name()
+	case types.Array:
+		msg.Element = typeMessage(t.Elem())
+	case types.Map:
+		msg.Key, msg.Element = typeMessage(t.Key()), typeMessage(t.Value())
+	case types.Struct:
+		for _, f := range t.Fields() {
+			msg.Fields = append(msg.Fields, &internalv1.StructField{Id: uint32(f.ID), Name: f.Name, Type: typeMessage(f.Type)})
+		}
+	}
+	return msg
+}
+
+// columnType returns the type of the message msg. It fails when msg has a
+// kind that this build does not know, or is not a type of the DB.
+func columnType(msg *internalv1.ColumnType) (types.Type, error) {
+	kind, ok := kindsOfMessages[msg.GetKind()]
+	if !ok {
+		return types.Type{}, fmt.Errorf("the type has a kind that this build does not know")
+	}
+	var t types.Type
+	var err error
+	switch kind {
+	case types.Decimal:
+		t, err = types.DecimalOf(int(msg.GetPrecision()), int(msg.GetScale()))
+	case types.Timestamp:
+		var z timeval.Zone
+		if name := msg.GetTimeZone(); name != "" {
+			if z, err = timeval.LoadZone(name); err != nil {
+				return types.Type{}, fmt.Errorf("the type has the time zone %q: %w", name, err)
+			}
+		}
+		t = types.TimestampIn(z)
+	case types.Array:
+		var elem types.Type
+		if elem, err = part(msg.GetElement(), "the elements of an Array"); err == nil {
+			t, err = types.ArrayOf(elem)
+		}
+	case types.Map:
+		var key, value types.Type
+		if key, err = part(msg.GetKey(), "the keys of a Map"); err != nil {
+			return types.Type{}, err
+		}
+		if value, err = part(msg.GetElement(), "the values of a Map"); err == nil {
+			t, err = types.MapOf(key, value)
+		}
+	case types.Struct:
+		fields := make([]types.Field, len(msg.GetFields()))
+		for i, f := range msg.GetFields() {
+			fields[i] = types.Field{Name: f.GetName(), ID: types.FieldID(f.GetId())}
+			if fields[i].Type, err = part(f.GetType(), "the field "+f.GetName()); err != nil {
+				return types.Type{}, err
+			}
+		}
+		t, err = types.StructOf(fields)
+	default:
+		t = types.Of(kind)
+	}
+	if err != nil {
+		return types.Type{}, err
+	}
+	if msg.GetNullable() {
+		return types.NullableOf(t)
+	}
+	return t, nil
+}
+
+// part returns the type of the message msg of a part of a type, which what
+// names. It fails when the part has no type.
+func part(msg *internalv1.ColumnType, what string) (types.Type, error) {
+	if msg == nil {
+		return types.Type{}, fmt.Errorf("%s have no type", what)
+	}
+	return columnType(msg)
 }
 
 // DecodeDescriptor decodes the value of the descriptor key of the object id.
@@ -326,7 +460,11 @@ func DecodeDescriptor(id ObjectID, value []byte) (Descriptor, error) {
 	case *internalv1.Descriptor_Namespace:
 		d = &Namespace{ID: id}
 	case *internalv1.Descriptor_Table:
-		d = table(id, kind.Table)
+		t, err := table(id, kind.Table)
+		if err != nil {
+			return nil, fmt.Errorf("decode the descriptor of the object %d: %w", id, err)
+		}
+		d = t
 	default:
 		return nil, fmt.Errorf("decode the descriptor of the object %d: the descriptor has a kind that this build does not know", id)
 	}
@@ -336,8 +474,9 @@ func DecodeDescriptor(id ObjectID, value []byte) (Descriptor, error) {
 	return d, nil
 }
 
-// table returns the definition of the table id in msg.
-func table(id ObjectID, msg *internalv1.TableDescriptor) *Table {
+// table returns the definition of the table id in msg. It fails when a
+// column has a type that this build does not know.
+func table(id ObjectID, msg *internalv1.TableDescriptor) (*Table, error) {
 	t := &Table{
 		ID:              id,
 		KeyVersion:      KeyVersion(msg.GetKeyVersion()),
@@ -349,10 +488,18 @@ func table(id ObjectID, msg *internalv1.TableDescriptor) *Table {
 	if cols := msg.GetColumns(); len(cols) > 0 {
 		t.Columns = make([]Column, len(cols))
 		for i, c := range cols {
+			if c.GetType() == nil {
+				return nil, fmt.Errorf("the column %q of the table %d has no type", c.GetName(), id)
+			}
+			typ, err := columnType(c.GetType())
+			if err != nil {
+				return nil, fmt.Errorf("the column %q of the table %d: %w", c.GetName(), id, err)
+			}
 			t.Columns[i] = Column{
-				ID:   ColumnID(c.GetId()),
-				Name: c.GetName(),
-				Type: types.Type{Kind: typeKind(c.GetType().GetKind()), Nullable: c.GetType().GetNullable()},
+				ID:         ColumnID(c.GetId()),
+				Name:       c.GetName(),
+				Type:       typ,
+				MaxFieldID: types.FieldID(c.GetMaxFieldId()),
 			}
 		}
 	}
@@ -364,5 +511,5 @@ func table(id ObjectID, msg *internalv1.TableDescriptor) *Table {
 			t.PrimaryKey.Columns[i] = ColumnID(c)
 		}
 	}
-	return t
+	return t, nil
 }

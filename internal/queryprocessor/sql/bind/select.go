@@ -91,8 +91,11 @@ func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []
 		if err != nil {
 			return nil, nil, err
 		}
-		if x.typ.isNull() {
+		switch {
+		case isNull(x.typ):
 			return nil, nil, notBuilt("this server does not return a column whose only value is NULL, because the column has no type")
+		case !x.typ.Complete():
+			return nil, nil, mismatch(item.Expr.Pos(), "the value of the parameter does not give its whole type: an empty Array or Map, or a Struct, whose fields have no names, takes its type from a column, and the item of the SELECT has none")
 		}
 		var name string
 		switch {
@@ -101,7 +104,7 @@ func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []
 		case x.Column >= 0:
 			name = sc.table.Columns[x.Column].Name
 		}
-		cols = append(cols, Column{Name: name, Type: types.Type{Kind: x.typ.kind, Nullable: x.typ.nullable}})
+		cols = append(cols, Column{Name: name, Type: x.typ})
 		items = append(items, x)
 	}
 	return cols, items, nil
@@ -145,6 +148,9 @@ func (b *binder) orderBy(order []*syntax.OrderItem, list []*syntax.SelectItem, i
 				return nil, err
 			}
 		}
+		if !isNull(x.typ) && !x.typ.Kind().Ordered() {
+			return nil, mismatch(o.Expr.Pos(), fmt.Sprintf("ORDER BY takes values of a type with an order, and the expression has the type %s", x.typ))
+		}
 		keys[i] = SortKey{Value: x, Desc: o.Desc}
 	}
 	return keys, nil
@@ -161,7 +167,7 @@ func (b *binder) count(e syntax.Expr, clause string) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !x.typ.isNull() && x.typ.kind != types.Int64 {
+	if !isNull(x.typ) && x.typ.Kind() != types.Int64 {
 		return nil, mismatch(e.Pos(), fmt.Sprintf("%s takes INT64, and the expression has the type %s", clause, x.typ))
 	}
 	return x, nil

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"math/bits"
 	"slices"
 	"unicode/utf8"
@@ -11,7 +12,11 @@ import (
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/jsonvalue"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
+	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // The functions of this file encode and decode the rows of a table. They take
@@ -24,23 +29,65 @@ import (
 // builds and reads it. The tenant ID of a row is the tenant ID of the value
 // of its tenant column, which package tenant converts.
 //
+// In the key version 1, each value of the primary key has the encoding that
+// keeps the order of its type, the order of types.Compare:
+//
+//   - BOOL: the byte 00 or 01.
+//   - INT64, and the microseconds of TIMESTAMP and INTERVAL and the days of
+//     DATE: 8 bytes in big-endian order, with the sign bit inverted.
+//   - UINT64: the encoding of an unsigned integer of keyspace, 1 to 9 bytes.
+//   - FLOAT64: the 8 bytes of the bits, inverted for a negative value, and
+//     with the sign bit inverted otherwise.
+//   - DECIMAL(p, s): the value times 10^s, a signed 128-bit integer, in 16
+//     bytes in big-endian order with the sign bit inverted. The encoding
+//     depends on s and not on p.
+//   - STRING and BYTES: the bytes, with 00 written as 00 ff, and then 00 01.
+//   - UUID: its 16 bytes.
+//
 // The value of a row holds the value of each column whose value the key does
 // not hold: each column that is not in the primary key, and is not the
 // tenant column. The key holds the value of the tenant column as the tenant
 // ID, and the decoding converts it back. The value holds each such column as
-// a field: the column ID, a header, and the bytes of the value. The fields
+// a field: the column ID, a header, and the payload of the value. The fields
 // are in the order of the column IDs. The column ID and the header are
 // unsigned varints. The header is 0 for NULL, and otherwise 1 more than the
-// number of the bytes of the value. The bytes of a value are:
+// number of the bytes of the payload. The payload of a value is:
 //
-//   - INT64: the signed varint of the value.
-//   - STRING: the bytes of the UTF-8 string.
 //   - BOOL: 00 for false, and 01 for true.
+//   - INT64, TIMESTAMP, DATE, and INTERVAL: the signed varint of the
+//     integer, the microseconds, or the days.
+//   - UINT64: the unsigned varint of the integer.
+//   - FLOAT64: the 8 bytes of the bits in big-endian order.
+//   - DECIMAL(p, s): the value times 10^s, a signed integer in two's
+//     complement, in the fewest big-endian bytes that hold it, 1 to 16. As
+//     in the key, the payload depends on s and not on p, so a wider p reads
+//     the same bytes.
+//   - STRING and BYTES: the bytes. JSON: the bytes of its text form.
+//   - UUID: its 16 bytes.
+//   - Array: the unsigned varint of the number of the elements, and then
+//     each element: the unsigned varint of the number of the bytes of its
+//     payload, and the payload.
+//   - Map: the unsigned varint of the number of the entries, and then each
+//     entry in the order of the keys: the key and then the value, each as an
+//     element of an Array.
+//   - Struct: each field whose value is not NULL, in the order of the field
+//     IDs, which is the order of the fields: the unsigned varint of the
+//     field ID, the unsigned varint of the number of the bytes of the
+//     payload, and the payload. A field that the payload does not have is
+//     NULL.
+//
+// Each varint is in its shortest form, and the decoding refuses every other
+// form of a value, so that each value has one encoding.
 //
 // A reader skips the field of a column ID that the table does not have, by
 // the header, without its type: the column was dropped, and the table never
-// gives its ID again. No column has the ID 0, so a value that begins with the
-// byte 00 is free for another encoding of the value of a row.
+// gives its ID again. In the same way, a reader skips the field of a Struct
+// whose field ID the type does not have: the field was dropped, and the
+// column never gives its ID again. A field that the type has and the payload
+// does not is NULL: the field was added after the value was written, and an
+// added field allows NULL. So adding or dropping a field rewrites no row. No
+// column has the ID 0, so a value that begins with the byte 00 is free for
+// another encoding of the value of a row.
 
 // RowKey returns the key of the row of t whose primary key has the values
 // pk, one for each column of the primary key, in the order of the key. In a
@@ -158,16 +205,45 @@ func keyValues(t *catalog.Table, pk []types.Value) ([]keyspace.Value, error) {
 		if err := checkValue(t, c, v); err != nil {
 			return nil, fmt.Errorf("encode the key of a row: %w", err)
 		}
-		switch c.Type.Kind {
-		case types.Int64:
-			values[i] = keyspace.Int64(v.AsInt64())
-		case types.String:
-			values[i] = keyspace.String(v.AsString())
-		case types.Bool:
-			values[i] = keyspace.Bool(v.AsBool())
+		if values[i], err = keyValue(c.Type, v); err != nil {
+			return nil, fmt.Errorf("encode the key of a row: the column %q of the table %d: %w", c.Name, t.ID, err)
 		}
 	}
 	return values, nil
+}
+
+// keyValue returns the value v of the type t as a value of a key. v is not
+// NULL and fits t. It fails when t has no order.
+func keyValue(t types.Type, v types.Value) (keyspace.Value, error) {
+	switch t.Kind() {
+	case types.Bool:
+		return keyspace.Bool(v.AsBool()), nil
+	case types.Int64:
+		return keyspace.Int64(v.AsInt64()), nil
+	case types.Uint64:
+		return keyspace.Uint64(v.AsUint64()), nil
+	case types.Float64:
+		return keyspace.Float64(v.AsFloat64()), nil
+	case types.Decimal:
+		hi, lo, ok := v.AsDecimal().Unscaled(t.Scale())
+		if !ok {
+			return keyspace.Value{}, fmt.Errorf("the DECIMAL value does not fit the scale %d of the column", t.Scale())
+		}
+		return keyspace.Int128(hi, lo), nil
+	case types.String:
+		return keyspace.String(v.AsString()), nil
+	case types.Bytes:
+		return keyspace.String(v.AsBytes()), nil
+	case types.UUID:
+		return keyspace.Bytes16(v.AsUUID()), nil
+	case types.Timestamp:
+		return keyspace.Int64(v.AsTimestamp().Micros()), nil
+	case types.Date:
+		return keyspace.Int64(int64(v.AsDate().Days())), nil
+	case types.Interval:
+		return keyspace.Int64(v.AsInterval().Micros()), nil
+	}
+	return keyspace.Value{}, fmt.Errorf("a key has no value of the type %s", t)
 }
 
 // keyColumn returns the column i of the primary key of t.
@@ -180,11 +256,20 @@ func keyColumn(t *catalog.Table, i int) (catalog.Column, error) {
 	return t.Columns[pos], nil
 }
 
-// keyKinds holds the kind of a value in a key for each kind of a column.
+// keyKinds holds the kind of a value in a key for each kind of a column
+// that a primary key can have.
 var keyKinds = map[types.Kind]keyspace.ValueKind{
-	types.Int64:  keyspace.Int64Kind,
-	types.String: keyspace.StringKind,
-	types.Bool:   keyspace.BoolKind,
+	types.Bool:      keyspace.BoolKind,
+	types.Int64:     keyspace.Int64Kind,
+	types.Uint64:    keyspace.Uint64Kind,
+	types.Float64:   keyspace.Float64Kind,
+	types.Decimal:   keyspace.Int128Kind,
+	types.String:    keyspace.StringKind,
+	types.Bytes:     keyspace.StringKind,
+	types.UUID:      keyspace.Bytes16Kind,
+	types.Timestamp: keyspace.Int64Kind,
+	types.Date:      keyspace.Int64Kind,
+	types.Interval:  keyspace.Int64Kind,
 }
 
 // decodeKey returns the values that the key of a row of t holds, one for each
@@ -213,11 +298,11 @@ func decodeKey(t *catalog.Table, key []byte) ([]types.Value, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode the key of a row of the table %d: the tenant ID breaks the rule of tenant IDs", t.ID)
 	}
-	v, ok := id.Value(c.Type.Kind)
+	v, ok := id.Value(c.Type.Kind())
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("decode the key of a row of the table %d: the tenant ID is no value of the tenant column %q of the type %s", t.ID, c.Name, c.Type)
-	case inPrimaryKey(t, c.ID) && row[pos] != v:
+	case inPrimaryKey(t, c.ID) && !types.Equal(row[pos], v):
 		return nil, fmt.Errorf("decode the key of a row of the table %d: the tenant ID is not the value of the tenant column %q in the primary key", t.ID, c.Name)
 	}
 	row[pos] = v
@@ -235,9 +320,9 @@ func decodeRowKey(t *catalog.Table, key []byte) (keyspace.Tenant, []types.Value,
 		if err != nil {
 			return keyspace.Tenant{}, nil, err
 		}
-		kind, ok := keyKinds[c.Type.Kind]
+		kind, ok := keyKinds[c.Type.Kind()]
 		if !ok {
-			return keyspace.Tenant{}, nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key has a type that this build does not know", t.ID, c.Name)
+			return keyspace.Tenant{}, nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key has the type %s, which a key has no value of", t.ID, c.Name, c.Type)
 		}
 		cols[i], kinds[i] = c, kind
 	}
@@ -250,19 +335,81 @@ func decodeRowKey(t *catalog.Table, key []byte) (keyspace.Tenant, []types.Value,
 	}
 	pk := make([]types.Value, len(values))
 	for i, v := range values {
-		switch v.Kind() {
-		case keyspace.Int64Kind:
-			pk[i] = types.Int64Value(v.AsInt64())
-		case keyspace.StringKind:
-			if !utf8.ValidString(v.AsString()) {
-				return keyspace.Tenant{}, nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key: the STRING value is not valid UTF-8", t.ID, cols[i].Name)
-			}
-			pk[i] = types.StringValue(v.AsString())
-		case keyspace.BoolKind:
-			pk[i] = types.BoolValue(v.AsBool())
+		if pk[i], err = keyValueOf(cols[i].Type, v); err != nil {
+			return keyspace.Tenant{}, nil, fmt.Errorf("decode the key of a row of the table %d: the column %q of the primary key: %w", t.ID, cols[i].Name, err)
 		}
 	}
 	return kt, pk, nil
+}
+
+// keyValueOf returns the value of the type t that the value v of a key
+// holds. v has the kind of keyKinds for t. It fails when v is no value of
+// t.
+func keyValueOf(t types.Type, v keyspace.Value) (types.Value, error) {
+	switch t.Kind() {
+	case types.Bool:
+		return types.BoolValue(v.AsBool()), nil
+	case types.Int64:
+		return types.Int64Value(v.AsInt64()), nil
+	case types.Uint64:
+		return types.Uint64Value(v.AsUint64()), nil
+	case types.Float64:
+		return float64Value(v.AsFloat64())
+	case types.Decimal:
+		hi, lo := v.AsInt128()
+		return decimalValue(t, hi, lo)
+	case types.String:
+		if !utf8.ValidString(v.AsString()) {
+			return types.Value{}, fmt.Errorf("the STRING value is not valid UTF-8")
+		}
+		return types.StringValue(v.AsString()), nil
+	case types.Bytes:
+		return types.BytesValue(v.AsString()), nil
+	case types.UUID:
+		return types.UUIDValue(v.AsBytes16()), nil
+	}
+	return timeValue(t, v.AsInt64())
+}
+
+// float64Value returns the FLOAT64 value f. It fails when f is NaN, an
+// infinity, or -0.0, which FLOAT64 does not have.
+func float64Value(f float64) (types.Value, error) {
+	if math.IsNaN(f) || math.IsInf(f, 0) || (f == 0 && math.Signbit(f)) {
+		return types.Value{}, fmt.Errorf("the FLOAT64 value is NaN, an infinity, or -0.0, which a FLOAT64 does not have")
+	}
+	return types.Float64Value(f), nil
+}
+
+// decimalValue returns the value of the DECIMAL type t whose value times
+// 10^s, for the scale s of t, is the signed 128-bit integer hi, lo. It fails
+// when the value does not fit t.
+func decimalValue(t types.Type, hi int64, lo uint64) (types.Value, error) {
+	d, ok := decimal.FromUnscaled(hi, lo, t.Scale())
+	if !ok || !d.FitsIn(t.Precision(), t.Scale()) {
+		return types.Value{}, fmt.Errorf("the DECIMAL value does not fit %s", t)
+	}
+	return types.DecimalValue(d), nil
+}
+
+// timeValue returns the value of the type t, TIMESTAMP, DATE, or INTERVAL,
+// with the microseconds or the days n. It fails when n is outside the range
+// of t.
+func timeValue(t types.Type, n int64) (types.Value, error) {
+	switch t.Kind() {
+	case types.Timestamp:
+		if ts, ok := timeval.TimestampFromMicros(n); ok {
+			return types.TimestampValue(ts), nil
+		}
+		return types.Value{}, fmt.Errorf("the TIMESTAMP value is outside the range of TIMESTAMP")
+	case types.Date:
+		if d, ok := timeval.DateFromDays(n); ok {
+			return types.DateValue(d), nil
+		}
+		return types.Value{}, fmt.Errorf("the DATE value is outside the range of DATE")
+	case types.Interval:
+		return types.IntervalValue(timeval.IntervalFromMicros(n)), nil
+	}
+	return types.Value{}, fmt.Errorf("the type %s has no value of an integer", t)
 }
 
 // EncodeRow returns the key and the value of the row of t with the values
@@ -334,51 +481,102 @@ func valueColumns(t *catalog.Table) []int {
 	return pos
 }
 
-// checkValue checks that v fits the column c of t: v is NULL and c allows
-// NULL, or v has the kind of c. A STRING value must be valid UTF-8.
+// allowsNull reports whether the column c takes NULL: c allows NULL, or the
+// test-only build has the defect that writes NULL in a column that does not
+// allow NULL.
+func allowsNull(c catalog.Column) bool {
+	return c.Type.Nullable() || (testport.Enabled && testport.Defect(defectNullInNotNull))
+}
+
+// checkValue checks that v fits the column c of t: v is NULL and c takes
+// NULL, or v is a value of the type of c.
 func checkValue(t *catalog.Table, c catalog.Column, v types.Value) error {
-	switch {
-	case v.IsNull():
-		if !c.Type.Nullable {
+	if v.IsNull() {
+		if !allowsNull(c) {
 			return fmt.Errorf("the column %q of the table %d does not allow NULL, and the value is NULL", c.Name, t.ID)
 		}
-	case v.Kind() != c.Type.Kind:
-		return fmt.Errorf("the column %q of the table %d has the type %s, and the value is of the kind %s", c.Name, t.ID, c.Type, v.Kind())
-	case v.Kind() == types.String && !utf8.ValidString(v.AsString()):
-		return fmt.Errorf("the value of the column %q of the table %d is not valid UTF-8", c.Name, t.ID)
+		return nil
+	}
+	if err := c.Type.Check(v); err != nil {
+		return fmt.Errorf("the value of the column %q of the table %d does not fit the type %s: %w", c.Name, t.ID, c.Type, err)
 	}
 	return nil
 }
 
 // ValuesSize returns the size of the values of a row of a result: for each
-// value, the bytes of the field that the value of a row of a table stores
-// for it, without the ID of the column. A row of a result has no column of
-// a table, so its values have no ID.
+// value, about the bytes of the field that the value of a row of a table
+// stores for it, without the ID of the column. A row of a result has no
+// column of a table, so its values have no ID, and no type: a DECIMAL counts
+// the digits of the value, and a field of a Struct counts an ID of 1 byte.
 func ValuesSize(values []types.Value) int {
 	n := 0
 	for _, v := range values {
-		n += fieldValueSize(v)
+		if v.IsNull() {
+			n++
+			continue
+		}
+		size := valueSize(v)
+		n += uvarintLen(uint64(size)+1) + size
 	}
 	return n
 }
 
-// fieldValueSize returns the bytes that appendField appends for the value
-// v after the ID of the column.
-func fieldValueSize(v types.Value) int {
-	var payload int
+// valueSize returns about the size of the payload of the value v, which is
+// not NULL, as ValuesSize counts it.
+func valueSize(v types.Value) int {
 	switch v.Kind() {
-	case types.Int64:
-		var buf [binary.MaxVarintLen64]byte
-		payload = binary.PutVarint(buf[:], v.AsInt64())
-	case types.String:
-		payload = len(v.AsString())
 	case types.Bool:
-		payload = 1
-	default:
 		return 1
+	case types.Int64:
+		return varintLen(v.AsInt64())
+	case types.Uint64:
+		return uvarintLen(v.AsUint64())
+	case types.Float64:
+		return 8
+	case types.Decimal:
+		d := v.AsDecimal()
+		hi, lo, _ := d.Unscaled(d.Scale())
+		return len(appendInt128(nil, hi, lo))
+	case types.String:
+		return len(v.AsString())
+	case types.Bytes:
+		return len(v.AsBytes())
+	case types.UUID:
+		return 16
+	case types.Timestamp:
+		return varintLen(v.AsTimestamp().Micros())
+	case types.Date:
+		return varintLen(int64(v.AsDate().Days()))
+	case types.Interval:
+		return varintLen(v.AsInterval().Micros())
+	case types.JSON:
+		return len(v.AsJSON())
+	case types.Array:
+		n := uvarintLen(uint64(len(v.Elems())))
+		for _, e := range v.Elems() {
+			s := valueSize(e)
+			n += uvarintLen(uint64(s)) + s
+		}
+		return n
+	case types.Map:
+		n := uvarintLen(uint64(v.Entries()))
+		for i := range v.Entries() {
+			k, e := v.Entry(i)
+			ks, es := valueSize(k), valueSize(e)
+			n += uvarintLen(uint64(ks)) + ks + uvarintLen(uint64(es)) + es
+		}
+		return n
+	case types.Struct:
+		n := 0
+		for _, f := range v.Fields() {
+			if !f.IsNull() {
+				s := valueSize(f)
+				n += 1 + uvarintLen(uint64(s)) + s
+			}
+		}
+		return n
 	}
-	var buf [binary.MaxVarintLen64]byte
-	return binary.PutUvarint(buf[:], uint64(payload)+1) + payload
+	return 0
 }
 
 // appendField appends the field of the value v of the column c to dst. v
@@ -388,21 +586,143 @@ func appendField(dst []byte, c catalog.Column, v types.Value) []byte {
 	if v.IsNull() {
 		return append(dst, 0)
 	}
-	switch c.Type.Kind {
-	case types.Int64:
-		var buf [binary.MaxVarintLen64]byte
-		n := binary.PutVarint(buf[:], v.AsInt64())
-		return append(binary.AppendUvarint(dst, uint64(n)+1), buf[:n]...)
-	case types.String:
-		s := v.AsString()
-		return append(binary.AppendUvarint(dst, uint64(len(s))+1), s...)
+	dst = binary.AppendUvarint(dst, uint64(payloadSize(c.Type, v))+1)
+	return appendPayload(dst, c.Type, v)
+}
+
+// payloadSize returns the number of the bytes that appendPayload appends for
+// the value v of the type t.
+func payloadSize(t types.Type, v types.Value) int {
+	switch t.Kind() {
+	case types.Decimal:
+		hi, lo, _ := v.AsDecimal().Unscaled(t.Scale())
+		return len(appendInt128(nil, hi, lo))
+	case types.Array:
+		elem := t.Elem()
+		n := uvarintLen(uint64(len(v.Elems())))
+		for _, e := range v.Elems() {
+			n += sizedPayloadSize(elem, e)
+		}
+		return n
+	case types.Map:
+		n := uvarintLen(uint64(v.Entries()))
+		for i := range v.Entries() {
+			k, e := v.Entry(i)
+			n += sizedPayloadSize(t.Key(), k) + sizedPayloadSize(t.Value(), e)
+		}
+		return n
+	case types.Struct:
+		n := 0
+		for i, f := range t.Fields() {
+			if fv := v.Fields()[i]; !fv.IsNull() {
+				n += uvarintLen(uint64(f.ID)) + sizedPayloadSize(f.Type, fv)
+			}
+		}
+		return n
+	}
+	return valueSize(v)
+}
+
+// sizedPayloadSize returns the number of the bytes of the payload of v,
+// with the varint of its size in front.
+func sizedPayloadSize(t types.Type, v types.Value) int {
+	n := payloadSize(t, v)
+	return uvarintLen(uint64(n)) + n
+}
+
+// appendPayload appends the payload of the value v of the type t to dst. v
+// is not NULL and fits t.
+func appendPayload(dst []byte, t types.Type, v types.Value) []byte {
+	switch t.Kind() {
 	case types.Bool:
 		if v.AsBool() {
-			return append(dst, 2, 1)
+			return append(dst, 1)
 		}
-		return append(dst, 2, 0)
+		return append(dst, 0)
+	case types.Int64:
+		return binary.AppendVarint(dst, v.AsInt64())
+	case types.Uint64:
+		return binary.AppendUvarint(dst, v.AsUint64())
+	case types.Float64:
+		return binary.BigEndian.AppendUint64(dst, math.Float64bits(v.AsFloat64()))
+	case types.Decimal:
+		hi, lo, _ := v.AsDecimal().Unscaled(t.Scale())
+		return appendInt128(dst, hi, lo)
+	case types.String:
+		return append(dst, v.AsString()...)
+	case types.Bytes:
+		return append(dst, v.AsBytes()...)
+	case types.UUID:
+		u := v.AsUUID()
+		return append(dst, u[:]...)
+	case types.Timestamp:
+		return binary.AppendVarint(dst, v.AsTimestamp().Micros())
+	case types.Date:
+		return binary.AppendVarint(dst, int64(v.AsDate().Days()))
+	case types.Interval:
+		return binary.AppendVarint(dst, v.AsInterval().Micros())
+	case types.JSON:
+		return append(dst, v.AsJSON()...)
+	case types.Array:
+		dst = binary.AppendUvarint(dst, uint64(len(v.Elems())))
+		for _, e := range v.Elems() {
+			dst = appendSizedPayload(dst, t.Elem(), e)
+		}
+		return dst
+	case types.Map:
+		dst = binary.AppendUvarint(dst, uint64(v.Entries()))
+		for i := range v.Entries() {
+			k, e := v.Entry(i)
+			dst = appendSizedPayload(appendSizedPayload(dst, t.Key(), k), t.Value(), e)
+		}
+		return dst
+	case types.Struct:
+		for i, f := range t.Fields() {
+			if fv := v.Fields()[i]; !fv.IsNull() {
+				dst = appendSizedPayload(binary.AppendUvarint(dst, uint64(f.ID)), f.Type, fv)
+			}
+		}
+		return dst
 	}
-	return dst
+	panic(fmt.Sprintf("access: a payload of the type %s", t))
+}
+
+// appendSizedPayload appends the unsigned varint of the size of the payload
+// of v, and the payload, to dst.
+func appendSizedPayload(dst []byte, t types.Type, v types.Value) []byte {
+	return appendPayload(binary.AppendUvarint(dst, uint64(payloadSize(t, v))), t, v)
+}
+
+// appendInt128 appends the signed 128-bit integer hi, lo to dst in two's
+// complement, in the fewest big-endian bytes that hold it: no first byte is
+// 00 when the next byte is from 00 to 7f, or ff when the next byte is from
+// 80 to ff.
+func appendInt128(dst []byte, hi int64, lo uint64) []byte {
+	var b [16]byte
+	binary.BigEndian.PutUint64(b[:8], uint64(hi))
+	binary.BigEndian.PutUint64(b[8:], lo)
+	i := 0
+	for i < 15 && (b[i] == 0 && b[i+1] < 0x80 || b[i] == 0xff && b[i+1] >= 0x80) {
+		i++
+	}
+	return append(dst, b[i:]...)
+}
+
+// decodeInt128 decodes a signed 128-bit integer that appendInt128 wrote as
+// all of b. It fails when b has another form.
+func decodeInt128(b []byte) (hi int64, lo uint64, err error) {
+	if len(b) == 0 || len(b) > 16 {
+		return 0, 0, fmt.Errorf("the integer has %d bytes, not 1 to 16", len(b))
+	}
+	if len(b) > 1 && (b[0] == 0 && b[1] < 0x80 || b[0] == 0xff && b[1] >= 0x80) {
+		return 0, 0, fmt.Errorf("the integer has more bytes than its value needs")
+	}
+	var full [16]byte
+	if b[0] >= 0x80 {
+		full = [16]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	}
+	copy(full[16-len(b):], b)
+	return int64(binary.BigEndian.Uint64(full[:8])), binary.BigEndian.Uint64(full[8:]), nil
 }
 
 // DecodeRow returns the values of the row of t with the key and the value,
@@ -467,33 +787,222 @@ func (tbl Table) DecodeRow(key, value []byte) ([]types.Value, error) {
 }
 
 // decodeField returns the value of the column c in a field: NULL when null
-// is true, and otherwise the value whose bytes are payload.
+// is true, and otherwise the value whose payload is payload.
 func decodeField(c catalog.Column, null bool, payload []byte) (types.Value, error) {
 	if null {
-		if !c.Type.Nullable {
+		if !c.Type.Nullable() {
 			return types.Value{}, fmt.Errorf("the value is NULL, and the column does not allow NULL")
 		}
 		return types.Null(), nil
 	}
-	switch c.Type.Kind {
-	case types.Int64:
-		v, n := binary.Varint(payload)
-		if n <= 0 || n != len(payload) || n != uvarintLen(uint64(v)<<1^uint64(v>>63)) {
-			return types.Value{}, fmt.Errorf("the %d bytes of the INT64 value are not a varint in its shortest form", len(payload))
-		}
-		return types.Int64Value(v), nil
-	case types.String:
-		if !utf8.Valid(payload) {
-			return types.Value{}, fmt.Errorf("the STRING value is not valid UTF-8")
-		}
-		return types.StringValue(string(payload)), nil
+	return decodePayload(c.Type, c.MaxFieldID, payload)
+}
+
+// decodePayload returns the value of the type t whose payload is all of b.
+// maxField is the highest field ID of the column. It fails when b is not
+// the payload that appendPayload appends for a value of t.
+func decodePayload(t types.Type, maxField types.FieldID, b []byte) (types.Value, error) {
+	switch t.Kind() {
 	case types.Bool:
-		if len(payload) != 1 || payload[0] > 1 {
+		if len(b) != 1 || b[0] > 1 {
 			return types.Value{}, fmt.Errorf("the BOOL value is not the byte 00 or 01")
 		}
-		return types.BoolValue(payload[0] == 1), nil
+		return types.BoolValue(b[0] == 1), nil
+	case types.Int64, types.Timestamp, types.Date, types.Interval:
+		n, err := varint(b)
+		if err != nil {
+			return types.Value{}, fmt.Errorf("the %s value: %w", t.Kind(), err)
+		}
+		if t.Kind() == types.Int64 {
+			return types.Int64Value(n), nil
+		}
+		return timeValue(t, n)
+	case types.Uint64:
+		n, size := uvarint(b)
+		if size == 0 || size != len(b) {
+			return types.Value{}, fmt.Errorf("the %d bytes of the UINT64 value are not a varint in its shortest form", len(b))
+		}
+		return types.Uint64Value(n), nil
+	case types.Float64:
+		if len(b) != 8 {
+			return types.Value{}, fmt.Errorf("the FLOAT64 value has %d bytes, not 8", len(b))
+		}
+		return float64Value(math.Float64frombits(binary.BigEndian.Uint64(b)))
+	case types.Decimal:
+		hi, lo, err := decodeInt128(b)
+		if err != nil {
+			return types.Value{}, fmt.Errorf("the DECIMAL value: %w", err)
+		}
+		return decimalValue(t, hi, lo)
+	case types.String:
+		if !utf8.Valid(b) {
+			return types.Value{}, fmt.Errorf("the STRING value is not valid UTF-8")
+		}
+		return types.StringValue(string(b)), nil
+	case types.Bytes:
+		return types.BytesValue(string(b)), nil
+	case types.UUID:
+		if len(b) != 16 {
+			return types.Value{}, fmt.Errorf("the UUID value has %d bytes, not 16", len(b))
+		}
+		return types.UUIDValue([16]byte(b)), nil
+	case types.JSON:
+		text, jerr := jsonvalue.Parse(string(b))
+		if jerr != nil {
+			return types.Value{}, fmt.Errorf("the JSON value: %w", jerr)
+		}
+		if text != string(b) {
+			return types.Value{}, fmt.Errorf("the JSON value is not in its text form")
+		}
+		return types.JSONValue(text), nil
+	case types.Array:
+		return decodeArray(t, maxField, b)
+	case types.Map:
+		return decodeMap(t, maxField, b)
+	case types.Struct:
+		return decodeStruct(t, maxField, b)
 	}
-	return types.Value{}, fmt.Errorf("the column has a type that this build does not know")
+	return types.Value{}, fmt.Errorf("the type %s has no payload", t)
+}
+
+// decodeArray returns the Array value of the type t whose payload is b.
+func decodeArray(t types.Type, maxField types.FieldID, b []byte) (types.Value, error) {
+	n, rest, err := count(b, "elements of the Array")
+	if err != nil {
+		return types.Value{}, err
+	}
+	elems := make([]types.Value, n)
+	for i := range elems {
+		if elems[i], rest, err = sizedPayload(t.Elem(), maxField, rest); err != nil {
+			return types.Value{}, fmt.Errorf("the element %d of the Array: %w", i+1, err)
+		}
+	}
+	if len(rest) != 0 {
+		return types.Value{}, fmt.Errorf("the Array value has %d bytes after its elements", len(rest))
+	}
+	return types.ArrayValue(elems), nil
+}
+
+// decodeMap returns the Map value of the type t whose payload is b. The keys
+// are in their order, and no key is there twice.
+func decodeMap(t types.Type, maxField types.FieldID, b []byte) (types.Value, error) {
+	n, rest, err := count(b, "entries of the Map")
+	if err != nil {
+		return types.Value{}, err
+	}
+	keys, values := make([]types.Value, n), make([]types.Value, n)
+	for i := range keys {
+		if keys[i], rest, err = sizedPayload(t.Key(), maxField, rest); err != nil {
+			return types.Value{}, fmt.Errorf("the key of the entry %d of the Map: %w", i+1, err)
+		}
+		if i > 0 && types.Compare(keys[i-1], keys[i]) >= 0 {
+			return types.Value{}, fmt.Errorf("the key of the entry %d of the Map is not after the key before it", i+1)
+		}
+		if values[i], rest, err = sizedPayload(t.Value(), maxField, rest); err != nil {
+			return types.Value{}, fmt.Errorf("the value of the entry %d of the Map: %w", i+1, err)
+		}
+	}
+	if len(rest) != 0 {
+		return types.Value{}, fmt.Errorf("the Map value has %d bytes after its entries", len(rest))
+	}
+	return types.MapValue(keys, values)
+}
+
+// decodeStruct returns the Struct value of the type t whose payload is b.
+// It skips a field whose ID t does not have, and reads NULL for a field
+// that b does not have.
+func decodeStruct(t types.Type, maxField types.FieldID, b []byte) (types.Value, error) {
+	fields := t.Fields()
+	values := make([]types.Value, len(fields))
+	seen := make([]bool, len(fields))
+	var last uint64
+	for rest := b; len(rest) > 0; {
+		id, n := uvarint(rest)
+		switch {
+		case n == 0:
+			return types.Value{}, fmt.Errorf("the field ID at the position %d of the Struct is not a varint in its shortest form", len(b)-len(rest))
+		case id == 0 || id > uint64(maxField):
+			return types.Value{}, fmt.Errorf("the Struct has the field ID %d, which is not from 1 to the highest field ID %d", id, maxField)
+		case id <= last:
+			return types.Value{}, fmt.Errorf("the Struct has the field ID %d after the field ID %d", id, last)
+		}
+		last = id
+		i := slices.IndexFunc(fields, func(f types.Field) bool { return uint64(f.ID) == id })
+		if i < 0 {
+			var err error
+			if rest, err = skipSized(rest[n:]); err != nil {
+				return types.Value{}, fmt.Errorf("the field ID %d of the Struct: %w", id, err)
+			}
+			continue
+		}
+		var err error
+		if values[i], rest, err = sizedPayload(fields[i].Type.NonNull(), maxField, rest[n:]); err != nil {
+			return types.Value{}, fmt.Errorf("the field %s of the Struct: %w", fields[i].Name, err)
+		}
+		seen[i] = true
+	}
+	for i, f := range fields {
+		if !seen[i] && !f.Type.Nullable() {
+			return types.Value{}, fmt.Errorf("the Struct has no value of the field %s, which does not allow NULL", f.Name)
+		}
+	}
+	return types.StructValue(values), nil
+}
+
+// count reads the unsigned varint of the number of the elements or the
+// entries, which what names, at the start of b. Each has at least one byte,
+// so the number is at most the bytes after it.
+func count(b []byte, what string) (int, []byte, error) {
+	n, size := uvarint(b)
+	if size == 0 {
+		return 0, nil, fmt.Errorf("the number of the %s is not a varint in its shortest form", what)
+	}
+	if n > uint64(len(b)-size) {
+		return 0, nil, fmt.Errorf("the number of the %s is %d, more than the %d bytes after it", what, n, len(b)-size)
+	}
+	return int(n), b[size:], nil
+}
+
+// sizedPayload decodes the unsigned varint of a size and the payload of
+// that size of a value of the type t, at the start of b. It returns the
+// value and the bytes after it.
+func sizedPayload(t types.Type, maxField types.FieldID, b []byte) (types.Value, []byte, error) {
+	payload, rest, err := sized(b)
+	if err != nil {
+		return types.Value{}, nil, err
+	}
+	v, err := decodePayload(t, maxField, payload)
+	return v, rest, err
+}
+
+// skipSized returns the bytes after the unsigned varint of a size and the
+// payload of that size at the start of b.
+func skipSized(b []byte) ([]byte, error) {
+	_, rest, err := sized(b)
+	return rest, err
+}
+
+// sized returns the payload whose size the unsigned varint at the start of
+// b gives, and the bytes after it.
+func sized(b []byte) (payload, rest []byte, err error) {
+	n, size := uvarint(b)
+	switch {
+	case size == 0:
+		return nil, nil, fmt.Errorf("the size of the payload is not a varint in its shortest form")
+	case n > uint64(len(b)-size):
+		return nil, nil, fmt.Errorf("the payload has %d bytes, and %d bytes follow its size", n, len(b)-size)
+	}
+	return b[size : size+int(n)], b[size+int(n):], nil
+}
+
+// varint decodes the signed varint that is all of b. It fails when b is not
+// a varint in its shortest form.
+func varint(b []byte) (int64, error) {
+	v, n := binary.Varint(b)
+	if n <= 0 || n != len(b) || n != varintLen(v) {
+		return 0, fmt.Errorf("the %d bytes are not a varint in its shortest form", len(b))
+	}
+	return v, nil
 }
 
 // uvarint decodes the unsigned varint at the start of b. n is the number of
@@ -509,3 +1018,6 @@ func uvarint(b []byte) (v uint64, n int) {
 
 // uvarintLen returns the number of the bytes of the unsigned varint of v.
 func uvarintLen(v uint64) int { return (bits.Len64(v|1) + 6) / 7 }
+
+// varintLen returns the number of the bytes of the signed varint of v.
+func varintLen(v int64) int { return uvarintLen(uint64(v)<<1 ^ uint64(v>>63)) }

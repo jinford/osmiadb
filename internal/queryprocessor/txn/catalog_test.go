@@ -18,7 +18,7 @@ func catalogOf(t *testing.T, name string, id catalog.ObjectID) []string {
 		t.Fatal(err)
 	}
 	tab := catalog.NewTable(id)
-	if _, err := tab.AddColumn("id", types.Type{Kind: types.Int64}); err != nil {
+	if _, err := tab.AddColumn("id", types.Of(types.Int64)); err != nil {
 		t.Fatal(err)
 	}
 	if err := tab.SetPrimaryKey("_pkey", []catalog.ColumnID{1}); err != nil {

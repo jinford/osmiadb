@@ -10,9 +10,9 @@
 // access limits the rows of a table with a tenant column to that tenant.
 //
 // The result holds no value of a parameter. It depends on the text of the
-// statement, the catalog, the tenant ID of the transaction, and the kinds of
-// the values of the parameters, so the same statement with other values
-// binds to the same result.
+// statement, the catalog, the tenant ID of the transaction, and the types
+// that the values of the parameters give, so the same statement with other
+// values of the same types binds to the same result.
 package bind
 
 import (
@@ -40,9 +40,13 @@ type Catalog struct {
 
 // Request is what the request of a statement gives to bind.
 type Request struct {
-	// Params holds the kind of the value of each parameter, in the order of
-	// the parameters. The zero Kind is the kind of NULL.
-	Params []types.Kind
+	// Params holds the type that the value of each parameter gives, from
+	// types.TypeOf, in the order of the parameters. The zero Type is the
+	// type of NULL. Where a parameter takes the place of a column, it takes
+	// the type of the column, so the parts of the type that the value does
+	// not give, and the arguments of DECIMAL and TIMESTAMP, come from the
+	// column.
+	Params []types.Type
 	// Tenant is the tenant ID of the transaction, or the zero ID when it
 	// has none.
 	Tenant tenant.ID
@@ -172,7 +176,7 @@ func (*Nothing) bound()       {}
 // binder binds one statement.
 type binder struct {
 	catalog Catalog
-	params  []types.Kind
+	params  []types.Type
 	tenant  tenant.ID
 }
 
@@ -196,7 +200,7 @@ func typed[S syntax.Statement](f func(b *binder, s S) (Statement, error)) func(b
 }
 
 // Bind binds the statement p in the catalog c, with the request req. req
-// gives a kind for each parameter of p. A statement of a kind that this
+// gives a type for each parameter of p. A statement of a kind that this
 // server does not run fails with UNIMPLEMENTED.
 func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
 	f, ok := binders[p.Statement.Kind()]

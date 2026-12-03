@@ -2,13 +2,12 @@ package access
 
 import (
 	"cmp"
-	"math"
 	"math/rand/v2"
-	"strings"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 )
 
 // seed is the seed of the values that the tests choose, so that each run
@@ -16,12 +15,12 @@ import (
 const seed = 0x636174616c6f67
 
 var (
-	int64Type    = types.Type{Kind: types.Int64}
-	stringType   = types.Type{Kind: types.String}
-	boolType     = types.Type{Kind: types.Bool}
-	nullString   = types.Type{Kind: types.String, Nullable: true}
-	nullInt64    = types.Type{Kind: types.Int64, Nullable: true}
-	nullBoolType = types.Type{Kind: types.Bool, Nullable: true}
+	int64Type    = types.Of(types.Int64)
+	stringType   = types.Of(types.String)
+	boolType     = types.Of(types.Bool)
+	nullString   = typestest.Nullable(types.Of(types.String))
+	nullInt64    = typestest.Nullable(types.Of(types.Int64))
+	nullBoolType = typestest.Nullable(types.Of(types.Bool))
 )
 
 // accounts returns a table with the ID id, with a primary key of one INT64
@@ -83,37 +82,9 @@ func gaps(id catalog.ObjectID) Table {
 	}}
 }
 
-// someStrings are STRING values with the bytes 00 and 01, which the encoding
-// of a string in a key treats apart, and with characters of more than one
-// byte.
-var someStrings = []string{"", "\x00", "\x00\x00", "\x01", "a", "a\x00", "a\x00b", "a\x01", "ab", "b", "é", "ÿ", "\U0010ffff"}
-
-// someInt64s are INT64 values at the edges of the encodings.
-var someInt64s = []int64{math.MinInt64, -1 << 32, -129, -128, -1, 0, 1, 63, 64, 127, 128, 1 << 32, math.MaxInt64}
-
 // randomValue returns a value of the type typ from r. It returns NULL for
 // one of four values of a type that allows NULL.
-func randomValue(r *rand.Rand, typ types.Type) types.Value {
-	if typ.Nullable && r.IntN(4) == 0 {
-		return types.Null()
-	}
-	switch typ.Kind {
-	case types.Int64:
-		if r.IntN(2) == 0 {
-			return types.Int64Value(someInt64s[r.IntN(len(someInt64s))])
-		}
-		return types.Int64Value(int64(r.Uint64()) >> r.IntN(64))
-	case types.String:
-		s := ""
-		for range r.IntN(4) {
-			s += someStrings[r.IntN(len(someStrings))]
-		}
-		return types.StringValue(s)
-	case types.Bool:
-		return types.BoolValue(r.IntN(2) == 0)
-	}
-	panic("the test has no value of the type " + typ.String())
-}
+func randomValue(r *rand.Rand, typ types.Type) types.Value { return typestest.Value(r, typ) }
 
 // randomRow returns a row of tbl from r.
 func randomRow(r *rand.Rand, tbl Table) []types.Value {
@@ -132,26 +103,6 @@ func primaryKey(tbl Table, row []types.Value) []types.Value {
 		pk[i] = row[pos]
 	}
 	return pk
-}
-
-// compareValues compares two values of one kind, in the order of SQL.
-func compareValues(a, b types.Value) int {
-	switch a.Kind() {
-	case types.Int64:
-		return cmp.Compare(a.AsInt64(), b.AsInt64())
-	case types.String:
-		return strings.Compare(a.AsString(), b.AsString())
-	case types.Bool:
-		return cmp.Compare(boolInt(a.AsBool()), boolInt(b.AsBool()))
-	}
-	panic("the test compares no value of the kind " + a.Kind().String())
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // sign returns -1, 0, or 1, the sign of n.

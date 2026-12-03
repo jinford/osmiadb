@@ -343,7 +343,7 @@ func TestAPrimaryKeyOverItsLimitFails(t *testing.T) {
 			if name == "n" {
 				kind = types.Int64
 			}
-			id, err := def.tbl.AddColumn(name, types.Type{Kind: kind})
+			id, err := def.tbl.AddColumn(name, types.Of(kind))
 			if err != nil {
 				t.Fatal(err)
 			}

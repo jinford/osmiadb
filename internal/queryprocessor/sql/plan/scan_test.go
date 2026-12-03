@@ -16,7 +16,7 @@ import (
 func pairs(t *testing.T) *catalog.Table {
 	t.Helper()
 	tbl := catalog.NewTable(7)
-	for _, c := range []catalog.Column{{Name: "a", Type: types.Type{Kind: types.Int64}}, {Name: "b", Type: types.Type{Kind: types.String}}, {Name: "c", Type: types.Type{Kind: types.Int64}}} {
+	for _, c := range []catalog.Column{{Name: "a", Type: types.Of(types.Int64)}, {Name: "b", Type: types.Of(types.String)}, {Name: "c", Type: types.Of(types.Int64)}} {
 		if _, err := tbl.AddColumn(c.Name, c.Type); err != nil {
 			t.Fatal(err)
 		}
@@ -55,12 +55,15 @@ func planOf(t *testing.T, tbl *catalog.Table, sql string, params []types.Value) 
 	if perr != nil {
 		t.Fatalf("parse %q: %v", sql, perr)
 	}
-	kinds := make([]types.Kind, len(params))
+	typs := make([]types.Type, len(params))
 	for i, v := range params {
-		kinds[i] = v.Kind()
+		var err error
+		if typs[i], err = types.TypeOf(v); err != nil {
+			t.Fatalf("the type of the parameter %d: %v", i+1, err)
+		}
 	}
 	c := oneTable{t: tbl}
-	s, err := bind.Bind(p, bind.Catalog{Uses: c, Reads: c}, bind.Request{Params: kinds})
+	s, err := bind.Bind(p, bind.Catalog{Uses: c, Reads: c}, bind.Request{Params: typs})
 	if err != nil {
 		t.Fatalf("bind %q: %v", sql, err)
 	}
@@ -72,6 +75,9 @@ type bound struct {
 	value     types.Value
 	inclusive bool
 }
+
+// sameBound reports whether a and b are the same bound.
+func sameBound(a, b bound) bool { return a.inclusive == b.inclusive && types.Equal(a.value, b.value) }
 
 // rangeValues returns the values of the range r with the values params of
 // the parameters.
@@ -142,7 +148,7 @@ func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 			t.Fatalf("the plan of %q is %#v, want a SELECT with a scan", c.where, p)
 		}
 		equal, lower, upper := rangeValues(t, sel.Scan.Range, c.params)
-		if !slices.Equal(equal, c.equal) || !slices.Equal(lower, c.lower) || !slices.Equal(upper, c.upper) {
+		if !slices.EqualFunc(equal, c.equal, types.Equal) || !slices.EqualFunc(lower, c.lower, sameBound) || !slices.EqualFunc(upper, c.upper, sameBound) {
 			t.Errorf("the range of %q = %v, lower %v, upper %v; want %v, lower %v, upper %v", c.where, equal, lower, upper, c.equal, c.lower, c.upper)
 		}
 		reads := Reads(p)
@@ -167,10 +173,10 @@ func TestAPlanHoldsNoValueOfAParameter(t *testing.T) {
 	}
 	for _, params := range [][]types.Value{first, second} {
 		equal, lower, _ := rangeValues(t, u.Scan.Range, params)
-		if !slices.Equal(equal, params[1:2]) || len(lower) != 1 || lower[0] != (bound{params[2], true}) {
+		if !slices.EqualFunc(equal, params[1:2], types.Equal) || len(lower) != 1 || !sameBound(lower[0], bound{params[2], true}) {
 			t.Errorf("the range of the plan with %v = %v, lower %v; want the values of the parameters", params, equal, lower)
 		}
-		if v, err := u.Values[0].Eval(nil, params); err != nil || v != params[0] {
+		if v, err := u.Values[0].Eval(nil, params); err != nil || !types.Equal(v, params[0]) {
 			t.Errorf("the value of SET with %v = %v, %v, want %v", params, v, err, params[0])
 		}
 	}

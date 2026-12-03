@@ -27,7 +27,31 @@ var (
 	boolPart   = part[bool]{"BOOL", keyenc.AppendBool, keyenc.DecodeBool, compareBool}
 	stringPart = part[string]{"string", keyenc.AppendString, keyenc.DecodeString, strings.Compare}
 	tenantPart = part[string]{"tenant ID", appendTenantID, keyenc.DecodeTenantID, strings.Compare}
+	floatPart  = part[float64]{"FLOAT64", keyenc.AppendFloat64, keyenc.DecodeFloat64, cmp.Compare[float64]}
+	int128Part = part[int128]{"128-bit integer", appendInt128, decodeInt128Part, compareInt128}
+	bytesPart  = part[[16]byte]{"16 bytes", keyenc.AppendBytes16, keyenc.DecodeBytes16, func(a, b [16]byte) int { return bytes.Compare(a[:], b[:]) }}
 )
+
+// int128 is a signed 128-bit integer: the upper 64 bits with the sign, and
+// the lower 64 bits.
+type int128 struct {
+	hi int64
+	lo uint64
+}
+
+func appendInt128(dst []byte, v int128) []byte { return keyenc.AppendInt128(dst, v.hi, v.lo) }
+
+func decodeInt128Part(src []byte) (int128, []byte, error) {
+	hi, lo, rest, err := keyenc.DecodeInt128(src)
+	return int128{hi, lo}, rest, err
+}
+
+func compareInt128(a, b int128) int {
+	if c := cmp.Compare(a.hi, b.hi); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.lo, b.lo)
+}
 
 func compareBool(a, b bool) int {
 	switch {
@@ -106,6 +130,40 @@ func TestInt64ValuesKeepTheirOrderAndNoEncodingBeginsAnother(t *testing.T) {
 		values = append(values, int64(r.Uint64())>>r.IntN(64))
 	}
 	check(t, int64Part, values)
+}
+
+func TestFloatValuesKeepTheirOrderAndNoEncodingBeginsAnother(t *testing.T) {
+	values := []float64{math.Inf(-1), -math.MaxFloat64, -1.5, -1, -math.SmallestNonzeroFloat64, 0, math.SmallestNonzeroFloat64, 0.1, 1, 1e300, math.MaxFloat64, math.Inf(1)}
+	r := rand.New(rand.NewPCG(seed, 4))
+	for range 200 {
+		f := math.Float64frombits(r.Uint64())
+		if !math.IsNaN(f) && f != 0 {
+			values = append(values, f)
+		}
+	}
+	check(t, floatPart, values)
+}
+
+func TestInt128ValuesKeepTheirOrderAndNoEncodingBeginsAnother(t *testing.T) {
+	values := []int128{{math.MinInt64, 0}, {-1, 0}, {-1, math.MaxUint64}, {0, 0}, {0, 1}, {0, math.MaxUint64}, {1, 0}, {math.MaxInt64, math.MaxUint64}}
+	r := rand.New(rand.NewPCG(seed, 5))
+	for range 200 {
+		values = append(values, int128{int64(r.Uint64()) >> r.IntN(64), r.Uint64()})
+	}
+	check(t, int128Part, values)
+}
+
+func TestBytes16ValuesKeepTheirOrderAndNoEncodingBeginsAnother(t *testing.T) {
+	values := [][16]byte{{}, {15: 1}, {0: 1}, {0: 0xff, 15: 0xff}}
+	r := rand.New(rand.NewPCG(seed, 6))
+	for range 200 {
+		var b [16]byte
+		for i := range b {
+			b[i] = byte(r.Uint32())
+		}
+		values = append(values, b)
+	}
+	check(t, bytesPart, values)
 }
 
 func TestBoolValuesKeepTheirOrderAndNoEncodingBeginsAnother(t *testing.T) {
@@ -187,6 +245,11 @@ func TestDecodeRefusesBytesThatNoEncodingWrites(t *testing.T) {
 		{"a string with 00 02", decodeString, "610002"},
 		{"a string with 00 00", decodeString, "61000001"},
 		{"a tenant ID with no end", decodeTenantID, "6161"},
+		{"a FLOAT64 value of 7 bytes", decodeFloat64, "80000000000000"},
+		{"a FLOAT64 value of NaN", decodeFloat64, "fff8000000000000"},
+		{"a FLOAT64 value of -0.0", decodeFloat64, "7fffffffffffffff"},
+		{"a 128-bit integer of 15 bytes", decodeInt128, "800000000000000000000000000000"},
+		{"16 bytes of 15 bytes", decodeBytes16, "000000000000000000000000000000"},
 	} {
 		if err := c.decode(mustHex(t, c.data)); err == nil {
 			t.Errorf("%s: no error", c.name)
@@ -199,6 +262,9 @@ func decodeInt64(b []byte) error    { _, _, err := keyenc.DecodeInt64(b); return
 func decodeBool(b []byte) error     { _, _, err := keyenc.DecodeBool(b); return err }
 func decodeString(b []byte) error   { _, _, err := keyenc.DecodeString(b); return err }
 func decodeTenantID(b []byte) error { _, _, err := keyenc.DecodeTenantID(b); return err }
+func decodeFloat64(b []byte) error  { _, _, err := keyenc.DecodeFloat64(b); return err }
+func decodeInt128(b []byte) error   { _, _, _, err := keyenc.DecodeInt128(b); return err }
+func decodeBytes16(b []byte) error  { _, _, err := keyenc.DecodeBytes16(b); return err }
 
 // FuzzDecode decodes the bytes as each kind of part. When a Decode function
 // takes a value, the encoding of the value is the bytes that it read.
@@ -212,6 +278,9 @@ func FuzzDecode(f *testing.F) {
 		fuzzPart(t, boolPart, data)
 		fuzzPart(t, stringPart, data)
 		fuzzPart(t, tenantPart, data)
+		fuzzPart(t, floatPart, data)
+		fuzzPart(t, int128Part, data)
+		fuzzPart(t, bytesPart, data)
 	})
 }
 

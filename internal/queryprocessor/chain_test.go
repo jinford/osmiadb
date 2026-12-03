@@ -35,7 +35,7 @@ func TestAStatementOfOneLongChainRunsInASmallStack(t *testing.T) {
 
 	sum, n := chain(" + id")
 	res := batch(t, l, step(sum))
-	if want := types.Int64Value(3 * int64(n+1)); len(res[0].Rows) != 1 || res[0].Rows[0][0] != want {
+	if want := types.Int64Value(3 * int64(n+1)); len(res[0].Rows) != 1 || !types.Equal(res[0].Rows[0][0], want) {
 		t.Errorf("the sum of %d terms = %v, want one row of %v", n+1, res[0].Rows, want)
 	}
 

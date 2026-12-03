@@ -68,7 +68,7 @@ func (b *binder) fillTenant(t Table, targets []int, rows [][]*Expr) ([]int, erro
 		return targets, nil
 	}
 	col := t.Def.Columns[pos]
-	v, ok := b.tenant.Value(col.Type.Kind)
+	v, ok := b.tenant.Value(col.Type.Kind())
 	if !ok {
 		//msgcheck:allow the message holds the names of a column, a type, and a table, which the rule allows
 		return nil, dberr.New(reasons.TenantMismatch, fmt.Sprintf("no value of the tenant column %s of the type %s of the table %s has the tenant ID of the transaction, so the statement cannot fill the column", col.Name, col.Type, t.Name))
@@ -211,7 +211,7 @@ func (b *binder) tenantID(e syntax.Expr, clause string) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !x.typ.isNull() && !tenant.ColumnKind(x.typ.kind) {
+	if !isNull(x.typ) && !tenant.ColumnKind(x.typ.Kind()) {
 		return nil, mismatch(e.Pos(), fmt.Sprintf("%s takes a tenant ID of the type STRING or INT64, and the expression has the type %s", clause, x.typ))
 	}
 	return x, nil

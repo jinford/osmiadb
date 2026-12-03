@@ -24,6 +24,7 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
@@ -252,9 +253,9 @@ var (
 const createT = "CREATE TABLE t (id INT64, name STRING, ok Nullable(BOOL), PRIMARY KEY (id))"
 
 var tColumns = []exec.Column{
-	{Name: "id", Type: types.Type{Kind: types.Int64}},
-	{Name: "name", Type: types.Type{Kind: types.String}},
-	{Name: "ok", Type: types.Type{Kind: types.Bool, Nullable: true}},
+	{Name: "id", Type: types.Of(types.Int64)},
+	{Name: "name", Type: types.Of(types.String)},
+	{Name: "ok", Type: typestest.Nullable(types.Of(types.Bool))},
 }
 
 // TestABatchReadsItsOwnWritesAndLaterReadersReadTheCommit creates a table,
@@ -491,7 +492,8 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"no primary key", []Step{step("CREATE TABLE u (id INT64)")}, reasons.InvalidRequest},
 		{"a Nullable primary key", []Step{step("CREATE TABLE u (id Nullable(INT64), PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"a reserved name of a constraint", []Step{step("CREATE TABLE u (id INT64, CONSTRAINT _k PRIMARY KEY (id))")}, reasons.InvalidValue},
-		{"a type that is not built", []Step{step("CREATE TABLE u (id UUID, PRIMARY KEY (id))")}, reasons.Unimplemented},
+		{"a feature that is not built", []Step{step("CREATE TABLE u (id INT64 DEFAULT 1, PRIMARY KEY (id))")}, reasons.Unimplemented},
+		{"a primary key of JSON", []Step{step("CREATE TABLE u (id JSON, PRIMARY KEY (id))")}, reasons.InvalidRequest},
 		{"two columns with one name", []Step{step("CREATE TABLE u (id INT64, id STRING, PRIMARY KEY (id))")}, reasons.ObjectAlreadyExists},
 		{"NULL in a column without NULL", []Step{step("INSERT INTO t VALUES (2, NULL, NULL)")}, reasons.NotNullViolation},
 		{"a missing column", []Step{step("INSERT INTO t (id, nope) VALUES (2, 1)")}, reasons.ObjectNotFound},

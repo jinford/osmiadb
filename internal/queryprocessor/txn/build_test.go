@@ -21,7 +21,7 @@ func definition(t *testing.T, id catalog.ObjectID, n int) []string {
 	t.Helper()
 	tab := catalog.NewTable(id)
 	for i := range n {
-		if _, err := tab.AddColumn(fmt.Sprintf("c%d", i+1), types.Type{Kind: types.Int64}); err != nil {
+		if _, err := tab.AddColumn(fmt.Sprintf("c%d", i+1), types.Of(types.Int64)); err != nil {
 			t.Fatal(err)
 		}
 	}

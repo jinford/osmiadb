@@ -18,7 +18,7 @@ import (
 func items(t *testing.T) *catalog.Table {
 	t.Helper()
 	tbl := catalog.NewTable(7)
-	for _, c := range []catalog.Column{{Name: "id", Type: types.Type{Kind: types.Int64}}, {Name: "name", Type: types.Type{Kind: types.String}}} {
+	for _, c := range []catalog.Column{{Name: "id", Type: types.Of(types.Int64)}, {Name: "name", Type: types.Of(types.String)}} {
 		if _, err := tbl.AddColumn(c.Name, c.Type); err != nil {
 			t.Fatal(err)
 		}
@@ -56,14 +56,14 @@ func (c oneTable) Descriptor(id catalog.ObjectID) (catalog.Descriptor, bool, err
 }
 
 // bindIn binds sql with the catalog uses for the names that the statement
-// only uses, and reads for the others, and with the kinds of parameters.
-func bindIn(t *testing.T, sql string, uses, reads catalog.Reader, kinds ...types.Kind) (Statement, error) {
+// only uses, and reads for the others, and with the types of parameters.
+func bindIn(t *testing.T, sql string, uses, reads catalog.Reader, params ...types.Type) (Statement, error) {
 	t.Helper()
 	p, perr := syntax.Parse(sql)
 	if perr != nil {
 		t.Fatalf("parse %q: %v", sql, perr)
 	}
-	return Bind(p, Catalog{Uses: uses, Reads: reads}, Request{Params: kinds})
+	return Bind(p, Catalog{Uses: uses, Reads: reads}, Request{Params: params})
 }
 
 // reasonOf returns the reason of err, or the empty reason when err is no
@@ -75,23 +75,23 @@ func reasonOf(err error) reasons.Error {
 	return reasons.Error{}
 }
 
-// Bind takes the type of a parameter from the kind that the request gives:
-// the same statement binds or fails by the kind alone.
+// Bind takes the type of a parameter from the type that the request gives:
+// the same statement binds or fails by the type alone.
 func TestBindTakesTheTypesOfTheParametersFromTheRequest(t *testing.T) {
 	var n int
 	c := oneTable{t: items(t), reads: &n}
 	const sql = "SELECT id FROM t WHERE name = ?"
 	for _, c2 := range []struct {
-		kind types.Kind
+		typ  types.Type
 		want reasons.Error
 	}{
-		{kind: types.String},
-		{kind: 0},
-		{kind: types.Int64, want: reasons.TypeMismatch},
+		{typ: types.Of(types.String)},
+		{typ: types.Type{}},
+		{typ: types.Of(types.Int64), want: reasons.TypeMismatch},
 	} {
-		_, err := bindIn(t, sql, c, c, c2.kind)
+		_, err := bindIn(t, sql, c, c, c2.typ)
 		if got := reasonOf(err); got != c2.want || (err == nil) != (c2.want == reasons.Error{}) {
-			t.Errorf("bind of %q with a parameter of the kind %v: %v, want the reason %v", sql, c2.kind, err, c2.want)
+			t.Errorf("bind of %q with a parameter of the type %v: %v, want the reason %v", sql, c2.typ, err, c2.want)
 		}
 	}
 }
@@ -174,25 +174,25 @@ func TestTheTenantIDOfTruncateAndPurgeIsAStringOrAnInt64(t *testing.T) {
 	for _, c := range []struct {
 		sql   string
 		table *catalog.Table
-		kinds []types.Kind
+		params []types.Type
 		want  reasons.Error
 	}{
 		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: tenanted},
 		{sql: "TRUNCATE TABLE t FOR TENANT 42", table: tenanted},
-		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, kinds: []types.Kind{0}},
+		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, params: []types.Type{{}}},
 		{sql: "TRUNCATE TABLE t FOR TENANT TRUE", table: tenanted, want: reasons.TypeMismatch},
-		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, kinds: []types.Kind{types.Bool}, want: reasons.TypeMismatch},
+		{sql: "TRUNCATE TABLE t FOR TENANT ?", table: tenanted, params: []types.Type{types.Of(types.Bool)}, want: reasons.TypeMismatch},
 		{sql: "TRUNCATE TABLE t FOR TENANT name", table: tenanted, want: reasons.ObjectNotFound},
 		{sql: "TRUNCATE TABLE t FOR TENANT 'tenant_42'", table: items(t), want: reasons.InvalidRequest},
 		{sql: "TRUNCATE TABLE u FOR TENANT 'tenant_42'", table: tenanted, want: reasons.ObjectNotFound},
 		{sql: "TRUNCATE TABLE u", table: items(t), want: reasons.ObjectNotFound},
 		{sql: "PURGE TENANT 'tenant_42'", table: items(t)},
 		{sql: "PURGE TENANT 7", table: items(t)},
-		{sql: "PURGE TENANT ?", table: items(t), kinds: []types.Kind{types.String}},
+		{sql: "PURGE TENANT ?", table: items(t), params: []types.Type{types.Of(types.String)}},
 		{sql: "PURGE TENANT FALSE", table: items(t), want: reasons.TypeMismatch},
 	} {
 		cat := oneTable{t: c.table, reads: &n}
-		s, err := bindIn(t, c.sql, cat, cat, c.kinds...)
+		s, err := bindIn(t, c.sql, cat, cat, c.params...)
 		if reasonOf(err) != c.want || (err == nil) != (c.want == reasons.Error{}) {
 			t.Errorf("bind %q: %v, want the reason %v", c.sql, err, c.want)
 			continue

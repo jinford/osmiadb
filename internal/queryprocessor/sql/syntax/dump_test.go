@@ -141,6 +141,14 @@ func dumpTo(b *strings.Builder, n any) {
 			list(typeName(n.Kind), n.Precision, n.Scale)
 		case TypeArray, TypeNullable:
 			list(typeName(n.Kind), n.Elem)
+		case TypeMap:
+			list(typeName(n.Kind), n.Key, n.Elem)
+		case TypeStruct:
+			var items []any
+			for _, f := range n.Fields {
+				items = append(items, fmt.Sprintf("(%s %s)", f.Name.Name, dump(f.Type)))
+			}
+			list(typeName(n.Kind), items...)
 		case TypeTimestamp:
 			if n.TimeZone != nil {
 				list(typeName(n.Kind), n.TimeZone)
