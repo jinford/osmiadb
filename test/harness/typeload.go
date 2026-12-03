@@ -644,10 +644,6 @@ const (
 	maxDateDay         = 2932896
 )
 
-// maxIntervalMicros is the largest INTERVAL, 315,576,000,000 seconds, in
-// microseconds. The smallest is its negative.
-const maxIntervalMicros = 315576000000 * 1000000
-
 // value returns a value of the type t. depth is the number of the Arrays,
 // Structs, and Maps that hold the value: an Array and a Map deep in a value
 // have at most one element, so that the values of a deep type stay small.
@@ -728,9 +724,9 @@ func (g valueGen) value(t types.Type, depth int) Value {
 		return DateValue(d)
 	case types.Interval:
 		if edge {
-			return IntervalValue([]int64{0, 1, -1, 1e6, -1e6, 86400e6, maxIntervalMicros, -maxIntervalMicros}[r.IntN(8)])
+			return intervalValue([]int64{0, 1, -1, 1e6, -1e6, 86400e6, timeval.MaxIntervalMicros, -timeval.MaxIntervalMicros}[r.IntN(8)])
 		}
-		return IntervalValue(r.Int64N(2*maxIntervalMicros+1) - maxIntervalMicros)
+		return intervalValue(r.Int64N(2*timeval.MaxIntervalMicros+1) - timeval.MaxIntervalMicros)
 	case types.JSON:
 		if edge || r.IntN(2) == 0 {
 			return JSONValue(jsonEdges[r.IntN(len(jsonEdges))])
@@ -770,6 +766,17 @@ func (g valueGen) value(t types.Type, depth int) Value {
 		return MapValue(entries...)
 	}
 	panic(fmt.Sprintf("harness: the load makes no value of the type %s", t))
+}
+
+// intervalValue returns the INTERVAL of micros microseconds, which the load
+// takes in the range of INTERVAL. It panics on another number, which is a
+// defect in the load.
+func intervalValue(micros int64) Value {
+	iv, ok := timeval.IntervalFromMicros(micros)
+	if !ok {
+		panic(fmt.Sprintf("harness: the load makes an INTERVAL of %d microseconds, outside the range of INTERVAL", micros))
+	}
+	return IntervalValue(iv)
 }
 
 // size returns the number of the elements of an Array or a Map that depth

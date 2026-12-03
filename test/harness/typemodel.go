@@ -105,7 +105,7 @@ func paramValue(v Value) (Value, error) {
 		if err != nil {
 			return Value{}, err
 		}
-		return IntervalValue(iv.Micros()), nil
+		return IntervalValue(iv), nil
 	case types.JSON:
 		text, err := jsonvalue.Parse(*v.JSON)
 		if err != nil {
@@ -385,7 +385,7 @@ func valueOf(v types.Value, t types.Type) (Value, error) {
 	case types.Date:
 		return DateValue(v.AsDate()), nil
 	case types.Interval:
-		return IntervalValue(v.AsInterval().Micros()), nil
+		return IntervalValue(v.AsInterval()), nil
 	case types.JSON:
 		return JSONValue(v.AsJSON()), nil
 	case types.Array:

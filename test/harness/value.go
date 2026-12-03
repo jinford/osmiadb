@@ -92,9 +92,9 @@ func DateValue(d timeval.Date) Value {
 	return Value{Date: &text}
 }
 
-// IntervalValue returns the INTERVAL of micros microseconds.
-func IntervalValue(micros int64) Value {
-	text := timeval.IntervalFromMicros(micros).Format()
+// IntervalValue returns the INTERVAL iv.
+func IntervalValue(iv timeval.Interval) Value {
+	text := iv.Format()
 	return Value{Interval: &text}
 }
 
@@ -307,7 +307,11 @@ func valueOfProto(v *osmiav1.Value) (Value, error) {
 		if err != nil {
 			return Value{}, err
 		}
-		return IntervalValue(micros), nil
+		iv, ok := timeval.IntervalFromMicros(micros)
+		if !ok {
+			return Value{}, errors.New("an INTERVAL of the server is outside the range of INTERVAL")
+		}
+		return IntervalValue(iv), nil
 	case *osmiav1.Value_JsonValue:
 		return JSONValue(k.JsonValue), nil
 	case *osmiav1.Value_ArrayValue:

@@ -75,7 +75,7 @@ func TestTheModelOrdersTheValuesAsTheRulesOfTheTypesSay(t *testing.T) {
 		{"BYTES by its bytes", BytesValue([]byte{0, 0xff}), BytesValue([]byte{1})},
 		{"UUID as an unsigned integer", UUIDValue("7fffffff-ffff-ffff-ffff-ffffffffffff"), UUIDValue("80000000-0000-0000-0000-000000000000")},
 		{"TIMESTAMP by time", TimestampValue(-1, 999999000), TimestampValue(0, 0)},
-		{"INTERVAL by time", IntervalValue(-90 * 60 * 1000000), IntervalValue(0)},
+		{"INTERVAL by time", intervalValue(-90 * 60 * 1000000), intervalValue(0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if c, err := compareValues(tc.less, tc.great); err != nil || c >= 0 {
