@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// SystemViewList is the list of the views of the namespace system, with
+// their columns and who can read them. It also holds the columns of the rows
+// that a statement returns, when the statement returns rows of fixed
+// columns, as a view does.
+message SystemViewList {
+  // The rules of who can read a view, in the order of the table.
+  repeated ViewAccess accesses = 1;
+  // The views, in the order of the documents.
+  repeated SystemView views = 2;
+  // The statements whose rows have fixed columns, in the order of the
+  // documents.
+  repeated StatementRows statements = 3;
+  // The names that accesses, views, and statements of the list had before,
+  // and the names "<view>.<column>" of the columns that views had before. No
+  // item and no column can take them again. A query that a program or a
+  // dashboard keeps would read a new view or column with such a name with
+  // the meaning of the old one.
+  repeated string retired = 4;
+}
+
+// ViewAccess is one rule of who can read a view, and which rows of the view
+// they see.
+message ViewAccess {
+  // The name of the rule, in lower case, such as "tenant".
+  string name = 1;
+  // The name of the rule in the table of the documents, such as "Per
+  // tenant".
+  string title = 2;
+  // Who can read a view of the rule, and which rows they see.
+  string description = 3;
+}
+
+// SystemView is one view of the namespace system.
+message SystemView {
+  // The name of the view without "system.", in lower case, such as
+  // "table_tenants".
+  string name = 1;
+  // The name of the rule of who can read the view.
+  string access = 2;
+  // The columns, in their order.
+  repeated Column columns = 3;
+}
+
+// StatementRows is the rows of a statement whose rows have fixed columns.
+message StatementRows {
+  // The name of the statement in the list of the statements, such as
+  // "EXPLAIN".
+  string name = 1;
+  // The columns, in their order.
+  repeated Column columns = 2;
+}
+
+// Column is one column of a view or of the rows of a statement.
+message Column {
+  // The name of the column, in lower case, such as "schema_name".
+  string name = 1;
+  // The name of a type of the list of the types that SQL writes without
+  // arguments, such as "UINT64", or "Array".
+  string type = 2;
+  // The type of the elements of an Array: the name of a type of the list of
+  // the types that SQL writes without arguments. It is empty when type is
+  // not Array.
+  string element = 3;
+  // Whether the column is Nullable.
+  bool nullable = 4;
+  // What a value of the column is.
+  string description = 5;
+}

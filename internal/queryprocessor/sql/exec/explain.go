@@ -1,26 +1,15 @@
 package exec
 
 import (
+	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // explainColumns are the columns of the rows of EXPLAIN.
-var explainColumns = func() []Column {
-	str := types.Of(types.String)
-	// STRING can be Nullable, and can be the element of an Array.
-	nullable, _ := types.NullableOf(str)
-	array, _ := types.ArrayOf(str)
-	return []Column{
-		{Name: "object_type", Type: str},
-		{Name: "schema_name", Type: str},
-		{Name: "object_name", Type: str},
-		{Name: "key_type", Type: nullable},
-		{Name: "key_name", Type: nullable},
-		{Name: "range_columns", Type: array},
-	}
-}()
+var explainColumns = bind.ListColumns(systemviews.ExplainColumns())
 
 // explain returns the rows of the plan p of EXPLAIN in tx: a row for each
 // read of the statement of p, in the order of the reads. The statement
@@ -46,14 +35,14 @@ func explain(tx Txn, acct *account.Statement, p *plan.Explain) (Result, error) {
 		for i, c := range r.RangeColumns {
 			cols[i] = types.StringValue(c)
 		}
-		err := res.Row([]types.Value{
-			types.StringValue(r.ObjectType),
-			types.StringValue(r.Schema),
-			types.StringValue(r.Object),
-			orNull(r.KeyType),
-			orNull(r.KeyName),
-			types.ArrayValue(cols),
-		})
+		err := res.Row(systemviews.ExplainRow[types.Value]{
+			ObjectType:   types.StringValue(r.ObjectType),
+			SchemaName:   types.StringValue(r.Schema),
+			ObjectName:   types.StringValue(r.Object),
+			KeyType:      orNull(r.KeyType),
+			KeyName:      orNull(r.KeyName),
+			RangeColumns: types.ArrayValue(cols),
+		}.Values())
 		if err != nil {
 			return Result{}, err
 		}
