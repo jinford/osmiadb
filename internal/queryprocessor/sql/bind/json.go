@@ -420,7 +420,6 @@ func compileJSONArray(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 // INVALID_VALUE.
 func compileJSONObject(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 	if len(e.Args)%2 != 0 {
-		//msgcheck:allow the name of a function is a name in the text of the statement, which the rule allows
 		return nil, at(dberr.New(reasons.SqlSyntax, fmt.Sprintf("the call of the function json_object has %d arguments, and the function takes pairs of a key and a value", len(e.Args))), e.Pos())
 	}
 	xs := make([]*Expr, len(e.Args))
