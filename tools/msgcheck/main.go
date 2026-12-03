@@ -14,6 +14,7 @@
 // It checks these calls:
 //
 //   - dberr.New: the message,
+//   - Error.Within of dberr: the text in front of the message,
 //   - dberr.Field: the value of the field of the metadata,
 //   - Logger.Debug of internal/logging: the message, and the key and the
 //     value of each attribute, which a call of a function of log/slog

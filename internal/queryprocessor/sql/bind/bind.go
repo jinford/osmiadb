@@ -134,6 +134,9 @@ type Table struct {
 	// As is the name by which the statement reads the table: the alias
 	// that AS gives it in FROM, or Object.
 	As string
+	// Checks are the CHECK constraints of the table when the statement
+	// writes its rows, and nil otherwise.
+	Checks []Check
 }
 
 // Column is a column of the rows of a result.
