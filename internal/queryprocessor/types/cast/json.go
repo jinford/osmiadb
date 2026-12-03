@@ -1,0 +1,402 @@
+package cast
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json/jsontext"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/jsonvalue"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/numeric"
+)
+
+// The values of SQL as values of JSON, each way. A value of SQL becomes a
+// value of JSON as json_object stores it:
+//
+//   - NULL is null, BOOL is true or false, and a numeric type is a number
+//     in the text form of the type.
+//   - STRING is a string, and UUID, TIMESTAMP, DATE, and INTERVAL are
+//     strings in the text forms of their types.
+//   - BYTES is a string of Base64, with the standard alphabet and the
+//     padding = of RFC 4648.
+//   - JSON is itself, an Array is an array, and a Struct and a Map with
+//     STRING keys are objects whose keys are the names of the fields and the
+//     keys of the Map.
+//
+// A value of JSON becomes a value of SQL the other way: each type takes the
+// kind of the value of JSON that it becomes, and refuses the others with
+// INVALID_VALUE. A number becomes an INT64, a UINT64, or a DECIMAL only
+// when the type holds it exactly, and fails with VALUE_OUT_OF_RANGE
+// otherwise; it becomes the nearest FLOAT64. A Struct takes an object
+// whose keys are names of its fields: a missing field is NULL when its type
+// allows NULL. null becomes the NULL of a type that allows NULL. A type JSON
+// takes any value as it is, also null where the type does not allow NULL.
+
+// jsonable fails with TYPE_MISMATCH when the type t, or a part of it, has no
+// value of JSON: a Map whose keys are not STRING, or a part without a type.
+// from and to name the CAST in the message.
+func jsonable(t, from, to types.Type) error {
+	// The other kinds have no part, and have a value of JSON.
+	//exhaustive:ignore
+	switch t.Kind() {
+	case 0:
+		return mismatch(from, to, "; the value of the parameter does not give its whole type")
+	case types.Array:
+		return jsonable(t.Elem(), from, to)
+	case types.Map:
+		if t.Key().Kind() != types.String {
+			return mismatch(from, to, "; only a Map with STRING keys has a value of JSON, an object")
+		}
+		return jsonable(t.Value(), from, to)
+	case types.Struct:
+		for _, f := range t.Fields() {
+			if f.Name == "" {
+				return mismatch(from, to, "; the fields of the Struct of the parameter have no names, the keys of the object")
+			}
+			if err := jsonable(f.Type, from, to); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// compositeToJSON is the rule of a CAST of a Struct or a Map with STRING
+// keys to JSON.
+func compositeToJSON(from, to types.Type) (Func, error) {
+	if err := jsonable(from, from, to); err != nil {
+		return nil, err
+	}
+	return func(v types.Value) (types.Value, error) {
+		text, err := ToJSON(v, from)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.JSONValue(text), nil
+	}, nil
+}
+
+// jsonToComposite is the rule of a CAST of JSON to an Array, a Struct, or a
+// Map with STRING keys.
+func jsonToComposite(from, to types.Type) (Func, error) {
+	if err := jsonable(to, from, to); err != nil {
+		return nil, err
+	}
+	return func(v types.Value) (types.Value, error) { return FromJSON(v.AsJSON(), to) }, nil
+}
+
+// ToJSON returns the text form of the value of JSON of v, a value of the
+// type t, as json_object stores a value. t has a value of JSON: no Map in it
+// has keys other than STRING. ToJSON fails with INVALID_VALUE when the
+// value nests objects and arrays deeper than the limit of JSON, as a JSON
+// in a Struct can.
+func ToJSON(v types.Value, t types.Type) (string, error) {
+	text, perr := jsonvalue.Parse(string(appendJSON(nil, v, t)))
+	if perr != nil {
+		return "", perr.DBError("the value of JSON of the value")
+	}
+	return text, nil
+}
+
+// appendJSON appends the value of JSON of v, a value of the type t. It
+// writes the members of an object in the order of the fields or of the
+// keys: ToJSON puts them in the order of the text form.
+func appendJSON(b []byte, v types.Value, t types.Type) []byte {
+	if v.IsNull() {
+		return append(b, "null"...)
+	}
+	// The other kinds are numbers in their text forms.
+	//exhaustive:ignore
+	switch v.Kind() {
+	case types.String, types.UUID, types.Timestamp, types.Date, types.Interval:
+		return appendString(b, Format(v, t))
+	case types.Bytes:
+		return appendString(b, base64.StdEncoding.EncodeToString([]byte(v.AsBytes())))
+	case types.Array:
+		b = append(b, '[')
+		for i, e := range v.Elems() {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = appendJSON(b, e, t.Elem())
+		}
+		return append(b, ']')
+	case types.Struct:
+		b = append(b, '{')
+		for i, f := range t.Fields() {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = append(appendString(b, f.Name), ':')
+			b = appendJSON(b, v.Fields()[i], f.Type)
+		}
+		return append(b, '}')
+	case types.Map:
+		b = append(b, '{')
+		for i := range v.Entries() {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			key, value := v.Entry(i)
+			b = append(appendString(b, key.AsString()), ':')
+			b = appendJSON(b, value, t.Value())
+		}
+		return append(b, '}')
+	}
+	return append(b, Format(v, t)...)
+}
+
+// appendString appends s, which is valid UTF-8, as a string of JSON.
+func appendString(b []byte, s string) []byte {
+	b, err := jsontext.AppendQuote(b, s)
+	if err != nil {
+		// AppendQuote fails only on a string that is not valid UTF-8, and a
+		// STRING value and the text forms are valid UTF-8.
+		panic("cast: a string of JSON is not valid UTF-8: " + err.Error())
+	}
+	return b
+}
+
+// FromJSON returns the value of the type t that doc, the text form of a
+// value of JSON, writes. t has a value of JSON: no Map in it has keys
+// other than STRING. It fails with INVALID_VALUE when a value of JSON has
+// another kind than its type takes, an object has a key that no field of
+// its Struct has or lacks a field that does not allow NULL, or a string is
+// not in the form of its type. It fails with VALUE_OUT_OF_RANGE when a type
+// does not hold the number or the value of a string. The message names the
+// place of the value by positions and by the names of the fields.
+func FromJSON(doc string, t types.Type) (types.Value, error) {
+	dec := jsontext.NewDecoder(bytes.NewBufferString(doc), jsontext.AllowDuplicateNames(true))
+	return fromJSON(dec, t)
+}
+
+// jsonKinds names the kinds of the values of JSON in the messages.
+var jsonKinds = map[jsontext.Kind]string{
+	jsontext.KindNull:        "null",
+	jsontext.KindFalse:       "a boolean",
+	jsontext.KindTrue:        "a boolean",
+	jsontext.KindString:      "a string",
+	jsontext.KindNumber:      "a number",
+	jsontext.KindBeginObject: "an object",
+	jsontext.KindBeginArray:  "an array",
+}
+
+// fromJSON reads the next value of dec, the decoder of a text form, as a
+// value of the type t.
+func fromJSON(dec *jsontext.Decoder, t types.Type) (types.Value, error) {
+	k := dec.PeekKind()
+	switch {
+	case t.Kind() == types.JSON && (k != jsontext.KindNull || !t.Nullable()):
+		raw, err := dec.ReadValue()
+		mustRead(err)
+		return types.JSONValue(string(raw)), nil
+	case k == jsontext.KindNull:
+		mustRead(dec.SkipValue())
+		if !t.Nullable() {
+			return types.Value{}, notTaken(k, t)
+		}
+		return types.Null(), nil
+	}
+	// The other kinds have no value of JSON: jsonable refuses them.
+	//exhaustive:ignore
+	switch t.Kind() {
+	case types.Bool:
+		if k != jsontext.KindTrue && k != jsontext.KindFalse {
+			return types.Value{}, notTaken(k, t)
+		}
+		mustRead(dec.SkipValue())
+		return types.BoolValue(k == jsontext.KindTrue), nil
+	case types.Int64, types.Uint64, types.Decimal, types.Float64:
+		if k != jsontext.KindNumber {
+			return types.Value{}, notTaken(k, t)
+		}
+		tok, err := dec.ReadToken()
+		mustRead(err)
+		return jsonNumber(tok.String(), t)
+	case types.String, types.UUID, types.Timestamp, types.Date, types.Interval, types.Bytes:
+		if k != jsontext.KindString {
+			return types.Value{}, notTaken(k, t)
+		}
+		tok, err := dec.ReadToken()
+		mustRead(err)
+		if t.Kind() == types.Bytes {
+			return base64Bytes(tok.String())
+		}
+		return Parse(tok.String(), t.NonNull())
+	case types.Array:
+		if k != jsontext.KindBeginArray {
+			return types.Value{}, notTaken(k, t)
+		}
+		return jsonArray(dec, t)
+	case types.Struct, types.Map:
+		if k != jsontext.KindBeginObject {
+			return types.Value{}, notTaken(k, t)
+		}
+		if t.Kind() == types.Map {
+			return jsonMap(dec, t)
+		}
+		return jsonStruct(dec, t)
+	}
+	panic(fmt.Sprintf("cast: the type %s has no value of JSON", t))
+}
+
+// mustRead panics when err, an error of the decoder of a text form, is not
+// nil: a text form is a valid document.
+func mustRead(err error) {
+	if err != nil {
+		panic("cast: the decoder of a text form of JSON fails: " + err.Error())
+	}
+}
+
+// notTaken returns the INVALID_VALUE error of a value of JSON of the kind k,
+// which the type t does not take.
+func notTaken(k jsontext.Kind, t types.Type) error {
+	//msgcheck:allow the message holds the name of a kind of JSON, a constant, and the name of a type
+	return dberr.New(reasons.InvalidValue, fmt.Sprintf("the value of JSON is %s, which the type %s does not take", jsonKinds[k], t))
+}
+
+// jsonNumber returns the number text, in the form of JSON, as a value of the
+// numeric type t: exactly, or the nearest FLOAT64.
+func jsonNumber(text string, t types.Type) (types.Value, error) {
+	n, err := numeric.ParseNumber(text)
+	if err != nil {
+		return types.Value{}, valueError(err)
+	}
+	// The other kinds are not numeric: the caller passes a numeric type.
+	//exhaustive:ignore
+	switch t.Kind() {
+	case types.Int64:
+		i, err := n.Int64()
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.Int64Value(i), nil
+	case types.Uint64:
+		u, err := n.Uint64()
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.Uint64Value(u), nil
+	case types.Decimal:
+		d, err := n.Decimal(t.Precision(), t.Scale())
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.DecimalValue(d), nil
+	}
+	f, err := n.Float64()
+	if err != nil {
+		return types.Value{}, valueError(err)
+	}
+	return types.Float64Value(f), nil
+}
+
+// base64Bytes returns the BYTES that s writes in Base64, with the standard
+// alphabet and the padding = of RFC 4648.
+func base64Bytes(s string) (types.Value, error) {
+	// The decoder skips the ends of lines, which the form does not have.
+	b, err := base64.StdEncoding.Strict().DecodeString(s)
+	if err != nil || strings.ContainsAny(s, "\r\n") {
+		return types.Value{}, dberr.New(reasons.InvalidValue, "the string of JSON is not Base64 with the standard alphabet and the padding =, the form of BYTES")
+	}
+	return types.BytesValue(string(b)), nil
+}
+
+// jsonArray reads an array, whose '[' is next in dec, as a value of the
+// Array type t.
+func jsonArray(dec *jsontext.Decoder, t types.Type) (types.Value, error) {
+	_, err := dec.ReadToken()
+	mustRead(err)
+	var elems []types.Value
+	for i := 1; dec.PeekKind() != jsontext.KindEndArray; i++ {
+		e, err := fromJSON(dec, t.Elem())
+		if err != nil {
+			return types.Value{}, within(err, "the element "+strconv.Itoa(i)+" of the array")
+		}
+		elems = append(elems, e)
+	}
+	_, err = dec.ReadToken()
+	mustRead(err)
+	return types.ArrayValue(elems), nil
+}
+
+// jsonMap reads an object, whose '{' is next in dec, as a value of the Map
+// type t, whose keys are STRING.
+func jsonMap(dec *jsontext.Decoder, t types.Type) (types.Value, error) {
+	_, err := dec.ReadToken()
+	mustRead(err)
+	var keys, values []types.Value
+	for i := 1; dec.PeekKind() != jsontext.KindEndObject; i++ {
+		tok, err := dec.ReadToken()
+		mustRead(err)
+		// The token holds the key only until the next read.
+		key := tok.String()
+		v, err := fromJSON(dec, t.Value())
+		if err != nil {
+			return types.Value{}, within(err, "the value of the member "+strconv.Itoa(i)+" of the object")
+		}
+		keys = append(keys, types.StringValue(key))
+		values = append(values, v)
+	}
+	_, err = dec.ReadToken()
+	mustRead(err)
+	return types.MapValue(keys, values)
+}
+
+// jsonStruct reads an object, whose '{' is next in dec, as a value of the
+// Struct type t.
+func jsonStruct(dec *jsontext.Decoder, t types.Type) (types.Value, error) {
+	_, err := dec.ReadToken()
+	mustRead(err)
+	fields := t.Fields()
+	values := make([]types.Value, len(fields))
+	seen := make([]bool, len(fields))
+	for i := 1; dec.PeekKind() != jsontext.KindEndObject; i++ {
+		tok, err := dec.ReadToken()
+		mustRead(err)
+		pos := fieldIndex(fields, tok.String())
+		if pos < 0 {
+			//msgcheck:allow the message holds the position of a member and the name of a type, and not the key, which is data
+			return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the member %d of the object has a key that no field of the type %s has", i, t))
+		}
+		if values[pos], err = fromJSON(dec, fields[pos].Type); err != nil {
+			return types.Value{}, within(err, "the field "+fields[pos].Name)
+		}
+		seen[pos] = true
+	}
+	_, err = dec.ReadToken()
+	mustRead(err)
+	for i, f := range fields {
+		if !seen[i] && !f.Type.Nullable() {
+			//msgcheck:allow the name of a field is the name of an object, which the rule allows
+			return types.Value{}, dberr.New(reasons.InvalidValue, fmt.Sprintf("the object has no key of the field %s, which does not allow NULL", f.Name))
+		}
+	}
+	return types.StructValue(values), nil
+}
+
+// fieldIndex returns the position of the field with the name name, or -1.
+func fieldIndex(fields []types.Field, name string) int {
+	for i, f := range fields {
+		if f.Name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// within returns err, an error of a part of a value, with place, which
+// names the part, in front of its message.
+func within(err error, place string) error {
+	e, ok := err.(*dberr.Error)
+	if !ok {
+		return fmt.Errorf("%s: %w", place, err)
+	}
+	//msgcheck:allow place names a part of a value by its position or by the name of a field, and the message of e follows the rule
+	return dberr.New(e.Reason(), place+": "+e.Error())
+}

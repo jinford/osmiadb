@@ -1,0 +1,131 @@
+package cast
+
+import (
+	"fmt"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/jsonvalue"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/numeric"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/uuidvalue"
+)
+
+// Format returns the text form of v, a value of the type t that is not
+// NULL: BOOL, a numeric type, UUID, TIMESTAMP, DATE, INTERVAL, STRING, or
+// JSON. A DECIMAL has the digits of the scale of t after the point, and a
+// TIMESTAMP the offset of the time zone of t. Format panics for a value of
+// another kind.
+func Format(v types.Value, t types.Type) string {
+	// The other kinds have no text form.
+	//exhaustive:ignore
+	switch v.Kind() {
+	case types.Bool:
+		return numeric.FormatBool(v.AsBool())
+	case types.Int64:
+		return numeric.FormatInt64(v.AsInt64())
+	case types.Uint64:
+		return numeric.FormatUint64(v.AsUint64())
+	case types.Decimal:
+		return v.AsDecimal().Format(t.Scale())
+	case types.Float64:
+		return numeric.FormatFloat64(v.AsFloat64())
+	case types.UUID:
+		return v.AsUUID().String()
+	case types.Timestamp:
+		return v.AsTimestamp().Format(t.Zone())
+	case types.Date:
+		return v.AsDate().Format()
+	case types.Interval:
+		return v.AsInterval().Format()
+	case types.String:
+		return v.AsString()
+	case types.JSON:
+		return v.AsJSON()
+	}
+	panic(fmt.Sprintf("cast: a value of the kind %s has no text form", v.Kind()))
+}
+
+// Parse reads the text s as a value of the type t, which is not Nullable:
+// BOOL, a numeric type, UUID, TIMESTAMP, DATE, INTERVAL, STRING, BYTES, or
+// JSON. A DECIMAL is read in its text form, and then fits DECIMAL(p, s) of
+// t. A TIMESTAMP can lack its offset when t has a time zone: the text is
+// then a time on the clock of that zone. A BYTES value is the bytes of the
+// text. Parse panics for a type of another kind.
+//
+// It fails with INVALID_VALUE when s is not in the form of the type, and
+// with VALUE_OUT_OF_RANGE when the type does not hold the value.
+func Parse(s string, t types.Type) (types.Value, error) {
+	// The other kinds have no text form.
+	//exhaustive:ignore
+	switch t.Kind() {
+	case types.Bool:
+		b, err := numeric.ParseBool(s)
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.BoolValue(b), nil
+	case types.Int64:
+		i, err := numeric.ParseInt64(s)
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.Int64Value(i), nil
+	case types.Uint64:
+		u, err := numeric.ParseUint64(s)
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.Uint64Value(u), nil
+	case types.Decimal:
+		d, err := decimal.Parse(s)
+		if err == nil {
+			d, err = numeric.DecimalToDecimal(d, t.Precision(), t.Scale())
+		}
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.DecimalValue(d), nil
+	case types.Float64:
+		f, err := numeric.ParseFloat64(s)
+		if err != nil {
+			return types.Value{}, valueError(err)
+		}
+		return types.Float64Value(f), nil
+	case types.UUID:
+		u, err := uuidvalue.Parse(s)
+		if err != nil {
+			return types.Value{}, err.DBError("the text")
+		}
+		return types.UUIDValue(u), nil
+	case types.Timestamp:
+		ts, err := timeval.ParseTimestamp(s, t.Zone())
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.TimestampValue(ts), nil
+	case types.Date:
+		d, err := timeval.ParseDate(s)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.DateValue(d), nil
+	case types.Interval:
+		iv, err := timeval.ParseInterval(s)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.IntervalValue(iv), nil
+	case types.String:
+		return types.StringValue(s), nil
+	case types.Bytes:
+		return types.BytesValue(s), nil
+	case types.JSON:
+		text, err := jsonvalue.Parse(s)
+		if err != nil {
+			return types.Value{}, err.DBError("the text")
+		}
+		return types.JSONValue(text), nil
+	}
+	panic(fmt.Sprintf("cast: the type %s has no text form", t))
+}
