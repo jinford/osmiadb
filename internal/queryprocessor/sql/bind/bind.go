@@ -130,6 +130,9 @@ type Table struct {
 	// Schema is the name of the namespace of the table, and Object is the
 	// name of the table in it.
 	Schema, Object string
+	// Checks are the CHECK constraints of the table when the statement
+	// writes its rows, and nil otherwise.
+	Checks []Check
 }
 
 // Column is a column of the rows of a result.

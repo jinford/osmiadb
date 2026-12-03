@@ -85,7 +85,8 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 
 // insertRow returns the row that an INSERT writes for the values of its
 // targets, values, with the tenant ID of the transaction when the INSERT
-// fills the tenant column. The other columns are NULL.
+// fills the tenant column. The other columns are NULL. It fails with
+// CHECK_VIOLATION when the row breaks a CHECK constraint of the table.
 func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (access.Row, error) {
 	t := p.Table.Table
 	row := make([]types.Value, len(t.Def.Columns))
@@ -99,7 +100,11 @@ func (r *run) insertRow(p *plan.Insert, values []types.Value, env *bind.Env) (ac
 		}
 		row[p.Targets[len(p.Targets)-1]] = v
 	}
-	return access.Encode(t, row)
+	next, err := access.Encode(t, row)
+	if err != nil {
+		return access.Row{}, err
+	}
+	return next, checkRow(p.Table, next.Values, env)
 }
 
 // update runs the plan p of an UPDATE. It reads the range of the scan
@@ -126,6 +131,9 @@ func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 		}
 		next, err := access.Encode(t, row)
 		if err != nil {
+			return false, err
+		}
+		if err := checkRow(p.Scan.Table, next.Values, env); err != nil {
 			return false, err
 		}
 		if err := r.acct.Hold(size + next.Size()); err != nil {
