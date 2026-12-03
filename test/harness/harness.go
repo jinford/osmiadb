@@ -112,6 +112,9 @@ const (
 	// streamCuts decides which requests of a run on a server cut their
 	// connections, and where.
 	streamCuts
+	// streamKeys decides the idempotency keys of the load of a run on a
+	// server, and how the clients send them again.
+	streamKeys
 )
 
 // streamSendModes is the stream that decides how worker 0 of a run on a

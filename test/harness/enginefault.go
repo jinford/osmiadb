@@ -75,7 +75,7 @@ func flipEngine(dir string, f Flip) (engineChange, error) {
 	if len(data) == 0 {
 		return engineChange{}, fmt.Errorf("the file %s of the storage engine is empty", path)
 	}
-	c := bitChange{path: path, off: r.Int64N(int64(len(data))), bit: 1 << r.IntN(8)}
+	c := bitChange{path: path, off: r.Int64N(int64(len(data))), bit: 1 << r.IntN(8), removable: true}
 	data[c.off] ^= c.bit
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return engineChange{}, err

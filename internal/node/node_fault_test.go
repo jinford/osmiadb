@@ -291,3 +291,68 @@ func TestTheNodeStopsWhenACheckpointAtItsTimeFails(t *testing.T) {
 		}
 	})
 }
+
+// The WAL writes the frame of an entry in the goroutine of its writer. When
+// that write fails after the caller of the commit stopped waiting for it, as
+// a client that gives up on its request does, no call returns the error, and
+// no later entry may come. The node stops the process all the same, with
+// write_failed, and Failed receives the error of the stop. Otherwise a run
+// alone that reads the state at that entry would wait for its apply without
+// an end, and hold up every other commit.
+func TestTheNodeStopsWhenAWriteOfTheWALFailsAfterItsCallerGaveUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		errDisk := errors.New("the disk failed")
+		h, buf, codes := testHalter()
+		// After armed is set, the next write of a WAL segment waits in the
+		// disk until release closes, and then fails.
+		var armed atomic.Bool
+		release := make(chan struct{})
+		walDir := path.Join(boundDir, WALDir)
+		fsys := vfs.NewFault(vfs.NewMem(), func(class vfs.Class, name string) error {
+			if armed.Load() && class == vfs.ClassWrite && strings.HasPrefix(name, walDir) {
+				<-release
+				return errDisk
+			}
+			return nil
+		})
+		s, err := Open(Options{FS: fsys, Dir: boundDir, Clock: clock.Real{}, Stop: h.Stop})
+		if err != nil {
+			t.Fatalf("open the node: %v", err)
+		}
+		entries, _ := sizedEntries(t, 1)
+		armed.Store(true)
+		lsn, err := s.journal.Append(t.Context(), entries[0])
+		if err != nil {
+			t.Fatalf("append an entry: %v", err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := s.journal.WaitCommitted(ctx, lsn); !errors.Is(err, context.Canceled) {
+			t.Fatalf("WaitCommitted with a context that ended = %v, want %v", err, context.Canceled)
+		}
+		synctest.Wait()
+		if got := *codes; len(got) != 0 {
+			t.Fatalf("the exit codes are %v before the write failed, want none", got)
+		}
+
+		close(release)
+		synctest.Wait()
+		if got := *codes; len(got) != 1 || got[0] != 1 {
+			t.Errorf("the exit codes are %v after the write of the WAL failed, want [1]", got)
+		}
+		if !strings.Contains(buf.String(), `"event":"write_failed"`) {
+			t.Errorf("the stop wrote %q, want a line of write_failed", buf.String())
+		}
+		select {
+		case stopErr := <-s.Failed():
+			if !errors.Is(stopErr, errDisk) || !errors.Is(stopErr, diskerr.ErrWriteFailed) {
+				t.Errorf("Failed received %v, want an error with %v and %v", stopErr, errDisk, diskerr.ErrWriteFailed)
+			}
+		default:
+			t.Error("Failed received nothing after the write of the WAL failed")
+		}
+		if err := s.Close(t.Context(), false); !errors.Is(err, errDisk) {
+			t.Errorf("Close after the stop = %v, want an error with %v", err, errDisk)
+		}
+	})
+}

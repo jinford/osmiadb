@@ -561,11 +561,21 @@ type bitChange struct {
 	path string
 	off  int64
 	bit  byte
+	// removable says that the DB can remove the file after the change, as
+	// the storage engine removes a data file whose items a merge moved into
+	// other files. A life that writes can merge the file, also a life that
+	// runs no load: the leader removes the expired records of the
+	// idempotency keys by itself.
+	removable bool
 }
 
-// undo changes the bit back.
+// undo changes the bit back. A removable file that the DB removed has no bit
+// to change back.
 func (c bitChange) undo() error {
 	data, err := os.ReadFile(c.path)
+	if c.removable && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

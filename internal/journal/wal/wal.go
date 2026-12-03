@@ -519,6 +519,10 @@ func (l *Log) createSegment(first logentry.LSN) (*segment, vfs.File, error) {
 var errRunning = errors.New("the log layer passes entries to a state machine already, and passes them to one state machine at a time")
 
 // Run passes the committed entries to sm. It reads them from the segments.
+// After a failed write, it passes the entries that were committed before
+// the failure, and then returns the error of the failed write, because no
+// later entry commits. So the failure reaches the owner of Run also when no
+// caller waits for the commit of an entry.
 func (l *Log) Run(ctx context.Context, sm journal.StateMachine) error {
 	l.mu.Lock()
 	switch {
@@ -558,6 +562,10 @@ func (l *Log) Run(ctx context.Context, sm journal.StateMachine) error {
 			return dropped(next, first)
 		}
 		if next > l.committed {
+			if err := l.failed; err != nil {
+				l.mu.Unlock()
+				return fmt.Errorf("pass the entry at LSN %d to the state machine: the WAL commits no entry after LSN %d: %w", next, next-1, err)
+			}
 			changed := l.changed
 			l.mu.Unlock()
 			select {

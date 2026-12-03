@@ -12,7 +12,7 @@ import (
 )
 
 // opReadOnly is the operation of serialRequests that only reads.
-const opReadOnly = opCutI + 1
+const opReadOnly = scriptLen
 
 // serialRequests are the requests of scriptRequests, and then a batch that
 // only reads two tables.
@@ -100,7 +100,7 @@ func TestCheckSerialReportsABatchThatOnlyReadsWithResultsOfNoState(t *testing.T)
 	res.Results[1].Rows = append(slices.Clone(res.Results[1].Rows), []Value{Int64Value(99), StringValue("x"), NullValue(), Int64Value(startAmount)})
 	op.Response = res
 	ops[opReadOnly] = op
-	serialReports(t, ops, commits, state, "the transaction of operation 14, which only reads, gives its results in the serial run on no state of the run", "gives other rows for statement 1 than the serial run: rows only in the run: 1, such as")
+	serialReports(t, ops, commits, state, "the transaction of operation 23, which only reads, gives its results in the serial run on no state of the run", "gives other rows for statement 1 than the serial run: rows only in the run: 1, such as")
 }
 
 // The serial run sends a committed Transaction again with the statements

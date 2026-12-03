@@ -20,7 +20,9 @@ import (
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/testkit/testworkers"
 )
@@ -82,7 +84,8 @@ import (
 // About a third of the batches go as an interactive transaction instead
 // (interactive.go): the same statements, one at a time on a stream of
 // Transaction, or statements that the client decides from the rows that it
-// read before them. A transaction of either kind sends its reads before its
+// read before them. Some transactions have an idempotency key, and their
+// clients send them again with the key (keys.go). A transaction of either kind sends its reads before its
 // writes, and a transaction that writes ends with the insert of its marker.
 // Some of the interactive transactions end with RollbackTx, and change
 // nothing.
@@ -192,6 +195,15 @@ type txOp struct {
 	limit time.Duration
 	// cut, when it is not nil, is where the client cuts its connection.
 	cut *txCut
+	// key, when it is not "", is the idempotency key of a batch or a
+	// Transaction, and ttlSeconds its TTL in seconds, or 0 to leave the TTL
+	// out. The client sends a request with a key again, with the same key,
+	// while its outcome is unknown (keys.go).
+	key        string
+	ttlSeconds int64
+	// wait is the time for which the client waits before it sends the
+	// request.
+	wait time.Duration
 }
 
 // planner makes the requests of the load. It gives each batch that writes
@@ -259,6 +271,7 @@ func newTxLoad(seed Seed) txLoad {
 		}
 		l.workers = append(l.workers, tw)
 	}
+	p.addKeys(seed, &l)
 	return l
 }
 
@@ -651,16 +664,16 @@ func (c *serverClient) reconnect() error {
 func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error) {
 	switch req.Method {
 	case MethodTransaction:
-		run, err := c.transact(ctx, txOp{tenant: req.Tenant, steps: req.Steps}, nil)
+		run, err := c.transact(ctx, txOp{tenant: req.Tenant, steps: req.Steps, key: req.Key, ttlSeconds: req.TTLSeconds}, nil)
 		if err != nil {
 			return nil, err
 		}
 		if run.err != nil {
 			return nil, run.err
 		}
-		return &Response{Results: run.results}, nil
+		return &Response{Results: run.results, Replayed: run.replayed}, nil
 	case MethodExecuteTx:
-		in := &osmiav1.ExecuteTxRequest{Tenant: req.Tenant}
+		in := &osmiav1.ExecuteTxRequest{Tenant: req.Tenant, IdempotencyKey: req.Key, IdempotencyTtl: protoTTL(req.TTLSeconds)}
 		for _, s := range req.Steps {
 			in.Statements = append(in.Statements, &osmiav1.SqlStep{Sql: s.SQL, Params: protoParams(s.Params)})
 		}
@@ -668,7 +681,7 @@ func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error
 		if err != nil {
 			return nil, err
 		}
-		res := &Response{}
+		res := &Response{Replayed: out.GetReplayed()}
 		for _, r := range out.GetResults() {
 			sr, err := resultOf(r.GetCount(), r.GetRows().GetColumns(), r.GetRows().GetRows())
 			if err != nil {
@@ -712,6 +725,14 @@ func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error
 	return nil, fmt.Errorf("the harness has no request with the method %q", req.Method)
 }
 
+// protoTTL returns the idempotency_ttl of seconds seconds, or nil for 0.
+func protoTTL(seconds int64) *durationpb.Duration {
+	if seconds == 0 {
+		return nil
+	}
+	return durationpb.New(time.Duration(seconds) * time.Second)
+}
+
 // protoParams returns the parameters as values of osmia.v1.
 func protoParams(vs []Value) []*osmiav1.Value {
 	out := make([]*osmiav1.Value, len(vs))
@@ -730,6 +751,9 @@ var notRun = map[string]bool{
 	reasons.ObjectAlreadyExists.Reason(): true,
 	reasons.TxConflict.Reason():          true,
 	reasons.LeaderUnavailable.Reason():   true,
+	// The load never sends another request with a key that it used in a
+	// tenant, and the check of TX-6 reports this error.
+	reasons.IdempotencyKeyReused.Reason(): true,
 }
 
 // errUnexpected says that the server answered with an error that the load
@@ -792,9 +816,12 @@ func reasonOf(ce *connect.Error) (string, error) {
 // sendAll sends the requests ops to the server at addr through the entry
 // point entry, one after the other, as worker w of the life life, and
 // records each in rec. A Transaction goes through gRPC, the only entry point
-// with streams in both directions. sendAll returns an error only when it
-// cannot send or record a request, which is a defect in the harness, or when
-// the server answers with an error that the load does not cause.
+// with streams in both directions. A request with an idempotency key whose
+// outcome is unknown goes again with the same key, up to maxResends times,
+// as a client that does not know whether it committed does. sendAll returns
+// an error only when it cannot send or record a request, which is a defect
+// in the harness, or when the server answers with an error that the load
+// does not cause.
 func sendAll(ctx context.Context, addr, entry string, life, w int, ops []txOp, rec *recorder) (err error) {
 	clients := map[string]*serverClient{}
 	defer func() {
@@ -814,24 +841,35 @@ func sendAll(ctx context.Context, addr, entry string, life, w int, ops []txOp, r
 			}
 			clients[e] = c
 		}
-		if err := c.sendOp(ctx, life, w, p, rec); err != nil {
+		if p.wait > 0 {
+			<-clock.NewTimer(clock.Real{}, p.wait).C()
+		}
+		o, err := c.sendOp(ctx, life, w, p, rec)
+		if err != nil {
 			return err
+		}
+		again := p
+		again.cut, again.wait = nil, 0
+		for n := 0; o == Unknown && p.key != "" && n < maxResends; n++ {
+			if o, err = c.sendOp(ctx, life, w, again, rec); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// sendOp sends the request p as worker w of the life life, and records it in
-// rec, as sendAll does. After a cut of its connections, the client connects
-// again for its next request.
-func (c *serverClient) sendOp(ctx context.Context, life, w int, p txOp, rec *recorder) error {
-	req := &Request{Method: p.method, EntryPoint: c.entry, Life: life, Tenant: p.tenant}
+// sendOp sends the request p as worker w of the life life, records it in
+// rec, as sendAll does, and returns its outcome. After a cut of its
+// connections, the client connects again for its next request.
+func (c *serverClient) sendOp(ctx context.Context, life, w int, p txOp, rec *recorder) (Outcome, error) {
+	req := &Request{Method: p.method, EntryPoint: c.entry, Life: life, Tenant: p.tenant, Key: p.key, TTLSeconds: p.ttlSeconds}
 	if p.method != MethodTransaction {
 		req.Steps = p.steps
 	}
 	op, err := rec.request(w, req)
 	if err != nil {
-		return fmt.Errorf("worker %d: record the start of a request: %w", w, err)
+		return "", fmt.Errorf("worker %d: record the start of a request: %w", w, err)
 	}
 	var end Event
 	if p.method == MethodTransaction {
@@ -840,15 +878,15 @@ func (c *serverClient) sendOp(ctx context.Context, life, w int, p txOp, rec *rec
 		end, err = c.sendRequest(ctx, req, p)
 	}
 	if err != nil {
-		return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
+		return "", fmt.Errorf("worker %d, operation %d: %w", w, op, err)
 	}
 	rec.answer(op, w, end)
 	if end.Cut {
 		if err := c.reconnect(); err != nil {
-			return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
+			return "", fmt.Errorf("worker %d, operation %d: %w", w, op, err)
 		}
 	}
-	return nil
+	return Outcome(end.Type), nil
 }
 
 // sendRequest sends the batch or the Query req of p, and returns the end of

@@ -99,7 +99,8 @@ type serverLife struct {
 	// engineFlip changes one bit of a committed file of the storage engine
 	// of the Table / State layer before the life starts. Then the life
 	// stops with data_corrupted, when it read the bit, or ends without a
-	// stop, and reads what the life before it read. It needs restore.
+	// stop, and reads what the life before it read. It needs restore. A
+	// write of the life can merge the file into other files, and remove it.
 	engineFlip *Flip
 	// holdSteps makes each step of the storage engine of the life wait
 	// until SIGTERM. It needs the test-only build.
@@ -569,7 +570,7 @@ func (l *serverLives) fill(ctx context.Context, p *serverProcess, injected strin
 		if i == fillerLimit {
 			return fmt.Errorf("the fault of the life did not land after %d batches after the workers of the load", fillerLimit)
 		}
-		if err := c.sendOp(ctx, 0, l.driver(), fillerOp(l.fillers), l.rec); err != nil {
+		if _, err := c.sendOp(ctx, 0, l.driver(), fillerOp(l.fillers), l.rec); err != nil {
 			return err
 		}
 		l.fillers++

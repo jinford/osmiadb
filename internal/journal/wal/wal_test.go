@@ -14,6 +14,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/journal"
+	"github.com/osmiadb/osmia/internal/journal/journaltest"
 )
 
 // TestGroupCommitWritesAndSyncsOncePerGroup checks that the Log commits the
@@ -537,7 +538,9 @@ func TestOpenNeedsAPlaceForTheDirectory(t *testing.T) {
 }
 
 // TestWriteFailures checks that a failed write or sync comes back as an
-// error of a failed write, and that the Log then takes no entry.
+// error of a failed write, and that the Log then takes no entry. Run passes
+// the entry that was committed, and then returns the error of the failed
+// write, because no later entry commits.
 func TestWriteFailures(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -570,7 +573,11 @@ func TestWriteFailures(t *testing.T) {
 			if got := l.CommittedLSN(); got != 1 {
 				t.Errorf("CommittedLSN after the failure = %d, want 1", got)
 			}
-			checkCollected(t, collect(t, l, 0), 0, payloads(1, 1))
+			sm := &collector{}
+			if err := journaltest.RunTo(t.Context(), l, sm, 2); !errors.Is(err, journal.ErrWriteFailed) || !errors.Is(err, errInjected) {
+				t.Errorf("Run after the failure = %v, want an error of a failed write with the injected error", err)
+			}
+			checkCollected(t, sm.got, 0, payloads(1, 1))
 			if err := l.Close(); !errors.Is(err, journal.ErrWriteFailed) {
 				t.Errorf("Close after the failure = %v, want an error of a failed write", err)
 			}
