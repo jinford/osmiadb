@@ -35,6 +35,8 @@ func errorsOfTheServer(name string, n int, err error) {
 	_ = errors.New(name)
 	e := dberr.New(1, "x")
 	_ = e.Within(fmt.Sprintf("the step %d", n))
+	_ = dberr.New(e.Reason(), "x")                  // want `dberr.New with the reason of another \*dberr.Error drops the metadata`
+	_ = dberr.New((e.Reason()), "x")                // want `dberr.New with the reason of another \*dberr.Error drops the metadata`
 	_ = e.Within(name)                              // want `the message of an error or a log line is a constant`
 	_ = e.Within(fmt.Sprintf("the table %s", name)) // want `an argument of an error or a log line is a constant`
 	_ = e.Within(name)                              //msgcheck:allow the name of a table is what errors may hold
