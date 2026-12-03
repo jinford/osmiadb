@@ -340,24 +340,24 @@ func TestAUnionThatIsNoStatementFails(t *testing.T) {
 // same rows holds few bytes, and runs.
 func TestAUnionOverTheWorkingMemoryLimitFails(t *testing.T) {
 	parallel(t)
-	// The combinations share the bodies, which are large. Each of the
-	// first two has 30 MiB, and the third fills the working memory with
-	// the count of the result.
-	first, second := strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20)
-	rest := statementMemoryMaxBytes - access.ValuesSize([]types.Value{types.Int64Value(3)}) - access.BytesSize(len(first)) - access.BytesSize(len(second))
-	n := rest
-	for access.BytesSize(n) > rest {
-		n--
-	}
-	if access.BytesSize(n) != rest {
-		t.Fatalf("no body has the size %d in a row of a result", rest)
-	}
-	third := strings.Repeat("c", n)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			// Each of the first two has 30 MiB, and the third fills the
+			// working memory with the count of the result.
+			first, second := strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20)
+			rest := statementMemoryMaxBytes - access.ValuesSize([]types.Value{types.Int64Value(3)}) - access.BytesSize(len(first)) - access.BytesSize(len(second))
+			n := rest
+			for access.BytesSize(n) > rest {
+				n--
+			}
+			if access.BytesSize(n) != rest {
+				t.Fatalf("no body has the size %d in a row of a result", rest)
+			}
+			third := strings.Repeat("c", n)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))

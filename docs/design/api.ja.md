@@ -497,7 +497,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `emitIndex` | The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0 | Errors in a structured `Emit` |
 | `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
 | `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
-| `objectName` | The name of the object, with its namespace. The name of a column is `<table>.<column>`, without the namespace | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
+| `objectName` | The name of the object, with its namespace. The name of a column, an index, or a constraint is `<table>.<name>`, without the namespace | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
 | `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION` |
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION` |
@@ -507,7 +507,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
 <!-- defgen end: defs/reasons.txtpb#metadata_fields -->
 
-* 列の `objectName` に名前空間を付けないのは、文の中で列を `<テーブル>.<列>` の形で指すためである。
+* 列、索引、制約の `objectName` に名前空間を付けないのは、どれもテーブルの中で一意な名前であり、文の中で列を `<テーブル>.<列>` の形で指すのと同じ形にするためである。
 * 対話型トランザクションでは、`stepIndex` を付けない。文を 1 つずつ送るためである。
 * `stepIndex` を文の構文解析とパラメータのエラーにも付けるのは、どちらも位置が 1 つの文に決まるためである。
 * 削除されたテーブルに書き込んだトランザクションが、コミットで受け取る `OBJECT_NOT_FOUND`（[実行中のトランザクションへの影響](schema-changes.ja.md#実行中のトランザクションへの影響)）には、`stepIndex` を付けない。このエラーは、文を実行したときではなく、すべての文を実行した後のコミットで起きるためである。そのテーブルに書いた文が、2 つ以上あることもある。
@@ -517,3 +517,22 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
 * 公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。
 * HTTP/JSON の補助口では、Connect の標準の対応表に従って HTTP のステータスに変換する。
+
+## マルチシャード対応の拡張
+
+Tenant-Sharded Multi-Raft（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）の実装 Milestone で、`proto/osmia/v1/database_service.proto` と `defs/reasons.txtpb` に次の項目を追加する。
+
+### 追加 RPC とメタデータヘッダ
+
+| 項目 | 種別 | 内容 |
+| --- | --- | --- |
+| `GetShardMap` | Unary RPC | 最新の `ShardMap`（`epoch`、仮想バケット割当、ピン留めテナント表、各シャードのリーダー・レプリカアドレス一覧）を返す |
+| `x-osmia-shard-epoch` | リクエストヘッダ | クライアントが参照している `ShardMap` の `epoch`。サーバーの最新と食い違い、そのノードが担当シャードでない場合は `SHARD_MOVED` を返す |
+| `x-osmia-catalog-version` | 応答ヘッダ | DDL トランザクションが確定させた `catalog_version` |
+| `x-osmia-min-catalog-version` | リクエストヘッダ | Data Shard に対してこの版以上のカタログで実行することを要求する（DDL 直後の別トランザクションでの `INSERT` 等を線形化可能にする） |
+
+### 追加エラー `reason`
+
+| `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し | `metadata` |
+| --- | --- | --- | --- | --- |
+| `SHARD_MOVED` | `UNAVAILABLE` | 対象テナントのシャードが移動または分割され、このノードが担当でなくなった | `GetShardMap` を取り直して自動でやり直す | `shardEpoch`, `leaderAddress` |

@@ -203,9 +203,16 @@ func checkEntrySets(t *catalog.Table, full string) error {
 // name of the table without and with its namespace. A name that the
 // statement gives follows the rule of the names of objects, does not begin
 // with "_", which the DB keeps for the names that it gives, and is the name
-// of no constraint of t, or else gives OBJECT_ALREADY_EXISTS.
+// of no constraint of t, or else gives OBJECT_ALREADY_EXISTS. A name that
+// the DB gives and that is longer than the limit of a name gives
+// INVALID_VALUE: the DB does not shorten it, because a shortened name could
+// be the name of another constraint.
 func constraintName(t *catalog.Table, name *syntax.Ident, given, short, full string) (string, error) {
 	if name == nil {
+		if len(given) > types.NameMaxBytes {
+			//msgcheck:allow the message holds the name of a table and the start of the name of a constraint, which the rule allows; the names of columns, which are lowercase letters, digits, and _, make the name, so its start is whole characters
+			return "", dberr.New(reasons.InvalidValue, fmt.Sprintf("the name that the DB gives to a constraint of the table %s, which begins with %q, has %d bytes, more than the limit of %d bytes of a name; name the constraint with CONSTRAINT", full, given[:types.NameMaxBytes], len(given), types.NameMaxBytes))
+		}
 		return given, nil
 	}
 	n := name.Name

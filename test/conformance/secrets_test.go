@@ -97,7 +97,7 @@ func secretsClient(t *testing.T, s *osmiaServer, e entryPoint, header http.Heade
 	tr := &http.Transport{Protocols: &protocols}
 	t.Cleanup(tr.CloseIdleConnections)
 	hc := &http.Client{Transport: headerTransport{base: tr, header: header}}
-	cc := connect.NewClient(connecthttp.NewTransport(hc, s.baseURL(), opts...))
+	cc := newConnectClient(t, connecthttp.NewTransport(hc, s.baseURL(), opts...))
 	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc)}
 }
 

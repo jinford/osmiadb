@@ -78,7 +78,7 @@ func malformedClient(t *testing.T, s *osmiaServer, e entryPoint, header http.Hea
 	tr := &http.Transport{Protocols: &protocols}
 	t.Cleanup(tr.CloseIdleConnections)
 	hc := &http.Client{Transport: headerTransport{base: tr, header: header}}
-	return osmiav1connect.NewDatabaseServiceClient(connect.NewClient(connecthttp.NewTransport(hc, s.baseURL(), opts...)))
+	return osmiav1connect.NewDatabaseServiceClient(newConnectClient(t, connecthttp.NewTransport(hc, s.baseURL(), opts...)))
 }
 
 // wireError is an error as the client got it.
