@@ -331,7 +331,11 @@ func (c *serverClient) transact(ctx context.Context, p txOp, sent func(Step) err
 			}
 		}
 		at := p.cut != nil && !p.cut.afterCommit && p.cut.step == i+1
-		if err := t.send(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Execute{Execute: &osmiav1.SqlStep{Sql: steps[i].SQL, Params: protoParams(steps[i].Params)}}}); err != nil {
+		params, err := protoValues(steps[i].Params)
+		if err != nil {
+			return run, err
+		}
+		if err := t.send(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Execute{Execute: &osmiav1.SqlStep{Sql: steps[i].SQL, Params: params}}}); err != nil {
 			run.err = err
 			return run, nil
 		}

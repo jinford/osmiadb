@@ -22,7 +22,8 @@ import (
 //   - Each row is a row of a table that has a descriptor. Its key is the
 //     encoding of a primary key of the table, and its value has a field for
 //     each other column of the table.
-//   - A column that does not allow NULL holds no NULL.
+//   - A column that does not allow NULL holds no NULL. A Struct with NULL in
+//     a field that does not allow NULL does not decode.
 //
 // The decode of a key takes only the bytes that the encoding of its values
 // writes, and a key holds no NULL. So no two keys of rows hold one primary
@@ -127,24 +128,21 @@ func decodeState(m Model) (decodedState, []Violation) {
 		if !named {
 			name = fmt.Sprintf("%d", id)
 		}
-		var rows [][]types.Value
+		var rows [][]Value
 		for _, key := range ks {
-			row, problem := checkRow(t, []byte(key), []byte(m.Tables[key]))
+			r, problem := checkRow(t, []byte(key), []byte(m.Tables[key]))
 			if problem != "" {
 				vs = append(vs, stateViolation("the row %x of the table %s %s", key, name, problem))
 			}
-			if row != nil {
-				rows = append(rows, row)
+			if r.values != nil {
+				rows = append(rows, r.values)
 			}
 		}
 		if !named {
 			continue
 		}
 		dt := s.tables[name]
-		var err error
-		if dt.rows, err = typedRowSet(rows); err != nil {
-			vs = append(vs, stateViolation("the rows of the table %s: %v", name, err))
-		}
+		dt.rows = rowSet(rows)
 		s.tables[name] = dt
 	}
 	return s, vs
@@ -152,23 +150,61 @@ func decodeState(m Model) (decodedState, []Violation) {
 
 // checkRow decodes the row of t with the key and the value, and says which
 // rule of CheckState the row breaks, as the end of a sentence about the row.
-// It returns "" for a row that breaks no rule, and a nil row for a row that
-// does not decode.
-func checkRow(t *catalog.Table, key, value []byte) ([]types.Value, string) {
-	row, err := access.Table{Def: nullable(t)}.DecodeRow(key, value)
+// It returns "" for a row that breaks no rule, and a row without values for
+// a row that does not decode.
+func checkRow(t *catalog.Table, key, value []byte) (storedRow, string) {
+	r, err := decodeRow(t, key, value)
 	if err != nil {
-		return nil, fmt.Sprintf("does not decode: %v", err)
+		return storedRow{}, fmt.Sprintf("does not decode: %v", err)
 	}
 	var cols []string
 	for i, c := range t.Columns {
-		if row[i].IsNull() && !c.Type.Nullable() {
+		if r.values[i].isNull() && !c.Type.Nullable() {
 			cols = append(cols, c.Name)
 		}
 	}
 	if len(cols) > 0 {
-		return row, fmt.Sprintf("has NULL in the columns %s, which do not allow NULL", strings.Join(cols, ", "))
+		return r, fmt.Sprintf("has NULL in the columns %s, which do not allow NULL", strings.Join(cols, ", "))
 	}
-	return row, ""
+	return r, ""
+}
+
+// decodeRow decodes the row of t with the key and the value. The row keeps a
+// NULL in a column that does not allow NULL, which CheckState reports.
+func decodeRow(t *catalog.Table, key, value []byte) (storedRow, error) {
+	typed, err := access.Table{Def: nullable(t)}.DecodeRow(key, value)
+	if err != nil {
+		return storedRow{}, err
+	}
+	row := make([]Value, len(typed))
+	for i, v := range typed {
+		if row[i], err = valueOf(v, t.Columns[i].Type); err != nil {
+			return storedRow{}, fmt.Errorf("the column %s: %w", t.Columns[i].Name, err)
+		}
+	}
+	text, err := rowKey(t, row)
+	if err != nil {
+		return storedRow{}, err
+	}
+	return storedRow{key: text, values: row}, nil
+}
+
+// keyText returns the text of the key of the row of t whose key is key, as
+// rowKey returns it.
+func keyText(t *catalog.Table, key []byte) (string, error) {
+	// The row of a table that has only the columns of the key has no value.
+	k := *t
+	k.Columns = nil
+	for _, c := range t.Columns {
+		if t.HasTenant() && c.ID == t.TenantColumn || slices.Contains(t.PrimaryKey.Columns, c.ID) {
+			k.Columns = append(k.Columns, c)
+		}
+	}
+	r, err := decodeRow(&k, key, nil)
+	if err != nil {
+		return "", err
+	}
+	return r.key, nil
 }
 
 // nullable returns a copy of t in which each column that can allow NULL

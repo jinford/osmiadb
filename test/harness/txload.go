@@ -675,7 +675,11 @@ func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error
 	case MethodExecuteTx:
 		in := &osmiav1.ExecuteTxRequest{Tenant: req.Tenant, IdempotencyKey: req.Key, IdempotencyTtl: protoTTL(req.TTLSeconds)}
 		for _, s := range req.Steps {
-			in.Statements = append(in.Statements, &osmiav1.SqlStep{Sql: s.SQL, Params: protoParams(s.Params)})
+			params, err := protoValues(s.Params)
+			if err != nil {
+				return nil, err
+			}
+			in.Statements = append(in.Statements, &osmiav1.SqlStep{Sql: s.SQL, Params: params})
 		}
 		out, err := c.db.ExecuteTx(ctx, in)
 		if err != nil {
@@ -694,7 +698,11 @@ func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error
 		if len(req.Steps) != 1 {
 			return nil, fmt.Errorf("a Query has %d statements, and the harness sends a Query with one", len(req.Steps))
 		}
-		stream, err := c.db.Query(ctx, &osmiav1.QueryRequest{Sql: req.Steps[0].SQL, Params: protoParams(req.Steps[0].Params), Tenant: req.Tenant})
+		params, err := protoValues(req.Steps[0].Params)
+		if err != nil {
+			return nil, err
+		}
+		stream, err := c.db.Query(ctx, &osmiav1.QueryRequest{Sql: req.Steps[0].SQL, Params: params, Tenant: req.Tenant})
 		if err != nil {
 			return nil, err
 		}
@@ -731,15 +739,6 @@ func protoTTL(seconds int64) *durationpb.Duration {
 		return nil
 	}
 	return durationpb.New(time.Duration(seconds) * time.Second)
-}
-
-// protoParams returns the parameters as values of osmia.v1.
-func protoParams(vs []Value) []*osmiav1.Value {
-	out := make([]*osmiav1.Value, len(vs))
-	for i, v := range vs {
-		out[i] = v.proto()
-	}
-	return out
 }
 
 // notRun holds the reasons of the errors that say that a request of the
