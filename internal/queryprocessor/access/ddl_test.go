@@ -161,8 +161,10 @@ func TestTheDeletesOfATenantHoldTheEntriesOfItsRows(t *testing.T) {
 	tbl := docs(t, 9, true)
 	tbl.Def.Columns[0].AutoIncrement = true
 	m := &rangeRecorder{memTxn: memTxn{keys: map[string][]byte{}}}
+	rows := map[int64][]types.Value{}
 	for id := range int64(16) {
-		if err := Apply(m, statement(t), &tbl, "the rows", Change{New: encoded(t, tbl, docRow(r, tbl, id))}); err != nil {
+		rows[id] = docRowAmong(r, tbl, id, rows)
+		if err := Apply(m, statement(t), &tbl, "the rows", Change{New: encoded(t, tbl, rows[id])}); err != nil {
 			t.Fatal(err)
 		}
 	}
