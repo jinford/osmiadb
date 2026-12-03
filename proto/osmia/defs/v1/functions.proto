@@ -1,0 +1,113 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+import "osmia/defs/v1/sqltypes.proto";
+
+// FunctionList is the list of the functions of SQL.
+message FunctionList {
+  repeated Function functions = 1;
+  // The names that functions of the list had before, and that no function
+  // can take again. A statement that a program keeps would call a new
+  // function with such a name with the meaning of the old function.
+  repeated string retired = 2;
+}
+
+// Function is one function of SQL.
+message Function {
+  // The name of the function, in lower case. A call can write it in any
+  // case.
+  string name = 1;
+  FunctionKind kind = 2;
+  // The table of the documents that shows a scalar function. It is not set
+  // for an aggregate function and a table function.
+  FunctionGroup group = 3;
+  // Whether a call can return another value each time that it is evaluated
+  // with the same arguments.
+  bool volatile = 4;
+  // The ways to call the function. Each is a row of a table.
+  repeated Form forms = 5;
+}
+
+// FunctionKind is what a function gives.
+enum FunctionKind {
+  FUNCTION_KIND_UNSPECIFIED = 0;
+  // One value for each call.
+  FUNCTION_KIND_SCALAR = 1;
+  // One value for a group of rows.
+  FUNCTION_KIND_AGGREGATE = 2;
+  // Rows that FROM reads as a table.
+  FUNCTION_KIND_TABLE = 3;
+}
+
+// FunctionGroup is the table of the documents that shows a scalar function.
+enum FunctionGroup {
+  FUNCTION_GROUP_UNSPECIFIED = 0;
+  // Strings and byte strings.
+  FUNCTION_GROUP_STRING = 1;
+  // Numbers.
+  FUNCTION_GROUP_NUMERIC = 2;
+  // Times.
+  FUNCTION_GROUP_TIME = 3;
+  // JSON.
+  FUNCTION_GROUP_JSON = 4;
+  // Arrays.
+  FUNCTION_GROUP_ARRAY = 5;
+  // The generation of IDs.
+  FUNCTION_GROUP_ID = 6;
+  // The value of the last inserted row.
+  FUNCTION_GROUP_LAST_INSERT = 7;
+}
+
+// Form is one way to call a function: its parameters, the types of its
+// arguments and of its result, and what it returns.
+message Form {
+  // The parameters, in order.
+  repeated Param params = 1;
+  // Whether the call writes * in place of the arguments, as count(*). Then
+  // the form has no parameter.
+  bool star = 2;
+  // Whether the call can write DISTINCT before its argument.
+  bool distinct = 3;
+  // The types of the arguments and of the result. A signature has one type
+  // for each parameter. The first signature whose types the arguments have
+  // is the signature of the call.
+  repeated Signature signatures = 4;
+  // What the call returns.
+  string description = 5;
+  // The result of an aggregate function over no rows. It is not set for
+  // another function.
+  EmptyResult empty = 6;
+}
+
+// Param is one parameter of a function.
+message Param {
+  // The name of the parameter in the documents.
+  string name = 1;
+  // Whether a call can leave out the argument. Only the last parameters can
+  // be left out.
+  bool optional = 2;
+  // Whether the parameter repeats. The parameters that repeat are the last
+  // ones, and a call writes them again as a group.
+  bool variadic = 3;
+}
+
+// Signature is the types of the arguments of a call, and the type of its
+// result.
+message Signature {
+  // The type of each argument, in the order of the parameters.
+  repeated ArgType args = 1;
+  // The type of the result. It is not set for a table function, whose
+  // result is rows.
+  ResultType result = 2;
+}
+
+// EmptyResult is the result of an aggregate function over no rows. The
+// comment on each value is the text of the table in the documents.
+enum EmptyResult {
+  EMPTY_RESULT_UNSPECIFIED = 0;
+  // `0`
+  EMPTY_RESULT_ZERO = 1;
+  // `NULL`
+  EMPTY_RESULT_NULL = 2;
+}

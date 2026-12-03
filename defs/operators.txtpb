@@ -1,0 +1,267 @@
+# proto-file: osmia/defs/v1/operators.proto
+# proto-message: osmia.defs.v1.OperatorList
+
+operators {
+  name: "add"
+  syntax: "+"
+  fixity: FIXITY_INFIX
+  level: "additive"
+  group: OPERATOR_GROUP_ARITHMETIC
+  operands { rule: ARG_RULE_ARITHMETIC }
+}
+operators {
+  name: "subtract"
+  syntax: "-"
+  fixity: FIXITY_INFIX
+  level: "additive"
+  group: OPERATOR_GROUP_ARITHMETIC
+  operands { rule: ARG_RULE_ARITHMETIC }
+}
+operators {
+  name: "multiply"
+  syntax: "*"
+  fixity: FIXITY_INFIX
+  level: "multiplicative"
+  group: OPERATOR_GROUP_ARITHMETIC
+  operands { rule: ARG_RULE_ARITHMETIC }
+}
+operators {
+  name: "divide"
+  syntax: "/"
+  fixity: FIXITY_INFIX
+  level: "multiplicative"
+  group: OPERATOR_GROUP_ARITHMETIC
+  operands { rule: ARG_RULE_ARITHMETIC }
+}
+operators {
+  name: "negate"
+  syntax: "-"
+  fixity: FIXITY_PREFIX
+  level: "unary"
+  group: OPERATOR_GROUP_ARITHMETIC
+  operands { rule: ARG_RULE_ARITHMETIC }
+  description: "Unary `-` does not take `UINT64`"
+}
+operators {
+  name: "modulo"
+  syntax: "%"
+  fixity: FIXITY_INFIX
+  level: "multiplicative"
+  group: OPERATOR_GROUP_MODULO
+  operands { type: "INT64" }
+  operands { type: "UINT64" }
+  description: "The result has the sign of the left operand. A division by 0 fails with `DIVISION_BY_ZERO`"
+}
+operators {
+  name: "equal"
+  syntax: "="
+  fixity: FIXITY_INFIX
+  level: "comparison"
+  group: OPERATOR_GROUP_EQUALITY
+  operands { rule: ARG_RULE_EQUALITY }
+}
+operators {
+  name: "not_equal"
+  syntax: "!="
+  syntax: "<>"
+  fixity: FIXITY_INFIX
+  level: "comparison"
+  group: OPERATOR_GROUP_EQUALITY
+  operands { rule: ARG_RULE_EQUALITY }
+}
+operators {
+  name: "less"
+  syntax: "<"
+  fixity: FIXITY_INFIX
+  level: "comparison"
+  group: OPERATOR_GROUP_ORDER
+  operands { rule: ARG_RULE_ORDER }
+}
+operators {
+  name: "less_or_equal"
+  syntax: "<="
+  fixity: FIXITY_INFIX
+  level: "comparison"
+  group: OPERATOR_GROUP_ORDER
+  operands { rule: ARG_RULE_ORDER }
+}
+operators {
+  name: "greater"
+  syntax: ">"
+  fixity: FIXITY_INFIX
+  level: "comparison"
+  group: OPERATOR_GROUP_ORDER
+  operands { rule: ARG_RULE_ORDER }
+}
+operators {
+  name: "greater_or_equal"
+  syntax: ">="
+  fixity: FIXITY_INFIX
+  level: "comparison"
+  group: OPERATOR_GROUP_ORDER
+  operands { rule: ARG_RULE_ORDER }
+}
+operators {
+  name: "is_null"
+  syntax: "IS [NOT] NULL"
+  fixity: FIXITY_POSTFIX
+  level: "test"
+  group: OPERATOR_GROUP_NULL_TEST
+  operands { rule: ARG_RULE_ANY }
+}
+operators {
+  name: "is_distinct_from"
+  syntax: "IS [NOT] DISTINCT FROM"
+  fixity: FIXITY_INFIX
+  level: "test"
+  group: OPERATOR_GROUP_NULL_TEST
+  operands { rule: ARG_RULE_ANY }
+}
+operators {
+  name: "between"
+  syntax: "[NOT] BETWEEN"
+  fixity: FIXITY_INFIX
+  level: "range"
+  group: OPERATOR_GROUP_RANGE
+  operands { rule: ARG_RULE_ORDER }
+}
+operators {
+  name: "in"
+  syntax: "[NOT] IN"
+  fixity: FIXITY_INFIX
+  level: "range"
+  group: OPERATOR_GROUP_RANGE
+  operands { rule: ARG_RULE_EQUALITY }
+}
+operators {
+  name: "and"
+  syntax: "AND"
+  fixity: FIXITY_INFIX
+  level: "and"
+  group: OPERATOR_GROUP_LOGIC
+  operands { type: "BOOL" }
+  description: "Three-valued logic"
+}
+operators {
+  name: "or"
+  syntax: "OR"
+  fixity: FIXITY_INFIX
+  level: "or"
+  group: OPERATOR_GROUP_LOGIC
+  operands { type: "BOOL" }
+  description: "Three-valued logic"
+}
+operators {
+  name: "not"
+  syntax: "NOT"
+  fixity: FIXITY_PREFIX
+  level: "not"
+  group: OPERATOR_GROUP_LOGIC
+  operands { type: "BOOL" }
+  description: "Three-valued logic"
+}
+operators {
+  name: "concat"
+  syntax: "||"
+  fixity: FIXITY_INFIX
+  level: "concatenation"
+  group: OPERATOR_GROUP_STRING
+  operands { type: "STRING" }
+  operands { type: "BYTES" }
+  description: "Concatenates two values"
+}
+operators {
+  name: "like"
+  syntax: "[NOT] LIKE"
+  fixity: FIXITY_INFIX
+  level: "range"
+  group: OPERATOR_GROUP_STRING
+  operands { type: "STRING" }
+  description: "Matches a pattern. `%` matches 0 or more characters, and `_` matches any one character (a Unicode code point). Upper case and lower case differ. `ESCAPE '<one character>'` can follow"
+}
+operators {
+  name: "element"
+  syntax: "arr[i]"
+  fixity: FIXITY_POSTFIX
+  level: "postfix"
+  group: OPERATOR_GROUP_ACCESS
+}
+operators {
+  name: "map_value"
+  syntax: "m[k]"
+  fixity: FIXITY_POSTFIX
+  level: "postfix"
+  group: OPERATOR_GROUP_ACCESS
+}
+operators {
+  name: "field"
+  syntax: ".field"
+  fixity: FIXITY_POSTFIX
+  level: "postfix"
+  group: OPERATOR_GROUP_ACCESS
+}
+operators {
+  name: "json_get"
+  syntax: "->"
+  fixity: FIXITY_POSTFIX
+  level: "postfix"
+  group: OPERATOR_GROUP_JSON
+  result { type: "JSON" nullable: true }
+  description: "Means the same as `json_query(doc, '$.k')`"
+  usage: "doc->'k'"
+}
+operators {
+  name: "json_get_text"
+  syntax: "->>"
+  fixity: FIXITY_POSTFIX
+  level: "postfix"
+  group: OPERATOR_GROUP_JSON
+  result { type: "STRING" nullable: true }
+  description: "Means the same as `json_value(doc, '$.k')`"
+  usage: "doc->>'k'"
+}
+
+levels {
+  name: "postfix"
+  associativity: ASSOCIATIVITY_LEFT
+}
+levels {
+  name: "unary"
+  associativity: ASSOCIATIVITY_RIGHT
+}
+levels {
+  name: "multiplicative"
+  associativity: ASSOCIATIVITY_LEFT
+}
+levels {
+  name: "additive"
+  associativity: ASSOCIATIVITY_LEFT
+}
+levels {
+  name: "concatenation"
+  associativity: ASSOCIATIVITY_LEFT
+}
+levels {
+  name: "range"
+  associativity: ASSOCIATIVITY_NONE
+}
+levels {
+  name: "comparison"
+  associativity: ASSOCIATIVITY_NONE
+}
+levels {
+  name: "test"
+  associativity: ASSOCIATIVITY_NONE
+}
+levels {
+  name: "not"
+  associativity: ASSOCIATIVITY_RIGHT
+}
+levels {
+  name: "and"
+  associativity: ASSOCIATIVITY_LEFT
+}
+levels {
+  name: "or"
+  associativity: ASSOCIATIVITY_LEFT
+}

@@ -1,0 +1,102 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+import "osmia/defs/v1/sqltypes.proto";
+
+// OperatorList is the list of the operators of SQL, and of the levels of
+// their precedence.
+message OperatorList {
+  repeated Operator operators = 1;
+  // The levels of precedence, from the level that binds most tightly.
+  repeated Level levels = 2;
+  // The names that operators and levels of the list had before, and that no
+  // item can take again. A program that reads the list would read a new
+  // item with such a name with the meaning of the old item.
+  repeated string retired = 3;
+}
+
+// Operator is one operator of SQL.
+message Operator {
+  // The name of the operator, in lower case, such as "add".
+  string name = 1;
+  // How SQL writes the operator. The spellings after the first one mean the
+  // same, as "<>" means "!=". "[NOT]" marks a NOT that the operator can
+  // have.
+  repeated string syntax = 2;
+  Fixity fixity = 3;
+  // The name of the level of the precedence of the operator.
+  string level = 4;
+  // The row of the tables of the documents that shows the operator.
+  OperatorGroup group = 5;
+  // The types that the operands take. The operands of one use have the same
+  // one of these types, unless a rule says another thing. It is empty when
+  // the documents give the types in another place.
+  repeated ArgType operands = 6;
+  // The type of the result, when the table shows it.
+  ResultType result = 7;
+  // What the operator does, or a rule that it adds to the types of its
+  // operands.
+  string description = 8;
+  // How the table writes a use of the operator, when it shows a use and not
+  // the operator alone, as doc->'k'.
+  string usage = 9;
+}
+
+// Fixity is where an operator stands among its operands.
+enum Fixity {
+  FIXITY_UNSPECIFIED = 0;
+  // Before its operand, as NOT.
+  FIXITY_PREFIX = 1;
+  // Between its operands, as +.
+  FIXITY_INFIX = 2;
+  // After its operand, as IS NULL and [].
+  FIXITY_POSTFIX = 3;
+}
+
+// OperatorGroup is the row of the tables of the documents that shows an
+// operator. The first line of the comment on each value of the table of the
+// arithmetic, the comparisons, and the logic is the text of that table.
+enum OperatorGroup {
+  OPERATOR_GROUP_UNSPECIFIED = 0;
+  // Arithmetic
+  OPERATOR_GROUP_ARITHMETIC = 1;
+  // Modulo
+  OPERATOR_GROUP_MODULO = 2;
+  // Equality
+  OPERATOR_GROUP_EQUALITY = 3;
+  // Order
+  OPERATOR_GROUP_ORDER = 4;
+  // `NULL` test
+  OPERATOR_GROUP_NULL_TEST = 5;
+  // Range and set
+  OPERATOR_GROUP_RANGE = 6;
+  // Logic
+  OPERATOR_GROUP_LOGIC = 7;
+  // The operators of strings and byte strings, in a table of their own.
+  OPERATOR_GROUP_STRING = 8;
+  // The operators of JSON, in a table of their own.
+  OPERATOR_GROUP_JSON = 9;
+  // The operators that take a part of a value. Only the table of the
+  // precedence shows them.
+  OPERATOR_GROUP_ACCESS = 10;
+}
+
+// Level is one level of precedence.
+message Level {
+  // The name of the level, in lower case.
+  string name = 1;
+  Associativity associativity = 2;
+}
+
+// Associativity is how a level applies a chain of its operators. The comment
+// on each value is the text of the table in the documents.
+enum Associativity {
+  ASSOCIATIVITY_UNSPECIFIED = 0;
+  // Left
+  ASSOCIATIVITY_LEFT = 1;
+  // Right
+  ASSOCIATIVITY_RIGHT = 2;
+  // Does not associate
+  ASSOCIATIVITY_NONE = 3;
+}
