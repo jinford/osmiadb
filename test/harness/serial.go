@@ -17,6 +17,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 )
 
 // The serial run of a run on a server sends the batches of the run again,
@@ -179,7 +180,8 @@ func describeRowDiff(aName string, a []string, bName string, b []string) string 
 // that of the server of the serial run at its stop. The two states have the
 // same tables in the namespace public, by their names, with the same
 // definitions and the same rows, by their values. Each other key has the same
-// value in both, except the id_counter.
+// value in both, except the id_counter, and the records of the idempotency
+// keys: the serial run sends no key, and a record holds leader times.
 func CheckSerialState(state, serial Model) []Violation {
 	a, _ := decodeState(state)
 	b, _ := decodeState(serial)
@@ -199,6 +201,9 @@ func CheckSerialState(state, serial Model) []Violation {
 		}
 	}
 	for _, key := range unionKeys(a.other, b.other) {
+		if strings.HasPrefix(key, string(keys.IdempotencyKey.Tag())) {
+			continue
+		}
 		va, inRun := a.other[key]
 		vb, inSerial := b.other[key]
 		switch {
@@ -349,7 +354,10 @@ func sendSerial(ctx context.Context, addr string, ops []Op, steps []SerialStep) 
 		}
 	}()
 	for k := range steps {
-		req := ops[steps[k].Op].Request
+		// The serial run sends each transaction once, and so with no
+		// idempotency key.
+		req := *ops[steps[k].Op].Request
+		req.Key, req.TTLSeconds = "", 0
 		c, ok := clients[req.EntryPoint]
 		if !ok {
 			var err error
@@ -358,7 +366,7 @@ func sendSerial(ctx context.Context, addr string, ops []Op, steps []SerialStep) 
 			}
 			clients[req.EntryPoint] = c
 		}
-		res, err := c.send(ctx, req)
+		res, err := c.send(ctx, &req)
 		if err == nil {
 			steps[k].Response = res
 			continue

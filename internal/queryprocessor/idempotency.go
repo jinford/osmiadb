@@ -93,8 +93,19 @@ func decodeRecord(value []byte) (record, error) {
 	return r, nil
 }
 
-// valid reports whether r is valid at the leader time now.
-func (r record) valid(now time.Time) bool { return now.Before(r.expires) }
+// valid reports whether r is valid at the leader time now. With the defect
+// defectRecordIgnored, no record is valid.
+func (r record) valid(now time.Time) bool {
+	if testport.Enabled && testport.Defect(defectRecordIgnored) {
+		return false
+	}
+	return now.Before(r.expires)
+}
+
+// defectRecordIgnored is the defect of the test-only build that makes the
+// leader take each record of an idempotency key for an expired one, so that
+// a request whose key has a valid record runs again.
+const defectRecordIgnored = "idempotency_record_ignored"
 
 // recordKey returns the key of the record of the idempotency key name of the
 // transactions with the tenant ID tn.

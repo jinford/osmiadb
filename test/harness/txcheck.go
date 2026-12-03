@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
@@ -75,7 +76,7 @@ func CheckTransactions(ops []Op, commits []Commit) ([]Violation, error) {
 // checkTransactions runs the checks of CheckTransactions, and returns the
 // checker with what it read.
 func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
-	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{}}
+	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{}, leaderTime: map[logentry.LSN]time.Time{}}
 	if err := c.readRequests(); err != nil {
 		return nil, err
 	}
@@ -85,6 +86,7 @@ func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 		}
 	}
 	c.checkOutcomes()
+	c.checkKeys(c.done())
 	if err := c.checkReads(); err != nil {
 		return nil, err
 	}
@@ -108,8 +110,16 @@ type txChecker struct {
 	// operation, and commitOp the operation of each commit with a marker.
 	committed map[int][]logentry.LSN
 	commitOp  map[logentry.LSN]int
-	// lsns are the LSNs of the commits, in order.
+	// lsns are the LSNs of the commits, in order, and leaderTime holds the
+	// leader time of each.
 	lsns       []logentry.LSN
+	leaderTime map[logentry.LSN]time.Time
+	// group holds the group of the idempotency key of each operation, or -1
+	// for an operation without a key, and groups the groups (keycheck.go).
+	group  []int
+	groups []keyGroup
+	// scenes holds the scenes of the keys.
+	scenes     Scenes
 	violations []Violation
 }
 
@@ -145,10 +155,15 @@ func (c *txChecker) readRequests() error {
 			if c.marker[i] != 0 {
 				return fmt.Errorf("operation %d inserts two markers", op.ID)
 			}
+			c.marker[i] = m
+			if op.Request.Key != "" {
+				// The sends of a key share the marker (groupKeys).
+				continue
+			}
 			if prev, dup := c.byMarker[m]; dup {
 				return fmt.Errorf("operations %d and %d have the same marker %d", c.ops[prev].ID, op.ID, m)
 			}
-			c.marker[i], c.byMarker[m] = m, i
+			c.byMarker[m] = i
 		}
 		if op.Request.Method == MethodQuery && c.marker[i] != 0 {
 			return fmt.Errorf("operation %d is a Query with a marker", op.ID)
@@ -157,7 +172,7 @@ func (c *txChecker) readRequests() error {
 			c.add("", "operation %d got an error with the code INTERNAL: %s", op.ID, op.Error)
 		}
 	}
-	return nil
+	return c.groupKeys()
 }
 
 // markerOf returns the marker that the statement s with the parameters
@@ -185,6 +200,7 @@ func (c *txChecker) apply(cm Commit) error {
 		return fmt.Errorf("decode the committed entry at LSN %d: %w", cm.LSN, err)
 	}
 	c.lsns = append(c.lsns, cm.LSN)
+	c.leaderTime[cm.LSN] = e.LeaderTime
 	ch, err := c.model.decode(e)
 	if err != nil {
 		return fmt.Errorf("the committed entry at LSN %d: %w", cm.LSN, err)
@@ -206,33 +222,50 @@ func (c *txChecker) apply(cm Commit) error {
 			c.add("TX-2", "the committed entry at LSN %d has the marker %d, which no request of the history inserts", cm.LSN, markers[0])
 			break
 		}
-		c.committed[i] = append(c.committed[i], cm.LSN)
+		for _, j := range c.sends(i) {
+			c.committed[j] = append(c.committed[j], cm.LSN)
+		}
 		c.commitOp[cm.LSN] = i
 		if err := c.checkEntry(cm.LSN, i, ch); err != nil {
 			return err
 		}
 		c.checkTenantWrites(cm.LSN, i, ch)
+		if err := c.checkRecords(cm.LSN, i, ch); err != nil {
+			return err
+		}
 	default:
 		if names := ch.tableEffects(); len(names) > 0 {
 			c.add("TX-2", "the committed entry at LSN %d has no marker, and changes the tables %v, which only a batch changes", cm.LSN, names)
+		}
+		if err := c.checkRecords(cm.LSN, -1, ch); err != nil {
+			return err
 		}
 	}
 	return c.model.apply(cm.LSN, ch)
 }
 
 // checkOutcomes checks the commits of the marker of each batch against its
-// outcome.
+// outcome. The commit of the marker of a key belongs to one of its sends, so
+// a send of a key that failed can have its marker committed by another.
 func (c *txChecker) checkOutcomes() {
+	reported := map[int]bool{}
 	for i, op := range c.ops {
 		if c.marker[i] == 0 {
 			continue
 		}
-		at := c.committed[i]
+		at, g := c.committed[i], c.group[i]
 		switch {
+		case len(at) > 1 && g >= 0:
+			if !reported[g] {
+				c.add("TX-6", "the marker %d of the key %q of the tenant %q is committed %d times, at the LSNs %v", c.marker[i], op.Request.Key, op.Request.Tenant, len(at), at)
+			}
+			reported[g] = true
 		case len(at) > 1:
 			c.add("TX-2", "the marker %d of operation %d is committed %d times, at the LSNs %v", c.marker[i], op.ID, len(at), at)
-		case op.Outcome == Fail && len(at) > 0:
+		case op.Outcome == Fail && len(at) > 0 && (g < 0 || !c.canCommit(g)):
 			c.add("TX-2", "operation %d failed with %s, and its marker %d is committed at LSN %d", op.ID, describeError(op), c.marker[i], at[0])
+		case op.Outcome == OK && len(at) == 0 && replayed(op):
+			c.add("TX-6", "operation %d got the first response of its key %q replayed, and its marker %d is not committed", op.ID, op.Request.Key, c.marker[i])
 		case op.Outcome == OK && len(at) == 0:
 			c.add("TX-1", "operation %d succeeded, and its marker %d is not committed", op.ID, c.marker[i])
 		}
@@ -257,9 +290,10 @@ func describeError(op Op) string {
 
 // results returns the results that the client of op got for its statements,
 // in their order: of a batch or a Query that succeeded, and of a
-// Transaction whatever its outcome.
+// Transaction whatever its outcome. A replayed response holds the results
+// of another send of the key, which the checks of the keys compare.
 func results(op Op) []StepResult {
-	if op.Response == nil || op.Outcome != OK && op.Request.Method != MethodTransaction {
+	if op.Response == nil || replayed(op) || op.Outcome != OK && op.Request.Method != MethodTransaction {
 		return nil
 	}
 	return op.Response.Results
@@ -279,7 +313,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 		c.add(invariant, "the committed entry at LSN %d of the transaction of operation %d %s", lsn, op.ID, fmt.Sprintf(format, args...))
 	}
 	b := newBatchRun(c.model, ch, op.Request.Tenant)
-	got := results(op)
+	got := c.entryResults(i)
 	for j, s := range c.statements[i] {
 		rows, err := b.run(s, op.Request.Steps[j].Params)
 		if errors.Is(err, errNotRun) {
@@ -541,9 +575,14 @@ type observation struct {
 	rows   []string
 }
 
-// observations returns what the reads of operation i saw.
+// observations returns what the reads of operation i saw. A replayed
+// response holds what the reads of another send of the key saw, which the
+// checks of the keys compare.
 func (c *txChecker) observations(i int) ([]observation, error) {
 	op := c.ops[i]
+	if replayed(op) {
+		return nil, nil
+	}
 	var out []observation
 	for j, s := range c.statements[i] {
 		q, ok := s.(*syntax.Query)
@@ -637,15 +676,16 @@ func (c *txChecker) window(i int, done []int) (lower, upper logentry.LSN, last i
 
 // upper returns the last LSN whose state operation i can read: the LSN
 // before the commit of its batch, or the last LSN of a commit whose
-// operation started before operation i ended.
+// operation started before operation i ended. The commit of a key is the
+// commit of only one of its sends.
 func (c *txChecker) upper(i int) logentry.LSN {
-	if at := c.committed[i]; len(at) == 1 {
+	if at := c.committed[i]; len(at) == 1 && (c.group[i] < 0 || c.executor(c.group[i]) == i) {
 		return at[0] - 1
 	}
 	end := c.ops[i].Ended
 	var upper logentry.LSN
 	for _, lsn := range c.lsns {
-		if j, ok := c.commitOp[lsn]; ok && end >= 0 && c.ops[j].Invoked > end {
+		if j, ok := c.commitOp[lsn]; ok && end >= 0 && c.started(j) > end {
 			continue
 		}
 		upper = max(upper, lsn)
@@ -746,6 +786,11 @@ type entryChanges struct {
 	// deletes are the keys that the entry deletes, and other the keys of
 	// any other write.
 	deletes, other [][]byte
+	// records holds the value of each record of an idempotency key that the
+	// entry writes, by its key, and recordDeletes are the keys of the
+	// records that it deletes.
+	records       map[string][]byte
+	recordDeletes [][]byte
 	// ranges are the ranges of the keys that the entry deletes, in the
 	// order of its mutations.
 	ranges []logentry.TableDeleteRange
@@ -756,7 +801,7 @@ type entryChanges struct {
 
 // decode returns the changes of the entry e on the state of m.
 func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
-	ch := &entryChanges{names: map[string]catalog.ObjectID{}, tables: map[catalog.ObjectID]*catalog.Table{}, puts: map[string][]byte{}, rowTables: map[string]*catalog.Table{}}
+	ch := &entryChanges{names: map[string]catalog.ObjectID{}, tables: map[catalog.ObjectID]*catalog.Table{}, puts: map[string][]byte{}, rowTables: map[string]*catalog.Table{}, records: map[string][]byte{}}
 	var rowPuts []logentry.TablePut
 	for _, eff := range e.Mutations {
 		switch eff := eff.(type) {
@@ -795,10 +840,16 @@ func (m *txModel) decode(e logentry.Entry) (*entryChanges, error) {
 				ch.counter = true
 			case bytes.HasPrefix(eff.Key, keys.TableRow.Tag()):
 				rowPuts = append(rowPuts, eff)
+			case bytes.HasPrefix(eff.Key, keys.IdempotencyKey.Tag()):
+				ch.records[string(eff.Key)] = eff.Value
 			default:
 				ch.other = append(ch.other, eff.Key)
 			}
 		case logentry.TableDelete:
+			if bytes.HasPrefix(eff.Key, keys.IdempotencyKey.Tag()) {
+				ch.recordDeletes = append(ch.recordDeletes, eff.Key)
+				continue
+			}
 			ch.deletes = append(ch.deletes, eff.Key)
 		case logentry.TableDeleteRange:
 			ch.ranges = append(ch.ranges, eff)

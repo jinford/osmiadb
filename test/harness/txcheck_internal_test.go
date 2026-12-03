@@ -28,6 +28,17 @@ const (
 	opDecideG
 	opRollbackH
 	opCutI
+	opKeyJ
+	opProbe
+	opKeyJAgain
+	opKeyK
+	opKeyKAgain
+	opKeyL
+	opKeyJOfTenant
+	opPurgeTenant
+	opKeyLAgain
+	// scriptLen is the number of the operations of scriptRequests.
+	scriptLen
 )
 
 // scriptRequests are requests that one worker sends one after the other, so
@@ -77,11 +88,41 @@ func scriptRequests() []txOp {
 		opDecideG:         {method: MethodTransaction, steps: []Step{keys(1, 2)}, decide: decideG},
 		opRollbackH:       {method: MethodTransaction, steps: []Step{selectAll("t0"), insert("t0", row(4, "h", NullValue())), marker(13)}, rollback: true},
 		opCutI:            {method: MethodTransaction, steps: []Step{insert("t0", row(5, "i", NullValue())), marker(14)}, cut: &txCut{step: 2}},
+		// J and K go again with their keys, and get their first responses
+		// replayed. L goes again after PURGE TENANT of its tenant removed
+		// the record of its key, so it runs again, and fails on its row.
+		// The key of J in another tenant is another key.
+		opKeyJ:         keyJ,
+		opProbe:        batch(marker(16)),
+		opKeyJAgain:    keyJ,
+		opKeyK:         keyK,
+		opKeyKAgain:    keyK,
+		opKeyL:         keyL,
+		opKeyJOfTenant: {method: MethodExecuteTx, tenant: "a", steps: []Step{insert("t0", row(9, "j", NullValue())), marker(19)}, key: "key-j"},
+		opPurgeTenant:  batch(Step{SQL: "PURGE TENANT ?", Params: []Value{StringValue("a")}}, marker(20)),
+		opKeyLAgain:    keyL,
 	}
 }
 
+// The keyed requests of scriptRequests.
+var (
+	keyJ = txOp{method: MethodExecuteTx, steps: []Step{
+		{SQL: "SELECT * FROM t0 WHERE k >= ? AND k < ?", Params: []Value{Int64Value(1), Int64Value(3)}},
+		{SQL: "INSERT INTO t0 " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(6), StringValue("j"), NullValue(), Int64Value(startAmount)}},
+		markerStep(15),
+	}, key: "key-j", ttlSeconds: longTTLSeconds}
+	keyK = txOp{method: MethodTransaction, steps: []Step{
+		{SQL: "INSERT INTO t0 " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(7), StringValue("k"), NullValue(), Int64Value(startAmount)}},
+		markerStep(17),
+	}, key: "key-k"}
+	keyL = txOp{method: MethodExecuteTx, tenant: "a", steps: []Step{
+		{SQL: "INSERT INTO t0 " + insertColumns + " VALUES (?, ?, ?, ?)", Params: []Value{Int64Value(8), StringValue("l"), NullValue(), Int64Value(startAmount)}},
+		markerStep(18),
+	}, key: "key-l"}
+)
+
 // scriptOutcomes are the outcomes of the operations of scriptRequests.
-var scriptOutcomes = []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, Fail, Fail}
+var scriptOutcomes = []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, OK, OK, OK, OK, Fail}
 
 // scriptRun runs scriptRequests on a server, and returns the history and the
 // commits.
