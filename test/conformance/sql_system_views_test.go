@@ -1,0 +1,250 @@
+package conformance
+
+import (
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/systemviews"
+	"github.com/osmiadb/osmia/internal/tzdata"
+	"github.com/osmiadb/osmia/internal/version"
+)
+
+// The tests in this file read the views of the namespace system that list
+// the server and the definitions, and check that a statement cannot write
+// in the namespace, that a view reads the definitions of the transaction,
+// and that a read of a view is no read that decides a conflict.
+
+// viewColumns returns the columns of the view v, as the list of the views
+// gives them.
+func viewColumns(v systemviews.View) []*osmiav1.Column {
+	var out []*osmiav1.Column
+	for _, c := range v.Columns() {
+		out = append(out, &osmiav1.Column{Name: c.Name(), Type: c.TypeName()})
+	}
+	return out
+}
+
+// The tables of the tests of this file: docs has a tenant column and two
+// indexes, and plans has neither.
+const (
+	createViewDocs  = "CREATE TABLE docs (tenant_id STRING, id INT64, total Nullable(DECIMAL(12, 2)), tags Array(STRING), PRIMARY KEY (id)) TENANT BY tenant_id"
+	createViewPlans = "CREATE TABLE plans (id INT64, name STRING, CONSTRAINT plans_key PRIMARY KEY (id))"
+)
+
+// The views of the definitions list the namespaces, with public and system,
+// and each table with its tenant column, its columns with their types as a
+// statement writes them, its indexes with their columns in order and DESC,
+// and its primary key. A table with rows has rows and bytes in
+// system.tables. Each view has the columns of the list of the views. A
+// batch and a query read the same rows.
+func TestSystemViewsListTheDefinitions(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t,
+				sqlStep(createViewDocs),
+				sqlStep("CREATE INDEX by_total ON docs (total DESC, id)"),
+				sqlStep("CREATE INDEX by_tags ON docs (tags)"),
+				sqlStep("INSERT INTO docs VALUES ('a', 1, 2.50, ARRAY['x']), ('b', 2, NULL, ARRAY[])"),
+				sqlStep(createViewPlans),
+			)
+			str, u64, null := stringValue, uint64Value, nullValue
+			cl.checkBoth(t, "SELECT * FROM system.schemas", nil, viewColumns(systemviews.Schemas), []*osmiav1.Row{
+				values(str("public"), boolValue(true)),
+				values(str("system"), boolValue(true)),
+			}, false)
+			cl.checkBoth(t, "SELECT * FROM system.columns", nil, viewColumns(systemviews.Columns), []*osmiav1.Row{
+				values(str("public"), str("docs"), str("tenant_id"), u64(1), str("STRING"), null(), null(), boolValue(false)),
+				values(str("public"), str("docs"), str("id"), u64(2), str("INT64"), null(), null(), boolValue(false)),
+				values(str("public"), str("docs"), str("total"), u64(3), str("Nullable(DECIMAL(12, 2))"), null(), null(), boolValue(false)),
+				values(str("public"), str("docs"), str("tags"), u64(4), str("Array(STRING)"), null(), null(), boolValue(false)),
+				values(str("public"), str("plans"), str("id"), u64(1), str("INT64"), null(), null(), boolValue(false)),
+				values(str("public"), str("plans"), str("name"), u64(2), str("STRING"), null(), null(), boolValue(false)),
+			}, false)
+			cl.checkBoth(t, "SELECT * FROM system.indexes", nil, viewColumns(systemviews.Indexes), []*osmiav1.Row{
+				values(str("public"), str("docs"), str("by_total"), arrayValue(str("total DESC"), str("id")), boolValue(false), u64(1)),
+				values(str("public"), str("docs"), str("by_tags"), arrayValue(str("tags")), boolValue(true), u64(1)),
+			}, false)
+			cl.checkBoth(t, "SELECT * FROM system.constraints", nil, viewColumns(systemviews.Constraints), []*osmiav1.Row{
+				values(str("public"), str("docs"), str("_pkey"), str("PRIMARY_KEY"), str("id"), u64(1)),
+				values(str("public"), str("plans"), str("plans_key"), str("PRIMARY_KEY"), str("id"), u64(1)),
+			}, false)
+			tables := viewColumns(systemviews.Tables)
+			cl.checkBoth(t, "SELECT schema_name, table_name, tenant_column, row_count > 0, size_bytes > 0 FROM system.tables", nil,
+				[]*osmiav1.Column{tables[0], tables[1], tables[2], {Type: "BOOL"}, {Type: "BOOL"}}, []*osmiav1.Row{
+					values(str("public"), str("docs"), str("tenant_id"), boolValue(true), boolValue(true)),
+					values(str("public"), str("plans"), null(), boolValue(false), boolValue(false)),
+				}, false)
+			res := cl.batch(t, sqlStep("SELECT * FROM system.tables"), sqlStep("SELECT * FROM system.table_tenants"))
+			checkRowSet(t, "the columns of system.tables", res[0].GetRows().GetColumns(), nil, viewColumns(systemviews.Tables), nil, false)
+			checkRowSet(t, "the columns of system.table_tenants", res[1].GetRows().GetColumns(), nil, viewColumns(systemviews.TableTenants), nil, false)
+		},
+	})
+}
+
+// system.table_tenants has a row for each tenant with rows in a table with
+// a tenant column. A transaction with a tenant ID sees the row of its
+// tenant alone, and system.tables shows it the tables of every tenant.
+func TestSystemTableTenantsShowsTheTenantsOfTheTransaction(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans VALUES (1, 'p')"))
+			cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, NULL, ARRAY[]), (2, 1, ARRAY['y'])"))
+			cl.batchIn(t, "b", sqlStep("INSERT INTO docs (id, total, tags) VALUES (3, NULL, ARRAY[])"))
+
+			const tenants = "SELECT schema_name, table_name, tenant, row_count > 0, size_bytes > 0 FROM system.table_tenants"
+			columns := viewColumns(systemviews.TableTenants)
+			columns = []*osmiav1.Column{columns[0], columns[1], columns[2], {Type: "BOOL"}, {Type: "BOOL"}}
+			row := func(tn string) *osmiav1.Row {
+				return values(stringValue("public"), stringValue("docs"), stringValue(tn), boolValue(true), boolValue(true))
+			}
+			cl.checkBoth(t, tenants, nil, columns, []*osmiav1.Row{row("a"), row("b")}, false)
+			cl.checkIn(t, "a", tenants, columns, []*osmiav1.Row{row("a")}, false)
+			cl.checkIn(t, "c", tenants, columns, nil, false)
+
+			const tables = "SELECT table_name, row_count > 0 FROM system.tables"
+			cols := []*osmiav1.Column{viewColumns(systemviews.Tables)[1], {Type: "BOOL"}}
+			all := []*osmiav1.Row{values(stringValue("docs"), boolValue(true)), values(stringValue("plans"), boolValue(true))}
+			cl.checkIn(t, "c", tables, cols, all, false)
+		},
+	})
+}
+
+// A view shows the definitions that the earlier statements of the
+// transaction made, and a batch that fails leaves no definition in the
+// views. Another transaction sees a definition after its commit.
+func TestSystemViewsReadTheDefinitionsOfTheTransaction(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			const names = "SELECT table_name, column_name FROM system.columns"
+			columns := viewColumns(systemviews.Columns)[1:3]
+			res := cl.batch(t, sqlStep(names), sqlStep(createViewPlans), sqlStep(names))
+			checkResult(t, "system.columns before CREATE TABLE", res[0], columns, nil, false)
+			plans := []*osmiav1.Row{values(stringValue("plans"), stringValue("id")), values(stringValue("plans"), stringValue("name"))}
+			checkResult(t, "system.columns after CREATE TABLE in the batch", res[2], columns, plans, false)
+
+			cl.fails(t, failure{code: connect.CodeAlreadyExists, reason: "OBJECT_ALREADY_EXISTS", metadata: map[string]string{"objectType": "table", "objectName": "public.plans"}},
+				sqlStep("CREATE TABLE gone (id INT64, PRIMARY KEY (id))"),
+				sqlStep(names),
+				sqlStep(createViewPlans))
+			cl.checkBoth(t, names, nil, columns, plans, false)
+		},
+	})
+}
+
+// The namespace system is read-only: a statement that writes in a view, or
+// creates, changes, or drops an object in the namespace, fails with
+// INVALID_REQUEST, also with IF EXISTS and IF NOT EXISTS. A name that no
+// view has fails as a table that does not exist, and a view that the server
+// does not build fails with UNIMPLEMENTED.
+func TestSystemViewsAreReadOnly(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			readOnly := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
+			for _, sql := range []string{
+				"INSERT INTO system.schemas VALUES ('x', FALSE)",
+				"INSERT INTO system.schemas SELECT * FROM system.schemas",
+				"UPDATE system.tables SET row_count = 0",
+				"DELETE FROM system.columns",
+				"TRUNCATE TABLE system.indexes",
+				"CREATE TABLE system.t (id INT64, PRIMARY KEY (id))",
+				"CREATE TABLE IF NOT EXISTS system.tables (id INT64, PRIMARY KEY (id))",
+				"CREATE INDEX by_name ON system.tables (table_name)",
+				"DROP TABLE system.tables",
+				"DROP TABLE IF EXISTS system.tables",
+				"DROP TABLE IF EXISTS system.nope",
+			} {
+				cl.fails(t, readOnly, sqlStep(sql))
+			}
+			cl.fails(t, failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "table", "objectName": "system.nope"}}, sqlStep("SELECT * FROM system.nope"))
+			cl.fails(t, failure{code: connect.CodeUnimplemented}, sqlStep("SELECT * FROM system.streams"))
+			cl.checkBoth(t, "SELECT schema_name FROM system.schemas WHERE schema_name = 'system'", nil,
+				viewColumns(systemviews.Schemas)[:1], []*osmiav1.Row{values(stringValue("system"))}, false)
+		},
+	})
+}
+
+// system.server has one row: the versions of the build, whether the server
+// runs in memory, the free space of its data directory, and the memory
+// limit that GOMEMLIMIT gives.
+func TestSystemServerShowsTheServer(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			env := []string{"GOMEMLIMIT=100MiB"}
+			var s *osmiaServer
+			if c.configuration == configInMemory {
+				s = startServerWithEnv(t, env)
+			} else {
+				s = startDiskServer(t, []string{"--data-dir", t.TempDir()}, env)
+			}
+			cl := newClient(t, s, c.entryPoint)
+			inMemory := c.configuration == configInMemory
+			const sql = "SELECT version, format_version, feature_level, finalized, min_downgrade_version, tzdata_version, unicode_version, " +
+				"disk_free_bytes > 0, disk_write_stop_bytes, disk_space_low, backup_pending_wal_bytes, backup_lag, in_memory, memory_limit_bytes FROM system.server"
+			all := viewColumns(systemviews.Server)
+			columns := append(append(append([]*osmiav1.Column{}, all[:7]...), &osmiav1.Column{Type: "BOOL"}), all[8:]...)
+			cl.checkBoth(t, sql, nil, columns, []*osmiav1.Row{values(
+				stringValue(version.String()), uint64Value(version.FormatVersion()), uint64Value(uint64(version.FeatureLevel())), boolValue(true),
+				stringValue(version.String()), stringValue(tzdata.Version()), stringValue(version.UnicodeVersion()),
+				boolValue(!inMemory), uint64Value(0), boolValue(false), uint64Value(0), nullValue(), boolValue(inMemory), uint64Value(100<<20),
+			)}, false)
+		},
+	})
+}
+
+// A read of a view is no read of the transaction: an interactive
+// transaction that read each view that the server builds commits its write,
+// although other transactions created a table and wrote rows in the tables
+// that the views list after its snapshot. EXPLAIN shows no row for a view.
+func TestAReadOfASystemViewDecidesNoConflict(t *testing.T) {
+	parallel(t)
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
+		s := startIn(t, c.configuration)
+		cl := newClient(t, s, c.entryPoint)
+		cl.batch(t, sqlStep(createViewDocs), sqlStep(createViewPlans), sqlStep("INSERT INTO plans VALUES (1, 'p')"))
+
+		tx := cl.begin(t, &osmiav1.BeginTx{})
+		for _, v := range []string{"schemas", "tables", "table_tenants", "columns", "indexes", "constraints", "server"} {
+			tx.run(t, sqlStep("SELECT * FROM system."+v))
+		}
+		explain := tx.run(t, sqlStep("EXPLAIN SELECT * FROM system.tables CROSS JOIN system.columns"))
+		checkResult(t, "EXPLAIN of a query of views", explain, explainColumns, nil, true)
+		cl.batch(t, sqlStep("CREATE TABLE later (id INT64, PRIMARY KEY (id))"), sqlStep("INSERT INTO plans VALUES (2, 'q')"))
+		cl.batchIn(t, "a", sqlStep("INSERT INTO docs (id, total, tags) VALUES (1, NULL, ARRAY[])"))
+		tx.run(t, sqlStep("INSERT INTO plans VALUES (3, 'r')"))
+		if got := tx.commit(t); got.code != 0 {
+			t.Fatalf("the commit of the transaction that read the views = %v, want committed", got)
+		}
+		cl.checkBoth(t, "SELECT id FROM plans", nil, []*osmiav1.Column{{Name: "id", Type: "INT64"}},
+			[]*osmiav1.Row{values(int64Value(1)), values(int64Value(2)), values(int64Value(3))}, false)
+	}))
+}
