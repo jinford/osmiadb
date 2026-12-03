@@ -25,6 +25,9 @@ const (
 	opTransferE
 	opDeleteF
 	opRangeQuery
+	opDecideG
+	opRollbackH
+	opCutI
 )
 
 // scriptRequests are requests that one worker sends one after the other, so
@@ -51,6 +54,14 @@ func scriptRequests() []txOp {
 		return Step{SQL: "UPDATE t0 SET n = n " + sign + " ?, w = ? WHERE k = ?", Params: []Value{Int64Value(amount), StringValue("e"), Int64Value(k)}}
 	}
 	query := func(s Step) txOp { return txOp{method: MethodQuery, steps: []Step{s}} }
+	// G reads the row of key 1, and sets its amount to 5 less than it read.
+	decideG := func(results []StepResult) ([]Step, bool) {
+		n, state := amountOf(results[0])
+		if state != rowAmount {
+			return nil, true
+		}
+		return []Step{{SQL: "UPDATE t0 SET n = ?, w = ? WHERE k = ?", Params: []Value{Int64Value(n - 5), StringValue("g"), Int64Value(1)}}, marker(12)}, false
+	}
 	return []txOp{
 		opSetup:           batch(Step{SQL: createMarkerTable}, Step{SQL: createData("t0", false)}, marker(1)),
 		opInsertA:         batch(insert("t0", row(1, "a", NullValue()), row(2, "a", BoolValue(true))), marker(2)),
@@ -63,11 +74,14 @@ func scriptRequests() []txOp {
 		opTransferE:       batch(move("-", 7, 1), move("+", 7, 2), marker(6)),
 		opDeleteF:         batch(Step{SQL: "DELETE FROM t0 WHERE k = ?", Params: []Value{Int64Value(3)}}, marker(7)),
 		opRangeQuery:      query(keys(2, 10)),
+		opDecideG:         {method: MethodTransaction, steps: []Step{keys(1, 2)}, decide: decideG},
+		opRollbackH:       {method: MethodTransaction, steps: []Step{selectAll("t0"), insert("t0", row(4, "h", NullValue())), marker(13)}, rollback: true},
+		opCutI:            {method: MethodTransaction, steps: []Step{insert("t0", row(5, "i", NullValue())), marker(14)}, cut: &txCut{step: 2}},
 	}
 }
 
 // scriptOutcomes are the outcomes of the operations of scriptRequests.
-var scriptOutcomes = []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK}
+var scriptOutcomes = []Outcome{OK, OK, OK, OK, OK, OK, Fail, Fail, OK, OK, OK, OK, Fail, Fail}
 
 // scriptRun runs scriptRequests on a server, and returns the history and the
 // commits.
@@ -405,4 +419,75 @@ func TestCheckTransactionsReportsARangeReadOfAnOldState(t *testing.T) {
 	q.Response = &Response{Results: []StepResult{res}}
 	ops[opRangeQuery] = q
 	checkReports(t, ops, commits, "TX-4", "operation 10 see the state at LSN", "operation 9 succeeded before operation 10 started")
+}
+
+// A Transaction that did not commit by what its client sent, and whose
+// marker is committed, is a violation of TX-2.
+func TestCheckTransactionsReportsAnInteractiveTransactionThatDidNotCommitAndWhoseMarkerIsCommitted(t *testing.T) {
+	ops, commits := scriptRun(t)
+	for _, tc := range []struct {
+		name   string
+		finish string
+		cut    bool
+		words  string
+	}{
+		{"rollback", FinishRollback, false, "operation 11 failed with its RollbackTx"},
+		{"cut", "", true, "operation 11 failed with a cut of its connection before CommitTx"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ops := slices.Clone(ops)
+			ops[opDecideG].Outcome, ops[opDecideG].Finish, ops[opDecideG].Cut = Fail, tc.finish, tc.cut
+			checkReports(t, ops, commits, "TX-2", tc.words, "its marker 12 is committed")
+		})
+	}
+}
+
+// A Transaction whose client cut its connection after it sent CommitTx has
+// an unknown outcome: its marker can be committed, or not.
+func TestCheckTransactionsAllowsEitherEndOfACutAfterCommitTx(t *testing.T) {
+	ops, commits := scriptRun(t)
+	ops = slices.Clone(ops)
+	for _, i := range []int{opDecideG, opRollbackH} {
+		ops[i].Outcome, ops[i].Finish, ops[i].Cut = Unknown, FinishCommit, true
+	}
+	vs, err := CheckTransactions(ops, commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vs) > 0 {
+		t.Errorf("CheckTransactions reported %v, want none: a committed marker and a missing one both fit an unknown outcome", vs)
+	}
+}
+
+// The read of a committed Transaction returns the rows that the state before
+// its entry has. A read of an older state is a violation of TX-3, as two
+// transactions that read a row and both wrote it from what they read.
+func TestCheckTransactionsReportsAnInteractiveReadOfAnOlderStateThanItsEntry(t *testing.T) {
+	ops, commits := scriptRun(t)
+	ops = slices.Clone(ops)
+	g := ops[opDecideG]
+	res := g.Response.Results[0]
+	if len(res.Rows) != 1 {
+		t.Fatalf("the read of G got %d rows, want 1", len(res.Rows))
+	}
+	// The row of key 1 before the transfer E.
+	old := slices.Clone(res.Rows[0])
+	old[3] = Int64Value(startAmount)
+	res.Rows = [][]Value{old}
+	g.Response = &Response{Results: append([]StepResult{res}, g.Response.Results[1:]...)}
+	ops[opDecideG] = g
+	checkReports(t, ops, commits, "TX-3", "operation 11", "has its read 0, which returned other rows than the state before the entry has")
+}
+
+// The reads of a Transaction that rolled back see the state at one LSN, as
+// those of any transaction.
+func TestCheckTransactionsReportsAReadOfNoCommittedStateInARollback(t *testing.T) {
+	ops, commits := scriptRun(t)
+	ops = slices.Clone(ops)
+	h := ops[opRollbackH]
+	res := h.Response.Results[0]
+	res.Rows = append(slices.Clone(res.Rows), []Value{Int64Value(99), StringValue("x"), NullValue(), Int64Value(startAmount)})
+	h.Response = &Response{Results: append([]StepResult{res}, h.Response.Results[1:]...)}
+	ops[opRollbackH] = h
+	checkReports(t, ops, commits, "TX-4", "operation 12 see no committed state")
 }

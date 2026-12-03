@@ -109,7 +109,16 @@ const (
 	// streamTenants decides the tables with a tenant column of a run on a
 	// server, and the tenants of its load.
 	streamTenants
+	// streamCuts decides which requests of a run on a server cut their
+	// connections, and where.
+	streamCuts
 )
+
+// streamSendModes is the stream that decides how worker 0 of a run on a
+// server sends its batches: as batches, or as interactive transactions.
+// Worker w reads streamSendModes + w, so that the choice leaves the stream
+// of the worker as it is.
+const streamSendModes uint64 = 1 << 33
 
 // Rand returns the stream of random numbers with the number stream.
 func (s Seed) Rand(stream uint64) *rand.Rand {

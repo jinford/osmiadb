@@ -12,7 +12,7 @@ import (
 )
 
 // opReadOnly is the operation of serialRequests that only reads.
-const opReadOnly = opRangeQuery + 1
+const opReadOnly = opCutI + 1
 
 // serialRequests are the requests of scriptRequests, and then a batch that
 // only reads two tables.
@@ -76,7 +76,7 @@ func TestCheckSerialReportsACommittedBatchWithAnotherResult(t *testing.T) {
 	res.Results[0].Count++
 	op.Response = res
 	ops[opInsertA] = op
-	serialReports(t, ops, commits, state, "the batch of operation 1, committed at LSN", "gives the count 3 for statement 0, and 2 in the serial run")
+	serialReports(t, ops, commits, state, "the transaction of operation 1, committed at LSN", "gives the count 3 for statement 0, and 2 in the serial run")
 }
 
 func TestCheckSerialReportsACommittedBatchThatFailsInTheSerialRun(t *testing.T) {
@@ -89,7 +89,7 @@ func TestCheckSerialReportsACommittedBatchThatFailsInTheSerialRun(t *testing.T) 
 	req.Steps[0].SQL = strings.Replace(req.Steps[0].SQL, "t0", "t9", 1)
 	op.Request = &req
 	ops[opTransferE] = op
-	serialReports(t, ops, commits, state, "the batch of operation 8, committed at LSN", "fails in the serial run with the error OBJECT_NOT_FOUND")
+	serialReports(t, ops, commits, state, "the transaction of operation 8, committed at LSN", "fails in the serial run with the error OBJECT_NOT_FOUND")
 }
 
 func TestCheckSerialReportsABatchThatOnlyReadsWithResultsOfNoState(t *testing.T) {
@@ -100,7 +100,20 @@ func TestCheckSerialReportsABatchThatOnlyReadsWithResultsOfNoState(t *testing.T)
 	res.Results[1].Rows = append(slices.Clone(res.Results[1].Rows), []Value{Int64Value(99), StringValue("x"), NullValue(), Int64Value(startAmount)})
 	op.Response = res
 	ops[opReadOnly] = op
-	serialReports(t, ops, commits, state, "the batch of operation 11, which only reads, gives its results in the serial run on no state of the run", "gives other rows for statement 1 than the serial run: rows only in the run: 1, such as")
+	serialReports(t, ops, commits, state, "the transaction of operation 14, which only reads, gives its results in the serial run on no state of the run", "gives other rows for statement 1 than the serial run: rows only in the run: 1, such as")
+}
+
+// The serial run sends a committed Transaction again with the statements
+// that its client sent, and compares the results of each.
+func TestCheckSerialReportsACommittedInteractiveTransactionWithAnotherResult(t *testing.T) {
+	ops, commits, state := serialScript(t)
+	ops = slices.Clone(ops)
+	op := ops[opDecideG]
+	res := &Response{Results: slices.Clone(op.Response.Results)}
+	res.Results[1].Count++
+	op.Response = res
+	ops[opDecideG] = op
+	serialReports(t, ops, commits, state, "the transaction of operation 11, committed at LSN", "gives the count 2 for statement 1, and 1 in the serial run")
 }
 
 func TestCheckSerialStateReportsARowThatTheSerialRunDoesNotWrite(t *testing.T) {

@@ -145,6 +145,18 @@ func TestRunFaultsInjectsTheClockJumps(t *testing.T) {
 	}
 }
 
+// TestRunFaultsInjectsTheCutsOfConnections runs the cuts of the
+// connections of clients of a server: in the middle of requests, and after
+// Transactions sent CommitTx. Each run cuts, and the checks find no
+// violation.
+func TestRunFaultsInjectsTheCutsOfConnections(t *testing.T) {
+	size := harness.Size{Disconnects: 4}
+	rep := runFaults(t, 11, size)
+	if rep.Injected[harness.FaultDisconnect] != size.Disconnects || rep.Scenes[harness.SceneCutInRequest] == 0 || rep.Scenes[harness.SceneCutAfterCommit] == 0 {
+		t.Errorf("the run injected %v, and counted the scenes %v, want %d cuts and the scenes %s and %s", rep.Injected, rep.Scenes, size.Disconnects, harness.SceneCutInRequest, harness.SceneCutAfterCommit)
+	}
+}
+
 // TestRunFaultsRefusesANegativeSize checks that a run of the faults refuses a
 // size that it cannot run, before it runs anything.
 func TestRunFaultsRefusesANegativeSize(t *testing.T) {

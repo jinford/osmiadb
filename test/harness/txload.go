@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -76,6 +78,14 @@ import (
 //     creates it again, and inserts rows into it. Other batches insert rows
 //     into these tables at the same time, and two batches can create one of
 //     them at the same time.
+//
+// About a third of the batches go as an interactive transaction instead
+// (interactive.go): the same statements, one at a time on a stream of
+// Transaction, or statements that the client decides from the rows that it
+// read before them. A transaction of either kind sends its reads before its
+// writes, and a transaction that writes ends with the insert of its marker.
+// Some of the interactive transactions end with RollbackTx, and change
+// nothing.
 //
 // A batch with a marker reads any table, and writes to the tables of
 // txLoad.dropped only with INSERT. A drop of a table conflicts with each
@@ -166,10 +176,22 @@ type txOp struct {
 	method string
 	// tenant is the tenant ID of the request, or "" for none.
 	tenant string
-	steps  []Step
+	// steps are the statements of a batch, the one statement of a Query, or
+	// the first statements of a Transaction.
+	steps []Step
+	// decide, when it is not nil, gives the statements of a Transaction
+	// after its first statements, from their results, and says whether the
+	// client then ends the transaction with RollbackTx. A Transaction whose
+	// statement fails does not decide.
+	decide func(results []StepResult) (steps []Step, rollback bool)
+	// rollback says that a Transaction ends with RollbackTx after its
+	// statements, and not with CommitTx.
+	rollback bool
 	// limit, when it is not 0, is the time after which the client gives up
-	// on the request, so that its outcome is unknown.
+	// on a batch or a Query, so that its outcome is unknown.
 	limit time.Duration
+	// cut, when it is not nil, is where the client cuts its connection.
+	cut *txCut
 }
 
 // planner makes the requests of the load. It gives each batch that writes
@@ -223,6 +245,7 @@ func newTxLoad(seed Seed) txLoad {
 	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
 	for w := range workers {
 		rng := seed.Rand(streamWorker + uint64(w))
+		modes := seed.Rand(streamSendModes + uint64(w))
 		tw := txWorker{entry: EntryGRPC}
 		if rng.IntN(2) == 1 {
 			tw.entry = EntryHTTPJSON
@@ -232,7 +255,7 @@ func newTxLoad(seed Seed) txLoad {
 			if rng.IntN(100) < 3 {
 				op.limit = time.Duration(1 + rng.Int64N(int64(2*time.Millisecond)))
 			}
-			tw.ops = append(tw.ops, op)
+			tw.ops = append(tw.ops, p.sendMode(modes, op))
 		}
 		l.workers = append(l.workers, tw)
 	}
@@ -370,10 +393,12 @@ func (p *planner) all() []string { return slices.Concat(p.tables, p.dropped, p.t
 // hotKey returns a hot key.
 func (p *planner) hotKey(rng *rand.Rand) Value { return Int64Value(int64(rng.IntN(p.hot))) }
 
-// writer returns the value of the column w that the next batch writes:
-// "m" and the marker of the batch, which writerMarker reads back.
-func (p *planner) writer() Value {
-	m := p.markers + 1
+// writer returns the value of the column w that the next batch writes.
+func (p *planner) writer() Value { return writerValue(p.markers + 1) }
+
+// writerValue returns the value of the column w that the transaction with
+// the marker m writes: "m" and the marker, which writerMarker reads back.
+func writerValue(m int64) Value {
 	if m%longWriterEvery != 0 {
 		return StringValue(fmt.Sprintf("m%d", m))
 	}
@@ -526,7 +551,12 @@ func (p *planner) insert(rng *rand.Rand, name string, row int, tn string) (Step,
 // marked returns steps with the insert of the next marker at the end.
 func (p *planner) marked(steps []Step) []Step {
 	p.markers++
-	return append(steps, Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(p.markers)}})
+	return append(steps, markerStep(p.markers))
+}
+
+// markerStep returns the statement that inserts the marker m.
+func markerStep(m int64) Step {
+	return Step{SQL: "INSERT INTO " + markerTable + " (id) VALUES (?)", Params: []Value{Int64Value(m)}}
 }
 
 // finalReads returns the requests that read every table of the load after
@@ -540,19 +570,31 @@ func (l txLoad) finalReads() []txOp {
 }
 
 // serverClient sends the requests of the load to a server through one entry
-// point.
+// point. It keeps each connection that it opens, so that it can cut them.
 type serverClient struct {
-	entry string
-	db    osmiav1connect.DatabaseServiceClient
-	tr    *http.Transport
+	entry, addr string
+	db          osmiav1connect.DatabaseServiceClient
+	tr          *http.Transport
+
+	mu    sync.Mutex
+	conns []net.Conn
 }
 
 // newServerClient returns a client of the server at the address addr,
 // through the entry point entry.
 func newServerClient(addr, entry string) (*serverClient, error) {
+	c := &serverClient{entry: entry, addr: addr}
+	if err := c.connect(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// connect gives the client a new transport, which has no connection yet.
+func (c *serverClient) connect() error {
 	var protocols http.Protocols
 	var opts []connecthttp.Option
-	switch entry {
+	switch c.entry {
 	case EntryGRPC:
 		protocols.SetUnencryptedHTTP2(true)
 		opts = append(opts, connecthttp.WithGRPC())
@@ -560,19 +602,63 @@ func newServerClient(addr, entry string) (*serverClient, error) {
 		protocols.SetHTTP1(true)
 		opts = append(opts, connecthttp.WithProtoJSON())
 	default:
-		return nil, fmt.Errorf("the harness has no client for the entry point %q", entry)
+		return fmt.Errorf("the harness has no client for the entry point %q", c.entry)
 	}
-	tr := &http.Transport{Protocols: &protocols}
-	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tr}, "http://"+addr, opts...))
-	return &serverClient{entry: entry, db: osmiav1connect.NewDatabaseServiceClient(cc), tr: tr}, nil
+	var d net.Dialer
+	tr := &http.Transport{Protocols: &protocols, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := d.DialContext(ctx, network, addr)
+		if err == nil {
+			c.mu.Lock()
+			c.conns = append(c.conns, conn)
+			c.mu.Unlock()
+		}
+		return conn, err
+	}}
+	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tr}, "http://"+c.addr, opts...))
+	c.db, c.tr = osmiav1connect.NewDatabaseServiceClient(cc), tr
+	return nil
 }
 
 // close closes the connections of the client.
 func (c *serverClient) close() { c.tr.CloseIdleConnections() }
 
-// send sends req, and returns the response.
+// cut closes each connection that the client opened, as a client that goes
+// away does: the requests in flight on them end, and the server sees the
+// connection end. It is safe to call while a request runs.
+func (c *serverClient) cut() error {
+	c.mu.Lock()
+	conns := c.conns
+	c.conns = nil
+	c.mu.Unlock()
+	var errs []error
+	for _, conn := range conns {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			errs = append(errs, fmt.Errorf("cut a connection of the client: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// reconnect gives a client that cut its connections a new transport, so that
+// its next request opens a new connection, and does not find a cut one.
+func (c *serverClient) reconnect() error {
+	c.close()
+	return c.connect()
+}
+
+// send sends req, and returns the response. It sends a Transaction with the
+// statements of req, and commits it.
 func (c *serverClient) send(ctx context.Context, req *Request) (*Response, error) {
 	switch req.Method {
+	case MethodTransaction:
+		run, err := c.transact(ctx, txOp{tenant: req.Tenant, steps: req.Steps}, nil)
+		if err != nil {
+			return nil, err
+		}
+		if run.err != nil {
+			return nil, run.err
+		}
+		return &Response{Results: run.results}, nil
 	case MethodExecuteTx:
 		in := &osmiav1.ExecuteTxRequest{Tenant: req.Tenant}
 		for _, s := range req.Steps {
@@ -705,16 +791,29 @@ func reasonOf(ce *connect.Error) (string, error) {
 
 // sendAll sends the requests ops to the server at addr through the entry
 // point entry, one after the other, as worker w of the life life, and
-// records each in rec. It returns an error only when it cannot send or record
-// a request, which is a defect in the harness, or when the server answers
-// with an error that the load does not cause.
+// records each in rec. A Transaction goes through gRPC, the only entry point
+// with streams in both directions. sendAll returns an error only when it
+// cannot send or record a request, which is a defect in the harness, or when
+// the server answers with an error that the load does not cause.
 func sendAll(ctx context.Context, addr, entry string, life, w int, ops []txOp, rec *recorder) (err error) {
-	c, err := newServerClient(addr, entry)
-	if err != nil {
-		return err
-	}
-	defer c.close()
+	clients := map[string]*serverClient{}
+	defer func() {
+		for _, c := range clients {
+			c.close()
+		}
+	}()
 	for _, p := range ops {
+		e := entry
+		if p.method == MethodTransaction {
+			e = EntryGRPC
+		}
+		c, ok := clients[e]
+		if !ok {
+			if c, err = newServerClient(addr, e); err != nil {
+				return err
+			}
+			clients[e] = c
+		}
 		if err := c.sendOp(ctx, life, w, p, rec); err != nil {
 			return err
 		}
@@ -723,26 +822,77 @@ func sendAll(ctx context.Context, addr, entry string, life, w int, ops []txOp, r
 }
 
 // sendOp sends the request p as worker w of the life life, and records it in
-// rec, as sendAll does.
+// rec, as sendAll does. After a cut of its connections, the client connects
+// again for its next request.
 func (c *serverClient) sendOp(ctx context.Context, life, w int, p txOp, rec *recorder) error {
-	req := &Request{Method: p.method, EntryPoint: c.entry, Life: life, Tenant: p.tenant, Steps: p.steps}
+	req := &Request{Method: p.method, EntryPoint: c.entry, Life: life, Tenant: p.tenant}
+	if p.method != MethodTransaction {
+		req.Steps = p.steps
+	}
 	op, err := rec.request(w, req)
 	if err != nil {
 		return fmt.Errorf("worker %d: record the start of a request: %w", w, err)
 	}
+	var end Event
+	if p.method == MethodTransaction {
+		end, err = c.sendTransaction(ctx, op, w, p, rec)
+	} else {
+		end, err = c.sendRequest(ctx, req, p)
+	}
+	if err != nil {
+		return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
+	}
+	rec.answer(op, w, end)
+	if end.Cut {
+		if err := c.reconnect(); err != nil {
+			return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
+		}
+	}
+	return nil
+}
+
+// sendRequest sends the batch or the Query req of p, and returns the end of
+// its operation. With the cut of p, it cuts the connections of the client
+// after the delay of the cut, when the request has not ended then.
+func (c *serverClient) sendRequest(ctx context.Context, req *Request, p txOp) (Event, error) {
 	opCtx, cancel := ctx, context.CancelFunc(func() {})
 	if p.limit > 0 {
 		//testcheck:allow the client gives up on the request at its limit, as a client of the DB does, so that the outcome is unknown
 		opCtx, cancel = context.WithTimeout(ctx, p.limit)
 	}
+	defer cancel()
+	if p.cut == nil {
+		res, sendErr := c.send(opCtx, req)
+		return requestEnd(res, sendErr, false)
+	}
+	//testcheck:allow the client cuts its connection at a time in the middle of the request, as a client that goes away does
+	at, stopAt := context.WithTimeout(context.Background(), p.cut.delay)
+	defer stopAt()
+	cutErr := make(chan error, 1)
+	stop := context.AfterFunc(at, func() { cutErr <- c.cut() })
 	res, sendErr := c.send(opCtx, req)
-	cancel()
+	if stop() {
+		return requestEnd(res, sendErr, false)
+	}
+	if err := <-cutErr; err != nil {
+		return Event{}, err
+	}
+	return requestEnd(res, sendErr, true)
+}
+
+// requestEnd returns the end of the operation of a batch or a Query that
+// ended with the response res or the error sendErr. cut says that the client
+// cut its connection while the request ran.
+func requestEnd(res *Response, sendErr error, cut bool) (Event, error) {
 	o, code, reason, err := outcomeOf(sendErr)
 	if err != nil {
-		return fmt.Errorf("worker %d, operation %d: %w", w, op, err)
+		return Event{}, err
 	}
-	rec.answer(op, w, o, res, code, reason, sendErr)
-	return nil
+	end := Event{Type: string(o), Response: res, Code: code, Reason: reason, Cut: cut}
+	if sendErr != nil {
+		end.Error = sendErr.Error()
+	}
+	return end, nil
 }
 
 // runTxWorkers runs the workers of the load against the server at addr, in

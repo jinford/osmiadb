@@ -22,9 +22,10 @@ import (
 
 // The faults that a run of the faults injects. Each fault has variants that
 // inject it into a child process, which runs the load at the boundary
-// between the Journal and the State Machine, and variants that inject it
+// between the Journal and the State Machine, or variants that inject it
 // into a server process, which serves the batches of the load through the
-// public entries (faultVariants).
+// public entries, or both (faultVariants). The cuts of the connections of
+// clients have only the variants on a server.
 const (
 	// FaultKill ends the process of the load with SIGKILL, and starts the DB
 	// again on its data directory.
@@ -41,10 +42,13 @@ const (
 	// back: in the process, or the clock of the operating system, as a
 	// server process reads it.
 	FaultClock = "clock_jump"
+	// FaultDisconnect makes clients of a server cut their connections: in
+	// the middle of a request, or after they sent CommitTx.
+	FaultDisconnect = "client_disconnect"
 )
 
 // FaultNames are the names of the faults.
-var FaultNames = []string{FaultKill, FaultCrashPoint, FaultWrite, FaultCorruption, FaultClock}
+var FaultNames = []string{FaultKill, FaultCrashPoint, FaultWrite, FaultCorruption, FaultClock, FaultDisconnect}
 
 // Size is the size of a run of the faults: the number of times that it
 // injects each fault. Each run of a fault injects the fault once, except a
@@ -58,6 +62,7 @@ type Size struct {
 	WriteFailures int
 	Corruptions   int
 	ClockJumps    int
+	Disconnects   int
 	// Parallel is the number of runs at a time. 0 means the number of the
 	// CPUs that the process can use.
 	Parallel int
@@ -190,6 +195,14 @@ func faultVariants(fault string) []faultVariant {
 		if testport.Enabled {
 			vs = append(vs, faultVariant{"jumps of the clock of the operating system, as a server reads it", []string{SceneClockBack}, serverFaultRun(planServerClock)})
 		}
+	case FaultDisconnect:
+		cut := func(kind int) func(Seed) []serverLife {
+			return func(s Seed) []serverLife { return planServerCut(kind) }
+		}
+		vs = []faultVariant{
+			{"cuts of the connections of clients of a server in the middle of their requests", []string{SceneCutInRequest}, serverFaultRun(cut(cutInRequest))},
+			{"cuts of the connections of clients of a server after they sent CommitTx", []string{SceneCutAfterCommit}, serverFaultRun(cut(cutAfterCommit))},
+		}
 	}
 	return vs
 }
@@ -211,7 +224,7 @@ var crashKinds = []struct {
 // each fault that this build can inject, once, and a scenario of each kind
 // of the crash points.
 func ShortSize() Size {
-	s := Size{Kills: len(faultVariants(FaultKill)), Corruptions: len(faultVariants(FaultCorruption)), ClockJumps: len(faultVariants(FaultClock))}
+	s := Size{Kills: len(faultVariants(FaultKill)), Corruptions: len(faultVariants(FaultCorruption)), ClockJumps: len(faultVariants(FaultClock)), Disconnects: len(faultVariants(FaultDisconnect))}
 	if diskFaultsBuilt {
 		s.CrashPoints, s.WriteFailures = 1, len(faultVariants(FaultWrite))
 	}
@@ -220,11 +233,11 @@ func ShortSize() Size {
 
 // CompletionSize is the size of the faults of the completion run: 10,000
 // kills, and 1,000 of each other fault. It needs the test-only build.
-var CompletionSize = Size{Kills: 10000, CrashPoints: 1000, WriteFailures: 1000, Corruptions: 1000, ClockJumps: 1000}
+var CompletionSize = Size{Kills: 10000, CrashPoints: 1000, WriteFailures: 1000, Corruptions: 1000, ClockJumps: 1000, Disconnects: 1000}
 
 // check returns an error when this build cannot run a run of the size.
 func (s Size) check() error {
-	if s.Kills < 0 || s.CrashPoints < 0 || s.WriteFailures < 0 || s.Corruptions < 0 || s.ClockJumps < 0 || s.Parallel < 0 {
+	if s.Kills < 0 || s.CrashPoints < 0 || s.WriteFailures < 0 || s.Corruptions < 0 || s.ClockJumps < 0 || s.Disconnects < 0 || s.Parallel < 0 {
 		return fmt.Errorf("the size %+v has a negative number", s)
 	}
 	if !diskFaultsBuilt && (s.CrashPoints > 0 || s.WriteFailures > 0) {
@@ -245,7 +258,7 @@ func (s Size) Scenes() []string {
 	for _, f := range []struct {
 		fault string
 		runs  int
-	}{{FaultKill, s.Kills}, {FaultWrite, s.WriteFailures}, {FaultCorruption, s.Corruptions}, {FaultClock, s.ClockJumps}} {
+	}{{FaultKill, s.Kills}, {FaultWrite, s.WriteFailures}, {FaultCorruption, s.Corruptions}, {FaultClock, s.ClockJumps}, {FaultDisconnect, s.Disconnects}} {
 		vs := faultVariants(f.fault)
 		for _, v := range vs[:min(f.runs, len(vs))] {
 			for _, name := range v.scenes {
@@ -374,6 +387,7 @@ func RunFaults(ctx context.Context, cfg FaultConfig) (*FaultReport, error) {
 	add(2, cfg.Size.WriteFailures)
 	add(3, cfg.Size.Corruptions)
 	add(4, cfg.Size.ClockJumps)
+	add(5, cfg.Size.Disconnects)
 
 	var mu sync.Mutex
 	collect := func(fr faultRun, res *Result, injected int) {

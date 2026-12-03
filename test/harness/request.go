@@ -11,10 +11,13 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// The methods of the requests that the load of a server sends.
+// The methods of the requests that the load of a server sends: a batch, a
+// Query, and an interactive transaction, which sends its statements one at a
+// time on one stream.
 const (
-	MethodExecuteTx = "ExecuteTx"
-	MethodQuery     = "Query"
+	MethodExecuteTx   = "ExecuteTx"
+	MethodQuery       = "Query"
+	MethodTransaction = "Transaction"
 )
 
 // The entry points of a server. gRPC uses HTTP/2 without TLS. HTTP/JSON
@@ -25,7 +28,7 @@ const (
 )
 
 // Request is a request that an operation sent to a server: a batch of
-// ExecuteTx, or a Query.
+// ExecuteTx, a Query, or an interactive transaction of Transaction.
 type Request struct {
 	Method     string `json:"method"`
 	EntryPoint string `json:"entry_point"`
@@ -34,8 +37,12 @@ type Request struct {
 	// Tenant is the tenant ID of the transaction or of the Query, or ""
 	// for none.
 	Tenant string `json:"tenant,omitempty"`
-	// Steps are the statements of a batch, or the one statement of a Query.
-	Steps []Step `json:"steps"`
+	// Steps are the statements of a batch, the one statement of a Query, or
+	// the statements that a Transaction sent. A Transaction decides each
+	// statement after the results of the statements before it, so the start
+	// of a Transaction in the history has no statements, and Ops puts them in
+	// from their own events.
+	Steps []Step `json:"steps,omitempty"`
 }
 
 // Step is one statement of a request, with its parameters.
@@ -132,10 +139,12 @@ func (v Value) typed() (types.Value, error) {
 	return out, nil
 }
 
-// Response is the answer of a server to a request that succeeded.
+// Response is the answer of a server to a request that succeeded, or the
+// results that a Transaction got before its end.
 type Response struct {
 	// Results holds the result of each statement of a batch, in the order of
-	// the statements, or the one result of a Query.
+	// the statements, the one result of a Query, or the result of each
+	// statement of a Transaction that the server answered.
 	Results []StepResult `json:"results"`
 }
 
