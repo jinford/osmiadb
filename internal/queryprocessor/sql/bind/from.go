@@ -1,8 +1,8 @@
 package bind
 
 import (
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 )
 
 // FromItem is an item of FROM: a source of rows, which the query joins to
@@ -39,6 +39,12 @@ func tableRelation(t Table, alias *syntax.Ident) *relation {
 	r := &relation{name: t.Object, columns: make([]Column, len(t.Def.Columns))}
 	for i, c := range t.Def.Columns {
 		r.columns[i] = Column{Name: c.Name, Type: c.Type}
+	}
+	if pk := t.Def.PrimaryKey.Columns; len(pk) == 1 {
+		if pos, found := t.Def.ColumnIndex(pk[0]); found {
+			r.keys = make([]uint64, len(r.columns))
+			r.keys[pos] = uint64(t.Def.ID)
+		}
 	}
 	if alias != nil {
 		r.name = alias.Name
@@ -104,7 +110,7 @@ func (b *binder) fromItem(ref syntax.TableRef, sc *scope) (Source, error) {
 	if src, ok, err := b.withQuery(name, sc); ok || err != nil {
 		return src, err
 	}
-	if s := name.Name.Schema; s != nil && s.Name == sysview.Namespace {
+	if s := name.Name.Schema; s != nil && s.Name == catalog.SystemName {
 		return b.systemView(name, sc)
 	}
 	t, err := b.useTable(name.Name)

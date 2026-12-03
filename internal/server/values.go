@@ -239,21 +239,27 @@ func checkError(err error) error {
 }
 
 // inPlace returns err, an error of a value, with place, which names the
-// value, in front of its message.
+// value, in front of its message. It keeps the reason and the metadata of
+// err.
 func inPlace(err error, place string) error {
 	var e *dberr.Error
 	if !errors.As(err, &e) {
 		return fmt.Errorf("%s: %w", place, err)
 	}
-	//msgcheck:allow place names a value by its position, and the message of e follows the rule
-	return dberr.New(e.Reason(), place+": "+e.Error())
+	//msgcheck:allow place names a value by its position
+	return e.Within(place)
 }
 
-// value returns v, a value of the type t, as a Value of osmia.v1.
+// value returns v, a value of the type t, as a Value of osmia.v1. A REF is
+// the value of its key.
 func value(v types.Value, t types.Type) *osmiav1.Value {
+	t = t.ValueType()
 	if v.IsNull() {
 		return &osmiav1.Value{Kind: &osmiav1.Value_Null{Null: structpb.NullValue_NULL_VALUE}}
 	}
+	// A value has the kind of the values of its type: a REF has the kind of
+	// its key.
+	//exhaustive:ignore
 	switch v.Kind() {
 	case types.Bool:
 		return &osmiav1.Value{Kind: &osmiav1.Value_BoolValue{BoolValue: v.AsBool()}}

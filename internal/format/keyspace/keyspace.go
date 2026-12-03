@@ -35,6 +35,9 @@ func (s Span) Contains(key []byte) bool {
 	return string(key) >= string(s.Start) && string(key) < string(s.End)
 }
 
+// DescriptorSpan returns the span of the descriptor keys of every object.
+func DescriptorSpan() Span { return prefixSpan(keys.Descriptor.Tag()) }
+
 // prefixSpan returns the span of the keys that begin with prefix. prefix
 // begins with a tag, and no tag is all ff, so the span has an end.
 func prefixSpan(prefix []byte) Span {

@@ -177,6 +177,11 @@ type Insert struct {
 	// Tenant is the value of the last target, the tenant column, which the
 	// statement fills with the tenant ID of the transaction, or nil.
 	Tenant *Expr
+	// Defaults holds the DEFAULT of each column that the statement does not
+	// write, and Generated the expression of each generated column.
+	Defaults, Generated []ColumnExpr
+	// AutoIncrement holds the AUTO_INCREMENT columns of the table.
+	AutoIncrement []AutoColumn
 	Returning
 }
 
@@ -188,6 +193,9 @@ type Update struct {
 	// expression, which reads the row before the statement.
 	Targets []int
 	Values  []*Expr
+	// Generated holds the expression of each generated column, which reads
+	// the row after SET.
+	Generated []ColumnExpr
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
 	Returning
@@ -218,22 +226,23 @@ type PurgeTenant struct {
 
 // CreateTable is a CREATE TABLE of a table whose name no object has.
 type CreateTable struct {
-	// Namespace is the namespace of the table, and Name the name of the
-	// table in it.
-	Namespace catalog.ObjectID
-	Name      string
-	// Def is the definition of the table, with the object ID 0. The table
-	// gets its object ID when the statement runs.
+	// Namespace is the namespace of the table, Name the name of the table
+	// in it, and Full the name with the namespace.
+	Namespace  catalog.ObjectID
+	Name, Full string
+	// Def is the definition of the table, with the object ID 0. A link of
+	// the table to the table itself has the target 0 too. The table gets its
+	// object ID when the statement runs, with catalog.Table.SetID.
 	Def *catalog.Table
 }
 
 // DropTable is a DROP TABLE of a table that exists.
 type DropTable struct {
 	// Namespace is the namespace of the table, Name the name of the table
-	// in it, and ID its object ID.
-	Namespace catalog.ObjectID
-	Name      string
-	ID        catalog.ObjectID
+	// in it, Full the name with the namespace, and ID its object ID.
+	Namespace  catalog.ObjectID
+	Name, Full string
+	ID         catalog.ObjectID
 }
 
 // CreateIndex is a CREATE INDEX on a table that the transaction created.
@@ -273,6 +282,9 @@ type binder struct {
 	// volatile is the number of the calls of volatile functions that the
 	// binder checked so far.
 	volatile int
+	// rule is the rule of the expression that the definition of a table
+	// keeps, while the binder checks one, and nil otherwise.
+	rule *exprRule
 }
 
 // Bind binds the statement p in the catalog c, with the request req. req

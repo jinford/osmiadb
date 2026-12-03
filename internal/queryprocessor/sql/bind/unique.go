@@ -33,7 +33,7 @@ func (b *binder) uniqueConstraints(t *catalog.Table, s *syntax.CreateTable, full
 			case slices.Contains(ids[:i], col.ID):
 				//msgcheck:allow the names of a column and a table are allowed in an error
 				return dberr.New(reasons.InvalidRequest, fmt.Sprintf("a unique constraint of the table %s has the column %s twice", full, col.Name))
-			case !col.Type.Kind().Ordered():
+			case !col.Type.Keyable():
 				//msgcheck:allow the message holds the names of a column, a table, and a type, which the rule allows
 				return dberr.New(reasons.InvalidRequest, fmt.Sprintf("a unique constraint of the table %s has the column %s of the type %s; a column of a unique constraint does not have the type JSON, Array, Struct, or Map", full, col.Name, col.Type))
 			}

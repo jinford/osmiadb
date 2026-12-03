@@ -3,8 +3,9 @@ package catalog
 import "github.com/osmiadb/osmia/internal/format/keyspace"
 
 // SystemName is the name of the namespace system, which holds the system
-// views. The DB reserves it: no statement creates, changes, or drops an
-// object in it, and no statement creates or drops it.
+// views. The catalog has no namespace of this name: the views are the
+// objects of the namespace. The DB reserves it: no statement creates,
+// changes, or drops an object in it, and no statement creates or drops it.
 const SystemName = "system"
 
 // BuiltIn reports whether name is the name of a namespace that every

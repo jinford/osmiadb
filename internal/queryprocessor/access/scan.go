@@ -8,45 +8,130 @@ import (
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
-	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
 )
 
-// Range is a set of ranges of the rows of a table by the values of its
-// primary key. Columns holds the conditions on the first len(Columns)
-// columns of the key, in the order of the key: a row is in the set when the
-// value of each of these columns meets the conditions of its column. Each
-// column but the last has a condition of equality, so the set holds a range
-// for each combination of the values of those columns that meet their
-// conditions. A Range with no column holds every row.
+// Range is a set of ranges of the rows of a table by the values of one of
+// its keys: Key says which. Columns holds the conditions on the first
+// len(Columns) columns of the key, in the order of the key: a row is in the
+// set when the value of each of these columns meets the conditions of its
+// column. Each column but the last has a condition of equality, so the set
+// holds a range for each combination of the values of those columns that
+// meet their conditions. A Range with no column holds every row.
 type Range struct {
+	Key     Key
 	Columns []Column
 }
 
-// Column holds the conditions on one column of the primary key. A value
-// meets them when it is one of the values of each element of Equal, after
-// each bound of Lower, and before each bound of Upper. No value of a column
-// of a primary key is NULL, so NULL in Equal is the value of no row, and a
-// bound of NULL holds no row.
+// Column holds the conditions on one column of a key. A value meets them
+// when it is one of the values of each element of Equal, after each bound
+// of Lower, and before each bound of Upper. NULL in an element of Equal is
+// the NULL of the column, the value that IS NULL takes, and a bound of NULL
+// holds no row. No value of a column of a primary key is NULL. A row of a
+// multi-valued index meets the conditions of its Array column when one of
+// the elements of its Array meets them: Equal holds elements, and no bound
+// is on that column.
 type Column struct {
 	// Equal holds the values of each condition of equality on the column.
 	Equal        [][]types.Value
 	Lower, Upper []Bound
 }
 
-// Bound is one end of a range on a column of the primary key. Inclusive is
-// true when the value itself is in the range.
+// Bound is one end of a range on a column of a key. Inclusive is true when
+// the value itself is in the range.
 type Bound struct {
 	Value     types.Value
 	Inclusive bool
 }
 
+// keyLayout is the way that the keys that a scan reads hold the values of
+// the columns of the key of the scan: the keys of the rows for the primary
+// key, and the keys of the entries for a unique constraint or an index.
+type keyLayout interface {
+	// width returns the number of the columns of the key.
+	width() int
+	// column returns the type of the column i of the key as the keys hold
+	// its values: the type of the elements for the Array of a multi-valued
+	// index.
+	column(i int) (types.Type, error)
+	// nulls reports whether the keys hold NULL in a column.
+	nulls() bool
+	// span returns the range of the keys whose first len(vs) columns have
+	// the values vs. A NULL of vs is the NULL of its column.
+	span(vs []types.Value) (keyspace.Span, error)
+	// between returns the range of the keys whose first len(vs) columns have
+	// the values vs, and whose next column has a value that is not NULL,
+	// after each bound of lower, and before each bound of upper. Each bound
+	// has a value of the type of the column that the keys hold. The range
+	// can be empty.
+	between(vs []types.Value, lower, upper []Bound) (keyspace.Span, error)
+}
+
+// layout returns the layout of the keys of the key k of t.
+func (t Table) layout(k Key) (keyLayout, error) {
+	if k.Kind == PrimaryKey {
+		return rowKeys{t}, nil
+	}
+	return t.entryKeysOf(k)
+}
+
+// rowKeys is the primary key of a table as the keys of its rows hold it.
+type rowKeys struct{ t Table }
+
+func (k rowKeys) width() int { return len(k.t.Def.PrimaryKey.Columns) }
+
+func (k rowKeys) column(i int) (types.Type, error) {
+	c, err := keyColumn(k.t.Def, i)
+	return c.Type, err
+}
+
+func (rowKeys) nulls() bool { return false }
+
+func (k rowKeys) span(vs []types.Value) (keyspace.Span, error) { return k.t.keySpan(vs) }
+
+func (k rowKeys) between(vs []types.Value, lower, upper []Bound) (keyspace.Span, error) {
+	s, err := k.t.keySpan(vs)
+	if err != nil {
+		return keyspace.Span{}, err
+	}
+	key := func(b Bound) (keyspace.Span, error) {
+		return k.t.keySpan(append(vs[:len(vs):len(vs)], b.Value))
+	}
+	for _, b := range lower {
+		ks, err := key(b)
+		if err != nil {
+			return keyspace.Span{}, err
+		}
+		end := ks.End
+		if b.Inclusive {
+			end = ks.Start
+		}
+		if bytes.Compare(end, s.Start) > 0 {
+			s.Start = end
+		}
+	}
+	for _, b := range upper {
+		ks, err := key(b)
+		if err != nil {
+			return keyspace.Span{}, err
+		}
+		end := ks.Start
+		if b.Inclusive {
+			end = ks.End
+		}
+		if bytes.Compare(end, s.End) < 0 {
+			s.End = end
+		}
+	}
+	return s, nil
+}
+
 // ranges calls fn with the keys of each range of r that can hold a row, in
 // the order of the keys. No two ranges hold one key. When the statement
 // reads the rows of every tenant of t, r is no range of their keys, so
-// ranges gives the keys of every row of t. It stops at the first error of
-// fn, and returns it.
+// ranges gives the keys of every row of t: r then reads by the primary key.
+// It stops at the first error of fn, and returns it.
 //
 // The values of each column of the key that meet the conditions of the
 // column do not depend on the columns before it, so ranges takes them once
@@ -60,14 +145,21 @@ type Bound struct {
 // the range, so that the ranges hold the rows of r and no other row.
 func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) error) error {
 	if t.EveryTenant() {
+		if r.Key.Kind != PrimaryKey {
+			return fmt.Errorf("a read of the rows of every tenant of the table %d reads by the key %+v, and such a read reads by the primary key", t.Def.ID, r.Key)
+		}
 		all, err := keyspace.TableRowSpan(uint64(t.Def.ID), keyspace.AllTenants())
 		if err != nil {
 			return err
 		}
 		return fn(all)
 	}
-	if n := len(t.Def.PrimaryKey.Columns); len(r.Columns) > n {
-		return fmt.Errorf("the ranges of the rows of the table %d have conditions on %d columns, and the primary key has %d columns", t.Def.ID, len(r.Columns), n)
+	lay, err := t.layout(r.Key)
+	if err != nil {
+		return err
+	}
+	if n := lay.width(); len(r.Columns) > n {
+		return fmt.Errorf("the ranges of the rows of the table %d have conditions on %d columns, and the key %+v has %d columns", t.Def.ID, len(r.Columns), r.Key, n)
 	}
 	// lists holds the values of each column with a condition of equality,
 	// and bounds is the column after them with bounds alone, or -1. first
@@ -81,15 +173,15 @@ func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) e
 			bounds = i
 			break
 		}
-		col, err := keyColumn(t.Def, i)
+		typ, err := lay.column(i)
 		if err != nil {
 			return err
 		}
-		within, empty, err := t.bounded(first, col.Type, c.Lower, c.Upper)
+		within, empty, err := bounded(lay, first, typ, c.Lower, c.Upper)
 		if err != nil || empty {
 			return err
 		}
-		values, err := t.meeting(first, col.Type, c.Equal, within, acct)
+		values, err := meeting(lay, first, typ, c.Equal, within, acct)
 		if err != nil || len(values) == 0 {
 			return err
 		}
@@ -99,18 +191,18 @@ func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) e
 	// at holds the position of the value of each column in its list, for
 	// the range that comes next.
 	at := make([]int, len(lists))
-	pk := make([]types.Value, len(lists))
+	vs := make([]types.Value, len(lists))
 	for {
-		for i, vs := range lists {
-			pk[i] = vs[at[i]]
+		for i, list := range lists {
+			vs[i] = list[at[i]]
 		}
-		s, err := t.keySpan(pk)
+		s, err := lay.span(vs)
 		empty := false
 		if err == nil && bounds >= 0 {
 			c := r.Columns[bounds]
-			var col catalog.Column
-			if col, err = keyColumn(t.Def, bounds); err == nil {
-				s, empty, err = t.bounded(pk, col.Type, c.Lower, c.Upper)
+			var typ types.Type
+			if typ, err = lay.column(bounds); err == nil {
+				s, empty, err = bounded(lay, vs, typ, c.Lower, c.Upper)
 			}
 		}
 		if err != nil {
@@ -135,17 +227,18 @@ func (r Range) ranges(t Table, acct *account.Statement, fn func(keyspace.Span) e
 }
 
 // meeting returns the values of the column of the type typ after the values
-// pk of the columns before it that meet the conditions equal and are in
-// the keys within, each once, in the order of the keys. A value is one of
-// the values of each element of equal. It passes each value through acct.
-func (t Table) meeting(pk []types.Value, typ types.Type, equal [][]types.Value, within keyspace.Span, acct *account.Statement) ([]types.Value, error) {
-	// start returns the first key of the rows with the value v after pk,
-	// or false when no row has v.
+// vs of the columns before it in the keys of lay that meet the conditions
+// equal and are in the keys within, each once, in the order of the keys. A
+// value is one of the values of each element of equal. It passes each value
+// through acct.
+func meeting(lay keyLayout, vs []types.Value, typ types.Type, equal [][]types.Value, within keyspace.Span, acct *account.Statement) ([]types.Value, error) {
+	// start returns the first key of the keys with the value v after vs,
+	// or false when no key has v.
 	start := func(v types.Value) ([]byte, bool, error) {
-		if v.IsNull() || !keyHolds(typ, v) {
+		if v.IsNull() && !lay.nulls() || !v.IsNull() && !keyHolds(typ, v) {
 			return nil, false, nil
 		}
-		s, err := t.keySpan(append(pk[:len(pk):len(pk)], v))
+		s, err := lay.span(append(vs[:len(vs):len(vs)], v))
 		if err != nil {
 			return nil, false, err
 		}
@@ -156,9 +249,9 @@ func (t Table) meeting(pk []types.Value, typ types.Type, equal [][]types.Value, 
 	}
 	// others holds the first keys of the values of each other condition.
 	others := make([]map[string]bool, len(equal)-1)
-	for j, vs := range equal[1:] {
+	for j, list := range equal[1:] {
 		others[j] = map[string]bool{}
-		for _, v := range vs {
+		for _, v := range list {
 			k, ok, err := start(v)
 			if err != nil {
 				return nil, err
@@ -193,70 +286,55 @@ func (t Table) meeting(pk []types.Value, typ types.Type, equal [][]types.Value, 
 	return values, nil
 }
 
-// bounded returns the keys of the rows whose first columns of the primary
-// key have the values pk, and whose next column, of the type typ, is after
-// each bound of lower and before each bound of upper. empty is true when
-// no row can be in them: a bound is NULL, or the lower end is not before
+// bounded returns the keys of lay whose first columns have the values vs,
+// and whose next column, of the type typ, is after each bound of lower and
+// before each bound of upper. With no bound, it is the keys of every value
+// of the next column, NULL too; a bound holds no NULL. empty is true when
+// no key can be in them: a bound is NULL, or the lower end is not before
 // the upper end.
-func (t Table) bounded(pk []types.Value, typ types.Type, lower, upper []Bound) (s keyspace.Span, empty bool, err error) {
-	if s, err = t.keySpan(pk); err != nil {
+func bounded(lay keyLayout, vs []types.Value, typ types.Type, lower, upper []Bound) (s keyspace.Span, empty bool, err error) {
+	if len(lower)+len(upper) == 0 {
+		s, err = lay.span(vs)
+		return s, false, err
+	}
+	lo, ok := keyBounds(typ, lower, false)
+	if !ok {
+		return keyspace.Span{}, true, nil
+	}
+	hi, ok := keyBounds(typ, upper, true)
+	if !ok {
+		return keyspace.Span{}, true, nil
+	}
+	if s, err = lay.between(vs, lo, hi); err != nil {
 		return keyspace.Span{}, true, err
 	}
-	key := func(b Bound) (keyspace.Span, error) {
-		return t.keySpan(append(pk[:len(pk):len(pk)], b.Value))
-	}
-	for _, b := range lower {
-		if b.Value.IsNull() {
-			return keyspace.Span{}, true, nil
-		}
-		b, ok, past := keyBound(typ, b, false)
-		switch {
-		case past:
-			return keyspace.Span{}, true, nil
-		case !ok:
-			continue
-		}
-		ks, err := key(b)
-		if err != nil {
-			return keyspace.Span{}, true, err
-		}
-		k := ks.End
-		if b.Inclusive {
-			k = ks.Start
-		}
-		if bytes.Compare(k, s.Start) > 0 {
-			s.Start = k
-		}
-	}
-	for _, b := range upper {
-		if b.Value.IsNull() {
-			return keyspace.Span{}, true, nil
-		}
-		b, ok, past := keyBound(typ, b, true)
-		switch {
-		case past:
-			return keyspace.Span{}, true, nil
-		case !ok:
-			continue
-		}
-		ks, err := key(b)
-		if err != nil {
-			return keyspace.Span{}, true, err
-		}
-		k := ks.Start
-		if b.Inclusive {
-			k = ks.End
-		}
-		if bytes.Compare(k, s.End) < 0 {
-			s.End = k
-		}
-	}
 	return s, bytes.Compare(s.Start, s.End) >= 0, nil
+}
+
+// keyBounds returns the bounds bs on a column of the type t as bounds whose
+// values a key holds, without the bounds that bound nothing. upper is true
+// for upper bounds. ok is false when no value of the column is in the
+// bounds: a bound is NULL, or every value is past it.
+func keyBounds(t types.Type, bs []Bound, upper bool) (out []Bound, ok bool) {
+	for _, b := range bs {
+		if b.Value.IsNull() {
+			return nil, false
+		}
+		b, holds, past := keyBound(t, b, upper)
+		switch {
+		case past:
+			return nil, false
+		case holds:
+			out = append(out, b)
+		}
+	}
+	return out, true
 }
 
 // keyHolds reports whether a key holds the value v of a column of the type
 // t: v is not a DECIMAL that does not fit t.
 func keyHolds(t types.Type, v types.Value) bool {
+	t = t.ValueType()
 	return t.Kind() != types.Decimal || v.AsDecimal().FitsIn(t.Precision(), t.Scale())
 }
 
@@ -301,18 +379,38 @@ var errRecorded = errors.New("the range is recorded")
 
 // Scan reads the rows of t in the ranges of r through tx, and calls fn with
 // each row and its size: the bytes of its key and of its value as the table
-// stores them. The rows are in the order of the primary key, or, when the
-// statement reads the rows of every tenant of t, of the tenant ID and then
-// the primary key. When it reads the rows of every tenant, it reads every
-// row of t, also the rows out of r. The row has no value to write. fn
-// returns false to stop the scan. The scan still adds each range of r to
-// the reads of tx: the reads of a scan are its ranges, whichever rows it
-// passed. Scan stops at the first error of fn, and returns it. It reads no
-// range that holds no row.
+// stores them. When r reads by the primary key, the rows are in the order
+// of the primary key, or, when the statement reads the rows of every tenant
+// of t, of the tenant ID and then the primary key. When it reads the rows of
+// every tenant, it reads every row of t, also the rows out of r. When r
+// reads by a unique constraint or an index, Scan reads the entries in the
+// ranges, and each row of an entry by its primary key, in the order of the
+// entries: a read of a multi-valued index passes each row once. The row has
+// no value to write. fn returns false to stop the scan. The scan still adds
+// each range of r to the reads of tx: the reads of a scan are its ranges,
+// whichever rows it passed, and the key of each row that it read through
+// an entry. Scan stops at the first error of fn, and returns it. It reads
+// no range that holds no row.
 //
 // The scan passes each range after the first through the account acct, as
 // a turn of the loop over its ranges.
 func Scan(tx Txn, acct *account.Statement, t Table, r Range, fn func(row Row, size int) (bool, error)) error {
+	if r.Key.Kind != PrimaryKey {
+		return scanEntries(tx, acct, t, r, fn)
+	}
+	return scanKeys(tx, acct, t, r, func(key, value []byte) (bool, error) {
+		values, err := t.DecodeRow(key, value)
+		if err != nil {
+			return false, err
+		}
+		return fn(Row{Values: values, key: bytes.Clone(key)}, len(key)+len(value))
+	})
+}
+
+// scanKeys reads the keys of the ranges of r in t through tx, and calls fn
+// with each key and its value, as Scan does with each row. fn returns false
+// to stop the scan, which still adds each range of r to the reads of tx.
+func scanKeys(tx Txn, acct *account.Statement, t Table, r Range, fn func(key, value []byte) (bool, error)) error {
 	more, n := true, 0
 	return r.ranges(t, acct, func(s keyspace.Span) error {
 		if n++; n > 1 {
@@ -327,11 +425,8 @@ func Scan(tx Txn, acct *account.Statement, t Table, r Range, fn func(row Row, si
 			return nil
 		}
 		err := tx.Scan(s.Start, s.End, func(key, value []byte) error {
-			values, err := t.DecodeRow(key, value)
-			if err != nil {
-				return err
-			}
-			if more, err = fn(Row{Values: values, key: bytes.Clone(key)}, len(key)+len(value)); err == nil && !more {
+			var err error
+			if more, err = fn(key, value); err == nil && !more {
 				return errRecorded
 			}
 			return err

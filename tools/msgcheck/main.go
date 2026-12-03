@@ -22,6 +22,10 @@
 //   - each function of internal/gen/defs/events that returns a Record:
 //     each argument.
 //
+// It also reports a call of dberr.New whose reason is the reason of another
+// *dberr.Error: the new error drops the metadata and the cause of that
+// error. Error.Within keeps them. No //msgcheck:allow silences this report.
+//
 // It does not check test files.
 //
 // A place where an argument holds a value that the rule allows, such as the

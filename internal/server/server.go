@@ -1,5 +1,5 @@
 // Package server runs the server. It serves gRPC, Connect, /metrics,
-// /healthz, /readyz, and /leaderz on one listener.
+// /healthz, and /readyz on one listener.
 package server
 
 import (
@@ -150,7 +150,7 @@ func stallStartup() {
 }
 
 // newHTTPServer returns the server of gRPC, Connect, /metrics, /healthz,
-// /readyz, and /leaderz. db serves DatabaseService.
+// and /readyz. db serves DatabaseService.
 func newHTTPServer(d Deps, reg *metrics.Registry, st *state, db *databaseService) *http.Server {
 	// The first interceptor is the outermost one.
 	rpc := connect.NewServer(traceInterceptor(d), metricsInterceptor(d, reg), errorsInterceptor(d), phaseInterceptor(st), sizeInterceptor())
@@ -161,7 +161,6 @@ func newHTTPServer(d Deps, reg *metrics.Registry, st *state, db *databaseService
 	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", st.healthz)
 	mux.HandleFunc("GET /readyz", st.readyz)
-	mux.HandleFunc("GET /leaderz", st.leaderz)
 
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)

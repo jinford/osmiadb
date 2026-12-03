@@ -7,7 +7,6 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 )
 
 // namespace returns the ID and the name of the namespace schema, or of the
@@ -21,8 +20,8 @@ func namespace(schema *syntax.Ident, c catalog.Reader) (catalog.ObjectID, string
 		return catalog.PublicID, catalog.PublicName, nil
 	}
 	name := schema.Name
-	if name == sysview.Namespace {
-		return 0, "", dberr.New(reasons.InvalidRequest, "the namespace "+sysview.Namespace+" holds the system views, which are read-only")
+	if name == catalog.SystemName {
+		return 0, "", dberr.New(reasons.InvalidRequest, "the namespace "+catalog.SystemName+" holds the system views, which are read-only")
 	}
 	target, found, err := c.Name(catalog.NoNamespace, name)
 	if err != nil {

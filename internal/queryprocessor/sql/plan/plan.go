@@ -101,6 +101,9 @@ type Update struct {
 	// expression.
 	Targets []int
 	Values  []*bind.Expr
+	// Generated holds the expression of each generated column, which reads
+	// the row after SET.
+	Generated []bind.ColumnExpr
 	bind.Returning
 }
 
@@ -167,7 +170,7 @@ func Build(s bind.Statement) Plan {
 		}
 		return p
 	case *bind.Update:
-		return &Update{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Targets: s.Targets, Values: s.Values, Returning: s.Returning}
+		return &Update{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Targets: s.Targets, Values: s.Values, Generated: s.Generated, Returning: s.Returning}
 	case *bind.Delete:
 		return &Delete{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Returning: s.Returning}
 	case *bind.TruncateTable:
@@ -197,18 +200,23 @@ type Read struct {
 	// Schema is the name of the namespace of the table, and Object the name
 	// of the table.
 	Schema, Object string
-	// KeyType is the kind of the key that the read uses: PRIMARY KEY.
+	// KeyType is the kind of the key that the read uses: PRIMARY KEY,
+	// UNIQUE, INDEX, or REF, the key of a REF column.
 	KeyType string
-	// KeyName is the name of the unique constraint or of the index that the
-	// read uses. It is empty for the primary key.
+	// KeyName is the name of the unique constraint, of the index, or of the
+	// REF column whose key the read uses. It is empty for the primary key.
 	KeyName string
 	// RangeColumns are the columns of the key, from the first, up to the
 	// last column that a condition narrows. It is empty when no condition
 	// narrows the range.
 	RangeColumns []string
 	// Path is the name by which the statement reads the table: its alias,
-	// or its name.
+	// or its name. It is empty for the read of a check of a link.
 	Path string
+	// Check is true for the read of a check of a link, which reads the key
+	// of the row that a link names, or the range of the rows that point to
+	// a row that the statement removes.
+	Check bool
 }
 
 // String returns r in one line.
@@ -223,16 +231,17 @@ func (r Read) String() string {
 }
 
 // Reads returns the reads of the plan p, in the order in which the tables
-// appear in the text of the statement. A read of the key of a row that a
-// statement writes, as INSERT does, is not a read here: the reads of an
-// INSERT ... SELECT are those of its query.
+// appear in the text of the statement, and then the reads of the checks of
+// its links. A read of the key of a row that a statement writes, as INSERT
+// does, is not a read here: the reads of an INSERT ... SELECT are those of
+// its query.
 func Reads(p Plan) []Read {
 	scans := Scans(p)
 	reads := make([]Read, len(scans))
 	for i, s := range scans {
 		reads[i] = s.read()
 	}
-	return reads
+	return append(reads, checkReads(p)...)
 }
 
 // Scans returns the scans of the plan p, in the order in which their tables

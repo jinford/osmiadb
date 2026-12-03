@@ -50,12 +50,12 @@ func prepare(tx statementTx, parsed *syntax.Parsed, params []types.Value) (plan.
 }
 
 // ofParameter returns err, an error of the value of the parameter at the
-// index i, with the number of the parameter in front of its message.
+// index i, with the number of the parameter in front of its message. It
+// keeps the reason and the metadata of err.
 func ofParameter(err error, i int) error {
 	var e *dberr.Error
 	if !errors.As(err, &e) {
 		return err
 	}
-	//msgcheck:allow the message of e follows the rule, and the number of a parameter is a position
-	return dberr.New(e.Reason(), fmt.Sprintf("the parameter %d: %s", i+1, e.Error()))
+	return e.Within(fmt.Sprintf("the parameter %d", i+1))
 }

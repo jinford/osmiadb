@@ -5,13 +5,13 @@ import (
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/format/logentry"
-	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
 // defectNoConflictCheck is the defect of the test-only build that makes the
-// leader check no conflict on the rows that a transaction read, so that a
+// leader check no conflict on the rows that a transaction read, and on the
+// entries of unique constraints and indexes that it read, so that a
 // transaction commits on rows that a later commit changed. The reads of the
 // catalog still conflict.
 const defectNoConflictCheck = "commit_without_conflict_check"
@@ -41,14 +41,17 @@ const defectNoConflictCheck = "commit_without_conflict_check"
 // as logentry.ChangesCatalog tells: the State Machine decides the catalog
 // version of the entry with the same function. When t took an object ID, the
 // request has the mark of the counter of the object IDs, so that the counter
-// holds the highest ID at the commit.
+// holds the highest ID at the commit. The request has the mark of each
+// counter of an AUTO_INCREMENT column that t took a number from or raised,
+// so that the counter holds each number of t at the commit. The key of a
+// counter is no write of the request: no transaction reads it.
 //
 // When t writes the record of an idempotency key, the request has its mark,
 // and the key of the record is a write of the request. When t wrote nothing
 // else, the key of the record is the only read of the request, and t checks
 // no precondition, as a transaction that only reads commits nothing to check.
 func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
-	if t.writes.empty() && t.record != nil {
+	if t.writes.empty() && len(t.counterOrder) == 0 && t.record != nil {
 		req = commitrequest.Request{Snapshot: t.snapshot.LSN(), Reads: []commitrequest.Range{commitrequest.Point(t.record.Key)}, Catalog: t.snapshot.Catalog().Version()}
 		t.addRecord(&req)
 		return req, nil, nil
@@ -65,6 +68,7 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 	if t.gaveIDs {
 		req.Marks = []commitrequest.Mark{{Key: catalog.IDCounterKey(), Prefix: catalog.IDCounterPrefix(), Value: commitrequest.HighestObjectID}}
 	}
+	req.Marks = append(req.Marks, t.counterMarks()...)
 	t.addRecord(&req)
 	req.ChangesCatalog = slices.ContainsFunc(req.Mutations, logentry.ChangesCatalog) ||
 		slices.ContainsFunc(req.Marks, func(m commitrequest.Mark) bool { return logentry.ChangesCatalog(logentry.TablePut{Key: m.Key}) })
@@ -86,6 +90,12 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 // whether the request changes the catalog stay: the key of a row is no key
 // of the catalog, and the ranges hold no key of the catalog.
 //
+// When t wrote a key of the catalog, BuildAgain checks the limit of the size
+// of the catalog again on the catalog of s with the definitions of t, as a
+// transaction that committed after the snapshot can have made the catalog
+// larger. When the definitions of t make that catalog larger and over the
+// limit, BuildAgain fails with SIZE_LIMIT_EXCEEDED.
+//
 // When a row or a delete does not build, or the writes grow over their
 // limit, BuildAgain fails, and t must not commit.
 func (t *Tx) BuildAgain(req commitrequest.Request, s State, v *catalog.Version) (commitrequest.Request, error) {
@@ -94,6 +104,15 @@ func (t *Tx) BuildAgain(req commitrequest.Request, s State, v *catalog.Version) 
 	if t.wroteCatalog {
 		view = writesOver{t: t, state: s}
 		c = catalog.Get(view.Get)
+	}
+	if t.wroteCatalog {
+		before, after, err := t.catalogBytes(s, v)
+		if err != nil {
+			return commitrequest.Request{}, err
+		}
+		if err := catalog.CheckGrowth(before, after); err != nil {
+			return commitrequest.Request{}, err
+		}
 	}
 	if err := t.writes.buildAgain(c); err != nil {
 		return commitrequest.Request{}, err
@@ -133,7 +152,7 @@ func (t *Tx) conflictReads(checks []Read) []commitrequest.Range {
 	noRows := testport.Enabled && testport.Defect(defectNoConflictCheck)
 	for _, reads := range [][]Read{t.reads.reads, checks} {
 		for _, r := range reads {
-			if noRows && r.Kind == keys.TableRow {
+			if noRows && tableData(r.Kind) {
 				continue
 			}
 			ranges = append(ranges, commitrequest.Range{Lower: r.Lower, Upper: r.Upper})

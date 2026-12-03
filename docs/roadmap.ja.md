@@ -220,7 +220,7 @@ Milestone は、完了の条件がすべて通ったときに、完了とする�
 * 約束していない挙動は、照合しない。例は、仕様が決めない順序と、`message` の文面である。
   * 理由：照合すると、テストが、その挙動を約束に変える。実装は、仕様を守ったままでも、その挙動を変えられなくなる。
 * 操作は、公開している入り口で行う。gRPC、HTTP/JSON、CLI である。
-* 観測は、その応答と、`/metrics`、`/healthz`、`/readyz`、`/leaderz`、`stdout` のログ、終了コードで行う。
+* 観測は、その応答と、`/metrics`、`/healthz`、`/readyz`、`stdout` のログ、終了コードで行う。
 * 成功の経路と同じように、失敗の経路を確かめる。エラーは、`reason`、gRPC コード、`metadata` で確かめる。`message` の文面では、確かめない。
 * 上限と範囲は、境目の値で確かめる。上限ちょうどの値は通り、それを超えた値は、定めたエラーになる。
 * 環境の障害についての規則は、障害を注入して確かめる。注入の仕組みは、検証ハーネスと同じものを使う。
@@ -742,7 +742,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * ノード共有 CommitLog（複数シャードの WAL 追記を 1 回のグループコミット `fsync` に束ねる層）。
 * シャード単位のトランザクション境界：テナント付き Tx / `Query` からの共有テーブル参照・書き込みの禁止、`CROSS TENANT` 書き込みの禁止（[テナントなしのデータ](design/tenants.ja.md#テナントなしのデータ)、[読み書きできる範囲](design/tenants.ja.md#読み書きできる範囲)、[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)）。
 * DDL とデータ DML のトランザクション分離、`catalog_version` と `min_catalog_version` の伝播（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。
-* `GetShardMap` RPC、`SHARD_MOVED`、`x-osmia-*` ヘッダ、`system.shards`、シャードと CommitLog の監視指標を定義ファイル（`proto/`、`defs/`）へ追加する（[マルチシャード対応の拡張](design/api.ja.md#マルチシャード対応の拡張)、[マルチシャード・列指向向けの追加ビュー](design/system-views.ja.md#マルチシャード列指向向けの追加ビュー)、[マルチシャード・列指向ストレージ向けの追加指標](design/operations.ja.md#マルチシャード列指向ストレージ向けの追加指標)）。
+* `x-osmia-catalog-version` / `x-osmia-min-catalog-version` ヘッダ、シャードと CommitLog の監視指標を定義ファイル（`defs/`）と実装へ追加する（[マルチシャード対応の拡張](design/api.ja.md#マルチシャード対応の拡張)、[マルチシャード・列指向ストレージ向けの追加指標](design/operations.ja.md#マルチシャード列指向ストレージ向けの追加指標)）。
 * `CROSS TENANT` の読み取り専用 `Query` におけるシャード横断 scatter-gather 実行。
 
 **後に回すもの**
@@ -769,7 +769,8 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * 構造化 `AppendBatch`（`ExecuteTxRequest.appends`、`AppendResult`、`appendIndex` / `rowIndex` メタデータ）（[Append-Only 一括追記の拡張](design/api.ja.md#append-only-一括追記の拡張)）。
 * 列バッチによるフィルタ・`GROUP BY` 集計実行器、`TIME INDEX` 逆順走査の早期打ち切り（`ORDER BY <time_index> DESC LIMIT N`）、および時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`）（[時系列集計向けの時刻関数](design/expressions.ja.md#時系列集計向けの時刻関数)、[時系列・分布集計向けの追加集計関数](design/expressions.ja.md#時系列分布集計向けの追加集計関数)）。
 * Append-Only テーブルの `EXPLAIN`（`filter_indexes` 含む）、OCC 競合規則（`INSERT` / `AppendBatch` 非競合・トランザクション内 `SELECT` 時間範囲競合）、1 行 1 MiB ほかの上限（[`EXPLAIN`](design/sql.ja.md#explain)、[競合の条件](design/transactions.ja.md#競合の条件)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
-* 追加 RPC フィールド・メタデータ・関数・文・`system.columnar_parts`・`system.tables` 追加列・`osmia_columnar_*` 監視指標を定義ファイル（`proto/`、`defs/`）へ移す。
+* `system.columnar_parts` と、`system.tables` の Append-Only テーブルの列（[`system.columnar_parts`](design/system-views.ja.md#systemcolumnar_parts)、[`system.tables`](design/system-views.ja.md#systemtables)）。
+* 追加 RPC フィールド・メタデータ・関数・文・`osmia_columnar_*` 監視指標を定義ファイル（`proto/`、`defs/`）へ移す。
 
 **後に回すもの**
 
@@ -1097,11 +1098,11 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 * Meta Raft と各 Data Shard の Multi-Raft Journal、およびノード共有 CommitLog 上での複数 Raft グループ同時運用（[責務と、その境界](design/architecture.ja.md#責務とその境界)、[バックアップ・復旧・チェックポイント統一](design/architecture.ja.md#バックアップ復旧チェックポイント統一)）。
 * 耐えられる障害（[耐えられる障害](design/high-availability.ja.md#耐えられる障害)）。
 * 起動と、ノードの間の通信（[起動と通信](design/high-availability.ja.md#起動と通信)）。
-* クライアントからの接続、1 ホップシャードルーティング、透過プロキシ、リーダーの交代（[クライアントからの接続](design/high-availability.ja.md#クライアントからの接続)、[リーダーが替わるとき](design/high-availability.ja.md#リーダーが替わるとき)）。
+* クライアントからの接続、API / Router 層による透過プロキシ、リーダーの交代（[クライアントからの接続](design/high-availability.ja.md#クライアントからの接続)、[リーダーが替わるとき](design/high-availability.ja.md#リーダーが替わるとき)）。
 * 読み取りの一貫性、フォロワー／Read-only Learner による `ReadIndex` 読み取り、複数シャード横断 `Consume`（[読み取りの一貫性](design/high-availability.ja.md#読み取りの一貫性)）。
 * シャードリーダーが行うバックアップ送信と、シャードごとの状態の照合（[バックアップとアップグレード](design/high-availability.ja.md#バックアップとアップグレード)、[状態の照合](design/high-availability.ja.md#状態の照合)）。
-* 公式 SDK の `GetShardMap`・シャード追従・`min_catalog_version` 伝播（[接続・認証・機能レベル](design/sdk.ja.md#接続認証機能レベル)）。
-* クラスタとシャードの状態（[`system.cluster`](design/system-views.ja.md#systemcluster)、[`system.shards`](design/system-views.ja.md#マルチシャード列指向向けの追加ビュー)）。
+* 公式 SDK の `min_catalog_version` 伝播（[接続・認証・機能レベル](design/sdk.ja.md#接続認証機能レベル)）。
+* クラスタとシャードの状態（[`system.cluster`](design/system-views.ja.md#systemcluster)、[`system.shards`](design/system-views.ja.md#systemshards)）。
 
 **完了の条件**
 
@@ -1130,7 +1131,7 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 * 負荷を流したまま、1 台ずつアップグレードする。公式 SDK を使うトランザクションと `Query` は、すべて成功する。
 * 高可用性構成のシャード別バックアップから復元した DB が、単一ノード構成で起動する。
 * 破損で止まったノードを外し、新しいノードを足す。コミットしたデータを失わない。
-* 場面：シャード移動・分割の途中でのリーダー停止。古い `epoch` 宛て書き込みの `SHARD_MOVED` 拒否と SDK 自動追従。追いつく前のノードの停止。過半数を割る削除とノード上限超過の拒否。過半数を失った後の単一ノード構成への切り戻し。
+* 場面：シャード移動・分割の途中でのリーダー停止。古い `epoch` 宛て内部転送の拒否と入口ノードによる自動再転送。追いつく前のノードの停止。過半数を割る削除とノード上限超過の拒否。過半数を失った後の単一ノード構成への切り戻し。
 
 ## 段階 9：全体の検証
 

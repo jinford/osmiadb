@@ -38,9 +38,17 @@ type Registry struct {
 	// until the server sets it, and its gauge is 0 then.
 	pending     atomic.Pointer[func() int64]
 	snapshotAge atomic.Pointer[func() time.Duration]
-	// catalogVersions gives the value of osmia_catalog_versions. It is nil
-	// until the server sets it, and the gauge is 0 then.
-	catalogVersions atomic.Pointer[func() int]
+	// catalog gives the values of osmia_catalog_versions and
+	// osmia_catalog_bytes. It is nil until the server sets it, and the
+	// gauges are 0 then.
+	catalog atomic.Pointer[catalogObserver]
+}
+
+// catalogObserver gives the values of the gauges of the catalog: versions
+// of osmia_catalog_versions, and bytes of osmia_catalog_bytes.
+type catalogObserver struct {
+	versions func() int
+	bytes    func() (int64, error)
 }
 
 // NewRegistry returns a Registry with the metrics that the server records.
@@ -83,13 +91,23 @@ func NewRegistry(logWriteFailures func() uint64, memoryLimit int64) (*Registry, 
 		return nil, fmt.Errorf("register osmia_snapshot_oldest_age_seconds: %w", err)
 	}
 	err = r.reg.RegisterOsmiaCatalogVersionsFunc(func() (float64, error) {
-		if f := r.catalogVersions.Load(); f != nil {
-			return float64((*f)()), nil
+		if c := r.catalog.Load(); c != nil {
+			return float64(c.versions()), nil
 		}
 		return 0, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("register osmia_catalog_versions: %w", err)
+	}
+	err = r.reg.RegisterOsmiaCatalogBytesFunc(func() (float64, error) {
+		if c := r.catalog.Load(); c != nil {
+			n, err := c.bytes()
+			return float64(n), err
+		}
+		return 0, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("register osmia_catalog_bytes: %w", err)
 	}
 	if r.rpcRequests, err = r.reg.RegisterOsmiaRpcRequestsTotal(); err != nil {
 		return nil, fmt.Errorf("register osmia_rpc_requests_total: %w", err)
@@ -187,5 +205,8 @@ func (r *Registry) ObserveSnapshots(age func() time.Duration) { r.snapshotAge.St
 
 // ObserveCatalog makes osmia_catalog_versions return the value of versions:
 // the number of the catalog versions whose decoded catalog the leader
-// keeps.
-func (r *Registry) ObserveCatalog(versions func() int) { r.catalogVersions.Store(&versions) }
+// keeps, and osmia_catalog_bytes the value of bytes: the size of the newest
+// catalog version.
+func (r *Registry) ObserveCatalog(versions func() int, bytes func() (int64, error)) {
+	r.catalog.Store(&catalogObserver{versions: versions, bytes: bytes})
+}

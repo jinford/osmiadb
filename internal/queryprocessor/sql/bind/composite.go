@@ -116,7 +116,10 @@ func (b *binder) entry(t types.Type, s syntax.Step, sc *scope) (foldStep, types.
 
 // fieldRule is the rule of the postfix operator .name: the field of a
 // Struct.
-func fieldRule(_ *binder, t types.Type, s syntax.Step, _ *scope) (foldStep, types.Type, error) {
+func fieldRule(b *binder, t types.Type, s syntax.Step, _ *scope) (foldStep, types.Type, error) {
+	if _, ok := refOf(t); ok {
+		return b.keyField(t, s.Name)
+	}
 	read, typ, err := field(t, s.Name)
 	if err != nil {
 		return foldStep{}, types.Type{}, err
@@ -176,9 +179,11 @@ func (scalars) Length(functions.Signature) scalarKernel {
 // comparison: the argument of the lower rank first.
 
 // Has is the kernel of has(arr, x): whether the Array arr has the value x.
+// The call has the form FormHas, which narrows the read of a multi-valued
+// index.
 func (scalars) Has(functions.Signature) scalarKernel {
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
+		return c.formed(FormHas, func(vs argValues, env *Env) (types.Value, error) {
 			a, y := vs[0], vs[1]
 			if err := env.step(a.Len() + y.Len()); err != nil {
 				return types.Value{}, err
@@ -197,10 +202,14 @@ func (scalars) HasAny(functions.Signature) scalarKernel { return hasSomeOf(false
 func (scalars) HasAll(functions.Signature) scalarKernel { return hasSomeOf(true) }
 
 // hasSomeOf returns the kernel of has_all when all is true, and of has_any
-// otherwise.
+// otherwise. The call has the form FormHasAll or FormHasAny.
 func hasSomeOf(all bool) scalarKernel {
+	form := FormHasAny
+	if all {
+		form = FormHasAll
+	}
 	return func(c *call) (*Expr, error) {
-		return c.expr(func(vs argValues, env *Env) (types.Value, error) {
+		return c.formed(form, func(vs argValues, env *Env) (types.Value, error) {
 			a, ys := vs[0], vs[1]
 			if err := env.step(a.Len() + ys.Len()); err != nil {
 				return types.Value{}, err

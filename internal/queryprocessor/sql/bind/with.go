@@ -120,7 +120,7 @@ func (b *binder) withQuery(name *syntax.TableName, sc *scope) (src Source, ok bo
 			s.level.outer.Outer = true
 		}
 	}
-	r := &relation{name: def.name.Name, columns: append([]Column(nil), def.columns...)}
+	r := &relation{name: def.name.Name, columns: append([]Column(nil), def.columns...), keys: queryKeys(def.sq.Query)}
 	if name.Alias != nil {
 		r.name = name.Alias.Name
 	}

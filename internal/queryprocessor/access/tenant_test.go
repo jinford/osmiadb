@@ -180,13 +180,17 @@ func (m *memTxn) Scan(lower, upper []byte, fn func(key, value []byte) error) err
 	return nil
 }
 
-func (m *memTxn) Put(key, value []byte)                { m.keys[string(key)] = value }
-func (m *memTxn) Delete(key []byte)                    { delete(m.keys, string(key)) }
-func (m *memTxn) PutRow(key, value []byte, _ txn.Rows) { m.Put(key, value) }
-func (m *memTxn) DeleteRow(key []byte, _ txn.Rows)     { m.Delete(key) }
-func (m *memTxn) DeleteRange(_, _ []byte)              {}
-func (m *memTxn) Wrote([]byte) bool                    { return false }
-func (m *memTxn) Require(_ txn.Precondition)           {}
+func (m *memTxn) Put(key, value []byte)                         { m.keys[string(key)] = value }
+func (m *memTxn) Delete(key []byte)                             { delete(m.keys, string(key)) }
+func (m *memTxn) PutRow(key, value []byte, _ txn.Rows)          { m.Put(key, value) }
+func (m *memTxn) DeleteRow(key []byte, _ txn.Rows)              { m.Delete(key) }
+func (m *memTxn) DeleteRange(_, _ []byte)                       {}
+func (m *memTxn) Wrote([]byte) bool                             { return false }
+func (m *memTxn) CatalogBytes() (int64, error)                  { return catalog.Scan(m.Scan).Bytes() }
+func (m *memTxn) Lookup(key []byte) ([]byte, bool, error)       { return m.Get(key) }
+func (m *memTxn) Require(_ txn.Precondition)                    {}
+func (m *memTxn) Truncated(catalog.ObjectID, tenant.ID)         {}
+func (m *memTxn) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }
 func (m *memTxn) put(t *testing.T, tbl Table, row []types.Value) {
 	t.Helper()
 	key, value, err := tbl.EncodeRow(row)
@@ -224,7 +228,7 @@ func TestAScanReadsTheRowsOfTheTenantOfTheTransaction(t *testing.T) {
 		}
 		return got
 	}
-	one := Range{[]Column{{Equal: [][]types.Value{{types.Int64Value(1)}}}}}
+	one := Range{Columns: []Column{{Equal: [][]types.Value{{types.Int64Value(1)}}}}}
 	a := tenantID(t, "a")
 	for _, c := range []struct {
 		name string

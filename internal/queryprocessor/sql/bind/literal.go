@@ -184,14 +184,14 @@ func textLiteral(at int, text string, kind types.Kind, want expect) (*Expr, erro
 }
 
 // literalError returns err, the failure of the value of the literal at the
-// offset at, with the offset in its message.
+// offset at, with the offset in its message. It keeps the reason and the
+// metadata of err.
 func literalError(err error, at int) error {
 	var e *dberr.Error
 	if !errors.As(err, &e) {
 		return fmt.Errorf("the literal at the offset %d: %w", at, err)
 	}
-	//msgcheck:allow the offset is a number, and the message of e follows the rule
-	return dberr.New(e.Reason(), fmt.Sprintf("the literal at the offset %d: %s", at, e.Error()))
+	return e.Within(fmt.Sprintf("the literal at the offset %d", at))
 }
 
 // numberLiteral returns the expression of the numeric literal l, where its
@@ -522,14 +522,15 @@ func checked(v types.Value, typ types.Type, check bool, what string, at int) (ty
 }
 
 // inLiteral returns err, an error of the value of the literal what at the
-// offset at, with the literal in front of its message.
+// offset at, with the literal in front of its message. It keeps the reason
+// and the metadata of err.
 func inLiteral(err error, what string, at int) error {
 	var e *dberr.Error
 	if !errors.As(err, &e) {
 		return fmt.Errorf("the %s at the offset %d: %w", what, at, err)
 	}
-	//msgcheck:allow what is a constant of the callers, the offset is a number, and the message of e follows the rule
-	return dberr.New(e.Reason(), fmt.Sprintf("the %s at the offset %d: %s", what, at, e.Error()))
+	//msgcheck:allow what is a constant of the callers, and the offset is a number
+	return e.Within(fmt.Sprintf("the %s at the offset %d", what, at))
 }
 
 // unifyAll returns the type of the values of the expressions xs together,
@@ -641,7 +642,9 @@ func unifyNonNull(a, b types.Type) (types.Type, bool) {
 // fails with TYPE_MISMATCH. The result allows NULL when the type does, or
 // the expression does and the type can.
 func (b *binder) compileCast(e *syntax.Cast, sc *scope) (*Expr, error) {
-	to, err := bindType(e.Type)
+	to, err := bindType(e.Type, func(st *syntax.Type) (types.Type, error) {
+		return types.Type{}, mismatch(st.At, "CAST has no conversion to a REF type; a statement writes the key of a row where a REF takes it")
+	})
 	if err != nil {
 		return nil, err
 	}

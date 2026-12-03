@@ -88,10 +88,31 @@ const (
 	// Unix epoch, as 8 bytes in big-endian order. The leader time of an
 	// entry is the commit time of its transactions.
 	LeaderTime
+	// Counter is the value of the counter whose key is the key of the mark,
+	// as an unsigned varint: at least the highest number that the
+	// Adjudicator gave from the counter, or that it raised the counter to.
+	// Each entry after the entry of the mark holds the same value or a
+	// higher one, unless an entry between them deleted the key. When an
+	// entry before the entry of the mark deleted the key after the number
+	// was given, the mark writes nothing.
+	Counter
 )
 
 // LeaderTimeBytes is the size of a number of a mark of LeaderTime.
 const LeaderTimeBytes = 8
+
+// ReadCounter reads a counter in a state at the LSN from or after it: the
+// value of the counter, which is 0 when the state has no counter, and the
+// LSN of the state that it read.
+type ReadCounter func(from logentry.LSN) (value uint64, at logentry.LSN, err error)
+
+// Save is a number that the counter of a mark must hold in a committed entry
+// before the caller shows the number: the mark of the counter, of the value
+// Counter, and the number.
+type Save struct {
+	Mark   Mark
+	Number uint64
+}
 
 // Kind is the kind of an answer to a commit request.
 type Kind uint8

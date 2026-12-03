@@ -264,6 +264,9 @@ func join(a, b Type) (Type, bool) {
 // a reason, a defect, when a part of v has another kind than t, a Struct
 // has another number of fields, or a STRING is not valid UTF-8.
 func (t Type) Check(v Value) error {
+	if t.kind == Ref {
+		return t.ValueType().Check(v)
+	}
 	if v.IsNull() {
 		if t.nullable {
 			return nil
@@ -317,12 +320,13 @@ func (t Type) Check(v Value) error {
 }
 
 // within returns err, an error of a part of a value, with place, which
-// names the part, in front of its message.
+// names the part, in front of its message. It keeps the reason and the
+// metadata of err.
 func within(err error, place string) error {
 	var e *dberr.Error
 	if errors.As(err, &e) {
-		//msgcheck:allow place names a part of a value by its position or by the name of a field, and the message of e follows the rule
-		return dberr.New(e.Reason(), place+": "+e.Error())
+		//msgcheck:allow place names a part of a value by its position or by the name of a field
+		return e.Within(place)
 	}
 	return fmt.Errorf("%s: %w", place, err)
 }

@@ -12,10 +12,12 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/keys"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // CheckState checks TX-5 on the committed state m: the rules of the primary
-// key and of NULL. The harness reads m from the data directory of a server.
+// key, of NULL, and of the links. The harness reads m from the data
+// directory of a server.
 //
 //   - Each descriptor of a table decodes, and each name of a table in the
 //     namespace public names the descriptor of a table.
@@ -24,12 +26,79 @@ import (
 //     each other column of the table.
 //   - A column that does not allow NULL holds no NULL. A Struct with NULL in
 //     a field that does not allow NULL does not decode.
+//   - Each value of a link, a REF column, that is not NULL names a row of
+//     the target of the link, in the tenant of its own row.
 //
 // The decode of a key takes only the bytes that the encoding of its values
 // writes, and a key holds no NULL. So no two keys of rows hold one primary
 // key, and no primary key holds NULL.
 func CheckState(m Model) []Violation {
 	_, vs := decodeState(m)
+	return append(vs, linkViolations(m)...)
+}
+
+// linkViolations returns the violations of TX-5 of the links of the state
+// m: a value of a link that names no row of its target. A row or a
+// definition that does not decode is a violation that decodeState reports.
+func linkViolations(m Model) []Violation {
+	tables := map[catalog.ObjectID]*catalog.Table{}
+	for key, value := range m.Tables {
+		if !bytes.HasPrefix([]byte(key), keys.Descriptor.Tag()) {
+			continue
+		}
+		id, err := catalog.DecodeDescriptorKey([]byte(key))
+		if err != nil {
+			continue
+		}
+		if d, err := catalog.DecodeDescriptor(id, []byte(value)); err == nil {
+			if t, ok := d.(*catalog.Table); ok {
+				tables[id] = t
+			}
+		}
+	}
+	var vs []Violation
+	for _, key := range slices.Sorted(maps.Keys(m.Tables)) {
+		if !bytes.HasPrefix([]byte(key), keys.TableRow.Tag()) {
+			continue
+		}
+		id, err := rowTable([]byte(key))
+		t := tables[id]
+		if err != nil || t == nil || !slices.ContainsFunc(t.Columns, catalog.Column.IsLink) {
+			continue
+		}
+		row, err := access.Table{Def: nullable(t)}.DecodeRow([]byte(key), []byte(m.Tables[key]))
+		if err != nil {
+			continue
+		}
+		ten := tenant.ID{}
+		if pos, ok := t.ColumnIndex(t.TenantColumn); ok && t.HasTenant() {
+			if ten, err = tenant.Of(row[pos], "the tenant column"); err != nil {
+				continue
+			}
+		}
+		for i, c := range t.Columns {
+			if !c.IsLink() || row[i].IsNull() {
+				continue
+			}
+			target := tables[catalog.ObjectID(c.Type.Target().ID)]
+			if target == nil {
+				vs = append(vs, stateViolation("the column %s of the row %x of the table %d names a row of the table %d, which has no descriptor", c.Name, key, t.ID, c.Type.Target().ID))
+				continue
+			}
+			of := ten
+			if !target.HasTenant() {
+				of = tenant.ID{}
+			}
+			named, err := access.Table{Def: target, Tenant: of}.RowKey([]types.Value{row[i]})
+			if err != nil {
+				vs = append(vs, stateViolation("the column %s of the row %x of the table %d holds no key of the table %d: %v", c.Name, key, t.ID, target.ID, err))
+				continue
+			}
+			if _, found := m.Tables[string(named)]; !found {
+				vs = append(vs, stateViolation("the column %s of the row %x of the table %d names the row %x of the table %d, which does not exist", c.Name, key, t.ID, named, target.ID))
+			}
+		}
+	}
 	return vs
 }
 

@@ -176,7 +176,7 @@ func TestTheDeletesOfATenantHoldTheEntriesOfItsRows(t *testing.T) {
 		}
 		counters[tn] = key
 	}
-	if err := TruncateTenant(m, tbl.Def, tenantID(t, "t1")); err != nil {
+	if err := TruncateTenant(m, tbl, tenantID(t, "t1")); err != nil {
 		t.Fatal(err)
 	}
 	purge, err := PurgeTenant(tenantID(t, "t1")).Build([]*catalog.Table{tbl.Def})

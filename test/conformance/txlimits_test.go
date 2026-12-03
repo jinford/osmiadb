@@ -40,8 +40,9 @@ const (
 // wideNullColumns is the number of the Nullable columns of the table wide.
 // A row with NULL in each of them has a value of some KiB, while the INSERT
 // names only its primary key. So a batch of a few hundred KiB writes the
-// limit of the writes.
-const wideNullColumns = 1000
+// limit of the writes. With the primary key, the table has the 1,000 columns
+// that a table can have at most.
+const wideNullColumns = 999
 
 // createWide returns the statement that creates the table wide: a STRING
 // primary key, and wideNullColumns Nullable INT64 columns.

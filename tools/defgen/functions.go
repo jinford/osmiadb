@@ -33,7 +33,7 @@ const (
 // functions declares for itself, other than the constants of its enums. No
 // function can give one of them.
 var functionIdents = []string{
-	"Kind", "EmptyResult", "Function", "Form", "Param", "Signature", "Lookup", "All",
+	"Kind", "Dependence", "EmptyResult", "Function", "Form", "Param", "Signature", "Lookup", "All",
 	"Scalar", "Aggregate", "Table", "Kernels", "ScalarKernels", "AggregateKernels", "TableKernels",
 }
 
@@ -44,12 +44,13 @@ var functionNameRE = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
 // functionList is the list of the functions that defgen has read and
 // checked.
 type functionList struct {
-	path      string
-	types     *sqlTypeList
-	kinds     []*enumText
-	groups    []*enumText
-	empties   []*enumText
-	functions []*functionDef
+	path        string
+	types       *sqlTypeList
+	kinds       []*enumText
+	groups      []*enumText
+	dependences []*enumText
+	empties     []*enumText
+	functions   []*functionDef
 }
 
 // functionDef is one function.
@@ -57,7 +58,7 @@ type functionDef struct {
 	name, ident string
 	kind        *enumText
 	group       *enumText // nil for a function that is not scalar
-	volatile    bool
+	dependence  *enumText
 	forms       []*formDef
 }
 
@@ -88,7 +89,7 @@ type signatureDef struct {
 type functionSchema struct {
 	functions                                []protoreflect.FieldDescriptor // of FunctionList
 	function, form, param, signature         []protoreflect.FieldDescriptor
-	kind, group, empty                       protoreflect.EnumDescriptor
+	kind, group, dependence, empty           protoreflect.EnumDescriptor
 	signatureArgs, signatureResult, formList protoreflect.FieldDescriptor
 }
 
@@ -113,6 +114,9 @@ func readFunctions(root fs.FS, p string, files *protoregistry.Files) (source, er
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if l.groups, err = readEnumTexts(s.group); err != nil {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if l.dependences, err = readEnumTexts(s.dependence); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if l.empties, err = readEnumTexts(s.empty); err != nil {
@@ -167,12 +171,12 @@ func functionShape(md protoreflect.MessageDescriptor, patterns *patternSchema) (
 		fieldSpec{"string name", "name", protoreflect.StringKind, false},
 		fieldSpec{"FunctionKind kind", "kind", protoreflect.EnumKind, false},
 		fieldSpec{"FunctionGroup group", "group", protoreflect.EnumKind, false},
-		fieldSpec{"bool volatile", "volatile", protoreflect.BoolKind, false},
+		fieldSpec{"Dependence dependence", "dependence", protoreflect.EnumKind, false},
 		fieldSpec{"repeated Form forms", "forms", protoreflect.MessageKind, true},
 	); err != nil {
 		return s, err
 	}
-	s.kind, s.group, s.formList = s.function[1].Enum(), s.function[2].Enum(), s.function[4]
+	s.kind, s.group, s.dependence, s.formList = s.function[1].Enum(), s.function[2].Enum(), s.function[3].Enum(), s.function[4]
 	if s.form, err = checkFields(s.formList.Message(),
 		fieldSpec{"repeated Param params", "params", protoreflect.MessageKind, true},
 		fieldSpec{"bool star", "star", protoreflect.BoolKind, false},
@@ -207,10 +211,10 @@ func functionShape(md protoreflect.MessageDescriptor, patterns *patternSchema) (
 // readFunction reads and checks one function.
 func (l *functionList) readFunction(m protoreflect.Message, s functionSchema) (*functionDef, error) {
 	f := &functionDef{
-		name:     m.Get(s.function[0]).String(),
-		kind:     byNumber(l.kinds, m.Get(s.function[1]).Enum()),
-		group:    byNumber(l.groups, m.Get(s.function[2]).Enum()),
-		volatile: m.Get(s.function[3]).Bool(),
+		name:       m.Get(s.function[0]).String(),
+		kind:       byNumber(l.kinds, m.Get(s.function[1]).Enum()),
+		group:      byNumber(l.groups, m.Get(s.function[2]).Enum()),
+		dependence: byNumber(l.dependences, m.Get(s.function[3]).Enum()),
 	}
 	if !functionNameRE.MatchString(f.name) {
 		return nil, fmt.Errorf("the name %q must be lower case letters and digits, with one \"_\" between the words", f.name)
@@ -219,6 +223,8 @@ func (l *functionList) readFunction(m protoreflect.Message, s functionSchema) (*
 	switch {
 	case f.kind == nil:
 		return nil, fmt.Errorf("%s has no kind; set the field kind", f.name)
+	case f.dependence == nil:
+		return nil, fmt.Errorf("%s has no dependence; set the field dependence, what the value of a call depends on", f.name)
 	case f.kind.short == kindScalar && f.group == nil:
 		return nil, fmt.Errorf("%s is a scalar function, so it must have a group, the table that shows it", f.name)
 	case f.kind.short != kindScalar && f.group != nil:
@@ -413,7 +419,7 @@ func (l *functionList) checkIdents() error {
 	for _, id := range functionIdents {
 		idents[id] = "the Go code of the list"
 	}
-	for _, values := range [][]*enumText{l.kinds, l.empties} {
+	for _, values := range [][]*enumText{l.kinds, l.dependences, l.empties} {
 		for _, v := range values {
 			idents[v.ident] = "the value " + v.name
 		}
@@ -585,6 +591,7 @@ import (
 
 `)
 	writeGoEnum(&b, "Kind", "Kind is what a function gives.", l.kinds)
+	writeGoEnum(&b, "Dependence", "Dependence is what the value of a call of a function depends on.", l.dependences)
 	writeGoEnum(&b, "EmptyResult", "EmptyResult is the result of an aggregate function over no rows.", l.empties)
 	p(`// Function is one function of SQL. Code outside this package can make only
 // the zero value, which is not a function of the list.
@@ -598,9 +605,8 @@ func (f Function) Name() string { return functionTable[f.i].name }
 // Kind returns what the function gives.
 func (f Function) Kind() Kind { return functionTable[f.i].kind }
 
-// Volatile reports whether a call can return another value each time that it
-// is evaluated with the same arguments.
-func (f Function) Volatile() bool { return functionTable[f.i].volatile }
+// Dependence returns what the value of a call depends on.
+func (f Function) Dependence() Dependence { return functionTable[f.i].dependence }
 
 // Forms returns the ways to call the function.
 func (f Function) Forms() []Form { return slices.Clone(functionTable[f.i].forms) }
@@ -732,10 +738,10 @@ type Kernels[K any] struct {
 func (ks Kernels[K]) Of(s Signature) K { return ks.k[s.i] }
 
 type functionEntry struct {
-	name     string
-	kind     Kind
-	volatile bool
-	forms    []Form
+	name       string
+	kind       Kind
+	dependence Dependence
+	forms      []Form
 }
 
 type formEntry struct {
@@ -792,7 +798,7 @@ type signatureEntry struct {
 			}
 			formRows.WriteString("},\n")
 		}
-		fmt.Fprintf(&functionRows, "\t{name: %s, kind: %s, volatile: %t, forms: []Form{%s}},\n", strconv.Quote(f.name), f.kind.ident, f.volatile, strings.Join(forms, ", "))
+		fmt.Fprintf(&functionRows, "\t{name: %s, kind: %s, dependence: %s, forms: []Form{%s}},\n", strconv.Quote(f.name), f.kind.ident, f.dependence.ident, strings.Join(forms, ", "))
 	}
 	p("// functionTable holds the functions. Its first entry is the zero value of\n// Function.\nvar functionTable = [...]functionEntry{\n\t{},\n%s}\n\n", functionRows.String())
 	p("// formTable holds the forms. Its first entry is the zero value of Form.\nvar formTable = [...]formEntry{\n\t{},\n%s}\n\n", formRows.String())

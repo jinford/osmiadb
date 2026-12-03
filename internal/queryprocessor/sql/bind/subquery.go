@@ -55,6 +55,9 @@ func (n *Nested) nest(qs []*Subquery) { n.Subqueries = qs }
 // and of the levels that enclose it by their names, after the columns of
 // its own FROM.
 func (b *binder) subquery(q *syntax.Query, sc *scope) (*Subquery, error) {
+	if err := b.rule.subquery(q.At); err != nil {
+		return nil, err
+	}
 	sq := &Subquery{Index: len(b.subqueries)}
 	b.subqueries = append(b.subqueries, sq)
 	volatile := b.volatile
@@ -152,7 +155,7 @@ func (b *binder) compileScalarQuery(e *syntax.Subquery, sc *scope) (*Expr, error
 	}
 	typ := orNone(col.Type)
 	none := types.NullOf(typ)
-	return q.expr(typ, func(row []types.Value, env *Env) (types.Value, error) {
+	x := q.expr(typ, func(row []types.Value, env *Env) (types.Value, error) {
 		return keep(q, env, func(hold func(int) error) (types.Value, error) {
 			v, size, rows := none, 0, 0
 			err := env.Queries.Run(q, row, env, func(r []types.Value, n int) (bool, error) {
@@ -167,7 +170,9 @@ func (b *binder) compileScalarQuery(e *syntax.Subquery, sc *scope) (*Expr, error
 			}
 			return v, err
 		})
-	}), nil
+	})
+	x.keyOf = queryKeys(q.Query)[0]
+	return x, nil
 }
 
 // compileInQuery checks X [NOT] IN (subquery) in the scope sc. The
@@ -206,7 +211,11 @@ func (b *binder) compileInQuery(e *syntax.In, sc *scope) (*Expr, error) {
 			return nil, err
 		}
 	}
-	if !alike(x.typ, col.Type) {
+	colType := col.Type
+	if y, c := pairRefs(x, &Expr{typ: col.Type, keyOf: queryKeys(q.Query)[0]}); y != x || c.typ.Kind() != col.Type.Kind() {
+		x, colType = y, c.typ
+	}
+	if !alike(x.typ, colType) {
 		return nil, mismatch(e.Query.At, fmt.Sprintf("%s compares values of the types %s and %s", name, x.typ, col.Type))
 	}
 	return q.expr(scalar(types.Bool, holdsNull(x.typ) || holdsNull(col.Type)), func(row []types.Value, env *Env) (types.Value, error) {

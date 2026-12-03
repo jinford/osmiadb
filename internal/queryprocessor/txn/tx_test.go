@@ -2,6 +2,7 @@ package txn
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -72,12 +73,35 @@ func (s *memSnapshot) Taken() time.Time  { return time.Time{} }
 func (s *memSnapshot) Check() error      { return s.expired }
 func (s *memSnapshot) Close() error      { return nil }
 
-// counter gives the object IDs after the highest one.
-type counter struct{ highest uint64 }
+// counter gives the object IDs after the highest one, and the numbers of
+// the counters after the highest number of each.
+type counter struct {
+	highest uint64
+	numbers map[string]uint64
+}
 
 func (c *counter) NewObjectID() (uint64, error) {
 	c.highest++
 	return c.highest, nil
+}
+
+func (c *counter) TakeNumber(_ context.Context, m commitrequest.Mark, limit uint64) (uint64, error) {
+	if c.numbers == nil {
+		c.numbers = map[string]uint64{}
+	}
+	if c.numbers[string(m.Key)] == limit {
+		return 0, nil
+	}
+	c.numbers[string(m.Key)]++
+	return c.numbers[string(m.Key)], nil
+}
+
+func (c *counter) RaiseCounter(_ context.Context, m commitrequest.Mark, _, n uint64) error {
+	if c.numbers == nil {
+		c.numbers = map[string]uint64{}
+	}
+	c.numbers[string(m.Key)] = max(c.numbers[string(m.Key)], n)
+	return nil
 }
 
 // wantReason fails the test when err is not the error want of the list.

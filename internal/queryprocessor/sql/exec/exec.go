@@ -41,6 +41,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
@@ -65,6 +66,19 @@ type Txn interface {
 	// create objects at the same time do not conflict on it. The commit of
 	// the transaction keeps the counter of the IDs above it.
 	NewObjectID() (catalog.ObjectID, error)
+	// TakeNumber returns the next number of the counter of an
+	// AUTO_INCREMENT column, whose mark is m, or 0 when the counter gave
+	// limit, its highest number. It is not a read of the transaction, so
+	// transactions that insert at the same time do not conflict on it. The
+	// commit of the transaction writes the counter with m.
+	TakeNumber(m commitrequest.Mark, limit uint64) (uint64, error)
+	// RaiseCounter raises the counter of the mark m to n, when the counter
+	// gave no number as high as n, as TakeNumber takes a number.
+	RaiseCounter(m commitrequest.Mark, limit, n uint64) error
+	// Inserted records that a statement added the row values to the table
+	// def, for last_insert_value().
+	Inserted(def *catalog.Table, values []types.Value)
+	bind.Inserts
 	// UseTable records that a statement used the definition of the table
 	// id, which bind read from the catalog of the transaction. A
 	// transaction that wrote conflicts at its commit when a transaction that
@@ -186,7 +200,7 @@ func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, 
 		tx.UseTable(s.Table.Def.ID)
 	}
 	r := &run{tx: tx, lead: lead, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}}
-	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r}
+	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: lead, Work: acct, Queries: r, Inserts: tx}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,
@@ -224,8 +238,7 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 	case *plan.CreateTable:
 		return r.createTable(p)
 	case *plan.DropTable:
-		access.DropTable(tx, p.Namespace, p.Name, p.ID)
-		return Result{}, nil
+		return Result{}, access.DropTable(tx, p.Namespace, p.Name, p.Full, p.ID)
 	case *plan.CreateIndex:
 		return Result{}, access.CreateIndex(tx, acct, p.Table.Table, p.Index)
 	case *plan.Nothing:
