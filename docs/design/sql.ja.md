@@ -178,7 +178,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 <!-- defgen end: defs/systemviews.txtpb#explain -->
 
 * テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。
-* Append-Only テーブルでは、`key_type` を `'TIME INDEX'`、`key_name` を `NULL` とし、`range_columns` には時間範囲のプルーニングに使う `TIME INDEX` 列を含める（実装する Milestone で `defs/systemviews.txtpb#explain` の説明に反映する）。
+* Append-Only テーブルでは、`key_type` を `'TIME INDEX'`、`key_name` を `NULL` とし、`range_columns` には時間範囲のプルーニングおよび競合判定に使う `TIME INDEX` 列を含める。さらに、Row Group の等価スキップに使う索引（[Append-Only テーブル](tables.ja.md#宣言と制約の規則)）がある場合は、実装する Milestone で `defs/systemviews.txtpb#explain` に `filter_indexes`（`Array(STRING)`、使う索引名をバイト順で並べる。通常テーブルと Stream では空配列）を追加して表示する。`filter_indexes` は競合判定の範囲を狭めない。
 * Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。
 * トランザクションのテナント ID による絞り込みは、`range_columns` に含めない。その絞り込みは、常に働く（[競合の条件](transactions.ja.md#競合の条件)）。
 
@@ -216,7 +216,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * 件数を持たない文に `assert` を付けた場合は、エラー（`INVALID_REQUEST`）とする。
 * この判定は、文を実行した後に、文の結果で行う。そのため、文そのものが失敗した場合は、文のエラーを返す。件数を持つかどうかを文の結果で決めれば、文の種類から決める規則を別に持たなくてよいためである。
 * 条件を持たない `assert` は、エラー（`INVALID_REQUEST`）とする。何も確かめない `assert` は、送り手の誤りであることが多いためである。
-* `assert` は、一括トランザクションでも対話型トランザクションでも使える。構造化 `EmitMutation` と `Settlement` には付けられない。
+* `assert` は、一括トランザクションでも対話型トランザクションでも使える。構造化 `AppendBatch`、`EmitMutation`、および `Settlement` には付けられない。
 
 ## upsert
 

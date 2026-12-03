@@ -5,11 +5,13 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
 ## 設計方針
 
 1. **1 つのトランザクションモデルに対する 2 つの RPC（[トランザクション](transactions.ja.md)）：**
-   一括トランザクションは `ExecuteTx`（単一 RPC）で、対話型トランザクションは `Transaction`（gRPC 双方向ストリーム）で提供する。`ExecuteTx` は 1 回の RPC にテナント ID、条件ガード付き SQL 文、構造化 `Emit`、決着（`Settlement`）、冪等キーをまとめて送れるため、HTTP/JSON からもそのまま利用できる。公式 SDK は、対話型トランザクションを関数として受け取り、競合時に自動でやり直す API（例：`db.Transaction(ctx, func(tx) error)`）を主な入り口とする。
+   一括トランザクションは `ExecuteTx`（単一 RPC）で、対話型トランザクションは `Transaction`（gRPC 双方向ストリーム）で提供する。`ExecuteTx` は 1 回の RPC にテナント ID、条件ガード付き SQL 文、構造化 `AppendBatch`、構造化 `Emit`、決着（`Settlement`）、冪等キーをまとめて送れるため、HTTP/JSON からもそのまま利用できる。公式 SDK は、対話型トランザクションを関数として受け取り、競合時に自動でやり直す API（例：`db.Transaction(ctx, func(tx) error)`）を主な入り口とする。
 2. **SQL 文と構造化フィールドの併用：**
-   `EMIT` と `ACK` / `NAK` / `TERM` は、SQL 文としてだけでなく、`ExecuteTx` の Protobuf 構造化フィールドとしても渡せる。
-   * **原則の例外（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）：** SQL では `EMIT ... FROM` や対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers` やバイナリペイロードをエスケープ不要かつ型安全に扱えるためである。
-   * 構造化 `EmitMutation` は、`EMIT` 文の `FROM` 句以外の句に対応する（時刻指定は `visible_at` に加え、サーバー時刻起点の相対時間 `visible_after` も選べる）。両方を併用した場合は、`statements` を記述順に実行したあと、`emits`（記述順）、`settlements` の順に処理する。
+   `EMIT`、`ACK` / `NAK` / `TERM`、および Append-Only テーブルへの追記（`AppendBatch`）は、SQL 文としてだけでなく、`ExecuteTx` の Protobuf 構造化フィールドとしても渡せる。
+   * **原則の例外（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）：** SQL では `EMIT ... FROM`、`INSERT ... SELECT`、`RETURNING`、対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers`、バイナリペイロード、大量行のバッチ追記を SQL 文字列の組み立てやエスケープなしに型安全かつ高スループットに扱えるためである。
+   * 構造化 `EmitMutation` は、`EMIT` 文の `FROM` 句以外の句に対応する（時刻指定は `visible_at` に加え、サーバー時刻起点の相対時間 `visible_after` も選べる）。
+   * 構造化 `AppendBatch` は、Append-Only テーブルへの複数行の一括追記に対応する（通常テーブルを指定した場合はエラー `INVALID_REQUEST`）。省略された列には `DEFAULT`（およびテナント付きトランザクションの `TENANT BY` 列にはトランザクションのテナント ID、生成列は自動計算）を適用し、権限・型・`NOT NULL`・`CHECK` 制約・テナント一致・大きさの上限は SQL の `INSERT` と同じ規則で検証する。
+   * 複数を併用した場合は、`statements`（記述順）→ `appends`（記述順）→ `emits`（記述順）→ `settlements`（記述順）の順に処理する。
 3. **Consumer の購読専用ストリーム：**
    Consumer の購読は同一 gRPC サービス上の双方向ストリーム `Consume` で提供する。HTTP/2 の多重化により 1 本の TCP 接続で複数の Consumer を並列に処理でき、クライアントが送るクレジットで配信量を制御する。公式 SDK は処理中の自動リース延長（`EXTEND`）と Graceful Shutdown を標準提供する。
 4. **読み取り専用 RPC、HTTP/JSON の対応範囲、認証：**
@@ -536,3 +538,34 @@ Tenant-Sharded Multi-Raft（[シャードとテナント配置](high-availabilit
 | `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し | `metadata` |
 | --- | --- | --- | --- | --- |
 | `SHARD_MOVED` | `UNAVAILABLE` | 対象テナントのシャードが移動または分割され、このノードが担当でなくなった | `GetShardMap` を取り直して自動でやり直す | `shardEpoch`, `leaderAddress` |
+
+## Append-Only 一括追記の拡張
+
+Append-Only テーブルの実装 Milestone で、`proto/osmia/v1/database_service.proto` と `defs/reasons.txtpb` に次の項目を追加する。
+
+### 追加メッセージとフィールド
+
+* `ExecuteTxRequest` に `repeated AppendBatch appends = 8;` を追加する。
+* `ExecuteTxResponse` に `repeated AppendResult appends = 4;`（`ExecuteTxRequest.appends` と同じ順で各バッチの挿入行数を返す）を追加する。
+
+```protobuf
+message AppendBatch {
+  string table = 1;            // Append-Only table name, with or without namespace.
+  repeated string columns = 2; // Column names in the order of values in each row.
+  repeated Row rows = 3;       // Rows to append. Each row has the same number of values as columns.
+}
+
+message AppendResult {
+  uint64 count = 1;            // Number of rows appended.
+}
+```
+
+* `columns` に重複した列名や生成列を指定した場合、または各 `Row` の値の数が `columns` の数と一致しない場合はエラー（`INVALID_REQUEST`）とする。
+* `rows` が空の場合も、テーブルの存在・権限・`columns` の妥当性を検証したうえで `count = 0` を返す。
+
+### 追加 `metadata` 項目
+
+| 項目 | 内容 | 付く `reason` |
+| --- | --- | --- |
+| `appendIndex` | 失敗した構造化 `AppendBatch` の位置（`ExecuteTxRequest.appends` の 0 始まりの番号） | 構造化 `AppendBatch` で起きたエラー |
+| `rowIndex` | バッチ内で失敗した行の位置（`AppendBatch.rows` の 0 始まりの番号） | 特定の行の検証または書き込みで起きたエラー（`TYPE_MISMATCH`、`NOT_NULL_VIOLATION`、`CHECK_VIOLATION`、`TENANT_MISMATCH`、`INVALID_VALUE`、`SIZE_LIMIT_EXCEEDED` 等） |

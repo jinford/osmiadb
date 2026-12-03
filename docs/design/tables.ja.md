@@ -98,6 +98,7 @@ CREATE INDEX articles_by_tag ON articles (tags);
 * 使う索引は、文の字面とスキーマから自動で選ぶ。選び方は、[索引の選び方](sql.ja.md#索引の選び方)にある。索引を指定するヒント構文は持たない（[SQL のスコープ](sql.ja.md#sql-のスコープ)）。
 * `Array(T)` の列に張った索引は、要素ごとにエントリを作る（multi-valued index）。`has`、`has_any`、`has_all` の絞り込みに使われる。1 つの索引に含められる `Array(T)` の列は 1 つまでとする。
 * 式に対する索引（式索引）と、`WHERE` 句で対象行を絞る部分索引は持たない。計算結果や特定の条件を満たす行だけに索引や一意性を適用したい場合は、[生成列](#生成列)を使う（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）。
+* Append-Only テーブルに張る索引の規則（単一列の等価検索専用）は、[Append-Only テーブル](#宣言と制約の規則)にある。
 
 ## 生成列
 
@@ -171,6 +172,8 @@ CREATE APPEND ONLY TABLE order_facts (
 )
 TENANT BY tenant_id
 TTL occurred_at + INTERVAL '180 days';
+
+CREATE INDEX order_facts_by_order_id ON order_facts (order_id);
 ```
 
 ### 宣言と制約の規則
@@ -178,7 +181,12 @@ TTL occurred_at + INTERVAL '180 days';
 * `CREATE APPEND ONLY TABLE` は、**`TIME INDEX (<列>)` をちょうど 1 つ必須**とする。
   * `TIME INDEX` に指定できる列は `TIMESTAMP`（`Nullable` でないもの）の 1 列に限る。生成列は指定できない。
   * `TIME INDEX` は時間パーティションの分割軸、シャード内の物理ソート順（`(tenant_id, time_index)`）、および時間範囲プルーニングの基準となる。
-* `PRIMARY KEY`、`UNIQUE` 制約、`AUTO_INCREMENT`、セカンダリ索引（`CREATE INDEX`）は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。
+* `PRIMARY KEY`、`UNIQUE` 制約、`AUTO_INCREMENT` は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。
+* **索引（`CREATE INDEX`）：** 通常テーブルと同じ `CREATE INDEX` / `DROP INDEX` 構文で、高カーディナリティ列（例：`order_id`、`request_id`、`trace_id`）の等価検索（`=`、`IN`）を高速化するための索引を張れる（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)、[外から説明でき、内部を漏らさない](../principles.ja.md#外から説明でき内部を漏らさない)）。
+  * Append-Only テーブルの索引は **単一列** のみとし、`ASC` / `DESC` の並び順指定はできない（複数列または並び順指定は `INVALID_REQUEST`）。
+  * 索引に指定できる型は、`BOOL` を除く比較可能なスカラー型とする。`Array(T)`、`JSON`、`Struct`、`Map`、および `TIME INDEX` の列には張れない（指定した場合は `INVALID_REQUEST`）。
+  * この索引は `=` と `IN` の絞り込み（不要な Row Group のスキップ）にだけ使い、範囲比較（`<`、`<=`、`>`、`>=`）や `ORDER BY` には使われない。読み取りの結果および競合の条件（`(tenant_id, time_index の範囲)`）は変えない。
+  * 1 テーブルあたりの索引数の上限は通常テーブルと同じく 64 とする（[大きさと時間の上限](limits.ja.md#大きさと時間の上限)）。
 * `TENANT BY <列>`、`DEFAULT <式>`、`CHECK (<条件>)`、`AS (<式>) STORED` は通常テーブルと同じ規則で宣言できる。
 * **`TTL <timestamp式>`** は省略できる（省略時は自動削除しない）。
   * 指定できる形は `<time_index列> + <正の INTERVAL 定数>` とし、期間の下限は [設定値の範囲](limits.ja.md#設定値の範囲) に従う（最小 `1 hour`）。
@@ -188,10 +196,10 @@ TTL occurred_at + INTERVAL '180 days';
 
 ### 操作の規則
 
-* **`INSERT`（`VALUES`、`INSERT ... SELECT`、`RETURNING`）：** 通常テーブルの更新や `EMIT` と同じトランザクションで原子的に確定できる（同一シャード内）。
+* **`INSERT`（`VALUES`、`INSERT ... SELECT`、`RETURNING`）および構造化 `AppendBatch`：** 通常テーブルの更新や `EMIT` と同じトランザクションで原子的に確定できる（同一シャード内）。構造化 `AppendBatch` の仕様は [Append-Only 一括追記の拡張](api.ja.md#append-only-一括追記の拡張) にある。
 * **`UPDATE`、`DELETE`、`INSERT ... ON CONFLICT`、`IN BACKGROUND` DML：** 禁止する（`INVALID_REQUEST`）。
 * **`TRUNCATE TABLE [FOR TENANT ...]` および `PURGE TENANT`：** 通常テーブルと同じく使える。コミット時点で読み取りから即座に見えなくなり、物理ファイルは上限時間内にディスクから消去する（[消したデータが残る時間](operations.ja.md#消したデータが残る時間)）。
-* **競合判定（OCC）：** `INSERT` だけは読んだ範囲を持たず、他の並行 `INSERT` と競合しない。トランザクション内の `SELECT` は読んだ `(tenant_id, time_index の範囲)` を記録し、同じ範囲への並行 `INSERT` と競合する（[競合の条件](transactions.ja.md#競合の条件)）。
+* **競合判定（OCC）：** `INSERT` と構造化 `AppendBatch` は読んだ範囲を持たず、他の並行追記と競合しない。トランザクション内の `SELECT` は読んだ `(tenant_id, time_index の範囲)` を記録し、同じ範囲への並行追記と競合する（[競合の条件](transactions.ja.md#競合の条件)）。
 
 ## テーブルのデータを消す
 
