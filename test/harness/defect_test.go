@@ -67,13 +67,35 @@ func TestModelCheckReportsADefectThatEveryStateMachineRepeats(t *testing.T) {
 // is kept.
 func runDefect(t *testing.T, defect, invariant string, size harness.Size) {
 	t.Helper()
-	runDefectOf(t, defect, invariant, size, "")
+	runDefectOf(t, defect, ofInvariant(invariant), size, "")
 }
 
-// runDefectOf runs the faults as runDefect does, with only the variants
-// whose names hold variant.
-func runDefectOf(t *testing.T, defect, invariant string, size harness.Size, variant string) {
+// violationKind says which violations a run with a defect reports: its name
+// for the log, and whether a violation is of the kind.
+type violationKind struct {
+	name string
+	is   func(harness.Violation) bool
+}
+
+// ofInvariant returns the kind of the violations of the invariant.
+func ofInvariant(invariant string) violationKind {
+	return violationKind{name: invariant, is: func(v harness.Violation) bool { return v.Invariant == invariant }}
+}
+
+// runDefectOf runs the faults of size with the defect switch defect on, with
+// only the variants whose names hold variant. It fails the test unless a run
+// reports a violation of the kind, and unless each run with a violation is
+// kept.
+//
+// A test binary with the race detector skips these runs. They show that the
+// checks find a defect, and the test-only build without the race detector
+// runs them. The server code that they run is the code of the runs without
+// a defect, which the race detector checks in the other tests.
+func runDefectOf(t *testing.T, defect string, kind violationKind, size harness.Size, variant string) {
 	t.Helper()
+	if raceDetector {
+		t.Skip("the runs with a defect switch run in the test-only build without the race detector")
+	}
 	seed := harness.NewSeed()
 	if *seedFlag != "" {
 		s, err := harness.ParseSeed(*seedFlag)
@@ -92,16 +114,16 @@ func runDefectOf(t *testing.T, defect, invariant string, size harness.Size, vari
 		if res.Kept == "" {
 			t.Errorf("the run of the %s found %d violations, and was not kept", res.Fault, len(res.Violations))
 		}
-		if slices.ContainsFunc(res.Violations, func(v harness.Violation) bool { return v.Invariant == invariant }) {
+		if slices.ContainsFunc(res.Violations, kind.is) {
 			found++
 		}
 	}
-	t.Logf("with the defect %s, %d of the %d runs of the faults %+v of the variants %q found violations, and %d of them a violation of %s", defect, len(rep.Failed), rep.Runs, size, variant, found, invariant)
+	t.Logf("with the defect %s, %d of the %d runs of the faults %+v of the variants %q found violations, and %d of them a violation of %s", defect, len(rep.Failed), rep.Runs, size, variant, found, kind.name)
 	if rep.Runs == 0 {
 		t.Errorf("the faults %+v have no variant whose name holds %q", size, variant)
 	}
 	if found == 0 {
-		t.Errorf("with the defect %s, no run of the faults %+v of the variants %q reported a violation of %s", defect, size, variant, invariant)
+		t.Errorf("with the defect %s, no run of the faults %+v of the variants %q reported a violation of %s", defect, size, variant, kind.name)
 	}
 }
 
@@ -142,6 +164,34 @@ func TestRunFaultsReportsEventsWithoutTableChanges(t *testing.T) {
 // commits after the jump back, so the size runs ten of them.
 func TestRunFaultsReportsALeaderTimeThatGoesBack(t *testing.T) {
 	runDefect(t, "leader_time_goes_back", "TX-7", harness.Size{ClockJumps: 10})
+}
+
+// TestRunFaultsReportsANowThatGoesBack runs clock jumps with the defect of
+// the leader clock of TestRunFaultsReportsALeaderTimeThatGoesBack. NOW() is
+// the leader time of the start of a transaction, so a request that starts
+// after a jump back gets a NOW() before the NOW() and the commit time of a
+// request that ended before it. The history check reports it as a violation
+// of TX-7. The server stops at the first entry after the jump back, so only
+// the requests with NOW() that start between the jump and that entry meet
+// the defect: about one run on a server in twenty. The size runs two hundred
+// runs on a server.
+func TestRunFaultsReportsANowThatGoesBack(t *testing.T) {
+	runDefectOf(t, "leader_time_goes_back", violationKind{name: "TX-7 of NOW()", is: func(v harness.Violation) bool {
+		return v.Check == harness.CheckNameHistory && v.Invariant == "TX-7" && strings.Contains(v.Message, "NOW()")
+	}}, harness.Size{ClockJumps: 400}, "")
+}
+
+// TestRunFaultsReportsAUUIDv7ThatGoesBack runs clock jumps with a defect of
+// uuidv7(): a UUID takes the millisecond of the clock under the leader, with
+// a random counter. A request that starts after a jump back of the clock
+// then gets UUIDs that are less than those of a request that ended before
+// it, and the history check reports that the values of uuidv7() do not grow
+// in the order of their generation. Almost every run on a server meets the
+// defect, and the size runs twenty runs on a server.
+func TestRunFaultsReportsAUUIDv7ThatGoesBack(t *testing.T) {
+	runDefectOf(t, "uuidv7_goes_back", violationKind{name: "the order of uuidv7()", is: func(v harness.Violation) bool {
+		return v.Check == harness.CheckNameHistory && strings.Contains(v.Message, "the values of uuidv7() grow in the order of their generation")
+	}}, harness.Size{ClockJumps: 40}, "")
 }
 
 // TestRunFaultsReportsAnIgnoredFailedFsync runs write failures with a defect

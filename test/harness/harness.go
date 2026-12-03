@@ -28,12 +28,17 @@
 //     with ORDER BY (TX-3), the rows that each committed entry writes
 //     (TX-5), the rows that a batch or a Query with a tenant ID reads and
 //     writes (TN-1), and the rows that a read returns after a PURGE TENANT
-//     (TN-2). It computes the values of every type that the statements
-//     write and read from the rules of the types, and not with the code of
-//     the server, so that a fault of that code is a violation.
+//     (TN-2). It computes the values of every type and every expression
+//     that the statements write and read from the rules of the types and
+//     of the expressions, and not with the code of the server, so that a
+//     fault of that code is a violation. A request that failed with the
+//     error of an expression gives that error on a state that it can read
+//     (TX-4). The values of NOW() and uuidv7(), which it cannot compute,
+//     keep the order that their rules promise (TX-7 for NOW()).
 //   - CheckSerial and CheckSerialState check TX-3 on a serial run: the
 //     batches of a run on a server, sent again one at a time, in the commit
-//     order, to a new server.
+//     order, to a new server, with the values of NOW() and uuidv7() that the
+//     run recorded.
 //   - CheckState checks TX-5 on a committed state: the primary keys and
 //     NULL.
 //   - CheckRemovedKeys checks TX-2 on a committed state: no key remains of
@@ -136,6 +141,16 @@ const (
 	streamTypes     uint64 = 1<<34 + 1
 )
 
+// The streams of the load of the expressions of a run on a server.
+// streamExprShape decides the rows that the setup inserts into exTable.
+// streamExprs is the stream of the requests of worker 0 with expressions:
+// worker w reads streamExprs + w, so that these requests leave the other
+// streams of the worker as they are.
+const (
+	streamExprShape uint64 = 1 << 35
+	streamExprs     uint64 = 1<<35 + 1
+)
+
 // Rand returns the stream of random numbers with the number stream.
 func (s Seed) Rand(stream uint64) *rand.Rand {
 	return rand.New(rand.NewPCG(uint64(s), stream))
@@ -231,8 +246,10 @@ type Violation struct {
 	// Check is the check that found the violation.
 	Check string `json:"check"`
 	// Invariant is the invariant that the violation breaks. It is empty for
-	// a stop that the design does not define, which counts as a violation of
-	// no single invariant.
+	// a stop that the design does not define, and for an error with the code
+	// INTERNAL, which count as violations of no single invariant, and for a
+	// promise that no invariant names, such as the order of the values of
+	// uuidv7().
 	Invariant string `json:"invariant,omitempty"`
 	// Message says what the checker found.
 	Message string `json:"message"`
