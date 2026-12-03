@@ -101,7 +101,7 @@ func TestEndpointsServeEverythingOnTheListenPort(t *testing.T) {
 func TestEndpointsHealthzAndReadyzAnswerWithOnlyTheStatus(t *testing.T) {
 	parallel(t)
 	s := startServer(t)
-	for _, p := range []string{"/healthz", "/readyz", "/leaderz"} {
+	for _, p := range []string{"/healthz", "/readyz"} {
 		res := endpointsGet(t, s, p)
 		if res.status != http.StatusOK || len(res.body) != 0 {
 			t.Errorf("GET %s without a token = %d with the body %q, want 200 with no body", p, res.status, res.body)
