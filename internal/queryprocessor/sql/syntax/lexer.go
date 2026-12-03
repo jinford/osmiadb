@@ -13,10 +13,18 @@ type lexer struct {
 	off int
 }
 
-// next returns the next token. At the end of the statement it returns a
-// token of the kind tEOF, again on every call. It stops the parse with a
-// syntax error at text that begins no token.
+// next returns the next token, with the offset after its last byte. At the
+// end of the statement it returns a token of the kind tEOF, again on every
+// call. It stops the parse with a syntax error at text that begins no
+// token.
 func (l *lexer) next() token {
+	t := l.scan()
+	t.end = l.off
+	return t
+}
+
+// scan returns the next token, as next does, without its end.
+func (l *lexer) scan() token {
 	l.skipSpace()
 	start := l.off
 	if l.off >= len(l.src) {
