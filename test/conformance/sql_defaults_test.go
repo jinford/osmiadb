@@ -224,6 +224,44 @@ func TestGeneratedColumnsHoldTheValuesOfTheirExpressions(t *testing.T) {
 	})
 }
 
+// A unique constraint covers a generated column: a Nullable generated
+// column that is NULL for the rows that are deleted makes the other rows
+// unique. Two NULLs are not a duplicate, so an INSERT of the address of a
+// deleted row succeeds, and a write that makes the value of the generated
+// column a duplicate fails with UNIQUE_VIOLATION.
+func TestAUniqueConstraintCoversAGeneratedColumn(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t,
+				sqlStep(`CREATE TABLE users (
+					id INT64,
+					email STRING,
+					deleted_at Nullable(TIMESTAMP),
+					active_email Nullable(STRING) AS (CASE WHEN deleted_at IS NULL THEN email ELSE NULL END) STORED,
+					PRIMARY KEY (id),
+					UNIQUE (active_email))`),
+				sqlStep("INSERT INTO users (id, email) VALUES (1, 'a@x'), (2, 'b@x')"))
+			duplicate := wantUniqueViolation("public.users", "_active_email_key")
+			cl.fails(t, duplicate, sqlStep("INSERT INTO users (id, email) VALUES (3, 'a@x')"))
+			cl.fails(t, duplicate, sqlStep("UPDATE users SET email = 'a@x' WHERE id = 2"))
+			cl.batch(t,
+				sqlStep("UPDATE users SET deleted_at = TIMESTAMP '2026-01-01T00:00:00Z' WHERE id = 1"),
+				sqlStep("INSERT INTO users (id, email) VALUES (3, 'a@x')"),
+				sqlStep("UPDATE users SET email = 'a@x', deleted_at = TIMESTAMP '2026-01-02T00:00:00Z' WHERE id = 2"))
+			cl.fails(t, duplicate, sqlStep("UPDATE users SET deleted_at = NULL WHERE id = 1"))
+			cl.checkBoth(t, "SELECT id, active_email FROM users ORDER BY id", nil,
+				[]*osmiav1.Column{{Name: "id", Type: "INT64"}, {Name: "active_email", Type: "Nullable(STRING)"}},
+				[]*osmiav1.Row{values(int64Value(1), nullValue()), values(int64Value(2), nullValue()), values(int64Value(3), stringValue("a@x"))}, true)
+		},
+	})
+}
+
 // A statement does not write a generated column: an INSERT that names one,
 // an INSERT without a list of columns that gives a value for one, and an
 // UPDATE that sets one fail with INVALID_REQUEST.
