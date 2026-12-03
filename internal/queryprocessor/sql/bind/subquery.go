@@ -5,6 +5,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
@@ -38,17 +39,23 @@ type Subquery struct {
 	// Volatile is true when an expression of the query is Volatile. The
 	// expression of the subquery is then Volatile too.
 	Volatile bool
+	// Holds is true when the expression keeps each row of a run of the
+	// subquery until the run ends, as ARRAY(<query>) does: the run then
+	// holds each row that it gives in the working memory of the statement.
+	Holds bool
 }
 
-// Nested holds the subqueries of a statement.
+// Nested holds the subqueries and the paths of a statement.
 type Nested struct {
 	// Subqueries are the subqueries of the statement, at every depth. A
 	// subquery comes before the subqueries inside it.
 	Subqueries []*Subquery
+	// Paths are the paths of the statement, at every depth, by their Index.
+	Paths []*Path
 }
 
-// nest keeps the subqueries qs of the statement.
-func (n *Nested) nest(qs []*Subquery) { n.Subqueries = qs }
+// nest keeps the subqueries qs and the paths ps of the statement.
+func (n *Nested) nest(qs []*Subquery, ps []*Path) { n.Subqueries, n.Paths = qs, ps }
 
 // subquery binds the query q inside an expression of the scope sc, and adds
 // it to the subqueries of the statement. The query reads the columns of sc
@@ -81,9 +88,9 @@ func (q *Subquery) expr(typ types.Type, eval evalFunc, xs ...*Expr) *Expr {
 	return x
 }
 
-// fixed reports whether each run of q in a statement gives the same rows:
+// Fixed reports whether each run of q in a statement gives the same rows:
 // q reads no row outside itself, and is not Volatile.
-func (q *Subquery) fixed() bool { return q.Deps.None() && !q.Volatile }
+func (q *Subquery) Fixed() bool { return q.Deps.None() && !q.Volatile }
 
 // keep returns what build gives for the subquery q in the environment env.
 // For a fixed q, it is what the statement keeps: build runs at the first
@@ -91,7 +98,7 @@ func (q *Subquery) fixed() bool { return q.Deps.None() && !q.Volatile }
 // statement ends. For another q, build runs at each evaluation, and its
 // result holds nothing after it, so hold counts nothing.
 func keep[R any](q *Subquery, env *Env, build func(hold func(size int) error) (R, error)) (R, error) {
-	if !q.fixed() {
+	if !q.Fixed() {
 		return build(func(int) error { return nil })
 	}
 	v, err := env.Queries.Keep(q, func(hold func(int) error) (any, error) { return build(hold) })
@@ -218,13 +225,13 @@ func (b *binder) compileInQuery(e *syntax.In, sc *scope) (*Expr, error) {
 	if !alike(x.typ, colType) {
 		return nil, mismatch(e.Query.At, fmt.Sprintf("%s compares values of the types %s and %s", name, x.typ, col.Type))
 	}
-	return q.expr(scalar(types.Bool, holdsNull(x.typ) || holdsNull(col.Type)), func(row []types.Value, env *Env) (types.Value, error) {
+	in := q.expr(scalar(types.Bool, holdsNull(x.typ) || holdsNull(col.Type)), func(row []types.Value, env *Env) (types.Value, error) {
 		a, err := x.eval(row, env)
 		if err != nil {
 			return types.Value{}, err
 		}
 		var t types.Truth
-		if q.fixed() {
+		if q.Fixed() {
 			var set *valueSet
 			if set, err = keep(q, env, func(hold func(int) error) (*valueSet, error) { return collectValues(q, row, env, hold) }); err == nil {
 				t, err = set.in(a, env)
@@ -239,7 +246,110 @@ func (b *binder) compileInQuery(e *syntax.In, sc *scope) (*Expr, error) {
 			t = not(t)
 		}
 		return truthValue(t), nil
-	}, x), nil
+	}, x)
+	if !e.Not {
+		in.Form, in.Args, in.Query = FormInQuery, []*Expr{x}, q
+	}
+	return in, nil
+}
+
+// Values returns the values of the rows of the subquery of x, an expression
+// of the form FormInQuery whose subquery is Fixed, that can equal a value:
+// the values that are not NULL and hold no NULL. The subquery runs once in
+// the statement, as the evaluation of x runs it: the statement keeps the
+// set of its values, and Values and x share it. Values fails with the error
+// of the run.
+func (x *Expr) Values(env *Env) ([]types.Value, error) {
+	set, err := keep(x.Query, env, func(hold func(int) error) (*valueSet, error) { return collectValues(x.Query, nil, env, hold) })
+	if err != nil {
+		return nil, err
+	}
+	vs := make([]types.Value, 0, len(set.values))
+	for _, v := range set.values {
+		if !holdsNullValue(v) {
+			vs = append(vs, v)
+		}
+	}
+	return vs, nil
+}
+
+// compileArrayQuery checks ARRAY(<query>) in the scope sc: the Array of the
+// rows of the query, in their order. A query of one column of the type T
+// gives Array(T), and T must be a type of an element of an Array: a type
+// that is not Nullable, an Array, or JSON fails with TYPE_MISMATCH. A query
+// of more columns gives an Array of Structs, whose fields are the columns,
+// with their names and types: a column without a name, and two columns of
+// one name, fail with INVALID_REQUEST. A query with no row gives the empty
+// Array.
+//
+// The Array is a value that the expression computes, so it fails with
+// SIZE_LIMIT_EXCEEDED over the limit of such a value. Its rows count in the
+// working memory of the statement while it builds them, by the size of
+// their values, as the rows of DISTINCT do: the run of the subquery holds
+// them until it ends, and a Fixed subquery, whose Array the statement
+// keeps, holds them until the statement ends.
+func (b *binder) compileArrayQuery(e *syntax.ArrayQuery, sc *scope) (*Expr, error) {
+	q, err := b.subquery(e.Query, sc)
+	if err != nil {
+		return nil, err
+	}
+	cols := q.Query.Columns
+	elem := cols[0].Type
+	if len(cols) == 1 {
+		if err := types.CheckElement(elem); err != nil {
+			return nil, mismatch(e.Query.At, fmt.Sprintf("ARRAY(<query>) of one column is an Array of the values of the column, and an Array has no element of the type %s", elem))
+		}
+	} else {
+		fields := make([]types.Field, len(cols))
+		names := make(map[string]bool, len(cols))
+		for i, c := range cols {
+			switch {
+			case c.Name == "":
+				//msgcheck:allow the message holds the position of the column and an offset, which are numbers
+				return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %d of the query of ARRAY(<query>) at the offset %d has no name, and the query of two or more columns gives an Array of Structs whose fields are its columns; give the column a name with AS", i+1, e.At))
+			case names[c.Name]:
+				//msgcheck:allow the name is a name in the text of the statement, which the rule allows, and the offset is a number
+				return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("two columns of the query of ARRAY(<query>) at the offset %d have the name %s, and they are fields of one Struct; give one of them another name with AS", e.At, c.Name))
+			}
+			names[c.Name] = true
+			fields[i] = types.Field{Name: c.Name, Type: c.Type}
+		}
+		if elem, err = types.StructOf(fields); err != nil {
+			return nil, err
+		}
+	}
+	typ, err := types.ArrayOf(elem)
+	if err != nil {
+		return nil, err
+	}
+	q.Holds = !q.Fixed()
+	one := len(cols) == 1
+	return q.expr(typ, func(row []types.Value, env *Env) (types.Value, error) {
+		return keep(q, env, func(hold func(int) error) (types.Value, error) {
+			var elems []types.Value
+			size := 0
+			err := env.Queries.Run(q, row, env, func(r []types.Value, _ int) (bool, error) {
+				if err := hold(access.ValuesSize(r)); err != nil {
+					return false, err
+				}
+				v := r[0]
+				if !one {
+					v = types.StructValue(r)
+				}
+				size += access.ValuesSize([]types.Value{v})
+				if err := checkComputed(size, "ARRAY(<query>)", e.At); err != nil {
+					return false, err
+				}
+				elems = append(elems, v)
+				return true, nil
+			})
+			if err != nil {
+				return types.Value{}, err
+			}
+			v := types.ArrayValue(elems)
+			return v, checkComputed(access.ValuesSize([]types.Value{v}), "ARRAY(<query>)", e.At)
+		})
+	}), nil
 }
 
 // inRows runs the subquery q for the row row in env, and returns a IN the
@@ -267,8 +377,10 @@ func inRows(q *Subquery, a types.Value, row []types.Value, env *Env) (types.Trut
 }
 
 // valueSet is the set of the values of the rows of a subquery. It holds
-// each value once, as types.Equal finds them equal: a value = such a value
-// has the result of a = the other.
+// each value once, as types.Identical finds them equal: a value = such a
+// value has the result of a = the other. A value that names a row with its
+// tenant ID, and the same key without one, are two values of the set: a
+// value of another tenant equals the second alone.
 type valueSet struct {
 	// null is true when the set has NULL.
 	null bool
@@ -295,7 +407,7 @@ func collectValues(q *Subquery, row []types.Value, env *Env, hold func(int) erro
 			}
 		} else {
 			h = hashOf(v)
-			if found, err := s.has(v, h, env); err != nil || found {
+			if found, err := s.has(v, h, types.Identical, env); err != nil || found {
 				return err == nil, err
 			}
 		}
@@ -321,15 +433,15 @@ func (s *valueSet) add(v types.Value, h uint64) {
 	}
 }
 
-// has reports whether s has a value that types.Equal finds equal to v,
-// whose hash is h. It counts each comparison in the account of env, and
-// stops with its error.
-func (s *valueSet) has(v types.Value, h uint64, env *Env) (bool, error) {
+// has reports whether s has a value that equal finds equal to v, whose
+// hash is h. It counts each comparison in the account of env, and stops
+// with its error.
+func (s *valueSet) has(v types.Value, h uint64, equal func(a, b types.Value) bool, env *Env) (bool, error) {
 	for _, i := range s.byHash[h] {
 		if err := env.Work.Pass(v.Len()); err != nil {
 			return false, err
 		}
-		if types.Equal(s.values[i], v) {
+		if equal(s.values[i], v) {
 			return true, nil
 		}
 	}
@@ -353,7 +465,7 @@ func (s *valueSet) in(a types.Value, env *Env) (types.Truth, error) {
 	}
 	maybe := s.values
 	if !holdsNullValue(a) {
-		found, err := s.has(a, hashOf(a), env)
+		found, err := s.has(a, hashOf(a), types.Equal, env)
 		switch {
 		case err != nil:
 			return types.Unknown, err

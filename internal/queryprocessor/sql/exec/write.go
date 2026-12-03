@@ -47,6 +47,7 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 			if err := checks.Apply(r.tx, r.acct, &t, "VALUES", access.Change{New: &next, N: i}); err != nil {
 				return Result{}, err
 			}
+			r.forget()
 			if p.Items != nil {
 				if err := r.acct.Hold(next.Size()); err != nil {
 					return Result{}, err
@@ -77,6 +78,7 @@ func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 		if err := access.Apply(r.tx, r.acct, &t, "the rows of the SELECT", changes...); err != nil {
 			return Result{}, err
 		}
+		r.forget()
 	}
 	n := len(p.Rows)
 	if p.Source != nil {
@@ -178,6 +180,7 @@ func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 	if err := access.Apply(r.tx, r.acct, &t, "the rows that the statement changes", changes...); err != nil {
 		return Result{}, err
 	}
+	r.forget()
 	if len(changes) > 0 {
 		access.Wrote(r.tx, t)
 	}
@@ -208,6 +211,7 @@ func (r *run) delete(p *plan.Delete, env *bind.Env) (Result, error) {
 	if err := access.Apply(r.tx, r.acct, &t, "the rows that the statement removes", removed...); err != nil {
 		return Result{}, err
 	}
+	r.forget()
 	if len(removed) > 0 {
 		access.Wrote(r.tx, t)
 	}

@@ -25,14 +25,17 @@ import (
 //
 //   - <column> = <expression>, and <expression> = <column>;
 //   - <column> IN (<expression>, ...);
+//   - <column> IN (<query>), when the query is Fixed: it reads nothing
+//     outside itself, and is not Volatile;
 //   - <column> IS NULL;
 //   - <column> <op> <expression>, and <expression> <op> <column>, with '<',
 //     '<=', '>', or '>=';
 //   - <column> BETWEEN <expression> AND <expression>, which is <column> >=
 //     the first and <column> <= the second.
 //
-// The first three are conditions of equality. NOT BETWEEN, NOT IN, and IS
-// NOT NULL narrow nothing. The Array column of a multi-valued index has an
+// The first four are conditions of equality. NOT BETWEEN, NOT IN, and IS
+// NOT NULL narrow nothing. The query of IN runs once in the statement, and
+// the ranges take each of its values. The Array column of a multi-valued index has an
 // entry for each element of the Array, and not for the Array: its
 // conditions of equality are has(<column>, <expression>), has_any(<column>,
 // <expression>), which is the same as has_any(<expression>, <column>), and
@@ -107,8 +110,11 @@ type Range struct {
 type Column struct {
 	// Equal holds the values of each condition of equality on the column:
 	// the value of '=', the values of the list of IN, and no value for IS
-	// NULL.
+	// NULL. Queries holds each condition of IN (<query>), of the form
+	// bind.FormInQuery: the values of its query are the values of the
+	// condition.
 	Equal        [][]*bind.Expr
+	Queries      []*bind.Expr
 	Lower, Upper []Bound
 	// Elements is the condition on the elements of the Array column of a
 	// multi-valued index, or nil.
@@ -300,6 +306,11 @@ func conditionsOf(conds []*bind.Expr, t *bind.Table, at Place) conditions {
 				col := on(pos)
 				col.Equal = append(col.Equal, x.Args[1:])
 			}
+		case bind.FormInQuery:
+			if pos, ok := position(x.Args[0]); ok && x.Query.Fixed() {
+				col := on(pos)
+				col.Queries = append(col.Queries, x)
+			}
 		case bind.FormIsNull:
 			if pos, ok := position(x.Args[0]); ok {
 				col := on(pos)
@@ -354,7 +365,7 @@ func (c conditions) rangeOf(k keyDef) (r Range, equal int) {
 			break
 		}
 		r.Columns = append(r.Columns, *col)
-		if len(col.Equal) == 0 {
+		if len(col.Equal) == 0 && len(col.Queries) == 0 {
 			break
 		}
 		equal++

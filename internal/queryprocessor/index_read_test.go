@@ -167,7 +167,9 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 
 // A transaction with a tenant ID reads a table with a tenant column by an
 // index, and reads the rows of its tenant alone. A transaction without a
-// tenant ID reads the rows of every tenant, by the primary key.
+// tenant ID reads the rows of every tenant, by the primary key. Its values
+// of the primary key name the rows of their tenants, and are the keys of
+// the rows.
 func TestAReadByAnIndexOfATenantReadsTheRowsOfTheTenant(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
 	batch(t, l,
@@ -190,7 +192,7 @@ func TestAReadByAnIndexOfATenantReadsTheRowsOfTheTenant(t *testing.T) {
 		t.Errorf("EXPLAIN in the tenant x = %v, want a read by the index by_s", got)
 	}
 	everyTenant := batch(t, l, step(sql), step("EXPLAIN "+sql))
-	if want := [][]types.Value{row(i64(1)), row(i64(2)), row(i64(4))}; !reflect.DeepEqual(everyTenant[0].Rows, want) {
+	if want := [][]types.Value{row(i64(1).InTenant("x")), row(i64(2).InTenant("y")), row(i64(4).InTenant("x"))}; !reflect.DeepEqual(everyTenant[0].Rows, want) {
 		t.Errorf("the rows of every tenant with s = 'a' = %v, want %v", everyTenant[0].Rows, want)
 	}
 	if got := everyTenant[1].Rows; len(got) != 1 || !types.Equal(got[0][3], str("PRIMARY KEY")) || got[0][5].Len() != 0 {

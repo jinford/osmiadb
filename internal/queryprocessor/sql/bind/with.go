@@ -77,9 +77,9 @@ func (b *binder) bindWith(q *syntax.Query, sc *scope) error {
 			query: cte.Query,
 			view:  &scope{parent: sc.parent, level: &level{with: sc.level.with[:i:i]}},
 		}
-		subqueries, volatile := len(b.subqueries), b.volatile
+		subqueries, paths, volatile := len(b.subqueries), len(b.paths), b.volatile
 		sq, err := b.subquery(cte.Query, def.view)
-		b.subqueries, b.volatile = b.subqueries[:subqueries], volatile
+		b.subqueries, b.paths, b.volatile = b.subqueries[:subqueries], b.paths[:paths], volatile
 		forget(def.view, subqueries)
 		if err != nil {
 			return err
@@ -120,7 +120,7 @@ func (b *binder) withQuery(name *syntax.TableName, sc *scope) (src Source, ok bo
 			s.level.outer.Outer = true
 		}
 	}
-	r := &relation{name: def.name.Name, columns: append([]Column(nil), def.columns...), keys: queryKeys(def.sq.Query)}
+	r := &relation{name: def.name.Name, columns: append([]Column(nil), def.columns...), keys: queryKeys(def.sq.Query), at: name.Pos(), link: def.name.Name}
 	if name.Alias != nil {
 		r.name = name.Alias.Name
 	}

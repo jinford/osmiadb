@@ -16,8 +16,19 @@ import (
 // the same kind that the operator = finds equal. The elements, the fields,
 // and the entries of composite values are equal in their order, and their
 // NULLs are equal, as GROUP BY and DISTINCT take them. Two JSON values are
-// equal when their content is, so 1 and 1.0 are equal.
-func Equal(a, b Value) bool {
+// equal when their content is, so 1 and 1.0 are equal. Two values that
+// name rows are not equal when both have a tenant ID, and the IDs differ.
+func Equal(a, b Value) bool { return equal(a, b, false) }
+
+// Identical reports whether a and b are equal, as Equal says, and have the
+// same tenant ID, or both none: a value without a tenant ID is not
+// identical to a value with one. A set of the distinct values of a column
+// holds both, so that the set does not depend on the order of its values.
+func Identical(a, b Value) bool { return equal(a, b, true) }
+
+// equal reports whether a and b are equal, as Equal says, or as Identical
+// says when strict is true.
+func equal(a, b Value, strict bool) bool {
 	if a.kind != b.kind {
 		return false
 	}
@@ -31,11 +42,16 @@ func Equal(a, b Value) bool {
 			return false
 		}
 		for i := range a.elems {
-			if !Equal(a.elems[i], b.elems[i]) {
+			if !equal(a.elems[i], b.elems[i], strict) {
 				return false
 			}
 		}
 		return true
+	}
+	ta, oka := a.Tenant()
+	tb, okb := b.Tenant()
+	if oka && okb && ta != tb || strict && oka != okb {
+		return false
 	}
 	// Each scalar value has one representation: a DECIMAL has no zeros at
 	// the end of its coefficient, and a FLOAT64 is not -0.0.
@@ -44,7 +60,7 @@ func Equal(a, b Value) bool {
 
 // WriteHash writes v to h, so that two values that Equal finds equal write
 // the same bytes, and a lookup can compare a value only with the values of
-// its hash. A JSON value writes its content as jsonvalue.WriteHash does:
+// its hash. The tenant ID of a value writes nothing. A JSON value writes its content as jsonvalue.WriteHash does:
 // two equal JSON values can have different texts, such as 1 and 1.0.
 func WriteHash(h *maphash.Hash, v Value) {
 	_ = h.WriteByte(byte(v.kind))
@@ -82,8 +98,9 @@ const (
 // content is. Two Arrays of different lengths, and two Maps with different
 // sets of keys, are FALSE. Otherwise an Array, a Struct, and a Map combine
 // the results of their elements, fields, and values: FALSE when one is
-// FALSE, else UNKNOWN when one is UNKNOWN, else TRUE. a and b have one kind,
-// or one is NULL: Eq panics for two kinds.
+// FALSE, else UNKNOWN when one is UNKNOWN, else TRUE. Two values that name
+// rows are FALSE when both have a tenant ID, and the IDs differ. a and b
+// have one kind, or one is NULL: Eq panics for two kinds.
 func Eq(a, b Value) Truth {
 	if a.IsNull() || b.IsNull() {
 		return Unknown

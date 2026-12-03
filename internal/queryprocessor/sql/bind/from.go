@@ -36,9 +36,13 @@ func (*Table) source() {}
 // tableRelation returns the relation of the table t. alias is the name that
 // AS gives, or nil.
 func tableRelation(t Table, alias *syntax.Ident) *relation {
-	r := &relation{name: t.Object, columns: make([]Column, len(t.Def.Columns))}
+	r := &relation{name: t.Object, columns: make([]Column, len(t.Def.Columns)), link: t.Name}
 	for i, c := range t.Def.Columns {
 		r.columns[i] = Column{Name: c.Name, Type: c.Type}
+	}
+	if t.EveryTenant() {
+		pos, _ := t.Def.ColumnIndex(t.Def.TenantColumn)
+		r.tenant = pos + 1
 	}
 	if pk := t.Def.PrimaryKey.Columns; len(pk) == 1 {
 		if pos, found := t.Def.ColumnIndex(pk[0]); found {
@@ -117,7 +121,9 @@ func (b *binder) fromItem(ref syntax.TableRef, sc *scope) (Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := sc.add(tableRelation(t, name.Alias), name.Pos()); err != nil {
+	r := tableRelation(t, name.Alias)
+	r.at = name.Pos()
+	if err := sc.add(r, name.Pos()); err != nil {
 		return nil, err
 	}
 	if name.Alias != nil {

@@ -173,7 +173,7 @@ var arithOps = map[tokenKind]BinaryOp{
 // fold parses a chain of the operators at the level prec after its first
 // operand x, with a loop.
 func (p *parser) fold(x Expr, prec int) Expr {
-	f := &Fold{First: x}
+	f := &Fold{First: x, Depth: p.depth}
 	for p.infixPrec() == prec {
 		if prec == precPostfix {
 			f.Steps = append(f.Steps, p.postfix())
@@ -364,7 +364,7 @@ func (p *parser) primary() Expr {
 // columnRef parses a reference to a column, or to a field of a column: names
 // joined by '.'.
 func (p *parser) columnRef() Expr {
-	ref := &ColumnRef{Parts: []*Ident{p.ident("a name")}}
+	ref := &ColumnRef{Parts: []*Ident{p.ident("a name")}, Depth: p.depth}
 	for p.peek().kind == tDot {
 		p.advance()
 		ref.Parts = append(ref.Parts, p.ident("a name"))
