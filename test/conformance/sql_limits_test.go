@@ -80,14 +80,14 @@ func blobBody(t *testing.T, tbl *catalog.Table, id int64, letter string, size in
 // the failed batch writes nothing.
 func TestARowOverTheSizeLimitFails(t *testing.T) {
 	parallel(t)
-	// The combinations share the bodies, which are large.
-	at := blobBody(t, blobsTable(t), 1, "a", rowMaxBytes, false)
-	over := at + "a"
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			at := blobBody(t, blobsTable(t), 1, "a", rowMaxBytes, false)
+			over := at + "a"
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
@@ -112,19 +112,19 @@ func TestARowOverTheSizeLimitFails(t *testing.T) {
 // the rows in the order of the key, or holds fewer rows, still runs.
 func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 	parallel(t)
-	// The combinations share the bodies, which are large.
-	tbl := blobsTable(t)
-	first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
-	k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-len(k1)-len(v1)-idsSize(1, 2), true)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			tbl := blobsTable(t)
+			first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
+			k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-len(k1)-len(v1)-idsSize(1, 2), true)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
@@ -157,30 +157,31 @@ func TestASortOverTheWorkingMemoryLimitFails(t *testing.T) {
 // the row after.
 func TestTheRowsThatAStatementCollectsCountInTheWorkingMemory(t *testing.T) {
 	parallel(t)
-	// The combinations share the bodies, which are large.
-	tbl := blobsTable(t)
-	first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
-	k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s1 := len(k1) + len(v1)
-	// The rows 1 and 2 have 64 MiB together, and the rows 1 and 3 one byte
-	// more: as a DELETE holds them, or, with second and third, with their
-	// ids in the result of a SELECT.
-	second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-s1-idsSize(1, 2), true)
-	third := blobBody(t, tbl, 3, "c", statementMemoryMaxBytes-s1-idsSize(1, 3)+1, true)
-	secondDeleted := blobBody(t, tbl, 2, "d", statementMemoryMaxBytes-s1, true)
-	thirdDeleted := blobBody(t, tbl, 3, "e", statementMemoryMaxBytes-s1+1, true)
-	// An UPDATE of the row 1 to the body at holds 64 MiB: the row before
-	// and the row after. The body over makes the row after one byte larger.
-	at := blobBody(t, tbl, 1, "u", statementMemoryMaxBytes-s1-len(k1), false)
-	over := blobBody(t, tbl, 1, "v", statementMemoryMaxBytes-s1-len(k1)+1, false)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			tbl := blobsTable(t)
+			first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
+			k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s1 := len(k1) + len(v1)
+			// The rows 1 and 2 have 64 MiB together, and the rows 1 and 3 one
+			// byte more: as a DELETE holds them, or, with second and third,
+			// with their ids in the result of a SELECT.
+			second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-s1-idsSize(1, 2), true)
+			third := blobBody(t, tbl, 3, "c", statementMemoryMaxBytes-s1-idsSize(1, 3)+1, true)
+			secondDeleted := blobBody(t, tbl, 2, "d", statementMemoryMaxBytes-s1, true)
+			thirdDeleted := blobBody(t, tbl, 3, "e", statementMemoryMaxBytes-s1+1, true)
+			// An UPDATE of the row 1 to the body at holds 64 MiB: the row
+			// before and the row after. The body over makes the row after one
+			// byte larger.
+			at := blobBody(t, tbl, 1, "u", statementMemoryMaxBytes-s1-len(k1), false)
+			over := blobBody(t, tbl, 1, "v", statementMemoryMaxBytes-s1-len(k1)+1, false)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))

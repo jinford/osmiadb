@@ -150,21 +150,21 @@ const computedMaxBytes = 32 << 20
 // limit=computed_value, though the argument is smaller than the limit.
 func TestACaseMappingOverTheComputedValueLimitFails(t *testing.T) {
 	parallel(t)
-	// The result of k characters U+2C65 and pad letters has 3k + pad
-	// bytes, which take exactly the limit in a row.
-	k := (computedMaxBytes - 4) / 3
-	pad := computedMaxBytes - 4 - 3*k
-	if access.BytesSize(3*k+pad) != computedMaxBytes {
-		t.Fatalf("a STRING of %d bytes takes %d bytes, want %d", 3*k+pad, access.BytesSize(3*k+pad), computedMaxBytes)
-	}
-	// The combinations share the arguments, which are large.
-	lowerArg := strings.Repeat("\u023a", k) + strings.Repeat("A", pad)
-	upperArg := strings.Repeat("\u0250", k) + strings.Repeat("a", pad)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			// The result of k characters U+2C65 and pad letters has 3k + pad
+			// bytes, which take exactly the limit in a row.
+			k := (computedMaxBytes - 4) / 3
+			pad := computedMaxBytes - 4 - 3*k
+			if access.BytesSize(3*k+pad) != computedMaxBytes {
+				t.Fatalf("a STRING of %d bytes takes %d bytes, want %d", 3*k+pad, access.BytesSize(3*k+pad), computedMaxBytes)
+			}
+			lowerArg := strings.Repeat("\u023a", k) + strings.Repeat("A", pad)
+			upperArg := strings.Repeat("\u0250", k) + strings.Repeat("a", pad)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			size := []*osmiav1.Column{{Name: "n", Type: "INT64"}}

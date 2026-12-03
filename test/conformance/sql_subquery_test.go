@@ -368,22 +368,22 @@ func TestASubqueryConflictsOnTheRangesThatTheRowsAroundItNarrow(t *testing.T) {
 // batch and in a Query.
 func TestTheValuesThatAStatementKeepsOfASubqueryCountInTheWorkingMemory(t *testing.T) {
 	parallel(t)
-	// The combinations share the bodies, which are large.
-	tbl := blobsTable(t)
-	first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
-	k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The rows 1 and 2 have 64 MiB together, and the rows 1 and 3 one byte
-	// more.
-	second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-len(k1)-len(v1), true)
-	third := blobBody(t, tbl, 3, "c", statementMemoryMaxBytes-len(k1)-len(v1)+1, true)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			tbl := blobsTable(t)
+			first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
+			k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The rows 1 and 2 have 64 MiB together, and the rows 1 and 3 one
+			// byte more.
+			second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-len(k1)-len(v1), true)
+			third := blobBody(t, tbl, 3, "c", statementMemoryMaxBytes-len(k1)-len(v1)+1, true)
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))

@@ -470,7 +470,7 @@ func TestAnInteractiveTransactionAbortsAtTheDeadlineOfItsStream(t *testing.T) {
 		tr := &http.Transport{Protocols: &protocols}
 		t.Cleanup(tr.CloseIdleConnections)
 		hc := &http.Client{Transport: headerTransport{base: tr, header: header}}
-		late := &client{db: osmiav1connect.NewDatabaseServiceClient(connect.NewClient(connecthttp.NewTransport(hc, s.baseURL(), connecthttp.WithGRPC())))}
+		late := &client{db: osmiav1connect.NewDatabaseServiceClient(newConnectClient(t, connecthttp.NewTransport(hc, s.baseURL(), connecthttp.WithGRPC())))}
 
 		tx := late.begin(t, &osmiav1.BeginTx{})
 		tx.run(t, sqlStep("INSERT INTO t VALUES (1)"))
@@ -606,9 +606,7 @@ func TestStopWaitLetsAnInteractiveTransactionInProgressCommit(t *testing.T) {
 // SIZE_LIMIT_EXCEEDED and limit=response, and aborts the transaction.
 func TestTheSizeLimitHoldsForEachResponseOfTheStream(t *testing.T) {
 	parallel(t)
-	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
-		largeMessages.Lock()
-		defer largeMessages.Unlock()
+	sc := interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
 		s := startIn(t, c.configuration)
 		cl := newClient(t, s, c.entryPoint)
 		// Each row holds a quarter of the limit of the working memory of a
@@ -636,5 +634,7 @@ func TestTheSizeLimitHoldsForEachResponseOfTheStream(t *testing.T) {
 		got, _ = tx.execute(t, sqlStep("SELECT v FROM t WHERE id <= 4"))
 		wantError(t, "a statement with a result over the limit", got, connect.CodeResourceExhausted, "SIZE_LIMIT_EXCEEDED", map[string]string{"limit": "response"})
 		wantIDs(t, "after the statement over the limit", cl, 1, 2, 3, 4)
-	}))
+	})
+	sc.large = true
+	runScenario(t, sc)
 }

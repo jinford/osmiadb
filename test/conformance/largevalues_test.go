@@ -1,0 +1,269 @@
+package conformance
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/api/go/osmia/v1/osmiav1connect"
+	"google.golang.org/protobuf/proto"
+)
+
+// A test of a limit of a size sends, receives, or makes the server hold
+// values near that limit: tens of MiB, and up to 256 MiB. Its scenario sets
+// large. A combination of such a scenario keeps about one CPU busy, and its
+// server and its client take up to 2 GiB. With the race detector, it runs
+// about 15 times as long, and takes up to 5 GiB. A runner of CI has four
+// CPUs and 16 GiB.
+//
+// So at most largeValuesAtOnce combinations hold large values at once, and
+// with the race detector only one combination of each such scenario runs.
+// The race detector looks for data races in the code that runs. The other
+// combinations differ only in the entry point, the configuration, and the
+// send mode, and the tests of small values run each of them with the race
+// detector. Without the race detector, every combination runs, and the
+// runner checks that they give the same outcomes.
+func largeValuesAtOnce() int {
+	if raceDetector {
+		return 1
+	}
+	return 4
+}
+
+// raceCombination returns the combination of cs that a scenario of large
+// values runs with the race detector: the first entry point and send mode
+// of cs, with the last of its configurations, which is the closest to a
+// server in production.
+func raceCombination(cs []combination) combination {
+	only := cs[0]
+	for _, c := range cs {
+		if c.entryPoint == only.entryPoint && c.sendMode == only.sendMode {
+			only = c
+		}
+	}
+	return only
+}
+
+// largeMessageBytes is the size of a large message. A test that sends or
+// receives a message of more bytes holds large values.
+const largeMessageBytes = 8 << 20
+
+// largeValues holds a place for each test that holds large values now.
+var largeValues = make(chan struct{}, largeValuesAtOnce())
+
+// largeHolders marks the tests that hold a place of largeValues.
+var largeHolders = &byTest[bool]{values: map[string]bool{}}
+
+// holdLargeValues waits for a place among the tests that hold large values,
+// and keeps it for t until t ends. runScenario calls it for each
+// combination of a scenario that sets large, before the combination starts
+// its servers, so that the place covers their memory too.
+func holdLargeValues(t *testing.T) {
+	t.Helper()
+	largeValues <- struct{}{}
+	// The cleanup that t.Cleanup registers first runs last, after the
+	// cleanups that stop the servers of t.
+	t.Cleanup(func() { <-largeValues })
+	largeHolders.set(t, true)
+}
+
+// newConnectClient returns a client of transport for t. The client fails t
+// when it sends or receives a message larger than largeMessageBytes, and t
+// or a test that t is a subtest of does not hold a place of largeValues.
+func newConnectClient(t *testing.T, transport connect.Transport) *connect.Client {
+	return connect.NewClient(transport, func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			stream, err := next(ctx, spec)
+			if err != nil {
+				return nil, err
+			}
+			return &sizeCheckedStream{ClientStream: stream, t: t, procedure: spec.Procedure}, nil
+		}
+	})
+}
+
+// sizeCheckedStream is a ClientStream that checks the size of each message
+// that it sends or receives.
+type sizeCheckedStream struct {
+	connect.ClientStream
+	t         *testing.T
+	procedure string
+}
+
+func (s *sizeCheckedStream) Send(msg any) error {
+	s.check("sends", msg)
+	return s.ClientStream.Send(msg)
+}
+
+func (s *sizeCheckedStream) Receive(msg any) error {
+	err := s.ClientStream.Receive(msg)
+	if err == nil {
+		s.check("receives", msg)
+	}
+	return err
+}
+
+// check fails the test of s when msg is larger than largeMessageBytes, and
+// the test does not hold a place of largeValues.
+func (s *sizeCheckedStream) check(verb string, msg any) {
+	m, ok := msg.(proto.Message)
+	if !ok {
+		return
+	}
+	if n := proto.Size(m); n > largeMessageBytes {
+		if _, held := largeHolders.nearest(s.t); !held {
+			s.t.Errorf("the client of %s %s a message of %d bytes, more than %d, and the test holds no place for large values: its scenario must set large", s.procedure, verb, n, largeMessageBytes)
+		}
+	}
+}
+
+// A client fails its test when the test sends or receives a message larger
+// than largeMessageBytes, and neither it nor a test that it is a subtest of
+// called holdLargeValues. The child sends each message to a transport that
+// answers each request with a prepared response.
+func TestRunnerLargeMessagesNeedAPlace(t *testing.T) {
+	parallel(t)
+	if runsAsChild(t) {
+		large := stringValue(strings.Repeat("x", largeMessageBytes))
+		largeRequest := sqlBatch("SELECT ?")
+		largeRequest.Statements[0].Params = []*osmiav1.Value{large}
+		largeResponse := &osmiav1.ExecuteTxResponse{Results: []*osmiav1.StepResult{{Rows: &osmiav1.ResultSet{Rows: []*osmiav1.Row{values(large)}}}}}
+		send := func(t *testing.T, req *osmiav1.ExecuteTxRequest, res *osmiav1.ExecuteTxResponse) {
+			t.Helper()
+			db := osmiav1connect.NewDatabaseServiceClient(newConnectClient(t, answers{res}))
+			if _, err := db.ExecuteTx(t.Context(), req); err != nil {
+				t.Fatalf("ExecuteTx: %v", err)
+			}
+		}
+		t.Run("small", func(t *testing.T) { send(t, sqlBatch("SELECT 1"), &osmiav1.ExecuteTxResponse{}) })
+		t.Run("large request", func(t *testing.T) { send(t, largeRequest, &osmiav1.ExecuteTxResponse{}) })
+		t.Run("large response", func(t *testing.T) { send(t, sqlBatch("SELECT 1"), largeResponse) })
+		t.Run("place", func(t *testing.T) {
+			holdLargeValues(t)
+			send(t, largeRequest, largeResponse)
+		})
+		t.Run("place of the parent", func(t *testing.T) {
+			holdLargeValues(t)
+			t.Run("subtest", func(t *testing.T) { send(t, largeRequest, largeResponse) })
+		})
+		return
+	}
+
+	path, argv, env := childCommand(t, "-test.v")
+	cmd := exec.Command(path, argv...)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 1 {
+		t.Fatalf("child returned %v, want exit code 1\n%s", err, out)
+	}
+	got := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*--- (\w+): (\S+) `).FindAllSubmatch(out, -1) {
+		got[string(m[2])] = string(m[1])
+	}
+	name := t.Name()
+	want := map[string]string{
+		name:                                  "FAIL",
+		name + "/small":                       "PASS",
+		name + "/large_request":               "FAIL",
+		name + "/large_response":              "FAIL",
+		name + "/place":                       "PASS",
+		name + "/place_of_the_parent":         "PASS",
+		name + "/place_of_the_parent/subtest": "PASS",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("child reported %v, want %v\n%s", got, want, out)
+	}
+	for _, verb := range []string{"sends", "receives"} {
+		if !strings.Contains(string(out), "ExecuteTx "+verb+" a message of") {
+			t.Errorf("the output of the child names no message that the client %s\n%s", verb, out)
+		}
+	}
+}
+
+// Each combination of a scenario that sets large holds a place among the
+// tests of large values. With the race detector, only the combination that
+// raceCombination returns runs, and the runner skips the others.
+func TestRunnerLargeScenarios(t *testing.T) {
+	parallel(t)
+	if runsAsChild(t) {
+		runScenario(t, scenario{
+			entryPoints:    entryPoints,
+			configurations: []configuration{configInMemory, configSingleNode},
+			sends:          eachSendMode,
+			large:          true,
+			run: func(t *testing.T, c combination) {
+				if _, held := largeHolders.nearest(t); !held {
+					t.Errorf("the combination %s holds no place for large values", c.name())
+				}
+			},
+		})
+		return
+	}
+
+	for _, tc := range []struct {
+		cs   []combination
+		want string
+	}{
+		{possible(entryPoints, []configuration{configInMemory, configSingleNode}, sendModes), "grpc,single-node,batch"},
+		{possible([]entryPoint{entryHTTPJSON}, []configuration{configInMemory, configSingleNode}, nil), "http-json,single-node"},
+		{possible([]entryPoint{entryGRPC}, []configuration{configInMemory}, []sendMode{sendInteractive}), "grpc,in-memory,interactive"},
+	} {
+		if got := raceCombination(tc.cs).name(); got != tc.want {
+			t.Errorf("raceCombination of %v = %s, want %s", tc.cs, got, tc.want)
+		}
+	}
+
+	path, argv, env := childCommand(t, "-test.v")
+	cmd := exec.Command(path, argv...)
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("child returned %v, want no error\n%s", err, out)
+	}
+	got := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*--- (\w+): (\S+) `).FindAllSubmatch(out, -1) {
+		got[string(m[2])] = string(m[1])
+	}
+	name := t.Name()
+	want := map[string]string{name: "PASS"}
+	for _, c := range possible(entryPoints, []configuration{configInMemory, configSingleNode}, sendModes) {
+		want[name+"/"+c.name()] = "PASS"
+		if raceDetector && c.name() != "grpc,single-node,batch" {
+			want[name+"/"+c.name()] = "SKIP"
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("child reported %v, want %v\n%s", got, want, out)
+	}
+}
+
+// answers is a transport that answers each request with a copy of its
+// response.
+type answers struct{ response proto.Message }
+
+func (a answers) NewClientStream(context.Context, connect.Spec) (connect.ClientStream, error) {
+	return &answerStream{response: a.response}, nil
+}
+
+// answerStream is the stream of one call of answers.
+type answerStream struct{ response proto.Message }
+
+func (*answerStream) SendHeaders() error { return nil }
+func (*answerStream) Send(any) error     { return nil }
+func (*answerStream) CloseSend() error   { return nil }
+func (*answerStream) Close() error       { return nil }
+
+func (s *answerStream) Receive(msg any) error {
+	m, ok := msg.(proto.Message)
+	if !ok {
+		return errors.New("the response is not a Protobuf message")
+	}
+	proto.Merge(m, s.response)
+	return nil
+}
