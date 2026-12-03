@@ -188,25 +188,13 @@ func (p *Processor) runAlone(ctx context.Context, b batchRun) ([]exec.Result, er
 	return results, nil
 }
 
-// run runs the steps of the batch b in tx, each with the account of its
-// statement, checks the assertion of each step, and returns the result of
-// each step. Then it checks the results with the fit of b. When a step
-// fails, run returns its error with the index of the step.
+// run runs the steps of the batch b in tx, and returns the result of each
+// step. Then it checks the results with the fit of b. When a step fails,
+// run returns its error with the index of the step.
 func run(tx *txn.Tx, b batchRun) ([]exec.Result, error) {
 	results := make([]exec.Result, len(b.steps))
 	for i, s := range b.steps {
-		acct := tx.Statement(i)
-		var res exec.Result
-		p, err := prepare(tx, b.parsed[i], s.Params)
-		if err == nil {
-			res, err = exec.Execute(tx, acct, p, s.Params)
-		}
-		if err == nil {
-			err = tx.Failed()
-		}
-		if err == nil {
-			err = s.Assert.check(res)
-		}
+		res, err := execute(tx, i, b.parsed[i], s)
 		if err != nil {
 			return nil, AtStep(i, err)
 		}
@@ -228,6 +216,30 @@ func run(tx *txn.Tx, b batchRun) ([]exec.Result, error) {
 		b.key.size = recordSize(b.key.record, response)
 	}
 	return results, nil
+}
+
+// execute runs the statement parsed of the step s in tx, as the statement
+// at index i of tx, with the account of the statement. Then it checks that
+// tx has not failed, and checks the assertion of s. It returns the result of
+// the statement. When it fails, tx can hold a part of the writes of the
+// statement, and must not commit.
+func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step) (exec.Result, error) {
+	acct := tx.Statement(i)
+	p, err := prepare(tx, parsed, s.Params)
+	if err != nil {
+		return exec.Result{}, err
+	}
+	res, err := exec.Execute(tx, acct, p, s.Params)
+	if err == nil {
+		err = tx.Failed()
+	}
+	if err == nil {
+		err = s.Assert.check(res)
+	}
+	if err != nil {
+		return exec.Result{}, err
+	}
+	return res, nil
 }
 
 // parse parses the statement sql, and checks that the RPC e can send it with

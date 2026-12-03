@@ -9,6 +9,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
+	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/testkit/testport"
 )
 
@@ -76,26 +77,36 @@ func (p *Processor) runBatch(ctx context.Context, b *batchRun) ([]exec.Result, e
 }
 
 // again checks the preconditions of the run of the batch b that conflicted
-// on the snapshot s that the next run of b reads. When one does not hold,
-// again fails with its error, and b does not run again: a schema change,
-// such as a drop of a table that b wrote, is not a conflict. Otherwise again
-// counts the conflict.
+// on the snapshot s that the next run of b reads, as recheck does. When one
+// does not hold, b does not run again.
 func (p *Processor) again(s *snapshot, b batchRun) error {
-	for _, c := range b.conflicted {
+	return p.recheck(s, kindBatch, b.conflicted, b.limited)
+}
+
+// recheck checks the preconditions conflicted of a transaction of the kind
+// kind that conflicted, on the state s, which has the writes of the entries
+// that it conflicted with. When one does not hold, recheck fails with its
+// error: a schema change, such as a drop of a table that the transaction
+// wrote, is not a conflict. Otherwise recheck counts the conflict, and also
+// counts it as a conflict at the budget of the history when limited is
+// true.
+func (p *Processor) recheck(s txn.State, kind string, conflicted []txn.Required, limited bool) error {
+	for _, c := range conflicted {
 		if err := c.Check(s); err != nil {
 			return err
 		}
 	}
-	p.countConflict(b)
+	p.countConflict(kind, limited)
 	return nil
 }
 
-// countConflict counts the conflict of the run of the batch b before the run
-// that starts.
-func (p *Processor) countConflict(b batchRun) {
-	p.metrics.TxConflicted(kindBatch)
-	if b.limited {
-		p.metrics.TxHistoryLimitConflicted(kindBatch)
+// countConflict counts the conflict of a transaction of the kind kind, and
+// also counts it as a conflict at the budget of the history when limited is
+// true.
+func (p *Processor) countConflict(kind string, limited bool) {
+	p.metrics.TxConflicted(kind)
+	if limited {
+		p.metrics.TxHistoryLimitConflicted(kind)
 	}
 }
 

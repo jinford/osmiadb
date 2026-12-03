@@ -1,0 +1,207 @@
+# proto-file: osmia/defs/v1/cli.proto
+# proto-message: osmia.defs.v1.CliList
+
+commands {
+  name: "sql"
+  kind: KIND_REMOTE
+  description: "Run SQL interactively or non-interactively"
+}
+commands {
+  name: "migrate up"
+  kind: KIND_REMOTE
+  description: "Apply the migrations that are not applied"
+}
+commands {
+  name: "migrate status"
+  kind: KIND_REMOTE
+  description: "Show the state of the migrations, and the drift of the definitions"
+}
+commands {
+  name: "schema inspect"
+  kind: KIND_REMOTE
+  description: "Write the definitions of the DB in the form of a schema declaration"
+}
+commands {
+  name: "jobs"
+  kind: KIND_REMOTE
+  description: "List the jobs"
+}
+commands {
+  name: "jobs wait"
+  arguments: "<id>"
+  kind: KIND_REMOTE
+  description: "Wait for a job to complete, and show its progress"
+}
+commands {
+  name: "dlq redrive"
+  arguments: "<consumer>"
+  kind: KIND_REMOTE
+  description: "Send the events of a DLQ again in parts, after a check of the target"
+}
+commands {
+  name: "dlq delete"
+  arguments: "<consumer>"
+  kind: KIND_REMOTE
+  description: "Delete the events of a DLQ in parts, after a check of the target"
+}
+commands {
+  name: "cluster add"
+  arguments: "<node-id>"
+  arguments: "<raft-address>"
+  kind: KIND_REMOTE
+  description: "Add a node to a high availability cluster"
+}
+commands {
+  name: "cluster remove"
+  arguments: "<node-id>"
+  kind: KIND_REMOTE
+  description: "Remove a node from a high availability cluster"
+}
+commands {
+  name: "cluster transfer-leader"
+  arguments: "<node-id>"
+  kind: KIND_REMOTE
+  description: "Transfer the leadership to the given node"
+}
+commands {
+  name: "finalize"
+  kind: KIND_REMOTE
+  description: "Switch from the compatibility mode to the new disk format"
+}
+commands {
+  name: "status"
+  kind: KIND_LOCAL
+  server_state: "Running or stopped"
+  description: "Show the disk format, the finalize state, and the releases to which the data can go back"
+}
+commands {
+  name: "upgrade-check"
+  kind: KIND_LOCAL
+  server_state: "Stopped (or a copy of the data)"
+  description: "Check, without a change to the data, whether the data can move to a new binary"
+}
+commands {
+  name: "restore"
+  kind: KIND_LOCAL
+  server_state: "Restores into a new directory"
+  description: "Restore from a backup to any point in time"
+}
+commands {
+  name: "create-admin-token"
+  kind: KIND_LOCAL
+  server_state: "Must be stopped"
+  description: "Issue a new `admin` token when the token is lost"
+}
+commands {
+  name: "cluster force-single"
+  kind: KIND_LOCAL
+  server_state: "Must be stopped"
+  description: "Make a surviving node a single node when the majority is lost"
+}
+commands {
+  name: "migrate diff"
+  arguments: "<name>"
+  kind: KIND_FILES
+  description: "Write a migration file from the difference with the schema declaration"
+}
+commands {
+  name: "migrate new"
+  arguments: "<name>"
+  kind: KIND_FILES
+  description: "Make an empty file to write by hand"
+}
+commands {
+  name: "migrate rebase"
+  arguments: "<version>..."
+  kind: KIND_FILES
+  description: "Give the files new versions, and move them to the end"
+}
+commands {
+  name: "migrate validate"
+  kind: KIND_FILES
+  description: "Check that the files apply to an empty DB, and that the result is the same as the declaration"
+}
+commands {
+  name: "version"
+  kind: KIND_BINARY
+  description: "Show the version of the binary"
+}
+
+options {
+  name: "--addr"
+  env: "OSMIA_ADDR"
+  scope: SCOPE_REMOTE
+  kind: KIND_ADDRESS
+  default_value: "127.0.0.1:7600"
+  description: "The address of the server to connect to"
+}
+options {
+  name: "--token"
+  env: "OSMIA_TOKEN"
+  scope: SCOPE_REMOTE
+  kind: KIND_STRING
+  description: "The authentication token (a token that the DB issued, or a JWT)"
+}
+options {
+  name: "--tenant"
+  env: "OSMIA_TENANT"
+  scope: SCOPE_REMOTE
+  kind: KIND_STRING
+  description: "The tenant ID for the operation"
+}
+options {
+  name: "--tag"
+  env: "OSMIA_TAG"
+  scope: SCOPE_REMOTE
+  kind: KIND_STRING
+  description: "The `tag` to attach to the requests"
+}
+options {
+  name: "--tls-ca"
+  env: "OSMIA_TLS_CA"
+  scope: SCOPE_REMOTE
+  kind: KIND_PATH
+  description: "The CA certificate that verifies the certificate of the server"
+}
+options {
+  name: "--insecure"
+  env: "OSMIA_INSECURE"
+  scope: SCOPE_REMOTE
+  kind: KIND_BOOL
+  default_value: "false"
+  description: "Connect without TLS to an address other than `localhost`"
+}
+options {
+  name: "--format"
+  env: "OSMIA_FORMAT"
+  scope: SCOPE_REMOTE
+  kind: KIND_STRING
+  default_text: "`table` on a terminal, `json` otherwise"
+  description: "The output format (`table` or `json`)"
+}
+options {
+  name: "--data-dir"
+  env: "OSMIA_DATA_DIR"
+  scope: SCOPE_LOCAL
+  kind: KIND_PATH
+  default_value: "./osmia-data"
+  description: "The data directory to work on"
+}
+
+exit_codes {
+  code: 0
+  meaning: "Success"
+}
+exit_codes {
+  code: 1
+  meaning: "An error in the execution, or an error from the server"
+}
+exit_codes {
+  code: 2
+  meaning: "The Go runtime ended the process"
+  go_runtime: true
+}
+exit_codes {
+  code: 3
+  meaning: "An error in the command-line arguments or in the settings"
+}

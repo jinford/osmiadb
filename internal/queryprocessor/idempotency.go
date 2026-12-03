@@ -154,7 +154,7 @@ func (p *Processor) recorded(tx *txn.Tx, b batchRun) (bool, error) {
 	}
 	done, err := p.lookup(tx, k)
 	if (done || err != nil) && b.runs > 0 {
-		p.countConflict(b)
+		p.countConflict(kindBatch, b.limited)
 	}
 	return done, err
 }

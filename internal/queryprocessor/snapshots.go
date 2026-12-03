@@ -26,10 +26,17 @@ type Snapshots struct {
 	now func() time.Time
 
 	mu sync.Mutex
-	// live maps each live snapshot to the function that ends it when it
+	// live maps each live snapshot to its holder that ends it when it
 	// passed its limit, or to nil for a snapshot that its holder checks
 	// itself.
-	live map[*Snapshot]func(error)
+	live map[*Snapshot]*watcher
+}
+
+// watcher is the holder of a watched snapshot: its name in the message of
+// SNAPSHOT_EXPIRED, and the function that ends the snapshot.
+type watcher struct {
+	holder string
+	expire func(error)
 }
 
 // Snapshot is one live snapshot.
@@ -43,7 +50,7 @@ type Snapshot struct {
 // newSnapshots returns an empty registry whose limit is measured in the
 // leader time that now gives.
 func newSnapshots(now func() time.Time) *Snapshots {
-	return &Snapshots{now: now, live: map[*Snapshot]func(error){}}
+	return &Snapshots{now: now, live: map[*Snapshot]*watcher{}}
 }
 
 // add registers the snapshot of the state at lsn that the leader took at
@@ -57,14 +64,15 @@ func (s *Snapshots) add(lsn logentry.LSN, taken time.Time) *Snapshot {
 }
 
 // watch makes expire end snap when snap passed its limit: expire gets the
-// SNAPSHOT_EXPIRED error. The holder of a snapshot that can wait for a
-// long time between its reads, as a query that waits for its client does,
-// gives such a function.
-func (s *Snapshots) watch(snap *Snapshot, expire func(error)) {
+// SNAPSHOT_EXPIRED error, which names holder. The holder of a snapshot that
+// can wait for a long time between its reads gives such a function: a query
+// that waits for its client, or an interactive transaction that waits for
+// the next message of its client.
+func (s *Snapshots) watch(snap *Snapshot, holder string, expire func(error)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.live[snap]; ok {
-		s.live[snap] = expire
+		s.live[snap] = &watcher{holder: holder, expire: expire}
 	}
 }
 
@@ -86,9 +94,8 @@ func (s *Snapshots) check(snap *Snapshot, holder string) error {
 }
 
 // expire ends each watched snapshot that passed its limit, through the
-// function that watch gave for it. Only queries watch their snapshots, so
-// the error names the query. The snapshots that their holders check
-// themselves stay.
+// function that watch gave for it, with the error that names its holder.
+// The snapshots that their holders check themselves stay.
 func (s *Snapshots) expire() {
 	now := s.now()
 	type ending struct {
@@ -97,9 +104,9 @@ func (s *Snapshots) expire() {
 	}
 	var ends []ending
 	s.mu.Lock()
-	for snap, expire := range s.live {
-		if held := now.Sub(snap.Taken); expire != nil && held > snapshotHoldMax {
-			ends = append(ends, ending{expire, snapshotExpired(holderQuery, held)})
+	for snap, w := range s.live {
+		if held := now.Sub(snap.Taken); w != nil && held > snapshotHoldMax {
+			ends = append(ends, ending{w.expire, snapshotExpired(w.holder, held)})
 		}
 	}
 	s.mu.Unlock()
