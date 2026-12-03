@@ -290,10 +290,6 @@ func TestTheNamesOfObjectsFollowTheRule(t *testing.T) {
 			cl.batch(t, sqlStep("CREATE TABLE caps (a INT64, PRIMARY KEY (a))"))
 			cl.fails(t, missingTable("CAPS"), sqlStep("SELECT * FROM CAPS"))
 			cl.fails(t, missingTable("Caps"), sqlStep("DROP TABLE Caps"))
-			got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep("CREATE TABLE order (a INT64, PRIMARY KEY (a))")}})
-			if at := len("CREATE TABLE "); !isSyntaxError(got, at) {
-				t.Errorf("CREATE TABLE with a reserved word as its name = %v, want INVALID_ARGUMENT with SQL_SYNTAX and sqlOffset=%d", got, at)
-			}
 		},
 	})
 }

@@ -3,6 +3,8 @@
 // Package reservedwords holds the reserved words of SQL.
 package reservedwords
 
+import "slices"
+
 // MaxLen is the length of the longest reserved word.
 const MaxLen = 10
 
@@ -13,6 +15,11 @@ func Lookup(upper []byte) (string, bool) {
 	// The conversion in the index of a map does not allocate.
 	w, ok := words[string(upper)]
 	return w, ok
+}
+
+// All returns every reserved word, in the order of the list.
+func All() []string {
+	return slices.Clone(all)
 }
 
 // words maps each reserved word to itself, so that Lookup returns a constant.
@@ -67,4 +74,58 @@ var words = map[string]string{
 	"WHEN":       "WHEN",
 	"WHERE":      "WHERE",
 	"WITH":       "WITH",
+}
+
+// all holds every reserved word, in the order of the list.
+var all = []string{
+	"ALL",
+	"AND",
+	"ARRAY",
+	"AS",
+	"ASC",
+	"CASE",
+	"CAST",
+	"CHECK",
+	"CONSTRAINT",
+	"CREATE",
+	"CROSS",
+	"DEFAULT",
+	"DESC",
+	"DISTINCT",
+	"DO",
+	"ELSE",
+	"END",
+	"FALSE",
+	"FOR",
+	"FROM",
+	"GRANT",
+	"GROUP",
+	"HAVING",
+	"IN",
+	"INNER",
+	"INTO",
+	"IS",
+	"JOIN",
+	"LEFT",
+	"LIKE",
+	"LIMIT",
+	"MAP",
+	"NOT",
+	"NULL",
+	"OFFSET",
+	"ON",
+	"OR",
+	"ORDER",
+	"PRIMARY",
+	"RETURNING",
+	"SELECT",
+	"TABLE",
+	"THEN",
+	"TO",
+	"TRUE",
+	"UNION",
+	"UNIQUE",
+	"WHEN",
+	"WHERE",
+	"WITH",
 }
