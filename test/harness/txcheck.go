@@ -336,8 +336,8 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 			add("TX-3", "has its statement %d, which fails on the state before the entry: %v", j, err)
 			return nil
 		}
-		if seen := []string(nil); res != nil && j < len(got) {
-			if seen = resultSet(got[j].Rows); !res.gives(seen) {
+		if res != nil && j < len(got) {
+			if seen := resultSet(got[j].Rows); !res.gives(seen) {
 				what := "read"
 				if _, read := s.(*syntax.Query); !read {
 					what = "statement with RETURNING"
@@ -566,8 +566,8 @@ func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) ([]
 // insertTuples returns the values of each row that the insert s writes, as
 // functions that give the outcome of a value in a column of a type: the
 // expressions of VALUES, which ev evaluates, or the values of the rows of
-// the query of INSERT ... SELECT. A query that fails gives one row whose
-// values fail.
+// the query of INSERT ... SELECT, which ev runs on its state. It returns a
+// failError when the query fails.
 func insertTuples(s *syntax.Insert, ev evaluator) ([][]func(types.Type) (outcome, error), error) {
 	var out [][]func(types.Type) (outcome, error)
 	if s.Query == nil {
@@ -794,9 +794,9 @@ func (c *txChecker) checkReads() error {
 
 // checkOrders checks the order of the rows of each read with ORDER BY that
 // the server answered: each row comes after the row before it, in the order
-// of the columns of ORDER BY, by the rules of their types and of NULL. A read in another
-// order is a violation of TX-3: no run of the batches one at a time returns
-// it.
+// of the columns of ORDER BY, by the rules of their types and of NULL. A
+// read in another order is a violation of TX-3: no run of the batches one
+// at a time returns it.
 func (c *txChecker) checkOrders() {
 	for i, op := range c.ops {
 		res := results(op)
@@ -939,7 +939,7 @@ func describeObservations(obs []observation) string {
 		names := strings.Join(o.spec.tables, ", ")
 		switch {
 		case !o.exists:
-			fmt.Fprintf(&b, "a table of %s missing", names)
+			fmt.Fprintf(&b, "a missing table among %s", names)
 		case o.spec.whole != "":
 			fmt.Fprintf(&b, "%d rows of %s", len(o.rows), names)
 		default:

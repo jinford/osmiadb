@@ -296,9 +296,10 @@ func (g *queryGen) orderLimit() {
 // queryWrites returns one or two statements that write with queries in a
 // batch with the tenant ID tn, or with none when tn is "": INSERT ...
 // SELECT of rows at hot keys into the keys of the batch alone; an UPDATE of
-// a hot row whose condition has EXISTS, or whose amount is the amount of a
-// hot row of another table; a DELETE of the hot rows that a subquery finds;
-// or an INSERT, an UPDATE, or a DELETE with RETURNING.
+// a hot row whose condition has EXISTS, or that sets its amount to the
+// amount of a hot row that a subquery reads; a DELETE of the hot rows that
+// a subquery finds; or an INSERT, an UPDATE, or a DELETE. The statements
+// without a subquery have RETURNING, and the others in about half of them.
 func (p *planner) queryWrites(rng *rand.Rand, tn string) []Step {
 	var steps []Step
 	row := 0
@@ -352,7 +353,7 @@ func (p *planner) queryWrites(rng *rand.Rand, tn string) []Step {
 			g.w(s.SQL)
 			g.params = s.Params
 		}
-		if k := g.sql.String(); !strings.Contains(k, "SELECT") || rng.IntN(2) == 0 {
+		if !strings.Contains(g.sql.String(), "SELECT") || rng.IntN(2) == 0 {
 			g.returning()
 		}
 		steps = append(steps, g.step())

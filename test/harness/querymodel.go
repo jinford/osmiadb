@@ -616,24 +616,17 @@ func (qr *queryRun) selectPart(s *syntax.Select, outer *frame, with *withScope) 
 	}
 	out := newRelation()
 	base := &frame{outer: outer, with: with}
-	var items []fromItem
-	if s.From != nil {
-		var err error
-		if items, err = qr.fromItems(s.From, with, &out); err != nil {
-			return relation{}, err
-		}
-	}
-	out.cols = columnNames(s.Items, items)
-	var err error
 	if s.From == nil {
-		err = qr.project(s.Items, qr.evaluator(base), &out)
-	} else {
-		err = qr.join(items, s.Where, base, &out, func(f *frame) error { return qr.project(s.Items, qr.evaluator(f), &out) })
+		out.cols = columnNames(s.Items, nil)
+		return out, qr.project(s.Items, qr.evaluator(base), &out)
 	}
+	items, err := qr.fromItems(s.From, with, &out)
 	if err != nil {
 		return relation{}, err
 	}
-	return out, nil
+	out.cols = columnNames(s.Items, items)
+	err = qr.join(items, s.Where, base, &out, func(f *frame) error { return qr.project(s.Items, qr.evaluator(f), &out) })
+	return out, err
 }
 
 // fromItem is a FROM item of a SELECT part: the name by which the
