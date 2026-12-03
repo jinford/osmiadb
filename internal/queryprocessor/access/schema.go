@@ -12,15 +12,13 @@ import (
 // CreateNamespace writes the definition of the new namespace n, and its name
 // name.
 func CreateNamespace(tx Txn, name string, n *catalog.Namespace) error {
-	descriptor, err := catalog.EncodeDescriptor(n)
-	if err != nil {
-		return err
-	}
 	target, err := catalog.EncodeNameTarget(n.Object())
 	if err != nil {
 		return err
 	}
-	tx.Put(catalog.DescriptorKey(n.ID), descriptor)
+	if err := putDefinition(tx, n, name); err != nil {
+		return err
+	}
 	tx.Put(catalog.NameKey(catalog.NoNamespace, name), target)
 	return nil
 }
