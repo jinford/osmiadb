@@ -451,13 +451,9 @@ func TestOrderByReadsTheRowsOfTheResultWhenAStepSaysSo(t *testing.T) {
 func TestTheStepOfAClauseThatThisServerDoesNotRunFails(t *testing.T) {
 	c := twoTables(t)
 	for _, sql := range []string{
-		"WITH w AS (SELECT id FROM t) SELECT id FROM w",
-		"SELECT id FROM t UNION SELECT id FROM u",
-		"SELECT id FROM t UNION ALL SELECT id FROM u",
 		"SELECT name FROM t GROUP BY name",
 		"SELECT name FROM t HAVING name = 'a'",
 		"SELECT DISTINCT name FROM t",
-		"SELECT x FROM unnest(ARRAY[1, 2]) AS x",
 		"SELECT id FROM t ORDER BY 1",
 		"EXPLAIN SELECT id FROM t",
 		"INSERT INTO t SELECT id, name FROM t IN BACKGROUND",

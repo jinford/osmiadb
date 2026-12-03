@@ -1,6 +1,7 @@
 package jsonvalue
 
 import (
+	"hash/maphash"
 	"math/big"
 	"math/rand/v2"
 	"strconv"
@@ -19,8 +20,16 @@ func mustParse(t *testing.T, text string) string {
 }
 
 // = ignores the order of the keys, and compares numbers by their value and
-// strings by their characters.
+// strings by their characters. Two equal documents write the same hash, and
+// two documents that are not equal write different hashes.
 func TestEqualComparesTheContent(t *testing.T) {
+	seed := maphash.MakeSeed()
+	hash := func(doc string) uint64 {
+		var h maphash.Hash
+		h.SetSeed(seed)
+		WriteHash(&h, doc)
+		return h.Sum64()
+	}
 	for _, c := range []struct {
 		a, b string
 		want bool
@@ -71,6 +80,9 @@ func TestEqualComparesTheContent(t *testing.T) {
 		}
 		if got := Equal(b, a); got != c.want {
 			t.Errorf("Equal(%s, %s) = %t, want %t", b, a, got, c.want)
+		}
+		if got := hash(a) == hash(b); got != c.want {
+			t.Errorf("the hashes of %s and %s are equal: %t, want %t", a, b, got, c.want)
 		}
 	}
 }
