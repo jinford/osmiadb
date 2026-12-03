@@ -1,6 +1,7 @@
 package syntax
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/statements"
@@ -66,6 +67,11 @@ func TestStatements(t *testing.T) {
 		},
 		{"CREATE TABLE if (if INT64, PRIMARY KEY (if))", "(create-table if (column if INT64) (primary-key (if)))"},
 
+		// CREATE INDEX.
+		{"CREATE INDEX i ON t (a)", "(create-index i t (a))"},
+		{"create index if not exists by_status on s.invoices (status, id desc, n ASC) in background", "(create-index if-not-exists by_status s.invoices (status (desc id) n) in-background)"},
+		{"CREATE INDEX if ON t (a)", "(create-index if t (a))"},
+
 		// DROP TABLE.
 		{"DROP TABLE t", "(drop-table t)"},
 		{"drop table if exists s.t cascade;", "(drop-table if-exists s.t cascade)"},
@@ -73,7 +79,8 @@ func TestStatements(t *testing.T) {
 
 		// EXPLAIN.
 		{"EXPLAIN SELECT * FROM t WHERE a = ?", "(explain (query (select [*] (from t) (where (= a ?0)))))"},
-		{"EXPLAIN CREATE INDEX i ON t (a)", "(explain (unparsed CREATE INDEX))"},
+		{"EXPLAIN DROP INDEX i ON t", "(explain (unparsed DROP INDEX))"},
+		{"EXPLAIN CREATE INDEX i ON t (a)", "(explain (create-index i t (a)))"},
 
 		// Comments and white space.
 		{"-- a comment\nSELECT /* one /* inside */ more */ 1 -- the end", "(query (select [1]))"},
@@ -176,6 +183,14 @@ func TestStatementErrors(t *testing.T) {
 		{"CREATE TABLE t (PRIMARY (a))", 24, "expected KEY, found '('"},
 		{"CREATE TABLE t (a INT32)", 18, "expected a type, found a name that is not a type"},
 		{"CREATE TABLE t (a INT64) TENANT a", 32, "expected BY, found a name"},
+		{"CREATE INDEX ON t (a)", 13, "expected the name of an index, found a reserved word"},
+		{"CREATE INDEX i t (a)", 15, "expected ON, found a name"},
+		{"CREATE INDEX i ON t", 19, "expected '(', found the end of the statement"},
+		{"CREATE INDEX i ON t ()", 21, "expected the name of a column, found ')'"},
+		{"CREATE INDEX i ON t (a + 1)", 23, "expected ')', found '+'"},
+		{"CREATE INDEX i ON t (a DESC DESC)", 28, "expected ')', found a reserved word"},
+		{"CREATE INDEX i ON t (a) WHERE a > 1", 24, "expected the end of the statement, found a reserved word"},
+		{"CREATE INDEX IF EXISTS i ON t (a)", 16, "expected ON, found a name"},
 		{"DROP TABLE", 10, "expected the name of a table, found the end of the statement"},
 		{"DROP TABLE t RESTRICT", 13, "expected the end of the statement, found a name"},
 		{"TRUNCATE TABLE", 14, "expected the name of a table, found the end of the statement"},
@@ -292,7 +307,7 @@ func TestNodePositions(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT 1", "INSERT INTO t VALUES (1)", "UPDATE t SET a = 1", "DELETE FROM t",
 		"CREATE TABLE t (a INT64)", "DROP TABLE t", "EXPLAIN SELECT 1", "TRUNCATE TABLE t",
-		"PURGE TENANT 'a'",
+		"PURGE TENANT 'a'", "CREATE INDEX i ON t (a)",
 	} {
 		parsed, err := Parse(sql)
 		if err != nil {
@@ -316,5 +331,67 @@ func TestNodePositions(t *testing.T) {
 	}
 	if typ := ct.Statement.(*CreateTable).Columns[0].Type; typ.Pos() != 18 || typ.Elem.Pos() != 27 {
 		t.Errorf("the types begin at %d and %d, want 18 and 27", typ.Pos(), typ.Elem.Pos())
+	}
+}
+
+// The texts of the expressions of DEFAULT, AS (...) STORED, and CHECK are
+// the bytes of the statement from their first token to the end of their
+// last token, without the spaces and the comments around them. Each text
+// parses with ParseExpression to the same expression.
+func TestTheExpressionsOfATableKeepTheirText(t *testing.T) {
+	parsed, err := Parse("CREATE TABLE t (a INT64 DEFAULT  1 +  2 , b INT64 AS ( a * \"x\" -- why\n) STORED, CHECK (\n\tcoalesce(a, 0) > 0 /* not */ ), PRIMARY KEY (a))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct := parsed.Statement.(*CreateTable)
+	for _, c := range []struct {
+		name string
+		x    Expr
+		text string
+		want string
+	}{
+		{"DEFAULT", ct.Columns[0].Default, ct.Columns[0].DefaultText, "1 +  2"},
+		{"AS (...) STORED", ct.Columns[1].Generated, ct.Columns[1].GeneratedText, `a * "x"`},
+		{"CHECK", ct.Constraints[0].Check, ct.Constraints[0].CheckText, "coalesce(a, 0) > 0"},
+	} {
+		if c.text != c.want {
+			t.Errorf("the text of %s is %q, want %q", c.name, c.text, c.want)
+		}
+		x, err := ParseExpression(c.text)
+		if err != nil {
+			t.Errorf("ParseExpression(%q): %v", c.text, err)
+			continue
+		}
+		if got, want := dump(x), dump(c.x); got != want {
+			t.Errorf("ParseExpression(%q) = %s, want %s", c.text, got, want)
+		}
+	}
+}
+
+// ParseExpression refuses text that is no expression alone, with the
+// offset of the error in the text.
+func TestParseExpressionRefusesTextThatIsNoExpression(t *testing.T) {
+	for _, c := range []struct {
+		text    string
+		offset  int
+		message string
+	}{
+		{"", 0, "expected an expression, found the end of the statement"},
+		{"a > 0)", 5, "expected the end of the expression, found ')'"},
+		{"a > 0; SELECT 1", 5, "expected the end of the expression, found ';'"},
+		{"a >", 3, "expected an expression, found the end of the statement"},
+		{"'\xff'", 1, "the expression has a byte that is not valid UTF-8"},
+	} {
+		_, err := ParseExpression(c.text)
+		if err == nil {
+			t.Errorf("ParseExpression(%q): no error", c.text)
+			continue
+		}
+		if off, _ := err.Offset(); err.Reason().Reason() != "SQL_SYNTAX" || off != c.offset || err.Error() != c.message {
+			t.Errorf("ParseExpression(%q) failed with %s at %d: %q; want SQL_SYNTAX at %d: %q", c.text, err.Reason().Reason(), off, err.Error(), c.offset, c.message)
+		}
+	}
+	if _, err := ParseExpression(strings.Repeat("1", MaxStatementBytes+1)); err == nil || err.Reason().Reason() != "INVALID_VALUE" {
+		t.Errorf("ParseExpression of %d bytes = %v, want INVALID_VALUE", MaxStatementBytes+1, err)
 	}
 }

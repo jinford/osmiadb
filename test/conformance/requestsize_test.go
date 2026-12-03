@@ -54,9 +54,8 @@ func TestARequestOverTheSizeLimitFails(t *testing.T) {
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          batchOnly("it checks the limit of the size of the request of ExecuteTx, which holds every statement"),
+		large:          true,
 		run: func(t *testing.T, c combination) {
-			largeMessages.Lock()
-			defer largeMessages.Unlock()
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			if got := cl.executeTx(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{{Sql: createAccounts}}}); got.code != 0 {
@@ -122,7 +121,7 @@ func paddedClient(t *testing.T, s *osmiaServer, n int64) *client {
 	tr := &http.Transport{Protocols: &protocols}
 	t.Cleanup(tr.CloseIdleConnections)
 	hc := &http.Client{Transport: paddedBody{base: tr, n: n}}
-	cc := connect.NewClient(connecthttp.NewTransport(hc, s.baseURL(), connecthttp.WithProtoJSON()))
+	cc := newConnectClient(t, connecthttp.NewTransport(hc, s.baseURL(), connecthttp.WithProtoJSON()))
 	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc)}
 }
 
@@ -136,9 +135,8 @@ func TestAnHTTPJSONBodyOverItsLimitFailsBeforeItIsDecoded(t *testing.T) {
 	runScenario(t, scenario{
 		entryPoints:    []entryPoint{entryHTTPJSON},
 		configurations: []configuration{configInMemory, configSingleNode},
+		large:          true,
 		run: func(t *testing.T, c combination) {
-			largeMessages.Lock()
-			defer largeMessages.Unlock()
 			s := startIn(t, c.configuration)
 			if got := paddedClient(t, s, httpBodyMaxBytes).getServerInfo(t); got.code != 0 {
 				t.Errorf("GetServerInfo with a body of %d bytes = %v, want a response", httpBodyMaxBytes, got)

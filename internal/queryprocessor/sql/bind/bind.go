@@ -94,6 +94,11 @@ type Catalog struct {
 	// names that it checks. Its reads are reads of the transaction, so they
 	// decide its conflicts.
 	Reads catalog.Reader
+	// Snapshot reads the definitions at the snapshot of the transaction,
+	// without the writes of the transaction. A table that it does not have
+	// is a table that the transaction created. Its reads are not reads of
+	// the transaction: the snapshot does not change.
+	Snapshot catalog.Reader
 }
 
 // Request is what the request of a statement gives to bind.
@@ -114,7 +119,7 @@ type Request struct {
 
 // Statement is a statement after bind: *Select, *Explain, *Insert,
 // *Update, *Delete, *TruncateTable, *PurgeTenant, *CreateTable, *DropTable,
-// or *Nothing.
+// *CreateIndex, or *Nothing.
 type Statement interface {
 	bound()
 }
@@ -227,9 +232,19 @@ type DropTable struct {
 	ID        catalog.ObjectID
 }
 
+// CreateIndex is a CREATE INDEX on a table that the transaction created.
+type CreateIndex struct {
+	// Table is the table with its definition after the statement: the
+	// definition that the statement read, with the new index.
+	Table Table
+	// Index is the ID of the new index.
+	Index catalog.IndexID
+}
+
 // Nothing is a statement that changes nothing and returns nothing: CREATE
-// TABLE IF NOT EXISTS of a name that a table has, and DROP TABLE IF EXISTS
-// of a table that does not exist.
+// TABLE IF NOT EXISTS of a name that a table has, CREATE INDEX IF NOT EXISTS
+// of a name that an index of the table has, and DROP TABLE IF EXISTS of a
+// table that does not exist.
 type Nothing struct{}
 
 func (*Select) bound()        {}
@@ -240,6 +255,7 @@ func (*TruncateTable) bound() {}
 func (*PurgeTenant) bound()   {}
 func (*CreateTable) bound()   {}
 func (*DropTable) bound()     {}
+func (*CreateIndex) bound()   {}
 func (*Nothing) bound()       {}
 
 // binder binds one statement.

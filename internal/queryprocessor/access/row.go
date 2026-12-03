@@ -152,10 +152,10 @@ func rowTenant(t *catalog.Table, name string, row []types.Value) (tenant.ID, err
 }
 
 // tenantSpans returns the spans of the keys of the rows of the tenant id in
-// the table t, which has a tenant column, with the index entries and the
-// unique entries of those rows. A table has no index and no unique
-// constraint but its primary key, so the rows of one tenant are one span.
-// It fails when t has no tenant column, or id is the zero ID.
+// the table t, which has a tenant column, with the entries of its indexes
+// and of its unique constraints of those rows: one span for the rows, then
+// one for each index, and one for each unique constraint. It fails when t
+// has no tenant column, or id is the zero ID.
 func tenantSpans(t *catalog.Table, id tenant.ID) ([]keyspace.Span, error) {
 	if !t.HasTenant() {
 		return nil, fmt.Errorf("the spans of a tenant of the table %d: the table has no tenant column", t.ID)
@@ -168,7 +168,22 @@ func tenantSpans(t *catalog.Table, id tenant.ID) ([]keyspace.Span, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []keyspace.Span{rows}, nil
+	spans := []keyspace.Span{rows}
+	for _, ix := range t.Indexes {
+		s, err := keyspace.IndexEntrySpan(uint64(t.ID), uint64(ix.ID), kt.Scope())
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, s)
+	}
+	for _, u := range t.Uniques {
+		s, err := keyspace.UniqueEntrySpan(uint64(t.ID), uint64(u.ID), kt.Scope())
+		if err != nil {
+			return nil, err
+		}
+		spans = append(spans, s)
+	}
+	return spans, nil
 }
 
 // keySpan returns the range of the keys of the rows of t whose primary key

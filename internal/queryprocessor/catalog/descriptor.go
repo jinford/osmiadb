@@ -46,15 +46,26 @@ type IndexID uint32
 // ColumnID. The primary key is a constraint.
 type ConstraintID uint32
 
-// KeyVersion is a version of the encoding of the keys of the rows of a table.
-// A table keeps the version that it has when it is created.
+// KeyVersion is a version of the encoding of keys: of the keys of the rows
+// of a table, or of the keys of the entries of an index or of a unique
+// constraint. A table, an index, and a unique constraint each keep the
+// version that they have when they are created.
 type KeyVersion uint32
 
-// KeyVersion1 is the first version of the encoding of the keys of the rows.
+// KeyVersion1 is the first version of the encoding of the keys.
+//
 // After the tag and the table ID, the key of a row of a table with a tenant
 // column has the tenant ID of the row. Then the key has the value of each
 // column of the primary key, in the order of the key, each in the encoding
 // that internal/format/keyspace gives to its kind.
+//
+// After the tag, the table ID, and the ID of the index or of the
+// constraint, the key of an entry has the tenant ID of the row when the
+// table has a tenant column. Then it has the value of each column of the
+// entry in the order of the key, each with a mark of NULL, and inverted for
+// a column in descending order. Then it has the values of the primary key
+// of the row, as the key of the row has them. Package
+// internal/format/keyspace gives the encoding of the values of an entry.
 const KeyVersion1 KeyVersion = 1
 
 // NewTableKeyVersion is the version of the encoding of the keys of the rows
@@ -82,6 +93,12 @@ type Table struct {
 	// It is 0 when the table has no TENANT BY. The tenant column decides the
 	// tenant of each row, and the table never changes it.
 	TenantColumn ColumnID
+	// Indexes are the secondary indexes, Uniques the unique constraints, and
+	// Checks the CHECK constraints of the table, each in the order of their
+	// IDs. The primary key is not among them.
+	Indexes []Index
+	Uniques []Unique
+	Checks  []Check
 }
 
 // Column is the definition of one column of a table.
@@ -96,6 +113,13 @@ type Column struct {
 	// once goes to no other field. 0 is the value before the column gives
 	// the first ID.
 	MaxFieldID types.FieldID
+	// Default is the expression of DEFAULT, which an INSERT evaluates for
+	// the column when it does not name it, or nil. Generated is the
+	// expression of AS (...) STORED, from which each write computes the
+	// value of the column, or nil. AutoIncrement is true for an
+	// AUTO_INCREMENT column. A column has at most one of the three.
+	Default, Generated *Expression
+	AutoIncrement      bool
 }
 
 // PrimaryKey is the primary key of a table.
@@ -179,9 +203,10 @@ func (t *Table) ColumnIndexByName(name string) (i int, found bool) {
 // each ID is given and unique, each name is set and unique, each type and
 // the key version are known, the primary key has at least one column, each a
 // column of t of a type with an order that does not allow NULL, and the
-// tenant column, when t has
-// one, is a column of t of a kind that a tenant column can have, which does
-// not allow NULL.
+// tenant column, when t has one, is a column of t of a kind that a tenant
+// column can have, which does not allow NULL. The columns, the indexes, and
+// the constraints also meet the rules of validateColumn, validateIndexes,
+// and validateConstraints.
 func (t *Table) validate() error {
 	if t.ID == 0 {
 		return fmt.Errorf("the table has the object ID 0")
@@ -200,6 +225,9 @@ func (t *Table) validate() error {
 		}
 		if err := checkFieldIDs(c.Type, c.MaxFieldID, map[types.FieldID]bool{}); err != nil {
 			return fmt.Errorf("the column %q of the table %d: %w", c.Name, t.ID, err)
+		}
+		if err := t.validateColumn(c); err != nil {
+			return err
 		}
 		for _, d := range t.Columns[:i] {
 			if d.ID == c.ID {
@@ -235,19 +263,21 @@ func (t *Table) validate() error {
 			}
 		}
 	}
-	if !t.HasTenant() {
-		return nil
+	if t.HasTenant() {
+		c, found := t.ColumnIndex(t.TenantColumn)
+		switch {
+		case !found:
+			return fmt.Errorf("the table %d has the tenant column ID %d, which is no column of the table", t.ID, t.TenantColumn)
+		case !tenant.ColumnKind(t.Columns[c].Type.Kind()):
+			return fmt.Errorf("the tenant column %q of the table %d has the type %s, which a tenant column does not have", t.Columns[c].Name, t.ID, t.Columns[c].Type)
+		case t.Columns[c].Type.Nullable():
+			return fmt.Errorf("the tenant column %q of the table %d allows NULL", t.Columns[c].Name, t.ID)
+		}
 	}
-	c, found := t.ColumnIndex(t.TenantColumn)
-	switch {
-	case !found:
-		return fmt.Errorf("the table %d has the tenant column ID %d, which is no column of the table", t.ID, t.TenantColumn)
-	case !tenant.ColumnKind(t.Columns[c].Type.Kind()):
-		return fmt.Errorf("the tenant column %q of the table %d has the type %s, which a tenant column does not have", t.Columns[c].Name, t.ID, t.Columns[c].Type)
-	case t.Columns[c].Type.Nullable():
-		return fmt.Errorf("the tenant column %q of the table %d allows NULL", t.Columns[c].Name, t.ID)
+	if err := t.validateIndexes(); err != nil {
+		return err
 	}
-	return nil
+	return t.validateConstraints()
 }
 
 // checkFieldIDs checks the IDs of the fields of each Struct in typ, the
@@ -316,7 +346,6 @@ func tableMessage(t *Table) *internalv1.TableDescriptor {
 		PrimaryKey: &internalv1.PrimaryKeyDescriptor{
 			ConstraintId: uint32(t.PrimaryKey.ID),
 			Name:         t.PrimaryKey.Name,
-			ColumnIds:    make([]uint32, len(t.PrimaryKey.Columns)),
 		},
 		KeyVersion:      uint32(t.KeyVersion),
 		MaxColumnId:     uint32(t.MaxColumnID),
@@ -326,16 +355,70 @@ func tableMessage(t *Table) *internalv1.TableDescriptor {
 	}
 	for i, c := range t.Columns {
 		msg.Columns[i] = &internalv1.ColumnDescriptor{
-			Id:         uint32(c.ID),
-			Name:       c.Name,
-			Type:       typeMessage(c.Type),
-			MaxFieldId: uint32(c.MaxFieldID),
+			Id:            uint32(c.ID),
+			Name:          c.Name,
+			Type:          typeMessage(c.Type),
+			MaxFieldId:    uint32(c.MaxFieldID),
+			DefaultValue:  expressionMessage(c.Default),
+			Generated:     expressionMessage(c.Generated),
+			AutoIncrement: c.AutoIncrement,
 		}
 	}
-	for i, id := range t.PrimaryKey.Columns {
-		msg.PrimaryKey.ColumnIds[i] = uint32(id)
+	msg.PrimaryKey.ColumnIds = columnIDs(t.PrimaryKey.Columns)
+	for _, ix := range t.Indexes {
+		m := &internalv1.IndexDescriptor{IndexId: uint32(ix.ID), Name: ix.Name, KeyVersion: uint32(ix.KeyVersion)}
+		for _, c := range ix.Columns {
+			m.Columns = append(m.Columns, &internalv1.IndexColumn{ColumnId: uint32(c.ID), Descending: c.Descending})
+		}
+		msg.Indexes = append(msg.Indexes, m)
+	}
+	for _, u := range t.Uniques {
+		msg.Uniques = append(msg.Uniques, &internalv1.UniqueDescriptor{ConstraintId: uint32(u.ID), Name: u.Name, ColumnIds: columnIDs(u.Columns), KeyVersion: uint32(u.KeyVersion)})
+	}
+	for _, c := range t.Checks {
+		msg.Checks = append(msg.Checks, &internalv1.CheckDescriptor{ConstraintId: uint32(c.ID), Name: c.Name, Condition: expressionMessage(&c.Condition)})
 	}
 	return msg
+}
+
+// columnIDs returns ids as the IDs of a message.
+func columnIDs(ids []ColumnID) []uint32 {
+	out := make([]uint32, len(ids))
+	for i, id := range ids {
+		out[i] = uint32(id)
+	}
+	return out
+}
+
+// expressionMessage returns the message of the expression x, or nil when x
+// is nil.
+func expressionMessage(x *Expression) *internalv1.Expression {
+	if x == nil {
+		return nil
+	}
+	return &internalv1.Expression{Sql: x.SQL}
+}
+
+// expression returns the expression of the message msg, or nil when msg is
+// nil.
+func expression(msg *internalv1.Expression) *Expression {
+	if msg == nil {
+		return nil
+	}
+	return &Expression{SQL: msg.GetSql()}
+}
+
+// columnIDsOf returns the IDs of a message as column IDs, or nil when the
+// message has none.
+func columnIDsOf(ids []uint32) []ColumnID {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]ColumnID, len(ids))
+	for i, id := range ids {
+		out[i] = ColumnID(id)
+	}
+	return out
 }
 
 // typeKinds holds the kind of the message of each kind.
@@ -507,20 +590,34 @@ func table(id ObjectID, msg *internalv1.TableDescriptor) (*Table, error) {
 				return nil, fmt.Errorf("the column %q of the table %d: %s", c.GetName(), id, err.Error())
 			}
 			t.Columns[i] = Column{
-				ID:         ColumnID(c.GetId()),
-				Name:       c.GetName(),
-				Type:       typ,
-				MaxFieldID: types.FieldID(c.GetMaxFieldId()),
+				ID:            ColumnID(c.GetId()),
+				Name:          c.GetName(),
+				Type:          typ,
+				MaxFieldID:    types.FieldID(c.GetMaxFieldId()),
+				Default:       expression(c.GetDefaultValue()),
+				Generated:     expression(c.GetGenerated()),
+				AutoIncrement: c.GetAutoIncrement(),
 			}
 		}
 	}
 	pk := msg.GetPrimaryKey()
-	t.PrimaryKey = PrimaryKey{ID: ConstraintID(pk.GetConstraintId()), Name: pk.GetName()}
-	if ids := pk.GetColumnIds(); len(ids) > 0 {
-		t.PrimaryKey.Columns = make([]ColumnID, len(ids))
-		for i, c := range ids {
-			t.PrimaryKey.Columns[i] = ColumnID(c)
+	t.PrimaryKey = PrimaryKey{ID: ConstraintID(pk.GetConstraintId()), Name: pk.GetName(), Columns: columnIDsOf(pk.GetColumnIds())}
+	for _, m := range msg.GetIndexes() {
+		ix := Index{ID: IndexID(m.GetIndexId()), Name: m.GetName(), KeyVersion: KeyVersion(m.GetKeyVersion())}
+		for _, c := range m.GetColumns() {
+			ix.Columns = append(ix.Columns, IndexColumn{ID: ColumnID(c.GetColumnId()), Descending: c.GetDescending()})
 		}
+		t.Indexes = append(t.Indexes, ix)
+	}
+	for _, m := range msg.GetUniques() {
+		t.Uniques = append(t.Uniques, Unique{ID: ConstraintID(m.GetConstraintId()), Name: m.GetName(), Columns: columnIDsOf(m.GetColumnIds()), KeyVersion: KeyVersion(m.GetKeyVersion())})
+	}
+	for _, m := range msg.GetChecks() {
+		c := Check{ID: ConstraintID(m.GetConstraintId()), Name: m.GetName()}
+		if x := expression(m.GetCondition()); x != nil {
+			c.Condition = *x
+		}
+		t.Checks = append(t.Checks, c)
 	}
 	return t, nil
 }

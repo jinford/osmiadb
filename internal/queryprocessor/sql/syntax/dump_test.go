@@ -348,6 +348,24 @@ func dumpTo(b *strings.Builder, n any) {
 			items = append(items, "cascade")
 		}
 		list("drop-table", items...)
+	case *CreateIndex:
+		items := []any{}
+		if n.IfNotExists {
+			items = append(items, "if-not-exists")
+		}
+		items = append(items, n.Name, n.Table)
+		cols := make([]string, len(n.Columns))
+		for i, c := range n.Columns {
+			cols[i] = dump(c.Name)
+			if c.Desc {
+				cols[i] = "(desc " + cols[i] + ")"
+			}
+		}
+		items = append(items, "("+strings.Join(cols, " ")+")")
+		if n.InBackground {
+			items = append(items, "in-background")
+		}
+		list("create-index", items...)
 	case *TruncateTable:
 		items := []any{n.Table}
 		if n.Tenant != nil {

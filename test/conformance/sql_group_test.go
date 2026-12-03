@@ -359,14 +359,15 @@ func TestAGroupedQueryThatBreaksItsRulesFails(t *testing.T) {
 // and in a Query. The same statement over fewer rows runs.
 func TestAGroupOverTheWorkingMemoryLimitFails(t *testing.T) {
 	parallel(t)
-	// Three bodies of 30 MiB: two fit in the working memory, and three do
-	// not.
-	bodies := []string{strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20), strings.Repeat("c", 30<<20)}
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			// Three bodies of 30 MiB: two fit in the working memory, and three
+			// do not.
+			bodies := []string{strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20), strings.Repeat("c", 30<<20)}
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
