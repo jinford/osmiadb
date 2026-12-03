@@ -164,6 +164,59 @@ func TestRanOnEachConfigurationNeedsEachScenarioToPassOnEachConfiguration(t *tes
 	}
 }
 
+func TestRanInEachSendModeNeedsEachScenarioToPassWithInteractiveTransactionsOrToGiveAReason(t *testing.T) {
+	const pkg = "github.com/osmiadb/osmia/test/conformance"
+	event := func(action, test string) string {
+		return `{"Action":"` + action + `","Package":"` + pkg + `","Test":"` + test + `"}` + "\n"
+	}
+	output := func(test, line string) string {
+		return `{"Action":"output","Package":"` + pkg + `","Test":"` + test + `","Output":"    matrix_test.go:202: ` + line + `\n"}` + "\n"
+	}
+	skipped := func(test, reason string) string {
+		return output(test, batchOnlyLine+reason) + event("skip", test)
+	}
+	both := event("pass", "TestA/grpc,in-memory,batch") + event("pass", "TestA/grpc,in-memory,interactive") + event("pass", "TestA/http-json,in-memory,batch") + event("pass", "TestA") +
+		event("pass", "TestB/cases/grpc,batch") + event("pass", "TestB/cases/grpc,interactive") + event("pass", "TestB/cases") + event("pass", "TestB") +
+		event("pass", "TestC/grpc,single-node,batch") + skipped("TestC/grpc,single-node,interactive", "it sends emits") + event("pass", "TestC") +
+		event("pass", "TestD/grpc,in-memory") + event("pass", "TestD")
+	for _, tc := range []struct {
+		name    string
+		results string
+		want    string
+		counts  string
+	}{
+		{"each scenario ran in each mode or gave a reason", both, "", "2 ran with batches and with interactive transactions, and 1 ran only with batches"},
+		{"no scenario ran with interactive transactions", event("pass", "TestA/grpc,in-memory,batch") + skipped("TestA/grpc,in-memory,interactive", "it sends emits"), "no scenario of " + pkg + " passed with interactive transactions", "0 ran with batches and with interactive transactions, and 1 ran only"},
+		{"a scenario has no combination with interactive transactions", both + event("pass", "TestE/grpc,in-memory,batch"), pkg + ".TestE/grpc,in-memory,batch passed, and " + pkg + ".TestE/grpc,in-memory,interactive did not pass", ""},
+		{"a combination failed with interactive transactions", both + event("pass", "TestE/grpc,batch") + event("fail", "TestE/grpc,interactive"), "TestE/grpc,interactive did not pass", ""},
+		{"a combination was skipped for another reason", both + event("pass", "TestE/grpc,batch") + output("TestE/grpc,interactive", "the server is gone") + event("skip", "TestE/grpc,interactive"), "TestE/grpc,interactive did not pass", ""},
+		{"a combination was skipped with no reason", both + event("pass", "TestE/grpc,batch") + skipped("TestE/grpc,interactive", ""), "TestE/grpc,interactive did not pass", ""},
+		{"an entry point sends only batches", both + event("pass", "TestE/http-json,single-node,batch"), "", ""},
+		{"a test of another package ran only with batches", both + strings.ReplaceAll(event("pass", "TestE/grpc,batch"), pkg, pkg+"/other"), "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := parseTestResults(strings.NewReader(tc.results))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = ranInEachSendMode(pkg, batchEntryPoints)(r)
+			if tc.want == "" {
+				if err != nil {
+					t.Errorf("ranInEachSendMode = %v, want nil", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ranInEachSendMode = %v, want an error with %q", err, tc.want)
+			}
+			if tc.counts == "" {
+				return
+			}
+			if got := sendModeCounts(pkg, batchEntryPoints)(r); len(got) != 1 || !strings.Contains(got[0], tc.counts) {
+				t.Errorf("sendModeCounts = %q, want one line with %q", got, tc.counts)
+			}
+		})
+	}
+}
+
 // TestEachTestOnOneConfigurationHasAReason checks the list of the scenarios
 // on one configuration: each entry names a conformance test, not a subtest,
 // one time, and gives the reason.

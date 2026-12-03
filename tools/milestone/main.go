@@ -440,7 +440,7 @@ var steps = [][]step{
 		// test-only build that breaks TN-1 or TN-2, the harness reports a
 		// violation of that invariant under the load of the completion run.
 		{name: "check that the verification harness reports a defect of TN-1 and of TN-2", group: groupCheck, check: passed(harnessPackage,
-			"TestRunFaultsReportsAStatementThatIgnoresItsTenant",    // TN-1
+			"TestRunFaultsReportsAStatementThatIgnoresItsTenant",   // TN-1
 			"TestRunFaultsReportsAPurgeThatKeepsRowsOfLaterTables", // TN-2
 		)},
 		// Transactions of different tenants on a table with TENANT BY: two
@@ -459,6 +459,79 @@ var steps = [][]step{
 		{name: "check that each scene of tenants happened in the completion run, and show the cost of the range deletions of PURGE TENANT", group: groupCompletion, check: func(r *testResults) error {
 			return errors.Join(passed(harnessPackage, "TestCompletionRun")(r), hasLine(harnessPackage, "TestCompletionRun", purgeCostLine)(r))
 		}, show: lines(harnessPackage, "TestCompletionRun", purgeCostLine)},
+	},
+	// Interactive transactions, idempotency keys, and osmia sql. The
+	// completion run of milestone 2 also runs interactive transactions, cuts
+	// of the connections of clients, and resends with keys, and fails when a
+	// scene of them did not happen. So milestone 6 adds no run of its own.
+	6: {
+		// The runner of the conformance tests runs each scenario that sends
+		// transactions once with batches and once with interactive
+		// transactions, and fails the scenario when the two give different
+		// outcomes. A scenario that runs only with batches names the reason.
+		{name: "check that each conformance scenario gives the same result with interactive transactions", group: groupCheck, check: ranInEachSendMode(conformancePackage, batchEntryPoints), show: sendModeCounts(conformancePackage, batchEntryPoints)},
+		{name: "check that an interactive transaction commits, aborts on a failure and on a conflict, and aborts when its client leaves", group: groupCheck, check: passed(conformancePackage,
+			"TestAnInteractiveTransactionReadsItsOwnWritesAndCommits",
+			"TestAFailedStatementAbortsTheInteractiveTransaction",
+			"TestAConflictAbortsAnInteractiveTransactionWithTxConflict",
+			"TestAnInteractiveTransactionAbortsWhenTheClientLeaves",
+			"TestAnInteractiveTransactionAbortsAtTheDeadlineOfItsStream",
+		)},
+		{name: "check that a resend with an idempotency key gets the first response, with a batch and with an interactive transaction", group: groupCheck, check: passed(conformancePackage,
+			"TestAResendWithARecordedKeyGetsTheFirstResponse",
+			"TestTheKeyAndTheTTLFollowTheirRules",
+			"TestTwoRequestsWithOneKeyAtTheSameTimeRunOnce",
+			"TestAResendAfterTheTTLRunsAgain",
+			"TestTheRemovalOfTheExpiredRecordsShowsInTheMetrics",
+			"TestABeginWithARecordedKeyEndsWithTheFirstCommit",
+			"TestABeginWaitsForATransactionWithItsKeyInProgress",
+		)},
+		// osmia sql reads a script, or a terminal, where each statement runs
+		// when its ';' arrives. Each test checks the exit code.
+		{name: "check osmia sql with a script and on a terminal, its common options, and its exit codes", group: groupCheck, check: passed(conformancePackage,
+			"TestSQLRunsTheStatementsOfEachSource",
+			"TestSQLStopsAtTheFirstFailure",
+			"TestSQLTakesTheCommonOptionsFromTheEnvironment",
+			"TestSQLFailsWithoutAServer",
+			"TestSQLRefusesAnErrorInTheArguments",
+			"TestSQLRefusesATransactionStatementThatDoesNotFit",
+			"TestSQLScriptRunsInteractiveTransactions",
+			"TestSQLScriptRollsBackAnOpenTransaction",
+			"TestSQLBeginForTenant",
+			"TestSQLInteractiveGoesOnAfterAFailure",
+			"TestSQLInteractiveRollsBackAnOpenTransaction",
+		)},
+		// The short run sends interactive transactions, cuts connections of
+		// clients, and resends requests with keys, and checks the history of
+		// each run with the checkers. The script sends keyed requests to a
+		// server, and the checks find no violation in its history.
+		{name: "check TX-6, interactive transactions, cuts of connections, and resends with keys on a server", group: groupCheck, check: passed(harnessPackage,
+			"TestShortRun",
+			"TestRunFaultsInjectsTheCutsOfConnections",
+			"TestTheScriptReplaysTheFirstResponseOfAKey",
+		)},
+		// Each checker gets a history with a violation, and reports it.
+		{name: "check that each checker of interactive transactions and of idempotency keys reports a violation", group: groupCheck, check: passed(harnessPackage,
+			"TestTransactionOutcomeFollowsWhatTheClientSent",
+			"TestCheckSerialReportsACommittedInteractiveTransactionWithAnotherResult", // TX-3
+			"TestCheckTransactionsReportsASendOfAKeyThatRanAgain",                     // TX-6
+			"TestCheckTransactionsReportsAReplayThatIsNotTheFirstResponse",            // TX-6
+			"TestCheckTransactionsReportsTheEffectsOfAKey",                            // TX-6
+			"TestCheckTransactionsReportsAnEntryWithoutTheRecordOfItsKey",             // TX-6
+			"TestCheckTransactionsReportsAReplayAfterTheTTL",                          // TX-6
+		)},
+		// The check of the verification harness itself: with a defect of the
+		// test-only build that breaks TX-6, the harness reports a violation
+		// of TX-6 under the load of the completion run.
+		{name: "check that the verification harness reports a defect of TX-6", group: groupCheck, check: passed(harnessPackage, "TestRunFaultsReportsARecordOfAKeyThatTheLeaderIgnores")},
+		// The scenes of interactive transactions and keys: a conflict of an
+		// interactive transaction, a cut after CommitTx, a resend with the
+		// same key after an unknown outcome, two requests with the same key
+		// at once, a resend after the TTL, a begin that waits for a
+		// transaction with its key in progress, and requests with the same
+		// key in two tenants. TestCompletionRun fails when one of them did
+		// not happen.
+		{name: "check that each scene of interactive transactions and of idempotency keys happened in the completion run", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
 
@@ -993,6 +1066,99 @@ func ranOnEachConfiguration(pkg string, configs []string, only []oneConfiguratio
 			}
 		}
 		return errors.Join(errs...)
+	}
+}
+
+// The send modes of the conformance tests, by their values in the names of
+// the subtests.
+const (
+	sendBatch       = "batch"
+	sendInteractive = "interactive"
+)
+
+// batchEntryPoints are the entry points of the conformance tests that send
+// each transaction as a batch: HTTP/JSON has no bidirectional stream, so it
+// cannot send an interactive transaction.
+var batchEntryPoints = []string{"http-json"}
+
+// batchOnlyLine starts the line of the output of a combination in the
+// interactive mode that the runner of the conformance tests skips, because
+// its scenario runs only with batches. The reason follows it.
+const batchOnlyLine = "the scenario runs only in the send modes [batch]: "
+
+// interactiveRuns returns, for each scenario of the package pkg that passed a
+// combination with batches on an entry point that is not in batchOnly, the
+// outcome of the same combination with interactive transactions: "pass", a
+// skip with the reason of a scenario that runs only with batches, or an
+// error. A scenario runs once for each combination of the values of the axes
+// of the conformance tests, in a subtest whose name has the value of each
+// axis, joined by ",", such as "grpc,in-memory,batch". The subtests of one
+// parent are one scenario.
+func interactiveRuns(r *testResults, pkg string, batchOnly []string) (ran map[string]bool, reasons map[string]string, errs []error) {
+	ran, reasons = map[string]bool{}, map[string]string{}
+	for id, outcome := range r.outcome {
+		parent, sub, ok := cutLast(id.name, "/")
+		if id.pkg != pkg || !ok || outcome != "pass" {
+			continue
+		}
+		values := strings.Split(sub, ",")
+		i := slices.Index(values, sendBatch)
+		if i < 0 || slices.ContainsFunc(values, func(v string) bool { return slices.Contains(batchOnly, v) }) {
+			continue
+		}
+		values[i] = sendInteractive
+		other := testID{pkg: pkg, name: parent + "/" + strings.Join(values, ",")}
+		switch r.outcome[other] {
+		case "pass":
+			ran[parent] = true
+			continue
+		case "skip":
+			for _, reason := range lines(pkg, other.name, batchOnlyLine)(r) {
+				if reason != "" {
+					reasons[parent] = reason
+				}
+			}
+			if reasons[parent] != "" {
+				continue
+			}
+		}
+		errs = append(errs, fmt.Errorf("the test %s passed, and %s did not pass, and was not skipped with the reason of a scenario that runs only with batches; declare eachSendMode in the scenario, or batchOnly with the reason", id, other))
+	}
+	return ran, reasons, errs
+}
+
+// ranInEachSendMode returns a check that passes when each combination of a
+// scenario of the package pkg that passed with batches also passed with
+// interactive transactions, or was skipped because its scenario runs only
+// with batches, with the reason. It leaves out the entry points of
+// batchOnly. The runner fails a scenario when two of its combinations that
+// differ only in the send mode give different outcomes, so a scenario that
+// passed in both modes gave the same result in both.
+func ranInEachSendMode(pkg string, batchOnly []string) func(*testResults) error {
+	return func(r *testResults) error {
+		ran, _, errs := interactiveRuns(r, pkg, batchOnly)
+		if len(ran) == 0 && len(errs) == 0 {
+			errs = append(errs, fmt.Errorf("no scenario of %s passed with interactive transactions", pkg))
+		}
+		slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
+		return errors.Join(errs...)
+	}
+}
+
+// sendModeCounts returns a function that gives a line with the number of the
+// scenarios of the package pkg that passed with batches and with
+// interactive transactions, and the number of those that ran only with
+// batches, as ranInEachSendMode finds them.
+func sendModeCounts(pkg string, batchOnly []string) func(*testResults) []string {
+	return func(r *testResults) []string {
+		ran, reasons, _ := interactiveRuns(r, pkg, batchOnly)
+		only := 0
+		for scenario := range reasons {
+			if !ran[scenario] {
+				only++
+			}
+		}
+		return []string{fmt.Sprintf("the conformance scenarios that send transactions: %d ran with batches and with interactive transactions, and %d ran only with batches, each with a reason", len(ran), only)}
 	}
 }
 
