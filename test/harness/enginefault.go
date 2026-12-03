@@ -8,11 +8,14 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
+	"github.com/osmiadb/osmia/internal/gen/defs/functions"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
 // The faults of the storage engine of the Table / State layer on a server:
@@ -89,7 +92,8 @@ func flipEngine(dir string, f Flip) (engineChange, error) {
 // file that c changed: no other file has a changed byte. A life that did not
 // stop read what the life before it read: each Query of the life before it
 // that succeeded gets the same rows again, or ends with an outcome that is
-// not known.
+// not known. A Query that calls NOW() or a volatile function, such as
+// uuidv7(), gets other values in each life, so the check leaves it out.
 func checkChangedEngine(c engineChange, stop Stop, h []Event, life int) ([]Violation, error) {
 	se6 := func(format string, args ...any) []Violation {
 		return []Violation{{Check: CheckNameEngine, Invariant: "SE-6", Message: fmt.Sprintf(format, args...)}}
@@ -120,6 +124,13 @@ func checkChangedEngine(c engineChange, stop Stop, h []Event, life int) ([]Viola
 		if !ok {
 			continue
 		}
+		changing, err := callsChangingFunction(sql)
+		if err != nil {
+			return nil, err
+		}
+		if changing {
+			continue
+		}
 		if op.Outcome != OK {
 			vs = append(vs, se6("after a change of a bit of the file %s of the storage engine, the Query %q failed with %s %s, did not stop the server, and succeeded in the life before", c.name, sql, op.Code, op.Reason)...)
 			continue
@@ -133,6 +144,50 @@ func checkChangedEngine(c engineChange, stop Stop, h []Event, life int) ([]Viola
 		}
 	}
 	return vs, nil
+}
+
+// callsChangingFunction reports whether the statement sql calls NOW(), whose
+// value is the time of its transaction, or a volatile function, whose value
+// can change at each call: the rows of such a statement change from one
+// read to the next.
+func callsChangingFunction(sql string) (bool, error) {
+	p, perr := syntax.Parse(sql)
+	if perr != nil {
+		return false, fmt.Errorf("parse the Query %q: %w", sql, perr)
+	}
+	found := false
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		if found {
+			return
+		}
+		// A value of another kind than these holds no node of the tree.
+		k := v.Kind()
+		if (k == reflect.Pointer || k == reflect.Interface) && !v.IsNil() {
+			if c, ok := v.Interface().(*syntax.Call); ok && c.Name != nil {
+				f, ok := functions.Lookup(strings.ToLower(c.Name.Name))
+				if ok && (f == functions.Now || f.Volatile()) {
+					found = true
+					return
+				}
+			}
+			walk(v.Elem())
+		}
+		if k == reflect.Struct {
+			for i := range v.NumField() {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		}
+		if k == reflect.Slice || k == reflect.Array {
+			for i := range v.Len() {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(p.Statement))
+	return found, nil
 }
 
 // queryResults returns the response of each Query of life that succeeded,
