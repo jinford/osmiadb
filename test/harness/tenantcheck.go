@@ -105,7 +105,9 @@ func describeTenantRow(key, tn string) string {
 
 // checkTenantReads checks TN-1 on the reads of the operations with a tenant
 // ID that the server answered: each row that a read of a table with a tenant column
-// returns has the tenant ID of the operation in its tenant column.
+// returns has the tenant ID of the operation in its tenant column. The
+// check takes the reads of each column of one table. The checks of the
+// reads compare all the rows of the other reads with the rows of the tenant.
 func (c *txChecker) checkTenantReads() {
 	for i, op := range c.ops {
 		tn, res := op.Request.Tenant, results(op)
@@ -122,7 +124,7 @@ func (c *txChecker) checkTenantReads() {
 			if err != nil {
 				continue
 			}
-			name := spec.table
+			name := spec.rowsOf()
 			col, ok := c.model.tenantColumn(name)
 			if !ok {
 				continue
@@ -237,7 +239,7 @@ func (c *txChecker) checkPurgedReads() {
 			if err != nil {
 				continue
 			}
-			name := spec.table
+			name := spec.rowsOf()
 			col, ok := c.model.tenantColumn(name)
 			if !ok {
 				continue

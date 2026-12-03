@@ -226,6 +226,22 @@ func TestRunFaultsReportsACommitWithoutAConflictCheck(t *testing.T) {
 	runDefect(t, "commit_without_conflict_check", "TX-3", harness.Size{ClockJumps: 80})
 }
 
+// TestRunFaultsReportsAStatementThatRecordsItsFirstTableOnly runs clock
+// jumps with a defect of the record of the reads: a statement records the
+// reads of the rows of only the first table whose rows it reads. A batch
+// whose query reads a second table, and that writes, then commits also when
+// a batch that committed after its snapshot wrote a row of the second table
+// that the query read. Its read, or the rows that it writes from what it
+// read, differ from what its statements give on the state before its entry,
+// and the history check reports TX-3. Only the queries of the load read
+// more than one table in one statement, so the checks of the queries find
+// the defect, and the checks of the other reads cannot. The runs in the
+// process send no query, so the test runs only the clock jumps of a server.
+// About one in eleven meets the defect, so the size runs 150 of them.
+func TestRunFaultsReportsAStatementThatRecordsItsFirstTableOnly(t *testing.T) {
+	runDefectOf(t, "statement_records_first_table_only", ofInvariant("TX-3"), harness.Size{ClockJumps: 150}, "as a server reads it")
+}
+
 // TestRunFaultsReportsASnapshotThatMissesTheLastCommit runs clock jumps with
 // a defect of the snapshots: a batch that does not run alone, or a query,
 // can read the view of the state of the snapshot before it, which can miss

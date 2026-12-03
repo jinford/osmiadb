@@ -146,7 +146,7 @@ func isIDQuery(s syntax.Statement) bool {
 		return false
 	}
 	spec, err := readOf(q)
-	return err == nil && spec.table == "" && len(spec.items) == 2
+	return err == nil && spec.fromless() && len(q.Selects) == 1 && len(q.Selects[0].Items) == 2
 }
 
 // checkIDs checks the values of uuidv7() and NOW() of the history.

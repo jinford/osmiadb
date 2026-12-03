@@ -139,8 +139,9 @@ func (anyVolatile) next(kind types.Kind) Value {
 
 // evaluator evaluates the expressions of a statement on a row.
 type evaluator struct {
-	// row is the row, or nil for an expression that reads none.
-	row *rowScope
+	// frame holds the rows that the expression reads, or is nil for an
+	// expression that reads none.
+	frame *frame
 	// params are the parameters of the statement.
 	params []Value
 	// ids gives the values of NOW() and uuidv7().
@@ -148,6 +149,13 @@ type evaluator struct {
 	// typing says that the evaluator only finds the type of an expression,
 	// which the outcome holds: the values of NOW() and uuidv7() are then any.
 	typing bool
+	// queries runs the subqueries of the expression on the state of its
+	// statement, or is nil where the statement runs on no state.
+	queries *queryRun
+	// group holds the rows of the group of a grouped query, over which the
+	// aggregate functions run, or is nil for an expression of no grouped
+	// query.
+	group *rowGroup
 }
 
 // typeOf returns the type of the expression e, in a place that expects the
@@ -201,6 +209,9 @@ func (ev *evaluator) eval(e syntax.Expr, want types.Type) (outcome, error) {
 	case *syntax.Case:
 		return ev.caseOf(e)
 	case *syntax.Call:
+		if aggregateFuncs[strings.ToLower(e.Name.Name)] {
+			return ev.aggregate(e)
+		}
 		f, ok := exprFuncs[strings.ToLower(e.Name.Name)]
 		if !ok {
 			return outcome{}, notRunForm("the function %s", e.Name.Name)
@@ -208,6 +219,10 @@ func (ev *evaluator) eval(e syntax.Expr, want types.Type) (outcome, error) {
 		return f(ev, e.Args, want)
 	case *syntax.ArrayLit:
 		return ev.arrayLit(e, want)
+	case *syntax.Exists:
+		return ev.exists(e.Query)
+	case *syntax.Subquery:
+		return ev.scalar(e.Query)
 	}
 	return outcome{}, notRunForm("the expression %T", e)
 }
@@ -402,50 +417,21 @@ func typedLiteral(kind syntax.TypeKind, text string) (outcome, error) {
 // column returns the value of the column reference e: a column, or a field
 // of a Struct of a column.
 func (ev *evaluator) column(e *syntax.ColumnRef) (outcome, error) {
-	sc := ev.row
-	if sc == nil {
+	if ev.frame == nil {
 		return outcome{}, notRunForm("a column reference without a table")
 	}
-	i, fields, err := resolveColumn(sc.t, sc.name, e)
-	if err != nil {
-		return outcome{}, err
-	}
-	o := give(sc.row[i], sc.t.Columns[i].Type)
-	for _, name := range fields {
-		if o, err = field(o, name); err != nil {
-			return outcome{}, err
-		}
-	}
-	return o, nil
+	return ev.frame.column(e)
 }
 
 // resolveColumn returns the position in the table t of the column of the
 // column reference e, and the names of the fields after it, in a statement
-// that names t name. The first name is the column when t has a column of the
-// name. Otherwise it is the table, by its name or its alias, or the
-// namespace public before the name of the table.
+// that names t name, as rowScope.match finds them.
 func resolveColumn(t *catalog.Table, name string, e *syntax.ColumnRef) (int, []string, error) {
-	names := make([]string, len(e.Parts))
-	for i, p := range e.Parts {
-		names[i] = p.Name
+	i, fields, ok, err := (&rowScope{t: t, name: name}).match(e)
+	if err == nil && !ok {
+		err = notRunForm("the column reference %s", refText(e))
 	}
-	_, isColumn := t.ColumnIndexByName(names[0])
-	switch {
-	case isColumn && len(names) > 1 && names[0] == name:
-		return 0, nil, notRunForm("the name %s, which names the table and a column", names[0])
-	case isColumn:
-	case len(names) > 1 && names[0] == name:
-		names = names[1:]
-	case len(names) > 2 && names[0] == catalog.PublicName && names[1] == name:
-		names = names[2:]
-	default:
-		return 0, nil, notRunForm("the column reference %s", strings.Join(names, "."))
-	}
-	i, ok := t.ColumnIndexByName(names[0])
-	if !ok {
-		return 0, nil, notRunForm("the table %d has no column %s", t.ID, names[0])
-	}
-	return i, names[1:], nil
+	return i, fields, err
 }
 
 // unary returns the outcome of '-' or NOT.
@@ -809,7 +795,7 @@ func (ev *evaluator) between(e *syntax.Between) (outcome, error) {
 // elements are not needed then.
 func (ev *evaluator) in(e *syntax.In) (outcome, error) {
 	if e.Query != nil {
-		return outcome{}, notRunForm("IN with a subquery")
+		return ev.inQuery(e)
 	}
 	args, t, err := ev.alike(append([]syntax.Expr{e.X}, e.List...), types.Type{})
 	if err != nil {
@@ -975,7 +961,9 @@ func conform(o outcome, t types.Type) (outcome, error) {
 // commonType returns the type of the members es of CASE or COALESCE: the
 // type of each member that is not a literal. A literal takes it.
 func (ev *evaluator) commonType(es []syntax.Expr) (types.Type, error) {
-	_, t, err := (&evaluator{row: ev.row, params: ev.params, ids: anyVolatile{}, typing: true}).alike(es, types.Type{})
+	te := *ev
+	te.ids, te.typing = anyVolatile{}, true
+	_, t, err := te.alike(es, types.Type{})
 	return t, err
 }
 

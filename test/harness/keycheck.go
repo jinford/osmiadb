@@ -323,7 +323,7 @@ func (c *txChecker) checkKeys(done []int) {
 				if first == nil {
 					first = op.Response
 				}
-				if d := diffResponses(first, op.Response); d != "" {
+				if d := diffResponses(first, op.Response, nil); d != "" {
 					c.add("TX-6", "operation %d got a replayed response of the key %q of the tenant %q that is not the first response: it %s", op.ID, kg.key, kg.tenant, d)
 				}
 			case lsn <= lower && c.beforeExpiry(i, expiry, kg.ttl) && ranAgain(op):
