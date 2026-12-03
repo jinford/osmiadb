@@ -86,6 +86,12 @@ func (t *Tx) Request() (req commitrequest.Request, failure, err error) {
 // whether the request changes the catalog stay: the key of a row is no key
 // of the catalog, and the ranges hold no key of the catalog.
 //
+// When t wrote a key of the catalog, BuildAgain checks the limit of the size
+// of the catalog again on the catalog of s with the definitions of t, as a
+// transaction that committed after the snapshot can have made the catalog
+// larger. When the definitions of t make that catalog larger and over the
+// limit, BuildAgain fails with SIZE_LIMIT_EXCEEDED.
+//
 // When a row or a delete does not build, or the writes grow over their
 // limit, BuildAgain fails, and t must not commit.
 func (t *Tx) BuildAgain(req commitrequest.Request, s State, v *catalog.Version) (commitrequest.Request, error) {
@@ -94,6 +100,15 @@ func (t *Tx) BuildAgain(req commitrequest.Request, s State, v *catalog.Version) 
 	if t.wroteCatalog {
 		view = writesOver{t: t, state: s}
 		c = catalog.Get(view.Get)
+	}
+	if t.wroteCatalog {
+		before, after, err := t.catalogBytes(s, v)
+		if err != nil {
+			return commitrequest.Request{}, err
+		}
+		if err := catalog.CheckGrowth(before, after); err != nil {
+			return commitrequest.Request{}, err
+		}
 	}
 	if err := t.writes.buildAgain(c); err != nil {
 		return commitrequest.Request{}, err

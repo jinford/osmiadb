@@ -76,6 +76,13 @@ type Txn interface {
 	Wrote(key []byte) bool
 	// Require adds a condition that the state at the commit must meet.
 	Require(p txn.Precondition)
+	// Lookup returns the value at key, as Get does, and adds nothing to the
+	// reads of the transaction.
+	Lookup(key []byte) (value []byte, found bool, err error)
+	// CatalogBytes returns the size of the catalog as the transaction reads
+	// it: the sum of the sizes of the encoded definitions of its objects. It
+	// adds nothing to the reads of the transaction.
+	CatalogBytes() (int64, error)
 }
 
 // Table is a table as one statement reads and writes it.

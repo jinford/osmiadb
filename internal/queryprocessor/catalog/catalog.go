@@ -116,6 +116,13 @@ type Version struct {
 	// of Versions guards it.
 	holds int
 
+	// sizeMu guards size and sized, and makes one caller of Bytes scan the
+	// definitions while the others wait.
+	sizeMu sync.Mutex
+	// size is the size of the catalog of the version, when sized is true.
+	size  int64
+	sized bool
+
 	mu sync.RWMutex
 	// names holds the objects of the names that exist, and descriptors the
 	// definitions of the objects that exist, each decoded at its first use.
@@ -131,6 +138,24 @@ type name struct {
 
 // Version returns the catalog version of v.
 func (v *Version) Version() logentry.LSN { return v.version }
+
+// Bytes returns the size of the catalog of v: the sum of the sizes of the
+// encoded definitions of its objects. scan reads a state whose catalog
+// version is the version of v. The first call reads every definition with
+// scan, and the later calls give the same size without a scan.
+func (v *Version) Bytes(scan Scan) (int64, error) {
+	v.sizeMu.Lock()
+	defer v.sizeMu.Unlock()
+	if v.sized {
+		return v.size, nil
+	}
+	n, err := scan.Bytes()
+	if err != nil {
+		return 0, err
+	}
+	v.size, v.sized = n, true
+	return n, nil
+}
 
 // Reader returns the catalog of v as a statement reads it: get reads the
 // snapshot of the statement, whose state has the catalog version of v. The

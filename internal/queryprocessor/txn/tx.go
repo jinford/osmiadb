@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/format/logentry"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
@@ -199,6 +200,45 @@ func (t *Tx) Lookup(key []byte) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return writesOver{t: t, state: t.snapshot}.Get(key)
+}
+
+// CatalogBytes returns the size of the catalog as the statements of t read
+// it: the size of the catalog at the snapshot of t, with the definitions
+// that t wrote or deleted in place of those at the snapshot. It records no
+// read.
+func (t *Tx) CatalogBytes() (int64, error) {
+	if err := t.acct.Err(); err != nil {
+		return 0, err
+	}
+	_, after, err := t.catalogBytes(t.snapshot, t.snapshot.Catalog())
+	return after, err
+}
+
+// catalogBytes returns the size of the catalog of the state s, whose decoded
+// catalog is v, in before, and in after the size with the definitions that
+// t wrote or deleted in place of those in s. No statement deletes a range
+// of descriptor keys, so the definitions that t changed are the descriptor
+// keys that it wrote or deleted.
+func (t *Tx) catalogBytes(s State, v *catalog.Version) (before, after int64, err error) {
+	before, err = v.Bytes(s.Scan)
+	if err != nil {
+		return 0, 0, err
+	}
+	after = before
+	span := keyspace.DescriptorSpan()
+	for _, k := range t.writes.keys(span.Start, span.End) {
+		old, found, err := s.Get([]byte(k))
+		if err != nil {
+			return 0, 0, err
+		}
+		if found {
+			after -= int64(len(old))
+		}
+		if w, _ := t.writes.get([]byte(k)); !w.deleted {
+			after += int64(len(w.value))
+		}
+	}
+	return before, after, nil
 }
 
 // writesOver is the state with the writes of the transaction t over it.

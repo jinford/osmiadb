@@ -217,6 +217,15 @@ func (q *queryRead) DeleteRanges(txn.Ranges) error {
 	return q.wrote()
 }
 
+// Lookup returns the value at key, as Get does: a query records no read.
+func (q *queryRead) Lookup(key []byte) ([]byte, bool, error) { return q.Get(key) }
+
+// CatalogBytes gives no size, because a query writes no definition.
+func (q *queryRead) CatalogBytes() (int64, error) {
+	q.wroteOnce()
+	return 0, q.wrote()
+}
+
 // Wrote reports false, because a query writes no key.
 func (q *queryRead) Wrote([]byte) bool { return false }
 
