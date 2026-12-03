@@ -65,7 +65,7 @@ func init() {
 			return err
 		}
 		if n.query != nil {
-			if err := env.Queries.Run(n.query, left, env, func([]types.Value) (bool, error) { return true, nil }); err != nil {
+			if err := env.Queries.Run(n.query, left, env, func([]types.Value, int) (bool, error) { return true, nil }); err != nil {
 				return err
 			}
 		}
@@ -385,7 +385,7 @@ func TestTheExecutorRunsASubqueryForARowInARunOfItsOwn(t *testing.T) {
 	for call := 1; call <= 3; call++ {
 		var got []string
 		var during int64
-		err := r.Run(&bind.Subquery{Index: 0}, row, env, func(row []types.Value) (bool, error) {
+		err := r.Run(&bind.Subquery{Index: 0}, row, env, func(row []types.Value, _ int) (bool, error) {
 			got = append(got, text(row))
 			during = r.acct.Memory()
 			return len(got) < 2, nil
@@ -412,13 +412,13 @@ func TestTheExecutorRunsASubqueryForARowInARunOfItsOwn(t *testing.T) {
 		t.Errorf("the Env of the run inside a run has the frames %+v, want the frames of the run around it after its own", in.Outer)
 	}
 	failed := errors.New("the receiver failed")
-	if err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value) (bool, error) { return false, failed }); !errors.Is(err, failed) || r.acct.Memory() != 7 {
+	if err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value, int) (bool, error) { return false, failed }); !errors.Is(err, failed) || r.acct.Memory() != 7 {
 		t.Errorf("the run with a receiver that fails = %v, and the statement holds %d bytes; want the error, and 7", err, r.acct.Memory())
 	}
 	// A run over the limit of the working memory fails, and the statement
 	// then holds what it held before the run.
 	outer.hold = account.MemoryMax
-	err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value) (bool, error) { return true, nil })
+	err := r.Run(&bind.Subquery{Index: 0}, row, env, func([]types.Value, int) (bool, error) { return true, nil })
 	if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != reasons.SizeLimitExceeded || r.acct.Memory() != 7 {
 		t.Errorf("the run over the limit = %v, and the statement holds %d bytes; want SIZE_LIMIT_EXCEEDED, and 7", err, r.acct.Memory())
 	}

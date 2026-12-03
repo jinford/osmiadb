@@ -26,7 +26,9 @@
 // A statement counts the rows that it holds in the account of the
 // statement: the rows that it sorts, the changes of an UPDATE, the rows that
 // a DELETE removes, and the values of the rows of the result that Execute
-// returns. A run of a subquery counts the rows that it holds until it ends.
+// returns. A run of a subquery counts the rows that it holds until it ends,
+// and the result that a statement keeps of a subquery counts its rows until
+// the statement ends.
 // A statement passes each turn of a loop that runs once for each row or key
 // through the account. The account refuses the rows over the limit of the
 // working memory, and stops the loops when the request was canceled, or the
@@ -176,6 +178,9 @@ type run struct {
 	// subqueries holds the node of each subquery of the statement, at the
 	// Index of its bind.Subquery.
 	subqueries []plan.Node
+	// kept holds what the statement keeps of its subqueries, by the Index
+	// of their bind.Subquery. The runs of its subqueries share it.
+	kept map[int]any
 }
 
 // newRun returns the run of the plan p of a statement in tx, with the
@@ -188,7 +193,7 @@ func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, 
 	for _, s := range plan.Scans(p) {
 		tx.UseTable(s.Table.Def.ID)
 	}
-	r := &run{tx: tx, acct: acct, subqueries: plan.Subqueries(p)}
+	r := &run{tx: tx, acct: acct, subqueries: plan.Subqueries(p), kept: map[int]any{}}
 	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids, Work: acct, Queries: r}
 }
 

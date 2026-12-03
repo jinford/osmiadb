@@ -1,0 +1,399 @@
+package conformance
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+
+	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// The tests in this file run subqueries in the tables of the joins: the
+// orders, the lines of each order, and the price of each sku.
+
+// EXISTS is TRUE when its subquery has a row. A subquery that gives one
+// value gives the value of its one column in its one row, and the value
+// that has nothing when it has no row: NULL, or the empty Array or Map. IN
+// with a subquery compares X with the value of each row as = does, and is
+// TRUE when one is equal, else UNKNOWN when one comparison is UNKNOWN, and
+// FALSE otherwise, also with no row. A subquery reads the columns of the
+// queries around it by their names, after its own, so it runs for each row
+// of the query around it; it can be in each clause, and in INSERT, UPDATE,
+// and DELETE.
+func TestASubqueryGivesTheValuesOfItsQueryForEachRow(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			joinTables(t, cl)
+			i, str, b, null := int64Value, stringValue, boolValue, nullValue()
+			ids := func(vs ...int64) []*osmiav1.Row { return int64Rows(vs...) }
+			id := cols("id", "INT64")
+			for _, q := range []struct {
+				sql     string
+				params  []*osmiav1.Value
+				columns []*osmiav1.Column
+				want    []*osmiav1.Row
+				ordered bool
+			}{
+				// EXISTS, with a subquery that reads the row of the query
+				// around it, and with one that reads none.
+				{sql: "SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id)", columns: id, want: ids(1, 2)},
+				{sql: "SELECT o.id FROM orders AS o WHERE NOT EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id)", columns: id, want: ids(3)},
+				{sql: "SELECT id, EXISTS (SELECT * FROM lines WHERE order_id = id) AS has FROM orders", columns: cols("id", "INT64", "has", "BOOL"), want: []*osmiav1.Row{values(i(1), b(true)), values(i(2), b(true)), values(i(3), b(false))}},
+				{sql: "SELECT id FROM orders WHERE EXISTS (SELECT 1 FROM skus WHERE price > 4)", columns: id, want: ids(1, 2, 3)},
+				{sql: "SELECT id FROM orders WHERE EXISTS (SELECT 1 FROM skus WHERE price > 5)", columns: id, want: nil},
+				// A subquery that gives one value.
+				{
+					sql:     "SELECT l.order_id, l.n, (SELECT s.price FROM skus AS s WHERE s.sku = l.sku) AS price FROM lines AS l",
+					columns: cols("order_id", "INT64", "n", "INT64", "price", "Nullable(INT64)"),
+					want:    []*osmiav1.Row{values(i(1), i(1), i(3)), values(i(1), i(2), i(5)), values(i(2), i(1), i(3)), values(i(9), i(1), null)},
+				},
+				{
+					sql: `SELECT o.id, (SELECT l.tags FROM lines AS l WHERE l.order_id = o.id AND l.n = 1) AS tags,
+						(SELECT l.attrs FROM lines AS l WHERE l.order_id = o.id AND l.n = 1) AS attrs,
+						(SELECT l.note FROM lines AS l WHERE l.order_id = o.id AND l.n = 2) AS note FROM orders AS o ORDER BY o.id`,
+					columns: cols("id", "INT64", "tags", "Array(STRING)", "attrs", "Map(STRING, INT64)", "note", "Nullable(STRING)"),
+					want: []*osmiav1.Row{
+						values(i(1), arrayValue(str("a")), mapValue(str("k"), i(1)), str("x")),
+						values(i(2), arrayValue(str("b"), str("c")), mapValue(), null),
+						values(i(3), arrayValue(), mapValue(), null),
+					},
+					ordered: true,
+				},
+				{
+					sql:     "SELECT o.id, (SELECT l.n FROM lines AS l WHERE l.order_id = o.id ORDER BY l.n DESC LIMIT 1) AS last FROM orders AS o",
+					columns: cols("id", "INT64", "last", "Nullable(INT64)"),
+					want:    []*osmiav1.Row{values(i(1), i(2)), values(i(2), i(1)), values(i(3), null)},
+				},
+				{sql: "SELECT id FROM orders WHERE id = (SELECT order_id FROM lines WHERE sku = 'ink')", columns: id, want: ids(1)},
+				{sql: "SELECT (SELECT price FROM skus WHERE sku = 'pen') + 1 AS v", columns: cols("v", "Nullable(INT64)"), want: []*osmiav1.Row{values(i(4))}},
+				{
+					sql:     "SELECT (SELECT STRUCT(s.sku AS sku, s.price AS price) FROM skus AS s WHERE s.sku = ?) AS v",
+					params:  []*osmiav1.Value{str("ink")},
+					columns: cols("v", "Nullable(Struct(sku STRING, price INT64))"),
+					want:    []*osmiav1.Row{values(structValue(str("ink"), i(5)))},
+				},
+				{
+					sql:     "SELECT l.order_id, l.n FROM lines AS l ORDER BY (SELECT s.price FROM skus AS s WHERE s.sku = l.sku) DESC NULLS LAST, l.order_id",
+					columns: cols("order_id", "INT64", "n", "INT64"),
+					want:    []*osmiav1.Row{values(i(1), i(2)), values(i(1), i(1)), values(i(2), i(1)), values(i(9), i(1))},
+					ordered: true,
+				},
+				// IN and NOT IN.
+				{sql: "SELECT id FROM orders WHERE id IN (SELECT order_id FROM lines)", columns: id, want: ids(1, 2)},
+				{sql: "SELECT id FROM orders WHERE id NOT IN (SELECT order_id FROM lines)", columns: id, want: ids(3)},
+				{sql: "SELECT id FROM orders WHERE id IN (SELECT order_id FROM lines WHERE sku = ?)", params: []*osmiav1.Value{str("ink")}, columns: id, want: ids(1)},
+				{sql: "SELECT o.id FROM orders AS o WHERE 'pen' IN (SELECT l.sku FROM lines AS l WHERE l.order_id = o.id)", columns: id, want: ids(1, 2)},
+				{sql: "SELECT o.id FROM orders AS o WHERE 'ink' NOT IN (SELECT l.sku FROM lines AS l WHERE l.order_id = o.id)", columns: id, want: ids(2, 3)},
+				{
+					sql:     "SELECT l.order_id, l.n FROM lines AS l WHERE l.tags IN (SELECT m.tags FROM lines AS m WHERE m.order_id = 9)",
+					columns: cols("order_id", "INT64", "n", "INT64"),
+					want:    []*osmiav1.Row{values(i(1), i(2)), values(i(9), i(1))},
+				},
+				// IN with NULL: in the values of the subquery, in X, and in a
+				// field of a Struct.
+				{
+					sql:     "SELECT s.sku, s.sku IN (SELECT note FROM lines) AS v, s.sku NOT IN (SELECT note FROM lines) AS w FROM skus AS s",
+					columns: cols("sku", "STRING", "v", "Nullable(BOOL)", "w", "Nullable(BOOL)"),
+					want:    []*osmiav1.Row{values(str("pen"), null, null), values(str("ink"), null, null)},
+				},
+				{
+					sql:     "SELECT 'x' IN (SELECT note FROM lines) AS v, 'y' IN (SELECT note FROM lines WHERE note IS NOT NULL) AS w",
+					columns: cols("v", "Nullable(BOOL)", "w", "Nullable(BOOL)"),
+					want:    []*osmiav1.Row{values(b(true), b(false))},
+				},
+				{
+					sql:     "SELECT o.id, 'x' IN (SELECT l.note FROM lines AS l WHERE l.order_id = o.id) AS v FROM orders AS o",
+					columns: cols("id", "INT64", "v", "Nullable(BOOL)"),
+					want:    []*osmiav1.Row{values(i(1), b(true)), values(i(2), null), values(i(3), b(false))},
+				},
+				{
+					sql:     "SELECT o.id, ? IN (SELECT l.sku FROM lines AS l WHERE l.order_id = o.id) AS v, ? NOT IN (SELECT l.sku FROM lines AS l WHERE l.order_id = o.id) AS w FROM orders AS o",
+					params:  []*osmiav1.Value{null, null},
+					columns: cols("id", "INT64", "v", "Nullable(BOOL)", "w", "Nullable(BOOL)"),
+					want:    []*osmiav1.Row{values(i(1), null, null), values(i(2), null, null), values(i(3), b(false), b(true))},
+				},
+				{
+					sql:     "SELECT ? IN (SELECT order_id FROM lines) AS v, ? IN (SELECT order_id FROM lines WHERE n > 5) AS w",
+					params:  []*osmiav1.Value{null, null},
+					columns: cols("v", "Nullable(BOOL)", "w", "Nullable(BOOL)"),
+					want:    []*osmiav1.Row{values(null, b(false))},
+				},
+				{
+					sql: `SELECT STRUCT(? AS s, 'x' AS t) IN (SELECT STRUCT(l.sku AS s, l.note AS t) FROM lines AS l) AS v,
+						STRUCT(? AS s, ? AS t) IN (SELECT STRUCT(l.sku AS s, l.note AS t) FROM lines AS l) AS w`,
+					params:  []*osmiav1.Value{str("ink"), str("pen"), null},
+					columns: cols("v", "Nullable(BOOL)", "w", "Nullable(BOOL)"),
+					want:    []*osmiav1.Row{values(b(true), null)},
+				},
+				{
+					sql: `SELECT STRUCT('pen' AS s, 'x' AS t) IN (SELECT STRUCT(l.sku AS s, l.note AS t) FROM lines AS l) AS v,
+						STRUCT('cup' AS s, 'x' AS t) IN (SELECT STRUCT(l.sku AS s, l.note AS t) FROM lines AS l) AS w`,
+					columns: cols("v", "Nullable(BOOL)", "w", "Nullable(BOOL)"),
+					want:    []*osmiav1.Row{values(null, b(false))},
+				},
+				// A subquery inside a subquery, which reads the row of a
+				// query two levels out, and a subquery in ON.
+				{sql: "SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id AND l.sku IN (SELECT s.sku FROM skus AS s WHERE s.price > 4))", columns: id, want: ids(1)},
+				{sql: "SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM skus AS s WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.sku = s.sku AND l.order_id = o.id AND l.n = 2))", columns: id, want: ids(1)},
+				{
+					sql:     "SELECT o.id, l.n FROM orders AS o JOIN lines AS l ON l.order_id = o.id AND l.sku IN (SELECT sku FROM skus WHERE price < 4)",
+					columns: cols("id", "INT64", "n", "INT64"),
+					want:    []*osmiav1.Row{values(i(1), i(1)), values(i(2), i(1))},
+				},
+			} {
+				cl.checkBoth(t, q.sql, q.params, q.columns, q.want, q.ordered)
+			}
+			// A subquery that calls uuidv4() runs for each row of the query
+			// around it, also when it reads none of its columns, and gives a
+			// new value for each.
+			const volatile = "SELECT (SELECT uuidv4()) AS u FROM orders"
+			for what, rows := range map[string][]*osmiav1.Row{"ExecuteTx": cl.mustGenerate(t, sqlStep(volatile))[0].GetRows().GetRows(), "Query": cl.queryRows(t, volatile)} {
+				if distinct := slices.Compact(slices.Sorted(slices.Values(rowList(t, rows)))); len(distinct) != 3 {
+					t.Errorf("%s of %s returned the rows %q, want 3 different values", what, volatile, rowList(t, rows))
+				}
+			}
+			// INSERT, UPDATE, and DELETE with subqueries, in one batch. A
+			// subquery of SET and of WHERE reads the row that the statement
+			// changes.
+			writes := cl.batch(t,
+				sqlStep("UPDATE skus SET price = price + 1 WHERE sku IN (SELECT l.sku FROM lines AS l WHERE l.order_id = 2)"),
+				sqlStep("UPDATE lines SET note = (SELECT o.customer FROM orders AS o WHERE o.id = order_id) WHERE n = 1"),
+				sqlStep("DELETE FROM lines WHERE NOT EXISTS (SELECT 1 FROM orders AS o WHERE o.id = order_id)"),
+				sqlStep("INSERT INTO orders VALUES ((SELECT l.n + 3 FROM lines AS l WHERE l.order_id = 1 AND l.sku = 'ink'), 'dan')"),
+				sqlStep("SELECT o.id, l.n, l.note, (SELECT s.price FROM skus AS s WHERE s.sku = l.sku) AS price FROM orders AS o LEFT JOIN lines AS l ON l.order_id = o.id ORDER BY o.id, l.n"),
+			)
+			for k, want := range []uint64{1, 3, 1, 1} {
+				if writes[k].GetCount() != want {
+					t.Errorf("the statement %d of the batch of writes has the count %d, want %d", k, writes[k].GetCount(), want)
+				}
+			}
+			checkResult(t, "the SELECT after the writes", writes[4],
+				cols("id", "INT64", "n", "Nullable(INT64)", "note", "Nullable(STRING)", "price", "Nullable(INT64)"),
+				[]*osmiav1.Row{
+					values(i(1), i(1), str("ann"), i(4)),
+					values(i(1), i(2), str("x"), i(5)),
+					values(i(2), i(1), str("bob"), i(4)),
+					values(i(3), null, null, null),
+					values(i(5), null, null, null),
+				}, true)
+		},
+	})
+}
+
+// A subquery runs where the order of the evaluation reaches its expression,
+// and not for a row that a term before it removes. A subquery that gives
+// one value and returns a second row fails with VALUE_OUT_OF_RANGE when it
+// runs, and the failed batch writes nothing. A subquery that gives one
+// value, or the subquery of IN, with another number of columns than one,
+// fails with TYPE_MISMATCH at the subquery, and so does IN with a subquery
+// whose values do not compare with X.
+func TestASubqueryFailsOnlyWhereItRuns(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			joinTables(t, cl)
+			cl.checkBoth(t, "SELECT o.id FROM orders AS o WHERE o.customer = 'nobody' AND (SELECT l.n FROM lines AS l) = 1", nil, cols("id", "INT64"), nil, false)
+			cl.checkBoth(t, "SELECT CASE WHEN o.id > 5 THEN (SELECT l.n FROM lines AS l) END AS v FROM orders AS o", nil, cols("v", "Nullable(INT64)"),
+				[]*osmiav1.Row{values(nullValue()), values(nullValue()), values(nullValue())}, false)
+			cl.checkBoth(t, "SELECT o.id FROM orders AS o WHERE o.id = 3 AND (SELECT l.n FROM lines AS l WHERE l.order_id = o.id) IS NULL", nil, cols("id", "INT64"), int64Rows(3), false)
+
+			tooMany := failure{code: connect.CodeOutOfRange, reason: "VALUE_OUT_OF_RANGE"}
+			for _, sql := range []string{
+				"SELECT (SELECT l.n FROM lines AS l WHERE l.order_id = 1) AS v",
+				"SELECT o.id, (SELECT l.n FROM lines AS l WHERE l.order_id = o.id) AS v FROM orders AS o",
+				"SELECT o.id FROM orders AS o WHERE o.id = (SELECT l.order_id FROM lines AS l WHERE l.n = 1)",
+				"UPDATE skus SET price = (SELECT l.n FROM lines AS l WHERE l.sku = skus.sku)",
+			} {
+				cl.fails(t, tooMany, sqlStep("INSERT INTO orders VALUES (7, 'eve')"), sqlStep(sql))
+				if !strings.HasPrefix(sql, "UPDATE") {
+					got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: sql})
+					checkFailure(t, "Query of "+sql, got, tooMany)
+				}
+			}
+			cl.checkBoth(t, "SELECT id FROM orders", nil, cols("id", "INT64"), int64Rows(1, 2, 3), false)
+			cl.checkBoth(t, "SELECT price FROM skus", nil, cols("price", "INT64"), int64Rows(3, 5), false)
+
+			for _, sql := range []string{
+				"SELECT (SELECT l.order_id, l.n FROM lines AS l WHERE l.order_id = 2) AS v",
+				"SELECT o.id FROM orders AS o WHERE o.id = (SELECT * FROM skus AS s WHERE s.sku = 'ink')",
+				"SELECT o.id FROM orders AS o WHERE o.id IN (SELECT l.order_id, l.n FROM lines AS l)",
+				"SELECT o.id FROM orders AS o WHERE o.id NOT IN (SELECT * FROM lines AS l)",
+				"SELECT o.id FROM orders AS o WHERE o.customer IN (SELECT l.n FROM lines AS l)",
+				"SELECT o.id FROM orders AS o WHERE 1 IN (SELECT l.sku FROM lines AS l WHERE l.order_id = o.id)",
+			} {
+				at := strconv.Itoa(strings.LastIndex(sql, "SELECT"))
+				cl.fails(t, failure{code: connect.CodeInvalidArgument, reason: "TYPE_MISMATCH", metadata: map[string]string{"sqlOffset": at}}, sqlStep(sql))
+			}
+		},
+	})
+}
+
+// A subquery reads each table in the range that its conditions narrow, as a
+// query does, and its conditions can read the row of the query around it:
+// the subquery then reads a range for each such row. A batch conflicts
+// when a later commit wrote into one of the ranges that it read, and does
+// not conflict when the commit wrote only outside them.
+func TestASubqueryConflictsOnTheRangesThatTheRowsAroundItNarrow(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          batchOnly("it holds a batch at a point of the path of a batch, and counts the metrics of BATCH_TX"),
+		run: func(t *testing.T, c combination) {
+			s, control := startControlledIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			if got := cl.executeTx(t, sqlBatch(
+				"CREATE TABLE orders (id INT64, PRIMARY KEY (id))",
+				"CREATE TABLE lines (order_id INT64, n INT64, PRIMARY KEY (order_id, n))",
+				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
+				"INSERT INTO orders VALUES (1), (2)",
+				"INSERT INTO lines VALUES (1, 1), (2, 1), (5, 1)",
+			)); got.code != 0 {
+				t.Fatalf("the batch that creates the tables = %v, want its results", got)
+			}
+			const (
+				exists = "SELECT o.id FROM orders AS o WHERE EXISTS (SELECT 1 FROM lines AS l WHERE l.order_id = o.id)"
+				first  = "SELECT o.id FROM orders AS o WHERE (SELECT l.n FROM lines AS l WHERE l.order_id = o.id AND l.n = 1) = 1"
+				fixed  = "SELECT o.id FROM orders AS o WHERE o.id IN (SELECT l.order_id FROM lines AS l WHERE l.order_id = 1)"
+			)
+			want := batchTxCounts(t, s)
+			log := int64(0)
+			for _, cc := range []conflictCase{
+				{
+					name:     "EXISTS for each order, and an insert of a line of an order that it read",
+					a:        sqlBatch(exists),
+					b:        sqlBatch("INSERT INTO lines VALUES (2, 2)"),
+					conflict: true,
+					check:    wantSelect(1, 2),
+				},
+				{
+					name:  "EXISTS for each order, and an insert of a line of an order that the table of the orders does not have",
+					a:     sqlBatch(exists),
+					b:     sqlBatch("INSERT INTO lines VALUES (5, 2)"),
+					check: wantSelect(1, 2),
+				},
+				{
+					name:     "EXISTS for each order, and a delete of the lines of an order that it read",
+					a:        sqlBatch(exists),
+					b:        sqlBatch("DELETE FROM lines WHERE order_id = 1"),
+					conflict: true,
+					check:    wantSelect(2),
+				},
+				{
+					name:  "the line 1 of each order, and an insert of the line 2 of an order",
+					a:     sqlBatch(first),
+					b:     sqlBatch("INSERT INTO lines VALUES (2, 3)"),
+					check: wantSelect(2),
+				},
+				{
+					name:     "the line 1 of each order, and an insert of the line 1 of an order",
+					a:        sqlBatch(first),
+					b:        sqlBatch("INSERT INTO lines VALUES (1, 1)"),
+					conflict: true,
+					check:    wantSelect(1, 2),
+				},
+				{
+					name:  "IN with the lines of the order 1, and an insert of a line of the order 2",
+					a:     sqlBatch(fixed),
+					b:     sqlBatch("INSERT INTO lines VALUES (2, 5)"),
+					check: wantSelect(1),
+				},
+				{
+					name:     "IN with the lines of the order 1, and an insert of a line of the order 1",
+					a:        sqlBatch(fixed),
+					b:        sqlBatch("INSERT INTO lines VALUES (1, 5)"),
+					conflict: true,
+					check:    wantSelect(1),
+				},
+			} {
+				// Batch A writes a row of its own, so that its commit checks
+				// its reads.
+				log++
+				cc.a.Statements = append(cc.a.Statements, sqlStep("INSERT INTO log VALUES (?)", int64Value(log)))
+				got, res := heldBatch(t, cl, control, cc.a, func() {
+					if got := cl.executeTx(t, cc.b); got.code != 0 {
+						t.Fatalf("%s: batch B = %v, want its results", cc.name, got)
+					}
+				})
+				t.Run(cc.name, func(t *testing.T) { cc.check(t, got, res) })
+				// A and B commit, and write.
+				want.commits += 2
+				want.commitTimes += 2
+				if cc.conflict {
+					want.conflicts++
+				}
+				if got := batchTxCounts(t, s); got != want {
+					t.Fatalf("%s: the metrics of BATCH_TX are %+v, want %+v", cc.name, got, want)
+				}
+			}
+		},
+	})
+}
+
+// A subquery that reads no row of the queries around it gives the same rows
+// for each row, and the statement keeps what it needs of them until it
+// ends: the set of the values of IN, and the value of a subquery that gives
+// one value. The working memory of the statement counts each row that gave
+// a kept value. A statement that keeps exactly 64 MiB of rows runs, and one
+// byte more fails with SIZE_LIMIT_EXCEEDED and limit=statement_memory, in a
+// batch and in a Query.
+func TestTheValuesThatAStatementKeepsOfASubqueryCountInTheWorkingMemory(t *testing.T) {
+	parallel(t)
+	// The combinations share the bodies, which are large.
+	tbl := blobsTable(t)
+	first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
+	k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The rows 1 and 2 have 64 MiB together, and the rows 1 and 3 one byte
+	// more.
+	second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-len(k1)-len(v1), true)
+	third := blobBody(t, tbl, 3, "c", statementMemoryMaxBytes-len(k1)-len(v1)+1, true)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep(createBlobs))
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(second)))
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, ?)", stringValue(third)))
+			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
+			idColumn := cols("id", "INT64")
+			for _, q := range []struct{ at, over string }{
+				{
+					"SELECT id FROM blobs WHERE id = 1 AND 'none' IN (SELECT body FROM blobs WHERE id <> 3)",
+					"SELECT id FROM blobs WHERE id = 1 AND 'none' IN (SELECT body FROM blobs WHERE id <> 2)",
+				},
+				{
+					"SELECT id FROM blobs WHERE id = 1 AND (SELECT body FROM blobs WHERE id = 1) = (SELECT body FROM blobs WHERE id = 2)",
+					"SELECT id FROM blobs WHERE id = 1 AND (SELECT body FROM blobs WHERE id = 1) = (SELECT body FROM blobs WHERE id = 3)",
+				},
+			} {
+				cl.checkBoth(t, q.at, nil, idColumn, nil, false)
+				cl.fails(t, want, sqlStep(q.over))
+				got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: q.over})
+				checkFailure(t, "Query of "+q.over, got, want)
+			}
+		},
+	})
+}
