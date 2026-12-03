@@ -50,6 +50,8 @@ const (
 	FormCompare
 	// FormAnd is AND of the terms Args.
 	FormAnd
+	// FormBetween is Args[0] BETWEEN Args[1] AND Args[2], without NOT.
+	FormBetween
 )
 
 // Expr is an expression after bind. It holds no value of a parameter: Eval
