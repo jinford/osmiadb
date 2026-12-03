@@ -28,3 +28,16 @@ func (s Scan) Names(ns ObjectID, fn func(name string, target NameTarget) error) 
 		return fn(name, target)
 	})
 }
+
+// Bytes returns the size of the catalog of the state: the sum of the sizes of
+// the encoded definitions of its objects, which are the values of the
+// descriptor keys.
+func (s Scan) Bytes() (int64, error) {
+	span := keyspace.DescriptorSpan()
+	var n int64
+	err := s(span.Start, span.End, func(_, value []byte) error {
+		n += int64(len(value))
+		return nil
+	})
+	return n, err
+}
