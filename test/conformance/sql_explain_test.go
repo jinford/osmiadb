@@ -40,7 +40,8 @@ func readOf(table string, cols ...string) *osmiav1.Row {
 // and BETWEEN on the columns of the key, in the outermost chain of AND of
 // WHERE and of the ON of the table, with an expression that reads no column
 // of the table or of a table after it. The right table of a LEFT JOIN takes
-// its ON alone. A statement that scans no table, as INSERT, returns no row.
+// its ON alone. A statement that scans no table, as INSERT ... VALUES,
+// returns no row, and INSERT ... SELECT returns the reads of its query.
 // The range columns do not depend on the values of the parameters. EXPLAIN
 // is a query: Query sends it, and so do a batch and an interactive
 // transaction.
@@ -99,6 +100,7 @@ func TestExplainShowsEachReadOfAStatement(t *testing.T) {
 				{sql: "EXPLAIN DELETE FROM orders WHERE id >= 2", want: rows(readOf("orders", "id"))},
 				{sql: "EXPLAIN DELETE FROM orders", want: rows(readOf("orders"))},
 				{sql: "EXPLAIN INSERT INTO orders VALUES (9, 'dan')", want: rows()},
+				{sql: "EXPLAIN INSERT INTO skus SELECT l.sku, o.id FROM lines AS l JOIN orders AS o ON o.id = l.order_id WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readOf("lines", "order_id", "n"), readOf("orders", "id"))},
 				{sql: "EXPLAIN TRUNCATE TABLE skus", want: rows()},
 				{sql: "EXPLAIN SELECT 1 AS one", want: rows()},
 			} {

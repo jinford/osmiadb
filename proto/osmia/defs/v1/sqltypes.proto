@@ -1,0 +1,151 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// SqlTypeList is the list of the types of SQL, and of what each type can do.
+message SqlTypeList {
+  repeated SqlType types = 1;
+  // The names that types of the list had before, and that no type can take
+  // again. A stored schema or a program would read a new type with such a
+  // name with the meaning of the old type.
+  repeated string retired = 2;
+}
+
+// SqlType is one type of SQL.
+message SqlType {
+  // The name of the type, as SQL writes it without its arguments.
+  string name = 1;
+  // How SQL writes the type, with the names of its arguments. A signature of
+  // a function or an operator shows the first form.
+  repeated string forms = 2;
+  // What a value of the type is, and the range of the values.
+  string description = 3;
+  // Whether = compares two values of the type.
+  bool equality = 4;
+  // How = compares two values, when the table shows a note.
+  string equality_note = 5;
+  // Whether < and > order the values of the type.
+  bool order = 6;
+  // What the order is, when the table shows a note.
+  string order_note = 7;
+  // Whether a primary key and a UNIQUE constraint can have the type.
+  bool key = 8;
+  // Whether an index can have the type.
+  bool index = 9;
+  // How the index works, when the table shows a note.
+  string index_note = 10;
+  // Whether Nullable can hold the type.
+  bool nullable = 11;
+  // Literals of the type, as SQL writes them.
+  repeated string literals = 12;
+  // The field of the message osmia.v1.Value that holds a value of the type.
+  string value_field = 13;
+  // How the field holds the value, when the table shows a note.
+  string value_note = 14;
+}
+
+// ArgType is the type that an argument of a function takes: a type of the
+// list of types, or a rule.
+message ArgType {
+  oneof of {
+    // The name of a type of the list. A type with arguments stands for every
+    // type with that name, whatever its arguments are.
+    string type = 1;
+    // A rule that words give, and not one type.
+    ArgRule rule = 2;
+  }
+  // How the documents write the type, when they do not write the first form
+  // of the type: they name its arguments for a rule of the result, as in
+  // DECIMAL(p, s0).
+  string form = 3;
+}
+
+// ResultType is the type of the result of a function or an operator: a type of
+// the list of types, or a rule.
+message ResultType {
+  oneof of {
+    // The name of a type of the list. SQL can write the type without
+    // arguments.
+    string type = 1;
+    // A rule that gives the type from the arguments.
+    ResultRule rule = 2;
+  }
+  // Whether the type of the result is Nullable.
+  bool nullable = 3;
+}
+
+// ArgRule is the type of an argument or an operand that words give. The first line of the
+// comment on each value is the text of the tables in the documents. The lines
+// after it say what the rule is.
+enum ArgRule {
+  ARG_RULE_UNSPECIFIED = 0;
+  // every type
+  ARG_RULE_ANY = 1;
+  // every type, also `JSON`, `Array(T)`, `Struct`, and `Map`
+  // Every type that = compares.
+  ARG_RULE_EQUALITY = 2;
+  // every type but `JSON`, `Array(T)`, `Struct`, and `Map`
+  // Every type that < orders.
+  ARG_RULE_ORDER = 3;
+  // an integer literal
+  // An INT64 that the statement writes as a literal, so that its value is
+  // known before the statement runs.
+  ARG_RULE_INTEGER_LITERAL = 4;
+  // `T`
+  // The type of the elements of the Array of the first argument.
+  ARG_RULE_ELEMENT = 5;
+  // `Array(T)`
+  // The type of the first argument, an Array.
+  ARG_RULE_SAME_ARRAY = 6;
+  // every type but a `Map` whose keys are not `STRING`
+  // A type that JSON can hold.
+  ARG_RULE_JSON_VALUE = 7;
+  // a column, written as `<table>.<column>`
+  // The name of a table and of one of its columns, and not an expression.
+  ARG_RULE_COLUMN = 8;
+  // the name of a Consumer
+  // The name of a Consumer, and not an expression.
+  ARG_RULE_CONSUMER = 9;
+  // the name of a Stream
+  // The name of a Stream, and not an expression.
+  ARG_RULE_STREAM = 10;
+}
+
+// ResultRule is the type of a result that a rule gives from the arguments.
+// The first line of the comment on each value is the text of the tables in
+// the documents. The lines after it say what the rule is.
+enum ResultRule {
+  RESULT_RULE_UNSPECIFIED = 0;
+  // same type as the argument
+  // The type of the first argument.
+  RESULT_RULE_ARGUMENT = 1;
+  // `DECIMAL(38, s)`
+  // DECIMAL with 38 digits, and the scale that the integer literal of the
+  // second argument gives.
+  RESULT_RULE_ROUND = 2;
+  // `DECIMAL(38, s)`
+  // DECIMAL with 38 digits, and the scale of the argument.
+  RESULT_RULE_SUM = 3;
+  // `DECIMAL(38, max(s, 9))` (`s = 0` for an integer), `FLOAT64` for `FLOAT64`
+  // FLOAT64 for a FLOAT64 argument. Otherwise, DECIMAL with 38 digits, and
+  // the scale of the argument or 9, whichever is larger. The scale of an
+  // integer is 0.
+  RESULT_RULE_AVG = 4;
+  // the type of the column
+  // The type of the column that the argument names.
+  RESULT_RULE_COLUMN = 5;
+  // `DECIMAL(38, max(s1, s2))`
+  // DECIMAL with 38 digits, and the larger scale of the two operands.
+  RESULT_RULE_DECIMAL_ADD = 6;
+  // `DECIMAL(38, min(s1 + s2, 38))`
+  // DECIMAL with 38 digits, and the sum of the scales of the two operands,
+  // or 38 when the sum is larger.
+  RESULT_RULE_DECIMAL_MULTIPLY = 7;
+  // `DECIMAL(38, max(s1, s2, 9))`
+  // DECIMAL with 38 digits, and the largest of the scales of the two
+  // operands and 9.
+  RESULT_RULE_DECIMAL_DIVIDE = 8;
+  // `TIMESTAMP`
+  // TIMESTAMP in the time zone of the type of the first operand.
+  RESULT_RULE_TIMESTAMP_OF_FIRST = 9;
+}

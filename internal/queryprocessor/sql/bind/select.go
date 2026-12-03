@@ -40,11 +40,13 @@ func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []
 			}
 			continue
 		}
-		x, err := b.compile(item.Expr, sc)
+		x, target, err := b.selectItem(item.Expr, sc, len(cols))
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		switch {
+		case target:
+			// The column gives the type, and the statement checks it.
 		case isNull(x.typ):
 			return nil, nil, nil, mismatch(item.Expr.Pos(), "the item of the SELECT is NULL alone, which has no type; write CAST(NULL AS <type>)")
 		case !x.typ.Complete():
@@ -61,6 +63,19 @@ func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []
 		items = append(items, x)
 	}
 	return cols, items, aliases, nil
+}
+
+// selectItem checks the expression e of the item of a SELECT that gives
+// the column at the index col of the result, in the scope sc. An item that
+// is written to a column of a table takes the type of that column, as a
+// value of VALUES does: target is then true.
+func (b *binder) selectItem(e syntax.Expr, sc *scope, col int) (x *Expr, target bool, err error) {
+	if sc.level != nil && col < len(sc.level.targets) {
+		x, err = b.compileAs(e, sc, expect{t: sc.level.targets[col]})
+		return x, true, err
+	}
+	x, err = b.compile(e, sc)
+	return x, false, err
 }
 
 // objectParts returns the names of n, with the namespace first.

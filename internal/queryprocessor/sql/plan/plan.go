@@ -80,11 +80,14 @@ func nested(n bind.Nested) Subplans {
 	return s
 }
 
-// Insert is the plan of an INSERT. It reads no range: it reads the key of
-// each row that it writes.
+// Insert is the plan of an INSERT. It reads the key of each row that it
+// writes, and the ranges of the scans of Source.
 type Insert struct {
 	Subplans
 	bind.Insert
+	// Source is the node of the rows of the result of Query, or nil for an
+	// INSERT ... VALUES.
+	Source Node
 }
 
 // Update is the plan of an UPDATE: it changes each row of the scan for
@@ -98,6 +101,7 @@ type Update struct {
 	// expression.
 	Targets []int
 	Values  []*bind.Expr
+	bind.Returning
 }
 
 // Delete is the plan of a DELETE: it removes each row of the scan for which
@@ -107,6 +111,7 @@ type Delete struct {
 	Scan Scan
 	// Where is the condition of WHERE, or nil.
 	Where *bind.Expr
+	bind.Returning
 }
 
 // TruncateTable is the plan of a TRUNCATE TABLE. It reads no key and no
@@ -144,11 +149,15 @@ func Build(s bind.Statement) Plan {
 	case *bind.Explain:
 		return &Explain{Of: Build(s.Statement)}
 	case *bind.Insert:
-		return &Insert{Subplans: nested(s.Nested), Insert: *s}
+		p := &Insert{Subplans: nested(s.Nested), Insert: *s}
+		if s.Query != nil {
+			p.Source = query(s.Query)
+		}
+		return p
 	case *bind.Update:
-		return &Update{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Targets: s.Targets, Values: s.Values}
+		return &Update{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Targets: s.Targets, Values: s.Values, Returning: s.Returning}
 	case *bind.Delete:
-		return &Delete{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where}
+		return &Delete{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Returning: s.Returning}
 	case *bind.TruncateTable:
 		return &TruncateTable{*s}
 	case *bind.PurgeTenant:
@@ -194,7 +203,8 @@ func (r Read) String() string {
 
 // Reads returns the reads of the plan p, in the order in which the tables
 // appear in the text of the statement. A read of the key of a row that a
-// statement writes, as INSERT does, is not a read here.
+// statement writes, as INSERT does, is not a read here: the reads of an
+// INSERT ... SELECT are those of its query.
 func Reads(p Plan) []Read {
 	scans := Scans(p)
 	reads := make([]Read, len(scans))
@@ -213,6 +223,10 @@ func Scans(p Plan) []*Scan {
 	switch p := p.(type) {
 	case *Select:
 		w.node(p.Root)
+	case *Insert:
+		if p.Source != nil {
+			w.node(p.Source)
+		}
 	case *Update:
 		w.scans = append(w.scans, &p.Scan)
 	case *Delete:
