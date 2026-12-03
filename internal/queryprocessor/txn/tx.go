@@ -233,6 +233,16 @@ func (t *Tx) Scan(lower, upper []byte, fn func(key, value []byte) error) error {
 	return writesOver{t: t, state: t.snapshot}.Scan(lower, upper, fn)
 }
 
+// LookupRange calls fn with each key from lower up to upper and its value,
+// as Scan does, and records no read. It fails at once when t failed before,
+// or held its snapshot past the limit.
+func (t *Tx) LookupRange(lower, upper []byte, fn func(key, value []byte) error) error {
+	if err := t.Failed(); err != nil {
+		return err
+	}
+	return writesOver{t: t, state: t.snapshot}.Scan(lower, upper, fn)
+}
+
 // Scan calls fn with each key from lower up to upper and its value, in the
 // order of the keys: the last write of t at the key, or the value in the
 // state when t did not delete a range that holds the key.

@@ -53,7 +53,7 @@ func (r *reader) query(ctx context.Context, req *account.Request, parsed *syntax
 	r.snapshots.watch(s.entry, holderQuery, q.expire)
 	p, err := prepare(q, parsed, params)
 	if err == nil {
-		err = exec.Stream(q, q.acct.Statement(), p, params, r.ids, out)
+		err = exec.Stream(q, q.acct.Statement(), p, params, r.lead, out)
 	}
 	if werr := q.wrote(); err == nil {
 		err = werr
@@ -140,6 +140,12 @@ func (q *queryRead) Catalog() catalog.Reader { return q.snapshot.catalog.Reader(
 // SnapshotCatalog returns the catalog of the snapshot of the query, as
 // Catalog does: a query writes no key of the catalog.
 func (q *queryRead) SnapshotCatalog() catalog.Reader { return q.Catalog() }
+
+// LookupRange calls fn with each key from lower up to upper and its value,
+// as Scan does: a query records no read.
+func (q *queryRead) LookupRange(lower, upper []byte, fn func(key, value []byte) error) error {
+	return q.Scan(lower, upper, fn)
+}
 
 // Scan calls fn with each key from lower up to upper and its value. It reads
 // the keys in chunks, and calls fn for the keys of a chunk after it has

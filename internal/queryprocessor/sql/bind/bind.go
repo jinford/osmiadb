@@ -42,7 +42,8 @@
 //     OFFSET.
 //   - group.go: GROUP BY and HAVING. distinct.go: DISTINCT.
 //   - with.go: WITH, and its queries in FROM. union.go: UNION.
-//   - unnest.go: the functions in FROM.
+//   - unnest.go: the functions in FROM. sysview.go: the views of the
+//     namespace system in FROM.
 //   - subquery.go: the subqueries, and how an expression runs one.
 //   - returning.go: RETURNING, and the query of INSERT ... SELECT.
 //   - explain.go: EXPLAIN.
