@@ -69,7 +69,7 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | `DROP TTL` | Append-Only テーブルの TTL を解除して無期限にする |
 
 * 1 つの `ALTER TABLE` に書ける操作は 1 つとする。
-* Append-Only テーブルでは、`ADD COLUMN`（`Nullable`、または定数・`NOW()` の `DEFAULT` 付き）、`DROP COLUMN`、`RENAME TO`、`RENAME COLUMN`、`ALTER COLUMN ... SET DEFAULT / DROP DEFAULT / SET DATA TYPE`（`Nullable` 化、`DECIMAL` 桁拡張、`TIMESTAMP` タイムゾーン変更）、`ADD / DROP CHECK`、`SET TTL`、`DROP TTL`、および単一列等価検索用の `CREATE INDEX` / `DROP INDEX` / `ALTER INDEX ... REBUILD` を行える。`TIME INDEX` の列は変更・削除できず、主キー・ユニーク制約・`AUTO_INCREMENT` は追加できない（[Append-Only テーブル](tables.ja.md#append-only-テーブル)）。
+* Append-Only テーブルでは、`ADD COLUMN`（`Nullable`、または定数・`NOW()` の `DEFAULT` 付き）、`DROP COLUMN`、`RENAME TO`、`RENAME COLUMN`、`ALTER COLUMN ... SET DEFAULT / DROP DEFAULT / SET DATA TYPE`（`Nullable` 化、`DECIMAL` 桁拡張、`TIMESTAMP` タイムゾーン変更）、`ADD / DROP CHECK`、`SET TTL`、`DROP TTL`、および単一列等価検索用の `CREATE INDEX` / `DROP INDEX` を行える。`TIME INDEX` の列は変更・削除できず、主キー・ユニーク制約・`AUTO_INCREMENT` は追加できない（[Append-Only テーブル](tables.ja.md#append-only-テーブル)）。Append-Only テーブルの索引は KV キー符号化の版を持たないため、`ALTER INDEX ... REBUILD` は行えない（`INVALID_REQUEST`）。
 * `<フィールド>` は、列の型の中の `Struct` のフィールドを、`address.city` のように、`.` で区切った名前の並びで指す。`Array` の要素と `Map` の値の `Struct` は、名前を書かずに通る。たとえば、`Array(Struct(...))` の列では、要素の `Struct` のフィールドを、そのフィールドの名前で指す。
 * `ALTER INDEX ... REBUILD` は、索引を、最新のキーの符号化の版で作り直す。作り直しの規則は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
 * `IN BACKGROUND` は、バックグラウンドで処理する操作にだけ書ける。それ以外の操作に書いた場合はエラー（`INVALID_REQUEST`）とする。
@@ -107,7 +107,7 @@ DROP INDEX [IF EXISTS] <索引> ON <テーブル>;
 | --- | --- | --- |
 | `IN BACKGROUND` を付ける | トランザクションの中。他の文と一緒に書ける | ジョブを登録する（[登録](jobs.ja.md#登録)）。変更は、ジョブが成功したときに効く |
 | `IN BACKGROUND` を付けない | 一括トランザクションの、ただ 1 つの文としてだけ | ジョブを登録し、完了するまで待ってから返る。接続が切れても、処理は続く |
-| 同じトランザクションで作ったテーブルに対して書く | トランザクションの中。他の文と一緒に書ける | ジョブにしない。その場で適用する。そのトランザクションが入れた行は、その場で処理し、検証する。`IN BACKGROUND` は書けない |
+| 同じトランザクションで作ったテーブルに対して書く | DDL トランザクションの中。他の DDL 文と一緒に書ける | ジョブにしない。まだ行が存在しないため、その場で適用する。`IN BACKGROUND` は書けない |
 
 * 上の 2 つは、ジョブとして扱う（[ジョブ](jobs.ja.md)）。
 * 同時に登録できるジョブの数は、[枠](jobs.ja.md#枠)にある。
