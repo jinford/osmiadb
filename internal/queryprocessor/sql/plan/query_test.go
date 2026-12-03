@@ -149,7 +149,7 @@ func TestTheEndsOfTheRangeOfAJoinedTableReadTheRowOfTheItemsBeforeIt(t *testing.
 	}
 	i := types.Int64Value
 	left := []types.Value{i(1), i(30), i(2), i(4)}
-	env := &bind.Env{Params: []types.Value{types.StringValue("m")}}
+	env := &bind.Env{Params: []types.Value{types.StringValue("m")}, Work: unlimited{}}
 	if v, err := r.Equal[0].Eval(left, env); err != nil || v.AsInt64() != 34 {
 		t.Errorf("the value of the key for the row of u and v = %v, %v; want 34", v, err)
 	}

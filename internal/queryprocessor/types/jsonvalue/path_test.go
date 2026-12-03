@@ -1,8 +1,11 @@
 package jsonvalue
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -270,10 +273,94 @@ func TestContains(t *testing.T) {
 		{`1`, `[1]`, false},
 		{`{"a":1}`, `1`, false},
 		{`null`, `{}`, false},
+		{`[1.0,"a",true,null,false]`, `[1e0,"a",null,true,10e-1,false]`, true},
+		{`[0]`, `[-0.0,0e5]`, true},
+		{`[1,2]`, `[1,3]`, false},
+		{`["1"]`, `[1]`, false},
+		{`[1]`, `["1"]`, false},
+		{`[true]`, `[false]`, false},
+		{`[null]`, `["null"]`, false},
+		{`["a\u0000"]`, `["a\u0000"]`, true},
+		{`[{"a":1},[1]]`, `[[1],{"a":1}]`, true},
+		{`[{"a":1}]`, `[[1]]`, false},
+		{`[[1]]`, `[{"a":1}]`, false},
+		{`[1,{"a":1}]`, `[{}]`, true},
+		{`[1,[2,[3]]]`, `[[[3]],1]`, true},
 	} {
-		if got := Contains(mustParse(t, c.doc), mustParse(t, c.candidate)); got != c.want {
-			t.Errorf("Contains(%s, %s) = %v, want %v", c.doc, c.candidate, got, c.want)
+		got, err := Contains(mustParse(t, c.doc), mustParse(t, c.candidate), unlimited{})
+		if err != nil || got != c.want {
+			t.Errorf("Contains(%s, %s) = %v, %v, want %v", c.doc, c.candidate, got, err, c.want)
 		}
+	}
+}
+
+// unlimited is a Work that never stops Contains.
+type unlimited struct{}
+
+func (unlimited) Pass(int) error { return nil }
+
+// errStopped is the error with which a stopAt stops Contains.
+var errStopped = errors.New("the account stopped Contains")
+
+// stopAt is a Work that counts the passes and their sizes, and stops
+// Contains from the pass number at, counted from 1.
+type stopAt struct {
+	at, passes, size int
+}
+
+func (w *stopAt) Pass(size int) error {
+	w.passes++
+	w.size += size
+	if w.passes >= w.at {
+		return errStopped
+	}
+	return nil
+}
+
+// arrayOf returns the array of the elements that elem gives for 0 to n-1,
+// in the reverse order when reverse is true.
+func arrayOf(n int, reverse bool, elem func(i int) string) string {
+	parts := make([]string, n)
+	for i := range parts {
+		k := i
+		if reverse {
+			k = n - 1 - i
+		}
+		parts[i] = elem(k)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// Contains finds the scalars of an array by a hash: for two arrays of
+// scalars, it counts a pass for each element and the arrays, with their
+// bytes, also when each element of the candidate is at the other end of the
+// document. It compares the objects of two arrays in pairs, counts a pass
+// for each pair, and stops with the error of its account.
+func TestContainsCountsItsWork(t *testing.T) {
+	const n = 2000
+	numbers := func(i int) string { return fmt.Sprintf("%d.0", i) }
+	doc, candidate := arrayOf(n, false, numbers), arrayOf(n, true, strconv.Itoa)
+	w := &stopAt{at: math.MaxInt}
+	if in, err := Contains(doc, candidate, w); err != nil || !in {
+		t.Fatalf("Contains of the numbers = %v, %v, want true", in, err)
+	}
+	if want := 1 + 2*n; w.passes != want || w.size >= 2*(len(doc)+len(candidate)) {
+		t.Errorf("Contains of two arrays of %d numbers counted %d passes of %d bytes, want %d passes of less than twice the %d bytes of both", n, w.passes, w.size, want, len(doc)+len(candidate))
+	}
+	object := func(i int) string { return fmt.Sprintf(`{"k":%d}`, i) }
+	doc, candidate = arrayOf(n/10, false, object), arrayOf(n/10, true, object)
+	w = &stopAt{at: math.MaxInt}
+	if in, err := Contains(doc, candidate, w); err != nil || !in {
+		t.Fatalf("Contains of the objects = %v, %v, want true", in, err)
+	}
+	// The object k of the candidate is the object k of the document, which
+	// Contains reaches after k other objects.
+	if pairs := (n / 10) * (n/10 + 1) / 2; w.passes < pairs {
+		t.Errorf("Contains of two arrays of %d objects counted %d passes, want a pass for each of the %d pairs that it compares", n/10, w.passes, pairs)
+	}
+	w = &stopAt{at: 10}
+	if in, err := Contains(doc, candidate, w); !errors.Is(err, errStopped) || in || w.passes != 10 {
+		t.Errorf("Contains in an account that stops at the pass 10 = %v, %v after %d passes, want the error of the account at once", in, err, w.passes)
 	}
 }
 

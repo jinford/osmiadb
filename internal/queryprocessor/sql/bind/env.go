@@ -9,10 +9,11 @@ import (
 
 // Env is what the expressions of one run of a query read besides the row:
 // the values of the parameters, the transaction time, the source of the
-// UUIDs, the rows of the query levels that enclose the query, and what runs
-// its subqueries. The executor builds one Env for each run of a statement,
-// and passes it to every evaluation of the run, with the row of each. A run
-// of a subquery has its own Env, which differs in Outer alone.
+// UUIDs, the account in which they count their work, the rows of the query
+// levels that enclose the query, and what runs its subqueries. The executor
+// builds one Env for each run of a statement, and passes it to every
+// evaluation of the run, with the row of each. A run of a subquery has its
+// own Env, which differs in Outer and Queries alone.
 //
 // The row and the Env are two arguments of an evaluation: the row changes at
 // each row, and the Env stays for the run. So the executor builds no value
@@ -28,6 +29,9 @@ type Env struct {
 	Now time.Time
 	// IDs gives the values of uuidv7() and uuidv4().
 	IDs IDs
+	// Work counts the work of the evaluations in the account of the
+	// statement, which stops them when the statement must end.
+	Work Work
 	// Outer is the frame of the query level that encloses the query of the
 	// run: the row for which the subquery runs. It is nil in a run of the
 	// query of the statement itself.

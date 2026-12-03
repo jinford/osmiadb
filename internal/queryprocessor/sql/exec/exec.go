@@ -12,7 +12,8 @@
 //
 // The executor evaluates the expressions of a statement in one bind.Env:
 // the values of the parameters, the transaction time, which it reads from
-// the Txn, and the source of the UUIDs, which the caller gives. It is the
+// the Txn, the source of the UUIDs, which the caller gives, and the account
+// of the statement, in which the evaluations count their work. It is the
 // QueryRunner of that Env: an expression runs a subquery through it, and
 // the run of a subquery has its own Env, with the row of the expression as
 // the first of its outer frames.
@@ -181,14 +182,14 @@ type run struct {
 // account acct of the statement, and the Env of its evaluations, with the
 // values params of its parameters and the source ids of the UUIDs. Its
 // expressions read the transaction time of tx, to the microsecond of a
-// TIMESTAMP. The statement uses the definition of each table that it
-// scans.
+// TIMESTAMP, and count their work in acct. The statement uses the
+// definition of each table that it scans.
 func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs) (*run, *bind.Env) {
 	for _, s := range plan.Scans(p) {
 		tx.UseTable(s.Table.Def.ID)
 	}
 	r := &run{tx: tx, acct: acct, subqueries: plan.Subqueries(p)}
-	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids, Queries: r}
+	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids, Work: acct, Queries: r}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,

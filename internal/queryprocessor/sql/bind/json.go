@@ -49,9 +49,12 @@ func jsonRule(op syntax.BinaryOp) (postfixRule, error) {
 		}
 		// The parser takes only a string literal after the operator.
 		path := jsonvalue.Path{{Key: s.Y.(*syntax.Literal).Text}}
-		return foldStep{apply: func(v, _ types.Value) (types.Value, error) {
+		return foldStep{apply: func(v, _ types.Value, env *Env) (types.Value, error) {
 			if v.IsNull() {
 				return types.Null(), nil
+			}
+			if err := env.step(v.Len()); err != nil {
+				return types.Value{}, err
 			}
 			found, ok := jsonvalue.Find(v.AsJSON(), path)
 			return read(found, ok).v, nil
@@ -231,6 +234,9 @@ func compileRead(name string, read func(found string, ok bool) readResult) func(
 			if err != nil || null {
 				return types.Null(), err
 			}
+			if err := env.step(vs[0].Len() + vs[1].Len()); err != nil {
+				return types.Value{}, err
+			}
 			p, err := parse(vs[1])
 			if err != nil {
 				return types.Value{}, err
@@ -251,7 +257,8 @@ var (
 )
 
 // compileJSONContains checks json_contains(doc, candidate): whether the
-// document doc contains the document candidate.
+// document doc contains the document candidate. jsonvalue.Contains counts its
+// work in the account of the statement.
 func compileJSONContains(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 	args, err := arguments(e, 2)
 	if err != nil {
@@ -270,7 +277,11 @@ func compileJSONContains(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if err != nil || null {
 			return types.Null(), err
 		}
-		return types.BoolValue(jsonvalue.Contains(vs[0].AsJSON(), vs[1].AsJSON())), nil
+		in, err := jsonvalue.Contains(vs[0].AsJSON(), vs[1].AsJSON(), env.Work)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.BoolValue(in), nil
 	}, doc, candidate), nil
 }
 
@@ -307,6 +318,9 @@ func compileJSONSet(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		vs, _, err := evalAll(row, env, doc, path, value)
 		if err != nil || vs[0].IsNull() || vs[1].IsNull() {
 			return types.Null(), err
+		}
+		if err := env.step(vs[0].Len() + vs[1].Len() + vs[2].Len()); err != nil {
+			return types.Value{}, err
 		}
 		p, err := parse(vs[1])
 		if err != nil {
@@ -348,6 +362,9 @@ func compileJSONRemove(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if err != nil || null {
 			return types.Null(), err
 		}
+		if err := env.step(vs[0].Len() + vs[1].Len()); err != nil {
+			return types.Value{}, err
+		}
 		p, err := parse(vs[1])
 		if err != nil {
 			return types.Value{}, err
@@ -361,23 +378,32 @@ func compileJSONRemove(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 }
 
 // builder builds the text of the JSON that json_object or json_array
-// returns, and checks its size after each part.
+// returns, and checks its size after each part. It counts its work in the
+// account of env: the bytes of each part, and of the text that it checks.
 type builder struct {
 	name string
 	at   int
 	buf  []byte
+	env  *Env
 }
 
 // value appends the value of JSON of v, a value of the type t, and checks
 // the size of the text so far.
 func (bd *builder) value(v types.Value, t types.Type) error {
+	n := len(bd.buf)
 	bd.buf = cast.AppendJSON(bd.buf, v, t)
-	return checkComputed(access.BytesSize(len(bd.buf)), "the function "+bd.name, bd.at)
+	if err := checkComputed(access.BytesSize(len(bd.buf)), "the function "+bd.name, bd.at); err != nil {
+		return err
+	}
+	return bd.env.step(len(bd.buf) - n)
 }
 
 // done returns the JSON of the text, in its text form. It fails when the
 // text nests objects and arrays deeper than the limit of JSON.
 func (bd *builder) done() (types.Value, error) {
+	if err := bd.env.step(len(bd.buf)); err != nil {
+		return types.Value{}, err
+	}
 	text, perr := jsonvalue.Parse(string(bd.buf))
 	if perr != nil {
 		return types.Value{}, perr.DBError(fmt.Sprintf("the result of the function %s at the offset %d", bd.name, bd.at))
@@ -397,7 +423,7 @@ func compileJSONArray(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 	}
 	at := e.Pos()
 	return newExpr(types.Of(types.JSON), func(row []types.Value, env *Env) (types.Value, error) {
-		bd := builder{name: "json_array", at: at, buf: []byte{'['}}
+		bd := builder{name: "json_array", at: at, buf: []byte{'['}, env: env}
 		for i, x := range xs {
 			v, err := x.eval(row, env)
 			if err != nil {
@@ -438,7 +464,7 @@ func compileJSONObject(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 	}
 	pos := e.Pos()
 	return newExpr(types.Of(types.JSON), func(row []types.Value, env *Env) (types.Value, error) {
-		bd := builder{name: "json_object", at: pos, buf: []byte{'{'}}
+		bd := builder{name: "json_object", at: pos, buf: []byte{'{'}, env: env}
 		keys := make(map[string]int, len(xs)/2)
 		for i := 0; i < len(xs); i += 2 {
 			k, err := xs[i].eval(row, env)

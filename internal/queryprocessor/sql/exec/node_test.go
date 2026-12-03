@@ -95,7 +95,7 @@ func collect(t *testing.T, r *run, n plan.Node) []string {
 	t.Helper()
 	var got []string
 	var kept [][]types.Value
-	err := r.rows(n, &bind.Env{Queries: r}, nil, func(row []types.Value, size int) (bool, error) {
+	err := r.rows(n, &bind.Env{Work: r.acct, Queries: r}, nil, func(row []types.Value, size int) (bool, error) {
 		kept = append(kept, row)
 		got = append(got, fmt.Sprintf("%s/%d", text(row), size))
 		return true, nil
@@ -380,7 +380,7 @@ func TestTheExecutorRunsASubqueryForARowInARunOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	far := &bind.Frame{Row: []types.Value{types.Int64Value(99)}}
-	env := &bind.Env{Params: []types.Value{types.Int64Value(42)}, Outer: far, Queries: r}
+	env := &bind.Env{Params: []types.Value{types.Int64Value(42)}, Work: r.acct, Outer: far, Queries: r}
 	row := []types.Value{types.Int64Value(11)}
 	for call := 1; call <= 3; call++ {
 		var got []string
@@ -403,8 +403,8 @@ func TestTheExecutorRunsASubqueryForARowInARunOfItsOwn(t *testing.T) {
 		t.Errorf("the nodes of the subqueries ran %d and %d times, want 3 each", outer.starts, inner.starts)
 	}
 	e := outer.envs[0]
-	if e == env || e.Outer == nil || text(e.Outer.Row) != "11" || e.Outer.Outer != far || e.Params[0].AsInt64() != 42 || e.Queries == bind.QueryRunner(r) || outer.lefts[0] != nil {
-		t.Errorf("the Env of the run is %+v, want the row 11, then the frames of the Env of the expression, and the values of the parameters", e)
+	if e == env || e.Outer == nil || text(e.Outer.Row) != "11" || e.Outer.Outer != far || e.Params[0].AsInt64() != 42 || e.Work != env.Work || e.Queries == bind.QueryRunner(r) || outer.lefts[0] != nil {
+		t.Errorf("the Env of the run is %+v, want the row 11, then the frames of the Env of the expression, and its parameters and its account of the work", e)
 	}
 	// The run of the subquery 1 has the left row of the node that ran it as
 	// its first frame, and then the frames of the run around it.

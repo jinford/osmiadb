@@ -682,3 +682,32 @@ func TestGiveFieldIDsNumbersTheFieldsInTheOrderOfTheText(t *testing.T) {
 		t.Error("GiveFieldIDs gives an ID after the highest")
 	}
 }
+
+// The length of a value is the number of its bytes or its parts, and 0 for
+// a value of a fixed size.
+func TestTheLengthOfAValue(t *testing.T) {
+	m, err := types.MapValue([]types.Value{types.Int64Value(1), types.Int64Value(2)}, []types.Value{types.StringValue("a"), types.StringValue("b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		v    types.Value
+		want int
+	}{
+		{"NULL", types.Null(), 0},
+		{"an INT64", types.Int64Value(1 << 40), 0},
+		{"a FLOAT64", types.Float64Value(1.5), 0},
+		{"a UUID", types.UUIDValue([16]byte{1, 2, 3}), 0},
+		{"a STRING", types.StringValue("日本"), 6},
+		{"a BYTES", types.BytesValue("abc"), 3},
+		{"a JSON", types.JSONValue(`{"a":1}`), 7},
+		{"an Array", types.ArrayValue([]types.Value{types.StringValue("long"), types.StringValue("x")}), 2},
+		{"a Struct", types.StructValue([]types.Value{types.Null(), types.Int64Value(1), types.Int64Value(2)}), 3},
+		{"a Map", m, 4},
+	} {
+		if got := c.v.Len(); got != c.want {
+			t.Errorf("the length of %s = %d, want %d", c.name, got, c.want)
+		}
+	}
+}

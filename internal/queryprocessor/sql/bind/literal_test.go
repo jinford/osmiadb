@@ -90,7 +90,7 @@ func evalOf(t *testing.T, x *Expr, err error) outcome {
 	if err != nil {
 		return outcome{reason: reasonOf(err)}
 	}
-	v, err := x.Eval(nil, &Env{})
+	v, err := x.Eval(nil, &Env{Work: unlimited{}})
 	if err != nil {
 		return outcome{typ: x.typ.String(), reason: reasonOf(err)}
 	}
@@ -203,7 +203,7 @@ func insertOutcome(t *testing.T, col, expr string) outcome {
 	}
 	ins := s.(*Insert)
 	x := ins.Rows[0][pos]
-	v, err := x.Eval(nil, &Env{})
+	v, err := x.Eval(nil, &Env{Work: unlimited{}})
 	if err != nil {
 		return outcome{reason: reasonOf(err)}
 	}
@@ -301,7 +301,7 @@ func whereOutcome(t *testing.T, expr string) outcome {
 	for i, c := range sel.From[0].Columns {
 		row[i] = rowValues[c.Name]
 	}
-	v, err := sel.Where.Eval(row, &Env{})
+	v, err := sel.Where.Eval(row, &Env{Work: unlimited{}})
 	if err != nil {
 		return outcome{reason: reasonOf(err)}
 	}

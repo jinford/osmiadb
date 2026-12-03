@@ -99,16 +99,16 @@ func TestTheRowOfAQueryHoldsTheColumnsOfTheItemsOfFromInTheirOrder(t *testing.T)
 	row := []types.Value{types.Int64Value(4), types.StringValue("a"), types.Int64Value(30), types.Int64Value(4), types.ArrayValue(nil)}
 	want := []types.Value{types.Int64Value(4), types.StringValue("a"), types.Int64Value(2), types.Int64Value(34)}
 	for i, x := range sel.Items {
-		if v, err := x.Eval(row, &Env{}); err != nil || !types.Equal(v, want[i]) {
+		if v, err := x.Eval(row, &Env{Work: unlimited{}}); err != nil || !types.Equal(v, want[i]) {
 			t.Errorf("the item %d = %v, %v; want %v", i, v, err, want[i])
 		}
 	}
 	// ON takes a row that ends after its item, and WHERE of the first item
 	// a row of that item alone.
-	if v, err := sel.From[1].On.Eval(row, &Env{}); err != nil || !v.AsBool() {
+	if v, err := sel.From[1].On.Eval(row, &Env{Work: unlimited{}}); err != nil || !v.AsBool() {
 		t.Errorf("ON = %v, %v; want TRUE", v, err)
 	}
-	if v, err := sel.Where.Eval(row[:2], &Env{}); err != nil || !v.AsBool() {
+	if v, err := sel.Where.Eval(row[:2], &Env{Work: unlimited{}}); err != nil || !v.AsBool() {
 		t.Errorf("WHERE on the row of the first item = %v, %v; want TRUE", v, err)
 	}
 }
@@ -312,7 +312,7 @@ func TestAnExpressionRunsItsSubqueryForTheRowOfItsEvaluation(t *testing.T) {
 	} {
 		sel := selectIn(t, q.sql, c)
 		runner := &oneScan{rows: u, runs: map[int]int{}}
-		env := &Env{Queries: runner}
+		env := &Env{Work: unlimited{}, Queries: runner}
 		var got []bool
 		for _, id := range []int64{10, 15, 20} {
 			v, err := sel.Where.Eval([]types.Value{i(id), types.StringValue("a")}, env)
@@ -404,7 +404,7 @@ func TestOrderByReadsTheRowsOfTheResultWhenAStepSaysSo(t *testing.T) {
 		t.Errorf("ORDER BY of the rows of the result binds to the slots %d and %d, want 1 and 0", keys[0].Value.Slot, keys[1].Value.Slot)
 	}
 	row := []types.Value{types.StringValue("a"), types.Int64Value(8), types.Int64Value(7)}
-	if v, err := keys[2].Value.Eval(row, &Env{}); err != nil || v.AsInt64() != 14 {
+	if v, err := keys[2].Value.Eval(row, &Env{Work: unlimited{}}); err != nil || v.AsInt64() != 14 {
 		t.Errorf("the key id * 2 on a row of the result = %v, %v; want 14", v, err)
 	}
 	other, perr := syntax.Parse("SELECT id FROM t ORDER BY name")
