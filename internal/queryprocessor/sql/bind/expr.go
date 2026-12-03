@@ -56,6 +56,15 @@ const (
 	FormIn
 	// FormIsNull is Args[0] IS NULL, without NOT.
 	FormIsNull
+	// FormHas is has(Args[0], Args[1]): whether the Array Args[0] has the
+	// value Args[1].
+	FormHas
+	// FormHasAny is has_any(Args[0], Args[1]): whether the Array Args[0]
+	// has one of the elements of the Array Args[1].
+	FormHasAny
+	// FormHasAll is has_all(Args[0], Args[1]): whether the Array Args[0]
+	// has every element of the Array Args[1].
+	FormHasAll
 )
 
 // Expr is an expression after bind. It holds no value of a parameter: Eval

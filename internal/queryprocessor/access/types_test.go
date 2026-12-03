@@ -234,7 +234,7 @@ func TestARangeOnADecimalHoldsTheKeysOfItsValues(t *testing.T) {
 				c.Equal = [][]types.Value{{bv}}
 			}
 			var spans []keyspace.Span
-			err := Range{[]Column{c}}.ranges(tbl, statementAccount(t), func(s keyspace.Span) error {
+			err := Range{Columns: []Column{c}}.ranges(tbl, statementAccount(t), func(s keyspace.Span) error {
 				spans = append(spans, s)
 				return nil
 			})

@@ -185,7 +185,8 @@ type Read struct {
 	// Schema is the name of the namespace of the table, and Object the name
 	// of the table.
 	Schema, Object string
-	// KeyType is the kind of the key that the read uses: PRIMARY KEY.
+	// KeyType is the kind of the key that the read uses: PRIMARY KEY,
+	// UNIQUE, or INDEX.
 	KeyType string
 	// KeyName is the name of the unique constraint or of the index that the
 	// read uses. It is empty for the primary key.
