@@ -34,8 +34,12 @@ func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []
 			}
 			for _, r := range rels {
 				for pos, c := range r.columns {
+					x, err := sc.read(columnRef{rel: r, pos: pos}, 0, item.At)
+					if err != nil {
+						return nil, nil, nil, err
+					}
 					cols = append(cols, c)
-					items = append(items, columnRef{rel: r, pos: pos}.expr(0))
+					items = append(items, x)
 				}
 			}
 			continue

@@ -13,7 +13,7 @@ import (
 
 // A call finds its function by the name without case. A name that no
 // function has fails with SQL_SYNTAX at the name. A function that this
-// server does not run, such as an aggregate function, fails with
+// server does not run in an expression, such as unnest, fails with
 // UNIMPLEMENTED.
 func TestACallFindsItsFunctionByNameWithoutCase(t *testing.T) {
 	var n int
@@ -24,9 +24,9 @@ func TestACallFindsItsFunctionByNameWithoutCase(t *testing.T) {
 	}{
 		{"SELECT no_such_function(1) AS n", failure{reasons.SqlSyntax, "7"}},
 		{"SELECT id FROM t WHERE id = No_Such_Function()", failure{reasons.SqlSyntax, "28"}},
-		{"SELECT count(*) AS n FROM t", failure{reason: reasons.Unimplemented}},
-		{"SELECT COUNT(DISTINCT id) AS n FROM t", failure{reason: reasons.Unimplemented}},
-		{"SELECT Sum(id) AS n FROM t", failure{reason: reasons.Unimplemented}},
+		{"SELECT count(*) AS n FROM t", failure{}},
+		{"SELECT COUNT(DISTINCT id) AS n FROM t", failure{}},
+		{"SELECT Sum(id) AS n FROM t", failure{}},
 		{"SELECT unnest(ARRAY[1]) AS n", failure{reason: reasons.Unimplemented}},
 		{"SELECT last_insert_value(t.id) AS n", failure{reason: reasons.Unimplemented}},
 		{"SELECT Lower(name) AS n FROM t", failure{}},

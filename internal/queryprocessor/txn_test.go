@@ -486,7 +486,7 @@ func TestARefusedOrFailedStatementCommitsNothing(t *testing.T) {
 		{"a RETURNING that fails", []Step{step("DELETE FROM t RETURNING 1 / (id - 1)")}, reasons.DivisionByZero},
 		{"a read of a table that the batch dropped", []Step{step("DROP TABLE t"), step("SELECT * FROM t")}, reasons.ObjectNotFound},
 		{"ALTER TABLE", []Step{step("ALTER TABLE t ADD COLUMN c INT64")}, reasons.Unimplemented},
-		{"SELECT DISTINCT", []Step{step("SELECT DISTINCT * FROM t")}, reasons.Unimplemented},
+		{"an aggregate function in WHERE", []Step{step("SELECT id FROM t WHERE count(*) > 0")}, reasons.InvalidRequest},
 		{"a missing table", []Step{step("SELECT * FROM missing")}, reasons.ObjectNotFound},
 		{"a missing namespace", []Step{step("SELECT * FROM nowhere.t")}, reasons.ObjectNotFound},
 		{"a table that exists", []Step{step("CREATE TABLE t (id INT64, PRIMARY KEY (id))")}, reasons.ObjectAlreadyExists},
