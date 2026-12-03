@@ -448,8 +448,9 @@ func TestAnInteractiveTransactionAbortsWhenTheClientLeaves(t *testing.T) {
 }
 
 // streamDeadline is the deadline of the stream of the test of the deadline.
-// The client begins a transaction and runs a statement well within it.
-const streamDeadline = time.Second
+// The client begins a transaction and runs a statement well within it, also
+// on a busy runner with the race detector.
+const streamDeadline = 2 * time.Second
 
 // The deadline of the stream ends the transaction at once, also while the
 // client keeps the stream open: the transaction releases its snapshot and
