@@ -188,6 +188,58 @@ func TestACommitEndsTheSnapshotOfAQueryThatWaitsPastTheLimit(t *testing.T) {
 	})
 }
 
+// tickClock is a clock that stands still until the test starts it. Then it
+// moves forward by its tick at each read, as the time goes on while the
+// Query Processor works.
+type tickClock struct {
+	mu   sync.Mutex
+	now  time.Time
+	tick time.Duration
+}
+
+func (c *tickClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(c.tick)
+	return c.now
+}
+
+// start makes each later read move c forward by tick.
+func (c *tickClock) start(tick time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tick = tick
+}
+
+// A query whose evaluation of one row passes the limit of its snapshot fails
+// with SNAPSHOT_EXPIRED before it passes the row. The leader time moves one
+// minute at each read once the query passed its first row. So the limit
+// passes while the query evaluates the second row: json_contains of two
+// arrays of objects, which compares the objects in pairs, and checks the
+// limit as it goes. The first row is the first row of the result.
+func TestAQueryFailsWhenTheEvaluationOfOneRowPassesTheLimit(t *testing.T) {
+	c := &tickClock{now: t0}
+	l := newEnv(t, true).start(t, c)
+	batch(t, l, step("CREATE TABLE t (id INT64, doc JSON, PRIMARY KEY (id))"))
+	const n = 400
+	doc, candidate := make([]string, n), make([]string, n)
+	for i := range n {
+		doc[i] = fmt.Sprintf(`{"k":%d}`, i)
+		candidate[i] = fmt.Sprintf(`{"k":%d}`, n-1-i)
+	}
+	array := func(elems []string) types.Value { return types.JSONValue("[" + strings.Join(elems, ",") + "]") }
+	batch(t, l, step("INSERT INTO t VALUES (1, ?), (2, ?)", types.JSONValue("[]"), array(doc)))
+	rows := &queryRows{wait: func() { c.start(time.Minute) }}
+	err := l.Query(t.Context(), tenant.ID{}, "SELECT id, json_contains(doc, ?) FROM t", []types.Value{array(candidate)}, rows)
+	wantReason(t, "a query whose evaluation of one row passed the limit", err, reasons.SnapshotExpired)
+	if want := [][]types.Value{row(i64(1), types.BoolValue(false))}; !reflect.DeepEqual(rows.Rows, want) {
+		t.Errorf("the query passed %d rows, want the first row alone, with FALSE", len(rows.Rows))
+	}
+	if got := l.Snapshots().Len(); got != 0 {
+		t.Errorf("%d snapshots live after the query ended, want 0", got)
+	}
+}
+
 // The age of the oldest live snapshot is the leader time since the leader
 // took it. After the release of the oldest one, it is the age of the next
 // one. With no live snapshot, it is 0.

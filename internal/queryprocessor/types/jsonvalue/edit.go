@@ -134,13 +134,31 @@ func Remove(doc string, p Path) (string, *PathError) {
 	return doc[:start+from] + doc[start+to:], nil
 }
 
+// Work counts the work of Contains, and stops it.
+type Work interface {
+	// Pass counts one step that handles size bytes. It returns an error
+	// to stop Contains, which then returns the error.
+	Pass(size int) error
+}
+
 // Contains reports whether the text form doc contains the text form
 // candidate. An object contains an object when it has each key of the
 // candidate with a value that contains the value of the candidate. An array
 // contains an array when, for each element of the candidate, it has an
 // element that contains it, in any order and any number of times. A scalar
 // contains a scalar that Equal finds equal to it. No other pair contains.
-func Contains(doc, candidate string) bool {
+//
+// Contains counts in w each pair of values that it compares, and each
+// element of an array that it reads, with their bytes, and stops with the
+// error of w. It finds a scalar element of the candidate among the scalar
+// elements of the array by a hash, so its time for two arrays of scalars
+// grows with their lengths. It compares an object or an array element of the
+// candidate with each element of its kind, so its time for two arrays of
+// those can grow with the product of their lengths.
+func Contains(doc, candidate string, w Work) (bool, error) {
+	if err := w.Pass(len(doc) + len(candidate)); err != nil {
+		return false, err
+	}
 	d, c := doc[0], candidate[0]
 	switch {
 	case d == '{' && c == '{':
@@ -150,27 +168,89 @@ func Contains(doc, candidate string) bool {
 		}
 		for m := range memberSpans(candidate) {
 			at, ok := members[candidate[m.keyStart:m.valueStart-1]]
-			if !ok || !Contains(doc[at[0]:at[1]], candidate[m.valueStart:m.end]) {
-				return false
+			if !ok {
+				return false, nil
+			}
+			if in, err := Contains(doc[at[0]:at[1]], candidate[m.valueStart:m.end], w); err != nil || !in {
+				return false, err
 			}
 		}
-		return true
+		return true, nil
 	case d == '[' && c == '[':
-		for cs, ce := range elementSpans(candidate) {
-			found := false
-			for ds, de := range elementSpans(doc) {
-				if Contains(doc[ds:de], candidate[cs:ce]) {
-					found = true
-					break
-				}
+		return containsElements(doc, candidate, w)
+	case d == '{' || d == '[' || c == '{' || c == '[':
+		return false, nil
+	}
+	return Equal(doc, candidate), nil
+}
+
+// containsElements reports whether the array doc contains the array
+// candidate, as Contains does. It finds a scalar of the candidate among the
+// scalars of doc by its key. It compares an object or an array of the
+// candidate with each element of doc of its kind, in their order.
+func containsElements(doc, candidate string, w Work) (bool, error) {
+	if candidate == "[]" {
+		return true, nil
+	}
+	scalars := map[scalarKey]struct{}{}
+	// composites holds the objects and the arrays of doc.
+	var composites []string
+	for start, end := range elementSpans(doc) {
+		e := doc[start:end]
+		if err := w.Pass(len(e)); err != nil {
+			return false, err
+		}
+		if e[0] == '{' || e[0] == '[' {
+			composites = append(composites, e)
+		} else {
+			scalars[keyOf(e)] = struct{}{}
+		}
+	}
+	for start, end := range elementSpans(candidate) {
+		c := candidate[start:end]
+		if err := w.Pass(len(c)); err != nil {
+			return false, err
+		}
+		if c[0] != '{' && c[0] != '[' {
+			if _, ok := scalars[keyOf(c)]; !ok {
+				return false, nil
 			}
-			if !found {
-				return false
+			continue
+		}
+		found := false
+		for _, e := range composites {
+			if e[0] != c[0] {
+				continue
+			}
+			in, err := Contains(e, c, w)
+			if err != nil {
+				return false, err
+			}
+			if in {
+				found = true
+				break
 			}
 		}
-		return true
-	case d == '{' || d == '[' || c == '{' || c == '[':
-		return false
+		if !found {
+			return false, nil
+		}
 	}
-	return Equal(doc, candidate)
+	return true, nil
+}
+
+// scalarKey is a scalar of a text form as containsElements finds it: two
+// scalars that Equal finds equal have the same key. The key of a number is
+// its value. The key of a string, true, false, or null is its text, which a
+// text form writes in one way.
+type scalarKey struct {
+	text string
+	num  number
+}
+
+// keyOf returns the key of the scalar text form v.
+func keyOf(v string) scalarKey {
+	if v[0] == '-' || isDigit(v[0]) {
+		return scalarKey{num: parseNumber(v)}
+	}
+	return scalarKey{text: v}
 }

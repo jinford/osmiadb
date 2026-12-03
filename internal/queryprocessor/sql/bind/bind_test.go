@@ -124,7 +124,9 @@ func TestBindReadsTheNamesThatDDLChangesFromReads(t *testing.T) {
 		var tables []Table
 		switch s := s.(type) {
 		case *Select:
-			tables = append(tables, *s.Table)
+			for _, item := range s.From {
+				tables = append(tables, *item.Source.(*Table))
+			}
 		case *Insert:
 			tables = append(tables, s.Table)
 		case *Update:

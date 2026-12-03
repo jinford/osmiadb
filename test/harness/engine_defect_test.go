@@ -31,7 +31,7 @@ func TestRunFaultsReportsAFlushThatDropsAnItem(t *testing.T) {
 // it applies later entries, and the harness reports SE-2 when a view reads
 // them.
 func TestRunFaultsReportsASnapshotThatReadsLaterBatches(t *testing.T) {
-	runDefectOf(t, "snapshot_reads_later_batches", "SE-2", harness.Size{Corruptions: 8}, "frame, in a child process")
+	runDefectOf(t, "snapshot_reads_later_batches", ofInvariant("SE-2"), harness.Size{Corruptions: 8}, "frame, in a child process")
 }
 
 // TestRunFaultsReportsAMergeThatKeepsAnOlderItem runs kills with a defect of
@@ -67,7 +67,7 @@ func TestRunFaultsReportsFilesThatStayAfterTheirState(t *testing.T) {
 // before the change, and the harness reports SE-6. About one change in four
 // lands in a block that a Query returns.
 func TestRunFaultsReportsAReadThatSkipsChecksums(t *testing.T) {
-	runDefectOf(t, "read_skips_checksums", "SE-6", harness.Size{Corruptions: 40}, "committed file of the storage engine")
+	runDefectOf(t, "read_skips_checksums", ofInvariant("SE-6"), harness.Size{Corruptions: 40}, "committed file of the storage engine")
 }
 
 // TestRunFaultsReportsAReferenceToAMissingValueFile runs clock jumps on a
@@ -77,7 +77,7 @@ func TestRunFaultsReportsAReadThatSkipsChecksums(t *testing.T) {
 // about one run in two, and the check of the references of the test-only
 // build stops the DB, which the harness reports as SE-7.
 func TestRunFaultsReportsAReferenceToAMissingValueFile(t *testing.T) {
-	runDefectOf(t, "ref_to_missing_value_file", "SE-7", harness.Size{ClockJumps: 20}, "as a server reads it")
+	runDefectOf(t, "ref_to_missing_value_file", ofInvariant("SE-7"), harness.Size{ClockJumps: 20}, "as a server reads it")
 }
 
 // TestRunFaultsReportsADiskThatKeepsNoFailure runs the failed writes and
@@ -86,7 +86,7 @@ func TestRunFaultsReportsAReferenceToAMissingValueFile(t *testing.T) {
 // After the failure, the engine goes on writing its files, and the harness
 // reports SE-10.
 func TestRunFaultsReportsADiskThatKeepsNoFailure(t *testing.T) {
-	runDefectOf(t, "disk_keeps_no_failure", "SE-10", harness.Size{WriteFailures: 12}, "of the storage engine")
+	runDefectOf(t, "disk_keeps_no_failure", ofInvariant("SE-10"), harness.Size{WriteFailures: 12}, "of the storage engine")
 }
 
 // TestRunFaultsReportsABoundOfTheRawBytes runs kills with a defect of the

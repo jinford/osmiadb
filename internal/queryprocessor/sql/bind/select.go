@@ -9,105 +9,73 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// bindSelect binds SELECT <items> [FROM <table> [AS <alias>]] [WHERE
-// <condition>] [ORDER BY <expression> [ASC | DESC], ...] [LIMIT <n>]
-// [OFFSET <n>].
-func (b *binder) bindSelect(q *syntax.Query) (Statement, error) {
-	switch {
-	case len(q.With) > 0:
-		return nil, notBuilt("this server does not run WITH")
-	case len(q.Selects) != 1:
-		return nil, notBuilt("this server does not run UNION")
-	}
-	s := q.Selects[0]
-	switch {
-	case s.Distinct:
-		return nil, notBuilt("this server does not run DISTINCT")
-	case len(s.GroupBy) > 0 || s.Having != nil:
-		return nil, notBuilt("this server does not run GROUP BY and HAVING")
-	case s.From != nil && len(s.From.Joins) > 0:
-		return nil, notBuilt("this server does not run JOIN")
-	}
-	if q.Offset != nil && len(q.OrderBy) == 0 {
-		return nil, dberr.New(reasons.InvalidRequest, "OFFSET needs ORDER BY: without an order, the rows that OFFSET skips are not defined")
-	}
-	out := &Select{}
-	sc := &scope{}
-	if s.From != nil {
-		from, ok := s.From.First.(*syntax.TableName)
-		if !ok {
-			return nil, notBuilt("this server does not run the functions in FROM")
-		}
-		t, err := b.useTable(from.Name)
-		if err != nil {
-			return nil, err
-		}
-		out.Table = &t
-		sc = tableScope(t, from.Alias)
-	}
-	var err error
-	if out.Columns, out.Items, err = b.selectItems(s.Items, sc); err != nil {
-		return nil, err
-	}
-	if s.Where != nil {
-		if out.Where, err = b.condition(s.Where, sc); err != nil {
-			return nil, err
-		}
-	}
-	if out.Order, err = b.orderBy(q.OrderBy, s.Items, out.Items, sc); err != nil {
-		return nil, err
-	}
-	if out.Limit, err = b.count(q.Limit, "LIMIT"); err != nil {
-		return nil, err
-	}
-	if out.Offset, err = b.count(q.Offset, "OFFSET"); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// selectItems checks the items of a SELECT in the scope sc, and returns the
-// columns of the result and the expression of each column.
-func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []*Expr, error) {
+// selectItems checks the items of a SELECT in the scope sc. It returns the
+// columns of the result, the expression of each column, and the items with
+// AS by the name that AS gives. '*' is every column of every relation of
+// FROM, and <name>.* every column of the relation that the name refers to.
+// An item that is a column alone, without AS, has the name of the column,
+// and another item without AS has no name.
+func (b *binder) selectItems(list []*syntax.SelectItem, sc *scope) ([]Column, []*Expr, map[string]*Expr, error) {
 	var cols []Column
 	var items []*Expr
+	aliases := map[string]*Expr{}
 	for _, item := range list {
 		if item.Star {
-			if sc.table == nil {
-				return nil, nil, dberr.New(reasons.InvalidRequest, "a SELECT with no FROM has no columns for '*'")
+			if len(sc.relations) == 0 {
+				return nil, nil, nil, dberr.New(reasons.InvalidRequest, "a SELECT with no FROM has no columns for '*'")
 			}
+			rels := sc.relations
 			if item.Table != nil {
-				if err := sc.qualifies(objectParts(item.Table)); err != nil {
-					return nil, nil, err
+				r, err := sc.named(objectParts(item.Table))
+				if err != nil {
+					return nil, nil, nil, err
 				}
+				rels = []*relation{r}
 			}
-			for pos, c := range sc.table.Columns {
-				cols = append(cols, Column{Name: c.Name, Type: c.Type})
-				items = append(items, column(pos, c.Type))
+			for _, r := range rels {
+				for pos, c := range r.columns {
+					cols = append(cols, c)
+					items = append(items, columnRef{rel: r, pos: pos}.expr(0))
+				}
 			}
 			continue
 		}
-		x, err := b.compile(item.Expr, sc)
+		x, target, err := b.selectItem(item.Expr, sc, len(cols))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		switch {
+		case target:
+			// The column gives the type, and the statement checks it.
 		case isNull(x.typ):
-			return nil, nil, mismatch(item.Expr.Pos(), "the item of the SELECT is NULL alone, which has no type; write CAST(NULL AS <type>)")
+			return nil, nil, nil, mismatch(item.Expr.Pos(), "the item of the SELECT is NULL alone, which has no type; write CAST(NULL AS <type>)")
 		case !x.typ.Complete():
-			return nil, nil, mismatch(item.Expr.Pos(), "the value of the parameter does not give its whole type: an empty Array or Map, or a Struct, whose fields have no names, takes its type from a column, and the item of the SELECT has none")
+			return nil, nil, nil, mismatch(item.Expr.Pos(), "the value of the parameter does not give its whole type: an empty Array or Map, or a Struct, whose fields have no names, takes its type from a column, and the item of the SELECT has none")
 		}
-		var name string
-		switch {
-		case item.Alias != nil:
+		name := x.name
+		if item.Alias != nil {
 			name = item.Alias.Name
-		case x.Column >= 0:
-			name = sc.table.Columns[x.Column].Name
+			if aliases[name] == nil {
+				aliases[name] = x
+			}
 		}
 		cols = append(cols, Column{Name: name, Type: x.typ})
 		items = append(items, x)
 	}
-	return cols, items, nil
+	return cols, items, aliases, nil
+}
+
+// selectItem checks the expression e of the item of a SELECT that gives
+// the column at the index col of the result, in the scope sc. An item that
+// is written to a column of a table takes the type of that column, as a
+// value of VALUES does: target is then true.
+func (b *binder) selectItem(e syntax.Expr, sc *scope, col int) (x *Expr, target bool, err error) {
+	if sc.level != nil && col < len(sc.level.targets) {
+		x, err = b.compileAs(e, sc, expect{t: sc.level.targets[col]})
+		return x, true, err
+	}
+	x, err = b.compile(e, sc)
+	return x, false, err
 }
 
 // objectParts returns the names of n, with the namespace first.
@@ -118,10 +86,11 @@ func objectParts(n *syntax.ObjectName) []*syntax.Ident {
 	return []*syntax.Ident{n.Name}
 }
 
-// orderBy checks the items of ORDER BY. An item that is a name alone, and
-// the name of an item of the SELECT with AS, sorts by that item. Another
-// item is an expression in the scope sc.
-func (b *binder) orderBy(order []*syntax.OrderItem, list []*syntax.SelectItem, items []*Expr, sc *scope) ([]SortKey, error) {
+// orderBy checks the items of ORDER BY of a query whose SELECT part is sel.
+// An item that is a name alone, and the name of an item of the SELECT with
+// AS, sorts by that item. Another item is an expression in the scope of
+// sel.
+func (b *binder) orderBy(order []*syntax.OrderItem, sel selectPart) ([]SortKey, error) {
 	keys := make([]SortKey, len(order))
 	for i, o := range order {
 		if l, ok := o.Expr.(*syntax.Literal); ok && l.Kind == syntax.LiteralInt {
@@ -129,22 +98,11 @@ func (b *binder) orderBy(order []*syntax.OrderItem, list []*syntax.SelectItem, i
 		}
 		var x *Expr
 		if ref, ok := o.Expr.(*syntax.ColumnRef); ok && len(ref.Parts) == 1 {
-			pos := 0
-			for _, item := range list {
-				if item.Star {
-					pos += len(sc.table.Columns)
-					continue
-				}
-				if item.Alias != nil && item.Alias.Name == ref.Parts[0].Name {
-					x = items[pos]
-					break
-				}
-				pos++
-			}
+			x = sel.aliases[ref.Parts[0].Name]
 		}
 		if x == nil {
 			var err error
-			if x, err = b.compile(o.Expr, sc); err != nil {
+			if x, err = b.compile(o.Expr, sel.sc); err != nil {
 				return nil, err
 			}
 		}

@@ -1,0 +1,147 @@
+package plan
+
+import (
+	"fmt"
+	"reflect"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// A query joins the items of its FROM in the order of the statement, with
+// nested loops: for each row of the items before an item, it reads the rows
+// of the item. So an item can read a range that the row of the items before
+// it narrows, and the plan never changes the order of the items.
+
+// Join gives the rows of its items, joined in their order. A row of Join
+// holds the row of each item, in the order of the items.
+type Join struct {
+	Items []JoinItem
+}
+
+// JoinItem is an item of a Join: the rows of Input, joined to the rows of
+// the items before it.
+type JoinItem struct {
+	Input Node
+	// Kind is the kind of the join. It is the zero JoinKind for the first
+	// item.
+	Kind syntax.JoinKind
+	// On is the condition of ON, or nil. It reads the row of the items up
+	// to this one, and a row joins when it is TRUE.
+	On *bind.Expr
+	// None holds the value of each column of the item in a row of a LEFT
+	// JOIN for which no row of the item joins: NULL, or the empty Array or
+	// Map for a column that has no NULL. It is nil for another kind.
+	None []types.Value
+}
+
+// Inputs returns the inputs of the items, in their order.
+func (n *Join) Inputs() []Node {
+	inputs := make([]Node, len(n.Items))
+	for i, item := range n.Items {
+		inputs[i] = item.Input
+	}
+	return inputs
+}
+
+// Width returns the sum of the widths of the inputs of the items.
+func (n *Join) Width() int {
+	w := 0
+	for _, item := range n.Items {
+		w += item.Input.Width()
+	}
+	return w
+}
+
+// from returns the node of the rows of FROM of q for which its WHERE
+// holds: the rows of the query level. A query with no FROM has one row with
+// no column.
+//
+// The conditions that narrow the range of an item are the terms of WHERE
+// and of the ON of the item. The right item of a LEFT JOIN takes the terms
+// of its ON alone: a row with no match must stay in the result, and WHERE
+// only removes rows after the join.
+func from(q *bind.Query) Node {
+	var n Node = &OneRow{}
+	if len(q.From) > 0 {
+		where := terms(q.Where)
+		items := make([]JoinItem, len(q.From))
+		offset := 0
+		for i, item := range q.From {
+			conds := terms(item.On)
+			if item.Join != syntax.JoinLeft {
+				conds = append(conds[:len(conds):len(conds)], where...)
+			}
+			items[i] = JoinItem{Input: source(item, Place{Item: i, Offset: offset}, conds), Kind: item.Join, On: item.On}
+			if item.Join == syntax.JoinLeft {
+				items[i].None = make([]types.Value, len(item.Columns))
+				for j, c := range item.Columns {
+					items[i].None[j] = types.NullOf(c.Type)
+				}
+			}
+			offset += len(item.Columns)
+		}
+		n = items[0].Input
+		if len(items) > 1 {
+			n = &Join{Items: items}
+		}
+	}
+	if q.Where != nil {
+		n = &Filter{Input: n, Cond: q.Where}
+	}
+	return n
+}
+
+// terms returns the terms of the outermost chain of AND of the condition x,
+// or x itself. It returns no term for a nil x.
+func terms(x *bind.Expr) []*bind.Expr {
+	switch {
+	case x == nil:
+		return nil
+	case x.Form == bind.FormAnd:
+		return x.Args
+	}
+	return []*bind.Expr{x}
+}
+
+// Place is the place of an item in the FROM of its query.
+type Place struct {
+	// Item is the index of the item in the FROM.
+	Item int
+	// Offset is the slot of the first column of the item in the row of the
+	// query.
+	Offset int
+}
+
+// sources holds the function that returns the node of the items of FROM
+// with a source of each type.
+var sources = map[reflect.Type]func(item bind.FromItem, at Place, conds []*bind.Expr) Node{}
+
+// registerSource makes f the function that returns the node of the rows of
+// the items of FROM whose source has the type S. The file of each kind of
+// source registers its function at init. f takes the source src of the
+// item item, the place at of the item, and the conditions conds that can
+// narrow the range of its rows. An expression of its node that reads the
+// row of the items before the item is evaluated each time the node starts.
+// registerSource panics when the type has a function: such a mistake stops
+// each program and each test of the package at its start.
+func registerSource[S bind.Source](f func(src S, item bind.FromItem, at Place, conds []*bind.Expr) Node) {
+	t := reflect.TypeFor[S]()
+	if _, dup := sources[t]; dup {
+		panic("plan: two functions give the node of the source " + t.String())
+	}
+	sources[t] = func(item bind.FromItem, at Place, conds []*bind.Expr) Node {
+		return f(item.Source.(S), item, at, conds)
+	}
+}
+
+// source returns the node of the rows of item, the item of a FROM at the
+// place at. conds are the conditions that can narrow the range of its rows.
+func source(item bind.FromItem, at Place, conds []*bind.Expr) Node {
+	f, ok := sources[reflect.TypeOf(item.Source)]
+	if !ok {
+		panic(fmt.Sprintf("plan: no function gives the node of the source %T", item.Source))
+	}
+	return f(item, at, conds)
+}

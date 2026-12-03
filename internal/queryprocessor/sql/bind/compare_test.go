@@ -48,11 +48,11 @@ func rowOutcome(t *testing.T, expr string, row map[string]types.Value) outcome {
 		return outcome{reason: reasonOf(err)}
 	}
 	sel := s.(*Select)
-	values := make([]types.Value, len(sel.Table.Def.Columns))
-	for i, c := range sel.Table.Def.Columns {
+	values := make([]types.Value, len(sel.From[0].Columns))
+	for i, c := range sel.From[0].Columns {
 		values[i] = row[c.Name]
 	}
-	v, err := sel.Where.Eval(values, &Env{})
+	v, err := sel.Where.Eval(values, &Env{Work: unlimited{}})
 	if err != nil {
 		return outcome{typ: sel.Where.typ.String(), reason: reasonOf(err)}
 	}

@@ -77,6 +77,12 @@ func boundOf(t *testing.T, tbl *catalog.Table, sql string, params []types.Value)
 	return s
 }
 
+// unlimited is the account of the evaluations of the tests, which never
+// stops them.
+type unlimited struct{}
+
+func (unlimited) Pass(int) error { return nil }
+
 // bound is a bound of a range with its value.
 type bound struct {
 	value     types.Value
@@ -91,7 +97,7 @@ func sameBound(a, b bound) bool { return a.inclusive == b.inclusive && types.Equ
 func rangeValues(t *testing.T, r Range, params []types.Value) (equal []types.Value, lower, upper []bound) {
 	t.Helper()
 	eval := func(x *bind.Expr) types.Value {
-		v, err := x.Eval(nil, &bind.Env{Params: params})
+		v, err := x.Eval(nil, &bind.Env{Params: params, Work: unlimited{}})
 		if err != nil {
 			t.Fatalf("evaluate an end of the range: %v", err)
 		}
@@ -157,11 +163,11 @@ func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 		{where: "a != 1"},
 	} {
 		p := planOf(t, tbl, "SELECT * FROM t WHERE "+c.where, c.params)
-		sel, ok := p.(*Select)
-		if !ok || sel.Scan == nil {
+		scans := Scans(p)
+		if _, ok := p.(*Select); !ok || len(scans) != 1 {
 			t.Fatalf("the plan of %q is %#v, want a SELECT with a scan", c.where, p)
 		}
-		equal, lower, upper := rangeValues(t, sel.Scan.Range, c.params)
+		equal, lower, upper := rangeValues(t, scans[0].Range, c.params)
 		if !slices.EqualFunc(equal, c.equal, types.Equal) || !slices.EqualFunc(lower, c.lower, sameBound) || !slices.EqualFunc(upper, c.upper, sameBound) {
 			t.Errorf("the range of %q = %v, lower %v, upper %v; want %v, lower %v, upper %v", c.where, equal, lower, upper, c.equal, c.lower, c.upper)
 		}
@@ -192,7 +198,7 @@ func TestAVolatileExpressionNarrowsNoRange(t *testing.T) {
 		sel := boundOf(t, tbl, "SELECT * FROM t WHERE "+c.where, nil).(*bind.Select)
 		c.operand(sel.Where).Volatile = true
 		p := Build(sel).(*Select)
-		r := p.Scan.Range
+		r := Scans(p)[0].Range
 		for _, x := range slices.Concat(r.Equal, boundValues(r.Lower), boundValues(r.Upper)) {
 			if x.Volatile {
 				t.Errorf("the range of %q has a Volatile value", c.where)
@@ -231,7 +237,7 @@ func TestAPlanHoldsNoValueOfAParameter(t *testing.T) {
 		if !slices.EqualFunc(equal, params[1:2], types.Equal) || len(lower) != 1 || !sameBound(lower[0], bound{params[2], true}) {
 			t.Errorf("the range of the plan with %v = %v, lower %v; want the values of the parameters", params, equal, lower)
 		}
-		if v, err := u.Values[0].Eval(nil, &bind.Env{Params: params}); err != nil || !types.Equal(v, params[0]) {
+		if v, err := u.Values[0].Eval(nil, &bind.Env{Params: params, Work: unlimited{}}); err != nil || !types.Equal(v, params[0]) {
 			t.Errorf("the value of SET with %v = %v, %v, want %v", params, v, err, params[0])
 		}
 	}

@@ -58,11 +58,12 @@ const (
 // takes them in its Env.
 type Expr struct {
 	typ types.Type
-	// Column is the position in the row of the column that the expression
-	// reads, when the expression is a column alone. It is -1 otherwise.
-	Column int
-	// Constant is true when the expression reads no column.
-	Constant bool
+	// Slot is the slot of the row of its query level that the expression
+	// reads, when the expression is a column of that level alone. It is -1
+	// otherwise: also for a column of a level that encloses its own.
+	Slot int
+	// Deps says which rows the expression reads.
+	Deps Deps
 	// Volatile is true when the expression can have another value at each
 	// evaluation, with the same row and the same Env: it calls a function
 	// such as uuidv7(). The statement evaluates it at each place where the
@@ -75,27 +76,64 @@ type Expr struct {
 	Form Form
 	Op   syntax.BinaryOp
 	Args []*Expr
+	// name is the name of the column, when the expression is a column
+	// alone.
+	name string
 	eval evalFunc
+}
+
+// Deps says which rows an expression reads besides its Env. A query joins
+// the items of its FROM in the order of the statement, so the items that an
+// expression reads count by the last of them: the expression has its value
+// once the rows of the items up to that one are known.
+type Deps struct {
+	// Items is the number of the first items of the FROM of the query
+	// level of the expression that hold every column of the level that it
+	// reads. It is 0 when the expression reads no column of its level.
+	Items int
+	// Outer is true when the expression reads a column of a query level
+	// that encloses its own.
+	Outer bool
+}
+
+// None reports whether the expression reads no column, of its level or of
+// another: it has one value for a run of the statement, unless it is
+// Volatile.
+func (d Deps) None() bool { return d.Items == 0 && !d.Outer }
+
+// and returns what an expression reads that reads d and e.
+func (d Deps) and(e Deps) Deps {
+	return Deps{Items: max(d.Items, e.Items), Outer: d.Outer || e.Outer}
 }
 
 // evalFunc returns the value of an expression for the row row in the
 // environment env.
 type evalFunc func(row []types.Value, env *Env) (types.Value, error)
 
-// Eval returns the value of x for the row row, which holds the values of the
-// columns of the table of the statement in the order of its columns, in the
-// environment env of the run of the statement. An expression that reads no
-// column takes a nil row.
+// Eval returns the value of x for the row row of its query level, in the
+// environment env of the run of the query. The row holds the values of the
+// columns of the items of FROM, in the order of the items: an expression
+// reads its slots. An expression that reads the items up to one of them
+// takes a row that ends after that item, and an expression that reads no
+// column of its level takes a nil row.
 func (x *Expr) Eval(row []types.Value, env *Env) (types.Value, error) { return x.eval(row, env) }
 
+// Stored returns the expression that reads the value of x from the slot
+// slot of a row that holds it. A part of a plan that keeps the value of x
+// in its rows gives it to the parts above it this way, so that they do not
+// evaluate x again.
+func (x *Expr) Stored(slot int) *Expr {
+	return &Expr{typ: x.typ, Slot: slot, Deps: x.Deps, name: x.name, eval: func(row []types.Value, _ *Env) (types.Value, error) { return row[slot], nil }}
+}
+
 // newExpr returns the expression of the type typ that eval evaluates from
-// the operands xs. It reads a column when an operand reads one, and is
+// the operands xs. It reads the rows that its operands read, and is
 // Volatile when an operand is. Every expression that is not a column alone
 // comes from newExpr, so that it has the properties of its operands.
 func newExpr(typ types.Type, eval evalFunc, xs ...*Expr) *Expr {
-	x := &Expr{typ: typ, eval: eval, Column: -1, Constant: true}
+	x := &Expr{typ: typ, eval: eval, Slot: -1}
 	for _, y := range xs {
-		x.Constant = x.Constant && y.Constant
+		x.Deps = x.Deps.and(y.Deps)
 		x.Volatile = x.Volatile || y.Volatile
 	}
 	return x
@@ -159,8 +197,10 @@ func (b *binder) compileAs(e syntax.Expr, sc *scope, want expect) (*Expr, error)
 		return b.compileLike(e, sc)
 	case *syntax.Case:
 		return b.compileCase(e, sc)
-	case *syntax.Exists, *syntax.Subquery:
-		return nil, notBuilt("this server does not run subqueries")
+	case *syntax.Exists:
+		return b.compileExists(e, sc)
+	case *syntax.Subquery:
+		return b.compileScalarQuery(e, sc)
 	}
 	return nil, notBuilt(fmt.Sprintf("this server does not run the expression %T", e))
 }
@@ -177,13 +217,35 @@ func constant(v types.Value) *Expr {
 	return constantOf(v, t)
 }
 
-// column returns the expression that reads the column at the position pos,
-// whose type is t.
-func column(pos int, t types.Type) *Expr {
+// column returns the expression that reads the column name of the type t at
+// the slot slot of the row of its query level. item is the index of the item
+// of FROM that has the column.
+func column(slot, item int, name string, t types.Type) *Expr {
 	return &Expr{
-		typ:    t,
-		eval:   func(row []types.Value, _ *Env) (types.Value, error) { return row[pos], nil },
-		Column: pos,
+		typ:  t,
+		eval: func(row []types.Value, _ *Env) (types.Value, error) { return row[slot], nil },
+		Slot: slot,
+		Deps: Deps{Items: item + 1},
+		name: name,
+	}
+}
+
+// outerColumn returns the expression that reads the column name of the type
+// t at the slot slot of the row of the query level that is level levels out
+// from the level of the expression: 1 is the level that encloses it.
+func outerColumn(level, slot int, name string, t types.Type) *Expr {
+	return &Expr{
+		typ: t,
+		eval: func(_ []types.Value, env *Env) (types.Value, error) {
+			f := env.Outer
+			for range level - 1 {
+				f = f.Outer
+			}
+			return f.Row[slot], nil
+		},
+		Slot: -1,
+		Deps: Deps{Outer: true},
+		name: name,
 	}
 }
 
@@ -252,6 +314,9 @@ func (b *binder) compileBinary(e *syntax.Binary, sc *scope) (*Expr, error) {
 		}
 		b, err := rt.eval(row, env)
 		if err != nil {
+			return types.Value{}, err
+		}
+		if err := env.step(a.Len() + b.Len()); err != nil {
 			return types.Value{}, err
 		}
 		return truthValue(test(a, b)), nil
@@ -491,15 +556,15 @@ func (b *binder) compileLogic(e *syntax.Chain, sc *scope) (*Expr, error) {
 	return x, nil
 }
 
-// condition checks the expression e of a WHERE in the scope sc. Its type is
-// BOOL.
-func (b *binder) condition(e syntax.Expr, sc *scope) (*Expr, error) {
+// condition checks the expression e of the clause clause, WHERE or ON, in
+// the scope sc. Its type is BOOL.
+func (b *binder) condition(e syntax.Expr, sc *scope, clause string) (*Expr, error) {
 	x, err := b.compile(e, sc)
 	if err != nil {
 		return nil, err
 	}
 	if !isNull(x.typ) && x.typ.Kind() != types.Bool {
-		return nil, mismatch(e.Pos(), fmt.Sprintf("WHERE takes a condition of the type BOOL, and the expression has the type %s", x.typ))
+		return nil, mismatch(e.Pos(), fmt.Sprintf("%s takes a condition of the type BOOL, and the expression has the type %s", clause, x.typ))
 	}
 	return x, nil
 }

@@ -59,7 +59,7 @@ func index(b *binder, t types.Type, s syntax.Step, sc *scope) (foldStep, types.T
 		if err != nil {
 			return foldStep{}, types.Type{}, err
 		}
-		return foldStep{y: y, apply: func(types.Value, types.Value) (types.Value, error) { return types.Null(), nil }}, types.Type{}, nil
+		return foldStep{y: y, apply: func(types.Value, types.Value, *Env) (types.Value, error) { return types.Null(), nil }}, types.Type{}, nil
 	}
 	return foldStep{}, types.Type{}, mismatch(s.At, fmt.Sprintf("the operator [] takes an Array or a Map, and its operand has the type %s", t))
 }
@@ -79,7 +79,7 @@ func (b *binder) element(t types.Type, s syntax.Step, sc *scope) (foldStep, type
 		typ = orNone(typ)
 	}
 	at := s.At
-	return foldStep{y: i, apply: func(v, w types.Value) (types.Value, error) {
+	return foldStep{y: i, apply: func(v, w types.Value, _ *Env) (types.Value, error) {
 		if w.IsNull() {
 			return types.NullOf(typ), nil
 		}
@@ -104,7 +104,7 @@ func (b *binder) entry(t types.Type, s syntax.Step, sc *scope) (foldStep, types.
 		return foldStep{}, types.Type{}, mismatch(s.Y.Pos(), fmt.Sprintf("the key has the type %s, and the Map has keys of the type %s", k.typ, t.Key()))
 	}
 	typ := orNone(t.Value())
-	return foldStep{y: k, apply: func(v, w types.Value) (types.Value, error) {
+	return foldStep{y: k, apply: func(v, w types.Value, _ *Env) (types.Value, error) {
 		if !w.IsNull() {
 			// The entries are in the order of their keys.
 			n := v.Entries()
@@ -129,7 +129,7 @@ func fieldRule(_ *binder, t types.Type, s syntax.Step, _ *scope) (foldStep, type
 	if err != nil {
 		return foldStep{}, types.Type{}, err
 	}
-	return foldStep{apply: func(v, _ types.Value) (types.Value, error) { return read(v), nil }}, typ, nil
+	return foldStep{apply: func(v, _ types.Value, _ *Env) (types.Value, error) { return read(v), nil }}, typ, nil
 }
 
 // field returns the function that reads the field name from a value of the
@@ -244,6 +244,9 @@ func compileHas(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 		if a.IsNull() || y.IsNull() {
 			return types.Null(), nil
 		}
+		if err := env.step(a.Len() + y.Len()); err != nil {
+			return types.Value{}, err
+		}
 		return types.BoolValue(slices.ContainsFunc(a.Elems(), func(v types.Value) bool { return types.Equal(v, y) })), nil
 	}, arr, x), nil
 }
@@ -322,24 +325,37 @@ func (b *binder) compileHasSome(e *syntax.Call, sc *scope, name string, all bool
 		if a.IsNull() || ys.IsNull() {
 			return types.Null(), nil
 		}
-		return types.BoolValue(hasSome(a.Elems(), ys.Elems(), all)), nil
+		if err := env.step(a.Len() + ys.Len()); err != nil {
+			return types.Value{}, err
+		}
+		has, err := hasSome(a.Elems(), ys.Elems(), all, env)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.BoolValue(has), nil
 	}, arr, xs), nil
 }
 
 // hasSome reports whether vs has every value of ys, when all is true, or
 // one of them. It finds each value of ys among vs by its hash, so that its
-// time grows with the sum of the lengths, and not with their product.
-func hasSome(vs, ys []types.Value, all bool) bool {
+// time grows with the sum of the lengths, and not with their product, unless
+// many values have one hash. It counts each comparison in the account of
+// env, and stops with its error.
+func hasSome(vs, ys []types.Value, all bool, env *Env) (bool, error) {
 	if len(ys) == 0 {
-		return all
+		return all, nil
 	}
 	ix := indexValues(vs)
 	for _, y := range ys {
-		if ix.has(y) != all {
-			return !all
+		has, err := ix.has(y, env)
+		if err != nil {
+			return false, err
+		}
+		if has != all {
+			return !all, nil
 		}
 	}
-	return all
+	return all, nil
 }
 
 // hashSeed is the seed of the hashes of valueIndex. The seed changes only
@@ -371,16 +387,21 @@ func indexValues(vs []types.Value) valueIndex {
 }
 
 // has reports whether the index has a value that types.Equal finds equal
-// to y.
-func (ix valueIndex) has(y types.Value) bool {
+// to y. It counts each comparison in the account of env, and stops with its
+// error: values that have one hash, such as Structs that differ only in a
+// JSON field, which writes no hash of its content, make a long loop.
+func (ix valueIndex) has(y types.Value, env *Env) (bool, error) {
 	h := hashOf(y)
 	i, _ := slices.BinarySearchFunc(ix.hashes, h, func(e hashedValue, h uint64) int { return cmp.Compare(e.hash, h) })
 	for ; i < len(ix.hashes) && ix.hashes[i].hash == h; i++ {
+		if err := env.Work.Pass(y.Len()); err != nil {
+			return false, err
+		}
 		if types.Equal(ix.values[ix.hashes[i].at], y) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // hashOf returns the hash of v.

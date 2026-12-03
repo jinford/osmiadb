@@ -192,7 +192,7 @@ func paramMap(entries []MapEntry) (Value, error) {
 func storeValue(v Value, t types.Type) (Value, error) {
 	if v.isNull() {
 		if !t.Nullable() {
-			return Value{}, fmt.Errorf("NULL in a place of the type %s, which does not allow NULL", t)
+			return Value{}, &storeError{fail: failNotNull, msg: fmt.Sprintf("NULL in a place of the type %s, which does not allow NULL", t)}
 		}
 		return v, nil
 	}
@@ -208,7 +208,7 @@ func storeValue(v Value, t types.Type) (Value, error) {
 			return Value{}, fmt.Errorf("a DECIMAL: %w", err)
 		}
 		if !d.FitsIn(t.Precision(), t.Scale()) {
-			return Value{}, fmt.Errorf("a DECIMAL has more digits than the type %s holds", t)
+			return Value{}, &storeError{fail: failRange, msg: fmt.Sprintf("a DECIMAL has more digits than the type %s holds", t)}
 		}
 		return DecimalValue(d.Format(t.Scale())), nil
 	case types.Array:

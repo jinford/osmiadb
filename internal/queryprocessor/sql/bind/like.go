@@ -95,19 +95,33 @@ func (l likeRule) part(p string, i int) (kind int, r rune, next int) {
 	return likeChar, r, i + w
 }
 
+// likeTurns is the number of the turns of match that it counts in its
+// account at once. A turn takes about as long as a call of the account, so
+// match counts a batch of turns, as the bytes of the characters that they
+// read.
+const likeTurns = 1024
+
 // match reports whether the text s matches the pattern p, which passed
 // check. It walks s and p from the left. At a %, it notes the place in both,
 // and matches the rest of p with the rest of s. When that fails, it goes
 // back to the last %, which then takes one more character of s. Going back
 // to an earlier % never helps: the last % can take any text that an earlier
 // one could. So match uses no memory beyond its places, and its time is at
-// most the product of the lengths of s and p.
-func (l likeRule) match(s, p string) bool {
+// most the product of the lengths of s and p. It counts its turns in the
+// account of env, and stops with its error.
+func (l likeRule) match(s, p string, env *Env) (bool, error) {
 	si, pi := 0, 0
 	// anyPi is the place in p after the last %, or -1 before the first.
 	// anyS is the place in s where the part of p after that % starts.
 	anyPi, anyS := -1, 0
+	turns := 0
 	for si < len(s) {
+		if turns++; turns == likeTurns {
+			turns = 0
+			if err := env.Work.Pass(likeTurns); err != nil {
+				return false, err
+			}
+		}
 		if pi < len(p) {
 			kind, r, next := l.part(p, pi)
 			c, w := utf8.DecodeRuneInString(s[si:])
@@ -121,7 +135,7 @@ func (l likeRule) match(s, p string) bool {
 			}
 		}
 		if anyPi < 0 {
-			return false
+			return false, nil
 		}
 		_, w := utf8.DecodeRuneInString(s[anyS:])
 		anyS += w
@@ -130,9 +144,9 @@ func (l likeRule) match(s, p string) bool {
 	for pi < len(p) {
 		kind, _, next := l.part(p, pi)
 		if kind != likeAny {
-			return false
+			return false, nil
 		}
 		pi = next
 	}
-	return true
+	return true, nil
 }

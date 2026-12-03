@@ -1,0 +1,505 @@
+# proto-file: osmia/defs/v1/functions.proto
+# proto-message: osmia.defs.v1.FunctionList
+
+functions {
+  name: "lower"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_STRING
+  forms {
+    params { name: "s" }
+    signatures {
+      args { type: "STRING" }
+      result { type: "STRING" }
+    }
+    description: "Converts each character to lower case by the simple case mapping of Unicode. Uses no special rule of a language"
+  }
+}
+functions {
+  name: "upper"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_STRING
+  forms {
+    params { name: "s" }
+    signatures {
+      args { type: "STRING" }
+      result { type: "STRING" }
+    }
+    description: "Converts each character to upper case by the simple case mapping of Unicode. Uses no special rule of a language"
+  }
+}
+functions {
+  name: "char_length"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_STRING
+  forms {
+    params { name: "s" }
+    signatures {
+      args { type: "STRING" }
+      result { type: "INT64" }
+    }
+    description: "Returns the number of the characters (Unicode code points)"
+  }
+}
+functions {
+  name: "byte_length"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_STRING
+  forms {
+    params { name: "x" }
+    signatures {
+      args { type: "STRING" }
+      result { type: "INT64" }
+    }
+    signatures {
+      args { type: "BYTES" }
+      result { type: "INT64" }
+    }
+    description: "Returns the number of the bytes"
+  }
+}
+functions {
+  name: "trim"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_STRING
+  forms {
+    params { name: "s" }
+    params { name: "chars" optional: true }
+    signatures {
+      args { type: "STRING" }
+      args { type: "STRING" }
+      result { type: "STRING" }
+    }
+    description: "Removes the given characters (the ASCII white space characters when `chars` is left out) from the start and the end"
+  }
+}
+functions {
+  name: "substring"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_STRING
+  forms {
+    params { name: "s" }
+    params { name: "start" }
+    params { name: "len" optional: true }
+    signatures {
+      args { type: "STRING" }
+      args { type: "INT64" }
+      args { type: "INT64" }
+      result { type: "STRING" }
+    }
+    description: "Takes `len` characters (up to the end when `len` is left out) from the character at `start` (counted from 1). `start < 1` and `len < 0` fail with `INVALID_VALUE`. Returns the empty string `''` when `start > char_length(s)`"
+  }
+}
+functions {
+  name: "abs"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_NUMERIC
+  forms {
+    params { name: "x" }
+    signatures {
+      args { type: "INT64" }
+      result { rule: RESULT_RULE_ARGUMENT }
+    }
+    signatures {
+      args { type: "UINT64" }
+      result { rule: RESULT_RULE_ARGUMENT }
+    }
+    signatures {
+      args { type: "DECIMAL" }
+      result { rule: RESULT_RULE_ARGUMENT }
+    }
+    signatures {
+      args { type: "FLOAT64" }
+      result { rule: RESULT_RULE_ARGUMENT }
+    }
+    description: "Returns the absolute value. Returns a `UINT64` as it is. The minimum of `INT64` (`-2⁶³`) fails with `VALUE_OUT_OF_RANGE`"
+  }
+}
+functions {
+  name: "round"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_NUMERIC
+  forms {
+    params { name: "x" }
+    params { name: "s" }
+    signatures {
+      args { type: "DECIMAL" form: "DECIMAL(p, s0)" }
+      args { rule: ARG_RULE_INTEGER_LITERAL }
+      result { rule: RESULT_RULE_ROUND }
+    }
+    description: "Rounds to `s` digits after the decimal point, half away from 0"
+  }
+}
+functions {
+  name: "round_half_even"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_NUMERIC
+  forms {
+    params { name: "x" }
+    params { name: "s" }
+    signatures {
+      args { type: "DECIMAL" form: "DECIMAL(p, s0)" }
+      args { rule: ARG_RULE_INTEGER_LITERAL }
+      result { rule: RESULT_RULE_ROUND }
+    }
+    description: "Rounds to `s` digits after the decimal point, half to even (the rounding of bankers)"
+  }
+}
+functions {
+  name: "now"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_TIME
+  forms {
+    signatures {
+      result { type: "TIMESTAMP" }
+    }
+    description: "Returns the time at which the current transaction started"
+  }
+}
+functions {
+  name: "json_value"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "doc" }
+    params { name: "path" }
+    signatures {
+      args { type: "JSON" }
+      args { type: "STRING" }
+      result { type: "STRING" nullable: true }
+    }
+    description: "Takes the scalar value at the path as a `STRING`. To use it as a number, convert it with `CAST`"
+  }
+}
+functions {
+  name: "json_query"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "doc" }
+    params { name: "path" }
+    signatures {
+      args { type: "JSON" }
+      args { type: "STRING" }
+      result { type: "JSON" nullable: true }
+    }
+    description: "Takes the value at the path as a `JSON`"
+  }
+}
+functions {
+  name: "json_exists"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "doc" }
+    params { name: "path" }
+    signatures {
+      args { type: "JSON" }
+      args { type: "STRING" }
+      result { type: "BOOL" }
+    }
+    description: "Returns whether the path matches a value"
+  }
+}
+functions {
+  name: "json_object"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "k1" variadic: true }
+    params { name: "v1" variadic: true }
+    signatures {
+      args { type: "STRING" }
+      args { rule: ARG_RULE_JSON_VALUE }
+      result { type: "JSON" }
+    }
+    description: "Builds a JSON object from pairs of a key (`STRING`) and a value. A key that is `NULL` or that comes twice fails with `INVALID_VALUE`"
+  }
+}
+functions {
+  name: "json_array"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "v1" variadic: true }
+    signatures {
+      args { rule: ARG_RULE_JSON_VALUE }
+      result { type: "JSON" }
+    }
+    description: "Builds a JSON array from the values"
+  }
+}
+functions {
+  name: "json_contains"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "doc" }
+    params { name: "candidate" }
+    signatures {
+      args { type: "JSON" }
+      args { type: "JSON" }
+      result { type: "BOOL" }
+    }
+    description: "Returns whether `doc` contains `candidate` (a `JSON`)"
+  }
+}
+functions {
+  name: "json_set"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "doc" }
+    params { name: "path" }
+    params { name: "value" }
+    signatures {
+      args { type: "JSON" }
+      args { type: "STRING" }
+      args { rule: ARG_RULE_JSON_VALUE }
+      result { type: "JSON" }
+    }
+    description: "Sets the place at `path` to `value`"
+  }
+}
+functions {
+  name: "json_remove"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_JSON
+  forms {
+    params { name: "doc" }
+    params { name: "path" }
+    signatures {
+      args { type: "JSON" }
+      args { type: "STRING" }
+      result { type: "JSON" }
+    }
+    description: "Removes the value at `path`"
+  }
+}
+functions {
+  name: "has"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_ARRAY
+  forms {
+    params { name: "arr" }
+    params { name: "x" }
+    signatures {
+      args { type: "Array" }
+      args { rule: ARG_RULE_ELEMENT }
+      result { type: "BOOL" }
+    }
+    description: "Returns whether `arr` has `x`"
+  }
+}
+functions {
+  name: "has_any"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_ARRAY
+  forms {
+    params { name: "arr" }
+    params { name: "xs" }
+    signatures {
+      args { type: "Array" }
+      args { rule: ARG_RULE_SAME_ARRAY }
+      result { type: "BOOL" }
+    }
+    description: "Returns whether `arr` has one or more of the elements of `xs`"
+  }
+}
+functions {
+  name: "has_all"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_ARRAY
+  forms {
+    params { name: "arr" }
+    params { name: "xs" }
+    signatures {
+      args { type: "Array" }
+      args { rule: ARG_RULE_SAME_ARRAY }
+      result { type: "BOOL" }
+    }
+    description: "Returns whether `arr` has every element of `xs`"
+  }
+}
+functions {
+  name: "length"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_ARRAY
+  forms {
+    params { name: "arr" }
+    signatures {
+      args { type: "Array" }
+      result { type: "INT64" }
+    }
+    description: "Returns the number of the elements of the array"
+  }
+}
+functions {
+  name: "uuidv7"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_ID
+  volatile: true
+  forms {
+    signatures {
+      result { type: "UUID" }
+    }
+    description: "Returns a UUID in the order of the generation"
+  }
+}
+functions {
+  name: "uuidv4"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_ID
+  volatile: true
+  forms {
+    signatures {
+      result { type: "UUID" }
+    }
+    description: "Returns a UUID that is all random"
+  }
+}
+functions {
+  name: "last_insert_value"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_LAST_INSERT
+  forms {
+    params { name: "<table>.<column>" }
+    signatures {
+      args { rule: ARG_RULE_COLUMN }
+      result { rule: RESULT_RULE_COLUMN }
+    }
+    description: "Returns the value of the column in the row that the transaction added last to the table, up to that point"
+  }
+}
+functions {
+  name: "count"
+  kind: FUNCTION_KIND_AGGREGATE
+  forms {
+    star: true
+    signatures {
+      result { type: "INT64" }
+    }
+    description: "Counts every row"
+    empty: EMPTY_RESULT_ZERO
+  }
+  forms {
+    params { name: "x" }
+    distinct: true
+    signatures {
+      args { rule: ARG_RULE_ANY }
+      result { type: "INT64" }
+    }
+    description: "Counts the values that are not `NULL`"
+    empty: EMPTY_RESULT_ZERO
+  }
+}
+functions {
+  name: "sum"
+  kind: FUNCTION_KIND_AGGREGATE
+  forms {
+    params { name: "x" }
+    distinct: true
+    signatures {
+      args { type: "INT64" }
+      result { type: "INT64" }
+    }
+    signatures {
+      args { type: "UINT64" }
+      result { type: "UINT64" }
+    }
+    signatures {
+      args { type: "DECIMAL" }
+      result { rule: RESULT_RULE_SUM }
+    }
+    signatures {
+      args { type: "FLOAT64" }
+      result { type: "FLOAT64" }
+    }
+    description: "Ignores `NULL`. A result out of the range fails with `VALUE_OUT_OF_RANGE`"
+    empty: EMPTY_RESULT_NULL
+  }
+}
+functions {
+  name: "avg"
+  kind: FUNCTION_KIND_AGGREGATE
+  forms {
+    params { name: "x" }
+    distinct: true
+    signatures {
+      args { type: "INT64" }
+      result { rule: RESULT_RULE_AVG }
+    }
+    signatures {
+      args { type: "UINT64" }
+      result { rule: RESULT_RULE_AVG }
+    }
+    signatures {
+      args { type: "DECIMAL" }
+      result { rule: RESULT_RULE_AVG }
+    }
+    signatures {
+      args { type: "FLOAT64" }
+      result { rule: RESULT_RULE_AVG }
+    }
+    description: "Ignores `NULL`. Rounds the digits of a `DECIMAL` that do not fit, half away from 0"
+    empty: EMPTY_RESULT_NULL
+  }
+}
+functions {
+  name: "min"
+  kind: FUNCTION_KIND_AGGREGATE
+  forms {
+    params { name: "x" }
+    signatures {
+      args { rule: ARG_RULE_ORDER }
+      result { rule: RESULT_RULE_ARGUMENT nullable: true }
+    }
+    description: "Ignores `NULL`"
+    empty: EMPTY_RESULT_NULL
+  }
+}
+functions {
+  name: "max"
+  kind: FUNCTION_KIND_AGGREGATE
+  forms {
+    params { name: "x" }
+    signatures {
+      args { rule: ARG_RULE_ORDER }
+      result { rule: RESULT_RULE_ARGUMENT nullable: true }
+    }
+    description: "Ignores `NULL`"
+    empty: EMPTY_RESULT_NULL
+  }
+}
+functions {
+  name: "unnest"
+  kind: FUNCTION_KIND_TABLE
+  forms {
+    params { name: "arr" }
+    signatures {
+      args { type: "Array" }
+    }
+    description: "Turns the elements of an `Array(T)` into rows, in their order"
+  }
+}
+functions {
+  name: "dead_letters"
+  kind: FUNCTION_KIND_TABLE
+  forms {
+    params { name: "<consumer>" }
+    signatures {
+      args { rule: ARG_RULE_CONSUMER }
+    }
+    description: "Reads the DLQ of a Consumer"
+  }
+}
+functions {
+  name: "scheduled_events"
+  kind: FUNCTION_KIND_TABLE
+  forms {
+    params { name: "<stream>" }
+    signatures {
+      args { rule: ARG_RULE_STREAM }
+    }
+    description: "Reads the scheduled events before they become visible"
+  }
+}

@@ -17,10 +17,35 @@
 // An expression after bind evaluates for a row in an Env: the values of the
 // parameters, the transaction time, and the source of the UUIDs of one run
 // of the statement. Every expression that is not a column alone comes from
-// newExpr with its operands, so it reads a column when an operand reads one,
+// newExpr with its operands, so it reads the rows that its operands read,
 // and is Volatile when an operand is. A call of a volatile function, such
 // as uuidv7(), is Volatile: it has another value at each evaluation, so the
 // planner never evaluates it once for the statement.
+//
+// A query level is one query: the query of a statement, or a subquery. The
+// row of a level holds the columns of the items of its FROM, in the order of
+// the items, and a column of the level is a slot of that row. A scope gives
+// each name its slot. A query inside a level reads the row of that level
+// too, through the frames of its Env: the row for which the subquery runs,
+// and the rows of the levels further out. Deps says what an expression
+// reads: how many of the first items of its FROM, and whether a level that
+// encloses its own. The planner takes an expression for an end of the range
+// of a scan when it reads no item from the item of the scan on.
+//
+// The bind of a query runs the steps of its clauses in one order, in
+// bindQuery. The step of each clause is in the file of its area, and a step
+// of a clause that this server does not run fails with UNIMPLEMENTED:
+//
+//   - query.go: the order of the steps, and the bound query.
+//   - from.go: the items of FROM and their joins.
+//   - select.go: the items of the SELECT, WHERE, ORDER BY, LIMIT, and
+//     OFFSET.
+//   - group.go: GROUP BY and HAVING. distinct.go: DISTINCT.
+//   - with.go: WITH, and its queries in FROM. union.go: UNION.
+//   - unnest.go: the functions in FROM.
+//   - subquery.go: the subqueries, and how an expression runs one.
+//   - returning.go: RETURNING, and the query of INSERT ... SELECT.
+//   - explain.go: EXPLAIN.
 //
 // The functions of SQL are in a table by name. Each file of the package
 // registers the functions of its area at init, with register: the name in
@@ -105,21 +130,10 @@ type Column struct {
 	Type types.Type
 }
 
-// Select is a SELECT.
+// Select is the statement SELECT.
 type Select struct {
-	// Table is the table of FROM, or nil when the statement has no FROM.
-	Table *Table
-	// Columns are the columns of the result, and Items the expression of
-	// each column.
-	Columns []Column
-	Items   []*Expr
-	// Where is the condition of WHERE, or nil.
-	Where *Expr
-	// Order holds the items of ORDER BY.
-	Order []SortKey
-	// Limit and Offset are the expressions of LIMIT and OFFSET, each nil
-	// when the statement does not have it. Each has the type INT64.
-	Limit, Offset *Expr
+	Query
+	Nested
 }
 
 // SortKey is an item of ORDER BY. NullsFirst is true when NULL comes
@@ -130,19 +144,30 @@ type SortKey struct {
 	NullsFirst bool
 }
 
-// Insert is an INSERT ... VALUES.
+// Insert is an INSERT ... VALUES or an INSERT ... SELECT.
 type Insert struct {
+	Nested
 	Table Table
 	// Targets holds the position in the columns of the table of each column
 	// that the statement writes.
 	Targets []int
 	// Rows holds the rows of VALUES, each with one expression for each
-	// target. The expressions read no column.
+	// target before the last when Tenant is set, and for each target
+	// otherwise. The expressions read no column. Rows is nil when Query is
+	// set.
 	Rows [][]*Expr
+	// Query is the query of INSERT ... SELECT, or nil. Each row of its
+	// result has one value for each target, as a row of Rows does.
+	Query *Query
+	// Tenant is the value of the last target, the tenant column, which the
+	// statement fills with the tenant ID of the transaction, or nil.
+	Tenant *Expr
+	Returning
 }
 
 // Update is an UPDATE.
 type Update struct {
+	Nested
 	Table Table
 	// Targets holds the position of each column of SET, and Values its
 	// expression, which reads the row before the statement.
@@ -150,13 +175,16 @@ type Update struct {
 	Values  []*Expr
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
+	Returning
 }
 
 // Delete is a DELETE.
 type Delete struct {
+	Nested
 	Table Table
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
+	Returning
 }
 
 // TruncateTable is a TRUNCATE TABLE.
@@ -213,12 +241,18 @@ type binder struct {
 	catalog Catalog
 	params  []types.Type
 	tenant  tenant.ID
+	// subqueries holds the subqueries of the statement so far.
+	subqueries []*Subquery
+	// volatile is the number of the calls of volatile functions that the
+	// binder checked so far.
+	volatile int
 }
 
 // binders holds the function that binds each kind of statement that this
 // server runs.
 var binders = map[syntax.StatementKind]func(b *binder, s syntax.Statement) (Statement, error){
 	syntax.KindSelect:        typed((*binder).bindSelect),
+	syntax.KindExplain:       typed((*binder).bindExplain),
 	syntax.KindInsert:        typed((*binder).bindInsert),
 	syntax.KindUpdate:        typed((*binder).bindUpdate),
 	syntax.KindDelete:        typed((*binder).bindDelete),
@@ -242,7 +276,15 @@ func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
 	if !ok {
 		return nil, notBuilt("this server does not run " + p.Statement.Kind().String())
 	}
-	return f(&binder{catalog: c, params: req.Params, tenant: req.Tenant}, p.Statement)
+	b := &binder{catalog: c, params: req.Params, tenant: req.Tenant}
+	s, err := f(b, p.Statement)
+	if err != nil {
+		return nil, err
+	}
+	if n, ok := s.(interface{ nest([]*Subquery) }); ok {
+		n.nest(b.subqueries)
+	}
+	return s, nil
 }
 
 // defectIgnoresTenant is the defect of the test-only build that gives the

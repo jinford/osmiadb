@@ -18,6 +18,7 @@ import (
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
@@ -76,7 +77,7 @@ func CheckTransactions(ops []Op, commits []Commit) ([]Violation, error) {
 // checkTransactions runs the checks of CheckTransactions, and returns the
 // checker with what it read.
 func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
-	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{}, leaderTime: map[logentry.LSN]time.Time{}}
+	c := &txChecker{ops: ops, model: newTxModel(), byMarker: map[int64]int{}, marker: make([]int64, len(ops)), committed: map[int][]logentry.LSN{}, leaderTime: map[logentry.LSN]time.Time{}, genRows: map[logentry.LSN][]genRow{}}
 	if err := c.readRequests(); err != nil {
 		return nil, err
 	}
@@ -91,8 +92,12 @@ func checkTransactions(ops []Op, commits []Commit) (*txChecker, error) {
 		return nil, err
 	}
 	c.checkOrders()
+	if err := c.checkErrors(); err != nil {
+		return nil, err
+	}
 	c.checkTenantReads()
 	c.checkPurgedReads()
+	c.checkIDs()
 	return c, nil
 }
 
@@ -115,6 +120,9 @@ type txChecker struct {
 	// leader time of each.
 	lsns       []logentry.LSN
 	leaderTime map[logentry.LSN]time.Time
+	// genRows holds the rows of genTable that each committed entry writes,
+	// in the order of their numbers.
+	genRows map[logentry.LSN][]genRow
 	// group holds the group of the idempotency key of each operation, or -1
 	// for an operation without a key, and groups the groups (keycheck.go).
 	group  []int
@@ -205,6 +213,9 @@ func (c *txChecker) apply(cm Commit) error {
 	ch, err := c.model.decode(e)
 	if err != nil {
 		return fmt.Errorf("the committed entry at LSN %d: %w", cm.LSN, err)
+	}
+	if rows := genRows(c.model, ch); len(rows) > 0 {
+		c.genRows[cm.LSN] = rows
 	}
 	c.violations = append(c.violations, entryRowViolations(cm.LSN, ch)...)
 	for _, key := range ch.orphans {
@@ -314,6 +325,7 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 		c.add(invariant, "the committed entry at LSN %d of the transaction of operation %d %s", lsn, op.ID, fmt.Sprintf(format, args...))
 	}
 	b := newBatchRun(c.model, ch, op.Request.Tenant)
+	b.ids = &recorded{rows: c.genRows[lsn], calls: map[types.Kind]int{}}
 	got := c.entryResults(i)
 	for j, s := range c.statements[i] {
 		rows, err := b.run(s, op.Request.Steps[j].Params)
@@ -324,8 +336,12 @@ func (c *txChecker) checkEntry(lsn logentry.LSN, i int, ch *entryChanges) error 
 			add("TX-3", "has its statement %d, which fails on the state before the entry: %v", j, err)
 			return nil
 		}
-		if _, read := s.(*syntax.Query); read && j < len(got) {
-			if seen := rowSet(got[j].Rows); !slices.Equal(seen, rows) {
+		if q, read := s.(*syntax.Query); read && j < len(got) {
+			spec, err := readOf(q)
+			if err != nil {
+				return fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
+			}
+			if seen := spec.resultRows(got[j].Rows); spec.table != "" && !slices.Equal(seen, rows) {
 				add("TX-3", "has its read %d, which returned other rows than the state before the entry has: %s", j, describeRowDiff("the read", seen, "the state", rows))
 			}
 		}
@@ -455,19 +471,22 @@ func describeRow(ref rowRef) string {
 }
 
 // insertRow is a row that a statement writes, with the text of its key, or
-// why the statement cannot write it.
+// why the statement cannot write it, and the reasons of the errors that the
+// evaluation of its values can end with.
 type insertRow struct {
-	key string
-	row []Value
-	err error
+	key   string
+	row   []Value
+	err   error
+	fails failures
 }
 
-// insertRows returns the rows that the insert s with the parameters params
-// writes into t, in a batch with the tenant ID tn, or with none when tn is
-// "". In a batch with a tenant ID, a row of a table with a tenant column
-// whose insert leaves out the tenant column gets the tenant ID, and a row of
-// another tenant fails. A column that the insert leaves out gets NULL.
-func insertRows(t *catalog.Table, s *syntax.Insert, params []Value, tn string) []insertRow {
+// insertRows returns the rows that the insert s writes into t with the
+// evaluator ev of its expressions, in a batch with the tenant ID tn, or with
+// none when tn is "". In a batch with a tenant ID, a row of a table with a
+// tenant column whose insert leaves out the tenant column gets the tenant
+// ID, and a row of another tenant fails. A column that the insert leaves out
+// gets NULL.
+func insertRows(t *catalog.Table, s *syntax.Insert, ev evaluator, tn string) []insertRow {
 	var out []insertRow
 	fill := -1
 	if pos, ok := t.ColumnIndex(t.TenantColumn); ok && tn != "" && t.HasTenant() && s.Columns != nil &&
@@ -483,6 +502,7 @@ func insertRows(t *catalog.Table, s *syntax.Insert, params []Value, tn string) [
 		if fill >= 0 {
 			r.row[fill], err = tenantValue(t.Columns[fill], tn)
 		}
+		var failed failures
 		for k, e := range tuple {
 			if err != nil {
 				break
@@ -496,22 +516,34 @@ func insertRows(t *catalog.Table, s *syntax.Insert, params []Value, tn string) [
 				}
 				col = pos
 			}
-			p, ok := e.(*syntax.Param)
-			if !ok {
-				err = fmt.Errorf("%w: a value of an insert that is not a parameter", errNotRun)
+			var o outcome
+			if o, err = ev.eval(e, t.Columns[col].Type); err != nil {
 				break
 			}
-			if r.row[col], err = eval(p, t, nil, params); err != nil {
-				break
+			r.fails |= o.fails
+			if !o.ok {
+				failed |= o.fails
+				continue
 			}
+			r.row[col] = o.v
 		}
 		for i, c := range t.Columns {
-			if err != nil {
+			if err != nil || failed != 0 {
 				break
 			}
-			if r.row[i], err = storeValue(r.row[i], c.Type); err != nil {
-				err = fmt.Errorf("the column %s: %w", c.Name, err)
+			var serr error
+			r.row[i], serr = storeValue(r.row[i], c.Type)
+			if se, ok := errors.AsType[*storeError](serr); ok {
+				r.fails |= se.fail
+				failed |= se.fail
+				continue
 			}
+			if serr != nil {
+				err = fmt.Errorf("the column %s: %w", c.Name, serr)
+			}
+		}
+		if err == nil && failed != 0 {
+			err = &failError{fails: r.fails, what: fmt.Sprintf("a row of the insert into the table %d", t.ID)}
 		}
 		if err == nil && tn != "" && !rowTenantIs(t, r.row, tn) {
 			err = fmt.Errorf("a row of the table %d has another tenant than the batch", t.ID)
@@ -622,14 +654,13 @@ func sameDefinition(s *syntax.CreateTable, t *catalog.Table) error {
 // observation is what one read saw: the rows of a table for which a
 // condition holds, or that the table does not exist.
 type observation struct {
-	table string
+	// spec is the read.
+	spec readSpec
 	// tenant is the tenant ID of the read, or "" for none. A read with a
 	// tenant ID sees only the rows of the tenant of a table with a tenant
 	// column.
 	tenant string
-	// where is the condition of the read, or nil, and params are the
-	// parameters of its statement.
-	where  syntax.Expr
+	// params are the parameters of its statement.
 	params []Value
 	exists bool
 	rows   []string
@@ -653,13 +684,16 @@ func (c *txChecker) observations(i int) ([]observation, error) {
 		if err != nil {
 			return nil, fmt.Errorf("statement %d of operation %d: %w", j, op.ID, err)
 		}
-		o := observation{table: spec.table, tenant: op.Request.Tenant, where: spec.where, params: op.Request.Steps[j].Params}
+		o := observation{spec: spec, tenant: op.Request.Tenant, params: op.Request.Steps[j].Params}
 		res := results(op)
 		switch {
 		case op.Outcome == OK && len(res) != len(c.statements[i]):
 			return nil, fmt.Errorf("operation %d succeeded with no result for each of its %d statements", op.ID, len(c.statements[i]))
+		case spec.table == "":
+			// A read without FROM reads no state. The values of NOW() and
+			// uuidv7() that it returns are checked by checkIDs.
 		case j < len(res):
-			o.exists, o.rows = true, rowSet(res[j].Rows)
+			o.exists, o.rows = true, spec.resultRows(res[j].Rows)
 			out = append(out, o)
 		case op.Request.Method == MethodQuery && op.Outcome == Fail && op.Reason == reasons.ObjectNotFound.Reason():
 			out = append(out, o)
@@ -851,11 +885,11 @@ func describeObservations(obs []observation) string {
 		}
 		switch {
 		case !o.exists:
-			fmt.Fprintf(&b, "no table %s", o.table)
-		case o.where != nil:
-			fmt.Fprintf(&b, "%d rows of %s with a condition", len(o.rows), o.table)
+			fmt.Fprintf(&b, "no table %s", o.spec.table)
+		case o.spec.where != nil:
+			fmt.Fprintf(&b, "%d rows of %s with a condition", len(o.rows), o.spec.table)
 		default:
-			fmt.Fprintf(&b, "%d rows of %s", len(o.rows), o.table)
+			fmt.Fprintf(&b, "%d rows of %s", len(o.rows), o.spec.table)
 		}
 	}
 	return b.String()
@@ -1215,7 +1249,7 @@ func (m *txModel) version(name string, lsn logentry.LSN) *tableVersion {
 func (m *txModel) changes(obs []observation, lower, upper logentry.LSN) []logentry.LSN {
 	set := map[logentry.LSN]bool{lower: true}
 	for _, o := range obs {
-		for _, v := range m.versions[o.table] {
+		for _, v := range m.versions[o.spec.table] {
 			if v.lsn > lower && v.lsn <= upper {
 				set[v.lsn] = true
 			}
@@ -1227,10 +1261,11 @@ func (m *txModel) changes(obs []observation, lower, upper logentry.LSN) []logent
 }
 
 // matches reports whether each observation is the state of its table at
-// lsn.
+// lsn: whether the read can succeed on that state, and return the rows of
+// the observation.
 func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 	for _, o := range obs {
-		v := m.version(o.table, lsn)
+		v := m.version(o.spec.table, lsn)
 		if (v.table != nil) != o.exists {
 			return false, nil
 		}
@@ -1238,27 +1273,39 @@ func (m *txModel) matches(obs []observation, lsn logentry.LSN) (bool, error) {
 			continue
 		}
 		var want []string
-		if o.where == nil && (o.tenant == "" || !v.table.HasTenant()) {
+		if o.spec.where == nil && o.spec.items == nil && (o.tenant == "" || !v.table.HasTenant()) {
 			want = v.allRows()
 		} else {
-			var rows [][]Value
-			for _, row := range v.rows {
-				if o.tenant != "" && !rowTenantIs(v.table, row, o.tenant) {
-					continue
-				}
-				ok, err := holds(o.where, v.table, row, o.params)
-				if errors.Is(err, errNotRun) {
-					return false, err
-				}
-				if ok && err == nil {
-					rows = append(rows, row)
-				}
+			res, err := o.spec.run(evaluator{params: o.params, ids: anyVolatile{}}, v.table, v.keyed(o.tenant))
+			if err != nil {
+				return false, err
 			}
-			want = rowSet(rows)
+			if !res.ok {
+				return false, nil
+			}
+			want = rowSet(res.rows)
 		}
 		if !slices.Equal(want, o.rows) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// keyed returns the rows of v that a read with the tenant ID tn sees, or
+// with none when tn is "", in the order of the texts of their keys.
+func (v *tableVersion) keyed(tn string) []keyedRow {
+	var out []keyedRow
+	for _, row := range v.rows {
+		if tn != "" && !rowTenantIs(v.table, row, tn) {
+			continue
+		}
+		key, err := rowKey(v.table, row)
+		if err != nil {
+			key = rowText(row)
+		}
+		out = append(out, keyedRow{key: key, row: row})
+	}
+	slices.SortFunc(out, func(a, b keyedRow) int { return strings.Compare(a.key, b.key) })
+	return out
 }
