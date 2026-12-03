@@ -128,7 +128,7 @@ func TestMarkedDataValuesStayOutOfSQLErrorsAndLogs(t *testing.T) {
 				{"two integers in a row", sqlStep("SELECT " + markerIntegerSQL + " " + markerIntegerSQL + " AS v"), "SQL_SYNTAX", both},
 				{"more values than parameters", sqlStep("SELECT k FROM marked WHERE k = ?", str, num), "INVALID_REQUEST", both},
 				{"a missing column", sqlStep("SELECT k FROM marked WHERE nope = " + lit), "OBJECT_NOT_FOUND", both},
-				{"an unbuilt form", sqlStep("SELECT k FROM marked WHERE note IN ("+lit+", ?)", str), "UNIMPLEMENTED", both},
+				{"an unbuilt form", sqlStep("SELECT k FROM marked WHERE note IN (SELECT k FROM marked WHERE k = "+lit+" OR k = ?)", str), "UNIMPLEMENTED", both},
 			} {
 				for _, method := range cs.methods {
 					w := callError(t, cl, method, cs.step)
