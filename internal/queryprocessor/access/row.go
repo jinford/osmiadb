@@ -164,6 +164,12 @@ func tenantSpans(t *catalog.Table, id tenant.ID) ([]keyspace.Span, error) {
 	if err != nil {
 		return nil, err
 	}
+	return tenantKeySpans(t, kt)
+}
+
+// tenantKeySpans returns the spans of the rows of t with the tenant part
+// kt, and of their index entries and unique entries, in that order.
+func tenantKeySpans(t *catalog.Table, kt keyspace.Tenant) ([]keyspace.Span, error) {
 	rows, err := keyspace.TableRowSpan(uint64(t.ID), kt.Scope())
 	if err != nil {
 		return nil, err

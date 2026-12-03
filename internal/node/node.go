@@ -68,6 +68,7 @@ import (
 	"github.com/osmiadb/osmia/internal/journal/wal"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/queryprocessor"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 	"github.com/osmiadb/osmia/internal/storage/kv"
 	"github.com/osmiadb/osmia/internal/storage/statemachine"
 	"github.com/osmiadb/osmia/internal/testkit/testport"
@@ -129,6 +130,10 @@ type Options struct {
 	// node, in bytes. The node passes it to the KV Store, and reads no
 	// memory limit of the process. 0 means no budget.
 	MemoryBudget int64
+	// MemoryLimit is the memory limit of the Go runtime that the owner set,
+	// in bytes, which system.server shows. 0 and math.MaxInt64 mean no
+	// limit.
+	MemoryLimit int64
 }
 
 // Node is a node. Open returns it.
@@ -344,6 +349,7 @@ func (n *Node) Lead(ctx context.Context) (*queryprocessor.Processor, error) {
 		Adjudicator: adjudicatorOf{adj},
 		Clock:       n.o.Clock,
 		Metrics:     qpMetrics,
+		Server:      n.server(),
 	})
 	if err != nil {
 		return nil, err
@@ -621,4 +627,22 @@ func makeDataDir(fsys vfs.FS, dir string) error {
 		return fmt.Errorf("close the directory %s after its sync: %w", parent, cerr)
 	}
 	return nil
+}
+
+// server returns the state of the server of the node, which system.server
+// shows. A node in memory keeps no data on a disk, so it measures no free
+// space.
+func (n *Node) server() sysview.Server {
+	s := sysview.Server{InMemory: n.o.InMemory, MemoryLimit: n.o.MemoryLimit}
+	if !n.o.InMemory {
+		fsys, dir := n.o.FS, n.o.Dir
+		s.DiskFree = func() (uint64, error) {
+			space, err := fsys.Statfs(dir)
+			if err != nil {
+				return 0, fmt.Errorf("read the free space of the data directory %s: %w", dir, err)
+			}
+			return space.Avail, nil
+		}
+	}
+	return s
 }
