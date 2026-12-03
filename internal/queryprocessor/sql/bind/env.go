@@ -30,8 +30,9 @@ type Env struct {
 
 // IDs gives new UUIDs. Its methods are safe for concurrent use.
 type IDs interface {
-	// NewV7 returns a UUID of version 7, which is greater than every UUID
-	// that NewV7 of the instance returned before.
+	// NewV7 returns a UUID of version 7. It is greater than every UUID that
+	// NewV7 of the leader returned before, and every UUID that a committed
+	// transaction wrote.
 	NewV7() uuid.UUID
 	// NewV4 returns a random UUID of version 4.
 	NewV4() uuid.UUID

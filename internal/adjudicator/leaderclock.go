@@ -16,6 +16,12 @@ import (
 // jumps forward, the time of the LeaderClock jumps with it, and stays there
 // when the clock comes back.
 //
+// The LeaderClock also gives the UUIDs of version 7, so that their
+// milliseconds follow the leader time (NewV7). When a UUID needs a
+// millisecond after the leader time, the leader time moves forward to the
+// start of that millisecond. So Now also returns no time before the
+// millisecond of a UUID that NewV7 returned.
+//
 // The Adjudicator reads the leader time of each entry from its LeaderClock.
 // It reads the time and gives the entry its LSN under one lock, so that the
 // leader times in LSN order do not go back. A new term starts its LeaderClock
@@ -29,6 +35,8 @@ type LeaderClock struct {
 
 	mu   sync.Mutex
 	last time.Time
+	// ids is the state of the UUIDs of version 7.
+	ids v7State
 }
 
 var _ clock.Clock = (*LeaderClock)(nil)
@@ -38,7 +46,7 @@ var _ clock.Clock = (*LeaderClock)(nil)
 // leader time that the State Machine has after it applied every committed
 // entry. The zero floor is the empty state, and puts no bound on the times.
 func NewLeaderClock(base clock.Clock, floor time.Time) *LeaderClock {
-	return &LeaderClock{base: base, last: wall(floor)}
+	return &LeaderClock{base: base, last: wall(floor), ids: v7Start(floor)}
 }
 
 // defectLeaderTimeGoesBack is the defect switch that makes Now return the
@@ -46,12 +54,19 @@ func NewLeaderClock(base clock.Clock, floor time.Time) *LeaderClock {
 // last time that Now returned. The leader time then goes back with that clock.
 const defectLeaderTimeGoesBack = "leader_time_goes_back"
 
-// Now returns the time of the clock under the LeaderClock, or the last time
-// that Now returned when that time is later. Before the first call, the floor
-// stands for the last time.
+// Now returns the time of the clock under the LeaderClock, or the last
+// leader time when that time is later. The last leader time is the last time
+// that Now returned, or the start of the millisecond of the last UUID of
+// NewV7 when that is later. Before the first call, the floor stands for the
+// last time.
 func (l *LeaderClock) Now() time.Time {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.now()
+}
+
+// now is Now for a caller that holds mu.
+func (l *LeaderClock) now() time.Time {
 	t := wall(l.base.Now())
 	goesBack := testport.Enabled && testport.Defect(defectLeaderTimeGoesBack)
 	if t.Before(l.last) && !goesBack {

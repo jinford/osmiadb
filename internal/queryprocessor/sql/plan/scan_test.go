@@ -111,7 +111,8 @@ func rangeValues(t *testing.T, r Range, params []types.Value) (equal []types.Val
 
 // The range of the primary key that a statement reads takes the conditions
 // of '=' on the first columns of the key, and then the conditions of '<',
-// '<=', '>', and '>=' on the next column, from the outermost chain of AND.
+// '<=', '>', '>=', and BETWEEN on the next column, from the outermost chain
+// of AND.
 // Another condition does not narrow the range. The columns of the range are
 // the range_columns of EXPLAIN.
 func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
@@ -141,6 +142,12 @@ func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 		{where: "a > 5 AND a < 3", lower: []bound{after(i(5))}, upper: []bound{after(i(3))}, columns: []string{"a"}},
 		{where: "a = ?", params: []types.Value{types.Null()}, equal: []types.Value{types.Null()}, columns: []string{"a"}},
 		{where: "a = 1 AND b < ?", params: []types.Value{types.Null()}, equal: []types.Value{i(1)}, upper: []bound{after(types.Null())}, columns: []string{"a", "b"}},
+		{where: "a BETWEEN 1 AND 5", lower: []bound{from(i(1))}, upper: []bound{from(i(5))}, columns: []string{"a"}},
+		{where: "a = 1 AND b BETWEEN 'x' AND ?", params: []types.Value{s("z")}, equal: []types.Value{i(1)}, lower: []bound{from(s("x"))}, upper: []bound{from(s("z"))}, columns: []string{"a", "b"}},
+		{where: "a BETWEEN 1 AND 5 AND a > 2", lower: []bound{from(i(1)), after(i(2))}, upper: []bound{from(i(5))}, columns: []string{"a"}},
+		{where: "a NOT BETWEEN 1 AND 5"},
+		{where: "1 BETWEEN a AND 5"},
+		{where: "a BETWEEN c AND 5"},
 		{where: "b = 'x'"},
 		{where: "a = 1 OR a = 2"},
 		{where: "a = c"},

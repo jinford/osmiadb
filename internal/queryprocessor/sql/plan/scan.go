@@ -15,7 +15,9 @@ import (
 // A condition narrows the range when it is a term of the outermost chain of
 // AND of WHERE, or WHERE itself, and it compares a column of the primary key
 // with an expression that reads no column and is not Volatile: <column>
-// <op> <expression>, or <expression> <op> <column>. The executor evaluates
+// <op> <expression>, or <expression> <op> <column>, or <column> BETWEEN
+// <expression> AND <expression>, which is <column> >= the first and <column>
+// <= the second. NOT BETWEEN narrows nothing. The executor evaluates
 // such an expression once for the statement, before the scan. A Volatile
 // expression has a value for each row, so it narrows nothing. The range
 // takes the columns of the primary key from the first: each column with a
@@ -102,6 +104,12 @@ func chooseRange(where *bind.Expr, t *bind.Table) Range {
 	// position.
 	conds := map[int][]condition{}
 	for _, x := range terms {
+		if x.Form == bind.FormBetween {
+			if v, low, high := x.Args[0], x.Args[1], x.Args[2]; v.Column >= 0 && fixed(low) && fixed(high) {
+				conds[v.Column] = append(conds[v.Column], condition{op: syntax.OpGe, value: low}, condition{op: syntax.OpLe, value: high})
+			}
+			continue
+		}
 		if x.Form != bind.FormCompare {
 			continue
 		}
