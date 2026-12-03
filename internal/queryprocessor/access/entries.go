@@ -249,37 +249,49 @@ type entryChange struct {
 // sets, in the order of sets. It passes each entry through acct, and counts
 // the entries of both rows in held.
 func entryChanges(t Table, sets []entrySet, c Change, acct, held *account.Statement) ([]entryChange, error) {
-	var old, next *entryRow
-	for _, side := range []struct {
-		row *Row
-		out **entryRow
-	}{{c.Old, &old}, {c.New, &next}} {
-		if side.row == nil {
-			continue
-		}
-		r, err := entryRowOf(t, side.row.Values)
-		if err != nil {
-			return nil, err
-		}
-		*side.out = &r
+	old, err := changedRow(t, c.Old)
+	if err != nil {
+		return nil, err
+	}
+	next, err := changedRow(t, c.New)
+	if err != nil {
+		return nil, err
 	}
 	out := make([]entryChange, len(sets))
 	for i, s := range sets {
-		var before, after []writtenEntry
-		var err error
-		if old != nil {
-			if before, err = s.entries(*old, acct, held); err != nil {
-				return nil, err
-			}
+		before, err := s.entriesOf(old, acct, held)
+		if err != nil {
+			return nil, err
 		}
-		if next != nil {
-			if after, err = s.entries(*next, acct, held); err != nil {
-				return nil, err
-			}
+		after, err := s.entriesOf(next, acct, held)
+		if err != nil {
+			return nil, err
 		}
 		out[i] = entryChange{gone: without(before, after), added: without(after, before)}
 	}
 	return out, nil
+}
+
+// changedRow returns the row r of t, a row of a change, as its entries hold
+// it, or nil when r is nil.
+func changedRow(t Table, r *Row) (*entryRow, error) {
+	if r == nil {
+		return nil, nil
+	}
+	er, err := entryRowOf(t, r.Values)
+	if err != nil {
+		return nil, err
+	}
+	return &er, nil
+}
+
+// entriesOf returns the entries of s for the row r, as entries does, or
+// none when r is nil.
+func (s entrySet) entriesOf(r *entryRow, acct, held *account.Statement) ([]writtenEntry, error) {
+	if r == nil {
+		return nil, nil
+	}
+	return s.entries(*r, acct, held)
 }
 
 // without returns the entries of a that b does not have. Both are in the
@@ -339,9 +351,8 @@ func addEntries(tx Txn, acct *account.Statement, t Table, sets []entrySet, c Cha
 	}
 	for i, ch := range changes {
 		for _, e := range ch.added {
-			if len(e.key) > keyMaxBytes {
-				//msgcheck:allow the message holds the names of an index or a constraint and of a table, and sizes, which the rule allows; which is built from constants and numbers
-				return dberr.New(reasons.InvalidValue, fmt.Sprintf("%s of the table %s has an entry of %d bytes for %s, more than the limit of %d bytes of a key", sets[i].what, t.Name, len(e.key), which, keyMaxBytes))
+			if err := sets[i].checkSize(t, e, which); err != nil {
+				return err
 			}
 			tx.Put(e.key, nil)
 			if err := acct.Pass(len(e.key)); err != nil {
@@ -356,6 +367,17 @@ func addEntries(tx Txn, acct *account.Statement, t Table, sets []entrySet, c Cha
 		}
 	}
 	return nil
+}
+
+// checkSize fails with INVALID_VALUE when the key of the entry e of s, an
+// entry of a row of t, is larger than keyMaxBytes. which says which row it
+// is, for the error.
+func (s entrySet) checkSize(t Table, e writtenEntry, which string) error {
+	if len(e.key) <= keyMaxBytes {
+		return nil
+	}
+	//msgcheck:allow the message holds the names of an index or a constraint and of a table, and sizes, which the rule allows; which is built from constants and numbers
+	return dberr.New(reasons.InvalidValue, fmt.Sprintf("%s of the table %s has an entry of %d bytes for %s, more than the limit of %d bytes of a key", s.what, t.Name, len(e.key), which, keyMaxBytes))
 }
 
 // verifyEntries checks the entries written, with the sets that they are of,

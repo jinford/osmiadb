@@ -3,7 +3,8 @@
 //
 // A statement says what it does to a row of a table: insert this row, change
 // that row to this one, remove that row. The package turns each change into
-// the writes of the transaction, checks that no other row has the primary
+// the writes of the transaction, with the entries of the indexes and of the
+// unique constraints of the row, checks that no other row has the primary
 // key of a new row, and turns a range of the primary key into the range of
 // keys that a scan reads. The keys of the definitions and of the names of
 // the tables that DDL writes are built here too. Package keyspace builds
@@ -240,6 +241,12 @@ func Apply(tx Txn, acct *account.Statement, t *Table, of string, changes ...Chan
 	if err != nil {
 		return err
 	}
+	return apply(tx, acct, t, of, sets, changes)
+}
+
+// apply writes the changes as Apply does, with the sets of entries sets of
+// the definition of t.
+func apply(tx Txn, acct *account.Statement, t *Table, of string, sets []entrySet, changes []Change) error {
 	for _, c := range changes {
 		if removed, _, _ := writes(c); removed != nil {
 			tx.DeleteRow(removed.key, (*rows)(t))

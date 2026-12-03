@@ -3,10 +3,9 @@ package access
 import (
 	"errors"
 	"fmt"
+	"slices"
 
-	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/format/keyspace"
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
@@ -37,19 +36,13 @@ func CreateTable(tx Txn, ns catalog.ObjectID, name string, t *catalog.Table) err
 // each row and each entry through acct, and fails with INVALID_VALUE when
 // the key of an entry is larger than keyMaxBytes.
 func CreateIndex(tx Txn, acct *account.Statement, t Table, id catalog.IndexID) error {
-	var set entrySet
-	found := false
-	for _, ix := range t.Def.Indexes {
-		if ix.ID == id {
-			var err error
-			if set, err = indexEntries(t.Def, ix); err != nil {
-				return err
-			}
-			found = true
-		}
-	}
-	if !found {
+	i := slices.IndexFunc(t.Def.Indexes, func(ix catalog.Index) bool { return ix.ID == id })
+	if i < 0 {
 		return fmt.Errorf("create the index %d of the table %d: the definition has no such index", id, t.Def.ID)
+	}
+	set, err := indexEntries(t.Def, t.Def.Indexes[i])
+	if err != nil {
+		return err
 	}
 	descriptor, err := catalog.EncodeDescriptor(t.Def)
 	if err != nil {
@@ -69,9 +62,8 @@ func CreateIndex(tx Txn, acct *account.Statement, t Table, id catalog.IndexID) e
 			return false, err
 		}
 		for _, e := range entries {
-			if len(e.key) > keyMaxBytes {
-				//msgcheck:allow the message holds the names of an index and of a table, and sizes, which the rule allows
-				return false, dberr.New(reasons.InvalidValue, fmt.Sprintf("%s of the table %s has an entry of %d bytes for a row of the table, more than the limit of %d bytes of a key", set.what, t.Name, len(e.key), keyMaxBytes))
+			if err := set.checkSize(t, e, "a row of the table"); err != nil {
+				return false, err
 			}
 			tx.Put(e.key, nil)
 			if err := acct.Pass(len(e.key)); err != nil {

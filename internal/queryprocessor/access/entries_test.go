@@ -1,6 +1,7 @@
 package access
 
 import (
+	"errors"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -409,4 +410,62 @@ func TestCreateIndexWritesTheEntriesOfTheRows(t *testing.T) {
 	if err := CreateIndex(m, statement(t), Table{Def: before, Name: tbl.Name}, 4); err == nil {
 		t.Error("CreateIndex of an index that the definition does not have: no error")
 	}
+}
+
+// The check of a set gets each entry that the changes of a statement add to
+// the set, after the statement wrote every change, so it reads the entries
+// of every row of the statement. An entry that the change keeps is not
+// checked again. The failure of the check fails the statement.
+func TestTheCheckOfASetGetsTheEntriesAfterEveryChange(t *testing.T) {
+	tbl := docs(t, 9, false)
+	sets, err := entrySets(tbl.Def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unique := len(sets) - 1
+	m := &memTxn{keys: map[string][]byte{}}
+	both := map[int64][]types.Value{1: rowsOf(1), 2: rowsOf(2)}
+	all := len(derivedKeys(t, tbl, both))
+	var checked []string
+	sets[unique].verify = func(tx Txn, _ *account.Statement, _ Table, e writtenEntry) error {
+		checked = append(checked, string(e.key))
+		if got := len(entryKeysIn(m, tbl)); got != all {
+			t.Errorf("the check of %x ran when the table had %d entries, want the %d entries of both rows", e.key, got, all)
+		}
+		return nil
+	}
+	changes := []Change{{New: encoded(t, tbl, rowsOf(1))}, {New: encoded(t, tbl, rowsOf(2)), N: 1}}
+	if err := apply(m, statement(t), &tbl, "VALUES", sets, changes); err != nil {
+		t.Fatal(err)
+	}
+	onlyUnique := Table{Def: tbl.Def.Clone(), Name: tbl.Name}
+	onlyUnique.Def.Indexes = nil
+	want := derivedKeys(t, onlyUnique, both)
+	slices.Sort(checked)
+	if !slices.Equal(checked, want) {
+		t.Errorf("the check got the entries\n%x\nwant the entries of the unique constraint of both rows\n%x", checked, want)
+	}
+
+	checked = nil
+	moved := rowsOf(1)
+	moved[3] = types.ArrayValue(nil)
+	if err := apply(m, statement(t), &tbl, "the rows", sets, []Change{{Old: encoded(t, tbl, rowsOf(1)), New: encoded(t, tbl, moved)}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(checked) != 0 {
+		t.Errorf("a change that keeps the entry of the unique constraint has it checked again: %x", checked)
+	}
+
+	refused := errors.New("refused")
+	sets[unique].verify = func(Txn, *account.Statement, Table, writtenEntry) error { return refused }
+	err = apply(m, statement(t), &tbl, "VALUES", sets, []Change{{New: encoded(t, tbl, rowsOf(3))}})
+	if !errors.Is(err, refused) {
+		t.Errorf("apply with a check that fails = %v, want the failure of the check", err)
+	}
+}
+
+// rowsOf returns the row of docs, without a tenant column, with the primary
+// key id.
+func rowsOf(id int64) []types.Value {
+	return []types.Value{types.Int64Value(id), types.StringValue("s"), types.Int64Value(id), types.ArrayValue([]types.Value{types.StringValue("x")})}
 }
