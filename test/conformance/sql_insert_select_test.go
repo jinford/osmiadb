@@ -398,7 +398,7 @@ func TestAnInsertSelectOrAReturningOverTheWorkingMemoryLimitFails(t *testing.T) 
 	}
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
