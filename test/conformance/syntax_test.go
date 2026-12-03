@@ -194,12 +194,12 @@ func nestedInsert(id, n int) string {
 	return "INSERT INTO accounts VALUES (" + strings.Repeat("(", n-1) + strconv.Itoa(id) + strings.Repeat(")", n-1) + ", 'a', NULL)"
 }
 
-// mixedWhere returns a Query of the table accounts whose condition nests n
-// levels, of each kind in turn: parentheses, a unary minus, the arguments
-// of a function, and a subquery.
+// mixedWhere returns a Query of the table accounts that nests n levels: the
+// item of its FROM, and n-1 levels of its condition, of each kind in turn:
+// parentheses, a unary minus, the arguments of a function, and a subquery.
 func mixedWhere(n int) string {
 	var open, close strings.Builder
-	for i := range n {
+	for i := range n - 1 {
 		switch i % 4 {
 		case 0:
 			open.WriteString("(")
@@ -211,7 +211,7 @@ func mixedWhere(n int) string {
 			open.WriteString("(SELECT ")
 		}
 	}
-	for i := n - 1; i >= 0; i-- {
+	for i := n - 2; i >= 0; i-- {
 		if i%4 != 1 {
 			close.WriteString(")")
 		}
@@ -222,8 +222,8 @@ func mixedWhere(n int) string {
 // A statement that nests exactly 1000 levels runs. A statement that nests
 // one level more fails with INVALID_VALUE, in a batch and in a Query. One
 // number counts the levels of every kind: parentheses, unary operators, the
-// arguments of functions, and subqueries. A chain of AND or OR adds no level.
-// The server then serves the next request.
+// arguments of functions, subqueries, and the items of FROM. A chain of AND
+// or OR adds no level. The server then serves the next request.
 func TestAStatementOverTheNestingLimitFails(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
@@ -246,7 +246,7 @@ func TestAStatementOverTheNestingLimitFails(t *testing.T) {
 			// whether or not the server runs the rest of it.
 			for _, sql := range []string{
 				mixedWhere(statementMaxDepth),
-				"SELECT * FROM accounts WHERE " + strings.Repeat("(", statementMaxDepth) + strings.Repeat("id = 1 OR ", statementMaxDepth) + "id = 2 AND " + strings.Repeat("id = 3 AND ", statementMaxDepth) + "TRUE" + strings.Repeat(")", statementMaxDepth),
+				"SELECT * FROM accounts WHERE " + strings.Repeat("(", statementMaxDepth-1) + strings.Repeat("id = 1 OR ", statementMaxDepth) + "id = 2 AND " + strings.Repeat("id = 3 AND ", statementMaxDepth) + "TRUE" + strings.Repeat(")", statementMaxDepth-1),
 			} {
 				if got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: sql}); got.reason == "INVALID_VALUE" {
 					t.Errorf("Query that nests %d levels = %v, want no INVALID_VALUE", statementMaxDepth, got)

@@ -147,7 +147,7 @@ type SortKey struct {
 	NullsFirst bool
 }
 
-// Insert is an INSERT ... VALUES.
+// Insert is an INSERT ... VALUES or an INSERT ... SELECT.
 type Insert struct {
 	Nested
 	Table Table
@@ -155,8 +155,17 @@ type Insert struct {
 	// that the statement writes.
 	Targets []int
 	// Rows holds the rows of VALUES, each with one expression for each
-	// target. The expressions read no column.
+	// target before the last when Tenant is set, and for each target
+	// otherwise. The expressions read no column. Rows is nil when Query is
+	// set.
 	Rows [][]*Expr
+	// Query is the query of INSERT ... SELECT, or nil. Each row of its
+	// result has one value for each target, as a row of Rows does.
+	Query *Query
+	// Tenant is the value of the last target, the tenant column, which the
+	// statement fills with the tenant ID of the transaction, or nil.
+	Tenant *Expr
+	Returning
 }
 
 // Update is an UPDATE.
@@ -169,6 +178,7 @@ type Update struct {
 	Values  []*Expr
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
+	Returning
 }
 
 // Delete is a DELETE.
@@ -177,6 +187,7 @@ type Delete struct {
 	Table Table
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
+	Returning
 }
 
 // TruncateTable is a TRUNCATE TABLE.

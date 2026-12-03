@@ -44,14 +44,15 @@ func Equal(a, b Value) bool {
 
 // WriteHash writes v to h, so that two values that Equal finds equal write
 // the same bytes, and a lookup can compare a value only with the values of
-// its hash. A JSON value writes only its kind: two equal JSON values can
-// have different texts, such as 1 and 1.0.
+// its hash. A JSON value writes its content as jsonvalue.WriteHash does:
+// two equal JSON values can have different texts, such as 1 and 1.0.
 func WriteHash(h *maphash.Hash, v Value) {
 	_ = h.WriteByte(byte(v.kind))
 	// The other kinds have one representation of each value: the path after the switch writes it.
 	//exhaustive:ignore
 	switch v.kind {
 	case JSON:
+		jsonvalue.WriteHash(h, v.s)
 		return
 	case Array, Struct, Map:
 		maphash.WriteComparable(h, len(v.elems))

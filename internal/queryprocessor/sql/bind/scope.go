@@ -6,6 +6,7 @@ import (
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // A query level is one query: the query of the statement, or a subquery.
@@ -63,6 +64,12 @@ type level struct {
 	// enclose it, as the Deps of an expression of the level that holds the
 	// query. resolve fills it.
 	outer Deps
+	// with holds the queries of WITH that the FROM of the level can name.
+	with []*withDef
+	// targets holds the type of the column to which each item of the
+	// SELECT parts of the level is written, in the order of the items: the
+	// columns of INSERT ... SELECT. It is nil for another query.
+	targets []types.Type
 }
 
 // scope holds the columns that the expressions of a query level can read:
