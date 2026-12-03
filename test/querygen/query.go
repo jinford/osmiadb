@@ -49,9 +49,13 @@ type item struct {
 
 // selectCore is a SELECT without WITH and UNION.
 type selectCore struct {
-	items   []item
-	from    []fromItem
-	where   string
+	// distinct is true for SELECT DISTINCT.
+	distinct bool
+	items    []item
+	from     []fromItem
+	where    string
+	// groupBy holds the keys of GROUP BY.
+	groupBy []string
 	orderBy []string
 	limit   string
 	offset  string
@@ -63,6 +67,9 @@ type selectCore struct {
 func (s *selectCore) String() string {
 	var b strings.Builder
 	b.WriteString("SELECT ")
+	if s.distinct {
+		b.WriteString("DISTINCT ")
+	}
 	for i, it := range s.items {
 		if i > 0 {
 			b.WriteString(", ")
@@ -81,6 +88,9 @@ func (s *selectCore) String() string {
 	}
 	if s.where != "" {
 		b.WriteString(" WHERE " + s.where)
+	}
+	if len(s.groupBy) > 0 {
+		b.WriteString(" GROUP BY " + strings.Join(s.groupBy, ", "))
 	}
 	if len(s.orderBy) > 0 {
 		b.WriteString(" ORDER BY " + strings.Join(s.orderBy, ", "))

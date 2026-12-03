@@ -91,6 +91,9 @@ type scope struct {
 	// column. qualified holds the relations by qualifier.
 	columns   map[string][]columnRef
 	qualified map[qualifier]*relation
+	// group is the grouping of the clauses of a grouped query after GROUP
+	// BY, which read the row of a group, and nil in another scope.
+	group *grouping
 }
 
 // newScope returns the scope of a new query level inside the level of
@@ -180,13 +183,25 @@ func (s *scope) resolve(ref *syntax.ColumnRef) (*Expr, []*syntax.Ident, error) {
 				in.level.outer.Outer = true
 			}
 		}
-		return c.expr(level), fields, nil
+		x, err := sc.read(c, level, ref.Parts[0].At)
+		return x, fields, err
 	}
 	name := ref.Parts[0].Name
 	if len(s.relations) == 1 {
 		name = s.relations[0].name + "." + name
 	}
 	return nil, nil, notFound("column", name)
+}
+
+// read returns the expression that reads the column c of the level of s
+// from the level that is level levels in from it, as columnRef.expr does. A
+// scope of a grouped query reads it from the row of a group, where it can
+// fail at the offset at.
+func (s *scope) read(c columnRef, level, at int) (*Expr, error) {
+	if s.group != nil {
+		return s.group.column(c, level, at)
+	}
+	return c.expr(level), nil
 }
 
 // find returns the column of the level of s that the names parts read, and

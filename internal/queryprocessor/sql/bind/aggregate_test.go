@@ -1,0 +1,271 @@
+package bind
+
+import (
+	"errors"
+	"math"
+	"math/big"
+	"math/rand/v2"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+)
+
+// The tests of the aggregate functions compare the results of sum and avg
+// with the exact values that math/big computes, which is another
+// implementation of the arithmetic.
+
+// aggregatesOf returns the aggregates of the SELECT sql of the table t (id
+// INT64, c typ).
+func aggregatesOf(t *testing.T, typ, sql string) []*Aggregate {
+	t.Helper()
+	var n int
+	cat := oneTable{t: tableOf(t, [][2]string{{"id", "INT64"}, {"c", typ}}), reads: &n}
+	return selectIn(t, sql, cat).Aggregates
+}
+
+// over returns the result of a over the values vs, which it takes as the
+// grouping code gives them: the values that are not NULL.
+func over(t *testing.T, a *Aggregate, vs []types.Value) (types.Value, error) {
+	t.Helper()
+	s := a.Start()
+	for _, v := range vs {
+		if v.IsNull() {
+			continue
+		}
+		if err := s.Add(v, &Env{Work: unlimited{}}); err != nil {
+			return types.Value{}, err
+		}
+	}
+	return s.Result()
+}
+
+// ratOf returns the exact value of the DECIMAL, INT64, or UINT64 v.
+func ratOf(t *testing.T, v types.Value) *big.Rat {
+	t.Helper()
+	var text string
+	//exhaustive:ignore
+	switch v.Kind() {
+	case types.Int64:
+		text = strconv.FormatInt(v.AsInt64(), 10)
+	case types.Uint64:
+		text = strconv.FormatUint(v.AsUint64(), 10)
+	default:
+		text = v.AsDecimal().Format(v.AsDecimal().Scale())
+	}
+	r, ok := new(big.Rat).SetString(text)
+	if !ok {
+		t.Fatalf("the text %q is no number", text)
+	}
+	return r
+}
+
+// roundAway returns v rounded to s digits after the point, with a value
+// halfway between two such numbers rounded away from 0.
+func roundAway(v *big.Rat, s int) *big.Rat {
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(s)), nil)
+	x := new(big.Rat).Mul(new(big.Rat).Abs(v), new(big.Rat).SetInt(scale))
+	q, r := new(big.Int).QuoRem(x.Num(), x.Denom(), new(big.Int))
+	if new(big.Int).Mul(r, big.NewInt(2)).Cmp(x.Denom()) >= 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	out := new(big.Rat).SetFrac(q, scale)
+	if v.Sign() < 0 {
+		out.Neg(out)
+	}
+	return out
+}
+
+// below reports whether |v| times 10^s is less than limit.
+func below(v *big.Rat, s int, limit *big.Int) bool {
+	x := new(big.Rat).Mul(new(big.Rat).Abs(v), new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(s)), nil)))
+	return x.Cmp(new(big.Rat).SetInt(limit)) < 0
+}
+
+// tenTo38 is 10^38: a DECIMAL(38, s) holds the values v with |v| times 10^s
+// less than it.
+var tenTo38 = new(big.Int).Exp(big.NewInt(10), big.NewInt(38), nil)
+
+// checkAgainst fails the test when the result got, err of what is not the
+// value want when fits is true, or VALUE_OUT_OF_RANGE when it is false.
+func checkAgainst(t *testing.T, what string, got types.Value, err error, want *big.Rat, fits bool) {
+	t.Helper()
+	switch {
+	case !fits && reasonOf(err) != reasons.ValueOutOfRange:
+		t.Errorf("%s = %v, want VALUE_OUT_OF_RANGE for %s", what, err, want.RatString())
+	case fits && err != nil:
+		t.Errorf("%s = %v, want %s", what, err, want.RatString())
+	case fits && ratOf(t, got).Cmp(want) != 0:
+		t.Errorf("%s = %s, want %s", what, ratOf(t, got).RatString(), want.RatString())
+	}
+}
+
+// decimalText returns the text of a value of DECIMAL(p, s). A quarter of
+// the values have every digit 9, so that sums often pass 38 digits.
+func decimalText(r *rand.Rand, p, s int) string {
+	digits := func(n int) string {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte('0' + r.IntN(10))
+		}
+		return string(b)
+	}
+	whole, frac := digits(r.IntN(p-s+1)), digits(r.IntN(s+1))
+	if r.IntN(4) == 0 {
+		whole, frac = strings.Repeat("9", p-s), strings.Repeat("9", s)
+	}
+	sign := ""
+	if r.IntN(3) == 0 {
+		sign = "-"
+	}
+	return sign + "0" + whole + "." + frac + "0"
+}
+
+// sum and avg of generated values of DECIMAL(p, s), with NULLs among them,
+// are the exact sum, of the type DECIMAL(38, s), and the mean rounded half
+// away from 0 at the scale max(s, 9), of the type DECIMAL(38, max(s, 9)).
+// A result that its type does not hold fails with VALUE_OUT_OF_RANGE.
+func TestSumAndAvgOfDecimalAgreeWithMathBig(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for range 300 {
+		p := 1 + r.IntN(decimal.MaxDigits)
+		s := r.IntN(p + 1)
+		typ := "DECIMAL(" + strconv.Itoa(p) + ", " + strconv.Itoa(s) + ")"
+		aggs := aggregatesOf(t, typ, "SELECT sum(c) AS s, avg(c) AS a FROM t")
+		vs := make([]types.Value, 1+r.IntN(100))
+		sum, n := new(big.Rat), 0
+		for i := range vs {
+			if r.IntN(10) == 0 {
+				vs[i] = types.Null()
+				continue
+			}
+			text := decimalText(r, p, s)
+			d, err := decimal.Parse(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vs[i] = types.DecimalValue(d)
+			x, _ := new(big.Rat).SetString(text)
+			sum.Add(sum, x)
+			n++
+		}
+		got, err := over(t, aggs[0], vs)
+		what := "sum of " + strconv.Itoa(n) + " values of " + typ
+		if n == 0 {
+			if err != nil || !got.IsNull() {
+				t.Errorf("%s = %v, %v, want NULL", what, got, err)
+			}
+			continue
+		}
+		checkAgainst(t, what, got, err, sum, below(sum, s, tenTo38))
+		scale := max(s, 9)
+		mean := roundAway(new(big.Rat).Quo(sum, big.NewRat(int64(n), 1)), scale)
+		got, err = over(t, aggs[1], vs)
+		checkAgainst(t, "avg of "+strconv.Itoa(n)+" values of "+typ, got, err, mean, below(mean, scale, tenTo38))
+	}
+}
+
+// sum of INT64 and of UINT64 is the exact sum when its type holds it, also
+// when a sum before the last value does not, and fails with
+// VALUE_OUT_OF_RANGE otherwise. avg is the exact mean rounded half away
+// from 0 at the scale 9.
+func TestSumAndAvgOfIntegersAgreeWithMathBig(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	limits := map[string][2]*big.Int{
+		"INT64":  {big.NewInt(math.MinInt64), big.NewInt(math.MaxInt64)},
+		"UINT64": {big.NewInt(0), new(big.Int).SetUint64(math.MaxUint64)},
+	}
+	for typ, limit := range limits {
+		aggs := aggregatesOf(t, typ, "SELECT sum(c) AS s, avg(c) AS a FROM t")
+		for range 500 {
+			vs := make([]types.Value, 1+r.IntN(8))
+			sum := new(big.Rat)
+			for i := range vs {
+				var x *big.Int
+				switch typ {
+				case "INT64":
+					v := r.Int64() >> (r.IntN(2) * r.IntN(64))
+					if r.IntN(2) == 0 {
+						v = -v
+					}
+					vs[i], x = types.Int64Value(v), big.NewInt(v)
+				default:
+					v := r.Uint64() >> (r.IntN(2) * r.IntN(64))
+					vs[i], x = types.Uint64Value(v), new(big.Int).SetUint64(v)
+				}
+				sum.Add(sum, new(big.Rat).SetInt(x))
+			}
+			what := typ + " sum of " + strconv.Itoa(len(vs)) + " values"
+			got, err := over(t, aggs[0], vs)
+			fits := sum.Cmp(new(big.Rat).SetInt(limit[0])) >= 0 && sum.Cmp(new(big.Rat).SetInt(limit[1])) <= 0
+			checkAgainst(t, what, got, err, sum, fits)
+			got, err = over(t, aggs[1], vs)
+			mean := roundAway(new(big.Rat).Quo(sum, big.NewRat(int64(len(vs)), 1)), 9)
+			checkAgainst(t, typ+" avg of "+strconv.Itoa(len(vs))+" values", got, err, mean, true)
+		}
+	}
+}
+
+// sum of FLOAT64 adds in FLOAT64, and fails with VALUE_OUT_OF_RANGE when
+// the sum overflows, for avg too; avg divides the sum by the number of the
+// values. min and max take the first of the least and the greatest values,
+// count counts the values, and count(*) each row. A call that took no value
+// has the result of the function for no rows.
+func TestTheAggregateFunctionsOfOtherTypes(t *testing.T) {
+	f := types.Float64Value
+	aggs := aggregatesOf(t, "FLOAT64", "SELECT sum(c) AS s, avg(c) AS a, min(c) AS lo, max(c) AS hi, count(c) AS n, count(*) AS r FROM t")
+	vs := []types.Value{f(1.5), types.Null(), f(-4), f(0.25)}
+	for i, want := range []types.Value{f(-2.25), f(-0.75), f(-4), f(1.5), types.Int64Value(3), types.Int64Value(4)} {
+		in := vs
+		if i == 5 {
+			// count(*) takes NULL for each row.
+			in = []types.Value{types.Null(), types.Null(), types.Null(), types.Null()}
+			s := aggs[i].Start()
+			for _, v := range in {
+				if err := s.Add(v, &Env{Work: unlimited{}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := s.Result(); err != nil || !types.Equal(got, want) {
+				t.Errorf("count(*) of 4 rows = %v, %v, want 4", got, err)
+			}
+			continue
+		}
+		if got, err := over(t, aggs[i], in); err != nil || !types.Equal(got, want) {
+			t.Errorf("the aggregate %d of FLOAT64 = %v, %v, want %v", i, got, err, want)
+		}
+	}
+	for i := range 2 {
+		if _, err := over(t, aggs[i], []types.Value{f(math.MaxFloat64), f(math.MaxFloat64), f(-math.MaxFloat64)}); reasonOf(err) != reasons.ValueOutOfRange {
+			t.Errorf("the aggregate %d of FLOAT64 values over the range = %v, want VALUE_OUT_OF_RANGE", i, err)
+		}
+	}
+	for i, want := range []types.Value{types.Null(), types.Null(), types.Null(), types.Null(), types.Int64Value(0), types.Int64Value(0)} {
+		st := aggs[i].Start()
+		if got, err := st.Result(); err != nil || !types.Equal(got, want) {
+			t.Errorf("the aggregate %d of no value = %v, %v, want %v", i, got, err, want)
+		}
+	}
+	str := types.StringValue
+	aggs = aggregatesOf(t, "STRING", "SELECT min(c) AS lo, max(c) AS hi FROM t")
+	words := []types.Value{str("pear"), str("apple"), types.Null(), str("zoo"), str("apple")}
+	for i, want := range []types.Value{str("apple"), str("zoo")} {
+		if got, err := over(t, aggs[i], words); err != nil || !types.Equal(got, want) {
+			t.Errorf("the aggregate %d of STRING = %v, %v, want %v", i, got, err, want)
+		}
+	}
+	// A comparison of long values counts its work, so an account that
+	// stops the statement stops min.
+	long := str(strings.Repeat("a", 2*smallStep))
+	s := aggs[0].Start()
+	w := &stopAt{at: 1}
+	if err := s.Add(long, &Env{Work: w}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(long, &Env{Work: w}); !errors.Is(err, errStopped) {
+		t.Errorf("min of long values in a stopped statement = %v, want the error of the account", err)
+	}
+}
