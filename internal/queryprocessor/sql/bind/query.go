@@ -81,7 +81,7 @@ func (b *binder) bindQuery(q *syntax.Query, sc *scope) (*Query, error) {
 	}
 	for _, s := range q.Selects {
 		if s.From != nil {
-			sc.level.items = max(sc.level.items, 1+len(s.From.Joins))
+			sc.level.items = max(sc.level.items, s.From.Items())
 		}
 	}
 	if err := b.bindWith(q, sc); err != nil {

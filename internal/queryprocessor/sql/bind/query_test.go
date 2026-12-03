@@ -66,13 +66,12 @@ func selectIn(t *testing.T, sql string, c catalog.Reader) *Select {
 
 // The row of a query holds the columns of the items of its FROM, in the
 // order of the items. An expression reads the slots of that row, and its
-// Deps count the items up to the last that it reads: ON reads the items up
-// to its own.
+// Deps count the items up to the last that it reads.
 func TestTheRowOfAQueryHoldsTheColumnsOfTheItemsOfFromInTheirOrder(t *testing.T) {
 	c := twoTables(t)
-	sel := selectIn(t, "SELECT u.ref, t.name, 1 + 1 AS two, u.id + t.id AS both FROM t JOIN u ON u.ref = t.id WHERE t.name = 'a'", c)
-	if len(sel.From) != 2 || sel.From[1].Join != syntax.JoinInner || len(sel.From[0].Columns) != 2 || len(sel.From[1].Columns) != 3 {
-		t.Fatalf("FROM binds to %+v, want the table t and then the INNER JOIN of u", sel.From)
+	sel := selectIn(t, "SELECT tag, u.ref, 1 + 1 AS two, u.id + u.ref AS both FROM u, unnest(u.tags) AS tag WHERE u.ref = 4", c)
+	if len(sel.From) != 2 || len(sel.From[0].Columns) != 3 || len(sel.From[1].Columns) != 1 {
+		t.Fatalf("FROM binds to %+v, want the table u and then unnest", sel.From)
 	}
 	if sel.From[0].At >= sel.From[1].At {
 		t.Errorf("the items are at the offsets %d and %d, want the order of the statement", sel.From[0].At, sel.From[1].At)
@@ -84,41 +83,31 @@ func TestTheRowOfAQueryHoldsTheColumnsOfTheItemsOfFromInTheirOrder(t *testing.T)
 		{3, Deps{Items: 2}},
 		{1, Deps{Items: 1}},
 		{-1, Deps{}},
-		{-1, Deps{Items: 2}},
+		{-1, Deps{Items: 1}},
 	} {
 		if x := sel.Items[i]; x.Slot != want.slot || x.Deps != want.deps {
 			t.Errorf("the item %d reads the slot %d with %+v, want the slot %d with %+v", i, x.Slot, x.Deps, want.slot, want.deps)
 		}
 	}
-	if on := sel.From[1].On; on.Deps != (Deps{Items: 2}) || on.Args[0].Slot != 3 || on.Args[1].Slot != 0 {
-		t.Errorf("ON reads %+v, the slots %d and %d; want the two items, the slots 3 and 0", on.Deps, on.Args[0].Slot, on.Args[1].Slot)
-	}
 	if sel.Where.Deps != (Deps{Items: 1}) {
 		t.Errorf("WHERE reads %+v, want the first item alone", sel.Where.Deps)
 	}
-	row := []types.Value{types.Int64Value(4), types.StringValue("a"), types.Int64Value(30), types.Int64Value(4), types.ArrayValue(nil)}
-	want := []types.Value{types.Int64Value(4), types.StringValue("a"), types.Int64Value(2), types.Int64Value(34)}
+	row := []types.Value{types.Int64Value(30), types.Int64Value(4), types.ArrayValue(nil), types.StringValue("a")}
+	want := []types.Value{types.StringValue("a"), types.Int64Value(4), types.Int64Value(2), types.Int64Value(34)}
 	for i, x := range sel.Items {
 		if v, err := x.Eval(row, &Env{Work: unlimited{}}); err != nil || !types.Equal(v, want[i]) {
 			t.Errorf("the item %d = %v, %v; want %v", i, v, err, want[i])
 		}
 	}
-	// ON takes a row that ends after its item, and WHERE of the first item
-	// a row of that item alone.
-	if v, err := sel.From[1].On.Eval(row, &Env{Work: unlimited{}}); err != nil || !v.AsBool() {
-		t.Errorf("ON = %v, %v; want TRUE", v, err)
-	}
-	if v, err := sel.Where.Eval(row[:2], &Env{Work: unlimited{}}); err != nil || !v.AsBool() {
+	// WHERE of the first item takes a row of that item alone.
+	if v, err := sel.Where.Eval(row[:3], &Env{Work: unlimited{}}); err != nil || !v.AsBool() {
 		t.Errorf("WHERE on the row of the first item = %v, %v; want TRUE", v, err)
 	}
 }
 
 // '*' gives the columns of every item of FROM in their order, and <name>.*
-// the columns of one. A column of the right item of a LEFT JOIN has the
-// type of a value that can have nothing after its ON: Nullable, or the
-// type itself for an Array, which has no NULL. Its ON reads the column
-// with the type of the table.
-func TestTheColumnsOfAJoinHaveTheTypesOfTheRowsOfTheQuery(t *testing.T) {
+// the columns of one. The column of unnest has the type of the elements.
+func TestTheColumnsOfTheItemsOfFromHaveTheTypesOfTheRowsOfTheQuery(t *testing.T) {
 	c := twoTables(t)
 	names := func(cols []Column) []string {
 		out := make([]string, len(cols))
@@ -131,51 +120,39 @@ func TestTheColumnsOfAJoinHaveTheTypesOfTheRowsOfTheQuery(t *testing.T) {
 		sql  string
 		want []string
 	}{
-		{"SELECT * FROM t JOIN u ON TRUE", []string{"id INT64", "name STRING", "id INT64", "ref INT64", "tags Array(STRING)"}},
-		{"SELECT * FROM t LEFT JOIN u ON u.ref = t.id", []string{"id INT64", "name STRING", "id Nullable(INT64)", "ref Nullable(INT64)", "tags Array(STRING)"}},
-		{"SELECT u.*, t.name FROM t LEFT JOIN u ON u.ref = t.id", []string{"id Nullable(INT64)", "ref Nullable(INT64)", "tags Array(STRING)", "name STRING"}},
-		{"SELECT b.*, a.id FROM u AS a LEFT JOIN t AS b ON TRUE CROSS JOIN t AS c", []string{"id Nullable(INT64)", "name Nullable(STRING)", "id INT64"}},
-		{"SELECT public.t.*, ref + 1 FROM t CROSS JOIN public.u", []string{"id INT64", "name STRING", " INT64"}},
-		{"SELECT u.ref + 1 FROM t LEFT JOIN u ON TRUE", []string{" Nullable(INT64)"}},
+		{"SELECT * FROM u, unnest(u.tags) AS tag", []string{"id INT64", "ref INT64", "tags Array(STRING)", "tag STRING"}},
+		{"SELECT tag, u.id FROM u, unnest(u.tags) AS tag", []string{"tag STRING", "id INT64"}},
+		{"SELECT public.u.*, tag FROM u, unnest(tags) AS tag", []string{"id INT64", "ref INT64", "tags Array(STRING)", "tag STRING"}},
+		{"SELECT ref + 1 FROM u, unnest(u.tags)", []string{" INT64"}},
+		{"SELECT unnest FROM u, unnest(u.tags)", []string{"unnest STRING"}},
 	} {
 		if got := names(selectIn(t, q.sql, c).Columns); !slices.Equal(got, q.want) {
 			t.Errorf("%s has the columns %q, want %q", q.sql, got, q.want)
 		}
-	}
-	on := selectIn(t, "SELECT 1 AS one FROM t LEFT JOIN u ON u.ref = t.id", c).From[1].On
-	if got := on.Args[0].typ.String(); got != "INT64" {
-		t.Errorf("ON of the LEFT JOIN reads u.ref with the type %s, want INT64", got)
 	}
 }
 
 // A name alone that is a column of two items of FROM, and two items of
 // FROM that one name alone refers to, fail with INVALID_REQUEST: bind does
 // not choose one. A name in front of a column names an item by the name
-// that AS gives, and then not by the name of its table. ON reads the items
-// up to its own, and a name of a later item is not there.
+// that AS gives, and then not by the name of its table. The argument of
+// unnest reads the item before it.
 func TestANameThatDoesNotNameOneColumnOfFromFails(t *testing.T) {
 	c := twoTables(t)
 	for _, q := range []struct {
 		sql  string
 		want reasons.Error
 	}{
-		{"SELECT id FROM t JOIN u ON TRUE", reasons.InvalidRequest},
-		{"SELECT t.id FROM t JOIN u ON id = 1", reasons.InvalidRequest},
-		{"SELECT a.id FROM t AS a JOIN t AS b ON TRUE JOIN u ON TRUE WHERE name = 'x'", reasons.InvalidRequest},
-		{"SELECT 1 AS one FROM t JOIN t ON TRUE", reasons.InvalidRequest},
-		{"SELECT 1 AS one FROM t AS a CROSS JOIN u AS a", reasons.InvalidRequest},
-		{"SELECT 1 AS one FROM t CROSS JOIN public.t", reasons.InvalidRequest},
-		{"SELECT 1 AS one FROM t CROSS JOIN u AS t", reasons.InvalidRequest},
-		{"SELECT t.id FROM t AS a JOIN u ON TRUE", reasons.ObjectNotFound},
-		{"SELECT x.* FROM t AS a JOIN u ON TRUE", reasons.ObjectNotFound},
-		{"SELECT t.* FROM t AS a JOIN u ON TRUE", reasons.ObjectNotFound},
-		{"SELECT a.id FROM t AS a JOIN u ON u.ref = b.id JOIN t AS b ON TRUE", reasons.ObjectNotFound},
-		{"SELECT a.id FROM t AS a JOIN u ON nothing = 1", reasons.ObjectNotFound},
-		{"SELECT a.nothing FROM t AS a JOIN u ON TRUE", reasons.ObjectNotFound},
-		{"SELECT a.id FROM t AS a JOIN u ON u.ref", reasons.TypeMismatch},
-		{"SELECT * FROM t JOIN u ON TRUE ORDER BY tags", reasons.TypeMismatch},
-		{"SELECT ref, t.name, t.id, public.u.id, a.id FROM t JOIN u ON TRUE CROSS JOIN t AS a", reasons.Error{}},
-		{"SELECT a.id FROM t AS a JOIN t AS b ON a.id = b.id ORDER BY b.name", reasons.Error{}},
+		{"SELECT ref FROM u, unnest(u.tags) AS ref", reasons.InvalidRequest},
+		{"SELECT 1 AS one FROM u, unnest(u.tags) AS u", reasons.InvalidRequest},
+		{"SELECT u.id FROM u AS a, unnest(a.tags) AS tag", reasons.ObjectNotFound},
+		{"SELECT x.* FROM u, unnest(u.tags) AS tag", reasons.ObjectNotFound},
+		{"SELECT a.id FROM u AS a, unnest(b.tags) AS tag", reasons.ObjectNotFound},
+		{"SELECT a.nothing FROM u AS a, unnest(a.tags)", reasons.ObjectNotFound},
+		{"SELECT a.id FROM u AS a, unnest(a.ref)", reasons.TypeMismatch},
+		{"SELECT * FROM u, unnest(u.tags) AS tag ORDER BY tags", reasons.TypeMismatch},
+		{"SELECT ref, u.id, public.u.id, tag FROM u, unnest(u.tags) AS tag", reasons.Error{}},
+		{"SELECT a.id FROM u AS a, unnest(a.tags) AS tag ORDER BY tag", reasons.Error{}},
 	} {
 		_, err := bindIn(t, q.sql, c, c)
 		if got := reasonOf(err); got != q.want || (err == nil) != (q.want == reasons.Error{}) {
@@ -259,9 +236,9 @@ func TestASubqueryReadsTheRowsOfTheLevelsThatEncloseIt(t *testing.T) {
 		deps  []Deps
 		where Deps
 	}{
-		{"SELECT t.id FROM t JOIN u ON TRUE WHERE test_exists((SELECT 1 AS one FROM u AS v WHERE v.ref = 7))", []Deps{{}}, Deps{}},
-		{"SELECT t.id FROM t JOIN u ON TRUE WHERE test_exists((SELECT 1 AS one FROM u AS v WHERE v.ref = t.id))", []Deps{{Items: 1}}, Deps{Items: 1}},
-		{"SELECT t.id FROM t JOIN u ON TRUE WHERE test_exists((SELECT 1 AS one FROM u AS v WHERE v.ref = u.ref AND v.id = t.id))", []Deps{{Items: 2}}, Deps{Items: 2}},
+		{"SELECT u.id FROM u, unnest(u.tags) AS tag WHERE test_exists((SELECT 1 AS one FROM u AS v WHERE v.ref = 7))", []Deps{{}}, Deps{}},
+		{"SELECT u.id FROM u, unnest(u.tags) AS tag WHERE test_exists((SELECT 1 AS one FROM u AS v WHERE v.ref = u.id))", []Deps{{Items: 1}}, Deps{Items: 1}},
+		{"SELECT u.id FROM u, unnest(u.tags) AS tag WHERE test_exists((SELECT 1 AS one FROM t AS v WHERE v.name = tag AND v.id = u.id))", []Deps{{Items: 2}}, Deps{Items: 2}},
 		// The name id is a column of the level of the subquery, so the
 		// subquery reads no level that encloses it.
 		{"SELECT name FROM t WHERE test_exists((SELECT 1 AS one FROM u WHERE id = 7))", []Deps{{}}, Deps{}},

@@ -17,13 +17,13 @@ func TestTheReadsOfWithUnionAndUnnestAreInTheOrderOfTheText(t *testing.T) {
 		sql  string
 		want []string
 	}{
-		{"WITH w AS (SELECT a FROM t WHERE a = 1) SELECT * FROM u JOIN w ON w.a = u.a", []string{"TABLE public.t PRIMARY KEY (a)", "TABLE public.u PRIMARY KEY ()"}},
-		{"WITH w AS (SELECT id FROM u) SELECT * FROM w AS x JOIN w AS y ON y.id = x.id", []string{"TABLE public.u PRIMARY KEY ()"}},
+		{"WITH w AS (SELECT a FROM t WHERE a = 1) SELECT * FROM u WHERE u.a IN (SELECT w.a FROM w)", []string{"TABLE public.t PRIMARY KEY (a)", "TABLE public.u PRIMARY KEY ()"}},
+		{"WITH w AS (SELECT id FROM u) SELECT * FROM w AS x WHERE EXISTS (SELECT 1 FROM w AS y WHERE y.id = x.id)", []string{"TABLE public.u PRIMARY KEY ()"}},
 		{"WITH w AS (SELECT id FROM u), v AS (SELECT a FROM t) SELECT * FROM v", []string{"TABLE public.t PRIMARY KEY ()"}},
 		{"WITH w AS (SELECT id FROM u), v AS (SELECT id FROM w) SELECT a FROM t", []string{"TABLE public.t PRIMARY KEY ()"}},
-		{"WITH w AS (SELECT id FROM u), v AS (SELECT id FROM w) SELECT * FROM t JOIN v ON v.id = t.c", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY ()"}},
+		{"WITH w AS (SELECT id FROM u), v AS (SELECT id FROM w) SELECT * FROM t WHERE t.c IN (SELECT v.id FROM v)", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY ()"}},
 		{"SELECT a FROM t WHERE a = ? UNION SELECT id FROM u UNION ALL SELECT x FROM unnest(ARRAY[1]) AS x", []string{"TABLE public.t PRIMARY KEY (a)", "TABLE public.u PRIMARY KEY ()"}},
-		{"SELECT u.id FROM u CROSS JOIN unnest(ARRAY[u.a]) AS x JOIN t ON t.a = x", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a)"}},
+		{"SELECT u.id FROM u, unnest(ARRAY[u.a]) AS x WHERE EXISTS (SELECT 1 FROM t WHERE t.a = x)", []string{"TABLE public.u PRIMARY KEY ()", "TABLE public.t PRIMARY KEY (a)"}},
 	} {
 		p := Build(selectOf(t, c, q.sql, types.Of(types.Int64)))
 		if got := readsOf(p); !slices.Equal(got, q.want) {
@@ -43,7 +43,7 @@ func TestTheNodesOfAUnion(t *testing.T) {
 		{"SELECT a FROM t UNION ALL SELECT id FROM u", "Union(Project(Scan), Project(Scan))", 0},
 		{"SELECT a FROM t UNION SELECT id FROM u UNION ALL SELECT 1 ORDER BY a LIMIT 1", "Limit(Sort(Union(Project(Scan), Project(Scan), Project(OneRow))))", 2},
 		{"SELECT a FROM t UNION ALL SELECT id FROM u UNION SELECT 1", "Union(Project(Scan), Project(Scan), Project(OneRow))", 3},
-		{"WITH w AS (SELECT id FROM u) SELECT x FROM w CROSS JOIN unnest(ARRAY[w.id]) AS x", "Project(Join(WithScan, Unnest))", 0},
+		{"WITH w AS (SELECT id FROM u) SELECT x FROM w, unnest(ARRAY[w.id]) AS x", "Project(Join(WithScan, Unnest))", 0},
 	} {
 		root := Build(selectOf(t, c, q.sql)).(*Select).Root
 		if got := shape(root); got != q.want {
