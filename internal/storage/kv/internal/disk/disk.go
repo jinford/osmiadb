@@ -15,6 +15,11 @@
 // returns that error, and does not reach the disk. Reads still run, and each
 // failed read returns the first error.
 //
+// The break waits for each operation that changes the disk and runs at that
+// moment, also when another goroutine breaks the FS. No such operation starts
+// while the break waits. So an operation that changes the disk reaches it
+// before the break, or not at all.
+//
 // The goroutine that breaks the FS calls the function that New took, once,
 // with the first error, and with no lock of the FS held. So the owner of the
 // storage engine learns of the break from the goroutine that found it, also
@@ -45,12 +50,21 @@ type FS struct {
 
 	mu  sync.Mutex
 	err error // the first error, or nil
+	// changes is the number of the operations that change the disk and run
+	// now. breaking is true while the break waits for them to end.
+	changes  int
+	breaking bool
+	// changed is signaled when changes falls to 0 and when the break ends.
+	// Its lock is mu.
+	changed sync.Cond
 }
 
 // New returns an FS on fsys. onBroken is the function that the goroutine that
 // breaks the FS calls, once, with the first error. It can be nil.
 func New(fsys vfs.FS, onBroken func(err error)) *FS {
-	return &FS{fs: fsys, onBroken: onBroken}
+	d := &FS{fs: fsys, onBroken: onBroken}
+	d.changed.L = &d.mu
+	return d
 }
 
 // Err returns the first error, or nil when the FS is not broken.
@@ -62,20 +76,55 @@ func (d *FS) Err() error {
 
 // Fail breaks the FS with err, unless it is broken, and returns the first
 // error. err must not be nil. The caller marks err, as the failure it found
-// needs.
+// needs. Fail waits until each operation that changes the disk and runs has
+// ended, so the caller must not run one.
 func (d *FS) Fail(err error) error {
 	d.mu.Lock()
+	for d.breaking {
+		d.changed.Wait()
+	}
 	if d.err != nil {
 		first := d.err
 		d.mu.Unlock()
 		return first
 	}
-	d.err = err
+	d.breaking = true
+	for d.changes > 0 {
+		d.changed.Wait()
+	}
+	d.err, d.breaking = err, false
+	d.changed.Broadcast()
 	d.mu.Unlock()
 	if d.onBroken != nil {
 		d.onBroken(err)
 	}
 	return err
+}
+
+// begin starts an operation that changes the disk. It returns the first
+// error when the FS is broken, and waits while the FS breaks. When it
+// returns nil, the caller runs the operation and then calls end.
+func (d *FS) begin() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for d.breaking {
+		d.changed.Wait()
+	}
+	if d.err != nil {
+		return d.err
+	}
+	d.changes++
+	return nil
+}
+
+// end ends an operation that begin started.
+func (d *FS) end() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.changes--
+	if d.changes == 0 {
+		d.changed.Broadcast()
+	}
 }
 
 // writeFailed breaks the FS with the failure of an operation that changes
@@ -100,10 +149,11 @@ func (d *FS) readFailed(what string, err error) error {
 
 // Create makes a new file at name, and returns a Writer of it.
 func (d *FS) Create(name string) (*Writer, error) {
-	if err := d.Err(); err != nil {
+	if err := d.begin(); err != nil {
 		return nil, err
 	}
 	f, err := d.fs.Create(name)
+	d.end()
 	if err != nil {
 		return nil, d.writeFailed("create the file "+name, err)
 	}
@@ -112,10 +162,12 @@ func (d *FS) Create(name string) (*Writer, error) {
 
 // Mkdir makes the directory at name.
 func (d *FS) Mkdir(name string) error {
-	if err := d.Err(); err != nil {
+	if err := d.begin(); err != nil {
 		return err
 	}
-	if err := d.fs.Mkdir(name); err != nil {
+	err := d.fs.Mkdir(name)
+	d.end()
+	if err != nil {
 		return d.writeFailed("make the directory "+name, err)
 	}
 	return nil
@@ -123,10 +175,12 @@ func (d *FS) Mkdir(name string) error {
 
 // Rename renames the file at oldname to newname.
 func (d *FS) Rename(oldname, newname string) error {
-	if err := d.Err(); err != nil {
+	if err := d.begin(); err != nil {
 		return err
 	}
-	if err := d.fs.Rename(oldname, newname); err != nil {
+	err := d.fs.Rename(oldname, newname)
+	d.end()
+	if err != nil {
 		return d.writeFailed("rename the file "+oldname+" to "+newname, err)
 	}
 	return nil
@@ -134,10 +188,12 @@ func (d *FS) Rename(oldname, newname string) error {
 
 // Remove removes the file or the empty directory at name.
 func (d *FS) Remove(name string) error {
-	if err := d.Err(); err != nil {
+	if err := d.begin(); err != nil {
 		return err
 	}
-	if err := d.fs.Remove(name); err != nil {
+	err := d.fs.Remove(name)
+	d.end()
+	if err != nil {
 		return d.writeFailed("remove "+name, err)
 	}
 	return nil
@@ -145,17 +201,19 @@ func (d *FS) Remove(name string) error {
 
 // SyncDir makes the names in the directory at name durable.
 func (d *FS) SyncDir(name string) error {
-	if err := d.Err(); err != nil {
+	if err := d.begin(); err != nil {
 		return err
 	}
 	dir, err := d.fs.OpenDir(name)
 	if err != nil {
+		d.end()
 		return d.writeFailed("open the directory "+name+" to sync it", err)
 	}
 	err = dir.Sync()
 	if cerr := dir.Close(); err == nil {
 		err = cerr
 	}
+	d.end()
 	if err != nil {
 		return d.writeFailed("sync the directory "+name, err)
 	}
@@ -230,10 +288,11 @@ func (w *Writer) Size() int64 { return w.size }
 
 // Write writes all of p at the end of the file.
 func (w *Writer) Write(p []byte) error {
-	if err := w.d.Err(); err != nil {
+	if err := w.d.begin(); err != nil {
 		return err
 	}
 	n, err := w.f.Write(p)
+	w.d.end()
 	w.size += int64(n)
 	if err == nil && n < len(p) {
 		err = io.ErrShortWrite
@@ -246,10 +305,12 @@ func (w *Writer) Write(p []byte) error {
 
 // Sync makes the bytes of the file durable.
 func (w *Writer) Sync() error {
-	if err := w.d.Err(); err != nil {
+	if err := w.d.begin(); err != nil {
 		return err
 	}
-	if err := w.f.Sync(); err != nil {
+	err := w.f.Sync()
+	w.d.end()
+	if err != nil {
 		return w.d.writeFailed("sync the file "+w.name, err)
 	}
 	return nil

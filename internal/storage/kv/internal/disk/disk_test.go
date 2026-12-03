@@ -7,7 +7,10 @@ import (
 	"slices"
 	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/diskerr"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 )
@@ -471,4 +474,61 @@ func TestAnFSWithNoFunctionOfTheBreakBreaks(t *testing.T) {
 	if err := d.Mkdir("d"); err == nil || !errors.Is(d.Err(), err) {
 		t.Errorf("Mkdir = %v, Err = %v", err, d.Err())
 	}
+}
+
+// slowRemoveFS is a vfs.FS whose Remove waits for a second of the time of the
+// bubble before it reaches the disk. It closes started when the wait starts,
+// and keeps in seen the error of the FS d when the remove reaches the disk.
+type slowRemoveFS struct {
+	vfs.FS
+	d       *FS
+	started chan struct{}
+	seen    error
+}
+
+func (s *slowRemoveFS) Remove(name string) error {
+	close(s.started)
+	<-clock.NewTimer(clock.Real{}, time.Second).C()
+	s.seen = s.d.Err()
+	return s.FS.Remove(name)
+}
+
+// TestARemoveThatRunsWhenTheFSBreaksReachesTheDiskFirst breaks the FS from
+// the goroutine of the test while a remove of another goroutine runs, after
+// it passed the check of the break. The remove reaches the disk before the
+// break, and returns no error.
+func TestARemoveThatRunsWhenTheFSBreaksReachesTheDiskFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mem := vfs.NewMem()
+		slow := &slowRemoveFS{FS: mem, started: make(chan struct{})}
+		b := &broken{}
+		d := New(slow, b.on)
+		slow.d = d
+		w, err := d.Create("f")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		removed := make(chan error, 1)
+		go func() { removed <- d.Remove("f") }()
+		<-slow.started
+		first := d.Fail(diskerr.Corrupted(errors.New("a bad checksum")))
+		if err := <-removed; err != nil {
+			t.Fatalf("the remove that ran when the FS broke returned %v, want no error", err)
+		}
+		if slow.seen != nil {
+			t.Fatalf("the remove reached the disk after the break, with the first error %v", slow.seen)
+		}
+		if _, err := mem.Stat("f"); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the remove did not remove the file: Stat returned %v", err)
+		}
+		if err := d.Mkdir("e"); !errors.Is(err, first) {
+			t.Fatalf("a Mkdir after the break returned %v, want the first error %v", err, first)
+		}
+		if len(b.errs) != 1 {
+			t.Fatalf("the function of the break ran %d times, want once", len(b.errs))
+		}
+	})
 }
