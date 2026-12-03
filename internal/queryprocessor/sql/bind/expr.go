@@ -52,6 +52,10 @@ const (
 	FormAnd
 	// FormBetween is Args[0] BETWEEN Args[1] AND Args[2], without NOT.
 	FormBetween
+	// FormIn is Args[0] IN (Args[1], ...), with a list and without NOT.
+	FormIn
+	// FormIsNull is Args[0] IS NULL, without NOT.
+	FormIsNull
 )
 
 // Expr is an expression after bind. It holds no value of a parameter: Eval
@@ -493,19 +497,24 @@ func alike(a, b types.Type) bool {
 
 // compileIsNull checks X IS [NOT] NULL. It takes a value of any type, and
 // looks only at the value as a whole: a Struct whose fields are NULL is not
-// NULL. Its result is never NULL.
+// NULL. Its result is never NULL. IS NULL without NOT has the form
+// FormIsNull, with the operand X.
 func (b *binder) compileIsNull(e *syntax.IsNull, sc *scope) (*Expr, error) {
 	x, err := b.compile(e.X, sc)
 	if err != nil {
 		return nil, err
 	}
-	return newExpr(types.Of(types.Bool), func(row []types.Value, env *Env) (types.Value, error) {
+	n := newExpr(types.Of(types.Bool), func(row []types.Value, env *Env) (types.Value, error) {
 		v, err := x.eval(row, env)
 		if err != nil {
 			return types.Value{}, err
 		}
 		return types.BoolValue(v.IsNull() != e.Not), nil
-	}, x), nil
+	}, x)
+	if !e.Not {
+		n.Form, n.Args = FormIsNull, []*Expr{x}
+	}
+	return n, nil
 }
 
 // compileLogic checks AND and OR. Each operand is a BOOL. The operands are

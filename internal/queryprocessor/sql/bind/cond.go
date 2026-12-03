@@ -322,8 +322,9 @@ func (b *binder) compileBetween(e *syntax.Between, sc *scope) (*Expr, error) {
 // compileIn checks X [NOT] IN (...) with a list of values. The values
 // compare with X as the operands of =. IN is TRUE when X = a value is TRUE,
 // else UNKNOWN when X = a value is UNKNOWN, and FALSE otherwise. NOT IN is
-// its negation. It evaluates X once, and each value of the list. The check
-// of IN with a subquery is compileInQuery.
+// its negation. It evaluates X once, and each value of the list. IN
+// without NOT has the form FormIn, with the operands X and the values. The
+// check of IN with a subquery is compileInQuery.
 func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 	if e.Query != nil {
 		return b.compileInQuery(e, sc)
@@ -345,7 +346,7 @@ func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 		nullable = nullable || holdsNull(x.typ)
 	}
 	v, list := xs[0], xs[1:]
-	return newExpr(scalar(types.Bool, nullable), func(row []types.Value, env *Env) (types.Value, error) {
+	x := newExpr(scalar(types.Bool, nullable), func(row []types.Value, env *Env) (types.Value, error) {
 		a, err := v.eval(row, env)
 		if err != nil {
 			return types.Value{}, err
@@ -373,7 +374,11 @@ func (b *binder) compileIn(e *syntax.In, sc *scope) (*Expr, error) {
 			t = not(t)
 		}
 		return truthValue(t), nil
-	}, xs...), nil
+	}, xs...)
+	if !e.Not {
+		x.Form, x.Args = FormIn, xs
+	}
+	return x, nil
 }
 
 // compileLike checks X [NOT] LIKE Pattern [ESCAPE Escape]. Its operands are

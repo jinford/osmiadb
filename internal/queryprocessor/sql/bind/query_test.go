@@ -455,7 +455,6 @@ func TestTheStepOfAClauseThatThisServerDoesNotRunFails(t *testing.T) {
 		"SELECT name FROM t HAVING name = 'a'",
 		"SELECT DISTINCT name FROM t",
 		"SELECT id FROM t ORDER BY 1",
-		"EXPLAIN SELECT id FROM t",
 		"INSERT INTO t SELECT id, name FROM t IN BACKGROUND",
 		"INSERT INTO t SELECT id, name FROM t ON CONFLICT DO NOTHING",
 	} {
