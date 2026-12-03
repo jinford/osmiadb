@@ -137,6 +137,10 @@ func (q *queryRead) Get(key []byte) (value []byte, found bool, err error) {
 // yet with Get.
 func (q *queryRead) Catalog() catalog.Reader { return q.snapshot.catalog.Reader(q.Get) }
 
+// SnapshotCatalog returns the catalog of the snapshot of the query, as
+// Catalog does: a query writes no key of the catalog.
+func (q *queryRead) SnapshotCatalog() catalog.Reader { return q.Catalog() }
+
 // Scan calls fn with each key from lower up to upper and its value. It reads
 // the keys in chunks, and calls fn for the keys of a chunk after it has
 // read the chunk.

@@ -81,8 +81,8 @@ func (k tokenKind) String() string { return kindNames[k] }
 type token struct {
 	kind tokenKind
 	// pos is the byte offset of the first byte of the token in the
-	// statement.
-	pos int
+	// statement, and end the offset after its last byte.
+	pos, end int
 	// text is the name of an identifier without its quotes, the value of a
 	// string literal without its quotes and escapes, the digits of a bytes
 	// literal, or the text of a number. A reserved word has its text in

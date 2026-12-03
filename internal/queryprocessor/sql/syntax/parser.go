@@ -3,7 +3,7 @@
 // The parser is a hand-written lexer, recursive descent for the statements,
 // and a Pratt parser for the expressions. It covers the whole grammar of
 // SELECT, INSERT, UPDATE, DELETE, TRUNCATE TABLE, PURGE TENANT, CREATE TABLE,
-// DROP TABLE, and EXPLAIN. It recognizes every other statement by its first
+// DROP TABLE, CREATE INDEX, and EXPLAIN. It recognizes every other statement by its first
 // keywords, and returns it as an Unparsed statement of its kind, so that the
 // caller can refuse it by its kind and its class.
 //
@@ -150,6 +150,38 @@ func ParseType(text string) (typ *Type, err *Error) {
 	return typ, nil
 }
 
+// ParseExpression parses an expression as a statement writes it, such as
+// the text of the condition of a CHECK constraint that the catalog holds,
+// with nothing after it. The error is nil or an *Error, whose offset is in
+// text.
+func ParseExpression(text string) (expr Expr, err *Error) {
+	if len(text) > MaxStatementBytes {
+		return nil, &Error{
+			reason:  reasons.InvalidValue,
+			offset:  -1,
+			message: fmt.Sprintf("the expression is %d bytes, which exceeds the limit of %d bytes", len(text), MaxStatementBytes),
+		}
+	}
+	p := &parser{lex: lexer{src: text}}
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*Error)
+			if !ok {
+				panic(r)
+			}
+			expr, err = nil, e
+		}
+	}()
+	if at, ok := invalidUTF8(text); ok {
+		fail(at, "the expression has a byte that is not valid UTF-8")
+	}
+	expr = p.expr()
+	if p.peek().kind != tEOF {
+		p.unexpected("the end of the expression")
+	}
+	return expr, nil
+}
+
 // invalidUTF8 returns the offset of the first byte of s that is not valid
 // UTF-8, and true. It returns false when s is valid UTF-8.
 func invalidUTF8(s string) (int, bool) {
@@ -185,6 +217,9 @@ type parser struct {
 	// it parses: the greatest depth, and the nesting of each query inside
 	// that query, with the items of its FROM.
 	high int
+	// last is the offset after the last byte of the last token that
+	// advance consumed.
+	last int
 }
 
 // peek returns the next token without consuming it.
@@ -203,7 +238,17 @@ func (p *parser) peekAt(i int) token {
 func (p *parser) advance() token {
 	t := p.peek()
 	p.ahead = p.ahead[:copy(p.ahead, p.ahead[1:])]
+	p.last = t.end
 	return t
+}
+
+// exprText parses an expression, and returns it with its text: the bytes
+// of the statement from the start of its first token to the end of its last
+// token.
+func (p *parser) exprText() (Expr, string) {
+	start := p.peek().pos
+	e := p.expr()
+	return e, p.lex.src[start:p.last]
 }
 
 // unexpected stops the parse at the next token. want says what the grammar
@@ -348,6 +393,8 @@ func (p *parser) statement() Statement {
 		return p.createTable()
 	case isWord(t, "DROP") && isWord(p.peekAt(1), "TABLE"):
 		return p.dropTable()
+	case isWord(t, "CREATE") && isWord(p.peekAt(1), "INDEX"):
+		return p.createIndex()
 	}
 	if k, ok := p.otherKind(); ok {
 		// The rest of the statement is not parsed, only split into tokens

@@ -206,6 +206,7 @@ var slowTests = []slowTest{
 	{conformancePackage, "TestOutputCheckOfEveryTest", "it waits for every other conformance test to end, and then checks their output"},
 	{conformancePackage, "TestRunnerMatrixNames", "its scenarios run in parallel subtests, which wait for a place among the other parallel conformance tests"},
 	{conformancePackage, "TestTheWritesOfATransactionHaveALimit", "it commits batches whose writes have 64 MiB, on each entry point and configuration"},
+	{conformancePackage, "TestTheWritesOfIndexesCountInTheLimitOfATransaction", "it sends two batches whose rows and index entries have 64 MiB, on each configuration"},
 	{conformancePackage, "TestTheHistoryOfTheCommittedWritesHasALimit", "it commits batches whose keys fill the history of the committed writes, two times on each configuration"},
 	{conformancePackage, "TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows", "it reads results of more than 64 MiB with Query, on each entry point and configuration"},
 	{conformancePackage, "TestARequestOverTheSizeLimitFails", "it sends requests of 64 MiB, on each entry point and configuration"},

@@ -3,7 +3,8 @@
 //
 // A statement says what it does to a row of a table: insert this row, change
 // that row to this one, remove that row. The package turns each change into
-// the writes of the transaction, checks that no other row has the primary
+// the writes of the transaction, with the entries of the indexes and of the
+// unique constraints of the row, checks that no other row has the primary
 // key of a new row, and turns a range of the primary key into the range of
 // keys that a scan reads. The keys of the definitions and of the names of
 // the tables that DDL writes are built here too. Package keyspace builds
@@ -27,7 +28,6 @@ package access
 import (
 	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
@@ -208,7 +208,8 @@ func (c Change) moves() bool {
 // writes returns the writes of the change c of a row: the old row whose key
 // it removes, or nil, and the row that it writes, or nil, with whether the
 // key of that row must be free. It is the one place that turns the change of
-// a row into the writes of a transaction.
+// a row into the writes of its key. The entries of the row follow the
+// change by entryChanges.
 func writes(c Change) (removed, put *Row, free bool) {
 	if c.moves() {
 		removed = c.Old
@@ -216,31 +217,48 @@ func writes(c Change) (removed, put *Row, free bool) {
 	return removed, c.New, c.New != nil && (c.Old == nil || c.moves())
 }
 
-// Apply writes the changes of a statement to the table t, in two steps. It
-// first removes the old row of each change that removes its key. Then it
-// writes the new row of each change, in the order of changes, and fails with
-// UNIQUE_VIOLATION when another row has the primary key of a row that the
-// statement inserts or moves. So a row can take the key that another row of
-// the same changes leaves. of names the rows of the statement in the error,
-// such as "VALUES".
+// Apply writes the changes of a statement to the table t, with the entries
+// of its indexes and of its unique constraints, in two steps. It first
+// removes the old row of each change that removes its key, and the entries
+// that each change takes from its row. Then it writes the new row of each
+// change, in the order of changes, and the entries that the change gives to
+// its row. It fails with UNIQUE_VIOLATION when another row has the primary
+// key of a row that the statement inserts or moves. So a row can take the
+// key that another row of the same changes leaves, and an entry that
+// another row of the changes leaves. Last, it checks the entries that it
+// wrote by the checks of their sets. of names the rows of the statement in
+// the errors, such as "VALUES".
 //
-// The transaction keeps t with each write, as the table of the row, so the
-// caller does not change t after the call. A statement that checks each row
-// before the next passes one change at a time, with the same t. Apply
-// passes each write through acct, the account of the statement, and stops
-// at the first failure of the account. When Apply fails, tx can hold a part
-// of the writes, and the transaction must not commit.
+// The transaction keeps t with each write of a row, as the table of the
+// row, so the caller does not change t after the call. A statement that
+// checks each row before the next passes one change at a time, with the
+// same t. Apply passes each write through acct, the account of the
+// statement, and stops at the first failure of the account. When Apply
+// fails, tx can hold a part of the writes, and the transaction must not
+// commit.
 func Apply(tx Txn, acct *account.Statement, t *Table, of string, changes ...Change) error {
+	sets, err := entrySets(t.Def)
+	if err != nil {
+		return err
+	}
+	return apply(tx, acct, t, of, sets, changes)
+}
+
+// apply writes the changes as Apply does, with the sets of entries sets of
+// the definition of t.
+func apply(tx Txn, acct *account.Statement, t *Table, of string, sets []entrySet, changes []Change) error {
 	for _, c := range changes {
-		removed, _, _ := writes(c)
-		if removed == nil {
-			continue
+		if removed, _, _ := writes(c); removed != nil {
+			tx.DeleteRow(removed.key, (*rows)(t))
+			if err := acct.Pass(len(removed.key)); err != nil {
+				return err
+			}
 		}
-		tx.DeleteRow(removed.key, (*rows)(t))
-		if err := acct.Pass(len(removed.key)); err != nil {
+		if err := removeEntries(tx, acct, *t, sets, c); err != nil {
 			return err
 		}
 	}
+	written := make([][]writtenEntry, len(sets))
 	for _, c := range changes {
 		_, put, free := writes(c)
 		if put == nil {
@@ -252,15 +270,18 @@ func Apply(tx Txn, acct *account.Statement, t *Table, of string, changes ...Chan
 				return err
 			}
 			if found {
-				return duplicateKey(*t, "the row "+strconv.Itoa(c.N+1)+" of "+of)
+				return duplicateKey(*t, rowName(c.N, of))
 			}
 		}
 		tx.PutRow(put.key, put.value, (*rows)(t))
 		if err := acct.Pass(len(put.key) + len(put.value)); err != nil {
 			return err
 		}
+		if err := addEntries(tx, acct, *t, sets, c, rowName(c.N, of), written); err != nil {
+			return err
+		}
 	}
-	return nil
+	return verifyEntries(tx, acct, *t, sets, written)
 }
 
 // duplicateKey returns the UNIQUE_VIOLATION error of a row of the table t,
