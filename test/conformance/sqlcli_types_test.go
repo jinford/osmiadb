@@ -63,3 +63,19 @@ func TestSQLWritesNullOfEveryTypeAsJSONNull(t *testing.T) {
 		t.Errorf("a result with no rows wrote %q", r.stdout)
 	}
 }
+
+// --format json writes a number with all its digits, as its text form: a
+// DECIMAL of 38 digits and the largest UINT64 come out exact.
+func TestSQLWritesEachDigitOfANumberAsJSON(t *testing.T) {
+	parallel(t)
+	s := startServer(t)
+	sqlCLI(t, s, "", "-c", "CREATE TABLE big (id INT64, d DECIMAL(38, 10), u UINT64, PRIMARY KEY (id)); "+
+		"INSERT INTO big (id, d, u) VALUES (-9223372036854775808, -9999999999999999999999999999.9999999999, 18446744073709551615)").wantExit(t, 0)
+	r := sqlCLI(t, s, "", "-c", "SELECT id, d, u, CAST(d AS STRING) AS d_text FROM big", "--format", "json")
+	r.wantExit(t, 0)
+	want := `{"id":-9223372036854775808,"d":-9999999999999999999999999999.9999999999,"u":18446744073709551615,` +
+		`"d_text":"-9999999999999999999999999999.9999999999"}` + "\n"
+	if r.stdout != want {
+		t.Errorf("osmia sql wrote\n%s\nwant\n%s", r.stdout, want)
+	}
+}
