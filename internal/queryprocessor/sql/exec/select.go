@@ -59,10 +59,15 @@ func (r *run) selectRows(p *plan.Select, out Rows) (uint64, error) {
 		return 0, err
 	}
 	var n uint64
-	w := &rowWindow{limit: limit, offset: offset, pass: func(row []types.Value) error {
+	sorted := sortedItems(p)
+	w := &rowWindow{limit: limit, offset: offset, pass: func(h held) error {
 		values := make([]types.Value, len(p.Items))
 		for j, x := range p.Items {
-			v, err := x.Eval(row, &r.env)
+			if k := sorted[j]; k >= 0 && h.keys != nil {
+				values[j] = h.keys[k]
+				continue
+			}
+			v, err := x.Eval(h.row, &r.env)
 			if err != nil {
 				return err
 			}
@@ -74,7 +79,7 @@ func (r *run) selectRows(p *plan.Select, out Rows) (uint64, error) {
 	if p.Scan == nil {
 		ok, err := r.holds(p.Where, nil)
 		if err == nil && ok {
-			_, err = w.add(nil)
+			_, err = w.add(held{})
 		}
 		return n, err
 	}
@@ -90,7 +95,7 @@ func (r *run) readRows(p *plan.Select, w *rowWindow) error {
 		// The scan gives the rows in the order. It stops after the rows that
 		// the statement returns.
 		return r.scan(p.Scan, p.Where, func(row access.Row, _ int) (bool, error) {
-			return w.add(row.Values)
+			return w.add(held{row: row.Values})
 		})
 	}
 	var all []held
@@ -125,7 +130,7 @@ func (r *run) readRows(p *plan.Select, w *rowWindow) error {
 		return err
 	}
 	for _, h := range all {
-		more, err := w.add(h.row)
+		more, err := w.add(h)
 		if err != nil || !more {
 			return err
 		}
@@ -136,8 +141,29 @@ func (r *run) readRows(p *plan.Select, w *rowWindow) error {
 	return nil
 }
 
+// sortedItems returns, for each item of the SELECT of p, the index of the
+// item of ORDER BY that names it, or -1. A row that the statement sorts
+// takes the value of such an item from its key, so that the item is
+// evaluated once for the row: an item such as uuidv7() gives another value
+// at each evaluation, and the row must have the value by which it is
+// sorted.
+func sortedItems(p *plan.Select) []int {
+	sorted := make([]int, len(p.Items))
+	for j, x := range p.Items {
+		sorted[j] = -1
+		for k, key := range p.Order {
+			if key.Value == x {
+				sorted[j] = k
+				break
+			}
+		}
+	}
+	return sorted
+}
+
 // held is a row that a statement holds to sort it: the row, and the value of
-// each item of ORDER BY for the row.
+// each item of ORDER BY for the row. A row that the statement does not sort
+// has no keys.
 type held struct {
 	row  []types.Value
 	keys []types.Value
@@ -215,15 +241,15 @@ func (r *run) count(x *bind.Expr, clause string) (int64, error) {
 // when the statement does not have them.
 type rowWindow struct {
 	limit, offset int64
-	pass          func(row []types.Value) error
+	pass          func(h held) error
 }
 
 // full reports whether the window takes no more row.
 func (w *rowWindow) full() bool { return w.limit == 0 }
 
-// add passes row to pass when row is in the window. It reports whether a
-// later row can still be in the window.
-func (w *rowWindow) add(row []types.Value) (bool, error) {
+// add passes the row h to pass when h is in the window. It reports whether
+// a later row can still be in the window.
+func (w *rowWindow) add(h held) (bool, error) {
 	switch {
 	case w.full():
 		return false, nil
@@ -231,7 +257,7 @@ func (w *rowWindow) add(row []types.Value) (bool, error) {
 		w.offset--
 		return true, nil
 	}
-	if err := w.pass(row); err != nil {
+	if err := w.pass(h); err != nil {
 		return false, err
 	}
 	if w.limit > 0 {

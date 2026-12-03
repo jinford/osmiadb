@@ -64,6 +64,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"uuid"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -139,6 +140,10 @@ type Adjudicator interface {
 	Stopped() <-chan struct{}
 	// LeaderTime returns the leader time now. It does not go back.
 	LeaderTime() time.Time
+	// NewV7 returns a UUID of version 7 on the leader time. It is greater
+	// than every UUID that NewV7 returned before, and every UUID that a
+	// committed transaction of an earlier term wrote.
+	NewV7() uuid.UUID
 }
 
 // Alone is a run alone.
@@ -218,7 +223,7 @@ func Start(ctx context.Context, c Config) (*Processor, error) {
 		return nil, fmt.Errorf("start the leader: %w", err)
 	}
 	p := &Processor{
-		reader:  newReader(c.Journal, c.Storage, c.Adjudicator.LeaderTime),
+		reader:  newReader(c.Journal, c.Storage, c.Adjudicator.LeaderTime, uuids{v7: c.Adjudicator.NewV7}),
 		adj:     c.Adjudicator,
 		wall:    c.Clock,
 		metrics: c.Metrics,
@@ -345,10 +350,20 @@ type reader struct {
 
 // newReader returns the reader of the snapshots of storage at the LSNs that
 // journal committed, which measures the limit of a snapshot in the leader
-// time that now gives.
-func newReader(journal Journal, storage Storage, now func() time.Time) *reader {
-	return &reader{journal: journal, storage: storage, now: now, snapshots: newSnapshots(now), catalogs: catalog.NewVersions()}
+// time that now gives. Its statements take their UUIDs from ids.
+func newReader(journal Journal, storage Storage, now func() time.Time, ids bind.IDs) *reader {
+	return &reader{journal: journal, storage: storage, now: now, ids: ids, snapshots: newSnapshots(now), catalogs: catalog.NewVersions()}
 }
+
+// uuids gives the UUIDs of the statements: those of version 7 from v7, and
+// those of version 4 from the random bytes of the operating system.
+type uuids struct {
+	v7 func() uuid.UUID
+}
+
+func (u uuids) NewV7() uuid.UUID { return u.v7() }
+
+func (uuids) NewV4() uuid.UUID { return uuid.NewV4() }
 
 // snapshot is a view of the state at one LSN, its entry in the registry of
 // the live snapshots, and the decoded catalog of its catalog version, which
