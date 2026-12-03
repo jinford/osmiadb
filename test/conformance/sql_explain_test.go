@@ -307,8 +307,8 @@ func wantFirstCount(n uint64) func(t *testing.T, got outcome, res *osmiav1.Execu
 const generatedStatements = 60
 
 // The ranges that EXPLAIN shows agree with the conflicts. The tables, their
-// rows, and the statements come from a generator: tables with indexes on a
-// column that allows NULL, SELECT, UPDATE, and DELETE of a table, and
+// rows, and the statements come from a generator: tables with unique
+// constraints and indexes on a column that allows NULL, SELECT, UPDATE, and DELETE of a table, and
 // SELECT of a join of two, with terms of WHERE and of ON that narrow a range
 // and terms that do not, on the columns of the primary keys, on the column
 // of the indexes, and on another column. For each statement, a transaction
@@ -317,7 +317,8 @@ const generatedStatements = 60
 // and the transaction commits. The commit conflicts exactly when the row
 // before or after the write meets each term that narrows a read of the
 // table on the range columns that EXPLAIN shows for the read, for some
-// read, whether the read is by the primary key or by an index: so a write
+// read, whether the read is by the primary key, by a unique constraint, or
+// by an index: so a write
 // into the range conflicts, and a write elsewhere does not. The generator
 // knows the forms of the terms that narrow a range, and reads the range
 // columns from EXPLAIN alone. The second table of a join is read for the
@@ -403,8 +404,8 @@ func rangeParam(v rangegen.Value) *osmiav1.Value {
 // explainedRanges returns the range columns that EXPLAIN shows for each read
 // of the statement st with the parameters params, through Query. It fails
 // the test unless EXPLAIN shows a read of each table of st, in its order,
-// by the primary key or by an index of the table, whose range columns are
-// the first columns of that key.
+// by the primary key, a unique constraint, or an index of the table, whose
+// range columns are the first columns of that key.
 func explainedRanges(t *testing.T, cl *client, st *rangegen.Statement, params []*osmiav1.Value) [][]string {
 	t.Helper()
 	got, res := cl.query(t, &osmiav1.QueryRequest{Sql: "EXPLAIN " + st.SQL, Params: params})
@@ -416,7 +417,7 @@ func explainedRanges(t *testing.T, cl *client, st *rangegen.Statement, params []
 		v := row.GetValues()
 		key, ok := st.Tables[i].KeyColumns(v[3].GetStringValue(), v[4].GetStringValue())
 		if v[2].GetStringValue() != st.Tables[i].Name || !ok {
-			t.Fatalf("the row %d of EXPLAIN %s is %v, want a read of %s by its primary key or by one of its indexes", i, st.SQL, row, st.Tables[i].Name)
+			t.Fatalf("the row %d of EXPLAIN %s is %v, want a read of %s by one of its keys", i, st.SQL, row, st.Tables[i].Name)
 		}
 		cols[i] = []string{}
 		for _, c := range v[5].GetArrayValue().GetValues() {

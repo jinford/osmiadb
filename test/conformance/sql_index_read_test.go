@@ -7,17 +7,18 @@ import (
 )
 
 // indexedTables creates the tables of the tests of the reads by an index:
-// plain without an index, and docs with the same columns and rows and these
+// plain without an index, and docs with the same columns and rows, the
+// unique constraints u_n_id on (n, id) and _id_s_key on (id, s), and these
 // indexes: by_s on a column that allows NULL, by_n on a column in
 // descending order and the column after it, a_n on the same first column,
 // and by_tags, a multi-valued index on an Array and the column after it.
 func indexedTables(t *testing.T, cl *client) {
 	t.Helper()
-	const columns = " (id INT64, s Nullable(STRING), n INT64, tags Array(STRING), PRIMARY KEY (id))"
+	const columns = " (id INT64, s Nullable(STRING), n INT64, tags Array(STRING), PRIMARY KEY (id)"
 	const rows = " VALUES (1, 'a', 1, ARRAY['x']), (2, 'b', 2, ARRAY['x', 'y']), (3, NULL, 3, ARRAY[]), (4, 'a', 2, ARRAY['y', 'y']), (5, 'c', 1, ARRAY['z', 'x', 'y']), (6, NULL, 2, ARRAY['z'])"
 	cl.batch(t,
-		sqlStep("CREATE TABLE plain"+columns),
-		sqlStep("CREATE TABLE docs"+columns),
+		sqlStep("CREATE TABLE plain"+columns+")"),
+		sqlStep("CREATE TABLE docs"+columns+", CONSTRAINT u_n_id UNIQUE (n, id), UNIQUE (id, s))"),
 		sqlStep("CREATE INDEX by_s ON docs (s)"),
 		sqlStep("CREATE INDEX by_n ON docs (n DESC, s)"),
 		sqlStep("CREATE INDEX a_n ON docs (n)"),
@@ -41,8 +42,9 @@ func keyRead(table, keyType, name string, cols ...string) *osmiav1.Row {
 
 // Each read of a table reads by one key, which EXPLAIN shows: the key whose
 // range takes the most columns, then the key with the most columns with a
-// condition of equality, then the primary key before an index, and then the
-// index whose name is first in the order of its bytes. The Array of a
+// condition of equality, then the primary key before a unique constraint,
+// and a unique constraint before an index, and then the index whose name is
+// first in the order of its bytes. The Array of a
 // multi-valued index takes has, has_any with the Array on either side, and
 // has_all, and no other condition, and IS NULL narrows a column that allows
 // NULL. A key whose range takes no column narrows nothing, so the read then
@@ -77,12 +79,15 @@ func TestEachReadOfATableChoosesItsKeyByTheRule(t *testing.T) {
 				{sql: "EXPLAIN SELECT * FROM docs WHERE s = ?", params: []*osmiav1.Value{nullValue()}, want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE s IS NULL", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE 'b' < s", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
-				{sql: "EXPLAIN SELECT * FROM docs WHERE n > 1", want: rows(keyRead("docs", "INDEX", "a_n", "n"))},
+				{sql: "EXPLAIN SELECT * FROM docs WHERE n > 1", want: rows(keyRead("docs", "UNIQUE", "u_n_id", "n"))},
+				{sql: "EXPLAIN SELECT * FROM docs WHERE n = 1 AND id > 1", want: rows(keyRead("docs", "UNIQUE", "u_n_id", "n", "id"))},
+				{sql: "EXPLAIN SELECT * FROM docs WHERE id = 1", want: rows(readOf("docs", "id"))},
+				{sql: "EXPLAIN SELECT * FROM docs WHERE id = 1 AND s = ?", params: []*osmiav1.Value{str("a")}, want: rows(keyRead("docs", "UNIQUE", "_id_s_key", "id", "s"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE n = 1 AND s IS NULL", want: rows(keyRead("docs", "INDEX", "by_n", "n", "s"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE s = 'a' AND n IN (1, 2)", want: rows(keyRead("docs", "INDEX", "by_n", "n", "s"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE n > 1 AND s = 'a'", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
-				{sql: "EXPLAIN SELECT * FROM docs WHERE id = 1 AND n = 1", want: rows(readOf("docs", "id"))},
-				{sql: "EXPLAIN SELECT * FROM docs WHERE id > 1 AND n = 1", want: rows(keyRead("docs", "INDEX", "a_n", "n"))},
+				{sql: "EXPLAIN SELECT * FROM docs WHERE id > 1 AND n IS NULL", want: rows(keyRead("docs", "UNIQUE", "u_n_id", "n", "id"))},
+				{sql: "EXPLAIN SELECT * FROM docs WHERE n = 2 AND s >= 'a'", want: rows(keyRead("docs", "INDEX", "by_n", "n", "s"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE has(tags, 'x')", want: rows(keyRead("docs", "INDEX", "by_tags", "tags"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE has_any(?, tags)", params: []*osmiav1.Value{arr("x", "y")}, want: rows(keyRead("docs", "INDEX", "by_tags", "tags"))},
 				{sql: "EXPLAIN SELECT * FROM docs WHERE has_all(tags, ?) AND n = 2", params: []*osmiav1.Value{arr()}, want: rows(keyRead("docs", "INDEX", "by_tags", "tags", "n"))},
@@ -94,8 +99,8 @@ func TestEachReadOfATableChoosesItsKeyByTheRule(t *testing.T) {
 					want: rows(readOf("plain", "id"), keyRead("docs", "INDEX", "by_s", "s")),
 				},
 				{
-					sql:  "EXPLAIN SELECT * FROM plain AS p LEFT JOIN docs AS d ON d.n = p.n WHERE d.s = 'a'",
-					want: rows(readOf("plain"), keyRead("docs", "INDEX", "a_n", "n")),
+					sql:  "EXPLAIN SELECT * FROM plain AS p LEFT JOIN docs AS d ON d.s > p.s WHERE d.n = 1",
+					want: rows(readOf("plain"), keyRead("docs", "INDEX", "by_s", "s")),
 				},
 				{sql: "EXPLAIN UPDATE docs SET n = n + 1 WHERE s >= 'a'", want: rows(keyRead("docs", "INDEX", "by_s", "s"))},
 				{sql: "EXPLAIN DELETE FROM docs WHERE has(tags, 'y') AND n BETWEEN 1 AND 2", want: rows(keyRead("docs", "INDEX", "by_tags", "tags", "n"))},
@@ -123,6 +128,8 @@ func TestAReadByAnIndexReturnsTheRowsOfAReadWithoutIt(t *testing.T) {
 			cl := newClient(t, s, c.entryPoint)
 			indexedTables(t, cl)
 			for _, where := range []string{
+				"id = 2 AND s = 'b'",
+				"id >= 2 AND n = 2",
 				"s = 'a'",
 				"s IS NULL",
 				"s IN ('a', 'c', NULL)",
@@ -166,8 +173,8 @@ func joinedOn(t *testing.T, cl *client, on string) []*osmiav1.Row {
 	return res.GetRows()
 }
 
-// A batch that reads by an index conflicts only when a later commit wrote
-// into its ranges: a row that comes into the range of the entries that it
+// A batch that reads by a unique constraint or an index conflicts only when
+// a later commit wrote into its ranges: a row that comes into the range of the entries that it
 // read, or leaves it, or a change of a row that it read through an entry. A
 // change of a row out of the ranges is no conflict, also when it changes
 // the entries of another index, while a read of the whole table conflicts
@@ -183,7 +190,7 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 			s, control := startControlledIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			if got := cl.executeTx(t, sqlBatch(
-				"CREATE TABLE d (id INT64, s Nullable(STRING), v INT64, tags Array(STRING), PRIMARY KEY (id))",
+				"CREATE TABLE d (id INT64, s Nullable(STRING), v INT64, tags Array(STRING), PRIMARY KEY (id), UNIQUE (v, id))",
 				"CREATE INDEX by_s ON d (s)",
 				"CREATE INDEX by_tags ON d (tags)",
 				"CREATE TABLE log (id INT64, PRIMARY KEY (id))",
@@ -198,10 +205,13 @@ func TestAReadByAnIndexConflictsOnlyWithAWriteIntoItsRanges(t *testing.T) {
 			want := batchTxCounts(t, s)
 			log := int64(0)
 			for _, cc := range []conflictCase{
-				// d has the rows 1 ('a', ['x']), 2 ('b', ['y']), and 3 (NULL, []).
+				// d has the rows 1 ('a', ['x']), 2 ('b', ['y']), and 3 (NULL, []),
+				// each with v = 0.
+				{name: "a read by a unique constraint, and a change of a row out of its range", a: sqlBatch("SELECT id FROM d WHERE v = 9"), b: sqlBatch("UPDATE d SET v = 8 WHERE id = 3"), check: wantSelect()},
+				{name: "a read by a unique constraint, and a row that comes into its range", a: sqlBatch("SELECT id FROM d WHERE v = 9"), b: sqlBatch("UPDATE d SET v = 9 WHERE id = 3"), conflict: true, check: wantSelect(3)},
 				{name: "an insert of a row out of the range", a: sqlBatch(byS), b: sqlBatch("INSERT INTO d VALUES (4, 'b', 0, ARRAY['x'])"), check: wantSelect(1)},
 				{name: "a change of a row out of the range", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET v = 1 WHERE id = 2"), check: wantSelect(1)},
-				{name: "a read of the whole table, and a change of a row", a: sqlBatch("SELECT id FROM d WHERE v = 5"), b: sqlBatch("UPDATE d SET v = 2 WHERE id = 2"), conflict: true, check: wantSelect()},
+				{name: "a read of the whole table, and a change of a row", a: sqlBatch("SELECT id FROM d WHERE v + 0 = 5"), b: sqlBatch("UPDATE d SET v = 2 WHERE id = 2"), conflict: true, check: wantSelect()},
 				{name: "a change of the entries of another index", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET tags = ARRAY['x', 'y'] WHERE id = 2"), check: wantSelect(1)},
 				{name: "a change of a row that the read read", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET v = 3 WHERE id = 1"), conflict: true, check: wantSelect(1)},
 				{name: "a row that comes into the range", a: sqlBatch(byS), b: sqlBatch("UPDATE d SET s = 'a' WHERE id = 2"), conflict: true, check: wantSelect(1, 2)},

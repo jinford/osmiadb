@@ -134,19 +134,21 @@ func decs(ns ...int64) []Value {
 
 // Table is a generated table: the columns of its primary key, k0, k1, and so
 // on, the column x of the kind X, which allows NULL, and the column v
-// INT64, with the indexes Indexes. A row of the table holds the values of
-// its columns in this order: the column i of a row is the column i of the
-// key, and the column len(Key) is x.
+// INT64, with the unique constraints Uniques and the indexes Indexes. A row
+// of the table holds the values of its columns in this order: the column i
+// of a row is the column i of the key, and the column len(Key) is x.
 type Table struct {
 	Name    string
 	Key     []Kind
 	X       Kind
+	Uniques []Index
 	Indexes []Index
 }
 
-// Index is an index of a generated table: its name, and the positions of
-// its columns in a row, each in descending order when its element of Desc is
-// true.
+// Index is a unique constraint or an index of a generated table: its name,
+// and the positions of its columns in a row, each in descending order when
+// its element of Desc is true. A unique constraint has no column in
+// descending order.
 type Index struct {
 	Name    string
 	Columns []int
@@ -179,8 +181,14 @@ func (t Table) KeyColumns(keyType, name string) (cols []string, ok bool) {
 		}
 		return cols, true
 	}
-	for _, ix := range t.Indexes {
-		if keyType == "INDEX" && ix.Name == name {
+	keys := t.Indexes
+	if keyType == "UNIQUE" {
+		keys = t.Uniques
+	} else if keyType != "INDEX" {
+		return nil, false
+	}
+	for _, ix := range keys {
+		if ix.Name == name {
 			for _, c := range ix.Columns {
 				cols = append(cols, t.Column(c))
 			}
@@ -200,7 +208,15 @@ func (t Table) Create() []string {
 		names[i] = t.Column(i)
 		b.WriteString(names[i] + " " + typeNames[k] + ", ")
 	}
-	b.WriteString("x Nullable(" + typeNames[t.X] + "), v INT64, PRIMARY KEY (" + strings.Join(names, ", ") + "))")
+	b.WriteString("x Nullable(" + typeNames[t.X] + "), v INT64, PRIMARY KEY (" + strings.Join(names, ", ") + ")")
+	for _, u := range t.Uniques {
+		cols := make([]string, len(u.Columns))
+		for i, c := range u.Columns {
+			cols[i] = t.Column(c)
+		}
+		b.WriteString(", CONSTRAINT " + u.Name + " UNIQUE (" + strings.Join(cols, ", ") + ")")
+	}
+	b.WriteString(")")
 	out := []string{b.String()}
 	for _, ix := range t.Indexes {
 		cols := make([]string, len(ix.Columns))
@@ -274,7 +290,9 @@ func New(r *rand.Rand) *Gen { return &Gen{r: r} }
 // column of the key of each table has its kind, so that the ranges of every
 // kind start a key. An index has x first, ascending or descending, alone or
 // with the first column of the key, or x after the first column of the key,
-// so that a read chooses between the primary key and the indexes.
+// so that a read chooses between the primary key and the indexes. Half of
+// the tables have the unique constraint u0 on x and then the columns of the
+// key, which no two rows break, as the primary key holds them apart.
 func (g *Gen) Tables() []Table {
 	ts := make([]Table, len(typeNames))
 	shapes := []Index{
@@ -298,6 +316,14 @@ func (g *Gen) Tables() []Table {
 				ix.Columns = append(ix.Columns, c)
 			}
 			ts[i].Indexes = append(ts[i].Indexes, ix)
+		}
+		if g.r.IntN(2) == 0 {
+			u := Index{Name: "u0", Columns: []int{len(ts[i].Key)}, Desc: []bool{false}}
+			for c := range ts[i].Key {
+				u.Columns = append(u.Columns, c)
+				u.Desc = append(u.Desc, false)
+			}
+			ts[i].Uniques = append(ts[i].Uniques, u)
 		}
 	}
 	return ts

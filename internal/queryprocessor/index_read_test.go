@@ -197,3 +197,24 @@ func TestAReadByAnIndexOfATenantReadsTheRowsOfTheTenant(t *testing.T) {
 		t.Errorf("EXPLAIN without a tenant = %v, want a read of the whole table by the primary key", got)
 	}
 }
+
+// A batch reads by an index that it created, over the rows that it wrote
+// before and after the index, and over the rows that it changed.
+func TestABatchReadsByTheIndexThatItCreated(t *testing.T) {
+	l := newEnv(t, true).start(t, &fixedClock{t0})
+	res := batch(t, l,
+		step("CREATE TABLE d (id INT64, s STRING, PRIMARY KEY (id))"),
+		step("INSERT INTO d VALUES (1, 'a'), (2, 'b')"),
+		step("CREATE INDEX by_s ON d (s)"),
+		step("INSERT INTO d VALUES (3, 'a')"),
+		step("UPDATE d SET s = 'a' WHERE id = 2"),
+		step("DELETE FROM d WHERE id = 1"),
+		step("SELECT id FROM d WHERE s = 'a' ORDER BY id"),
+		step("EXPLAIN SELECT id FROM d WHERE s = 'a'"))
+	if want := [][]types.Value{row(i64(2)), row(i64(3))}; !reflect.DeepEqual(res[6].Rows, want) {
+		t.Errorf("the rows with s = 'a' in the batch = %v, want %v", res[6].Rows, want)
+	}
+	if got := res[7].Rows; len(got) != 1 || !types.Equal(got[0][4], str("by_s")) {
+		t.Errorf("EXPLAIN in the batch = %v, want a read by the index by_s", got)
+	}
+}
