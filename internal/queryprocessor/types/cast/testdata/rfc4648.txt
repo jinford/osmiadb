@@ -1,0 +1,14 @@
+# The examples of RFC 4648 for Base64: the three examples of section 9, and
+# the test vectors of section 10. Each line has the section, a tab, the bytes
+# in hexadecimal, a tab, and their Base64 text. The empty input of section 10
+# has empty fields. See README.md.
+9	14fb9c03d97e	FPucA9l+
+9	14fb9c03d9	FPucA9k=
+9	14fb9c03	FPucAw==
+10		
+10	66	Zg==
+10	666f	Zm8=
+10	666f6f	Zm9v
+10	666f6f62	Zm9vYg==
+10	666f6f6261	Zm9vYmE=
+10	666f6f626172	Zm9vYmFy

@@ -1,9 +1,13 @@
 package cast_test
 
 import (
+	"encoding/hex"
 	"errors"
 	"math"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -521,4 +525,42 @@ func randomUTF8(r *rand.Rand) string {
 		b[i] = runes[r.IntN(len(runes))]
 	}
 	return string(b)
+}
+
+// A value of BYTES in JSON is its Base64 text with the standard alphabet and
+// the padding =, as the examples of RFC 4648 write it, and each text reads
+// back as its bytes.
+func TestBytesInJSONIsTheBase64OfRFC4648(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "rfc4648.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	typ := arrayT(bytesT)
+	n := 0
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSuffix(line, "\n")
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 3 {
+			t.Fatalf("rfc4648.txt has the line %q, want three fields", line)
+		}
+		b, err := hex.DecodeString(fields[1])
+		if err != nil {
+			t.Fatalf("the bytes of the line %q: %v", line, err)
+		}
+		n++
+		v := types.ArrayValue([]types.Value{types.BytesValue(string(b))})
+		doc := `["` + fields[2] + `"]`
+		if got, err := cast.ToJSON(v, typ); err != nil || got != doc {
+			t.Errorf("ToJSON of the bytes %s of the section %s = %q, %v, want %q", fields[1], fields[0], got, err, doc)
+		}
+		if got, err := cast.FromJSON(doc, typ); err != nil || !types.Equal(got, v) {
+			t.Errorf("FromJSON(%s, %s) = %#v, %v, want the bytes %s", doc, typ, got, err, fields[1])
+		}
+	}
+	if n != 10 {
+		t.Fatalf("rfc4648.txt has %d examples, want 10", n)
+	}
 }

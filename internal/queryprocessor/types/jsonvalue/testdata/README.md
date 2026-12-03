@@ -10,4 +10,6 @@ The name of each file says what a parser does with it:
 
 * `y_`: a parser accepts it.
 * `n_`: a parser refuses it.
-* `i_`: the parser decides. The test decides each `i_` file by the rules of the type `JSON`, and lists the decision.
+* `i_`: the parser decides.
+
+`decisions.txt` decides each `i_` file by the rules of the type `JSON`, and also names the `y_` files that the type `JSON` refuses. The tests of the package and the conformance tests read it.
