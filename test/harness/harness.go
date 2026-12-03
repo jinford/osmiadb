@@ -31,9 +31,10 @@
 //     writes (TN-1), and the rows that a read returns after a PURGE TENANT
 //     (TN-2). It computes the values of every type and every expression
 //     that the statements write and read, and the rows of the queries with
-//     joins, subqueries, WITH, UNION, and LIMIT, from the rules of the
-//     types, of the expressions, and of the queries, and not with the code
-//     of the server, so that a fault of that code is a violation. A request that failed with the
+//     joins, subqueries, WITH, UNION, LIMIT, GROUP BY, the aggregate
+//     functions, and DISTINCT, from the rules of the types, of the
+//     expressions, and of the queries, and not with the code of the server,
+//     so that a fault of that code is a violation. A request that failed with the
 //     error of an expression gives that error on a state that it can read
 //     (TX-4). The values of NOW() and uuidv7(), which it cannot compute,
 //     keep the order that their rules promise (TX-7 for NOW()).

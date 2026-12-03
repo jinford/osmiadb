@@ -85,7 +85,8 @@ import (
 //     can have (typeload.go), a request with expressions of the operators
 //     and the functions, NOW(), and uuidv7() (exprload.go), and a request
 //     with queries of more than one table: joins, subqueries, WITH, UNION,
-//     LIMIT, INSERT ... SELECT, and RETURNING (queryload.go).
+//     LIMIT, GROUP BY, the aggregate functions, DISTINCT, INSERT ... SELECT,
+//     and RETURNING (queryload.go).
 //
 // About a third of the batches go as an interactive transaction instead
 // (interactive.go): the same statements, one at a time on a stream of

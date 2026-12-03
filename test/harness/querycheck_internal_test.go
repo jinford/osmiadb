@@ -29,6 +29,11 @@ const (
 	qReadUnion
 	qReadCross
 	qReadLimit
+	qReadGroup
+	qReadAggregates
+	qReadEmptyGroup
+	qReadDistinct
+	qReadMaxOf
 )
 
 // queryRequests are requests with queries that one worker sends one after
@@ -72,6 +77,12 @@ func queryRequests() []txOp {
 			qReadUnion:  step("SELECT x.b FROM t0 AS x UNION SELECT x.b FROM t1 AS x UNION ALL SELECT x.b FROM t0 AS x WHERE x.k = ?", Int64Value(1)),
 			qReadCross:  step("SELECT x.k, y.k AS yk, x.n - y.n FROM t0 AS x CROSS JOIN t1 AS y WHERE x.k IN (?, ?) AND y.k = ?", ints(1, 3, 4)...),
 			qReadLimit:  step("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
+			qReadGroup: step("SELECT y.b, count(*), sum(x.n), min(x.n), max(x.n), avg(x.n) FROM t0 AS x CROSS JOIN t1 AS y GROUP BY y.b HAVING min(y.n) >= ?",
+				Int64Value(110)),
+			qReadAggregates: step("SELECT count(*), count(y.k), count(DISTINCT x.b), sum(x.n + y.n) FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k"),
+			qReadEmptyGroup: step("SELECT count(*), sum(x.n), avg(x.n) FROM t0 AS x WHERE x.k > ?", Int64Value(10)),
+			qReadDistinct:   step("SELECT DISTINCT x.n FROM t0 AS x"),
+			qReadMaxOf:      step("SELECT x.k, (SELECT max(y.n) FROM t1 AS y WHERE y.k >= x.k) AS m FROM t0 AS x"),
 		}},
 		qLimit: query("SELECT x.k, x.n FROM t0 AS x LIMIT ?", Int64Value(2)),
 		qOrder: query("SELECT x.k AS xk, y.n AS yn FROM t0 AS x LEFT JOIN t1 AS y ON y.k = x.k ORDER BY xk DESC LIMIT ? OFFSET ?", ints(2, 1)...),
@@ -148,6 +159,11 @@ func TestTheQueryScriptReturnsTheRowsOfTheRules(t *testing.T) {
 		{qReads, qReadWith, [][]Value{rowOf(i(1), i(100), StringValue("x")), rowOf(i(2), i(100), StringValue("y"))}},
 		{qReads, qReadUnion, [][]Value{rowOf(null), rowOf(BoolValue(true)), rowOf(BoolValue(false)), rowOf(null)}},
 		{qReads, qReadCross, [][]Value{rowOf(i(1), i(4), i(0)), rowOf(i(3), i(4), i(-10))}},
+		{qReads, qReadGroup, [][]Value{rowOf(null, i(3), i(290), i(90), i(100), DecimalValue("96.666666667"))}},
+		{qReads, qReadAggregates, [][]Value{rowOf(i(3), i(2), i(2), i(420))}},
+		{qReads, qReadEmptyGroup, [][]Value{rowOf(i(0), null, null)}},
+		{qReads, qReadDistinct, [][]Value{rowOf(i(100)), rowOf(i(90))}},
+		{qReads, qReadMaxOf, [][]Value{rowOf(i(1), i(120)), rowOf(i(2), i(120)), rowOf(i(3), i(100))}},
 		{qOrder, 0, [][]Value{rowOf(i(2), i(120)), rowOf(i(1), i(100))}},
 		{qReadWrite, 1, [][]Value{rowOf(i(2), i(105), StringValue("m2"))}},
 		{qInsertSelect, 0, [][]Value{rowOf(i(11), StringValue("m3"), null, i(100)), rowOf(i(12), StringValue("m3"), BoolValue(true), i(105))}},
@@ -180,7 +196,7 @@ func TestCheckTransactionsReportsALeftJoinWithoutItsRowOfNoMatch(t *testing.T) {
 	checkReports(t, ops, commits, "TX-4", "the reads of operation 2 see no committed state")
 }
 
-func TestCheckTransactionsReportsSubqueriesWithRowsOfNoState(t *testing.T) {
+func TestCheckTransactionsReportsQueriesOfABatchWithRowsOfNoState(t *testing.T) {
 	i, null := Int64Value, NullValue()
 	for _, tc := range []struct {
 		name string
@@ -193,6 +209,15 @@ func TestCheckTransactionsReportsSubqueriesWithRowsOfNoState(t *testing.T) {
 		{"WITH", qReadWith, [][]Value{rowOf(i(1), i(100), StringValue("x"))}},
 		{"UNION without its NULL", qReadUnion, [][]Value{rowOf(BoolValue(true)), rowOf(BoolValue(false)), rowOf(null)}},
 		{"CROSS JOIN", qReadCross, [][]Value{rowOf(i(1), i(4), i(0))}},
+		{"avg cut instead of rounded", qReadGroup, [][]Value{rowOf(null, i(3), i(290), i(90), i(100), DecimalValue("96.666666666"))}},
+		{"a group that HAVING does not pass", qReadGroup, [][]Value{
+			rowOf(null, i(3), i(290), i(90), i(100), DecimalValue("96.666666667")),
+			rowOf(BoolValue(true), i(3), i(290), i(90), i(100), DecimalValue("96.666666667")),
+		}},
+		{"count(DISTINCT) of NULL", qReadAggregates, [][]Value{rowOf(i(3), i(2), i(3), i(420))}},
+		{"sum of no row", qReadEmptyGroup, [][]Value{rowOf(i(0), i(0), null)}},
+		{"DISTINCT with a row twice", qReadDistinct, [][]Value{rowOf(i(100)), rowOf(i(100)), rowOf(i(90))}},
+		{"max of a subquery", qReadMaxOf, [][]Value{rowOf(i(1), i(120)), rowOf(i(2), i(120)), rowOf(i(3), null)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ops, commits, _ := queryScript(t)

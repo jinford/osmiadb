@@ -18,8 +18,9 @@ import (
 //   - WITH, whose queries the parts after them read by their names;
 //   - SELECT parts joined by UNION and UNION ALL;
 //   - in a SELECT part: FROM with tables and queries of WITH, with or
-//     without AS, joined by JOIN, LEFT JOIN, and CROSS JOIN; WHERE; and the
-//     items '*', <name>.*, and expressions with or without AS;
+//     without AS, joined by JOIN, LEFT JOIN, and CROSS JOIN; WHERE; GROUP
+//     BY, HAVING, and the aggregate functions (groupmodel.go); the items
+//     '*', <name>.*, and expressions with or without AS; and DISTINCT;
 //   - ORDER BY of the names of the columns of the result, LIMIT, and
 //     OFFSET;
 //   - EXISTS, a subquery that gives one value, and IN with a subquery, in
@@ -611,22 +612,33 @@ func distinctRows(rows [][]Value) [][]Value {
 // selectPart returns the rows of the SELECT part s in the frame outer of the
 // level around it, with the queries of WITH with.
 func (qr *queryRun) selectPart(s *syntax.Select, outer *frame, with *withScope) (relation, error) {
-	if s.Distinct || len(s.GroupBy) > 0 || s.Having != nil {
-		return relation{}, notRunForm("DISTINCT, GROUP BY, or HAVING")
-	}
 	out := newRelation()
 	base := &frame{outer: outer, with: with}
-	if s.From == nil {
-		out.cols = columnNames(s.Items, nil)
-		return out, qr.project(s.Items, qr.evaluator(base), &out)
+	var items []fromItem
+	if s.From != nil {
+		var err error
+		if items, err = qr.fromItems(s.From, with, &out); err != nil {
+			return relation{}, err
+		}
 	}
-	items, err := qr.fromItems(s.From, with, &out)
+	out.cols = columnNames(s.Items, items)
+	grouped, err := isGrouped(s)
+	switch {
+	case err != nil:
+	case grouped:
+		err = qr.groups(s, items, base, &out)
+	case s.From == nil:
+		err = qr.project(s.Items, qr.evaluator(base), &out)
+	default:
+		err = qr.join(items, s.Where, base, &out, func(f *frame) error { return qr.project(s.Items, qr.evaluator(f), &out) })
+	}
 	if err != nil {
 		return relation{}, err
 	}
-	out.cols = columnNames(s.Items, items)
-	err = qr.join(items, s.Where, base, &out, func(f *frame) error { return qr.project(s.Items, qr.evaluator(f), &out) })
-	return out, err
+	if s.Distinct {
+		out.rows = distinctRows(out.rows)
+	}
+	return out, nil
 }
 
 // fromItem is a FROM item of a SELECT part: the name by which the

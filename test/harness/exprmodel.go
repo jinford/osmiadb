@@ -152,6 +152,10 @@ type evaluator struct {
 	// queries runs the subqueries of the expression on the state of its
 	// statement, or is nil where the statement runs on no state.
 	queries *queryRun
+	// group holds the rows of the group of a grouped query, over which the
+	// aggregate functions run, or is nil for an expression of no grouped
+	// query.
+	group *rowGroup
 }
 
 // typeOf returns the type of the expression e, in a place that expects the
@@ -205,6 +209,9 @@ func (ev *evaluator) eval(e syntax.Expr, want types.Type) (outcome, error) {
 	case *syntax.Case:
 		return ev.caseOf(e)
 	case *syntax.Call:
+		if aggregateFuncs[strings.ToLower(e.Name.Name)] {
+			return ev.aggregate(e)
+		}
 		f, ok := exprFuncs[strings.ToLower(e.Name.Name)]
 		if !ok {
 			return outcome{}, notRunForm("the function %s", e.Name.Name)

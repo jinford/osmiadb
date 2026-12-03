@@ -9,11 +9,12 @@ import (
 // The queries of the load of a run on a server read more than one table, or
 // one table in more than one step: JOIN, LEFT JOIN, and CROSS JOIN;
 // EXISTS, IN, and subqueries that give one value, which read the rows of
-// the levels around them or not; WITH; UNION and UNION ALL; and LIMIT, with
-// ORDER BY and without it. They read the tables of the data. Some narrow
-// the read of a table to a range of its keys, to one key, or to the keys of
-// IN, so that a write outside those keys does not conflict with them, and
-// the others read the whole table. The statements that write with queries
+// the levels around them or not; WITH; UNION and UNION ALL; LIMIT, with
+// ORDER BY and without it; GROUP BY, HAVING, and the aggregate functions
+// count, sum, avg, min, and max; and DISTINCT. They read the tables of the
+// data. Some narrow the read of a table to a range of its keys, to one key,
+// or to the keys of IN, so that a write outside those keys does not
+// conflict with them, and the others read the whole table. The statements that write with queries
 // are INSERT ... SELECT, an UPDATE whose condition or value has a subquery,
 // and a DELETE whose condition has one. Many writes have RETURNING.
 //
@@ -23,8 +24,9 @@ import (
 // a batch that writes with queries. A batch goes as a Transaction with the
 // same statements as the batches of the load do.
 //
-// A subquery that gives one value, and a query with LIMIT and ORDER BY,
-// read only tables whose rows each have their own key for the request: the
+// A subquery that gives one value without an aggregate function, and a
+// query with LIMIT and ORDER BY, read only tables whose rows each have
+// their own key for the request: the
 // tables without a tenant column, and with a tenant ID the tables with one.
 // So a subquery gives at most one row, and ORDER BY of the key decides the
 // rows of LIMIT.
@@ -159,7 +161,7 @@ func (g *queryGen) where(x string) {
 // with none when tn is "".
 func (p *planner) query(rng *rand.Rand, tn string) Step {
 	g := &queryGen{p: p, r: rng, tn: tn}
-	switch rng.IntN(13) {
+	switch rng.IntN(17) {
 	case 0:
 		g.w("SELECT x.k AS xk, x.n, y.k AS yk, y.n AS yn FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k")
 		if rng.IntN(2) == 0 {
@@ -271,9 +273,30 @@ func (p *planner) query(rng *rand.Rand, tn string) Step {
 		g.where("x")
 		g.w(" LIMIT ")
 		g.v(Int64Value(int64(rng.IntN(4))))
-	default:
+	case 12:
 		g.w("SELECT x.k, y.k AS yk FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k LIMIT ")
 		g.v(Int64Value(int64(1 + rng.IntN(3))))
+	case 13:
+		g.w("SELECT x.b, count(*), sum(x.n), min(x.n), max(x.n), avg(x.n) FROM ", g.any(), " AS x")
+		g.where("x")
+		g.w(" GROUP BY x.b")
+		if rng.IntN(2) == 0 {
+			g.w(" HAVING count(*) >= ")
+			g.v(Int64Value(int64(1 + rng.IntN(3))))
+		}
+	case 14:
+		g.w("SELECT count(*), count(y.k), count(DISTINCT x.b), sum(x.n + y.n), min(y.w) FROM ", g.any(), " AS x LEFT JOIN ", g.any(), " AS y ON y.k = x.k")
+		g.where("x")
+	case 15:
+		g.w("SELECT x.k, (SELECT max(y.n) FROM ", g.any(), " AS y WHERE y.k = x.k) AS m FROM ", g.any(), " AS x")
+		g.where("x")
+	default:
+		if rng.IntN(2) == 0 {
+			g.w("SELECT DISTINCT x.b FROM ", g.any(), " AS x")
+			g.where("x")
+			break
+		}
+		g.w("SELECT DISTINCT x.n, y.b FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k")
 	}
 	return g.step()
 }
@@ -297,8 +320,9 @@ func (g *queryGen) orderLimit() {
 // batch with the tenant ID tn, or with none when tn is "": INSERT ...
 // SELECT of rows at hot keys into the keys of the batch alone; an UPDATE of
 // a hot row whose condition has EXISTS, or that sets its amount to the
-// amount of a hot row that a subquery reads; a DELETE of the hot rows that
-// a subquery finds; or an INSERT, an UPDATE, or a DELETE. The statements
+// amount of a hot row that a subquery reads, or from the number of the rows
+// that a subquery counts; a DELETE of the hot rows that a subquery finds;
+// or an INSERT, an UPDATE, or a DELETE. The statements
 // without a subquery have RETURNING, and the others in about half of them.
 func (p *planner) queryWrites(rng *rand.Rand, tn string) []Step {
 	var steps []Step
@@ -327,6 +351,18 @@ func (p *planner) queryWrites(rng *rand.Rand, tn string) []Step {
 			g.w("UPDATE ", name, " SET n = coalesce((SELECT y.n FROM ", g.keyed(), " AS y WHERE y.k = ")
 			g.v(p.hotKey(rng))
 			g.w("), n), w = ")
+			g.v(p.writer())
+			g.w(" WHERE k = ")
+			g.v(p.hotKey(rng))
+		case k < 72:
+			lo, hi := g.hotRange()
+			g.w("UPDATE ", name, " SET n = (SELECT count(*) FROM ", g.any(), " AS y WHERE y.k >= ")
+			g.v(Int64Value(lo))
+			g.w(" AND y.k < ")
+			g.v(Int64Value(hi))
+			g.w(") + ")
+			g.v(Int64Value(startAmount))
+			g.w(", w = ")
 			g.v(p.writer())
 			g.w(" WHERE k = ")
 			g.v(p.hotKey(rng))
@@ -372,8 +408,9 @@ func (g *queryGen) returning() {
 
 // insertSelect writes INSERT ... SELECT that copies the rows at a range of
 // the hot keys of a table, or of a join of two tables, into a table at the
-// keys of the batch alone, from the row number row of the batch. It
-// returns the number of the rows that it can write.
+// keys of the batch alone, from the row number row of the batch, or that
+// writes one row of aggregate functions of those rows. It returns the
+// number of the rows that it can write.
 func (g *queryGen) insertSelect(row int) int {
 	p := g.p
 	lo := int64(g.r.IntN(p.hot))
@@ -381,6 +418,16 @@ func (g *queryGen) insertSelect(row int) int {
 	base := int64(uniqueKeys) + (p.markers+1)*rowsPerBatch + int64(row) - lo
 	target := slices.Concat(p.tables, p.dropped)[g.r.IntN(len(p.tables)+len(p.dropped))]
 	g.w("INSERT INTO ", target, " ", insertColumns, " SELECT ")
+	if g.r.IntN(3) == 0 {
+		g.v(Int64Value(base + lo))
+		g.w(", ")
+		g.v(p.writer())
+		g.w(", max(x.b), count(*) FROM ", g.any(), " AS x WHERE x.k >= ")
+		g.v(Int64Value(lo))
+		g.w(" AND x.k < ")
+		g.v(Int64Value(lo + int64(n)))
+		return 1
+	}
 	g.v(Int64Value(base))
 	g.w(" + x.k, ")
 	g.v(p.writer())
