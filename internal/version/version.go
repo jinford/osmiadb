@@ -5,6 +5,7 @@ package version
 import (
 	"runtime"
 	"runtime/debug"
+	"unicode"
 )
 
 // version is the version of a release build. The release build sets it at
@@ -61,3 +62,9 @@ func Commit() string {
 // GoVersion returns the version of Go that built the binary, such as
 // "go1.26.1". The version of Go decides the version of the Unicode data.
 func GoVersion() string { return runtime.Version() }
+
+// UnicodeVersion returns the version of the Unicode data that the binary
+// carries, such as "17.0.0". The functions of SQL that use Unicode data,
+// such as lower and upper, use the tables of the package unicode, so the
+// version of Go decides it.
+func UnicodeVersion() string { return unicode.Version }
