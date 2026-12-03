@@ -138,11 +138,11 @@ func (l *heldLog) Write(p []byte) (int, error) {
 
 // TestServeIsReadyOnlyAfterTheLineOfServerStarted checks the order
 // of the start. While the server starts, /healthz answers 200, and /readyz
-// and /leaderz answer 503. The server serves RPCs before it writes the line
-// of server_started, so a client that read the line finds them served.
-// /readyz and /leaderz answer 200 to a client that read the line, also while
-// the write of the line has not returned. They answer only after that write
-// returns, so a client that gets 200 knows that the line is written.
+// answers 503. The server serves RPCs before it writes the line of
+// server_started, so a client that read the line finds them served.
+// /readyz answers 200 to a client that read the line, also while the write
+// of the line has not returned. It answers only after that write returns,
+// so a client that gets 200 knows that the line is written.
 func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		log := newHeldLog()
@@ -158,7 +158,7 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 		hs := newHTTPServer(d, reg, st, newDatabaseService(d))
 		served := make(chan error, 1)
 		go func() { served <- hs.Serve(ln) }()
-		for p, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusServiceUnavailable, "/leaderz": http.StatusServiceUnavailable} {
+		for p, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusServiceUnavailable} {
 			if got := pipeGet(t, ln, p); got != want {
 				t.Errorf("GET %s while the server starts = %d, want %d", p, got, want)
 			}
@@ -183,14 +183,14 @@ func TestServeIsReadyOnlyAfterTheLineOfServerStarted(t *testing.T) {
 		if got := pipeGetServerInfo(t, ln); got != http.StatusOK {
 			t.Fatalf("GetServerInfo after the line of server_started = %d, want 200", got)
 		}
-		probes := []string{"/readyz", "/leaderz"}
+		probes := []string{"/readyz"}
 		answers := make(chan probeAnswer, len(probes))
 		for _, p := range probes {
 			go func() { answers <- pipeStatus(ln, p) }()
 		}
 		synctest.Wait()
 		if n := len(answers); n != 0 {
-			t.Errorf("%d of /readyz and /leaderz answered before the write of the line of server_started returned, want 0", n)
+			t.Errorf("%d of /readyz answered before the write of the line of server_started returned, want 0", n)
 		}
 		close(log.release)
 		for range probes {

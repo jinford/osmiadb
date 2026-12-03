@@ -331,7 +331,7 @@ Table・セカンダリ索引・Stream セグメント・Consumer の状態・St
 | EL-3 | プロセスを止めると定めた場合には、必ず止まる。再起動した後の状態は、この表の不変条件を満たす | [プロセスを止める場合](errors-and-logs.ja.md#プロセスを止める場合) |
 | EL-4 | ログの各行は、JSON として読める。`info` 以上の行は、一覧にある `event` を持つ | [ログ](errors-and-logs.ja.md#ログ) |
 | SH-1 | 任意の `ShardMap` の `epoch` において、すべてのテナント ID は厳密に 1 つの Data Shard にのみ属する | [シャードとテナント配置](high-availability.ja.md#シャードとテナント配置) |
-| SH-2 | シャードの移動・分割の最中および直後に、コミット済みのトランザクションが消失・二重確定しない。古い `epoch` 宛ての書き込みは `SHARD_MOVED` で拒否する | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
+| SH-2 | シャードの移動・分割の最中および直後に、コミット済みのトランザクションが消失・二重確定しない。古い `ShardMap` の `epoch` に基づく内部転送は担当シャードが拒否し、書き込みを受け付けない | [メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
 | SH-3 | クラスタ内で同時に書き込みに使われるカタログ版は隣接する 2 版を超えない。DDL 完了後に `min_catalog_version` を添えたデータトランザクションは、必ずその DDL を反映したカタログで実行される | [DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション) |
 | SH-4 | 任意のクラッシュ時点で、ノード共有 CommitLog が確定を返したすべてのシャードのエントリが、再起動後に各シャードの Raft ログへ過不足なく復元される | [責務と、その境界](#責務とその境界) |
 | CL-1 | Append-Only テーブルにコミットされた行は、TTL 期限切れ・`TRUNCATE`・`PURGE TENANT` 以外で失われず、同一シャード内の通常テーブルや `EMIT` と原子的に可視になる | [Append-Only テーブル](tables.ja.md#append-only-テーブル) |
@@ -375,7 +375,7 @@ Go の型検査では防げない誤りを抑えるため、CI の静的解析�
 | **大容量値の分離** | **自作のストレージエンジンの値ファイル** | 大きな値を、まとまりごとの値ファイルへ分けて書き、併合で書き直さない。[行の上限](limits.ja.md#大きさと時間の上限)いっぱいの行でも、併合と GC を圧迫しない。値ファイルはストレージエンジンの状態の一部なので、チェックポイントと復旧で別の系統として扱わなくてよい。規則は、[大きな値](storage-engine.ja.md#大きな値)にある |
 | **Journal と Raft** | 単一 WAL（グループコミット・同期 `fsync`・CRC32C）は**自作**。高可用性構成は **`go.etcd.io/raft/v3`** | `etcd/raft` はネットワークとストレージを持たない純粋なステートマシン実装であり、[責務と、その境界](#責務とその境界)にそのまま収まる。`ReadIndex`、リーダー移譲、Learner 経由のメンバー変更に対応する。ノード間通信は mTLS 付き gRPC とする。Raft ログの保存とチェックポイントの転送は、[Raft の Journal](#raft-の-journal) にある |
 | **Stream Store** | **自作**（`.seg` セグメント＋疎索引＋順不同 `ACK` 回収・コンパクション） | OS ページキャッシュの活用と、セグメント単位の回収とブロックコンパクションを仕様どおりに制御する |
-| **gRPC と Connect** | **`buf`** ＋ **`google.golang.org/protobuf`** ＋ **`connectrpc.com/connect`** ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz`、`/leaderz` をすべて受けられる（[エンドポイントと認証](operations.ja.md#エンドポイントと認証)）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、[リクエストと応答の上限](limits.ja.md#大きさと時間の上限)に、エンコードの余白を足した値に設定する |
+| **gRPC と Connect** | **`buf`** ＋ **`google.golang.org/protobuf`** ＋ **`connectrpc.com/connect`** ＋ 標準 `net/http` | 1 つのポートで gRPC（双方向ストリーム含む）、Connect の HTTP/JSON、`/metrics`、`/healthz`、`/readyz` をすべて受けられる（[エンドポイントと認証](operations.ja.md#エンドポイントと認証)）。`google.rpc.ErrorInfo` も両プロトコルでそのまま返せる。双方向ストリームを gRPC 専用に絞る規則はインターセプタで強制する。gRPC の受信上限（既定 4 MiB）と Connect の `ReadMaxBytes` は、[リクエストと応答の上限](limits.ja.md#大きさと時間の上限)に、エンコードの余白を足した値に設定する |
 
 ### Raft の Journal
 
