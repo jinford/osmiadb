@@ -165,6 +165,13 @@ CREATE TABLE notes_new (
   body         STRING,
   PRIMARY KEY (id)
 ) TENANT BY workspace_id;
+
+-- 2. 別のデータトランザクションで行を移す
+INSERT INTO notes_new (id, workspace_id, body) SELECT id, workspace_id, body FROM notes;
+
+-- 3. 別の DDL トランザクションで古いテーブルを消し、名前を入れ替える
+DROP TABLE notes;
+ALTER TABLE notes_new RENAME TO notes;
 ```
 
 * 入れ替えをまたいで実行していたトランザクションは、エラーになる（[実行中のトランザクションへの影響](#実行中のトランザクションへの影響)）。
