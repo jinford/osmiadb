@@ -98,4 +98,4 @@
 位置づけ：規範
 
 * 上限は [大きさと時間の上限](limits.ja.md#大きさと時間の上限) に定める（1 行 1 MiB、MemPart 合計 64 MiB、1 パーティションの未併合パート数 32/64、1 回の `INSERT` で同時に開く時間パーティション数 64）。
-* 監視指標は [監視指標](operations.ja.md#監視指標) の Columnar Store 向け指標（`osmia_columnar_*`）で公開し、パートの詳細は [`system.columnar_parts`](system-views.ja.md#マルチシャード列指向向けの追加ビュー) で確認できる。
+* 監視指標は [監視指標](operations.ja.md#監視指標) の Columnar Store 向け指標（`osmia_columnar_*`）で公開し、パートの詳細は [`system.columnar_parts`](system-views.ja.md#systemcolumnar_parts) で確認できる。

@@ -239,7 +239,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 <!-- defgen begin: defs/systemviews.txtpb#access -->
 | ビューの分類 | 対象ビュー | 閲覧できる範囲 |
 | --- | --- | --- |
-| Totals and definitions | `system.server`, `system.cluster`, `system.schemas`, `system.tables`, `system.columns`, `system.indexes`, `system.constraints`, `system.streams`, `system.consumers` | An authenticated credential can read it with no other privilege |
+| Totals and definitions | `system.server`, `system.cluster`, `system.shards`, `system.schemas`, `system.tables`, `system.columns`, `system.indexes`, `system.constraints`, `system.columnar_parts`, `system.streams`, `system.consumers` | An authenticated credential can read it with no other privilege |
 | Per tenant | `system.table_tenants`, `system.stream_tenants`, `system.consumer_tenants`, `system.inflight` | Read by the rules of a table that declares `TENANT BY tenant`. A transaction with a tenant ID sees only the rows of its tenant. A transaction without a tenant ID sees every row, and needs the privilege to read across tenants. `monitor` reads every row without that privilege |
 | Jobs and running queries | `system.jobs`, `system.queries` | A credential sees and operates on only the rows that the same credential registered or runs. `admin` sees and operates on every row, and `monitor` only reads every row |
 | Statement statistics, settings, authentication and privileges | `system.settings`, `system.statement_stats`, `system.tokens`, `system.token_issuers`, `system.roles`, `system.grants` | Only `admin` and `monitor` can read it |

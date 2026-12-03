@@ -22,7 +22,7 @@
 | `min_downgrade_version` | `STRING` | The oldest release that the server can go back to |
 | `tzdata_version` | `STRING` | The version of the rules of the time zones (for example `'2026a'`) |
 | `unicode_version` | `STRING` | The version of the Unicode data (for example `'16.0'`) |
-| `disk_free_bytes` | `UINT64` | The free space of the data directory, in bytes |
+| `disk_free_bytes` | `Nullable(UINT64)` | The free space of the data directory, in bytes. `NULL` for a server that started with `--in-memory`, which has no data directory |
 | `disk_write_stop_bytes` | `UINT64` | The threshold at which the server refuses writes, in bytes |
 | `disk_space_low` | `BOOL` | Whether the free space will reach the threshold at which the server refuses writes within 72 hours, if the use keeps growing at the current rate |
 | `backup_pending_wal_bytes` | `UINT64` | The amount of WAL that the backup has not sent, in bytes |
@@ -54,6 +54,24 @@
 <!-- defgen end: defs/systemviews.txtpb#cluster -->
 
 * 各ノードの `disk_free_bytes` は、[ディスクの空き](high-availability.ja.md#ディスクの空き)にある。
+
+### `system.shards`
+
+クラスタ内の各シャード（Meta、Shard 0、および各 Data Shard）の配置ごとに 1 行を返す（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。
+
+<!-- defgen begin: defs/systemviews.txtpb#shards -->
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `shard_id` | `STRING` | The ID of the shard (`'meta'`, `'shard_0'`, `'shard_1'`, and so on) |
+| `epoch` | `UINT64` | The `epoch` of the current `ShardMap` |
+| `bucket_start` | `Nullable(UINT64)` | The start of the range of the virtual buckets that the shard serves, included. `NULL` for Meta, Shard 0, and a shard dedicated to a pinned tenant |
+| `bucket_end` | `Nullable(UINT64)` | The end of the range of the virtual buckets that the shard serves, not included. `NULL` for the same shards as `bucket_start` |
+| `pinned_tenant` | `Nullable(STRING)` | The tenant ID that the shard is dedicated to. `NULL` for any other shard |
+| `leader_node_id` | `Nullable(STRING)` | The node ID of the current leader. `NULL` when the shard has no leader |
+| `replicas` | `Array(STRING)` | The node IDs of the nodes that have a replica |
+| `learners` | `Array(STRING)` | The node IDs of the read-only learners |
+| `splitting` | `BOOL` | Whether a split of the shard is in progress |
+<!-- defgen end: defs/systemviews.txtpb#shards -->
 
 ### `system.settings`
 
@@ -94,6 +112,9 @@
 | `tenant_column` | `Nullable(STRING)` | The name of the column that `TENANT BY` declares. `NULL` for a table that does not declare `TENANT BY` |
 | `row_count` | `UINT64` | The number of the rows (an estimate) |
 | `size_bytes` | `UINT64` | The total size of the table and its indexes, in bytes |
+| `table_kind` | `STRING` | `'STANDARD'` (a standard table) or `'APPEND_ONLY'` (an Append-Only table) |
+| `time_index_column` | `Nullable(STRING)` | The `TIME INDEX` column of an Append-Only table. `NULL` for a standard table |
+| `ttl_interval` | `Nullable(INTERVAL)` | The period of the `TTL` of an Append-Only table. `NULL` when it has no `TTL`, and for a standard table |
 <!-- defgen end: defs/systemviews.txtpb#tables -->
 
 ### `system.table_tenants`
@@ -160,6 +181,25 @@
 <!-- defgen end: defs/systemviews.txtpb#constraints -->
 
 * `key_encoding_version` の版は、[キーの符号化の版](architecture.ja.md#キーの符号化の版)にある。
+
+### `system.columnar_parts`
+
+Columnar Store が保持する有効な `.cpart` ファイルごとに 1 行を返す（[列指向ストレージ](columnar-storage.ja.md)）。
+
+<!-- defgen begin: defs/systemviews.txtpb#columnar_parts -->
+| 列 | 型 | 内容 |
+| --- | --- | --- |
+| `shard_id` | `STRING` | The ID of the shard |
+| `schema_name` | `STRING` | The namespace |
+| `table_name` | `STRING` | The name of the Append-Only table |
+| `partition_date` | `DATE` | The day of the time partition, in UTC |
+| `part_name` | `STRING` | The name of the `.cpart` file (its SHA-256) |
+| `row_count` | `UINT64` | The number of the rows in the part |
+| `size_bytes` | `UINT64` | The size of the file of the part, in bytes |
+| `min_time` | `TIMESTAMP` | The smallest `TIME INDEX` value in the part |
+| `max_time` | `TIMESTAMP` | The largest `TIME INDEX` value in the part |
+| `has_deleted_data` | `BOOL` | Whether the part holds data that `PURGE TENANT` or `DROP COLUMN` left for a rewrite |
+<!-- defgen end: defs/systemviews.txtpb#columnar_parts -->
 
 ## Stream・Consumer
 
@@ -494,48 +534,3 @@ DB が発行したトークンごとに 1 行を返す（[DB が発行するト�
 * 組み込みのロールが持つ権限は、このビューに現れない。内容は[組み込みのロール](security.ja.md#組み込みのロール)にある。
 * ロールに含めた別のロール（`GRANT <ロール> TO <ロール>`）は、このビューに現れない。[`system.roles`](#systemroles) に現れる。
 * ロールが実際に使える権限は、そのロールの行と、`system.roles` の `inherited_roles` にあるロールの行を、合わせたものである。
-
-## マルチシャード・列指向向けの追加ビュー
-
-Tenant-Sharded Multi-Raft と Append-Only テーブルの実装 Milestone で、`defs/systemviews.txtpb` に次のビューおよび列を追加する。
-
-### `system.tables` への追加列
-
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `table_kind` | `STRING` | `'STANDARD'`（通常テーブル）または `'APPEND_ONLY'`（Append-Only テーブル） |
-| `time_index_column` | `Nullable(STRING)` | Append-Only テーブルの `TIME INDEX` 列。通常テーブルでは `NULL` |
-| `ttl_interval` | `Nullable(INTERVAL)` | Append-Only テーブルに設定された `TTL` の期間。無期限または通常テーブルでは `NULL` |
-
-### `system.shards`
-
-クラスタ内の各シャード（Meta、Shard 0、および各 Data Shard）の配置ごとに 1 行を返す（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）。
-
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `shard_id` | `STRING` | シャードの識別子（`'meta'`、`'shard_0'`、`'shard_1'` など） |
-| `epoch` | `UINT64` | 現在の `ShardMap` の `epoch` |
-| `bucket_start` | `Nullable(UINT64)` | 担当する仮想バケット区間の開始（含む）。Meta・Shard 0・専用ピン留めシャードでは `NULL` |
-| `bucket_end` | `Nullable(UINT64)` | 担当する仮想バケット区間の終了（含まない）。同上 |
-| `pinned_tenant` | `Nullable(STRING)` | 専用ピン留めされたテナント ID。それ以外は `NULL` |
-| `leader_node_id` | `Nullable(STRING)` | 現在のリーダーのノード ID。リーダー不在時は `NULL` |
-| `replicas` | `Array(STRING)` | レプリカを持つノード ID の一覧 |
-| `learners` | `Array(STRING)` | Read-only Learner のノード ID の一覧 |
-| `splitting` | `BOOL` | シャード分割が進行中かどうか |
-
-### `system.columnar_parts`
-
-Columnar Store が保持する有効な `.cpart` ファイルごとに 1 行を返す（[列指向ストレージ](columnar-storage.ja.md)）。
-
-| 列 | 型 | 内容 |
-| --- | --- | --- |
-| `shard_id` | `STRING` | シャードの識別子 |
-| `schema_name` | `STRING` | 名前空間 |
-| `table_name` | `STRING` | Append-Only テーブルの名前 |
-| `partition_date` | `DATE` | UTC の時間パーティション日 |
-| `part_name` | `STRING` | `.cpart` ファイル名（SHA-256） |
-| `row_count` | `UINT64` | パートに含まれる行数 |
-| `size_bytes` | `UINT64` | パートのファイルサイズ（バイト） |
-| `min_time` | `TIMESTAMP` | パート内の最小 `TIME INDEX` 値 |
-| `max_time` | `TIMESTAMP` | パート内の最大 `TIME INDEX` 値 |
-| `has_deleted_data` | `BOOL` | `PURGE TENANT` や `DROP COLUMN` により書き直し待ちのデータを含むかどうか |
