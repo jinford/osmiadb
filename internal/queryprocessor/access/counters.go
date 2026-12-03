@@ -45,9 +45,17 @@ func Counter(t Table, col catalog.Column, row []types.Value) (commitrequest.Mark
 	if err != nil {
 		return commitrequest.Mark{}, fmt.Errorf("encode the key of the counter of the column %q of the table %d: %w", col.Name, t.Def.ID, err)
 	}
-	field := (&internalv1.AutoIncrementCounter{}).ProtoReflect().Descriptor().Fields().ByName("highest_number")
-	return commitrequest.Mark{Key: key, Prefix: protowire.AppendTag(nil, field.Number(), protowire.VarintType), Value: commitrequest.Counter}, nil
+	return commitrequest.Mark{Key: key, Prefix: counterPrefix, Value: commitrequest.Counter}, nil
 }
+
+// counterPrefix is the bytes of the value of a counter before the number,
+// which follows them as an unsigned varint: the tag of the field of the
+// number in the message AutoIncrementCounter. The Adjudicator writes the
+// number when it knows it, without this package.
+var counterPrefix = func() []byte {
+	field := (&internalv1.AutoIncrementCounter{}).ProtoReflect().Descriptor().Fields().ByName("highest_number")
+	return protowire.AppendTag(nil, field.Number(), protowire.VarintType)
+}()
 
 // CounterLimit returns the highest number of the counter of the
 // AUTO_INCREMENT column col: the largest value of its type, INT64 or UINT64.
