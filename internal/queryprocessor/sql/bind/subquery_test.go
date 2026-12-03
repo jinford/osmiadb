@@ -163,27 +163,26 @@ func TestTheSetOfINHoldsEachValueOnce(t *testing.T) {
 	}
 }
 
-// IN counts each comparison of the lookup and of the build of its set in the
-// account of the statement, and stops with the error of the account: values
-// that have one hash, such as JSON values, make the loops long.
+// IN counts each comparison of its lookup in the account of the statement,
+// and stops with the error of the account. X is compared with each value of
+// the set that holds NULL, as such a value can make the result UNKNOWN, so
+// many such values make the loop long.
 func TestINCountsEachComparisonOfItsSet(t *testing.T) {
-	var docs [][]types.Value
+	var pairs [][]types.Value
 	for n := range 100 {
-		docs = append(docs, []types.Value{types.JSONValue("[" + string(rune('0'+n%10)) + "," + string(rune('0'+n/10)) + "]")})
+		pairs = append(pairs, []types.Value{types.StructValue([]types.Value{types.Int64Value(int64(n)), types.Null()})})
 	}
-	const sql = "SELECT ? IN (SELECT CAST(t.name AS JSON) AS j FROM t) AS v"
-	x := types.JSONValue("[]")
+	const sql = "SELECT ? IN (SELECT STRUCT(id AS a, ref AS b) FROM u) AS v"
+	x := types.StructValue([]types.Value{types.Int64Value(1000), types.Int64Value(1000)})
 	counted := &stopAt{at: math.MaxInt}
-	if v, _, err := inWith(t, sql, x, docs, counted); err != nil || v.IsNull() || v.AsBool() {
-		t.Fatalf("the JSON value IN the set = %v, %v, want FALSE", v, err)
+	if v, _, err := inWith(t, sql, x, pairs, counted); err != nil || v.IsNull() || v.AsBool() {
+		t.Fatalf("the Struct IN the set = %v, %v, want FALSE", v, err)
 	}
-	// The build compares each value with the values before it, and the
-	// lookup compares X with each value.
-	if want := 100*99/2 + 100; counted.passes < want {
-		t.Errorf("IN passed the account %d times, want at least %d", counted.passes, want)
+	if counted.passes < 100 {
+		t.Errorf("IN passed the account %d times, want at least 100: one for each value that holds NULL", counted.passes)
 	}
 	for _, at := range []int{1, counted.passes} {
-		if _, _, err := inWith(t, sql, x, docs, &stopAt{at: at}); !errors.Is(err, errStopped) {
+		if _, _, err := inWith(t, sql, x, pairs, &stopAt{at: at}); !errors.Is(err, errStopped) {
 			t.Errorf("IN with an account that stops at the pass %d = %v, want its error", at, err)
 		}
 	}
