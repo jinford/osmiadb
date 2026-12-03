@@ -36,7 +36,7 @@ Table（通常テーブル・Append-Only テーブル）と Stream は、デー�
 | **役割** | 業務の現在状態（正規化スキーマ） | 過去に起きた確定事実・履歴・Wide Events の長期保存と集計 | 状態遷移に伴う非同期ジョブ・外部連携・通知 |
 | **定義** | `CREATE TABLE`（`PRIMARY KEY` 必須） | `CREATE APPEND ONLY TABLE`（`TIME INDEX` 必須） | `CREATE STREAM` / `CREATE CONSUMER` |
 | **書き込み** | `INSERT` / `UPDATE` / `DELETE` | `INSERT` のみ（`UPDATE` / `DELETE` 不可） | `EMIT INTO <stream>`（存在しない Stream は `OBJECT_NOT_FOUND`）、`CANCEL` |
-| **読み出し** | `SELECT`（`WHERE` 句 / 索引） | `SELECT`（時間範囲・列指向 `GROUP BY` 集計） | 配信は Consumer。調査や `JOIN` には `SELECT ... FROM <stream>` |
+| **読み出し** | `SELECT`（`WHERE` 句 / 索引） | `SELECT`（時間範囲・列指向 `GROUP BY` 集計） | 配信は Consumer。調査や、テーブルとの読み合わせには `SELECT ... FROM <stream>` |
 | **スキーマ方針** | 厳格な型付き列・制約 | 厳格な型付き列・`CHECK` 制約（列指向圧縮） | ペイロードは不透明なバイト列（スキーマ検証はアプリ責務） |
 | **寿命・回収** | 業務が続く限り | 中長期（`TTL` で時間パーティション単位の自動削除） | 処理完了または短い期間で回収 |
 | **テナント隔離** | `TENANT BY <列>` で宣言する | `TENANT BY <列>` で宣言する | 各イベントが属性としてテナント ID を持つ |
