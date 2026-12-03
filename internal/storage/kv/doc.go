@@ -60,7 +60,7 @@
 // OnBroken once, with no lock held, and ends. OnBroken may call the store,
 // also Close. Each call after the break returns the first error, and a Write
 // or a Flush that waits returns it. No write reaches the disk after the
-// failure, and no goroutine of the store remains.
+// break, and no goroutine of the store remains.
 //
 // A Write of a batch with a key, or a bound of a range, of more than 4 KiB,
 // the largest key of the Table / State layer, is not a failure of the store.

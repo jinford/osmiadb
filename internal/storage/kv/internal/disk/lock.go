@@ -17,10 +17,11 @@ type Lock struct {
 // failure has the mark diskerr.ErrWriteFailed and breaks the FS, and a broken
 // FS refuses it with the first error.
 func (d *FS) Lock(name string) (*Lock, error) {
-	if err := d.Err(); err != nil {
+	if err := d.begin(); err != nil {
 		return nil, err
 	}
 	c, err := d.fs.Lock(name)
+	d.end()
 	if err != nil {
 		return nil, d.writeFailed("lock the file "+name, err)
 	}

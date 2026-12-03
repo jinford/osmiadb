@@ -37,6 +37,9 @@ func OpenWith(fsys vfs.FS, dir string, o Options, f *base.Fixed, stepped bool) (
 // Fixed returns the fixed values of the Store.
 func (s *EngineStore) Fixed() base.Fixed { return s.fixed }
 
+// Broken reports whether the storage engine of the Store broke.
+func (s *EngineStore) Broken() bool { return s.isBroken() }
+
 // OwnerEnded reports whether the owner goroutine of the Store returned.
 func (s *EngineStore) OwnerEnded() bool {
 	select {

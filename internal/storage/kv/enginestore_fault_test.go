@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -27,24 +28,29 @@ import (
 )
 
 // nth is a vfs.Injector that fails the n-th operation of one class, from 1,
-// while it is on. After the failure, it counts each operation that would
-// change the disk: a write or a sync.
+// while it is on. After the store broke, it records each operation that
+// would change the disk: a write or a sync. The store breaks after the
+// failure, when the goroutine that got the error tells it. A write of
+// another goroutine can reach the disk between the two, and is not after
+// the break.
 type nth struct {
 	mu    sync.Mutex
 	on    bool
 	class vfs.Class
 	n     int
 	seen  int
-	// failed is true after the failure, and later the number of the writes
-	// and syncs that reached the Fault after it.
+	// failed is true after the failure.
 	failed bool
+	// broken, when it is not nil, reports whether the store broke, and
+	// later are the writes and syncs that reached the Fault after the break.
+	broken func() bool
 	later  []string
 }
 
 func (f *nth) inject(class vfs.Class, p string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.failed && class != vfs.ClassRead {
+	if class != vfs.ClassRead && f.broken != nil && f.broken() {
 		f.later = append(f.later, string(class)+" "+p)
 	}
 	if !f.on || class != f.class {
@@ -64,8 +70,15 @@ func (f *nth) set(on bool) {
 	f.on = on
 }
 
+// watch sets the function that reports whether the store broke.
+func (f *nth) watch(broken func() bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken = broken
+}
+
 // state returns the number of the operations of the class that it saw,
-// whether one failed, and the writes and syncs after the failure.
+// whether one failed, and the writes and syncs after the break.
 func (f *nth) state() (seen int, failed bool, later []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -169,7 +182,7 @@ type faultRun struct {
 // runFault runs the work on a store whose n-th operation of the class fails,
 // in a bubble, and checks the store after the failure: OnBroken ran once,
 // with no lock held, since it closes the store; every call returns the first
-// error, Close too; no write or sync reached the disk after the failure; and
+// error, Close too; no write or sync reached the disk after the break; and
 // the owner goroutine ended. It returns the error of a failed check.
 func runFault(t *testing.T, class vfs.Class, n int) (run faultRun, failure error) {
 	t.Helper()
@@ -197,6 +210,7 @@ func checkFault(class vfs.Class, n int, run *faultRun) error {
 		}
 		return nil
 	}
+	inj.watch(s.Broken)
 	workErr := faultWork(s)
 	synctest.Wait()
 	seen, failed, later := inj.state()
@@ -232,7 +246,7 @@ func checkFault(class vfs.Class, n int, run *faultRun) error {
 		return fmt.Errorf("a Write after the Close returned %w, want %w", err, kv.ErrClosed)
 	}
 	if len(later) > 0 {
-		return fmt.Errorf("after the failure, %d writes and syncs reached the disk: %s", len(later), strings.Join(later, ", "))
+		return fmt.Errorf("after the break, %d writes and syncs reached the disk: %s", len(later), strings.Join(later, ", "))
 	}
 	if !s.OwnerEnded() {
 		return errors.New("the owner goroutine did not end after the break")
@@ -243,8 +257,8 @@ func checkFault(class vfs.Class, n int, run *faultRun) error {
 // TestAFailureAtEachPlaceBreaksTheStore fails the n-th write, sync, and read
 // of the disk, for each n that the work reaches. The store breaks: OnBroken
 // runs once, from the owner goroutine with no lock held, and may close the
-// store; the calls return the first error; no later write or sync reaches the
-// disk (SE-10); and no goroutine of the store remains.
+// store; the calls return the first error; no write or sync reaches the disk
+// after the break (SE-10); and no goroutine of the store remains.
 func TestAFailureAtEachPlaceBreaksTheStore(t *testing.T) {
 	for _, class := range []vfs.Class{vfs.ClassWrite, vfs.ClassSync, vfs.ClassRead} {
 		t.Run(string(class), func(t *testing.T) {
@@ -264,6 +278,110 @@ func TestAFailureAtEachPlaceBreaksTheStore(t *testing.T) {
 				t.Fatalf("the work broke the store at %d places of the class %s, want 10 or more", broke, class)
 			}
 			t.Logf("the work broke the store at %d places of the class %s", broke, class)
+		})
+	}
+}
+
+// lateFS is a vfs.FS over a Fault. Once armed, the next rename that switches
+// the manifest waits for a second of the time of the bubble before it reaches
+// the Fault, and closes switching when its wait starts. A read that the Fault
+// fails returns its error after readLate.
+type lateFS struct {
+	vfs.FS
+	readLate  time.Duration
+	armed     atomic.Bool
+	switching chan struct{}
+	// switched is true after the late rename reached the Fault.
+	switched atomic.Bool
+}
+
+func (l *lateFS) Rename(oldname, newname string) error {
+	if !strings.HasSuffix(newname, ".manifest") || !l.armed.CompareAndSwap(true, false) {
+		return l.FS.Rename(oldname, newname)
+	}
+	close(l.switching)
+	waitVirtual(time.Second)
+	err := l.FS.Rename(oldname, newname)
+	l.switched.Store(true)
+	return err
+}
+
+func (l *lateFS) Open(name string) (vfs.File, error) {
+	f, err := l.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &lateFile{File: f, late: l.readLate}, nil
+}
+
+// lateFile is a file of a lateFS.
+type lateFile struct {
+	vfs.File
+	late time.Duration
+}
+
+func (f *lateFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := f.File.ReadAt(p, off)
+	if errors.Is(err, syscall.EIO) {
+		waitVirtual(f.late)
+	}
+	return n, err
+}
+
+// TestASwitchThatRunsWhenAReadFailsComesBeforeTheBreak fails a read of a Get
+// while the owner goroutine switches the manifest at the end of a flush. The
+// goroutine of the Get breaks the store at once, or after the switch reached
+// the disk. In both orders, the switch comes before the break: no write or
+// sync reaches the disk after the break (SE-10), and OnBroken runs once.
+func TestASwitchThatRunsWhenAReadFailsComesBeforeTheBreak(t *testing.T) {
+	for _, late := range []time.Duration{0, 2 * time.Second} {
+		t.Run(fmt.Sprintf("the read returns its error after %s", late), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				inj := &nth{class: vfs.ClassRead, n: 1}
+				fsys := &lateFS{FS: vfs.NewFault(vfs.NewMem(), inj.inject), readLate: late, switching: make(chan struct{})}
+				calls := &brokenCalls{}
+				f := ownerFixed()
+				// With no cache of blocks, each Get reads its block from the
+				// disk.
+				f.BlockCacheSize = 0
+				first := openOwned(t, fsys, f, nil)
+				writeKeys(t, first, 0, 50)
+				if err := first.Close(); err != nil {
+					t.Fatal(err)
+				}
+				s := openOwnedBroken(t, fsys, f, calls.on)
+				inj.watch(s.Broken)
+				// The first Get opens the data file, so that the Get with the
+				// failed read reads only a block, and waits with no lock held.
+				if _, _, err := s.Get([]byte("key 00003")); err != nil {
+					t.Fatal(err)
+				}
+				writeKeys(t, s, 50, 50)
+				fsys.armed.Store(true)
+				if err := s.Freeze(); err != nil {
+					t.Fatal(err)
+				}
+				<-fsys.switching
+				inj.set(true)
+				_, _, err := s.Get([]byte("key 00003"))
+				if !errors.Is(err, diskerr.ErrDataCorrupted) {
+					t.Fatalf("the Get with a failed read returned %v, want corrupted data", err)
+				}
+				waitVirtual(time.Minute)
+				synctest.Wait()
+				if !fsys.switched.Load() {
+					t.Fatal("the switch of the manifest did not reach the disk")
+				}
+				if _, _, later := inj.state(); len(later) > 0 {
+					t.Fatalf("after the break, %d writes and syncs reached the disk: %s", len(later), strings.Join(later, ", "))
+				}
+				if errs := calls.all(); len(errs) != 1 || !errors.Is(errs[0], err) {
+					t.Fatalf("OnBroken got %v, want the error of the read once", errs)
+				}
+				if !s.OwnerEnded() {
+					t.Fatal("the owner goroutine did not end after the break")
+				}
+			})
 		})
 	}
 }
