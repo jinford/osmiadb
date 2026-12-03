@@ -269,6 +269,9 @@ type txRun struct {
 	// CommitTx or RollbackTx, and "" when it sent neither.
 	finish string
 	cut    bool
+	// replayed says that the server answered BeginTx with the committed
+	// answer of the idempotency key, in place of begun.
+	replayed bool
 	// err is the error that ended the transaction: of the server, of the
 	// connection, or errClientCut.
 	err error
@@ -295,10 +298,20 @@ func (c *serverClient) transact(ctx context.Context, p txOp, sent func(Step) err
 		}
 	}()
 	t := txStream{stream: stream}
-	res, end, err := t.call(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Begin{Begin: &osmiav1.BeginTx{Tenant: p.tenant}}})
+	begin := &osmiav1.BeginTx{Tenant: p.tenant, IdempotencyKey: p.key, IdempotencyTtl: protoTTL(p.ttlSeconds)}
+	res, end, err := t.call(&osmiav1.TransactionRequest{Action: &osmiav1.TransactionRequest_Begin{Begin: begin}})
 	switch {
 	case err != nil:
 		run.err = err
+		return run, nil
+	case !end && p.key != "" && res.GetCommitted().GetReplayed():
+		// The key has a valid record: the stream ends after committed.
+		run.replayed = true
+		res, end, err = t.answer()
+		if err == nil && !end {
+			return run, outOfOrder("BeginTx", "the end of the stream after committed", res)
+		}
+		clean = err == nil
 		return run, nil
 	case end || res.GetBegun() == nil:
 		return run, outOfOrder("BeginTx", "begun", res)
@@ -450,7 +463,7 @@ func (c *serverClient) sendTransaction(ctx context.Context, op, w int, p txOp, r
 	if err != nil {
 		return Event{}, err
 	}
-	end := Event{Type: string(o), Response: &Response{Results: run.results}, Code: code, Reason: reason, Finish: run.finish, Cut: run.cut}
+	end := Event{Type: string(o), Response: &Response{Results: run.results, Replayed: run.replayed}, Code: code, Reason: reason, Finish: run.finish, Cut: run.cut}
 	if run.err != nil {
 		end.Error = run.err.Error()
 	}
@@ -460,14 +473,15 @@ func (c *serverClient) sendTransaction(ctx context.Context, op, w int, p txOp, r
 // transactionOutcome returns the outcome of a Transaction that ended as run
 // says, and the code and the reason of its error. A Transaction whose client
 // did not send CommitTx did not commit: its outcome is Fail whatever the
-// error. It returns an error that wraps errUnexpected for an error that the
-// load does not cause.
+// error, unless the server replayed the first answer of its key. It returns
+// an error that wraps errUnexpected for an error that the load does not
+// cause.
 func transactionOutcome(run txRun) (o Outcome, code, reason string, _ error) {
 	o, code, reason, err := outcomeOf(run.err)
 	if err != nil {
 		return "", "", "", err
 	}
-	if run.finish != FinishCommit {
+	if run.finish != FinishCommit && !run.replayed {
 		o = Fail
 	}
 	return o, code, reason, nil

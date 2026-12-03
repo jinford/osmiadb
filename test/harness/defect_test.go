@@ -220,3 +220,15 @@ func TestRunFaultsReportsAStatementThatIgnoresItsTenant(t *testing.T) {
 func TestRunFaultsReportsAPurgeThatKeepsRowsOfLaterTables(t *testing.T) {
 	runDefect(t, "purge_keeps_later_tables", "TN-2", harness.Size{ClockJumps: 30})
 }
+
+// TestRunFaultsReportsARecordOfAKeyThatTheLeaderIgnores runs clock jumps with
+// a defect of the idempotency keys: the leader takes each record of a key
+// for an expired one, so a request whose key has a valid record runs again.
+// Clients of the load send some requests with a key once more after their
+// answers, and send some at once from two workers. When a first send
+// committed, a later one runs again, and fails on its marker or its rows.
+// The history check reports TX-6. About nine runs on a server in ten meet
+// the defect.
+func TestRunFaultsReportsARecordOfAKeyThatTheLeaderIgnores(t *testing.T) {
+	runDefect(t, "idempotency_record_ignored", "TX-6", harness.Size{ClockJumps: 20})
+}

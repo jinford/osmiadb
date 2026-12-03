@@ -20,7 +20,7 @@ import (
 
 // opDropC is the operation of dropRequests that drops the table t1, which
 // opCreateC created.
-const opDropC = opCutI + 1
+const opDropC = scriptLen
 
 // The markers of the batches of dropRequests that drop a table.
 const (
@@ -313,8 +313,11 @@ func TestTheKeptCommitsHoldTheRangeDeletesOfADrop(t *testing.T) {
 			}
 		}
 	}
-	// Each of the two drops deletes the four ranges of its table.
-	if ranges != 8 {
-		t.Errorf("the kept commits hold %d range deletes, want 8", ranges)
+	// Each of the two drops deletes the four ranges of its table, and the
+	// PURGE TENANT of the script deletes the range of the records of the
+	// idempotency keys of its tenant, which has no table with a tenant
+	// column.
+	if ranges != 9 {
+		t.Errorf("the kept commits hold %d range deletes, want 9", ranges)
 	}
 }

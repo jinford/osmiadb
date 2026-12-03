@@ -132,6 +132,11 @@ names {
   description: "`PURGE TENANT` removes the rows of the tenant only from the first table with a tenant column, and keeps its rows in the other tables"
 }
 names {
+  name: "idempotency_record_ignored"
+  port: PORT_DEFECT
+  description: "The leader reads no record of an idempotency key, so a request whose key has a valid record runs again, and does not get the first response"
+}
+names {
   name: "flush_drops_an_item"
   port: PORT_DEFECT
   description: "The flush of a memtable of the storage engine leaves out the first item that it would write, and still writes the applied record of the memtable"

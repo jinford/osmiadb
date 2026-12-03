@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"slices"
+	"time"
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -37,6 +38,11 @@ type Request struct {
 	// Tenant is the tenant ID of the transaction or of the Query, or ""
 	// for none.
 	Tenant string `json:"tenant,omitempty"`
+	// Key is the idempotency key of a batch or of a Transaction, or "" for
+	// none, and TTLSeconds its idempotency_ttl in seconds, or 0 when the
+	// request leaves it out.
+	Key        string `json:"key,omitempty"`
+	TTLSeconds int64  `json:"ttl_seconds,omitzero"`
 	// Steps are the statements of a batch, the one statement of a Query, or
 	// the statements that a Transaction sent. A Transaction decides each
 	// statement after the results of the statements before it, so the start
@@ -146,6 +152,22 @@ type Response struct {
 	// the statements, the one result of a Query, or the result of each
 	// statement of a Transaction that the server answered.
 	Results []StepResult `json:"results"`
+	// Replayed says that the server returned the first response of the
+	// idempotency key of the request, and ran nothing. A replayed
+	// Transaction has no results.
+	Replayed bool `json:"replayed,omitempty"`
+}
+
+// defaultTTL is the TTL of the record of an idempotency key whose request
+// leaves out idempotency_ttl.
+const defaultTTL = time.Hour
+
+// ttl returns the TTL of the record of the idempotency key of r.
+func (r *Request) ttl() time.Duration {
+	if r.TTLSeconds == 0 {
+		return defaultTTL
+	}
+	return time.Duration(r.TTLSeconds) * time.Second
 }
 
 // StepResult is the result of one statement.

@@ -112,6 +112,24 @@ const (
 	// SceneCutAfterCommit is a Transaction whose client cut its connection
 	// after it sent CommitTx, so that its outcome is unknown.
 	SceneCutAfterCommit = "cut_after_commit"
+	// SceneResendUnknown is a send of an idempotency key after another send
+	// of the key ended with an unknown outcome.
+	SceneResendUnknown = "resend_after_unknown_outcome"
+	// SceneSameKeyAtOnce is a send of an idempotency key that starts while a
+	// send of the key by another worker runs.
+	SceneSameKeyAtOnce = "same_key_at_once"
+	// SceneResendAfterTTL is a send of an idempotency key that started after
+	// a commit whose leader time is past the expiry of the record of the
+	// key.
+	SceneResendAfterTTL = "resend_after_ttl"
+	// SceneBeginWaitsForKey is a Transaction with an idempotency key that
+	// begins while another Transaction with the key runs, so that its begin
+	// waits for that one.
+	SceneBeginWaitsForKey = "begin_waits_for_key"
+	// SceneSameKeyOtherTenant is an idempotency key that requests of two or
+	// more tenants, or of a tenant and of no tenant, sent, and that the
+	// server answered.
+	SceneSameKeyOtherTenant = "same_key_other_tenant"
 )
 
 // The scenes of the storage engine of the Table / State layer. The harness
@@ -169,7 +187,8 @@ var TxSceneNames = []string{
 	SceneKillInCommit, SceneSharedSync, SceneRetried, SceneSerialized, SceneTxConflict,
 	SceneBatchUnknown, SceneKillInCheckpoint, SceneDDLAndDML, SceneCreatesOfOneName,
 	SceneTenantsOverlap, SceneTenantAndPlainTables, ScenePurgeAndWrites, SceneKillAfterPurge,
-	SceneInteractiveConflict, SceneCutAfterCommit,
+	SceneInteractiveConflict, SceneCutAfterCommit, SceneResendUnknown, SceneSameKeyAtOnce,
+	SceneResendAfterTTL, SceneBeginWaitsForKey, SceneSameKeyOtherTenant,
 }
 
 // SceneNames are the names of the scenes that CountScenes counts.
