@@ -1,11 +1,13 @@
 // Package halt stops the process in the cases where the server stops itself:
 // a write that could not be made durable, a write or a sync on the disk that
 // did not return in time, committed data that could not be read correctly,
-// and a defect in the DB. Before it stops the process, it
-// writes one error line with the event of the case. Then it ends the process
-// with the exit code 1. When the line is not written within LineLimit, or
-// its write fails, it ends the process with the exit code 4 instead. It does
-// not try the failed operation again, and it does not restart the process.
+// and a defect in the DB. Before it stops the process, it writes one error
+// line with the event of the case, as the last line of the logger: the logger
+// drops each line that another goroutine writes after it, until the process
+// ends. Then it ends the process with the exit code 1. When the line is not
+// written within LineLimit, or its write fails, it ends the process with the
+// exit code 4 instead. It does not try the failed operation again, and it
+// does not restart the process.
 //
 // The server and the child processes of the verification harness stop
 // through a Halter. Each part that meets a failure gets Stop as a function:
@@ -67,11 +69,14 @@ func New(logger *logging.Logger, exit func(code int)) *Halter {
 	return &Halter{logger: logger, exit: exit}
 }
 
-// Stop writes the line of the case of err, and calls exit with the exit code
-// 1. When the line is not written within LineLimit, or its write fails, Stop
-// calls exit with the exit code 4. Only the first call writes a line. A call while the first one runs
-// waits for it, and a later call writes nothing. With os.Exit, Stop does not
-// return. When exit returns, Stop returns the *Error of the first call.
+// Stop writes the line of the case of err as the last line of the logger,
+// and calls exit with the exit code 1. When the line is not written within
+// LineLimit, or its write fails, Stop calls exit with the exit code 4. The
+// logger writes no line after the first call began, also when it did not
+// write the line of the case. Only the first call writes a line. A call
+// while the first one runs waits for it, and a later call writes nothing.
+// With os.Exit, Stop does not return. When exit returns, Stop returns the
+// *Error of the first call.
 func (h *Halter) Stop(ctx context.Context, err error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -93,7 +98,7 @@ func (h *Halter) Stop(ctx context.Context, err error) error {
 // ends.
 func (h *Halter) writeLine(ctx context.Context, r events.Record) bool {
 	written := make(chan bool, 1)
-	go func() { written <- h.logger.TryLog(ctx, r) }()
+	go func() { written <- h.logger.LogLast(ctx, r) }()
 	limit, cancel := context.WithTimeout(context.Background(), lineLimit())
 	defer cancel()
 	select {

@@ -6,17 +6,21 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 
 	"github.com/osmiadb/osmia/internal/environment/clock"
+	"github.com/osmiadb/osmia/internal/environment/diskerr"
 	"github.com/osmiadb/osmia/internal/logging"
 	"github.com/osmiadb/osmia/internal/metrics"
 	"github.com/osmiadb/osmia/internal/process/config"
+	"github.com/osmiadb/osmia/internal/process/halt"
 )
 
 // pipeListener is a listener whose connections are pipes in memory. A
@@ -231,4 +235,60 @@ func pipeStatus(ln *pipeListener, p string) probeAnswer {
 	a.status = res.StatusCode
 	a.err = errors.Join(res.Body.Close(), conn.Close())
 	return a
+}
+
+// TestNoLineFollowsAStopInTheStart checks the order of the lines when a read
+// of the start finds corrupted data before the server writes the line of
+// server_started. The stop writes the line of data_corrupted. Its exit
+// function returns, so the start goes on, as it does until the exit ends the
+// process. The server then begins to serve and stops, and the line of
+// data_corrupted stays the last line of the log.
+func TestNoLineFollowsAStopInTheStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		logger := logging.New(&log, slog.LevelDebug)
+		var codes []int
+		h := halt.New(logger, func(code int) { codes = append(codes, code) })
+		d := Deps{Config: config.Config{Listen: "pipe"}, Logger: logger, Clock: clock.Real{}, Halt: h}
+		reg, err := metrics.NewRegistry(d.Logger.WriteFailures, d.MemoryLimit)
+		if err != nil {
+			t.Fatalf("make the registry of the metrics: %v", err)
+		}
+		ln := newPipeListener()
+		st := newState(d)
+		hs := newHTTPServer(d, reg, st, newDatabaseService(d))
+		served := make(chan error, 1)
+		go func() { served <- hs.Serve(ln) }()
+
+		read := fmt.Errorf("read the block at the offset 9578 of the data file 1.data: %w", errors.Join(diskerr.ErrDataCorrupted, errors.New("checksum")))
+		err = h.Stop(t.Context(), read)
+		if e, ok := errors.AsType[*halt.Error](err); !ok || e.Event != "data_corrupted" {
+			t.Fatalf("the stop for the read returned %v, want the *halt.Error of data_corrupted", err)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stopped := make(chan error, 1)
+		go func() { stopped <- serve(ctx, d, st, hs, ln, served, nil, func() []context.Context { return nil }) }()
+		<-st.started
+		cancel()
+		if err := <-stopped; err != nil {
+			t.Errorf("serve returned %v after the end of its context, want nil", err)
+		}
+
+		var events []any
+		for line := range strings.Lines(log.String()) {
+			var fields map[string]any
+			if err := json.Unmarshal([]byte(line), &fields); err != nil {
+				t.Fatalf("the log line %q is not a JSON object: %v", line, err)
+			}
+			events = append(events, fields["event"])
+		}
+		if len(events) != 1 || events[0] != "data_corrupted" {
+			t.Errorf("the log has the lines of %v, want only the line of data_corrupted:\n%s", events, log.String())
+		}
+		if len(codes) != 1 || codes[0] != 1 {
+			t.Errorf("the exit codes are %v, want [1]", codes)
+		}
+	})
 }
