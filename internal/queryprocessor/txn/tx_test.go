@@ -449,9 +449,9 @@ func TestARecordOverTheWriteLimitFails(t *testing.T) {
 // for each row of the tables before it. A range with another end is a read
 // of its own, also when the bytes of its two ends together are the same,
 // and when it has no upper end: the record keeps an empty upper end as
-// none. The read of the same range by another
-// statement, and each read of one key, are reads of their own. A read that
-// the record has adds nothing to the memory of the transaction.
+// none. The read of the same range by another statement, and each read of
+// one key, are reads of their own. A read that the record has adds nothing
+// to the memory of the transaction.
 func TestAStatementRecordsARangeThatItReadsAgainOnce(t *testing.T) {
 	tx := New(newSnapshot(1, "b", "1"), &counter{}, request(t))
 	scan := func(lower string, upper []byte) {
