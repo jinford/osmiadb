@@ -470,7 +470,7 @@ func TestAParentAndItsChildDoNotChangeTogether(t *testing.T) {
 						t.Fatalf("ExecuteTx of %v = %v, want its results", sqls, got)
 					}
 				}
-				run("INSERT INTO "+customers+" VALUES ("+row("1")+"), ("+row("2")+"), ("+row("3")+")")
+				run("INSERT INTO " + customers + " VALUES (" + row("1") + "), (" + row("2") + "), (" + row("3") + ")")
 
 				before := batchTxCounts(t, s)
 				got, _ := heldBatch(t, cl, control, in("DELETE FROM "+customers+" WHERE id = 1"), func() {
