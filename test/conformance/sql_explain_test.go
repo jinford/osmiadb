@@ -41,7 +41,9 @@ func readOf(table string, cols ...string) *osmiav1.Row {
 // WHERE and of the ON of the table, with an expression that reads no column
 // of the table or of a table after it. The right table of a LEFT JOIN takes
 // its ON alone. A statement that scans no table, as INSERT ... VALUES,
-// returns no row, and INSERT ... SELECT returns the reads of its query.
+// returns no row, and INSERT ... SELECT returns the reads of its query. The
+// queries of WITH and the parts of UNION give their reads too, and unnest
+// reads no table.
 // The range columns do not depend on the values of the parameters. EXPLAIN
 // is a query: Query sends it, and so do a batch and an interactive
 // transaction.
@@ -103,6 +105,15 @@ func TestExplainShowsEachReadOfAStatement(t *testing.T) {
 				{sql: "EXPLAIN INSERT INTO skus SELECT l.sku, o.id FROM lines AS l JOIN orders AS o ON o.id = l.order_id WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readOf("lines", "order_id", "n"), readOf("orders", "id"))},
 				{sql: "EXPLAIN TRUNCATE TABLE skus", want: rows()},
 				{sql: "EXPLAIN SELECT 1 AS one", want: rows()},
+				// The reads of WITH and of each part of UNION are in the
+				// order of the text, and unnest reads no table.
+				{
+					sql:  "EXPLAIN WITH w AS (SELECT id FROM orders WHERE id IN (1, 2)) SELECT l.n FROM lines AS l JOIN w ON l.order_id = w.id",
+					want: rows(readOf("orders", "id"), readOf("lines")),
+				},
+				{sql: "EXPLAIN SELECT id FROM orders WHERE id = 1 UNION SELECT order_id FROM lines WHERE order_id > 1", want: rows(readOf("orders", "id"), readOf("lines", "order_id"))},
+				{sql: "EXPLAIN SELECT x FROM unnest(ARRAY[1, 2]) AS x", want: rows()},
+				{sql: "EXPLAIN SELECT o.id FROM orders AS o JOIN unnest(ARRAY[1, 2]) AS x ON x = o.id", want: rows(readOf("orders"))},
 			} {
 				cl.checkBoth(t, q.sql, q.params, explainColumns, q.want, true)
 			}
