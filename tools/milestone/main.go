@@ -202,6 +202,7 @@ var slowTests = []slowTest{
 	{harnessPackage, "TestCompletionRun", "it is the completion run of the verification harness"},
 	{harnessPackage, "TestRunFaultsReportsAnIgnoredFailedFsync", "it runs 40 write failures, each with child processes, because less than a quarter of them meet the defect"},
 	{harnessPackage, "TestRunFaultsReportsASnapshotThatMissesTheLastCommit", "it runs 140 clock jumps, each on a server process, because about one run in four meets the defect"},
+	{harnessPackage, "TestRunFaultsReportsAStatementThatRecordsItsFirstTableOnly", "it runs 150 clock jumps, each on a server process, because about one run in eleven meets the defect"},
 	{conformancePackage, "TestOutputCheckOfEveryTest", "it waits for every other conformance test to end, and then checks their output"},
 	{conformancePackage, "TestRunnerMatrixNames", "its scenarios run in parallel subtests, which wait for a place among the other parallel conformance tests"},
 	{conformancePackage, "TestTheWritesOfATransactionHaveALimit", "it commits batches whose writes have 64 MiB, on each entry point and configuration"},
@@ -668,6 +669,38 @@ var steps = [][]step{
 			"TestExplainAgreesWithTheConflictsOfGeneratedStatements",
 			"TestInAndIsNullNarrowTheRangesOfAConflict",
 		)},
+		// The load of the verification harness sends transactions with
+		// JOIN, subqueries, WITH, UNION, aggregates, INSERT ... SELECT, and
+		// RETURNING. A model of the rules of the queries gives their rows.
+		// The short run checks each run against its serial run, and the
+		// replay of its committed entries. The checkers report a read or a
+		// write of a query that no state gives, and a LIMIT without ORDER BY
+		// with another number of rows than the serial run.
+		{name: "check the load of queries and the serial check on a server, and that the checkers of the queries report a violation", group: groupCheck, check: passed(harnessPackage,
+			"TestShortRun",
+			"TestTheQueryScriptReturnsTheRowsOfTheRules",
+			"TestTheChecksFindNoViolationInTheQueryScript",
+			"TestTheChecksTakeAnyRowsOfALimitWithoutOrderBy",
+			"TestCheckTransactionsReportsAJoinOfAQueryWithRowsOfNoState",
+			"TestCheckTransactionsReportsALeftJoinWithoutItsRowOfNoMatch",
+			"TestCheckTransactionsReportsQueriesOfABatchWithRowsOfNoState",
+			"TestCheckTransactionsReportsALimitWithoutOrderByWithARowOfNoState",
+			"TestCheckTransactionsReportsALimitWithOrderByWithAnotherRow",
+			"TestCheckTransactionsReportsALimitWithOrderByOutOfItsOrder",
+			"TestCheckTransactionsReportsAJoinOfACommittedBatchWithOtherRows",
+			"TestCheckTransactionsReportsOtherRowsOfReturning",
+			"TestCheckTransactionsReportsAnInsertSelectThatWritesOtherRows",
+			"TestCheckTransactionsReportsAnUpdateWhoseSubqueryFindsOtherRows",
+			"TestCheckSerialReportsALimitWithoutOrderByWithAnotherNumberOfRows",
+		)},
+		// The check of the verification harness itself: with a defect of
+		// the test-only build that records the reads of only the first table
+		// of a statement, the harness reports TX-3 under the load of the
+		// completion run.
+		{name: "check that the verification harness reports a statement that records the reads of its first table only", group: groupCheck, check: passed(harnessPackage, "TestRunFaultsReportsAStatementThatRecordsItsFirstTableOnly")},
+		// The completion run sends the load of queries with the faults, and
+		// checks each run.
+		{name: "check that the completion run with the load of queries passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
 }
 
