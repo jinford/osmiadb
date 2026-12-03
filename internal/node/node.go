@@ -356,7 +356,7 @@ func (n *Node) Lead(ctx context.Context) (*queryprocessor.Processor, error) {
 	}
 	if n.o.Metrics != nil {
 		n.o.Metrics.ObserveSnapshots(lead.Snapshots().OldestAge)
-		n.o.Metrics.ObserveCatalog(lead.CatalogVersions)
+		n.o.Metrics.ObserveCatalog(lead.CatalogVersions, lead.CatalogBytes)
 	}
 	n.leader = lead
 	n.removeExpiredRecords(lead)

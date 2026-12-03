@@ -60,6 +60,7 @@ package queryprocessor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -311,6 +312,21 @@ func (p *Processor) Snapshots() *Snapshots { return p.snapshots }
 // catalog the Query Processor keeps: the newest version that a snapshot
 // took, and each version that a live snapshot holds.
 func (p *Processor) CatalogVersions() int { return p.catalogs.Len() }
+
+// CatalogBytes returns the size of the catalog of the last state that the
+// State Machine applied: the sum of the sizes of the encoded definitions of
+// its objects. It reads every definition once for each catalog version, and
+// gives the size that it read before for a version that it read before.
+func (p *Processor) CatalogBytes() (int64, error) {
+	view, err := p.storage.View()
+	if err != nil {
+		return 0, stateStopped()
+	}
+	v := p.catalogs.Take(view.CatalogVersion())
+	n, err := v.Bytes(view.Scan)
+	p.catalogs.Release(v)
+	return n, errors.Join(err, view.Close())
+}
 
 // newTx returns the transaction of the request req that reads s.
 func (p *Processor) newTx(s *snapshot, req *account.Request) *txn.Tx {

@@ -210,6 +210,7 @@ var slowTests = []slowTest{
 	{conformancePackage, "TestTheHistoryOfTheCommittedWritesHasALimit", "it commits batches whose keys fill the history of the committed writes, two times on each configuration"},
 	{conformancePackage, "TestAQueryThatHoldsItsSnapshotPastTheLimitGetsSnapshotExpiredAfterItsRows", "it reads results of more than 64 MiB with Query, on each entry point and configuration"},
 	{conformancePackage, "TestARequestOverTheSizeLimitFails", "it sends requests of 64 MiB, on each entry point and configuration"},
+	{conformancePackage, "TestTheCatalogHasAtMost64MiB", "it fills the catalog with 64 MiB of definitions, on each configuration"},
 	{conformancePackage, "TestADropDoesNotCountTheRowsThatItDeletes", "it writes a table whose keys have more than 64 MiB before it drops the table"},
 	{conformancePackage, "TestABatchAtTheLimitOfTheWritesMakesACheckpoint", "it commits a batch whose writes have 64 MiB, and waits for the checkpoint after it"},
 	{defgenPackage, "TestGenerateFreshTree", "it runs defgen as a program, and one run starts go tool four times"},

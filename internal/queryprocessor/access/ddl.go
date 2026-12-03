@@ -16,16 +16,50 @@ import (
 // CreateTable writes the definition of the new table t, and its name name in
 // the namespace ns.
 func CreateTable(tx Txn, ns catalog.ObjectID, name string, t *catalog.Table) error {
-	descriptor, err := catalog.EncodeDescriptor(t)
-	if err != nil {
-		return err
-	}
 	target, err := catalog.EncodeNameTarget(t.Object())
 	if err != nil {
 		return err
 	}
-	tx.Put(catalog.DescriptorKey(t.ID), descriptor)
+	if err := putDefinition(tx, t, name); err != nil {
+		return err
+	}
 	tx.Put(catalog.NameKey(ns, name), target)
+	return nil
+}
+
+// putDefinition writes d, the definition of the object name, which a
+// statement creates or changes. Every statement writes a definition through
+// it, so each one checks the limits of the catalog on the definition and on
+// the catalog after it applies: the columns of a table and the size of the
+// definition, which catalog.CheckDefinition checks, and the size of the
+// catalog, which grows by the change of the size of the definition, as
+// catalog.CheckGrowth checks. putDefinition writes nothing when a limit
+// fails.
+func putDefinition(tx Txn, d catalog.Descriptor, name string) error {
+	descriptor, err := catalog.EncodeDescriptor(d)
+	if err != nil {
+		return err
+	}
+	if err := catalog.CheckDefinition(d, name, descriptor); err != nil {
+		return err
+	}
+	before, err := tx.CatalogBytes()
+	if err != nil {
+		return err
+	}
+	key := catalog.DescriptorKey(d.Object().ID)
+	old, found, err := tx.Lookup(key)
+	if err != nil {
+		return err
+	}
+	after := before + int64(len(descriptor))
+	if found {
+		after -= int64(len(old))
+	}
+	if err := catalog.CheckGrowth(before, after); err != nil {
+		return err
+	}
+	tx.Put(key, descriptor)
 	return nil
 }
 
@@ -44,11 +78,9 @@ func CreateIndex(tx Txn, acct *account.Statement, t Table, id catalog.IndexID) e
 	if err != nil {
 		return err
 	}
-	descriptor, err := catalog.EncodeDescriptor(t.Def)
-	if err != nil {
+	if err := putDefinition(tx, t.Def, t.Name); err != nil {
 		return err
 	}
-	tx.Put(catalog.DescriptorKey(t.Def.ID), descriptor)
 	all := Table{Def: t.Def, Name: t.Name}
 	return Scan(tx, acct, all, Range{}, func(row Row, _ int) (bool, error) {
 		r, err := entryRowOf(all, row.Values)
