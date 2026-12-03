@@ -2,6 +2,7 @@ package adjudicator
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
@@ -36,13 +37,23 @@ import (
 // An entry that deletes keys can delete counters: the drop of a table and the
 // purge of a tenant do. After such an entry, the Adjudicator no longer holds
 // the counters whose keys it deleted, and reads a counter again only from a
-// state at that entry or after it. When the Adjudicator holds more than
-// maxHeldCounters, it lets go of each counter whose value an entry wrote, and
-// reads such a counter again only from a state at that entry or after it.
+// state at that entry or after it.
+//
+// The Adjudicator holds at most maxHeldCounters counters. To hold another
+// one at the limit, it lets go of each counter whose value an entry wrote,
+// and reads such a counter again only from a state at that entry or after
+// it. When no counter has its value in an entry, such as the counters of
+// transactions that took numbers and never committed, it first appends an
+// entry that writes up to flushCounters of them. So a counter that it lets
+// go never gives a number again, and the counters that it holds never grow
+// past the limit.
 
-// maxHeldCounters is the number of the counters above which the Adjudicator
-// lets go of the counters whose values an entry wrote.
+// maxHeldCounters is the most counters that the Adjudicator holds.
 const maxHeldCounters = 1 << 16
+
+// flushCounters is the most counters that one entry writes to make room
+// for another counter.
+const flushCounters = 1 << 12
 
 // saveAhead is the number of the numbers after the number of a save that the
 // entry of the save writes to the counter.
@@ -53,9 +64,10 @@ const saveAhead = 32
 type counters struct {
 	mu   sync.Mutex
 	held map[string]*counter
-	// max is the number of the counters above which the Adjudicator lets
-	// go of the counters whose values an entry wrote: maxHeldCounters.
-	max int
+	// max is the most counters that the Adjudicator holds, and flush the
+	// most counters that one entry writes to make room: maxHeldCounters and
+	// flushCounters.
+	max, flush int
 	// floor is an LSN from which each state holds the value of each counter
 	// that the Adjudicator does not hold: the LSN of the last entry that
 	// deleted keys, of the last entry that wrote a counter that the
@@ -65,6 +77,8 @@ type counters struct {
 
 // counter is one counter that the Adjudicator holds.
 type counter struct {
+	// mark is the mark that writes the counter.
+	mark commitrequest.Mark
 	// taken is the highest number that the counter gave or that a writer
 	// raised it to, or the value of the counter in the state from which the
 	// Adjudicator read it.
@@ -90,15 +104,92 @@ type filled struct {
 	value uint64
 }
 
-// TakeNumber returns the next number of the counter at key: one more than the
-// highest number that the counter gave or that a writer raised it to. The
-// counter never gives the number again. TakeNumber returns 0 when that
-// number would be above limit, the highest number of the counter. When the
-// Adjudicator does not hold the counter, TakeNumber reads it with read. It
-// fails with the error of read.
-func (a *Adjudicator) TakeNumber(key []byte, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
+// TakeNumber returns the next number of the counter of the mark m, of the
+// value Counter: one more than the highest number that the counter gave or
+// that a writer raised it to. The counter never gives the number again.
+// TakeNumber returns 0 when that number would be above limit, the highest
+// number of the counter. When the Adjudicator does not hold the counter,
+// TakeNumber reads it with read. When it holds maxHeldCounters counters, and
+// none of them has its value in an entry, it first appends an entry that
+// writes some of them, and waits for the token of serial to append it. A
+// statement of a run alone takes its numbers through Alone.TakeNumber,
+// which holds the token.
+//
+// TakeNumber fails with the error of read, with the error of ctx when ctx
+// ends before the token, and as append does.
+func (a *Adjudicator) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
+	return a.counters.take(m, limit, read, a.locked(ctx))
+}
+
+// RaiseCounter raises the counter of the mark m to n when the counter gave
+// no number as high as n, so that it gives the numbers after n. A writer
+// that writes the number n itself raises the counter. The commit of the
+// writer writes the counter with m. When the Adjudicator does not hold the
+// counter, RaiseCounter reads it with read, and makes room as TakeNumber
+// does.
+func (a *Adjudicator) RaiseCounter(ctx context.Context, m commitrequest.Mark, limit, n uint64, read commitrequest.ReadCounter) error {
+	return a.counters.raise(m, limit, n, read, a.locked(ctx))
+}
+
+// TakeNumber is Adjudicator.TakeNumber for a statement of the run alone r.
+// The run holds the token of serial, so an entry that makes room is
+// appended at once. It fails after the end of the run.
+func (r *Alone) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
+	return r.a.counters.take(m, limit, read, r.held(ctx))
+}
+
+// RaiseCounter is Adjudicator.RaiseCounter for a statement of the run alone
+// r, as TakeNumber is.
+func (r *Alone) RaiseCounter(ctx context.Context, m commitrequest.Mark, limit, n uint64, read commitrequest.ReadCounter) error {
+	return r.a.counters.raise(m, limit, n, read, r.held(ctx))
+}
+
+// flusher appends the entry of the marks marks, which write counters that
+// the Adjudicator holds, and returns when the Journal took it.
+type flusher func(marks []commitrequest.Mark) error
+
+// locked returns the flusher that takes the token of serial for the append.
+// It fails with the error of ctx when ctx ends before the token.
+func (a *Adjudicator) locked(ctx context.Context) flusher {
+	return func(marks []commitrequest.Mark) error {
+		if err := a.lock(ctx); err != nil {
+			return err
+		}
+		defer a.unlock()
+		return a.flush(ctx, marks)
+	}
+}
+
+// held returns the flusher of the run alone r, which holds the token of
+// serial. It fails after the end of the run.
+func (r *Alone) held(ctx context.Context) flusher {
+	return func(marks []commitrequest.Mark) error {
+		if r.ended {
+			return errors.New("the run alone ended, so its statements take no number")
+		}
+		return r.a.flush(ctx, marks)
+	}
+}
+
+// flush appends the entry that writes the counters of marks, and records the
+// values that it wrote. The caller holds the token of serial. The entry
+// writes no key that a request reads, so it does not join the history.
+func (a *Adjudicator) flush(ctx context.Context, marks []commitrequest.Mark) error {
+	now := a.clock.Now()
+	mutations, filled := a.fill(nil, marks, now)
+	lsn, err := a.append(ctx, now, mutations)
+	if err != nil {
+		return err
+	}
+	a.counters.appended(lsn, filled, nil)
+	a.waits.done(lsn)
+	return nil
+}
+
+// take is TakeNumber on the counters cs, which make room with flush.
+func (cs *counters) take(m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter, flush flusher) (uint64, error) {
 	var n uint64
-	err := a.counters.use(key, limit, read, func(c *counter) {
+	err := cs.use(m, limit, read, flush, func(c *counter) {
 		if c.taken < c.limit {
 			c.taken++
 			n = c.taken
@@ -107,14 +198,9 @@ func (a *Adjudicator) TakeNumber(key []byte, limit uint64, read commitrequest.Re
 	return n, err
 }
 
-// RaiseCounter raises the counter at key to n when the counter gave no
-// number as high as n, so that it gives the numbers after n. A writer that
-// writes the number n itself raises the counter. The commit of the writer
-// writes the counter with a mark of the value Counter. When the Adjudicator
-// does not hold the counter, RaiseCounter reads it with read, as TakeNumber
-// does.
-func (a *Adjudicator) RaiseCounter(key []byte, limit, n uint64, read commitrequest.ReadCounter) error {
-	return a.counters.use(key, limit, read, func(c *counter) { c.taken = max(c.taken, min(n, c.limit)) })
+// raise is RaiseCounter on the counters cs, which make room with flush.
+func (cs *counters) raise(m commitrequest.Mark, limit, n uint64, read commitrequest.ReadCounter, flush flusher) error {
+	return cs.use(m, limit, read, flush, func(c *counter) { c.taken = max(c.taken, min(n, c.limit)) })
 }
 
 // SaveNumbers returns when a committed entry holds the counter of each save
@@ -167,17 +253,31 @@ func (a *Adjudicator) SaveNumbers(ctx context.Context, saves []commitrequest.Sav
 	return dberr.New(reasons.LeaderUnavailable, "the log layer did not confirm the entry that saves the counters of AUTO_INCREMENT, so the statement shows no number that a later leader could give again")
 }
 
-// use calls fn with the counter at key, under mu. When the Adjudicator does
-// not hold the counter, use reads it with read, from a state at the floor or
-// after it, and holds it with the highest number limit. When an entry
-// raised the floor above the state of the read meanwhile, use reads again.
-func (cs *counters) use(key []byte, limit uint64, read commitrequest.ReadCounter, fn func(*counter)) error {
+// use calls fn with the counter of the mark m, under mu. When the
+// Adjudicator does not hold the counter, use reads it with read, from a
+// state at the floor or after it, and holds it with the highest number
+// limit. When an entry raised the floor above the state of the read
+// meanwhile, use reads again. When the Adjudicator holds max counters and
+// can let go of none, use first writes some of them with flush, without mu,
+// and then lets go of them.
+func (cs *counters) use(m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter, flush flusher, fn func(*counter)) error {
+	key := string(m.Key)
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	for {
-		if c, ok := cs.held[string(key)]; ok {
+		if c, ok := cs.held[key]; ok {
 			fn(c)
 			return nil
+		}
+		if !cs.room() {
+			marks := cs.unwritten()
+			cs.mu.Unlock()
+			err := flush(marks)
+			cs.mu.Lock()
+			if err != nil {
+				return err
+			}
+			continue
 		}
 		floor := cs.floor
 		cs.mu.Unlock()
@@ -186,25 +286,41 @@ func (cs *counters) use(key []byte, limit uint64, read commitrequest.ReadCounter
 		if err != nil {
 			return err
 		}
-		if _, ok := cs.held[string(key)]; !ok && at >= cs.floor {
-			cs.hold(string(key), &counter{taken: value, limit: limit, written: value, at: at})
+		if _, ok := cs.held[key]; !ok && at >= cs.floor && cs.room() {
+			cs.held[key] = &counter{mark: m, taken: value, limit: limit, written: value, at: at}
 		}
 	}
 }
 
-// hold holds the counter c at key. When the Adjudicator holds max counters
-// or more, it first lets go of each counter whose value an entry wrote, and
+// room reports whether the Adjudicator can hold another counter. At max
+// counters, it first lets go of each counter whose value an entry wrote, and
 // raises the floor to the LSN of that entry. The caller holds mu.
-func (cs *counters) hold(key string, c *counter) {
-	if len(cs.held) >= cs.max {
-		for k, h := range cs.held {
-			if h.high() == h.written {
-				delete(cs.held, k)
-				cs.floor = max(cs.floor, h.at)
-			}
+func (cs *counters) room() bool {
+	if len(cs.held) < cs.max {
+		return true
+	}
+	for k, h := range cs.held {
+		if h.high() == h.written {
+			delete(cs.held, k)
+			cs.floor = max(cs.floor, h.at)
 		}
 	}
-	cs.held[key] = c
+	return len(cs.held) < cs.max
+}
+
+// unwritten returns the marks of up to flush counters whose numbers no entry
+// wrote. The caller holds mu.
+func (cs *counters) unwritten() []commitrequest.Mark {
+	var marks []commitrequest.Mark
+	for _, c := range cs.held {
+		if len(marks) == cs.flush {
+			break
+		}
+		if c.high() != c.written {
+			marks = append(marks, c.mark)
+		}
+	}
+	return marks
 }
 
 // value returns the counter at key and the value that a mark of the counter

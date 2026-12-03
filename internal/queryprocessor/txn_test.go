@@ -159,6 +159,8 @@ type testAdjudicator struct {
 	*adjudicator.Adjudicator
 	// alone is true while a run alone lasts.
 	alone atomic.Bool
+	// aloneNumbers counts the numbers that runs alone took.
+	aloneNumbers atomic.Int64
 }
 
 func (a *testAdjudicator) Alone(ctx context.Context) (Alone, error) {
@@ -174,6 +176,13 @@ func (a *testAdjudicator) Alone(ctx context.Context) (Alone, error) {
 type testAlone struct {
 	*adjudicator.Alone
 	a *testAdjudicator
+}
+
+// TakeNumber counts the numbers that statements of runs alone take through
+// the run.
+func (r *testAlone) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error) {
+	r.a.aloneNumbers.Add(1)
+	return r.Alone.TakeNumber(ctx, m, limit, read)
 }
 
 func (r *testAlone) Commit(ctx context.Context, req commitrequest.Request) (commitrequest.Answer, error) {

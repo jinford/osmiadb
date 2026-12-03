@@ -123,7 +123,7 @@ func Start(c Config) *Adjudicator {
 		appended: c.Floor,
 		history:  history{floor: c.Floor, max: maxHistoryBytes},
 		ids:      objectIDs{highest: c.ObjectIDs},
-		counters: counters{held: map[string]*counter{}, max: maxHeldCounters, floor: c.Floor},
+		counters: counters{held: map[string]*counter{}, max: maxHeldCounters, flush: flushCounters, floor: c.Floor},
 		waits:    newWaits(),
 	}
 	if a.metrics == nil {
