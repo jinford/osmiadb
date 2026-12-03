@@ -46,7 +46,7 @@ func must[V any](v V, err error) V {
 	return v
 }
 
-func decimalT(p, s int) types.Type { return typestest.Must(types.DecimalOf(p, s)) }
+func decimalT(p, s int) types.Type    { return typestest.Must(types.DecimalOf(p, s)) }
 func arrayT(t types.Type) types.Type  { return typestest.Must(types.ArrayOf(t)) }
 func mapT(k, v types.Type) types.Type { return typestest.Must(types.MapOf(k, v)) }
 func structT(f ...types.Field) types.Type {
@@ -442,4 +442,52 @@ func withoutJSONNull(v types.Value, t types.Type) types.Value {
 		return must(types.MapValue(keys, values))
 	}
 	return v
+}
+
+// A value of each type with a text form reads back from its text: CAST to
+// STRING and back gives the value, also for the ends of the ranges.
+func TestAValueReadsBackFromItsText(t *testing.T) {
+	r := rand.New(rand.NewPCG(9, 10))
+	kinds := append(append([]types.Kind{}, typestest.KeyKinds...), types.JSON)
+	for range 20000 {
+		k := kinds[r.IntN(len(kinds))]
+		typ := jsonT
+		if k != types.JSON {
+			typ = typestest.KeyType(r, k)
+		}
+		if k == types.Bytes {
+			// BYTES has no text form: CAST reads and writes its bytes.
+			typ = bytesT
+		}
+		v := typestest.Value(r, typ)
+		if k == types.Bytes {
+			v = types.BytesValue(randomUTF8(r))
+		}
+		toText, err := cast.Compile(typ, stringT)
+		if err != nil {
+			t.Fatalf("Compile(%s, STRING): %v", typ, err)
+		}
+		fromText, err := cast.Compile(stringT, typ)
+		if err != nil {
+			t.Fatalf("Compile(STRING, %s): %v", typ, err)
+		}
+		s, err := toText(v)
+		if err != nil {
+			t.Fatalf("CAST of a value of %s to STRING: %v", typ, err)
+		}
+		got, err := fromText(s)
+		if err != nil || !types.Equal(got, v) {
+			t.Fatalf("CAST(%q AS %s) = %#v, %v, want %#v", s.AsString(), typ, got, err, v)
+		}
+	}
+}
+
+// randomUTF8 returns a short valid UTF-8 string from r.
+func randomUTF8(r *rand.Rand) string {
+	runes := []rune{'a', 0, 0x7f, 0xe9, 0x3042, 0x1f600}
+	b := make([]rune, r.IntN(4))
+	for i := range b {
+		b[i] = runes[r.IntN(len(runes))]
+	}
+	return string(b)
 }

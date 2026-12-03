@@ -106,6 +106,12 @@ func notNumber(s string, i int) error {
 	return invalid("the text has a byte at the position %d that a number does not have there; a number has digits, an optional point, an optional exponent, and an optional sign at the start", i)
 }
 
+// Digits returns the number of the digits of n before the point, without
+// the zeros at the start, and after the point, without the zeros at the
+// end. The DECIMAL(p, s) with the fewest digits that holds n has s = scale
+// and p = max(integer + scale, 1).
+func (n Number) Digits() (integer, scale int64) { return n.integerDigits(), n.scale() }
+
 // integerDigits returns the number of digits of the integer part of n.
 func (n Number) integerDigits() int64 {
 	if n.digits == "" {

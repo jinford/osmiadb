@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -393,7 +394,7 @@ func fieldIndex(fields []types.Field, name string) int {
 // within returns err, an error of a part of a value, with place, which
 // names the part, in front of its message.
 func within(err error, place string) error {
-	e, ok := err.(*dberr.Error)
+	e, ok := errors.AsType[*dberr.Error](err)
 	if !ok {
 		return fmt.Errorf("%s: %w", place, err)
 	}

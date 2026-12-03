@@ -32,6 +32,27 @@ func TestParseNumberRefusesOtherForms(t *testing.T) {
 	}
 }
 
+// Digits counts the digits of the integer part without the zeros at the
+// start, and the digits after the point without the zeros at the end, as
+// the smallest DECIMAL that holds the number has them.
+func TestNumberDigits(t *testing.T) {
+	for _, c := range []struct {
+		s              string
+		integer, scale int64
+	}{
+		{"0", 0, 0}, {"-0.000", 0, 0}, {"007.50", 1, 1}, {"12.34", 2, 2}, {"1e2", 3, 0}, {"1.5e-3", 0, 4}, {".5", 0, 1}, {"5.", 1, 0},
+	} {
+		n := mustNumber(t, c.s)
+		if i, s := n.Digits(); i != c.integer || s != c.scale {
+			t.Errorf("Digits of %s = %d, %d, want %d, %d", c.s, i, s, c.integer, c.scale)
+		}
+		p := max(c.integer+c.scale, 1)
+		if _, err := n.Decimal(int(p), int(c.scale)); err != nil {
+			t.Errorf("%s does not fit DECIMAL(%d, %d): %v", c.s, p, c.scale, err)
+		}
+	}
+}
+
 // TestNumberConversions converts numbers to each numeric type, and compares
 // the results with the exact values.
 func TestNumberConversions(t *testing.T) {
