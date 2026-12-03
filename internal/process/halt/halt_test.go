@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/environment/vfs"
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/journal"
 	"github.com/osmiadb/osmia/internal/logging"
@@ -251,5 +253,56 @@ func TestFatal(t *testing.T) {
 		if got := halt.Fatal(c.err); got != c.want {
 			t.Errorf("Fatal(%q) = %t, want %t", c.err, got, c.want)
 		}
+	}
+}
+
+// failFirstWriter fails its first write, and keeps the later lines.
+type failFirstWriter struct {
+	failed bool
+	b      bytes.Buffer
+}
+
+func (w *failFirstWriter) Write(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+		return 0, syscall.EIO
+	}
+	return w.b.Write(p)
+}
+
+// TestNoLineFollowsTheLineOfTheStop checks that the line of the stop is the
+// last line of the log, also when its write fails. The exit function writes
+// a line, as another goroutine does until the exit ends the process.
+func TestNoLineFollowsTheLineOfTheStop(t *testing.T) {
+	cause := fmt.Errorf("read a block: %w", journal.ErrDataCorrupted)
+	cases := []struct {
+		name string
+		out  *failFirstWriter
+		code int
+		want []string
+	}{
+		{"a written line", &failFirstWriter{failed: true}, 1, []string{"data_corrupted"}},
+		{"a line whose write failed", &failFirstWriter{}, 4, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			logger := logging.New(c.out, slog.LevelDebug)
+			e := &exits{}
+			h := halt.New(logger, func(code int) {
+				e.exit(code)
+				logger.Log(t.Context(), events.ServerStarted("0.0", "127.0.0.1:1", nil))
+			})
+			_ = h.Stop(t.Context(), cause)
+			if got := e.got(); len(got) != 1 || got[0] != c.code {
+				t.Errorf("Stop called exit with %v, want exit(%d) once", got, c.code)
+			}
+			var got []string
+			for _, l := range lines(t, &c.out.b) {
+				got = append(got, fmt.Sprint(l["event"]))
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("the log has the lines of %v, want %v", got, c.want)
+			}
+		})
 	}
 }

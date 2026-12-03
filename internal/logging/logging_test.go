@@ -145,3 +145,49 @@ func TestTraceID(t *testing.T) {
 		t.Errorf("TraceID = %q, %v, want abc", id, ok)
 	}
 }
+
+// TestNoLineFollowsTheLastLine checks that the logger drops each line after
+// its last line, also an audit line, and that a dropped audit line does not
+// stop the process.
+func TestNoLineFollowsTheLastLine(t *testing.T) {
+	var b bytes.Buffer
+	l := New(&b, slog.LevelDebug)
+	l.exit = func(code int) { t.Errorf("exit(%d) after the last line", code) }
+	if !l.LogLast(t.Context(), events.DataCorrupted("read a block: checksum")) {
+		t.Fatal("LogLast did not write the last line")
+	}
+	l.Log(t.Context(), events.ServerStarted("0.0", "127.0.0.1:1", nil))
+	l.Debug(t.Context(), "detail")
+	l.Log(t.Context(), events.Audit("CREATE ROLE r", nil, nil, nil, nil, "0af7651916cd43dd8448eb211c80319c"))
+	if l.LogLast(t.Context(), events.WriteFailed("sync")) {
+		t.Error("a second LogLast wrote a line")
+	}
+	lines := decodeLines(t, b.Bytes())
+	if len(lines) != 1 || lines[0]["event"] != "data_corrupted" {
+		t.Errorf("lines = %v, want only the last line of data_corrupted", lines)
+	}
+	if got := l.WriteFailures(); got != 0 {
+		t.Errorf("WriteFailures = %d after dropped lines, want 0", got)
+	}
+}
+
+// TestNoLineFollowsAFailedAuditLine checks that the line of
+// audit_write_failed is the last line of the log. The exit function writes a
+// line, as another goroutine does until the exit ends the process.
+func TestNoLineFollowsAFailedAuditLine(t *testing.T) {
+	var w failAuditWriter
+	l := New(&w, slog.LevelInfo)
+	var codes []int
+	l.exit = func(c int) {
+		codes = append(codes, c)
+		l.Log(t.Context(), events.ServerStopping())
+	}
+	l.Log(t.Context(), events.Audit("CREATE ROLE r", nil, nil, nil, nil, "0af7651916cd43dd8448eb211c80319c"))
+	lines := decodeLines(t, w.b.Bytes())
+	if len(lines) != 1 || lines[0]["event"] != "audit_write_failed" {
+		t.Errorf("lines = %v, want only the line of audit_write_failed", lines)
+	}
+	if len(codes) != 1 || codes[0] != 1 {
+		t.Errorf("exit codes = %v, want [1]", codes)
+	}
+}
