@@ -1,0 +1,190 @@
+package plan
+
+import (
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+// keyed returns the table with the object ID 7:
+//
+//	a INT64, b STRING, c INT64, d Nullable(INT64), e Array(STRING),
+//	f INT64, PRIMARY KEY (a, b)
+//
+// with the unique constraints uq_c (c) and uq_a (a), and the indexes
+// ix_cd (c DESC, d), ix_fc (f, c), d_by (d), d_aa (d), and ix_e (e, c).
+func keyed(t *testing.T) *catalog.Table {
+	t.Helper()
+	tbl := catalog.NewTable(7)
+	for _, c := range []catalog.Column{
+		{Name: "a", Type: types.Of(types.Int64)},
+		{Name: "b", Type: types.Of(types.String)},
+		{Name: "c", Type: types.Of(types.Int64)},
+		{Name: "d", Type: nullable(t, types.Of(types.Int64))},
+		{Name: "e", Type: arrayOf(t, types.Of(types.String))},
+		{Name: "f", Type: types.Of(types.Int64)},
+	} {
+		if _, err := tbl.AddColumn(c.Name, c.Type); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tbl.SetPrimaryKey("_pkey", []catalog.ColumnID{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []struct {
+		name string
+		cols []catalog.ColumnID
+	}{{"uq_c", []catalog.ColumnID{3}}, {"uq_a", []catalog.ColumnID{1}}} {
+		if _, err := tbl.AddUnique(u.name, u.cols); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asc := func(id catalog.ColumnID) catalog.IndexColumn { return catalog.IndexColumn{ID: id} }
+	for _, ix := range []struct {
+		name string
+		cols []catalog.IndexColumn
+	}{
+		{"ix_cd", []catalog.IndexColumn{{ID: 3, Descending: true}, asc(4)}},
+		{"ix_fc", []catalog.IndexColumn{asc(6), asc(3)}},
+		{"d_by", []catalog.IndexColumn{asc(4)}},
+		{"d_aa", []catalog.IndexColumn{asc(4)}},
+		{"ix_e", []catalog.IndexColumn{asc(5), asc(3)}},
+	} {
+		if _, err := tbl.AddIndex(ix.name, ix.cols); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tbl
+}
+
+func nullable(t *testing.T, typ types.Type) types.Type {
+	t.Helper()
+	n, err := types.NullableOf(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func arrayOf(t *testing.T, typ types.Type) types.Type {
+	t.Helper()
+	a, err := types.ArrayOf(typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// A scan reads by the key whose ranges take the most columns, then by the
+// key with the most columns with a condition of equality, then by the
+// primary key, a unique constraint, and an index, in this order, and then
+// by the key whose name is first in the order of its bytes. A key whose
+// ranges take no column narrows nothing, so the scan then reads the whole
+// table by the primary key. The Array column of a multi-valued index takes
+// has, has_any on either side, and has_all, and no other condition.
+// Neither the values of the parameters nor the order of the terms change
+// the key.
+func TestAScanReadsByTheKeyWhoseRangesTakeTheMostColumns(t *testing.T) {
+	tbl := keyed(t)
+	for _, c := range []struct {
+		where string
+		want  string
+	}{
+		{"TRUE", "TABLE public.t PRIMARY KEY ()"},
+		{"b = 'x'", "TABLE public.t PRIMARY KEY ()"},
+		{"a = 1", "TABLE public.t PRIMARY KEY (a)"},
+		{"a = 1 AND b > 'x'", "TABLE public.t PRIMARY KEY (a, b)"},
+		{"c = 1", "TABLE public.t UNIQUE uq_c (c)"},
+		{"c > 1", "TABLE public.t UNIQUE uq_c (c)"},
+		{"c = 1 AND d = 2", "TABLE public.t INDEX ix_cd (c, d)"},
+		{"d = 2 AND c = ?", "TABLE public.t INDEX ix_cd (c, d)"},
+		{"c = 1 AND d IS NULL", "TABLE public.t INDEX ix_cd (c, d)"},
+		{"c = 1 AND d > 2 AND f = 1", "TABLE public.t INDEX ix_fc (f, c)"},
+		{"a = 1 AND b > 'x' AND c = 1 AND d > 2", "TABLE public.t PRIMARY KEY (a, b)"},
+		{"a = 1 AND b = 'x' AND f = 1 AND c = 1", "TABLE public.t PRIMARY KEY (a, b)"},
+		{"d = 2", "TABLE public.t INDEX d_aa (d)"},
+		{"d IS NULL", "TABLE public.t INDEX d_aa (d)"},
+		{"d BETWEEN 1 AND 3", "TABLE public.t INDEX d_aa (d)"},
+		{"has(e, 'x')", "TABLE public.t INDEX ix_e (e)"},
+		{"has_any(e, ARRAY['x', 'y'])", "TABLE public.t INDEX ix_e (e)"},
+		{"has_any(ARRAY['x', 'y'], e)", "TABLE public.t INDEX ix_e (e)"},
+		{"has_all(e, ?)", "TABLE public.t INDEX ix_e (e)"},
+		{"has(e, 'x') AND c = 1", "TABLE public.t INDEX ix_e (e, c)"},
+		{"has(e, 'x') AND c > 1", "TABLE public.t INDEX ix_e (e, c)"},
+		{"has_all(ARRAY['x'], e)", "TABLE public.t PRIMARY KEY ()"},
+		{"e = ARRAY['x']", "TABLE public.t PRIMARY KEY ()"},
+		{"has(e, b)", "TABLE public.t PRIMARY KEY ()"},
+		{"NOT has(e, 'x')", "TABLE public.t PRIMARY KEY ()"},
+		{"has(e, 'x') OR c = 1", "TABLE public.t PRIMARY KEY ()"},
+	} {
+		var params []types.Value
+		switch c.where {
+		case "d = 2 AND c = ?":
+			params = []types.Value{types.Int64Value(1)}
+		case "has_all(e, ?)":
+			params = []types.Value{types.ArrayValue([]types.Value{types.StringValue("x")})}
+		}
+		p := planOf(t, tbl, "SELECT * FROM t WHERE "+c.where, params)
+		if got := Reads(p); len(got) != 1 || got[0].String() != c.want {
+			t.Errorf("the reads of WHERE %s = %v, want %s", c.where, got, c.want)
+		}
+	}
+}
+
+// The ranges of the Array column of a multi-valued index hold the first
+// condition on its elements in the text: its form and its value. They hold
+// no other condition on the column.
+func TestTheRangesOfAnArrayTakeTheFirstConditionOnItsElements(t *testing.T) {
+	tbl := keyed(t)
+	for _, c := range []struct {
+		where string
+		form  bind.Form
+		value types.Value
+	}{
+		{"has(e, 'x')", bind.FormHas, types.StringValue("x")},
+		{"has(e, 'x') AND has(e, 'y')", bind.FormHas, types.StringValue("x")},
+		{"has_all(e, ARRAY['y']) AND has(e, 'x')", bind.FormHasAll, types.ArrayValue([]types.Value{types.StringValue("y")})},
+		{"length(e) = 1 AND has_any(ARRAY['z'], e)", bind.FormHasAny, types.ArrayValue([]types.Value{types.StringValue("z")})},
+	} {
+		p := planOf(t, tbl, "SELECT * FROM t WHERE "+c.where, nil)
+		cols := Scans(p)[0].Range.Columns
+		if len(cols) != 1 || cols[0].Elements == nil || len(cols[0].Equal)+len(cols[0].Lower)+len(cols[0].Upper) != 0 {
+			t.Fatalf("the ranges of WHERE %s = %+v, want the condition on the elements of e alone", c.where, cols)
+		}
+		e := cols[0].Elements
+		v, err := e.Value.Eval(nil, &bind.Env{Work: unlimited{}})
+		if err != nil || e.Form != c.form || !types.Equal(v, c.value) {
+			t.Errorf("the condition on the elements of WHERE %s has the form %d and the value %v, %v; want %d and %v", c.where, e.Form, v, err, c.form, c.value)
+		}
+	}
+}
+
+// A sort by the columns of the primary key is left out only for a scan by
+// the primary key: a scan by another key gives the rows in the order of
+// that key.
+func TestOnlyAScanByThePrimaryKeyGivesTheOrderOfTheKey(t *testing.T) {
+	tbl := keyed(t)
+	for where, sorted := range map[string]bool{
+		"a = 1":     false,
+		"c = 1":     true,
+		"d IS NULL": true,
+	} {
+		p := planOf(t, tbl, "SELECT * FROM t WHERE "+where+" ORDER BY a, b", nil)
+		var sorts []Node
+		var walk func(n Node)
+		walk = func(n Node) {
+			if _, ok := n.(*Sort); ok {
+				sorts = append(sorts, n)
+			}
+			for _, in := range n.Inputs() {
+				walk(in)
+			}
+		}
+		walk(p.(*Select).Root)
+		if got := len(sorts) > 0; got != sorted {
+			t.Errorf("the plan of WHERE %s ORDER BY a, b sorts: %t, want %t", where, got, sorted)
+		}
+	}
+}

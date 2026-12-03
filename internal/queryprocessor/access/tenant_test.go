@@ -224,7 +224,7 @@ func TestAScanReadsTheRowsOfTheTenantOfTheTransaction(t *testing.T) {
 		}
 		return got
 	}
-	one := Range{[]Column{{Equal: [][]types.Value{{types.Int64Value(1)}}}}}
+	one := Range{Columns: []Column{{Equal: [][]types.Value{{types.Int64Value(1)}}}}}
 	a := tenantID(t, "a")
 	for _, c := range []struct {
 		name string

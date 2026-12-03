@@ -351,6 +351,17 @@ func (c *call) expr(f valueFunc) (*Expr, error) {
 	}, args...), nil
 }
 
+// formed returns the expression of the call c, as expr does, with the form
+// form and the arguments of c as its operands.
+func (c *call) formed(form Form, f valueFunc) (*Expr, error) {
+	x, err := c.expr(f)
+	if err != nil {
+		return nil, err
+	}
+	x.Form, x.Args = form, c.args
+	return x, nil
+}
+
 // argType is what the type of a parameter does to its argument. Each field
 // can be its zero value:
 //   - readWritten reads an argument that is no expression: an integer

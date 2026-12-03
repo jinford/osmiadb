@@ -5,10 +5,11 @@
 // that row to this one, remove that row. The package turns each change into
 // the writes of the transaction, with the entries of the indexes and of the
 // unique constraints of the row, checks that no other row has the primary
-// key of a new row, and turns a range of the primary key into the range of
-// keys that a scan reads. The keys of the definitions and of the names of
-// the tables that DDL writes are built here too. Package keyspace builds
-// every key from its parts.
+// key of a new row, and turns a range of a key of a table into the range of
+// keys that a scan reads: the keys of the rows for the primary key, and the
+// keys of the entries for a unique constraint or an index. The keys of the
+// definitions and of the names of the tables that DDL writes are built here
+// too. Package keyspace builds every key from its parts.
 //
 // The definition of a table says whether the keys of its rows have a tenant
 // ID: they have one when the table has a tenant column. The tenant ID of the
