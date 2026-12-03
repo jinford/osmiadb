@@ -2,7 +2,28 @@ package syntax
 
 // query parses a query: [WITH ...] SELECT ... [UNION ...] [ORDER BY ...]
 // [LIMIT ...] [OFFSET ...].
+//
+// The items of the FROM of the query are levels of nesting around
+// everything that the query holds. The parser reads the items of a SELECT
+// before its FROM, so it counts the items of FROM at the end of the query:
+// it adds their number to the deepest level of what the query holds.
 func (p *parser) query() *Query {
+	around := p.high
+	p.high = p.depth
+	q := p.clauses()
+	items := 0
+	for _, s := range q.Selects {
+		if s.From != nil {
+			items = max(items, 1+len(s.From.Joins))
+		}
+	}
+	p.nests(p.high + items)
+	p.high = max(around, p.high+items)
+	return q
+}
+
+// clauses parses the clauses of a query.
+func (p *parser) clauses() *Query {
 	q := &Query{At: p.peek().pos}
 	if p.acceptKeyword("WITH") {
 		for {

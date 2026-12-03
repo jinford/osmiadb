@@ -383,24 +383,27 @@ message AdvanceClockResponse {
 
 SQL の型と `Value` のフィールドの対応は次のとおりとする。各型の意味と制約は[型](types.ja.md)にある。
 
+<!-- defgen begin: defs/sqltypes.txtpb#protobuf -->
 | SQL の型 | Protobuf での表現 |
 | --- | --- |
 | `BOOL` | `bool` |
 | `INT64` | `int64` |
 | `UINT64` | `uint64` |
-| `FLOAT64` | `double` |
 | `DECIMAL(p, s)` | `string` |
+| `FLOAT64` | `double` |
 | `STRING` | `string` |
 | `BYTES` | `bytes` |
-| `UUID` | `string`（[`UUID`](types.ja.md#uuid) の小文字標準形式） |
+| `UUID` | `string` (the standard form in lowercase) |
 | `TIMESTAMP` | `google.protobuf.Timestamp` |
 | `DATE` | `google.type.Date` |
 | `INTERVAL` | `google.protobuf.Duration` |
 | `JSON` | `string` |
-| `Array(T)` | `ArrayValue`（`repeated Value`） |
-| `Struct(...)` | `StructValue`（`repeated Value`。フィールドの順） |
-| `Map(K, V)` | `MapValue`（`repeated MapEntry`。`MapEntry` は `key` と `value` の `Value` を持つ） |
+| `Array(T)` | `ArrayValue` (`repeated Value`) |
+| `Struct(<name> T, ...)` | `StructValue` (`repeated Value`, in the order of the fields) |
+| `Map(K, V)` | `MapValue` (`repeated MapEntry`. A `MapEntry` has the `Value`s `key` and `value`) |
+<!-- defgen end: defs/sqltypes.txtpb#protobuf -->
 
+* `UUID` の標準形式は、[`UUID`](types.ja.md#uuid) にある。
 * `StructValue` は、フィールドの名前を持たない。フィールドの名前と型は、結果の `Column.type` の型の名前で送る。例：`Struct(id INT64, name Nullable(STRING))`。型の名前は、SQL で型を書く形と同じである。値ごとに名前を送らないのは、型に一度書けば足りるためである。
 * `StructValue` の値の数が、フィールドの数と違う場合は、エラー（`TYPE_MISMATCH`）とする。
 * サーバーが返す `MapValue` の要素は、キーの昇順に並ぶ（[`Map`](types.ja.md#map)）。サーバーは、どの順に並んだ `MapValue` も受け付ける。

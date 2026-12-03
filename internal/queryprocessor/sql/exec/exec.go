@@ -25,7 +25,8 @@
 //
 // A statement counts the rows that it holds in the account of the
 // statement: the rows that it sorts, the changes of an UPDATE, the rows that
-// a DELETE removes, and the values of the rows of the result that Execute
+// a DELETE removes, the rows that an INSERT ... SELECT writes, the rows that
+// RETURNING reads, and the values of the rows of the result that Execute
 // returns. A run of a subquery counts the rows that it holds until it ends,
 // and the result that a statement keeps of a subquery counts its rows until
 // the statement ends.

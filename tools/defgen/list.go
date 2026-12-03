@@ -49,10 +49,12 @@ type listReader func(root fs.FS, p string, files *protoregistry.Files) (source, 
 // listReaders maps the name of a list to its reader. readList reads every
 // other list.
 var listReaders = map[string]listReader{
-	"cli":     readCLI,
-	"events":  readEvents,
-	"keys":    readKeys,
-	"metrics": readMetrics,
+	"cli":       readCLI,
+	"events":    readEvents,
+	"functions": readFunctions,
+	"keys":      readKeys,
+	"metrics":   readMetrics,
+	"operators": readOperators,
 	"reasons": func(root fs.FS, p string, files *protoregistry.Files) (source, error) {
 		return readReasons(root, p, files)
 	},
@@ -60,6 +62,9 @@ var listReaders = map[string]listReader{
 	"serverexitcodes": readExitCodes,
 	"serverflags":     readServerFlags,
 	"storagefixed":    readStorageFixed,
+	"sqltypes": func(root fs.FS, p string, files *protoregistry.Files) (source, error) {
+		return readSQLTypes(root, p, files)
+	},
 }
 
 // list is a list with one table, in which each field of an item fills one

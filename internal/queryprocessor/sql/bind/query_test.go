@@ -460,10 +460,8 @@ func TestTheStepOfAClauseThatThisServerDoesNotRunFails(t *testing.T) {
 		"SELECT x FROM unnest(ARRAY[1, 2]) AS x",
 		"SELECT id FROM t ORDER BY 1",
 		"EXPLAIN SELECT id FROM t",
-		"INSERT INTO t SELECT id, name FROM t",
-		"INSERT INTO t VALUES (1, 'a') RETURNING id",
-		"UPDATE t SET name = 'b' RETURNING id",
-		"DELETE FROM t RETURNING id",
+		"INSERT INTO t SELECT id, name FROM t IN BACKGROUND",
+		"INSERT INTO t SELECT id, name FROM t ON CONFLICT DO NOTHING",
 	} {
 		p, perr := syntax.Parse(sql)
 		if perr != nil {
