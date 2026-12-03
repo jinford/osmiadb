@@ -1,19 +1,23 @@
 package cli
 
 import (
-	"bytes"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"io"
-	"math"
-	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/cast"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/jsonvalue"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/numeric"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/uuidvalue"
 )
 
 // resultWriter writes the results of the statements to the standard output,
@@ -38,37 +42,246 @@ func newResultWriter(format string, w io.Writer) resultWriter {
 	return &tableWriter{w: w}
 }
 
-// jsonWriter writes JSON Lines: one JSON object for each row, with a member
-// for each column, in the order of the columns. A statement that returns no
-// rows writes one object with the member "count". It writes nothing for a
-// statement of the CLI.
-type jsonWriter struct {
-	w    io.Writer
-	cols []*osmiav1.Column
+// column is a column of a result: its name and its type.
+type column struct {
+	name string
+	typ  types.Type
 }
 
-func (j *jsonWriter) columns(cols []*osmiav1.Column) error {
-	j.cols = cols
+// resultColumns returns the columns of a result with the types that their
+// names in Column.type give. It fails when a name is not a type of the DB.
+func resultColumns(cols []*osmiav1.Column) ([]column, error) {
+	out := make([]column, len(cols))
+	for i, c := range cols {
+		t, err := bind.ParseType(c.GetType())
+		if err != nil {
+			return nil, fmt.Errorf("the column %d of the result has the type %q, which osmia sql does not know: %w", i+1, c.GetType(), err)
+		}
+		out[i] = column{name: c.GetName(), typ: t}
+	}
+	return out, nil
+}
+
+// rowValues returns the values of a row of the columns cols. It fails when
+// the row does not have a value of the type of each column.
+func rowValues(cols []column, values []*osmiav1.Value) ([]types.Value, error) {
+	if len(values) != len(cols) {
+		return nil, fmt.Errorf("a row of the result has %d values for %d columns", len(values), len(cols))
+	}
+	out := make([]types.Value, len(cols))
+	for i, c := range cols {
+		v, err := valueOf(values[i], c.typ)
+		if err != nil {
+			return nil, fmt.Errorf("the value of the column %d of a row is not of its type %s: %w", i+1, c.typ, err)
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+// valueOf returns v as a value of the type t. It fails when v is not a value
+// of t.
+func valueOf(v *osmiav1.Value, t types.Type) (types.Value, error) {
+	if _, null := v.GetKind().(*osmiav1.Value_Null); null {
+		return types.Null(), nil
+	}
+	switch k := v.GetKind().(type) {
+	case *osmiav1.Value_BoolValue:
+		if err := ofKind(types.Bool, t); err != nil {
+			return types.Value{}, err
+		}
+		return types.BoolValue(k.BoolValue), nil
+	case *osmiav1.Value_Int64Value:
+		if err := ofKind(types.Int64, t); err != nil {
+			return types.Value{}, err
+		}
+		return types.Int64Value(k.Int64Value), nil
+	case *osmiav1.Value_Uint64Value:
+		if err := ofKind(types.Uint64, t); err != nil {
+			return types.Value{}, err
+		}
+		return types.Uint64Value(k.Uint64Value), nil
+	case *osmiav1.Value_Float64Value:
+		if err := ofKind(types.Float64, t); err != nil {
+			return types.Value{}, err
+		}
+		f, err := numeric.Float64(k.Float64Value)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.Float64Value(f), nil
+	case *osmiav1.Value_DecimalValue:
+		if err := ofKind(types.Decimal, t); err != nil {
+			return types.Value{}, err
+		}
+		d, err := decimal.Parse(k.DecimalValue)
+		if err != nil {
+			return types.Value{}, err
+		}
+		if !d.FitsIn(t.Precision(), t.Scale()) {
+			return types.Value{}, errors.New("the DECIMAL does not fit its type")
+		}
+		return types.DecimalValue(d), nil
+	case *osmiav1.Value_StringValue:
+		if err := ofKind(types.String, t); err != nil {
+			return types.Value{}, err
+		}
+		return types.StringValue(k.StringValue), nil
+	case *osmiav1.Value_BytesValue:
+		if err := ofKind(types.Bytes, t); err != nil {
+			return types.Value{}, err
+		}
+		return types.BytesValue(string(k.BytesValue)), nil
+	case *osmiav1.Value_UuidValue:
+		if err := ofKind(types.UUID, t); err != nil {
+			return types.Value{}, err
+		}
+		u, err := uuidvalue.Parse(k.UuidValue)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.UUIDValue(u), nil
+	case *osmiav1.Value_TimestampValue:
+		if err := ofKind(types.Timestamp, t); err != nil {
+			return types.Value{}, err
+		}
+		ts, err := timeval.TimestampFromUnix(k.TimestampValue.GetSeconds(), k.TimestampValue.GetNanos())
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.TimestampValue(ts), nil
+	case *osmiav1.Value_DateValue:
+		if err := ofKind(types.Date, t); err != nil {
+			return types.Value{}, err
+		}
+		d, err := timeval.DateFromCivil(int64(k.DateValue.GetYear()), int64(k.DateValue.GetMonth()), int64(k.DateValue.GetDay()))
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.DateValue(d), nil
+	case *osmiav1.Value_IntervalValue:
+		if err := ofKind(types.Interval, t); err != nil {
+			return types.Value{}, err
+		}
+		iv, ok := interval(k.IntervalValue.GetSeconds(), k.IntervalValue.GetNanos())
+		if !ok {
+			return types.Value{}, errors.New("the INTERVAL is not whole microseconds inside the range of INTERVAL")
+		}
+		return types.IntervalValue(iv), nil
+	case *osmiav1.Value_JsonValue:
+		if err := ofKind(types.JSON, t); err != nil {
+			return types.Value{}, err
+		}
+		text, err := jsonvalue.Parse(k.JsonValue)
+		if err != nil {
+			return types.Value{}, err
+		}
+		return types.JSONValue(text), nil
+	case *osmiav1.Value_ArrayValue:
+		if err := ofKind(types.Array, t); err != nil {
+			return types.Value{}, err
+		}
+		elems := make([]types.Value, len(k.ArrayValue.GetValues()))
+		for i, e := range k.ArrayValue.GetValues() {
+			x, err := valueOf(e, t.Elem())
+			if err != nil {
+				return types.Value{}, fmt.Errorf("the element %d: %w", i+1, err)
+			}
+			elems[i] = x
+		}
+		return types.ArrayValue(elems), nil
+	case *osmiav1.Value_StructValue:
+		if err := ofKind(types.Struct, t); err != nil {
+			return types.Value{}, err
+		}
+		fs := k.StructValue.GetFields()
+		if len(fs) != len(t.Fields()) {
+			return types.Value{}, fmt.Errorf("the Struct has %d fields, and its type %d", len(fs), len(t.Fields()))
+		}
+		fields := make([]types.Value, len(fs))
+		for i, f := range fs {
+			x, err := valueOf(f, t.Fields()[i].Type)
+			if err != nil {
+				return types.Value{}, fmt.Errorf("the field %d: %w", i+1, err)
+			}
+			fields[i] = x
+		}
+		return types.StructValue(fields), nil
+	case *osmiav1.Value_MapValue:
+		if err := ofKind(types.Map, t); err != nil {
+			return types.Value{}, err
+		}
+		entries := k.MapValue.GetEntries()
+		keys, values := make([]types.Value, len(entries)), make([]types.Value, len(entries))
+		for i, e := range entries {
+			var err error
+			if keys[i], err = valueOf(e.GetKey(), t.Key()); err != nil {
+				return types.Value{}, fmt.Errorf("the key of the entry %d: %w", i+1, err)
+			}
+			if values[i], err = valueOf(e.GetValue(), t.Value()); err != nil {
+				return types.Value{}, fmt.Errorf("the value of the entry %d: %w", i+1, err)
+			}
+		}
+		return types.MapValue(keys, values)
+	}
+	return types.Value{}, errors.New("it has no kind that osmia sql knows")
+}
+
+// ofKind fails when the type t does not have the kind k of a value.
+func ofKind(k types.Kind, t types.Type) error {
+	if t.Kind() != k {
+		return fmt.Errorf("it is a value of %s", k)
+	}
 	return nil
 }
 
+// interval returns the INTERVAL of a duration of Protobuf with sec seconds
+// and nanos nanoseconds, and true. It returns false when the duration is not
+// whole microseconds inside the range of INTERVAL.
+func interval(sec int64, nanos int32) (timeval.Interval, bool) {
+	const maxSec = timeval.MaxIntervalMicros / 1e6
+	if nanos%1000 != 0 || sec > maxSec || sec < -maxSec {
+		return timeval.Interval{}, false
+	}
+	return timeval.IntervalFromMicros(sec*1e6 + int64(nanos)/1000)
+}
+
+// jsonWriter writes JSON Lines: one JSON object for each row, with a member
+// for each column, in the order of the columns. A value is the value of JSON
+// that json_object makes of it. A Map whose keys are not STRING is an object
+// whose keys are the values of JSON of its keys, as strings. A statement that
+// returns no rows writes one object with the member "count". It writes
+// nothing for a statement of the CLI.
+type jsonWriter struct {
+	w    io.Writer
+	cols []column
+}
+
+func (j *jsonWriter) columns(cols []*osmiav1.Column) error {
+	var err error
+	j.cols, err = resultColumns(cols)
+	return err
+}
+
 func (j *jsonWriter) row(values []*osmiav1.Value) error {
-	var b bytes.Buffer
-	b.WriteByte('{')
+	vs, err := rowValues(j.cols, values)
+	if err != nil {
+		return err
+	}
+	b := []byte{'{'}
 	for i, c := range j.cols {
 		if i > 0 {
-			b.WriteByte(',')
+			b = append(b, ',')
 		}
-		writeJSONString(&b, c.GetName())
-		b.WriteByte(':')
-		var v *osmiav1.Value
-		if i < len(values) {
-			v = values[i]
+		b, err = jsontext.AppendQuote(b, c.name)
+		if err != nil {
+			return fmt.Errorf("the name of the column %d is not valid UTF-8", i+1)
 		}
-		writeJSONValue(&b, v)
+		b = append(b, ':')
+		b = cast.AppendJSON(b, vs[i], c.typ)
 	}
-	b.WriteString("}\n")
-	_, err := j.w.Write(b.Bytes())
+	b = append(b, "}\n"...)
+	_, err = j.w.Write(b)
 	return err
 }
 
@@ -81,122 +294,54 @@ func (j *jsonWriter) count(n uint64) error {
 
 func (j *jsonWriter) done(string) error { return nil }
 
-// writeJSONString writes s as a JSON string.
-func writeJSONString(b *bytes.Buffer, s string) {
-	out, _ := json.Marshal(s) // a string always encodes
-	b.Write(out)
-}
-
-// writeJSONValue writes a value as JSON. A number of a type that JSON
-// numbers cannot hold without a loss, such as DECIMAL, is a string.
-func writeJSONValue(b *bytes.Buffer, v *osmiav1.Value) {
-	switch k := v.GetKind().(type) {
-	case nil, *osmiav1.Value_Null:
-		b.WriteString("null")
-	case *osmiav1.Value_BoolValue:
-		b.WriteString(strconv.FormatBool(k.BoolValue))
-	case *osmiav1.Value_Int64Value:
-		b.WriteString(strconv.FormatInt(k.Int64Value, 10))
-	case *osmiav1.Value_Uint64Value:
-		b.WriteString(strconv.FormatUint(k.Uint64Value, 10))
-	case *osmiav1.Value_Float64Value:
-		if math.IsNaN(k.Float64Value) || math.IsInf(k.Float64Value, 0) {
-			writeJSONString(b, formatFloat(k.Float64Value))
-			return
-		}
-		b.WriteString(formatFloat(k.Float64Value))
-	case *osmiav1.Value_BytesValue:
-		writeJSONString(b, base64.StdEncoding.EncodeToString(k.BytesValue))
-	case *osmiav1.Value_JsonValue:
-		if json.Valid([]byte(k.JsonValue)) {
-			var c bytes.Buffer
-			if json.Compact(&c, []byte(k.JsonValue)) == nil {
-				b.Write(c.Bytes())
-				return
-			}
-		}
-		writeJSONString(b, k.JsonValue)
-	case *osmiav1.Value_ArrayValue:
-		b.WriteByte('[')
-		for i, e := range k.ArrayValue.GetValues() {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			writeJSONValue(b, e)
-		}
-		b.WriteByte(']')
-	default:
-		writeJSONString(b, text(v))
-	}
-}
-
-// text returns a value as text for a person.
-func text(v *osmiav1.Value) string {
-	switch k := v.GetKind().(type) {
-	case nil, *osmiav1.Value_Null:
+// text returns v, a value of the type t, as text for a person: NULL, the
+// text form of its type, x” with the hexadecimal digits of a BYTES, and the
+// value of JSON of an Array, a Struct, or a Map, as --format json writes it.
+func text(v types.Value, t types.Type) string {
+	if v.IsNull() {
 		return "NULL"
-	case *osmiav1.Value_BoolValue:
-		return strconv.FormatBool(k.BoolValue)
-	case *osmiav1.Value_Int64Value:
-		return strconv.FormatInt(k.Int64Value, 10)
-	case *osmiav1.Value_Uint64Value:
-		return strconv.FormatUint(k.Uint64Value, 10)
-	case *osmiav1.Value_Float64Value:
-		return formatFloat(k.Float64Value)
-	case *osmiav1.Value_DecimalValue:
-		return k.DecimalValue
-	case *osmiav1.Value_StringValue:
-		return k.StringValue
-	case *osmiav1.Value_BytesValue:
-		return "x'" + hex.EncodeToString(k.BytesValue) + "'"
-	case *osmiav1.Value_UuidValue:
-		return k.UuidValue
-	case *osmiav1.Value_TimestampValue:
-		return k.TimestampValue.AsTime().UTC().Format(time.RFC3339Nano)
-	case *osmiav1.Value_DateValue:
-		d := k.DateValue
-		return fmt.Sprintf("%04d-%02d-%02d", d.GetYear(), d.GetMonth(), d.GetDay())
-	case *osmiav1.Value_IntervalValue:
-		return k.IntervalValue.AsDuration().String()
-	case *osmiav1.Value_JsonValue:
-		return k.JsonValue
-	case *osmiav1.Value_ArrayValue:
-		parts := make([]string, len(k.ArrayValue.GetValues()))
-		for i, e := range k.ArrayValue.GetValues() {
-			parts[i] = text(e)
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
 	}
-	return ""
+	// The other kinds have a text form.
+	//exhaustive:ignore
+	switch v.Kind() {
+	case types.Bytes:
+		return "x'" + hex.EncodeToString([]byte(v.AsBytes())) + "'"
+	case types.Array, types.Struct, types.Map:
+		return string(cast.AppendJSON(nil, v, t))
+	}
+	return cast.Format(v, t)
 }
-
-func formatFloat(f float64) string { return strconv.FormatFloat(f, 'g', -1, 64) }
 
 // tableWriter writes a table for a person. It holds the rows of a result
 // until the end, to know the width of each column.
 type tableWriter struct {
-	w    io.Writer
-	cols []string
-	rows [][]string
+	w     io.Writer
+	types []column
+	cols  []string
+	rows  [][]string
 }
 
 func (t *tableWriter) columns(cols []*osmiav1.Column) error {
+	var err error
+	if t.types, err = resultColumns(cols); err != nil {
+		return err
+	}
 	t.cols = make([]string, len(cols))
-	for i, c := range cols {
-		t.cols[i] = c.GetName()
+	for i, c := range t.types {
+		t.cols[i] = c.name
 	}
 	t.rows = nil
 	return nil
 }
 
 func (t *tableWriter) row(values []*osmiav1.Value) error {
-	cells := make([]string, len(t.cols))
-	for i := range cells {
-		var v *osmiav1.Value
-		if i < len(values) {
-			v = values[i]
-		}
-		cells[i] = oneLine(text(v))
+	vs, err := rowValues(t.types, values)
+	if err != nil {
+		return err
+	}
+	cells := make([]string, len(vs))
+	for i, v := range vs {
+		cells[i] = oneLine(text(v, t.types[i].typ))
 	}
 	t.rows = append(t.rows, cells)
 	return nil

@@ -27,6 +27,17 @@ var simpleKinds = map[syntax.TypeKind]types.Kind{
 	syntax.TypeJSON:     types.JSON,
 }
 
+// ParseType returns the type that text writes as a statement writes a type,
+// such as the type of a column of a result. It fails as a statement with that
+// type fails: with SQL_SYNTAX for a text that is not a type of the DB.
+func ParseType(text string) (types.Type, error) {
+	st, err := syntax.ParseType(text)
+	if err != nil {
+		return types.Type{}, err.DBError()
+	}
+	return bindType(st)
+}
+
 // bindType returns the type that a statement writes as st. The functions of
 // package types check the rules of the types. A type that the DB does not
 // have fails with SQL_SYNTAX, whose sqlOffset is the offset of the type

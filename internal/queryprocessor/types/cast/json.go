@@ -97,17 +97,22 @@ func jsonToComposite(from, to types.Type) (Func, error) {
 // value nests objects and arrays deeper than the limit of JSON, as a JSON
 // in a Struct can.
 func ToJSON(v types.Value, t types.Type) (string, error) {
-	text, perr := jsonvalue.Parse(string(appendJSON(nil, v, t)))
+	text, perr := jsonvalue.Parse(string(AppendJSON(nil, v, t)))
 	if perr != nil {
 		return "", perr.DBError("the value of JSON of the value")
 	}
 	return text, nil
 }
 
-// appendJSON appends the value of JSON of v, a value of the type t. It
-// writes the members of an object in the order of the fields or of the
-// keys: ToJSON puts them in the order of the text form.
-func appendJSON(b []byte, v types.Value, t types.Type) []byte {
+// AppendJSON appends the value of JSON of v, a value of the type t, as
+// ToJSON gives it, with two differences. It writes the members of an object
+// in the order of the fields of a Struct and of the keys of a Map, where
+// ToJSON puts them in the order of the text form of JSON. And t can have a
+// Map whose keys are not STRING, which json_object does not take: the
+// value of JSON of such a Map is an object whose keys are the strings of the
+// values of JSON of the keys of the Map, such as "1" for the INT64 1 and
+// the Base64 of a BYTES key.
+func AppendJSON(b []byte, v types.Value, t types.Type) []byte {
 	if v.IsNull() {
 		return append(b, "null"...)
 	}
@@ -124,7 +129,7 @@ func appendJSON(b []byte, v types.Value, t types.Type) []byte {
 			if i > 0 {
 				b = append(b, ',')
 			}
-			b = appendJSON(b, e, t.Elem())
+			b = AppendJSON(b, e, t.Elem())
 		}
 		return append(b, ']')
 	case types.Struct:
@@ -134,7 +139,7 @@ func appendJSON(b []byte, v types.Value, t types.Type) []byte {
 				b = append(b, ',')
 			}
 			b = append(appendString(b, f.Name), ':')
-			b = appendJSON(b, v.Fields()[i], f.Type)
+			b = AppendJSON(b, v.Fields()[i], f.Type)
 		}
 		return append(b, '}')
 	case types.Map:
@@ -144,12 +149,28 @@ func appendJSON(b []byte, v types.Value, t types.Type) []byte {
 				b = append(b, ',')
 			}
 			key, value := v.Entry(i)
-			b = append(appendString(b, key.AsString()), ':')
-			b = appendJSON(b, value, t.Value())
+			b = append(appendString(b, mapKey(key, t.Key())), ':')
+			b = AppendJSON(b, value, t.Value())
 		}
 		return append(b, '}')
 	}
 	return append(b, Format(v, t)...)
+}
+
+// mapKey returns the key of a member of an object for the key k of a Map,
+// whose type is t: the content of the string of JSON of k, or the text of
+// its number or its true or false.
+func mapKey(k types.Value, t types.Type) string {
+	// The other kinds are strings in their text forms, numbers, or true and
+	// false: Format gives each.
+	//exhaustive:ignore
+	switch k.Kind() {
+	case types.String:
+		return k.AsString()
+	case types.Bytes:
+		return base64.StdEncoding.EncodeToString([]byte(k.AsBytes()))
+	}
+	return Format(k, t)
 }
 
 // appendString appends s, which is valid UTF-8, as a string of JSON.
