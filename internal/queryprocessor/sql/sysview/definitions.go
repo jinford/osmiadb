@@ -16,6 +16,9 @@ import (
 // of the table. The namespace system holds the views, which are no tables,
 // so the views of the tables list none of them.
 
+// standardTable is the table_kind of system.tables of a standard table.
+const standardTable = "STANDARD"
+
 // The constraint types of system.constraints.
 const (
 	primaryKeyType = "PRIMARY_KEY"
@@ -67,9 +70,9 @@ func readSchemas(c *Context, yield func(row systemviews.SchemasRow[types.Value])
 	}
 	system := false
 	err := eachNamespace(c, func(name string, _ catalog.ObjectID) error {
-		if !system && name > Namespace {
+		if !system && name > catalog.SystemName {
 			system = true
-			if err := yield(row(Namespace, true)); err != nil {
+			if err := yield(row(catalog.SystemName, true)); err != nil {
 				return err
 			}
 		}
@@ -78,11 +81,12 @@ func readSchemas(c *Context, yield func(row systemviews.SchemasRow[types.Value])
 	if err != nil || system {
 		return err
 	}
-	return yield(row(Namespace, true))
+	return yield(row(catalog.SystemName, true))
 }
 
 // readTables reads system.tables: each table, with its size in every
-// tenant, which access.TableSize measures from its keys.
+// tenant, which access.TableSize measures from its keys. Every table of the
+// catalog is a standard table.
 func readTables(c *Context, yield func(row systemviews.TablesRow[types.Value]) error) error {
 	return eachTable(c, func(schema, name string, t *catalog.Table) error {
 		size, err := access.TableSize(c.Look, c.Acct, t)
@@ -98,11 +102,14 @@ func readTables(c *Context, yield func(row systemviews.TablesRow[types.Value]) e
 			tenantColumn = types.StringValue(t.Columns[i].Name)
 		}
 		return yield(systemviews.TablesRow[types.Value]{
-			SchemaName:   types.StringValue(schema),
-			TableName:    types.StringValue(name),
-			TenantColumn: tenantColumn,
-			RowCount:     types.Uint64Value(size.Rows),
-			SizeBytes:    types.Uint64Value(size.Bytes),
+			SchemaName:      types.StringValue(schema),
+			TableName:       types.StringValue(name),
+			TenantColumn:    tenantColumn,
+			RowCount:        types.Uint64Value(size.Rows),
+			SizeBytes:       types.Uint64Value(size.Bytes),
+			TableKind:       types.StringValue(standardTable),
+			TimeIndexColumn: types.Null(),
+			TtlInterval:     types.Null(),
 		})
 	})
 }

@@ -1,8 +1,8 @@
 package bind
 
 import (
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/sysview"
 )
 
 // FromItem is an item of FROM: a source of rows, which the query joins to
@@ -110,7 +110,7 @@ func (b *binder) fromItem(ref syntax.TableRef, sc *scope) (Source, error) {
 	if src, ok, err := b.withQuery(name, sc); ok || err != nil {
 		return src, err
 	}
-	if s := name.Name.Schema; s != nil && s.Name == sysview.Namespace {
+	if s := name.Name.Schema; s != nil && s.Name == catalog.SystemName {
 		return b.systemView(name, sc)
 	}
 	t, err := b.useTable(name.Name)

@@ -13,9 +13,11 @@ import (
 
 // bindInsert binds INSERT INTO <table> [(<column>, ...)] VALUES (...), ...
 // and INSERT INTO <table> [(<column>, ...)] <query>. A column that the
-// statement does not name gets NULL, but the tenant column, which gets the
-// tenant ID of the transaction when it has one. It checks every expression,
-// so the statement fails before it writes a row when one does not bind.
+// statement does not name gets its DEFAULT, or else NULL, but the tenant
+// column, which gets the tenant ID of the transaction when it has one. A
+// generated column gets the value of its expression. It checks every
+// expression, so the statement fails before it writes a row when one does
+// not bind.
 func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 	if s.OnConflict != nil {
 		return nil, notBuilt("this server does not run INSERT ... ON CONFLICT")
@@ -27,7 +29,10 @@ func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets, err := insertColumns(s.Columns, t.Def.Columns, t.Object)
+	if t.Checks, err = b.rowChecks(t); err != nil {
+		return nil, err
+	}
+	targets, err := insertColumns(s.Columns, t)
 	if err != nil {
 		return nil, err
 	}
@@ -40,6 +45,12 @@ func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
 		return nil, err
 	}
 	if out.Targets, out.Tenant, err = b.fillTenant(t, targets); err != nil {
+		return nil, err
+	}
+	if out.Defaults, err = b.insertDefaults(t, out.Targets); err != nil {
+		return nil, err
+	}
+	if out.Generated, err = b.generatedColumns(t); err != nil {
 		return nil, err
 	}
 	if out.Returning, err = b.bindReturning(s.Returning, t); err != nil {
@@ -92,14 +103,18 @@ func (b *binder) fillTenant(t Table, targets []int) ([]int, *Expr, error) {
 	return append(slices.Clip(targets), pos), constant(v), nil
 }
 
-// insertColumns returns the position in cols of each column that an INSERT
-// writes: the columns that names gives, or every column when names is nil.
-// table is the name of the table, without its namespace.
-func insertColumns(names []*syntax.Ident, cols []catalog.Column, table string) ([]int, error) {
+// insertColumns returns the position in the columns of the table t of each
+// column that an INSERT writes: the columns that names gives, or every
+// column that is not generated when names is nil. A statement does not name
+// a generated column.
+func insertColumns(names []*syntax.Ident, t Table) ([]int, error) {
+	cols := t.Def.Columns
 	if names == nil {
-		all := make([]int, len(cols))
-		for i := range all {
-			all[i] = i
+		var all []int
+		for i, c := range cols {
+			if c.Generated == nil {
+				all = append(all, i)
+			}
 		}
 		return all, nil
 	}
@@ -107,7 +122,10 @@ func insertColumns(names []*syntax.Ident, cols []catalog.Column, table string) (
 	for i, n := range names {
 		pos := slices.IndexFunc(cols, func(c catalog.Column) bool { return c.Name == n.Name })
 		if pos < 0 {
-			return nil, notFound("column", table+"."+n.Name)
+			return nil, notFound("column", t.Object+"."+n.Name)
+		}
+		if cols[pos].Generated != nil {
+			return nil, writesGenerated(t, n.Name)
 		}
 		if slices.Contains(targets[:i], pos) {
 			//msgcheck:allow the name of a column is allowed in an error
@@ -121,13 +139,17 @@ func insertColumns(names []*syntax.Ident, cols []catalog.Column, table string) (
 // bindUpdate binds UPDATE <table> SET <column> = <expression>, ... [WHERE
 // <condition>]. The expressions of SET read the values of the row before the
 // statement. SET cannot name the tenant column, whatever its value: the
-// tenant of a row never changes.
+// tenant of a row never changes. SET cannot name a generated column either:
+// the statement computes it from the row after SET.
 func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 	if s.InBackground {
 		return nil, notBuilt("this server does not run IN BACKGROUND")
 	}
 	t, err := b.writtenTable(s.Table)
 	if err != nil {
+		return nil, err
+	}
+	if t.Checks, err = b.rowChecks(t); err != nil {
 		return nil, err
 	}
 	sc := tableScope(t, nil)
@@ -141,6 +163,9 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 			//msgcheck:allow the name of a column is allowed in an error
 			return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the statement sets the column %s twice", a.Column.Name))
 		}
+		if t.Def.Columns[pos].Generated != nil {
+			return nil, writesGenerated(t, a.Column.Name)
+		}
 		if t.Def.Columns[pos].ID == t.Def.TenantColumn {
 			//msgcheck:allow the names of a column and a table are allowed in an error
 			return nil, dberr.New(reasons.InvalidRequest, fmt.Sprintf("the statement sets the column %s, which is the column of TENANT BY of the table %s; the tenant of a row does not change", a.Column.Name, t.Name))
@@ -149,6 +174,9 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 		if out.Values[i], err = b.assigned(a.Value, t.Def.Columns[pos], sc); err != nil {
 			return nil, err
 		}
+	}
+	if out.Generated, err = b.generatedColumns(t); err != nil {
+		return nil, err
 	}
 	if s.Where != nil {
 		if out.Where, err = b.condition(s.Where, sc, "WHERE"); err != nil {

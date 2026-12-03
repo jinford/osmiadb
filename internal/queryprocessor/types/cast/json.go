@@ -413,12 +413,13 @@ func fieldIndex(fields []types.Field, name string) int {
 }
 
 // within returns err, an error of a part of a value, with place, which
-// names the part, in front of its message.
+// names the part, in front of its message. It keeps the reason and the
+// metadata of err.
 func within(err error, place string) error {
 	e, ok := errors.AsType[*dberr.Error](err)
 	if !ok {
 		return fmt.Errorf("%s: %w", place, err)
 	}
-	//msgcheck:allow place names a part of a value by its position or by the name of a field, and the message of e follows the rule
-	return dberr.New(e.Reason(), place+": "+e.Error())
+	//msgcheck:allow place names a part of a value by its position or by the name of a field
+	return e.Within(place)
 }

@@ -83,6 +83,9 @@ type level struct {
 	// SELECT parts of the level is written, in the order of the items: the
 	// columns of INSERT ... SELECT. It is nil for another query.
 	targets []types.Type
+	// reads holds the slots of the level that its expressions read, when
+	// the binder needs to know them, and is nil otherwise.
+	reads map[int]bool
 }
 
 // scope holds the columns that the expressions of a query level can read:
@@ -211,6 +214,9 @@ func (s *scope) resolve(ref *syntax.ColumnRef) (*Expr, []*syntax.Ident, error) {
 // scope of a grouped query reads it from the row of a group, where it can
 // fail at the offset at.
 func (s *scope) read(c columnRef, level, at int) (*Expr, error) {
+	if s.level.reads != nil {
+		s.level.reads[c.rel.offset+c.pos] = true
+	}
 	if s.group != nil {
 		return s.group.column(c, level, at)
 	}
@@ -286,6 +292,9 @@ func (s *scope) named(parts []*syntax.Ident) (*relation, error) {
 func (b *binder) compileColumnRef(ref *syntax.ColumnRef, sc *scope) (*Expr, error) {
 	x, fields, err := sc.resolve(ref)
 	if err != nil {
+		return nil, err
+	}
+	if err := b.rule.column(x, ref.Parts[0].At); err != nil {
 		return nil, err
 	}
 	if len(fields) == 0 {

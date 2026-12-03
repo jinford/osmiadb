@@ -101,6 +101,9 @@ type Update struct {
 	// expression.
 	Targets []int
 	Values  []*bind.Expr
+	// Generated holds the expression of each generated column, which reads
+	// the row after SET.
+	Generated []bind.ColumnExpr
 	bind.Returning
 }
 
@@ -167,7 +170,7 @@ func Build(s bind.Statement) Plan {
 		}
 		return p
 	case *bind.Update:
-		return &Update{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Targets: s.Targets, Values: s.Values, Returning: s.Returning}
+		return &Update{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Targets: s.Targets, Values: s.Values, Generated: s.Generated, Returning: s.Returning}
 	case *bind.Delete:
 		return &Delete{Subplans: nested(s.Nested), Scan: Scan{Table: s.Table, Range: chooseRange(terms(s.Where), &s.Table, Place{})}, Where: s.Where, Returning: s.Returning}
 	case *bind.TruncateTable:

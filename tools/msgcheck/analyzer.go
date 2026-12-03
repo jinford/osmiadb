@@ -106,7 +106,14 @@ func run(pass *analysis.Pass) (any, error) {
 		}
 		switch {
 		case isFunc(fn, dberrPkg, "New") && len(call.Args) >= 2:
+			if r, ok := ast.Unparen(call.Args[0]).(*ast.CallExpr); ok {
+				if m := callee(pass, r); m != nil && isMethod(m, dberrPkg, "Error", "Reason") {
+					pass.Reportf(call.Pos(), "dberr.New with the reason of another *dberr.Error drops the metadata and the cause of that error; call Within on it to put text in front of its message")
+				}
+			}
 			checkMessage(pass, call.Args[1], report)
+		case isMethod(fn, dberrPkg, "Error", "Within") && len(call.Args) == 1:
+			checkMessage(pass, call.Args[0], report)
 		case isFunc(fn, dberrPkg, "Field") && len(call.Args) == 2:
 			checkArg(pass, call.Args[1], report)
 		case isMethod(fn, loggingPkg, "Logger", "Debug") && len(call.Args) >= 2:

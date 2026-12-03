@@ -142,6 +142,18 @@ type Row struct {
 	key, value []byte
 }
 
+// columnError returns err, the failure of the check of the value of the
+// column c of a row of t, with the column and the table in front of its
+// message. It keeps the reason and the metadata of err.
+func columnError(err error, t Table, c catalog.Column) error {
+	var e *dberr.Error
+	if !errors.As(err, &e) {
+		return fmt.Errorf("encode a row of the table %d: the column %q: %w", t.Def.ID, c.Name, err)
+	}
+	//msgcheck:allow the text holds the names of a column and a table, which the rule allows
+	return e.Within(fmt.Sprintf("the value of the column %s of the table %s", c.Name, t.Name))
+}
+
 // Encode checks the values of a row that a statement writes to t, and
 // returns the row. It fails with NOT_NULL_VIOLATION when the row has NULL in
 // a column that does not allow NULL, VALUE_OUT_OF_RANGE when a DECIMAL does
@@ -170,12 +182,7 @@ func Encode(t Table, values []types.Value) (Row, error) {
 			continue
 		}
 		if err := c.Type.Check(v); err != nil {
-			var e *dberr.Error
-			if !errors.As(err, &e) {
-				return Row{}, fmt.Errorf("encode a row of the table %d: the column %q: %w", def.ID, c.Name, err)
-			}
-			//msgcheck:allow the message holds the names of a column and a table, and the message of e, which follows the rule
-			return Row{}, dberr.New(e.Reason(), fmt.Sprintf("the value of the column %s of the table %s: %s", c.Name, t.Name, e.Error()))
+			return Row{}, columnError(err, t, c)
 		}
 	}
 	id, err := rowTenant(def, t.Name, values)

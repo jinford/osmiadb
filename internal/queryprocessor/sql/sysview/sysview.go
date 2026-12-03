@@ -44,11 +44,6 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
-// Namespace is the name of the namespace of the system views. The catalog
-// has no namespace of this name: the views are the objects of the
-// namespace, and no statement creates, changes, or drops an object in it.
-const Namespace = "system"
-
 // Context is what a reader of a view reads, in one run of a statement.
 type Context struct {
 	// Catalog reads the definitions, and Look reads the keys, as the
@@ -88,8 +83,8 @@ type Server struct {
 	// math.MaxInt64 mean no limit.
 	MemoryLimit int64
 	// DiskFree returns the free space of the disk of the data directory,
-	// in bytes. It is nil for a server in memory, which keeps no data on a
-	// disk.
+	// in bytes. It is nil for a server in memory, which has no data
+	// directory.
 	DiskFree func() (uint64, error)
 }
 
@@ -173,6 +168,14 @@ func (handlers) Constraints(systemviews.View) systemviews.Reader[*Context, syste
 }
 
 func (handlers) Cluster(systemviews.View) systemviews.Reader[*Context, systemviews.ClusterRow[types.Value]] {
+	return nil
+}
+
+func (handlers) Shards(systemviews.View) systemviews.Reader[*Context, systemviews.ShardsRow[types.Value]] {
+	return nil
+}
+
+func (handlers) ColumnarParts(systemviews.View) systemviews.Reader[*Context, systemviews.ColumnarPartsRow[types.Value]] {
 	return nil
 }
 

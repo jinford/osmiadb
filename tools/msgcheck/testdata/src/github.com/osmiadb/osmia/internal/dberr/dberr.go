@@ -8,3 +8,7 @@ type FieldValue struct{}
 func New(e int, message string, fields ...FieldValue) *Error { return nil }
 
 func Field(f int, v string) FieldValue { return FieldValue{} }
+
+func (e *Error) Within(what string) *Error { return e }
+
+func (e *Error) Reason() int { return 0 }

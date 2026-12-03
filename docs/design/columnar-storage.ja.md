@@ -35,7 +35,7 @@
 * **ファイル構成：**
   1. **ヘッダ：** フォーマット版、テーブル ID、パーティション日、スキーマ列 ID 一覧、総行数、Row Group 目次オフセット。
   2. **Row Group（8,192 行単位）：** 列ごとに連続した圧縮チャンク（`ColumnChunk`）を格納する。各列チャンクは独立した CRC32C チェックサムを持つ。
-  3. **Row Group メタデータ（ZoneMap）：** 各 Row Group について `tenant_id` の `[min, max]`、`time_index` の `[min, max]`、および全比較可能列の `[min, max, null_count]` と各列チャンクのファイル内オフセット・圧縮後サイズを保持する。
+  3. **Row Group メタデータ（ZoneMap と等価スキップフィルタ）：** 各 Row Group について `tenant_id` の `[min, max]`、`time_index` の `[min, max]`、全比較可能列の `[min, max, null_count]`、各列チャンクのファイル内オフセット・圧縮後サイズ、および `CREATE INDEX` が宣言された列の等価スキップフィルタ（実装は固定パラメータの Bloom Filter 等。ハッシュ関数・ビット長はフォーマット版で固定し CL-3 を維持する）を保持する。
   4. **フッタ：** メタデータオフセットと全体チェックサム。
 
 ## 列圧縮と ZoneMap
@@ -53,7 +53,8 @@
 | `JSON`、`BYTES`、`Array`、`Struct`、`Map` | 決定論的シリアライズ ＋ zstd |
 | `Nullable` 列 | 有効性ビットマップ（Validity Bitmap）を別チャンクで保持 |
 
-* **プルーニング：** `Query` が `tenant_id`、`time_index`、または比較可能列に対する条件を持つ場合、まずパーティション日と `.cpart` の時間範囲で不要なファイルを除外し、次に Row Group の ZoneMap で一致しない Row Group をスキップし、最後に SQL が参照する列の `ColumnChunk` だけを読み込む。
+* **プルーニング：** `Query` が `tenant_id`、`time_index`、または比較可能列に対する条件を持つ場合、まずパーティション日と `.cpart` の時間範囲で不要なファイルを除外し、次に Row Group の ZoneMap および索引付き列の等価スキップフィルタ（`=`、`IN`）で一致しない Row Group をスキップし、最後に SQL が参照する列の `ColumnChunk` だけを読み込む。
+* **`TIME INDEX` 逆順走査の早期打ち切り：** `ORDER BY <time_index> DESC LIMIT N` のように最新順で件数を絞る読み取りでは、新しい時間パーティションと `.cpart` の末尾 Row Group から逆順に走査し、条件を満たす行が `N` 件揃った時点で残りの古いパートを読まずに終了する。
 * **列バッチ実行：** Append-Only テーブルの単体スキャンおよび `WHERE`・`GROUP BY`・集計関数は、行ごとの `Value` 構造体に展開せず、Row Group から復号した型付き列バッチ（例：2,048 行単位）のままフィルタとハッシュ集計を行う。
 
 ## 書き込み・スナップショット・併合
@@ -65,6 +66,7 @@
 * **スナップショット（CL-2）：** ある `LSN` のスナップショットは、その時点で有効な `.cpart` の集合と、MemPart の適用済み位置を保持する。`.cpart` は不変なので、スナップショット保持中にバックグラウンド併合や書き直しが走っても読み取り結果は変わらない。
 * **バックグラウンド併合（Merge Step）：** 同一 `(table_id, partition_day)` に小さな `.cpart` が溜まった場合、KV Store のストレージエンジンと同じ決定論的ステップ＋ペース制御（`background_speed`）で目標サイズ（64 MiB）の `.cpart` へマージソートする。
   * 1 テナントのデータが十分大きい場合はテナント境界で `.cpart` を分割し、大口テナントの `PURGE TENANT` を書き直しなしで完結させる。
+* **索引の追加と削除：** 既存の Append-Only テーブルにオンラインで `CREATE INDEX` が追加された場合、以後にフラッシュ・併合する `.cpart` には等価スキップフィルタを書き込み、既存の `.cpart` にはバックグラウンドジョブでスキップフィルタを付与して差し替える。`DROP INDEX` 時は即座にスキップフィルタの参照を止め、不要なフィルタ領域は以後の併合・書き直しで回収する。
 * **起動時の整合：** 起動時は KV Store のマニフェストが指さない `.cpart` を孤児ファイルとして削除し、指している `.cpart` が存在しない場合はデータの破損としてプロセスを止める。
 
 ## TTL 削除と範囲の削除
@@ -98,4 +100,4 @@
 位置づけ：規範
 
 * 上限は [大きさと時間の上限](limits.ja.md#大きさと時間の上限) に定める（1 行 1 MiB、MemPart 合計 64 MiB、1 パーティションの未併合パート数 32/64、1 回の `INSERT` で同時に開く時間パーティション数 64）。
-* 監視指標は [監視指標](operations.ja.md#監視指標) の Columnar Store 向け指標（`osmia_columnar_*`）で公開し、パートの詳細は [`system.columnar_parts`](system-views.ja.md#マルチシャード列指向向けの追加ビュー) で確認できる。
+* 監視指標は [監視指標](operations.ja.md#監視指標) の Columnar Store 向け指標（`osmia_columnar_*`）で公開し、パートの詳細は [`system.columnar_parts`](system-views.ja.md#systemcolumnar_parts) で確認できる。

@@ -740,7 +740,7 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * ノード共有 CommitLog（複数シャードの WAL 追記を 1 回のグループコミット `fsync` に束ねる層）。
 * シャード単位のトランザクション境界：テナント付き Tx / `Query` からの共有テーブル参照・書き込みの禁止、`CROSS TENANT` 書き込みの禁止（[テナントなしのデータ](design/tenants.ja.md#テナントなしのデータ)、[読み書きできる範囲](design/tenants.ja.md#読み書きできる範囲)、[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)）。
 * DDL とデータ DML のトランザクション分離、`catalog_version` と `min_catalog_version` の伝播（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。
-* `GetShardMap` RPC、`SHARD_MOVED`、`x-osmia-*` ヘッダ、`system.shards`、シャードと CommitLog の監視指標を定義ファイル（`proto/`、`defs/`）へ追加する（[マルチシャード対応の拡張](design/api.ja.md#マルチシャード対応の拡張)、[マルチシャード・列指向向けの追加ビュー](design/system-views.ja.md#マルチシャード列指向向けの追加ビュー)、[マルチシャード・列指向ストレージ向けの追加指標](design/operations.ja.md#マルチシャード列指向ストレージ向けの追加指標)）。
+* `GetShardMap` RPC、`SHARD_MOVED`、`x-osmia-*` ヘッダ、シャードと CommitLog の監視指標を定義ファイル（`proto/`、`defs/`）へ追加する（[マルチシャード対応の拡張](design/api.ja.md#マルチシャード対応の拡張)、[マルチシャード・列指向ストレージ向けの追加指標](design/operations.ja.md#マルチシャード列指向ストレージ向けの追加指標)）。
 * `CROSS TENANT` の読み取り専用 `Query` におけるシャード横断 scatter-gather 実行。
 
 **後に回すもの**
@@ -762,25 +762,29 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 **作るもの**
 
-* `CREATE APPEND ONLY TABLE`、`TIME INDEX`、`TTL`、操作の規則（[Append-Only テーブル](design/tables.ja.md#append-only-テーブル)、[Table と Stream](design/objects.ja.md#table-と-stream)）。
-* Columnar Store（`.cpart`、UTC 日パーティション、Row Group、ZoneMap、決定論的列圧縮、Active MemPart、フラッシュ・併合・書き直し・TTL 期限切れ削除ステップ、KV Store マニフェスト単一根への統合、OLTP キャッシュ隔離）（[列指向ストレージ](design/columnar-storage.ja.md)）。
-* 列バッチによるフィルタ・`GROUP BY` 集計実行器、および時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`）（[時系列集計向けの時刻関数](design/expressions.ja.md#時系列集計向けの時刻関数)、[時系列・分布集計向けの追加集計関数](design/expressions.ja.md#時系列分布集計向けの追加集計関数)）。
-* Append-Only テーブルの `EXPLAIN`、OCC 競合規則（`INSERT` 非競合・トランザクション内 `SELECT` 時間範囲競合）、1 行 1 MiB ほかの上限（[`EXPLAIN`](design/sql.ja.md#explain)、[競合の条件](design/transactions.ja.md#競合の条件)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
-* 追加関数・文・`system.columnar_parts`・`system.tables` 追加列・`osmia_columnar_*` 監視指標を定義ファイル（`defs/`）へ移す。
+* `CREATE APPEND ONLY TABLE`、`TIME INDEX`、`TTL`、単一列等価検索用の `CREATE INDEX`、および操作の規則（[Append-Only テーブル](design/tables.ja.md#append-only-テーブル)、[Table と Stream](design/objects.ja.md#table-と-stream)）。
+* Columnar Store（`.cpart`、UTC 日パーティション、Row Group、ZoneMap、索引付き列の等価スキップフィルタ、決定論的列圧縮、Active MemPart、フラッシュ・併合・書き直し・TTL 期限切れ削除ステップ、KV Store マニフェスト単一根への統合、OLTP キャッシュ隔離）（[列指向ストレージ](design/columnar-storage.ja.md)）。
+* 構造化 `AppendBatch`（`ExecuteTxRequest.appends`、`AppendResult`、`appendIndex` / `rowIndex` メタデータ）（[Append-Only 一括追記の拡張](design/api.ja.md#append-only-一括追記の拡張)）。
+* 列バッチによるフィルタ・`GROUP BY` 集計実行器、`TIME INDEX` 逆順走査の早期打ち切り（`ORDER BY <time_index> DESC LIMIT N`）、および時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`）（[時系列集計向けの時刻関数](design/expressions.ja.md#時系列集計向けの時刻関数)、[時系列・分布集計向けの追加集計関数](design/expressions.ja.md#時系列分布集計向けの追加集計関数)）。
+* Append-Only テーブルの `EXPLAIN`（`filter_indexes` 含む）、OCC 競合規則（`INSERT` / `AppendBatch` 非競合・トランザクション内 `SELECT` 時間範囲競合）、1 行 1 MiB ほかの上限（[`EXPLAIN`](design/sql.ja.md#explain)、[競合の条件](design/transactions.ja.md#競合の条件)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
+* `system.columnar_parts` と、`system.tables` の Append-Only テーブルの列（[`system.columnar_parts`](design/system-views.ja.md#systemcolumnar_parts)、[`system.tables`](design/system-views.ja.md#systemtables)）。
+* 追加 RPC フィールド・メタデータ・関数・文・`osmia_columnar_*` 監視指標を定義ファイル（`proto/`、`defs/`）へ移す。
 
 **後に回すもの**
 
 * `ALTER TABLE` による列追加・削除と `SET TTL` / `DROP TTL`（[Milestone 23](#milestone-23オンラインのスキーマ変更)）。
+* すでに行がある Append-Only テーブルへのオンライン `CREATE INDEX` バックフィル（[Milestone 24](#milestone-24ジョブとバックグラウンドの-ddl)）。この Milestone では、テーブルを作ったトランザクションの中でだけ索引を作れる。
 * 24 時間以内の物理消去の規模検査（[Milestone 13](#milestone-13ディスクの空き)）。
 
 **完了の条件**
 
 * CL-1、CL-2、CL-3、CL-4 の照合を始める。
-* 通常テーブルの更新と Append-Only テーブルへの `INSERT` を同一シャードの同一トランザクションで行い、クラッシュ復旧後も両方あるか両方ないかである（TX-2、CL-1）。
-* 同じ操作列を 2 回流したとき、`.cpart` の SHA-256 ファイル名一覧が完全に一致する（CL-3）。
+* 通常テーブルの更新と Append-Only テーブルへの `INSERT` / 構造化 `AppendBatch` を同一シャードの同一トランザクションで行い、クラッシュ復旧後も両方あるか両方ないかである（TX-2、CL-1）。
+* 同じ操作列を 2 回流したとき、等価スキップフィルタを含む `.cpart` の SHA-256 ファイル名一覧が完全に一致する（CL-3）。
+* Append-Only テーブルの索引の有無で、機械的に作った `=` / `IN` 問い合わせの結果が常に一致する。
 * `.cpart` の CRC32C 破損注入で、誤った集計結果を返さず `data_corrupted` で停止する。
 * 仮想時計を進めて `TTL` 期限切れパーティションが確定エントリ経由で削除され、スナップショット解放後にファイルが消える。
-* 場面：MemPart フラッシュ途中の強制終了。併合・書き直しステップと古いスナップショットの並行。`PURGE TENANT` による単一テナント `.cpart` 即時削除と混在 `.cpart` 書き直し。`date_trunc` の夏時間境界とタイムゾーン変換。`percentile` の作業メモリ上限超過。
+* 場面：MemPart フラッシュ途中の強制終了。併合・書き直しステップと古いスナップショットの並行。`AppendBatch` の途中行での `CHECK_VIOLATION` / `TYPE_MISMATCH`（`appendIndex`・`rowIndex` の返却と全体ロールバック）。`ORDER BY <time_index> DESC LIMIT N` の逆順早期打ち切り。`PURGE TENANT` による単一テナント `.cpart` 即時削除と混在 `.cpart` 書き直し。`date_trunc` の夏時間境界とタイムゾーン変換。`percentile` の作業メモリ上限超過。
 
 ## 段階 3：永続性の運用
 
@@ -1070,7 +1074,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 
 **作るもの**
 
-* 公式 SDK（[公式 SDK の契約](design/sdk.ja.md)）。リーダーへの切り替えは、[Milestone 29](#milestone-29raft-による複製) で確かめる。
+* 公式 SDK（[公式 SDK の契約](design/sdk.ja.md)）。構造化 `AppendBatch` 送信と非同期マイクロバッチの `AppendBuffer` を含む。リーダーへの切り替えは、[Milestone 29](#milestone-29raft-による複製) で確かめる。
 * [SDK の契約テスト](#sdk-の契約テスト)。
 
 **完了の条件**
@@ -1078,6 +1082,7 @@ Stream と Consumer を作る。テーブルの更新、イベントの発行、
 * SDK の契約テストが通る。やり直す場合と、やり直さない場合を、エラーの表（[エラー](design/api.ja.md#エラー)）のすべての行について確かめる。
 * 検証ハーネスに、公式 SDK を使う負荷を加える。自動のやり直しと、自動の冪等キーの下で、TX-6 が成り立つ。
 * Consumer ランタイムを使うワーカーで、[Milestone 20](#milestone-20consumer-の配信と決着) の完了の条件が成り立つ。処理が続いている間は、期限切れによる再配信が起きない。
+* `AppendBuffer` が有界バッファ、満杯時の各ポリシー（`Block` / `DropNewest` / `DropOldest`）、一時エラーの再試行と恒久エラーの非再試行、および `Close` 時のフラッシュを満たす。
 * 同じ失敗が、gRPC、HTTP/JSON、公式 SDK、CLI で、同じ `reason` に見える（[どの入り口でも同じに見せる](design/errors-and-logs.ja.md#どの入り口でも同じに見せる)）。
 
 ## 段階 8：高可用性と水平スケール
@@ -1095,7 +1100,7 @@ Meta Raft と各 Data Shard の Journal を Multi-Raft に差し替え、複数�
 * 読み取りの一貫性、フォロワー／Read-only Learner による `ReadIndex` 読み取り、複数シャード横断 `Consume`（[読み取りの一貫性](design/high-availability.ja.md#読み取りの一貫性)）。
 * シャードリーダーが行うバックアップ送信と、シャードごとの状態の照合（[バックアップとアップグレード](design/high-availability.ja.md#バックアップとアップグレード)、[状態の照合](design/high-availability.ja.md#状態の照合)）。
 * 公式 SDK の `GetShardMap`・シャード追従・`min_catalog_version` 伝播（[接続・認証・機能レベル](design/sdk.ja.md#接続認証機能レベル)）。
-* クラスタとシャードの状態（[`system.cluster`](design/system-views.ja.md#systemcluster)、[`system.shards`](design/system-views.ja.md#マルチシャード列指向向けの追加ビュー)）。
+* クラスタとシャードの状態（[`system.cluster`](design/system-views.ja.md#systemcluster)、[`system.shards`](design/system-views.ja.md#systemshards)）。
 
 **完了の条件**
 

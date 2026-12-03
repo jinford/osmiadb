@@ -77,6 +77,77 @@ func (FunctionKind) EnumDescriptor() ([]byte, []int) {
 	return file_osmia_defs_v1_functions_proto_rawDescGZIP(), []int{0}
 }
 
+// Dependence is what the value of a call of a function depends on. An
+// expression that a table keeps, such as the expression of a generated
+// column, calls only the functions whose values it can compute again with
+// the same result.
+type Dependence int32
+
+const (
+	Dependence_DEPENDENCE_UNSPECIFIED Dependence = 0
+	// The value depends on the arguments alone.
+	// Two calls with the same arguments give the same value, in any
+	// transaction.
+	Dependence_DEPENDENCE_ARGUMENTS Dependence = 1
+	// The value depends on the arguments and on the transaction.
+	// Two calls with the same arguments in one transaction give the same
+	// value, such as the time at which the transaction started.
+	Dependence_DEPENDENCE_TRANSACTION Dependence = 2
+	// The value depends on the arguments and on the data.
+	// The data are the rows and the events that the transaction reads or
+	// writes, such as the rows that it added.
+	Dependence_DEPENDENCE_DATA Dependence = 3
+	// The value can change at each call.
+	// A call can give another value each time that it is evaluated with the
+	// same arguments.
+	Dependence_DEPENDENCE_CALL Dependence = 4
+)
+
+// Enum value maps for Dependence.
+var (
+	Dependence_name = map[int32]string{
+		0: "DEPENDENCE_UNSPECIFIED",
+		1: "DEPENDENCE_ARGUMENTS",
+		2: "DEPENDENCE_TRANSACTION",
+		3: "DEPENDENCE_DATA",
+		4: "DEPENDENCE_CALL",
+	}
+	Dependence_value = map[string]int32{
+		"DEPENDENCE_UNSPECIFIED": 0,
+		"DEPENDENCE_ARGUMENTS":   1,
+		"DEPENDENCE_TRANSACTION": 2,
+		"DEPENDENCE_DATA":        3,
+		"DEPENDENCE_CALL":        4,
+	}
+)
+
+func (x Dependence) Enum() *Dependence {
+	p := new(Dependence)
+	*p = x
+	return p
+}
+
+func (x Dependence) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Dependence) Descriptor() protoreflect.EnumDescriptor {
+	return file_osmia_defs_v1_functions_proto_enumTypes[1].Descriptor()
+}
+
+func (Dependence) Type() protoreflect.EnumType {
+	return &file_osmia_defs_v1_functions_proto_enumTypes[1]
+}
+
+func (x Dependence) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Dependence.Descriptor instead.
+func (Dependence) EnumDescriptor() ([]byte, []int) {
+	return file_osmia_defs_v1_functions_proto_rawDescGZIP(), []int{1}
+}
+
 // FunctionGroup is the table of the documents that shows a scalar function.
 type FunctionGroup int32
 
@@ -133,11 +204,11 @@ func (x FunctionGroup) String() string {
 }
 
 func (FunctionGroup) Descriptor() protoreflect.EnumDescriptor {
-	return file_osmia_defs_v1_functions_proto_enumTypes[1].Descriptor()
+	return file_osmia_defs_v1_functions_proto_enumTypes[2].Descriptor()
 }
 
 func (FunctionGroup) Type() protoreflect.EnumType {
-	return &file_osmia_defs_v1_functions_proto_enumTypes[1]
+	return &file_osmia_defs_v1_functions_proto_enumTypes[2]
 }
 
 func (x FunctionGroup) Number() protoreflect.EnumNumber {
@@ -146,7 +217,7 @@ func (x FunctionGroup) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FunctionGroup.Descriptor instead.
 func (FunctionGroup) EnumDescriptor() ([]byte, []int) {
-	return file_osmia_defs_v1_functions_proto_rawDescGZIP(), []int{1}
+	return file_osmia_defs_v1_functions_proto_rawDescGZIP(), []int{2}
 }
 
 // EmptyResult is the result of an aggregate function over no rows. The
@@ -186,11 +257,11 @@ func (x EmptyResult) String() string {
 }
 
 func (EmptyResult) Descriptor() protoreflect.EnumDescriptor {
-	return file_osmia_defs_v1_functions_proto_enumTypes[2].Descriptor()
+	return file_osmia_defs_v1_functions_proto_enumTypes[3].Descriptor()
 }
 
 func (EmptyResult) Type() protoreflect.EnumType {
-	return &file_osmia_defs_v1_functions_proto_enumTypes[2]
+	return &file_osmia_defs_v1_functions_proto_enumTypes[3]
 }
 
 func (x EmptyResult) Number() protoreflect.EnumNumber {
@@ -199,7 +270,7 @@ func (x EmptyResult) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EmptyResult.Descriptor instead.
 func (EmptyResult) EnumDescriptor() ([]byte, []int) {
-	return file_osmia_defs_v1_functions_proto_rawDescGZIP(), []int{2}
+	return file_osmia_defs_v1_functions_proto_rawDescGZIP(), []int{3}
 }
 
 // FunctionList is the list of the functions of SQL.
@@ -268,9 +339,8 @@ type Function struct {
 	// The table of the documents that shows a scalar function. It is not set
 	// for an aggregate function and a table function.
 	Group FunctionGroup `protobuf:"varint,3,opt,name=group,proto3,enum=osmia.defs.v1.FunctionGroup" json:"group,omitempty"`
-	// Whether a call can return another value each time that it is evaluated
-	// with the same arguments.
-	Volatile bool `protobuf:"varint,4,opt,name=volatile,proto3" json:"volatile,omitempty"`
+	// What the value of a call depends on.
+	Dependence Dependence `protobuf:"varint,4,opt,name=dependence,proto3,enum=osmia.defs.v1.Dependence" json:"dependence,omitempty"`
 	// The ways to call the function. Each is a row of a table.
 	Forms         []*Form `protobuf:"bytes,5,rep,name=forms,proto3" json:"forms,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -328,11 +398,11 @@ func (x *Function) GetGroup() FunctionGroup {
 	return FunctionGroup_FUNCTION_GROUP_UNSPECIFIED
 }
 
-func (x *Function) GetVolatile() bool {
+func (x *Function) GetDependence() Dependence {
 	if x != nil {
-		return x.Volatile
+		return x.Dependence
 	}
-	return false
+	return Dependence_DEPENDENCE_UNSPECIFIED
 }
 
 func (x *Function) GetForms() []*Form {
@@ -568,12 +638,14 @@ const file_osmia_defs_v1_functions_proto_rawDesc = "" +
 	"\x1dosmia/defs/v1/functions.proto\x12\rosmia.defs.v1\x1a\x1cosmia/defs/v1/sqltypes.proto\"_\n" +
 	"\fFunctionList\x125\n" +
 	"\tfunctions\x18\x01 \x03(\v2\x17.osmia.defs.v1.FunctionR\tfunctions\x12\x18\n" +
-	"\aretired\x18\x02 \x03(\tR\aretired\"\xca\x01\n" +
+	"\aretired\x18\x02 \x03(\tR\aretired\"\xe9\x01\n" +
 	"\bFunction\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12/\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1b.osmia.defs.v1.FunctionKindR\x04kind\x122\n" +
-	"\x05group\x18\x03 \x01(\x0e2\x1c.osmia.defs.v1.FunctionGroupR\x05group\x12\x1a\n" +
-	"\bvolatile\x18\x04 \x01(\bR\bvolatile\x12)\n" +
+	"\x05group\x18\x03 \x01(\x0e2\x1c.osmia.defs.v1.FunctionGroupR\x05group\x129\n" +
+	"\n" +
+	"dependence\x18\x04 \x01(\x0e2\x19.osmia.defs.v1.DependenceR\n" +
+	"dependence\x12)\n" +
 	"\x05forms\x18\x05 \x03(\v2\x13.osmia.defs.v1.FormR\x05forms\"\xf2\x01\n" +
 	"\x04Form\x12,\n" +
 	"\x06params\x18\x01 \x03(\v2\x14.osmia.defs.v1.ParamR\x06params\x12\x12\n" +
@@ -595,7 +667,14 @@ const file_osmia_defs_v1_functions_proto_rawDesc = "" +
 	"\x19FUNCTION_KIND_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14FUNCTION_KIND_SCALAR\x10\x01\x12\x1b\n" +
 	"\x17FUNCTION_KIND_AGGREGATE\x10\x02\x12\x17\n" +
-	"\x13FUNCTION_KIND_TABLE\x10\x03*\xe9\x01\n" +
+	"\x13FUNCTION_KIND_TABLE\x10\x03*\x88\x01\n" +
+	"\n" +
+	"Dependence\x12\x1a\n" +
+	"\x16DEPENDENCE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14DEPENDENCE_ARGUMENTS\x10\x01\x12\x1a\n" +
+	"\x16DEPENDENCE_TRANSACTION\x10\x02\x12\x13\n" +
+	"\x0fDEPENDENCE_DATA\x10\x03\x12\x13\n" +
+	"\x0fDEPENDENCE_CALL\x10\x04*\xe9\x01\n" +
 	"\rFunctionGroup\x12\x1e\n" +
 	"\x1aFUNCTION_GROUP_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15FUNCTION_GROUP_STRING\x10\x01\x12\x1a\n" +
@@ -623,35 +702,37 @@ func file_osmia_defs_v1_functions_proto_rawDescGZIP() []byte {
 	return file_osmia_defs_v1_functions_proto_rawDescData
 }
 
-var file_osmia_defs_v1_functions_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_osmia_defs_v1_functions_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_osmia_defs_v1_functions_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_osmia_defs_v1_functions_proto_goTypes = []any{
 	(FunctionKind)(0),    // 0: osmia.defs.v1.FunctionKind
-	(FunctionGroup)(0),   // 1: osmia.defs.v1.FunctionGroup
-	(EmptyResult)(0),     // 2: osmia.defs.v1.EmptyResult
-	(*FunctionList)(nil), // 3: osmia.defs.v1.FunctionList
-	(*Function)(nil),     // 4: osmia.defs.v1.Function
-	(*Form)(nil),         // 5: osmia.defs.v1.Form
-	(*Param)(nil),        // 6: osmia.defs.v1.Param
-	(*Signature)(nil),    // 7: osmia.defs.v1.Signature
-	(*ArgType)(nil),      // 8: osmia.defs.v1.ArgType
-	(*ResultType)(nil),   // 9: osmia.defs.v1.ResultType
+	(Dependence)(0),      // 1: osmia.defs.v1.Dependence
+	(FunctionGroup)(0),   // 2: osmia.defs.v1.FunctionGroup
+	(EmptyResult)(0),     // 3: osmia.defs.v1.EmptyResult
+	(*FunctionList)(nil), // 4: osmia.defs.v1.FunctionList
+	(*Function)(nil),     // 5: osmia.defs.v1.Function
+	(*Form)(nil),         // 6: osmia.defs.v1.Form
+	(*Param)(nil),        // 7: osmia.defs.v1.Param
+	(*Signature)(nil),    // 8: osmia.defs.v1.Signature
+	(*ArgType)(nil),      // 9: osmia.defs.v1.ArgType
+	(*ResultType)(nil),   // 10: osmia.defs.v1.ResultType
 }
 var file_osmia_defs_v1_functions_proto_depIdxs = []int32{
-	4, // 0: osmia.defs.v1.FunctionList.functions:type_name -> osmia.defs.v1.Function
-	0, // 1: osmia.defs.v1.Function.kind:type_name -> osmia.defs.v1.FunctionKind
-	1, // 2: osmia.defs.v1.Function.group:type_name -> osmia.defs.v1.FunctionGroup
-	5, // 3: osmia.defs.v1.Function.forms:type_name -> osmia.defs.v1.Form
-	6, // 4: osmia.defs.v1.Form.params:type_name -> osmia.defs.v1.Param
-	7, // 5: osmia.defs.v1.Form.signatures:type_name -> osmia.defs.v1.Signature
-	2, // 6: osmia.defs.v1.Form.empty:type_name -> osmia.defs.v1.EmptyResult
-	8, // 7: osmia.defs.v1.Signature.args:type_name -> osmia.defs.v1.ArgType
-	9, // 8: osmia.defs.v1.Signature.result:type_name -> osmia.defs.v1.ResultType
-	9, // [9:9] is the sub-list for method output_type
-	9, // [9:9] is the sub-list for method input_type
-	9, // [9:9] is the sub-list for extension type_name
-	9, // [9:9] is the sub-list for extension extendee
-	0, // [0:9] is the sub-list for field type_name
+	5,  // 0: osmia.defs.v1.FunctionList.functions:type_name -> osmia.defs.v1.Function
+	0,  // 1: osmia.defs.v1.Function.kind:type_name -> osmia.defs.v1.FunctionKind
+	2,  // 2: osmia.defs.v1.Function.group:type_name -> osmia.defs.v1.FunctionGroup
+	1,  // 3: osmia.defs.v1.Function.dependence:type_name -> osmia.defs.v1.Dependence
+	6,  // 4: osmia.defs.v1.Function.forms:type_name -> osmia.defs.v1.Form
+	7,  // 5: osmia.defs.v1.Form.params:type_name -> osmia.defs.v1.Param
+	8,  // 6: osmia.defs.v1.Form.signatures:type_name -> osmia.defs.v1.Signature
+	3,  // 7: osmia.defs.v1.Form.empty:type_name -> osmia.defs.v1.EmptyResult
+	9,  // 8: osmia.defs.v1.Signature.args:type_name -> osmia.defs.v1.ArgType
+	10, // 9: osmia.defs.v1.Signature.result:type_name -> osmia.defs.v1.ResultType
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_osmia_defs_v1_functions_proto_init() }
@@ -665,7 +746,7 @@ func file_osmia_defs_v1_functions_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osmia_defs_v1_functions_proto_rawDesc), len(file_osmia_defs_v1_functions_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,

@@ -14,12 +14,17 @@
 // It checks these calls:
 //
 //   - dberr.New: the message,
+//   - Error.Within of dberr: the text in front of the message,
 //   - dberr.Field: the value of the field of the metadata,
 //   - Logger.Debug of internal/logging: the message, and the key and the
 //     value of each attribute, which a call of a function of log/slog
 //     builds,
 //   - each function of internal/gen/defs/events that returns a Record:
 //     each argument.
+//
+// It also reports a call of dberr.New whose reason is the reason of another
+// *dberr.Error: the new error drops the metadata and the cause of that
+// error. Error.Within keeps them. No //msgcheck:allow silences this report.
 //
 // It does not check test files.
 //
