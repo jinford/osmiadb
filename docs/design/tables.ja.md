@@ -247,6 +247,8 @@ TTL occurred_at + INTERVAL '180 days';
   * `TIME INDEX` に指定できる列は `TIMESTAMP`（`Nullable` でないもの）の 1 列に限る。生成列は指定できない。
   * `TIME INDEX` は時間パーティションの分割軸、シャード内の物理ソート順（`(tenant_id, time_index)`）、および時間範囲プルーニングの基準となる。
 * `PRIMARY KEY`、`UNIQUE` 制約、`AUTO_INCREMENT`、セカンダリ索引（`CREATE INDEX`）は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。
+* リンク（[リンク](#リンク)）の列は持たない。指定した場合はエラー（`INVALID_REQUEST`）とする。主キーを持たないので、リンクの対象にもならない。
+  * 理由：Append-Only テーブルの行は、`TTL`、`TRUNCATE`、`PURGE TENANT` でしか消えない。行がリンクを持つと、1 つの事実が、親の削除を `TTL` の間ずっと止める。事実が指す行の ID は、履歴の列と同じく、キーの型の普通の列に持つ。
 * `TENANT BY <列>`、`DEFAULT <式>`、`CHECK (<条件>)`、`AS (<式>) STORED` は通常テーブルと同じ規則で宣言できる。
 * **`TTL <timestamp式>`** は省略できる（省略時は自動削除しない）。
   * 指定できる形は `<time_index列> + <正の INTERVAL 定数>` とし、期間の下限は [設定値の範囲](limits.ja.md#設定値の範囲) に従う（最小 `1 hour`）。

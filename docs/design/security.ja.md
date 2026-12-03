@@ -190,7 +190,7 @@ REVOKE SEEK ON CONSUMER shipping.billing_listener FROM shipping_worker;
 | `ANY TENANT` | 任意のテナント ID を指定して、トランザクションを実行できる。テナント ID を持つイベントを、購読して決着できる。単一テナントを指す `FOR TENANT` / `TENANT` 句付き文を実行できる |
 | `CROSS TENANT SELECT` | テナント ID を指定せずに、読み取り専用の `Query` でテナントを横断して読める |
 
-* テナントに対する権限が、どの場面で要るかは、[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)と、[リンクとテナント](tenants.ja.md#リンクとテナント)にある。
+* テナントに対する権限が、どの場面で要るかは、[トランザクションとテナント](tenants.ja.md#トランザクションとテナント)にある。
 
 ### リンクと権限
 
