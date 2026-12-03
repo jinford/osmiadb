@@ -40,7 +40,8 @@ func (b *binder) autoIncrementColumns(t *catalog.Table, s *syntax.CreateTable, f
 	return nil
 }
 
-// AutoColumn is an AUTO_INCREMENT column of the table of an INSERT.
+// AutoColumn is an AUTO_INCREMENT column of the table of a statement that
+// writes rows.
 type AutoColumn struct {
 	// Pos is the position of the column in the columns of the table.
 	Pos int
@@ -57,6 +58,20 @@ func insertAutoColumns(t Table, targets []int) []AutoColumn {
 	for pos, col := range t.Def.Columns {
 		if col.AutoIncrement {
 			out = append(out, AutoColumn{Pos: pos, Written: slices.Contains(targets, pos)})
+		}
+	}
+	return out
+}
+
+// setAutoColumns returns the AUTO_INCREMENT columns of the table t that SET
+// writes at the positions targets. The value that SET writes raises the
+// counter of the column, as the value that an INSERT writes does, so that
+// a later number of the counter is not a value that SET wrote.
+func setAutoColumns(t Table, targets []int) []AutoColumn {
+	var out []AutoColumn
+	for _, pos := range targets {
+		if t.Def.Columns[pos].AutoIncrement {
+			out = append(out, AutoColumn{Pos: pos, Written: true})
 		}
 	}
 	return out

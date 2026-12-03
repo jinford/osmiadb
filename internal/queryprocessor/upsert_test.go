@@ -69,8 +69,8 @@ func TestAnUpsertCanNameTheTenantColumn(t *testing.T) {
 // of an AUTO_INCREMENT column, as the row of an INSERT does, also when it
 // conflicts. last_insert_value() gives the last row that the statement
 // inserted, and not a row that DO UPDATE changed. A value that DO UPDATE
-// writes to an AUTO_INCREMENT column does not raise its counter, as the
-// value of UPDATE does not.
+// writes to an AUTO_INCREMENT column raises its counter, as the value of
+// UPDATE does.
 func TestAnUpsertNumbersTheRowsThatItInserts(t *testing.T) {
 	e := newEnv(t, true)
 	l := startLeader(t, e)
@@ -90,9 +90,7 @@ func TestAnUpsertNumbersTheRowsThatItInserts(t *testing.T) {
 		step("INSERT INTO users (email) VALUES ('a') ON CONFLICT (email) DO UPDATE SET id = 100"),
 		step("INSERT INTO users (email) VALUES ('c') RETURNING id"),
 	)
-	if id := res[1].Rows[0][0].AsInt64(); id >= 100 {
-		t.Errorf("an INSERT after DO UPDATE SET id = 100 took the number %d, want a number of the counter below 100", id)
-	}
+	wantRows(t, "an INSERT after DO UPDATE SET id = 100", res[1], [][]types.Value{{i64(101)}})
 	wantRows(t, "the rows", query(t, l, "SELECT email FROM users WHERE id = 100"), [][]types.Value{{str("a")}})
 }
 

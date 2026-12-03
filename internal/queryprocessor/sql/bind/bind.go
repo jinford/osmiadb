@@ -201,6 +201,8 @@ type Update struct {
 	// Generated holds the expression of each generated column, which reads
 	// the row after SET.
 	Generated []ColumnExpr
+	// AutoIncrement holds the AUTO_INCREMENT columns that SET writes.
+	AutoIncrement []AutoColumn
 	// Where is the condition of WHERE, or nil.
 	Where *Expr
 	Returning

@@ -206,7 +206,8 @@ func encodeRow(t access.Table, row []types.Value, generated []bind.ColumnExpr, e
 // which WHERE holds, also those whose values do not change. The statement
 // holds each change until it writes them, and counts the row before and the
 // row after in its working memory. Each generated column gets the value of
-// its expression for the row after SET.
+// its expression for the row after SET. A value that SET writes to an
+// AUTO_INCREMENT column raises its counter.
 func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 	t := p.Scan.Table.Table
 	var changes []access.Change
@@ -218,6 +219,9 @@ func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 				return false, err
 			}
 			row[p.Targets[i]] = v
+		}
+		if err := r.number(t, p.AutoIncrement, row); err != nil {
+			return false, err
 		}
 		next, err := encodeRow(t, row, p.Generated, env)
 		if err != nil {

@@ -124,7 +124,8 @@ func (r *run) upsert(p *plan.Insert, env *bind.Env) (Result, error) {
 // whether it did. A key that holds a row for the row ends the search, in
 // the order of the keys. With such a row, DO NOTHING writes nothing, and DO
 // UPDATE changes that row when its WHERE holds for the row of t and the row
-// as excluded. Each generated column of the row after SET gets the value of
+// as excluded. A value that SET writes to an AUTO_INCREMENT column raises
+// its counter. Each generated column of the row after SET gets the value of
 // its expression, and the row then meets the CHECK constraints of t.
 func (r *run) upsertRow(p *plan.Insert, t *access.Table, u *upserted, row access.Row, n int, of string, env *bind.Env) (bool, error) {
 	var old access.Row
@@ -164,6 +165,9 @@ func (r *run) upsertRow(p *plan.Insert, t *access.Table, u *upserted, row access
 			return false, err
 		}
 		values[set.Targets[i]] = v
+	}
+	if err := r.number(*t, set.AutoIncrement, values); err != nil {
+		return false, err
 	}
 	next, err := encodeRow(*t, values, p.Generated, env)
 	if err != nil {
