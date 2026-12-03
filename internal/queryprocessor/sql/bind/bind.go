@@ -70,8 +70,7 @@
 //     their areas.
 //   - call.go: the check of a call, and the rules of the types of the
 //     arguments and of the results. kinds.go: the types of the lists.
-//   - aggregate.go: the kernels of the aggregate functions and of the table
-//     functions.
+//   - aggregate.go: the kernels of the aggregate functions.
 package bind
 
 import (

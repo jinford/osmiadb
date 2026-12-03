@@ -27,12 +27,12 @@ import (
 //     rule that resultType implements.
 //
 // Then the kernel of the signature builds the call: the expression of a
-// scalar function, or the state of an aggregate function over a group of
-// rows. Each signature has its kernel, so a signature without one does not
-// compile.
+// scalar function, the state of an aggregate function over a group of rows,
+// or the rows of a table function in FROM. Each signature has its kernel, so
+// a signature without one does not compile.
 //
 // COALESCE and NULLIF are conditional expressions that SQL writes as calls,
-// and not functions of the list. compileConditional checks them.
+// and not functions of the list: conditional gives their checks.
 
 // testCalls holds the functions that the tests of the package add, by their
 // names in lower case. compileCall finds a name there before it looks in the
@@ -53,9 +53,9 @@ func lowerASCII(s string) string {
 
 // compileCall checks the call e of a function in the scope sc. A name that
 // no function has fails with SQL_SYNTAX, as a name that the grammar does not
-// have. A table function gives rows, which FROM reads: a call of it in an
-// expression fails with UNIMPLEMENTED. The call of a volatile function is
-// Volatile.
+// have. A table function gives rows, which FROM reads: this server does not
+// run a call of it in an expression, which fails with UNIMPLEMENTED. The
+// call of a volatile function is Volatile.
 func (b *binder) compileCall(e *syntax.Call, sc *scope) (*Expr, error) {
 	name := lowerASCII(e.Name.Name)
 	if compile, ok := testCalls[name]; ok {
@@ -74,7 +74,7 @@ func (b *binder) compileCall(e *syntax.Call, sc *scope) (*Expr, error) {
 		return compile(b, e, sc)
 	}
 	if f.Kind() == functions.KindTable {
-		return nil, notBuilt("this server does not run the function " + name)
+		return nil, notBuilt("this server runs the table function " + name + " only as an item of FROM")
 	}
 	form, err := callForm(f, e)
 	if err != nil {
@@ -273,9 +273,11 @@ func (b *binder) bindCall(form functions.Form, e *syntax.Call, sc *scope) (*call
 			ts[i] = x.typ.NonNull()
 		}
 	}
-	// The signature of a scalar function and of an aggregate function has
-	// a result.
-	r, _ := c.sig.Result()
+	// The signature of a table function has no result: its result is rows.
+	r, ok := c.sig.Result()
+	if !ok {
+		return c, nil
+	}
 	var err error
 	c.typ, err = resultType(r, ts, c)
 	return c, err

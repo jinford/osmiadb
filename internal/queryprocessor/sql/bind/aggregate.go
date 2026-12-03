@@ -6,8 +6,6 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
-// The kernels of the aggregate functions and of the table functions.
-
 // aggregateKernel is the kernel of a signature of an aggregate function. It
 // takes the call c after its check, and returns the function that makes the
 // state of the aggregate over one group of rows.
@@ -45,6 +43,8 @@ func (b *binder) compileAggregate(form functions.Form, e *syntax.Call, sc *scope
 	if _, err := aggregateKernels.Of(c.sig)(c); err != nil {
 		return nil, err
 	}
+	// No query keeps the state of a group, so a call that its kernel takes
+	// fails too.
 	return nil, notBuilt("this server does not run the function " + c.name)
 }
 
@@ -66,23 +66,3 @@ func (aggregates) AvgDecimal(functions.Signature) aggregateKernel { return notRu
 func (aggregates) AvgFloat64(functions.Signature) aggregateKernel { return notRun }
 func (aggregates) Min(functions.Signature) aggregateKernel        { return notRun }
 func (aggregates) Max(functions.Signature) aggregateKernel        { return notRun }
-
-// tableKernel is the kernel of a signature of a table function: it returns
-// the source of the rows of the call c, an item of FROM, after its check.
-type tableKernel func(c *call) (Source, error)
-
-// tableFunctions holds the kernels of the signatures of the table
-// functions. This server runs none of them: each fails with UNIMPLEMENTED.
-type tableFunctions struct{}
-
-// tableFunctions has a kernel for each signature of the table functions.
-var _ functions.Table[tableKernel] = tableFunctions{}
-
-// notRead is the kernel of a table function that this server does not run.
-func notRead(c *call) (Source, error) {
-	return nil, notBuilt("this server does not run the function " + c.name)
-}
-
-func (tableFunctions) Unnest(functions.Signature) tableKernel          { return notRead }
-func (tableFunctions) DeadLetters(functions.Signature) tableKernel     { return notRead }
-func (tableFunctions) ScheduledEvents(functions.Signature) tableKernel { return notRead }
