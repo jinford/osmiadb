@@ -197,20 +197,13 @@ func (b *binder) compileCase(e *syntax.Case, sc *scope) (*Expr, error) {
 	}, operands...), nil
 }
 
-// syntaxAt returns the SQL_SYNTAX error at the offset pos with the message
-// msg.
-func syntaxAt(pos int, msg string) error {
-	//msgcheck:allow the callers build the message from the names of functions and numbers
-	return at(dberr.New(reasons.SqlSyntax, msg), pos)
-}
-
 // compileCoalesce checks COALESCE(e1, e2, ...), which takes one or more
 // arguments. It evaluates them from the left, and returns the first that is
 // not NULL, or NULL when each is. Its value is NULL only when each argument
 // can be.
 func compileCoalesce(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 	if len(e.Args) == 0 {
-		return nil, syntaxAt(e.Pos(), "the function coalesce takes one or more arguments, and the call has none")
+		return nil, at(dberr.New(reasons.SqlSyntax, "the call of the function coalesce has 0 arguments, and the function takes one or more"), e.Pos())
 	}
 	xs, err := b.compileAlike(e.Args, sc)
 	if err != nil {
@@ -241,10 +234,11 @@ func compileCoalesce(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
 // compileNullif checks NULLIF(a, b). It evaluates a and b, and returns NULL
 // when a = b is TRUE, and a otherwise. a and b compare as the operands of =.
 func compileNullif(b *binder, e *syntax.Call, sc *scope) (*Expr, error) {
-	if len(e.Args) != 2 {
-		return nil, syntaxAt(e.Pos(), fmt.Sprintf("the function nullif takes two arguments, and the call has %d", len(e.Args)))
+	args, err := arguments(e, 2)
+	if err != nil {
+		return nil, err
 	}
-	x, y, err := b.operands(e.Args[0], e.Args[1], sc)
+	x, y, err := b.operands(args[0], args[1], sc)
 	if err != nil {
 		return nil, err
 	}
