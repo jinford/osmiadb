@@ -216,8 +216,8 @@ const faultKeyWait = "idempotency_key_wait"
 
 // acquire waits until no transaction holds key, and holds it. It returns the
 // function that releases key. It fails with the error of ctx when ctx ends
-// first.
-func (k *keysInProgress) acquire(ctx context.Context, key []byte) (func(), error) {
+// first, and with errKeyWaitLimit when limit, which can be nil, fires first.
+func (k *keysInProgress) acquire(ctx context.Context, key []byte, limit <-chan time.Time) (func(), error) {
 	for {
 		release, done := k.try(key)
 		if release != nil {
@@ -230,9 +230,14 @@ func (k *keysInProgress) acquire(ctx context.Context, key []byte) (func(), error
 		case <-done:
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-limit:
+			return nil, errKeyWaitLimit
 		}
 	}
 }
+
+// errKeyWaitLimit is the failure of a wait for a key whose limit passed.
+var errKeyWaitLimit = errors.New("the wait for the key passed its limit")
 
 // try holds key when no transaction holds it, and returns the function that
 // releases it. When another holds key, try returns a nil function, and the
@@ -509,4 +514,107 @@ func abortRead(s *snapshot, err error) error {
 		return errors.Join(err, cerr)
 	}
 	return err
+}
+
+// keyOfInteractive is the idempotency key of an interactive transaction that
+// Transaction runs, which the transaction holds.
+type keyOfInteractive struct {
+	InteractiveKey
+	// record is the key of the record.
+	record []byte
+	// release releases the key.
+	release func()
+	// replaced is the size of the expired record that the transaction read
+	// at the key, or 0 when it read none.
+	replaced int64
+	// size is the size of the record that the commit writes.
+	size int64
+}
+
+// holdKey holds the key k of an interactive transaction with the tenant ID
+// tn, after it waits until no other transaction holds it. The wait lasts at
+// most snapshotHoldMax: the begin waits to answer only after the commit in
+// progress succeeded or failed, and that commit ends within the limit of
+// its snapshot. When the wait passes its limit, holdKey fails with
+// TX_CONFLICT, and the client begins again.
+func (p *Processor) holdKey(ctx context.Context, tn tenant.ID, k *InteractiveKey) (*keyOfInteractive, error) {
+	key, err := recordKey(tn, k.Key)
+	if err != nil {
+		return nil, err
+	}
+	limit := clock.NewTimer(p.wall, snapshotHoldMax)
+	defer limit.Stop()
+	release, err := p.inProgress.acquire(ctx, key, limit.C())
+	if errors.Is(err, errKeyWaitLimit) {
+		return nil, dberr.New(reasons.TxConflict, fmt.Sprintf("the transaction did not begin, because another transaction with its idempotency key was still in progress after a wait of %s, the limit of the wait of a begin; begin the transaction again", snapshotHoldMax))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &keyOfInteractive{InteractiveKey: *k, record: key, release: release}, nil
+}
+
+// recorded reads the record of the key of it on its snapshot, as a read of
+// the transaction, so that its commit conflicts with a commit of the key
+// after its snapshot. When the record is valid, recorded gives the first
+// response to Replay, ends the transaction with no effect, and reports true.
+// When the read fails, it ends the transaction with the failure. Otherwise
+// it reports false, and the transaction runs.
+func (it *Interactive) recorded() (bool, error) {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	k := it.key
+	value, found, err := it.tx.Get(k.record)
+	if err == nil && found {
+		var r record
+		if r, err = decodeRecord(value); err == nil {
+			if r.valid(it.p.adj.LeaderTime()) {
+				err = k.Replay(r.kind == recordOfBatch, r.response)
+				if err == nil {
+					err = errEnded
+				}
+			} else {
+				k.replaced = int64(len(k.record) + len(value))
+			}
+		}
+	}
+	if err == nil {
+		return false, nil
+	}
+	it.end(err)
+	if errors.Is(it.err, errEnded) {
+		return true, nil
+	}
+	return true, it.err
+}
+
+// writeRecord makes the commit of it write the record of its key, with the
+// response of Response, when it has a key. The caller holds mu.
+func (it *Interactive) writeRecord() error {
+	k := it.key
+	if k == nil {
+		return nil
+	}
+	response, err := k.Response()
+	if err != nil {
+		return err
+	}
+	if err := it.tx.Record(recordMark(k.record, recordOfInteractive, [sha256.Size]byte{}, k.TTL, response)); err != nil {
+		return err
+	}
+	k.size = recordSize(k.record, response)
+	return nil
+}
+
+// committed counts in c the record that the commit of the transaction of k
+// wrote, in place of the expired record that it replaced. A nil k counts
+// nothing.
+func (k *keyOfInteractive) committed(c *recordCount) {
+	if k == nil {
+		return
+	}
+	c.change(1, k.size)
+	if k.replaced > 0 {
+		c.change(-1, -k.replaced)
+	}
 }

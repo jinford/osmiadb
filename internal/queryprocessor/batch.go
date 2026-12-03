@@ -70,7 +70,7 @@ func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, f
 		if err != nil {
 			return nil, err
 		}
-		release, err := p.inProgress.acquire(ctx, k)
+		release, err := p.inProgress.acquire(ctx, k, nil)
 		if err != nil {
 			return nil, err
 		}

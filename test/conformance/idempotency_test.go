@@ -284,3 +284,115 @@ func TestTheRecordOfTheKeyCountsTowardTheWriteLimit(t *testing.T) {
 		},
 	})
 }
+
+// keyedBegin returns BeginTx with the idempotency key key.
+func keyedBegin(key string) *osmiav1.BeginTx { return &osmiav1.BeginTx{IdempotencyKey: key} }
+
+// replayedCommit sends BeginTx b on a new stream of cl, and fails the test
+// unless the answer is committed with replayed, and the stream then ends
+// with no error.
+func replayedCommit(t *testing.T, what string, cl *client, b *osmiav1.BeginTx) {
+	t.Helper()
+	tx := cl.transaction(t)
+	got, res := tx.call(t, "BeginTx", beginMessage(b))
+	if !res.GetCommitted().GetReplayed() {
+		t.Fatalf("%s = %v, want committed with replayed", what, got)
+	}
+	if end, _ := tx.answer(t, "BeginTx"); end.response != endOfStream {
+		t.Errorf("%s: after committed, the stream gives %v, want its end with no error", what, end)
+	}
+}
+
+// counter returns the value of the counter, as Query reads it through cl.
+func counter(t *testing.T, cl *client) int64 {
+	t.Helper()
+	got, res := cl.query(t, &osmiav1.QueryRequest{Sql: readCounter})
+	if got.code != 0 || len(res.GetRows()) != 1 {
+		t.Fatalf("Query of the counter = %v, want one row", got)
+	}
+	return res.GetRows()[0].GetValues()[0].GetInt64Value()
+}
+
+// A BeginTx with a key that a committed interactive transaction recorded
+// ends the stream with committed and replayed, and runs nothing, whatever
+// statements the client sends: an interactive transaction compares no
+// statement. A batch with that key fails with IDEMPOTENCY_KEY_REUSED. A
+// BeginTx with a key that a batch recorded gets the emits of the batch. A
+// transaction that rolls back records nothing.
+func TestABeginWithARecordedKeyEndsWithTheFirstCommit(t *testing.T) {
+	parallel(t)
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
+		cl := startCounter(t, startIn(t, c.configuration), c.entryPoint)
+		tx := cl.begin(t, keyedBegin("k"))
+		tx.run(t, sqlStep(addToCounter))
+		if got := tx.commit(t); got.code != 0 {
+			t.Fatalf("the commit of the keyed transaction = %v, want committed", got)
+		}
+		replayedCommit(t, "the BeginTx with the recorded key", cl, keyedBegin("k"))
+		if n := counter(t, cl); n != 1 {
+			t.Fatalf("after the replay, the counter is %d, want 1", n)
+		}
+		wantError(t, "a batch with the key of the interactive transaction", cl.executeTx(t, keyedAdd("k", 0)), connect.CodeFailedPrecondition, "IDEMPOTENCY_KEY_REUSED", nil)
+
+		got, res := cl.executeTxResponse(t, keyedAdd("b", 0))
+		counterIs(t, "a keyed batch", got, res, 2, false)
+		replayedCommit(t, "the BeginTx with the key of the batch", cl, keyedBegin("b"))
+
+		tx = cl.begin(t, keyedBegin("r"))
+		tx.run(t, sqlStep(addToCounter))
+		if got, _ := tx.call(t, "RollbackTx", rollbackMessage); got.response != endOfStream {
+			t.Fatalf("RollbackTx = %v, want the end of the stream", got)
+		}
+		tx = cl.begin(t, keyedBegin("r"))
+		tx.run(t, sqlStep(addToCounter))
+		if got := tx.commit(t); got.code != 0 {
+			t.Fatalf("the commit after the rollback with the key = %v, want committed", got)
+		}
+		if n := counter(t, cl); n != 3 {
+			t.Fatalf("the counter is %d, want 3", n)
+		}
+
+		got, _ = cl.transaction(t).call(t, "BeginTx", beginMessage(&osmiav1.BeginTx{IdempotencyTtl: durationpb.New(time.Hour)}))
+		checkFailure(t, "BeginTx with a TTL and no key", got, failure{connect.CodeInvalidArgument, "INVALID_REQUEST", map[string]string{}})
+		got, _ = cl.transaction(t).call(t, "BeginTx", beginMessage(&osmiav1.BeginTx{IdempotencyKey: "k", IdempotencyTtl: durationpb.New(8 * 24 * time.Hour)}))
+		checkFailure(t, "BeginTx with a TTL over 7 days", got, failure{connect.CodeInvalidArgument, "INVALID_VALUE", map[string]string{}})
+	}))
+}
+
+// A BeginTx with a key that a transaction in progress holds waits until
+// that transaction ends, and then answers from its commit: committed with
+// replayed.
+func TestABeginWaitsForATransactionWithItsKeyInProgress(t *testing.T) {
+	parallel(t)
+	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {
+		s, control := startControlledIn(t, c.configuration)
+		cl := startCounter(t, s, c.entryPoint)
+		first := cl.begin(t, keyedBegin("k"))
+		first.run(t, sqlStep(addToCounter))
+
+		control(`{"op":"fault","kind":"disk","name":"` + faultKeyWait + `","on":true}`)
+		second := cl.transaction(t)
+		var (
+			got outcome
+			res *osmiav1.TransactionResponse
+		)
+		calls := testworkers.Start(1, func(int) error {
+			got, res = second.call(t, "BeginTx", beginMessage(keyedBegin("k")))
+			return nil
+		})
+		control(`{"op":"stalled","kind":"disk","name":"` + faultKeyWait + `"}`)
+		control(`{"op":"fault","kind":"disk","name":"` + faultKeyWait + `","on":false}`)
+		if commit := first.commit(t); commit.code != 0 {
+			t.Fatalf("the commit of the first transaction = %v, want committed", commit)
+		}
+		if err := calls.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		if !res.GetCommitted().GetReplayed() {
+			t.Fatalf("the BeginTx that waited = %v, want committed with replayed", got)
+		}
+		if n := counter(t, cl); n != 1 {
+			t.Fatalf("the counter is %d, want 1", n)
+		}
+	}))
+}

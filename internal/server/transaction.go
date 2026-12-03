@@ -26,8 +26,13 @@ import (
 // messages of the client before CommitTx or RollbackTx. The error of a
 // statement has no index of the statement. Each response message has the
 // limit of the size of a response.
+//
+// A BeginTx with an idempotency key that has a valid record ends the stream
+// with committed and replayed in place of begun. The answer has the emits of
+// the first commit, or of the batch that recorded the key.
 func (s *databaseService) Transaction(ctx context.Context, stream osmiav1connect.DatabaseServiceTransactionServerStream) error {
-	b, err := begin(stream)
+	var replayed *osmiav1.CommitTxResult
+	b, err := begin(stream, &replayed)
 	if err != nil {
 		return err
 	}
@@ -47,6 +52,9 @@ func (s *databaseService) Transaction(ctx context.Context, stream osmiav1connect
 	if err != nil {
 		return s.failed(ctx, err)
 	}
+	if replayed != nil {
+		return stream.Send(&osmiav1.TransactionResponse{Result: &osmiav1.TransactionResponse_Committed{Committed: replayed}})
+	}
 	if end == queryprocessor.Rollback {
 		return nil
 	}
@@ -54,8 +62,9 @@ func (s *databaseService) Transaction(ctx context.Context, stream osmiav1connect
 }
 
 // begin reads the first message of the stream, which must be BeginTx, and
-// returns the begin of the transaction.
-func begin(stream osmiav1connect.DatabaseServiceTransactionServerStream) (queryprocessor.Begin, error) {
+// returns the begin of the transaction. The replay of the first response of
+// its idempotency key goes to replayed.
+func begin(stream osmiav1connect.DatabaseServiceTransactionServerStream, replayed **osmiav1.CommitTxResult) (queryprocessor.Begin, error) {
 	msg, err := stream.Receive()
 	if errors.Is(err, io.EOF) {
 		return queryprocessor.Begin{}, dberr.New(reasons.InvalidRequest, "the client ended the stream before BeginTx; a stream of Transaction begins with BeginTx")
@@ -75,16 +84,17 @@ func begin(stream osmiav1connect.DatabaseServiceTransactionServerStream) (queryp
 	if err != nil {
 		return queryprocessor.Begin{}, err
 	}
-	return queryprocessor.Begin{Tenant: tn}, nil
+	key, err := interactiveIdempotency(b, replayed)
+	if err != nil {
+		return queryprocessor.Begin{}, err
+	}
+	return queryprocessor.Begin{Tenant: tn, Key: key}, nil
 }
 
 // refuseUnbuiltBeginFields returns UNIMPLEMENTED when b sets a field whose
 // feature the server does not build.
 func refuseUnbuiltBeginFields(b *osmiav1.BeginTx) error {
-	switch {
-	case b.GetIdempotencyKey() != "" || b.GetIdempotencyTtl() != nil:
-		return unbuilt("idempotency_key and idempotency_ttl", "BeginTx")
-	case b.GetTag() != "":
+	if b.GetTag() != "" {
 		return unbuilt("tag", "BeginTx")
 	}
 	return nil

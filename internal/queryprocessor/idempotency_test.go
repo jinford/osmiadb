@@ -505,7 +505,149 @@ func TestAWaitForAKeyEndsWithItsContext(t *testing.T) {
 	defer release()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := keys.acquire(ctx, []byte("k")); !errors.Is(err, context.Canceled) {
+	if _, err := keys.acquire(ctx, []byte("k"), nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("acquire after the end of its context = %v, want the error of the context", err)
 	}
+}
+
+// interactiveKey returns the idempotency key key of an interactive
+// transaction, with a TTL of one hour and the response response. Its Replay
+// keeps the first response that it got, and whether a batch recorded it.
+func interactiveKey(key, response string) (*InteractiveKey, *replayed) {
+	r := &replayed{}
+	return &InteractiveKey{
+		Key:      key,
+		TTL:      time.Hour,
+		Response: func() ([]byte, error) { return []byte(response), nil },
+		Replay: func(fromBatch bool, response []byte) error {
+			r.got, r.fromBatch, r.response = true, fromBatch, string(response)
+			return nil
+		},
+	}, r
+}
+
+// replayed is what Replay of an interactive key got.
+type replayed struct {
+	got, fromBatch bool
+	response       string
+}
+
+// commitWith runs the steps in an interactive transaction with the key k,
+// and commits it.
+func commitWith(t *testing.T, l *Processor, k *InteractiveKey, steps ...Step) error {
+	t.Helper()
+	return l.Transaction(t.Context(), Begin{Key: k}, func(tx *Interactive) (End, error) {
+		for _, s := range steps {
+			if _, err := tx.Execute(s); err != nil {
+				return Rollback, err
+			}
+		}
+		return Commit, nil
+	})
+}
+
+// An interactive transaction with a recorded key runs nothing, and gets the
+// first response of the commit or of the batch that recorded the key. Its
+// statements are not compared. A batch with a key that an interactive
+// transaction recorded gets IDEMPOTENCY_KEY_REUSED.
+func TestAnInteractiveTransactionWithARecordedKeyReplays(t *testing.T) {
+	e := newEnv(t, true)
+	l := e.start(t, &fixedClock{t0})
+	batch(t, l, step(createIDs))
+	first, _ := interactiveKey("k", "commit")
+	if err := commitWith(t, l, first, step(insert1)); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := readRecord(t, e, "k")
+	if !ok || r.kind != recordOfInteractive || r.hash != ([sha256.Size]byte{}) || string(r.response) != "commit" {
+		t.Fatalf("the record is %+v, %v, want an interactive record with no hash and the response \"commit\"", r, ok)
+	}
+	again, got := interactiveKey("k", "x")
+	ran := false
+	err := l.Transaction(t.Context(), Begin{Key: again}, func(*Interactive) (End, error) {
+		ran = true
+		return Commit, nil
+	})
+	if err != nil || ran || !got.got || got.fromBatch || got.response != "commit" {
+		t.Fatalf("the transaction with the recorded key = %v, ran %v, replayed %+v, want the first response of the commit and no run", err, ran, got)
+	}
+	_, err = (&keyedRun{key: "k", hash: 1}).send(t, l, step(insert2))
+	wantReason(t, "a batch with the key of an interactive transaction", err, reasons.IdempotencyKeyReused)
+
+	(&keyedRun{key: "b", hash: 1, response: "batch"}).ran(t, l, step(insert2))
+	fromBatch, got := interactiveKey("b", "x")
+	if err := commitWith(t, l, fromBatch, step("INSERT INTO t VALUES (3)")); err != nil || !got.fromBatch || got.response != "batch" {
+		t.Fatalf("the transaction with the key of a batch = %v, replayed %+v, want the response of the batch", err, got)
+	}
+	if n := count(t, l); n != 2 {
+		t.Fatalf("t has %d rows, want 2", n)
+	}
+	wantEnded(t, "after the replays", l, newRecordedMetrics())
+}
+
+// A begin with a key in progress waits for that transaction. When the wait
+// reaches snapshotHoldMax, the begin fails with TX_CONFLICT, and counts
+// nothing in progress.
+func TestABeginWaitsForAKeyInProgressUpToTheLimitOfASnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		metrics := newRecordedMetrics()
+		e := newEnv(t, true)
+		l, err := startOn(t.Context(), e.log, e.machine.Views(), &fixedClock{t0}, metrics)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := recordKey(tenant.ID{}, "k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		release, _ := l.inProgress.try(key)
+		k, _ := interactiveKey("k", "r")
+		done := make(chan error, 1)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			done <- l.Transaction(t.Context(), Begin{Key: k}, func(*Interactive) (End, error) { return Commit, nil })
+		})
+		sleep(t, snapshotHoldMax-time.Nanosecond)
+		synctest.Wait()
+		if len(done) != 0 {
+			t.Fatalf("the begin ended with %v before the limit of its wait", <-done)
+		}
+		sleep(t, time.Nanosecond)
+		wg.Wait()
+		wantReason(t, "a begin that waited past the limit", <-done, reasons.TxConflict)
+		release()
+		wantEnded(t, "after the wait", l, metrics)
+	})
+}
+
+// A keyed interactive transaction that commits counts its record, and one
+// that rolls back records nothing.
+func TestAKeyedInteractiveTransactionCountsItsRecord(t *testing.T) {
+	metrics := newRecordedMetrics()
+	e := newEnv(t, true)
+	l, err := startOn(t.Context(), e.log, e.machine.Views(), &fixedClock{t0}, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch(t, l, step(createIDs))
+	k, _ := interactiveKey("rolled-back", "r")
+	err = l.Transaction(t.Context(), Begin{Key: k}, func(tx *Interactive) (End, error) {
+		_, err := tx.Execute(step(insert1))
+		return Rollback, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readRecord(t, e, "rolled-back"); ok {
+		t.Fatal("a transaction that rolled back recorded its key")
+	}
+	k, _ = interactiveKey("k", "r")
+	if err := commitWith(t, l, k, step(insert1)); err != nil {
+		t.Fatal(err)
+	}
+	key, err := recordKey(tenant.ID{}, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRecords(t, metrics, 1, recordSize(key, []byte("r")))
 }

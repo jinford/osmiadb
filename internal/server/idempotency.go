@@ -233,3 +233,40 @@ func appendField(b []byte, number protoreflect.FieldNumber, fd protoreflect.Fiel
 	}
 	panic(fmt.Sprintf("the field %s has the kind %s, which the Protobuf wire format does not have", fd.FullName(), fd.Kind()))
 }
+
+// interactiveIdempotency returns the idempotency key of the interactive
+// transaction that b begins, with the functions that record its response
+// and replay the first response to replayed. It returns nil when b has no
+// key, and fails as idempotencyKey does.
+//
+// The response of the commit holds the emits of the transaction, and the
+// transaction emits nothing, so the record holds an empty CommitTxResult. A
+// record that a batch wrote gives the emits of its response.
+func interactiveIdempotency(b *osmiav1.BeginTx, replayed **osmiav1.CommitTxResult) (*queryprocessor.InteractiveKey, error) {
+	key, ttl, ok, err := idempotencyKey(b.GetIdempotencyKey(), b.GetIdempotencyTtl(), "BeginTx")
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &queryprocessor.InteractiveKey{
+		Key: key,
+		TTL: ttl,
+		Response: func() ([]byte, error) {
+			return proto.Marshal(&osmiav1.CommitTxResult{})
+		},
+		Replay: func(fromBatch bool, response []byte) error {
+			r := &osmiav1.CommitTxResult{}
+			if fromBatch {
+				batch := &osmiav1.ExecuteTxResponse{}
+				if err := proto.Unmarshal(response, batch); err != nil {
+					return fmt.Errorf("decode the first response of the record of an idempotency key: %w", err)
+				}
+				r.Emits = batch.GetEmits()
+			} else if err := proto.Unmarshal(response, r); err != nil {
+				return fmt.Errorf("decode the first response of the record of an idempotency key: %w", err)
+			}
+			r.Replayed = true
+			*replayed = r
+			return nil
+		},
+	}, nil
+}

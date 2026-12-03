@@ -154,3 +154,35 @@ func TestTheReplayOfTheFirstResponse(t *testing.T) {
 		t.Fatal("the replay of bytes that are not a response succeeded")
 	}
 }
+
+// A BeginTx with a recorded key gets the first response of the commit, or
+// the emits of the batch that recorded the key, with replayed. A first
+// response that does not decode fails the begin.
+func TestTheReplayOfTheFirstCommit(t *testing.T) {
+	var replayed *osmiav1.CommitTxResult
+	key, err := interactiveIdempotency(&osmiav1.BeginTx{IdempotencyKey: "k"}, &replayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := key.Response()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := key.Replay(false, first); err != nil || !replayed.GetReplayed() || len(replayed.GetEmits()) != 0 {
+		t.Fatalf("the replay of the first commit = %v, %v, want an empty CommitTxResult with replayed", replayed, err)
+	}
+	emits := []*osmiav1.EmitResult{{EventId: "e1"}}
+	batch, err := proto.Marshal(&osmiav1.ExecuteTxResponse{Results: []*osmiav1.StepResult{{Count: 1}}, Emits: emits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed = nil
+	if err := key.Replay(true, batch); err != nil || !replayed.GetReplayed() || !proto.Equal(replayed.GetEmits()[0], emits[0]) {
+		t.Fatalf("the replay of a batch = %v, %v, want its emits with replayed", replayed, err)
+	}
+	for _, fromBatch := range []bool{false, true} {
+		if err := key.Replay(fromBatch, []byte{0xff}); err == nil {
+			t.Errorf("the replay of bytes that are no response, from a batch %v, succeeded", fromBatch)
+		}
+	}
+}
