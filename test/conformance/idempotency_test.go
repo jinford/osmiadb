@@ -268,9 +268,8 @@ func TestTheRecordOfTheKeyCountsTowardTheWriteLimit(t *testing.T) {
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          batchOnly("the record of a key of a batch holds the results of its statements, and the record of an interactive transaction holds only its commit"),
+		large:          true,
 		run: func(t *testing.T, c combination) {
-			largeMessages.Lock()
-			defer largeMessages.Unlock()
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			big := strings.Repeat("b", bigValueBytes)

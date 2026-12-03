@@ -222,6 +222,7 @@ func TestADropDoesNotCountTheRowsThatItDeletes(t *testing.T) {
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)

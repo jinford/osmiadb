@@ -37,9 +37,8 @@ func TestAQueryRequestOverTheSizeLimitFails(t *testing.T) {
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          batchOnly("it checks Query, and its transactions only write the rows that the Query reads"),
+		large:          true,
 		run: func(t *testing.T, c combination) {
-			largeMessages.Lock()
-			defer largeMessages.Unlock()
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep("CREATE TABLE t (id INT64, s STRING, PRIMARY KEY (id))"))
