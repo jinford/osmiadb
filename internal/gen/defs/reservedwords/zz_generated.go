@@ -48,6 +48,7 @@ var words = map[string]string{
 	"LEFT":       "LEFT",
 	"LIKE":       "LIKE",
 	"LIMIT":      "LIMIT",
+	"MAP":        "MAP",
 	"NOT":        "NOT",
 	"NULL":       "NULL",
 	"OFFSET":     "OFFSET",

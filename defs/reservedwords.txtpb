@@ -95,6 +95,9 @@ words {
   name: "LIMIT"
 }
 words {
+  name: "MAP"
+}
+words {
   name: "NOT"
 }
 words {

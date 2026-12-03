@@ -76,11 +76,29 @@ message Value {
     google.protobuf.Duration interval_value = 12;
     string json_value = 13;
     ArrayValue array_value = 14;
+    StructValue struct_value = 15;
+    MapValue map_value = 16;
   }
 }
 
 message ArrayValue {
   repeated Value values = 1;
+}
+
+// The values of the fields, in the order of the fields. The names of the
+// fields are in the type of the column.
+message StructValue {
+  repeated Value fields = 1;
+}
+
+// The entries of a map. The server returns them in the order of the keys.
+message MapValue {
+  repeated MapEntry entries = 1;
+}
+
+message MapEntry {
+  Value key = 1;
+  Value value = 2;
 }
 
 // A parameter is a pair of a type and a value. If the type does not match the column or the
@@ -380,6 +398,12 @@ SQL の型と `Value` のフィールドの対応は次のとおりとする。�
 | `INTERVAL` | `google.protobuf.Duration` |
 | `JSON` | `string` |
 | `Array(T)` | `ArrayValue`（`repeated Value`） |
+| `Struct(...)` | `StructValue`（`repeated Value`。フィールドの順） |
+| `Map(K, V)` | `MapValue`（`repeated MapEntry`。`MapEntry` は `key` と `value` の `Value` を持つ） |
+
+* `StructValue` は、フィールドの名前を持たない。フィールドの名前と型は、結果の `Column.type` の型の名前で送る。例：`Struct(id INT64, name Nullable(STRING))`。型の名前は、SQL で型を書く形と同じである。値ごとに名前を送らないのは、型に一度書けば足りるためである。
+* `StructValue` の値の数が、フィールドの数と違う場合は、エラー（`TYPE_MISMATCH`）とする。
+* サーバーが返す `MapValue` の要素は、キーの昇順に並ぶ（[`Map`](types.ja.md#map)）。サーバーは、どの順に並んだ `MapValue` も受け付ける。
 
 HTTP/JSON の補助口では、Protobuf の標準の JSON 変換規則に従う。この規則では、`INT64` と `UINT64` の値は JSON の文字列（例：`"42"`）になる。JavaScript の数値では 2⁵³ を超える整数を正確に表せないためである。
 

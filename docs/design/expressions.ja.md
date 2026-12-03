@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | 算術 | `+`、`-`、`*`、`/`、単項 `-` | `INT64`、`UINT64`、`DECIMAL`、`FLOAT64`（単項 `-` は `UINT64` 不可）。日時・期間の演算を含む規則は[型](types.ja.md#各型の詳細仕様)にある |
 | 剰余 | `%` | `INT64`、`UINT64`。符号は左辺と同じ。0 除算はエラー（`DIVISION_BY_ZERO`） |
-| 等価比較 | `=`、`!=`（`<>`） | すべての型（`JSON`・`Array(T)` を含む） |
-| 大小比較 | `<`、`<=`、`>`、`>=` | `JSON`・`Array(T)` を除くすべての型 |
+| 等価比較 | `=`、`!=`（`<>`） | すべての型（`JSON`・`Array(T)`・`Struct`・`Map` を含む） |
+| 大小比較 | `<`、`<=`、`>`、`>=` | `JSON`・`Array(T)`・`Struct`・`Map` を除くすべての型 |
 | `NULL` 判定 | `IS [NOT] NULL`、`IS [NOT] DISTINCT FROM` | すべての型（[NULL](types.ja.md#null)） |
 | 範囲・集合 | `[NOT] BETWEEN`、`[NOT] IN` | `BETWEEN` は大小比較できる型、`IN` は等価比較できる型 |
 | 論理 | `AND`、`OR`、`NOT` | `BOOL`（3 値論理） |
@@ -40,13 +40,28 @@
 * `i < 1` または `i > length(arr)` の場合は、エラー（`VALUE_OUT_OF_RANGE`）とする。
 * `i` が `NULL` の場合は、`NULL` を返す。
 
+### フィールドの参照
+
+* `col.field` または `t.col.field` で、`Struct` の列のフィールドを取り出す。`col.a.b` のように続けて書けば、入れ子の `Struct` のフィールドを取り出せる。式の結果の `Struct` には、`(<式>).field` と書く。
+* 先頭の名前が、`FROM` のテーブル（名前または別名）と、列の両方に当たる場合は、エラー（`INVALID_REQUEST`）とする。テーブルの名前で修飾して書く。どちらかを黙って選ぶことはしない。
+* `Struct` の型にないフィールドの名前を書いた場合は、エラー（`TYPE_MISMATCH`）とする。フィールドは、カタログのオブジェクトではなく、型の一部だからである。
+* 結果の型は、フィールドの型とする。`Nullable(Struct(...))` のフィールドを取り出した結果の型は、フィールドの型を `Nullable` で包んだ型とし、`Struct` が `NULL` なら `NULL` を返す。
+  * フィールドの型が `Nullable` で包めない型（`Nullable(T)`、`Array(T)`、`Map(K, V)`）の場合は、型をそのままとする。`Struct` が `NULL` なら、`NULL`、空の配列、空の `Map` を、それぞれ返す。
+
+### `Map` の参照
+
+* `m[k]` で、`Map(K, V)` のキー `k` の値を取り出す。`k` の型は `K` である。例：`attrs['color']`。
+* 結果の型は `Nullable(V)` とする。キーがない場合は、`NULL` を返す。`0` や `''` のような既定値は返さない。キーがないことを隠さないためである（[明示的であり、驚かせない](../principles.ja.md#明示的であり驚かせない)）。
+  * `V` が `Nullable` で包めない型（`Array(T)`、`Map(K, V)`）の場合は、結果の型を `V` とし、キーがなければ空の配列か空の `Map` を返す。
+* `k` が `NULL` の場合は、`NULL` を返す。
+
 ### 優先順位
 
 演算子は、次の表の上にあるものほど強く結び付く。同じ行の演算子は、結合の向きの順に適用する。
 
 | 演算子 | 結合の向き |
 | --- | --- |
-| `arr[i]`、`->`、`->>` | 左 |
+| `arr[i]`、`m[k]`、`.field`、`->`、`->>` | 左 |
 | 単項 `-` | 右 |
 | `*`、`/`、`%` | 左 |
 | `+`、`-` | 左 |
@@ -149,7 +164,7 @@ SELECT 10 / x FROM t WHERE x <> 0;
 | `json_remove(doc, path)` | `JSON` | `path` の位置の値を除く（[`json_remove`](#json_remove)） |
 
 * `json_object` の値、`json_array` の要素、`json_set` の `value` に渡した SQL の `NULL` は、JSON の `null` として格納する（式全体を `NULL` にはしない）。
-* これらの値引数にはすべての型を渡せる。`BOOL` は真偽値、数値型は JSON 数値、`STRING` は文字列、`UUID`・`TIMESTAMP`・`DATE`・`INTERVAL` は[文字列との変換](types.ja.md#文字列との変換)の形の文字列、`BYTES` は Base64 の文字列（RFC 4648 の標準の文字と、`=` の詰め物を使う）、`JSON` はそのまま、`Array(T)` は JSON 配列として格納する。
+* これらの値引数には、`STRING` 以外のキーを持つ `Map` を除く、すべての型を渡せる。`BOOL` は真偽値、数値型は JSON 数値、`STRING` は文字列、`UUID`・`TIMESTAMP`・`DATE`・`INTERVAL` は[文字列との変換](types.ja.md#文字列との変換)の形の文字列、`BYTES` は Base64 の文字列（RFC 4648 の標準の文字と、`=` の詰め物を使う）、`JSON` はそのまま、`Array(T)` は JSON 配列として格納する。`Struct` は、フィールドの名前をキーにした JSON オブジェクトとして、`Map(STRING, V)` は JSON オブジェクトとして格納する。
 
 #### パス
 

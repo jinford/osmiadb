@@ -52,11 +52,29 @@ message Value {
     google.protobuf.Duration interval_value = 12;
     string json_value = 13;
     ArrayValue array_value = 14;
+    StructValue struct_value = 15;
+    MapValue map_value = 16;
   }
 }
 
 message ArrayValue {
   repeated Value values = 1;
+}
+
+// The values of the fields, in the order of the fields. The names of the
+// fields are in the type of the column.
+message StructValue {
+  repeated Value fields = 1;
+}
+
+// The entries of a map. The server returns them in the order of the keys.
+message MapValue {
+  repeated MapEntry entries = 1;
+}
+
+message MapEntry {
+  Value key = 1;
+  Value value = 2;
 }
 
 // A parameter is a pair of a type and a value. If the type does not match the column or the
