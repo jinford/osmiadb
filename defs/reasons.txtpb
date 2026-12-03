@@ -260,7 +260,7 @@ metadata_fields {
 }
 metadata_fields {
   name: "objectName"
-  description: "The name of the object, with its namespace. The name of a column is `<table>.<column>`, without the namespace"
+  description: "The name of the object, with its namespace. The name of a column, an index, or a constraint is `<table>.<name>`, without the namespace"
   reasons: "OBJECT_NOT_FOUND"
   reasons: "OBJECT_ALREADY_EXISTS"
   reasons: "DEPENDENTS_EXIST"

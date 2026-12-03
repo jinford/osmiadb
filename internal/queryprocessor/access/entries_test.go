@@ -84,6 +84,21 @@ func docRow(r *rand.Rand, tbl Table, id int64) []types.Value {
 	return row
 }
 
+// docRowAmong returns a row of docs from r, as docRow does, that keeps the
+// unique constraint (n, s) with the rows of others except the row id: its
+// s is NULL, or no other row has its n and s, in any tenant.
+func docRowAmong(r *rand.Rand, tbl Table, id int64, others map[int64][]types.Value) []types.Value {
+	for {
+		row := docRow(r, tbl, id)
+		if row[1].IsNull() || !slices.ContainsFunc(slices.Collect(maps.Keys(others)), func(k int64) bool {
+			o := others[k]
+			return k != id && !o[1].IsNull() && o[1].AsString() == row[1].AsString() && o[2].AsInt64() == row[2].AsInt64()
+		}) {
+			return row
+		}
+	}
+}
+
 // encoded returns the row of tbl with the values values, as Encode gives
 // it.
 func encoded(t *testing.T, tbl Table, values []types.Value) *Row {
@@ -170,10 +185,10 @@ func TestTheEntriesAreTheEntriesOfTheRows(t *testing.T) {
 			switch {
 			case len(rows) < 2 || op < 3:
 				id := free()
-				next[id] = docRow(r, tbl, id)
+				next[id] = docRowAmong(r, tbl, id, next)
 				changes = append(changes, Change{New: encoded(t, tbl, next[id])})
 				if id2 := free(); id2 != id && op == 0 {
-					next[id2] = docRow(r, tbl, id2)
+					next[id2] = docRowAmong(r, tbl, id2, next)
 					changes = append(changes, Change{New: encoded(t, tbl, next[id2]), N: 1})
 				}
 			case op < 5:
@@ -186,7 +201,7 @@ func TestTheEntriesAreTheEntriesOfTheRows(t *testing.T) {
 					delete(next, id)
 					to = free()
 				}
-				next[to] = docRow(r, tbl, to)
+				next[to] = docRowAmong(r, tbl, to, next)
 				if tenanted {
 					next[to][4] = rows[id][4]
 				}
@@ -199,7 +214,7 @@ func TestTheEntriesAreTheEntriesOfTheRows(t *testing.T) {
 				// a takes the key and the values of b, and b takes the key
 				// of a with new values.
 				next[b] = rows[b]
-				next[a] = docRow(r, tbl, a)
+				next[a] = docRowAmong(r, tbl, a, next)
 				changes = append(changes,
 					Change{Old: encoded(t, tbl, rows[a]), New: encoded(t, tbl, rows[b])},
 					Change{Old: encoded(t, tbl, rows[b]), New: encoded(t, tbl, next[a]), N: 1})

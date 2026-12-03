@@ -386,21 +386,21 @@ func TestAnInsertSelectConflictsOnTheRangesOfItsQuery(t *testing.T) {
 // batch writes nothing.
 func TestAnInsertSelectOrAReturningOverTheWorkingMemoryLimitFails(t *testing.T) {
 	parallel(t)
-	// The combinations share the bodies, which are large.
-	tbl := blobsTable(t)
-	body := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
-	k, v, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(body)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if 2*(len(k)+len(v)) <= statementMemoryMaxBytes {
-		t.Fatalf("two rows of %d bytes fit in the working memory of a statement", len(k)+len(v))
-	}
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
+		large:          true,
 		run: func(t *testing.T, c combination) {
+			tbl := blobsTable(t)
+			body := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
+			k, v, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(body)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if 2*(len(k)+len(v)) <= statementMemoryMaxBytes {
+				t.Fatalf("two rows of %d bytes fit in the working memory of a statement", len(k)+len(v))
+			}
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs), sqlStep("CREATE TABLE copies (id INT64, body STRING, PRIMARY KEY (id))"))

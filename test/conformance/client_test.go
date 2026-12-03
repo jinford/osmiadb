@@ -65,7 +65,7 @@ func newClientWith(t *testing.T, s *osmiaServer, e entryPoint, configure func(*h
 	tr := &http.Transport{Protocols: &protocols}
 	configure(tr)
 	t.Cleanup(tr.CloseIdleConnections)
-	cc := connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: tr}, s.baseURL(), opts...))
+	cc := newConnectClient(t, connecthttp.NewTransport(&http.Client{Transport: tr}, s.baseURL(), opts...))
 	return &client{db: osmiav1connect.NewDatabaseServiceClient(cc), test: osmiav1connect.NewTestServiceClient(cc), mode: modeOf(t)}
 }
 

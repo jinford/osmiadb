@@ -85,6 +85,12 @@ type scenario struct {
 	// value says that the scenario sends no transaction: its client then
 	// fails the test when the scenario sends one.
 	sends sends
+	// large says that the scenario sends, receives, or makes the server
+	// hold values near a limit of a size. Each of its combinations holds a
+	// place among the tests of large values while it runs, and with the
+	// race detector only one of its combinations runs: see
+	// holdLargeValues and raceCombination.
+	large bool
 	run   func(t *testing.T, c combination)
 }
 
@@ -184,17 +190,28 @@ func runScenario(t *testing.T, s scenario) {
 		t.Fatalf("the scenario runs in the send modes %v and not in each of %v, and names no reason", s.sends.modes, sendModes)
 	}
 	cc := compareCombinations(t)
+	run := s.run
+	if s.large {
+		only := raceCombination(cs)
+		run = func(t *testing.T, c combination) {
+			if raceDetector && c != only {
+				t.Skip("with the race detector, a scenario of large values runs only in " + only.name())
+			}
+			holdLargeValues(t)
+			s.run(t, c)
+		}
+	}
 	for _, c := range cs {
 		if c.name() == "" {
 			clientModes.set(t, c.sendMode)
-			s.run(t, c)
+			run(t, c)
 			continue
 		}
 		t.Run(c.name(), func(t *testing.T) {
 			t.Parallel()
 			clientModes.set(t, c.sendMode)
 			cc.track(t, c)
-			s.run(t, c)
+			run(t, c)
 		})
 	}
 	for _, c := range s.excluded() {
