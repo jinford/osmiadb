@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/dberr"
@@ -26,18 +27,23 @@ func jsonRows(texts ...string) *probe {
 }
 
 // A Union passes the rows of its parts in their order. The rows of the
-// first Dedup parts pass once each, and it holds each of them; the rows of
-// the parts after them pass as they are, and it holds none of them. It
-// stops its parts when its receiver takes no more row.
+// first Dedup parts pass once each, and it holds each of them, with the size
+// of a row of a result; the rows of the parts after them pass as they are,
+// and it holds none of them. It stops its parts when its receiver takes no
+// more row.
 func TestAUnionGivesTheRowsOfItsFirstPartsOnce(t *testing.T) {
+	held := int64(0)
+	for _, v := range []int64{1, 2, 3} {
+		held += int64(access.ValuesSize([]types.Value{types.Int64Value(v)}))
+	}
 	for _, c := range []struct {
 		dedup int
 		want  []string
 		held  int64
 	}{
 		{0, []string{"1/10", "2/10", "1/10", "2/10", "2/10", "3/10", "1/10"}, 0},
-		{2, []string{"1/10", "2/10", "3/10", "1/10"}, 30},
-		{3, []string{"1/10", "2/10", "3/10"}, 30},
+		{2, []string{"1/10", "2/10", "3/10", "1/10"}, held},
+		{3, []string{"1/10", "2/10", "3/10"}, held},
 	} {
 		r := newRunOf(t)
 		n := &plan.Union{Parts: []plan.Node{fixed(1, 2, 1), fixed(2, 2, 3), fixed(1)}, Dedup: c.dedup}
@@ -61,7 +67,8 @@ func TestAUnionGivesTheRowsOfItsFirstPartsOnce(t *testing.T) {
 // only with the rows of the same hash: JSON values that are not equal do not
 // compare. Each comparison passes its turn through the account, so a run
 // whose transaction ended stops after the comparisons of one check. Each
-// row that the Union holds counts, and a row over the limit fails.
+// row that the Union holds counts with the size of its values, and a row
+// over the limit fails.
 func TestAUnionComparesARowWithTheRowsOfItsHash(t *testing.T) {
 	end := errors.New("the snapshot ended")
 	ended := func() *run {
@@ -87,7 +94,10 @@ func TestAUnionComparesARowWithTheRowsOfItsHash(t *testing.T) {
 	if !errors.Is(err, end) || dup.passed != 1025 {
 		t.Errorf("the Union of equal JSON values in an ended transaction = %v after %d rows, want the end after the row 1025", err, dup.passed)
 	}
-	big := &probe{rows: fixed(1, 2, 3).rows, size: account.MemoryMax/2 + 1}
+	half := types.StringValue(strings.Repeat("a", account.MemoryMax/2))
+	big := &probe{rows: func([]types.Value) [][]types.Value {
+		return [][]types.Value{{half, types.Int64Value(1)}, {half, types.Int64Value(2)}, {half, types.Int64Value(3)}}
+	}, width: 2, size: 10}
 	err = newRunOf(t).rows(&plan.Union{Parts: []plan.Node{big}, Dedup: 1}, &bind.Env{}, nil, func([]types.Value, int) (bool, error) { return true, nil })
 	if e, ok := errors.AsType[*dberr.Error](err); !ok || e.Reason() != reasons.SizeLimitExceeded || big.passed != 2 {
 		t.Errorf("the Union of rows over the limit = %v after %d rows, want SIZE_LIMIT_EXCEEDED at the row 2", err, big.passed)

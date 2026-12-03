@@ -13,11 +13,11 @@ func init() { register((*run).distinct) }
 // distinct runs the Distinct n: it passes a row of its input only when no
 // row before it is equal to it, by types.Equal on each value. It holds the
 // rows that it passed in a set, which counts each row in the working memory
-// of the statement with its size, as UNION does.
+// of the statement as a row of a result, as UNION does.
 func (r *run) distinct(n *plan.Distinct, env *bind.Env, left []types.Value, out emit) error {
 	seen := rowSet{seed: maphash.MakeSeed(), rows: map[uint64][][]types.Value{}}
 	return r.rows(n.Input, env, left, func(row []types.Value, size int) (bool, error) {
-		added, err := seen.add(r, row, size)
+		added, err := seen.add(r, row)
 		if err != nil || !added {
 			return err == nil, err
 		}

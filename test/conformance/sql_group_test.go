@@ -351,13 +351,12 @@ func TestAGroupedQueryThatBreaksItsRulesFails(t *testing.T) {
 }
 
 // GROUP BY holds the values of the keys of each group, an aggregate
-// function with DISTINCT each value that it took, and max the greatest
-// value, and the working memory of the statement counts them with the size
-// of a row of a result. DISTINCT holds each row that it gives, and counts
-// it with the size of its row of the table, as UNION does. A statement that
-// holds more than 64 MiB that way fails with SIZE_LIMIT_EXCEEDED and
-// limit=statement_memory, in a batch and in a Query. The same statement
-// over fewer rows runs.
+// function with DISTINCT each value that it took, max the greatest value,
+// and DISTINCT each row of the result that it gives. The working memory of
+// the statement counts them with the size of a row of a result, as it
+// counts the rows of UNION. A statement that holds more than 64 MiB that
+// way fails with SIZE_LIMIT_EXCEEDED and limit=statement_memory, in a batch
+// and in a Query. The same statement over fewer rows runs.
 func TestAGroupOverTheWorkingMemoryLimitFails(t *testing.T) {
 	parallel(t)
 	// Three bodies of 30 MiB: two fit in the working memory, and three do

@@ -237,13 +237,17 @@ func TestAGroupCountsTheValueThatMinOrMaxKeeps(t *testing.T) {
 }
 
 // A Distinct passes the first row of each set of equal rows, and holds each
-// row that it passed, with the size of the row. It stops its input when its
-// receiver takes no more row.
+// row that it passed, with the size of a row of a result. It stops its
+// input when its receiver takes no more row.
 func TestADistinctPassesEachRowOnce(t *testing.T) {
 	r := newRunOf(t)
 	n := &plan.Distinct{Input: fixed(1, 2, 1, 3, 2)}
-	if got := collect(t, r, n); !slices.Equal(got, []string{"1/10", "2/10", "3/10"}) || r.acct.Memory() != 30 {
-		t.Errorf("the Distinct passes %q and holds %d bytes, want 1, 2, and 3, and 30 bytes", got, r.acct.Memory())
+	held := int64(0)
+	for _, v := range []int64{1, 2, 3} {
+		held += int64(access.ValuesSize([]types.Value{types.Int64Value(v)}))
+	}
+	if got := collect(t, r, n); !slices.Equal(got, []string{"1/10", "2/10", "3/10"}) || r.acct.Memory() != held {
+		t.Errorf("the Distinct passes %q and holds %d bytes, want 1, 2, and 3, and %d bytes", got, r.acct.Memory(), held)
 	}
 	input := fixed(1, 2, 3)
 	err := newRunOf(t).rows(&plan.Distinct{Input: input}, &bind.Env{}, nil, func([]types.Value, int) (bool, error) { return false, nil })

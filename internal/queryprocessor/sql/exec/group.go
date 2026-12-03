@@ -72,8 +72,7 @@ func (r *run) group(n *plan.Group, env *bind.Env, left []types.Value, out emit) 
 				}
 			}
 			if a.Distinct {
-				value := []types.Value{v}
-				added, err := g.seen[i].add(r, value, access.ValuesSize(value))
+				added, err := g.seen[i].add(r, []types.Value{v})
 				if err != nil {
 					return false, err
 				}
