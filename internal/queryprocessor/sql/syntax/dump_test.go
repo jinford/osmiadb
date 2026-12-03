@@ -344,6 +344,22 @@ func dumpTo(b *strings.Builder, n any) {
 			items = append(items, "cascade")
 		}
 		list("drop-table", items...)
+	case *CreateSchema:
+		items := []any{}
+		if n.IfNotExists {
+			items = append(items, "if-not-exists")
+		}
+		list("create-schema", append(items, n.Name)...)
+	case *DropSchema:
+		items := []any{}
+		if n.IfExists {
+			items = append(items, "if-exists")
+		}
+		items = append(items, n.Name)
+		if n.Cascade {
+			items = append(items, "cascade")
+		}
+		list("drop-schema", items...)
 	case *CreateIndex:
 		items := []any{}
 		if n.IfNotExists {
