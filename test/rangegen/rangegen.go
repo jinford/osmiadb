@@ -4,10 +4,16 @@
 // It knows the rule of the specification for the conditions that narrow the
 // range of a read, and shares no code with the server. A statement keeps
 // each term of its conditions with its meaning. From the range columns that
-// EXPLAIN shows for each read, Conflicts says whether a write into a key
-// conflicts with a transaction that ran the statement: the key meets every
-// condition on those columns that has a form that narrows a range, for some
-// read of its table.
+// EXPLAIN shows for each read, Conflicts says whether a write of a row
+// conflicts with a transaction that ran the statement: the row before the
+// write or the row after it meets every condition on those columns that has
+// a form that narrows a range, for some read of its table. A read by the
+// primary key reads the rows of its range, and a read by an index reads the
+// entries of its range and the rows of those entries, so both conflict
+// with a write that changes a row of the range, or brings one into it. The
+// writes change the column of the indexes, so a write of a row in the range
+// of an index writes an entry in it, also when the read did not reach the
+// row.
 package rangegen
 
 import (
@@ -18,7 +24,7 @@ import (
 	"strings"
 )
 
-// Kind is the kind of a column of a primary key.
+// Kind is the kind of a column of a primary key, or of the column x.
 type Kind int
 
 // The kinds of the columns of the keys.
@@ -127,54 +133,116 @@ func decs(ns ...int64) []Value {
 }
 
 // Table is a generated table: the columns of its primary key, k0, k1, and so
-// on, and the column v INT64.
+// on, the column x of the kind X, which allows NULL, and the column v
+// INT64, with the indexes Indexes. A row of the table holds the values of
+// its columns in this order: the column i of a row is the column i of the
+// key, and the column len(Key) is x.
 type Table struct {
-	Name string
-	Key  []Kind
+	Name    string
+	Key     []Kind
+	X       Kind
+	Indexes []Index
 }
 
-// column returns the name of the column i of the key.
-func column(i int) string { return "k" + strconv.Itoa(i) }
+// Index is an index of a generated table: its name, and the positions of
+// its columns in a row, each in descending order when its element of Desc is
+// true.
+type Index struct {
+	Name    string
+	Columns []int
+	Desc    []bool
+}
 
-// Create returns the CREATE TABLE of t.
-func (t Table) Create() string {
+// Column returns the name of the column i of a row of t.
+func (t Table) Column(i int) string {
+	if i == len(t.Key) {
+		return "x"
+	}
+	return "k" + strconv.Itoa(i)
+}
+
+// kind returns the kind of the column i of a row of t.
+func (t Table) kind(i int) Kind {
+	if i == len(t.Key) {
+		return t.X
+	}
+	return t.Key[i]
+}
+
+// KeyColumns returns the names of the columns of the key of t that EXPLAIN
+// names with keyType and name: the primary key, or an index of t. ok is
+// false when t has no such key.
+func (t Table) KeyColumns(keyType, name string) (cols []string, ok bool) {
+	if keyType == "PRIMARY KEY" {
+		for i := range t.Key {
+			cols = append(cols, t.Column(i))
+		}
+		return cols, true
+	}
+	for _, ix := range t.Indexes {
+		if keyType == "INDEX" && ix.Name == name {
+			for _, c := range ix.Columns {
+				cols = append(cols, t.Column(c))
+			}
+			return cols, true
+		}
+	}
+	return nil, false
+}
+
+// Create returns the CREATE TABLE of t, and then the CREATE INDEX of each of
+// its indexes. They run in the transaction that creates the table.
+func (t Table) Create() []string {
 	var b strings.Builder
 	b.WriteString("CREATE TABLE " + t.Name + " (")
 	names := make([]string, len(t.Key))
 	for i, k := range t.Key {
-		names[i] = column(i)
+		names[i] = t.Column(i)
 		b.WriteString(names[i] + " " + typeNames[k] + ", ")
 	}
-	b.WriteString("v INT64, PRIMARY KEY (" + strings.Join(names, ", ") + "))")
-	return b.String()
+	b.WriteString("x Nullable(" + typeNames[t.X] + "), v INT64, PRIMARY KEY (" + strings.Join(names, ", ") + "))")
+	out := []string{b.String()}
+	for _, ix := range t.Indexes {
+		cols := make([]string, len(ix.Columns))
+		for i, c := range ix.Columns {
+			cols[i] = t.Column(c)
+			if ix.Desc[i] {
+				cols[i] += " DESC"
+			}
+		}
+		out = append(out, "CREATE INDEX "+ix.Name+" ON "+t.Name+" ("+strings.Join(cols, ", ")+")")
+	}
+	return out
 }
 
-// Insert returns the INSERT of the row of t with the key key.
-func (t Table) Insert(key []Value) string {
-	vs := make([]string, len(key))
-	for i, v := range key {
+// Insert returns the INSERT of the row of t with the values row of the key
+// and of x.
+func (t Table) Insert(row []Value) string {
+	vs := make([]string, len(row))
+	for i, v := range row {
 		vs[i] = v.SQL()
 	}
 	return "INSERT INTO " + t.Name + " VALUES (" + strings.Join(vs, ", ") + ", 0)"
 }
 
-// Update returns the UPDATE of the row of t with the key key.
-func (t Table) Update(key []Value) string {
+// Update returns the UPDATE of the row of t with the key key, which writes x
+// into the column x.
+func (t Table) Update(key []Value, x Value) string {
 	conds := make([]string, len(key))
 	for i, v := range key {
-		conds[i] = column(i) + " = " + v.SQL()
+		conds[i] = t.Column(i) + " = " + v.SQL()
 	}
-	return "UPDATE " + t.Name + " SET v = v + 1 WHERE " + strings.Join(conds, " AND ")
+	return "UPDATE " + t.Name + " SET v = v + 1, x = " + x.SQL() + " WHERE " + strings.Join(conds, " AND ")
 }
 
 // SelectRows returns the SELECT of the rows of t: the columns of the key,
-// and then v.
+// x, and then v.
 func (t Table) SelectRows() string {
 	names := make([]string, len(t.Key))
 	for i := range t.Key {
-		names[i] = column(i)
+		names[i] = t.Column(i)
 	}
-	return "SELECT " + strings.Join(names, ", ") + ", v FROM " + t.Name
+	return "SELECT " + strings.Join(names, ", ") + ", x, v FROM " + t.Name
 }
 
 // Keys returns every key that a row of t can have: the product of the
@@ -202,28 +270,66 @@ type Gen struct {
 func New(r *rand.Rand) *Gen { return &Gen{r: r} }
 
 // Tables returns a table for each kind, named g0, g1, and so on, each with a
-// primary key of one to three columns. The first column of the key of each
-// table has its kind, so that the ranges of every kind start a key.
+// primary key of one to three columns, and one or two indexes. The first
+// column of the key of each table has its kind, so that the ranges of every
+// kind start a key. An index has x first, ascending or descending, alone or
+// with the first column of the key, or x after the first column of the key,
+// so that a read chooses between the primary key and the indexes.
 func (g *Gen) Tables() []Table {
 	ts := make([]Table, len(typeNames))
+	shapes := []Index{
+		{Columns: []int{-1}, Desc: []bool{false}},
+		{Columns: []int{-1}, Desc: []bool{true}},
+		{Columns: []int{-1, 0}, Desc: []bool{false, false}},
+		{Columns: []int{0, -1}, Desc: []bool{true, false}},
+	}
 	for i := range ts {
-		ts[i] = Table{Name: "g" + strconv.Itoa(i), Key: []Kind{Kind(i)}}
+		ts[i] = Table{Name: "g" + strconv.Itoa(i), Key: []Kind{Kind(i)}, X: Kind(g.r.IntN(len(typeNames)))}
 		for range g.r.IntN(3) {
 			ts[i].Key = append(ts[i].Key, Kind(g.r.IntN(len(typeNames))))
+		}
+		for n := range 1 + g.r.IntN(2) {
+			shape := shapes[g.r.IntN(len(shapes))]
+			ix := Index{Name: "i" + strconv.Itoa(n), Desc: shape.Desc}
+			for _, c := range shape.Columns {
+				if c < 0 {
+					c = len(ts[i].Key)
+				}
+				ix.Columns = append(ix.Columns, c)
+			}
+			ts[i].Indexes = append(ts[i].Indexes, ix)
 		}
 	}
 	return ts
 }
 
-// Rows returns some of the keys of t.
+// Rows returns some of the keys of t, each with a value of x.
 func (g *Gen) Rows(t Table) [][]Value {
 	var rows [][]Value
 	for _, key := range t.Keys() {
 		if g.r.IntN(3) == 0 {
-			rows = append(rows, key)
+			rows = append(rows, append(key[:len(key):len(key)], g.X(t, nil)))
 		}
 	}
 	return rows
+}
+
+// X returns a value of x for a row of t: a value of the domain of its kind,
+// or NULL for one of four values. The value is not the value of x of the row
+// old, when old is not nil.
+func (g *Gen) X(t Table, old []Value) Value {
+	for {
+		v := Value{Kind: t.X, Null: true}
+		if g.r.IntN(4) != 0 {
+			v = g.pick(domains[t.X])
+		}
+		if old == nil {
+			return v
+		}
+		if o := old[len(t.Key)]; v.Null != o.Null || !v.Null && compare(v, o) != 0 {
+			return v
+		}
+	}
 }
 
 // Statement is a generated statement on the tables, with the meaning of
@@ -250,14 +356,15 @@ type term struct {
 	// table only for a row for which it is TRUE.
 	early bool
 	// narrow is true when the term has a form that narrows a range: it
-	// compares the column col of the key of the table of the item item with
-	// constants, parameters, or columns of the first table.
+	// compares the column col of a row of the table of the item item, a
+	// column of the key or x, with constants, parameters, or columns of the
+	// first table.
 	narrow    bool
 	item, col int
 	// value returns the value of the term for the row row of the item, and
 	// the row first of the first table. A row holds the values of the
-	// columns of the key, and then the value of v. The key alone is enough
-	// for a term that narrows a range.
+	// columns of the key, of x, and then of v. The key and x alone are
+	// enough for a term that narrows a range.
 	value func(row, first []Value) truth
 }
 
@@ -286,33 +393,41 @@ func compared(a, b Value, holds func(int) bool) truth {
 	return isFalse
 }
 
-// Conflicts reports whether a write into the row of the table named table
-// with the key key conflicts with a transaction that ran s, when EXPLAIN
-// shows the range columns cols for each read of s, in their order, and the
-// tables held the rows rows, by their names, when s ran. It does when the
-// key is in the range of a read of the table: the key meets each term that
-// narrows the read on a column of cols. The second table is read for each
-// row of the first table in the range of the first read that the join
-// keeps.
+// Conflicts reports whether a write that changes the row old of the table
+// named table into the row next conflicts with a transaction that ran s,
+// when EXPLAIN shows the range columns cols for each read of s, in their
+// order, and the tables held the rows rows, by their names, when s ran. old
+// is nil for a write that inserts next. A row holds the values of the key
+// and of x. The write conflicts when old or next is in the range of a read
+// of the table: it meets each term that narrows the read on a column of
+// cols. The second table is read for each row of the first table in the
+// range of the first read that the join keeps.
 //
 // The specification does not say whether a join keeps a row of the first
-// table that an early term of WHERE removes, so certain is false when the
-// key is in the range of the second table for such rows alone: the write
-// may conflict, or not.
-func (s *Statement) Conflicts(table string, key []Value, cols [][]string, rows map[string][][]Value) (conflict, certain bool) {
+// table that an early term of WHERE removes, so certain is false when a row
+// of the write is in the range of the second table for such rows alone: the
+// write may conflict, or not.
+func (s *Statement) Conflicts(table string, old, next []Value, cols [][]string, rows map[string][][]Value) (conflict, certain bool) {
+	written := [][]Value{next}
+	if old != nil {
+		written = append(written, old)
+	}
+	in := func(item int, first []Value) bool {
+		return slices.ContainsFunc(written, func(row []Value) bool { return s.narrowed(item, cols[item], row, first) })
+	}
 	maybe := false
 	for i, t := range s.Tables {
 		if t.Name != table {
 			continue
 		}
-		if i == 0 && s.narrowed(0, cols[0], key, nil) {
+		if i == 0 && in(0, nil) {
 			return true, true
 		}
 		if i != 1 {
 			continue
 		}
 		for _, first := range rows[s.Tables[0].Name] {
-			if !s.narrowed(0, cols[0], first, nil) || !s.narrowed(1, cols[1], key, first) {
+			if !s.narrowed(0, cols[0], first, nil) || !in(1, first) {
 				continue
 			}
 			if s.joins(first) {
@@ -330,16 +445,16 @@ func (s *Statement) joins(first []Value) bool {
 	return !slices.ContainsFunc(s.terms, func(t term) bool { return t.early && t.value(first, nil) != isTrue })
 }
 
-// narrowed reports whether the key key of the table of the item item meets
+// narrowed reports whether the row row of the table of the item item meets
 // each term that narrows its read on a column of cols, for the row first of
 // the first table. The right table of a LEFT JOIN takes the terms of its ON
 // alone.
-func (s *Statement) narrowed(item int, cols []string, key, first []Value) bool {
+func (s *Statement) narrowed(item int, cols []string, row, first []Value) bool {
 	for _, t := range s.terms {
-		if !t.narrow || t.item != item || !slices.Contains(cols, column(t.col)) || item == 1 && s.left && !t.on {
+		if !t.narrow || t.item != item || !slices.Contains(cols, s.Tables[item].Column(t.col)) || item == 1 && s.left && !t.on {
 			continue
 		}
-		if t.value(key, first) != isTrue {
+		if t.value(row, first) != isTrue {
 			return false
 		}
 	}
@@ -361,13 +476,14 @@ func (g *Gen) Statement(ts []Table) *Statement {
 			s.SQL = "DELETE FROM " + t.Name + where
 		default:
 			// ORDER BY the first column of the key, ascending, gives the
-			// rows in the order of the scan, so that LIMIT can stop it.
+			// rows of a read by the primary key in the order of the scan, so
+			// that LIMIT can stop it.
 			s.SQL = "SELECT * FROM " + t.Name + where
 			switch g.r.IntN(4) {
 			case 0:
-				s.SQL += " ORDER BY " + column(0)
+				s.SQL += " ORDER BY " + t.Column(0)
 			case 1:
-				s.SQL += " ORDER BY " + column(g.r.IntN(len(t.Key))) + []string{"", " DESC"}[g.r.IntN(2)]
+				s.SQL += " ORDER BY " + t.Column(g.r.IntN(len(t.Key)+1)) + []string{"", " DESC"}[g.r.IntN(2)]
 			}
 			if g.r.IntN(2) == 0 {
 				s.SQL += " LIMIT " + strconv.Itoa(1+g.r.IntN(2))
@@ -441,7 +557,7 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 	}
 	if g.r.IntN(6) == 0 {
 		// A condition on the column v narrows nothing.
-		v := len(t.Key)
+		v := len(t.Key) + 1
 		n := Value{Kind: Int64, Int: int64(g.r.IntN(2))}
 		ops := []struct {
 			sql   string
@@ -455,14 +571,17 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 		s.terms = append(s.terms, term{on: on, item: item, value: func(row, _ []Value) truth { return op.value(row) }})
 		return name("v") + op.sql
 	}
-	// The first column of the key starts every range, so half of the
-	// terms are on it.
+	// The first column of the key starts every range of the primary key, and
+	// x starts most indexes, so most terms are on one of them.
 	col := 0
-	if g.r.IntN(2) == 0 {
-		col = g.r.IntN(len(t.Key))
+	switch g.r.IntN(5) {
+	case 0, 1:
+		col = len(t.Key)
+	case 2:
+		col = g.r.IntN(len(t.Key) + 1)
 	}
-	kind := t.Key[col]
-	c := name(column(col))
+	kind := t.kind(col)
+	c := name(t.Column(col))
 	x := func() operand { return g.operand(s, item, kind) }
 	tm := term{on: on, item: item, col: col, narrow: true}
 	// cmp returns the truth of the comparison of the column with o, which
@@ -480,8 +599,13 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 			return t
 		}
 	}
+	// between returns the truth of BETWEEN lo AND hi, which is UNKNOWN
+	// when an operand is NULL, also when one comparison is FALSE.
 	between := func(lo, hi operand) func(row, first []Value) truth {
 		return func(row, first []Value) truth {
+			if row[col].Null || lo.value(first).Null || hi.value(first).Null {
+				return isUnknown
+			}
 			return min(cmp(lo, func(c int) bool { return c >= 0 })(row, first), cmp(hi, func(c int) bool { return c <= 0 })(row, first))
 		}
 	}
@@ -521,9 +645,14 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 		sql = c + " BETWEEN " + lo.sql + " AND " + hi.sql
 		tm.value = between(lo, hi)
 	case 10:
-		// No column of a key is NULL.
+		// No column of a key is NULL, and x can be.
 		sql = c + " IS NULL"
-		tm.value = func([]Value, []Value) truth { return isFalse }
+		tm.value = func(row, _ []Value) truth {
+			if row[col].Null {
+				return isTrue
+			}
+			return isFalse
+		}
 	default:
 		// A form that narrows nothing. The operands are made in the order
 		// of the text, which numbers the parameters.
@@ -540,7 +669,12 @@ func (g *Gen) term(s *Statement, item int, on, aliased bool) string {
 			tm.value = func(row, first []Value) truth { return not(f(row, first)) }
 		case 2:
 			sql = c + " IS NOT NULL"
-			tm.value = func([]Value, []Value) truth { return isTrue }
+			tm.value = func(row, _ []Value) truth {
+				if row[col].Null {
+					return isFalse
+				}
+				return isTrue
+			}
 		case 3:
 			v := x()
 			sql = "NOT " + c + " = " + v.sql
@@ -567,18 +701,19 @@ var flipped = map[string]string{"=": "=", "<": ">", "<=": ">=", ">": "<", ">=": 
 
 // operand returns a value of the kind kind for a condition on the table of
 // the item item of s: a literal, NULL, a parameter, which it adds to s, or
-// a column of the key of the first table when item is the second.
+// a column of the key or x of the first table when item is the second.
 func (g *Gen) operand(s *Statement, item int, kind Kind) operand {
 	if item == 1 {
+		first := s.Tables[0]
 		var cols []int
-		for i, k := range s.Tables[0].Key {
-			if k == kind {
+		for i := range len(first.Key) + 1 {
+			if first.kind(i) == kind {
 				cols = append(cols, i)
 			}
 		}
 		if len(cols) > 0 && g.r.IntN(3) == 0 {
 			col := cols[g.r.IntN(len(cols))]
-			return operand{sql: "a." + column(col), value: func(first []Value) Value { return first[col] }}
+			return operand{sql: "a." + first.Column(col), value: func(first []Value) Value { return first[col] }}
 		}
 	}
 	switch n := g.r.IntN(40); {
