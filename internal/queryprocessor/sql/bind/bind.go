@@ -42,10 +42,12 @@ type Catalog struct {
 type Request struct {
 	// Params holds the type that the value of each parameter gives, from
 	// types.TypeOf, in the order of the parameters. The zero Type is the
-	// type of NULL. Where a parameter takes the place of a column, it takes
-	// the type of the column, so the parts of the type that the value does
-	// not give, and the arguments of DECIMAL and TIMESTAMP, come from the
-	// column.
+	// type of NULL. Where a parameter takes the place of a column, the
+	// column takes it when each part of its type that the value gives has
+	// the kind of the column: the parts that the value does not give, and
+	// the arguments of DECIMAL and TIMESTAMP, come from the column, and the
+	// write checks the value against the type of the column. Where no
+	// column is, as an item of a SELECT, the value gives the whole type.
 	Params []types.Type
 	// Tenant is the tenant ID of the transaction, or the zero ID when it
 	// has none.

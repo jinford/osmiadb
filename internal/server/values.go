@@ -190,24 +190,29 @@ func interval(d *durationpb.Duration) (timeval.Interval, error) {
 	case nanos%1000 != 0:
 		return timeval.Interval{}, dberr.New(reasons.InvalidValue, "the INTERVAL has a part of a microsecond; an INTERVAL has microseconds")
 	}
-	hi, lo := bits.Mul64(uint64(abs(sec)), 1e6)
-	micros := int64(lo) + abs(nanos)/1000
-	if hi != 0 || lo > math.MaxInt64 || micros < 0 {
+	hi, lo := bits.Mul64(magnitude(sec), 1e6)
+	mag, carry := bits.Add64(lo, magnitude(nanos)/1000, 0)
+	neg := sec < 0 || nanos < 0
+	limit := uint64(math.MaxInt64)
+	if neg {
+		// The smallest INT64 has one more than the largest.
+		limit++
+	}
+	if hi != 0 || carry != 0 || mag > limit {
 		return timeval.Interval{}, dberr.New(reasons.ValueOutOfRange, "the INTERVAL is outside the range of INTERVAL, the microseconds of an INT64")
 	}
-	if sec < 0 || nanos < 0 {
-		micros = -micros
+	if neg {
+		return timeval.IntervalFromMicros(-int64(mag)), nil
 	}
-	return timeval.IntervalFromMicros(micros), nil
+	return timeval.IntervalFromMicros(int64(mag)), nil
 }
 
-// abs returns the absolute value of n, as an unsigned number for the
-// smallest int64.
-func abs(n int64) int64 {
+// magnitude returns the absolute value of n.
+func magnitude(n int64) uint64 {
 	if n < 0 {
-		return -n
+		return uint64(-(n + 1)) + 1
 	}
-	return n
+	return uint64(n)
 }
 
 // checkError returns err, the failure of the check of a value by its
