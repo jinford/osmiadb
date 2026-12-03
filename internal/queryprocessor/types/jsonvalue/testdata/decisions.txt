@@ -1,0 +1,55 @@
+# The decisions of the type JSON on the files of JSONTestSuite that a parser
+# may accept or refuse (i_), and on the files that parsers accept (y_) and the
+# type JSON refuses. Each line has the name of a file and "accept" or
+# "refuse". A file that this list does not name is accepted when its name
+# starts with y_, and refused when its name starts with n_.
+
+# A number is kept as the document writes it, at any size and with any
+# exponent.
+i_number_double_huge_neg_exp.json accept
+i_number_huge_exp.json accept
+i_number_neg_int_huge_exp.json accept
+i_number_pos_double_huge_exp.json accept
+i_number_real_neg_overflow.json accept
+i_number_real_pos_overflow.json accept
+i_number_real_underflow.json accept
+i_number_too_big_neg_int.json accept
+i_number_too_big_pos_int.json accept
+i_number_very_big_negative_int.json accept
+
+# A document of more than 100 levels.
+i_structure_500_nested_arrays.json refuse
+
+# A byte order mark is not whitespace of JSON.
+i_structure_UTF-8_BOM_empty_object.json refuse
+
+# An escaped surrogate that is not part of a surrogate pair.
+i_object_key_lone_2nd_surrogate.json refuse
+i_string_1st_surrogate_but_2nd_missing.json refuse
+i_string_1st_valid_surrogate_2nd_invalid.json refuse
+i_string_incomplete_surrogate_and_escape_valid.json refuse
+i_string_incomplete_surrogate_pair.json refuse
+i_string_incomplete_surrogates_escape_valid.json refuse
+i_string_invalid_lonely_surrogate.json refuse
+i_string_invalid_surrogate.json refuse
+i_string_inverted_surrogates_U+1D11E.json refuse
+i_string_lone_second_surrogate.json refuse
+
+# A text that is not valid UTF-8, such as UTF-16.
+i_string_UTF-16LE_with_BOM.json refuse
+i_string_UTF-8_invalid_sequence.json refuse
+i_string_UTF8_surrogate_U+D800.json refuse
+i_string_invalid_utf-8.json refuse
+i_string_iso_latin_1.json refuse
+i_string_lone_utf8_continuation_byte.json refuse
+i_string_not_in_unicode_range.json refuse
+i_string_overlong_sequence_2_bytes.json refuse
+i_string_overlong_sequence_6_bytes.json refuse
+i_string_overlong_sequence_6_bytes_null.json refuse
+i_string_truncated-utf-8.json refuse
+i_string_utf16BE_no_BOM.json refuse
+i_string_utf16LE_no_BOM.json refuse
+
+# An object that has the same key twice.
+y_object_duplicated_key.json refuse
+y_object_duplicated_key_and_value.json refuse
