@@ -5,10 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // chainStack is the stack that a statement of one long chain may use. Go
@@ -19,27 +17,29 @@ const chainStack = 4 << 20
 
 // TestAStatementOfOneLongChainRunsInASmallStack runs with ExecuteTx
 // statements of the largest size whose item is one chain of '+' or '->',
-// with the stack limited to chainStack. The sum runs, and the chain of '->'
-// gets UNIMPLEMENTED.
+// with the stack limited to chainStack. Both run.
 func TestAStatementOfOneLongChainRunsInASmallStack(t *testing.T) {
 	l := newEnv(t, true).start(t, &fixedClock{t0})
-	batch(t, l, step(createT), step("INSERT INTO t VALUES (3, 'a', NULL)"))
+	batch(t, l, step(createT), step("INSERT INTO t VALUES (3, 'a', NULL)"),
+		step("CREATE TABLE j (id INT64, doc JSON, PRIMARY KEY (id))"), step(`INSERT INTO j VALUES (1, '{"k":{"k":1}}')`))
 
 	old := debug.SetMaxStack(chainStack)
 	defer debug.SetMaxStack(old)
-	const head, tail = "SELECT id", " FROM t"
-	chain := func(s string) (string, int) {
+	chain := func(head, s, tail string) (string, int) {
 		n := (syntax.MaxStatementBytes - len(head) - len(tail)) / len(s)
 		return head + strings.Repeat(s, n) + tail, n
 	}
 
-	sum, n := chain(" + id")
+	sum, n := chain("SELECT id", " + id", " FROM t")
 	res := batch(t, l, step(sum))
 	if want := types.Int64Value(3 * int64(n+1)); len(res[0].Rows) != 1 || !types.Equal(res[0].Rows[0][0], want) {
 		t.Errorf("the sum of %d terms = %v, want one row of %v", n+1, res[0].Rows, want)
 	}
 
-	path, _ := chain("->'k'")
-	_, err := l.ExecuteTx(t.Context(), tenant.ID{}, []Step{step(path)}, nil, nil)
-	wantReason(t, "ExecuteTx of a chain of ->", err, reasons.Unimplemented)
+	// The third step finds no key k in 1, and the rest find none in NULL.
+	path, n := chain("SELECT doc", "->'k'", " FROM j")
+	res = batch(t, l, step(path))
+	if len(res[0].Rows) != 1 || !res[0].Rows[0][0].IsNull() {
+		t.Errorf("the chain of %d ->'k' = %v, want one row of NULL", n, res[0].Rows)
+	}
 }

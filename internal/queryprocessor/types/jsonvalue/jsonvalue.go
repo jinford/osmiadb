@@ -15,7 +15,9 @@
 // others. So the text form depends only on the content of the document.
 //
 // Equal compares two documents as the operator = of SQL does. Elements reads
-// the elements of an array.
+// the elements of an array. ParsePath reads a path, Find and Scalar read the
+// value at a path, Set and Remove change a document at a path, and Contains
+// tells whether one document contains another.
 package jsonvalue
 
 import (
