@@ -58,7 +58,7 @@ func explain(tx Txn, acct *account.Statement, p *plan.Explain) (Result, error) {
 			return Result{}, err
 		}
 	}
-	return Result{Count: uint64(len(res.rows)), HasCount: true, Columns: explainColumns, Rows: res.rows}, nil
+	return Result{Count: uint64(len(res.rows)), Columns: explainColumns, Rows: res.rows}, nil
 }
 
 // orNull returns s as a STRING value, or NULL when s is empty.

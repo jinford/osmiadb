@@ -1,200 +1,75 @@
 package syntax
 
-// StatementKind is the kind of a statement.
-type StatementKind uint8
+import (
+	"slices"
+	"strings"
 
-// The kinds of statements.
-const (
-	KindSelect StatementKind = iota + 1
-	KindExplain
-	KindInsert
-	KindUpdate
-	KindDelete
-	KindTruncateTable
-	KindEmit
-	KindCancel
-	KindAck
-	KindNak
-	KindTerm
-	KindRedriveConsumer
-	KindDeleteDeadLetters
-	KindSeekConsumer
-	KindTruncateStream
-	KindPurgeTenant
-	KindCreateSchema
-	KindDropSchema
-	KindCreateTable
-	KindAlterTable
-	KindDropTable
-	KindCreateIndex
-	KindAlterIndex
-	KindDropIndex
-	KindCreateStream
-	KindAlterStream
-	KindDropStream
-	KindCreateConsumer
-	KindAlterConsumer
-	KindDropConsumer
-	KindCreateRole
-	KindDropRole
-	KindGrant
-	KindRevoke
-	KindCreateToken
-	KindDropToken
-	KindCreateTokenIssuer
-	KindAlterTokenIssuer
-	KindDropTokenIssuer
-	KindPauseJob
-	KindResumeJob
-	KindKillJob
-	KindPauseConsumer
-	KindResumeConsumer
-	KindKillQuery
-	KindAlterCluster
-	KindBegin
-	KindCommit
-	KindRollback
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 )
 
-// Class is the class of a statement. The class decides which RPCs can send
-// the statement.
-type Class uint8
-
-// The classes of statements.
-const (
-	// ClassQuery is a query.
-	ClassQuery Class = iota + 1
-	// ClassTableDML writes the rows of tables.
-	ClassTableDML
-	// ClassStreamDML works on streams and consumers.
-	ClassStreamDML
-	// ClassDDL defines objects.
-	ClassDDL
-	// ClassAuth works on roles, privileges, tokens, and token issuers.
-	ClassAuth
-	// ClassControl controls jobs, consumers, queries, and the cluster.
-	ClassControl
-	// ClassTxControl begins and ends an interactive transaction in the CLI.
-	ClassTxControl
-)
-
-// kindInfo is the name and the class of a kind of statement.
-type kindInfo struct {
-	name  string
-	class Class
+// statementKind is a kind of statement, with the keywords that begin it,
+// such as DROP and TABLE.
+type statementKind struct {
+	kind  statements.Kind
+	words []string
 }
 
-var kinds = [...]kindInfo{
-	KindSelect:            {"SELECT", ClassQuery},
-	KindExplain:           {"EXPLAIN", ClassQuery},
-	KindInsert:            {"INSERT", ClassTableDML},
-	KindUpdate:            {"UPDATE", ClassTableDML},
-	KindDelete:            {"DELETE", ClassTableDML},
-	KindTruncateTable:     {"TRUNCATE TABLE", ClassTableDML},
-	KindEmit:              {"EMIT", ClassStreamDML},
-	KindCancel:            {"CANCEL", ClassStreamDML},
-	KindAck:               {"ACK", ClassStreamDML},
-	KindNak:               {"NAK", ClassStreamDML},
-	KindTerm:              {"TERM", ClassStreamDML},
-	KindRedriveConsumer:   {"REDRIVE CONSUMER", ClassStreamDML},
-	KindDeleteDeadLetters: {"DELETE FROM dead_letters()", ClassStreamDML},
-	KindSeekConsumer:      {"SEEK CONSUMER", ClassStreamDML},
-	KindTruncateStream:    {"TRUNCATE STREAM", ClassStreamDML},
-	KindPurgeTenant:       {"PURGE TENANT", ClassStreamDML},
-	KindCreateSchema:      {"CREATE SCHEMA", ClassDDL},
-	KindDropSchema:        {"DROP SCHEMA", ClassDDL},
-	KindCreateTable:       {"CREATE TABLE", ClassDDL},
-	KindAlterTable:        {"ALTER TABLE", ClassDDL},
-	KindDropTable:         {"DROP TABLE", ClassDDL},
-	KindCreateIndex:       {"CREATE INDEX", ClassDDL},
-	KindAlterIndex:        {"ALTER INDEX", ClassDDL},
-	KindDropIndex:         {"DROP INDEX", ClassDDL},
-	KindCreateStream:      {"CREATE STREAM", ClassDDL},
-	KindAlterStream:       {"ALTER STREAM", ClassDDL},
-	KindDropStream:        {"DROP STREAM", ClassDDL},
-	KindCreateConsumer:    {"CREATE CONSUMER", ClassDDL},
-	KindAlterConsumer:     {"ALTER CONSUMER", ClassDDL},
-	KindDropConsumer:      {"DROP CONSUMER", ClassDDL},
-	KindCreateRole:        {"CREATE ROLE", ClassAuth},
-	KindDropRole:          {"DROP ROLE", ClassAuth},
-	KindGrant:             {"GRANT", ClassAuth},
-	KindRevoke:            {"REVOKE", ClassAuth},
-	KindCreateToken:       {"CREATE TOKEN", ClassAuth},
-	KindDropToken:         {"DROP TOKEN", ClassAuth},
-	KindCreateTokenIssuer: {"CREATE TOKEN ISSUER", ClassAuth},
-	KindAlterTokenIssuer:  {"ALTER TOKEN ISSUER", ClassAuth},
-	KindDropTokenIssuer:   {"DROP TOKEN ISSUER", ClassAuth},
-	KindPauseJob:          {"PAUSE JOB", ClassControl},
-	KindResumeJob:         {"RESUME JOB", ClassControl},
-	KindKillJob:           {"KILL JOB", ClassControl},
-	KindPauseConsumer:     {"PAUSE CONSUMER", ClassControl},
-	KindResumeConsumer:    {"RESUME CONSUMER", ClassControl},
-	KindKillQuery:         {"KILL QUERY", ClassControl},
-	KindAlterCluster:      {"ALTER CLUSTER", ClassControl},
-	KindBegin:             {"BEGIN", ClassTxControl},
-	KindCommit:            {"COMMIT", ClassTxControl},
-	KindRollback:          {"ROLLBACK", ClassTxControl},
-}
-
-// String returns the name of the kind, such as "DROP TABLE".
-func (k StatementKind) String() string { return kinds[k].name }
-
-// Class returns the class of the kind.
-func (k StatementKind) Class() Class { return kinds[k].class }
-
-// AllKinds returns every kind of statement.
-func AllKinds() []StatementKind {
-	all := make([]StatementKind, 0, len(kinds)-1)
-	for k := KindSelect; int(k) < len(kinds); k++ {
-		all = append(all, k)
+// statementKinds holds the kinds of statements with the keywords of their
+// names. The parser finds the kind of a statement that it does not parse
+// further by them. A kind whose name has a word that is not a keyword, such
+// as DELETE FROM dead_letters(), is not in it: the parser parses the
+// statement.
+var statementKinds = func() []statementKind {
+	var out []statementKind
+	for _, k := range statements.All() {
+		words := strings.Fields(k.Name())
+		if !slices.ContainsFunc(words, func(w string) bool { return strings.HasSuffix(w, "()") }) {
+			out = append(out, statementKind{kind: k, words: words})
+		}
 	}
-	return all
+	return out
+}()
+
+// otherKind returns the kind of a statement that the parser does not parse
+// further, by its first keywords: the kind with the longest name that they
+// spell.
+func (p *parser) otherKind() (statements.Kind, bool) {
+	var kind statements.Kind
+	n := 0
+	for _, k := range statementKinds {
+		if len(k.words) > n && p.spells(k.words) {
+			kind, n = k.kind, len(k.words)
+		}
+	}
+	if n == 0 {
+		return statements.Kind{}, false
+	}
+	// TOKEN ISSUER is a kind of object of its own. CREATE TOKEN and DROP
+	// TOKEN name a token, which can itself be named "issuer": the word
+	// after the name tells the two apart.
+	if after := p.peekAt(3); isKeyword(after, "FOR") || after.kind == tEOF || after.kind == tSemicolon {
+		switch kind {
+		case statements.CreateTokenIssuer:
+			return statements.CreateToken, true
+		case statements.DropTokenIssuer:
+			return statements.DropToken, true
+		}
+	}
+	return kind, true
 }
 
-// starts maps the first keyword of a statement to the kinds that begin with
-// it. A kind with one keyword maps from the empty second keyword.
-var starts = map[string]map[string]StatementKind{
-	"EMIT":     {"": KindEmit},
-	"CANCEL":   {"": KindCancel},
-	"ACK":      {"": KindAck},
-	"NAK":      {"": KindNak},
-	"TERM":     {"": KindTerm},
-	"GRANT":    {"": KindGrant},
-	"REVOKE":   {"": KindRevoke},
-	"BEGIN":    {"": KindBegin},
-	"COMMIT":   {"": KindCommit},
-	"ROLLBACK": {"": KindRollback},
-	"REDRIVE":  {"CONSUMER": KindRedriveConsumer},
-	"SEEK":     {"CONSUMER": KindSeekConsumer},
-	"PURGE":    {"TENANT": KindPurgeTenant},
-	"TRUNCATE": {"TABLE": KindTruncateTable, "STREAM": KindTruncateStream},
-	"PAUSE":    {"JOB": KindPauseJob, "CONSUMER": KindPauseConsumer},
-	"RESUME":   {"JOB": KindResumeJob, "CONSUMER": KindResumeConsumer},
-	"KILL":     {"JOB": KindKillJob, "QUERY": KindKillQuery},
-	"CREATE": {
-		"SCHEMA":   KindCreateSchema,
-		"TABLE":    KindCreateTable,
-		"INDEX":    KindCreateIndex,
-		"STREAM":   KindCreateStream,
-		"CONSUMER": KindCreateConsumer,
-		"ROLE":     KindCreateRole,
-		"TOKEN":    KindCreateToken,
-	},
-	"ALTER": {
-		"TABLE":    KindAlterTable,
-		"INDEX":    KindAlterIndex,
-		"STREAM":   KindAlterStream,
-		"CONSUMER": KindAlterConsumer,
-		"TOKEN":    KindAlterTokenIssuer,
-		"CLUSTER":  KindAlterCluster,
-	},
-	"DROP": {
-		"SCHEMA":   KindDropSchema,
-		"TABLE":    KindDropTable,
-		"INDEX":    KindDropIndex,
-		"STREAM":   KindDropStream,
-		"CONSUMER": KindDropConsumer,
-		"ROLE":     KindDropRole,
-		"TOKEN":    KindDropToken,
-	},
+// spells reports whether the next tokens are the keywords words.
+func (p *parser) spells(words []string) bool {
+	for i, w := range words {
+		if !isWord(p.peekAt(i), w) {
+			return false
+		}
+	}
+	return true
+}
+
+// beginsKind reports whether the token t is the first keyword of a kind of
+// statement.
+func beginsKind(t token) bool {
+	return slices.ContainsFunc(statementKinds, func(k statementKind) bool { return isWord(t, k.words[0]) })
 }

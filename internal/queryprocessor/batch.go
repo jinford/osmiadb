@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
@@ -55,7 +56,7 @@ type Step struct {
 func (p *Processor) ExecuteTx(ctx context.Context, tn tenant.ID, steps []Step, fit func([]exec.Result) error, key *Idempotency) ([]exec.Result, error) {
 	parsed := make([]*syntax.Parsed, len(steps))
 	for i, s := range steps {
-		ps, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, tn)
+		ps, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, tn)
 		if err != nil {
 			return nil, AtStep(i, err)
 		}
@@ -236,7 +237,7 @@ func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step, ids bind.IDs) (ex
 		err = tx.Failed()
 	}
 	if err == nil {
-		err = s.Assert.check(res)
+		err = s.Assert.check(parsed.Statement.Kind(), res)
 	}
 	if err != nil {
 		return exec.Result{}, err
@@ -244,14 +245,14 @@ func execute(tx *txn.Tx, i int, parsed *syntax.Parsed, s Step, ids bind.IDs) (ex
 	return res, nil
 }
 
-// parse parses the statement sql, and checks that the RPC e can send it with
-// params values of parameters, with the tenant ID tn.
-func parse(sql string, params int, e exec.Entry, tn tenant.ID) (*syntax.Parsed, error) {
+// parse parses the statement sql, and checks that the RPC rpc can send it
+// with params values of parameters, with the tenant ID tn.
+func parse(sql string, params int, rpc statements.Rpc, tn tenant.ID) (*syntax.Parsed, error) {
 	p, perr := syntax.Parse(sql)
 	if perr != nil {
 		return nil, perr.DBError()
 	}
-	if err := exec.Check(p, params, e, tn); err != nil {
+	if err := exec.Check(p, params, rpc, tn); err != nil {
 		return nil, err
 	}
 	return p, nil

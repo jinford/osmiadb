@@ -1,5 +1,7 @@
 package syntax
 
+import "github.com/osmiadb/osmia/internal/gen/defs/statements"
+
 // SplitScript splits text into statements at each ';' that is not in a
 // string literal, a bytes literal, a quoted name, or a comment. It returns
 // the text of each statement without its ';', and the text after the last
@@ -59,8 +61,8 @@ func Blank(text string) bool {
 // in the CLI: BEGIN [FOR TENANT '<tenant ID>'], COMMIT, or ROLLBACK. The CLI
 // does not send it to the server as SQL.
 type TxControl struct {
-	// Kind is KindBegin, KindCommit, or KindRollback.
-	Kind StatementKind
+	// Kind is statements.Begin, statements.Commit, or statements.Rollback.
+	Kind statements.Kind
 	// Tenant is the tenant ID of BEGIN FOR TENANT.
 	Tenant string
 	// HasTenant says whether the statement is BEGIN FOR TENANT.
@@ -84,16 +86,16 @@ func ParseTxControl(sql string) (tc TxControl, ok bool, err *Error) {
 	}()
 	switch first := p.peek(); {
 	case isWord(first, "BEGIN"):
-		tc.Kind = KindBegin
+		tc.Kind = statements.Begin
 	case isWord(first, "COMMIT"):
-		tc.Kind = KindCommit
+		tc.Kind = statements.Commit
 	case isWord(first, "ROLLBACK"):
-		tc.Kind = KindRollback
+		tc.Kind = statements.Rollback
 	default:
 		return TxControl{}, false, nil
 	}
 	p.advance()
-	if tc.Kind == KindBegin && p.acceptKeyword("FOR") {
+	if tc.Kind == statements.Begin && p.acceptKeyword("FOR") {
 		if !p.acceptKeyword("TENANT") {
 			p.unexpected("TENANT")
 		}

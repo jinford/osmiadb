@@ -1,5 +1,7 @@
 package syntax
 
+import "github.com/osmiadb/osmia/internal/gen/defs/statements"
+
 // Node is a node of the syntax tree.
 type Node interface {
 	// Pos returns the byte offset in the statement where the node begins,
@@ -456,7 +458,7 @@ func (n *Type) Pos() int { return n.At }
 type Statement interface {
 	Node
 	// Kind returns the kind of the statement.
-	Kind() StatementKind
+	Kind() statements.Kind
 }
 
 // Query is a query: SELECT, with an optional WITH, UNION, ORDER BY, LIMIT,
@@ -721,7 +723,7 @@ type Explain struct {
 // parser parses.
 type Unparsed struct {
 	At   int
-	kind StatementKind
+	kind statements.Kind
 }
 
 // Pos returns the offset of the query.
@@ -754,38 +756,38 @@ func (n *Explain) Pos() int { return n.At }
 // Pos returns the offset of the first keyword.
 func (n *Unparsed) Pos() int { return n.At }
 
-// Kind returns KindSelect.
-func (*Query) Kind() StatementKind { return KindSelect }
+// Kind returns statements.Select.
+func (*Query) Kind() statements.Kind { return statements.Select }
 
-// Kind returns KindInsert.
-func (*Insert) Kind() StatementKind { return KindInsert }
+// Kind returns statements.Insert.
+func (*Insert) Kind() statements.Kind { return statements.Insert }
 
-// Kind returns KindUpdate.
-func (*Update) Kind() StatementKind { return KindUpdate }
+// Kind returns statements.Update.
+func (*Update) Kind() statements.Kind { return statements.Update }
 
-// Kind returns KindDelete, or KindDeleteDeadLetters for a delete from
+// Kind returns statements.Delete, or statements.DeleteFromDeadLetters for a delete from
 // dead_letters().
-func (n *Delete) Kind() StatementKind {
+func (n *Delete) Kind() statements.Kind {
 	if n.DeadLetters != nil {
-		return KindDeleteDeadLetters
+		return statements.DeleteFromDeadLetters
 	}
-	return KindDelete
+	return statements.Delete
 }
 
-// Kind returns KindCreateTable.
-func (*CreateTable) Kind() StatementKind { return KindCreateTable }
+// Kind returns statements.CreateTable.
+func (*CreateTable) Kind() statements.Kind { return statements.CreateTable }
 
-// Kind returns KindDropTable.
-func (*DropTable) Kind() StatementKind { return KindDropTable }
+// Kind returns statements.DropTable.
+func (*DropTable) Kind() statements.Kind { return statements.DropTable }
 
-// Kind returns KindTruncateTable.
-func (*TruncateTable) Kind() StatementKind { return KindTruncateTable }
+// Kind returns statements.TruncateTable.
+func (*TruncateTable) Kind() statements.Kind { return statements.TruncateTable }
 
-// Kind returns KindPurgeTenant.
-func (*PurgeTenant) Kind() StatementKind { return KindPurgeTenant }
+// Kind returns statements.PurgeTenant.
+func (*PurgeTenant) Kind() statements.Kind { return statements.PurgeTenant }
 
-// Kind returns KindExplain.
-func (*Explain) Kind() StatementKind { return KindExplain }
+// Kind returns statements.Explain.
+func (*Explain) Kind() statements.Kind { return statements.Explain }
 
 // Kind returns the kind that the first keywords name.
-func (n *Unparsed) Kind() StatementKind { return n.kind }
+func (n *Unparsed) Kind() statements.Kind { return n.kind }

@@ -1,0 +1,316 @@
+# proto-file: osmia/defs/v1/statements.proto
+# proto-message: osmia.defs.v1.StatementList
+
+classes {
+  name: "query"
+  title: "Query"
+  rpcs: RPC_QUERY
+  rpcs: RPC_TRANSACTION
+  tenant_id: true
+  explain: true
+}
+classes {
+  name: "table_dml"
+  title: "Table DML"
+  rpcs: RPC_TRANSACTION
+  tenant_id: true
+  explain: true
+}
+classes {
+  name: "stream_dml"
+  title: "Stream and consumer operations (DML)"
+  rpcs: RPC_TRANSACTION
+  tenant_id: true
+  explain: true
+}
+classes {
+  name: "ddl"
+  title: "DDL"
+  rpcs: RPC_TRANSACTION
+}
+classes {
+  name: "auth"
+  title: "Authentication and privileges"
+  rpcs: RPC_TRANSACTION
+}
+classes {
+  name: "control"
+  title: "Operational control"
+  rpcs: RPC_CONTROL
+}
+classes {
+  name: "tx_control"
+  title: "Transaction control"
+}
+statements {
+  name: "SELECT"
+  class: "query"
+  result {
+    count: "The number of the rows that it returns"
+    rows: "The rows of the result"
+  }
+}
+statements {
+  name: "EXPLAIN"
+  class: "query"
+  result {
+    count: "The number of the rows that it returns"
+    rows: "The rows of the result"
+  }
+}
+statements {
+  name: "INSERT"
+  class: "table_dml"
+  result {
+    count: "The number of the rows that it inserted and that it updated. The rows that `DO NOTHING` ignored do not count"
+    rows: "The rows of `RETURNING`"
+  }
+}
+statements {
+  name: "UPDATE"
+  class: "table_dml"
+  result {
+    count: "The number of the rows that `WHERE` matched. The rows whose values did not change also count"
+    rows: "The rows of `RETURNING`"
+  }
+}
+statements {
+  name: "DELETE"
+  class: "table_dml"
+  result {
+    count: "The number of the rows that it removed"
+    rows: "The rows of `RETURNING`"
+  }
+}
+statements {
+  name: "TRUNCATE TABLE"
+  class: "table_dml"
+  result {}
+}
+statements {
+  name: "EMIT"
+  class: "stream_dml"
+  result {
+    count: "The number of the events that it emitted. The events that `ON CONFLICT IGNORE` did not emit do not count"
+    rows: "The rows of `RETURNING`"
+  }
+}
+statements {
+  name: "CANCEL"
+  class: "stream_dml"
+  result {
+    count: "The number of the events that it canceled (0 or 1)"
+  }
+}
+statements {
+  name: "ACK"
+  class: "stream_dml"
+  result {}
+}
+statements {
+  name: "NAK"
+  class: "stream_dml"
+  result {}
+}
+statements {
+  name: "TERM"
+  class: "stream_dml"
+  result {}
+}
+statements {
+  name: "REDRIVE CONSUMER"
+  class: "stream_dml"
+  result {
+    count: "The number of the events that it moved back from the DLQ"
+  }
+}
+statements {
+  name: "DELETE FROM dead_letters()"
+  class: "stream_dml"
+  result {
+    count: "The number of the events that it removed"
+    rows: "The rows of `RETURNING`"
+  }
+}
+statements {
+  name: "SEEK CONSUMER"
+  class: "stream_dml"
+  result {}
+}
+statements {
+  name: "TRUNCATE STREAM"
+  class: "stream_dml"
+  result {}
+}
+statements {
+  name: "PURGE TENANT"
+  class: "stream_dml"
+  result {}
+}
+statements {
+  name: "CREATE SCHEMA"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "DROP SCHEMA"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "CREATE TABLE"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "ALTER TABLE"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "DROP TABLE"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "CREATE INDEX"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "ALTER INDEX"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "DROP INDEX"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "CREATE STREAM"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "ALTER STREAM"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "DROP STREAM"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "CREATE CONSUMER"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "ALTER CONSUMER"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "DROP CONSUMER"
+  class: "ddl"
+  result {}
+}
+statements {
+  name: "CREATE ROLE"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "DROP ROLE"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "GRANT"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "REVOKE"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "CREATE TOKEN"
+  class: "auth"
+  result {
+    rows: "One row with the column `token` (`STRING`)"
+  }
+}
+statements {
+  name: "DROP TOKEN"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "CREATE TOKEN ISSUER"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "ALTER TOKEN ISSUER"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "DROP TOKEN ISSUER"
+  class: "auth"
+  result {}
+}
+statements {
+  name: "PAUSE JOB"
+  class: "control"
+  result {}
+}
+statements {
+  name: "RESUME JOB"
+  class: "control"
+  result {}
+}
+statements {
+  name: "KILL JOB"
+  class: "control"
+  result {}
+}
+statements {
+  name: "PAUSE CONSUMER"
+  class: "control"
+  result {}
+}
+statements {
+  name: "RESUME CONSUMER"
+  class: "control"
+  result {}
+}
+statements {
+  name: "KILL QUERY"
+  class: "control"
+  result {}
+}
+statements {
+  name: "ALTER CLUSTER"
+  class: "control"
+  result {}
+}
+statements {
+  name: "BEGIN"
+  class: "tx_control"
+  result {}
+}
+statements {
+  name: "COMMIT"
+  class: "tx_control"
+  result {}
+}
+statements {
+  name: "ROLLBACK"
+  class: "tx_control"
+  result {}
+}

@@ -3,6 +3,8 @@ package syntax
 import (
 	"slices"
 	"testing"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 )
 
 func TestSplitScriptSplitsAtEachSemicolonOutsideQuotesAndComments(t *testing.T) {
@@ -53,12 +55,12 @@ func TestParseTxControl(t *testing.T) {
 		sql  string
 		want TxControl
 	}{
-		{"BEGIN", TxControl{Kind: KindBegin}},
-		{"begin;", TxControl{Kind: KindBegin}},
-		{"BEGIN FOR TENANT 'tenant_42'", TxControl{Kind: KindBegin, Tenant: "tenant_42", HasTenant: true}},
-		{"Begin for tenant 'it''s' ;", TxControl{Kind: KindBegin, Tenant: "it's", HasTenant: true}},
-		{"COMMIT", TxControl{Kind: KindCommit}},
-		{" -- c\nrollback", TxControl{Kind: KindRollback}},
+		{"BEGIN", TxControl{Kind: statements.Begin}},
+		{"begin;", TxControl{Kind: statements.Begin}},
+		{"BEGIN FOR TENANT 'tenant_42'", TxControl{Kind: statements.Begin, Tenant: "tenant_42", HasTenant: true}},
+		{"Begin for tenant 'it''s' ;", TxControl{Kind: statements.Begin, Tenant: "it's", HasTenant: true}},
+		{"COMMIT", TxControl{Kind: statements.Commit}},
+		{" -- c\nrollback", TxControl{Kind: statements.Rollback}},
 	}
 	for _, tt := range tests {
 		got, ok, err := ParseTxControl(tt.sql)

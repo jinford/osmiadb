@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 )
 
 // docsDir is the directory of the design documents.
@@ -30,7 +32,7 @@ func TestDocumentExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	files = append(files, top...)
-	parsed := map[StatementKind]int{}
+	parsed := map[statements.Kind]int{}
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -59,7 +61,7 @@ func TestDocumentExamples(t *testing.T) {
 		}
 	}
 	t.Logf("parsed examples by kind: %v", parsed)
-	for _, k := range []StatementKind{KindSelect, KindInsert, KindUpdate, KindDelete, KindTruncateTable, KindPurgeTenant, KindCreateTable, KindDropTable} {
+	for _, k := range []statements.Kind{statements.Select, statements.Insert, statements.Update, statements.Delete, statements.TruncateTable, statements.PurgeTenant, statements.CreateTable, statements.DropTable} {
 		if parsed[k] == 0 {
 			t.Errorf("no example of %s parsed", k)
 		}

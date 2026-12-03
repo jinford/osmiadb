@@ -5,6 +5,7 @@ import (
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 )
 
@@ -31,11 +32,11 @@ type Assertion struct {
 	N         uint64
 }
 
-// check returns nil when the result res of a statement meets a. It returns
-// INVALID_REQUEST when a has a condition and the statement has no count, and
-// ASSERTION_FAILED when the count does not meet the condition.
-func (a Assertion) check(res exec.Result) error {
-	if a.Condition != NoCondition && !res.HasCount {
+// check returns nil when the result res of a statement of the kind meets a.
+// It returns INVALID_REQUEST when a has a condition and the kind has no
+// count, and ASSERTION_FAILED when the count does not meet the condition.
+func (a Assertion) check(kind statements.Kind, res exec.Result) error {
+	if a.Condition != NoCondition && !kind.HasCount() {
 		return dberr.New(reasons.InvalidRequest, "the statement has assert, and has no count; assert is a condition on the count of a statement")
 	}
 	var holds bool

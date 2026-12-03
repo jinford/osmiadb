@@ -3,6 +3,7 @@ package queryprocessor
 import (
 	"testing"
 
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -51,7 +52,7 @@ func TestTheAccountOfAStatementCountsTheRowsThatItHolds(t *testing.T) {
 		{"UPDATE t SET s = s WHERE id <= 25", 2 * held},
 		{"DELETE FROM t WHERE id <= 25", held},
 	} {
-		parsed, err := parse(c.sql, 0, exec.EntryTransaction, tenant.ID{})
+		parsed, err := parse(c.sql, 0, statements.RpcTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}

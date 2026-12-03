@@ -11,6 +11,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 )
 
@@ -61,7 +62,7 @@ func checkStatement(s statement) (string, int) {
 		return "", 0
 	}
 	kind := leadingKind(s.code)
-	if kind == 0 || !parsedInFull(kind) {
+	if kind == (statements.Kind{}) || !parsedInFull(kind) {
 		return "", 0
 	}
 	at, ok := perr.Offset()
@@ -76,8 +77,8 @@ func checkStatement(s statement) (string, int) {
 // so gives no reason to trust an error in one of them. The name of a kind is
 // its first keywords: the parser answers them with an Unparsed statement when
 // it does not parse the kind.
-func parsedInFull(kind syntax.StatementKind) bool {
-	parsed, err := syntax.Parse(kind.String())
+func parsedInFull(kind statements.Kind) bool {
+	parsed, err := syntax.Parse(kind.Name())
 	if err != nil {
 		return true
 	}
@@ -86,23 +87,24 @@ func parsedInFull(kind syntax.StatementKind) bool {
 }
 
 // leadingKind returns the kind that the first keywords of the statement name,
-// or 0. The code has its comments and the contents of its quotes blanked. It
-// serves a statement that does not parse, which has no kind from the parser.
-func leadingKind(code string) syntax.StatementKind {
+// or the zero Kind. The code has its comments and the contents of its quotes
+// blanked. It serves a statement that does not parse, which has no kind from
+// the parser.
+func leadingKind(code string) statements.Kind {
 	words := wordsOf(strings.ToUpper(code), 3)
 	if len(words) == 0 {
 		if strings.HasPrefix(strings.TrimSpace(code), "(") {
-			return syntax.KindSelect
+			return statements.Select
 		}
-		return 0
+		return statements.Kind{}
 	}
 	if words[0] == "WITH" {
-		return syntax.KindSelect
+		return statements.Select
 	}
-	var best syntax.StatementKind
+	var best statements.Kind
 	bestLen := 0
-	for _, k := range syntax.AllKinds() {
-		name := wordsOf(k.String(), 3)
+	for _, k := range statements.All() {
+		name := wordsOf(k.Name(), 3)
 		if len(name) > bestLen && len(name) <= len(words) && equalWords(name, words[:len(name)]) {
 			best, bestLen = k, len(name)
 		}

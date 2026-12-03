@@ -357,59 +357,14 @@ func (p *parser) statement() Statement {
 		}
 		return &Unparsed{At: t.pos, kind: k}
 	}
-	if t.kind == tIdent || t.kind == tKeyword {
-		// The first keyword alone names a statement, but the keyword
-		// after it does not.
-		if _, ok := starts[upperASCII(t.text)]; ok {
-			t = p.peekAt(1)
-			fail(t.pos, fmt.Sprintf("expected the kind of the statement, found %s", t.kind))
-		}
+	if beginsKind(t) {
+		// The first keyword alone names a statement, but the keyword after
+		// it does not.
+		t = p.peekAt(1)
+		fail(t.pos, fmt.Sprintf("expected the kind of the statement, found %s", t.kind))
 	}
 	p.unexpected("a statement")
 	return nil
-}
-
-// otherKind returns the kind of a statement that the parser does not parse
-// further, by its first keywords.
-func (p *parser) otherKind() (StatementKind, bool) {
-	t := p.peek()
-	if t.kind != tIdent && t.kind != tKeyword {
-		return 0, false
-	}
-	second, ok := starts[upperASCII(t.text)]
-	if !ok {
-		return 0, false
-	}
-	if k, ok := second[""]; ok {
-		return k, true
-	}
-	t2 := p.peekAt(1)
-	if t2.kind != tIdent && t2.kind != tKeyword {
-		return 0, false
-	}
-	k, ok := second[upperASCII(t2.text)]
-	if !ok {
-		return 0, false
-	}
-	// TOKEN ISSUER is a kind of object of its own. CREATE TOKEN and DROP
-	// TOKEN name a token, which can itself be named "issuer": the word
-	// after the name tells the two apart.
-	// The other kinds take the path after the switch.
-	//exhaustive:ignore
-	switch k {
-	case KindAlterTokenIssuer:
-		if !isWord(p.peekAt(2), "ISSUER") {
-			return 0, false
-		}
-	case KindCreateToken, KindDropToken:
-		if isWord(p.peekAt(2), "ISSUER") && !isKeyword(p.peekAt(3), "FOR") && p.peekAt(3).kind != tEOF && p.peekAt(3).kind != tSemicolon {
-			if k == KindCreateToken {
-				return KindCreateTokenIssuer, true
-			}
-			return KindDropTokenIssuer, true
-		}
-	}
-	return k, true
 }
 
 // upperASCII returns s with the ASCII letters in upper case.

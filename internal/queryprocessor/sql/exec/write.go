@@ -187,7 +187,7 @@ func (r *run) delete(p *plan.Delete, env *bind.Env) (Result, error) {
 // the result in its working memory, as the rows of a SELECT.
 func (r *run) returned(ret bind.Returning, n uint64, rows []access.Row, env *bind.Env) (Result, error) {
 	if ret.Items == nil {
-		return Result{Count: n, HasCount: true}, nil
+		return Result{Count: n}, nil
 	}
 	res := collected{acct: r.acct, columns: ret.Columns, rows: [][]types.Value{}}
 	for _, row := range rows {
@@ -206,7 +206,7 @@ func (r *run) returned(ret bind.Returning, n uint64, rows []access.Row, env *bin
 			return Result{}, err
 		}
 	}
-	return Result{Count: n, HasCount: true, Columns: res.columns, Rows: res.rows}, nil
+	return Result{Count: n, Columns: res.columns, Rows: res.rows}, nil
 }
 
 // truncateTable runs the plan p of a TRUNCATE TABLE. It removes the rows of

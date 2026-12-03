@@ -251,26 +251,6 @@ type binder struct {
 	volatile int
 }
 
-// binders holds the function that binds each kind of statement that this
-// server runs. explain.go adds EXPLAIN at init, because its function binds
-// its statement through binders.
-var binders = map[syntax.StatementKind]func(b *binder, s syntax.Statement) (Statement, error){
-	syntax.KindSelect:        typed((*binder).bindSelect),
-	syntax.KindInsert:        typed((*binder).bindInsert),
-	syntax.KindUpdate:        typed((*binder).bindUpdate),
-	syntax.KindDelete:        typed((*binder).bindDelete),
-	syntax.KindTruncateTable: typed((*binder).bindTruncateTable),
-	syntax.KindPurgeTenant:   typed((*binder).bindPurgeTenant),
-	syntax.KindCreateTable:   typed((*binder).bindCreateTable),
-	syntax.KindDropTable:     typed((*binder).bindDropTable),
-}
-
-// typed returns the function that passes the statement to f as the type of
-// the syntax tree of its kind.
-func typed[S syntax.Statement](f func(b *binder, s S) (Statement, error)) func(b *binder, s syntax.Statement) (Statement, error) {
-	return func(b *binder, s syntax.Statement) (Statement, error) { return f(b, s.(S)) }
-}
-
 // Bind binds the statement p in the catalog c, with the request req. req
 // gives a type for each parameter of p. A statement of a kind that this
 // server does not run fails with UNIMPLEMENTED.
@@ -282,11 +262,7 @@ func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
 // statement binds the statement s with the function of its kind, and gives
 // it the subqueries of the statement.
 func (b *binder) statement(s syntax.Statement) (Statement, error) {
-	f, ok := binders[s.Kind()]
-	if !ok {
-		return nil, notBuilt("this server does not run " + s.Kind().String())
-	}
-	st, err := f(b, s)
+	st, err := binders.Of(s.Kind())(b, s)
 	if err != nil {
 		return nil, err
 	}

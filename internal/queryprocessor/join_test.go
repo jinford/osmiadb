@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/access"
 	"github.com/osmiadb/osmia/internal/queryprocessor/account"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
@@ -37,7 +38,7 @@ func TestAJoinRecordsEachRangeThatItReadsOnce(t *testing.T) {
 		{"SELECT a.id FROM t AS a JOIN t AS b ON b.id = a.id", 50, 51},
 		{"SELECT a.id FROM t AS a JOIN t AS b ON b.id = a.id - a.id + 9 LEFT JOIN t AS c ON c.id > b.id + 100", 50, 3},
 	} {
-		parsed, err := parse(c.sql, 0, exec.EntryTransaction, tenant.ID{})
+		parsed, err := parse(c.sql, 0, statements.RpcTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +110,7 @@ func TestAJoinReadsNoLaterTableForARowThatAFirstTermOfWhereRemoves(t *testing.T)
 		// The term fails for the order 2, which has no line.
 		{lines + " WHERE o.id < 4 AND 10 / o.x > 0", 3, 4},
 	} {
-		parsed, err := parse(c.sql, 0, exec.EntryTransaction, tenant.ID{})
+		parsed, err := parse(c.sql, 0, statements.RpcTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +230,7 @@ func TestAJoinCountsTheRowsThatItHolds(t *testing.T) {
 		{"SELECT a.id FROM t AS a LEFT JOIN t AS b ON b.id = a.id + 100 WHERE a.id <= 25 ORDER BY a.s", held + ids},
 		{"SELECT a.id FROM t AS a LEFT JOIN t AS b ON b.id = a.id LEFT JOIN t AS c ON FALSE WHERE a.id <= 25 ORDER BY a.s", 2*held + ids},
 	} {
-		parsed, err := parse(c.sql, 0, exec.EntryTransaction, tenant.ID{})
+		parsed, err := parse(c.sql, 0, statements.RpcTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -265,7 +266,7 @@ func TestAJoinCountsTheRowsThatItHolds(t *testing.T) {
 		{"SELECT a.id FROM wide AS a CROSS JOIN wide AS b CROSS JOIN wide AS c ORDER BY c.s", true},
 		{"SELECT a.id FROM wide AS a CROSS JOIN wide AS b CROSS JOIN wide AS c WHERE c.id = 1 ORDER BY c.s", false},
 	} {
-		parsed, err := parse(c.sql, 0, exec.EntryTransaction, tenant.ID{})
+		parsed, err := parse(c.sql, 0, statements.RpcTransaction, tenant.ID{})
 		if err != nil {
 			t.Fatal(err)
 		}

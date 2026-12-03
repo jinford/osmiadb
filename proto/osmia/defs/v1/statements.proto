@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package osmia.defs.v1;
+
+// StatementList is the list of the kinds of statements of SQL, and of the
+// classes that decide how a request sends them.
+message StatementList {
+  // The classes of statements, in the order of the tables.
+  repeated StatementClass classes = 1;
+  // The kinds of statements, in the order of the tables.
+  repeated Statement statements = 2;
+  // The names that classes and statements of the list had before, and that
+  // no item can take again. A program that reads the list would read a new
+  // item with such a name with the meaning of the old item.
+  repeated string retired = 3;
+}
+
+// StatementClass is one class of statements. The class of a statement
+// decides which RPCs can send it, whether a request with a tenant ID can
+// send it, and whether EXPLAIN takes it.
+message StatementClass {
+  // The name of the class, in lower case, such as "table_dml".
+  string name = 1;
+  // The name of the class in the tables of the documents and in the
+  // messages, such as "Table DML".
+  string title = 2;
+  // The RPCs that can send the statements of the class. A class that no RPC
+  // sends has none.
+  repeated Rpc rpcs = 3;
+  // Whether a request with a tenant ID can send the statements of the
+  // class.
+  bool tenant_id = 4;
+  // Whether EXPLAIN takes the statements of the class.
+  bool explain = 5;
+}
+
+// Rpc is one way to send a statement to the server. The first line of the
+// comment on each value is its name in the messages of the server.
+enum Rpc {
+  RPC_UNSPECIFIED = 0;
+  // Query
+  // The RPC Query, which runs one query outside a transaction.
+  RPC_QUERY = 1;
+  // ExecuteTx or Transaction
+  // The RPCs that run a transaction: ExecuteTx, which sends all its
+  // statements at once, and Transaction, which sends them one by one.
+  RPC_TRANSACTION = 2;
+  // Control
+  // The RPC Control, which runs one statement of operational control
+  // outside a transaction.
+  RPC_CONTROL = 3;
+}
+
+// Statement is one kind of statement of SQL.
+message Statement {
+  // The keywords that begin the statement, in upper case and separated by
+  // one space, such as "DROP TABLE". A table function that the statement
+  // names is in lower case, with "()", as in "DELETE FROM dead_letters()".
+  string name = 1;
+  // The name of the class of the statement.
+  string class = 2;
+  // What the statement returns. Every statement sets it, also a statement
+  // that returns neither a count nor rows, as "result {}".
+  StatementResult result = 3;
+}
+
+// StatementResult is what a statement returns: its count, and its rows.
+message StatementResult {
+  // What the count counts. It is empty when the statement has no count.
+  // Then the statement returns 0 as its count, and assert refuses it.
+  string count = 1;
+  // The rows that the statement returns. It is empty when the statement
+  // returns no rows.
+  string rows = 2;
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/osmiadb/osmia/internal/commitrequest"
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/exec"
 	"github.com/osmiadb/osmia/internal/queryprocessor/txn"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
@@ -155,7 +156,7 @@ func (it *Interactive) Execute(s Step) (exec.Result, error) {
 	i := it.steps
 	it.steps++
 	var res exec.Result
-	parsed, err := parse(s.SQL, len(s.Params), exec.EntryTransaction, it.tx.Tenant())
+	parsed, err := parse(s.SQL, len(s.Params), statements.RpcTransaction, it.tx.Tenant())
 	if err == nil {
 		res, err = execute(it.tx, i, parsed, s, it.p.ids)
 	}

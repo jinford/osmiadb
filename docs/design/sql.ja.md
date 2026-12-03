@@ -38,29 +38,46 @@
 
 ## 文の一覧
 
-OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consumer・テナント・認証・運用を操作する独自の SQL 文を持つ。
+OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consumer・テナント・認証・運用を操作する独自の SQL 文を持つ。文は、区分に分かれる。区分は、文を送れる RPC（[文の送り方](#文の送り方)）と、`EXPLAIN` を付けられるかどうかを決める。
 
-| 区分 | 主な文 | トランザクションでの扱い | 仕様の正本 |
-| --- | --- | --- | --- |
-| **クエリ** | `SELECT`（テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビュー）、`EXPLAIN` | トランザクションに書ける。トランザクションの外でも実行できる | [SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md) |
-| **テーブル DML** | `INSERT`（`ON CONFLICT` を含む）、`UPDATE`、`DELETE`（`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む）、`TRUNCATE TABLE [FOR TENANT ...]` | トランザクションに書ける | [`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
-| **Stream / Consumer 操作（DML）** | `EMIT`、`CANCEL`、`ACK` / `NAK` / `TERM`、`REDRIVE CONSUMER`、`DELETE FROM dead_letters()`、`SEEK CONSUMER`、`TRUNCATE STREAM [FOR TENANT ...]`、`PURGE TENANT` | 同上 | [Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge) |
-| **DDL** | `CREATE / DROP SCHEMA`、`CREATE / ALTER / DROP TABLE`（`TENANT BY` と `IN BACKGROUND` を含む）、`CREATE / ALTER / DROP INDEX`（`IN BACKGROUND` を含む）、`CREATE / ALTER / DROP STREAM`、`CREATE / ALTER / DROP CONSUMER` | トランザクションに書ける。DML と混ぜられる。テナント ID を指定したトランザクションには書けない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)） | [オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md) |
-| **認証・権限** | `CREATE / DROP ROLE`、`GRANT`、`REVOKE`、`CREATE / DROP TOKEN`、`CREATE / ALTER / DROP TOKEN ISSUER` | DDL と同じ | [認証と権限](security.ja.md) |
-| **運用制御** | `PAUSE / RESUME / KILL JOB`、`PAUSE / RESUME CONSUMER`、`KILL QUERY`、`ALTER CLUSTER` | トランザクションに書けない（[文の送り方](#文の送り方)） | [状態と操作](jobs.ja.md#状態と操作)、[一時停止](consumers.ja.md#一時停止)、[`system.queries` と `KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲) |
-| **トランザクション制御** | `BEGIN [FOR TENANT ...]`、`COMMIT`、`ROLLBACK` | `osmia sql` が解釈する。サーバーに送る文には書けない | [テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md) |
+<!-- defgen begin: defs/statements.txtpb#classes -->
+| 区分 | 文 | `EXPLAIN` |
+| --- | --- | --- |
+| Query | `SELECT`, `EXPLAIN` | ○ |
+| Table DML | `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE TABLE` | ○ |
+| Stream and consumer operations (DML) | `EMIT`, `CANCEL`, `ACK`, `NAK`, `TERM`, `REDRIVE CONSUMER`, `DELETE FROM dead_letters()`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT` | ○ |
+| DDL | `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER` | × |
+| Authentication and privileges | `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `CREATE TOKEN`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER` | × |
+| Operational control | `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER` | × |
+| Transaction control | `BEGIN`, `COMMIT`, `ROLLBACK` | × |
+<!-- defgen end: defs/statements.txtpb#classes -->
+
+* クエリ：`SELECT` は、テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビューを読む。仕様の正本は、[SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md)である。
+* テーブル DML：`INSERT` は、`ON CONFLICT` を含む。`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む。`TRUNCATE TABLE` は、`FOR TENANT` を含む。仕様の正本は、[`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
+* Stream / Consumer 操作（DML）：`TRUNCATE STREAM` は、`FOR TENANT` を含む。仕様の正本は、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
+* DDL：`CREATE / ALTER / DROP TABLE` は、`TENANT BY` と `IN BACKGROUND` を含む。`CREATE / ALTER / DROP INDEX` は、`IN BACKGROUND` を含む。DML と同じトランザクションに書ける。仕様の正本は、[オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md)である。
+* 認証・権限：仕様の正本は、[認証と権限](security.ja.md)である。
+* 運用制御：仕様の正本は、[状態と操作](jobs.ja.md#状態と操作)、[一時停止](consumers.ja.md#一時停止)、[`system.queries` と `KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)である。
+* トランザクション制御：`BEGIN` は、`FOR TENANT` を含む。`osmia sql` が解釈する。サーバーに送る文には書けない。仕様の正本は、[テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md)である。
 
 ### 文の送り方
 
-文の区分ごとに、送れる RPC が決まっている（[gRPC サービス定義](api.ja.md#grpc-サービス定義)）。
+文の区分ごとに、送れる RPC と、テナント ID を指定したリクエストで送れるかどうかが決まっている（[gRPC サービス定義](api.ja.md#grpc-サービス定義)）。
 
-| 区分 | `Query` | `ExecuteTx`、`Transaction` | `Control` |
-| --- | --- | --- | --- |
-| クエリ | 送れる | 送れる | 送れない |
-| テーブル DML、Stream / Consumer 操作、DDL、認証・権限 | 送れない | 送れる | 送れない |
-| 運用制御 | 送れない | 送れない | 送れる |
+<!-- defgen begin: defs/statements.txtpb#rpcs -->
+| 区分 | `Query` | `ExecuteTx`、`Transaction` | `Control` | テナント ID を指定したリクエスト |
+| --- | --- | --- | --- | --- |
+| Query | ○ | ○ | × | ○ |
+| Table DML | × | ○ | × | ○ |
+| Stream and consumer operations (DML) | × | ○ | × | ○ |
+| DDL | × | ○ | × | × |
+| Authentication and privileges | × | ○ | × | × |
+| Operational control | × | × | ○ | × |
+| Transaction control | × | × | × | × |
+<!-- defgen end: defs/statements.txtpb#rpcs -->
 
 * 送れない組み合わせは、エラー（`INVALID_REQUEST`）とする。
+* DDL と認証・権限の文をテナント ID を指定したトランザクションに書けない理由は、[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)にある。
 * 運用制御の文は、トランザクションではない。実行した時点で効き、取り消せない。
 * `Control` には、1 つの文だけを送る。テナント ID と冪等キーは、持たない。
 * `Control` の結果が分からない場合は、公式 SDK は、自動ではやり直さない。呼び出し側が、システムビューで状態を確かめる。
@@ -140,7 +157,7 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 
 `EXPLAIN` は、文がテーブルと Stream をどう読むかを返す。使うキーと、競合の判定に入る、読む範囲が分かる（[競合の条件](transactions.ja.md#競合の条件)）。
 
-* クエリ、テーブル DML、Stream / Consumer 操作の文に付けられる（[文の一覧](#文の一覧)）。DDL、認証・権限の文、運用制御の文には、付けられない。
+* [文の一覧](#文の一覧)の表で、`EXPLAIN` の列が ○ の区分の文に付けられる。それ以外の区分の文には、付けられない。
 * 文は、実行しない。そのため、どの文に付けても、クエリとして扱う。`Query` でも送れる（[文の送り方](#文の送り方)）。
 * パラメータは、元の文と同じように渡す。必要な権限は、元の文と同じである。
 * 文が読むテーブルと Stream ごとに、1 行を返す。行は、対象が文に現れる順に並ぶ。サブクエリと `WITH` が読む対象も、含める。
@@ -166,19 +183,25 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * 各文は、件数を 1 つ返す。行を返す文は、行も返す。
 * トランザクションでは、件数を `StepResult` の `count` で返し、行を `rows` で返す（[API](api.ja.md#grpc-サービス定義)）。`Query` RPC は、行だけを返す。`Control` RPC は、どちらも返さない。
 
+<!-- defgen begin: defs/statements.txtpb#results -->
 | 文 | 件数 | 行 |
 | --- | --- | --- |
-| `SELECT`、`EXPLAIN` | 返した行の数 | 結果の行 |
-| `INSERT` | 挿入した行と、更新した行の合計。`DO NOTHING` で無視した行は数えない（[upsert](#upsert)） | `RETURNING` の行 |
-| `UPDATE` | `WHERE` に一致した行の数。値が変わらなかった行も数える | `RETURNING` の行 |
-| `DELETE` | 消した行の数。`dead_letters()` では、消したイベントの数 | `RETURNING` の行 |
-| `EMIT` | 出したイベントの数。`ON CONFLICT IGNORE` で出さなかったものは数えない | `RETURNING` の行 |
-| `CANCEL` | 取り消したイベントの数（0 または 1） | なし |
-| `REDRIVE CONSUMER` | DLQ から戻したイベントの数 | なし |
-| 上記以外（`ACK` / `NAK` / `TERM`、`SEEK`、`TRUNCATE`、`PURGE TENANT`、DDL、認証・権限、運用制御） | 持たない。0 を返す | なし。ただし、次の 2 つは行を 1 つ返す。`IN BACKGROUND` を付けた DDL は、`job_id`（`UUID`）の列を返す（[登録](jobs.ja.md#登録)）。`CREATE TOKEN` は、`token`（`STRING`）の列を返す（[DB が発行するトークン](security.ja.md#db-が発行するトークン)） |
+| `SELECT`, `EXPLAIN` | The number of the rows that it returns | The rows of the result |
+| `INSERT` | The number of the rows that it inserted and that it updated. The rows that `DO NOTHING` ignored do not count | The rows of `RETURNING` |
+| `UPDATE` | The number of the rows that `WHERE` matched. The rows whose values did not change also count | The rows of `RETURNING` |
+| `DELETE` | The number of the rows that it removed | The rows of `RETURNING` |
+| `EMIT` | The number of the events that it emitted. The events that `ON CONFLICT IGNORE` did not emit do not count | The rows of `RETURNING` |
+| `CANCEL` | The number of the events that it canceled (0 or 1) | None |
+| `REDRIVE CONSUMER` | The number of the events that it moved back from the DLQ | None |
+| `DELETE FROM dead_letters()` | The number of the events that it removed | The rows of `RETURNING` |
+| `CREATE TOKEN` | None (returns `0`) | One row with the column `token` (`STRING`) |
+| `TRUNCATE TABLE`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT`, `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER`, `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER`, `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER`, `BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |
+<!-- defgen end: defs/statements.txtpb#results -->
 
+* `INSERT` の `DO NOTHING` と `DO UPDATE` は、[upsert](#upsert)にある。
+* `CREATE TOKEN` が返す行は、[DB が発行するトークン](security.ja.md#db-が発行するトークン)にある。
 * 結果の列のうち、`AS` も列への参照もない式の列の名前は、空の文字列とする。式の字面から名前を作ると、同じ意味の文でも、書き方によって名前が変わるためである。
-* `IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` は、件数を持たない。`job_id`（`UUID`）の列を持つ行を 1 つ返す（[登録](jobs.ja.md#登録)）。
+* `IN BACKGROUND` を付けた文は、件数を持たない。`job_id`（`UUID`）の列を持つ行を 1 つ返す（[登録](jobs.ja.md#登録)）。`IN BACKGROUND` を付けた `UPDATE`、`DELETE`、`INSERT ... SELECT` と DDL が、これに当たる。
 * `UPDATE` では、値が変わらなかった行も数える。`WHERE version = ?` のような条件で更新できたかどうかを、件数で確かめられるようにするためである。
 
 ### `assert`

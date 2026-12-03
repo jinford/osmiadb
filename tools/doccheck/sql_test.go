@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/gen/defs/statements"
 )
 
 func TestSQLExamplesThatParse(t *testing.T) {
@@ -96,19 +96,19 @@ func TestSQLExampleInsideAnotherStatement(t *testing.T) {
 }
 
 func TestParsedInFull(t *testing.T) {
-	full := map[syntax.StatementKind]bool{
-		syntax.KindSelect:            true,
-		syntax.KindInsert:            true,
-		syntax.KindUpdate:            true,
-		syntax.KindDelete:            true,
-		syntax.KindDeleteDeadLetters: true,
-		syntax.KindTruncateTable:     true,
-		syntax.KindPurgeTenant:       true,
-		syntax.KindCreateTable:       true,
-		syntax.KindDropTable:         true,
-		syntax.KindExplain:           true,
+	full := map[statements.Kind]bool{
+		statements.Select:                true,
+		statements.Insert:                true,
+		statements.Update:                true,
+		statements.Delete:                true,
+		statements.DeleteFromDeadLetters: true,
+		statements.TruncateTable:         true,
+		statements.PurgeTenant:           true,
+		statements.CreateTable:           true,
+		statements.DropTable:             true,
+		statements.Explain:               true,
 	}
-	for _, k := range syntax.AllKinds() {
+	for _, k := range statements.All() {
 		if got := parsedInFull(k); got != full[k] {
 			t.Errorf("parsedInFull(%s) = %t, want %t", k, got, full[k])
 		}
@@ -131,19 +131,19 @@ func TestSQLUsage(t *testing.T) {
 func TestLeadingKind(t *testing.T) {
 	for _, c := range []struct {
 		code string
-		want syntax.StatementKind
+		want statements.Kind
 	}{
-		{"  select 1", syntax.KindSelect},
-		{"WITH t AS (SELECT 1) SELECT", syntax.KindSelect},
-		{"(SELECT 1)", syntax.KindSelect},
-		{"DELETE FROM t", syntax.KindDelete},
-		{"DELETE FROM dead_letters(c)", syntax.KindDeleteDeadLetters},
-		{"CREATE TOKEN ISSUER x", syntax.KindCreateTokenIssuer},
-		{"CREATE TOKEN x", syntax.KindCreateToken},
-		{"CREATE TABLE(", syntax.KindCreateTable},
-		{"CREATE", 0},
-		{"x INT64,", 0},
-		{"", 0},
+		{"  select 1", statements.Select},
+		{"WITH t AS (SELECT 1) SELECT", statements.Select},
+		{"(SELECT 1)", statements.Select},
+		{"DELETE FROM t", statements.Delete},
+		{"DELETE FROM dead_letters(c)", statements.DeleteFromDeadLetters},
+		{"CREATE TOKEN ISSUER x", statements.CreateTokenIssuer},
+		{"CREATE TOKEN x", statements.CreateToken},
+		{"CREATE TABLE(", statements.CreateTable},
+		{"CREATE", statements.Kind{}},
+		{"x INT64,", statements.Kind{}},
+		{"", statements.Kind{}},
 	} {
 		if got := leadingKind(c.code); got != c.want {
 			t.Errorf("leadingKind(%q) = %v, want %v", c.code, got, c.want)
