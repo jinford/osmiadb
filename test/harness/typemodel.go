@@ -355,12 +355,16 @@ func boolInt(b bool) int {
 // valueOf returns v, a value of the type t that the decoding of a row of the
 // Table / State layer gave, as a value of the harness.
 func valueOf(v types.Value, t types.Type) (Value, error) {
+	t = t.ValueType()
 	if v.IsNull() {
 		return NullValue(), nil
 	}
 	if v.Kind() != t.Kind() {
 		return Value{}, fmt.Errorf("a value of the kind %s in a place of the type %s", v.Kind(), t)
 	}
+	// A value has the kind of the values of its type: a REF has the kind of
+	// its key.
+	//exhaustive:ignore
 	switch v.Kind() {
 	case types.Bool:
 		return BoolValue(v.AsBool()), nil

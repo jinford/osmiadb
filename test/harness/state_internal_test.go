@@ -131,3 +131,77 @@ func TestCheckTransactionsReportsAnEntryThatWritesANullInAColumnThatDoesNotAllow
 	}
 	stateReports(t, vs, "the committed entry at LSN", "has NULL in the columns w")
 }
+
+// linkedState returns a state with the table customers, and the table
+// invoices, whose link customer names the rows of customers, with the
+// customer 1 and the invoice 10 of the customer 1.
+func linkedState(t *testing.T) (Model, *catalog.Table) {
+	t.Helper()
+	m := Model{Tables: map[string]string{}}
+	put := func(name string, def *catalog.Table) {
+		value, err := catalog.EncodeDescriptor(def)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := catalog.EncodeNameTarget(def.Object())
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Tables[string(catalog.DescriptorKey(def.ID))] = string(value)
+		m.Tables[string(catalog.NameKey(catalog.PublicID, name))] = string(target)
+	}
+	customers := catalog.NewTable(2)
+	id, err := customers.AddColumn("id", types.Of(types.Int64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := customers.SetPrimaryKey("_pkey", []catalog.ColumnID{id}); err != nil {
+		t.Fatal(err)
+	}
+	customers.AddIncomingLink(catalog.IncomingLink{Table: 3, Column: 2, TableName: "public.invoices"})
+	invoices := catalog.NewTable(3)
+	if id, err = invoices.AddColumn("id", types.Of(types.Int64)); err != nil {
+		t.Fatal(err)
+	}
+	link, err := invoices.AddColumn("customer", types.RefOf(types.RefTarget{ID: 2, Name: "public.customers"}, types.Of(types.Int64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := invoices.SetPrimaryKey("_pkey", []catalog.ColumnID{id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := invoices.AddRefKey(link); err != nil {
+		t.Fatal(err)
+	}
+	put("customers", customers)
+	put("invoices", invoices)
+	for _, r := range []struct {
+		def    *catalog.Table
+		values []types.Value
+	}{
+		{customers, []types.Value{types.Int64Value(1)}},
+		{invoices, []types.Value{types.Int64Value(10), types.Int64Value(1)}},
+	} {
+		key, value, err := access.Table{Def: r.def}.EncodeRow(r.values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Tables[string(key)] = string(value)
+	}
+	return m, customers
+}
+
+// A value of a link that names a row of its target holds TX-5, and a value
+// that names no row breaks it.
+func TestCheckStateReportsALinkToNoRow(t *testing.T) {
+	m, customers := linkedState(t)
+	if vs := CheckState(m); len(vs) > 0 {
+		t.Errorf("CheckState reported %v on a link to a row, want none", vs)
+	}
+	key, err := access.Table{Def: customers}.RowKey([]types.Value{types.Int64Value(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(m.Tables, string(key))
+	stateReports(t, CheckState(m), "the column customer of the row", "of the table 3 names the row", "which does not exist")
+}

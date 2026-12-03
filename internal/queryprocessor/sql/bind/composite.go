@@ -116,7 +116,10 @@ func (b *binder) entry(t types.Type, s syntax.Step, sc *scope) (foldStep, types.
 
 // fieldRule is the rule of the postfix operator .name: the field of a
 // Struct.
-func fieldRule(_ *binder, t types.Type, s syntax.Step, _ *scope) (foldStep, types.Type, error) {
+func fieldRule(b *binder, t types.Type, s syntax.Step, _ *scope) (foldStep, types.Type, error) {
+	if _, ok := refOf(t); ok {
+		return b.keyField(t, s.Name)
+	}
 	read, typ, err := field(t, s.Name)
 	if err != nil {
 		return foldStep{}, types.Type{}, err

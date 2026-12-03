@@ -86,6 +86,8 @@ func Value(r *rand.Rand, t types.Type) types.Value {
 		return types.Null()
 	}
 	switch t.Kind() {
+	case types.Ref:
+		return Value(r, t.KeyType())
 	case types.Bool:
 		return types.BoolValue(r.IntN(2) == 0)
 	case types.Int64:

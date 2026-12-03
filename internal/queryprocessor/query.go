@@ -238,6 +238,12 @@ func (q *queryRead) NewObjectID() (catalog.ObjectID, error) {
 // Require adds no condition, because a query does not commit.
 func (q *queryRead) Require(txn.Precondition) { q.wroteOnce() }
 
+// Truncated records nothing, because a query truncates no table.
+func (q *queryRead) Truncated(catalog.ObjectID, tenant.ID) { q.wroteOnce() }
+
+// HasTruncated reports false, because a query truncates no table.
+func (q *queryRead) HasTruncated(catalog.ObjectID, tenant.ID) bool { return false }
+
 // Tenant returns the tenant ID of the request of the query.
 func (q *queryRead) Tenant() tenant.ID { return q.acct.Request().Tenant() }
 

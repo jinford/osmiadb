@@ -40,6 +40,12 @@ func tableRelation(t Table, alias *syntax.Ident) *relation {
 	for i, c := range t.Def.Columns {
 		r.columns[i] = Column{Name: c.Name, Type: c.Type}
 	}
+	if pk := t.Def.PrimaryKey.Columns; len(pk) == 1 {
+		if pos, found := t.Def.ColumnIndex(pk[0]); found {
+			r.keys = make([]uint64, len(r.columns))
+			r.keys[pos] = uint64(t.Def.ID)
+		}
+	}
 	if alias != nil {
 		r.name = alias.Name
 		r.qualifiers = []qualifier{{name: alias.Name}}

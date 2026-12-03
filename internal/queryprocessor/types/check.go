@@ -264,6 +264,9 @@ func join(a, b Type) (Type, bool) {
 // a reason, a defect, when a part of v has another kind than t, a Struct
 // has another number of fields, or a STRING is not valid UTF-8.
 func (t Type) Check(v Value) error {
+	if t.kind == Ref {
+		return t.ValueType().Check(v)
+	}
 	if v.IsNull() {
 		if t.nullable {
 			return nil
