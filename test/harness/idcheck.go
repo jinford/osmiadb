@@ -21,18 +21,21 @@ import (
 //
 //   - The values of uuidv7() grow in the order of their generation: in one
 //     transaction, in the order in which it evaluates its calls; and from a
-//     request to a request that starts after it ended. After a restart, a new
-//     value is greater than each value that a committed transaction wrote.
-//     Each value is a UUID of the version 7. The promises name no invariant.
+//     request to a request that starts after it succeeded. After a restart,
+//     a new value is greater than each value that a committed transaction
+//     wrote. Each value is a UUID of the version 7. The promises name no
+//     invariant.
 //   - NOW() is the same in one transaction, and not later than its commit
-//     time. NOW() of a request that starts after another ended is not before
-//     the NOW() of the other, and not before its commit time; after a
+//     time. NOW() of a request that starts after another succeeded is not
+//     before the NOW() of the other, and not before its commit time; after a
 //     restart, not before a value that a committed transaction wrote, nor
 //     before its commit time. These are promises of the time of the leader,
 //     whose invariant is TX-7. A value of TIMESTAMP holds microseconds, so the
 //     check compares the commit times in whole microseconds.
 //
 // A value that only reached a client is not in the promise after a restart.
+// A request whose outcome is unknown orders nothing after its end: the
+// server can run it after the client gave up on it.
 //
 // For the checks of the statements, the k-th call of uuidv7() and of NOW()
 // in a committed transaction gives the value that the entry wrote in the row
@@ -93,8 +96,9 @@ type idValues struct {
 	lsn logentry.LSN
 	// life is the life of the server of the request, and invoked and ended
 	// the indexes in the history of its start and its end: of the sends of
-	// an idempotency key, the first start and the last end. ended is -1 for a
-	// request without an end.
+	// an idempotency key, the first start, and the first end of a send that
+	// succeeded. ended is -1 when no send succeeded: a send whose outcome is
+	// unknown can run after its end.
 	life, invoked, ended int
 	// us and ts are the values, in the order of their generation.
 	us, ts []Value
@@ -111,14 +115,12 @@ func (c *txChecker) idOrder() []idValues {
 		if len(rows) == 0 || !ok {
 			continue
 		}
-		v := idValues{op: i, lsn: lsn, life: c.ops[i].Request.Life, invoked: c.ops[i].Invoked, ended: c.ops[i].Ended}
+		v := idValues{op: i, lsn: lsn, life: c.ops[i].Request.Life, invoked: c.ops[i].Invoked, ended: -1}
 		for _, j := range c.sends(i) {
 			op := c.ops[j]
 			v.invoked = min(v.invoked, op.Invoked)
-			if op.Ended < 0 || v.ended < 0 {
-				v.ended = -1
-			} else {
-				v.ended = max(v.ended, op.Ended)
+			if op.Outcome == OK && (v.ended < 0 || op.Ended < v.ended) {
+				v.ended = op.Ended
 			}
 		}
 		for _, r := range rows {
@@ -202,10 +204,10 @@ func (c *txChecker) checkOneTransaction(v idValues, addID func(format string, ar
 }
 
 // checkGenerationOrder checks the values of b against those of a, when the
-// promises order them: when a ended before b started in the same life, or
-// when a committed in a life before that of b. Then each value of uuidv7() of
-// b is greater than each of a, and each NOW() of b is not before each NOW()
-// of a and not before the commit time of a.
+// promises order them: when a succeeded before b started in the same life,
+// or when a committed in a life before that of b. Then each value of
+// uuidv7() of b is greater than each of a, and each NOW() of b is not before
+// each NOW() of a and not before the commit time of a.
 func (c *txChecker) checkGenerationOrder(a, b idValues, addID func(format string, args ...any)) {
 	before := a.ended >= 0 && a.ended < b.invoked && a.life == b.life || a.lsn != 0 && a.life < b.life
 	if !before {

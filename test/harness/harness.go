@@ -166,6 +166,11 @@ var fixedSeeds = []Seed{
 	0x5eed,
 	20261130,
 	0xdeadbeefcafe,
+	// The cuts of connections: the history check ordered the values of
+	// uuidv7() and NOW() of a batch whose outcome was unknown before those of
+	// the next request, and the server ran the batch after the client gave up.
+	11,
+	2025349402783862722,
 }
 
 // FixedSeeds returns the fixed seeds, in the order of the list.
