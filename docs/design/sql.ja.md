@@ -165,14 +165,16 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 * 走査しない読み取りも、行にしない。`INSERT` が、キーがまだないことを読んだとみなす場合などである。
 * 行にする読み取りがない文では、0 行を返す。
 
+<!-- defgen begin: defs/systemviews.txtpb#explain -->
 | 列 | 型 | 内容 |
 | --- | --- | --- |
-| `object_type` | `STRING` | `'TABLE'` または `'STREAM'` |
-| `schema_name` | `STRING` | 対象の名前空間 |
-| `object_name` | `STRING` | 対象の名前 |
-| `key_type` | `Nullable(STRING)` | 読むのに使うキーの種類。`'PRIMARY KEY'`、`'UNIQUE'`（ユニーク制約）、`'INDEX'`（索引）のどれか。Stream では `NULL` |
-| `key_name` | `Nullable(STRING)` | 読むのに使うユニーク制約か索引の名前。主キーで読む場合と、Stream では `NULL` |
-| `range_columns` | `Array(STRING)` | 読む範囲を狭めている列の並び。空の配列は、条件によって範囲が狭まっていないことを表す |
+| `object_type` | `STRING` | `'TABLE'` or `'STREAM'` |
+| `schema_name` | `STRING` | The namespace of the object |
+| `object_name` | `STRING` | The name of the object |
+| `key_type` | `Nullable(STRING)` | The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), or `'INDEX'` (an index). `NULL` for a Stream |
+| `key_name` | `Nullable(STRING)` | The name of the unique constraint or the index that it reads with. `NULL` when it reads with the primary key, and for a Stream |
+| `range_columns` | `Array(STRING)` | The columns that narrow the range that it reads, in order. An empty array means that no condition narrows the range |
+<!-- defgen end: defs/systemviews.txtpb#explain -->
 
 * テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。
 * Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。

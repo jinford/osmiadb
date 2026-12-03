@@ -1,0 +1,298 @@
+# proto-file: osmia/defs/v1/systemviews.proto
+# proto-message: osmia.defs.v1.SystemViewList
+
+accesses {
+  name: "authenticated"
+  title: "Totals and definitions"
+  description: "An authenticated credential can read it with no other privilege"
+}
+accesses {
+  name: "tenant"
+  title: "Per tenant"
+  description: "Read by the rules of a table that declares `TENANT BY tenant`. A transaction with a tenant ID sees only the rows of its tenant. A transaction without a tenant ID sees every row, and needs the privilege to read across tenants. `monitor` reads every row without that privilege"
+}
+accesses {
+  name: "owner"
+  title: "Jobs and running queries"
+  description: "A credential sees and operates on only the rows that the same credential registered or runs. `admin` sees and operates on every row, and `monitor` only reads every row"
+}
+accesses {
+  name: "operator"
+  title: "Statement statistics, settings, authentication and privileges"
+  description: "Only `admin` and `monitor` can read it"
+}
+views {
+  name: "server"
+  access: "authenticated"
+  columns { name: "version" type: "STRING" description: "The version of the server (for example `'26.2'`)" }
+  columns { name: "format_version" type: "UINT64" description: "The version of the disk format that the server writes now" }
+  columns { name: "feature_level" type: "UINT64" description: "The finalized feature level" }
+  columns { name: "finalized" type: "BOOL" description: "Whether the server has switched to the format of the current binary" }
+  columns { name: "min_downgrade_version" type: "STRING" description: "The oldest release that the server can go back to" }
+  columns { name: "tzdata_version" type: "STRING" description: "The version of the rules of the time zones (for example `'2026a'`)" }
+  columns { name: "unicode_version" type: "STRING" description: "The version of the Unicode data (for example `'16.0'`)" }
+  columns { name: "disk_free_bytes" type: "UINT64" description: "The free space of the data directory, in bytes" }
+  columns { name: "disk_write_stop_bytes" type: "UINT64" description: "The threshold at which the server refuses writes, in bytes" }
+  columns { name: "disk_space_low" type: "BOOL" description: "Whether the free space will reach the threshold at which the server refuses writes within 72 hours, if the use keeps growing at the current rate" }
+  columns { name: "backup_pending_wal_bytes" type: "UINT64" description: "The amount of WAL that the backup has not sent, in bytes" }
+  columns { name: "backup_lag" type: "INTERVAL" nullable: true description: "The delay since the last send of the backup completed. `NULL` when no backup is set" }
+  columns { name: "in_memory" type: "BOOL" description: "Whether the server started with `--in-memory`" }
+  columns { name: "memory_limit_bytes" type: "UINT64" nullable: true description: "The memory limit of the Go runtime, in bytes. `NULL` when there is no limit" }
+}
+views {
+  name: "cluster"
+  access: "authenticated"
+  columns { name: "node_id" type: "STRING" description: "The ID of the node" }
+  columns { name: "raft_address" type: "STRING" description: "The address for the communication between the nodes" }
+  columns { name: "client_address" type: "STRING" description: "The address for clients" }
+  columns { name: "role" type: "STRING" description: "`'LEADER'` or `'FOLLOWER'`" }
+  columns { name: "healthy" type: "BOOL" description: "Whether the node gave a recent response" }
+  columns { name: "last_contact_at" type: "TIMESTAMP" nullable: true description: "The last time at which a response from the leader was confirmed" }
+  columns { name: "log_lag_entries" type: "UINT64" description: "The lag behind the log of the leader, in entries" }
+  columns { name: "disk_free_bytes" type: "UINT64" description: "The free space of the data directory of the node, in bytes" }
+}
+views {
+  name: "settings"
+  access: "operator"
+  columns { name: "name" type: "STRING" description: "The name of the flag without `--` (for example `'data-dir'`)" }
+  columns { name: "value" type: "STRING" nullable: true description: "The value in effect. `NULL` when there is no value" }
+  columns { name: "source" type: "STRING" description: "Where the value came from: `'DEFAULT'`, `'FLAG'`, `'ENV'`, or `'FILE'`" }
+}
+views {
+  name: "schemas"
+  access: "authenticated"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "built_in" type: "BOOL" description: "Whether the namespace is built in (`public`, `system`)" }
+}
+views {
+  name: "tables"
+  access: "authenticated"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "table_name" type: "STRING" description: "The name of the table" }
+  columns { name: "tenant_column" type: "STRING" nullable: true description: "The name of the column that `TENANT BY` declares. `NULL` for a table that does not declare `TENANT BY`" }
+  columns { name: "row_count" type: "UINT64" description: "The number of the rows (an estimate)" }
+  columns { name: "size_bytes" type: "UINT64" description: "The total size of the table and its indexes, in bytes" }
+}
+views {
+  name: "table_tenants"
+  access: "tenant"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "table_name" type: "STRING" description: "The name of the table" }
+  columns { name: "tenant" type: "STRING" description: "The tenant ID" }
+  columns { name: "row_count" type: "UINT64" description: "The number of the rows (an estimate)" }
+  columns { name: "size_bytes" type: "UINT64" description: "The size, in bytes" }
+}
+views {
+  name: "columns"
+  access: "authenticated"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "table_name" type: "STRING" description: "The name of the table" }
+  columns { name: "column_name" type: "STRING" description: "The name of the column" }
+  columns { name: "ordinal_position" type: "UINT64" description: "The position of the column (counted from 1)" }
+  columns { name: "data_type" type: "STRING" description: "The name of the type (for example `'INT64'`, `'Nullable(STRING)'`, `'DECIMAL(12, 2)'`)" }
+  columns { name: "default_expr" type: "STRING" nullable: true description: "The `DEFAULT` expression. `NULL` when none is given" }
+  columns { name: "generated_expr" type: "STRING" nullable: true description: "The expression of a generated column. `NULL` for an ordinary column" }
+  columns { name: "auto_increment" type: "BOOL" description: "Whether `AUTO_INCREMENT` is declared" }
+}
+views {
+  name: "indexes"
+  access: "authenticated"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "table_name" type: "STRING" description: "The name of the table" }
+  columns { name: "index_name" type: "STRING" description: "The name of the index" }
+  columns { name: "columns" type: "Array" element: "STRING" description: "The columns of the index, in order (a descending column has `DESC`)" }
+  columns { name: "multi_valued" type: "BOOL" description: "Whether it is a multi-valued index of an `Array(T)`" }
+  columns { name: "key_encoding_version" type: "UINT64" description: "The version of the encoding of the keys of the entries of the index" }
+}
+views {
+  name: "constraints"
+  access: "authenticated"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "table_name" type: "STRING" description: "The name of the table" }
+  columns { name: "constraint_name" type: "STRING" description: "The name of the constraint" }
+  columns { name: "constraint_type" type: "STRING" description: "`'PRIMARY_KEY'`, `'UNIQUE'`, or `'CHECK'`" }
+  columns { name: "definition" type: "STRING" description: "The columns of the constraint in order, or the condition of `CHECK`" }
+  columns { name: "key_encoding_version" type: "UINT64" nullable: true description: "The version of the encoding of the keys. For a primary key, the version of the rows of the table. For a unique constraint, the version of its entries. `NULL` for a `CHECK` constraint" }
+}
+views {
+  name: "streams"
+  access: "authenticated"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "stream_name" type: "STRING" description: "The name of the Stream" }
+  columns { name: "retention" type: "STRING" description: "`'LIMITS'` or `'WORKQUEUE'`" }
+  columns { name: "max_age" type: "INTERVAL" nullable: true description: "The setting `max_age`. `NULL` when there is no limit" }
+  columns { name: "max_size_bytes" type: "UINT64" nullable: true description: "The setting `max_size`, in bytes. `NULL` when there is no limit" }
+  columns { name: "max_size_per_tenant_bytes" type: "UINT64" nullable: true description: "The setting `max_size_per_tenant`, in bytes. `NULL` when there is no limit" }
+  columns { name: "on_full" type: "STRING" description: "`'REJECT'` or `'DROP_OLDEST'`" }
+  columns { name: "cron" type: "STRING" nullable: true description: "The setting `cron`. `NULL` when it is not set" }
+  columns { name: "cron_time_zone" type: "STRING" description: "The setting `cron_time_zone`" }
+  columns { name: "cron_next_at" type: "TIMESTAMP" nullable: true description: "The time at which the next tick is due. A time in the past means that the tick waits, because it cannot be emitted. `NULL` when `cron` is not set" }
+  columns { name: "cron_blocked_reason" type: "STRING" nullable: true description: "Why the tick waits without being emitted: `'STREAM_FULL'` or `'DISK_FULL'`. `NULL` when it does not wait" }
+  columns { name: "cron_last_scheduled_at" type: "TIMESTAMP" nullable: true description: "The scheduled time of the last tick that was emitted. `NULL` when none has been emitted" }
+  columns { name: "cron_skipped_count" type: "UINT64" description: "The total number of the ticks that were not emitted" }
+  columns { name: "event_count" type: "UINT64" description: "The number of the events that it holds" }
+  columns { name: "size_bytes" type: "UINT64" description: "The size of what it holds, in bytes" }
+  columns { name: "utilization_pct" type: "FLOAT64" nullable: true description: "The use relative to `max_size` (0 to 100). `NULL` when there is no limit" }
+  columns { name: "unmatched_count" type: "UINT64" description: "The number of the events of a `'WORKQUEUE'` Stream that match the filter of no Consumer" }
+  columns { name: "oldest_unmatched_age" type: "INTERVAL" nullable: true description: "The age of the oldest of those events. `NULL` when there is none" }
+}
+views {
+  name: "stream_tenants"
+  access: "tenant"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "stream_name" type: "STRING" description: "The name of the Stream" }
+  columns { name: "tenant" type: "STRING" nullable: true description: "The tenant ID. `NULL` for the events with no tenant" }
+  columns { name: "event_count" type: "UINT64" description: "The number of the events that it holds" }
+  columns { name: "size_bytes" type: "UINT64" description: "The size of what it holds, in bytes" }
+  columns { name: "utilization_pct" type: "FLOAT64" nullable: true description: "The use relative to `max_size_per_tenant`. `NULL` for the row of the events with no tenant, and when there is no limit" }
+  columns { name: "unmatched_count" type: "UINT64" description: "The number of the events of a `'WORKQUEUE'` Stream that match no filter" }
+  columns { name: "oldest_unmatched_age" type: "INTERVAL" nullable: true description: "The age of the oldest of those events" }
+}
+views {
+  name: "consumers"
+  access: "authenticated"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "consumer_name" type: "STRING" description: "The name of the Consumer" }
+  columns { name: "stream_schema" type: "STRING" description: "The namespace of the Stream that it reads" }
+  columns { name: "stream_name" type: "STRING" description: "The name of the Stream that it reads" }
+  columns { name: "filter" type: "STRING" description: "The setting `filter`" }
+  columns { name: "max_inflight_per_tenant" type: "UINT64" description: "The setting `max_inflight_per_tenant`" }
+  columns { name: "ack_wait" type: "INTERVAL" description: "The setting `ack_wait`" }
+  columns { name: "max_deliver" type: "UINT64" description: "The setting `max_deliver`" }
+  columns { name: "retry_delay_min" type: "INTERVAL" description: "The setting `retry_delay_min`" }
+  columns { name: "retry_delay_max" type: "INTERVAL" description: "The setting `retry_delay_max`" }
+  columns { name: "dead_letter_max_age" type: "INTERVAL" nullable: true description: "The setting `dead_letter_max_age`. `NULL` when there is no limit" }
+  columns { name: "dead_letter_max_size_bytes" type: "UINT64" nullable: true description: "The setting `dead_letter_max_size`, in bytes. `NULL` when there is no limit" }
+  columns { name: "worker_count" type: "UINT64" description: "The number of the connected `Consume` streams" }
+  columns { name: "lag_count" type: "UINT64" description: "The number of the pending events" }
+  columns { name: "inflight_count" type: "UINT64" description: "The number of the events in process" }
+  columns { name: "oldest_pending_age" type: "INTERVAL" nullable: true description: "How long the oldest pending event has waited. `NULL` when no event is pending" }
+  columns { name: "blocked_ordering_keys" type: "UINT64" description: "The number of the ordering keys that are stopped until the event before is settled" }
+  columns { name: "dropped_unconsumed_count" type: "UINT64" description: "The total number of the events that `max_age` or `DROP_OLDEST` removed before they were consumed" }
+  columns { name: "dead_letter_count" type: "UINT64" description: "The number of the events in the DLQ now" }
+  columns { name: "dead_letter_size_bytes" type: "UINT64" description: "The size of the DLQ now, in bytes" }
+  columns { name: "dead_letter_dropped_count" type: "UINT64" description: "The total number of the events that `dead_letter_max_age` or `dead_letter_max_size` removed from the DLQ" }
+  columns { name: "state" type: "STRING" description: "`'ACTIVE'` (delivering) or `'PAUSED'` (paused)" }
+  columns { name: "paused_at" type: "TIMESTAMP" nullable: true description: "The time at which it was paused. `NULL` when it is not paused" }
+}
+views {
+  name: "consumer_tenants"
+  access: "tenant"
+  columns { name: "schema_name" type: "STRING" description: "The namespace" }
+  columns { name: "consumer_name" type: "STRING" description: "The name of the Consumer" }
+  columns { name: "tenant" type: "STRING" nullable: true description: "The tenant ID. `NULL` for the events with no tenant" }
+  columns { name: "lag_count" type: "UINT64" description: "The number of the pending events" }
+  columns { name: "inflight_count" type: "UINT64" description: "The number of the events in process" }
+  columns { name: "oldest_pending_age" type: "INTERVAL" nullable: true description: "How long the oldest pending event has waited" }
+  columns { name: "blocked_ordering_keys" type: "UINT64" description: "The number of the ordering keys that are stopped until an event is settled" }
+  columns { name: "dead_letter_count" type: "UINT64" description: "The number of the events in the DLQ now" }
+  columns { name: "dead_letter_size_bytes" type: "UINT64" description: "The size of the DLQ now, in bytes" }
+}
+views {
+  name: "inflight"
+  access: "tenant"
+  columns { name: "schema_name" type: "STRING" description: "The namespace of the Consumer" }
+  columns { name: "consumer_name" type: "STRING" description: "The name of the Consumer" }
+  columns { name: "event_id" type: "UUID" description: "The ID of the event" }
+  columns { name: "seq" type: "UINT64" description: "The `seq` in the Stream" }
+  columns { name: "tenant" type: "STRING" nullable: true description: "The tenant ID. `NULL` for an event with no tenant" }
+  columns { name: "ordering_key" type: "STRING" nullable: true description: "The ordering key" }
+  columns { name: "deliver_count" type: "UINT64" description: "The number of the deliveries so far" }
+  columns { name: "delivered_at" type: "TIMESTAMP" description: "The time of the last delivery" }
+  columns { name: "ack_deadline_at" type: "TIMESTAMP" description: "The deadline of the processing. While the event waits for redelivery, the time at which it is redelivered" }
+  columns { name: "state" type: "STRING" description: "`'INFLIGHT'` (delivered) or `'RETRY_WAITING'` (waiting for redelivery)" }
+}
+views {
+  name: "jobs"
+  access: "owner"
+  columns { name: "id" type: "UUID" description: "The ID of the job" }
+  columns { name: "kind" type: "STRING" description: "`'DDL'` or `'DML'`" }
+  columns { name: "tenant" type: "STRING" nullable: true description: "The tenant ID of the transaction that registered it. `NULL` when none was given" }
+  columns { name: "statement" type: "STRING" description: "The statement that registered it. For a DML job, the form with each literal replaced by `?`. The values of the parameters are not included" }
+  columns { name: "state" type: "STRING" description: "`'RUNNING'`, `'PAUSED'`, `'SUCCEEDED'`, `'FAILED'`, or `'KILLED'`" }
+  columns { name: "processed_rows" type: "UINT64" description: "The number of the processed rows. For a DML job, the number of the rows that the committed chunks updated, deleted, or inserted" }
+  columns { name: "started_at" type: "TIMESTAMP" description: "The time at which it started" }
+  columns { name: "finished_at" type: "TIMESTAMP" nullable: true description: "The time at which it finished" }
+  columns { name: "error" type: "STRING" nullable: true description: "The error when it failed" }
+  columns { name: "role_names" type: "Array" element: "STRING" description: "The roles of the credential that registered it" }
+  columns { name: "token_name" type: "STRING" nullable: true description: "The name of the token issued by the DB that registered it. `NULL` for a JWT and without authentication" }
+  columns { name: "token_issuer_name" type: "STRING" nullable: true description: "The name of the issuer of the JWT that registered it. `NULL` when it is not a JWT" }
+  columns { name: "subject" type: "STRING" nullable: true description: "The `sub` of the JWT that registered it. `NULL` when it is not a JWT" }
+}
+views {
+  name: "queries"
+  access: "owner"
+  columns { name: "id" type: "UUID" description: "The ID of the run" }
+  columns { name: "kind" type: "STRING" description: "`'QUERY'`, `'BATCH_TX'`, or `'INTERACTIVE_TX'`" }
+  columns { name: "tenant" type: "STRING" nullable: true description: "The tenant ID of the transaction or the query" }
+  columns { name: "tag" type: "STRING" nullable: true description: "The `tag` of the request. `NULL` when it has none" }
+  columns { name: "role_names" type: "Array" element: "STRING" description: "The roles of the credential that runs it. For a JWT, only the roles that the DB has" }
+  columns { name: "token_name" type: "STRING" nullable: true description: "The name of the token issued by the DB. `NULL` for a JWT and without authentication" }
+  columns { name: "token_issuer_name" type: "STRING" nullable: true description: "The name of the issuer of the JWT (the `name` of `system.token_issuers`). `NULL` when it is not a JWT" }
+  columns { name: "subject" type: "STRING" nullable: true description: "The `sub` of the JWT. `NULL` when it is not a JWT" }
+  columns { name: "started_at" type: "TIMESTAMP" description: "The time at which it started" }
+  columns { name: "sql" type: "STRING" description: "The SQL statement that runs (the first statement for a batch)" }
+}
+views {
+  name: "statement_stats"
+  access: "operator"
+  columns { name: "period_start" type: "TIMESTAMP" description: "The start of the period" }
+  columns { name: "tag" type: "STRING" nullable: true description: "The `tag` of the request. `NULL` when it has none" }
+  columns { name: "fingerprint" type: "STRING" nullable: true description: "The ID of the form of the statement" }
+  columns { name: "statement" type: "STRING" nullable: true description: "The normalized statement" }
+  columns { name: "statement_truncated" type: "BOOL" description: "Whether `statement` was truncated" }
+  columns { name: "grpc_code" type: "STRING" description: "The name of the gRPC code of the result of the runs. `'OK'` for the rows of the runs that succeeded" }
+  columns { name: "reason" type: "STRING" nullable: true description: "The `reason` of the failure. `NULL` for the rows of the runs that succeeded, and for the rows of the failures with no `reason`" }
+  columns { name: "execution_count" type: "UINT64" description: "The number of the runs" }
+  columns { name: "total_time_us" type: "UINT64" description: "The total time of the runs (microseconds)" }
+  columns { name: "max_time_us" type: "UINT64" description: "The longest time of a run (microseconds)" }
+  columns { name: "max_time_trace_id" type: "STRING" description: "The trace ID of the run that took the longest" }
+  columns { name: "total_count" type: "UINT64" description: "The total of the counts of the statements" }
+}
+views {
+  name: "tokens"
+  access: "operator"
+  columns { name: "name" type: "STRING" description: "The name of the token" }
+  columns { name: "role_name" type: "STRING" description: "The role that it is bound to" }
+  columns { name: "created_at" type: "TIMESTAMP" description: "The time at which it was created" }
+  columns { name: "expires_at" type: "TIMESTAMP" nullable: true description: "The time at which it expires" }
+  columns { name: "last_used_at" type: "TIMESTAMP" nullable: true description: "The time at which it was last used" }
+}
+views {
+  name: "token_issuers"
+  access: "operator"
+  columns { name: "name" type: "STRING" description: "The name of the issuer" }
+  columns { name: "issuer" type: "STRING" description: "The value of the claim `iss` that the server checks" }
+  columns { name: "jwks_url" type: "STRING" description: "The URL from which the server fetches the public keys (JWKS)" }
+  columns { name: "audience" type: "STRING" description: "The value of the claim `aud` that the server checks" }
+  columns { name: "role_claim" type: "STRING" description: "The name of the claim from which the server takes the role" }
+  columns { name: "tenant_claim" type: "STRING" description: "The name of the claim from which the server takes the tenant ID" }
+  columns { name: "jwks_fetch_failing" type: "BOOL" description: "Whether the last fetch of the public keys (JWKS) failed. The server goes on checking with the keys that it has" }
+  columns { name: "jwks_fetched_at" type: "TIMESTAMP" nullable: true description: "The last time at which a fetch of the public keys succeeded. `NULL` when none has succeeded yet" }
+}
+views {
+  name: "roles"
+  access: "operator"
+  columns { name: "name" type: "STRING" description: "The name of the role" }
+  columns { name: "built_in" type: "BOOL" description: "Whether it is a built-in role" }
+  columns { name: "member_of" type: "Array" element: "STRING" description: "The roles that `GRANT <role> TO <this role>` made this role a member of. This role also has the privileges of these roles" }
+  columns { name: "inherited_roles" type: "Array" element: "STRING" description: "Every role that `member_of` reaches" }
+}
+views {
+  name: "grants"
+  access: "operator"
+  columns { name: "role_name" type: "STRING" description: "The role that has the privilege" }
+  columns { name: "privilege" type: "STRING" description: "The privilege, as `GRANT` writes it (for example `'SELECT'`, `'CREATE SCHEMA'`, `'CROSS TENANT SELECT'`)" }
+  columns { name: "object_type" type: "STRING" nullable: true description: "`'SCHEMA'`, `'TABLE'`, `'STREAM'`, or `'CONSUMER'`. `NULL` for a privilege with no `ON`" }
+  columns { name: "schema_name" type: "STRING" nullable: true description: "The namespace of the object. `NULL` for a privilege with no `ON`" }
+  columns { name: "object_name" type: "STRING" nullable: true description: "The name of the table, the Stream, or the Consumer. `NULL` when `object_type` is `'SCHEMA'`, and for a privilege with no `ON`" }
+}
+statements {
+  name: "EXPLAIN"
+  columns { name: "object_type" type: "STRING" description: "`'TABLE'` or `'STREAM'`" }
+  columns { name: "schema_name" type: "STRING" description: "The namespace of the object" }
+  columns { name: "object_name" type: "STRING" description: "The name of the object" }
+  columns { name: "key_type" type: "STRING" nullable: true description: "The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), or `'INDEX'` (an index). `NULL` for a Stream" }
+  columns { name: "key_name" type: "STRING" nullable: true description: "The name of the unique constraint or the index that it reads with. `NULL` when it reads with the primary key, and for a Stream" }
+  columns { name: "range_columns" type: "Array" element: "STRING" description: "The columns that narrow the range that it reads, in order. An empty array means that no condition narrows the range" }
+}

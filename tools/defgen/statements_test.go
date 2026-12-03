@@ -5,10 +5,7 @@ import (
 	"testing"
 )
 
-const (
-	statementsPath = "defs/statements.txtpb"
-	sqlDoc         = "docs/design/sql.ja.md"
-)
+const sqlDoc = "docs/design/sql.ja.md"
 
 func TestRendersTheStatements(t *testing.T) {
 	t.Parallel()

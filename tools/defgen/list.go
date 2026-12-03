@@ -63,6 +63,7 @@ var listReaders = map[string]listReader{
 	"serverflags":     readServerFlags,
 	"statements":      readStatements,
 	"storagefixed":    readStorageFixed,
+	"systemviews":     readSystemViews,
 	"sqltypes": func(root fs.FS, p string, files *protoregistry.Files) (source, error) {
 		return readSQLTypes(root, p, files)
 	},
