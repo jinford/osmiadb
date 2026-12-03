@@ -313,10 +313,9 @@ func TestTheWritesOfIndexesCountInTheLimitOfATransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	runScenario(t, scenario{
-		entryPoints: []entryPoint{entryGRPC},
-		// The count of the writes depends neither on where the server
-		// keeps its data, nor on the entry point.
-		configurations: []configuration{configInMemory},
+		// The count of the writes does not depend on the entry point.
+		entryPoints:    []entryPoint{entryGRPC},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          batchOnly("the batch at the limit holds the rows of one statement, which an interactive transaction counts the same way"),
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
@@ -347,7 +346,7 @@ func TestATableHasAtMost64Indexes(t *testing.T) {
 	parallel(t)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
-		configurations: []configuration{configInMemory},
+		configurations: []configuration{configInMemory, configSingleNode},
 		sends:          eachSendMode,
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
