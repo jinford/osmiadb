@@ -12,17 +12,38 @@ import (
 // leader is what the leader gives the transactions outside their snapshots:
 // the object IDs and the numbers of the counters of the AUTO_INCREMENT
 // columns, which the Adjudicator gives. The Adjudicator reads a counter that
-// it does not hold from the last state that the State Machine applied.
-type leader struct{ p *Processor }
+// it does not hold from the last state that the State Machine applied. The
+// transaction of a run alone takes its numbers through the run, which holds
+// the token that an append of the Adjudicator needs.
+type leader struct {
+	p *Processor
+	// alone is the run alone of the transaction, or nil.
+	alone Alone
+}
+
+// numbers is the part of the Adjudicator and of a run alone that gives the
+// numbers of the counters.
+type numbers interface {
+	TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, read commitrequest.ReadCounter) (uint64, error)
+	RaiseCounter(ctx context.Context, m commitrequest.Mark, limit, n uint64, read commitrequest.ReadCounter) error
+}
 
 func (l leader) NewObjectID() (uint64, error) { return l.p.adj.NewObjectID() }
 
-func (l leader) TakeNumber(ctx context.Context, key []byte, limit uint64) (uint64, error) {
-	return l.p.adj.TakeNumber(key, limit, l.read(ctx, key))
+func (l leader) TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64) (uint64, error) {
+	return l.numbers().TakeNumber(ctx, m, limit, l.read(ctx, m.Key))
 }
 
-func (l leader) RaiseCounter(ctx context.Context, key []byte, limit, n uint64) error {
-	return l.p.adj.RaiseCounter(key, limit, n, l.read(ctx, key))
+func (l leader) RaiseCounter(ctx context.Context, m commitrequest.Mark, limit, n uint64) error {
+	return l.numbers().RaiseCounter(ctx, m, limit, n, l.read(ctx, m.Key))
+}
+
+// numbers returns the run alone of the transaction, or the Adjudicator.
+func (l leader) numbers() numbers {
+	if l.alone != nil {
+		return l.alone
+	}
+	return l.p.adj
 }
 
 // read returns the read of the counter at key: it waits until the State

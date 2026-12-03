@@ -16,15 +16,15 @@ import (
 type Leader interface {
 	// NewObjectID returns an object ID that the instance never gave.
 	NewObjectID() (uint64, error)
-	// TakeNumber returns the next number of the counter at key, a number
-	// that the counter never gave, or 0 when the counter gave limit, its
-	// highest number. It fails when ctx ends before it reads a counter that
-	// the leader does not hold.
-	TakeNumber(ctx context.Context, key []byte, limit uint64) (uint64, error)
-	// RaiseCounter raises the counter at key to n, when the counter gave no
-	// number as high as n, so that it gives the numbers after n. It fails
-	// as TakeNumber does.
-	RaiseCounter(ctx context.Context, key []byte, limit, n uint64) error
+	// TakeNumber returns the next number of the counter that the mark m
+	// writes, a number that the counter never gave, or 0 when the counter
+	// gave limit, its highest number. It fails when ctx ends before it reads
+	// a counter that the leader does not hold.
+	TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64) (uint64, error)
+	// RaiseCounter raises the counter of the mark m to n, when the counter
+	// gave no number as high as n, so that it gives the numbers after n. It
+	// fails as TakeNumber does.
+	RaiseCounter(ctx context.Context, m commitrequest.Mark, limit, n uint64) error
 }
 
 // counterUse is a counter that the statements of a transaction took numbers
@@ -56,7 +56,7 @@ func (t *Tx) TakeNumber(m commitrequest.Mark, limit uint64) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	n, err := t.lead.TakeNumber(t.acct.Request().Context(), m.Key, limit)
+	n, err := t.lead.TakeNumber(t.acct.Request().Context(), m, limit)
 	if err != nil {
 		return 0, err
 	}
@@ -71,7 +71,7 @@ func (t *Tx) RaiseCounter(m commitrequest.Mark, limit, n uint64) error {
 	if _, err := t.counter(m); err != nil {
 		return err
 	}
-	return t.lead.RaiseCounter(t.acct.Request().Context(), m.Key, limit, n)
+	return t.lead.RaiseCounter(t.acct.Request().Context(), m, limit, n)
 }
 
 // counter returns the use of the counter of the mark m by t. The first use
