@@ -34,8 +34,12 @@ func init() { register((*run).scanRows) }
 // The values of the list of an IN, and the elements of has_any, grow with
 // the statement, and the scan holds them until it ends, so values counts
 // them in the account that acct gives, which the scan releases at its end.
-// A condition of one value holds one value, as '=' does, and counts
-// nothing.
+// So does the set of the values of the query of an IN (<query>): the
+// statement keeps the set for the IN, and the scan holds the ranges of its
+// values too. A condition of one value holds one value, as '=' does, and
+// counts nothing. The query of an IN runs when the scan starts, and a run
+// that fails narrows nothing: the evaluation of the IN in its term then
+// runs it again.
 func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *account.Statement) (r access.Range, ok bool, err error) {
 	r.Key = pr.Key
 	for _, c := range pr.Columns {
@@ -49,6 +53,20 @@ func values(pr plan.Range, left []types.Value, env *bind.Env, acct func() *accou
 				continue
 			case len(vs) == 0:
 				return access.Range{}, false, nil
+			}
+			col.Equal = append(col.Equal, vs)
+		}
+		for _, x := range c.Queries {
+			vs, err := x.Values(env)
+			switch {
+			case err != nil:
+				continue
+			case len(vs) == 0:
+				return access.Range{}, false, nil
+			case len(vs) > 1:
+				if err := acct().Hold(access.ValuesSize(vs)); err != nil {
+					return access.Range{}, false, err
+				}
 			}
 			col.Equal = append(col.Equal, vs)
 		}

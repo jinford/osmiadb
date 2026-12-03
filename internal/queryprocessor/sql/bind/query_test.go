@@ -240,6 +240,9 @@ func (r *oneScan) Keep(_ *Subquery, build func(hold func(size int) error) (any, 
 	return build(func(int) error { return nil })
 }
 
+// Follow finds no row: the tests of oneScan follow no path.
+func (r *oneScan) Follow(*Path, types.Value) ([]types.Value, bool, error) { return nil, false, nil }
+
 // A subquery reads the row of the query level that encloses it by the
 // names of that level, after the names of its own FROM, and the rows of
 // the levels further out. Its expression reads what the subquery reads

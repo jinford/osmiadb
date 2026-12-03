@@ -183,7 +183,6 @@ func TestARefIsAType(t *testing.T) {
 				[]*osmiav1.Column{{Name: "customer", Type: "REF(public.customers)"}, {Name: "n", Type: "INT64"}},
 				[]*osmiav1.Row{values(int64Value(1), int64Value(2)), values(int64Value(2), int64Value(1))}, false)
 			cl.checkBoth(t, "SELECT DISTINCT customer FROM invoices", nil, []*osmiav1.Column{{Name: "customer", Type: "REF(public.customers)"}}, int64Rows(1, 2), false)
-			cl.fails(t, failure{code: connect.CodeUnimplemented}, sqlStep("SELECT customer.name AS n FROM invoices"))
 			cl.batch(t,
 				sqlStep("UPDATE invoices SET customer = ? WHERE id = 10", int64Value(2)),
 				sqlStep("INSERT INTO invoices SELECT c.id + 100, c.id, NULL FROM customers AS c"),

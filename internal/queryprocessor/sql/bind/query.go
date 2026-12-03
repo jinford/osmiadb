@@ -79,6 +79,11 @@ func (b *binder) bindQuery(q *syntax.Query, sc *scope) (*Query, error) {
 	if q.Offset != nil && len(q.OrderBy) == 0 {
 		return nil, dberr.New(reasons.InvalidRequest, "OFFSET needs ORDER BY: without an order, the rows that OFFSET skips are not defined")
 	}
+	for _, s := range q.Selects {
+		if s.From != nil {
+			sc.level.items = max(sc.level.items, 1+len(s.From.Joins))
+		}
+	}
 	if err := b.bindWith(q, sc); err != nil {
 		return nil, err
 	}

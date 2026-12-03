@@ -1,11 +1,9 @@
 package bind
 
 import (
-	"fmt"
-
-	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/tenant"
 )
 
 // A value of REF(T) names a row of the table T by the value of its primary
@@ -115,32 +113,42 @@ func outsideValue(e syntax.Expr) bool {
 	return false
 }
 
-// keyField returns the step . of the field name on the REF type t: the key
-// of the row, when name is the column of the primary key of the target.
-// The value of a REF is its key, so the step reads no row. A REF has no
-// other field: its value does not hold the other columns of the row.
-func (b *binder) keyField(t types.Type, name *syntax.Ident) (foldStep, types.Type, error) {
-	r, _ := refOf(t)
-	target := r.Target()
-	d, found, err := b.catalog.Uses.Descriptor(catalog.ObjectID(target.ID))
-	if err != nil {
-		return foldStep{}, types.Type{}, err
-	}
-	def, ok := d.(*catalog.Table)
-	if !found || !ok {
-		return foldStep{}, types.Type{}, fmt.Errorf("the table %d, which a REF names, has no definition", target.ID)
-	}
-	if pos, found := def.ColumnIndex(def.PrimaryKey.Columns[0]); found && def.Columns[pos].Name == name.Name {
-		typ := r.KeyType()
-		if t.Nullable() {
-			typ, _ = types.NullableOf(typ)
+// A value that names a row names a row of one tenant, in a table with a
+// tenant column: the value of a link, and of the primary key of one column,
+// that a statement reads from a row of such a table names a row of the
+// tenant of that row. A transaction with a tenant ID reads the rows of one
+// tenant, so its keys name its rows. A statement without a tenant ID reads
+// the rows of every tenant, and two tenants can have equal keys: the
+// expression that reads such a column then gives the value the tenant ID of
+// its row, with types.Value.InTenant. The value keeps it through the
+// expressions that return it as it is, the subqueries, the queries of WITH,
+// and the keys of GROUP BY. So =, IN, IS [NOT] DISTINCT FROM, GROUP BY, and
+// DISTINCT compare the tenant of two such values, and a path reads the row
+// of the tenant of its value. A parameter and a literal have no tenant ID,
+// and equal the key of each tenant.
+
+// inTenant makes the expression x, which reads a column of the relation
+// name, give its value the tenant ID of the value of tenantColumn, which
+// reads the tenant column of the same row. A NULL gets no tenant ID.
+func inTenant(x, tenantColumn *Expr, name string) {
+	read := x.eval
+	of := "the tenant column of a row of " + name
+	x.eval = func(row []types.Value, env *Env) (types.Value, error) {
+		v, err := read(row, env)
+		if err != nil || v.IsNull() {
+			return v, err
 		}
-		return foldStep{apply: func(v, _ types.Value, _ *Env) (types.Value, error) { return v, nil }}, typ, nil
+		t, err := tenantColumn.eval(row, env)
+		if err != nil {
+			return types.Value{}, err
+		}
+		id, err := tenant.Of(t, of)
+		if err != nil {
+			return types.Value{}, err
+		}
+		s, _ := id.Get()
+		return v.InTenant(s), nil
 	}
-	if _, found := def.ColumnIndexByName(name.Name); !found {
-		return foldStep{}, types.Type{}, mismatch(name.At, fmt.Sprintf("the table %s, which the REF names, has no column %s", target.Name, name.Name))
-	}
-	return foldStep{}, types.Type{}, notBuilt("this server reads only the column of the primary key through a REF, such as r.<column of the key>")
 }
 
 // queryKeys returns, for each column of the result of q, the object ID of

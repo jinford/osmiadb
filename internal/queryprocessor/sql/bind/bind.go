@@ -44,7 +44,10 @@
 //   - with.go: WITH, and its queries in FROM. union.go: UNION.
 //   - unnest.go: the functions in FROM. sysview.go: the views of the
 //     namespace system in FROM.
-//   - subquery.go: the subqueries, and how an expression runs one.
+//   - subquery.go: the subqueries, how an expression runs one, ARRAY(<query>),
+//     and IN (<query>).
+//   - path.go: the paths, which follow links with '.'. ref.go: the values
+//     of a REF, and the tenant of a value that names a row.
 //   - returning.go: RETURNING, and the query of INSERT ... SELECT.
 //   - explain.go: EXPLAIN.
 //
@@ -279,8 +282,10 @@ type binder struct {
 	catalog Catalog
 	params  []types.Type
 	tenant  tenant.ID
-	// subqueries holds the subqueries of the statement so far.
+	// subqueries holds the subqueries of the statement so far, and paths
+	// its paths.
 	subqueries []*Subquery
+	paths      []*Path
 	// volatile is the number of the calls of volatile functions that the
 	// binder checked so far.
 	volatile int
@@ -298,14 +303,14 @@ func Bind(p *syntax.Parsed, c Catalog, req Request) (Statement, error) {
 }
 
 // statement binds the statement s with the function of its kind, and gives
-// it the subqueries of the statement.
+// it the subqueries and the paths of the statement.
 func (b *binder) statement(s syntax.Statement) (Statement, error) {
 	st, err := binders.Of(s.Kind())(b, s)
 	if err != nil {
 		return nil, err
 	}
-	if n, ok := st.(interface{ nest([]*Subquery) }); ok {
-		n.nest(b.subqueries)
+	if n, ok := st.(interface{ nest([]*Subquery, []*Path) }); ok {
+		n.nest(b.subqueries, b.paths)
 	}
 	return st, nil
 }
