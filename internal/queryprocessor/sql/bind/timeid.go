@@ -29,6 +29,12 @@ func (scalars) Now(functions.Signature) scalarKernel {
 	}
 }
 
+// DateTrunc, TimeBucket, and DatePart are the kernels of date_trunc,
+// time_bucket, and date_part, which this server does not run.
+func (scalars) DateTrunc(functions.Signature) scalarKernel  { return unbuiltScalar }
+func (scalars) TimeBucket(functions.Signature) scalarKernel { return unbuiltScalar }
+func (scalars) DatePart(functions.Signature) scalarKernel   { return unbuiltScalar }
+
 func (scalars) Uuidv7(functions.Signature) scalarKernel {
 	return newUUID(func(ids IDs) types.Value { return types.UUIDValue(ids.NewV7()) })
 }

@@ -112,6 +112,14 @@ enum ArgRule {
   // the name of a Stream
   // The name of a Stream, and not an expression.
   ARG_RULE_STREAM = 10;
+  // a string literal
+  // A STRING that the statement writes as a literal, so that its value is
+  // known before the statement runs.
+  ARG_RULE_STRING_LITERAL = 11;
+  // a `FLOAT64` literal
+  // A FLOAT64 that the statement writes as a literal, so that its value is
+  // known before the statement runs.
+  ARG_RULE_FLOAT64_LITERAL = 12;
 }
 
 // ResultRule is the type of a result that a rule gives from the arguments.

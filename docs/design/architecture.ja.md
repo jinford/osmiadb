@@ -142,6 +142,8 @@ KV Store の、キーと値の符号化を定める。符号化は、ディス�
 | `token_hash` | `11` | hash of the value of a token | The token ID | The token that has the hash. Authentication uses it to find the token of the value that a request sends | catalog |
 | `cluster_state` | `13` | None | The disk format that the cluster writes, and how far the data migrations have gone | The result of finalize that all the nodes share. The instance has one key of this kind | data |
 | `stream_end` | `14` | stream ID | The number of events of the Stream: the position after its last event | The end of one Stream. The State Machine writes it with each append to the Stream, and a start cuts the Stream back to it | data |
+| `columnar_part` | `15` | table ID, unspecified parts | The description of the `.cpart` file | One live `.cpart` file of the Columnar Store, which holds rows of an Append-Only table | data |
+| `columnar_tombstone` | `16` | table ID, tenant ID (empty for a deletion of the whole table), unspecified parts | What the deletion removes | One logical deletion of rows of an Append-Only table in the Columnar Store. Snapshots after the commit of the deletion do not read the rows | data |
 <!-- defgen end: defs/keys.txtpb -->
 
 * KV Store のキーは、どれも、その種類のタグで始まる。タグの後には、表の部分が、表の順に続く。タグは、16 進数で書いたバイト列である。

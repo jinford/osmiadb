@@ -49,26 +49,28 @@ func Kinds() []Kind { return append([]Kind(nil), kinds...) }
 
 // The kinds, in the order of the list.
 var (
-	TableRow       = Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02", catalog: false}}
-	IndexEntry     = Kind{f: fields{name: "index_entry", tag: "\x02", end: "\x03", catalog: false}}
-	UniqueEntry    = Kind{f: fields{name: "unique_entry", tag: "\x03", end: "\x04", catalog: false}}
-	AutoIncrement  = Kind{f: fields{name: "auto_increment", tag: "\x04", end: "\x05", catalog: false}}
-	IdempotencyKey = Kind{f: fields{name: "idempotency_key", tag: "\x05", end: "\x06", catalog: false}}
-	Job            = Kind{f: fields{name: "job", tag: "\x06", end: "\a", catalog: false}}
-	StatementStats = Kind{f: fields{name: "statement_stats", tag: "\a", end: "\b", catalog: false}}
-	Descriptor     = Kind{f: fields{name: "descriptor", tag: "\b", end: "\t", catalog: true}}
-	Name           = Kind{f: fields{name: "name", tag: "\t", end: "\n", catalog: true}}
-	IdCounter      = Kind{f: fields{name: "id_counter", tag: "\n", end: "\v", catalog: true}}
-	ConsumerState  = Kind{f: fields{name: "consumer_state", tag: "\v", end: "\f", catalog: false}}
-	StreamState    = Kind{f: fields{name: "stream_state", tag: "\f", end: "\r", catalog: false}}
-	Role           = Kind{f: fields{name: "role", tag: "\r", end: "\x0e", catalog: true}}
-	Grant          = Kind{f: fields{name: "grant", tag: "\x0e", end: "\x0f", catalog: true}}
-	Token          = Kind{f: fields{name: "token", tag: "\x0f", end: "\x10", catalog: true}}
-	Issuer         = Kind{f: fields{name: "issuer", tag: "\x10", end: "\x11", catalog: true}}
-	TokenHash      = Kind{f: fields{name: "token_hash", tag: "\x11", end: "\x12", catalog: true}}
-	ClusterState   = Kind{f: fields{name: "cluster_state", tag: "\x13", end: "\x14", catalog: false}}
-	StreamEnd      = Kind{f: fields{name: "stream_end", tag: "\x14", end: "\x15", catalog: false}}
+	TableRow          = Kind{f: fields{name: "table_row", tag: "\x01", end: "\x02", catalog: false}}
+	IndexEntry        = Kind{f: fields{name: "index_entry", tag: "\x02", end: "\x03", catalog: false}}
+	UniqueEntry       = Kind{f: fields{name: "unique_entry", tag: "\x03", end: "\x04", catalog: false}}
+	AutoIncrement     = Kind{f: fields{name: "auto_increment", tag: "\x04", end: "\x05", catalog: false}}
+	IdempotencyKey    = Kind{f: fields{name: "idempotency_key", tag: "\x05", end: "\x06", catalog: false}}
+	Job               = Kind{f: fields{name: "job", tag: "\x06", end: "\a", catalog: false}}
+	StatementStats    = Kind{f: fields{name: "statement_stats", tag: "\a", end: "\b", catalog: false}}
+	Descriptor        = Kind{f: fields{name: "descriptor", tag: "\b", end: "\t", catalog: true}}
+	Name              = Kind{f: fields{name: "name", tag: "\t", end: "\n", catalog: true}}
+	IdCounter         = Kind{f: fields{name: "id_counter", tag: "\n", end: "\v", catalog: true}}
+	ConsumerState     = Kind{f: fields{name: "consumer_state", tag: "\v", end: "\f", catalog: false}}
+	StreamState       = Kind{f: fields{name: "stream_state", tag: "\f", end: "\r", catalog: false}}
+	Role              = Kind{f: fields{name: "role", tag: "\r", end: "\x0e", catalog: true}}
+	Grant             = Kind{f: fields{name: "grant", tag: "\x0e", end: "\x0f", catalog: true}}
+	Token             = Kind{f: fields{name: "token", tag: "\x0f", end: "\x10", catalog: true}}
+	Issuer            = Kind{f: fields{name: "issuer", tag: "\x10", end: "\x11", catalog: true}}
+	TokenHash         = Kind{f: fields{name: "token_hash", tag: "\x11", end: "\x12", catalog: true}}
+	ClusterState      = Kind{f: fields{name: "cluster_state", tag: "\x13", end: "\x14", catalog: false}}
+	StreamEnd         = Kind{f: fields{name: "stream_end", tag: "\x14", end: "\x15", catalog: false}}
+	ColumnarPart      = Kind{f: fields{name: "columnar_part", tag: "\x15", end: "\x16", catalog: false}}
+	ColumnarTombstone = Kind{f: fields{name: "columnar_tombstone", tag: "\x16", end: "\x17", catalog: false}}
 )
 
 // kinds are the kinds of the list, in its order.
-var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd}
+var kinds = []Kind{TableRow, IndexEntry, UniqueEntry, AutoIncrement, IdempotencyKey, Job, StatementStats, Descriptor, Name, IdCounter, ConsumerState, StreamState, Role, Grant, Token, Issuer, TokenHash, ClusterState, StreamEnd, ColumnarPart, ColumnarTombstone}

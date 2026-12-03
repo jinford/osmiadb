@@ -208,4 +208,28 @@ kinds {
   encodings: "uint"
   class: KEY_CLASS_DATA
 }
+kinds {
+  name: "columnar_part"
+  tag: "15"
+  parts: "table ID"
+  parts: "unspecified parts"
+  value: "The description of the `.cpart` file"
+  description: "One live `.cpart` file of the Columnar Store, which holds rows of an Append-Only table"
+  encodings: "uint"
+  encodings: "opaque"
+  class: KEY_CLASS_DATA
+}
+kinds {
+  name: "columnar_tombstone"
+  tag: "16"
+  parts: "table ID"
+  parts: "tenant ID (empty for a deletion of the whole table)"
+  parts: "unspecified parts"
+  value: "What the deletion removes"
+  description: "One logical deletion of rows of an Append-Only table in the Columnar Store. Snapshots after the commit of the deletion do not read the rows"
+  encodings: "uint"
+  encodings: "tenant"
+  encodings: "opaque"
+  class: KEY_CLASS_DATA
+}
 retired: "reclaim"

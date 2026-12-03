@@ -190,6 +190,26 @@ func (aggregates) AvgUint64(functions.Signature) aggregateKernel  { return exact
 func (aggregates) AvgDecimal(functions.Signature) aggregateKernel { return exactKernel(mean) }
 func (aggregates) AvgFloat64(functions.Signature) aggregateKernel { return floatKernel(true) }
 
+// The kernels of percentile, which this server does not run.
+func (aggregates) PercentileInt64Float64Literal(functions.Signature) aggregateKernel {
+	return unbuiltAggregate
+}
+func (aggregates) PercentileUint64Float64Literal(functions.Signature) aggregateKernel {
+	return unbuiltAggregate
+}
+func (aggregates) PercentileDecimalFloat64Literal(functions.Signature) aggregateKernel {
+	return unbuiltAggregate
+}
+func (aggregates) PercentileFloat64Float64Literal(functions.Signature) aggregateKernel {
+	return unbuiltAggregate
+}
+
+// unbuiltAggregate is the kernel of an aggregate function that this server
+// does not run: the call fails with UNIMPLEMENTED.
+func unbuiltAggregate(c *call) (func() accumulator, error) {
+	return nil, notBuilt("this server does not run the function " + c.name)
+}
+
 func (aggregates) Min(functions.Signature) aggregateKernel { return extremeKernel(-1) }
 func (aggregates) Max(functions.Signature) aggregateKernel { return extremeKernel(1) }
 

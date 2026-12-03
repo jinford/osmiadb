@@ -11,6 +11,8 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
    * **原則の例外（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）：** SQL では `EMIT ... FROM`、`INSERT ... SELECT`、`RETURNING`、対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers`、バイナリペイロード、大量行のバッチ追記を SQL 文字列の組み立てやエスケープなしに型安全かつ高スループットに扱えるためである。
    * 構造化 `EmitMutation` は、`EMIT` 文の `FROM` 句以外の句に対応する（時刻指定は `visible_at` に加え、サーバー時刻起点の相対時間 `visible_after` も選べる）。
    * 構造化 `AppendBatch` は、Append-Only テーブルへの複数行の一括追記に対応する（通常テーブルを指定した場合はエラー `INVALID_REQUEST`）。省略された列には `DEFAULT`（およびテナント付きトランザクションの `TENANT BY` 列にはトランザクションのテナント ID、生成列は自動計算）を適用し、権限・型・`NOT NULL`・`CHECK` 制約・テナント一致・大きさの上限は SQL の `INSERT` と同じ規則で検証する。
+     * `columns` に重複した列名や生成列を指定した場合、または各 `Row` の値の数が `columns` の数と一致しない場合はエラー（`INVALID_REQUEST`）とする。
+     * `rows` が空の場合も、テーブルの存在・権限・`columns` の妥当性を検証したうえで `count = 0` を返す。
    * 複数を併用した場合は、`statements`（記述順）→ `appends`（記述順）→ `emits`（記述順）→ `settlements`（記述順）の順に処理する。
 3. **Consumer の購読専用ストリーム：**
    Consumer の購読は同一 gRPC サービス上の双方向ストリーム `Consume` で提供する。HTTP/2 の多重化により 1 本の TCP 接続で複数の Consumer を並列に処理でき、クライアントが送るクレジットで配信量を制御する。公式 SDK は処理中の自動リース延長（`EXTEND`）と Graceful Shutdown を標準提供する。
@@ -32,6 +34,15 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 
+// The headers of the requests and the responses, in the gRPC metadata or in
+// HTTP:
+//   x-osmia-catalog-version      response  The catalog_version that a DDL
+//                                          transaction made final.
+//   x-osmia-min-catalog-version  request   The Data Shard runs the request
+//                                          with a catalog of this version or
+//                                          newer, so that an INSERT in
+//                                          another transaction right after a
+//                                          DDL is linearizable.
 service DatabaseService {
   // Read-only query. It reads a snapshot.
   rpc Query(QueryRequest) returns (stream QueryResponse);   // The result comes back in parts.
@@ -53,6 +64,7 @@ service DatabaseService {
 
   // The version of the server, and the level of the features that clients can use.
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
+
 }
 
 message GetServerInfoRequest {}
@@ -172,6 +184,9 @@ message ExecuteTxRequest {
 
   // Optional. A name that identifies the operation.
   string tag = 7;
+
+  // Structured appends to Append-Only tables. They commit atomically with the SQL updates.
+  repeated AppendBatch appends = 8;
 }
 
 message SqlStep {
@@ -194,6 +209,7 @@ message ExecuteTxResponse {
   repeated StepResult results = 1;   // One for each element of statements, in the same order.
   repeated EmitResult emits = 2;     // One for each element of emits, in the same order. An element that was not emitted has ignored set.
   bool replayed = 3;                 // The server returned the first response because of idempotency_key.
+  repeated AppendResult appends = 4; // One for each element of appends, in the same order.
 }
 
 message StepResult {
@@ -213,6 +229,17 @@ message Column {
 
 message Row {
   repeated Value values = 1;
+}
+
+// Rows to append to an Append-Only table.
+message AppendBatch {
+  string table = 1;            // Append-Only table name, with or without namespace.
+  repeated string columns = 2; // Column names in the order of values in each row.
+  repeated Row rows = 3;       // Rows to append. Each row has the same number of values as columns.
+}
+
+message AppendResult {
+  uint64 count = 1;            // Number of rows appended.
 }
 
 message EmitResult {
@@ -498,6 +525,8 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | 項目 | 内容 | 付く `reason` |
 | --- | --- | --- |
 | `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters |
+| `appendIndex` | The number of the structured `AppendBatch` that failed. It is the position in `appends` of `ExecuteTx`, counted from 0 | Errors in a structured `AppendBatch` |
+| `rowIndex` | The number of the row that failed in the batch. It is the position in `rows` of the `AppendBatch`, counted from 0 | Errors in the check or the write of one row, such as `TYPE_MISMATCH`, `NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `TENANT_MISMATCH`, `INVALID_VALUE`, and `SIZE_LIMIT_EXCEEDED` |
 | `emitIndex` | The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0 | Errors in a structured `Emit` |
 | `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
 | `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
@@ -520,45 +549,3 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
 * 公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。
 * HTTP/JSON の補助口では、Connect の標準の対応表に従って HTTP のステータスに変換する。
-
-## マルチシャード対応の拡張
-
-Tenant-Sharded Multi-Raft（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）の実装 Milestone で、次のメタデータヘッダを追加する。
-
-### 追加メタデータヘッダ
-
-| 項目 | 種別 | 内容 |
-| --- | --- | --- |
-| `x-osmia-catalog-version` | 応答ヘッダ | DDL トランザクションが確定させた `catalog_version` |
-| `x-osmia-min-catalog-version` | リクエストヘッダ | Data Shard に対してこの版以上のカタログで実行することを要求する（DDL 直後の別トランザクションでの `INSERT` 等を線形化可能にする） |
-
-## Append-Only 一括追記の拡張
-
-Append-Only テーブルの実装 Milestone で、`proto/osmia/v1/database_service.proto` と `defs/reasons.txtpb` に次の項目を追加する。
-
-### 追加メッセージとフィールド
-
-* `ExecuteTxRequest` に `repeated AppendBatch appends = 8;` を追加する。
-* `ExecuteTxResponse` に `repeated AppendResult appends = 4;`（`ExecuteTxRequest.appends` と同じ順で各バッチの挿入行数を返す）を追加する。
-
-```protobuf
-message AppendBatch {
-  string table = 1;            // Append-Only table name, with or without namespace.
-  repeated string columns = 2; // Column names in the order of values in each row.
-  repeated Row rows = 3;       // Rows to append. Each row has the same number of values as columns.
-}
-
-message AppendResult {
-  uint64 count = 1;            // Number of rows appended.
-}
-```
-
-* `columns` に重複した列名や生成列を指定した場合、または各 `Row` の値の数が `columns` の数と一致しない場合はエラー（`INVALID_REQUEST`）とする。
-* `rows` が空の場合も、テーブルの存在・権限・`columns` の妥当性を検証したうえで `count = 0` を返す。
-
-### 追加 `metadata` 項目
-
-| 項目 | 内容 | 付く `reason` |
-| --- | --- | --- |
-| `appendIndex` | 失敗した構造化 `AppendBatch` の位置（`ExecuteTxRequest.appends` の 0 始まりの番号） | 構造化 `AppendBatch` で起きたエラー |
-| `rowIndex` | バッチ内で失敗した行の位置（`AppendBatch.rows` の 0 始まりの番号） | 特定の行の検証または書き込みで起きたエラー（`TYPE_MISMATCH`、`NOT_NULL_VIOLATION`、`CHECK_VIOLATION`、`TENANT_MISMATCH`、`INVALID_VALUE`、`SIZE_LIMIT_EXCEEDED` 等） |

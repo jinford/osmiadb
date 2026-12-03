@@ -156,6 +156,13 @@
 | `osmia_cluster_leader` | gauge | — | 1 if this node is the leader, otherwise 0 | all |
 | `osmia_cluster_node_healthy` | gauge | `node_id` | 1 if the node gave a recent response, otherwise 0 | leader |
 | `osmia_cluster_log_lag_entries` | gauge | `node_id` | The lag behind the log of the leader | leader |
+| `osmia_shards` | gauge | `role` | The number of the shards that this node holds. `role` is `leader`, `follower`, or `learner` | all |
+| `osmia_shard_epoch` | gauge | `shard_id` | The current `epoch` of the `ShardMap` of the shard | all |
+| `osmia_shard_split_in_progress` | gauge | — | The number of the splits of shards in progress | meta_leader |
+| `osmia_catalog_version` | gauge | `role` | The version of the catalog. `role` is `meta` or `local` | all |
+| `osmia_catalog_sync_lag_versions` | gauge | `shard_id` | The lag of the sync of the local catalog from the Meta Raft, in versions | all |
+| `osmia_commitlog_fsync_duration_seconds` | histogram | — | The time that one `fsync` of the CommitLog that the node shares took | all |
+| `osmia_commitlog_group_size` | histogram | — | The number of the entries of shards that one `fsync` groups | all |
 | `osmia_rpc_requests_total` | counter | `method`, `grpc_code`, `reason` | The number of RPCs that ended. `reason` is the empty string when there is no reason | all |
 | `osmia_rpc_request_duration_seconds` | histogram | `method` | The time that an RPC took. `Transaction` and `Consume` are not included | all |
 | `osmia_tx_commits_total` | counter | `kind` | The number of committed transactions | leader |
@@ -220,30 +227,16 @@
 | `osmia_storage_deleted_data_files` | gauge | — | The number of the data files and the value files of the storage engine that hold the data of a range deletion and wait for their rewrite | all |
 | `osmia_storage_value_garbage_bytes` | gauge | — | The bytes of the values of the value files of the storage engine that no reference refers to, by the estimate of the manifest | all |
 | `osmia_storage_files` | gauge | `kind` | The number of the files of the state of the storage engine. `kind` is `data` or `value` | all |
+| `osmia_columnar_write_buffer_bytes` | gauge | — | The memory of the MemParts of the Columnar Store | all |
+| `osmia_columnar_write_stall_seconds_total` | counter | — | The time for which writes stopped while they waited for a flush or a merge of the Columnar Store | all |
+| `osmia_columnar_parts` | gauge | — | The number of the live `.cpart` files | all |
+| `osmia_columnar_max_parts_per_partition` | gauge | — | The most `.cpart` files that one partition has and that are not merged | all |
+| `osmia_columnar_size_bytes` | gauge | `schema_name`, `table_name` | The size of the `.cpart` files of the Append-Only table | all |
+| `osmia_columnar_step_bytes_total` | counter | `kind` | The bytes that the steps of the Columnar Store wrote. `kind` is `flush`, `merge`, or `rewrite` | all |
+| `osmia_columnar_deleted_data_parts` | gauge | — | The number of the `.cpart` files that hold deleted data and wait for their rewrite | all |
+| `osmia_columnar_deleted_data_oldest_age_seconds` | gauge | — | The age of the oldest `.cpart` file that holds deleted data | all |
+| `osmia_columnar_expired_parts_total` | counter | — | The number of the `.cpart` files that `TTL` deleted after they expired | all |
 <!-- defgen end: defs/metrics.txtpb -->
-
-#### マルチシャード・列指向ストレージ向けの追加指標
-
-Tenant-Sharded Multi-Raft と Columnar Store の実装 Milestone で、`defs/metrics.txtpb` に次の指標を追加する。
-
-| 指標 | 種類 | ラベル | 内容 | 返すノード |
-| --- | --- | --- | --- | --- |
-| `osmia_shards_total` | gauge | `role` | このノードが保持するシャードの数（`leader`、`follower`、`learner`） | all |
-| `osmia_shard_epoch` | gauge | `shard_id` | シャードの現在の `ShardMap` `epoch` | all |
-| `osmia_shard_split_in_progress` | gauge | — | 進行中のシャード分割の数 | meta leader |
-| `osmia_catalog_version` | gauge | `role` | カタログの版（`meta` または `local`） | all |
-| `osmia_catalog_sync_lag_versions` | gauge | `shard_id` | Meta Raft からのローカルカタログ同期の遅れ（版数） | all |
-| `osmia_commitlog_fsync_duration_seconds` | histogram | — | ノード共有 CommitLog の 1 回の `fsync` にかかった時間 | all |
-| `osmia_commitlog_group_size` | histogram | — | 1 回の `fsync` に束ねたシャード・エントリの数 | all |
-| `osmia_columnar_write_buffer_bytes` | gauge | — | Columnar Store の MemPart が占めるメモリ | all |
-| `osmia_columnar_write_stall_seconds_total` | counter | — | Columnar Store のフラッシュまたは併合待ちで書き込みが止まった時間 | all |
-| `osmia_columnar_parts` | gauge | — | 有効な `.cpart` ファイルの総数 | all |
-| `osmia_columnar_max_parts_per_partition` | gauge | — | 1 パーティションあたりの未併合 `.cpart` の最大数 | all |
-| `osmia_columnar_size_bytes` | gauge | `schema_name`, `table_name` | Append-Only テーブルの `.cpart` 合計サイズ | all |
-| `osmia_columnar_step_bytes_total` | counter | `kind` | Columnar Store のステップが書いたバイト数（`flush`、`merge`、`rewrite`） | all |
-| `osmia_columnar_deleted_data_parts` | gauge | — | 消したデータを含み書き直し待ちの `.cpart` 数 | all |
-| `osmia_columnar_deleted_data_oldest_age_seconds` | gauge | — | 消したデータを含む最古の `.cpart` の経過時間 | all |
-| `osmia_columnar_expired_parts_total` | counter | — | TTL で期限切れ削除した `.cpart` の数 | all |
 
 * `osmia_build_info` のラベルは、[`osmia version`](cli.ja.md#osmia-version) の同じ名前の項目と同じ値である。障害の報告で、どのビルドかを、動いているサーバーから答えられるようにするためである。
 * `kind` の値は、[`system.queries`](system-views.ja.md#systemqueries-と-kill-query) の `kind` と同じである。ジョブの塊のトランザクションは、`'JOB'` とする。

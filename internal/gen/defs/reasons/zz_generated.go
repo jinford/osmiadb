@@ -87,16 +87,18 @@ var (
 // The fields of the metadata, in the order of the list.
 var (
 	MetadataStepIndex       = MetadataField{1}  // stepIndex
-	MetadataEmitIndex       = MetadataField{2}  // emitIndex
-	MetadataSettlementIndex = MetadataField{3}  // settlementIndex
-	MetadataObjectType      = MetadataField{4}  // objectType
-	MetadataObjectName      = MetadataField{5}  // objectName
-	MetadataTable           = MetadataField{6}  // table
-	MetadataConstraint      = MetadataField{7}  // constraint
-	MetadataColumn          = MetadataField{8}  // column
-	MetadataLimit           = MetadataField{9}  // limit
-	MetadataJobId           = MetadataField{10} // jobId
-	MetadataSqlOffset       = MetadataField{11} // sqlOffset
+	MetadataAppendIndex     = MetadataField{2}  // appendIndex
+	MetadataRowIndex        = MetadataField{3}  // rowIndex
+	MetadataEmitIndex       = MetadataField{4}  // emitIndex
+	MetadataSettlementIndex = MetadataField{5}  // settlementIndex
+	MetadataObjectType      = MetadataField{6}  // objectType
+	MetadataObjectName      = MetadataField{7}  // objectName
+	MetadataTable           = MetadataField{8}  // table
+	MetadataConstraint      = MetadataField{9}  // constraint
+	MetadataColumn          = MetadataField{10} // column
+	MetadataLimit           = MetadataField{11} // limit
+	MetadataJobId           = MetadataField{12} // jobId
+	MetadataSqlOffset       = MetadataField{13} // sqlOffset
 )
 
 type errorEntry struct {
@@ -285,6 +287,8 @@ type fieldEntry struct {
 var fieldTable = [...]fieldEntry{
 	{},
 	{name: "stepIndex"},
+	{name: "appendIndex"},
+	{name: "rowIndex"},
 	{name: "emitIndex"},
 	{name: "settlementIndex"},
 	{name: "objectType", values: []string{"schema", "table", "column", "index", "constraint", "stream", "consumer", "role", "token", "token_issuer", "job", "query", "node"}},

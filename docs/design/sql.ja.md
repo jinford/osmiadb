@@ -47,7 +47,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 | Query | `SELECT`, `EXPLAIN` | ○ |
 | Table DML | `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE TABLE` | ○ |
 | Stream and consumer operations (DML) | `EMIT`, `CANCEL`, `ACK`, `NAK`, `TERM`, `REDRIVE CONSUMER`, `DELETE FROM dead_letters()`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT` | ○ |
-| DDL | `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER` | × |
+| DDL | `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `CREATE APPEND ONLY TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER` | × |
 | Authentication and privileges | `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `CREATE TOKEN`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER` | × |
 | Operational control | `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER` | × |
 | Transaction control | `BEGIN`, `COMMIT`, `ROLLBACK` | × |
@@ -56,7 +56,7 @@ OsmiaDB は、標準 SQL のクエリ・DML・DDL に加えて、Stream・Consum
 * クエリ：`SELECT` は、テーブル、`FROM <stream>`、`dead_letters()`、`scheduled_events()`、`system.*` ビューを読む。仕様の正本は、[SQL のスコープ](#sql-のスコープ)、[`EXPLAIN`](#explain)、[Stream を読む](streams.ja.md#stream-を読む)、[システムビュー](system-views.ja.md)である。
 * テーブル DML：`INSERT` は、`ON CONFLICT` を含む。`INSERT ... SELECT`、`UPDATE`、`DELETE` は、`IN BACKGROUND` を含む。`TRUNCATE TABLE` は、`FOR TENANT` を含む。仕様の正本は、[`upsert`](#upsert)、[ジョブ](jobs.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
 * Stream / Consumer 操作（DML）：`TRUNCATE STREAM` は、`FOR TENANT` を含む。仕様の正本は、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[テナント](tenants.ja.md#truncate-と-purge)である。
-* DDL：`CREATE / ALTER / DROP TABLE` は、`CREATE APPEND ONLY TABLE`、`TENANT BY`、`TIME INDEX`、`TTL`、`IN BACKGROUND` を含む（`CREATE APPEND ONLY TABLE` は実装する Milestone で `defs/statements.txtpb` に加える）。`CREATE / ALTER / DROP INDEX` は、`IN BACKGROUND` を含む。DDL と認証・権限の文は Meta Raft 専用のトランザクションとして実行し、データ DML とは同じトランザクションに混ぜられない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。仕様の正本は、[オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md)である。
+* DDL：`CREATE / ALTER / DROP TABLE` と `CREATE APPEND ONLY TABLE` は、`TENANT BY`、`TIME INDEX`、`TTL`、`IN BACKGROUND` を含む。`CREATE / ALTER / DROP INDEX` は、`IN BACKGROUND` を含む。DDL と認証・権限の文は Meta Raft 専用のトランザクションとして実行し、データ DML とは同じトランザクションに混ぜられない（[DDL とトランザクション](schema-changes.ja.md#ddl-とトランザクション)）。仕様の正本は、[オブジェクトと名前空間](objects.ja.md)、[テーブル](tables.ja.md)、[Stream](streams.ja.md)、[Consumer](consumers.ja.md)、[スキーマの変更](schema-changes.ja.md)である。
 * 認証・権限：仕様の正本は、[認証と権限](security.ja.md)である。
 * 運用制御：仕様の正本は、[状態と操作](jobs.ja.md#状態と操作)、[一時停止](consumers.ja.md#一時停止)、[`system.queries` と `KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)である。
 * トランザクション制御：`BEGIN` は、`FOR TENANT` を含む。`osmia sql` が解釈する。サーバーに送る文には書けない。仕様の正本は、[テナント](tenants.ja.md#対話型トランザクションでの指定)、[API](api.ja.md)である。
@@ -185,14 +185,15 @@ EXPLAIN UPDATE orders SET customer_name = ? WHERE customer_id = ? IN BACKGROUND;
 | `object_type` | `STRING` | `'TABLE'` or `'STREAM'` |
 | `schema_name` | `STRING` | The namespace of the object |
 | `object_name` | `STRING` | The name of the object |
-| `key_type` | `Nullable(STRING)` | The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), `'INDEX'` (an index), or `'REF'` (the key of a `REF` column). `NULL` for a Stream |
-| `key_name` | `Nullable(STRING)` | The name of the unique constraint, the index, or the `REF` column whose key it reads with. `NULL` when it reads with the primary key, and for a Stream |
+| `key_type` | `Nullable(STRING)` | The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), `'INDEX'` (an index), `'REF'` (the key of a `REF` column), or `'TIME INDEX'` (the `TIME INDEX` of an Append-Only table). `NULL` for a Stream |
+| `key_name` | `Nullable(STRING)` | The name of the unique constraint, the index, or the `REF` column whose key it reads with. `NULL` when it reads with the primary key or the `TIME INDEX`, and for a Stream |
 | `range_columns` | `Array(STRING)` | The columns that narrow the range that it reads, in order. An empty array means that no condition narrows the range |
+| `filter_indexes` | `Array(STRING)` | The indexes of an Append-Only table that it uses to skip row groups by equality, in byte order of their names. They do not narrow the range of a conflict. An empty array for a standard table and a Stream |
 | `path` | `Nullable(STRING)` | Which read of the statement the row shows. For a table or a Stream that the statement names, its alias, or its name when it has no alias. For a path, the path, such as `e.manager.manager`. `NULL` for a read of a check of a `REF` |
 <!-- defgen end: defs/systemviews.txtpb#explain -->
 
 * テーブルでは、`range_columns` は、使うキーの列を、先頭から並べたものである。条件によって範囲を狭めている列までを含む。使うキーとは、`key_type` と `key_name` が示すキーである。
-* Append-Only テーブルでは、`key_type` を `'TIME INDEX'`、`key_name` を `NULL` とし、`range_columns` には時間範囲のプルーニングおよび競合判定に使う `TIME INDEX` 列を含める。さらに、Row Group の等価スキップに使う索引（[Append-Only テーブル](tables.ja.md#宣言と制約の規則)）がある場合は、実装する Milestone で `defs/systemviews.txtpb#explain` に `filter_indexes`（`Array(STRING)`、使う索引名をバイト順で並べる。通常テーブルと Stream では空配列）を追加して表示する。`filter_indexes` は競合判定の範囲を狭めない。
+* Append-Only テーブルでは、`range_columns` には時間範囲のプルーニングおよび競合判定に使う `TIME INDEX` 列を含める。`filter_indexes` は、Row Group の等価スキップに使う索引（[Append-Only テーブル](tables.ja.md#宣言と制約の規則)）である。
 * Stream では、`range_columns` は、`seq`、`emitted_at`、`tenant` のうち、条件によって範囲を狭めている列である（[Stream を読む](streams.ja.md#stream-を読む)）。
 * トランザクションのテナント ID による絞り込みは、`range_columns` に含めない。その絞り込みは、常に働く（[競合の条件](transactions.ja.md#競合の条件)）。
 * `path` は、同じテーブルを 2 回読む文で、どの行がどの読み取りかを示す。
@@ -230,7 +231,7 @@ EXPLAIN SELECT e.name,
 | `REDRIVE CONSUMER` | The number of the events that it moved back from the DLQ | None |
 | `DELETE FROM dead_letters()` | The number of the events that it removed | The rows of `RETURNING` |
 | `CREATE TOKEN` | None (returns `0`) | One row with the column `token` (`STRING`) |
-| `TRUNCATE TABLE`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT`, `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER`, `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER`, `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER`, `BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |
+| `TRUNCATE TABLE`, `ACK`, `NAK`, `TERM`, `SEEK CONSUMER`, `TRUNCATE STREAM`, `PURGE TENANT`, `CREATE SCHEMA`, `DROP SCHEMA`, `CREATE TABLE`, `CREATE APPEND ONLY TABLE`, `ALTER TABLE`, `DROP TABLE`, `CREATE INDEX`, `ALTER INDEX`, `DROP INDEX`, `CREATE STREAM`, `ALTER STREAM`, `DROP STREAM`, `CREATE CONSUMER`, `ALTER CONSUMER`, `DROP CONSUMER`, `CREATE ROLE`, `DROP ROLE`, `GRANT`, `REVOKE`, `DROP TOKEN`, `CREATE TOKEN ISSUER`, `ALTER TOKEN ISSUER`, `DROP TOKEN ISSUER`, `PAUSE JOB`, `RESUME JOB`, `KILL JOB`, `PAUSE CONSUMER`, `RESUME CONSUMER`, `KILL QUERY`, `ALTER CLUSTER`, `BEGIN`, `COMMIT`, `ROLLBACK` | None (returns `0`) | None |
 <!-- defgen end: defs/statements.txtpb#results -->
 
 * `INSERT` の `DO NOTHING` と `DO UPDATE` は、[upsert](#upsert)にある。

@@ -42,11 +42,11 @@ func (c *client) send(ctx context.Context, req *osmiav1.ExecuteTxRequest) (*osmi
 // sends the next, as an application does that decides each statement after
 // the result of the one before. It adds stepIndex to the error of a
 // statement, because the client knows which statement it sent. An
-// interactive transaction has no emits and no settlements of the request,
-// so sendInteractive refuses a request that has them.
+// interactive transaction has no appends, no emits, and no settlements of
+// the request, so sendInteractive refuses a request that has them.
 func (c *client) sendInteractive(ctx context.Context, req *osmiav1.ExecuteTxRequest) (res *osmiav1.ExecuteTxResponse, err error) {
-	if len(req.GetEmits()) > 0 || len(req.GetSettlements()) > 0 {
-		return nil, errors.New("an interactive transaction cannot send the emits and the settlements of a batch: declare the scenario batchOnly with the reason")
+	if len(req.GetAppends()) > 0 || len(req.GetEmits()) > 0 || len(req.GetSettlements()) > 0 {
+		return nil, errors.New("an interactive transaction cannot send the appends, the emits, and the settlements of a batch: declare the scenario batchOnly with the reason")
 	}
 	stream, err := c.db.Transaction(ctx)
 	if err != nil {

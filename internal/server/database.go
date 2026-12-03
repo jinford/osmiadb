@@ -136,6 +136,8 @@ func fitResponse(res proto.Message) error {
 func refuseUnbuiltTxFields(req *osmiav1.ExecuteTxRequest) error {
 	var field string
 	switch {
+	case len(req.GetAppends()) > 0:
+		field = "appends"
 	case len(req.GetEmits()) > 0:
 		field = "emits"
 	case len(req.GetSettlements()) > 0:

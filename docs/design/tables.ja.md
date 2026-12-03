@@ -266,7 +266,7 @@ CREATE INDEX order_facts_by_order_id ON order_facts (order_id);
 
 ### 操作の規則
 
-* **`INSERT`（`VALUES`、`INSERT ... SELECT`、`RETURNING`）および構造化 `AppendBatch`：** 通常テーブルの更新や `EMIT` と同じトランザクションで原子的に確定できる（同一シャード内）。構造化 `AppendBatch` の仕様は [Append-Only 一括追記の拡張](api.ja.md#append-only-一括追記の拡張) にある。
+* **`INSERT`（`VALUES`、`INSERT ... SELECT`、`RETURNING`）および構造化 `AppendBatch`：** 通常テーブルの更新や `EMIT` と同じトランザクションで原子的に確定できる（同一シャード内）。構造化 `AppendBatch` の仕様は [設計方針](api.ja.md#設計方針)と [gRPC サービス定義](api.ja.md#grpc-サービス定義) にある。
 * **`UPDATE`、`DELETE`、`INSERT ... ON CONFLICT`、`IN BACKGROUND` DML：** 禁止する（`INVALID_REQUEST`）。
 * **`TRUNCATE TABLE [FOR TENANT ...]` および `PURGE TENANT`：** 通常テーブルと同じく使える。コミット時点で読み取りから即座に見えなくなり、物理ファイルは上限時間内にディスクから消去する（[消したデータが残る時間](operations.ja.md#消したデータが残る時間)）。
 * **競合判定（OCC）：** `INSERT` と構造化 `AppendBatch` は読んだ範囲を持たず、他の並行追記と競合しない。トランザクション内の `SELECT` は読んだ `(tenant_id, time_index の範囲)` を記録し、同じ範囲への並行追記と競合する（[競合の条件](transactions.ja.md#競合の条件)）。

@@ -40,7 +40,10 @@ func explain(tx Txn, acct *account.Statement, p *plan.Explain) (Result, error) {
 			KeyType:      orNull(r.KeyType),
 			KeyName:      orNull(r.KeyName),
 			RangeColumns: types.ArrayValue(cols),
-			Path:         orNull(r.Path),
+			// Only the reads of Append-Only tables use indexes to skip row
+			// groups, and this server has no Append-Only table.
+			FilterIndexes: types.ArrayValue(nil),
+			Path:          orNull(r.Path),
 		}.Values())
 		if err != nil {
 			return Result{}, err

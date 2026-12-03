@@ -41,4 +41,6 @@ enum MetricNodes {
   METRIC_NODES_ALL = 1;
   // Only the leader returns the metric.
   METRIC_NODES_LEADER = 2;
+  // Only the leader of the Meta Raft returns the metric.
+  METRIC_NODES_META_LEADER = 3;
 }

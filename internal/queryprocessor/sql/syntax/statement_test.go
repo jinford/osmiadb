@@ -248,6 +248,7 @@ func TestStatementKinds(t *testing.T) {
 		{"CREATE SCHEMA billing", statements.CreateSchema},
 		{"DROP SCHEMA billing CASCADE", statements.DropSchema},
 		{"CREATE TABLE t (a INT64, PRIMARY KEY (a))", statements.CreateTable},
+		{"CREATE APPEND ONLY TABLE t (at TIMESTAMP, TIME INDEX (at)) TTL INTERVAL '30 days'", statements.CreateAppendOnlyTable},
 		{"ALTER TABLE t DROP COLUMN a", statements.AlterTable},
 		{"DROP TABLE t", statements.DropTable},
 		{"CREATE INDEX i ON t (a)", statements.CreateIndex},

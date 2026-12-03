@@ -196,7 +196,7 @@ func Lookup(name string) (Function, bool) {
 
 // All returns every function, in the order of the list.
 func All() []Function {
-	return []Function{Lower, Upper, CharLength, ByteLength, Trim, Substring, Abs, Round, RoundHalfEven, Now, JsonValue, JsonQuery, JsonExists, JsonObject, JsonArray, JsonContains, JsonSet, JsonRemove, Has, HasAny, HasAll, Length, Uuidv7, Uuidv4, LastInsertValue, Count, Sum, Avg, Min, Max, Unnest, DeadLetters, ScheduledEvents}
+	return []Function{Lower, Upper, CharLength, ByteLength, Trim, Substring, Abs, Round, RoundHalfEven, Now, DateTrunc, TimeBucket, DatePart, JsonValue, JsonQuery, JsonExists, JsonObject, JsonArray, JsonContains, JsonSet, JsonRemove, Has, HasAny, HasAll, Length, Uuidv7, Uuidv4, LastInsertValue, Count, Sum, Avg, Min, Max, Percentile, Unnest, DeadLetters, ScheduledEvents}
 }
 
 // The functions of the list, in the order of the list.
@@ -211,29 +211,33 @@ var (
 	Round           = Function{8}  // round
 	RoundHalfEven   = Function{9}  // round_half_even
 	Now             = Function{10} // now
-	JsonValue       = Function{11} // json_value
-	JsonQuery       = Function{12} // json_query
-	JsonExists      = Function{13} // json_exists
-	JsonObject      = Function{14} // json_object
-	JsonArray       = Function{15} // json_array
-	JsonContains    = Function{16} // json_contains
-	JsonSet         = Function{17} // json_set
-	JsonRemove      = Function{18} // json_remove
-	Has             = Function{19} // has
-	HasAny          = Function{20} // has_any
-	HasAll          = Function{21} // has_all
-	Length          = Function{22} // length
-	Uuidv7          = Function{23} // uuidv7
-	Uuidv4          = Function{24} // uuidv4
-	LastInsertValue = Function{25} // last_insert_value
-	Count           = Function{26} // count
-	Sum             = Function{27} // sum
-	Avg             = Function{28} // avg
-	Min             = Function{29} // min
-	Max             = Function{30} // max
-	Unnest          = Function{31} // unnest
-	DeadLetters     = Function{32} // dead_letters
-	ScheduledEvents = Function{33} // scheduled_events
+	DateTrunc       = Function{11} // date_trunc
+	TimeBucket      = Function{12} // time_bucket
+	DatePart        = Function{13} // date_part
+	JsonValue       = Function{14} // json_value
+	JsonQuery       = Function{15} // json_query
+	JsonExists      = Function{16} // json_exists
+	JsonObject      = Function{17} // json_object
+	JsonArray       = Function{18} // json_array
+	JsonContains    = Function{19} // json_contains
+	JsonSet         = Function{20} // json_set
+	JsonRemove      = Function{21} // json_remove
+	Has             = Function{22} // has
+	HasAny          = Function{23} // has_any
+	HasAll          = Function{24} // has_all
+	Length          = Function{25} // length
+	Uuidv7          = Function{26} // uuidv7
+	Uuidv4          = Function{27} // uuidv4
+	LastInsertValue = Function{28} // last_insert_value
+	Count           = Function{29} // count
+	Sum             = Function{30} // sum
+	Avg             = Function{31} // avg
+	Min             = Function{32} // min
+	Max             = Function{33} // max
+	Percentile      = Function{34} // percentile
+	Unnest          = Function{35} // unnest
+	DeadLetters     = Function{36} // dead_letters
+	ScheduledEvents = Function{37} // scheduled_events
 )
 
 // Scalar is the code that computes the scalar functions. It has one method for
@@ -267,6 +271,12 @@ type Scalar[K any] interface {
 	RoundHalfEven(s Signature) K
 	// Now returns the kernel of now().
 	Now(s Signature) K
+	// DateTrunc returns the kernel of date_trunc(string_literal, TIMESTAMP, string_literal).
+	DateTrunc(s Signature) K
+	// TimeBucket returns the kernel of time_bucket(INTERVAL, TIMESTAMP, TIMESTAMP).
+	TimeBucket(s Signature) K
+	// DatePart returns the kernel of date_part(string_literal, TIMESTAMP, string_literal).
+	DatePart(s Signature) K
 	// JsonValue returns the kernel of json_value(JSON, STRING).
 	JsonValue(s Signature) K
 	// JsonQuery returns the kernel of json_query(JSON, STRING).
@@ -316,21 +326,24 @@ func ScalarKernels[K any](impl Scalar[K]) Kernels[K] {
 	ks.k[12] = impl.Round(Signature{12})
 	ks.k[13] = impl.RoundHalfEven(Signature{13})
 	ks.k[14] = impl.Now(Signature{14})
-	ks.k[15] = impl.JsonValue(Signature{15})
-	ks.k[16] = impl.JsonQuery(Signature{16})
-	ks.k[17] = impl.JsonExists(Signature{17})
-	ks.k[18] = impl.JsonObject(Signature{18})
-	ks.k[19] = impl.JsonArray(Signature{19})
-	ks.k[20] = impl.JsonContains(Signature{20})
-	ks.k[21] = impl.JsonSet(Signature{21})
-	ks.k[22] = impl.JsonRemove(Signature{22})
-	ks.k[23] = impl.Has(Signature{23})
-	ks.k[24] = impl.HasAny(Signature{24})
-	ks.k[25] = impl.HasAll(Signature{25})
-	ks.k[26] = impl.Length(Signature{26})
-	ks.k[27] = impl.Uuidv7(Signature{27})
-	ks.k[28] = impl.Uuidv4(Signature{28})
-	ks.k[29] = impl.LastInsertValue(Signature{29})
+	ks.k[15] = impl.DateTrunc(Signature{15})
+	ks.k[16] = impl.TimeBucket(Signature{16})
+	ks.k[17] = impl.DatePart(Signature{17})
+	ks.k[18] = impl.JsonValue(Signature{18})
+	ks.k[19] = impl.JsonQuery(Signature{19})
+	ks.k[20] = impl.JsonExists(Signature{20})
+	ks.k[21] = impl.JsonObject(Signature{21})
+	ks.k[22] = impl.JsonArray(Signature{22})
+	ks.k[23] = impl.JsonContains(Signature{23})
+	ks.k[24] = impl.JsonSet(Signature{24})
+	ks.k[25] = impl.JsonRemove(Signature{25})
+	ks.k[26] = impl.Has(Signature{26})
+	ks.k[27] = impl.HasAny(Signature{27})
+	ks.k[28] = impl.HasAll(Signature{28})
+	ks.k[29] = impl.Length(Signature{29})
+	ks.k[30] = impl.Uuidv7(Signature{30})
+	ks.k[31] = impl.Uuidv4(Signature{31})
+	ks.k[32] = impl.LastInsertValue(Signature{32})
 	return ks
 }
 
@@ -361,23 +374,35 @@ type Aggregate[K any] interface {
 	Min(s Signature) K
 	// Max returns the kernel of max(order).
 	Max(s Signature) K
+	// PercentileInt64Float64Literal returns the kernel of percentile(INT64, float64_literal).
+	PercentileInt64Float64Literal(s Signature) K
+	// PercentileUint64Float64Literal returns the kernel of percentile(UINT64, float64_literal).
+	PercentileUint64Float64Literal(s Signature) K
+	// PercentileDecimalFloat64Literal returns the kernel of percentile(DECIMAL, float64_literal).
+	PercentileDecimalFloat64Literal(s Signature) K
+	// PercentileFloat64Float64Literal returns the kernel of percentile(FLOAT64, float64_literal).
+	PercentileFloat64Float64Literal(s Signature) K
 }
 
 // AggregateKernels returns the kernel of each signature of the aggregate functions.
 func AggregateKernels[K any](impl Aggregate[K]) Kernels[K] {
 	ks := Kernels[K]{k: make([]K, len(signatureTable))}
-	ks.k[30] = impl.CountStar(Signature{30})
-	ks.k[31] = impl.CountAny(Signature{31})
-	ks.k[32] = impl.SumInt64(Signature{32})
-	ks.k[33] = impl.SumUint64(Signature{33})
-	ks.k[34] = impl.SumDecimal(Signature{34})
-	ks.k[35] = impl.SumFloat64(Signature{35})
-	ks.k[36] = impl.AvgInt64(Signature{36})
-	ks.k[37] = impl.AvgUint64(Signature{37})
-	ks.k[38] = impl.AvgDecimal(Signature{38})
-	ks.k[39] = impl.AvgFloat64(Signature{39})
-	ks.k[40] = impl.Min(Signature{40})
-	ks.k[41] = impl.Max(Signature{41})
+	ks.k[33] = impl.CountStar(Signature{33})
+	ks.k[34] = impl.CountAny(Signature{34})
+	ks.k[35] = impl.SumInt64(Signature{35})
+	ks.k[36] = impl.SumUint64(Signature{36})
+	ks.k[37] = impl.SumDecimal(Signature{37})
+	ks.k[38] = impl.SumFloat64(Signature{38})
+	ks.k[39] = impl.AvgInt64(Signature{39})
+	ks.k[40] = impl.AvgUint64(Signature{40})
+	ks.k[41] = impl.AvgDecimal(Signature{41})
+	ks.k[42] = impl.AvgFloat64(Signature{42})
+	ks.k[43] = impl.Min(Signature{43})
+	ks.k[44] = impl.Max(Signature{44})
+	ks.k[45] = impl.PercentileInt64Float64Literal(Signature{45})
+	ks.k[46] = impl.PercentileUint64Float64Literal(Signature{46})
+	ks.k[47] = impl.PercentileDecimalFloat64Literal(Signature{47})
+	ks.k[48] = impl.PercentileFloat64Float64Literal(Signature{48})
 	return ks
 }
 
@@ -395,9 +420,9 @@ type Table[K any] interface {
 // TableKernels returns the kernel of each signature of the table functions.
 func TableKernels[K any](impl Table[K]) Kernels[K] {
 	ks := Kernels[K]{k: make([]K, len(signatureTable))}
-	ks.k[42] = impl.Unnest(Signature{42})
-	ks.k[43] = impl.DeadLetters(Signature{43})
-	ks.k[44] = impl.ScheduledEvents(Signature{44})
+	ks.k[49] = impl.Unnest(Signature{49})
+	ks.k[50] = impl.DeadLetters(Signature{50})
+	ks.k[51] = impl.ScheduledEvents(Signature{51})
 	return ks
 }
 
@@ -446,29 +471,33 @@ var functionTable = [...]functionEntry{
 	{name: "round", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{8}}},
 	{name: "round_half_even", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{9}}},
 	{name: "now", kind: KindScalar, dependence: DependenceTransaction, forms: []Form{{10}}},
-	{name: "json_value", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{11}}},
-	{name: "json_query", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{12}}},
-	{name: "json_exists", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{13}}},
-	{name: "json_object", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{14}}},
-	{name: "json_array", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{15}}},
-	{name: "json_contains", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{16}}},
-	{name: "json_set", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{17}}},
-	{name: "json_remove", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{18}}},
-	{name: "has", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{19}}},
-	{name: "has_any", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{20}}},
-	{name: "has_all", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{21}}},
-	{name: "length", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{22}}},
-	{name: "uuidv7", kind: KindScalar, dependence: DependenceCall, forms: []Form{{23}}},
-	{name: "uuidv4", kind: KindScalar, dependence: DependenceCall, forms: []Form{{24}}},
-	{name: "last_insert_value", kind: KindScalar, dependence: DependenceData, forms: []Form{{25}}},
-	{name: "count", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{26}, {27}}},
-	{name: "sum", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{28}}},
-	{name: "avg", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{29}}},
-	{name: "min", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{30}}},
-	{name: "max", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{31}}},
-	{name: "unnest", kind: KindTable, dependence: DependenceArguments, forms: []Form{{32}}},
-	{name: "dead_letters", kind: KindTable, dependence: DependenceData, forms: []Form{{33}}},
-	{name: "scheduled_events", kind: KindTable, dependence: DependenceData, forms: []Form{{34}}},
+	{name: "date_trunc", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{11}}},
+	{name: "time_bucket", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{12}}},
+	{name: "date_part", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{13}}},
+	{name: "json_value", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{14}}},
+	{name: "json_query", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{15}}},
+	{name: "json_exists", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{16}}},
+	{name: "json_object", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{17}}},
+	{name: "json_array", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{18}}},
+	{name: "json_contains", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{19}}},
+	{name: "json_set", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{20}}},
+	{name: "json_remove", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{21}}},
+	{name: "has", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{22}}},
+	{name: "has_any", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{23}}},
+	{name: "has_all", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{24}}},
+	{name: "length", kind: KindScalar, dependence: DependenceArguments, forms: []Form{{25}}},
+	{name: "uuidv7", kind: KindScalar, dependence: DependenceCall, forms: []Form{{26}}},
+	{name: "uuidv4", kind: KindScalar, dependence: DependenceCall, forms: []Form{{27}}},
+	{name: "last_insert_value", kind: KindScalar, dependence: DependenceData, forms: []Form{{28}}},
+	{name: "count", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{29}, {30}}},
+	{name: "sum", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{31}}},
+	{name: "avg", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{32}}},
+	{name: "min", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{33}}},
+	{name: "max", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{34}}},
+	{name: "percentile", kind: KindAggregate, dependence: DependenceArguments, forms: []Form{{35}}},
+	{name: "unnest", kind: KindTable, dependence: DependenceArguments, forms: []Form{{36}}},
+	{name: "dead_letters", kind: KindTable, dependence: DependenceData, forms: []Form{{37}}},
+	{name: "scheduled_events", kind: KindTable, dependence: DependenceData, forms: []Form{{38}}},
 }
 
 // formTable holds the forms. Its first entry is the zero value of Form.
@@ -484,30 +513,34 @@ var formTable = [...]formEntry{
 	{function: Function{8}, params: []Param{{name: "x", optional: false, variadic: false}, {name: "s", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{12}}},
 	{function: Function{9}, params: []Param{{name: "x", optional: false, variadic: false}, {name: "s", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{13}}},
 	{function: Function{10}, star: false, distinct: false, signatures: []Signature{{14}}},
-	{function: Function{11}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{15}}},
-	{function: Function{12}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{16}}},
-	{function: Function{13}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{17}}},
-	{function: Function{14}, params: []Param{{name: "k1", optional: false, variadic: true}, {name: "v1", optional: false, variadic: true}}, star: false, distinct: false, signatures: []Signature{{18}}},
-	{function: Function{15}, params: []Param{{name: "v1", optional: false, variadic: true}}, star: false, distinct: false, signatures: []Signature{{19}}},
-	{function: Function{16}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "candidate", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{20}}},
-	{function: Function{17}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}, {name: "value", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{21}}},
-	{function: Function{18}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{22}}},
-	{function: Function{19}, params: []Param{{name: "arr", optional: false, variadic: false}, {name: "x", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{23}}},
-	{function: Function{20}, params: []Param{{name: "arr", optional: false, variadic: false}, {name: "xs", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{24}}},
-	{function: Function{21}, params: []Param{{name: "arr", optional: false, variadic: false}, {name: "xs", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{25}}},
-	{function: Function{22}, params: []Param{{name: "arr", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{26}}},
-	{function: Function{23}, star: false, distinct: false, signatures: []Signature{{27}}},
-	{function: Function{24}, star: false, distinct: false, signatures: []Signature{{28}}},
-	{function: Function{25}, params: []Param{{name: "<table>.<column>", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{29}}},
-	{function: Function{26}, star: true, distinct: false, signatures: []Signature{{30}}, empty: EmptyResultZero},
-	{function: Function{26}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: true, signatures: []Signature{{31}}, empty: EmptyResultZero},
-	{function: Function{27}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: true, signatures: []Signature{{32}, {33}, {34}, {35}}, empty: EmptyResultNull},
-	{function: Function{28}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: true, signatures: []Signature{{36}, {37}, {38}, {39}}, empty: EmptyResultNull},
-	{function: Function{29}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{40}}, empty: EmptyResultNull},
-	{function: Function{30}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{41}}, empty: EmptyResultNull},
-	{function: Function{31}, params: []Param{{name: "arr", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{42}}},
-	{function: Function{32}, params: []Param{{name: "<consumer>", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{43}}},
-	{function: Function{33}, params: []Param{{name: "<stream>", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{44}}},
+	{function: Function{11}, params: []Param{{name: "unit", optional: false, variadic: false}, {name: "ts", optional: false, variadic: false}, {name: "tz", optional: true, variadic: false}}, star: false, distinct: false, signatures: []Signature{{15}}},
+	{function: Function{12}, params: []Param{{name: "width", optional: false, variadic: false}, {name: "ts", optional: false, variadic: false}, {name: "origin", optional: true, variadic: false}}, star: false, distinct: false, signatures: []Signature{{16}}},
+	{function: Function{13}, params: []Param{{name: "unit", optional: false, variadic: false}, {name: "ts", optional: false, variadic: false}, {name: "tz", optional: true, variadic: false}}, star: false, distinct: false, signatures: []Signature{{17}}},
+	{function: Function{14}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{18}}},
+	{function: Function{15}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{19}}},
+	{function: Function{16}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{20}}},
+	{function: Function{17}, params: []Param{{name: "k1", optional: false, variadic: true}, {name: "v1", optional: false, variadic: true}}, star: false, distinct: false, signatures: []Signature{{21}}},
+	{function: Function{18}, params: []Param{{name: "v1", optional: false, variadic: true}}, star: false, distinct: false, signatures: []Signature{{22}}},
+	{function: Function{19}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "candidate", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{23}}},
+	{function: Function{20}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}, {name: "value", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{24}}},
+	{function: Function{21}, params: []Param{{name: "doc", optional: false, variadic: false}, {name: "path", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{25}}},
+	{function: Function{22}, params: []Param{{name: "arr", optional: false, variadic: false}, {name: "x", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{26}}},
+	{function: Function{23}, params: []Param{{name: "arr", optional: false, variadic: false}, {name: "xs", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{27}}},
+	{function: Function{24}, params: []Param{{name: "arr", optional: false, variadic: false}, {name: "xs", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{28}}},
+	{function: Function{25}, params: []Param{{name: "arr", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{29}}},
+	{function: Function{26}, star: false, distinct: false, signatures: []Signature{{30}}},
+	{function: Function{27}, star: false, distinct: false, signatures: []Signature{{31}}},
+	{function: Function{28}, params: []Param{{name: "<table>.<column>", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{32}}},
+	{function: Function{29}, star: true, distinct: false, signatures: []Signature{{33}}, empty: EmptyResultZero},
+	{function: Function{29}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: true, signatures: []Signature{{34}}, empty: EmptyResultZero},
+	{function: Function{30}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: true, signatures: []Signature{{35}, {36}, {37}, {38}}, empty: EmptyResultNull},
+	{function: Function{31}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: true, signatures: []Signature{{39}, {40}, {41}, {42}}, empty: EmptyResultNull},
+	{function: Function{32}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{43}}, empty: EmptyResultNull},
+	{function: Function{33}, params: []Param{{name: "x", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{44}}, empty: EmptyResultNull},
+	{function: Function{34}, params: []Param{{name: "x", optional: false, variadic: false}, {name: "p", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{45}, {46}, {47}, {48}}, empty: EmptyResultNull},
+	{function: Function{35}, params: []Param{{name: "arr", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{49}}},
+	{function: Function{36}, params: []Param{{name: "<consumer>", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{50}}},
+	{function: Function{37}, params: []Param{{name: "<stream>", optional: false, variadic: false}}, star: false, distinct: false, signatures: []Signature{{51}}},
 }
 
 // signatureTable holds the signatures. Its first entry is the zero value of
@@ -528,36 +561,43 @@ var signatureTable = [...]signatureEntry{
 	{form: Form{8}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Decimal), sqltypes.ArgByRule(sqltypes.ArgRuleIntegerLiteral)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleRound, false), hasResult: true},
 	{form: Form{9}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Decimal), sqltypes.ArgByRule(sqltypes.ArgRuleIntegerLiteral)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleRound, false), hasResult: true},
 	{form: Form{10}, result: sqltypes.ResultOf(sqltypes.Timestamp, false), hasResult: true},
-	{form: Form{11}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.String, true), hasResult: true},
-	{form: Form{12}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.Json, true), hasResult: true},
-	{form: Form{13}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
-	{form: Form{14}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.String), sqltypes.ArgByRule(sqltypes.ArgRuleJsonValue)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
-	{form: Form{15}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleJsonValue)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
-	{form: Form{16}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.Json)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
-	{form: Form{17}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String), sqltypes.ArgByRule(sqltypes.ArgRuleJsonValue)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
-	{form: Form{18}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
-	{form: Form{19}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array), sqltypes.ArgByRule(sqltypes.ArgRuleElement)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
-	{form: Form{20}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array), sqltypes.ArgByRule(sqltypes.ArgRuleSameArray)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
-	{form: Form{21}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array), sqltypes.ArgByRule(sqltypes.ArgRuleSameArray)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
-	{form: Form{22}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
-	{form: Form{23}, result: sqltypes.ResultOf(sqltypes.Uuid, false), hasResult: true},
-	{form: Form{24}, result: sqltypes.ResultOf(sqltypes.Uuid, false), hasResult: true},
-	{form: Form{25}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleColumn)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleColumn, false), hasResult: true},
-	{form: Form{26}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
-	{form: Form{27}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleAny)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
-	{form: Form{28}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Int64)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
-	{form: Form{28}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Uint64)}, result: sqltypes.ResultOf(sqltypes.Uint64, false), hasResult: true},
-	{form: Form{28}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Decimal)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleSum, false), hasResult: true},
-	{form: Form{28}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Float64)}, result: sqltypes.ResultOf(sqltypes.Float64, false), hasResult: true},
-	{form: Form{29}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Int64)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
-	{form: Form{29}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Uint64)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
-	{form: Form{29}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Decimal)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
-	{form: Form{29}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Float64)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
-	{form: Form{30}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleOrder)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleArgument, true), hasResult: true},
-	{form: Form{31}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleOrder)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleArgument, true), hasResult: true},
-	{form: Form{32}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array)}},
-	{form: Form{33}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleConsumer)}},
-	{form: Form{34}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleStream)}},
+	{form: Form{11}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleStringLiteral), sqltypes.ArgOf(sqltypes.Timestamp), sqltypes.ArgByRule(sqltypes.ArgRuleStringLiteral)}, result: sqltypes.ResultOf(sqltypes.Timestamp, false), hasResult: true},
+	{form: Form{12}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Interval), sqltypes.ArgOf(sqltypes.Timestamp), sqltypes.ArgOf(sqltypes.Timestamp)}, result: sqltypes.ResultOf(sqltypes.Timestamp, false), hasResult: true},
+	{form: Form{13}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleStringLiteral), sqltypes.ArgOf(sqltypes.Timestamp), sqltypes.ArgByRule(sqltypes.ArgRuleStringLiteral)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
+	{form: Form{14}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.String, true), hasResult: true},
+	{form: Form{15}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.Json, true), hasResult: true},
+	{form: Form{16}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
+	{form: Form{17}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.String), sqltypes.ArgByRule(sqltypes.ArgRuleJsonValue)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
+	{form: Form{18}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleJsonValue)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
+	{form: Form{19}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.Json)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
+	{form: Form{20}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String), sqltypes.ArgByRule(sqltypes.ArgRuleJsonValue)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
+	{form: Form{21}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Json), sqltypes.ArgOf(sqltypes.String)}, result: sqltypes.ResultOf(sqltypes.Json, false), hasResult: true},
+	{form: Form{22}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array), sqltypes.ArgByRule(sqltypes.ArgRuleElement)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
+	{form: Form{23}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array), sqltypes.ArgByRule(sqltypes.ArgRuleSameArray)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
+	{form: Form{24}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array), sqltypes.ArgByRule(sqltypes.ArgRuleSameArray)}, result: sqltypes.ResultOf(sqltypes.Bool, false), hasResult: true},
+	{form: Form{25}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
+	{form: Form{26}, result: sqltypes.ResultOf(sqltypes.Uuid, false), hasResult: true},
+	{form: Form{27}, result: sqltypes.ResultOf(sqltypes.Uuid, false), hasResult: true},
+	{form: Form{28}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleColumn)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleColumn, false), hasResult: true},
+	{form: Form{29}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
+	{form: Form{30}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleAny)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
+	{form: Form{31}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Int64)}, result: sqltypes.ResultOf(sqltypes.Int64, false), hasResult: true},
+	{form: Form{31}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Uint64)}, result: sqltypes.ResultOf(sqltypes.Uint64, false), hasResult: true},
+	{form: Form{31}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Decimal)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleSum, false), hasResult: true},
+	{form: Form{31}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Float64)}, result: sqltypes.ResultOf(sqltypes.Float64, false), hasResult: true},
+	{form: Form{32}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Int64)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
+	{form: Form{32}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Uint64)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
+	{form: Form{32}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Decimal)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
+	{form: Form{32}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Float64)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleAvg, false), hasResult: true},
+	{form: Form{33}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleOrder)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleArgument, true), hasResult: true},
+	{form: Form{34}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleOrder)}, result: sqltypes.ResultByRule(sqltypes.ResultRuleArgument, true), hasResult: true},
+	{form: Form{35}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Int64), sqltypes.ArgByRule(sqltypes.ArgRuleFloat64Literal)}, result: sqltypes.ResultOf(sqltypes.Float64, false), hasResult: true},
+	{form: Form{35}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Uint64), sqltypes.ArgByRule(sqltypes.ArgRuleFloat64Literal)}, result: sqltypes.ResultOf(sqltypes.Float64, false), hasResult: true},
+	{form: Form{35}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Decimal), sqltypes.ArgByRule(sqltypes.ArgRuleFloat64Literal)}, result: sqltypes.ResultOf(sqltypes.Float64, false), hasResult: true},
+	{form: Form{35}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Float64), sqltypes.ArgByRule(sqltypes.ArgRuleFloat64Literal)}, result: sqltypes.ResultOf(sqltypes.Float64, false), hasResult: true},
+	{form: Form{36}, args: []sqltypes.Arg{sqltypes.ArgOf(sqltypes.Array)}},
+	{form: Form{37}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleConsumer)}},
+	{form: Form{38}, args: []sqltypes.Arg{sqltypes.ArgByRule(sqltypes.ArgRuleStream)}},
 }
 
 // byName holds each function by its name.
@@ -572,6 +612,9 @@ var byName = map[string]Function{
 	"round":             Round,
 	"round_half_even":   RoundHalfEven,
 	"now":               Now,
+	"date_trunc":        DateTrunc,
+	"time_bucket":       TimeBucket,
+	"date_part":         DatePart,
 	"json_value":        JsonValue,
 	"json_query":        JsonQuery,
 	"json_exists":       JsonExists,
@@ -592,6 +635,7 @@ var byName = map[string]Function{
 	"avg":               Avg,
 	"min":               Min,
 	"max":               Max,
+	"percentile":        Percentile,
 	"unnest":            Unnest,
 	"dead_letters":      DeadLetters,
 	"scheduled_events":  ScheduledEvents,
