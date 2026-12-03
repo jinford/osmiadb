@@ -185,6 +185,7 @@ const (
 	memtablePackage     = kvPackage + "/internal/memtable"
 	blockPackage        = kvPackage + "/internal/block"
 	basePackage         = kvPackage + "/internal/base"
+	decimalPackage      = module + "/internal/queryprocessor/types/decimal"
 )
 
 // slowLimit is the limit of the time of a test that is not in slowTests, in
@@ -578,6 +579,45 @@ var steps = [][]step{
 		// The completion run sends the load of every type with the faults,
 		// and checks the replay of each run.
 		{name: "check that the completion run with the load of every type passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
+	},
+	// Expressions and functions. The tests send the expressions through a
+	// server.
+	8: {
+		// For each pair of operators, the expression without parentheses
+		// has the outcome of the grouping that the precedence gives, and
+		// the operands tell the two groupings apart.
+		{name: "check the precedence of every pair of operators", group: groupCheck, check: passed(conformancePackage,
+			"TestEachPairOfOperatorsFollowsThePrecedence",
+			"TestThePrecedenceModelTellsTheGroupingsApart",
+		)},
+		// An expression that fails where the order of the evaluation
+		// reaches it gives no error where the order does not evaluate it:
+		// in CASE, COALESCE, AND, OR, a row that WHERE leaves out, and a
+		// term of WHERE that narrows the range of the read.
+		{name: "check the order of the evaluation with expressions that the order does not evaluate", group: groupCheck, check: passed(conformancePackage,
+			"TestAnExpressionThatIsNotEvaluatedCausesNoError",
+			"TestATermOfWhereFailsOnlyWhereTheOrderOfAndReachesIt",
+		)},
+		// lower and upper map each code point as the Unicode Character
+		// Database in the testdata says. The arithmetic of DECIMAL agrees
+		// with math/big, on a server and in the package of the decimals.
+		{name: "check the expressions against the Unicode Character Database and an independent arbitrary-precision decimal implementation", group: groupCheck, check: func(r *testResults) error {
+			return errors.Join(
+				passed(conformancePackage, "TestLowerAndUpperFollowTheUnicodeData", "TestDecimalArithmeticAgreesWithMathBig")(r),
+				passed(decimalPackage, "TestArithmeticAgreesWithMathBig", "TestArithmeticAtTheEdges", "TestDivmodAgreesWithMathBig", "TestMul128AgreesWithMathBig")(r),
+			)
+		}},
+		// Concurrent transactions generate the values of uuidv7() while the
+		// clock of the operating system goes back, and the values grow in
+		// the order of their generation. The check of the order finds a
+		// server whose values follow the clock back. After a restart with
+		// the clock behind, each new value is greater than each committed
+		// value.
+		{name: "check that uuidv7() grows in the order of generation under concurrency, while the clock goes back, and across a restart", group: groupCheck, check: passed(conformancePackage,
+			"TestUUIDv7GrowsInTheOrderOfGenerationWhileTheClockGoesBack",
+			"TestTheCheckOfTheUUIDv7OrderFindsUUIDsThatGoBack",
+			"TestUUIDv7AfterARestartIsGreaterThanEachCommittedValue",
+		)},
 	},
 }
 
