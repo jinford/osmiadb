@@ -1,4 +1,6 @@
-// Command osmia is the single OsmiaDB binary. It runs the server.
+// Command osmia is the single OsmiaDB binary. With a command as its first
+// argument, such as "osmia sql", it runs that command of the CLI. Otherwise
+// it runs the server.
 package main
 
 import (
@@ -10,6 +12,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"golang.org/x/term"
+
+	"github.com/osmiadb/osmia/internal/cli"
 	"github.com/osmiadb/osmia/internal/environment/clock"
 	"github.com/osmiadb/osmia/internal/gen/defs/events"
 	"github.com/osmiadb/osmia/internal/gen/defs/serverexitcodes"
@@ -25,6 +30,17 @@ import (
 var logOutput = os.Stdout
 
 func main() {
+	if args := os.Args[1:]; cli.IsCommand(args) {
+		os.Exit(cli.Run(context.Background(), args, cli.IO{
+			Stdin:          os.Stdin,
+			Stdout:         os.Stdout,
+			Stderr:         os.Stderr,
+			StdinTerminal:  term.IsTerminal(int(os.Stdin.Fd())),
+			StdoutTerminal: term.IsTerminal(int(os.Stdout.Fd())),
+			LookupEnv:      os.LookupEnv,
+			ReadFile:       os.ReadFile,
+		}).Code())
+	}
 	os.Exit(run().Code())
 }
 

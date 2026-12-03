@@ -1,0 +1,92 @@
+package syntax
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestSplitScriptSplitsAtEachSemicolonOutsideQuotesAndComments(t *testing.T) {
+	tests := []struct {
+		text  string
+		want  []string
+		rest  string
+		label string
+	}{
+		{label: "empty", text: "", want: nil, rest: ""},
+		{label: "one statement", text: "SELECT 1;", want: []string{"SELECT 1"}, rest: ""},
+		{label: "no last semicolon", text: "SELECT 1; SELECT 2", want: []string{"SELECT 1"}, rest: " SELECT 2"},
+		{label: "string literal", text: "SELECT 'a;b'; SELECT 2;", want: []string{"SELECT 'a;b'", " SELECT 2"}, rest: ""},
+		{label: "doubled quote", text: "SELECT 'it''s;'; x", want: []string{"SELECT 'it''s;'"}, rest: " x"},
+		{label: "quoted name", text: `SELECT "a;b" FROM t;`, want: []string{`SELECT "a;b" FROM t`}, rest: ""},
+		{label: "bytes literal", text: "SELECT x'3b';", want: []string{"SELECT x'3b'"}, rest: ""},
+		{label: "line comment", text: "SELECT 1 -- a;b\n;", want: []string{"SELECT 1 -- a;b\n"}, rest: ""},
+		{label: "block comment", text: "SELECT /* a; /* b; */ c; */ 1;", want: []string{"SELECT /* a; /* b; */ c; */ 1"}, rest: ""},
+		{label: "blank statements", text: " ; -- c\n; /* d */ ;SELECT 1;", want: []string{"SELECT 1"}, rest: ""},
+		{label: "open string", text: "SELECT 1; SELECT 'a;", want: []string{"SELECT 1"}, rest: " SELECT 'a;"},
+		{label: "open quoted name", text: `SELECT "a;`, want: nil, rest: `SELECT "a;`},
+		{label: "open comment", text: "SELECT 1; /* a;", want: []string{"SELECT 1"}, rest: " /* a;"},
+	}
+	for _, tt := range tests {
+		got, rest := SplitScript(tt.text)
+		if !slices.Equal(got, tt.want) || rest != tt.rest {
+			t.Errorf("%s: SplitScript(%q) = %q, %q; want %q, %q", tt.label, tt.text, got, rest, tt.want, tt.rest)
+		}
+	}
+}
+
+func TestBlank(t *testing.T) {
+	for text, want := range map[string]bool{
+		"":              true,
+		" \n\t":         true,
+		"-- a\n/* b */": true,
+		"/* open":       false,
+		"x":             false,
+	} {
+		if got := Blank(text); got != want {
+			t.Errorf("Blank(%q) = %t, want %t", text, got, want)
+		}
+	}
+}
+
+func TestParseTxControl(t *testing.T) {
+	tests := []struct {
+		sql  string
+		want TxControl
+	}{
+		{"BEGIN", TxControl{Kind: KindBegin}},
+		{"begin;", TxControl{Kind: KindBegin}},
+		{"BEGIN FOR TENANT 'tenant_42'", TxControl{Kind: KindBegin, Tenant: "tenant_42", HasTenant: true}},
+		{"Begin for tenant 'it''s' ;", TxControl{Kind: KindBegin, Tenant: "it's", HasTenant: true}},
+		{"COMMIT", TxControl{Kind: KindCommit}},
+		{" -- c\nrollback", TxControl{Kind: KindRollback}},
+	}
+	for _, tt := range tests {
+		got, ok, err := ParseTxControl(tt.sql)
+		if !ok || err != nil || got != tt.want {
+			t.Errorf("ParseTxControl(%q) = %+v, %t, %v; want %+v", tt.sql, got, ok, err, tt.want)
+		}
+	}
+	for _, sql := range []string{"SELECT 1", "BEGINNING", "\"BEGIN\"", ""} {
+		if _, ok, err := ParseTxControl(sql); ok || err != nil {
+			t.Errorf("ParseTxControl(%q) = %t, %v; want not a statement of the CLI", sql, ok, err)
+		}
+	}
+	for sql, want := range map[string]int{
+		"BEGIN FOR":                 9,
+		"BEGIN FOR TENANT":          16,
+		"BEGIN FOR TENANT tenant_1": 17,
+		"BEGIN TRANSACTION":         6,
+		"COMMIT WORK":               7,
+		"ROLLBACK; SELECT 1":        10,
+		"BEGIN FOR TENANT 'a":       17,
+	} {
+		_, ok, err := ParseTxControl(sql)
+		if !ok || err == nil {
+			t.Errorf("ParseTxControl(%q) = %t, %v; want an error", sql, ok, err)
+			continue
+		}
+		if at, _ := err.Offset(); at != want {
+			t.Errorf("ParseTxControl(%q) error at %d, want %d: %v", sql, at, want, err)
+		}
+	}
+}
