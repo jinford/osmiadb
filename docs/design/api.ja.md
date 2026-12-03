@@ -11,12 +11,14 @@ OsmiaDB は、**gRPC（Protobuf）を正規プロトコル**とし、**HTTP/JSON
    * **原則の例外（[やり方はひとつだけ](../principles.ja.md#やり方はひとつだけ)）：** SQL では `EMIT ... FROM`、`INSERT ... SELECT`、`RETURNING`、対話型トランザクション、CLI で自然に書け、構造化フィールドでは実行時まで数が決まらない `headers`、バイナリペイロード、大量行のバッチ追記を SQL 文字列の組み立てやエスケープなしに型安全かつ高スループットに扱えるためである。
    * 構造化 `EmitMutation` は、`EMIT` 文の `FROM` 句以外の句に対応する（時刻指定は `visible_at` に加え、サーバー時刻起点の相対時間 `visible_after` も選べる）。
    * 構造化 `AppendBatch` は、Append-Only テーブルへの複数行の一括追記に対応する（通常テーブルを指定した場合はエラー `INVALID_REQUEST`）。省略された列には `DEFAULT`（およびテナント付きトランザクションの `TENANT BY` 列にはトランザクションのテナント ID、生成列は自動計算）を適用し、権限・型・`NOT NULL`・`CHECK` 制約・テナント一致・大きさの上限は SQL の `INSERT` と同じ規則で検証する。
+     * `columns` に重複した列名や生成列を指定した場合、または各 `Row` の値の数が `columns` の数と一致しない場合はエラー（`INVALID_REQUEST`）とする。
+     * `rows` が空の場合も、テーブルの存在・権限・`columns` の妥当性を検証したうえで `count = 0` を返す。
    * 複数を併用した場合は、`statements`（記述順）→ `appends`（記述順）→ `emits`（記述順）→ `settlements`（記述順）の順に処理する。
 3. **Consumer の購読専用ストリーム：**
    Consumer の購読は同一 gRPC サービス上の双方向ストリーム `Consume` で提供する。HTTP/2 の多重化により 1 本の TCP 接続で複数の Consumer を並列に処理でき、クライアントが送るクレジットで配信量を制御する。公式 SDK は処理中の自動リース延長（`EXTEND`）と Graceful Shutdown を標準提供する。
 4. **読み取り専用 RPC、HTTP/JSON の対応範囲、認証：**
    * `Query` RPC は、読み取り専用である。どの文をどの RPC で送れるかは、[文の送り方](sql.ja.md#文の送り方)にある。
-   * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
+   * HTTP/JSON 補助口は単一 RPC（`ExecuteTx`、`Settle`、`Control`、`GetServerInfo`、`GetShardMap`）とサーバーストリーミングの `Query` に対応する。双方向ストリーム（`Transaction`、`Consume`）は gRPC 専用とする。
    * 認証トークンは gRPC メタデータまたは HTTP ヘッダの `Authorization: Bearer <token>` で渡す（[認証の方式](security.ja.md#認証の方式)）。
    * リクエストには、`traceparent` ヘッダ（W3C Trace Context）を付けられる（[エラーとログの突き合わせ](errors-and-logs.ja.md#エラーとログの突き合わせ)）。
 
@@ -32,6 +34,21 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 
+// The headers of the requests and the responses, in the gRPC metadata or in
+// HTTP:
+//   x-osmia-shard-epoch          request   The epoch of the ShardMap that the
+//                                          client uses. When it differs from
+//                                          the latest epoch, and the node no
+//                                          longer holds the shard of the
+//                                          tenant, the request fails with
+//                                          SHARD_MOVED.
+//   x-osmia-catalog-version      response  The catalog_version that a DDL
+//                                          transaction made final.
+//   x-osmia-min-catalog-version  request   The Data Shard runs the request
+//                                          with a catalog of this version or
+//                                          newer, so that an INSERT in
+//                                          another transaction right after a
+//                                          DDL is linearizable.
 service DatabaseService {
   // Read-only query. It reads a snapshot.
   rpc Query(QueryRequest) returns (stream QueryResponse);   // The result comes back in parts.
@@ -53,6 +70,9 @@ service DatabaseService {
 
   // The version of the server, and the level of the features that clients can use.
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
+
+  // The latest ShardMap: its epoch, the virtual buckets of each shard, the pinned tenants, and the addresses of the leader and the replicas of each shard.
+  rpc GetShardMap(GetShardMapRequest) returns (GetShardMapResponse);
 }
 
 message GetServerInfoRequest {}
@@ -60,6 +80,27 @@ message GetServerInfoRequest {}
 message GetServerInfoResponse {
   string version = 1;            // For example, "26.2".
   uint32 feature_level = 2;      // The level of the finalized features. In compatibility mode, it stays at the old level.
+}
+
+message GetShardMapRequest {}
+
+message GetShardMapResponse {
+  uint64 epoch = 1;                          // The epoch of the ShardMap.
+  repeated ShardLocation shards = 2;         // The Data Shards.
+  repeated PinnedTenant pinned_tenants = 3;  // The tenants that have a dedicated shard.
+}
+
+message ShardLocation {
+  uint64 shard_id = 1;
+  uint32 bucket_start = 2;                   // The shard holds the virtual buckets [bucket_start, bucket_end).
+  uint32 bucket_end = 3;                     // Equal to bucket_start when the shard holds no virtual bucket.
+  string leader_address = 4;                 // The address of the leader for clients.
+  repeated string replica_addresses = 5;     // The addresses of the replicas for clients.
+}
+
+message PinnedTenant {
+  string tenant = 1;
+  uint64 shard_id = 2;                       // The dedicated shard of the tenant.
 }
 
 message Value {
@@ -172,6 +213,9 @@ message ExecuteTxRequest {
 
   // Optional. A name that identifies the operation.
   string tag = 7;
+
+  // Structured appends to Append-Only tables. They commit atomically with the SQL updates.
+  repeated AppendBatch appends = 8;
 }
 
 message SqlStep {
@@ -194,6 +238,7 @@ message ExecuteTxResponse {
   repeated StepResult results = 1;   // One for each element of statements, in the same order.
   repeated EmitResult emits = 2;     // One for each element of emits, in the same order. An element that was not emitted has ignored set.
   bool replayed = 3;                 // The server returned the first response because of idempotency_key.
+  repeated AppendResult appends = 4; // One for each element of appends, in the same order.
 }
 
 message StepResult {
@@ -213,6 +258,17 @@ message Column {
 
 message Row {
   repeated Value values = 1;
+}
+
+// Rows to append to an Append-Only table.
+message AppendBatch {
+  string table = 1;            // Append-Only table name, with or without namespace.
+  repeated string columns = 2; // Column names in the order of values in each row.
+  repeated Row rows = 3;       // Rows to append. Each row has the same number of values as columns.
+}
+
+message AppendResult {
+  uint64 count = 1;            // Number of rows appended.
 }
 
 message EmitResult {
@@ -431,6 +487,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `TX_CONFLICT` | `ABORTED` | An interactive transaction had a conflict. Or, a batch transaction that runs for a long time kept having conflicts | Retries automatically |
 | `NOT_LEADER` | `UNAVAILABLE` | A follower got the request. The `metadata` has the address of the leader | Retries automatically |
 | `LEADER_UNAVAILABLE` | `UNAVAILABLE` | The server is starting or stopping, or there is no leader | Retries automatically |
+| `SHARD_MOVED` | `UNAVAILABLE` | The shard of the tenant moved or split, and this node no longer holds it | Gets the latest `ShardMap` with `GetShardMap`, and retries automatically |
 | `ISSUER_KEYS_UNAVAILABLE` | `UNAVAILABLE` | A JWT came from an issuer whose public keys (JWKS) the server has never fetched. A new token does not help | Retries automatically |
 | `COMMIT_RESULT_UNKNOWN` | `UNKNOWN` | It is not known whether the transaction was committed | Retries when the request has an `idempotency_key`. Otherwise, returns the error to the application |
 | `QUERY_KILLED` | `CANCELLED` | `KILL QUERY` stopped the query | Does not retry |
@@ -474,6 +531,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 表の行の詳しい規則は、次の節にある。
 
 * `TX_CONFLICT`：[一括トランザクションのやり直し](transactions.ja.md#一括トランザクションのやり直し)
+* `SHARD_MOVED`：[クライアントからの接続](high-availability.ja.md#クライアントからの接続)、[メンバー変更とリーダー移譲](high-availability.ja.md#メンバー変更とリーダー移譲)
 * `QUERY_KILLED`：[`KILL QUERY`](system-views.ja.md#systemqueries-と-kill-query)
 * `ASSERTION_FAILED`：[`assert`](sql.ja.md#assert)
 * `RECEIPT_INVALID`：[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)
@@ -499,6 +557,8 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | 項目 | 内容 | 付く `reason` |
 | --- | --- | --- |
 | `stepIndex` | The number of the statement that failed. It is the position in the `statements` of `ExecuteTx`, counted from 0 | Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters |
+| `appendIndex` | The number of the structured `AppendBatch` that failed. It is the position in `appends` of `ExecuteTx`, counted from 0 | Errors in a structured `AppendBatch` |
+| `rowIndex` | The number of the row that failed in the batch. It is the position in `rows` of the `AppendBatch`, counted from 0 | Errors in the check or the write of one row, such as `TYPE_MISMATCH`, `NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `TENANT_MISMATCH`, `INVALID_VALUE`, and `SIZE_LIMIT_EXCEEDED` |
 | `emitIndex` | The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0 | Errors in a structured `Emit` |
 | `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
 | `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
@@ -506,7 +566,8 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
 | `column` | The name of the column | `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
-| `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
+| `leaderAddress` | The address of the leader for clients | `NOT_LEADER`, `SHARD_MOVED` |
+| `shardEpoch` | The latest epoch of the `ShardMap` | `SHARD_MOVED` |
 | `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `computed_value`, `definition`, `catalog`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
 | `sqlOffset` | The position of the error in the SQL text of the statement. It is the byte offset in the UTF-8 text, counted from 0 | `SQL_SYNTAX`, `TYPE_MISMATCH` |
@@ -522,53 +583,3 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * サーバーは、実行していないことが確実な場合にだけ `UNAVAILABLE` を返す。
 * 公式 SDK は、利用者が `idempotency_key` を付けていなければ自動で付ける。これにより、結果が分からない場合でも安全にやり直せる。
 * HTTP/JSON の補助口では、Connect の標準の対応表に従って HTTP のステータスに変換する。
-
-## マルチシャード対応の拡張
-
-Tenant-Sharded Multi-Raft（[シャードとテナント配置](high-availability.ja.md#シャードとテナント配置)）の実装 Milestone で、`proto/osmia/v1/database_service.proto` と `defs/reasons.txtpb` に次の項目を追加する。
-
-### 追加 RPC とメタデータヘッダ
-
-| 項目 | 種別 | 内容 |
-| --- | --- | --- |
-| `GetShardMap` | Unary RPC | 最新の `ShardMap`（`epoch`、仮想バケット割当、ピン留めテナント表、各シャードのリーダー・レプリカアドレス一覧）を返す |
-| `x-osmia-shard-epoch` | リクエストヘッダ | クライアントが参照している `ShardMap` の `epoch`。サーバーの最新と食い違い、そのノードが担当シャードでない場合は `SHARD_MOVED` を返す |
-| `x-osmia-catalog-version` | 応答ヘッダ | DDL トランザクションが確定させた `catalog_version` |
-| `x-osmia-min-catalog-version` | リクエストヘッダ | Data Shard に対してこの版以上のカタログで実行することを要求する（DDL 直後の別トランザクションでの `INSERT` 等を線形化可能にする） |
-
-### 追加エラー `reason`
-
-| `reason` | gRPC コード | 返す場面 | 公式 SDK のやり直し | `metadata` |
-| --- | --- | --- | --- | --- |
-| `SHARD_MOVED` | `UNAVAILABLE` | 対象テナントのシャードが移動または分割され、このノードが担当でなくなった | `GetShardMap` を取り直して自動でやり直す | `shardEpoch`, `leaderAddress` |
-
-## Append-Only 一括追記の拡張
-
-Append-Only テーブルの実装 Milestone で、`proto/osmia/v1/database_service.proto` と `defs/reasons.txtpb` に次の項目を追加する。
-
-### 追加メッセージとフィールド
-
-* `ExecuteTxRequest` に `repeated AppendBatch appends = 8;` を追加する。
-* `ExecuteTxResponse` に `repeated AppendResult appends = 4;`（`ExecuteTxRequest.appends` と同じ順で各バッチの挿入行数を返す）を追加する。
-
-```protobuf
-message AppendBatch {
-  string table = 1;            // Append-Only table name, with or without namespace.
-  repeated string columns = 2; // Column names in the order of values in each row.
-  repeated Row rows = 3;       // Rows to append. Each row has the same number of values as columns.
-}
-
-message AppendResult {
-  uint64 count = 1;            // Number of rows appended.
-}
-```
-
-* `columns` に重複した列名や生成列を指定した場合、または各 `Row` の値の数が `columns` の数と一致しない場合はエラー（`INVALID_REQUEST`）とする。
-* `rows` が空の場合も、テーブルの存在・権限・`columns` の妥当性を検証したうえで `count = 0` を返す。
-
-### 追加 `metadata` 項目
-
-| 項目 | 内容 | 付く `reason` |
-| --- | --- | --- |
-| `appendIndex` | 失敗した構造化 `AppendBatch` の位置（`ExecuteTxRequest.appends` の 0 始まりの番号） | 構造化 `AppendBatch` で起きたエラー |
-| `rowIndex` | バッチ内で失敗した行の位置（`AppendBatch.rows` の 0 始まりの番号） | 特定の行の検証または書き込みで起きたエラー（`TYPE_MISMATCH`、`NOT_NULL_VIOLATION`、`CHECK_VIOLATION`、`TENANT_MISMATCH`、`INVALID_VALUE`、`SIZE_LIMIT_EXCEEDED` 等） |

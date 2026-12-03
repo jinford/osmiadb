@@ -58,6 +58,14 @@ const (
 	// the name of a Stream
 	// The name of a Stream, and not an expression.
 	ArgRule_ARG_RULE_STREAM ArgRule = 10
+	// a string literal
+	// A STRING that the statement writes as a literal, so that its value is
+	// known before the statement runs.
+	ArgRule_ARG_RULE_STRING_LITERAL ArgRule = 11
+	// a `FLOAT64` literal
+	// A FLOAT64 that the statement writes as a literal, so that its value is
+	// known before the statement runs.
+	ArgRule_ARG_RULE_FLOAT64_LITERAL ArgRule = 12
 )
 
 // Enum value maps for ArgRule.
@@ -74,6 +82,8 @@ var (
 		8:  "ARG_RULE_COLUMN",
 		9:  "ARG_RULE_CONSUMER",
 		10: "ARG_RULE_STREAM",
+		11: "ARG_RULE_STRING_LITERAL",
+		12: "ARG_RULE_FLOAT64_LITERAL",
 	}
 	ArgRule_value = map[string]int32{
 		"ARG_RULE_UNSPECIFIED":     0,
@@ -87,6 +97,8 @@ var (
 		"ARG_RULE_COLUMN":          8,
 		"ARG_RULE_CONSUMER":        9,
 		"ARG_RULE_STREAM":          10,
+		"ARG_RULE_STRING_LITERAL":  11,
+		"ARG_RULE_FLOAT64_LITERAL": 12,
 	}
 )
 
@@ -668,7 +680,7 @@ const file_osmia_defs_v1_sqltypes_proto_rawDesc = "" +
 	"\x04type\x18\x01 \x01(\tH\x00R\x04type\x12/\n" +
 	"\x04rule\x18\x02 \x01(\x0e2\x19.osmia.defs.v1.ResultRuleH\x00R\x04rule\x12\x1a\n" +
 	"\bnullable\x18\x03 \x01(\bR\bnullableB\x04\n" +
-	"\x02of*\x87\x02\n" +
+	"\x02of*\xc2\x02\n" +
 	"\aArgRule\x12\x18\n" +
 	"\x14ARG_RULE_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fARG_RULE_ANY\x10\x01\x12\x15\n" +
@@ -681,7 +693,9 @@ const file_osmia_defs_v1_sqltypes_proto_rawDesc = "" +
 	"\x0fARG_RULE_COLUMN\x10\b\x12\x15\n" +
 	"\x11ARG_RULE_CONSUMER\x10\t\x12\x13\n" +
 	"\x0fARG_RULE_STREAM\x10\n" +
-	"*\x9f\x02\n" +
+	"\x12\x1b\n" +
+	"\x17ARG_RULE_STRING_LITERAL\x10\v\x12\x1c\n" +
+	"\x18ARG_RULE_FLOAT64_LITERAL\x10\f*\x9f\x02\n" +
 	"\n" +
 	"ResultRule\x12\x1b\n" +
 	"\x17RESULT_RULE_UNSPECIFIED\x10\x00\x12\x18\n" +

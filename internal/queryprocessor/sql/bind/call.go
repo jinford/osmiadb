@@ -99,8 +99,12 @@ var scalarKernels = functions.ScalarKernels[scalarKernel](scalars{})
 
 // LastInsertValue is the kernel of last_insert_value, which this server does
 // not run.
-func (scalars) LastInsertValue(functions.Signature) scalarKernel {
-	return func(c *call) (*Expr, error) { return nil, notBuilt("this server does not run the function " + c.name) }
+func (scalars) LastInsertValue(functions.Signature) scalarKernel { return unbuiltScalar }
+
+// unbuiltScalar is the kernel of a scalar function that this server does not
+// run: the call fails with UNIMPLEMENTED.
+func unbuiltScalar(c *call) (*Expr, error) {
+	return nil, notBuilt("this server does not run the function " + c.name)
 }
 
 // callForm returns the form of the function f with the * and the DISTINCT
@@ -488,7 +492,10 @@ func argTypeOf(a sqltypes.Arg) argType {
 			text:    "a value of a type that JSON holds: no Map with keys other than STRING, and no Struct with fields without names",
 			lenient: true,
 		}
-	case sqltypes.ArgRuleColumn, sqltypes.ArgRuleConsumer, sqltypes.ArgRuleStream:
+	case sqltypes.ArgRuleColumn, sqltypes.ArgRuleConsumer, sqltypes.ArgRuleStream,
+		sqltypes.ArgRuleStringLiteral, sqltypes.ArgRuleFloat64Literal:
+		// Only the functions that this server does not run take these
+		// parameters, so the call fails in its kernel.
 		return argType{readWritten: func(syntax.Expr) (*Expr, error) { return nil, nil }}
 	}
 	panic(fmt.Sprintf("bind: the parameter has the rule %d, which is no rule of the list", rule))

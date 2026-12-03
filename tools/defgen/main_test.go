@@ -1100,12 +1100,12 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a counter without _total",
 			edit: metricEdit(`name: "osmia_tx_commits_total"`, `name: "osmia_tx_commits"`),
-			want: `defs/metrics.txtpb: item 13: the metric "osmia_tx_commits" is a counter, so its name must end with "_total"`,
+			want: `defs/metrics.txtpb: item 20: the metric "osmia_tx_commits" is a counter, so its name must end with "_total"`,
 		},
 		{
 			name: "a gauge with _total",
 			edit: metricEdit(`name: "osmia_queries_active"`, `name: "osmia_queries_total"`),
-			want: `defs/metrics.txtpb: item 18: the metric "osmia_queries_total" is a gauge, so its name must not end with "_total"`,
+			want: `defs/metrics.txtpb: item 25: the metric "osmia_queries_total" is a gauge, so its name must not end with "_total"`,
 		},
 		{
 			name: "a metric with another unit",
@@ -1120,7 +1120,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a counter with the unit after _total",
 			edit: metricEdit(`name: "osmia_tx_commits_total"`, `name: "osmia_tx_commits_total_bytes"`),
-			want: `defs/metrics.txtpb: item 13: the metric "osmia_tx_commits_total_bytes" is a counter, so its name must end with "_total"`,
+			want: `defs/metrics.txtpb: item 20: the metric "osmia_tx_commits_total_bytes" is a counter, so its name must end with "_total"`,
 		},
 		{
 			name: "a metric with a tenant label",
@@ -1135,7 +1135,7 @@ func TestRejectsABrokenSource(t *testing.T) {
 		{
 			name: "a histogram with the label le",
 			edit: metricEdit(`labels: "method"`+"\n  description: \"The time", `labels: "le"`+"\n  description: \"The time"),
-			want: `defs/metrics.txtpb: item 12: the metric "osmia_rpc_request_duration_seconds" is a histogram, so it must not have the label "le"`,
+			want: `defs/metrics.txtpb: item 19: the metric "osmia_rpc_request_duration_seconds" is a histogram, so it must not have the label "le"`,
 		},
 		{
 			name: "a metric with no description",

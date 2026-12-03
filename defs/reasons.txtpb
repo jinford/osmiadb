@@ -20,6 +20,12 @@ errors {
   retry: RETRY_ALWAYS
 }
 errors {
+  name: "SHARD_MOVED"
+  code: UNAVAILABLE
+  situation: "The shard of the tenant moved or split, and this node no longer holds it"
+  retry: RETRY_AFTER_SHARD_MAP
+}
+errors {
   name: "ISSUER_KEYS_UNAVAILABLE"
   code: UNAVAILABLE
   situation: "A JWT came from an issuer whose public keys (JWKS) the server has never fetched. A new token does not help"
@@ -235,6 +241,16 @@ metadata_fields {
   errors_with_field: "Errors of a statement of `ExecuteTx`, also errors in its parsing and its parameters"
 }
 metadata_fields {
+  name: "appendIndex"
+  description: "The number of the structured `AppendBatch` that failed. It is the position in `appends` of `ExecuteTx`, counted from 0"
+  errors_with_field: "Errors in a structured `AppendBatch`"
+}
+metadata_fields {
+  name: "rowIndex"
+  description: "The number of the row that failed in the batch. It is the position in `rows` of the `AppendBatch`, counted from 0"
+  errors_with_field: "Errors in the check or the write of one row, such as `TYPE_MISMATCH`, `NOT_NULL_VIOLATION`, `CHECK_VIOLATION`, `TENANT_MISMATCH`, `INVALID_VALUE`, and `SIZE_LIMIT_EXCEEDED`"
+}
+metadata_fields {
   name: "emitIndex"
   description: "The number of the structured `Emit` that failed. It is the position in `emits`, counted from 0"
   errors_with_field: "Errors in a structured `Emit`"
@@ -295,6 +311,12 @@ metadata_fields {
   name: "leaderAddress"
   description: "The address of the leader for clients"
   reasons: "NOT_LEADER"
+  reasons: "SHARD_MOVED"
+}
+metadata_fields {
+  name: "shardEpoch"
+  description: "The latest epoch of the `ShardMap`"
+  reasons: "SHARD_MOVED"
 }
 metadata_fields {
   name: "limit"

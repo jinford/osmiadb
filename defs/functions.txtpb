@@ -166,6 +166,60 @@ functions {
   }
 }
 functions {
+  name: "date_trunc"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_TIME
+  dependence: DEPENDENCE_ARGUMENTS
+  forms {
+    params { name: "unit" }
+    params { name: "ts" }
+    params { name: "tz" optional: true }
+    signatures {
+      args { rule: ARG_RULE_STRING_LITERAL }
+      args { type: "TIMESTAMP" }
+      args { rule: ARG_RULE_STRING_LITERAL }
+      result { type: "TIMESTAMP" }
+    }
+    description: "Truncates `ts` to the start of the calendar unit `unit`: `'year'`, `'quarter'`, `'month'`, `'week'`, `'day'`, `'hour'`, `'minute'`, or `'second'`. A `'week'` starts on Monday (ISO 8601). Without `tz`, uses the time zone of `ts` (UTC for a type with no time zone). With `tz`, uses the time zone `tz` of the IANA Time Zone Database"
+  }
+}
+functions {
+  name: "time_bucket"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_TIME
+  dependence: DEPENDENCE_ARGUMENTS
+  forms {
+    params { name: "width" }
+    params { name: "ts" }
+    params { name: "origin" optional: true }
+    signatures {
+      args { type: "INTERVAL" }
+      args { type: "TIMESTAMP" }
+      args { type: "TIMESTAMP" }
+      result { type: "TIMESTAMP" }
+    }
+    description: "Rounds `ts` down to the start of its bucket of the fixed width `width` (a positive `INTERVAL`), counted from `origin` (`TIMESTAMP '1970-01-01T00:00:00Z'` when `origin` is left out)"
+  }
+}
+functions {
+  name: "date_part"
+  kind: FUNCTION_KIND_SCALAR
+  group: FUNCTION_GROUP_TIME
+  dependence: DEPENDENCE_ARGUMENTS
+  forms {
+    params { name: "unit" }
+    params { name: "ts" }
+    params { name: "tz" optional: true }
+    signatures {
+      args { rule: ARG_RULE_STRING_LITERAL }
+      args { type: "TIMESTAMP" }
+      args { rule: ARG_RULE_STRING_LITERAL }
+      result { type: "INT64" }
+    }
+    description: "Takes the calendar field `unit` of `ts`: `'year'`, `'quarter'`, `'month'`, `'day'`, `'hour'`, `'minute'`, `'second'`, or `'dow'` (the day of the week of ISO: `1` for Monday to `7` for Sunday). Uses the time zone as `date_trunc` does"
+  }
+}
+functions {
   name: "json_value"
   kind: FUNCTION_KIND_SCALAR
   group: FUNCTION_GROUP_JSON
@@ -495,6 +549,37 @@ functions {
       result { rule: RESULT_RULE_ARGUMENT nullable: true }
     }
     description: "Ignores `NULL`"
+    empty: EMPTY_RESULT_NULL
+  }
+}
+functions {
+  name: "percentile"
+  kind: FUNCTION_KIND_AGGREGATE
+  dependence: DEPENDENCE_ARGUMENTS
+  forms {
+    params { name: "x" }
+    params { name: "p" }
+    signatures {
+      args { type: "INT64" }
+      args { rule: ARG_RULE_FLOAT64_LITERAL }
+      result { type: "FLOAT64" }
+    }
+    signatures {
+      args { type: "UINT64" }
+      args { rule: ARG_RULE_FLOAT64_LITERAL }
+      result { type: "FLOAT64" }
+    }
+    signatures {
+      args { type: "DECIMAL" }
+      args { rule: ARG_RULE_FLOAT64_LITERAL }
+      result { type: "FLOAT64" }
+    }
+    signatures {
+      args { type: "FLOAT64" }
+      args { rule: ARG_RULE_FLOAT64_LITERAL }
+      result { type: "FLOAT64" }
+    }
+    description: "Ignores `NULL`. Returns the quantile `p` (`0.0 <= p <= 1.0`) by an exact, deterministic linear interpolation, with the definition of `percentile_cont` of the SQL standard"
     empty: EMPTY_RESULT_NULL
   }
 }

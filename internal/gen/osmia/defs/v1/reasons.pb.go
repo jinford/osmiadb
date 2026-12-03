@@ -36,6 +36,8 @@ const (
 	Retry_RETRY_WITH_NEW_TOKEN Retry = 3
 	// Does not retry
 	Retry_RETRY_NEVER Retry = 4
+	// Gets the latest `ShardMap` with `GetShardMap`, and retries automatically
+	Retry_RETRY_AFTER_SHARD_MAP Retry = 5
 )
 
 // Enum value maps for Retry.
@@ -46,6 +48,7 @@ var (
 		2: "RETRY_IF_IDEMPOTENCY_KEY",
 		3: "RETRY_WITH_NEW_TOKEN",
 		4: "RETRY_NEVER",
+		5: "RETRY_AFTER_SHARD_MAP",
 	}
 	Retry_value = map[string]int32{
 		"RETRY_UNSPECIFIED":        0,
@@ -53,6 +56,7 @@ var (
 		"RETRY_IF_IDEMPOTENCY_KEY": 2,
 		"RETRY_WITH_NEW_TOKEN":     3,
 		"RETRY_NEVER":              4,
+		"RETRY_AFTER_SHARD_MAP":    5,
 	}
 )
 
@@ -329,13 +333,14 @@ const file_osmia_defs_v1_reasons_proto_rawDesc = "" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x18\n" +
 	"\areasons\x18\x03 \x03(\tR\areasons\x12*\n" +
 	"\x11errors_with_field\x18\x04 \x01(\tR\x0ferrorsWithField\x12\x16\n" +
-	"\x06values\x18\x05 \x03(\tR\x06values*y\n" +
+	"\x06values\x18\x05 \x03(\tR\x06values*\x94\x01\n" +
 	"\x05Retry\x12\x15\n" +
 	"\x11RETRY_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fRETRY_ALWAYS\x10\x01\x12\x1c\n" +
 	"\x18RETRY_IF_IDEMPOTENCY_KEY\x10\x02\x12\x18\n" +
 	"\x14RETRY_WITH_NEW_TOKEN\x10\x03\x12\x0f\n" +
-	"\vRETRY_NEVER\x10\x04B\xb3\x01\n" +
+	"\vRETRY_NEVER\x10\x04\x12\x19\n" +
+	"\x15RETRY_AFTER_SHARD_MAP\x10\x05B\xb3\x01\n" +
 	"\x11com.osmia.defs.v1B\fReasonsProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (

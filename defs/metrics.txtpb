@@ -67,6 +67,52 @@ metrics {
   nodes: METRIC_NODES_LEADER
 }
 metrics {
+  name: "osmia_shards"
+  type: METRIC_TYPE_GAUGE
+  labels: "role"
+  description: "The number of the shards that this node holds. `role` is `leader`, `follower`, or `learner`"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_shard_epoch"
+  type: METRIC_TYPE_GAUGE
+  labels: "shard_id"
+  description: "The current `epoch` of the `ShardMap` of the shard"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_shard_split_in_progress"
+  type: METRIC_TYPE_GAUGE
+  description: "The number of the splits of shards in progress"
+  nodes: METRIC_NODES_META_LEADER
+}
+metrics {
+  name: "osmia_catalog_version"
+  type: METRIC_TYPE_GAUGE
+  labels: "role"
+  description: "The version of the catalog. `role` is `meta` or `local`"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_catalog_sync_lag_versions"
+  type: METRIC_TYPE_GAUGE
+  labels: "shard_id"
+  description: "The lag of the sync of the local catalog from the Meta Raft, in versions"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_commitlog_fsync_duration_seconds"
+  type: METRIC_TYPE_HISTOGRAM
+  description: "The time that one `fsync` of the CommitLog that the node shares took"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_commitlog_group_size"
+  type: METRIC_TYPE_HISTOGRAM
+  description: "The number of the entries of shards that one `fsync` groups"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
   name: "osmia_rpc_requests_total"
   type: METRIC_TYPE_COUNTER
   labels: "method"
@@ -516,6 +562,63 @@ metrics {
   type: METRIC_TYPE_GAUGE
   labels: "kind"
   description: "The number of the files of the state of the storage engine. `kind` is `data` or `value`"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_write_buffer_bytes"
+  type: METRIC_TYPE_GAUGE
+  description: "The memory of the MemParts of the Columnar Store"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_write_stall_seconds_total"
+  type: METRIC_TYPE_COUNTER
+  description: "The time for which writes stopped while they waited for a flush or a merge of the Columnar Store"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_parts"
+  type: METRIC_TYPE_GAUGE
+  description: "The number of the live `.cpart` files"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_max_parts_per_partition"
+  type: METRIC_TYPE_GAUGE
+  description: "The most `.cpart` files that one partition has and that are not merged"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_size_bytes"
+  type: METRIC_TYPE_GAUGE
+  labels: "schema_name"
+  labels: "table_name"
+  description: "The size of the `.cpart` files of the Append-Only table"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_step_bytes_total"
+  type: METRIC_TYPE_COUNTER
+  labels: "kind"
+  description: "The bytes that the steps of the Columnar Store wrote. `kind` is `flush`, `merge`, or `rewrite`"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_deleted_data_parts"
+  type: METRIC_TYPE_GAUGE
+  description: "The number of the `.cpart` files that hold deleted data and wait for their rewrite"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_deleted_data_oldest_age_seconds"
+  type: METRIC_TYPE_GAUGE
+  description: "The age of the oldest `.cpart` file that holds deleted data"
+  nodes: METRIC_NODES_ALL
+}
+metrics {
+  name: "osmia_columnar_expired_parts_total"
+  type: METRIC_TYPE_COUNTER
+  description: "The number of the `.cpart` files that `TTL` deleted after they expired"
   nodes: METRIC_NODES_ALL
 }
 retired: "osmia_deleted_ranges_waiting"

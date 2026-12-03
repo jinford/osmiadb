@@ -49,7 +49,7 @@ osmia \
 ## クライアントからの接続
 
 * すべてのトランザクションおよび `Query` のリクエストは、先頭に `tenant` フィールドを持つ（[API](api.ja.md#grpc-サービス定義)）。
-* **公式 SDK（1 ホップ直接ルーティング）：** 接続時に `GetShardMap` で最新の `ShardMap`（`epoch` 付き）を取得してローカルキャッシュし、DDL は Meta リーダーへ、テナント付き操作は担当 Data Shard のリーダーへ直接送信する。シャードの移動やリーダー交代が起きた場合は、`SHARD_MOVED` または `NOT_LEADER`（最新の `leaderAddress` / `shard_epoch` を `metadata` に含む）を受け取り、自動で `ShardMap` を更新してやり直す（[マルチシャード対応の拡張](api.ja.md#マルチシャード対応の拡張)）。
+* **公式 SDK（1 ホップ直接ルーティング）：** 接続時に `GetShardMap` で最新の `ShardMap`（`epoch` 付き）を取得してローカルキャッシュし、DDL は Meta リーダーへ、テナント付き操作は担当 Data Shard のリーダーへ直接送信する。シャードの移動やリーダー交代が起きた場合は、`SHARD_MOVED` または `NOT_LEADER`（最新の `leaderAddress` / `shardEpoch` を `metadata` に含む）を受け取り、自動で `ShardMap` を更新してやり直す（[エラー](api.ja.md#エラー)）。
 * **HTTP/JSON クライアントおよびロードバランサ経由の接続：** どのノードに届いても、受け取ったノードの API / Router 層が `ShardMap` を引いて担当シャードのリーダーへ内部転送して応答する（単一ノードへの固定接続や L4 ロードバランサのままでも利用できる）。
 * `/leaderz` は、そのノードが Meta Raft のリーダーであるときに `200` を返す。通常のリクエスト振り分けには `/readyz` を使う（[エンドポイントと認証](operations.ja.md#エンドポイントと認証)）。
 

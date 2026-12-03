@@ -130,6 +130,14 @@ const (
 	// the name of a Stream
 	// The name of a Stream, and not an expression.
 	ArgRuleStream ArgRule = 10
+	// a string literal
+	// A STRING that the statement writes as a literal, so that its value is
+	// known before the statement runs.
+	ArgRuleStringLiteral ArgRule = 11
+	// a `FLOAT64` literal
+	// A FLOAT64 that the statement writes as a literal, so that its value is
+	// known before the statement runs.
+	ArgRuleFloat64Literal ArgRule = 12
 )
 
 // String returns the name of the value in lower case, or "" for a number
@@ -156,6 +164,10 @@ func (v ArgRule) String() string {
 		return "consumer"
 	case ArgRuleStream:
 		return "stream"
+	case ArgRuleStringLiteral:
+		return "string_literal"
+	case ArgRuleFloat64Literal:
+		return "float64_literal"
 	}
 	return ""
 }

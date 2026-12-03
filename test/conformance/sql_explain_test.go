@@ -32,13 +32,14 @@ func readOf(table string, cols ...string) *osmiav1.Row {
 }
 
 // readAs returns the row of readOf for a table that the statement names
-// with the alias path.
+// with the alias path. A table that is not Append-Only uses no index to skip
+// row groups.
 func readAs(path, table string, cols ...string) *osmiav1.Row {
 	names := make([]*osmiav1.Value, len(cols))
 	for i, c := range cols {
 		names[i] = stringValue(c)
 	}
-	return values(stringValue("TABLE"), stringValue("public"), stringValue(table), stringValue("PRIMARY KEY"), nullValue(), arrayValue(names...), stringValue(path))
+	return values(stringValue("TABLE"), stringValue("public"), stringValue(table), stringValue("PRIMARY KEY"), nullValue(), arrayValue(names...), arrayValue(), stringValue(path))
 }
 
 // EXPLAIN returns a row for each read of a table by its statement, in the

@@ -42,6 +42,8 @@ enum Retry {
   RETRY_WITH_NEW_TOKEN = 3;
   // Does not retry
   RETRY_NEVER = 4;
+  // Gets the latest `ShardMap` with `GetShardMap`, and retries automatically
+  RETRY_AFTER_SHARD_MAP = 5;
 }
 
 // MetadataField is one field of the metadata of google.rpc.ErrorInfo.

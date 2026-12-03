@@ -83,6 +83,8 @@ const (
 	MetricNodes_METRIC_NODES_ALL MetricNodes = 1
 	// Only the leader returns the metric.
 	MetricNodes_METRIC_NODES_LEADER MetricNodes = 2
+	// Only the leader of the Meta Raft returns the metric.
+	MetricNodes_METRIC_NODES_META_LEADER MetricNodes = 3
 )
 
 // Enum value maps for MetricNodes.
@@ -91,11 +93,13 @@ var (
 		0: "METRIC_NODES_UNSPECIFIED",
 		1: "METRIC_NODES_ALL",
 		2: "METRIC_NODES_LEADER",
+		3: "METRIC_NODES_META_LEADER",
 	}
 	MetricNodes_value = map[string]int32{
 		"METRIC_NODES_UNSPECIFIED": 0,
 		"METRIC_NODES_ALL":         1,
 		"METRIC_NODES_LEADER":      2,
+		"METRIC_NODES_META_LEADER": 3,
 	}
 )
 
@@ -285,11 +289,12 @@ const file_osmia_defs_v1_metrics_proto_rawDesc = "" +
 	"\x17METRIC_TYPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11METRIC_TYPE_GAUGE\x10\x01\x12\x17\n" +
 	"\x13METRIC_TYPE_COUNTER\x10\x02\x12\x19\n" +
-	"\x15METRIC_TYPE_HISTOGRAM\x10\x03*Z\n" +
+	"\x15METRIC_TYPE_HISTOGRAM\x10\x03*x\n" +
 	"\vMetricNodes\x12\x1c\n" +
 	"\x18METRIC_NODES_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10METRIC_NODES_ALL\x10\x01\x12\x17\n" +
-	"\x13METRIC_NODES_LEADER\x10\x02B\xb3\x01\n" +
+	"\x13METRIC_NODES_LEADER\x10\x02\x12\x1c\n" +
+	"\x18METRIC_NODES_META_LEADER\x10\x03B\xb3\x01\n" +
 	"\x11com.osmia.defs.v1B\fMetricsProtoP\x01Z:github.com/osmiadb/osmia/internal/gen/osmia/defs/v1;defsv1\xa2\x02\x03ODX\xaa\x02\rOsmia.Defs.V1\xca\x02\rOsmia\\Defs\\V1\xe2\x02\x19Osmia\\Defs\\V1\\GPBMetadata\xea\x02\x0fOsmia::Defs::V1b\x06proto3"
 
 var (

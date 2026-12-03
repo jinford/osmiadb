@@ -163,6 +163,11 @@ statements {
   result {}
 }
 statements {
+  name: "CREATE APPEND ONLY TABLE"
+  class: "ddl"
+  result {}
+}
+statements {
   name: "ALTER TABLE"
   class: "ddl"
   result {}

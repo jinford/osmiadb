@@ -740,7 +740,8 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 * ノード共有 CommitLog（複数シャードの WAL 追記を 1 回のグループコミット `fsync` に束ねる層）。
 * シャード単位のトランザクション境界：テナント付き Tx / `Query` からの共有テーブル参照・書き込みの禁止、`CROSS TENANT` 書き込みの禁止（[テナントなしのデータ](design/tenants.ja.md#テナントなしのデータ)、[読み書きできる範囲](design/tenants.ja.md#読み書きできる範囲)、[読み取りの一貫性](design/transactions.ja.md#読み取りの一貫性)）。
 * DDL とデータ DML のトランザクション分離、`catalog_version` と `min_catalog_version` の伝播（[DDL とトランザクション](design/schema-changes.ja.md#ddl-とトランザクション)）。
-* `GetShardMap` RPC、`SHARD_MOVED`、`x-osmia-*` ヘッダ、`system.shards`、シャードと CommitLog の監視指標を定義ファイル（`proto/`、`defs/`）へ追加する（[マルチシャード対応の拡張](design/api.ja.md#マルチシャード対応の拡張)、[マルチシャード・列指向向けの追加ビュー](design/system-views.ja.md#マルチシャード列指向向けの追加ビュー)、[マルチシャード・列指向ストレージ向けの追加指標](design/operations.ja.md#マルチシャード列指向ストレージ向けの追加指標)）。
+* `system.shards` を定義ファイル（`defs/`）へ追加する（[マルチシャード・列指向向けの追加ビュー](design/system-views.ja.md#マルチシャード列指向向けの追加ビュー)）。
+* `GetShardMap` RPC、`SHARD_MOVED`、`x-osmia-*` ヘッダ、シャードと CommitLog の監視指標（[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[エラー](design/api.ja.md#エラー)、[監視指標](design/operations.ja.md#監視指標)）。
 * `CROSS TENANT` の読み取り専用 `Query` におけるシャード横断 scatter-gather 実行。
 
 **後に回すもの**
@@ -764,10 +765,11 @@ SQL の全体と、テーブルの機能を作る。この段階は、規則の�
 
 * `CREATE APPEND ONLY TABLE`、`TIME INDEX`、`TTL`、単一列等価検索用の `CREATE INDEX`、および操作の規則（[Append-Only テーブル](design/tables.ja.md#append-only-テーブル)、[Table と Stream](design/objects.ja.md#table-と-stream)）。
 * Columnar Store（`.cpart`、UTC 日パーティション、Row Group、ZoneMap、索引付き列の等価スキップフィルタ、決定論的列圧縮、Active MemPart、フラッシュ・併合・書き直し・TTL 期限切れ削除ステップ、KV Store マニフェスト単一根への統合、OLTP キャッシュ隔離）（[列指向ストレージ](design/columnar-storage.ja.md)）。
-* 構造化 `AppendBatch`（`ExecuteTxRequest.appends`、`AppendResult`、`appendIndex` / `rowIndex` メタデータ）（[Append-Only 一括追記の拡張](design/api.ja.md#append-only-一括追記の拡張)）。
-* 列バッチによるフィルタ・`GROUP BY` 集計実行器、`TIME INDEX` 逆順走査の早期打ち切り（`ORDER BY <time_index> DESC LIMIT N`）、および時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`）（[時系列集計向けの時刻関数](design/expressions.ja.md#時系列集計向けの時刻関数)、[時系列・分布集計向けの追加集計関数](design/expressions.ja.md#時系列分布集計向けの追加集計関数)）。
+* 構造化 `AppendBatch`（`ExecuteTxRequest.appends`、`AppendResult`、`appendIndex` / `rowIndex` メタデータ）（[設計方針](design/api.ja.md#設計方針)、[gRPC サービス定義](design/api.ja.md#grpc-サービス定義)、[エラー](design/api.ja.md#エラー)）。
+* 列バッチによるフィルタ・`GROUP BY` 集計実行器、`TIME INDEX` 逆順走査の早期打ち切り（`ORDER BY <time_index> DESC LIMIT N`）、および時系列集計関数（`date_trunc`、`time_bucket`、`date_part`、`percentile`）（[時刻](design/expressions.ja.md#時刻)、[集計関数](design/expressions.ja.md#集計関数)）。
 * Append-Only テーブルの `EXPLAIN`（`filter_indexes` 含む）、OCC 競合規則（`INSERT` / `AppendBatch` 非競合・トランザクション内 `SELECT` 時間範囲競合）、1 行 1 MiB ほかの上限（[`EXPLAIN`](design/sql.ja.md#explain)、[競合の条件](design/transactions.ja.md#競合の条件)、[大きさと時間の上限](design/limits.ja.md#大きさと時間の上限)）。
-* 追加 RPC フィールド・メタデータ・関数・文・`system.columnar_parts`・`system.tables` 追加列・`osmia_columnar_*` 監視指標を定義ファイル（`proto/`、`defs/`）へ移す。
+* `system.columnar_parts`・`system.tables` 追加列を定義ファイル（`defs/`）へ移す。
+* Columnar Store の監視指標（`osmia_columnar_*`）と、KV Store のキーの種類 `columnar_part`・`columnar_tombstone`（[監視指標](design/operations.ja.md#監視指標)、[キーの種類](design/architecture.ja.md#キーの種類)）。
 
 **後に回すもの**
 

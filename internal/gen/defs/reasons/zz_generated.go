@@ -47,58 +47,62 @@ var (
 	TxConflict            = Error{1}  // TX_CONFLICT
 	NotLeader             = Error{2}  // NOT_LEADER
 	LeaderUnavailable     = Error{3}  // LEADER_UNAVAILABLE
-	IssuerKeysUnavailable = Error{4}  // ISSUER_KEYS_UNAVAILABLE
-	CommitResultUnknown   = Error{5}  // COMMIT_RESULT_UNKNOWN
-	QueryKilled           = Error{6}  // QUERY_KILLED
-	AssertionFailed       = Error{7}  // ASSERTION_FAILED
-	ReceiptInvalid        = Error{8}  // RECEIPT_INVALID
-	IdempotencyKeyReused  = Error{9}  // IDEMPOTENCY_KEY_REUSED
-	CheckViolation        = Error{10} // CHECK_VIOLATION
-	NotNullViolation      = Error{11} // NOT_NULL_VIOLATION
-	ReferenceViolation    = Error{12} // REFERENCE_VIOLATION
-	DependentsExist       = Error{13} // DEPENDENTS_EXIST
-	JobInProgress         = Error{14} // JOB_IN_PROGRESS
-	InvalidState          = Error{15} // INVALID_STATE
-	UniqueViolation       = Error{16} // UNIQUE_VIOLATION
-	NamedEventExists      = Error{17} // NAMED_EVENT_EXISTS
-	ObjectAlreadyExists   = Error{18} // OBJECT_ALREADY_EXISTS
-	ObjectNotFound        = Error{19} // OBJECT_NOT_FOUND
-	SqlSyntax             = Error{20} // SQL_SYNTAX
-	TypeMismatch          = Error{21} // TYPE_MISMATCH
-	TenantMismatch        = Error{22} // TENANT_MISMATCH
-	InvalidRequest        = Error{23} // INVALID_REQUEST
-	InvalidValue          = Error{24} // INVALID_VALUE
-	ValueOutOfRange       = Error{25} // VALUE_OUT_OF_RANGE
-	DivisionByZero        = Error{26} // DIVISION_BY_ZERO
-	StreamFull            = Error{27} // STREAM_FULL
-	TenantQuotaExceeded   = Error{28} // TENANT_QUOTA_EXCEEDED
-	DiskFull              = Error{29} // DISK_FULL
-	TxTooLarge            = Error{30} // TX_TOO_LARGE
-	SnapshotExpired       = Error{31} // SNAPSHOT_EXPIRED
-	SizeLimitExceeded     = Error{32} // SIZE_LIMIT_EXCEEDED
-	ServerBusy            = Error{33} // SERVER_BUSY
-	DeadlineExceeded      = Error{34} // no reason, DEADLINE_EXCEEDED
-	Cancelled             = Error{35} // no reason, CANCELLED
-	PermissionDenied      = Error{36} // no reason, PERMISSION_DENIED
-	Unauthenticated       = Error{37} // no reason, UNAUTHENTICATED
-	Unimplemented         = Error{38} // no reason, UNIMPLEMENTED
-	Internal              = Error{39} // no reason, INTERNAL
+	ShardMoved            = Error{4}  // SHARD_MOVED
+	IssuerKeysUnavailable = Error{5}  // ISSUER_KEYS_UNAVAILABLE
+	CommitResultUnknown   = Error{6}  // COMMIT_RESULT_UNKNOWN
+	QueryKilled           = Error{7}  // QUERY_KILLED
+	AssertionFailed       = Error{8}  // ASSERTION_FAILED
+	ReceiptInvalid        = Error{9}  // RECEIPT_INVALID
+	IdempotencyKeyReused  = Error{10} // IDEMPOTENCY_KEY_REUSED
+	CheckViolation        = Error{11} // CHECK_VIOLATION
+	NotNullViolation      = Error{12} // NOT_NULL_VIOLATION
+	ReferenceViolation    = Error{13} // REFERENCE_VIOLATION
+	DependentsExist       = Error{14} // DEPENDENTS_EXIST
+	JobInProgress         = Error{15} // JOB_IN_PROGRESS
+	InvalidState          = Error{16} // INVALID_STATE
+	UniqueViolation       = Error{17} // UNIQUE_VIOLATION
+	NamedEventExists      = Error{18} // NAMED_EVENT_EXISTS
+	ObjectAlreadyExists   = Error{19} // OBJECT_ALREADY_EXISTS
+	ObjectNotFound        = Error{20} // OBJECT_NOT_FOUND
+	SqlSyntax             = Error{21} // SQL_SYNTAX
+	TypeMismatch          = Error{22} // TYPE_MISMATCH
+	TenantMismatch        = Error{23} // TENANT_MISMATCH
+	InvalidRequest        = Error{24} // INVALID_REQUEST
+	InvalidValue          = Error{25} // INVALID_VALUE
+	ValueOutOfRange       = Error{26} // VALUE_OUT_OF_RANGE
+	DivisionByZero        = Error{27} // DIVISION_BY_ZERO
+	StreamFull            = Error{28} // STREAM_FULL
+	TenantQuotaExceeded   = Error{29} // TENANT_QUOTA_EXCEEDED
+	DiskFull              = Error{30} // DISK_FULL
+	TxTooLarge            = Error{31} // TX_TOO_LARGE
+	SnapshotExpired       = Error{32} // SNAPSHOT_EXPIRED
+	SizeLimitExceeded     = Error{33} // SIZE_LIMIT_EXCEEDED
+	ServerBusy            = Error{34} // SERVER_BUSY
+	DeadlineExceeded      = Error{35} // no reason, DEADLINE_EXCEEDED
+	Cancelled             = Error{36} // no reason, CANCELLED
+	PermissionDenied      = Error{37} // no reason, PERMISSION_DENIED
+	Unauthenticated       = Error{38} // no reason, UNAUTHENTICATED
+	Unimplemented         = Error{39} // no reason, UNIMPLEMENTED
+	Internal              = Error{40} // no reason, INTERNAL
 )
 
 // The fields of the metadata, in the order of the list.
 var (
 	MetadataStepIndex       = MetadataField{1}  // stepIndex
-	MetadataEmitIndex       = MetadataField{2}  // emitIndex
-	MetadataSettlementIndex = MetadataField{3}  // settlementIndex
-	MetadataObjectType      = MetadataField{4}  // objectType
-	MetadataObjectName      = MetadataField{5}  // objectName
-	MetadataTable           = MetadataField{6}  // table
-	MetadataConstraint      = MetadataField{7}  // constraint
-	MetadataColumn          = MetadataField{8}  // column
-	MetadataLeaderAddress   = MetadataField{9}  // leaderAddress
-	MetadataLimit           = MetadataField{10} // limit
-	MetadataJobId           = MetadataField{11} // jobId
-	MetadataSqlOffset       = MetadataField{12} // sqlOffset
+	MetadataAppendIndex     = MetadataField{2}  // appendIndex
+	MetadataRowIndex        = MetadataField{3}  // rowIndex
+	MetadataEmitIndex       = MetadataField{4}  // emitIndex
+	MetadataSettlementIndex = MetadataField{5}  // settlementIndex
+	MetadataObjectType      = MetadataField{6}  // objectType
+	MetadataObjectName      = MetadataField{7}  // objectName
+	MetadataTable           = MetadataField{8}  // table
+	MetadataConstraint      = MetadataField{9}  // constraint
+	MetadataColumn          = MetadataField{10} // column
+	MetadataLeaderAddress   = MetadataField{11} // leaderAddress
+	MetadataShardEpoch      = MetadataField{12} // shardEpoch
+	MetadataLimit           = MetadataField{13} // limit
+	MetadataJobId           = MetadataField{14} // jobId
+	MetadataSqlOffset       = MetadataField{15} // sqlOffset
 )
 
 type errorEntry struct {
@@ -122,6 +126,11 @@ var errorTable = [...]errorEntry{
 	{
 		reason: "LEADER_UNAVAILABLE",
 		code:   14, // UNAVAILABLE
+	},
+	{
+		reason:   "SHARD_MOVED",
+		code:     14, // UNAVAILABLE
+		metadata: []MetadataField{MetadataLeaderAddress, MetadataShardEpoch},
 	},
 	{
 		reason: "ISSUER_KEYS_UNAVAILABLE",
@@ -292,6 +301,8 @@ type fieldEntry struct {
 var fieldTable = [...]fieldEntry{
 	{},
 	{name: "stepIndex"},
+	{name: "appendIndex"},
+	{name: "rowIndex"},
 	{name: "emitIndex"},
 	{name: "settlementIndex"},
 	{name: "objectType", values: []string{"schema", "table", "column", "index", "constraint", "stream", "consumer", "role", "token", "token_issuer", "job", "query", "node"}},
@@ -300,6 +311,7 @@ var fieldTable = [...]fieldEntry{
 	{name: "constraint"},
 	{name: "column"},
 	{name: "leaderAddress"},
+	{name: "shardEpoch"},
 	{name: "limit", values: []string{"row", "request", "response", "event", "statement_memory", "computed_value", "definition", "catalog", "writes", "read_record", "transactions_in_progress"}},
 	{name: "jobId"},
 	{name: "sqlOffset"},

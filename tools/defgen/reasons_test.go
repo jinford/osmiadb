@@ -105,7 +105,7 @@ func TestRejectsABrokenListOfErrors(t *testing.T) {
 		{
 			name: "two errors with no reason and one gRPC code",
 			edit: edit(reasonsPath, "code: PERMISSION_DENIED", "code: CANCELLED"),
-			want: "defs/reasons.txtpb: error 36: the gRPC code CANCELLED has two errors with no reason; error 35 is the other",
+			want: "defs/reasons.txtpb: error 37: the gRPC code CANCELLED has two errors with no reason; error 36 is the other",
 		},
 		{
 			name: "a reason that gives an identifier of the Go code",
@@ -125,52 +125,52 @@ func TestRejectsABrokenListOfErrors(t *testing.T) {
 		{
 			name: "a metadata field with a reason that no error has",
 			edit: edit(reasonsPath, `reasons: "NOT_LEADER"`, `reasons: "NOT_A_LEADER"`),
-			want: "defs/reasons.txtpb: metadata field 9: the reason NOT_A_LEADER of leaderAddress is not the reason of an error in the list",
+			want: "defs/reasons.txtpb: metadata field 11: the reason NOT_A_LEADER of leaderAddress is not the reason of an error in the list",
 		},
 		{
 			name: "a metadata field with the same reason twice",
 			edit: edit(reasonsPath, `reasons: "NOT_LEADER"`, `reasons: "NOT_LEADER"`+"\n  reasons: \"NOT_LEADER\""),
-			want: "defs/reasons.txtpb: metadata field 9: the reason NOT_LEADER is in the reasons of leaderAddress twice",
+			want: "defs/reasons.txtpb: metadata field 11: the reason NOT_LEADER is in the reasons of leaderAddress twice",
 		},
 		{
 			name: "a metadata field with both reasons and errors in words",
 			edit: edit(reasonsPath, `reasons: "NOT_LEADER"`, `reasons: "NOT_LEADER"`+"\n  errors_with_field: \"Errors of a follower\""),
-			want: "defs/reasons.txtpb: metadata field 9: the field leaderAddress must have either reasons or errors_with_field, and not both",
+			want: "defs/reasons.txtpb: metadata field 11: the field leaderAddress must have either reasons or errors_with_field, and not both",
 		},
 		{
 			name: "a metadata field with neither reasons nor errors in words",
-			edit: edit(reasonsPath, "  reasons: \"NOT_LEADER\"\n", ""),
-			want: "defs/reasons.txtpb: metadata field 9: the field leaderAddress must have either reasons or errors_with_field, and not both",
+			edit: edit(reasonsPath, "  reasons: \"NOT_LEADER\"\n  reasons: \"SHARD_MOVED\"\n", ""),
+			want: "defs/reasons.txtpb: metadata field 11: the field leaderAddress must have either reasons or errors_with_field, and not both",
 		},
 		{
 			name: "a metadata field with no description",
 			edit: edit(reasonsPath, `description: "The address of the leader for clients"`, `description: ""`),
-			want: "defs/reasons.txtpb: metadata field 9: the field description of leaderAddress is empty",
+			want: "defs/reasons.txtpb: metadata field 11: the field description of leaderAddress is empty",
 		},
 		{
 			name: "a metadata field with a line break",
 			edit: edit(reasonsPath, "The address of the leader", `The address\nof the leader`),
-			want: "defs/reasons.txtpb: metadata field 9: a field of leaderAddress has a line break, but an item must fit in one row of a table",
+			want: "defs/reasons.txtpb: metadata field 11: a field of leaderAddress has a line break, but an item must fit in one row of a table",
 		},
 		{
 			name: "a metadata field with a name that is not valid",
 			edit: edit(reasonsPath, `name: "leaderAddress"`, `name: "leader address"`),
-			want: `defs/reasons.txtpb: metadata field 9: the name "leader address" must be letters and digits`,
+			want: `defs/reasons.txtpb: metadata field 11: the name "leader address" must be letters and digits`,
 		},
 		{
 			name: "a metadata field with a name that is not unique",
 			edit: edit(reasonsPath, `name: "leaderAddress"`, `name: "column"`),
-			want: `defs/reasons.txtpb: metadata field 9: the name "column" is not unique; metadata field 8 has it`,
+			want: `defs/reasons.txtpb: metadata field 11: the name "column" is not unique; metadata field 10 has it`,
 		},
 		{
 			name: "a metadata field with a value that is not unique",
 			edit: edit(reasonsPath, `values: "request"`, `values: "row"`),
-			want: `defs/reasons.txtpb: metadata field 10: the value "row" of limit is not unique`,
+			want: `defs/reasons.txtpb: metadata field 13: the value "row" of limit is not unique`,
 		},
 		{
 			name: "a metadata field with a value that cannot be in a code span",
 			edit: edit(reasonsPath, `values: "request"`, "values: \"`request`\""),
-			want: "defs/reasons.txtpb: metadata field 10: the value \"`request`\" of limit must not be empty, and must have no \"`\" and no line break, because it is in a code span",
+			want: "defs/reasons.txtpb: metadata field 13: the value \"`request`\" of limit must not be empty, and must have no \"`\" and no line break, because it is in a code span",
 		},
 		{
 			name: "a metadata field that gives the identifier of another field",

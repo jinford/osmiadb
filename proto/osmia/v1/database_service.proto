@@ -6,6 +6,21 @@ import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/date.proto";
 
+// The headers of the requests and the responses, in the gRPC metadata or in
+// HTTP:
+//   x-osmia-shard-epoch          request   The epoch of the ShardMap that the
+//                                          client uses. When it differs from
+//                                          the latest epoch, and the node no
+//                                          longer holds the shard of the
+//                                          tenant, the request fails with
+//                                          SHARD_MOVED.
+//   x-osmia-catalog-version      response  The catalog_version that a DDL
+//                                          transaction made final.
+//   x-osmia-min-catalog-version  request   The Data Shard runs the request
+//                                          with a catalog of this version or
+//                                          newer, so that an INSERT in
+//                                          another transaction right after a
+//                                          DDL is linearizable.
 service DatabaseService {
   // Read-only query. It reads a snapshot.
   rpc Query(QueryRequest) returns (stream QueryResponse);   // The result comes back in parts.
@@ -27,6 +42,9 @@ service DatabaseService {
 
   // The version of the server, and the level of the features that clients can use.
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
+
+  // The latest ShardMap: its epoch, the virtual buckets of each shard, the pinned tenants, and the addresses of the leader and the replicas of each shard.
+  rpc GetShardMap(GetShardMapRequest) returns (GetShardMapResponse);
 }
 
 message GetServerInfoRequest {}
@@ -34,6 +52,27 @@ message GetServerInfoRequest {}
 message GetServerInfoResponse {
   string version = 1;            // For example, "26.2".
   uint32 feature_level = 2;      // The level of the finalized features. In compatibility mode, it stays at the old level.
+}
+
+message GetShardMapRequest {}
+
+message GetShardMapResponse {
+  uint64 epoch = 1;                          // The epoch of the ShardMap.
+  repeated ShardLocation shards = 2;         // The Data Shards.
+  repeated PinnedTenant pinned_tenants = 3;  // The tenants that have a dedicated shard.
+}
+
+message ShardLocation {
+  uint64 shard_id = 1;
+  uint32 bucket_start = 2;                   // The shard holds the virtual buckets [bucket_start, bucket_end).
+  uint32 bucket_end = 3;                     // Equal to bucket_start when the shard holds no virtual bucket.
+  string leader_address = 4;                 // The address of the leader for clients.
+  repeated string replica_addresses = 5;     // The addresses of the replicas for clients.
+}
+
+message PinnedTenant {
+  string tenant = 1;
+  uint64 shard_id = 2;                       // The dedicated shard of the tenant.
 }
 
 message Value {
@@ -146,6 +185,9 @@ message ExecuteTxRequest {
 
   // Optional. A name that identifies the operation.
   string tag = 7;
+
+  // Structured appends to Append-Only tables. They commit atomically with the SQL updates.
+  repeated AppendBatch appends = 8;
 }
 
 message SqlStep {
@@ -168,6 +210,7 @@ message ExecuteTxResponse {
   repeated StepResult results = 1;   // One for each element of statements, in the same order.
   repeated EmitResult emits = 2;     // One for each element of emits, in the same order. An element that was not emitted has ignored set.
   bool replayed = 3;                 // The server returned the first response because of idempotency_key.
+  repeated AppendResult appends = 4; // One for each element of appends, in the same order.
 }
 
 message StepResult {
@@ -187,6 +230,17 @@ message Column {
 
 message Row {
   repeated Value values = 1;
+}
+
+// Rows to append to an Append-Only table.
+message AppendBatch {
+  string table = 1;            // Append-Only table name, with or without namespace.
+  repeated string columns = 2; // Column names in the order of values in each row.
+  repeated Row rows = 3;       // Rows to append. Each row has the same number of values as columns.
+}
+
+message AppendResult {
+  uint64 count = 1;            // Number of rows appended.
 }
 
 message EmitResult {
