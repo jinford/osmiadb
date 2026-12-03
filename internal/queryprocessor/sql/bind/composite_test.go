@@ -85,7 +85,7 @@ func itemResult(t *testing.T, cat oneTable, expr string, row []types.Value) resu
 		return result{failure: f}
 	}
 	x := s.(*Select).Items[0]
-	v, err := x.Eval(row, &Env{})
+	v, err := x.Eval(row, &Env{Work: unlimited{}})
 	if err != nil {
 		return result{failure: failureOf(t, err)}
 	}
@@ -304,7 +304,7 @@ func TestANameOfBothTheTableAndAColumnFails(t *testing.T) {
 		s, err := bindIn(t, c.sql, cat, cat)
 		if err == nil {
 			x := s.(*Select).Items[0]
-			v, err := x.Eval(row, &Env{})
+			v, err := x.Eval(row, &Env{Work: unlimited{}})
 			if err != nil {
 				t.Fatalf("%s: %v", c.sql, err)
 			}

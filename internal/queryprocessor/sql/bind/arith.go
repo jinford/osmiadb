@@ -438,7 +438,7 @@ func (b *binder) arithFirst(e *syntax.Fold, sc *scope) (first, y *Expr, err erro
 func arithStep(s syntax.Step, x types.Type, y *Expr) (foldStep, types.Type, error) {
 	name := arithNames[s.Op]
 	if isNull(x) && isNull(y.typ) {
-		return foldStep{y: y, apply: func(types.Value, types.Value) (types.Value, error) { return types.Null(), nil }}, types.Type{}, nil
+		return foldStep{y: y, apply: func(types.Value, types.Value, *Env) (types.Value, error) { return types.Null(), nil }}, types.Type{}, nil
 	}
 	nullable := isNull(x) || isNull(y.typ) || x.Nullable() || y.typ.Nullable()
 	xt, yt, err := operandTypes(s, name, x, y.typ)
@@ -458,7 +458,7 @@ func arithStep(s syntax.Step, x types.Type, y *Expr) (foldStep, types.Type, erro
 		// The result types of the forms can be Nullable.
 		t, _ = types.NullableOf(t)
 	}
-	return foldStep{y: y, apply: func(v, w types.Value) (types.Value, error) {
+	return foldStep{y: y, apply: func(v, w types.Value, _ *Env) (types.Value, error) {
 		if v.IsNull() || w.IsNull() {
 			return types.Null(), nil
 		}

@@ -27,7 +27,7 @@ func TestNowIsTheTransactionTimeOfTheEnv(t *testing.T) {
 		{time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC), outcome{typ: "TIMESTAMP", reason: reasons.ValueOutOfRange}},
 	} {
 		got := outcome{typ: x.typ.String()}
-		v, err := x.Eval(nil, &Env{Now: c.now})
+		v, err := x.Eval(nil, &Env{Now: c.now, Work: unlimited{}})
 		if err != nil {
 			got.reason = reasonOf(err)
 		} else {
