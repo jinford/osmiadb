@@ -1,0 +1,602 @@
+package types_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"math/rand/v2"
+	"strings"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/decimal"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
+)
+
+// seed is the seed of the values that the tests choose, so that each run
+// checks the same values.
+const seed = 0x7479706573
+
+var (
+	int64Type  = types.Of(types.Int64)
+	stringType = types.Of(types.String)
+	jsonType   = types.Of(types.JSON)
+)
+
+// reasonOf returns the reason of err, or the empty reason when err is no
+// error of the DB.
+func reasonOf(err error) reasons.Error {
+	var e *dberr.Error
+	if errors.As(err, &e) {
+		return e.Reason()
+	}
+	return reasons.Error{}
+}
+
+func arrayOf(t types.Type) types.Type      { return typestest.Must(types.ArrayOf(t)) }
+func mapOf(k, v types.Type) types.Type     { return typestest.Must(types.MapOf(k, v)) }
+func structOf(f ...types.Field) types.Type { return typestest.Must(types.StructOf(f)) }
+func decimalOf(p, s int) types.Type        { return typestest.Must(types.DecimalOf(p, s)) }
+
+// field returns the field name of the type t.
+func field(name string, t types.Type) types.Field { return types.Field{Name: name, Type: t} }
+
+func zone(t *testing.T, name string) timeval.Zone {
+	t.Helper()
+	z, err := timeval.LoadZone(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return z
+}
+
+// The name of a type is the name that a statement writes, and the name of
+// a field that is a reserved word is in double quotes.
+func TestTypeNamesAreTheNamesOfSQL(t *testing.T) {
+	for _, c := range []struct {
+		typ  types.Type
+		want string
+	}{
+		{int64Type, "INT64"},
+		{typestest.Nullable(stringType), "Nullable(STRING)"},
+		{types.Of(types.Uint64), "UINT64"},
+		{decimalOf(12, 2), "DECIMAL(12, 2)"},
+		{types.Of(types.Timestamp), "TIMESTAMP"},
+		{types.TimestampIn(zone(t, "Asia/Tokyo")), "TIMESTAMP('Asia/Tokyo')"},
+		{arrayOf(types.Of(types.UUID)), "Array(UUID)"},
+		{mapOf(stringType, arrayOf(int64Type)), "Map(STRING, Array(INT64))"},
+		{typestest.Nullable(structOf(field("id", int64Type), field("name", typestest.Nullable(stringType)))), "Nullable(Struct(id INT64, name Nullable(STRING)))"},
+		{structOf(field("order", types.Of(types.Date)), field("map", jsonType)), `Struct("order" DATE, "map" JSON)`},
+		{types.Type{}, "NULL"},
+	} {
+		if got := c.typ.String(); got != c.want {
+			t.Errorf("the name of the type %s is %q, want %q", c.want, got, c.want)
+		}
+	}
+	if types.Kind(0).Valid() || !types.Map.Valid() || types.Kind(types.Map+1).Valid() {
+		t.Error("Valid does not hold exactly for the kinds")
+	}
+}
+
+// nested returns a type with n levels: Arrays of Structs of Maps, around
+// INT64.
+func nested(n int) (types.Type, error) {
+	t := int64Type
+	for i := range n {
+		var err error
+		switch i % 3 {
+		case 0:
+			t, err = types.MapOf(stringType, t)
+		case 1:
+			t, err = types.StructOf([]types.Field{field("f", t)})
+		default:
+			t, err = types.ArrayOf(t)
+		}
+		if err != nil {
+			return types.Type{}, err
+		}
+	}
+	return t, nil
+}
+
+// Each rule of the types refuses the types that break it with its reason:
+// SQL_SYNTAX for a type that the DB does not have, INVALID_VALUE for a
+// limit and a name, and INVALID_REQUEST for two fields with one name.
+func TestTheRulesOfTheTypesRefuseTheTypesThatBreakThem(t *testing.T) {
+	fields := func(n int) []types.Field {
+		f := make([]types.Field, n)
+		for i := range f {
+			f[i] = field(fmt.Sprintf("f%d", i), int64Type)
+		}
+		return f
+	}
+	syntax, value, request := reasons.SqlSyntax, reasons.InvalidValue, reasons.InvalidRequest
+	for _, c := range []struct {
+		name  string
+		build func() (types.Type, error)
+		want  reasons.Error
+	}{
+		{"Nullable(Nullable(INT64))", func() (types.Type, error) { return types.NullableOf(typestest.Nullable(int64Type)) }, syntax},
+		{"Nullable(Array(INT64))", func() (types.Type, error) { return types.NullableOf(arrayOf(int64Type)) }, syntax},
+		{"Nullable(Map(STRING, INT64))", func() (types.Type, error) { return types.NullableOf(mapOf(stringType, int64Type)) }, syntax},
+		{"Nullable(Struct(a INT64))", func() (types.Type, error) { return types.NullableOf(structOf(field("a", int64Type))) }, reasons.Error{}},
+		{"Nullable(JSON)", func() (types.Type, error) { return types.NullableOf(jsonType) }, reasons.Error{}},
+		{"Array(Nullable(INT64))", func() (types.Type, error) { return types.ArrayOf(typestest.Nullable(int64Type)) }, syntax},
+		{"Array(Array(INT64))", func() (types.Type, error) { return types.ArrayOf(arrayOf(int64Type)) }, syntax},
+		{"Array(JSON)", func() (types.Type, error) { return types.ArrayOf(jsonType) }, syntax},
+		{"Array(Map(STRING, INT64))", func() (types.Type, error) { return types.ArrayOf(mapOf(stringType, int64Type)) }, reasons.Error{}},
+		{"Map(Nullable(STRING), INT64)", func() (types.Type, error) { return types.MapOf(typestest.Nullable(stringType), int64Type) }, syntax},
+		{"Map(JSON, INT64)", func() (types.Type, error) { return types.MapOf(jsonType, int64Type) }, syntax},
+		{"Map(Array(INT64), INT64)", func() (types.Type, error) { return types.MapOf(arrayOf(int64Type), int64Type) }, syntax},
+		{"Map(Struct(a INT64), INT64)", func() (types.Type, error) { return types.MapOf(structOf(field("a", int64Type)), int64Type) }, syntax},
+		{"Map(STRING, Nullable(INT64))", func() (types.Type, error) { return types.MapOf(stringType, typestest.Nullable(int64Type)) }, syntax},
+		{"Map(DECIMAL(5, 2), JSON)", func() (types.Type, error) { return types.MapOf(decimalOf(5, 2), jsonType) }, reasons.Error{}},
+		{"Struct()", func() (types.Type, error) { return types.StructOf(nil) }, syntax},
+		{"Struct of 256 fields", func() (types.Type, error) { return types.StructOf(fields(types.MaxFields)) }, reasons.Error{}},
+		{"Struct of 257 fields", func() (types.Type, error) { return types.StructOf(fields(types.MaxFields + 1)) }, value},
+		{"Struct(Name INT64)", func() (types.Type, error) { return types.StructOf([]types.Field{field("Name", int64Type)}) }, value},
+		{"Struct(1a INT64)", func() (types.Type, error) { return types.StructOf([]types.Field{field("1a", int64Type)}) }, value},
+		{"Struct of a name of 64 bytes", func() (types.Type, error) {
+			return types.StructOf([]types.Field{field(strings.Repeat("a", 64), int64Type)})
+		}, value},
+		{"Struct of a name of 63 bytes", func() (types.Type, error) {
+			return types.StructOf([]types.Field{field(strings.Repeat("a", 63), int64Type)})
+		}, reasons.Error{}},
+		{"Struct(a INT64, a STRING)", func() (types.Type, error) {
+			return types.StructOf([]types.Field{field("a", int64Type), field("a", stringType)})
+		}, request},
+		{"DECIMAL(0, 0)", func() (types.Type, error) { return types.DecimalOf(0, 0) }, value},
+		{"DECIMAL(1, 0)", func() (types.Type, error) { return types.DecimalOf(1, 0) }, reasons.Error{}},
+		{"DECIMAL(38, 38)", func() (types.Type, error) { return types.DecimalOf(38, 38) }, reasons.Error{}},
+		{"DECIMAL(39, 0)", func() (types.Type, error) { return types.DecimalOf(39, 0) }, value},
+		{"DECIMAL(5, 6)", func() (types.Type, error) { return types.DecimalOf(5, 6) }, value},
+		{"DECIMAL(5, -1)", func() (types.Type, error) { return types.DecimalOf(5, -1) }, value},
+		{"16 levels", func() (types.Type, error) { return nested(types.MaxDepth) }, reasons.Error{}},
+		{"17 levels", func() (types.Type, error) { return nested(types.MaxDepth + 1) }, value},
+	} {
+		_, err := c.build()
+		if got := reasonOf(err); got != c.want || (err == nil) != (c.want == reasons.Error{}) {
+			t.Errorf("%s: %v, want the reason %v", c.name, err, c.want)
+		}
+	}
+}
+
+// The rules of nesting hold for the types of each kind: a Nullable type
+// holds no Nullable, Array, or Map, an Array no Nullable, Array, or JSON,
+// and a Map has keys of a kind with an order, and no Nullable keys or
+// values.
+func TestTheRulesOfNestingHoldForEachKind(t *testing.T) {
+	r := rand.New(rand.NewPCG(seed, 1))
+	for range 300 {
+		inner := typestest.Type(r, 2)
+		k := inner.Kind()
+		if got, want := types.CheckNullable(inner) == nil, !inner.Nullable() && k != types.Array && k != types.Map; got != want {
+			t.Errorf("CheckNullable(%s) holds: %v, want %v", inner, got, want)
+		}
+		if got, want := types.CheckElement(inner) == nil, !inner.Nullable() && k != types.Array && k != types.JSON; got != want {
+			t.Errorf("CheckElement(%s) holds: %v, want %v", inner, got, want)
+		}
+		if got, want := types.CheckMapKey(inner) == nil, !inner.Nullable() && k.Ordered(); got != want {
+			t.Errorf("CheckMapKey(%s) holds: %v, want %v", inner, got, want)
+		}
+		if got, want := types.CheckMapValue(inner) == nil, !inner.Nullable(); got != want {
+			t.Errorf("CheckMapValue(%s) holds: %v, want %v", inner, got, want)
+		}
+	}
+}
+
+// Two types are the same type when their kinds, Nullable, arguments of
+// DECIMAL, and parts are, with the same names of the fields. The time zone
+// of TIMESTAMP and the IDs of the fields do not count.
+func TestTypesAreEqualByTheirKindsArgumentsAndParts(t *testing.T) {
+	withID := func(name string, id types.FieldID, t types.Type) types.Field {
+		return types.Field{Name: name, ID: id, Type: t}
+	}
+	for _, c := range []struct {
+		a, b types.Type
+		want bool
+	}{
+		{int64Type, int64Type, true},
+		{int64Type, typestest.Nullable(int64Type), false},
+		{decimalOf(12, 2), decimalOf(12, 2), true},
+		{decimalOf(12, 2), decimalOf(18, 2), false},
+		{types.Of(types.Timestamp), types.TimestampIn(zone(t, "Asia/Tokyo")), true},
+		{structOf(withID("a", 1, int64Type)), structOf(withID("a", 7, int64Type)), true},
+		{structOf(field("a", int64Type)), structOf(field("b", int64Type)), false},
+		{structOf(field("a", int64Type), field("b", stringType)), structOf(field("b", stringType), field("a", int64Type)), false},
+		{structOf(field("a", int64Type)), structOf(field("a", typestest.Nullable(int64Type))), false},
+		{arrayOf(int64Type), arrayOf(stringType), false},
+		{mapOf(stringType, int64Type), mapOf(int64Type, int64Type), false},
+		{mapOf(stringType, int64Type), mapOf(stringType, int64Type), true},
+	} {
+		if got := c.a.Equal(c.b); got != c.want || c.b.Equal(c.a) != c.want {
+			t.Errorf("%s and %s are equal: %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+// typeOf returns the type that the value v of a parameter gives.
+func typeOf(t *testing.T, v types.Value) types.Type {
+	t.Helper()
+	typ, err := types.TypeOf(v)
+	if err != nil {
+		t.Fatalf("TypeOf: %v", err)
+	}
+	return typ
+}
+
+func dec(t testing.TB, s string) decimal.Decimal {
+	t.Helper()
+	d, err := decimal.Parse(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func mapValue(t testing.TB, kv ...types.Value) types.Value {
+	t.Helper()
+	var keys, values []types.Value
+	for i := 0; i < len(kv); i += 2 {
+		keys, values = append(keys, kv[i]), append(values, kv[i+1])
+	}
+	m, err := types.MapValue(keys, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// The value of a parameter gives the parts of its type that it has, and a
+// column takes such a value when each part has the kind of the column: the
+// arguments of DECIMAL and TIMESTAMP and Nullable do not count. A Struct
+// value has the number of the fields of the column. An empty Array and Map
+// take any type of elements.
+func TestAColumnAcceptsAValueWhosePartsHaveItsKinds(t *testing.T) {
+	i64, s := types.Int64Value, types.StringValue
+	nullS := typestest.Nullable(stringType)
+	row := structOf(field("id", int64Type), field("name", nullS))
+	for _, c := range []struct {
+		column types.Type
+		value  types.Value
+		want   bool
+	}{
+		{int64Type, types.Null(), true},
+		{int64Type, i64(1), true},
+		{types.Of(types.Uint64), i64(1), false},
+		{decimalOf(5, 2), types.DecimalValue(dec(t, "1.234")), true},
+		{types.TimestampIn(zone(t, "Asia/Tokyo")), types.TimestampValue(timeval.Timestamp{}), true},
+		{arrayOf(int64Type), types.ArrayValue(nil), true},
+		{arrayOf(int64Type), types.ArrayValue([]types.Value{i64(1)}), true},
+		{arrayOf(int64Type), types.ArrayValue([]types.Value{s("a")}), false},
+		{row, types.StructValue([]types.Value{i64(1), types.Null()}), true},
+		{row, types.StructValue([]types.Value{types.Null(), types.Null()}), true},
+		{row, types.StructValue([]types.Value{i64(1)}), false},
+		{row, types.StructValue([]types.Value{s("a"), types.Null()}), false},
+		{arrayOf(row), types.ArrayValue([]types.Value{types.StructValue([]types.Value{i64(1), types.Null()}), types.StructValue([]types.Value{types.Null(), s("x")})}), true},
+		{mapOf(stringType, arrayOf(int64Type)), mapValue(t), true},
+		{mapOf(stringType, arrayOf(int64Type)), mapValue(t, s("a"), types.ArrayValue(nil), s("b"), types.ArrayValue([]types.Value{i64(1)})), true},
+		{mapOf(stringType, arrayOf(int64Type)), mapValue(t, i64(1), types.ArrayValue(nil)), false},
+	} {
+		if got := c.column.Accepts(typeOf(t, c.value)); got != c.want {
+			t.Errorf("%s accepts a value of the type %s: %v, want %v", c.column, typeOf(t, c.value), got, c.want)
+		}
+	}
+	// A Struct type with names is the same type as the column, or the
+	// column does not take it.
+	if !row.Accepts(row) || row.Accepts(structOf(field("id", int64Type), field("name", stringType))) || row.Accepts(structOf(field("id", int64Type), field("other", nullS))) {
+		t.Error("a Struct column takes a Struct of another type, or not of its own type")
+	}
+}
+
+// The type that a value gives has the parts of its elements together, and
+// the elements, the keys, or the values of a Map of two types fail with
+// TYPE_MISMATCH.
+func TestTypeOfJoinsTheTypesOfTheElements(t *testing.T) {
+	i64, s := types.Int64Value, types.StringValue
+	for _, c := range []struct {
+		value types.Value
+		want  string
+	}{
+		{types.Null(), "NULL"},
+		{types.DecimalValue(dec(t, "1.50")), "DECIMAL(38, 1)"},
+		{types.ArrayValue(nil), "Array(NULL)"},
+		{types.ArrayValue([]types.Value{types.DecimalValue(dec(t, "1.5")), types.DecimalValue(dec(t, "2.25"))}), "Array(DECIMAL(38, 2))"},
+		{types.StructValue([]types.Value{i64(1), types.Null()}), "Struct(INT64, NULL)"},
+		{types.ArrayValue([]types.Value{types.StructValue([]types.Value{i64(1), types.Null()}), types.StructValue([]types.Value{types.Null(), s("x")})}), "Array(Struct(INT64, STRING))"},
+		{mapValue(t, s("a"), types.ArrayValue(nil), s("b"), types.ArrayValue([]types.Value{i64(1)})), "Map(STRING, Array(INT64))"},
+	} {
+		if got := typeOf(t, c.value).String(); got != c.want {
+			t.Errorf("TypeOf of a value of %s = %s", c.want, got)
+		}
+	}
+	for name, v := range map[string]types.Value{
+		"an Array of INT64 and STRING":          types.ArrayValue([]types.Value{i64(1), s("a")}),
+		"an Array of Structs of 1 and 2 fields": types.ArrayValue([]types.Value{types.StructValue([]types.Value{i64(1)}), types.StructValue([]types.Value{i64(1), i64(2)})}),
+		"a Map of values of INT64 and STRING":   mapValue(t, s("a"), i64(1), s("b"), s("x")),
+		"an Array of Arrays of two types":       types.ArrayValue([]types.Value{types.ArrayValue([]types.Value{i64(1)}), types.ArrayValue([]types.Value{s("x")})}),
+	} {
+		if _, err := types.TypeOf(v); reasonOf(err) != reasons.TypeMismatch {
+			t.Errorf("TypeOf of %s: %v, want TYPE_MISMATCH", name, err)
+		}
+	}
+}
+
+// Check refuses a NULL where the type has none with INVALID_VALUE, and a
+// DECIMAL that does not fit its type with VALUE_OUT_OF_RANGE, at any depth.
+// A value of another kind is a defect, with no reason.
+func TestCheckRefusesTheValuesThatDoNotFitTheType(t *testing.T) {
+	i64, s := types.Int64Value, types.StringValue
+	row := structOf(field("id", int64Type), field("name", typestest.Nullable(stringType)))
+	d := func(text string) types.Value { return types.DecimalValue(dec(t, text)) }
+	for _, c := range []struct {
+		name  string
+		typ   types.Type
+		value types.Value
+		want  reasons.Error
+	}{
+		{"a Struct with a NULL field that allows NULL", row, types.StructValue([]types.Value{i64(1), types.Null()}), reasons.Error{}},
+		{"a Struct with a NULL field that does not allow NULL", row, types.StructValue([]types.Value{types.Null(), s("a")}), reasons.InvalidValue},
+		{"NULL of a type that does not allow NULL", row, types.Null(), reasons.InvalidValue},
+		{"an Array with a NULL element", arrayOf(int64Type), types.ArrayValue([]types.Value{i64(1), types.Null()}), reasons.InvalidValue},
+		{"150.000 in DECIMAL(5, 2)", decimalOf(5, 2), d("150.000"), reasons.Error{}},
+		{"111.0111 in DECIMAL(12, 2)", decimalOf(12, 2), d("111.0111"), reasons.ValueOutOfRange},
+		{"1000 in DECIMAL(5, 2)", decimalOf(5, 2), d("1000"), reasons.ValueOutOfRange},
+		{"a DECIMAL in a Map that does not fit", mapOf(stringType, arrayOf(decimalOf(3, 1))), mapValue(t, s("a"), types.ArrayValue([]types.Value{d("1.5"), d("1.55")})), reasons.ValueOutOfRange},
+		{"a NULL field in an element of an Array", arrayOf(row), types.ArrayValue([]types.Value{types.StructValue([]types.Value{types.Null(), types.Null()})}), reasons.InvalidValue},
+	} {
+		err := c.typ.Check(c.value)
+		if got := reasonOf(err); got != c.want || (err == nil) != (c.want == reasons.Error{}) {
+			t.Errorf("%s: %v, want the reason %v", c.name, err, c.want)
+		}
+	}
+	for name, c := range map[string]struct {
+		typ   types.Type
+		value types.Value
+	}{
+		"a STRING in an INT64":           {int64Type, s("1")},
+		"a Struct of another length":     {row, types.StructValue([]types.Value{i64(1)})},
+		"a STRING that is not UTF-8":     {stringType, s("\xff")},
+		"an element of another kind":     {arrayOf(int64Type), types.ArrayValue([]types.Value{s("a")})},
+		"a field of another kind inside": {arrayOf(row), types.ArrayValue([]types.Value{types.StructValue([]types.Value{s("a"), types.Null()})})},
+	} {
+		if err := c.typ.Check(c.value); err == nil || reasonOf(err) != (reasons.Error{}) {
+			t.Errorf("Check of %s: %v, want an error without a reason", name, err)
+		}
+	}
+}
+
+// A Map keeps its entries in the order of their keys, whatever their order
+// in the call. It refuses a key twice, and a NULL key or value, with
+// INVALID_VALUE, and keys of two kinds or of a kind without an order with
+// TYPE_MISMATCH.
+func TestAMapKeepsItsEntriesInTheOrderOfTheKeys(t *testing.T) {
+	i64, s := types.Int64Value, types.StringValue
+	m := mapValue(t, s("b"), i64(2), s("a"), i64(1), s("c"), i64(3))
+	if m.Entries() != 3 {
+		t.Fatalf("the Map has %d entries, want 3", m.Entries())
+	}
+	for i, want := range []string{"a", "b", "c"} {
+		if k, v := m.Entry(i); k.AsString() != want || v.AsInt64() != int64(i+1) {
+			t.Errorf("the entry %d has the key %q and the value %d, want %q and %d", i, k.AsString(), v.AsInt64(), want, i+1)
+		}
+	}
+	for _, c := range []struct {
+		name         string
+		keys, values []types.Value
+		want         reasons.Error
+	}{
+		{"a key twice", []types.Value{s("a"), s("b"), s("a")}, []types.Value{i64(1), i64(2), i64(3)}, reasons.InvalidValue},
+		{"a NULL key", []types.Value{types.Null()}, []types.Value{i64(1)}, reasons.InvalidValue},
+		{"a NULL value", []types.Value{s("a")}, []types.Value{types.Null()}, reasons.InvalidValue},
+		{"keys of two kinds", []types.Value{s("a"), i64(1)}, []types.Value{i64(1), i64(2)}, reasons.TypeMismatch},
+		{"a JSON key", []types.Value{types.JSONValue("1")}, []types.Value{i64(1)}, reasons.TypeMismatch},
+		{"1.5 and 1.50 as keys", []types.Value{types.DecimalValue(dec(t, "1.5")), types.DecimalValue(dec(t, "1.50"))}, []types.Value{i64(1), i64(2)}, reasons.InvalidValue},
+	} {
+		if _, err := types.MapValue(c.keys, c.values); reasonOf(err) != c.want {
+			t.Errorf("MapValue of %s: %v, want the reason %v", c.name, err, c.want)
+		}
+	}
+}
+
+// Each value keeps its kind and its value. An accessor of another kind
+// panics. FLOAT64 has no -0.0, NaN, or infinity.
+func TestAValueKeepsItsKindAndItsValue(t *testing.T) {
+	if !types.Null().IsNull() || !(types.Value{}).IsNull() {
+		t.Error("the zero Value is not NULL")
+	}
+	u := [16]byte{0x01, 0x93, 0xa4, 0xb2, 0x7c, 0x1e, 0x7d, 0x3f, 0x9a, 0x2b, 0x4c, 0x5d, 0x6e, 0x7f, 0x80, 0x91}
+	ts, _ := timeval.TimestampFromMicros(-62135596800000000)
+	day, _ := timeval.DateFromDays(2932896)
+	for name, ok := range map[string]bool{
+		"INT64":     types.Int64Value(math.MinInt64).AsInt64() == math.MinInt64,
+		"UINT64":    types.Uint64Value(math.MaxUint64).AsUint64() == math.MaxUint64,
+		"BOOL":      types.BoolValue(true).AsBool(),
+		"FLOAT64":   types.Float64Value(-1.5).AsFloat64() == -1.5,
+		"-0.0":      !math.Signbit(types.Float64Value(math.Copysign(0, -1)).AsFloat64()),
+		"DECIMAL":   types.DecimalValue(dec(t, "-12.340")).AsDecimal() == dec(t, "-12.34"),
+		"STRING":    types.StringValue("é").AsString() == "é",
+		"BYTES":     types.BytesValue("\x00\xff").AsBytes() == "\x00\xff",
+		"UUID":      types.UUIDValue(u).AsUUID() == u,
+		"TIMESTAMP": types.TimestampValue(ts).AsTimestamp() == ts,
+		"DATE":      types.DateValue(day).AsDate() == day,
+		"INTERVAL":  types.IntervalValue(timeval.IntervalFromMicros(math.MinInt64)).AsInterval().Micros() == math.MinInt64,
+		"JSON":      types.JSONValue(`{"a":1}`).AsJSON() == `{"a":1}`,
+		"Array":     len(types.ArrayValue([]types.Value{types.Null()}).Elems()) == 1,
+		"Struct":    len(types.StructValue([]types.Value{types.Null(), types.Null()}).Fields()) == 2,
+	} {
+		if !ok {
+			t.Errorf("a value of %s does not keep its value", name)
+		}
+	}
+	for name, f := range map[string]func(){
+		"AsInt64 of NULL":         func() { types.Null().AsInt64() },
+		"AsString of an INT64":    func() { types.Int64Value(1).AsString() },
+		"AsBytes of a STRING":     func() { types.StringValue("t").AsBytes() },
+		"AsDecimal of a FLOAT64":  func() { types.Float64Value(1).AsDecimal() },
+		"Elems of a Struct":       func() { types.StructValue(nil).Elems() },
+		"a FLOAT64 of NaN":        func() { types.Float64Value(math.NaN()) },
+		"a FLOAT64 of +Infinity":  func() { types.Float64Value(math.Inf(1)) },
+		"Compare of two kinds":    func() { types.Compare(types.Int64Value(1), types.Uint64Value(1)) },
+		"Compare of JSON":         func() { types.Compare(types.JSONValue("1"), types.JSONValue("1")) },
+		"Elem of an INT64 type":   func() { int64Type.Elem() },
+		"Of the kind DECIMAL":     func() { types.Of(types.Decimal) },
+		"ArrayOf a partial type":  func() { _, _ = types.ArrayOf(types.Type{}) },
+		"Fields of an Array type": func() { arrayOf(int64Type).Fields() },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s does not panic", name)
+				}
+			}()
+			f()
+		}()
+	}
+}
+
+// Equal is the identity of values: NULLs are equal, also inside composite
+// values, values of two kinds are not, and two JSON documents are equal
+// when their content is.
+func TestEqualIsTheIdentityOfValues(t *testing.T) {
+	i64, s := types.Int64Value, types.StringValue
+	for _, c := range []struct {
+		a, b types.Value
+		want bool
+	}{
+		{types.Null(), types.Null(), true},
+		{types.Null(), i64(0), false},
+		{i64(1), types.Uint64Value(1), false},
+		{s("1"), i64(1), false},
+		{types.BoolValue(false), types.Null(), false},
+		{types.JSONValue(`{"a":1,"b":[1]}`), types.JSONValue(`{"a":1.0,"b":[1]}`), true},
+		{types.JSONValue(`[1,2]`), types.JSONValue(`[2,1]`), false},
+		{types.DecimalValue(dec(t, "1.5")), types.DecimalValue(dec(t, "1.50")), true},
+		{types.StructValue([]types.Value{types.Null(), s("a")}), types.StructValue([]types.Value{types.Null(), s("a")}), true},
+		{types.StructValue([]types.Value{types.Null()}), types.StructValue([]types.Value{i64(1)}), false},
+		{types.ArrayValue(nil), types.ArrayValue([]types.Value{}), true},
+		{types.ArrayValue([]types.Value{i64(1)}), types.ArrayValue([]types.Value{i64(1), i64(1)}), false},
+		{mapValue(t, s("a"), i64(1), s("b"), i64(2)), mapValue(t, s("b"), i64(2), s("a"), i64(1)), true},
+		{mapValue(t, s("a"), i64(1)), mapValue(t, s("a"), i64(2)), false},
+	} {
+		if got := types.Equal(c.a, c.b); got != c.want || types.Equal(c.b, c.a) != c.want {
+			t.Errorf("Equal of the case %+v = %v, want %v", c, got, c.want)
+		}
+	}
+}
+
+// reference returns the order of two values of one kind with an order, from
+// a source other than Compare: the numbers, the bytes, and the instants
+// themselves.
+func reference(a, b types.Value) int {
+	sign := func(c int) int { return max(-1, min(1, c)) }
+	switch a.Kind() {
+	case types.Bool:
+		return sign(boolInt(a.AsBool()) - boolInt(b.AsBool()))
+	case types.Int64:
+		return big.NewInt(a.AsInt64()).Cmp(big.NewInt(b.AsInt64()))
+	case types.Uint64:
+		return new(big.Int).SetUint64(a.AsUint64()).Cmp(new(big.Int).SetUint64(b.AsUint64()))
+	case types.Float64:
+		return big.NewFloat(a.AsFloat64()).Cmp(big.NewFloat(b.AsFloat64()))
+	case types.Decimal:
+		x, _ := new(big.Rat).SetString(a.AsDecimal().Format(38))
+		y, _ := new(big.Rat).SetString(b.AsDecimal().Format(38))
+		return x.Cmp(y)
+	case types.String:
+		return bytes.Compare([]byte(a.AsString()), []byte(b.AsString()))
+	case types.Bytes:
+		return bytes.Compare([]byte(a.AsBytes()), []byte(b.AsBytes()))
+	case types.UUID:
+		x, y := a.AsUUID(), b.AsUUID()
+		return bytes.Compare(x[:], y[:])
+	case types.Timestamp:
+		x, _ := a.AsTimestamp().Unix()
+		y, _ := b.AsTimestamp().Unix()
+		if x != y {
+			return sign(int(x - y))
+		}
+		return big.NewInt(a.AsTimestamp().Micros()).Cmp(big.NewInt(b.AsTimestamp().Micros()))
+	case types.Date:
+		ya, ma, da := a.AsDate().Civil()
+		yb, mb, db := b.AsDate().Civil()
+		return sign(int(((ya-yb)*13+(ma-mb))*32 + (da - db)))
+	case types.Interval:
+		return big.NewInt(a.AsInterval().Micros()).Cmp(big.NewInt(b.AsInterval().Micros()))
+	}
+	panic("no reference order of the kind " + a.Kind().String())
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// Compare orders the values of each kind with an order as the numbers, the
+// bytes, and the instants that they are, and finds two values equal exactly
+// when Equal does.
+func TestCompareIsTheOrderOfTheValues(t *testing.T) {
+	r := rand.New(rand.NewPCG(seed, 2))
+	for _, k := range typestest.KeyKinds {
+		typ := typestest.KeyType(r, k)
+		values := make([]types.Value, 60)
+		for i := range values {
+			values[i] = typestest.Value(r, typ)
+		}
+		for _, a := range values {
+			for _, b := range values {
+				got := types.Compare(a, b)
+				if want := reference(a, b); got != want {
+					t.Errorf("%s: Compare = %d, and the reference order %d", k, got, want)
+				}
+				if (got == 0) != types.Equal(a, b) {
+					t.Errorf("%s: Compare = %d, and Equal = %v", k, got, types.Equal(a, b))
+				}
+			}
+		}
+	}
+}
+
+// The column gives IDs to the fields of every Struct in its type, from the
+// ID after the highest it gave, in the order of the text of the type. A
+// field that has an ID keeps it.
+func TestGiveFieldIDsNumbersTheFieldsInTheOrderOfTheText(t *testing.T) {
+	inner := structOf(field("x", int64Type), field("y", int64Type))
+	typ := structOf(field("a", arrayOf(inner)), field("b", mapOf(stringType, inner)), types.Field{Name: "c", ID: 3, Type: int64Type})
+	got, last, err := typ.GiveFieldIDs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []types.FieldID
+	var walk func(types.Type)
+	walk = func(t types.Type) {
+		switch t.Kind() {
+		case types.Array:
+			walk(t.Elem())
+		case types.Map:
+			walk(t.Value())
+		case types.Struct:
+			for _, f := range t.Fields() {
+				ids = append(ids, f.ID)
+				walk(f.Type)
+			}
+		}
+	}
+	walk(got)
+	if want := []types.FieldID{11, 12, 13, 14, 15, 16, 3}; fmt.Sprint(ids) != fmt.Sprint(want) || last != 16 {
+		t.Errorf("the IDs are %v and the last %d, want %v and 16", ids, last, want)
+	}
+	if !got.Equal(typ) {
+		t.Errorf("the type with IDs %s is not the type %s", got, typ)
+	}
+	if _, _, err := structOf(field("a", int64Type)).GiveFieldIDs(math.MaxUint32); err == nil {
+		t.Error("GiveFieldIDs gives an ID after the highest")
+	}
+}

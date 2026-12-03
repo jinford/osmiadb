@@ -1,13 +1,16 @@
 package catalog
 
 import (
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/gen/internalv1"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/typestest"
 )
 
 // someDescriptors are definitions that a build can read and write: tables
@@ -224,4 +227,119 @@ func FuzzDecodeDescriptor(f *testing.F) {
 			t.Errorf("the decoded %+v encodes and decodes to %+v, %v", d, got, err)
 		}
 	})
+}
+
+// typed returns a table with the ID id, with a primary key of one INT64
+// column, and a column of each type of columns after it, named c1, c2, and
+// so on. The table gives IDs to the fields of the types.
+func typed(t testing.TB, id ObjectID, columns ...types.Type) *Table {
+	t.Helper()
+	tbl := NewTable(id)
+	if _, err := tbl.AddColumn("id", int64Type); err != nil {
+		t.Fatal(err)
+	}
+	for i, typ := range columns {
+		if _, err := tbl.AddColumn(fmt.Sprintf("c%d", i+1), typ); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tbl.SetPrimaryKey("pk", []ColumnID{1}); err != nil {
+		t.Fatal(err)
+	}
+	return tbl
+}
+
+// A table with columns of any type decodes to its definition: each type
+// with its arguments, its parts, and the IDs of its fields, for types made
+// at random up to four levels deep.
+func TestEveryTypeDecodesToTheTypeThatWasEncoded(t *testing.T) {
+	r := rand.New(rand.NewPCG(0x63617467, 1))
+	for i := range 300 {
+		tbl := typed(t, ObjectID(5+i), typestest.Type(r, 4), typestest.Type(r, 4), typestest.Type(r, 1))
+		value, err := EncodeDescriptor(tbl)
+		if err != nil {
+			t.Fatalf("EncodeDescriptor of the types %s, %s, %s: %v", tbl.Columns[1].Type, tbl.Columns[2].Type, tbl.Columns[3].Type, err)
+		}
+		got, err := DecodeDescriptor(tbl.ID, value)
+		if err != nil || !reflect.DeepEqual(got, tbl) {
+			t.Fatalf("the table of the types %s, %s, %s decodes to %+v, %v", tbl.Columns[1].Type, tbl.Columns[2].Type, tbl.Columns[3].Type, got, err)
+		}
+	}
+}
+
+// A column gives each field of a Struct in its type an ID, and the catalog
+// refuses a type whose field IDs break the rules: an ID from 1 to the
+// highest ID of the column, no ID twice in the column, and growing IDs in
+// the order of the fields of a Struct. A primary key has no column of a
+// type without an order.
+func TestTheCatalogRefusesTheFieldIDsThatBreakTheRules(t *testing.T) {
+	f := func(name string, id types.FieldID, t types.Type) types.Field {
+		return types.Field{Name: name, ID: id, Type: t}
+	}
+	str := func(fields ...types.Field) types.Type { return typestest.Must(types.StructOf(fields)) }
+	arr := func(t types.Type) types.Type { return typestest.Must(types.ArrayOf(t)) }
+	tbl := typed(t, 5, arr(str(f("a", 0, int64Type), f("b", 0, str(f("c", 0, int64Type))))))
+	if tbl.Columns[1].MaxFieldID != 3 {
+		t.Fatalf("the column has the highest field ID %d, want 3", tbl.Columns[1].MaxFieldID)
+	}
+	if _, err := EncodeDescriptor(tbl); err != nil {
+		t.Fatalf("EncodeDescriptor: %v", err)
+	}
+	for name, c := range map[string]struct {
+		typ types.Type
+		max types.FieldID
+	}{
+		"a field with the ID 0":                  {str(f("a", 0, int64Type)), 1},
+		"a field ID above the highest":           {str(f("a", 2, int64Type)), 1},
+		"one ID in two Structs":                  {str(f("a", 1, int64Type), f("b", 2, str(f("c", 1, int64Type)))), 2},
+		"IDs out of the order of the fields":     {str(f("a", 2, int64Type), f("b", 1, int64Type)), 2},
+		"one ID in two fields of one Struct":     {str(f("a", 1, int64Type), f("b", 1, int64Type)), 2},
+		"an ID in a Map that the column did not": {typestest.Must(types.MapOf(stringType, str(f("a", 9, int64Type)))), 1},
+	} {
+		bad := typed(t, 5)
+		bad.Columns = append(bad.Columns, Column{ID: 2, Name: "c", Type: c.typ, MaxFieldID: c.max})
+		bad.MaxColumnID = 2
+		if _, err := EncodeDescriptor(bad); err == nil {
+			t.Errorf("%s: EncodeDescriptor has no error", name)
+		}
+		value := mustMarshal(t, &internalv1.Descriptor{Kind: &internalv1.Descriptor_Table{Table: tableMessage(bad)}})
+		if _, err := DecodeDescriptor(5, value); err == nil {
+			t.Errorf("%s: DecodeDescriptor has no error", name)
+		}
+	}
+	for _, typ := range []types.Type{types.Of(types.JSON), arr(int64Type), str(f("a", 1, int64Type))} {
+		bad := typed(t, 5, typ)
+		bad.PrimaryKey.Columns = []ColumnID{2}
+		if _, err := EncodeDescriptor(bad); err == nil {
+			t.Errorf("EncodeDescriptor of a primary key of %s has no error", typ)
+		}
+	}
+}
+
+// The catalog refuses a type in a descriptor that is no type of the DB: a
+// part without a type, a type that breaks a rule of the types, and a time
+// zone that the server does not have.
+func TestDecodeDescriptorRefusesATypeThatIsNoTypeOfTheDB(t *testing.T) {
+	kind := func(k internalv1.TypeKind) *internalv1.ColumnType { return &internalv1.ColumnType{Kind: k} }
+	for name, typ := range map[string]*internalv1.ColumnType{
+		"an Array of no type":            kind(internalv1.TypeKind_TYPE_KIND_ARRAY),
+		"a Map with no key":              {Kind: internalv1.TypeKind_TYPE_KIND_MAP, Element: kind(internalv1.TypeKind_TYPE_KIND_INT64)},
+		"a Map of JSON keys":             {Kind: internalv1.TypeKind_TYPE_KIND_MAP, Key: kind(internalv1.TypeKind_TYPE_KIND_JSON), Element: kind(internalv1.TypeKind_TYPE_KIND_INT64)},
+		"an Array of Nullable(INT64)":    {Kind: internalv1.TypeKind_TYPE_KIND_ARRAY, Element: &internalv1.ColumnType{Kind: internalv1.TypeKind_TYPE_KIND_INT64, Nullable: true}},
+		"Nullable(Array(INT64))":         {Kind: internalv1.TypeKind_TYPE_KIND_ARRAY, Nullable: true, Element: kind(internalv1.TypeKind_TYPE_KIND_INT64)},
+		"a Struct of no field":           kind(internalv1.TypeKind_TYPE_KIND_STRUCT),
+		"a field of no type":             {Kind: internalv1.TypeKind_TYPE_KIND_STRUCT, Fields: []*internalv1.StructField{{Id: 1, Name: "a"}}},
+		"a field with an uppercase name": {Kind: internalv1.TypeKind_TYPE_KIND_STRUCT, Fields: []*internalv1.StructField{{Id: 1, Name: "A", Type: kind(internalv1.TypeKind_TYPE_KIND_INT64)}}},
+		"DECIMAL(0, 0)":                  kind(internalv1.TypeKind_TYPE_KIND_DECIMAL),
+		"DECIMAL(5, 6)":                  {Kind: internalv1.TypeKind_TYPE_KIND_DECIMAL, Precision: 5, Scale: 6},
+		"an unknown time zone":           {Kind: internalv1.TypeKind_TYPE_KIND_TIMESTAMP, TimeZone: "Mars/Olympus"},
+		"a kind that this build lacks":   kind(99),
+	} {
+		msg := tableMessage(accounts(t, 5))
+		msg.Columns[1].Type = typ
+		msg.Columns[1].MaxFieldId = 1
+		if got, err := DecodeDescriptor(5, mustMarshal(t, &internalv1.Descriptor{Kind: &internalv1.Descriptor_Table{Table: msg}})); err == nil {
+			t.Errorf("%s: DecodeDescriptor = %+v, want an error", name, got)
+		}
+	}
 }
