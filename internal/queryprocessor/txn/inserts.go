@@ -3,9 +3,13 @@ package txn
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/osmiadb/osmia/internal/commitrequest"
+	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
@@ -18,9 +22,11 @@ type Leader interface {
 	NewObjectID() (uint64, error)
 	// TakeNumber returns the next number of the counter that the mark m
 	// writes, a number that the counter never gave, or 0 when the counter
-	// gave limit, its highest number. It fails when ctx ends before it reads
-	// a counter that the leader does not hold.
-	TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64) (uint64, error)
+	// gave limit, its highest number, to a transaction whose snapshot is at
+	// the LSN snapshot. It fails with commitrequest.CounterDeleted when an
+	// entry after snapshot deleted the counter, and when ctx ends before it
+	// reads a counter that the leader does not hold.
+	TakeNumber(ctx context.Context, m commitrequest.Mark, limit uint64, snapshot logentry.LSN) (uint64, error)
 	// RaiseCounter raises the counter of the mark m to n, when the counter
 	// gave no number as high as n, so that it gives the numbers after n. It
 	// fails as TakeNumber does.
@@ -51,12 +57,21 @@ type inserted struct {
 // after the commit is at the number or above it. The account counts the
 // mark as a write of the key of m once. TakeNumber fails when t failed
 // before, and with TX_TOO_LARGE as Put does.
+//
+// When an entry after the snapshot of t deleted the counter, such as the
+// entry of PURGE TENANT, the counter gives its numbers from 1 again, and
+// the snapshot can still have rows with them. t then cannot commit, and
+// TakeNumber fails with TX_CONFLICT, joined with the
+// commitrequest.CounterDeleted of the leader.
 func (t *Tx) TakeNumber(m commitrequest.Mark, limit uint64) (uint64, error) {
 	u, err := t.counter(m)
 	if err != nil {
 		return 0, err
 	}
-	n, err := t.lead.TakeNumber(t.acct.Request().Context(), m, limit)
+	n, err := t.lead.TakeNumber(t.acct.Request().Context(), m, limit, t.snapshot.LSN())
+	if _, deleted := errors.AsType[commitrequest.CounterDeleted](err); deleted {
+		return 0, errors.Join(dberr.New(reasons.TxConflict, "the transaction committed nothing, because an entry after its snapshot deleted the counter of an AUTO_INCREMENT column, whose numbers the rows of its snapshot can still have; run the transaction again from its begin"), err)
+	}
 	if err != nil {
 		return 0, err
 	}
