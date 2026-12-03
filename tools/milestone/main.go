@@ -704,6 +704,16 @@ var steps = [][]step{
 		// checks each run.
 		{name: "check that the completion run with the load of queries passed", group: groupCompletion, check: passed(harnessPackage, "TestCompletionRun")},
 	},
+	// Tables.
+	10: {
+		// Two sets of tables have the same rows: one with indexes,
+		// multi-valued indexes, unique constraints, and links, and one
+		// with none of them. Generated writes change both, and generated
+		// queries, with each condition that narrows a read, paths, and
+		// ORDER BY with LIMIT, give the same rows on both. The reads
+		// choose each kind of key.
+		{name: "check that generated queries give the same rows on tables with indexes and on tables without them", group: groupCheck, check: passed(conformancePackage, "TestIndexesGiveTheRowsOfTablesWithoutThem")},
+	},
 }
 
 // purgeCostLine starts the line of the output of TestCompletionRun with the
