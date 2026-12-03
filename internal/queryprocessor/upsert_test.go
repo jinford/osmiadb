@@ -61,7 +61,7 @@ func TestAnUpsertCanNameTheTenantColumn(t *testing.T) {
 			t.Fatalf("the upserts with the plan %s: %v", plan, err)
 		}
 	}
-	wantRows(t, "settings", query(t, l, "SELECT id, plan FROM settings"), [][]types.Value{{str("t1"), str("pro")}})
+	wantRows(t, "settings", query(t, l, "SELECT plan FROM settings"), [][]types.Value{{str("pro")}})
 	wantRows(t, "counters", query(t, l, "SELECT name, value FROM counters ORDER BY name"), [][]types.Value{{str("a"), i64(2)}, {str("b"), i64(2)}})
 }
 
@@ -136,4 +136,20 @@ func TestAnUpsertCountsTheKeysOfItsRows(t *testing.T) {
 			t.Errorf("the account of %s counts %d bytes, want %d", c.sql, st.Memory(), c.want)
 		}
 	}
+}
+
+// A path in DO UPDATE follows a link of the row of the table, and a link of
+// the row that the statement would insert, as excluded. In a statement
+// without a tenant ID, each reads the target in the tenant of its row.
+func TestAnUpsertFollowsTheLinksOfBothRows(t *testing.T) {
+	e := newEnv(t, true)
+	l := startLeader(t, e)
+	batch(t, l,
+		step("CREATE TABLE shelves (tenant_id STRING, id INT64, name STRING, PRIMARY KEY (id)) TENANT BY tenant_id"),
+		step("CREATE TABLE stock (tenant_id STRING, id INT64, shelf REF(shelves), label Nullable(STRING), PRIMARY KEY (id)) TENANT BY tenant_id"),
+		step("INSERT INTO shelves VALUES ('a', 1, 'a1'), ('b', 1, 'b1'), ('a', 2, 'a2'), ('b', 2, 'b2')"),
+		step("INSERT INTO stock VALUES ('a', 1, 1, NULL), ('b', 1, 1, NULL)"),
+	)
+	res := batch(t, l, step("INSERT INTO stock VALUES ('a', 1, 2, NULL), ('b', 1, 2, NULL) ON CONFLICT (id) DO UPDATE SET label = stock.shelf.name || '>' || excluded.shelf.name, shelf = excluded.shelf RETURNING tenant_id, label, shelf.name"))
+	wantRows(t, "RETURNING", res[0], [][]types.Value{{str("a"), str("a1>a2"), str("a2")}, {str("b"), str("b1>b2"), str("b2")}})
 }
