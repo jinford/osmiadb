@@ -31,10 +31,17 @@ const MaxStatementBytes = 1 << 20
 
 // MaxDepth is the limit on the nesting of a statement. One level is a pair
 // of parentheses, a subquery, the arguments of a function, a unary operator,
-// a CASE, an ARRAY[...], or the index of an element of an array. A chain of
-// AND, OR, or '||' is one node, and does not add levels. The limit protects
-// the stack of the parser and of each later walk over the tree: a Go program
-// stops when its stack overflows, and recover cannot catch it.
+// a CASE, an ARRAY[...], the index of an element of an array, or an item of
+// the FROM of a query. A chain of AND, OR, or '||' is one node, and does not
+// add levels. The limit protects the stack of the parser, of each later walk
+// over the tree, and of the run of a join: a Go program stops when its stack
+// overflows, and recover cannot catch it.
+//
+// Each item of the FROM of a query is a level around everything that the
+// query holds, in each of its clauses: a join reads an item again for each
+// row of the items before it, so an expression of the query can run inside
+// the reads of every item. A query with UNION counts the items of its SELECT
+// with the most.
 const MaxDepth = 1000
 
 // Parsed is a parsed statement.
@@ -171,8 +178,13 @@ type parser struct {
 	ahead []token
 	// params counts the parameters.
 	params int
-	// depth is the level of nesting at the current place.
+	// depth is the level of nesting at the current place, without the items
+	// of the FROM of the queries around it.
 	depth int
+	// high is the deepest level of what the parser read of the query that
+	// it parses: the greatest depth, and the nesting of each query inside
+	// that query, with the items of its FROM.
+	high int
 }
 
 // peek returns the next token without consuming it.
@@ -246,7 +258,14 @@ func (p *parser) expectKeyword(w string) int {
 // exceeds MaxDepth. Each call has a call of leave after it.
 func (p *parser) enter() {
 	p.depth++
-	if p.depth > MaxDepth {
+	p.nests(p.depth)
+	p.high = max(p.high, p.depth)
+}
+
+// nests stops the parse when levels, a number of levels of nesting of the
+// statement, exceeds MaxDepth.
+func (p *parser) nests(levels int) {
+	if levels > MaxDepth {
 		panic(&Error{
 			reason:  reasons.InvalidValue,
 			offset:  -1,
