@@ -135,6 +135,22 @@ func dumpTo(b *strings.Builder, n any) {
 			items = append(items, e)
 		}
 		list("array", items...)
+	case *StructLit:
+		items := []any{}
+		for _, f := range n.Fields {
+			if f.Name != nil {
+				items = append(items, "(as "+dump(f.X)+" "+dump(f.Name)+")")
+				continue
+			}
+			items = append(items, f.X)
+		}
+		list("struct", items...)
+	case *MapLit:
+		items := []any{}
+		for i := range n.Keys {
+			items = append(items, "(=> "+dump(n.Keys[i])+" "+dump(n.Values[i])+")")
+		}
+		list("map", items...)
 	case *Type:
 		switch n.Kind {
 		case TypeDecimal:

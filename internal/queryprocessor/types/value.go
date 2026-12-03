@@ -229,7 +229,8 @@ func (v Value) AsDate() timeval.Date {
 // AsInterval returns the length of an INTERVAL value.
 func (v Value) AsInterval() timeval.Interval {
 	v.must(Interval)
-	return timeval.IntervalFromMicros(int64(v.i))
+	iv, _ := timeval.IntervalFromMicros(int64(v.i))
+	return iv
 }
 
 // AsJSON returns the text form of a JSON value.

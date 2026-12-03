@@ -270,6 +270,27 @@ type ArrayLit struct {
 	Elems []Expr
 }
 
+// StructLit is STRUCT(<expression> [AS <name>], ...). It has at least one
+// field. Either every field has a name, or none has.
+type StructLit struct {
+	At     int
+	Fields []*StructField
+}
+
+// StructField is one field of a STRUCT(...): its expression, and its name.
+// Name is nil when the literal writes no names.
+type StructField struct {
+	X    Expr
+	Name *Ident
+}
+
+// MapLit is MAP[<key> => <value>, ...], which can be empty. Keys[i] has the
+// value Values[i].
+type MapLit struct {
+	At           int
+	Keys, Values []Expr
+}
+
 // Pos returns the offset of the literal.
 func (n *Literal) Pos() int { return n.At }
 
@@ -324,6 +345,12 @@ func (n *Subquery) Pos() int { return n.At }
 // Pos returns the offset of ARRAY.
 func (n *ArrayLit) Pos() int { return n.At }
 
+// Pos returns the offset of STRUCT.
+func (n *StructLit) Pos() int { return n.At }
+
+// Pos returns the offset of MAP.
+func (n *MapLit) Pos() int { return n.At }
+
 func (*Literal) expr()      {}
 func (*TypedLiteral) expr() {}
 func (*Param) expr()        {}
@@ -342,6 +369,8 @@ func (*Call) expr()         {}
 func (*Exists) expr()       {}
 func (*Subquery) expr()     {}
 func (*ArrayLit) expr()     {}
+func (*StructLit) expr()    {}
+func (*MapLit) expr()       {}
 
 // TypeKind is the kind of a type.
 type TypeKind uint8

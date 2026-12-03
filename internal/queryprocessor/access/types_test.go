@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/osmiadb/osmia/internal/dberr"
+	"github.com/osmiadb/osmia/internal/format/keyspace"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
@@ -359,6 +360,11 @@ func TestDecodeRowRefusesPayloadsThatEncodeRowDoesNotWrite(t *testing.T) {
 		{"DATE", types.Of(types.Date), binary.AppendVarint(nil, 0), map[string][]byte{
 			"after 9999-12-31": binary.AppendVarint(nil, 2932897),
 		}},
+		{"INTERVAL", types.Of(types.Interval), binary.AppendVarint(nil, timeval.MaxIntervalMicros), map[string][]byte{
+			"after the longest":     binary.AppendVarint(nil, timeval.MaxIntervalMicros+1),
+			"before the shortest":   binary.AppendVarint(nil, -timeval.MaxIntervalMicros-1),
+			"of the smallest INT64": binary.AppendVarint(nil, math.MinInt64),
+		}},
 		{"UUID", types.Of(types.UUID), make([]byte, 16), map[string][]byte{
 			"of 15 bytes": make([]byte, 15),
 		}},
@@ -403,6 +409,29 @@ func TestDecodeRowRefusesPayloadsThatEncodeRowDoesNotWrite(t *testing.T) {
 			if e, ok := errors.AsType[*dberr.Error](err); ok {
 				t.Errorf("%s %s: DecodeRow fails with the reason %v, want an error without a reason", c.name, name, e.Reason())
 			}
+		}
+	}
+}
+
+// A key that holds an INTERVAL outside the range of INTERVAL is broken
+// data: its decoding fails with an error without a reason.
+func TestDecodeRowRefusesAKeyOfAnIntervalOutsideItsRange(t *testing.T) {
+	tbl := tableOf(t, 5, []types.Type{types.Of(types.Interval)}, 0)
+	for _, micros := range []int64{timeval.MaxIntervalMicros, -timeval.MaxIntervalMicros, timeval.MaxIntervalMicros + 1, -timeval.MaxIntervalMicros - 1} {
+		key, err := keyspace.TableRowKey(5, keyspace.NoTenant(), []keyspace.Value{keyspace.Int64(micros)})
+		if err != nil {
+			t.Fatalf("TableRowKey: %v", err)
+		}
+		got, err := tbl.DecodeRow(key, nil)
+		inRange := micros >= -timeval.MaxIntervalMicros && micros <= timeval.MaxIntervalMicros
+		switch {
+		case inRange && err != nil:
+			t.Errorf("DecodeRow of the key of %d µs: %v, want the row", micros, err)
+		case !inRange && err == nil:
+			t.Errorf("DecodeRow of the key of %d µs = %v, want an error", micros, got)
+		}
+		if e, ok := errors.AsType[*dberr.Error](err); ok {
+			t.Errorf("DecodeRow of the key of %d µs fails with the reason %v, want an error without a reason", micros, e.Reason())
 		}
 	}
 }

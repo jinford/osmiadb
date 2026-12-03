@@ -96,8 +96,9 @@ func TestAValueOfEachKindConvertsBothWays(t *testing.T) {
 		{"TIMESTAMP", pv(&timestamppb.Timestamp{Seconds: -1, Nanos: 999999999}), types.Of(types.Timestamp), pv(&timestamppb.Timestamp{Seconds: -1, Nanos: 999999000})},
 		{"DATE", pv(&date.Date{Year: 1, Month: 1, Day: 1}), types.Of(types.Date), nil},
 		{"INTERVAL", pv(&durationpb.Duration{Seconds: -90061, Nanos: -500000000}), types.Of(types.Interval), nil},
-		{"the smallest INTERVAL", pv(&durationpb.Duration{Seconds: -9223372036854, Nanos: -775808000}), types.Of(types.Interval), nil},
-		{"the largest INTERVAL", pv(&durationpb.Duration{Seconds: 9223372036854, Nanos: 775807000}), types.Of(types.Interval), nil},
+		{"the smallest INTERVAL", pv(&durationpb.Duration{Seconds: -315576000000}), types.Of(types.Interval), nil},
+		{"the largest INTERVAL", pv(&durationpb.Duration{Seconds: 315576000000}), types.Of(types.Interval), nil},
+		{"an INTERVAL near the largest", pv(&durationpb.Duration{Seconds: 315575999999, Nanos: 999999000}), types.Of(types.Interval), nil},
 		{"JSON", jsonPV(`{ "b": 1.10, "a": [] }`), types.Of(types.JSON), jsonPV(`{"a":[],"b":1.10}`)},
 		{"Array", arrayPV(pv(int64(1)), pv(int64(2))), typestest.Must(types.ArrayOf(types.Of(types.Int64))), nil},
 		{"Struct", structPV(pv(nil), decimalPV("2")), row, structPV(pv(nil), decimalPV("2.000"))},
@@ -118,16 +119,19 @@ func TestAValueOfEachKindConvertsBothWays(t *testing.T) {
 	}
 }
 
-// An INTERVAL from Protobuf outside the range of an INT64 of microseconds
-// fails with VALUE_OUT_OF_RANGE, and one that is not a valid duration, or
-// has a part of a microsecond, with INVALID_VALUE.
+// An INTERVAL from Protobuf outside the range of INTERVAL, -315576000000 to
+// 315576000000 seconds, fails with VALUE_OUT_OF_RANGE, and one that is not a
+// valid duration, or has a part of a microsecond, with INVALID_VALUE.
 func TestAnIntervalOutsideItsRangeOrFormFails(t *testing.T) {
 	for _, c := range []struct {
 		d    *durationpb.Duration
 		want reasons.Error
 	}{
-		{&durationpb.Duration{Seconds: -9223372036854, Nanos: -775809000}, reasons.ValueOutOfRange},
-		{&durationpb.Duration{Seconds: 9223372036854, Nanos: 775808000}, reasons.ValueOutOfRange},
+		{&durationpb.Duration{Seconds: -315576000000, Nanos: -1000}, reasons.ValueOutOfRange},
+		{&durationpb.Duration{Seconds: 315576000000, Nanos: 1000}, reasons.ValueOutOfRange},
+		{&durationpb.Duration{Seconds: 315576000001}, reasons.ValueOutOfRange},
+		{&durationpb.Duration{Seconds: -9223372036854, Nanos: -775808000}, reasons.ValueOutOfRange},
+		{&durationpb.Duration{Seconds: 9223372036854, Nanos: 775807000}, reasons.ValueOutOfRange},
 		{&durationpb.Duration{Seconds: math.MinInt64}, reasons.ValueOutOfRange},
 		{&durationpb.Duration{Seconds: math.MaxInt64, Nanos: 999999000}, reasons.ValueOutOfRange},
 		{&durationpb.Duration{Seconds: 1, Nanos: -1000}, reasons.InvalidValue},

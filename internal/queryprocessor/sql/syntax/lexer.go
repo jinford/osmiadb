@@ -223,7 +223,11 @@ func (l *lexer) operator() token {
 	case '%':
 		kind = tPercent
 	case '=':
-		kind = tEq
+		if strings.HasPrefix(rest, "=>") {
+			kind, size = tFatArrow, 2
+		} else {
+			kind = tEq
+		}
 	case '!':
 		if strings.HasPrefix(rest, "!=") {
 			kind, size = tNe, 2

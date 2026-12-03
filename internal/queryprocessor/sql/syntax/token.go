@@ -35,6 +35,7 @@ const (
 	tConcat
 	tArrow
 	tArrowText
+	tFatArrow
 )
 
 // kindNames are the names of the kinds of the tokens. An error names the
@@ -71,6 +72,7 @@ var kindNames = [...]string{
 	tConcat:      "'||'",
 	tArrow:       "'->'",
 	tArrowText:   "'->>'",
+	tFatArrow:    "'=>'",
 }
 
 func (k tokenKind) String() string { return kindNames[k] }

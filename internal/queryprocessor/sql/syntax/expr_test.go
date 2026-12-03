@@ -106,6 +106,14 @@ func TestExpressions(t *testing.T) {
 		{"ARRAY['a', 'b']", "(array 'a' 'b')"},
 		{"ARRAY[]", "(array)"},
 		{"ARRAY[1][1]", "(index (array 1) 1)"},
+		{"STRUCT(1 AS id, 'x' AS name)", "(struct (as 1 id) (as 'x' name))"},
+		{"struct(1, a + 1)", "(struct 1 (+ a 1))"},
+		{"STRUCT(STRUCT(1 AS a) AS \"order\")", "(struct (as (struct (as 1 a)) \"order\"))"},
+		{"MAP['color' => 'red', 'size' => 'L']", "(map (=> 'color' 'red') (=> 'size' 'L'))"},
+		{"MAP[]", "(map)"},
+		{"MAP[a = 1 => b]", "(map (=> (= a 1) b))"},
+		{"MAP[1 => MAP[2 => 3]]", "(map (=> 1 (map (=> 2 3))))"},
+		{"MAP['a' => 1]['a']", "(index (map (=> 'a' 1)) 'a')"},
 
 		// Conditional expressions, casts, and calls.
 		{"CASE WHEN x = 0 THEN 0 ELSE 10 / x END", "(case nil (= x 0) 0 (/ 10 x))"},
@@ -177,6 +185,14 @@ func TestExpressionErrors(t *testing.T) {
 		{"SELECT 1 2", 9, "expected the end of the statement, found an integer literal"},
 		{"SELECT 'secret' 'x'", 16, "expected the end of the statement, found a string literal"},
 		{"SELECT a IN ()", 13, "expected an expression, found ')'"},
+		{"SELECT STRUCT()", 14, "a STRUCT(...) has at least one field"},
+		{"SELECT STRUCT(1 AS a, 2)", 23, "the fields of a STRUCT(...) have names with AS, all of them or none"},
+		{"SELECT STRUCT(1, 2 AS b)", 19, "the fields of a STRUCT(...) have names with AS, all of them or none"},
+		{"SELECT STRUCT(1 AS 2)", 19, "expected the name of a field, found an integer literal"},
+		{"SELECT MAP['a']", 14, "expected '=>', found ']'"},
+		{"SELECT MAP['a' => 1 'b' => 2]", 20, "expected ',', found a string literal"},
+		{"SELECT MAP['a' => 1,]", 20, "expected an expression, found ']'"},
+		{"SELECT MAP('a' => 1)", 10, "expected '[', found '('"},
 	}
 	for _, tt := range tests {
 		checkError(t, tt.sql, "SQL_SYNTAX", tt.offset, tt.message)

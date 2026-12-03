@@ -53,6 +53,12 @@ var nestings = map[string]func(n int) string{
 	"ARRAY": func(n int) string {
 		return "SELECT " + strings.Repeat("ARRAY[", n) + "1" + strings.Repeat("]", n)
 	},
+	"STRUCT": func(n int) string {
+		return "SELECT " + strings.Repeat("STRUCT(", n) + "1" + strings.Repeat(")", n)
+	},
+	"MAP": func(n int) string {
+		return "SELECT " + strings.Repeat("MAP[1 => ", n) + "1" + strings.Repeat("]", n)
+	},
 	"indexes": func(n int) string {
 		return "SELECT " + strings.Repeat("a[", n) + "1" + strings.Repeat("]", n)
 	},

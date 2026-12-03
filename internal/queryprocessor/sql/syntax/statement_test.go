@@ -268,7 +268,7 @@ func TestNodePositions(t *testing.T) {
 	for _, sql := range []string{
 		"1", "DATE '2026-01-15'", "?", "a.b", "-a", "NOT a", "a + b", "a AND b", "a IS NULL",
 		"a BETWEEN 1 AND 2", "a IN (1)", "a LIKE 'x'", "CASE WHEN a THEN b END", "CAST(a AS INT64)",
-		"f(a)", "EXISTS (SELECT 1)", "(SELECT 1)", "ARRAY[1]", "a[1]",
+		"f(a)", "EXISTS (SELECT 1)", "(SELECT 1)", "ARRAY[1]", "a[1]", "STRUCT(1)", "MAP[1 => 2]",
 	} {
 		if got := parseExpr(t, sql).Pos(); got != len("SELECT ") {
 			t.Errorf("%s begins at %d, want %d", sql, got, len("SELECT "))

@@ -3,7 +3,6 @@ package server
 import (
 	"errors"
 	"fmt"
-	"math"
 	"math/bits"
 
 	osmiav1 "github.com/osmiadb/osmia/api/go/osmia/v1"
@@ -181,7 +180,7 @@ func nestable(depth int) error {
 // INVALID_VALUE when d is not a duration of Protobuf, with nanos from
 // -999999999 to 999999999 and of the sign of seconds, or has a part of a
 // microsecond, and with VALUE_OUT_OF_RANGE when d does not fit the range of
-// INTERVAL.
+// INTERVAL, which is narrower than the range of an INT64 of seconds.
 func interval(d *durationpb.Duration) (timeval.Interval, error) {
 	sec, nanos := d.GetSeconds(), int64(d.GetNanos())
 	switch {
@@ -192,19 +191,24 @@ func interval(d *durationpb.Duration) (timeval.Interval, error) {
 	}
 	hi, lo := bits.Mul64(magnitude(sec), 1e6)
 	mag, carry := bits.Add64(lo, magnitude(nanos)/1000, 0)
-	neg := sec < 0 || nanos < 0
-	limit := uint64(math.MaxInt64)
-	if neg {
-		// The smallest INT64 has one more than the largest.
-		limit++
+	if hi != 0 || carry != 0 || mag > timeval.MaxIntervalMicros {
+		return timeval.Interval{}, intervalOutOfRange()
 	}
-	if hi != 0 || carry != 0 || mag > limit {
-		return timeval.Interval{}, dberr.New(reasons.ValueOutOfRange, "the INTERVAL is outside the range of INTERVAL, the microseconds of an INT64")
+	micros := int64(mag)
+	if sec < 0 || nanos < 0 {
+		micros = -micros
 	}
-	if neg {
-		return timeval.IntervalFromMicros(-int64(mag)), nil
+	iv, ok := timeval.IntervalFromMicros(micros)
+	if !ok {
+		return timeval.Interval{}, intervalOutOfRange()
 	}
-	return timeval.IntervalFromMicros(int64(mag)), nil
+	return iv, nil
+}
+
+// intervalOutOfRange returns the VALUE_OUT_OF_RANGE error of an INTERVAL
+// outside the range of INTERVAL.
+func intervalOutOfRange() error {
+	return dberr.New(reasons.ValueOutOfRange, "the INTERVAL is outside the range of INTERVAL, -315576000000 to 315576000000 seconds")
 }
 
 // magnitude returns the absolute value of n.
