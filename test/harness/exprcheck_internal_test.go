@@ -1,0 +1,225 @@
+package harness
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/format/logentry"
+	"github.com/osmiadb/osmia/internal/queryprocessor/access"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/uuidvalue"
+)
+
+// The operations of exprScriptRequests, by their numbers in the history.
+const (
+	exprOpSetup = iota
+	exprOpRead
+	exprOpUpdate
+	exprOpDivision
+	exprOpIDs
+	exprOpIDQuery
+	exprOpMoreIDs
+	exprOpReadOnly
+)
+
+// exprScriptOutcomes are the outcomes of the operations of
+// exprScriptRequests.
+var exprScriptOutcomes = []Outcome{OK, OK, OK, Fail, OK, OK, OK, OK}
+
+// exprScriptRequests are requests with expressions that one worker sends
+// one after the other: reads of expressions of the columns of exTable, a
+// change of a row to expressions of its values, a read that divides by 0,
+// inserts of the values of uuidv7() and NOW(), the Query of them, and a
+// batch that only reads expressions.
+func exprScriptRequests() []txOp {
+	batch := func(steps ...Step) txOp { return txOp{method: MethodExecuteTx, steps: steps} }
+	query := func(sql string, params ...Value) txOp {
+		return txOp{method: MethodQuery, steps: []Step{{SQL: sql, Params: params}}}
+	}
+	row := func(k, i int64, d string) []Value {
+		return []Value{
+			Int64Value(k), Int64Value(i), DecimalValue(d), ArrayValue(Int64Value(1), Int64Value(2)),
+			MapValue(MapEntry{Key: StringValue("a"), Value: Int64Value(5)}),
+			StructValue(Int64Value(k), NullValue(), StructValue(DecimalValue("1.25"), ArrayValue(Int64Value(k)))),
+			JSONValue(`{"a":[1,{"b":"x"}],"s":"str"}`),
+		}
+	}
+	read := "SELECT k, i * 2, d / 3, x.st.z.v, m['a'], json_value(j, '$.a[1].b'), CASE WHEN i > 0 THEN d ELSE 0 END FROM ex AS x ORDER BY k"
+	return []txOp{
+		exprOpSetup: batch(
+			Step{SQL: createMarkerTable},
+			Step{SQL: createExTable},
+			Step{SQL: createGenTable},
+			Step{SQL: "INSERT INTO ex (k, i, d, a, m, st, j) VALUES (?, ?, ?, ?, ?, ?, ?), (?, ?, ?, ?, ?, ?, ?)", Params: slices.Concat(row(0, 7, "2.5"), row(3, 0, "-1.0001"))},
+			markerStep(1),
+		),
+		exprOpRead:     query(read),
+		exprOpUpdate:   batch(Step{SQL: "UPDATE ex SET i = i + 1, d = round(d * 1.5, 4), st = st WHERE k = ?", Params: []Value{Int64Value(0)}}, markerStep(2)),
+		exprOpDivision: query("SELECT k, 10 / i FROM ex WHERE k = ?", Int64Value(3)),
+		exprOpIDs: batch(
+			Step{SQL: "INSERT INTO gen (u, m, i, t) VALUES (uuidv7(), ?, ?, NOW()), (uuidv7(), ?, ?, NOW())", Params: []Value{Int64Value(3), Int64Value(0), Int64Value(3), Int64Value(1)}},
+			markerStep(3),
+		),
+		exprOpIDQuery: query(idQuery),
+		exprOpMoreIDs: batch(
+			Step{SQL: "INSERT INTO gen (u, m, i, t) VALUES (uuidv7(), ?, ?, NOW())", Params: []Value{Int64Value(4), Int64Value(0)}},
+			markerStep(4),
+		),
+		exprOpReadOnly: batch(Step{SQL: read}, Step{SQL: "SELECT k, has(a, k), length(a) FROM ex WHERE k BETWEEN ? AND ? ORDER BY k", Params: []Value{Int64Value(0), Int64Value(5)}}),
+	}
+}
+
+// exprScriptRun runs exprScriptRequests on a server, and returns the
+// history, the commits, and the content of the Table / State layer that the
+// server kept at its stop.
+func exprScriptRun(t *testing.T) ([]Op, []Commit, Model) {
+	t.Helper()
+	return runScript(t, exprScriptRequests(), exprScriptOutcomes)
+}
+
+func TestTheChecksFindNoViolationInTheExpressionScript(t *testing.T) {
+	ops, commits, state := exprScriptRun(t)
+	if ops[exprOpDivision].Reason != "DIVISION_BY_ZERO" {
+		t.Fatalf("the read that divides by 0 failed with %q, want DIVISION_BY_ZERO", ops[exprOpDivision].Reason)
+	}
+	vs, err := CheckTransactions(ops, commits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs = append(vs, CheckState(state)...)
+	// The serial run sends the values of uuidv7() and NOW() that the entries
+	// wrote, and writes the same rows of gen.
+	vs = append(vs, runSerialCheck(t, ops, commits, state)...)
+	if len(vs) > 0 {
+		t.Errorf("the checks reported %v on the expression script, want none", vs)
+	}
+}
+
+// withResult returns ops with the value at the row and the column of the
+// result of statement 0 of operation i changed to v.
+func withResult(ops []Op, i, row, col int, v Value) []Op {
+	ops = slices.Clone(ops)
+	op := ops[i]
+	res := op.Response.Results[0]
+	res.Rows = slices.Clone(res.Rows)
+	res.Rows[row] = slices.Clone(res.Rows[row])
+	res.Rows[row][col] = v
+	op.Response = &Response{Results: []StepResult{res}}
+	ops[i] = op
+	return ops
+}
+
+// A read of an expression with another value than the rules give sees no
+// committed state.
+func TestCheckTransactionsReportsAReadOfAnotherComputedValue(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	if got := rowText(ops[exprOpRead].Response.Results[0].Rows[0]); got != `[{"int64":0},{"int64":14},{"decimal":"0.833333333"},{"decimal":"1.2500"},{"int64":5},{"string":"x"},{"decimal":"2.5000"}]` {
+		t.Fatalf("the read of expressions returned %s", got)
+	}
+	// The quotient rounded half to even, and not half away from 0.
+	ops = withResult(ops, exprOpRead, 0, 2, DecimalValue("0.833333334"))
+	checkReports(t, ops, commits, "TX-4", "the reads of operation 1 see no committed state")
+}
+
+// An entry that writes another value than the expressions of its statements
+// give on the state before it is a violation of TX-3.
+func TestCheckTransactionsReportsAnEntryWithAnotherComputedValue(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	commits = slices.Clone(commits)
+	ex := tableAfter(t, commits, exTable)
+	u := commitOf(t, commits, 2)
+	commits[u] = editEntry(t, commits[u], func(mutations []logentry.Mutation) []logentry.Mutation {
+		for k, eff := range mutations {
+			p, ok := eff.(logentry.TablePut)
+			if !ok || !access.RowSpan(ex.ID).Contains(p.Key) {
+				continue
+			}
+			row, err := access.Table{Def: ex}.DecodeRow(p.Key, p.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row[1] = types.Int64Value(9)
+			if _, p.Value, err = (access.Table{Def: ex}).EncodeRow(row); err != nil {
+				t.Fatal(err)
+			}
+			mutations[k] = p
+		}
+		return mutations
+	})
+	checkReports(t, ops, commits, "TX-3", "operation 2", `writes the row [{"int64":0}]`, `{"int64":9}`, `{"int64":8}`)
+}
+
+// An error with a reason that the statements give on no state that the
+// request can read is a violation of TX-4.
+func TestCheckTransactionsReportsAnErrorThatNoStateGives(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	ops = slices.Clone(ops)
+	op := ops[exprOpDivision]
+	op.Reason = "VALUE_OUT_OF_RANGE"
+	ops[exprOpDivision] = op
+	checkReports(t, ops, commits, "TX-4", "operation 3 failed with VALUE_OUT_OF_RANGE", "they can give DIVISION_BY_ZERO")
+}
+
+// A value of uuidv7() that is not greater than a value of a request that
+// ended before it does not grow in the order of the generation.
+func TestCheckTransactionsReportsAUUIDv7ThatDoesNotGrow(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	ops = withResult(ops, exprOpIDQuery, 0, 0, UUIDValue("00000000-0000-7000-8000-000000000000"))
+	checkReports(t, ops, commits, "", "operation 5 started after operation 4 ended", "the values of uuidv7() grow in the order of their generation")
+}
+
+// A value of uuidv7() of another version is not a value of uuidv7().
+func TestCheckTransactionsReportsAUUIDOfAnotherVersion(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	u, err := uuidvalue.Parse(*ops[exprOpIDQuery].Response.Results[0].Rows[0][0].UUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u[6] = u[6]&0x0f | 0x40
+	ops = withResult(ops, exprOpIDQuery, 0, 0, UUIDValue(u.String()))
+	checkReports(t, ops, commits, "", "operation 5 got the value", "which is not a UUID of the version 7")
+}
+
+// A NOW() before the NOW() and the commit time of a request that ended
+// before it goes back with the time of the leader.
+func TestCheckTransactionsReportsANowThatGoesBack(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	ops = withResult(ops, exprOpIDQuery, 0, 1, TimestampValue(0, 0))
+	checkReports(t, ops, commits, "TX-7", "operation 5 started after operation 4 ended", "the time of the leader does not go back")
+}
+
+// A transaction writes one value of NOW(), which is not later than its
+// commit time.
+func TestCheckTransactionsReportsAnotherNowInOneTransaction(t *testing.T) {
+	ops, commits, _ := exprScriptRun(t)
+	commits = slices.Clone(commits)
+	gen := tableAfter(t, commits, genTable)
+	c := commitOf(t, commits, 3)
+	commits[c] = editEntry(t, commits[c], func(mutations []logentry.Mutation) []logentry.Mutation {
+		for k, eff := range mutations {
+			p, ok := eff.(logentry.TablePut)
+			if !ok || !access.RowSpan(gen.ID).Contains(p.Key) {
+				continue
+			}
+			row, err := access.Table{Def: gen}.DecodeRow(p.Key, p.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row[2].AsInt64() != 0 {
+				continue
+			}
+			later, ok := row[3].AsTimestamp().Add(mustInterval("1 minute"))
+			if !ok {
+				t.Fatal("a minute after NOW() is outside the range of TIMESTAMP")
+			}
+			row[3] = types.TimestampValue(later)
+			if _, p.Value, err = (access.Table{Def: gen}).EncodeRow(row); err != nil {
+				t.Fatal(err)
+			}
+			mutations[k] = p
+		}
+		return mutations
+	})
+	checkReports(t, ops, commits, "TX-7", "the transaction of operation 4", "which is the same in one transaction")
+	checkReports(t, ops, commits, "TX-7", "the transaction of operation 4 wrote the value", "which is after its commit time")
+}

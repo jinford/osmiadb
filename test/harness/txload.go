@@ -82,7 +82,8 @@ import (
 //     them at the same time,
 //   - between these requests, a request on the tables of the types, which
 //     have a column of every type and a primary key of every type that a key
-//     can have (typeload.go).
+//     can have (typeload.go), and a request with expressions of the
+//     operators and the functions, NOW(), and uuidv7() (exprload.go).
 //
 // About a third of the batches go as an interactive transaction instead
 // (interactive.go): the same statements, one at a time on a stream of
@@ -230,6 +231,11 @@ type planner struct {
 	types         *typeLoad
 	typeKeyMarker int64
 	typeKeyRow    int64
+	// exKeyMarker and exKeyRow are the marker and the number of the rows
+	// that the next batch inserts into exTable at the keys of the batch
+	// alone.
+	exKeyMarker int64
+	exKeyRow    int64
 }
 
 // newTxLoad returns the load that seed decides.
@@ -269,11 +275,13 @@ func newTxLoad(seed Seed) txLoad {
 		setup = append(setup, Step{SQL: createData(name, false)})
 	}
 	setup = append(setup, p.types.setup(typeShape)...)
+	setup = append(setup, exprSetup(seed.Rand(streamExprShape))...)
 	l.setup = txOp{method: MethodExecuteTx, steps: p.marked(setup)}
 	for w := range workers {
 		rng := seed.Rand(streamWorker + uint64(w))
 		modes := seed.Rand(streamSendModes + uint64(w))
 		typed := seed.Rand(streamTypes + uint64(w))
+		exprs := seed.Rand(streamExprs + uint64(w))
 		tw := txWorker{entry: EntryGRPC}
 		if rng.IntN(2) == 1 {
 			tw.entry = EntryHTTPJSON
@@ -283,6 +291,13 @@ func newTxLoad(seed Seed) txLoad {
 				op := p.typeOp(typed)
 				if typed.IntN(100) < 3 {
 					op.limit = time.Duration(1 + typed.Int64N(int64(2*time.Millisecond)))
+				}
+				tw.ops = append(tw.ops, op)
+			}
+			if exprs.IntN(exprOpOneIn) == 0 {
+				op := p.exprOp(exprs)
+				if exprs.IntN(100) < 3 {
+					op.limit = time.Duration(1 + exprs.Int64N(int64(2*time.Millisecond)))
 				}
 				tw.ops = append(tw.ops, op)
 			}
@@ -596,14 +611,15 @@ func markerStep(m int64) Step {
 }
 
 // finalReads returns the requests that read every table of the load after
-// the load: a Query of each table of the data, of markerTable, and of each
-// table of the types, in the order of its key.
+// the load: a Query of each table of the data, of markerTable, of each
+// table of the types, in the order of its key, and of the tables of the
+// expressions, with the Query of uuidv7() and NOW().
 func (l txLoad) finalReads() []txOp {
 	var ops []txOp
 	for _, name := range slices.Concat([]string{markerTable}, l.tables, l.dropped, l.tenantTables) {
 		ops = append(ops, txOp{method: MethodQuery, steps: []Step{selectAll(name)}})
 	}
-	return append(ops, l.types.finalReads()...)
+	return slices.Concat(ops, l.types.finalReads(), exprFinalReads())
 }
 
 // serverClient sends the requests of the load to a server through one entry
@@ -777,6 +793,10 @@ var notRun = map[string]bool{
 	// The load never sends another request with a key that it used in a
 	// tenant, and the check of TX-6 reports this error.
 	reasons.IdempotencyKeyReused.Reason(): true,
+	// The errors of the expressions, whose reasons checkErrors checks.
+	reasons.ValueOutOfRange.Reason(): true,
+	reasons.DivisionByZero.Reason():  true,
+	reasons.InvalidValue.Reason():    true,
 }
 
 // errUnexpected says that the server answered with an error that the load

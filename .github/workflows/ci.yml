@@ -224,8 +224,13 @@ jobs:
     env:
       # One shard runs the tests of the harness whose names match the
       # pattern, and the other skips them. So each test of the harness runs
-      # in one of the two.
-      HARNESS_A: ^Test[A-R]
+      # in one of the two. The pattern splits the tests by their measured
+      # times with the race detector, so that the two shards take about the
+      # same time: TestShortRun alone takes about half of the time, and the
+      # second shard runs little else. Move the boundary by those times when
+      # a shard nears the time limit of go test. The runs with a defect
+      # switch skip themselves with the race detector.
+      HARNESS_A: ^Test([A-R]|St|T)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/go
