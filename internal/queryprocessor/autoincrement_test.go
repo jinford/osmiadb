@@ -188,6 +188,12 @@ func TestANewTermGivesNoNumberOfTheTermBefore(t *testing.T) {
 
 		shown := openInteractive(t, next)
 		wantRows(t, "the number that the transaction shows", shown.execute(t, "INSERT INTO counted (name) VALUES ('shown') RETURNING id"), [][]types.Value{{i64(4)}})
+		// The save of the number waits for the commit of its entry, and a
+		// leader starts after the State Machine applied every committed
+		// entry, as the node starts it.
+		if err := e.run.WaitApplied(t.Context(), e.log.CommittedLSN()); err != nil {
+			t.Fatal(err)
+		}
 		last := startLeader(t, e)
 		if err := shown.end(Rollback); err != nil {
 			t.Fatalf("the rollback of the shown number: %v", err)
