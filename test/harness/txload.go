@@ -84,7 +84,7 @@ import (
 //     have a column of every type and a primary key of every type that a key
 //     can have (typeload.go), a request with expressions of the operators
 //     and the functions, NOW(), and uuidv7() (exprload.go), and a request
-//     with queries of more than one table: joins, subqueries, WITH, UNION,
+//     with queries of more than one table: subqueries, WITH, UNION,
 //     LIMIT, GROUP BY, the aggregate functions, DISTINCT, INSERT ... SELECT,
 //     and RETURNING (queryload.go).
 //

@@ -5,8 +5,6 @@ import (
 	"reflect"
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
-	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
 // A query joins the items of its FROM in the order of the statement, with
@@ -24,16 +22,6 @@ type Join struct {
 // the items before it.
 type JoinItem struct {
 	Input Node
-	// Kind is the kind of the join. It is the zero JoinKind for the first
-	// item.
-	Kind syntax.JoinKind
-	// On is the condition of ON, or nil. It reads the row of the items up
-	// to this one, and a row joins when it is TRUE.
-	On *bind.Expr
-	// None holds the value of each column of the item in a row of a LEFT
-	// JOIN for which no row of the item joins: NULL, or the empty Array or
-	// Map for a column that has no NULL. It is nil for another kind.
-	None []types.Value
 	// Where holds the terms of WHERE that the join evaluates once it has
 	// the row of the items up to this one, in their order. They read that
 	// row. A row for which one of them is not TRUE joins no row of the
@@ -63,10 +51,7 @@ func (n *Join) Width() int {
 // holds: the rows of the query level. A query with no FROM has one row with
 // no column.
 //
-// The conditions that narrow the range of an item are the terms of WHERE
-// and of the ON of the item. The right item of a LEFT JOIN takes the terms
-// of its ON alone: a row with no match must stay in the result, and WHERE
-// only removes rows after the join.
+// The conditions that narrow the range of an item are the terms of WHERE.
 func from(q *bind.Query) Node {
 	if len(q.From) == 0 {
 		return filtered(&OneRow{}, q)
@@ -75,17 +60,7 @@ func from(q *bind.Query) Node {
 	items := make([]JoinItem, len(q.From))
 	offset := 0
 	for i, item := range q.From {
-		conds := terms(item.On)
-		if item.Join != syntax.JoinLeft {
-			conds = append(conds[:len(conds):len(conds)], where...)
-		}
-		items[i] = JoinItem{Input: source(item, Place{Item: i, Offset: offset}, conds), Kind: item.Join, On: item.On}
-		if item.Join == syntax.JoinLeft {
-			items[i].None = make([]types.Value, len(item.Columns))
-			for j, c := range item.Columns {
-				items[i].None[j] = types.NullOf(c.Type)
-			}
-		}
+		items[i] = JoinItem{Input: source(item, Place{Item: i, Offset: offset}, where)}
 		offset += len(item.Columns)
 	}
 	if len(items) == 1 {

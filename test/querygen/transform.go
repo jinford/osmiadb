@@ -59,7 +59,6 @@ var transformations = []struct {
 	make func(*Gen) Case
 }{
 	{"where", (*Gen).where},
-	{"on", (*Gen).on},
 	{"in", (*Gen).in},
 	{"with", (*Gen).with},
 	{"union", (*Gen).union},
@@ -134,37 +133,6 @@ func (g *Gen) where() Case {
 	for _, c := range partition(p) {
 		part := s.clone()
 		part.where = and(s.where, c)
-		parts = append(parts, part)
-	}
-	return Case{Query: q.String(), Forms: split(q, parts)}
-}
-
-// on returns a query with a join, and the forms that split the rows of an
-// INNER JOIN, or of a CROSS JOIN, by a condition p of its ON: the rows of
-// ON p, of ON NOT p, and of ON p IS NULL, each with the ON of the query
-// before it.
-func (g *Gen) on() Case {
-	q := g.top(shape{items: [2]int{2, 2 + g.r.IntN(2)}})
-	s := q.parts[0]
-	var inner []int
-	for i, f := range s.from[1:] {
-		if f.join != "LEFT JOIN" {
-			inner = append(inner, i+1)
-		}
-	}
-	if len(inner) == 0 {
-		// A LEFT JOIN becomes an INNER JOIN. Its ON reads the same items.
-		s.from[1].join = "JOIN"
-		inner = []int{1}
-	}
-	k := pick(g, inner)
-	f := s.from[k]
-	p := g.pred(&scope{outer: s.sc.outer, level: s.sc.level, cols: s.sc.cols[:f.visible]}, 2)
-	var parts []*selectCore
-	for _, c := range partition(p) {
-		part := s.clone()
-		part.from[k].join = "JOIN"
-		part.from[k].on = and(f.on, c)
 		parts = append(parts, part)
 	}
 	return Case{Query: q.String(), Forms: split(q, parts)}

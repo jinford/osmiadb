@@ -8,8 +8,8 @@
 // specification, and shares no code with the server. It does not know the
 // values that a query returns: a test runs a query and its forms on a
 // server, and compares the rows of the server with each other. A query
-// reads the tables, the queries of WITH, and unnest in FROM, with INNER,
-// LEFT, and CROSS JOIN, and has WHERE, subqueries of each form, which read
+// reads the tables, the queries of WITH, and unnest in FROM, with unnest
+// after a comma, follows the links of the tables with paths, and has WHERE, subqueries of each form, which read
 // the rows of the outer queries at times, UNION, ORDER BY with LIMIT and
 // OFFSET, GROUP BY with the aggregate functions, DISTINCT, and expressions
 // of each type.
@@ -38,6 +38,9 @@ type Gen struct {
 	// true.
 	lifts   []string
 	lifting bool
+	// noSub is true while the generator makes the argument of unnest after
+	// a comma, which has no subquery.
+	noSub bool
 }
 
 // New returns a Gen that takes its choices from r.
@@ -48,12 +51,16 @@ type Schema struct {
 	tables []*table
 }
 
-// table is a generated table: the primary key id, INT64, and columns of
-// other types.
+// table is a generated table: the primary key id, INT64, columns of other
+// types, and at times the link l, Nullable(REF(t0)), which a query
+// follows with a path: l.<column of t0>.
 type table struct {
 	name string
 	cols []column
 	rows [][]string
+	// link is the table t0 when the table has the link l, or nil. The
+	// last value of each row is the value of l.
+	link *table
 }
 
 // column is a column of a table: its name and its type.
@@ -65,7 +72,8 @@ type column struct {
 // Schema returns the tables t0 to t3 and their rows. Each type of the
 // columns is in a table, and each table has some types again, so that the
 // columns of two tables compare. A table has 2 to 7 rows, and no row at
-// times.
+// times. Each of t1 to t3 has the link l to t0 at times, whose value is the
+// id of a row of t0, or NULL.
 func (g *Gen) Schema() *Schema {
 	s := &Schema{tables: make([]*table, 4)}
 	for i := range s.tables {
@@ -89,10 +97,20 @@ func (g *Gen) Schema() *Schema {
 		if g.r.IntN(20) == 0 {
 			n = 0
 		}
+		if tb != s.tables[0] && g.r.IntN(2) == 0 {
+			tb.link = s.tables[0]
+		}
 		for id := 1; id <= n; id++ {
 			row := []string{strconv.Itoa(id)}
 			for _, c := range tb.cols {
 				row = append(row, g.rowValue(c.t))
+			}
+			if tb.link != nil {
+				l := "NULL"
+				if len(tb.link.rows) > 0 && g.r.IntN(4) > 0 {
+					l = pick(g, tb.link.rows)[0]
+				}
+				row = append(row, l)
 			}
 			tb.rows = append(tb.rows, row)
 		}
@@ -109,6 +127,9 @@ func (s *Schema) Statements() []string {
 		defs := []string{"id INT64"}
 		for _, c := range tb.cols {
 			defs = append(defs, c.name+" "+c.t.String())
+		}
+		if tb.link != nil {
+			defs = append(defs, "l Nullable(REF("+tb.link.name+"))")
 		}
 		out = append(out, "CREATE TABLE "+tb.name+" ("+strings.Join(defs, ", ")+", PRIMARY KEY (id))")
 	}

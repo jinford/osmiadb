@@ -7,9 +7,9 @@ import (
 )
 
 // The queries of the load of a run on a server read more than one table, or
-// one table in more than one step: JOIN, LEFT JOIN, and CROSS JOIN;
-// EXISTS, IN, and subqueries that give one value, which read the rows of
-// the levels around them or not; WITH; UNION and UNION ALL; LIMIT, with
+// one table in more than one step: EXISTS, IN, and subqueries that give one
+// value, which read the rows of the levels around them or not, in WHERE and
+// in the items of SELECT; WITH; UNION and UNION ALL; LIMIT, with
 // ORDER BY and without it; GROUP BY, HAVING, and the aggregate functions
 // count, sum, avg, min, and max; and DISTINCT. They read the tables of the
 // data. Some narrow the read of a table to a range of its keys, to one key,
@@ -163,25 +163,34 @@ func (p *planner) query(rng *rand.Rand, tn string) Step {
 	g := &queryGen{p: p, r: rng, tn: tn}
 	switch rng.IntN(17) {
 	case 0:
-		g.w("SELECT x.k AS xk, x.n, y.k AS yk, y.n AS yn FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k")
+		// The value of a row of a second table, and the rows of the first
+		// that have one.
+		y := g.keyed()
+		g.w("SELECT x.k AS xk, x.n, (SELECT y.n FROM ", y, " AS y WHERE y.k = x.k) AS yn FROM ", g.any(), " AS x WHERE EXISTS (SELECT 1 FROM ", y, " AS y WHERE y.k = x.k")
 		if rng.IntN(2) == 0 {
 			g.w(" AND y.n >= x.n")
 		}
-		g.where("x")
+		g.w(")")
+		if rng.IntN(2) == 0 {
+			g.w(" AND ")
+			g.narrow("x")
+		}
 	case 1:
-		g.w("SELECT x.k, x.w, y.w AS yw, y.b FROM ", g.any(), " AS x LEFT JOIN ", g.any(), " AS y ON y.k = x.k")
+		g.w("SELECT x.k, x.w, (SELECT max(y.w) FROM ", g.any(), " AS y WHERE y.k = x.k")
 		if rng.IntN(2) == 0 {
 			g.w(" AND y.b IS NOT NULL")
 		}
+		g.w(") AS yw FROM ", g.any(), " AS x")
 		g.where("x")
 	case 2:
-		g.w("SELECT x.k, y.k AS yk, x.n - y.n FROM ", g.any(), " AS x CROSS JOIN ", g.any(), " AS y WHERE ")
-		g.narrow("x")
-		g.w(" AND ")
+		g.w("SELECT x.k, (SELECT count(*) FROM ", g.any(), " AS y WHERE ")
 		g.narrow("y")
+		g.w(") AS yc FROM ", g.any(), " AS x WHERE ")
+		g.narrow("x")
 	case 3:
-		g.w("SELECT * FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k LEFT JOIN ", g.any(), " AS z ON z.k = y.k AND z.n > ")
+		g.w("SELECT x.k, (SELECT max(y.n) FROM ", g.any(), " AS y WHERE y.k = x.k AND EXISTS (SELECT 1 FROM ", g.any(), " AS z WHERE z.k = y.k AND z.n > ")
 		g.v(Int64Value(startAmount))
+		g.w(")) AS m FROM ", g.any(), " AS x")
 		g.where("x")
 	case 4:
 		g.w("SELECT x.k, x.n FROM ", g.any(), " AS x WHERE ")
@@ -236,7 +245,7 @@ func (p *planner) query(rng *rand.Rand, tn string) Step {
 		g.where("x")
 		switch rng.IntN(3) {
 		case 0:
-			g.w(") SELECT c.k, c.n, y.w FROM c JOIN ", g.any(), " AS y ON y.k = c.k")
+			g.w(") SELECT c.k, c.n FROM c WHERE c.k IN (SELECT y.k FROM ", g.any(), " AS y)")
 		case 1:
 			g.w(") SELECT * FROM c WHERE c.b IS NULL")
 		default:
@@ -265,7 +274,7 @@ func (p *planner) query(rng *rand.Rand, tn string) Step {
 		g.where("x")
 		g.orderLimit()
 	case 10:
-		g.w("SELECT x.k AS xk, y.n AS yn FROM ", g.keyed(), " AS x LEFT JOIN ", g.keyed(), " AS y ON y.k = x.k")
+		g.w("SELECT x.k AS xk, (SELECT y.n FROM ", g.keyed(), " AS y WHERE y.k = x.k) AS yn FROM ", g.keyed(), " AS x")
 		g.where("x")
 		g.orderLimit()
 	case 11:
@@ -274,7 +283,7 @@ func (p *planner) query(rng *rand.Rand, tn string) Step {
 		g.w(" LIMIT ")
 		g.v(Int64Value(int64(rng.IntN(4))))
 	case 12:
-		g.w("SELECT x.k, y.k AS yk FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k LIMIT ")
+		g.w("SELECT x.k FROM ", g.any(), " AS x WHERE EXISTS (SELECT 1 FROM ", g.any(), " AS y WHERE y.k = x.k) LIMIT ")
 		g.v(Int64Value(int64(1 + rng.IntN(3))))
 	case 13:
 		g.w("SELECT x.b, count(*), sum(x.n), min(x.n), max(x.n), avg(x.n) FROM ", g.any(), " AS x")
@@ -285,8 +294,7 @@ func (p *planner) query(rng *rand.Rand, tn string) Step {
 			g.v(Int64Value(int64(1 + rng.IntN(3))))
 		}
 	case 14:
-		g.w("SELECT count(*), count(y.k), count(DISTINCT x.b), sum(x.n + y.n), min(y.w) FROM ", g.any(), " AS x LEFT JOIN ", g.any(), " AS y ON y.k = x.k")
-		g.where("x")
+		g.w("SELECT count(*), count(DISTINCT x.b), sum(x.n), min(x.w) FROM ", g.any(), " AS x WHERE x.k IN (SELECT y.k FROM ", g.any(), " AS y)")
 	case 15:
 		g.w("SELECT x.k, (SELECT max(y.n) FROM ", g.any(), " AS y WHERE y.k = x.k) AS m FROM ", g.any(), " AS x")
 		g.where("x")
@@ -296,7 +304,7 @@ func (p *planner) query(rng *rand.Rand, tn string) Step {
 			g.where("x")
 			break
 		}
-		g.w("SELECT DISTINCT x.n, y.b FROM ", g.any(), " AS x JOIN ", g.any(), " AS y ON y.k = x.k")
+		g.w("SELECT DISTINCT x.n FROM ", g.any(), " AS x WHERE EXISTS (SELECT 1 FROM ", g.any(), " AS y WHERE y.k = x.k)")
 	}
 	return g.step()
 }
@@ -407,7 +415,7 @@ func (g *queryGen) returning() {
 }
 
 // insertSelect writes INSERT ... SELECT that copies the rows at a range of
-// the hot keys of a table, or of a join of two tables, into a table at the
+// the hot keys of a table, with values of a second table, into a table at the
 // keys of the batch alone, from the row number row of the batch, or that
 // writes one row of aggregate functions of those rows. It returns the
 // number of the rows that it can write.
@@ -431,14 +439,19 @@ func (g *queryGen) insertSelect(row int) int {
 	g.v(Int64Value(base))
 	g.w(" + x.k, ")
 	g.v(p.writer())
+	y := ""
 	if g.r.IntN(2) == 0 {
 		g.w(", x.b, x.n FROM ", g.keyed(), " AS x")
 	} else {
-		g.w(", y.b, x.n + y.n FROM ", g.keyed(), " AS x JOIN ", g.keyed(), " AS y ON y.k = x.k")
+		y = g.keyed()
+		g.w(", (SELECT y.b FROM ", y, " AS y WHERE y.k = x.k), x.n + (SELECT y.n FROM ", y, " AS y WHERE y.k = x.k) FROM ", g.keyed(), " AS x")
 	}
 	g.w(" WHERE x.k >= ")
 	g.v(Int64Value(lo))
 	g.w(" AND x.k < ")
 	g.v(Int64Value(lo + int64(n)))
+	if y != "" {
+		g.w(" AND EXISTS (SELECT 1 FROM ", y, " AS y WHERE y.k = x.k)")
+	}
 	return n
 }

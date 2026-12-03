@@ -41,7 +41,7 @@ func TestAGroupedQueryReadsItsKeysAndItsAggregates(t *testing.T) {
 		{"SELECT count(*) AS n, sum(id) AS s, avg(id) AS a, min(name) AS m, count(DISTINCT name) AS d FROM t", 0, 5, false, "n:INT64 s:Nullable(INT64) a:Nullable(DECIMAL(38, 9)) m:Nullable(STRING) d:INT64"},
 		{"SELECT 1 AS one FROM t HAVING TRUE", 0, 0, true, "one:INT64"},
 		{"SELECT name FROM t GROUP BY name HAVING max(id) > 1 ORDER BY count(*)", 1, 2, true, "name:STRING"},
-		{"SELECT u.ref, count(*) AS n FROM t JOIN u ON u.id = t.id GROUP BY u.ref", 1, 1, false, "ref:INT64 n:INT64"},
+		{"SELECT tag, count(*) AS n FROM u, unnest(u.tags) AS tag GROUP BY tag", 1, 1, false, "tag:STRING n:INT64"},
 	} {
 		s := selectIn(t, tt.sql, c)
 		q := &s.Query
@@ -75,7 +75,7 @@ func TestAGroupedQueryFailsForAColumnOutsideItsKeys(t *testing.T) {
 		{"SELECT name FROM t GROUP BY name ORDER BY id", reasons.InvalidRequest},
 		{"SELECT name, (SELECT u.ref FROM u WHERE u.id = t.id) AS r FROM t GROUP BY name", reasons.InvalidRequest},
 		{"SELECT id FROM t WHERE count(*) > 1", reasons.InvalidRequest},
-		{"SELECT t.id FROM t JOIN u ON count(*) > 1", reasons.InvalidRequest},
+		{"SELECT u.id FROM u, unnest(ARRAY[count(*)]) AS n", reasons.InvalidRequest},
 		{"SELECT count(*) AS n FROM t GROUP BY count(*)", reasons.InvalidRequest},
 		{"SELECT max(count(*)) AS n FROM t", reasons.InvalidRequest},
 		{"SELECT id FROM t ORDER BY count(*)", reasons.InvalidRequest},

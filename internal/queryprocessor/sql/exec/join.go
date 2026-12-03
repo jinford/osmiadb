@@ -5,7 +5,6 @@ import (
 
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
 	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
-	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
 	"github.com/osmiadb/osmia/internal/queryprocessor/types"
 )
 
@@ -13,11 +12,9 @@ func init() { register((*run).join) }
 
 // join runs the Join n with nested loops, in the order of its items: for
 // each row of the items before an item, it runs the item again, with that
-// row as its left row, and joins each row of the item for which ON is TRUE.
-// A row of the items before the item of a LEFT JOIN that joins no row of
-// the item joins the values of the item that have nothing. A row of the
-// items up to an item joins the items after it only when each term of WHERE
-// of the item is TRUE for it.
+// row as its left row, and joins each row of the item. A row of the items
+// up to an item joins the items after it only when each term of WHERE of
+// the item is TRUE for it.
 //
 // The size of a joined row is the sum of the sizes of the rows that it
 // joins.
@@ -68,25 +65,16 @@ func (j *joining) from(i, size int) (bool, error) {
 	if i > 0 {
 		start = j.ends[i-1]
 	}
-	more, matched := true, false
+	more := true
 	// The item reads the row of the items before it, which does not change
 	// while the item runs.
 	err := j.run.rows(item.Input, j.env, j.row[:start:start], func(row []types.Value, rowSize int) (bool, error) {
 		copy(j.row[start:end], row)
-		ok, err := holds(item.On, j.row[:end:end], j.env)
-		if err != nil || !ok {
-			return err == nil, err
-		}
-		matched = true
+		var err error
 		more, err = j.where(i, size+rowSize)
 		return more, err
 	})
-	// more is false only after a row joined.
-	if err != nil || matched || item.Kind != syntax.JoinLeft {
-		return more, err
-	}
-	copy(j.row[start:end], item.None)
-	return j.where(i, size)
+	return more, err
 }
 
 // where joins the rows of the items after the index i to the row of the

@@ -46,9 +46,9 @@ func readAs(path, table string, cols ...string) *osmiav1.Row {
 // key, and the columns of the key that the conditions narrow, from the
 // first. The conditions that narrow are '=', IN, IS NULL, the comparisons,
 // and BETWEEN on the columns of the key, in the outermost chain of AND of
-// WHERE and of the ON of the table, with an expression that reads no column
-// of the table or of a table after it. The right table of a LEFT JOIN takes
-// its ON alone. A statement that scans no table, as INSERT ... VALUES,
+// WHERE, with an expression that reads no column of the table: a column of
+// the query around a subquery narrows the read of the subquery. A
+// statement that scans no table, as INSERT ... VALUES,
 // returns no row, and INSERT ... SELECT returns the reads of its query. The
 // queries of WITH and the parts of UNION give their reads too, and unnest
 // reads no table.
@@ -66,7 +66,7 @@ func TestExplainShowsEachReadOfAStatement(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			rows := func(rs ...*osmiav1.Row) []*osmiav1.Row { return rs }
 			i, str := int64Value, stringValue
 			for _, q := range []struct {
@@ -89,41 +89,41 @@ func TestExplainShowsEachReadOfAStatement(t *testing.T) {
 				{sql: "EXPLAIN SELECT * FROM lines WHERE n = 1 AND order_id > 1", want: rows(readOf("lines", "order_id"))},
 				{sql: "EXPLAIN SELECT * FROM lines WHERE order_id IN (1, 2) AND n BETWEEN 1 AND ? AND sku = 'pen'", params: []*osmiav1.Value{i(2)}, want: rows(readOf("lines", "order_id", "n"))},
 				{sql: "EXPLAIN SELECT * FROM lines WHERE order_id IS NULL AND n IN (1)", want: rows(readOf("lines", "order_id", "n"))},
-				// A join reads its tables in the order of the text, and the
-				// range of a later table reads the row of the tables before
+				// A statement reads its tables in the order of the text, and
+				// the range of a subquery reads the row of the query around
 				// it.
 				{
-					sql:  "EXPLAIN SELECT * FROM orders AS o JOIN lines AS l ON l.order_id = o.id WHERE o.id = 1",
-					want: rows(readAs("o", "orders", "id"), readAs("l", "lines", "order_id")),
+					sql:  "EXPLAIN SELECT o.id, ARRAY(SELECT l.n FROM lines AS l WHERE l.order_id = o.id) AS ns FROM orders AS o WHERE o.id = 1",
+					want: rows(readAs("l", "lines", "order_id"), readAs("o", "orders", "id")),
 				},
 				{
-					sql:  "EXPLAIN SELECT * FROM lines AS l JOIN orders AS o ON o.id = l.order_id JOIN skus AS s ON s.sku = l.sku WHERE l.order_id IN (1, 2) AND l.n = 1",
+					sql:  "EXPLAIN SELECT l.n FROM lines AS l WHERE l.order_id IN (1, 2) AND l.n = 1 AND EXISTS (SELECT 1 FROM orders AS o WHERE o.id = l.order_id) AND EXISTS (SELECT 1 FROM skus AS s WHERE s.sku = l.sku)",
 					want: rows(readAs("l", "lines", "order_id", "n"), readAs("o", "orders", "id"), readAs("s", "skus", "sku")),
 				},
 				{
-					sql:  "EXPLAIN SELECT * FROM orders AS o LEFT JOIN lines AS l ON l.order_id = o.id WHERE l.n = 1",
-					want: rows(readAs("o", "orders"), readAs("l", "lines", "order_id")),
+					sql:  "EXPLAIN SELECT l.n FROM lines AS l WHERE l.order_id IN (SELECT o.id FROM orders AS o WHERE o.id = 2)",
+					want: rows(readAs("l", "lines", "order_id"), readAs("o", "orders", "id")),
 				},
 				{
-					sql:  "EXPLAIN SELECT * FROM orders AS o CROSS JOIN orders AS p WHERE p.id > o.id AND o.id = 2",
+					sql:  "EXPLAIN SELECT o.id FROM orders AS o WHERE o.id = 2 AND EXISTS (SELECT 1 FROM orders AS p WHERE p.id > o.id)",
 					want: rows(readAs("o", "orders", "id"), readAs("p", "orders", "id")),
 				},
 				{sql: "EXPLAIN UPDATE lines SET sku = ? WHERE order_id = 1 AND n IN (1, 2)", params: []*osmiav1.Value{str("cap")}, want: rows(readOf("lines", "order_id", "n"))},
 				{sql: "EXPLAIN DELETE FROM orders WHERE id >= 2", want: rows(readOf("orders", "id"))},
 				{sql: "EXPLAIN DELETE FROM orders", want: rows(readOf("orders"))},
 				{sql: "EXPLAIN INSERT INTO orders VALUES (9, 'dan')", want: rows()},
-				{sql: "EXPLAIN INSERT INTO skus SELECT l.sku, o.id FROM lines AS l JOIN orders AS o ON o.id = l.order_id WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readAs("l", "lines", "order_id", "n"), readAs("o", "orders", "id"))},
+				{sql: "EXPLAIN INSERT INTO skus SELECT l.sku, (SELECT o.id FROM orders AS o WHERE o.id = l.order_id) FROM lines AS l WHERE l.order_id IN (1, 9) AND l.n = 1", want: rows(readAs("o", "orders", "id"), readAs("l", "lines", "order_id", "n"))},
 				{sql: "EXPLAIN TRUNCATE TABLE skus", want: rows()},
 				{sql: "EXPLAIN SELECT 1 AS one", want: rows()},
 				// The reads of WITH and of each part of UNION are in the
 				// order of the text, and unnest reads no table.
 				{
-					sql:  "EXPLAIN WITH w AS (SELECT id FROM orders WHERE id IN (1, 2)) SELECT l.n FROM lines AS l JOIN w ON l.order_id = w.id",
-					want: rows(readOf("orders", "id"), readAs("l", "lines")),
+					sql:  "EXPLAIN WITH w AS (SELECT id FROM orders WHERE id IN (1, 2)) SELECT l.n FROM lines AS l WHERE l.order_id IN (SELECT w.id FROM w)",
+					want: rows(readOf("orders", "id"), readAs("l", "lines", "order_id")),
 				},
 				{sql: "EXPLAIN SELECT id FROM orders WHERE id = 1 UNION SELECT order_id FROM lines WHERE order_id > 1", want: rows(readOf("orders", "id"), readOf("lines", "order_id"))},
 				{sql: "EXPLAIN SELECT x FROM unnest(ARRAY[1, 2]) AS x", want: rows()},
-				{sql: "EXPLAIN SELECT o.id FROM orders AS o JOIN unnest(ARRAY[1, 2]) AS x ON x = o.id", want: rows(readAs("o", "orders"))},
+				{sql: "EXPLAIN SELECT o.id FROM orders AS o, unnest(ARRAY[1, 2]) AS x WHERE x = o.id", want: rows(readAs("o", "orders"))},
 			} {
 				cl.checkBoth(t, q.sql, q.params, explainColumns, q.want, true)
 			}
@@ -144,7 +144,7 @@ func TestExplainDoesNotRunItsStatement(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			const overflow = "9223372036854775807 + 1"
 			for _, q := range []struct {
 				sql  string
@@ -182,7 +182,7 @@ func TestExplainOfAStatementThatItDoesNotTakeFails(t *testing.T) {
 		run: func(t *testing.T, c combination) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
-			joinTables(t, cl)
+			orderTables(t, cl)
 			invalid := failure{code: connect.CodeInvalidArgument, reason: "INVALID_REQUEST"}
 			for _, q := range []struct {
 				step *osmiav1.SqlStep
@@ -318,8 +318,9 @@ const generatedStatements = 60
 // The ranges that EXPLAIN shows agree with the conflicts. The tables, their
 // rows, and the statements come from a generator: tables with unique
 // constraints and indexes on a column that allows NULL, SELECT, UPDATE, and DELETE of a table, and
-// SELECT of a join of two, with terms of WHERE and of ON that narrow a range
-// and terms that do not, on the columns of the primary keys, on the column
+// SELECT of a table whose WHERE ends with a subquery of a second table that
+// reads the row of the first, with terms that narrow a range and terms that
+// do not, on the columns of the primary keys, on the column
 // of the indexes, and on another column. For each statement, a transaction
 // runs it and writes a row of its own, a batch then inserts a row into a
 // table that the statement reads, or changes the indexed column of a row,
@@ -330,9 +331,10 @@ const generatedStatements = 60
 // by an index: so a write
 // into the range conflicts, and a write elsewhere does not. The generator
 // knows the forms of the terms that narrow a range, and reads the range
-// columns from EXPLAIN alone. The second table of a join is read for the
-// rows of the first that the join keeps, and the test checks no write whose
-// conflict depends on when the join evaluates WHERE, which no rule decides.
+// columns from EXPLAIN alone. The second table is read for the rows of the
+// first for which the terms of WHERE before the subquery are TRUE, and the
+// test checks no write whose conflict depends on whether the statement reads
+// it for another row, which no rule decides.
 func TestExplainAgreesWithTheConflictsOfGeneratedStatements(t *testing.T) {
 	parallel(t)
 	runScenario(t, interactive([]configuration{configInMemory, configSingleNode}, func(t *testing.T, c combination) {

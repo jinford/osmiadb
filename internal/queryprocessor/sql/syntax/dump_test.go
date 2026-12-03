@@ -225,13 +225,8 @@ func dumpTo(b *strings.Builder, n any) {
 		items = append(items, selectItems(n.Items))
 		if n.From != nil {
 			from := []any{n.From.First}
-			for _, j := range n.From.Joins {
-				kind := map[JoinKind]string{JoinInner: "join", JoinLeft: "left-join", JoinCross: "cross-join"}[j.Kind]
-				if j.On != nil {
-					from = append(from, fmt.Sprintf("(%s %s %s)", kind, dump(j.Table), dump(j.On)))
-				} else {
-					from = append(from, fmt.Sprintf("(%s %s)", kind, dump(j.Table)))
-				}
+			if n.From.Unnest != nil {
+				from = append(from, n.From.Unnest)
 			}
 			items = append(items, "(from "+dumpList(from)+")")
 		}

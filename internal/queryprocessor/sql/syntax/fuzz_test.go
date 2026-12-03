@@ -11,7 +11,7 @@ import (
 // position is in the statement.
 func FuzzParse(f *testing.F) {
 	for _, sql := range []string{
-		"SELECT a, t.*, count(*) AS n FROM s.t AS t LEFT JOIN u ON t.id = u.id WHERE a BETWEEN ? AND 2 GROUP BY a HAVING n > 1 ORDER BY a DESC LIMIT 10 OFFSET 5",
+		"SELECT a, t.*, count(*) AS n FROM s.t AS t, unnest(t.tags) AS u WHERE a BETWEEN ? AND 2 GROUP BY a HAVING n > 1 ORDER BY a DESC LIMIT 10 OFFSET 5",
 		"WITH x AS (SELECT 1) SELECT * FROM x UNION ALL SELECT 2",
 		"SELECT CASE WHEN x = 0 THEN 0 ELSE 10 / x END, CAST(a AS Nullable(DECIMAL(12, 2))), ARRAY[1][1], doc->'a'->>'b'",
 		"SELECT a IN (SELECT b FROM u), EXISTS (SELECT 1), a NOT LIKE 'x%' ESCAPE '!', a IS NOT DISTINCT FROM b",

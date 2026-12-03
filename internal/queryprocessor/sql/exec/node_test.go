@@ -153,9 +153,7 @@ func TestTheExecutorRunsANodeWithTheFunctionOfItsType(t *testing.T) {
 
 // A join runs each item again for each row of the items before it, with
 // that row as its left row, and passes the rows that it joins, each with
-// the sum of the sizes of its rows. It joins a row when ON is TRUE. A row
-// of the items before the item of a LEFT JOIN that joins no row joins the
-// values of the item that have nothing, and counts no size for them.
+// the sum of the sizes of its rows.
 func TestAJoinRunsEachItemForEachRowOfTheItemsBeforeIt(t *testing.T) {
 	// The second item passes, for the left row n, the rows n*10+1 up to
 	// n*10+n-1: no row for 1, one row for 2, and two rows for 3.
@@ -168,7 +166,6 @@ func TestAJoinRunsEachItemForEachRowOfTheItemsBeforeIt(t *testing.T) {
 			return rows
 		}}
 	}
-	none := []types.Value{types.Null()}
 	for _, c := range []struct {
 		name  string
 		items func(a, b *probe) []plan.JoinItem
@@ -176,18 +173,12 @@ func TestAJoinRunsEachItemForEachRowOfTheItemsBeforeIt(t *testing.T) {
 		// starts is the number of the runs of the second item.
 		starts int
 	}{
-		{"CROSS JOIN", func(a, b *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinCross}}
+		{"two items", func(a, b *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a}, {Input: b}}
 		}, []string{"2,21/17", "3,31/17", "3,32/17"}, 3},
-		{"LEFT JOIN", func(a, b *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinLeft, None: none}}
-		}, []string{"1,NULL/10", "2,21/17", "3,31/17", "3,32/17"}, 3},
-		{"INNER JOIN and a third item", func(a, b *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinInner}, {Input: fixed(8, 9), Kind: syntax.JoinCross}}
+		{"a third item", func(a, b *probe) []plan.JoinItem {
+			return []plan.JoinItem{{Input: a}, {Input: b}, {Input: fixed(8, 9)}}
 		}, []string{"2,21,8/27", "2,21,9/27", "3,31,8/27", "3,31,9/27", "3,32,8/27", "3,32,9/27"}, 3},
-		{"LEFT JOIN and a third item", func(a, b *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinLeft, None: none}, {Input: fixed(8), Kind: syntax.JoinLeft, None: none}}
-		}, []string{"1,NULL,8/20", "2,21,8/27", "3,31,8/27", "3,32,8/27"}, 3},
 	} {
 		a, b := fixed(1, 2, 3), second()
 		r := newRunOf(t)
@@ -202,26 +193,6 @@ func TestAJoinRunsEachItemForEachRowOfTheItemsBeforeIt(t *testing.T) {
 		if r.acct.Memory() != 0 {
 			t.Errorf("%s holds %d bytes, want 0: a join holds no row", c.name, r.acct.Memory())
 		}
-	}
-	// ON reads the joined row: the slot 2 holds the condition. A row for
-	// which it is FALSE or NULL does not join.
-	on := func(kind syntax.JoinKind, none []types.Value) []string {
-		t.Helper()
-		b := &probe{size: 7, width: 2, rows: func(left []types.Value) [][]types.Value {
-			n := left[0].AsInt64()
-			return [][]types.Value{
-				{types.Int64Value(n*10 + 1), types.BoolValue(n == 1)},
-				{types.Int64Value(n*10 + 2), types.Null()},
-				{types.Int64Value(n*10 + 3), types.BoolValue(n != 2)},
-			}
-		}}
-		return collect(t, newRunOf(t), &plan.Join{Items: []plan.JoinItem{{Input: fixed(1, 2, 3)}, {Input: b, Kind: kind, On: slot(2), None: none}}})
-	}
-	if got, want := on(syntax.JoinInner, nil), []string{"1,11,true/17", "1,13,true/17", "3,33,true/17"}; !slices.Equal(got, want) {
-		t.Errorf("INNER JOIN with ON passes %q, want %q", got, want)
-	}
-	if got, want := on(syntax.JoinLeft, []types.Value{types.Null(), types.Null()}), []string{"1,11,true/17", "1,13,true/17", "2,NULL,NULL/10", "3,33,true/17"}; !slices.Equal(got, want) {
-		t.Errorf("LEFT JOIN with ON passes %q, want %q", got, want)
 	}
 }
 
@@ -256,9 +227,7 @@ func pairs(vs ...any) *probe {
 
 // A join evaluates the terms of WHERE of an item for each row of the items
 // up to it, in their order, and joins the items after it only to a row for
-// which each term is TRUE: it does not run them for another row. WHERE
-// reads the row of a LEFT JOIN after the join: a term of its item reads the
-// values of a row that joins nothing.
+// which each term is TRUE: it does not run them for another row.
 func TestAJoinRunsNoLaterItemForARowThatATermOfWhereRemoves(t *testing.T) {
 	// The second item passes, for the left row n, the rows n*10+1, with
 	// TRUE, and n*10+2, with FALSE.
@@ -271,37 +240,14 @@ func TestAJoinRunsNoLaterItemForARowThatATermOfWhereRemoves(t *testing.T) {
 	a, b, c := pairs(1, true, 2, false, 3, nil, 4, true), second(), fixed(9)
 	join := &plan.Join{Items: []plan.JoinItem{
 		{Input: a, Where: []*bind.Expr{slot(1)}},
-		{Input: b, Kind: syntax.JoinCross, Where: []*bind.Expr{slot(1), slot(3)}},
-		{Input: c, Kind: syntax.JoinCross},
+		{Input: b, Where: []*bind.Expr{slot(1), slot(3)}},
+		{Input: c},
 	}}
 	if got, want := collect(t, newRunOf(t), join), []string{"1,true,11,true,9/27", "4,true,41,true,9/27"}; !slices.Equal(got, want) || b.starts != 2 || c.starts != 2 {
 		t.Errorf("the join passes %q after %d runs of its second item and %d of its third, want %q after 2 and 2", got, b.starts, c.starts, want)
 	}
 	if got := []string{text(b.lefts[0]), text(b.lefts[1])}; !slices.Equal(got, []string{"1,true", "4,true"}) {
 		t.Errorf("the second item ran for the rows %q, want the rows 1 and 4", got)
-	}
-
-	// The second item joins no row to the row 2: ON is FALSE for its rows.
-	none := []types.Value{types.Null(), types.Null()}
-	for _, q := range []struct {
-		name  string
-		where *bind.Expr
-		want  []string
-	}{
-		{"a value of the right item", slot(3), []string{"1,true,11,true/17"}},
-		{"a value of the left item", slot(1), []string{"1,true,11,true/17", "2,true,NULL,NULL/10"}},
-	} {
-		b := &probe{size: 7, width: 2, rows: func(left []types.Value) [][]types.Value {
-			n := left[0].AsInt64()
-			return [][]types.Value{{types.Int64Value(n*10 + 1), types.BoolValue(n == 1)}}
-		}}
-		left := &plan.Join{Items: []plan.JoinItem{
-			{Input: pairs(1, true, 2, true)},
-			{Input: b, Kind: syntax.JoinLeft, On: slot(3), None: none, Where: []*bind.Expr{q.where}},
-		}}
-		if got := collect(t, newRunOf(t), left); !slices.Equal(got, q.want) {
-			t.Errorf("a LEFT JOIN whose WHERE reads %s passes %q, want %q", q.name, got, q.want)
-		}
 	}
 }
 
@@ -334,29 +280,26 @@ func TestATermOfWhereFailsAJoinOnlyForARowOfTheWholeJoin(t *testing.T) {
 		read, runsB, runsC int
 	}{
 		{"a term of the first item, and a row of the join for the row 2", pairs(1, true, 2, true, 3, true), only(true, 2), func(a, b, c *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b}, {Input: c}}
 		}, true, 2, 2, 1},
 		{"a term of the first item, and no row of the join", pairs(1, true, 2, true, 3, true), only(true), func(a, b, c *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b}, {Input: c}}
 		}, false, 3, 3, 0},
 		// The term that fails is before the term of the second item, which
 		// is FALSE.
 		{"a term of the first item before a term of the second", pairs(1, true), only(false, 1), func(a, b, c *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinCross, Where: []*bind.Expr{slot(3)}}, {Input: c, Kind: syntax.JoinCross}}
-		}, true, 1, 1, 1},
-		{"a row with nothing of a LEFT JOIN", pairs(1, true, 2, true), only(true), func(a, b, c *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Kind: syntax.JoinLeft, None: []types.Value{types.Null(), types.Null()}}, {Input: c, Kind: syntax.JoinCross}}
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{fails}}, {Input: b, Where: []*bind.Expr{slot(3)}}, {Input: c}}
 		}, true, 1, 1, 1},
 		{"a term of the last item", pairs(1, true, 2, true), only(true, 2), func(a, b, c *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross, Where: []*bind.Expr{fails}}}
+			return []plan.JoinItem{{Input: a}, {Input: b}, {Input: c, Where: []*bind.Expr{fails}}}
 		}, true, 2, 2, 1},
 		// The term before the one that fails is FALSE for the row 2, and
 		// the items after the first join nothing to the row 1.
 		{"a term after a term that is FALSE", pairs(1, true, 2, false, 3, false), only(true, 2, 3), func(a, b, c *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{slot(1), fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{slot(1), fails}}, {Input: b}, {Input: c}}
 		}, false, 3, 1, 0},
 		{"a row after a row that fails nothing", pairs(1, true, 2, false, 3, true), only(true, 2, 3), func(a, b, c *probe) []plan.JoinItem {
-			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{slot(1), fails}}, {Input: b, Kind: syntax.JoinCross}, {Input: c, Kind: syntax.JoinCross}}
+			return []plan.JoinItem{{Input: a, Where: []*bind.Expr{slot(1), fails}}, {Input: b}, {Input: c}}
 		}, true, 3, 2, 1},
 	} {
 		c := fixed(7)
@@ -383,7 +326,7 @@ func TestTheMemoryOfAJoinGrowsWithTheNumberOfItsItems(t *testing.T) {
 	const items = 2000
 	join := &plan.Join{}
 	for range items {
-		join.Items = append(join.Items, plan.JoinItem{Input: fixed(1), Kind: syntax.JoinCross})
+		join.Items = append(join.Items, plan.JoinItem{Input: fixed(1)})
 	}
 	r := newRunOf(t)
 	var before, after runtime.MemStats
@@ -448,20 +391,13 @@ func TestANodeStopsItsInputsWhenItsReceiverTakesNoMoreRow(t *testing.T) {
 		}
 	}
 	a, b := fixed(1, 2, 3), fixed(7, 8, 9)
-	join := &plan.Join{Items: []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinCross}}}
+	join := &plan.Join{Items: []plan.JoinItem{{Input: a}, {Input: b}}}
 	if got, want := collect(t, newRunOf(t), &plan.Limit{Input: join, Limit: count(4)}), []string{"1,7/20", "1,8/20", "1,9/20", "2,7/20"}; !slices.Equal(got, want) || a.passed != 2 || b.passed != 4 {
 		t.Errorf("LIMIT 4 over a join passes %q after %d and %d rows of its items, want %q after 2 and 4", got, a.passed, b.passed, want)
 	}
-	// A LEFT JOIN whose receiver stops at a joined row passes no row with
-	// nothing after it.
-	a, b = fixed(1, 2), fixed(7)
-	left := &plan.Join{Items: []plan.JoinItem{{Input: a}, {Input: b, Kind: syntax.JoinLeft, None: []types.Value{types.Null()}}}}
-	if got, want := collect(t, newRunOf(t), &plan.Limit{Input: left, Limit: count(1)}), []string{"1,7/20"}; !slices.Equal(got, want) || a.passed != 1 {
-		t.Errorf("LIMIT 1 over a LEFT JOIN passes %q after %d rows of its first item, want %q after 1", got, a.passed, want)
-	}
 	failed := errors.New("the node failed")
 	for _, n := range []plan.Node{
-		&plan.Join{Items: []plan.JoinItem{{Input: fixed(1)}, {Input: &probe{rows: fixed(7).rows, err: failed}, Kind: syntax.JoinLeft, None: []types.Value{types.Null()}}}},
+		&plan.Join{Items: []plan.JoinItem{{Input: fixed(1)}, {Input: &probe{rows: fixed(7).rows, err: failed}}}},
 		&plan.Sort{Input: &probe{rows: fixed(7).rows, err: failed}},
 		&plan.Filter{Input: &plan.Project{Input: &plan.Limit{Input: &probe{rows: fixed(7).rows, err: failed}}}},
 	} {

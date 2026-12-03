@@ -22,10 +22,8 @@ func TestStatements(t *testing.T) {
 		{"SELECT * FROM t ORDER BY a NULLS FIRST, b DESC nulls last, c ASC NULLS LAST", "(query (select [*] (from t)) (order-by a nulls-first, b desc nulls-last, c nulls-last))"},
 		{"SELECT a FROM t UNION SELECT b FROM u UNION ALL SELECT c FROM v ORDER BY a", "(query (select [a] (from t)) union (select [b] (from u)) union-all (select [c] (from v)) (order-by a))"},
 		{"WITH x AS (SELECT 1), y AS (SELECT a FROM x) SELECT * FROM y", "(query (with x (query (select [1]))) (with y (query (select [a] (from x)))) (select [*] (from y)))"},
-		{"SELECT * FROM a JOIN b ON a.x = b.x LEFT JOIN c ON c.y = b.y CROSS JOIN d INNER JOIN e ON TRUE", "(query (select [*] (from a (join b (= a.x b.x)) (left-join c (= c.y b.y)) (cross-join d) (join e TRUE))))"},
-		{"SELECT * FROM a LEFT OUTER JOIN b ON TRUE left outer join c ON TRUE LEFT JOIN outer ON TRUE", "(query (select [*] (from a (left-join b TRUE) (left-join c TRUE) (left-join outer TRUE))))"},
 		{"SELECT * FROM unnest(tags) AS tag", "(query (select [*] (from (func unnest tags as tag))))"},
-		{"SELECT * FROM t, UNNEST(t.tags) AS tag", "(query (select [*] (from t (cross-join (func UNNEST t.tags as tag)))))"},
+		{"SELECT * FROM t, UNNEST(t.tags) AS tag", "(query (select [*] (from t (func UNNEST t.tags as tag))))"},
 		{"SELECT * FROM dead_letters(email_worker)", "(query (select [*] (from (func dead_letters email_worker))))"},
 		{`SELECT "select" FROM "from"`, `(query (select ["select"] (from "from")))`},
 
@@ -159,17 +157,16 @@ func TestStatementErrors(t *testing.T) {
 		{"SELECT * FROM a, b", 15, "expected the end of the statement, found ','"},
 		{"SELECT * FROM a, unnest", 15, "expected the end of the statement, found ','"},
 		{"SELECT * FROM a, f(x)", 15, "expected the end of the statement, found ','"},
-		{"SELECT * FROM a JOIN b", 22, "expected ON, found the end of the statement"},
-		{"SELECT * FROM a CROSS JOIN b ON TRUE", 29, "expected the end of the statement, found a reserved word"},
+		{"SELECT * FROM a JOIN b ON a.x = b.x", 16, "expected the end of the statement, found a reserved word"},
+		{"SELECT * FROM a INNER JOIN b ON TRUE", 16, "expected the end of the statement, found a reserved word"},
+		{"SELECT * FROM a LEFT JOIN b ON TRUE", 16, "expected the end of the statement, found a reserved word"},
+		{"SELECT * FROM a CROSS JOIN b", 16, "expected the end of the statement, found a reserved word"},
+		{"SELECT * FROM a, unnest(a.x), unnest(a.y)", 28, "expected the end of the statement, found ','"},
+		{"SELECT * FROM a, unnest(ARRAY(SELECT b FROM b))", 17, "unnest after a comma in FROM takes no subquery"},
+		{"SELECT * FROM a, unnest((SELECT b FROM b))", 17, "unnest after a comma in FROM takes no subquery"},
+		{"SELECT * FROM a, unnest(CASE WHEN EXISTS (SELECT 1) THEN a.x END)", 17, "unnest after a comma in FROM takes no subquery"},
 		{"SELECT * FROM a RIGHT JOIN b ON TRUE", 16, "expected the end of the statement, found a name"},
-		{"SELECT * FROM a RIGHT OUTER JOIN b ON TRUE", 16, "expected the end of the statement, found a name"},
-		{"SELECT * FROM a FULL JOIN b ON TRUE", 16, "expected the end of the statement, found a name"},
 		{"SELECT * FROM a FULL OUTER JOIN b ON TRUE", 16, "expected the end of the statement, found a name"},
-		{"SELECT * FROM a INNER OUTER JOIN b ON TRUE", 22, "expected JOIN, found a name"},
-		{"SELECT * FROM a CROSS OUTER JOIN b", 22, "expected JOIN, found a name"},
-		{"SELECT * FROM a LEFT OUTER b ON TRUE", 27, "expected JOIN, found a name"},
-		{"SELECT * FROM a LEFT OUTER OUTER JOIN b ON TRUE", 27, "expected JOIN, found a name"},
-		{"SELECT * FROM a OUTER JOIN b ON TRUE", 16, "expected the end of the statement, found a name"},
 		{"SELECT * FROM t ORDER a", 22, "expected BY, found a name"},
 		{"SELECT * FROM t ORDER BY a NULLS", 32, "expected FIRST or LAST, found the end of the statement"},
 		{"SELECT * FROM t ORDER BY a NULLS DESC", 33, "expected FIRST or LAST, found a reserved word"},
@@ -330,13 +327,13 @@ func TestNodePositions(t *testing.T) {
 			t.Errorf("%s begins at %d, want 0", sql, got)
 		}
 	}
-	parsed, err := Parse("SELECT * FROM s.t JOIN unnest(a) AS u ON TRUE")
+	parsed, err := Parse("SELECT * FROM s.t, unnest(a) AS u")
 	if err != nil {
 		t.Fatal(err)
 	}
 	from := parsed.Statement.(*Query).Selects[0].From
-	if from.First.Pos() != 14 || from.Joins[0].Table.Pos() != 23 {
-		t.Errorf("the tables begin at %d and %d, want 14 and 23", from.First.Pos(), from.Joins[0].Table.Pos())
+	if from.First.Pos() != 14 || from.Unnest.Pos() != 19 {
+		t.Errorf("the tables begin at %d and %d, want 14 and 19", from.First.Pos(), from.Unnest.Pos())
 	}
 	ct, err := Parse("CREATE TABLE t (a Nullable(INT64))")
 	if err != nil {

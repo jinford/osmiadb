@@ -537,31 +537,21 @@ type SelectItem struct {
 	Alias *Ident
 }
 
-// From is the list of tables that a SELECT reads. The joins are a list
-// rather than a tree, so that a walk over a long chain of joins is a loop.
+// From is what a SELECT reads: one item, and after a comma an optional
+// unnest(...) whose argument reads the row of the first item. The second
+// item gives each row of the first item with each element of its Array.
 type From struct {
 	First TableRef
-	Joins []*Join
+	// Unnest is the item unnest(...) after the comma, or nil.
+	Unnest *TableFunc
 }
 
-// JoinKind is the kind of a join.
-type JoinKind uint8
-
-// The kinds of joins.
-const (
-	// JoinInner is JOIN or INNER JOIN.
-	JoinInner JoinKind = iota + 1
-	JoinLeft
-	JoinCross
-)
-
-// Join joins a table to the tables before it.
-type Join struct {
-	At    int
-	Kind  JoinKind
-	Table TableRef
-	// On is nil for CROSS JOIN.
-	On Expr
+// Items returns the number of the items of f.
+func (f *From) Items() int {
+	if f.Unnest != nil {
+		return 2
+	}
+	return 1
 }
 
 // TableRef is a table that a statement reads: a table by its name, or a
