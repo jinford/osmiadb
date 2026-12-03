@@ -289,7 +289,6 @@ func TestAnUnbuiltFormOfAStatementIsUnimplemented(t *testing.T) {
 			for _, sql := range []string{
 				"SELECT id FROM items WHERE id IN (SELECT id FROM items)",
 				"SELECT DISTINCT id FROM items",
-				"SELECT id FROM items UNION SELECT id FROM items",
 				"UPDATE items SET qty = 1 IN BACKGROUND",
 			} {
 				cl.fails(t, want, sqlStep(sql))

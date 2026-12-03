@@ -1,0 +1,83 @@
+package exec
+
+import (
+	"hash/maphash"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/bind"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/plan"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+)
+
+func init() { register((*run).union) }
+
+// union runs the Union n: it runs its parts in their order, and passes the
+// rows of each. A row of the first Dedup parts passes only when no row
+// before it is equal to it, by types.Equal on each value: those rows are
+// held in a set, which counts each row in the working memory of the
+// statement.
+func (r *run) union(n *plan.Union, env *bind.Env, left []types.Value, out emit) error {
+	seen := rowSet{seed: maphash.MakeSeed(), rows: map[uint64][][]types.Value{}}
+	more := true
+	for i, p := range n.Parts {
+		err := r.rows(p, env, left, func(row []types.Value, size int) (bool, error) {
+			if i < n.Dedup {
+				added, err := seen.add(r, row, size)
+				if err != nil || !added {
+					return err == nil, err
+				}
+			}
+			var err error
+			more, err = out(row, size)
+			return more, err
+		})
+		if err != nil || !more {
+			return err
+		}
+	}
+	return nil
+}
+
+// rowSet is a set of rows, by the equality of GROUP BY: two rows are equal
+// when types.Equal finds each pair of their values equal. A row is in the
+// list of the hash of its values.
+type rowSet struct {
+	seed maphash.Seed
+	rows map[uint64][][]types.Value
+}
+
+// add adds row, of the size size, to the set, and reports whether the set
+// did not have it. It holds the row in the working memory of the statement.
+// Each comparison with a row of the same hash passes its turn through the
+// account.
+func (s *rowSet) add(r *run, row []types.Value, size int) (bool, error) {
+	var h maphash.Hash
+	h.SetSeed(s.seed)
+	for _, v := range row {
+		types.WriteHash(&h, v)
+	}
+	key := h.Sum64()
+	for _, other := range s.rows[key] {
+		if err := r.acct.Pass(0); err != nil {
+			return false, err
+		}
+		if equalRows(other, row) {
+			return false, nil
+		}
+	}
+	if err := r.acct.Hold(size); err != nil {
+		return false, err
+	}
+	s.rows[key] = append(s.rows[key], row)
+	return true, nil
+}
+
+// equalRows reports whether types.Equal finds each value of a equal to the
+// value of b at its place. a and b have one length.
+func equalRows(a, b []types.Value) bool {
+	for i := range a {
+		if !types.Equal(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
