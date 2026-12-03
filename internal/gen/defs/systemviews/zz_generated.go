@@ -621,11 +621,13 @@ type StatementStatsRow[V any] struct {
 	MaxTimeUs          V // max_time_us UINT64
 	MaxTimeTraceId     V // max_time_trace_id STRING
 	TotalCount         V // total_count UINT64
+	MaxValueBytes      V // max_value_bytes UINT64
+	MaxMemoryBytes     V // max_memory_bytes UINT64
 }
 
 // Values returns the values of the row, in the order of the columns.
 func (r StatementStatsRow[V]) Values() []V {
-	return []V{r.PeriodStart, r.Tag, r.Fingerprint, r.Statement, r.StatementTruncated, r.GrpcCode, r.Reason, r.ExecutionCount, r.TotalTimeUs, r.MaxTimeUs, r.MaxTimeTraceId, r.TotalCount}
+	return []V{r.PeriodStart, r.Tag, r.Fingerprint, r.Statement, r.StatementTruncated, r.GrpcCode, r.Reason, r.ExecutionCount, r.TotalTimeUs, r.MaxTimeUs, r.MaxTimeTraceId, r.TotalCount, r.MaxValueBytes, r.MaxMemoryBytes}
 }
 
 // TokensRow is a row of system.tokens, with one field for each column. The linter
@@ -709,11 +711,12 @@ type ExplainRow[V any] struct {
 	KeyType      V // key_type Nullable(STRING)
 	KeyName      V // key_name Nullable(STRING)
 	RangeColumns V // range_columns Array(STRING)
+	Path         V // path Nullable(STRING)
 }
 
 // Values returns the values of the row, in the order of the columns.
 func (r ExplainRow[V]) Values() []V {
-	return []V{r.ObjectType, r.SchemaName, r.ObjectName, r.KeyType, r.KeyName, r.RangeColumns}
+	return []V{r.ObjectType, r.SchemaName, r.ObjectName, r.KeyType, r.KeyName, r.RangeColumns, r.Path}
 }
 
 type viewEntry struct {
@@ -918,6 +921,8 @@ var viewTable = [...]viewEntry{
 		{name: "max_time_us", typeName: "UINT64", typ: sqltypes.Uint64, description: "The longest time of a run (microseconds)"},
 		{name: "max_time_trace_id", typeName: "STRING", typ: sqltypes.String, description: "The trace ID of the run that took the longest"},
 		{name: "total_count", typeName: "UINT64", typ: sqltypes.Uint64, description: "The total of the counts of the statements"},
+		{name: "max_value_bytes", typeName: "UINT64", typ: sqltypes.Uint64, description: "The size of the largest value that an expression computed in one run, in bytes"},
+		{name: "max_memory_bytes", typeName: "UINT64", typ: sqltypes.Uint64, description: "The largest working memory that the statement used in one run, in bytes"},
 	}},
 	{name: "tokens", access: AccessOperator, columns: []Column{
 		{name: "name", typeName: "STRING", typ: sqltypes.String, description: "The name of the token"},
@@ -956,7 +961,8 @@ var explainColumns = []Column{
 	{name: "object_type", typeName: "STRING", typ: sqltypes.String, description: "`'TABLE'` or `'STREAM'`"},
 	{name: "schema_name", typeName: "STRING", typ: sqltypes.String, description: "The namespace of the object"},
 	{name: "object_name", typeName: "STRING", typ: sqltypes.String, description: "The name of the object"},
-	{name: "key_type", typeName: "Nullable(STRING)", typ: sqltypes.String, nullable: true, description: "The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), or `'INDEX'` (an index). `NULL` for a Stream"},
-	{name: "key_name", typeName: "Nullable(STRING)", typ: sqltypes.String, nullable: true, description: "The name of the unique constraint or the index that it reads with. `NULL` when it reads with the primary key, and for a Stream"},
+	{name: "key_type", typeName: "Nullable(STRING)", typ: sqltypes.String, nullable: true, description: "The kind of the key that it reads with: `'PRIMARY KEY'`, `'UNIQUE'` (a unique constraint), `'INDEX'` (an index), or `'REF'` (the key of a `REF` column). `NULL` for a Stream"},
+	{name: "key_name", typeName: "Nullable(STRING)", typ: sqltypes.String, nullable: true, description: "The name of the unique constraint, the index, or the `REF` column whose key it reads with. `NULL` when it reads with the primary key, and for a Stream"},
 	{name: "range_columns", typeName: "Array(STRING)", typ: sqltypes.Array, element: sqltypes.String, description: "The columns that narrow the range that it reads, in order. An empty array means that no condition narrows the range"},
+	{name: "path", typeName: "Nullable(STRING)", typ: sqltypes.String, nullable: true, description: "Which read of the statement the row shows. For a table or a Stream that the statement names, its alias, or its name when it has no alias. For a path, the path, such as `e.manager.manager`. `NULL` for a read of a check of a `REF`"},
 }

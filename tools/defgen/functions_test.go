@@ -29,7 +29,7 @@ func TestRendersTheFunctions(t *testing.T) {
 		// the result over no rows.
 		"| `count(*)` | — | `INT64` | `0` | Counts every row |\n",
 		"| `sum([DISTINCT] x)` | `INT64` / `UINT64` / `DECIMAL(p, s)` / `FLOAT64` | `INT64` / `UINT64` / `DECIMAL(38, s)` / `FLOAT64` | `NULL` |",
-		"| `min(x)` | Every type but `JSON`, `Array(T)`, `Struct`, and `Map` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |\n",
+		"| `min(x)` | Every type but `JSON`, `Array(T)`, `Struct`, `Map`, and `REF` | Same type as the argument (`Nullable`) | `NULL` | Ignores `NULL` |\n",
 		// A table function.
 		"| `unnest(arr)` | Turns the elements of an `Array(T)` into rows, in their order |\n",
 	} {

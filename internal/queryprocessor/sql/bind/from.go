@@ -109,5 +109,8 @@ func (b *binder) fromItem(ref syntax.TableRef, sc *scope) (Source, error) {
 	if err := sc.add(tableRelation(t, name.Alias), name.Pos()); err != nil {
 		return nil, err
 	}
+	if name.Alias != nil {
+		t.As = name.Alias.Name
+	}
 	return &t, nil
 }

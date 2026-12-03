@@ -401,6 +401,7 @@ SQL の型と `Value` のフィールドの対応は次のとおりとする。�
 | `Array(T)` | `ArrayValue` (`repeated Value`) |
 | `Struct(<name> T, ...)` | `StructValue` (`repeated Value`, in the order of the fields) |
 | `Map(K, V)` | `MapValue` (`repeated MapEntry`. A `MapEntry` has the `Value`s `key` and `value`) |
+| `REF(<table>)` | The field of the type of the primary key of the table |
 <!-- defgen end: defs/sqltypes.txtpb#protobuf -->
 
 * `UUID` の標準形式は、[`UUID`](types.ja.md#uuid) にある。
@@ -436,6 +437,7 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `IDEMPOTENCY_KEY_REUSED` | `FAILED_PRECONDITION` | A request with different content came with an idempotency key that is already recorded | Does not retry |
 | `CHECK_VIOLATION` | `FAILED_PRECONDITION` | A `CHECK` constraint was violated | Does not retry |
 | `NOT_NULL_VIOLATION` | `FAILED_PRECONDITION` | A statement tried to put `NULL` in a column that does not allow `NULL` | Does not retry |
+| `REFERENCE_VIOLATION` | `FAILED_PRECONDITION` | A value of a `REF` column names a row that does not exist | Does not retry |
 | `DEPENDENTS_EXIST` | `FAILED_PRECONDITION` | Something that depends on the object still exists | Does not retry |
 | `JOB_IN_PROGRESS` | `FAILED_PRECONDITION` | The slots for jobs are full | Does not retry |
 | `INVALID_STATE` | `FAILED_PRECONDITION` | The operation cannot run in the current state. Examples: the use of a feature before finalize, an operation that leaves no credential with `admin`, the removal of nodes that leaves less than a majority, an operation on a job that the state of the job does not allow | Does not retry |
@@ -474,7 +476,8 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 * `ASSERTION_FAILED`：[`assert`](sql.ja.md#assert)
 * `RECEIPT_INVALID`：[`ACK` / `NAK` / `TERM`](consumers.ja.md#ack--nak--term)
 * `IDEMPOTENCY_KEY_REUSED`：[冪等キー](transactions.ja.md#冪等キーidempotency_key)
-* `DEPENDENTS_EXIST`：[削除](schema-changes.ja.md#削除)、[参照されている列](schema-changes.ja.md#参照されている列)、[認証情報の管理](security.ja.md#認証情報の管理)
+* `REFERENCE_VIOLATION`：[リンクの検査](tables.ja.md#リンクの検査)、[リンクとテナント](tenants.ja.md#リンクとテナント)
+* `DEPENDENTS_EXIST`：[削除](schema-changes.ja.md#削除)、[参照されている列](schema-changes.ja.md#参照されている列)、[リンクの検査](tables.ja.md#リンクの検査)、[`TRUNCATE` と `PURGE`](tenants.ja.md#truncate-と-purge)、[認証情報の管理](security.ja.md#認証情報の管理)
 * `JOB_IN_PROGRESS`：[枠](jobs.ja.md#枠)
 * `NAMED_EVENT_EXISTS`：[時刻指定のイベント](streams.ja.md#時刻指定のイベント)
 * `TYPE_MISMATCH`：[暗黙の型変換の禁止](types.ja.md#暗黙の型変換の禁止)
@@ -498,9 +501,9 @@ gRPC の標準のステータスコードに `google.rpc.ErrorInfo` を添えて
 | `settlementIndex` | The number of the settlement that failed. It is the position in `settlements`, counted from 0 | Errors in a settlement |
 | `objectType` | The kind of the object. One of `schema`, `table`, `column`, `index`, `constraint`, `stream`, `consumer`, `role`, `token`, `token_issuer`, `job`, `query`, `node` | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
 | `objectName` | The name of the object, with its namespace. The name of a column, an index, or a constraint is `<table>.<name>`, without the namespace | `OBJECT_NOT_FOUND`, `OBJECT_ALREADY_EXISTS`, `DEPENDENTS_EXIST` |
-| `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION` |
+| `table` | The name of the table, with its namespace | `UNIQUE_VIOLATION`, `CHECK_VIOLATION`, `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
 | `constraint` | The name of the constraint | `UNIQUE_VIOLATION`, `CHECK_VIOLATION` |
-| `column` | The name of the column | `NOT_NULL_VIOLATION` |
+| `column` | The name of the column | `NOT_NULL_VIOLATION`, `REFERENCE_VIOLATION` |
 | `leaderAddress` | The address of the leader for clients | `NOT_LEADER` |
 | `limit` | The limit that was exceeded. One of `row`, `request`, `response`, `event`, `statement_memory`, `computed_value`, `definition`, `catalog`, `writes`, `read_record`, `transactions_in_progress` | `SIZE_LIMIT_EXCEEDED`, `TX_TOO_LARGE`, `SERVER_BUSY` |
 | `jobId` | The ID of the job that holds the slot | `JOB_IN_PROGRESS` |
