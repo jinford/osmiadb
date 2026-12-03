@@ -8,6 +8,14 @@ import (
 	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
 )
 
+// setsKey reports whether SET of a statement that changes rows of t, with
+// the columns at targets, changes their primary keys.
+func setsKey(t access.Table, targets []int) bool {
+	return slices.ContainsFunc(targets, func(pos int) bool {
+		return slices.Contains(t.Def.PrimaryKey.Columns, t.Def.Columns[pos].ID)
+	})
+}
+
 // checkReads returns the reads of the checks of the links of the plan p, a
 // statement that writes a table: for each link that the statement writes,
 // the read of the key of the row of its target, and, when the statement
@@ -20,13 +28,15 @@ func checkReads(p Plan) []Read {
 	switch p := p.(type) {
 	case *Insert:
 		t, writes = p.Table.Table, true
+		if c := p.OnConflict; c != nil && c.Update != nil {
+			removes = setsKey(t, c.Update.Targets)
+		}
 	case *Update:
 		t = p.Scan.Table.Table
 		for _, pos := range p.Targets {
-			c := t.Def.Columns[pos]
-			writes = writes || c.IsLink()
-			removes = removes || slices.Contains(t.Def.PrimaryKey.Columns, c.ID)
+			writes = writes || t.Def.Columns[pos].IsLink()
 		}
+		removes = setsKey(t, p.Targets)
 	case *Delete:
 		t, removes = p.Scan.Table.Table, true
 	default:
