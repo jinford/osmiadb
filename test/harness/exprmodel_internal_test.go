@@ -1,0 +1,192 @@
+package harness
+
+import (
+	"math"
+	"testing"
+
+	"github.com/osmiadb/osmia/internal/queryprocessor/catalog"
+	"github.com/osmiadb/osmia/internal/queryprocessor/sql/syntax"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types"
+	"github.com/osmiadb/osmia/internal/queryprocessor/types/timeval"
+)
+
+// exTestTable returns the definition of exTable, from the statement that
+// creates it.
+func exTestTable(t *testing.T) *catalog.Table {
+	t.Helper()
+	p, perr := syntax.Parse(createExTable)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	ct := p.Statement.(*syntax.CreateTable)
+	tbl := &catalog.Table{ID: 1, PrimaryKey: catalog.PrimaryKey{Columns: []catalog.ColumnID{1}}}
+	for i, c := range ct.Columns {
+		typ, err := typeOf(c.Type)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tbl.Columns = append(tbl.Columns, catalog.Column{ID: catalog.ColumnID(i + 1), Name: c.Name.Name, Type: typ})
+	}
+	return tbl
+}
+
+func mustDate(text string) timeval.Date {
+	d, err := timeval.ParseDate(text)
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+func mustInterval(text string) timeval.Interval {
+	iv, err := timeval.ParseInterval(text)
+	if err != nil {
+		panic(err)
+	}
+	return iv
+}
+
+// exTestRow is a row of exTable for the tests of the model.
+func exTestRow() []Value {
+	return []Value{
+		Int64Value(1), Int64Value(7), Uint64Value(3), Float64Value(1.5), DecimalValue("2.5000"),
+		DecimalValue("999999999999999999999999999999999999.99"), StringValue("a%b"), BytesValue([]byte{0, 0xff}),
+		TimestampValue(1768467600, 0), DateValue(mustDate("2026-01-15")), IntervalValue(mustInterval("1 day")),
+		ArrayValue(Int64Value(1), Int64Value(2), Int64Value(3)), MapValue(MapEntry{Key: StringValue("a"), Value: Int64Value(1)}),
+		StructValue(Int64Value(5), NullValue(), StructValue(DecimalValue("1.2500"), ArrayValue())),
+		JSONValue(`{"a":1,"b":{"c":[1,2,{"d":"x"}]},"n":null,"s":"str"}`),
+	}
+}
+
+// describeOutcome returns the outcome o as the tests write it: the text of
+// its value, the reasons of its errors, or both.
+func describeOutcome(o outcome) string {
+	switch {
+	case !o.ok:
+		return "error " + o.fails.String()
+	case o.fails != 0:
+		return rowText([]Value{o.v}) + " or error " + o.fails.String()
+	}
+	return rowText([]Value{o.v})
+}
+
+// The model of the checks gives the values and the errors that the rules of
+// the expressions give, with the examples of the rules, on a row of exTable.
+func TestTheModelGivesWhatTheRulesOfTheExpressionsSay(t *testing.T) {
+	tbl := exTestTable(t)
+	for _, tc := range []struct {
+		expr   string
+		params []Value
+		want   string
+	}{
+		// Integers divide toward 0, the remainder has the sign of the left
+		// operand, and a result outside the range fails.
+		{"5 / 2", nil, `[{"int64":2}]`},
+		{"-5 / 2", nil, `[{"int64":-2}]`},
+		{"-5 % 2", nil, `[{"int64":-1}]`},
+		{"i / 0", nil, "error DIVISION_BY_ZERO"},
+		{"? / -1", []Value{Int64Value(math.MinInt64)}, "error VALUE_OUT_OF_RANGE"},
+		{"abs(?)", []Value{Int64Value(math.MinInt64)}, "error VALUE_OUT_OF_RANGE"},
+		{"u - 4", nil, "error VALUE_OUT_OF_RANGE"},
+		{"(f * 1e308) * 2", nil, "error VALUE_OUT_OF_RANGE"},
+		{"f / 0", nil, "error DIVISION_BY_ZERO"},
+		// A DECIMAL literal keeps its digits, and a quotient has at least 9
+		// digits after the point, rounded half away from 0.
+		{"d * 1.08", nil, `[{"decimal":"2.700000"}]`},
+		{"d / 3", nil, `[{"decimal":"0.833333333"}]`},
+		{"-(d) / 3", nil, `[{"decimal":"-0.833333333"}]`},
+		{"round(2.5, 0)", nil, `[{"decimal":"3"}]`},
+		{"round(-2.5, 0)", nil, `[{"decimal":"-3"}]`},
+		{"round_half_even(2.5, 0)", nil, `[{"decimal":"2"}]`},
+		{"round_half_even(3.5, 0)", nil, `[{"decimal":"4"}]`},
+		{"round(d, 9)", nil, `[{"decimal":"2.500000000"}]`},
+		{"e + 0.01", nil, "error VALUE_OUT_OF_RANGE"},
+		{"d / 0", nil, "error DIVISION_BY_ZERO"},
+		// The times.
+		{"ts - ts", nil, `[{"interval":"0 seconds"}]`},
+		{"ts + INTERVAL '1 day'", nil, `[{"timestamp":"2026-01-16T09:00:00Z"}]`},
+		{"dt + INTERVAL '1 day'", nil, `[{"date":"2026-01-16"}]`},
+		{"dt + INTERVAL '1 hour'", nil, "error INVALID_VALUE"},
+		{"dt - DATE '2026-01-01'", nil, `[{"int64":14}]`},
+		{"iv * 3", nil, `[{"interval":"3 days"}]`},
+		{"iv / 0", nil, "error DIVISION_BY_ZERO"},
+		// The order of the evaluation, and the expressions that the result
+		// does not need.
+		{"CASE WHEN i = 0 THEN 0 ELSE 10 / (i - 7) END", nil, "error DIVISION_BY_ZERO"},
+		{"CASE WHEN i = 7 THEN 0 ELSE 10 / (i - 7) END", nil, `[{"int64":0}]`},
+		{"i <> 7 AND 10 / (i - 7) > 1", nil, `[{"bool":false}]`},
+		{"COALESCE(i, 10 / (i - 7))", nil, `[{"int64":7}]`},
+		{"NULL + (1 / 0)", nil, `[{"null":true}] or error DIVISION_BY_ZERO`},
+		// NULL.
+		{"COALESCE(st.w, 'x')", nil, `[{"string":"x"}]`},
+		{"NULLIF(i, 7)", nil, `[{"null":true}]`},
+		{"i IN (1, NULL)", nil, `[{"null":true}]`},
+		{"i IN (7, NULL)", nil, `[{"bool":true}]`},
+		{"i NOT IN (1, 2)", nil, `[{"bool":true}]`},
+		{"i BETWEEN NULL AND 10", nil, `[{"null":true}]`},
+		{"s || NULL", nil, `[{"null":true}]`},
+		{"y || X'00'", nil, `[{"bytes":"00ff00"}]`},
+		// LIKE.
+		{`s LIKE 'a\%b' ESCAPE '\'`, nil, `[{"bool":true}]`},
+		{"s LIKE 'a_b'", nil, `[{"bool":true}]`},
+		{"s LIKE 'a_'", nil, `[{"bool":false}]`},
+		{`s LIKE 'a\b' ESCAPE '\'`, nil, "error INVALID_VALUE"},
+		// Arrays, Maps, and Structs.
+		{"a[3]", nil, `[{"int64":3}]`},
+		{"a[4]", nil, "error VALUE_OUT_OF_RANGE"},
+		{"m['a']", nil, `[{"int64":1}]`},
+		{"m['zz']", nil, `[{"null":true}]`},
+		{"st.z.v", nil, `[{"decimal":"1.2500"}]`},
+		{"ex.st.x", nil, `[{"int64":5}]`},
+		{"public.ex.st.z.v", nil, `[{"decimal":"1.2500"}]`},
+		{"public.ex.i + ex.i", nil, `[{"int64":14}]`},
+		{"(st).z.a", nil, `[{"array":[]}]`},
+		{"has(a, 2)", nil, `[{"bool":true}]`},
+		{"has_any(a, ARRAY[9])", nil, `[{"bool":false}]`},
+		{"has_all(a, ARRAY[1, 3])", nil, `[{"bool":true}]`},
+		{"length(a)", nil, `[{"int64":3}]`},
+		// Strings.
+		{"substring('abc', 2)", nil, `[{"string":"bc"}]`},
+		{"substring('abc', 0)", nil, "error INVALID_VALUE"},
+		{"substring('abc', 5)", nil, `[{"string":""}]`},
+		{"substring('日本語', 2, 1)", nil, `[{"string":"本"}]`},
+		{"upper('é')", nil, `[{"string":"É"}]`},
+		{"trim('  a ')", nil, `[{"string":"a"}]`},
+		{"char_length('日本')", nil, `[{"int64":2}]`},
+		{"byte_length('日本')", nil, `[{"int64":6}]`},
+		// JSON.
+		{"json_set(JSON '{}', '$.a.b', 1)", nil, `[{"json":"{\"a\":{\"b\":1}}"}]`},
+		{`json_remove(JSON '{"a":1,"b":2}', '$.a')`, nil, `[{"json":"{\"b\":2}"}]`},
+		{`json_remove(JSON '["a","b","c"]', '$[1]')`, nil, `[{"json":"[\"a\",\"c\"]"}]`},
+		{"json_contains(JSON '[1,2]', '[2]')", nil, `[{"bool":true}]`},
+		{"json_contains(JSON '[1,2]', '2')", nil, `[{"bool":false}]`},
+		{"json_value(j, '$.b.c[2].d')", nil, `[{"string":"x"}]`},
+		{"json_query(j, '$.n')", nil, `[{"json":"null"}]`},
+		{"json_value(j, '$.n')", nil, `[{"null":true}]`},
+		{"json_exists(j, '$.zz')", nil, `[{"bool":false}]`},
+		{"json_value(j, '$[*]')", nil, "error INVALID_VALUE"},
+		{"j -> 'b'", nil, `[{"json":"{\"c\":[1,2,{\"d\":\"x\"}]}"}]`},
+		{"j ->> 's'", nil, `[{"string":"str"}]`},
+		{"json_object('k', i, 'k', 1)", nil, "error INVALID_VALUE"},
+		{"json_array(s, NULL, TRUE)", nil, `[{"json":"[\"a%b\",null,true]"}]`},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			p, perr := syntax.Parse("SELECT " + tc.expr + " FROM ex")
+			if perr != nil {
+				t.Fatal(perr)
+			}
+			spec, err := readOf(p.Statement.(*syntax.Query))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev := evaluator{row: &rowScope{t: tbl, name: exTable, row: exTestRow()}, params: tc.params, ids: anyVolatile{}}
+			o, err := ev.eval(spec.items[0], types.Type{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := describeOutcome(o); got != tc.want {
+				t.Errorf("the model gives %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

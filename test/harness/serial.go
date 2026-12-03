@@ -300,7 +300,7 @@ func checkSerial(ctx context.Context, dir string, c *txChecker, state Model) ([]
 	}
 	dataDir := filepath.Join(dir, "data")
 	stop, err := runServerLife(ctx, dir, 0, dataDir, func(addr string) error {
-		return sendSerial(ctx, addr, c.ops, steps)
+		return sendSerial(ctx, addr, c.serialRequest, steps)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the serial run: %w", err)
@@ -342,11 +342,11 @@ func checkSerial(ctx context.Context, dir string, c *txChecker, state Model) ([]
 	return append(vs, CheckSerialState(state, serial)...), nil
 }
 
-// sendSerial sends the request of the operation of each step to the server
-// at addr, one after the other, through the entry point of the request, and
-// keeps the answer in the step. It returns an error only when it cannot send
-// a request, which is a defect in the harness.
-func sendSerial(ctx context.Context, addr string, ops []Op, steps []SerialStep) error {
+// sendSerial sends the request that request returns for each step to the
+// server at addr, one after the other, through the entry point of the
+// request, and keeps the answer in the step. It returns an error only when
+// it cannot send a request, which is a defect in the harness.
+func sendSerial(ctx context.Context, addr string, request func(SerialStep) Request, steps []SerialStep) error {
 	clients := map[string]*serverClient{}
 	defer func() {
 		for _, c := range clients {
@@ -356,7 +356,7 @@ func sendSerial(ctx context.Context, addr string, ops []Op, steps []SerialStep) 
 	for k := range steps {
 		// The serial run sends each transaction once, and so with no
 		// idempotency key.
-		req := *ops[steps[k].Op].Request
+		req := request(steps[k])
 		req.Key, req.TTLSeconds = "", 0
 		c, ok := clients[req.EntryPoint]
 		if !ok {

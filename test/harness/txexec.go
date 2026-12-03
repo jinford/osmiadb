@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/osmiadb/osmia/internal/format/keyspace"
@@ -21,170 +19,127 @@ import (
 // committed entries build, as the server runs them, to know the writes of a
 // batch and the rows of a read. They run only the forms that the load sends:
 // CREATE TABLE, DROP TABLE, TRUNCATE TABLE with and without FOR TENANT,
-// PURGE TENANT, INSERT ... VALUES with parameters, UPDATE and DELETE with
-// WHERE, and SELECT * with WHERE and ORDER BY of columns; and in
-// expressions, columns, parameters, literals, integer + and -, the
-// comparisons of the types with an order, AND, OR, and NOT. A statement of a
-// batch with a tenant ID sees only the rows of that tenant of a table with a
-// tenant column, and an insert into such a table that leaves out the tenant
-// column gives it the tenant ID.
+// PURGE TENANT, INSERT ... VALUES, UPDATE and DELETE with WHERE, and SELECT
+// of * or of expressions, with WHERE and ORDER BY of columns, and SELECT of
+// expressions without FROM. The expressions are those of exprmodel.go. A
+// statement of a batch with a tenant ID sees only the rows of that tenant of
+// a table with a tenant column, and an insert into such a table that leaves
+// out the tenant column gives it the tenant ID.
 //
-// The values are values of the harness, which typemodel.go computes from
-// the rules of the types. A row has a value for each column of its table, in
-// the order of the columns. The checks name a row by its table and by the
-// text of its key (rowKey), and not by the key that the server encodes, so a
-// fault of the encoding of the keys gives other rows than the checks expect.
+// The values are values of the harness, which typemodel.go and exprmodel.go
+// compute from the rules of the types and of the expressions. A row has a
+// value for each column of its table, in the order of the columns. The
+// checks name a row by its table and by the text of its key (rowKey), and
+// not by the key that the server encodes, so a fault of the encoding of the
+// keys gives other rows than the checks expect.
+//
+// A statement fails on a state when the evaluation of an expression on a
+// row that it needs fails, or when it writes a value that its column does
+// not hold. The rules let a server leave out the rows that a range of the
+// primary key, which a term of the condition gives, does not hold: the
+// errors of the expressions on those rows can happen or not.
 
 // errNotRun says that the checks cannot run a statement or an expression,
 // because the load does not send its form. It is a defect in the harness.
 var errNotRun = errors.New("the check does not run this form, which the load does not send")
 
-// eval returns the value of the expression e on row, a row of the table t.
-// params are the parameters of the statement. It fails with an error that
-// wraps errNotRun for a form that the load does not send, and with another
-// error when the statement fails on the row, as an integer that overflows.
-func eval(e syntax.Expr, t *catalog.Table, row []Value, params []Value) (Value, error) {
-	switch e := e.(type) {
-	case *syntax.Param:
-		if e.Index >= len(params) {
-			return Value{}, fmt.Errorf("the statement has %d parameters, and no parameter %d", len(params), e.Index+1)
+// failError says that a statement fails on a state, with an error of one of
+// the reasons of fails.
+type failError struct {
+	fails failures
+	// what says what fails.
+	what string
+}
+
+func (e *failError) Error() string { return fmt.Sprintf("%s: %s", e.what, e.fails) }
+
+// storeError says that a place does not hold a value: NULL where its type
+// allows none, and a DECIMAL with more digits than its type holds.
+type storeError struct {
+	fail failures
+	msg  string
+}
+
+func (e *storeError) Error() string { return e.msg }
+
+// keyTerms returns the terms of the condition where on the table t, which
+// the statement names name, that give a range of the primary key: the terms
+// of its top AND that compare a column of the key with a parameter or a
+// literal, or that put it BETWEEN two of them.
+func keyTerms(t *catalog.Table, name string, where syntax.Expr) []syntax.Expr {
+	terms := []syntax.Expr{where}
+	if c, ok := where.(*syntax.Chain); ok && c.Op == syntax.OpAnd {
+		terms = c.Terms
+	}
+	constant := func(e syntax.Expr) bool {
+		switch e.(type) {
+		case *syntax.Param, *syntax.Literal, *syntax.TypedLiteral:
+			return true
 		}
-		return paramValue(params[e.Index])
-	case *syntax.ColumnRef:
-		name := e.Parts[len(e.Parts)-1].Name
-		i, ok := t.ColumnIndexByName(name)
+		return false
+	}
+	isKey := func(e syntax.Expr) bool {
+		ref, ok := e.(*syntax.ColumnRef)
 		if !ok {
-			return Value{}, fmt.Errorf("the table %d has no column %s", t.ID, name)
+			return false
 		}
-		return row[i], nil
-	case *syntax.Literal:
-		switch e.Kind {
-		case syntax.LiteralInt:
-			v, err := strconv.ParseInt(e.Text, 10, 64)
-			return Int64Value(v), err
-		case syntax.LiteralString:
-			return StringValue(e.Text), nil
-		case syntax.LiteralBool:
-			return BoolValue(strings.EqualFold(e.Text, "TRUE")), nil
-		case syntax.LiteralNull:
-			return NullValue(), nil
-		case syntax.LiteralDecimal, syntax.LiteralFloat, syntax.LiteralBytes:
-		}
-	case *syntax.Unary:
-		if e.Op == syntax.OpNot {
-			v, err := eval(e.X, t, row, params)
-			if err != nil || v.isNull() {
-				return v, err
-			}
-			if v.Bool == nil {
-				return Value{}, fmt.Errorf("NOT of a value of the kind %s", v.kind())
-			}
-			return BoolValue(!*v.Bool), nil
-		}
-	case *syntax.Binary:
-		l, err := eval(e.L, t, row, params)
-		if err != nil {
-			return Value{}, err
-		}
-		r, err := eval(e.R, t, row, params)
-		if err != nil {
-			return Value{}, err
-		}
-		return binary(e.Op, l, r)
-	case *syntax.Fold:
-		v, err := eval(e.First, t, row, params)
-		if err != nil {
-			return Value{}, err
-		}
-		for _, s := range e.Steps {
-			y, err := eval(s.Y, t, row, params)
-			if err != nil {
-				return Value{}, err
-			}
-			if v, err = binary(s.Op, v, y); err != nil {
-				return Value{}, err
-			}
-		}
-		return v, nil
-	case *syntax.Chain:
-		if e.Op != syntax.OpAnd && e.Op != syntax.OpOr {
-			break
-		}
-		// The value that ends the chain: FALSE for AND, TRUE for OR.
-		decides := e.Op == syntax.OpOr
-		unknown := false
-		for _, term := range e.Terms {
-			v, err := eval(term, t, row, params)
-			if err != nil {
-				return Value{}, err
-			}
-			switch {
-			case v.isNull():
-				unknown = true
-			case v.Bool == nil:
-				return Value{}, fmt.Errorf("AND or OR of a value of the kind %s", v.kind())
-			case *v.Bool == decides:
-				return BoolValue(decides), nil
-			}
-		}
-		if unknown {
-			return NullValue(), nil
-		}
-		return BoolValue(!decides), nil
+		i, fields, err := resolveColumn(t, name, ref)
+		return err == nil && len(fields) == 0 && slices.Contains(t.PrimaryKey.Columns, t.Columns[i].ID)
 	}
-	return Value{}, fmt.Errorf("%w: the expression %T", errNotRun, e)
+	var out []syntax.Expr
+	for _, term := range terms {
+		switch e := term.(type) {
+		case *syntax.Binary:
+			if e.Op != syntax.OpDistinct && e.Op != syntax.OpNotDistinct && (isKey(e.L) && constant(e.R) || constant(e.L) && isKey(e.R)) {
+				out = append(out, term)
+			}
+		case *syntax.Between:
+			if !e.Not && isKey(e.X) && constant(e.Low) && constant(e.High) {
+				out = append(out, term)
+			}
+		}
+	}
+	return out
 }
 
-// binary returns the value of the operator op on l and r.
-func binary(op syntax.BinaryOp, l, r Value) (Value, error) {
-	if l.isNull() || r.isNull() {
-		return NullValue(), nil
-	}
-	if l.kind() != r.kind() {
-		return Value{}, fmt.Errorf("the operands have the types %s and %s", l.kind(), r.kind())
-	}
-	switch op {
-	case syntax.OpAdd, syntax.OpSub:
-		if l.kind() != types.Int64 {
-			break
-		}
-		a, b := *l.Int64, *r.Int64
-		if op == syntax.OpSub {
-			if b == math.MinInt64 {
-				return Value{}, errors.New("the subtraction overflows INT64")
-			}
-			b = -b
-		}
-		if b > 0 && a > math.MaxInt64-b || b < 0 && a < math.MinInt64-b {
-			return Value{}, errors.New("the sum overflows INT64")
-		}
-		return Int64Value(a + b), nil
-	case syntax.OpEq, syntax.OpNe, syntax.OpLt, syntax.OpLe, syntax.OpGt, syntax.OpGe:
-		c, err := compareValues(l, r)
-		if err != nil {
-			return Value{}, fmt.Errorf("%w: %w", errNotRun, err)
-		}
-		holds := map[syntax.BinaryOp]bool{
-			syntax.OpEq: c == 0, syntax.OpNe: c != 0, syntax.OpLt: c < 0,
-			syntax.OpLe: c <= 0, syntax.OpGt: c > 0, syntax.OpGe: c >= 0,
-		}
-		return BoolValue(holds[op]), nil
-	case syntax.OpMul, syntax.OpDiv, syntax.OpMod, syntax.OpDistinct, syntax.OpNotDistinct, syntax.OpJSON, syntax.OpJSONText, syntax.OpIndex, syntax.OpField:
-	}
-	return Value{}, fmt.Errorf("%w: the operator %d on %s", errNotRun, op, l.kind())
-}
-
-// holds reports whether the condition where holds on row, a row of t. A
-// nil condition holds on every row.
-func holds(where syntax.Expr, t *catalog.Table, row []Value, params []Value) (bool, error) {
+// pick returns the rows of t, which the statement names name, that the
+// condition where passes, in their order, and the reasons of the errors
+// that the evaluation of where on the rows can end with. A nil condition
+// passes each row. failed says that an evaluation that the statement needs
+// fails. A row outside the range of the key that a term of where gives does
+// not pass, and its errors can happen or not.
+func (ev evaluator) pick(t *catalog.Table, name string, where syntax.Expr, rows []keyedRow) (pass []keyedRow, fails failures, failed bool, err error) {
 	if where == nil {
-		return true, nil
+		return rows, 0, false, nil
 	}
-	v, err := eval(where, t, row, params)
-	if err != nil {
-		return false, err
+	terms := keyTerms(t, name, where)
+	for _, r := range rows {
+		ev.row = &rowScope{t: t, name: name, row: r.row}
+		inside := true
+		for _, term := range terms {
+			o, err := ev.eval(term, boolType)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			inside = inside && o.isTrue()
+		}
+		o, err := ev.eval(where, boolType)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		if o.t.Kind() != types.Bool && o.t.Kind() != 0 {
+			return nil, 0, false, notRunForm("a condition of %s", o.t)
+		}
+		fails |= o.fails
+		switch {
+		case !inside:
+		case !o.ok:
+			failed = true
+		case o.isTrue():
+			pass = append(pass, r)
+		}
 	}
-	return v.Bool != nil && *v.Bool, nil
+	return pass, fails, failed, nil
 }
 
 // rowRef names a row: its table, and the text of its key, which rowKey
@@ -226,10 +181,21 @@ type batchRun struct {
 	created map[string]*syntax.CreateTable
 	// wrong holds what the entry lacks for the statements to run.
 	wrong []string
+	// ids gives the values of NOW() and uuidv7() of the batch.
+	ids volatile
+	// fails holds the reasons of the errors that the statements that ran
+	// can end with, and that the batch did not end with.
+	fails failures
 }
 
 func newBatchRun(m *txModel, ch *entryChanges, tn string) *batchRun {
-	return &batchRun{m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[rowRef]batchWrite{}, keyDeletes: map[string]bool{}, created: map[string]*syntax.CreateTable{}}
+	return &batchRun{m: m, ch: ch, tenant: tn, names: map[string]*catalog.Table{}, writes: map[rowRef]batchWrite{}, keyDeletes: map[string]bool{}, created: map[string]*syntax.CreateTable{}, ids: anyVolatile{}}
+}
+
+// evaluator returns an evaluator of the expressions of a statement of the
+// batch with the parameters params.
+func (b *batchRun) evaluator(params []Value) evaluator {
+	return evaluator{params: params, ids: b.ids}
 }
 
 // errNoTable says that a statement names a table that the state does not
@@ -395,14 +361,18 @@ func (b *batchRun) purgeSpans(tn string) ([]keyspace.Span, error) {
 // batch, or with none when batch is "". It fails when the value is no tenant
 // ID, or another tenant ID than that of the batch.
 func statementTenant(e syntax.Expr, params []Value, batch string) (string, error) {
-	v, err := eval(e, nil, nil, params)
+	ev := evaluator{params: params}
+	o, err := ev.eval(e, types.Type{})
 	if err != nil {
 		return "", err
 	}
-	if v.isNull() {
+	if !o.ok {
+		return "", &failError{fails: o.fails, what: "the tenant ID of the statement"}
+	}
+	if o.v.isNull() {
 		return "", errors.New("the tenant ID of the statement is NULL")
 	}
-	tn, ok := tenantOf(v)
+	tn, ok := tenantOf(o.v)
 	if !ok {
 		return "", errors.New("the value of the statement is no tenant ID")
 	}
@@ -496,7 +466,8 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range insertRows(t, s, params, b.tenant) {
+		for _, r := range insertRows(t, s, b.evaluator(params), b.tenant) {
+			b.fails |= r.fails
 			if r.err != nil {
 				return nil, r.err
 			}
@@ -507,58 +478,80 @@ func (b *batchRun) run(s syntax.Statement, params []Value) ([]string, error) {
 		}
 		return nil, nil
 	case *syntax.Update:
-		t, err := b.table(s.Table.Name.Name)
+		name := s.Table.Name.Name
+		t, err := b.table(name)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range b.rows(t) {
-			ok, err := holds(s.Where, t, r.row, params)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
-			next := slices.Clone(r.row)
+		ev := b.evaluator(params)
+		rows, fails, failed, err := ev.pick(t, name, s.Where, b.rows(t))
+		if err != nil {
+			return nil, err
+		}
+		var next [][]Value
+		for _, r := range rows {
+			row := slices.Clone(r.row)
+			ev.row = &rowScope{t: t, name: name, row: r.row}
 			for _, a := range s.Set {
 				i, found := t.ColumnIndexByName(a.Column.Name)
 				if !found {
-					return nil, fmt.Errorf("the table %s has no column %s", s.Table.Name.Name, a.Column.Name)
+					return nil, fmt.Errorf("the table %s has no column %s", name, a.Column.Name)
 				}
-				v, err := eval(a.Value, t, r.row, params)
+				o, err := ev.eval(a.Value, t.Columns[i].Type)
 				if err != nil {
 					return nil, err
 				}
-				if next[i], err = storeValue(v, t.Columns[i].Type); err != nil {
+				fails |= o.fails
+				if !o.ok {
+					failed = true
+					continue
+				}
+				v, err := storeValue(o.v, t.Columns[i].Type)
+				if se, ok := errors.AsType[*storeError](err); ok {
+					fails, failed = fails|se.fail, true
+					continue
+				}
+				if err != nil {
 					return nil, fmt.Errorf("the column %s: %w", a.Column.Name, err)
 				}
+				row[i] = v
 			}
-			key, err := rowKey(t, next)
+			next = append(next, row)
+		}
+		if failed {
+			return nil, &failError{fails: fails, what: "the UPDATE of the table " + name}
+		}
+		b.fails |= fails
+		for k, row := range next {
+			key, err := rowKey(t, row)
 			if err != nil {
 				return nil, err
 			}
-			if key != r.key {
+			if key != rows[k].key {
 				return nil, fmt.Errorf("%w: an UPDATE of the primary key", errNotRun)
 			}
-			b.writes[rowRef{table: t.ID, key: key}] = batchWrite{row: next}
+			b.writes[rowRef{table: t.ID, key: key}] = batchWrite{row: row}
 		}
 		return nil, nil
 	case *syntax.Delete:
 		if s.Table == nil {
 			break
 		}
-		t, err := b.table(s.Table.Name.Name)
+		name := s.Table.Name.Name
+		t, err := b.table(name)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range b.rows(t) {
-			ok, err := holds(s.Where, t, r.row, params)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row, deleted: true}
-			}
+		rows, fails, failed, err := b.evaluator(params).pick(t, name, s.Where, b.rows(t))
+		if err != nil {
+			return nil, err
+		}
+		if failed {
+			return nil, &failError{fails: fails, what: "the DELETE of the table " + name}
+		}
+		b.fails |= fails
+		for _, r := range rows {
+			b.writes[rowRef{table: t.ID, key: r.key}] = batchWrite{row: r.row, deleted: true}
 		}
 		return nil, nil
 	}
@@ -572,48 +565,75 @@ func (b *batchRun) read(q *syntax.Query, params []Value) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	t, err := b.table(spec.table)
+	var t *catalog.Table
+	var rows []keyedRow
+	if spec.table != "" {
+		if t, err = b.table(spec.table); err != nil {
+			return nil, err
+		}
+		rows = b.rows(t)
+	}
+	res, err := spec.run(b.evaluator(params), t, rows)
 	if err != nil {
 		return nil, err
 	}
-	var seen [][]Value
-	for _, r := range b.rows(t) {
-		ok, err := holds(spec.where, t, r.row, params)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			seen = append(seen, r.row)
-		}
+	if !res.ok {
+		return nil, &failError{fails: res.fails, what: "the read"}
 	}
-	return rowSet(seen), nil
+	b.fails |= res.fails
+	return rowSet(res.rows), nil
 }
 
-// readSpec is a read of the load: SELECT * FROM <table> [WHERE <condition>]
-// [ORDER BY <column>, ...].
+// readSpec is a read of the load: SELECT <items> [FROM <table> [AS
+// <alias>]] [WHERE <condition>] [ORDER BY <column>, ...], whose items are *
+// or expressions.
 type readSpec struct {
-	table string
+	// table is the name of the table, or "" for a read without FROM, and
+	// name the name by which the statement names it: its alias or its name.
+	table, name string
 	// where is the condition, or nil.
 	where syntax.Expr
+	// items are the expressions of the items, or nil for *.
+	items []syntax.Expr
 	// order holds the columns of ORDER BY, in their order, or nil for a read
 	// without ORDER BY. Each sorts in the ascending order.
 	order []string
 }
 
+// errReadForm says that a query is not a read of the load.
+var errReadForm = fmt.Errorf("%w: a query that is not SELECT <items> [FROM <table> [AS <alias>]] [WHERE <condition>] [ORDER BY <column>, ...]", errNotRun)
+
 // readOf returns the read q of the load.
 func readOf(q *syntax.Query) (readSpec, error) {
 	if len(q.With) > 0 || len(q.Selects) != 1 || q.Limit != nil || q.Offset != nil {
-		return readSpec{}, fmt.Errorf("%w: a query that is not SELECT * FROM <table> [WHERE <condition>] [ORDER BY <column>, ...]", errNotRun)
+		return readSpec{}, errReadForm
 	}
 	s := q.Selects[0]
-	if s.Distinct || s.From == nil || len(s.From.Joins) > 0 || len(s.GroupBy) > 0 || s.Having != nil || len(s.Items) != 1 || !s.Items[0].Star {
-		return readSpec{}, fmt.Errorf("%w: a query that is not SELECT * FROM <table> [WHERE <condition>] [ORDER BY <column>, ...]", errNotRun)
+	if s.Distinct || s.From != nil && len(s.From.Joins) > 0 || len(s.GroupBy) > 0 || s.Having != nil {
+		return readSpec{}, errReadForm
 	}
-	t, ok := s.From.First.(*syntax.TableName)
-	if !ok {
-		return readSpec{}, fmt.Errorf("%w: a query that does not read a table", errNotRun)
+	var spec readSpec
+	if s.From != nil {
+		t, ok := s.From.First.(*syntax.TableName)
+		if !ok {
+			return readSpec{}, fmt.Errorf("%w: a query that does not read a table", errNotRun)
+		}
+		spec.table, spec.name = t.Name.Name.Name, t.Name.Name.Name
+		if t.Alias != nil {
+			spec.name = t.Alias.Name
+		}
 	}
-	spec := readSpec{table: t.Name.Name.Name, where: s.Where}
+	spec.where = s.Where
+	switch {
+	case len(s.Items) == 1 && s.Items[0].Star && s.Items[0].Table == nil && s.From != nil:
+	default:
+		for _, it := range s.Items {
+			if it.Star {
+				return readSpec{}, errReadForm
+			}
+			spec.items = append(spec.items, it.Expr)
+		}
+	}
 	for _, o := range q.OrderBy {
 		ref, ok := o.Expr.(*syntax.ColumnRef)
 		if !ok || len(ref.Parts) != 1 || o.Desc {
@@ -622,4 +642,77 @@ func readOf(q *syntax.Query) (readSpec, error) {
 		spec.order = append(spec.order, ref.Parts[0].Name)
 	}
 	return spec, nil
+}
+
+// readResult is what a read can give on a state: its rows when ok, and an
+// error with a reason of fails.
+type readResult struct {
+	rows  [][]Value
+	ok    bool
+	fails failures
+}
+
+// run returns what the read can give on the rows of the table t, which are
+// in the order of their keys, with the evaluator ev: the rows that its
+// condition passes, with the values of its items. A read without FROM gives
+// one row.
+func (spec readSpec) run(ev evaluator, t *catalog.Table, rows []keyedRow) (readResult, error) {
+	pass := []keyedRow{{}}
+	res := readResult{ok: true}
+	if t != nil {
+		var failed bool
+		var err error
+		if pass, res.fails, failed, err = ev.pick(t, spec.name, spec.where, rows); err != nil {
+			return readResult{}, err
+		}
+		res.ok = !failed
+	}
+	for _, r := range pass {
+		if spec.items == nil {
+			res.rows = append(res.rows, r.row)
+			continue
+		}
+		if t != nil {
+			ev.row = &rowScope{t: t, name: spec.name, row: r.row}
+		}
+		out := make([]Value, len(spec.items))
+		for i, e := range spec.items {
+			o, err := ev.eval(e, types.Type{})
+			if err != nil {
+				return readResult{}, err
+			}
+			res.fails |= o.fails
+			res.ok = res.ok && o.ok
+			out[i] = resultValue(o.v)
+		}
+		res.rows = append(res.rows, out)
+	}
+	return res, nil
+}
+
+// resultValue returns v, a value of an expression that a read returns, as
+// the checks compare it: a FLOAT64 of -0 is 0. The rules keep -0 out of the
+// values that a column holds, and do not say whether an expression gives -0
+// or 0.
+func resultValue(v Value) Value {
+	if v.Float64 != nil && *v.Float64 == 0 {
+		return Float64Value(0)
+	}
+	return v
+}
+
+// resultRows returns the rows that the read spec returned, as rowSet gives
+// them, with resultValue for its items.
+func (spec readSpec) resultRows(rows [][]Value) []string {
+	if spec.items == nil {
+		return rowSet(rows)
+	}
+	out := make([][]Value, len(rows))
+	for i, row := range rows {
+		out[i] = make([]Value, len(row))
+		for j, v := range row {
+			out[i][j] = resultValue(v)
+		}
+	}
+	return rowSet(out)
 }
