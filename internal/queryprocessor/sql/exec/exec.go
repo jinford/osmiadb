@@ -12,14 +12,22 @@
 //
 // The executor evaluates the expressions of a statement in one bind.Env:
 // the values of the parameters, the transaction time, which it reads from
-// the Txn, and the source of the UUIDs, which the caller gives.
+// the Txn, and the source of the UUIDs, which the caller gives. It is the
+// QueryRunner of that Env: an expression runs a subquery through it, and
+// the run of a subquery has its own Env, with the row of the expression as
+// the first of its outer frames.
+//
+// The plan of a query is a tree of nodes, and one function runs the nodes
+// of each type. The file of a node registers its function. The functions
+// are in node.go (the function of a node, and the nodes that no area owns),
+// scan.go, join.go, and sort.go.
 //
 // A statement counts the rows that it holds in the account of the
 // statement: the rows that it sorts, the changes of an UPDATE, the rows that
 // a DELETE removes, and the values of the rows of the result that Execute
-// returns. It
-// passes each turn of a loop that runs once for each row or
-// key through it. The account refuses the rows over the limit of the
+// returns. A run of a subquery counts the rows that it holds until it ends.
+// A statement passes each turn of a loop that runs once for each row or key
+// through the account. The account refuses the rows over the limit of the
 // working memory, and stops the loops when the request was canceled, or the
 // transaction held its snapshot past its limit.
 package exec
@@ -159,20 +167,28 @@ func notSendable(kind syntax.StatementKind, e Entry) error {
 	return dberr.New(reasons.InvalidRequest, kind.String()+why)
 }
 
-// run is one statement as it runs. env is the Env of every evaluation of
-// the statement.
+// run is one statement as it runs, or one run of a subquery of it.
 type run struct {
-	tx   Txn
+	tx Txn
+	// acct is the account of the statement, or of the run of the subquery.
 	acct *account.Statement
-	env  bind.Env
+	// subqueries holds the node of each subquery of the statement, at the
+	// Index of its bind.Subquery.
+	subqueries []plan.Node
 }
 
-// newRun returns the run of a statement in tx, with the account acct of the
-// statement, the values params of its parameters, and the source ids of the
-// UUIDs. Its expressions read the transaction time of tx, to the
-// microsecond of a TIMESTAMP.
-func newRun(tx Txn, acct *account.Statement, params []types.Value, ids bind.IDs) *run {
-	return &run{tx: tx, acct: acct, env: bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids}}
+// newRun returns the run of the plan p of a statement in tx, with the
+// account acct of the statement, and the Env of its evaluations, with the
+// values params of its parameters and the source ids of the UUIDs. Its
+// expressions read the transaction time of tx, to the microsecond of a
+// TIMESTAMP. The statement uses the definition of each table that it
+// scans.
+func newRun(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs) (*run, *bind.Env) {
+	for _, s := range plan.Scans(p) {
+		tx.UseTable(s.Table.Def.ID)
+	}
+	r := &run{tx: tx, acct: acct, subqueries: plan.Subqueries(p)}
+	return r, &bind.Env{Params: params, Now: tx.Time().Truncate(time.Microsecond), IDs: ids, Queries: r}
 }
 
 // Execute runs the plan p with the values params of its parameters in tx,
@@ -181,25 +197,25 @@ func newRun(tx Txn, acct *account.Statement, params []types.Value, ids bind.IDs)
 // the UUIDs of the statement. When Execute fails, tx can hold a part of the
 // writes of the statement, and the transaction must not commit.
 func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs) (Result, error) {
-	r := newRun(tx, acct, params, ids)
+	r, env := newRun(tx, acct, p, params, ids)
 	switch p := p.(type) {
 	case *plan.Select:
 		res := collected{acct: acct, rows: [][]types.Value{}}
-		n, err := r.selectRows(p, &res)
+		n, err := r.selectRows(p, env, &res)
 		if err != nil {
 			return Result{}, err
 		}
 		return Result{Count: n, HasCount: true, Columns: res.columns, Rows: res.rows}, nil
 	case *plan.Insert:
-		return r.insert(p)
+		return r.insert(p, env)
 	case *plan.Update:
-		return r.update(p)
+		return r.update(p, env)
 	case *plan.Delete:
-		return r.delete(p)
+		return r.delete(p, env)
 	case *plan.TruncateTable:
-		return r.truncateTable(p)
+		return r.truncateTable(p, env)
 	case *plan.PurgeTenant:
-		return r.purgeTenant(p)
+		return r.purgeTenant(p, env)
 	case *plan.CreateTable:
 		return r.createTable(p)
 	case *plan.DropTable:
@@ -220,7 +236,8 @@ func Execute(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value,
 // result.
 func Stream(tx Txn, acct *account.Statement, p plan.Plan, params []types.Value, ids bind.IDs, out Rows) error {
 	if s, ok := p.(*plan.Select); ok {
-		_, err := newRun(tx, acct, params, ids).selectRows(s, out)
+		r, env := newRun(tx, acct, p, params, ids)
+		_, err := r.selectRows(s, env, out)
 		return err
 	}
 	res, err := Execute(tx, acct, p, params, ids)

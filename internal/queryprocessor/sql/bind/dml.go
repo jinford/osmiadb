@@ -17,14 +17,16 @@ import (
 // checks every expression, so the statement fails before it writes a row
 // when one does not bind.
 func (b *binder) bindInsert(s *syntax.Insert) (Statement, error) {
-	switch {
-	case s.Query != nil:
-		return nil, notBuilt("this server does not run INSERT ... SELECT")
-	case s.OnConflict != nil:
+	if err := b.bindInsertQuery(s.Query); err != nil {
+		return nil, err
+	}
+	if s.OnConflict != nil {
 		return nil, notBuilt("this server does not run INSERT ... ON CONFLICT")
-	case s.Returning != nil:
-		return nil, notBuilt("this server does not run RETURNING")
-	case s.InBackground:
+	}
+	if err := b.bindReturning(s.Returning); err != nil {
+		return nil, err
+	}
+	if s.InBackground {
 		return nil, notBuilt("this server does not run IN BACKGROUND")
 	}
 	t, err := b.useTable(s.Table)
@@ -110,10 +112,10 @@ func insertColumns(names []*syntax.Ident, cols []catalog.Column, table string) (
 // statement. SET cannot name the tenant column, whatever its value: the
 // tenant of a row never changes.
 func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
-	switch {
-	case s.Returning != nil:
-		return nil, notBuilt("this server does not run RETURNING")
-	case s.InBackground:
+	if err := b.bindReturning(s.Returning); err != nil {
+		return nil, err
+	}
+	if s.InBackground {
 		return nil, notBuilt("this server does not run IN BACKGROUND")
 	}
 	t, err := b.useTable(s.Table)
@@ -141,7 +143,7 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 		}
 	}
 	if s.Where != nil {
-		if out.Where, err = b.condition(s.Where, sc); err != nil {
+		if out.Where, err = b.condition(s.Where, sc, "WHERE"); err != nil {
 			return nil, err
 		}
 	}
@@ -150,12 +152,13 @@ func (b *binder) bindUpdate(s *syntax.Update) (Statement, error) {
 
 // bindDelete binds DELETE FROM <table> [WHERE <condition>].
 func (b *binder) bindDelete(s *syntax.Delete) (Statement, error) {
-	switch {
-	case s.DeadLetters != nil:
+	if s.DeadLetters != nil {
 		return nil, notBuilt("this server does not run DELETE FROM dead_letters(...)")
-	case s.Returning != nil:
-		return nil, notBuilt("this server does not run RETURNING")
-	case s.InBackground:
+	}
+	if err := b.bindReturning(s.Returning); err != nil {
+		return nil, err
+	}
+	if s.InBackground {
 		return nil, notBuilt("this server does not run IN BACKGROUND")
 	}
 	t, err := b.useTable(s.Table)
@@ -164,7 +167,7 @@ func (b *binder) bindDelete(s *syntax.Delete) (Statement, error) {
 	}
 	out := &Delete{Table: t}
 	if s.Where != nil {
-		if out.Where, err = b.condition(s.Where, tableScope(t, nil)); err != nil {
+		if out.Where, err = b.condition(s.Where, tableScope(t, nil), "WHERE"); err != nil {
 			return nil, err
 		}
 	}

@@ -124,7 +124,8 @@ func (p *parser) selectItem() *SelectItem {
 // isName says whether the token t is a name.
 func isName(t token) bool { return t.kind == tIdent || t.kind == tQuotedIdent }
 
-// from parses the tables of FROM and their joins.
+// from parses the tables of FROM and their joins. LEFT OUTER JOIN is LEFT
+// JOIN: OUTER is a word of this place alone, and no reserved word.
 func (p *parser) from() *From {
 	f := &From{First: p.tableRef()}
 	for {
@@ -139,6 +140,7 @@ func (p *parser) from() *From {
 		case isKeyword(t, "LEFT"):
 			kind = JoinLeft
 			p.advance()
+			p.acceptKeyword("OUTER")
 		case isKeyword(t, "CROSS"):
 			kind = JoinCross
 			p.advance()

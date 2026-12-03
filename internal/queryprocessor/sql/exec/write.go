@@ -16,13 +16,13 @@ import (
 // insert runs the plan p of an INSERT. Each row is written before the next
 // is evaluated, and reads its primary key through Get, so the transaction
 // reads that the key does not exist. The count is the number of the rows.
-func (r *run) insert(p *plan.Insert) (Result, error) {
+func (r *run) insert(p *plan.Insert, env *bind.Env) (Result, error) {
 	t := p.Table.Table
 	r.tx.UseTable(t.Def.ID)
 	for i, values := range p.Rows {
 		row := make([]types.Value, len(t.Def.Columns))
 		for j, x := range values {
-			v, err := x.Eval(nil, &r.env)
+			v, err := x.Eval(nil, env)
 			if err != nil {
 				return Result{}, err
 			}
@@ -50,14 +50,13 @@ func (r *run) insert(p *plan.Insert) (Result, error) {
 // which WHERE holds, also those whose values do not change. The statement
 // holds each change until it writes them, and counts the row before and the
 // row after in its working memory.
-func (r *run) update(p *plan.Update) (Result, error) {
+func (r *run) update(p *plan.Update, env *bind.Env) (Result, error) {
 	t := p.Scan.Table.Table
-	r.tx.UseTable(t.Def.ID)
 	var changes []access.Change
-	err := r.scan(&p.Scan, p.Where, func(old access.Row, size int) (bool, error) {
+	err := r.scanWhere(&p.Scan, p.Where, env, func(old access.Row, size int) (bool, error) {
 		row := slices.Clone(old.Values)
 		for i, x := range p.Values {
-			v, err := x.Eval(old.Values, &r.env)
+			v, err := x.Eval(old.Values, env)
 			if err != nil {
 				return false, err
 			}
@@ -89,11 +88,10 @@ func (r *run) update(p *plan.Update) (Result, error) {
 // Scan, and removes each row for which WHERE holds. The count is the number
 // of the rows that it removes. The statement holds each row that it removes
 // until it writes them, and counts it in its working memory.
-func (r *run) delete(p *plan.Delete) (Result, error) {
+func (r *run) delete(p *plan.Delete, env *bind.Env) (Result, error) {
 	t := p.Scan.Table.Table
-	r.tx.UseTable(t.Def.ID)
 	var removed []access.Change
-	err := r.scan(&p.Scan, p.Where, func(old access.Row, size int) (bool, error) {
+	err := r.scanWhere(&p.Scan, p.Where, env, func(old access.Row, size int) (bool, error) {
 		if err := r.acct.Hold(size); err != nil {
 			return false, err
 		}
@@ -117,7 +115,7 @@ func (r *run) delete(p *plan.Delete) (Result, error) {
 // transaction writes, of its tenant or of every tenant. It removes them as
 // ranges of keys, so it reads no row, and holds none. The rows that the
 // transaction writes after it stay. The statement has no count.
-func (r *run) truncateTable(p *plan.TruncateTable) (Result, error) {
+func (r *run) truncateTable(p *plan.TruncateTable, env *bind.Env) (Result, error) {
 	t := p.Table.Table
 	r.tx.UseTable(t.Def.ID)
 	if p.Tenant == nil {
@@ -125,7 +123,7 @@ func (r *run) truncateTable(p *plan.TruncateTable) (Result, error) {
 			return Result{}, err
 		}
 	} else {
-		id, err := r.namedTenant(p.Tenant, "FOR TENANT")
+		id, err := r.namedTenant(p.Tenant, "FOR TENANT", env)
 		if err != nil {
 			return Result{}, err
 		}
@@ -141,8 +139,8 @@ func (r *run) truncateTable(p *plan.TruncateTable) (Result, error) {
 // tenant in each table with a tenant column that exists at the commit, as
 // ranges of keys, so it reads no row, and uses no table. The rows that the
 // transaction writes after it stay. The statement has no count.
-func (r *run) purgeTenant(p *plan.PurgeTenant) (Result, error) {
-	id, err := r.namedTenant(p.Tenant, "PURGE TENANT")
+func (r *run) purgeTenant(p *plan.PurgeTenant, env *bind.Env) (Result, error) {
+	id, err := r.namedTenant(p.Tenant, "PURGE TENANT", env)
 	if err != nil {
 		return Result{}, err
 	}
@@ -157,8 +155,8 @@ func (r *run) purgeTenant(p *plan.PurgeTenant) (Result, error) {
 // is NULL, or breaks the rule of tenant IDs, and with TENANT_MISMATCH when
 // the transaction has another tenant ID. A NULL does not stand for every
 // tenant, so that a parameter with no value does not widen the statement.
-func (r *run) namedTenant(x *bind.Expr, clause string) (tenant.ID, error) {
-	v, err := x.Eval(nil, &r.env)
+func (r *run) namedTenant(x *bind.Expr, clause string, env *bind.Env) (tenant.ID, error) {
+	v, err := x.Eval(nil, env)
 	if err != nil {
 		return tenant.ID{}, err
 	}

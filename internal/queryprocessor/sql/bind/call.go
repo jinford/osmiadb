@@ -91,6 +91,9 @@ func (b *binder) compileCall(e *syntax.Call, sc *scope) (*Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	x.Volatile = x.Volatile || f.volatile
+	if f.volatile {
+		x.Volatile = true
+		b.volatile++
+	}
 	return x, nil
 }

@@ -157,11 +157,11 @@ func TestTheRangeOfAScanFollowsTheConditionsOnThePrimaryKey(t *testing.T) {
 		{where: "a != 1"},
 	} {
 		p := planOf(t, tbl, "SELECT * FROM t WHERE "+c.where, c.params)
-		sel, ok := p.(*Select)
-		if !ok || sel.Scan == nil {
+		scans := Scans(p)
+		if _, ok := p.(*Select); !ok || len(scans) != 1 {
 			t.Fatalf("the plan of %q is %#v, want a SELECT with a scan", c.where, p)
 		}
-		equal, lower, upper := rangeValues(t, sel.Scan.Range, c.params)
+		equal, lower, upper := rangeValues(t, scans[0].Range, c.params)
 		if !slices.EqualFunc(equal, c.equal, types.Equal) || !slices.EqualFunc(lower, c.lower, sameBound) || !slices.EqualFunc(upper, c.upper, sameBound) {
 			t.Errorf("the range of %q = %v, lower %v, upper %v; want %v, lower %v, upper %v", c.where, equal, lower, upper, c.equal, c.lower, c.upper)
 		}
@@ -192,7 +192,7 @@ func TestAVolatileExpressionNarrowsNoRange(t *testing.T) {
 		sel := boundOf(t, tbl, "SELECT * FROM t WHERE "+c.where, nil).(*bind.Select)
 		c.operand(sel.Where).Volatile = true
 		p := Build(sel).(*Select)
-		r := p.Scan.Range
+		r := Scans(p)[0].Range
 		for _, x := range slices.Concat(r.Equal, boundValues(r.Lower), boundValues(r.Upper)) {
 			if x.Volatile {
 				t.Errorf("the range of %q has a Volatile value", c.where)
