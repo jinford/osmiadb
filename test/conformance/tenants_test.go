@@ -167,7 +167,7 @@ func TestATransactionWithATenantIDReadsAndWritesTheRowsOfItsTenant(t *testing.T)
 // A statement of a transaction with a tenant ID cannot write a row of
 // another tenant, nor change the tenant of a row, nor change a definition.
 // A STRING tenant column takes only tenant IDs that follow the rule. TENANT
-// BY names one column of the table, of the type STRING or INT64, which does
+// BY names one column of the table, of the type STRING, UUID, or INT64, which does
 // not allow NULL. Each failure leaves no write.
 func TestAStatementThatBreaksARuleOfTenantsFails(t *testing.T) {
 	parallel(t)
@@ -358,6 +358,52 @@ func TestTransactionsOfDifferentTenantsDoNotConflictOnATableWithTenantBy(t *test
 			}
 			// The truncate for the tenant b removed the last rows of t.
 			cl.checkIn(t, "", "SELECT * FROM t", []*osmiav1.Column{{Name: "tenant_id", Type: "STRING"}, {Name: "id", Type: "INT64"}, {Name: "n", Type: "INT64"}}, nil, false)
+		},
+	})
+}
+
+// A UUID tenant column has the tenant ID of the lowercase standard form of
+// its UUID. A transaction with that tenant ID reads and writes only the rows
+// of its tenant, and INSERT fills the column with the UUID. A tenant ID in
+// another form, such as the uppercase form of the same UUID, is no tenant of
+// any row: it reads no row, and an INSERT cannot fill the column with it.
+// PURGE TENANT of a UUID, or of its tenant ID, removes the rows of that
+// tenant alone.
+func TestAUUIDTenantColumnHasTheTenantIDOfItsLowercaseStandardForm(t *testing.T) {
+	parallel(t)
+	runScenario(t, scenario{
+		entryPoints:    entryPoints,
+		configurations: []configuration{configInMemory, configSingleNode},
+		sends:          eachSendMode,
+		run: func(t *testing.T, c combination) {
+			const (
+				a      = "0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091"
+				upperA = "0193A4B2-7C1E-7D3F-9A2B-4C5D6E7F8091"
+				b      = "00000000-0000-0000-0000-00000000000b"
+			)
+			s := startIn(t, c.configuration)
+			cl := newClient(t, s, c.entryPoint)
+			cl.batch(t, sqlStep("CREATE TABLE accounts (org UUID, id INT64, PRIMARY KEY (org, id)) TENANT BY org"))
+			cl.batchIn(t, a, sqlStep("INSERT INTO accounts (id) VALUES (1), (2)"))
+			cl.batchIn(t, b, sqlStep("INSERT INTO accounts VALUES (?, 1)", uuidValue(b)))
+			accounts := []*osmiav1.Column{{Name: "org", Type: "UUID"}, {Name: "id", Type: "INT64"}}
+			account := func(org string, id int64) *osmiav1.Row { return values(uuidValue(org), int64Value(id)) }
+
+			cl.checkIn(t, a, "SELECT * FROM accounts", accounts, []*osmiav1.Row{account(a, 1), account(a, 2)}, false)
+			cl.checkIn(t, b, "SELECT * FROM accounts", accounts, []*osmiav1.Row{account(b, 1)}, false)
+			cl.checkIn(t, upperA, "SELECT * FROM accounts", accounts, nil, false)
+			cl.failsIn(t, upperA, failure{code: connect.CodeInvalidArgument, reason: "TENANT_MISMATCH"}, sqlStep("INSERT INTO accounts (id) VALUES (3)"))
+			cl.failsIn(t, a, failure{code: connect.CodeInvalidArgument, reason: "TENANT_MISMATCH"}, sqlStep("INSERT INTO accounts VALUES (?, 3)", uuidValue(b)))
+			if res := cl.batchIn(t, a, sqlStep("UPDATE accounts SET id = id + 10")); res[0].GetCount() != 2 {
+				t.Errorf("the UPDATE of the tenant %s has the count %d, want 2", a, res[0].GetCount())
+			}
+
+			cl.batch(t, sqlStep("PURGE TENANT ?", uuidValue(b)))
+			cl.checkIn(t, "", "SELECT * FROM accounts", accounts, []*osmiav1.Row{account(a, 11), account(a, 12)}, false)
+			cl.batch(t, sqlStep("PURGE TENANT '"+upperA+"'"))
+			cl.checkIn(t, "", "SELECT * FROM accounts", accounts, []*osmiav1.Row{account(a, 11), account(a, 12)}, false)
+			cl.batchIn(t, a, sqlStep("PURGE TENANT '"+a+"'"))
+			cl.checkIn(t, "", "SELECT * FROM accounts", accounts, nil, false)
 		},
 	})
 }

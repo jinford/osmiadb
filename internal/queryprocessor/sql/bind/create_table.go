@@ -170,7 +170,7 @@ func tableDefinition(s *syntax.CreateTable, full string) (*catalog.Table, error)
 }
 
 // setTenantColumn makes the column name the tenant column of t: the column
-// of TENANT BY. The column is STRING or INT64, and does not allow NULL. The
+// of TENANT BY. The column is STRING, UUID, or INT64, and does not allow NULL. The
 // column can also be a column of the primary key. short and full are the
 // name of the table without and with its namespace.
 func setTenantColumn(t *catalog.Table, name, short, full string) error {
@@ -182,7 +182,7 @@ func setTenantColumn(t *catalog.Table, name, short, full string) error {
 	switch {
 	case !tenant.ColumnKind(col.Type.Kind()):
 		//msgcheck:allow the message holds the names of a column, a table, and a type, which the rule allows
-		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %s of TENANT BY of the table %s has the type %s; the column of TENANT BY has the type STRING or INT64", col.Name, full, col.Type))
+		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %s of TENANT BY of the table %s has the type %s; the column of TENANT BY has the type STRING, UUID, or INT64", col.Name, full, col.Type))
 	case col.Type.Nullable():
 		//msgcheck:allow the names of a column and a table are allowed in an error
 		return dberr.New(reasons.InvalidRequest, fmt.Sprintf("the column %s of TENANT BY of the table %s allows NULL; the column of TENANT BY does not allow NULL", col.Name, full))

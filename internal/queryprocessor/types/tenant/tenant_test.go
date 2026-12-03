@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/osmiadb/osmia/internal/dberr"
 	"github.com/osmiadb/osmia/internal/gen/defs/reasons"
@@ -39,11 +40,12 @@ func TestATenantIDAllowsTheBytesOfTheRule(t *testing.T) {
 	}
 }
 
-// The tenant ID of a STRING is the string, and of an INT64 its decimal. A
+// The tenant ID of a STRING is the string, of a UUID its lowercase standard
+// form, and of an INT64 its decimal. A
 // value of a tenant column converts to its tenant ID and back. A tenant ID
 // that is not the decimal of an INT64 is no INT64 value.
 func TestATenantIDConvertsToTheValueOfATenantColumnAndBack(t *testing.T) {
-	for _, v := range []types.Value{types.StringValue("a"), types.StringValue("007"), types.Int64Value(0), types.Int64Value(7), types.Int64Value(-12), types.Int64Value(math.MinInt64), types.Int64Value(math.MaxInt64)} {
+	for _, v := range []types.Value{types.StringValue("a"), types.StringValue("007"), types.Int64Value(0), types.Int64Value(7), types.Int64Value(-12), types.Int64Value(math.MinInt64), types.Int64Value(math.MaxInt64), types.UUIDValue(uuid.MustParse("0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091")), types.UUIDValue(uuid.UUID{})} {
 		id, err := Of(v, "the value")
 		if err != nil {
 			t.Fatalf("Of(%#v): %v", v, err)
@@ -54,6 +56,14 @@ func TestATenantIDConvertsToTheValueOfATenantColumnAndBack(t *testing.T) {
 	}
 	if id, err := Of(types.Int64Value(-7), "the value"); err != nil || id != (ID{s: "-7"}) {
 		t.Errorf("Of(-7) = %+v, %v, want the tenant ID -7", id, err)
+	}
+	if id, err := Of(types.UUIDValue(uuid.MustParse("0193A4B2-7C1E-7D3F-9A2B-4C5D6E7F8091")), "the value"); err != nil || id != (ID{s: "0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091"}) {
+		t.Errorf("Of of a UUID = %+v, %v, want its lowercase standard form", id, err)
+	}
+	for _, s := range []string{"0193A4B2-7C1E-7D3F-9A2B-4C5D6E7F8091", "0193a4b27c1e7d3f9a2b4c5d6e7f8091", "urn:uuid:0193a4b2-7c1e-7d3f-9a2b-4c5d6e7f8091", "abc"} {
+		if v, ok := (ID{s: s}).Value(types.UUID); ok {
+			t.Errorf("the tenant ID %q is the UUID value %#v, want none", s, v)
+		}
 	}
 	for _, s := range []string{"007", "abc", "+7", "-0", "9223372036854775808", "1.5"} {
 		if v, ok := (ID{s: s}).Value(types.Int64); ok {
