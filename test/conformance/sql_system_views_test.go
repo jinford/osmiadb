@@ -186,8 +186,10 @@ func TestSystemViewsAreReadOnly(t *testing.T) {
 				cl.fails(t, readOnly, sqlStep(sql))
 			}
 			cl.fails(t, failure{code: connect.CodeNotFound, reason: "OBJECT_NOT_FOUND", metadata: map[string]string{"objectType": "table", "objectName": "system.nope"}}, sqlStep("SELECT * FROM system.nope"))
+			// LIMIT 0 reads the columns alone: the values of a view, such
+			// as the free space of the disk, differ between the runs.
 			for _, v := range systemviews.All() {
-				sql := "SELECT * FROM " + v.String()
+				sql := "SELECT * FROM " + v.String() + " LIMIT 0"
 				got, res := cl.executeTxResponse(t, &osmiav1.ExecuteTxRequest{Statements: []*osmiav1.SqlStep{sqlStep(sql)}})
 				if got.code == connect.CodeUnimplemented {
 					continue
