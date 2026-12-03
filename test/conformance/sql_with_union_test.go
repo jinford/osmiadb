@@ -1,6 +1,7 @@
 package conformance
 
 import (
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -330,20 +331,28 @@ func TestAUnionThatIsNoStatementFails(t *testing.T) {
 }
 
 // UNION holds the rows that it gives once each, and the working memory of
-// the statement counts them. The rows take exactly 64 MiB with the ids
-// that ExecuteTx keeps for the result, and the UNION runs. One row more
-// fails with SIZE_LIMIT_EXCEEDED and limit=statement_memory, in a batch and
-// in a Query. UNION ALL holds no row, and still runs.
+// the statement counts them with the size of a row of a result: the values
+// of the row, and not the rows of the tables that they come from. The
+// bodies that a UNION gives take exactly 64 MiB with the count that
+// ExecuteTx keeps for the result, and the UNION runs. One row more fails
+// with SIZE_LIMIT_EXCEEDED and limit=statement_memory, in a batch and in a
+// Query. UNION ALL holds no row, and still runs. A UNION of the ids of the
+// same rows holds few bytes, and runs.
 func TestAUnionOverTheWorkingMemoryLimitFails(t *testing.T) {
 	parallel(t)
-	// The combinations share the bodies, which are large.
-	tbl := blobsTable(t)
-	first := blobBody(t, tbl, 1, "a", rowMaxBytes, false)
-	k1, v1, err := access.Table{Def: tbl}.EncodeRow([]types.Value{types.Int64Value(1), types.StringValue(first)})
-	if err != nil {
-		t.Fatal(err)
+	// The combinations share the bodies, which are large. Each of the
+	// first two has 30 MiB, and the third fills the working memory with
+	// the count of the result.
+	first, second := strings.Repeat("a", 30<<20), strings.Repeat("b", 30<<20)
+	rest := statementMemoryMaxBytes - access.ValuesSize([]types.Value{types.Int64Value(3)}) - access.BytesSize(len(first)) - access.BytesSize(len(second))
+	n := rest
+	for access.BytesSize(n) > rest {
+		n--
 	}
-	second := blobBody(t, tbl, 2, "b", statementMemoryMaxBytes-len(k1)-len(v1)-idsSize(1, 2), true)
+	if access.BytesSize(n) != rest {
+		t.Fatalf("no body has the size %d in a row of a result", rest)
+	}
+	third := strings.Repeat("c", n)
 	runScenario(t, scenario{
 		entryPoints:    entryPoints,
 		configurations: []configuration{configInMemory, configSingleNode},
@@ -352,20 +361,22 @@ func TestAUnionOverTheWorkingMemoryLimitFails(t *testing.T) {
 			s := startIn(t, c.configuration)
 			cl := newClient(t, s, c.entryPoint)
 			cl.batch(t, sqlStep(createBlobs))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (1, ?)", stringValue(first)))
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (2, ?)", stringValue(second)))
+			for id, body := range []string{first, second, third} {
+				cl.batch(t, sqlStep("INSERT INTO blobs VALUES (?, ?)", int64Value(int64(id+1)), stringValue(body)))
+			}
 
-			const deduped = "SELECT id FROM blobs UNION SELECT id FROM blobs WHERE id = 0"
-			idColumn := []*osmiav1.Column{{Name: "id", Type: "INT64"}}
-			cl.checkBoth(t, deduped, nil, idColumn, []*osmiav1.Row{values(int64Value(1)), values(int64Value(2))}, false)
+			const deduped = "WITH u AS (SELECT body FROM blobs UNION SELECT body FROM blobs WHERE id = 0) SELECT count(*) AS n FROM u"
+			countColumn := cols("n", "INT64")
+			cl.checkBoth(t, deduped, nil, countColumn, []*osmiav1.Row{values(int64Value(3))}, false)
 
-			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (3, 'c')"))
+			cl.batch(t, sqlStep("INSERT INTO blobs VALUES (4, 'dddd')"))
 			want := failure{code: connect.CodeResourceExhausted, reason: "SIZE_LIMIT_EXCEEDED", metadata: map[string]string{"limit": "statement_memory"}}
 			cl.fails(t, want, sqlStep(deduped))
 			got, _ := cl.query(t, &osmiav1.QueryRequest{Sql: deduped})
 			checkFailure(t, "Query of "+deduped, got, want)
-			three := []*osmiav1.Row{values(int64Value(1)), values(int64Value(2)), values(int64Value(3))}
-			cl.checkBoth(t, "SELECT id FROM blobs UNION ALL SELECT id FROM blobs WHERE id = 0", nil, idColumn, three, false)
+			cl.checkBoth(t, "WITH u AS (SELECT body FROM blobs UNION ALL SELECT body FROM blobs WHERE id = 0) SELECT count(*) AS n FROM u", nil, countColumn, []*osmiav1.Row{values(int64Value(4))}, false)
+			four := []*osmiav1.Row{values(int64Value(1)), values(int64Value(2)), values(int64Value(3)), values(int64Value(4))}
+			cl.checkBoth(t, "SELECT id FROM blobs UNION SELECT id FROM blobs WHERE id = 0", nil, cols("id", "INT64"), four, false)
 		},
 	})
 }

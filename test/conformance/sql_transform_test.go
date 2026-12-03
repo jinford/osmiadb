@@ -63,6 +63,13 @@ func (tl *transformTally) skipped() int { return tl.wider + tl.narrower + tl.ord
 //     SELECTs does not change them.
 //   - limit: the rows of LIMIT and OFFSET are a part of the rows of the
 //     query without them, in the order of a key that ORDER BY gives.
+//   - aggregate: count, sum, min, and max over the rows are sum, sum, min,
+//     and max of their values over the rows of WHERE p, of WHERE NOT p,
+//     and of WHERE p IS NULL. sum takes INT64, UINT64, and DECIMAL, whose
+//     sums are exact.
+//   - group: the same in each group of GROUP BY.
+//   - distinct: the rows of DISTINCT are the rows of the query without it,
+//     once each, and the rows of the query with GROUP BY its items.
 //
 // The rows compare as multisets, by the equality of DISTINCT: a JSON
 // number is equal to the same number with other digits. A query that fails
